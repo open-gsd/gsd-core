@@ -2,8 +2,17 @@
 
 /**
  * Process seam — the primitive test helpers use to run a subprocess and get
- * back a typed, discriminated-union result: a sync spawnSync path and, since
- * #5837, an async hold path selected by `holdStdin`.
+ * back a typed, discriminated-union result: a sync spawnSync path, an async
+ * hold path selected by `holdStdin` (#5837, bounded), and the no-bound async
+ * runners `runSeamAsync` / `runGitAsync` (#7259). The two async shapes share one
+ * spawn body (spawnAsync).
+ *
+ * #7174: every spawn runs with a non-interactive, offline environment
+ * (SEAM_ENV_DEFAULTS via withSeamEnvDefaults: a prompt or a network wait
+ * cannot hang a test, and a caller's own value always wins), `runGit` turns
+ * git's credential prompt off, and, when GSD_SEAM_INFLIGHT_DIR is set (the
+ * runner sets it per chunk), a marker file names each spawn from start until
+ * its child has finished, so a hung chunk can name the spawn it hung on.
  *
  * Design contract: .gsd/phase/test-3055-process-seam-module/40-design.md
  * Test matrix:      .gsd/phase/test-3055-process-seam-module/50-test-matrix.md
@@ -86,7 +95,8 @@ const SPAWN_LOG_ENV = 'GSD_SEAM_SPAWN_LOG_FILE';
 const SLOW_SPAWN_ENV = 'GSD_SEAM_SLOW_SPAWN_MS';
 const DEFAULT_SLOW_SPAWN_MS = 2000;
 // #4689: every record states how much of its own timeout bound the spawn used
-// (`boundFraction`), and a spawn that used at least this fraction is flagged
+// (`boundFraction`; an async record has no bound, so it serializes `timeoutMs`
+// null and `boundFraction` 0), and a spawn that used at least this fraction is flagged
 // `nearMiss`. A spawn is still only WRITTEN when it is slow (>= the slow
 // threshold), killed, or a near-miss. Every shared bound is >= 5000ms, so with the
 // default 2000ms slow threshold a near-miss adds no new records: it adds the two
@@ -100,6 +110,51 @@ const MAX_ARGV_RECORDED = 3;
 const MAX_ARG_CHARS = 80;
 const STDERR_TAIL_CHARS = 4000;
 
+// #7174: non-interactive, offline defaults for every spawn. The proxy values
+// point at a local port so a test that reaches for the network fails at once
+// instead of waiting; NO_PROXY keeps local test servers reachable. No port is
+// guaranteed closed; port 1 has no common listener (port 9 is the discard
+// service, which can accept a connection and never reply).
+// CI is deliberately absent: it is a mode switch (tests run it unset to mean "off CI"), not a prompt guard.
+const SEAM_ENV_DEFAULTS = Object.freeze({
+  GIT_TERMINAL_PROMPT: '0',
+  GCM_INTERACTIVE: 'never',
+  GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
+  npm_config_yes: 'true',
+  NO_UPDATE_NOTIFIER: '1',
+  npm_config_update_notifier: 'false',
+  npm_config_offline: 'true',
+  // Proxy group: withSeamEnvDefaults adds all of these or none of them.
+  HTTP_PROXY: 'http://127.0.0.1:1',
+  HTTPS_PROXY: 'http://127.0.0.1:1',
+  http_proxy: 'http://127.0.0.1:1',
+  https_proxy: 'http://127.0.0.1:1',
+  NO_PROXY: 'localhost,127.0.0.1,::1',
+  no_proxy: 'localhost,127.0.0.1,::1',
+  // NODE_USE_ENV_PROXY is deliberately not a default: it makes Node load `os` at bootstrap, so a child that
+  // spoofs process.platform keeps POSIX os.EOL, os.tmpdir() and os.devNull (#7184). HTTP(S)_PROXY still blocks git/npm/curl.
+});
+
+// #7174: the proxy group, lowercase. A base env carrying ANY of these names in
+// any casing keeps its own proxy setup whole: no proxy default is added. NO_PROXY
+// is not a member: it only lists exceptions, so a lone NO_PROXY gets the loopback
+// entries merged into it (see withSeamEnvDefaults) and the offline defaults stay on.
+const PROXY_GROUP_NAMES = new Set([
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+  'node_use_env_proxy',
+]);
+const NO_PROXY_NAME = 'no_proxy';
+const LOOPBACK_ENTRIES = ['localhost', '127.0.0.1', '::1'];
+
+// #7174: in-flight spawn markers. When this env var names a directory, each
+// real spawn writes `<dir>/<pid>-<n>.json` before it starts and removes it once
+// the child has finished.
+const INFLIGHT_DIR_ENV = 'GSD_SEAM_INFLIGHT_DIR';
+const INFLIGHT_RECORD_TYPE = 'seam:inflight';
+let inflightCounter = 0;
+
 const OUTCOME = Object.freeze({
   EXITED: 'exited',
   KILLED: 'killed',
@@ -110,10 +165,18 @@ const OUTCOME = Object.freeze({
 
 const BUFFER_OVERFLOW_CODES = new Set(['ENOBUFS', 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER']);
 
+/** The seam's one argv-array contract check; every spawn entry point calls it. */
+function assertArgv(args) {
+  if (!Array.isArray(args)) {
+    throw new TypeError('process-seam: args must be an argv array, not a shell string');
+  }
+}
+
 /**
- * Resolve and validate `timeoutMs`. `undefined` means "use the bounded
- * default" and is the only valid way to get an unspecified timeout — there
- * is no code path in this module that spawns without one.
+ * Resolve and validate `timeoutMs` for the sync and `holdStdin` spawns.
+ * `undefined` means "use the bounded default" and is the only valid way to get
+ * an unspecified timeout. The one deliberate exception is `runSeamAsync` /
+ * `runGitAsync` (#7259), which carry no kill bound and never call this.
  */
 function resolveTimeoutMs(timeoutMs) {
   if (timeoutMs === undefined) return DEFAULT_TIMEOUT_MS;
@@ -170,6 +233,97 @@ function requireExited(r, label) {
   throw new Error(
     `${label} did not run to completion: ${formatSeamResult(r)}\nstderr: ${String(r.stderr).slice(-STDERR_TAIL_CHARS)}`,
   );
+}
+
+/**
+ * #7174: `baseEnv` plus the SEAM_ENV_DEFAULTS the base does not already carry. Windows env keys
+ * are case-insensitive and Node picks the lexicographically-first duplicate, so a default is
+ * skipped when the base has the same name in ANY casing. Rules on top: the proxy group
+ * (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NODE_USE_ENV_PROXY, which is never added, only honoured)
+ * is added whole or not at all, so a base carrying any of those names, or a NODE_OPTIONS (any
+ * casing) containing --use-env-proxy, keeps its own proxy setup and gets no proxy default,
+ * NO_PROXY included; without such a name, a NO_PROXY the base carries gets the missing loopback
+ * entries appended after its own (an undefined or null one becomes the loopback list) and no
+ * other-casing key is added; a base carrying GIT_SSH gets no GIT_SSH_COMMAND. Pure: returns a
+ * new object, never mutates `baseEnv` or process.env.
+ */
+function withSeamEnvDefaults(baseEnv) {
+  const env = { ...(baseEnv || {}) };
+  const baseKeys = Object.keys(env);
+  const baseNames = new Set(baseKeys.map((k) => k.toLowerCase()));
+  // A NODE_OPTIONS (any casing) carrying --use-env-proxy is the caller opting into Node's proxy
+  // handling, as a proxy-group name is: with our proxy URLs it would make Node load `os` at bootstrap (#7184).
+  const nodeOptionsProxy = baseKeys.some(
+    (k) => k.toLowerCase() === 'node_options' && String(env[k] ?? '').includes('--use-env-proxy'),
+  );
+  const proxyGroupPresent = nodeOptionsProxy || [...baseNames].some((n) => PROXY_GROUP_NAMES.has(n));
+  const gitSshPresent = baseNames.has('git_ssh');
+  for (const [key, value] of Object.entries(SEAM_ENV_DEFAULTS)) {
+    const lower = key.toLowerCase();
+    if ((PROXY_GROUP_NAMES.has(lower) || lower === NO_PROXY_NAME) && proxyGroupPresent) continue;
+    if (key === 'GIT_SSH_COMMAND' && gitSshPresent) continue;
+    if (!baseNames.has(lower)) env[key] = value;
+  }
+  if (!proxyGroupPresent) {
+    for (const key of baseKeys) {
+      if (key.toLowerCase() !== NO_PROXY_NAME) continue;
+      // An undefined or null value is the caller unsetting NO_PROXY: no exceptions of its own,
+      // but the proxy defaults are on, so loopback still has to stay off the dead proxy.
+      env[key] = env[key] == null ? LOOPBACK_ENTRIES.join(',') : mergeLoopbackNoProxy(env[key]);
+    }
+  }
+  return env;
+}
+
+// Append the loopback entries `value` does not already list; its own entries stay first.
+// Decisions use the trimmed text: whitespace-only counts as empty, and the entries append
+// after the trimmed text (after its trailing comma, when it has one).
+function mergeLoopbackNoProxy(value) {
+  const text = String(value);
+  const trimmed = text.trim();
+  const listed = new Set(trimmed.split(',').map((e) => e.trim().toLowerCase()));
+  const missing = LOOPBACK_ENTRIES.filter((e) => !listed.has(e));
+  if (missing.length === 0) return text;
+  if (trimmed === '') return missing.join(',');
+  return `${trimmed}${trimmed.endsWith(',') ? '' : ','}${missing.join(',')}`;
+}
+
+/**
+ * #7174: write the in-flight marker for a spawn about to start. Returns the
+ * marker path, or null when no directory is configured or the write failed.
+ * Best-effort and silent: this observes the run, it must never change its outcome.
+ */
+function writeInflightMarker(command, args, options) {
+  const dir = process.env[INFLIGHT_DIR_ENV];
+  if (typeof dir !== 'string' || dir === '') return null;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    inflightCounter += 1;
+    const file = path.join(dir, `${process.pid}-${inflightCounter}.json`);
+    const marker = {
+      type: INFLIGHT_RECORD_TYPE,
+      file: currentTestFile(),
+      command: path.basename(String(command)),
+      argv: args.slice(0, MAX_ARGV_RECORDED).map((a) => String(a).slice(0, MAX_ARG_CHARS)),
+      cwd: options.cwd ?? process.cwd(),
+      testPid: process.pid,
+      startedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(file, JSON.stringify(marker));
+    return file;
+  } catch {
+    return null;
+  }
+}
+
+/** #7174: remove a marker written by writeInflightMarker; silent on any error. */
+function clearInflightMarker(markerPath) {
+  if (markerPath === null) return;
+  try {
+    fs.unlinkSync(markerPath);
+  } catch {
+    // Observation only.
+  }
 }
 
 function slowThresholdMs() {
@@ -310,67 +464,175 @@ function finishSeamResult(result, timing) {
  * resolution — settling waits for stdio close, so a killed child whose
  * descendant holds the inherited pipes can outlive the bound.
  */
-function spawnSeamHeld(command, args, options, timeoutMs) {
+function spawnSeamHeld(command, args, options, timeoutMs, recordArgs) {
+  return spawnAsync(command, args, options, recordArgs, { timeoutMs, holdStdin: true, maxBuffer: null });
+}
+
+/** spawnSync's default per-stream maxBuffer (1 MiB); the no-bound async runners apply it too. */
+const SYNC_MAX_BUFFER = 1024 * 1024;
+
+/**
+ * The one async spawn body, shared by spawnSeamHeld (bound + open stdin, no output
+ * cap) and runSeamAsync/runGitAsync (no bound, closed or `input`-fed stdin, the sync
+ * path's output cap). `mode`: `timeoutMs` (a number, or null for no kill bound),
+ * `holdStdin` (true: stdin never written nor ended), `maxBuffer` (bytes per stream,
+ * or null for no cap). Settles through finishSeamResult and recordSpawnIfNoteworthy,
+ * like the sync path. A synchronous throw from spawn() (an invalid cwd or command
+ * type) propagates as a rejection on purpose, symmetric with the sync path where
+ * spawnSync throws on the same contract violation; a spawn 'error' resolves as data.
+ */
+function spawnAsync(command, args, options, recordArgs, mode) {
+  const { timeoutMs, holdStdin, maxBuffer } = mode;
   return new Promise((resolve) => {
     const startedAtMs = Date.now();
     const t0 = process.hrtime.bigint();
-    const child = spawn(command, args, {
-      ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
-      ...(options.env !== undefined ? { env: options.env } : {}),
-      ...(options.killSignal !== undefined ? { killSignal: options.killSignal } : {}),
-      stdio: 'pipe', // stdin exists and stays open: never written, never ended
-    });
-    // One settle shape for both settle sites: timing -> finishSeamResult ->
-    // recordSpawnIfNoteworthy -> resolve. A synchronous throw from spawn()
-    // (invalid command type) propagates on purpose, symmetric with the sync
-    // path where spawnSync throws on the same contract violation.
-    const settle = (raw) => {
+    const markerPath = writeInflightMarker(command, recordArgs, options);
+    let child;
+    try {
+      child = spawn(command, args, {
+        ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+        env: withSeamEnvDefaults(options.env ?? process.env),
+        ...(options.killSignal !== undefined ? { killSignal: options.killSignal } : {}),
+        stdio: 'pipe',
+      });
+    } catch (err) {
+      clearInflightMarker(markerPath);
+      throw err;
+    }
+    // Raw Buffers, decoded once at settle: counting decoded-string bytes would charge each
+    // invalid UTF-8 byte as 3 (U+FFFD), tripping the cap below spawnSync's raw-byte maxBuffer.
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let timedOut = false;
+    let overflowed = false;
+    let streamError = null;
+    let settled = false;
+    let timer = null;
+    const settle = (code, signal) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      clearInflightMarker(markerPath);
+      let error = streamError;
+      if (error === null && overflowed) {
+        // The shape spawnSync produces past maxBuffer, so toSeamResult classifies BUFFER_OVERFLOW.
+        error = Object.assign(new Error(`${command} ENOBUFS`), { code: 'ENOBUFS' });
+      } else if (error === null && timedOut && code === null) {
+        // The shape spawnSync produces at its own bound, so toSeamResult classifies TIMED_OUT, not KILLED.
+        error = Object.assign(new Error(`${command} ETIMEDOUT`), { code: 'ETIMEDOUT' });
+      }
       const timing = {
         startedAtMs,
         endedAtMs: Date.now(),
         durationMs: Math.round(Number(process.hrtime.bigint() - t0) / 1e6),
       };
-      const seamResult = finishSeamResult(raw, timing);
-      recordSpawnIfNoteworthy(command, args, timeoutMs, seamResult);
-      resolve(seamResult);
-    };
-    let stdout = '';
-    let stderr = '';
-    let timedOut = false;
-    let streamError = null;
-    child.stdout.setEncoding('utf-8');
-    child.stderr.setEncoding('utf-8');
-    child.stdout.on('data', (chunk) => { stdout += chunk; });
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
-    child.on('error', (err) => { streamError = err; });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      // killSignal already forwarded to spawn(); an undefined killSignal
-      // lands on SIGTERM, spawnSync's default too.
-      child.kill(options.killSignal);
-    }, timeoutMs);
-    child.on('close', (code, signal) => {
-      clearTimeout(timer);
-      let error = streamError;
-      if (timedOut && code === null) {
-        // Match the shape spawnSync produces at its own bound so
-        // toSeamResult classifies this TIMED_OUT, not KILLED.
-        error = Object.assign(new Error(`${command} ETIMEDOUT`), { code: 'ETIMEDOUT' });
-      }
-      settle({
+      const seamResult = finishSeamResult({
         error: error ?? undefined,
-        // A spawn that never started emits 'error' and closes with a
-        // negative code; spawnSync would have handed back an error-only
-        // result. Null status keeps toSeamResult on the SPAWN_FAILED
-        // branch instead of reporting EXITED with a negative exitCode.
+        // A spawn that never started emits 'error' and closes with a negative code;
+        // spawnSync would have handed back an error-only result. Null status keeps
+        // toSeamResult on the SPAWN_FAILED branch, not EXITED with a negative exitCode.
         status: streamError === null ? code : null,
         signal: signal ?? null,
-        stdout,
-        stderr,
+        stdout: Buffer.concat(stdoutChunks).toString('utf-8'),
+        stderr: Buffer.concat(stderrChunks).toString('utf-8'),
         pid: child.pid,
-      });
+      }, timing);
+      // No bound: Infinity makes boundFraction 0 and nearMiss false; a slow or killed spawn is still written.
+      recordSpawnIfNoteworthy(command, recordArgs, timeoutMs ?? Infinity, seamResult);
+      resolve(seamResult);
+    };
+    const onData = (which) => (chunk) => {
+      if (overflowed) return;
+      const total = (which === 'out' ? stdoutBytes : stderrBytes) + chunk.length;
+      if (maxBuffer !== null && total > maxBuffer) {
+        overflowed = true;
+        child.kill(options.killSignal);
+        return;
+      }
+      if (which === 'out') { stdoutChunks.push(chunk); stdoutBytes = total; } else { stderrChunks.push(chunk); stderrBytes = total; }
+    };
+    child.stdout.on('data', onData('out'));
+    child.stderr.on('data', onData('err'));
+    // A stdin write to a child that already exited raises EPIPE on the stream: not a failure of the run.
+    child.stdin.on('error', () => {});
+    child.on('error', (err) => {
+      streamError = err;
+      // No pid: the process never started and 'close' may not follow.
+      if (child.pid === undefined) settle(null, null);
     });
+    if (timeoutMs !== null) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        // killSignal already forwarded to spawn(); an undefined killSignal lands on SIGTERM, spawnSync's default too.
+        child.kill(options.killSignal);
+      }, timeoutMs);
+    }
+    child.on('close', (code, signal) => settle(code, signal));
+    if (!holdStdin) {
+      if (options.input !== undefined) child.stdin.end(options.input);
+      else child.stdin.end();
+    }
   });
+}
+
+/**
+ * The no-bound async runners take neither `timeoutMs` (there is no kill bound) nor
+ * `holdStdin` (stdin is always closed or `input`-fed); silently ignoring either would
+ * hide a caller's intent, so both are seam-contract violations (TypeError).
+ */
+function assertNoBoundOptions(options) {
+  if (options.timeoutMs !== undefined) {
+    throw new TypeError('process-seam: runSeamAsync/runGitAsync have no kill bound; timeoutMs is not accepted (use runNode, runGit or runHook, which accept timeoutMs)');
+  }
+  if (options.holdStdin) {
+    throw new TypeError('process-seam: runSeamAsync/runGitAsync always close stdin; holdStdin is not accepted (use runNode, runGit or runHook, which accept holdStdin)');
+  }
+}
+
+/**
+ * #7259: run a child asynchronously with NO kill bound. For rows whose work is
+ * legitimately longer than the seam's 60 s spawnSync bound on a loaded host and must
+ * not carry a wall-clock timer. Hangs are prevented, not timed out: stdin is closed (or
+ * written once from `input` and ended), and the env gets the seam's non-interactive
+ * defaults. Shares spawnAsync with the holdStdin path and classifies through
+ * finishSeamResult; applies spawnSync's per-stream output cap, so a child writing past
+ * 1 MiB of raw bytes is BUFFER_OVERFLOW here too. `timeoutMs`/`holdStdin` throw a
+ * TypeError. A synchronous spawn() throw (cwd: 42) rejects; a spawn 'error' is data.
+ *
+ * @param {string} command
+ * @param {string[]} args
+ * @param {{cwd?:string, env?:object, input?:string}} [options]
+ * @returns {Promise<ReturnType<typeof finishSeamResult>>}
+ */
+function runSeamAsync(command, args, options = {}) {
+  assertArgv(args);
+  assertNoBoundOptions(options);
+  // As the sync runners: a bare 'bash' is Git Bash on win32 (see resolveInterpreter).
+  const resolved = resolveInterpreter(command);
+  if (resolved === null) {
+    return Promise.resolve(finishSeamResult({
+      error: Object.assign(new Error(GIT_BASH_NOT_FOUND), { code: 'ENOENT' }),
+      status: null,
+      signal: null,
+      stdout: '',
+      stderr: GIT_BASH_NOT_FOUND,
+    }));
+  }
+  return runSeamAsyncResolved(resolved, args, options, args);
+}
+
+/** runSeamAsync's body: `recordArgs` is what the marker and stall record show as argv. */
+function runSeamAsyncResolved(command, args, options, recordArgs) {
+  return spawnAsync(command, args, options, recordArgs, { timeoutMs: null, holdStdin: false, maxBuffer: SYNC_MAX_BUFFER });
+}
+
+/** Async `runGit`: no kill bound, same credential prompt guard and seam env defaults. */
+function runGitAsync(args, options = {}) {
+  assertArgv(args);
+  assertNoBoundOptions(options);
+  return runSeamAsyncResolved('git', ['-c', 'credential.interactive=false', ...args], options, args);
 }
 
 /**
@@ -403,9 +665,16 @@ function spawnSeamHeld(command, args, options, timeoutMs) {
  *   endedAt:string|null, summary:string}}
  */
 function spawnSeam(command, args, options = {}) {
-  if (!Array.isArray(args)) {
-    throw new TypeError('process-seam: args must be an argv array, not a shell string');
-  }
+  return spawnSeamWith(command, args, options, args);
+}
+
+/**
+ * spawnSeam's body. `recordArgs` is what the in-flight marker and the #5473
+ * stall record show as argv; it differs from `args` only when a wrapper (runGit)
+ * prefixes the spawned argv with flags that would crowd the real head out.
+ */
+function spawnSeamWith(command, args, options, recordArgs) {
+  assertArgv(args);
   const timeoutMs = resolveTimeoutMs(options.timeoutMs);
 
   // #5837: holdStdin opts into the async hold path (see spawnSeamHeld). The
@@ -419,7 +688,7 @@ function spawnSeam(command, args, options = {}) {
         'process-seam: holdStdin leaves stdin unwritten-then-open; it cannot be combined with input',
       );
     }
-    return spawnSeamHeld(command, args, options, timeoutMs);
+    return spawnSeamHeld(command, args, options, timeoutMs, recordArgs);
   }
 
   const spawnOptions = {
@@ -427,7 +696,7 @@ function spawnSeam(command, args, options = {}) {
     timeout: timeoutMs,
   };
   if (options.cwd !== undefined) spawnOptions.cwd = options.cwd;
-  if (options.env !== undefined) spawnOptions.env = options.env;
+  spawnOptions.env = withSeamEnvDefaults(options.env ?? process.env);
   if (options.input !== undefined) spawnOptions.input = options.input;
   if (options.killSignal !== undefined) spawnOptions.killSignal = options.killSignal;
 
@@ -437,11 +706,17 @@ function spawnSeam(command, args, options = {}) {
   // under the 60000ms default. The seam therefore leaves stdio at its default.
   const startedAtMs = Date.now();
   const t0 = process.hrtime.bigint();
-  const result = spawnSync(command, args, spawnOptions);
+  const markerPath = writeInflightMarker(command, recordArgs, options);
+  let result;
+  try {
+    result = spawnSync(command, args, spawnOptions);
+  } finally {
+    clearInflightMarker(markerPath);
+  }
   const durationMs = Math.round(Number(process.hrtime.bigint() - t0) / 1e6);
   const endedAtMs = Date.now();
   const seamResult = finishSeamResult(result, { startedAtMs, endedAtMs, durationMs });
-  recordSpawnIfNoteworthy(command, args, timeoutMs, seamResult);
+  recordSpawnIfNoteworthy(command, recordArgs, timeoutMs, seamResult);
   return seamResult;
 }
 
@@ -460,7 +735,10 @@ function runNode(args, options = {}) {
  * @param {object} [options] - see spawnSeam.
  */
 function runGit(args, options = {}) {
-  return spawnSeam('git', args, options);
+  assertArgv(args);
+  // #7174: never let git wait on a credential prompt.
+  // Markers and stall records keep the caller's argv, not the prefix.
+  return spawnSeamWith('git', ['-c', 'credential.interactive=false', ...args], options, args);
 }
 
 const GIT_BASH_NOT_FOUND =
@@ -532,6 +810,7 @@ function resolveInterpreter(interpreter) {
  */
 function runHook(target, args = [], options = {}) {
   const { interpreter = process.execPath, ...spawnOptions } = options;
+  assertArgv(args);
   const command = resolveInterpreter(interpreter);
   if (command === null) {
     // Validate as spawnSeam would, so a contract violation throws on every
@@ -552,6 +831,8 @@ module.exports = {
   runNode,
   runGit,
   runHook,
+  runSeamAsync,
+  runGitAsync,
   OUTCOME,
   toSeamResult: finishSeamResult,
   formatSeamResult,
@@ -564,4 +845,7 @@ module.exports = {
   DEFAULT_TIMEOUT_MS,
   NEAR_MISS_BOUND_FRACTION,
   recordSpawnIfNoteworthy,
+  SEAM_ENV_DEFAULTS,
+  withSeamEnvDefaults,
+  INFLIGHT_DIR_ENV,
 };

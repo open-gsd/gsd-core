@@ -52,7 +52,7 @@ const os = require('node:os');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runHook: runHookSeam, runGit } = require('./helpers/process-seam.cjs');
 const { toLegacyResult, gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { GIT_FIXTURE_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, createTempProject, createTempGitProject, runGsdTools, cleanup } = require('./helpers.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -95,7 +95,6 @@ function runHook(payload, cwd, extraEnv = {}) {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     cwd,
     env,
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
   return toLegacyResult(r);
 }
@@ -2109,7 +2108,6 @@ describe('gsd-agent-isolation-guard.js: #3582 cold tree — RuntimeBuildError su
       input: JSON.stringify(agentPayload()),
       cwd: project,
       env,
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     const result = toLegacyResult(r);
     assert.equal(result.status, 2, `expected fail-closed DENY; stdout: ${result.stdout} stderr: ${result.stderr}`);
@@ -3575,7 +3573,7 @@ describe('#4904: a renewed hold lapses ten minutes after the degrade was decided
   // following a held none, and one that restarts the hold keeps the chain
   // alive on its own. The scan covers every forced re-record, not only the
   // `$ISOLATION` ones: the per-plan gate forces a literal `none` when it
-  // inherits a held USE_WORKTREES=false. Three
+  // inherits a held USE_WORKTREES=false. Four
   // sites are new decisions by construction, each named with why.
   const FRESH_DECISION_SITES = {
     // only on an orchestrator-worktree host, which a held answer never is
@@ -3584,6 +3582,8 @@ describe('#4904: a renewed hold lapses ten minutes after the degrade was decided
     'gsd-core/workflows/execute-plan.md': /--force-isolation none >\/dev\/null/,
     // the `true` branch forces a worktree mode, never a `none`, so it follows no hold
     'gsd-core/workflows/execute-phase/steps/per-plan-worktree-gate.md': /--force-isolation "\$_PLAN_CAPABILITY"/,
+    // only under ISOLATION=harness-worktree, which a held answer never is
+    'gsd-core/workflows/quick/steps/worktree-pre-dispatch-commit.md': /--force-isolation "\$ISOLATION" >\/dev\/null/,
   };
   test('every shipped forced re-record that can follow a held answer passes back its decidedAt', () => {
     const roots = [path.join(__dirname, '..', 'gsd-core', 'workflows'), path.join(__dirname, '..', 'gsd-core', 'references')];

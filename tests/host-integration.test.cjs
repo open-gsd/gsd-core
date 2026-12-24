@@ -2306,7 +2306,6 @@ describe('#3714 resolveOrchestratorExec — modelFlag/model seam (mechanical, RE
 describe('#3714 dispatch-isolation CLI — model policy end-to-end (RED pre-fix on explicit-pin rows)', () => {
   const { runNode } = require('./helpers/process-seam.cjs');
   const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const { createTempProject, cleanup, TEST_HOME_SANDBOX_MARKER } = require('./helpers.cjs');
   const os = require('node:os');
   const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -2349,7 +2348,6 @@ describe('#3714 dispatch-isolation CLI — model policy end-to-end (RED pre-fix 
               ...extraEnv,
             },
           }),
-          timeoutMs: PROBE_TIMEOUT_MS,
         },
       );
       throwIfFailed(r, 'gsd-tools query dispatch-isolation --json (codex, model policy)');
@@ -2906,7 +2904,6 @@ describe('#3714 dispatch-isolation CLI — model policy end-to-end (RED pre-fix 
 describe('#2627 dispatch-isolation CLI route', () => {
   const { runNode } = require('./helpers/process-seam.cjs');
   const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
   const { createTempDir } = require('./helpers.cjs');
   const { before, after } = require('node:test');
@@ -2921,7 +2918,7 @@ describe('#2627 dispatch-isolation CLI route', () => {
   function query(runtimeId, extraArgs = []) {
     const r = runNode(
       [GSD_TOOLS, 'query', 'dispatch-isolation', ...extraArgs],
-      { cwd, env: { ...process.env, GSD_RUNTIME: runtimeId }, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd, env: { ...process.env, GSD_RUNTIME: runtimeId } },
     );
     throwIfFailed(r, `gsd-tools query dispatch-isolation ${extraArgs.join(' ')}`);
     return r.stdout;
@@ -3009,7 +3006,6 @@ describe('#2627 dispatch-isolation CLI route', () => {
 describe('#3673 dispatch-capacity CLI route', () => {
   const { runNode } = require('./helpers/process-seam.cjs');
   const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
 
   // `maxConcurrencyEnv === undefined` means "unset" — GSD_DISPATCH_MAX_CONCURRENCY
@@ -3024,7 +3020,7 @@ describe('#3673 dispatch-capacity CLI route', () => {
     }
     const r = runNode(
       [GSD_TOOLS, 'query', 'dispatch-capacity', ...extraArgs],
-      { cwd: REPO_ROOT, env, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: REPO_ROOT, env },
     );
     throwIfFailed(r, `gsd-tools query dispatch-capacity ${extraArgs.join(' ')}`);
     return r.stdout;
@@ -3312,7 +3308,6 @@ describe('#2652 dispatch-site parity — isolation gates on capability, not runt
   test('the executor\'s HARNESS_FLAG and EXEC_OK picks read the real inspect-dispatch-isolation answer', () => {
     const { runNode } = require('./helpers/process-seam.cjs');
     const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-    const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
     const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
     const rel = 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md';
     const picks = jsonPicks(fs.readFileSync(path.join(REPO_ROOT, rel), 'utf-8'));
@@ -3322,12 +3317,12 @@ describe('#2652 dispatch-site parity — isolation gates on capability, not runt
     // The answer, as the executor's own call asks for it. inspect records nothing, so REPO_ROOT is safe as cwd.
     const inspect = (runtimeId, extraArgs = []) => {
       const r = runNode([GSD_TOOLS, 'query', 'inspect-dispatch-isolation', '--json', ...extraArgs],
-        { cwd: REPO_ROOT, env: { ...process.env, GSD_RUNTIME: runtimeId }, timeoutMs: PROBE_TIMEOUT_MS });
+        { cwd: REPO_ROOT, env: { ...process.env, GSD_RUNTIME: runtimeId } });
       throwIfFailed(r, `gsd-tools query inspect-dispatch-isolation ${runtimeId}`);
       return r.stdout;
     };
     const pick = (name, input) => {
-      const r = runNode(['-e', picks.get(name)[0]], { input, timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runNode(['-e', picks.get(name)[0]], { input });
       throwIfFailed(r, `${name} pick`);
       return r.stdout;
     };
@@ -3551,10 +3546,6 @@ describe('#2652 dispatch-site parity — isolation gates on capability, not runt
 // ---------------------------------------------------------------------------
 describe('#2728 B1 — isolation degrades re-record through the single write path', () => {
   const { runHook } = require('./helpers/process-seam.cjs');
-  // Class-norm timeout, not a local literal (CONTRIBUTING: class-norm
-  // timeouts live in tests/helpers/timeouts.cjs). This harness is a short
-  // shell probe against a gsd_run stub — exactly the PROBE class.
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const os = require('node:os');
 
   const WORKFLOWS = path.join(REPO_ROOT, 'gsd-core', 'workflows');
@@ -3617,7 +3608,7 @@ describe('#2728 B1 — isolation degrades re-record through the single write pat
     // git, no network, no real CLI — so it completes in milliseconds.
     const scriptPath = path.join(dir, 'degrade-harness.sh');
     fs.writeFileSync(scriptPath, harness);
-    const res = runHook(scriptPath, [], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+    const res = runHook(scriptPath, [], { interpreter: 'bash' });
     if (res.outcome !== 'exited') {
       cleanup(dir);
       assert.fail(`degrade block did not complete: outcome=${res.outcome} ${res.stderr || ''}`);

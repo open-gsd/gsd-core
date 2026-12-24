@@ -25,11 +25,10 @@ const { buildRegistry } = require('../scripts/gen-capability-registry.cjs');
 const HOST = '1.6.0';
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 /** Create a FIFO at `fifoPath` via `mkfifo`, throwing on failure. */
 function mkfifo(fifoPath) {
-  const r = runHook(fifoPath, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook(fifoPath, [], { interpreter: 'mkfifo' });
   throwIfFailed(r, `mkfifo ${fifoPath}`);
 }
 

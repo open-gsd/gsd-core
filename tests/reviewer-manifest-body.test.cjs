@@ -2148,8 +2148,9 @@ describe('L. Closed hostBehaviors vocabulary (#2801)', () => {
     // DEFECT.GENERATIVE-FIX: two surfaces, one truth. A key added to a manifest
     // without being declared here would warn on every build; a key left here
     // after its last manifest drops it is dead vocabulary. Both directions fail.
-    // A deprecated key (#6973) stays in the vocabulary, so an out-of-tree
-    // descriptor that sets it draws no warning, but no shipped manifest declares it.
+    // A deprecated key stays in the vocabulary for its one-release window, so an
+    // out-of-tree descriptor that sets it draws no warning, but no shipped
+    // manifest declares it.
     const shipped = shippedHostBehaviorKeys();
     const live = [...KNOWN_HOST_BEHAVIORS].filter((key) => !DEPRECATED_HOST_BEHAVIORS.has(key));
     assert.deepEqual(
@@ -2158,13 +2159,40 @@ describe('L. Closed hostBehaviors vocabulary (#2801)', () => {
     );
   });
 
-  test('deprecatedHostBehaviorsAreKnownAndShippedByNoManifest', () => {
-    const shipped = shippedHostBehaviorKeys();
-    assert.ok(DEPRECATED_HOST_BEHAVIORS.size > 0, 'the deprecated set is non-empty while an alias is retained');
-    for (const key of DEPRECATED_HOST_BEHAVIORS) {
-      assert.ok(KNOWN_HOST_BEHAVIORS.has(key), `${key} stays in the vocabulary until it is removed`);
-      assert.ok(!shipped.has(key), `${key} is declared by no shipped manifest`);
+  /**
+   * What is wrong with a deprecated-key set: a key outside the vocabulary
+   * (`unknown`; it must stay until its removal release) or one a shipped
+   * manifest declares (`shipped`). Empty when the set is sound.
+   */
+  function deprecatedHostBehaviorProblems(deprecated, known, shipped) {
+    const problems = [];
+    for (const key of deprecated) {
+      if (!known.has(key)) problems.push({ key, problem: 'unknown' });
+      if (shipped.has(key)) problems.push({ key, problem: 'shipped' });
     }
+    return problems;
+  }
+
+  test('deprecatedHostBehaviorsAreKnownAndShippedByNoManifest', () => {
+    // The real set is empty between deprecation windows; the control rows
+    // below keep the check itself honest while it is.
+    assert.deepEqual(
+      deprecatedHostBehaviorProblems(DEPRECATED_HOST_BEHAVIORS, KNOWN_HOST_BEHAVIORS, shippedHostBehaviorKeys()), [],
+      'every deprecated key stays in the vocabulary and is declared by no shipped manifest',
+    );
+  });
+
+  test('theDeprecatedKeyCheckPassesAKnownUnshippedKeyAndFailsAnUnknownOrShippedOne', () => {
+    // Control rows for the check above: the real set is empty between
+    // deprecation windows, so a synthetic set proves the check still fails.
+    const known = new Set(['liveKey', 'oldAlias']);
+    const shipped = new Set(['liveKey']);
+    assert.deepEqual(deprecatedHostBehaviorProblems(new Set(['oldAlias']), known, shipped), [],
+      'a known key no manifest ships passes');
+    assert.deepEqual(deprecatedHostBehaviorProblems(new Set(['ghostAlias']), known, shipped),
+      [{ key: 'ghostAlias', problem: 'unknown' }], 'a key outside the vocabulary fails');
+    assert.deepEqual(deprecatedHostBehaviorProblems(new Set(['oldAlias']), known, new Set(['liveKey', 'oldAlias'])),
+      [{ key: 'oldAlias', problem: 'shipped' }], 'a key a shipped manifest declares fails');
   });
 
   test('noShippedCapabilityDrawsAHostBehaviorWarning', () => {
@@ -2207,10 +2235,23 @@ describe('L. Closed hostBehaviors vocabulary (#2801)', () => {
     }
   });
 
-  test('aDescriptorSettingTheDeprecatedSkipCompactAgentsAliasStaysSilent (control)', () => {
-    // #6973: the alias is still honored for one release, so an out-of-tree
-    // descriptor that sets it must not draw the unknown-key notice.
-    assert.deepEqual(collectReviewerWarningRecords(runtimeCapWithHostBehaviors({ skipCompactAgents: true })), []);
+  test('theRemovedSkipCompactAgentsKeyDrawsTheGenericUnknownNotice', () => {
+    // #6997: the #6973 alias's one-release window is over, so the key left the
+    // vocabulary. An out-of-tree descriptor that still sets it gets the generic
+    // non-fatal unknown-key record, and no validation error. A complete, valid
+    // runtime descriptor (claude's shipped manifest) carries the key, so the
+    // whole validation result can be asserted empty.
+    const cap = JSON.parse(fs.readFileSync(path.join(ROOT, 'capabilities', 'claude', 'capability.json'), 'utf8'));
+    assert.deepEqual(validateCapability(cap, cap.id), [], 'precondition: the shipped manifest validates cleanly');
+    assert.deepEqual(collectReviewerWarningRecords(cap), [], 'precondition: the shipped manifest draws no record');
+    cap.runtime.hostBehaviors.skipCompactAgents = true;
+    const records = collectReviewerWarningRecords(cap);
+    assert.equal(records.length, 1, `expected one record, got: ${JSON.stringify(records)}`);
+    assert.equal(records[0].code, REVIEWER_WARNING.UNKNOWN_HOST_BEHAVIOR);
+    assert.equal(records[0].field, 'runtime.hostBehaviors.skipCompactAgents');
+    assert.ok(!KNOWN_HOST_BEHAVIORS.has('skipCompactAgents'), 'the key is out of the vocabulary');
+    assert.ok(!DEPRECATED_HOST_BEHAVIORS.has('skipCompactAgents'), 'the key is out of the deprecated set');
+    assert.deepEqual(validateCapability(cap, cap.id), [], 'a warning, never a validation error');
   });
 
   test('theRemovedAliasDrawsItsOwnNoticeNotTheGenericOne', () => {

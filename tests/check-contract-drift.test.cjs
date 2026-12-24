@@ -42,7 +42,6 @@ const {
   sanitizeEcho,
 } = require('../scripts/command-contract-helpers.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
 // ─── Part A: extractMarkers (the strict half) ────────────────────────────────
@@ -959,13 +958,13 @@ describe('contract-drift: end-to-end via check-contract-drift.cjs --root', () =>
   // --json: tests consume the typed surface (CONTRIBUTING raw-text-matching
   // rule) — the human formatter is for operators only.
   function runCheckJson(dir) {
-    const r = runNode([CHECK_SCRIPT, '--root', dir, '--json'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([CHECK_SCRIPT, '--root', dir, '--json']);
     assert.equal(r.outcome, OUTCOME.EXITED, `spawn failed: ${r.stderr}`);
     return { ...r, report: JSON.parse(r.stdout) };
   }
 
   function runCheck(dir) {
-    return runNode([CHECK_SCRIPT, '--root', dir], { timeoutMs: PROBE_TIMEOUT_MS });
+    return runNode([CHECK_SCRIPT, '--root', dir]);
   }
 
   test('clean fixture exits 0', (t) => {
@@ -1434,7 +1433,7 @@ describe('contract-drift: end-to-end via check-contract-drift.cjs --root', () =>
 
 describe('contract-drift: the real tree passes', () => {
   test('check-contract-drift on the repository root exits 0', () => {
-    const r = runNode([CHECK_SCRIPT], { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([CHECK_SCRIPT], { cwd: ROOT });
     assert.equal(r.outcome, OUTCOME.EXITED);
     assert.equal(r.exitCode, 0, `stderr: ${r.stderr.slice(0, 400)}`);
     assert.match(r.stdout, /^ok check-contract-drift: /);

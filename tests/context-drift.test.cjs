@@ -373,11 +373,9 @@ describe('verify context-drift CLI', () => {
   // verb's non-blocking arm is reached by calling the command function directly in a child
   // process (planningDir is what throws on '../x').
   function runVerbDirect(env) {
-    const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
     const script = routeContextDriftStatement(tmp, '01-setup');
     return runNode(['-e', script], {
       cwd: tmp,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: isolatedEnv({ home: tmp, override: { GSD_HOME: tmp, GSD_WORKSTREAM: '', ...env } }),
     });
   }
@@ -438,7 +436,6 @@ describe('verify context-drift CLI', () => {
   });
 
   test('a phases tree that exists but cannot be examined is unreadable, not a skip (#5170)', () => {
-    const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
     const phasesDir = path.join(tmp, '.planning', 'phases');
     fs.mkdirSync(phasesDir, { recursive: true });
     // The failure is injected by monkeypatching fs.statSync in the child (never a chmod: root ignores
@@ -451,7 +448,6 @@ describe('verify context-drift CLI', () => {
     ].join('\n');
     const r = runNode(['-e', script], {
       cwd: tmp,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: isolatedEnv({ home: tmp, override: { GSD_HOME: tmp, GSD_WORKSTREAM: '' } }),
     });
     assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);

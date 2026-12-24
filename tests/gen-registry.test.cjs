@@ -10,7 +10,6 @@ const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const SCRIPT_PATH = path.join(__dirname, '..', 'scripts', 'gen-registry.cjs');
 const { renderMarkdown } = require(path.join(__dirname, '..', 'scripts', 'registry-schema.cjs'));
@@ -130,7 +129,7 @@ function withReviewerFixture(capabilityEntries, reviewerEntries, fn) {
 }
 
 function runGen(cwd, args = []) {
-  const r = runNode([SCRIPT_PATH, ...args], { cwd, timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runNode([SCRIPT_PATH, ...args], { cwd });
   return toLegacyResult(r);
 }
 

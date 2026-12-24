@@ -37,7 +37,7 @@ const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { installRuntimeFixture, installerEnv, INSTALL_SCRIPT } = require('./helpers/install-shared.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const {
   toTildePosixPath,
   buildAntigravityAllowRules,
@@ -223,7 +223,6 @@ test('UPGRADE 2: gsd-mcp-server companion is reachable — spawn, initialize, to
 
   const res = runNode([MCP_SERVER_BIN], {
     input: stdin,
-    timeoutMs: PROBE_TIMEOUT_MS,
     env: { ...process.env, GSD_TEST_MODE: '1' },
   });
 

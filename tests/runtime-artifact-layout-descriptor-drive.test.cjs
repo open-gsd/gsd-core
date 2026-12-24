@@ -464,12 +464,11 @@ describe('resolveRuntimeArtifactLayout — multi-kind runtimes non-vacuous (desc
 });
 
 // ── #6887: agent exclude suffixes applied at staging ─────────────────────────
-// The agents kind's stage() excludes the entry's own `excludeSuffixes` plus
-// `.compact.md` when the runtime's hostBehaviors (read from the SAME registry
-// the layout is built from) declare the deprecated `skipCompactAgents` alias
-// (#6973), for both the converter-less and the converter-backed builder. Each
-// case stages the real source agents through an injected registry and lists
-// the staged dir.
+// The agents kind's stage() excludes the entry's own `excludeSuffixes`, for
+// both the converter-less and the converter-backed builder. The host flag
+// `skipCompactAgents` (a #6973 deprecated alias) was removed by #6997, so no
+// host behavior adds a suffix. Each case stages the real source agents through
+// an injected registry and lists the staged dir.
 
 describe('#6887 — agents kind stages with descriptor exclude suffixes', () => {
   const fullProfile = resolveProfile({
@@ -518,32 +517,42 @@ describe('#6887 — agents kind stages with descriptor exclude suffixes', () => 
     assert.ok(sourceCompact.length > 0, 'agents/ must contain *.compact.md for these cases to mean anything');
   });
 
-  test('converter-less entry honors its own excludeSuffixes without the host flag', (t) => {
+  test('converter-less entry honors its own excludeSuffixes', (t) => {
     const staged = stageAgents(t, 'futurecli', agentsEntry({ excludeSuffixes: ['.compact.md'] }), {});
     assert.deepStrictEqual(staged.filter(isCompact), []);
     assert.deepStrictEqual(staged.filter(isCanonical).sort(), sourceCanonical, 'every canonical agent still stages');
   });
 
-  test('converter-backed entry honors the deprecated skipCompactAgents host flag (#6973 alias)', (t) => {
+  test('converter-backed entry honors its own excludeSuffixes', (t) => {
     const staged = stageAgents(
       t,
       'futurecli',
-      agentsEntry({ converter: 'convertClaudeAgentToCursorAgent' }),
-      { skipCompactAgents: true },
+      agentsEntry({ converter: 'convertClaudeAgentToCursorAgent', excludeSuffixes: ['.compact.md'] }),
+      {},
     );
     assert.deepStrictEqual(staged.filter(isCompact), []);
     assert.deepStrictEqual(staged.filter(isCanonical).sort(), sourceCanonical, 'every canonical agent still stages');
   });
 
-  test('the host flag is read from the injected registry, not the global one (claude without the flag stages compact) (control)', (t) => {
+  test('the entry comes from the injected registry, not the global one (claude without excludeSuffixes stages compact) (control)', (t) => {
     const staged = stageAgents(t, 'claude', agentsEntry(), {});
     assert.deepStrictEqual(staged.filter(isCompact).sort(), sourceCompact);
   });
 
-  // The two sources are a union: an entry's own suffix and the host flag's
-  // `.compact.md` both apply. Dropping either source stages its files.
+  // #6997: the removed `skipCompactAgents` host flag no longer adds
+  // `.compact.md`, so an entry that declares no suffix stages every compact
+  // variant even when its runtime still sets the flag.
   for (const converter of [null, 'convertClaudeAgentToCursorAgent']) {
-    test(`entry excludeSuffixes and the deprecated host flag both apply (converter: ${converter})`, (t) => {
+    test(`the removed skipCompactAgents host flag excludes nothing (converter: ${converter}) (#6997)`, (t) => {
+      const staged = stageAgents(t, 'futurecli', agentsEntry({ converter }), { skipCompactAgents: true });
+      assert.deepStrictEqual(staged.filter(isCompact).sort(), sourceCompact, 'every compact variant stages');
+      assert.deepStrictEqual(staged.filter(isCanonical).sort(), sourceCanonical, 'every canonical agent still stages');
+    });
+  }
+
+  // Every suffix an entry declares applies: dropping either one stages its files.
+  for (const converter of [null, 'convertClaudeAgentToCursorAgent']) {
+    test(`every declared exclude suffix applies (converter: ${converter})`, (t) => {
       const planted = 'gsd-planner.extra.md';
       // The probe proves the planted source is the one staged, so the
       // exclusion assertion below cannot pass vacuously.
@@ -551,12 +560,12 @@ describe('#6887 — agents kind stages with descriptor exclude suffixes', () => 
       const staged = stageAgents(
         t,
         'futurecli',
-        agentsEntry({ converter, excludeSuffixes: ['.extra.md'] }),
-        { skipCompactAgents: true },
+        agentsEntry({ converter, excludeSuffixes: ['.extra.md', '.compact.md'] }),
+        {},
         { [planted]: 'gsd-planner.md', [probe]: 'gsd-planner.md' },
       );
-      assert.ok(!staged.includes(planted), `the entry's own suffix must exclude ${planted}`);
-      assert.deepStrictEqual(staged.filter(isCompact), [], 'the host flag must exclude every compact variant');
+      assert.ok(!staged.includes(planted), `the .extra.md suffix must exclude ${planted}`);
+      assert.deepStrictEqual(staged.filter(isCompact), [], 'the .compact.md suffix must exclude every compact variant');
       assert.deepStrictEqual(
         staged.filter(isCanonical).sort(),
         [...sourceCanonical, probe].sort(),
@@ -565,16 +574,14 @@ describe('#6887 — agents kind stages with descriptor exclude suffixes', () => 
     });
   }
 
-  // #6973: claude declares the skip on its agents entries, so the agent set no
-  // longer depends on the deprecated host flag. Stage claude's REAL agents
-  // entries with every real host behavior except the alias.
+  // #6973: claude declares the skip on its agents entries. Stage claude's REAL
+  // agents entries with its real host behaviors.
   for (const scope of ['global', 'local']) {
-    test(`claude's own ${scope} agents entry excludes compact variants without the host flag (#6973)`, (t) => {
+    test(`claude's own ${scope} agents entry excludes compact variants (#6973)`, (t) => {
       const claude = capabilityRegistry.runtimes.claude.runtime;
       const entry = claude.artifactLayout[scope].find((e) => e.kind === 'agents');
       assert.ok(entry, `claude declares a ${scope} agents entry`);
-      const { skipCompactAgents: _alias, ...hostBehaviors } = claude.hostBehaviors;
-      const staged = stageAgents(t, 'claude', entry, hostBehaviors);
+      const staged = stageAgents(t, 'claude', entry, claude.hostBehaviors);
       assert.deepStrictEqual(staged.filter(isCompact), [], 'no compact variant stages for claude');
       assert.deepStrictEqual(staged.filter(isCanonical).sort(), sourceCanonical, 'every canonical agent still stages');
     });

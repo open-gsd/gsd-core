@@ -38,7 +38,6 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 
 const {
-  PROBE_TIMEOUT_MS,
   INSTALL_TIMEOUT_MS,
   FIXTURE_HOOK_TIMEOUT_SECONDS,
 } = require('./helpers/timeouts.cjs');
@@ -160,7 +159,7 @@ describe('install-profiles: MINIMAL_SKILL_ALLOWLIST', () => {
 
 describe('install: --help profile counts match PROFILES (#834)', () => {
   function helpText() {
-    const r = runNode([INSTALL_SCRIPT, '--help'], { env: installerEnv(), timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([INSTALL_SCRIPT, '--help'], { env: installerEnv() });
     throwIfFailed(r, `node ${INSTALL_SCRIPT} --help`);
     return r.stdout;
   }

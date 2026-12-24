@@ -302,7 +302,7 @@ The discuss step in `--auto` mode MUST NOT loop. If CONTEXT.md already exists af
 **If `INTERACTIVE` is set:** Run the standard discuss-phase skill inline (asks interactive questions, waits for user answers). This preserves user input on all design decisions while keeping plan+execute out of the main context:
 
 ```
-Skill(skill="gsd-discuss-phase", args="${PHASE_NUM}")
+Skill(skill="gsd-discuss-phase", args="${PHASE_NUM}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 **If `INTERACTIVE` is NOT set:** Execute the smart_discuss step for this phase (classified grey-area questions).
@@ -318,7 +318,7 @@ GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9.
 PHASE_STATE=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM})
 ```
 
-Check `has_context`. If false → go to handle_blocker: "Discuss for phase ${PHASE_NUM} did not produce CONTEXT.md."
+Check `has_context`. If false → go to handle_blocker: "Discuss for phase ${PHASE_NUM} did not produce CONTEXT.md." If discuss printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), go to handle_blocker with that line instead of executing its plans.
 
 **3a.5. UI Design Contract (Frontend Phases)**
 
@@ -348,7 +348,7 @@ FLATTEN=$(gsd_run query dispatch-should-flatten --raw 2>/dev/null || echo "true"
   Agent(
     description="Plan phase ${PHASE_NUM}: ${PHASE_NAME}",
     run_in_background=true,
-    prompt="Run plan-phase for phase ${PHASE_NUM}: Skill(skill=\"gsd-plan-phase\", args=\"${PHASE_NUM}\")"
+    prompt="Background: no AskUserQuestion. Run plan-phase for phase ${PHASE_NUM}: Skill(skill=\"gsd-plan-phase\", args=\"${PHASE_NUM}${GSD_WS:+ ${GSD_WS}}\")"
   )
   ```
 
@@ -363,7 +363,7 @@ FLATTEN=$(gsd_run query dispatch-should-flatten --raw 2>/dev/null || echo "true"
   - Otherwise (local planning):
 
   ```
-  Skill(skill="gsd-plan-phase", args="${PHASE_NUM}")
+  Skill(skill="gsd-plan-phase", args="${PHASE_NUM}${GSD_WS:+ ${GSD_WS}}")
   ```
 
 **If `INTERACTIVE` is NOT set (default):** Run plan inline.
@@ -375,14 +375,14 @@ If `section_manifest` is `null` or `"converge-loop"` is in its `included` list: 
 If `PLAN_STRATEGY=local`, run the regular planner:
 
 ```
-Skill(skill="gsd-plan-phase", args="${PHASE_NUM}")
+Skill(skill="gsd-plan-phase", args="${PHASE_NUM}${GSD_WS:+ ${GSD_WS}}")
 ```
 
-Verify plan produced output — re-run `init phase-op` and check `has_plans`. If false → go to handle_blocker: "Plan phase ${PHASE_NUM} did not produce any plans."
+Verify plan produced output — re-run `init phase-op` and check `has_plans`. If false → go to handle_blocker: "Plan phase ${PHASE_NUM} did not produce any plans." If plan-phase or its convergence run printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans.
 
 **3c. Execute**
 
-**If `INTERACTIVE` is set:** Wait for the plan agent to complete (if not already) and verify plans exist. Same rule as the plan dispatch above (#1708): run **inline** unless `dispatch-should-flatten` returns `false`. Resolve first:
+**If `INTERACTIVE` is set:** Wait for the plan agent to complete (if not already) and verify plans exist; if it printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans. Same rule as the plan dispatch above (#1708): run **inline** unless `dispatch-should-flatten` returns `false`. Resolve first:
 
 ```bash
 FLATTEN=$(gsd_run query dispatch-should-flatten --raw 2>/dev/null || echo "true")
@@ -394,7 +394,7 @@ FLATTEN=$(gsd_run query dispatch-should-flatten --raw 2>/dev/null || echo "true"
 Agent(
   description="Execute phase ${PHASE_NUM}: ${PHASE_NAME}",
   run_in_background=true,
-  prompt="Run execute-phase for phase ${PHASE_NUM}: Skill(skill=\"gsd-execute-phase\", args=\"${PHASE_NUM} --no-transition\")"
+  prompt="Run execute-phase for phase ${PHASE_NUM}: Skill(skill=\"gsd-execute-phase\", args=\"${PHASE_NUM} --no-transition${GSD_WS:+ ${GSD_WS}}\")"
 )
 ```
 
@@ -403,13 +403,13 @@ Agent(
 - **Otherwise (`FLATTEN` is `true` — run inline):** Run execute **inline** (do NOT background) so worktree isolation and verification run:
 
 ```
-Skill(skill="gsd-execute-phase", args="${PHASE_NUM} --no-transition")
+Skill(skill="gsd-execute-phase", args="${PHASE_NUM} --no-transition${GSD_WS:+ ${GSD_WS}}")
 ```
 
 **If `INTERACTIVE` is NOT set (default):** Run execute inline as before.
 
 ```
-Skill(skill="gsd-execute-phase", args="${PHASE_NUM} --no-transition")
+Skill(skill="gsd-execute-phase", args="${PHASE_NUM} --no-transition${GSD_WS:+ ${GSD_WS}}")
 ```
 
 **3c.5. Code Review and Fix**
@@ -428,12 +428,12 @@ If no active code-review step hook exists: display "Code review skipped (code-re
 For each active code-review step hook, dispatch the skill using the registry-provided stem:
 
 ```
-Skill(skill="gsd-${ref.skill}", args="${PHASE_NUM}")
+Skill(skill="gsd-${ref.skill}", args="${PHASE_NUM}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 Parse status from REVIEW.md frontmatter. If "clean" or "skipped": proceed to 3d. If findings found after the capability-dispatched review, auto-invoke the consolidated fix entry point:
 ```
-Skill(skill="gsd-code-review", args="${PHASE_NUM} --fix --auto")
+Skill(skill="gsd-code-review", args="${PHASE_NUM} --fix --auto${GSD_WS:+ ${GSD_WS}}")
 ```
 
 **Error handling:** If either Skill fails, catch the error, display as non-blocking, and proceed to 3d.
@@ -487,37 +487,7 @@ Score: {N}/{M} must-haves verified
 
 Ask how to proceed: `Run gap closure` / `Continue without fixing` / `Stop autonomous mode`.
 
-On **"Run gap closure"**: one gap-closure attempt:
-
-```
-Skill(skill="gsd-plan-phase", args="${PHASE_NUM} --gaps")
-```
-
-Re-run `init phase-op ${PHASE_NUM}`; if `has_plans` is false, handle_blocker: "Gap closure planning for phase ${PHASE_NUM} did not produce plans."
-
-Re-execute:
-```
-Skill(skill="gsd-execute-phase", args="${PHASE_NUM} --no-transition")
-```
-
-Re-read verification status:
-```bash
-VERIFY_ERROR=""  # reset every loop iteration — a prior phase's refusal must not leak into this one
-VERIFY_STATUS=$(gsd_run query verification.status "${PHASE_DIR}" --pick status) || VERIFY_ERROR=1
-```
-
-If `VERIFY_ERROR` is set: handle_blocker with the error printed above (#5118).
-
-If `passed` or `human_needed`: route normally.
-
-Any status other than `passed`/`human_needed`/`gaps_found`: handle_blocker with the owner's `next_action` (`--pick next_action`).
-
-If still `gaps_found` after this retry, display `Gaps persist after closure attempt.` and ask `Continue anyway` / `Stop autonomous mode`.
-
-On "Continue anyway": record `verification_deferred_gaps` using the table below, display `Phase ${PHASE_NUM} ⏭ verification_deferred_gaps — resume with /gsd:plan-phase ${PHASE_NUM} --gaps`, then handle_blocker: "Verification gaps deferred for phase ${PHASE_NUM}."
-On "Stop autonomous mode": Go to handle_blocker.
-
-This limits gap closure to 1 retry.
+On **"Run gap closure"**: read and execute `gsd-core/workflows/autonomous/steps/gap-closure.md`.
 
 On **"Continue without fixing"**: record an explicit deferred state and stop autonomous mode:
 
@@ -552,7 +522,7 @@ For each entry in `activeHooks` in array order where `kind == "step"` and `ref.s
 - Invoke:
 
 ```
-Skill(skill="gsd-${ref.skill}", args="${PHASE_NUM}")
+Skill(skill="gsd-${ref.skill}", args="${PHASE_NUM}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 (i.e. prepend `gsd-` to `ref.skill` — so `ui-review` → `gsd-ui-review`.)
@@ -661,7 +631,7 @@ Display lifecycle transition banner:
 **5a. Audit**
 
 ```
-Skill(skill="gsd-audit-milestone")
+Skill(skill="gsd-audit-milestone", args="${GSD_WS}")
 ```
 
 After audit completes, detect the result:
@@ -719,7 +689,7 @@ On **"Stop"**: Go to handle_blocker with "User stopped — tech debt to address.
 **5b. Complete Milestone**
 
 ```
-Skill(skill="gsd-complete-milestone", args="${milestone_version}")
+Skill(skill="gsd-complete-milestone", args="${milestone_version}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 After complete-milestone returns, verify it produced output:
@@ -742,7 +712,7 @@ If the archive file does not exist, go to handle_blocker: "Complete milestone di
 **5c. Cleanup**
 
 ```
-Skill(skill="gsd-cleanup")
+Skill(skill="gsd-cleanup", args="${GSD_WS}")
 ```
 
 Cleanup shows its own dry-run and asks for approval internally — an acceptable pause per CTRL-01 (an explicit decision about file deletion).
@@ -813,10 +783,10 @@ When any phase operation fails or a blocker is detected, present 3 options via A
 - [ ] Final completion or stop summary displayed
 - [ ] After all phases complete, lifecycle step is invoked (not manual suggestion)
 - [ ] Lifecycle transition banner displayed before audit
-- [ ] Audit invoked via Skill(skill="gsd-audit-milestone")
+- [ ] Audit invoked via Skill(skill="gsd-audit-milestone", args="${GSD_WS}")
 - [ ] Audit result routing: passed → auto-continue, gaps_found → user decides, tech_debt → user decides
 - [ ] Audit technical failure (no file/no status) routes to handle_blocker
-- [ ] Complete-milestone invoked via Skill() with ${milestone_version} arg
+- [ ] Complete-milestone invoked via Skill() with ${milestone_version} arg, plus ${GSD_WS} when set
 - [ ] Cleanup invoked via Skill() — internal confirmation is acceptable (CTRL-01)
 - [ ] Final completion banner displayed after lifecycle
 - [ ] Progress bar uses phase number / total milestone phases (not position among incomplete), with fallback display when phase numbers exceed total

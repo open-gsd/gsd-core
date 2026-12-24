@@ -12,10 +12,9 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
-const { PROBE_TIMEOUT_MS } = require('./timeouts.cjs');
+const { runHook, requireExited } = require('./process-seam.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..', '..');
 
@@ -35,8 +34,11 @@ function span(relFile, from, through) {
 /**
  * Run `lines` under bash with `gsd_run` stubbed to print `stdout` and return `rc`. `setE` runs them
  * under `set -e`; `preamble` lines (variable seeds) run first; `probe` runs last (read variables).
+ * `timeoutMs` bounds the bash run (the seam's backstop when omitted); a block that fans out to several CLI and
+ * jq spawns passes a larger one.
+ * `env` is the environment the run starts from (a test that runs the real CLI passes `isolatedEnv(...)`).
  */
-function runBash(lines, { stdout, rc }, { setE = true, preamble = [], probe = '' } = {}) {
+function runBash(lines, { stdout, rc }, { setE = true, preamble = [], probe = '', timeoutMs, env = process.env } = {}) {
   // A real `jq` on PATH is used as is. Where there is none (the Tester Image has no jq, and a block that
   // calls it dies with exit 127 before the logic under test runs) `jq` is the subset stub, which knows ONLY
   // the filters the gate handler's blocks use (tests/helpers/jq-subset-stub.cjs). Shadowing a real jq with
@@ -51,18 +53,25 @@ function runBash(lines, { stdout, rc }, { setE = true, preamble = [], probe = ''
     probe,
     '',
   ].join('\n');
-  const r = spawnSync('bash', ['-c', script], {
-    encoding: 'utf8',
-    timeout: PROBE_TIMEOUT_MS,
-    env: {
-      ...process.env,
-      STUB_OUT: stdout,
-      STUB_RC: String(rc),
-      STUB_NODE: process.execPath,
-      STUB_JQ: path.join(__dirname, 'jq-subset-stub.cjs'),
-    },
-  });
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  // Spawned through the process seam (#7179): the caller's `timeoutMs`, else the seam's default backstop
+  // (DEFAULT_TIMEOUT_MS in tests/helpers/process-seam.cjs, which epic #7174 removes), applies, and a child that did not run
+  // to completion (killed by a signal, timed out, never started) throws naming its outcome instead of
+  // returning a null status a caller would read as a pass.
+  const r = requireExited(
+    runHook('-c', [script], {
+      interpreter: 'bash',
+      timeoutMs,
+      env: {
+        ...env,
+        STUB_OUT: stdout,
+        STUB_RC: String(rc),
+        STUB_NODE: process.execPath,
+        STUB_JQ: path.join(__dirname, 'jq-subset-stub.cjs'),
+      },
+    }),
+    'doc-bash-span runBash',
+  );
+  return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };
 }
 
 module.exports = { span, runBash };

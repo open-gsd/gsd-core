@@ -24,7 +24,6 @@ const {
 } = require('../scripts/check-mutation-score-ratchet.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const SCRIPT = path.resolve(__dirname, '..', 'scripts', 'check-mutation-score-ratchet.cjs');
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -199,7 +198,7 @@ describe('check-mutation-score-ratchet CLI: end-to-end fail-then-pass', () => {
       withReportFixture(SYNTHETIC_FLOOR + RATCHET_SLACK + 10, (reportPath) => {
         const result = runNode(
           [SCRIPT, '--module', SYNTHETIC_MODULE, '--report', reportPath, '--matrix', matrixPath],
-          { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS }
+          { cwd: REPO_ROOT }
         );
         assert.notEqual(result.exitCode, 0, `expected nonzero exit; stderr: ${result.stderr}`);
         assert.match(result.stderr, /raise the floor/);
@@ -213,7 +212,7 @@ describe('check-mutation-score-ratchet CLI: end-to-end fail-then-pass', () => {
       withReportFixture(SYNTHETIC_FLOOR + 1, (reportPath) => {
         const result = runNode(
           [SCRIPT, '--module', SYNTHETIC_MODULE, '--report', reportPath, '--matrix', matrixPath],
-          { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS }
+          { cwd: REPO_ROOT }
         );
         assert.equal(result.exitCode, 0, `expected exit 0; stderr: ${result.stderr}`);
         assert.match(result.stdout, /ok mutation-score-ratchet/);
@@ -226,7 +225,7 @@ describe('check-mutation-score-ratchet CLI: end-to-end fail-then-pass', () => {
       withReportFixture(90, (reportPath) => {
         const result = runNode(
           [SCRIPT, '--module', 'does-not-exist', '--report', reportPath, '--matrix', matrixPath],
-          { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS }
+          { cwd: REPO_ROOT }
         );
         assert.notEqual(result.exitCode, 0);
         assert.match(result.stderr, /unknown module/);
@@ -238,7 +237,7 @@ describe('check-mutation-score-ratchet CLI: end-to-end fail-then-pass', () => {
     withMatrixFixture(SYNTHETIC_FLOOR, (matrixPath) => {
       const result = runNode(
         [SCRIPT, '--module', SYNTHETIC_MODULE, '--report', path.join(os.tmpdir(), 'does-not-exist-mutation.json'), '--matrix', matrixPath],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS }
+        { cwd: REPO_ROOT }
       );
       assert.notEqual(result.exitCode, 0);
       assert.match(result.stderr, /report not found/);

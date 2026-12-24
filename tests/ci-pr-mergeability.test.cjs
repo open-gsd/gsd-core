@@ -21,7 +21,6 @@ const fc = require('fast-check');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { captureStringWrites } = require('./helpers/stdio-capture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'ci-pr-mergeability.cjs');
@@ -398,7 +397,6 @@ async function startApiStub(handler) {
 function runCli(env, { outputPath } = {}) {
   return runNode([SCRIPT], {
     cwd: ROOT,
-    timeoutMs: PROBE_TIMEOUT_MS,
     env: {
       ...process.env,
       GITHUB_REPOSITORY: 'open-gsd/gsd-core',
@@ -629,13 +627,13 @@ describe('ci-pr-mergeability: CLI', () => {
   });
 
   test('prints usage', () => {
-    const result = runNode([SCRIPT, '--help'], { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode([SCRIPT, '--help'], { cwd: ROOT });
     assert.equal(result.exitCode, 0);
     assert.ok(/Usage/i.test(result.stdout));
   });
 
   test('rejects an unknown argument', () => {
-    const result = runNode([SCRIPT, '--nope'], { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode([SCRIPT, '--nope'], { cwd: ROOT });
     assert.notEqual(result.exitCode, 0);
     assert.ok(`${result.stdout}${result.stderr}`.includes('--nope'));
   });

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 329,
+  "count": 333,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -10,7 +10,7 @@
     "LEARNING": 1,
     "LIVE-CONFIG": 6,
     "META": 4,
-    "PHASE": 8,
+    "PHASE": 10,
     "PLANNING": 3,
     "PR": 2,
     "PRED": 68,
@@ -19,7 +19,7 @@
     "PROHIB": 10,
     "RELEASE-NOTES": 31,
     "RULESET": 61,
-    "SEAM": 56,
+    "SEAM": 58,
     "SESSION": 9,
     "WAVE": 5,
     "WORKSTREAM": 5,
@@ -124,7 +124,7 @@
     {
       "id": "GSD-RESEARCH.MODULE.research-provider",
       "klass": "GSD-RESEARCH",
-      "value": "single source of truth PROVIDER_WATERFALL (docs Context7->Ref->Jina->websearch; web Exa->Tavily->Perplexity->Brave->Serply->WebRouter->websearch; scrape Firecrawl->Jina); planResearch returns cache-hits+fetch-plan; classifyConfidence stamps HIGH|MEDIUM|LOW by provider AUTHORITY + verification EVIDENCE (HIGH requires code-computed ground-truth corroboration e.g. legitimacyVerdict OK; provider authority alone caps at MEDIUM; SLOP caps at LOW); Firecrawl is scrape-only (not in the docs or web legs)"
+      "value": "single source of truth PROVIDER_WATERFALL (docs Context7->Ref->Jina->websearch; web Exa->Tavily->Perplexity->Brave->Serply->Keenable->WebRouter->websearch; scrape Firecrawl->Jina); planResearch returns cache-hits+fetch-plan; classifyConfidence stamps HIGH|MEDIUM|LOW by provider AUTHORITY + verification EVIDENCE (HIGH requires code-computed ground-truth corroboration e.g. legitimacyVerdict OK; provider authority alone caps at MEDIUM; SLOP caps at LOW); Firecrawl is scrape-only (not in the docs or web legs)"
     },
     {
       "id": "GSD-RESEARCH.MODULE.research-store",
@@ -134,7 +134,7 @@
     {
       "id": "GSD-RESEARCH.PROVIDER.availability",
       "klass": "GSD-RESEARCH",
-      "value": "config flags brave_search/exa_search/firecrawl/tavily_search/ref_search/perplexity/jina/serply_search (env <X>_API_KEY or ~/.gsd/<x>_api_key), webrouter_search (no key; opt-in only); context7/jina/websearch always available; planResearch falls through waterfall to websearch terminal"
+      "value": "config flags brave_search/exa_search/firecrawl/tavily_search/ref_search/perplexity/jina/serply_search/keenable_search (env <X>_API_KEY or ~/.gsd/<x>_api_key), webrouter_search (no key; opt-in only); context7/jina/websearch always available; planResearch falls through waterfall to websearch terminal"
     },
     {
       "id": "LEARNING.prompt-budget.boundary-gap",
@@ -230,6 +230,16 @@
       "id": "PHASE.REQ-LINE.SEAM.selector-identity",
       "klass": "PHASE",
       "value": "citedReqIds is BYTE-IDENTICAL to the pre-extraction expression and is the ONLY thing that reaches the ledger; every rule below adds to warnings[] and NOTHING else — a change that alters what phase.complete MARKS is out of this seam's contract, not a refinement of it"
+    },
+    {
+      "id": "PHASE.RESOLUTION.status",
+      "klass": "PHASE",
+      "value": "implemented (ADR-7241 PR 1 #7252, PR 2 #7253): resolvePhase in phase-locator.cts owns the record; findPhaseInternal, the init phase verbs and find-phase (cmdFindPhase, phase.cts) project from it. The drift lint that keeps it the only owner is PR 3 (#7254)"
+    },
+    {
+      "id": "PHASE.RESOLUTION.term",
+      "klass": "PHASE",
+      "value": "phase resolution: turning one phase reference (3, 03, PROJ-03, 2.7), optionally within a named milestone, into one phase resolution record (matched directory active or archived, ROADMAP entry, foreign-prefix verdict, display name, disk name, slug, or the reason no single directory is named with ambiguity candidates). Distinct from phase-identifier syntax (ADR-2121, phase-id.cts) and milestone-scoped enumeration (listMilestonePhaseDirs, ADR-3180 §7.3)"
     },
     {
       "id": "PLANNING.PATH.PARITY.project-scope",
@@ -1237,16 +1247,6 @@
       "value": "workflow size enforcement (#1074; BYTES not lines per #717; LF-normalized per #683) = differential attribution size ratchet (PRIMARY anti-creep since #2724/ADR-2719 §4: tests/emitted-attribution.test.cjs's real-tree test reports growth in any gsd-core/workflows/*.md with its exact byte delta vs `next`, no committed snapshot, requires an `Emitted-Drift-Ack-Growth:` commit trailer on the PR's own commits (ADR-3942, superseding ADR-2719 §3's fragment model — key is the bare filename, reason follows ` — `)) + loose tier hard caps (outer red lines, NEVER raised on approach: XL<=98304 / LARGE<=61440 / DEFAULT<=40960) + discuss-phase<32000; a file that grew fails the differential guard — add an ack entry naming the file and reason, justify the growth in the PR (or extract LAZILY-loaded content; eager @-imports don't reduce loaded context); crossing a hard cap means EXTRACT, not bump. The prior per-file baseline (tests/workflow-size-baseline.json, `npm run size:baseline`) is REMOVED by #2724. Its new-file cap (ADR-1610 Decision point 3, un-baselined files <=32768, the Codex anchor) is REVIVED inside the differential's size ratchet itself (`NEW_FILE_CAP` in tests/helpers/emitted-diff.cjs) rather than lost: \"not yet baselined\" is exactly \"present in sizeCurrent, absent from sizeBaseline\", a signal the ratchet already computes for its own reasons. NOT ack-able — same as the tier hard caps, the fix is extraction. Narrower than the original: this check cannot see XL/LARGE tiering (tests/workflow-size-budget.test.cjs's classification, invisible to the pure differential module), so a legitimately large NEW file must extract rather than tier in, one release earlier than an existing file would need to — a disclosed, deliberate simplification"
     },
     {
-      "id": "SEAM.bracket-roadmap-normalization.enforced-by",
-      "klass": "SEAM",
-      "value": "test:tests/adr-612-bracket-write-path.test.cjs"
-    },
-    {
-      "id": "SEAM.bracket-roadmap-normalization.owns",
-      "klass": "SEAM",
-      "value": "phase add/add-batch/insert/remove opt into platformWriteSync fenced-structure preservation only after phase_id_convention resolves to bracket; normalizeContent's default retains upstream/next bytes for null, sequential, milestone-prefixed, and every other caller (#4304)"
-    },
-    {
       "id": "SEAM.capability-activation-precedence-owner.enforced-by",
       "klass": "SEAM",
       "value": "test:tests/capability-precedence-parity.test.cjs"
@@ -1357,6 +1357,16 @@
       "value": "bounded, never-throw git repository introspection — base-branch detection, worktree-info detection, phase change-set detection"
     },
     {
+      "id": "SEAM.markdown-write-normalization.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/shell-command-projection-md-normalize.test.cjs"
+    },
+    {
+      "id": "SEAM.markdown-write-normalization.owns",
+      "klass": "SEAM",
+      "value": "every Markdown write through normalizeContent/platformWriteSync publishes the inner lines of a CommonMark fenced block (scanFencedBlocks), a fence opened on a list-item line included (listMarkerOpeners), as given, for every phase_id_convention; there is no opt-in option (#4304, #7119)"
+    },
+    {
       "id": "SEAM.package-identity.enforced-by",
       "klass": "SEAM",
       "value": "test:tests/package-identity.test.cjs"
@@ -1435,6 +1445,16 @@
       "id": "SEAM.phase-remove-window-guard-fences.owns",
       "klass": "SEAM",
       "value": "fencedRoadmapLineNumbers is the shared CommonMark fence exclusion for computeBracketRenumberMapping, bracketPhaseOwnSubphases, bracketOwnedLineOutsideActiveWindow, and updateRoadmapAfterBracketPhaseRemoval; fenced headings, checklists, tables, and references are documentation, never live phase inventory, mutation targets, or outside-window ownership evidence, and an unclosed fence owns through EOF (#4304)"
+    },
+    {
+      "id": "SEAM.phase-resolution.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/phase-locator.resolution.test.cjs"
+    },
+    {
+      "id": "SEAM.phase-resolution.owns",
+      "klass": "SEAM",
+      "value": "resolvePhase(ctx, phase, {convention, context, milestone}) in src/phase-locator.cts is the single owner of phase resolution (ADR-7241 §1-§2): a named milestone is an exact scope (the current milestone's active directory, ROADMAP and own archive, or another milestone's own v<version>-phases archive; ws-* never matches); active wins; ambiguity in the active pool or across archives is refused with candidates; the #2056 foreign-prefix guard; flat and ws-* archives; the ROADMAP fallback (an archived match the current ROADMAP lists is not yet created; resolvePhase only). resolvePhaseDirectory is the same record without the ROADMAP fallback (rules 1-4 and 6): findPhaseInternal is its directory projection (null unless exactly one directory resolves) and find-phase its command projection; the init phase verbs project their payloads from resolvePhase"
     },
     {
       "id": "SEAM.phase-status-owner.enforced-by",

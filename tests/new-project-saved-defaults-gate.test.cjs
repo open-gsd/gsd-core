@@ -15,7 +15,6 @@ const fc = require('fast-check');
 const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'new-project.md');
 const LABELLED = [
@@ -38,7 +37,6 @@ function runGate(defaults) {
     }
     const r = runHook('-c', [`${gateBlock()}\nprintf '\\n@@%s' "$SAVED_PREF_KEYS"`], {
       interpreter: 'bash',
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, GSD_HOME: home },
     });
     assert.equal(r.exitCode, 0, r.stderr);

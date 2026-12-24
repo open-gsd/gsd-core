@@ -20,7 +20,6 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
@@ -338,7 +337,6 @@ function runStep({ runDir, hooksOutput, fakeStatus = '0', prompt = '# Cross-AI P
   const res = runHook(scriptPath, [], {
     interpreter: 'bash',
     env: { ...process.env, RUN_DIR: runDir, FAKE_STATUS: fakeStatus },
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
   // Same fields the assertions below read; `status` is the child's exit code.
   const r = { status: res.exitCode, stdout: res.stdout, stderr: res.stderr };

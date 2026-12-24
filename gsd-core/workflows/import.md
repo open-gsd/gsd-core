@@ -195,13 +195,15 @@ If the directory does not exist, create it:
 mkdir -p "${expected_phase_dir}"
 ```
 
-Set `phase_dir="${expected_phase_dir}"` for use in subsequent steps.
+Set `phase_dir="${expected_phase_dir}"` and bind `PHASE` to the imported plan’s phase number. Preserve the normalized `GSD_WS` from the phase lookup for validation and commit.
 
 Write the PLAN.md file to the target directory.
 
 </step>
 
 <step name="plan_validate">
+
+Run the installed `plan-phase/steps/threat-id-check.md` § After planning with this import’s `PHASE` and `GSD_WS`. Stop if the scan fails.
 
 Delegate validation to gsd-plan-checker:
 
@@ -223,7 +225,7 @@ CHECKER_MODEL=$(gsd_run query resolve-model gsd-plan-checker --raw)
 Agent({
   subagent_type: "gsd-plan-checker",
   model: "{CHECKER_MODEL}",
-  prompt: "Validate: ${phase_dir}/{plan}-PLAN.md — check frontmatter completeness, task structure, and GSD conventions. Report any issues."
+  prompt: "Validate: ${phase_dir}/{plan}-PLAN.md — check frontmatter completeness, task structure, and GSD conventions. Phase: {PHASE}. Workstream option: {GSD_WS} (assign `GSD_WS=\"\"` for root). Fresh <threat_id_issues>{THREAT_ID_ISSUES}</threat_id_issues>. Report any issues."
 })
 ```
 
@@ -232,6 +234,7 @@ Agent({
 Handle the checker return by severity, never by the sentinel alone: count BLOCKER + WARNING entries in the YAML issues block; an entry whose severity is missing or unrecognized counts as a BLOCKER (fail closed). A `## VERIFICATION PASSED` return that lists an entry whose severity is BLOCKER or WARNING, in the YAML issues block or listed in prose (a mention such as "no warnings" or a zero count is not an entry) is counted as `## ISSUES FOUND`, the prose entries counted as BLOCKER/WARNING entries (#5578). If the return is `## VERIFICATION PASSED` with no such entry, or the count is zero — every entry is explicitly INFO — display `ℹ advisory — {dimension}: {description}` per INFO entry and treat the plan as imported; INFO is advisory and never blocks an import (#3724). Otherwise:
 - Display the blocking issues to the user
 - Ask the user to resolve issues before the plan is considered imported
+- A `research_resolution` (Dimension 11) blocker clears only on a user ruling the checker can read: ask each question it names, record each answer as the next `- **D-NN:** <ruling>` under `${phase_dir}`'s CONTEXT.md `<decisions>`, outside Claude's Discretion, as `gsd-core/references/revision-loop.md`'s Resolve step does, cite it on that question in the phase's RESEARCH.md as `RESOLVED (D-NN): <ruling>` (Dimension 11 reads the citation there), and commit both files at once, at the `context_path` and `research_path` a fresh `gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "{NN}"` returns (either file may be unnumbered): `gsd_run query commit "docs({NN}): record research rulings" --files "$context_path" "$research_path"`. With no CONTEXT.md, the user runs `/gsd:discuss-phase {NN} ${GSD_WS}` first. Then re-run this step
 - Do not delete the written file — the user can fix and re-validate manually
 
 If the checker returns clean:
@@ -247,8 +250,26 @@ Update `{planning_root}/ROADMAP.md` to reflect the new plan:
 
 Update `{planning_root}/STATE.md` if appropriate (e.g., increment total plan count).
 
+Before committing, run the scoped scan and commit in a single shell call with `PHASE`, the normalized `GSD_WS`, and `gsd_run` bound. On failure or collision, stop and leave the file available for correction.
+
 Commit the imported plan and updated files:
 ```bash
+if [[ -z "${GSD_WS+x}" ]]; then
+  echo "BLOCKED: threat-ID scan needs explicit workstream scope" >&2
+  exit 1
+fi
+GSD_WS="${GSD_WS:-}"
+if [[ -z "${PHASE:-}" ]]; then
+  echo "BLOCKED: threat-ID scan needs a phase" >&2
+  exit 1
+fi
+THREAT_SCAN=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || { echo "BLOCKED: threat-ID scan failed" >&2; exit 1; }
+if [[ "$THREAT_SCAN" == @file:* ]]; then THREAT_SCAN=$(cat "${THREAT_SCAN#@file:}") || { echo "BLOCKED: cannot read threat-ID scan payload" >&2; exit 1; }; fi
+THREAT_ID_ISSUES=$(THREAT_SCAN="$THREAT_SCAN" node -e 'const j=JSON.parse(process.env.THREAT_SCAN);if(j.phase_found===false)throw new Error("threat-ID scan phase not found");if(j.phase_found!==true||!Array.isArray(j.threat_id_duplicates)||j.threat_id_duplicate_count!==j.threat_id_duplicates.length)throw new Error("invalid threat-ID scan");const issues=j.threat_id_duplicates.map(d=>{if(typeof d.id!=="string"||!Array.isArray(d.plans)||d.plans.length<2)throw new Error("invalid duplicate claim");return {plan:d.plans.join(", "),dimension:"threat_id_uniqueness",severity:"blocker",required_property:"A numbered threat ID is claimed by at most one live plan in the phase.",description:d.id+" claimed by "+d.plans.join(", "),fix_hint:"Assign the colliding row a new phase threat ID and update its references."}});process.stdout.write(JSON.stringify(issues))') || { echo "BLOCKED: cannot validate threat-ID scan" >&2; exit 1; }
+if [[ "${THREAT_ID_ISSUES:-}" != "[]" ]]; then
+  printf 'BLOCKED: imported plan threat-ID scan did not clear: %s\n' "${THREAT_ID_ISSUES:-missing scan}" >&2
+  exit 1
+fi
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 gsd_run query commit "docs({phase}): import plan from {basename FILEPATH}" --files "${PLANNING_ROOT}/phases/{phase}/{plan}-PLAN.md" "${PLANNING_ROOT}/ROADMAP.md"

@@ -16,7 +16,7 @@ const fc = require('fast-check');
 const { createTempProject, cleanup, runGsdTools, delay } = require('./helpers.cjs');
 const { runGit, runHook: seamRunHook } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const {
   graphifyStatus,
@@ -321,7 +321,7 @@ describe('auto-update', () => {
         // Original ran with stdio: 'ignore' — the seam always captures
         // stdout/stderr instead, but only `probe.exitCode` is read below;
         // the captured output is simply unread.
-        const probe = seamRunHook('-0', [String(pid)], { interpreter: 'kill', timeoutMs: PROBE_TIMEOUT_MS });
+        const probe = seamRunHook('-0', [String(pid)], { interpreter: 'kill' });
         if (probe.exitCode !== 0) break; // PID dead → safe to clean up
       } catch {
         break; // PID dead → safe to clean up

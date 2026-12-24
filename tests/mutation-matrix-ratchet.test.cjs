@@ -27,7 +27,6 @@ const fs = require('node:fs');
 const fc = require('fast-check');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 const MATRIX_SCRIPT = path.resolve(__dirname, '../scripts/mutation-matrix.cjs');
@@ -134,7 +133,6 @@ describe('mutation-matrix ratchet: matrix JSON output includes minScore', () => 
       {
         input: stdinLines + '\n',
         cwd: path.resolve(__dirname, '..'),
-        timeoutMs: PROBE_TIMEOUT_MS,
       }
     );
     throwIfFailed(spawnResult, `node ${MATRIX_SCRIPT}`);
@@ -504,7 +502,6 @@ describe('mutation matrix: isolation field removed (#3915)', () => {
       {
         input: stdinLines + '\n',
         cwd: REPO_ROOT,
-        timeoutMs: PROBE_TIMEOUT_MS,
       }
     );
     throwIfFailed(spawnResult, `node ${MATRIX_SCRIPT}`);

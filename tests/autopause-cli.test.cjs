@@ -11,11 +11,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const HOOK = path.join(__dirname, '..', 'hooks', 'gsd-pause-hook.js');
 const cli = require('../hooks/lib/autopause-cli.js');
@@ -254,6 +253,14 @@ describe('logs', () => {
     assert.equal(entry.host_pid, 9);
   });
 
+  test('C17 the resume record shows why a handoff removal was not committed (#7164)', () => {
+    const w = world();
+    write(path.join(w.stateDir, 'resumed.9.json'), { host_pid: 9, commit: 'skipped', commit_reason: 'skipped_commit_docs_false' });
+    const [entry] = w.go('logs').out.entries;
+    assert.equal(entry.commit, 'skipped');
+    assert.equal(entry.commit_reason, 'skipped_commit_docs_false');
+  });
+
   function seed(w, count) {
     for (let i = 0; i < count; i += 1) {
       const file = path.join(w.stateDir, `resumed.${1000 + i}.json`);
@@ -284,11 +291,9 @@ describe('logs', () => {
 });
 
 describe('the real script', () => {
-  const spawnHook = (cwd, home, args, input) => spawnSync(process.execPath, [HOOK, ...args], {
+  const spawnHook = (cwd, home, args, input) => runHook(HOOK, args, {
     cwd,
     input,
-    encoding: 'utf8',
-    timeout: PROBE_TIMEOUT_MS,
     env: isolatedEnv({ home, override: { GSD_HOME: home } }),
   });
 
@@ -296,7 +301,7 @@ describe('the real script', () => {
     const cwd = tmp();
     const home = tmp();
     const r = spawnHook(cwd, home, ['arm', 'request-now'], '');
-    assert.equal(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     assert.equal(JSON.parse(r.stdout).autopause, 'off');
     assert.equal(fs.existsSync(path.join(cwd, '.planning', 'autopause')), false);
   });
@@ -305,7 +310,7 @@ describe('the real script', () => {
     const cwd = tmp();
     const home = tmp();
     const r = spawnHook(cwd, home, [], JSON.stringify({ session_id: 's1', cwd, hook_event_name: 'Stop' }));
-    assert.equal(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     assert.equal(r.stdout, '');
   });
 });

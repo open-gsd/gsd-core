@@ -302,7 +302,7 @@ const os = require('node:os');
 const { cleanup } = require('./helpers.cjs');
 const { runNode, runHook } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const HELPER_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'ui-safety-gate.cjs');
 const PLAN_PHASE_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'plan-phase.md');
@@ -341,7 +341,7 @@ function hasUiGate(text) {
  * Returns the spawnSync result object.
  */
 function spawnGate(input) {
-  const result = runNode([HELPER_PATH], { input, timeoutMs: PROBE_TIMEOUT_MS });
+  const result = runNode([HELPER_PATH], { input });
   return toLegacyResult(result);
 }
 
@@ -481,7 +481,6 @@ describe('gsd-core/bin/lib/ui-safety-gate.cjs CLI — NO_INPUT / UNAVAILABLE (AD
     return runNode([GSD_CORE_HELPER_PATH], {
       input,
       env: { ...process.env, ...extraEnv },
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
   }
 
@@ -532,7 +531,7 @@ describe('gsd-core/bin/lib/ui-safety-gate.cjs CLI — NO_INPUT / UNAVAILABLE (AD
   });
 
   test('a stdin read error exits UNAVAILABLE (injected via monkeypatched process.stdin, not chmod)', () => {
-    const result = runNode(['-r', INJECT_STDIN_ERROR, GSD_CORE_HELPER_PATH], { timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode(['-r', INJECT_STDIN_ERROR, GSD_CORE_HELPER_PATH]);
     assert.strictEqual(
       result.exitCode, exitCodeFor('UNAVAILABLE'),
       `stdin read error must exit UNAVAILABLE (${exitCodeFor('UNAVAILABLE')}); got ${result.exitCode}. stderr: ${result.stderr}`,
@@ -549,7 +548,6 @@ describe('gsd-core/bin/lib/ui-safety-gate.cjs CLI — NO_INPUT / UNAVAILABLE (AD
 
       const errResult = runNode(['-r', INJECT_STDIN_ERROR, GSD_CORE_HELPER_PATH], {
         env: { ...process.env, GSD_EXIT_CONTRACT: version },
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.strictEqual(
         errResult.exitCode, exitCodeFor('UNAVAILABLE'),

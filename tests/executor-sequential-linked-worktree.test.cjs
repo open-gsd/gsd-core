@@ -26,7 +26,6 @@ const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
@@ -72,7 +71,7 @@ function runStep0(t, { branch, sequential, linkedWorktree = true, protectedBranc
     asExecutorWouldRun(sequential),
     'printf "GUARD_PASSED\\n"',
   ].join('\n'), { mode: 0o755 });
-  const r = runHook(script, [], { interpreter: 'bash', cwd: dir, timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook(script, [], { interpreter: 'bash', cwd: dir });
   // A timeout or spawn failure must not read as a bare exit-status mismatch (status null) in the callers.
   assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
   return toLegacyResult(r);

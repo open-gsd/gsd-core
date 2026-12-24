@@ -23,7 +23,7 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { runHook, requireExited, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { planSubjectPattern } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
@@ -32,7 +32,19 @@ const COMPLETION_RECONCILIATION = path.join(__dirname, '..', 'gsd-core', 'workfl
   'execute-phase', 'steps', 'completion-reconciliation.md');
 const TDD_REF = path.join(__dirname, '..', 'gsd-core', 'references', 'tdd.md');
 
-const TIMEOUT = 5000;
+// #7224: every bash run goes through the process seam: on win32 `bash` resolves to Git for Windows'
+// bash (#5082), the seam's backstop is the only bound (no per-file wall-clock bound), and a run
+// that did not complete (killed, never started, or past the backstop) throws naming its outcome.
+// LC_ALL=C keeps bash's own messages in English, so a stderr assertion holds under any host locale.
+// The script goes on stdin (`bash -s`), never argv: on win32 Git Bash rebuilds argv from the
+// command line and collapses `\\` inside a quoted argument to `\`, so the snippet's `\\.` reached
+// bash as `\.` and printed `1.1` instead of `1\.1` (merge-queue run 49710534811).
+function runBash(script, label) {
+  return requireExited(
+    runHook('-s', [], { interpreter: 'bash', input: script, env: { ...process.env, LC_ALL: 'C' } }),
+    label,
+  );
+}
 
 // The fixed transformation, parameterized by (source variable, target prefix) — this
 // is a byte-for-byte copy of what ships at all 4 sites:
@@ -49,7 +61,9 @@ function fixedSnippet(sourceVar, prefix, indent = '') {
 
 function runFixed(phaseNumberValue) {
   const script = `PHASE_NUMBER="${phaseNumberValue}"\n${fixedSnippet('PHASE_NUMBER', 'PHASE')}\necho "$PHASE_N"`;
-  return execFileSync('bash', [], { input: script, encoding: 'utf8', timeout: TIMEOUT }).trim();
+  const r = runBash(script, `runFixed(${phaseNumberValue})`);
+  assertSeamExit(assert, r, 0, `fixed snippet on ${phaseNumberValue}`);
+  return r.stdout.trim();
 }
 
 describe('#4619 — execute-phase decimal/N-segment phase-number arithmetic', () => {
@@ -75,9 +89,9 @@ describe('#4619 — execute-phase decimal/N-segment phase-number arithmetic', ()
   });
 
   test('failing-first: the OLD $((10#...)) form is a hard shell syntax error on a decimal phase number', () => {
-    assert.throws(() => {
-      execFileSync('bash', ['-c', 'echo $((10#01.1))'], { encoding: 'utf8', timeout: TIMEOUT });
-    }, /syntax error|status/);
+    const r = runBash('echo $((10#01.1))', 'old $((10#...)) form');
+    assert.notEqual(r.exitCode, 0, `the old form must fail; got exit 0 with stdout ${JSON.stringify(r.stdout)}`);
+    assert.match(r.stderr, /syntax error/);
   });
 
   test('the NEW form succeeds on the exact same input that hard-errors the OLD form', () => {
@@ -85,25 +99,20 @@ describe('#4619 — execute-phase decimal/N-segment phase-number arithmetic', ()
   });
 
   // Run every (subject, expected) case for one regex in a SINGLE bash subprocess
-  // instead of one execFileSync per case. This repo's own timeout-vs-cost rule
-  // (never widen a timeout to paper over the real cost) applies here: the
-  // real cost was N real process forks per test, which is what made this test
-  // flaky under a loaded CI runner (each case's spawn+pipe competing for the
-  // same fork/exec budget as every other subprocess-heavy test running
-  // concurrently in the same chunk) -- observed as one case's execFileSync
-  // landing almost exactly on TIMEOUT (5054ms vs the file's 5000ms constant)
-  // while sibling cases ran in single-digit milliseconds, on a run where no
-  // case's grep logic was actually wrong (verified independently against real
-  // macOS bash 3.2 + BSD grep). One spawn evaluating all cases removes every
-  // opportunity for cross-test contention to land on any ONE case's timeout,
-  // without touching TIMEOUT itself.
+  // instead of one spawn per case: N process forks per test is real cost under a
+  // loaded CI runner, where every subprocess-heavy test in the chunk competes for
+  // the same fork/exec budget. The spawn carries no wall-clock bound of its own
+  // (#7224): a 5000ms per-file bound failed correct cases on Windows (5054ms,
+  // then 6262ms on job 151109875260) while the grep logic was right.
   function matchAll(re, cases) {
     const script = cases
       .map(([subject], i) => `echo ${JSON.stringify(subject)} | grep -qE ${JSON.stringify(re)} && echo ${i}:1 || echo ${i}:0`)
       .join('\n');
-    const output = execFileSync('bash', [], { input: script, encoding: 'utf8', timeout: TIMEOUT });
+    const r = runBash(script, `matchAll ${re}`);
+    assertSeamExit(assert, r, 0, `matchAll ${re}`);
+    const output = r.stdout;
     const results = new Array(cases.length).fill(null);
-    for (const line of output.trim().split('\n')) {
+    for (const line of splitLines(output.trim())) {
       const [idx, flag] = line.split(':');
       results[Number(idx)] = flag === '1';
     }
@@ -125,7 +134,7 @@ describe('#4619 — execute-phase decimal/N-segment phase-number arithmetic', ()
     const results = matchAll(re, cases);
     cases.forEach(([subject, expected], i) => {
       assert.equal(results[i], expected, `expected ${subject} match=${expected} against ${re}`);
-});
+    });
   });
 
   test('the resulting anchored ERE matches a plain padded-integer phase and rejects near-miss scopes', () => {
@@ -141,7 +150,7 @@ describe('#4619 — execute-phase decimal/N-segment phase-number arithmetic', ()
     const results = matchAll(re, cases);
     cases.forEach(([subject, expected], i) => {
       assert.equal(results[i], expected, `expected ${subject} match=${expected} against ${re}`);
-});
+    });
   });
 
   describe('source parity — the one remaining shell site carries the fixed logic; the workflow sites ask the resolver (#5164)', () => {

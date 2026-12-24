@@ -12,10 +12,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const MONITOR = path.join(__dirname, '..', 'hooks', 'gsd-context-monitor.js');
 const { buildMessage } = require(MONITOR);
@@ -121,14 +120,12 @@ describe('the real script reads the autopause configuration', () => {
       remaining_percentage: remaining,
       timestamp: Math.floor(Date.now() / 1000),
     }));
-    const r = spawnSync(process.execPath, [MONITOR], {
+    const r = runHook(MONITOR, [], {
       cwd,
       input: JSON.stringify({ session_id: sid, cwd, hook_event_name: 'PostToolUse' }),
-      encoding: 'utf8',
-      timeout: PROBE_TIMEOUT_MS,
       env: isolatedEnv({ home, override: { TMPDIR: tmpdir, TEMP: tmpdir, TMP: tmpdir, GSD_HOME: home } }),
     });
-    assert.equal(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     return r.stdout === '' ? null : JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
   }
 

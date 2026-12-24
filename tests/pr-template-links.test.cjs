@@ -81,8 +81,11 @@ describe('PR template links (#5427)', () => {
     ]);
   });
 
-  test('ignores links inside code', () => {
-    assert.deepEqual(check('`[a](x.md)`\n\n```\n[b](y.md)\n```\n'), []);
+  test('reports a link in a code span and in a fence (#7217)', () => {
+    assert.deepEqual(
+      kinds('`[a](x.md)`\n\n```\n[b](y.md)\n```\n'),
+      [['relative', 'x.md'], ['relative', 'y.md']],
+    );
   });
 
   test('flags a relative link in every form a PR body renders', () => {
@@ -99,8 +102,8 @@ describe('PR template links (#5427)', () => {
     }
   });
 
-  test('ignores links in HTML comments and quoted fences', () => {
-    assert.deepEqual(check('<!-- [a](x.md)\n[b](y.md) -->\n\n> ```\n> [c](z.md)\n> ```\n'), []);
+  test('ignores links in HTML comments, and reports a link in a quoted fence (#7217)', () => {
+    assert.deepEqual(kinds('<!-- [a](x.md)\n[b](y.md) -->\n\n> ```\n> [c](z.md)\n> ```\n'), [['relative', 'z.md']]);
   });
 
   test('boundary: ref matches up to 255 characters, anchor up to the destination cap', () => {
@@ -123,6 +126,248 @@ describe('PR template links (#5427)', () => {
     const comment = (n) => `<!--${'[a](x.md)'.padEnd(n, ' ')}-->`;
     for (const n of [65535, 65536]) assert.deepEqual(check(comment(n)), []);
     assert.deepEqual(kinds(comment(65537)), [['relative', 'x.md']]);
+  });
+
+  // The guard hides only a comment that opens a line, while no earlier line holds `<` or may open a fence.
+  // Each expected value below was rendered with `gh api markdown -f mode=gfm` on 2026-12-16 UTC (#7217).
+  test('a comment separates the text on either side of it (#7217)', () => {
+    assert.deepEqual(check('[a]<!-- -->(x.md)'), []);
+  });
+
+  test('a link next to a mid-line comment is reported as GitHub renders it (#7217)', () => {
+    const z = [['relative', 'z.md']];
+    for (const [md, expected] of [
+      ['x <!--> [c](z.md) -->', z],
+      ['x <!---> [c](z.md) -->', z],
+      ['x <!-- [c](z.md) --->', z],
+      ['x <!-- a\n# [c](z.md)\n-->', z],
+      ['x <!-- a\n\n[c](z.md)\n\n-->', z],
+      ['x <!-- a\r\n\r\n[c](z.md)\r\n\r\n-->', z],
+      ['x <!<!---->-- [b](y.md) --> z', [['relative', 'y.md']]],
+      ['<!-- a --->\n[c](z.md)\n<!-- b -->', z],
+      ['<!-- a\n\n[c](z.md)\n\n-->', []],
+      ['   <!-- [c](z.md) -->', []],
+    ]) {
+      assert.deepEqual(kinds(md), expected, JSON.stringify(md));
+    }
+  });
+
+  test('boundary: a comment that opens a line and ends at --!> is hidden up to 65536 characters (#7217)', () => {
+    const comment = (n) => `<!--${'[a](x.md)'.padEnd(n, ' ')}--!>`;
+    for (const n of [65535, 65536]) assert.deepEqual(check(comment(n)), []);
+    assert.deepEqual(kinds(comment(65537)), [['relative', 'x.md']]);
+  });
+
+  test('property: a comment that opens a line hides up to its end, and a mid-line comment hides nothing (#7217)', () => {
+    const body = fc.stringMatching(/^[a-z <>![\]-]{0,24}$/)
+      .filter((b) => !/^-?>/.test(b) && !b.includes('-->') && !b.includes('--!>') && !b.endsWith('-'));
+    fc.assert(fc.property(body, body, relativeDest, (text, tail, relative) => {
+      assert.deepEqual(kinds(`[a]<!--${text}-->(${relative})`), []);
+      assert.deepEqual(kinds(`x <!--${text}--> [r](${relative})`), [['relative', relative]]);
+      assert.deepEqual(kinds(`x <!--${text} [r](${relative}) -->`), [['relative', relative]]);
+      assert.deepEqual(kinds(`<!--${text} [r](${relative}) ${tail}-->`), []);
+      assert.deepEqual(kinds(`<!--${text}-->\n[r](${relative})`), [['relative', relative]]);
+    }), FC);
+  });
+
+  // Rows where the guard reports exactly the links GitHub renders (`gh api markdown -f mode=gfm`, 2026-12-16 UTC).
+  test('reports exactly the links GitHub renders around comments, code and blocks (#7217)', () => {
+    const z = [['relative', 'z.md']];
+    for (const [md, expected] of [
+      ['x <!-- a\n> [c](z.md)\n-->', z],
+      ['- x\n\n  <!-- a\n\n[c](z.md)\n\n-->', []],
+      ['- x\n\n  <!-- a\n\n  [c](z.md)\n\n  -->', []],
+      ['- x <!-- a\n- [c](z.md) -->', z],
+      ['x\n    <!-- a --> [c](z.md)', z],
+      ['<!---> a\n[c](z.md)\n-->', z],
+      ['   <!-- a\n\n[c](z.md)\n\n-->', []],
+      ['<!-- a\r\n\r\n[c](z.md)\r\n\r\n-->', []],
+      ['x\n2. <!-- a --> [c](z.md)', z],
+      ['x \\<!-- [c](z.md) -->', z],
+      ['x <span title="<!--"> [c](z.md) -->', z],
+      ['x `<!--` [c](z.md) -->', z],
+      ['x <!-- `a --> [c](z.md) `', z],
+      ['x `a\n<!--` [c](z.md) -->', []],
+      ['[a](x<!--y) [c](z.md) -->', [['relative', 'x<!--y'], ['relative', 'z.md']]],
+      ['[a](y.md "<!--") [c](z.md) -->', [['relative', 'y.md'], ['relative', 'z.md']]],
+      ['x <!-- a ---> b --> [c](z.md)', z],
+      ['<!-- a\n```\n-->\n[c](z.md)', z],
+      ['```\n<!-- a\n```\n[c](z.md)\n-->', z],
+      ['x <!-- a\n| b |\n|---|\n[c](z.md) -->', z],
+      ['| <!-- a | [c](z.md) --> |\n|---|---|', z],
+      ['x <!-- a\n===\n[c](z.md) -->', z],
+      ['x <!-- a\n# [c](z.md) -->', z],
+      ['x <!-- a\n* [c](z.md) -->', z],
+      ['``` a`b\n[c](z.md)', z],
+      ['> ```\n[c](z.md)', z],
+      ['> ```\n> x\n[c](z.md)\n> ```', z],
+      ['> > ```\n> [c](z.md)', z],
+      ['- a\n  ```\n  x\n[c](z.md)', z],
+      ['- a\n  ```\n  x <!-- y\nz [c](z.md) -->', z],
+      ['- a\n  ```\n  x `y\nz [c](z.md) `', z],
+      ['    x <!-- a\n[c](z.md) -->', z],
+      ['    x `a\n[c](z.md) `', z],
+      ['| a |\n|---|\n<!-- y\n[t](r1.md) -->\n[u](r2.md)', [['relative', 'r2.md']]],
+      ['<!-- a\r[t](r1.md)\r-->\r[u](r2.md)', [['relative', 'r2.md']]],
+      ['x\n<!-- a\n[t](r1.md)\n-->', []],
+      ['- a\n<!-- b\n[t](r1.md)\n-->', []],
+    ]) {
+      assert.deepEqual(kinds(md), expected, JSON.stringify(md));
+    }
+  });
+
+  // Rows where GitHub hides at least one link the guard reports: a comment that does not open a line, a code
+  // span, a fence, or anything after a line holding `<` or a possible fence. The guard never hides a link
+  // GitHub renders, so it may only report more.
+  test('where the grammar is unsure, the guard reports a link rather than hide it (#7217)', () => {
+    const z = [['relative', 'z.md']];
+    for (const [md, expected] of [
+      ['> x <!-- a\n[c](z.md) -->', z],
+      ['x <!-- a\n    - b [c](z.md) -->', z],
+      ['x <!-- a\n2. b [c](z.md) -->', z],
+      ['x <!-- a\n    ===\n[c](z.md) -->', z],
+      ['x <!-- a\n<div>\n[c](z.md) -->', z],
+      ['x <!-- a\n<span> [c](z.md) -->', z],
+      ['x <!-- a\n[r]: y.md\n[c](z.md) -->', [['relative', 'z.md'], ['relative', 'y.md']]],
+      ['1. x\n2. <!-- a --> [c](z.md)', z],
+      ['  ```\nx\n[c](z.md)\n```', z],
+      ['<div><!-- a\n\n[c](z.md)\n\n--></div>', z],
+      ['    x [c](z.md)', z],
+      ['x <!-- a\n```\n[c](z.md)\n```\n-->', z],
+      ['```\n> [c](z.md)\n```', z],
+      ['- a\n\n  ```\n\n  [c](z.md)\n  ```', z],
+      ['- ```\n  [a](a.md)\n  ```\n  [b](b.md)', [['relative', 'a.md'], ['relative', 'b.md']]],
+      [' ```\n[a](a.md)\n```\n[b](b.md)', [['relative', 'a.md'], ['relative', 'b.md']]],
+      ['```\nx\n```\n<!-- [c](z.md) -->', z],
+      ['x <!-- a\n    [b](b.md) -->', [['relative', 'b.md']]],
+      ['x <!-- a -- [c](z.md) -->', z],
+      ['x <!-- a -- [b](y.md) --> [c](z.md)', [['relative', 'y.md'], ['relative', 'z.md']]],
+      ['> <!-- a\n\n[c](z.md)\n\n-->', z],
+      ['> <!-- a\n[c](z.md)\n-->', z],
+      ['> x <!-- a\n> [c](z.md)\n> -->', z],
+      ['x <!-- a\n[c](z.md)\n-->', z],
+      ['x <!-- a\r\n[c](z.md)\r\n-->', z],
+      ['- x <!-- a\n  [c](z.md)\n  -->', z],
+      ['- <!-- a\n[c](z.md)\n-->', z],
+      ['x\n  <!-- a --> [c](z.md)', z],
+      ['<!-- a --> [c](z.md)', z],
+      ['<!--> [c](z.md) -->', z],
+      ['<div>\n<!-- a\n\n[c](z.md)\n\n-->', z],
+      ['x\n1. <!-- a --> [c](z.md)', z],
+      ['x $<!--$ [c](z.md) -->', z],
+      ['x <!-- a ---> [c](z.md) -->', z],
+      ['<!-- a --!> <a href="r1.md">x</a> -->\n[u](r2.md)', [['relative', 'r2.md'], ['relative', 'r1.md']]],
+      ['<!-- a --> <a href="r1.md">x</a>', [['relative', 'r1.md']]],
+      ['<? a\n<!-- ?>\n[t](r1.md)\n-->[t](r2.md)', [['relative', 'r1.md'], ['relative', 'r2.md']]],
+      ['<http://a/`> [t](r1.md) `', [['relative', 'r1.md']]],
+      ['[a](b(<!--)) [t](r1.md) -->', [['relative', 'b(<!--'], ['relative', 'r1.md']]],
+      [`${'- '.repeat(17)}\`\`\`\n<!-- a\n\`\`\`\n[c](z.md)\n-->`, z],
+      ['x ``` y\n<!-- a [c](z.md) -->', z],
+      ['x ~~~ y\n<!-- a [c](z.md) -->', z],
+    ]) {
+      assert.deepEqual(kinds(md), expected, JSON.stringify(md));
+    }
+  });
+
+  // Every relative link GitHub renders for each input (`gh api markdown -f mode=gfm`, 2026-12-16 UTC) is among
+  // the expected values; the guard may report more, as it reads every form a link can take (#7217).
+  test('reads a link in every form GitHub renders it (#7217)', () => {
+    const r1 = [['relative', 'r1.md']];
+    for (const [md, expected] of [
+      ['- [r]: r1.md\n\n[r]', r1],
+      ['1. [r]: r1.md\n\n[r]', r1],
+      ['> - [r]: r1.md\n\n> [r]', r1],
+      ['- a\n\n    [r]: r1.md\n\n  [r]', r1],
+      ['> [r]:\n> r1.md\n\n[r]', r1],
+      ['<a title="a>b" href="r1.md">x</a>', r1],
+      ["<a title='a>b' href='r1.md'>x</a>", r1],
+      ['<a title="a<b" href="r1.md">x</a>', r1],
+      ['<a/href="r1.md">x</a>', r1],
+      [`<a title="${'x'.repeat(2100)}" href="r1.md">x</a>`, r1],
+      [
+        '<picture><source srcset="r1.md 2x, r2.md 1x"><img src="r3.md"></picture>',
+        [['relative', 'r1.md'], ['relative', 'r2.md'], ['relative', 'r3.md']],
+      ],
+      ['<img srcset="r4.md, r5.md 2x" src="r6.md">', [['relative', 'r4.md'], ['relative', 'r5.md'], ['relative', 'r6.md']]],
+      ['x href=r7.md y', [['relative', 'r7.md']]],
+      ['[a\nb]: r1.md\n\n[x][a b]', r1],
+      ['[a\\]b]: r1.md\n\n[x][a\\]b]', r1],
+      ['> [a\n> b]: r1.md\n\n[x][a b]', r1],
+      ['[r]:\r\nr1.md\r\n\r\n[x][r]', r1],
+      ['[r]:\rr1.md\r\r[x][r]', r1],
+      ['[r]:\u000br1.md\n\n[x][r]', r1],
+      ['[r]: r1.md\n\n[x][r]', r1],
+      ['[r]:\fr1.md\n\n[x][r]', r1],
+      ['<blockquote cite=r1.md>x</blockquote>', r1],
+      ['<q cite="r1.md">x</q>', r1],
+      ['<del cite="r1.md">x</del>', r1],
+      ['<a href=\fr1.md>x</a>', r1],
+      ['<a href=\r\n"r1.md">x</a>', r1],
+      ['<a HREF = "r1.md">x</a>', r1],
+      ['> [a](\n> r1.md)', r1],
+      ['[a](\r\nr1.md)', r1],
+      ['<img srcset="data:image/png;base64,AAA 1x, r1.md 2x">', r1],
+      ['<img srcset="r1.md,, r2.md 2x">', [['relative', 'r1.md'], ['relative', 'r2.md']]],
+      ['<img srcset="r1.md (a,b) 2x, r2.md">', [['relative', 'r1.md'], ['relative', 'r2.md']]],
+      ['[^a]: r1.md\n\n[x][^a] y[^a]', []],
+      ['[^a b]: r1.md\n\n[x][^a b]', r1],
+      ['[^a\tb]: r1.md\n\n[x][^a\tb]', r1],
+      ['[^a\nb]: r1.md\n\n[x][^a b]', r1],
+      ['[^]: r1.md\n\n[^]', r1],
+      ['[a\\[^b]: r1.md\n\n[a\\[^b]', r1],
+      ['[\\[^]: r1.md\n\n[\\[^]', r1],
+      ['[a]: [r1.md]\n\n[a]', [['relative', '[r1.md]']]],
+      ['[a]: <[r1.md]>\n\n[a]', [['relative', '[r1.md]']]],
+      ['[a]: <]r1.md>\n\n[a]', [['relative', ']r1.md']]],
+      ['[a]([r1.md])', [['relative', '[r1.md]']]],
+      ['[t](< foo>)', [['relative', 'foo']]],
+      ['[t](<\tfoo>)', [['relative', 'foo']]],
+      ['![i](< foo.png>)', [['relative', 'foo.png']]],
+      ['[t](\\[foo)', [['relative', '[foo']]],
+      ['[t](foo\\))', [['relative', 'foo)']]],
+      ['[r]: \\[foo\n\n[r]', [['relative', '[foo']]],
+      ['[a](>x)', [['relative', '>x']]],
+      ['[a](>>x)', [['relative', '>>x']]],
+      ['[a](x>y)', [['relative', 'x>y']]],
+      ['[a]: >x\n\n[a]', [['relative', '>x']]],
+    ]) {
+      assert.deepEqual(kinds(md), expected, JSON.stringify(md));
+    }
+  });
+
+  test('boundary: a destination is read up to 2048 characters, and a longer one is still reported (#7217)', () => {
+    for (const n of [2047, 2048, 2049]) {
+      const dest = 'd'.repeat(n);
+      for (const md of [`[a](${dest})`, `[r]: ${dest}\n\n[r]`, `<a href=${dest}>x</a>`]) {
+        assert.deepEqual(kinds(md), [['relative', dest.slice(0, 2048)]], `${n} ${md.slice(0, 8)}`);
+      }
+    }
+  });
+
+  test('boundary: a footnote label is skipped up to 999 characters after the caret (#7217)', () => {
+    for (const n of [998, 999]) assert.deepEqual(check(`[^${'a'.repeat(n)}]: r1.md`), []);
+    assert.deepEqual(kinds(`[^${'a'.repeat(1000)}]: r1.md`), [['relative', 'r1.md']]);
+  });
+
+  test('property: any whitespace, and quote markers after a line break, between a link marker and its destination are skipped (#7217)', () => {
+    const gap = fc.array(fc.constantFrom(' ', '\t', '\n', '\r\n', '\r', '\n>', '\n> ', '\r\n> ', '\u000b', '\f', ' '), { maxLength: 12 })
+      .map((parts) => parts.join(''));
+    const space = gap.map((g) => g.replaceAll('>', ''));
+    fc.assert(fc.property(gap, space, relativeDest, (g, s, relative) => {
+      for (const md of [`[a](${g}${relative})`, `[r]:${g}${relative}`, `<a href${s}=${s}"${relative}">x</a>`]) {
+        assert.ok(kinds(md).some(([, dest]) => dest === relative), JSON.stringify(md));
+      }
+    }), FC);
+  });
+
+  test('property: every URL of a srcset is reported, whatever its descriptors and separators (#7217)', () => {
+    const candidate = fc.tuple(relativeDest, fc.constantFrom('', ' 1x', ' 2x', ' 100w', ' (a,b) 2x'));
+    fc.assert(fc.property(fc.array(candidate, { minLength: 1, maxLength: 5 }), fc.constantFrom(', ', ',\n', ' , ', ',, '),
+      (candidates, separator) => {
+        const md = `<img srcset="${candidates.map(([url, d]) => url + d).join(separator)}">`;
+        const reported = kinds(md).map(([, dest]) => dest);
+        for (const [url] of candidates) assert.ok(reported.includes(url), JSON.stringify(md));
+      }), FC);
   });
 
   test('lint:ci runs the lint, so a relative template link fails CI', () => {

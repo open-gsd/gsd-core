@@ -14,11 +14,10 @@ const { describe, test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const HOOK_SOURCE = path.join(__dirname, '..', 'hooks', 'gsd-path-export.js');
 const { MANAGED_HOOKS } = require('../hooks/managed-hooks-registry.cjs');
@@ -40,10 +39,10 @@ describe('gsd-path-export SessionStart hook (#5465)', () => {
     return configDir;
   };
 
-  const run = (configDir, env = {}) => spawnSync(
-    process.execPath,
-    [path.join(configDir, 'hooks', 'gsd-path-export.js')],
-    { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, input: '{}', env: { PATH: process.env.PATH, ...env } },
+  const run = (configDir, env = {}) => runHook(
+    path.join(configDir, 'hooks', 'gsd-path-export.js'),
+    [],
+    { input: '{}', env: { PATH: process.env.PATH, ...env } },
   );
 
   beforeEach(() => {
@@ -55,7 +54,7 @@ describe('gsd-path-export SessionStart hook (#5465)', () => {
   test('appends the bin directory to CLAUDE_ENV_FILE in the form the resolver snippet writes', () => {
     const configDir = install();
     const r = run(configDir, { CLAUDE_ENV_FILE: envFile });
-    assert.strictEqual(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     // The hook writes the directory as the shell that sources the file spells it (`/c/...` on Windows).
     const bin = require('../hooks/gsd-path-export.js').shellPath(fs.realpathSync.native(path.join(configDir, 'gsd-core', 'bin')));
     assert.strictEqual(fs.readFileSync(envFile, 'utf8'), `export PATH='${bin}':"$PATH"\n`);
@@ -91,7 +90,7 @@ describe('gsd-path-export SessionStart hook (#5465)', () => {
     const configDir = install();
     for (const env of [{}, { CLAUDE_ENV_FILE: '' }]) {
       const r = run(configDir, env);
-      assert.strictEqual(r.status, 0, r.stderr);
+      assertSeamExit(assert, r, 0);
     }
     assert.ok(!fs.existsSync(envFile));
   });
@@ -99,14 +98,14 @@ describe('gsd-path-export SessionStart hook (#5465)', () => {
   test('exports nothing when gsd_run is not in the bin directory', () => {
     const configDir = install({ withGsdRun: false });
     const r = run(configDir, { CLAUDE_ENV_FILE: envFile });
-    assert.strictEqual(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     assert.ok(!fs.existsSync(envFile), 'only an installed gsd_run directory may be put on PATH');
   });
 
   test('a single quote in the path is escaped so the line stays one quoted word', () => {
     const configDir = install({ dirName: "it's cfg" });
     const r = run(configDir, { CLAUDE_ENV_FILE: envFile });
-    assert.strictEqual(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     const line = fs.readFileSync(envFile, 'utf8').trimEnd();
     const bin = require('../hooks/gsd-path-export.js').shellPath(fs.realpathSync.native(path.join(configDir, 'gsd-core', 'bin')));
     if (process.platform === 'win32') {
@@ -115,7 +114,8 @@ describe('gsd-path-export SessionStart hook (#5465)', () => {
       return;
     }
     // Executing the line in a shell must put exactly the bin directory on PATH.
-    const shell = spawnSync('sh', ['-c', `${line}; printf %s "$PATH"`], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: { PATH: '/usr/bin:/bin' } });
+    const shell = runHook('-c', [`${line}; printf %s "$PATH"`], { interpreter: 'sh', env: { PATH: '/usr/bin:/bin' } });
+    assertSeamExit(assert, shell, 0);
     assert.strictEqual(shell.stdout, `${bin}:/usr/bin:/bin`);
   });
 
@@ -123,7 +123,7 @@ describe('gsd-path-export SessionStart hook (#5465)', () => {
     const configDir = install();
     fs.mkdirSync(envFile); // a directory where the file should be
     const r = run(configDir, { CLAUDE_ENV_FILE: envFile });
-    assert.strictEqual(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
   });
 
   test('is a managed hook shipped to dist, so installs and staleness checks see it', () => {

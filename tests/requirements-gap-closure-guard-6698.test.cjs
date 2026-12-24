@@ -14,7 +14,6 @@ const fc = require('fast-check');
 
 const { runGsdTools, createTempProject, cleanup, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -146,7 +145,6 @@ describe('#6698 requirements.ready-ids withholds a gap-closure plan', () => {
     const r = runHook('-c', [script], {
       interpreter: 'bash',
       cwd: tmpDir,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, ...TEST_ENV_BASE },
     });
     assert.equal(r.exitCode, 0, r.stderr);

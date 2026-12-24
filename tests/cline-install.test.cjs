@@ -31,7 +31,7 @@ const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 // #3145: class-norm timeouts, not per-suite values — see helpers/timeouts.cjs.
-const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const INSTALL_SCRIPT = path.join(__dirname, '..', 'bin', 'install.js');
 
@@ -265,7 +265,7 @@ describe('#787 Cline pure helpers', () => {
     try {
       const p = path.join(tmp, 'PreToolUse');
       fs.writeFileSync(p, script);
-      const res = runNode(['--check', p], { timeoutMs: PROBE_TIMEOUT_MS });
+      const res = runNode(['--check', p]);
       assert.equal(res.exitCode, 0, `node --check failed: ${res.stderr}`);
     } finally {
       cleanup(tmp);
@@ -279,7 +279,6 @@ describe('#787 Cline pure helpers', () => {
       fs.writeFileSync(p, buildClinePreToolUseHook());
       const res = runNode([p], {
         input: JSON.stringify({ toolName: 'read_file', toolInput: { path: 'src/index.ts' } }),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(res.exitCode, 0);
       const out = JSON.parse(res.stdout);
@@ -296,7 +295,6 @@ describe('#787 Cline pure helpers', () => {
       fs.writeFileSync(p, buildClinePreToolUseHook());
       const res = runNode([p], {
         input: JSON.stringify({ toolName: 'write_to_file', toolInput: { path: '.planning/ROADMAP.md', content: 'x' } }),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(res.exitCode, 0);
       const out = JSON.parse(res.stdout);
@@ -317,7 +315,6 @@ describe('#787 Cline pure helpers', () => {
           toolName: 'write_to_file',
           toolInput: { path: 'docs/guide.md', content: 'Edit your .planning/ROADMAP.md via /gsd commands.' },
         }),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(res.exitCode, 0);
       assert.equal(JSON.parse(res.stdout).cancel, false, 'content mentioning .planning must not trigger a cancel');
@@ -331,7 +328,7 @@ describe('#787 Cline pure helpers', () => {
     try {
       const p = path.join(tmp, 'PreToolUse');
       fs.writeFileSync(p, buildClinePreToolUseHook());
-      const res = runNode([p], { input: 'not json{', timeoutMs: PROBE_TIMEOUT_MS });
+      const res = runNode([p], { input: 'not json{' });
       assert.equal(res.exitCode, 0);
       assert.equal(JSON.parse(res.stdout).cancel, false);
     } finally {

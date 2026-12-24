@@ -9,14 +9,13 @@ const os = require('node:os');
 const { cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'ci-test-scope.cjs');
 const WORKFLOWS_DIR = path.join(ROOT, '.github', 'workflows');
 
 function scopeForAt(files, cwd) {
-  const r = runNode([SCRIPT, '--files', files.join(' ')], { cwd, timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runNode([SCRIPT, '--files', files.join(' ')], { cwd });
   assert.strictEqual(r.exitCode, 0, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
   return JSON.parse(r.stdout);
 }
@@ -191,7 +190,7 @@ describe('ci-test-scope.cjs', () => {
   });
 
   test('missing required CLI values fail with usage', () => {
-    const r = runNode([SCRIPT, '--files'], { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([SCRIPT, '--files'], { cwd: ROOT });
     assert.notStrictEqual(r.exitCode, 0);
     // allow-test-rule: pending-migration-to-typed-ir [#3090]
     // Regex-matches the CLI's human-readable stderr formatter (usage banner +
@@ -272,7 +271,7 @@ describe('ci-test-scope.cjs', () => {
       git('commit', '-qm', 'chore: bump version on next');
       const base = git('rev-parse', 'HEAD');
 
-      const r = runNode([SCRIPT, '--base', base, '--head', head], { cwd: tmp, timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runNode([SCRIPT, '--base', base, '--head', head], { cwd: tmp });
       assert.strictEqual(r.exitCode, 0, `script failed: stderr=${r.stderr}\nstdout=${r.stdout}`);
       const result = JSON.parse(r.stdout);
 
@@ -327,7 +326,7 @@ describe('ci-test-scope.cjs', () => {
       git('commit', '-qm', 'rename');
       const head = git('rev-parse', 'HEAD');
 
-      const r = runNode([SCRIPT, '--base', base, '--head', head], { cwd: tmp, timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runNode([SCRIPT, '--base', base, '--head', head], { cwd: tmp });
       assert.strictEqual(r.exitCode, 0, `script failed: stderr=${r.stderr}\nstdout=${r.stdout}`);
       const result = JSON.parse(r.stdout);
       assert.ok(result.changed_files.includes('src/x.cts'), JSON.stringify(result.changed_files));
@@ -1220,7 +1219,6 @@ const path = require('path');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 // Exported so the suite-token resolution contract below can be asserted
 // in-process rather than through a timed subprocess spawn (see evidence
 // comment above describe('bug #641 ...')).
@@ -1468,7 +1466,6 @@ describe('bug #1329 — ci-prepare-test-scope fallback never emits a deleted fil
       {
         cwd: tmpDir,
         env: { ...process.env, TEST_SCOPE: 'targeted', TARGETED_TESTS: '' },
-        timeoutMs: PROBE_TIMEOUT_MS,
       },
     );
     assert.strictEqual(prep.exitCode, 0, `prepare step failed: ${prep.stderr}`);

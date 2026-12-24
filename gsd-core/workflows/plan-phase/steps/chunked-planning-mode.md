@@ -77,13 +77,13 @@ Agent(
 )
 ```
 
-**ORCHESTRATOR RULE — ALL RUNTIMES (when `PLANNER_STALL_DETECTION_ENABLED` is `true`):** `TS=$(date +%s)`; repeat `PLANNER_STALL_RESULT=$(gsd_stall_watch "$TS" "{receipt}" "$OUTLINE_FILE" "## OUTLINE COMPLETE")` while waiting/active; after routing any result (stalled/Retry too): `rm -f "{receipt}"`.
+**ORCHESTRATOR RULE — ALL RUNTIMES (when `PLANNER_STALL_DETECTION_ENABLED` is `true`):** `TS=$(date +%s)`; repeat `PLANNER_STALL_RESULT=$(gsd_stall_watch "$TS" "{receipt}" "$OUTLINE_FILE" "## OUTLINE COMPLETE" "## PLANNING INCONCLUSIVE")` while waiting/active; after routing any result (stalled/Retry too): `rm -f "{receipt}"`.
 
 - **`false`:** issue the same Agent() call but omit `run_in_background`; await its ordinary runtime-native completion and consume the real returned result. Skip `gsd_stall_watch`, then `rm -f "{receipt}"` (no-op if unbound); treat a recognized `## OUTLINE COMPLETE` return exactly like `marker_received`; empty or unrecognized returns keep the existing Retry/Stop path.
 
 Handle return:
-- **`marker_received`:** Read `PLAN-OUTLINE.md`, extract plan list. Continue to 8.5.2.
-- **`stalled` / any other return or empty:** Display error. Offer: 1) Retry outline, 2) Stop.
+- **`## PLANNING INCONCLUSIVE`** (receipt or ordinary return), **`stalled`**, or any other return: display the error and offer 1) Retry outline, 2) Stop.
+- **`## OUTLINE COMPLETE`:** Read `PLAN-OUTLINE.md`, extract plan list. Continue to 8.5.2.
 
 ### 8.5.2 Per-Plan Tasks (single-plan mode, ~3-5 min each)
 
@@ -177,7 +177,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    message, before waiting on any of them.
 
 5. **ORCHESTRATOR RULE — ALL RUNTIMES, per batch (when `PLANNER_STALL_DETECTION_ENABLED` is `true`):** for every entry dispatched in this round,
-   with the `{receipt}` step 4 bound for it, `TS=$(date +%s)`; repeat `PLANNER_STALL_RESULT=$(gsd_stall_watch "$TS" "{receipt}" "$PLAN_FILE" "## PLAN COMPLETE")`
+   with the `{receipt}` step 4 bound for it, `TS=$(date +%s)`; repeat `PLANNER_STALL_RESULT=$(gsd_stall_watch "$TS" "{receipt}" "$PLAN_FILE" "## PLAN COMPLETE" "## PLANNING INCONCLUSIVE")`
    while waiting/active for THAT entry; after routing any result (stalled/Retry too): `rm -f "{receipt}"`. Serial dispatch waits on one entry at a time (unchanged).
    Concurrent dispatch waits on every entry issued in step 4 before proceeding — this is the
    "per-batch" join the config makes possible: nothing in step 6 runs until every plan dispatched
@@ -193,19 +193,23 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
      `## PLAN COMPLETE` return exactly like `marker_received`; empty or unrecognized returns keep
      step 8's existing Retry/Stop path. This is never fire-and-forget.
 
-6. **Verify disk, per entry:** check `${PHASE_DIR}/{plan_id}-PLAN.md` exists for each entry that
+6. **Verify disk, per entry:** handle `## PLANNING INCONCLUSIVE` from a receipt or ordinary return. For `threat_id_uniqueness` issues, scan fresh and apply step 7’s collision-repair cycle. Stop before committing if the scan fails or the collision persists. Route other inconclusive results, including a collision report that rescans clear without a completed entry, to step 8. For each completed entry, check `${PHASE_DIR}/{plan_id}-PLAN.md` exists for each entry that
    reached `marker_received`. Unchanged per-plan check.
 
 7. **Commit, per entry, in outline row order (not completion order):** for each verified entry —
    never one combined commit for the batch — preserving crash resilience: an interrupt mid-batch
    leaves every already-verified entry committed, exactly as a mid-loop interrupt did before this
-   change.
+   change. Before each commit, run `threat-id-check.md` § After planning using `PHASE` and the normalized `GSD_WS` from plan-phase initialization.
+   If the scan reports collisions, return the structured issues to the planner to revise the
+   affected uncommitted entries from this batch with distinct IDs, then scan again. Allow at
+   most two revisions. If collisions remain or the scan fails, report the result and stop
+   before committing the entry.
 ```bash
 gsd_run query commit "docs(${PADDED_PHASE}): plan ${plan_id} (chunked)" --files "${PHASE_DIR}/${plan_id}-PLAN.md"
 ```
 
 8. **Recovery:** any entry that did not reach `marker_received` (missing file in step 6, or
-   `stalled` in step 5) offers 1) Retry, 2) Stop — scoped to that one plan. Sibling entries in the
+   `stalled` in step 5, or an inconclusive result routed here by step 6) offers 1) Retry, 2) Stop — scoped to that one plan. Sibling entries in the
    same batch that already verified and committed keep their commits either way; only the
    failed/stalled plan is retried or the run stopped.
 

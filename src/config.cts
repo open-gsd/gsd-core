@@ -104,6 +104,9 @@ const SHIP_PR_BODY_SOURCE_RE = /^(ROADMAP|PLAN|SUMMARY|VERIFICATION|STATE|REQUIR
 /** Allowed values of `git.repo_tagging` (#5706): `single` is the default. */
 const VALID_REPO_TAGGING_MODES: readonly string[] = Object.freeze(['single', 'per_repo']);
 
+/** Allowed values of `workflow.post_merge_gate` (#5822): `always` is the default. */
+const VALID_POST_MERGE_GATE_MODES: readonly string[] = Object.freeze(['always', 'on_merge']);
+
 // ADR-612 PR-5: configuration accepts every convention the runtime can read.
 // Keep this distinct from roadmap-upgrade's supported target set: sequential
 // is valid project configuration but is not a migration destination.
@@ -336,6 +339,8 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
   const hasJina = !!(process.env['JINA_API_KEY'] || fs.existsSync(jinaKeyFile));
   const serplyKeyFile = path.join(gsdHome, '.gsd', 'serply_api_key');
   const hasSerplySearch = !!(process.env['SERPLY_API_KEY'] || fs.existsSync(serplyKeyFile));
+  const keenableKeyFile = path.join(gsdHome, '.gsd', 'keenable_api_key');
+  const hasKeenableSearch = !!(process.env['KEENABLE_API_KEY'] || fs.existsSync(keenableKeyFile));
 
   // Load user-level defaults from $GSD_HOME/.gsd/defaults.json if available
   const globalDefaultsPath = configLoader.globalDefaultsPath(gsdHome);
@@ -370,6 +375,7 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
     perplexity: hasPerplexity,
     jina: hasJina,
     serply_search: hasSerplySearch,
+    keenable_search: hasKeenableSearch,
     // WebRouter runs without an API key, so there is no key to detect: it is
     // off for every new project until the user sets webrouter_search: true.
     webrouter_search: false,
@@ -1291,6 +1297,9 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
 
   // #5706 (epic #3628): per-repository milestone tagging mode, enum only.
   if (kp === 'git.repo_tagging') assertEnumValue(parsedValue, val, VALID_REPO_TAGGING_MODES, 'git.repo_tagging');
+
+  // #5822: post-merge gate cadence, enum only. A misspelt value would otherwise run the gate with no warning.
+  if (kp === 'workflow.post_merge_gate') assertEnumValue(parsedValue, val, VALID_POST_MERGE_GATE_MODES, 'workflow.post_merge_gate');
 
   if (kp === 'git.protected_branches') {
     if (!isValidProtectedBranches(parsedValue)) {

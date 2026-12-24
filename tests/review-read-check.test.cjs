@@ -30,7 +30,6 @@ const planDocument = require('../gsd-core/bin/lib/plan-document.cjs');
 const { runNode, runHook } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup, installSpawnEnv } = require('./helpers.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 
 const LIB = require.resolve('../gsd-core/bin/lib/review-read-check.cjs');
@@ -537,7 +536,7 @@ describe('#5491 runReadCheck reads only bounded regular files inside the repo (#
 
   test('a FIFO named like a plan is not read', { skip: process.platform === 'win32' && 'no mkfifo on Windows' }, () => {
     const fifo = path.join(repo, '.planning', 'p', 'fifo-01-PLAN.md');
-    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), `mkfifo ${fifo}`);
+    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo' }), `mkfifo ${fifo}`);
     assertSkipped('.planning/p/fifo-01-PLAN.md');
   });
 
@@ -554,7 +553,7 @@ describe('#5491 runReadCheck reads only bounded regular files inside the repo (#
 
   test('a FIFO, a directory or an over-1-MiB plan is recorded as unchecked, not dropped (#6286 Minor 2)', { skip: process.platform === 'win32' && 'no mkfifo on Windows' }, () => {
     const fifo = path.join(repo, '.planning', 'p', 'fifo-01-PLAN.md');
-    if (!fs.existsSync(fifo)) throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), `mkfifo ${fifo}`);
+    if (!fs.existsSync(fifo)) throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo' }), `mkfifo ${fifo}`);
     for (const name of ['fifo-01', 'dir-01', 'big-01']) {
       assert.deepEqual(check(`.planning/p/${name}-PLAN.md`).unchecked, [name], name);
     }
@@ -935,7 +934,7 @@ describe('#5491 readPlanBounded opens once and reads within its bound (#6286 Min
 
   test('a FIFO with no writer is refused without blocking', { skip: process.platform === 'win32' && 'no mkfifo on Windows' }, () => {
     const fifo = path.join(dir, 'fifo-PLAN.md');
-    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), `mkfifo ${fifo}`);
+    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo' }), `mkfifo ${fifo}`);
     const r = answer(fifo);
     assert.equal(r.stdout, 'null', r.summary);
   });
@@ -988,7 +987,7 @@ describe('#5491 the real review-lane invoke reads plans through the bounded read
     fs.chmodSync(agy, 0o755);
     fs.writeFileSync(path.join(repo, '.planning', 'p', '12.6-02-PLAN.md'), PLAN_B);
     const fifo = path.join(repo, '.planning', 'p', 'fifo-01-PLAN.md');
-    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), `mkfifo ${fifo}`);
+    throwIfFailed(runHook(fifo, [], { interpreter: 'mkfifo' }), `mkfifo ${fifo}`);
     const prompt = path.join(run, 'gsd-review-prompt.md');
     fs.writeFileSync(prompt, `#### .planning/p/12.6-02-PLAN.md\n${PLAN_B}\n#### .planning/p/fifo-01-PLAN.md\nbody\n`);
 
@@ -1062,5 +1061,36 @@ describe('#5491 the stored unchecked list is capped (#6286 round 5 Nit 1)', () =
     const r = checkRead('', [], false, ids);
     assert.deepEqual({ unchecked: r.unchecked, uncheckedTotal: r.uncheckedTotal }, { unchecked: ids.slice(0, 10), uncheckedTotal: 12 });
     assert.match(stampIncompleteRead('body', r), /z-9 and 2 more could not be checked/);
+  });
+});
+
+describe('#4863 nested plans/ headers are plans the read-check checks', () => {
+  test('a nested plans/PLAN-NN.md header is read beside the root ones', () => {
+    const prompt = [
+      '#### .planning/phases/12-x/12-01-PLAN.md',
+      '#### .planning/phases/12-x/plans/PLAN-02.md',
+    ].join('\n');
+    assert.deepEqual(planPathsFromPrompt(prompt), [
+      '.planning/phases/12-x/12-01-PLAN.md',
+      '.planning/phases/12-x/plans/PLAN-02.md',
+    ]);
+  });
+
+  test('a PLAN-NN.md outside a plans/ directory, or a nested outline, is not a plan header', () => {
+    const prompt = [
+      '#### .planning/phases/12-x/notplans/PLAN-02.md',
+      '#### .planning/phases/12-x/PLAN-02.md',
+      '#### .planning/phases/12-x/plans/PLAN-02-OUTLINE.md',
+    ].join('\n');
+    assert.deepEqual(planPathsFromPrompt(prompt), []);
+  });
+
+  test('a restated nested id matches the nested plan', () => {
+    const facts = planFacts('.planning/phases/12-x/plans/PLAN-02.md', PLAN_A);
+    assert.equal(facts.id, 'PLAN-02.md');
+    const review = '## plans/PLAN-02.md\nREAD-CHECK plans/PLAN-02.md: requirements=[REQ-01, REQ-02]; wave=1; depends_on=[]; tasks=2';
+    const r = checkRead(review, [facts]);
+    assert.equal(r.complete, true);
+    assert.deepEqual(r.missing, []);
   });
 });

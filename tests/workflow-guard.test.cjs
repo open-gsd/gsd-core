@@ -25,7 +25,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS, STAGED_HOOK_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS, STAGED_HOOK_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const { cleanup } = require('./helpers.cjs');
 
@@ -225,7 +225,6 @@ describe('#3504: internal error fails closed for the enabled force-add guard', (
     const r = runHookSeam(HOOK_PATH, [], {
       input: JSON.stringify({ ...payload, cwd }),
       env: FAULT_ENV,
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     return { exitCode: r.exitCode ?? 1, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
   }
@@ -274,7 +273,7 @@ describe('#3504: internal error fails closed for the enabled force-add guard', (
     });
 
     test('unparseable payload stays exit 0', () => {
-      const r = runHookSeam(HOOK_PATH, [], { input: 'not-json{', env: FAULT_ENV, timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runHookSeam(HOOK_PATH, [], { input: 'not-json{', env: FAULT_ENV });
       assert.equal(r.exitCode ?? 1, 0, 'a payload JSON.parse cannot read establishes no context');
     });
   });
@@ -305,7 +304,7 @@ describe('#3504: internal error fails closed for the enabled force-add guard', (
       const initResult = runHookSeam(
         '-c',
         ['git init -q -b worktree-agent-test'],
-        { interpreter: 'bash', cwd: bare, timeoutMs: PROBE_TIMEOUT_MS },
+        { interpreter: 'bash', cwd: bare },
       );
       throwIfFailed(initResult, 'bash -c <git init for non-GSD fixture>');
       const r = runFaultHook({ tool_name: 'Bash', tool_input: { command: 'git status' } }, bare);
@@ -362,7 +361,6 @@ describe('#3504: global-flag spellings of git add -f reach the shared classifier
   function runGuard(command, cwd) {
     const r = runHookSeam(HOOK_PATH, [], {
       input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     return { exitCode: r.exitCode ?? 1, stdout: r.stdout.trim() };
   }

@@ -14,7 +14,6 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { exitCodeFor } = require('../gsd-core/bin/lib/exit-code-registry.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runNode, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
 
@@ -185,7 +184,6 @@ describe('assumption-delta CLI — STDIN exit codes (mirrors ui-safety-gate)', (
   function runCli(stdin) {
     const res = runNode([MODULE_PATH], {
       input: stdin,
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assert.strictEqual(res.outcome, OUTCOME.EXITED, res.summary);
     return toLegacyResult(res);
@@ -213,7 +211,6 @@ describe('assumption-delta CLI — STDIN exit codes (mirrors ui-safety-gate)', (
   test('--json emits typed IR with detected field on stdout (exit 0)', () => {
     const res = runNode([MODULE_PATH, '--json'], {
       input: 'introduces a configurable retry policy',
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assertSeamExit(assert, res, 0);
     const parsed = JSON.parse(res.stdout);
@@ -225,7 +222,6 @@ describe('assumption-delta CLI — STDIN exit codes (mirrors ui-safety-gate)', (
   test('--json emits detected:false on stdout (exit 1) for no-signal input', () => {
     const res = runNode([MODULE_PATH, '--json'], {
       input: 'just a routine refactor',
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assertSeamExit(assert, res, 1);
     const parsed = JSON.parse(res.stdout);
@@ -238,14 +234,12 @@ describe('assumption-delta CLI — STDIN exit codes (mirrors ui-safety-gate)', (
     // default cue "second" present, but overridden to "xyzzy" → must NOT fire
     const noFire = runNode([MODULE_PATH, '--terms', 'xyzzy', '--json'], {
       input: 'adds a second platform',
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assertSeamExit(assert, noFire, 1);
     assert.strictEqual(JSON.parse(noFire.stdout).detected, false);
 
     const fire = runNode([MODULE_PATH, '--terms', 'xyzzy', '--json'], {
       input: 'introduces an xyzzy adapter',
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assertSeamExit(assert, fire, 0);
     const parsed = JSON.parse(fire.stdout);
@@ -265,12 +259,10 @@ describe('assumption-delta CLI — STDIN exit codes (mirrors ui-safety-gate)', (
 describe('assumption-delta CLI — NO_INPUT / UNAVAILABLE (ADR-3889 Phase 3, #3907)', () => {
   const INJECT_STDIN_ERROR = path.join(__dirname, 'helpers', 'inject-stdin-error.cjs');
   const { runNode } = require('./helpers/process-seam.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
   function runCliJson(stdin, extraArgs = [], extraEnv = {}) {
     const r = runNode([MODULE_PATH, '--json', ...extraArgs], {
       input: stdin,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, ...extraEnv },
     });
     return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr };
@@ -343,7 +335,7 @@ describe('assumption-delta CLI — NO_INPUT / UNAVAILABLE (ADR-3889 Phase 3, #39
   });
 
   test('a stdin read error exits UNAVAILABLE (injected via monkeypatched process.stdin, not chmod)', () => {
-    const r = runNode(['-r', INJECT_STDIN_ERROR, MODULE_PATH, '--json'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode(['-r', INJECT_STDIN_ERROR, MODULE_PATH, '--json']);
     assert.strictEqual(r.exitCode, exitCodeFor('UNAVAILABLE'));
     const body = JSON.parse(r.stdout);
     assert.deepStrictEqual(body, { skipped: true, reason: 'stdin_error' });
@@ -357,7 +349,6 @@ describe('assumption-delta CLI — NO_INPUT / UNAVAILABLE (ADR-3889 Phase 3, #39
       assert.strictEqual(emptyResult.exitCode, exitCodeFor('NO_INPUT'), `NO_INPUT under ${version}`);
 
       const errResult = runNode(['-r', INJECT_STDIN_ERROR, MODULE_PATH, '--json'], {
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: { ...process.env, GSD_EXIT_CONTRACT: version },
       });
       assert.strictEqual(errResult.exitCode, exitCodeFor('UNAVAILABLE'), `UNAVAILABLE under ${version}`);
@@ -402,7 +393,6 @@ describe('assumption-delta hardening (Codex review)', () => {
   test('CLI --terms "" (empty) restores curated defaults (does NOT disable pluralization)', () => {
     const res = runNode([MODULE_PATH, '--terms', '', '--json'], {
       input: 'adds a second platform',
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assertSeamExit(assert, res, 0, 'empty --terms must fall back to defaults → detected');
     const parsed = JSON.parse(res.stdout);

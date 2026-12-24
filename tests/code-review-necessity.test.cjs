@@ -17,7 +17,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
 const HAS_BASH = process.platform !== 'win32';
@@ -59,7 +58,7 @@ function runPresentResults(frontmatterLines) {
     fs.writeFileSync(review, ['---', ...frontmatterLines, '---', '', 'body info: 99 necessity: 98'].join('\n'));
     const script = [presentResultsFence(), 'printf "%s|%s|%s\\n" "$INFO" "$NECESSITY" "$TOTAL"'].join('\n');
     const res = runHook('-c', [script], {
-      interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, REVIEW_PATH: review },
+      interpreter: 'bash', env: { ...process.env, REVIEW_PATH: review },
     });
     assert.strictEqual(res.exitCode, 0, res.stderr);
     return res.stdout.trim().split('\n').pop();

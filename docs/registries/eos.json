@@ -131,5 +131,39 @@
       }
     },
     "discussion": "https://github.com/open-gsd/gsd-core/discussions/3379"
+  },
+  {
+    "id": "dsh-gsd",
+    "name": "GSD for DeepSeek Harness",
+    "type": "eos",
+    "repo": "pfmiles/dsh-gsd",
+    "description": "Ships GSD Core as a native DeepSeek Harness (dsh) plugin bundle: the full gsd-* skill set (usable as /gsd-* slash commands), the GSD workflow engine, and the guard/lifecycle hooks wired to dsh's own hook events (SessionStart / PreToolUse / PostToolUse / SubagentStop / Stop). Installed, upgraded and removed through dsh's plugin manager, and the Claude Code edition's context-budget discipline re-wired to read the host's real token meter through the agent-callable read_context_budget tool.",
+    "author": "pf_miles",
+    "license": "MIT",
+    "enginesGsd": ">=1.24.0",
+    "protocolVersion": 1,
+    "install": "dsh plugin --profile web add dsh-gsd  # re-run the same command to upgrade",
+    "uninstall": "dsh plugin --profile web remove dsh-gsd",
+    "interactions": {
+      "interfacePoints": [
+        "command",
+        "dispatch",
+        "hooks",
+        "state",
+        "artifact"
+      ],
+      "profile": "declarative-cli",
+      "axes": {
+        "embeddingMode": "declarative",
+        "commandSurface": "slash-file",
+        "dispatch": "GSD agent roles are read into dsh subagent sessions at dispatch time, enforcing each role's tool allow-list and model-tier discipline inside the child session; named, nested, and background dispatch are provided by the dsh harness itself",
+        "modelMode": "passive",
+        "hookBus": "host",
+        "stateIO": "filesystem",
+        "transport": "native-extension",
+        "runtime": "node"
+      }
+    },
+    "discussion": "https://github.com/open-gsd/gsd-core/discussions/7221"
   }
 ]

@@ -704,7 +704,7 @@ function extractWriteReviewsGateBash() {
 function extractWriteReviewsCommitBash() {
   return extractBashFenceContaining(
     extractStepBody('write_reviews'),
-    ['gsd_run query commit', 'REVIEWS.md'],
+    ['gsd_run query commit', '.reviews-file'],
     'write_reviews commit block',
   );
 }
@@ -841,6 +841,12 @@ function runWriteReviewsFlow(t, opts) {
   // production analogue eliminates.
   const runDirPosix = toPosixPath(runDir);
   const phaseDirPosix = toPosixPath(phaseDir);
+
+  // The blocks read the phase paths back from files in the run directory (scope-select.md writes them from the init
+  // JSON), so the fixture writes what that step writes.
+  fs.writeFileSync(path.join(runDir, '.phase-dir'), phaseDirPosix);
+  fs.writeFileSync(path.join(runDir, '.reviews-file'), `${phaseDirPosix}/03-REVIEWS.md`);
+  fs.writeFileSync(path.join(runDir, '.phase-num'), '3');
 
   const substitute = (block) => block
     .split('{run_dir}').join(runDirPosix)

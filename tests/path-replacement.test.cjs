@@ -1161,10 +1161,9 @@ describe('#5501: Claude skill/command bodies rewrite the bare ~/.claude and $HOM
 
 describe('#5501: spawned installer — --config-dir skills find gsd-tools under the install path', () => {
   const { before, after } = require('node:test');
-  const { spawnSync } = require('child_process');
   const { cleanup } = require('./helpers.cjs');
-  const { runNode } = require('./helpers/process-seam.cjs');
-  const { INSTALL_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+  const { requireExited, runHook, runNode } = require('./helpers/process-seam.cjs');
+  const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const { INSTALL_SCRIPT, installerEnv } = require('./helpers/install-shared.cjs');
   const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
@@ -1229,13 +1228,12 @@ describe('#5501: spawned installer — --config-dir skills find gsd-tools under 
     assert.ok(launcher, 'expected the runtime launcher line in gsd-discuss-phase');
     // A minimal env: no CLAUDE_CONFIG_DIR or other runtime homes, cwd outside
     // any project, so only the install-path default can find gsd-tools.
-    const r = spawnSync('bash', ['-c', `${launcher}\nprintf '%s' "$GSD_TOOLS"`], {
+    const r = requireExited(runHook('-c', [`${launcher}\nprintf '%s' "$GSD_TOOLS"`], {
+      interpreter: 'bash',
       cwd: runCwd,
       env: isolatedEnv({ home, path: process.env.PATH, base: {} }),
-      encoding: 'utf8',
-      timeout: PROBE_TIMEOUT_MS,
-    });
-    assert.strictEqual(r.status, 0, `launcher failed:\n${r.stdout}\n${r.stderr}`);
+    }), 'staged discuss-phase launcher');
+    assert.strictEqual(r.exitCode, 0, `launcher failed:\n${r.stdout}\n${r.stderr}`);
     assert.strictEqual(r.stdout, path.join(configDir, 'gsd-core', 'bin', 'gsd-tools.cjs'));
   });
 });
@@ -1418,6 +1416,7 @@ describe('#5715: config-dir rewrites are single-pass and literal', () => {
   // prefix that contains no source form, with the placeholder replaced literally.
   // A prefix can only differ from the model if a rewrite pass re-scanned it.
   const PLACEHOLDER = '$HOME/.zzplaceholder/';
+  const tildeOf = (homePath) => homePath.replace('$HOME', '~');
   const modelOf = (id, source, prefix) =>
     _applyRuntimeRewrites(source, id, PLACEHOLDER, true, undefined)
       .split(PLACEHOLDER)
@@ -1634,6 +1633,7 @@ describe('#5715: config-dir rewrites are single-pass and literal', () => {
   });
 
   test('#5715 property: every runtime id, $HOME / absolute / ./ prefixes, never rescans the prefix', () => {
+    const { hostBehaviorsFor } = require('../gsd-core/bin/lib/runtime-name-policy.cjs');
     const KINDS = { home: (d) => `$HOME/${d}/`, abs: (d) => `/opt/x/${d}/`, rel: (d) => `./${d}/` };
     const cfg = fc.constantFrom('.claude', '.claude.', '.claude-', '.claudex', '.claude/', '.claude/profiles/work', '.claude.d', '.cl$&ude', '.a$`b', ".a$'b", '.cfg');
     fc.assert(
@@ -1643,14 +1643,24 @@ describe('#5715: config-dir rewrites are single-pass and literal', () => {
         fc.array(fc.constantFrom(...SOURCE_FORMS), { maxLength: 8 }),
         cfg,
         (id, kind, pieces, dir) => {
-          if (id === 'claude' && dir === '.claude' && kind === 'home') return; // a default install keeps the bare spelling
+          // A default install keeps the bare spelling under claude's rewrite profile, whichever runtime declares it.
+          if (hostBehaviorsFor(id).contentRewriteProfile === hostBehaviorsFor('claude').contentRewriteProfile
+            && dir === '.claude' && kind === 'home') return;
           const prefix = KINDS[kind](dir);
           const placeholder = KINDS[kind]('.zzplaceholder');
           const source = pieces.concat(OWN_FORM[id] ? [OWN_FORM[id]] : []).join('\n');
-          const model = _applyRuntimeRewrites(source, id, placeholder, true, undefined)
+          let model = _applyRuntimeRewrites(source, id, placeholder, true, undefined)
             .split(placeholder).join(prefix)
             .split(bareOf(placeholder)).join(bareOf(prefix));
-          assert.strictEqual(_applyRuntimeRewrites(source, id, prefix, true, undefined), model, `${id} ${prefix}`);
+          let actual = _applyRuntimeRewrites(source, id, prefix, true, undefined);
+          // #6979: `$HOME/<dir>` and `~/<dir>` name one path, and the tilde profile can write either. Which
+          // one it writes is pinned by tests/kimi-upgrades.test.cjs and tests/runtime-descriptor-owner.test.cjs.
+          if (kind === 'home' && hostBehaviorsFor(id).contentRewriteProfile === 'slash-lookahead-tilde-prose') {
+            const oneSpelling = (s) => s.split(bareOf(prefix)).join(tildeOf(bareOf(prefix)));
+            model = oneSpelling(model.split(tildeOf(bareOf(placeholder))).join(tildeOf(bareOf(prefix))));
+            actual = oneSpelling(actual);
+          }
+          assert.strictEqual(actual, model, `${id} ${prefix}`);
         },
       ),
       { seed: 5715, numRuns: 1500 },

@@ -55,7 +55,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
 const guard = require('../scripts/lint-state-write-path-drift.cjs');
@@ -83,7 +82,7 @@ const OTHER_FILE = 'src/example-consumer.cts';
 
 describe('D1 — the real tree', () => {
   test('guard: clean tree passes', () => {
-    const result = runNode([GUARD_PATH, '--json'], { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode([GUARD_PATH, '--json'], { cwd: REPO_ROOT });
     assert.strictEqual(result.outcome, 'exited');
     const body = JSON.parse(result.stdout);
     assert.strictEqual(body.ok, true);
@@ -579,7 +578,7 @@ describe('F2 — a guard that cannot fail is not a guard: the real CLI entry poi
     ].join('\n');
     fs.writeFileSync(path.join(srcDir, 'bogus.cts'), fixtureContent, 'utf8');
 
-    const result = runNode([GUARD_PATH, '--root', tmpRoot, '--json'], { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode([GUARD_PATH, '--root', tmpRoot, '--json'], { cwd: REPO_ROOT });
     assert.strictEqual(result.outcome, 'exited');
     assert.strictEqual(result.exitCode, 1, 'a real raw write against statePath must fail the CLI, not pass it');
 
@@ -598,7 +597,7 @@ describe('F2 — a guard that cannot fail is not a guard: the real CLI entry poi
     const srcDir = path.join(tmpRoot, 'src');
     fs.mkdirSync(srcDir, { recursive: true });
     fs.writeFileSync(path.join(srcDir, 'clean.cts'), "export const noop = () => 'noop';\n", 'utf8');
-    const result = runNode([GUARD_PATH, '--root', tmpRoot, '--json'], { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode([GUARD_PATH, '--root', tmpRoot, '--json'], { cwd: REPO_ROOT });
     assert.strictEqual(result.outcome, 'exited');
     assert.strictEqual(result.exitCode, 0);
     const body = JSON.parse(result.stdout);
@@ -623,7 +622,7 @@ describe('F3 — a guard that cannot fail is not a guard: the real CLI entry poi
     ].join('\n');
     fs.writeFileSync(path.join(srcDir, 'bogus-composition.cts'), fixtureContent, 'utf8');
 
-    const result = runNode([GUARD_PATH, '--root', tmpRoot, '--json'], { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode([GUARD_PATH, '--root', tmpRoot, '--json'], { cwd: REPO_ROOT });
     assert.strictEqual(result.outcome, 'exited');
     assert.strictEqual(result.exitCode, 1, 'a re-assembled write-seam composition must fail the CLI, not pass it');
 

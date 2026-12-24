@@ -26,7 +26,6 @@ const os = require('os');
 const { cleanup } = require('./helpers.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const CHECK_UPDATE_PATH = path.join(__dirname, '..', 'hooks', 'gsd-check-update.js');
 
@@ -82,7 +81,6 @@ function probe({ homeDir, cwd, envOverrides = {}, hookPath = CHECK_UPDATE_PATH }
   const result = runNode(['-e', buildProbeSource(hookPath)], {
     cwd,
     env: childEnv,
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
 
   assert.equal(

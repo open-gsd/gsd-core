@@ -11,10 +11,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, captureConsole } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const HOOK = path.join(__dirname, '..', 'hooks', 'gsd-pause-hook.js');
 const hook = require(HOOK);
@@ -173,6 +172,8 @@ describe('the pause request', () => {
     assert.equal(output.decision, 'block');
     assert.match(output.reason, /\/gsd:pause-work/);
     assert.match(output.reason, /unattended/i);
+    // gsd-core/workflows/pause-work.md recognizes an unattended pause by these two phrases in the stop message.
+    assert.match(output.reason, /autopause threshold/);
     assert.match(output.reason, /90%/);
   });
 
@@ -421,6 +422,62 @@ describe('the settled handoff and the clear command', () => {
     assert.equal(w.run().output, null);
   });
 
+  // #7164: a request-now record the clear stage fulfilled must not outlive the clear and re-arm the resumed session.
+  describe('request-now and the clear stage', () => {
+    const requestFile = (w) => path.join(autopauseDir(w), 'request.4242.json');
+    const doneFile = (w) => path.join(autopauseDir(w), 'request.4242.done.json');
+    const arm = (w) => write(requestFile(w), { mode: 'request-now', at: new Date(NOW).toISOString() });
+
+    test('requestNowRetiredByTheClear: the clear stage retires the request it fulfilled', () => {
+      const w = world({ used: 10, defaults, pair: NOW - MINUTE });
+      arm(w);
+      assert.equal(w.run().output, null);
+      assert.equal(w.calls.spawn.length, 1);
+      assert.equal(fs.existsSync(requestFile(w)), false);
+      assert.equal(fs.existsSync(doneFile(w)), true);
+    });
+
+    test('requestNowRetiredByTheClear: the resumed session is not asked to pause again', () => {
+      // No bridge file at the first Stop: the reading was missing, so the request stage never ran and never retired it.
+      const w = world({ defaults, pair: NOW - MINUTE });
+      arm(w);
+      w.run();
+      assert.equal(w.calls.spawn.length, 1);
+      // The resume hook consumed the pair and the pending record; the same host process now runs a fresh session.
+      cleanup(path.join(w.cwd, '.planning', 'HANDOFF.latest.alpha.json'));
+      cleanup(path.join(w.cwd, '.planning', '.continue-here.latest.alpha.md'));
+      cleanup(path.join(autopauseDir(w), 'pending.4242.json'));
+      w.bridge(10);
+      assert.equal(w.run().output, null);
+    });
+
+    test('requestNowRetiredByTheClear: a clear command that cannot start still spends the request', () => {
+      const w = world({ used: 10, defaults, pair: NOW - MINUTE, spawnThrows: true });
+      arm(w);
+      w.run();
+      assert.equal(fs.existsSync(requestFile(w)), false);
+    });
+
+    test('requestNowSurvivesAnUnsettledPair: no clear, so the request stage acts on it and retires it', () => {
+      const w = world({ used: 10, defaults, pair: NOW - MINUTE, settle: () => {
+        fs.appendFileSync(path.join(w.cwd, '.planning', 'HANDOFF.latest.alpha.json'), ' ');
+      } });
+      arm(w);
+      assert.equal(w.run().output.decision, 'block');
+      assert.deepEqual(w.calls.spawn, []);
+      assert.equal(fs.existsSync(doneFile(w)), true);
+    });
+
+    test('requestNowSurvivesAFreshPending: a pending record not yet taken (TTL limit) leaves the request armed', () => {
+      const w = world({ used: 10, defaults, pair: NOW - MINUTE });
+      arm(w);
+      write(path.join(autopauseDir(w), 'pending.4242.json'), { host_pid: 4242, created_at: new Date(NOW - 30 * MINUTE).toISOString() });
+      assert.equal(w.run().output, null);
+      assert.deepEqual(w.calls.spawn, []);
+      assert.equal(fs.existsSync(requestFile(w)), true);
+    });
+  });
+
   test('unknownHostFailsClosed: no host means no pending record and no spawn, while the request still works', () => {
     const w = world({ used: 90, defaults, pair: NOW - MINUTE, host: null });
     assert.equal(w.run().output.decision, 'block');
@@ -483,8 +540,8 @@ describe('never fails a session (ADR-7025 Decision 5)', () => {
   for (const [label, stdin] of [['empty stdin', ''], ['garbage', 'not json'], ['an array', '[]'], ['null', 'null'], ['a number', '5']]) {
     test(`scriptNeverExitsNonZero: ${label}`, () => {
       const cwd = tmp();
-      const r = spawnSync(process.execPath, [HOOK], { input: stdin, cwd, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_HOME: tmp() } });
-      assert.equal(r.status, 0);
+      const r = runHook(HOOK, [], { input: stdin, cwd, env: { ...process.env, GSD_HOME: tmp() } });
+      assertSeamExit(assert, r, 0);
       assert.equal(r.stdout, '');
     });
   }
@@ -493,14 +550,12 @@ describe('never fails a session (ADR-7025 Decision 5)', () => {
     const cwd = tmp();
     write(path.join(cwd, '.planning', 'config.json'), { autopause: { enabled: false } });
     const before = snapshot(cwd);
-    const r = spawnSync(process.execPath, [HOOK], {
+    const r = runHook(HOOK, [], {
       input: JSON.stringify({ session_id: 's1', cwd, hook_event_name: 'Stop', stop_hook_active: false }),
       cwd,
-      encoding: 'utf8',
-      timeout: PROBE_TIMEOUT_MS,
       env: { ...process.env, GSD_HOME: tmp() },
     });
-    assert.equal(r.status, 0);
+    assertSeamExit(assert, r, 0);
     assert.equal(r.stdout, '');
     assert.deepEqual(snapshot(cwd), before);
   });

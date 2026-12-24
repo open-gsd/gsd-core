@@ -20,7 +20,6 @@ const path = require('path');
 const os = require('os');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runGsdTools, runGsdToolsCaptured, parseFrontmatter, cleanup } = require('./helpers.cjs');
 
 // Track temp files for cleanup
@@ -890,7 +889,6 @@ describe('frontmatter get — truncated vs absent frontmatter (#1882)', () => {
   function runCapturingStderr(file) {
     const r = runNode([TOOLS, 'frontmatter', 'get', file, '--raw'], {
       env: { ...process.env, GSD_TEST_MODE: '1' },
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     const legacy = toLegacyResult(r);
     return { status: legacy.status, stdout: legacy.stdout.trim(), stderr: legacy.stderr.trim() };

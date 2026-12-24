@@ -436,8 +436,8 @@ describe('the run itself fails closed', () => {
     const ids = textContracts.loadContracts().map((c) => c.id);
     // Single contracts with a test file of their own: executor-state-sections (#6388) in tests/text-contracts.executor-state-sections.test.cjs.
     const EXERCISED_ELSEWHERE = ['executor-state-sections'];
-    // The earlier contracts are exercised here; the batch 8 ones (#6566) in tests/text-contracts.batch8.test.cjs, the batch 9 ones (#6573) in tests/text-contracts.batch9.test.cjs and the batch 10 ones (#6577) in tests/text-contracts.batch10.test.cjs the batch 11 ones (#6583) in tests/text-contracts.batch11.test.cjs and the batch 12 ones (#6654) in tests/text-contracts.batch12.test.cjs.
-    assert.deepEqual([...ids].sort(), [...SHIPPED, ...require('./helpers/text-contracts-batch8-ids.cjs'), ...require('./helpers/text-contracts-batch9-ids.cjs'), ...require('./helpers/text-contracts-batch10-ids.cjs'), ...require('./helpers/text-contracts-batch11-ids.cjs'), ...require('./helpers/text-contracts-batch12-ids.cjs'), ...require('./helpers/text-contracts-batch13-ids.cjs'), ...EXERCISED_ELSEWHERE].sort());
+    // The earlier contracts are exercised here; the batch 8 ones (#6566) in tests/text-contracts.batch8.test.cjs, the batch 9 ones (#6573) in tests/text-contracts.batch9.test.cjs, the batch 10 ones (#6577) in tests/text-contracts.batch10.test.cjs, the batch 11 ones (#6583) in tests/text-contracts.batch11.test.cjs, the batch 12 ones (#6654) in tests/text-contracts.batch12.test.cjs, the batch 13 ones (#6797) in tests/text-contracts.batch13.test.cjs and the batch 14 ones (#6814) in tests/text-contracts.batch14.test.cjs.
+    assert.deepEqual([...ids].sort(), [...SHIPPED, ...require('./helpers/text-contracts-batch8-ids.cjs'), ...require('./helpers/text-contracts-batch9-ids.cjs'), ...require('./helpers/text-contracts-batch10-ids.cjs'), ...require('./helpers/text-contracts-batch11-ids.cjs'), ...require('./helpers/text-contracts-batch12-ids.cjs'), ...require('./helpers/text-contracts-batch13-ids.cjs'), ...require('./helpers/text-contracts-batch14-ids.cjs'), ...EXERCISED_ELSEWHERE].sort());
     assert.equal(new Set(ids).size, ids.length);
     // Deleting a contract file, or adding one without raising MIN_CONTRACTS, fails here.
     assert.equal(ids.length, textContracts.MIN_CONTRACTS);
@@ -556,6 +556,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     'commands/gsd/autonomous.md', 'gsd-core/workflows/autonomous.md', 'gsd-core/workflows/plan-review-convergence.md',
     'gsd-core/workflows/autonomous/steps/converge-fail-fast.md', 'gsd-core/workflows/autonomous/steps/converge-dispatch-bg.md',
     'gsd-core/workflows/autonomous/steps/converge-dispatch-inline.md', 'gsd-core/workflows/autonomous/steps/converge-loop.md',
+    'gsd-core/workflows/autonomous/steps/gap-closure.md',
     'gsd-core/references/autonomous-smart-discuss.md',
     'gsd-core/workflows/plan-phase.md', 'gsd-core/workflows/plan-phase/steps/auto-advance-check.md',
     'gsd-core/workflows/discuss-phase.md', 'gsd-core/workflows/discuss-phase/modes/chain.md',
@@ -631,6 +632,8 @@ describe('the shipped contracts hold on the real files, and fail when a contract
       (text) => text.replace('<step name="discover_phases">', '<step name="discover_phases">\nSTATE_CONTENT=$(cat .planning/STATE.md 2>/dev/null || true)'), /hardcoded root \.planning\/STATE\.md read/],
     ['disk_status !== "complete" back in discover_phases', 'gsd-core/workflows/autonomous.md',
       (text) => text.replace('<step name="discover_phases">', '<step name="discover_phases">\ndisk_status !== "complete"'), /must not filter on disk_status/],
+    ['a silent gap deferral written into the gap-closure step', 'gsd-core/workflows/autonomous/steps/gap-closure.md',
+      (text) => `${text}\n\`Gaps deferred\` and proceed to iterate step\n`, /gap deferral must not silently proceed/],
     ['`exit 1` back in the converge-fail-fast step (#4600)', 'gsd-core/workflows/autonomous/steps/converge-fail-fast.md',
       (text) => `${text}\nexit 1\n`, /must not stop an explicit-flag run/],
     ['the override-gate conditional removed from the host workflow (#4600)', 'gsd-core/workflows/autonomous.md',

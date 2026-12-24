@@ -27,7 +27,6 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -179,17 +178,15 @@ describe('#4624 worktree worker lifecycle records', () => {
 
   test('end-to-end through the gsd-tools CLI router: record → status(dead pid) → complete', () => {
     const record = runNode([GSD_TOOLS, 'query', 'worktree', 'worker-record',
-      '--path', wtPath, '--pid', String(process.pid), '--plan', '3', '--summary-path', summaryPath],
-      { timeoutMs: PROBE_TIMEOUT_MS });
+      '--path', wtPath, '--pid', String(process.pid), '--plan', '3', '--summary-path', summaryPath]);
     assert.equal(record.exitCode, 0, `record failed: ${record.stderr}`);
 
     const deadPid = 2147483646; // max int32 — ESRCH on every platform, never a real pid
     runNode([GSD_TOOLS, 'query', 'worktree', 'worker-record',
       '--path', path.join(dir, 'agent-p4-1700000001'), '--pid', String(deadPid),
-      '--plan', '4', '--summary-path', summaryPath], { timeoutMs: PROBE_TIMEOUT_MS });
+      '--plan', '4', '--summary-path', summaryPath]);
 
-    const status = runNode([GSD_TOOLS, 'query', 'worktree', 'worker-status', '--root', dir],
-      { timeoutMs: PROBE_TIMEOUT_MS });
+    const status = runNode([GSD_TOOLS, 'query', 'worktree', 'worker-status', '--root', dir]);
     assert.equal(status.exitCode, 0);
     const workers = JSON.parse(status.stdout).workers;
     const self = workers.find((w) => w.pid === process.pid);
@@ -198,7 +195,7 @@ describe('#4624 worktree worker lifecycle records', () => {
     assert.equal(gone.needsReconciliation, true, 'dead-pid worker needs reconciliation');
 
     const complete = runNode([GSD_TOOLS, 'query', 'worktree', 'worker-complete',
-      '--path', wtPath, '--exit-code', '0'], { timeoutMs: PROBE_TIMEOUT_MS });
+      '--path', wtPath, '--exit-code', '0']);
     assert.equal(complete.exitCode, 0);
   });
 });

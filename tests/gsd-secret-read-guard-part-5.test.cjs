@@ -6,12 +6,13 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fc = require('fast-check');
-const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
+const { runSeamAsync } = require('./helpers/process-seam.cjs');
 const {
   HOOK_PATH,
   ON_CRASH_ENV,
   hookEnv,
   runHook,
+  countInChildAsync,
   read,
   grep,
   bash,
@@ -260,6 +261,14 @@ describe('gsd-secret-read-guard: host opt-in to deny on its own failure (#5784)'
 
   test('unset: the same error inside the scans is allowed, with nothing on stdout or stderr', () => {
     assertFailOpen(runErrorInScans({}), 'error inside the scans, unset');
+  });
+
+  // The further reading's scans run under their own catches too, so a scan or a
+  // pass after one that throws still denies what it finds.
+  const runInScans = (command) => runHook(bash(command), { env: { NODE_OPTIONS: `--require ${THROWING_SCAN}` } });
+  test('unset: a launch the further reading finds after its secret scan throws is blocked', () => {
+    const cmd = "if true; then find . -exec sh -c 'SCANFAULT' \\;; fi; if true; then claude --agent gsd-debugger -p hi; fi";
+    assertBlocked(runInScans(cmd), 'spawn check after a throw', { code: 'debugger-cli-spawn', tool: 'Bash' });
   });
 
   // command-too-complex is a verdict on a Bash command, so an overflow on any
@@ -677,6 +686,10 @@ describe('gsd-secret-read-guard: gsd-debugger CLI spawn (#5214)', () => {
     ['a degenerate letter range (#6439)', 'claude --agent gsd-debugge{r..r} -p x'],
     ['65 alternatives, past the expansion limit (#6439)', `claude --agent {${Array.from({ length: 65 }, (_, i) => `a${i}`).join(',')}} -p x`],
     ['piped', 'echo go | claude --agent gsd-debugger -p'],
+    ['behind a shell keyword', 'if true; then claude --agent gsd-debugger -p hi; fi'],
+    ['in a loop body after no separator', 'set -- a; for i do claude --agent gsd-debugger -p hi; done'],
+    ["behind sudo's assignment", 'sudo A=b claude --agent gsd-debugger -p hi'],
+    ["behind env's lone dash", 'env - A=b claude --agent gsd-debugger -p hi'],
     // #5514: a wrapper's own options, and their values, are not the command.
     ['behind timeout -k 5 10', 'timeout -k 5 10 claude --agent gsd-debugger -p hi'],
     ['behind timeout -s KILL 10', 'timeout -s KILL 10 claude --agent gsd-debugger -p hi'],
@@ -834,35 +847,38 @@ describe('gsd-secret-read-guard: gsd-debugger CLI spawn (#5214)', () => {
 
   // #5628: the `timeout DURATION` unwrap used to copy the remaining word list
   // twice per wrapper, so cost grew with the square of the wrapper count.
+  // #7259: measure work (array elements copied), not milliseconds, so a loaded
+  // host cannot kill the child at a tight wall-clock bound. Linear unwrap copies
+  // ~1.4 elements/char (~1.47M at 1 MiB); quadratic unwrap copies ~44B.
   const MAX_COMMAND_BYTES = 1024 * 1024;
-  const TAIL = 'claude --agent gsd-debugger';
-  const padded = (bytes) => 'timeout 1 '.repeat(Math.floor((bytes - TAIL.length) / 10)) + TAIL;
-  // A kill bound, not an elapsed-time assertion: a linear walk finishes in
-  // ~0.2 s at 1 MiB, the quadratic one took 6 s on a fast machine (triage) and
-  // ~20 s on a slower one, and OpenCode/Kilo kill a hook at 8 s. This bound sits
-  // below every quadratic measurement and ~20x above the linear one, so a fast
-  // host cannot pass pre-fix; the shared probe norm is too loose for that.
-  const LINEAR_WALK_KILL_BOUND_MS = 4000;
+  // Self-contained (no closure): the 1 MiB row ships its source to a child process, which builds the command there.
+  const padded = (bytes, tail = 'claude --agent gsd-debugger') => 'timeout 1 '.repeat(Math.floor((bytes - tail.length) / 10)) + tail;
 
-  test('blocks: 1 MiB of leading timeout wrappers finishes inside the hook budget', () => {
-    const r = runHookSeam(HOOK_PATH, [], {
-      input: JSON.stringify(bash(padded(MAX_COMMAND_BYTES - 1))),
-      env: hookEnv(),
-      timeoutMs: LINEAR_WALK_KILL_BOUND_MS,
-    });
-    assertBlocked({ status: r.exitCode, stdout: r.stdout, stderr: r.stderr }, '1 MiB padded', { code: 'debugger-cli-spawn', tool: 'Bash' });
+  // #7259: the 1 MiB rows run the hook through runSeamAsync (no kill bound), payload piped as stdin.
+  const runHookAsync = async (payload) => {
+    const r = await runSeamAsync(process.execPath, [HOOK_PATH], { input: JSON.stringify(payload), env: hookEnv() });
+    return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };
+  };
+
+  test('blocks: 1 MiB of leading timeout wrappers copies array elements linear in the command', async () => {
+    // Source text, not a closure: countInChildAsync passes it to measureProgram, which embeds it as `(${build})()` in the child's program.
+    const build = `() => (${padded})(${MAX_COMMAND_BYTES - 1})`;
+    const cmd = padded(MAX_COMMAND_BYTES - 1);
+    const cap = 64 * cmd.length;
+    const counted = await countInChildAsync(build, cap);
+    assert.ok(!counted.capped && counted.elements <= cap, `${counted.elements} array elements for ${cmd.length} characters`);
+    assert.equal(counted.verdict?.code, 'debugger-cli-spawn');
+
+    const r = await runHookAsync(bash(cmd));
+    assertBlocked(r, '1 MiB padded', { code: 'debugger-cli-spawn', tool: 'Bash' });
   });
 
   // limit: still scanned (debugger verdict); limit+1: denied unscanned by the cap.
   for (const [bytes, code] of [[MAX_COMMAND_BYTES, 'debugger-cli-spawn'], [MAX_COMMAND_BYTES + 1, 'command-too-large']]) {
-    test(`a ${bytes}-byte command is denied as ${code}`, () => {
+    test(`a ${bytes}-byte command is denied as ${code}`, async () => {
       const base = padded(bytes);
-      const r = runHookSeam(HOOK_PATH, [], {
-        input: JSON.stringify(bash(base + ' '.repeat(bytes - base.length))),
-        env: hookEnv(),
-        timeoutMs: LINEAR_WALK_KILL_BOUND_MS,
-      });
-      assertBlocked({ status: r.exitCode, stdout: r.stdout, stderr: r.stderr }, `${bytes} bytes`, { code });
+      const r = await runHookAsync(bash(base + ' '.repeat(bytes - base.length)));
+      assertBlocked(r, `${bytes} bytes`, { code });
     });
   }
 
@@ -1202,13 +1218,20 @@ describe('gsd-secret-read-guard: bundled short-flag clusters (#5046)', () => {
     ['grep -if.en? pat f', 'grep .en? f'],
     ['grep -if.env~ pat f', 'grep .env~ f'],
     ['grep -if$(echo .env) pat f', 'grep $(echo .env) f'],
-    ['grep -if{.env,x} pat f', 'grep {.env,x} f'],
   ]) {
     test(`expansion form matches its unbundled form: ${clustered}`, () => {
       assertAllowed(runHook(bash(clustered)), clustered);
       assertAllowed(runHook(bash(plain)), plain);
     });
   }
+
+  // A brace group is expanded before grep runs (#6142): `-if{.env,x}` is `-if.env -ifx`, a read of `.env` as a
+  // pattern file, bundled or not; `grep {.env,x} f` is `grep .env x f`, whose `.env` is the pattern.
+  test('a brace group in a cluster is read as its alternatives (#6142)', () => {
+    assertBlocked(runHook(bash('grep -if{.env,x} pat f')), 'clustered', { tool: 'Bash', path: '-if.env' });
+    assertBlocked(runHook(bash('grep -i -f{.env,x} pat f')), 'unbundled', { tool: 'Bash', path: '-f.env' });
+    assertAllowed(runHook(bash('grep {.env,x} f')), 'the pattern slot');
+  });
 
   // Length rows: a secret after a long non-dot prefix is still found; a long
   // word with no `.` stays allowed.

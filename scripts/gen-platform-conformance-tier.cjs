@@ -284,7 +284,11 @@ const CATEGORIES = [
     // live `interpreter:` option on a real `runHook`/`runHookSeam` call. As
     // with all counts in this file, these are dated point-in-time
     // measurements, not standing facts.
-    test: (content) => /interpreter:\s*['"`](bash|sh|zsh|dash|pwsh|powershell|cmd)['"`]/.test(content),
+    // #7259: the same real-shell spawn, spelled as the async seam's command argument
+    // (`runSeamAsync('bash', [script])`) instead of an `interpreter` option.
+    test: (content) =>
+      /interpreter:\s*['"`](bash|sh|zsh|dash|pwsh|powershell|cmd)['"`]/.test(content) ||
+      /runSeamAsync\(\s*['"`](bash|sh|zsh|dash|pwsh|powershell|cmd)['"`]/.test(content),
   },
   {
     name: 'symlink-keyword',
@@ -407,6 +411,12 @@ const ALWAYS_REAL_OS = new Map([
     'tests/pi-config-dir-env-override.test.cjs',
     'The installer places the Pi install under the sandbox home, and the test asserts tilde expansion ' +
       'against HOME, which depends on HOME/USERPROFILE resolution on Windows.',
+  ],
+  [
+    'tests/plan-phase-coverage-gate.process.test.cjs',
+    "Runs plan-phase step 13's documented line under real bash against the real CLI in a sandbox " +
+      "project (its env from isolatedEnv), feeding phase.list-plans' paths to frontmatter.get; the line " +
+      'strips the CR a native Windows jq.exe ends each line with, which only a Windows run shows.',
   ],
   [
     'tests/profile-output.test.cjs',

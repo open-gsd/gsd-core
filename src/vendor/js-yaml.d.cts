@@ -7,7 +7,7 @@
 // upstream to compare it against).
 //
 // The declared surface is DELIBERATELY NARROW: only `load`, `dump`,
-// `FAILSAFE_SCHEMA` and `YAMLException` (plus `load`'s `listener` callback,
+// `FAILSAFE_SCHEMA`, `CORE_SCHEMA` (null-root classification only, see its declaration) and `YAMLException` (plus `load`'s `listener` callback,
 // used only to detect an anchor/alias BEFORE it is acted on) are declared.
 // This is a capability gate, not laziness — `loadAll` and any custom
 // (non-FAILSAFE) schema are genuinely unreachable from typed code that only
@@ -69,6 +69,13 @@ export interface SchemaType {
 
 /** The failsafe schema: every scalar resolves to a string; no anchors/aliases/custom types. */
 export const FAILSAFE_SCHEMA: SchemaType;
+
+/**
+ * The YAML Core Schema (null, bool, int, float on top of failsafe; no timestamp, merge or binary types). Declared for exactly one
+ * use: `isCoreNullRoot` (src/frontmatter.cts) loads a region the FAILSAFE parse (and `refuseAnchorsAndAliases`) already accepted,
+ * to tell YAML's own null (`null`, `~`) from the string a failsafe parse makes of it. It never produces the returned frontmatter.
+ */
+export const CORE_SCHEMA: SchemaType;
 
 export function load(src: string, opts?: LoadOptions): unknown;
 

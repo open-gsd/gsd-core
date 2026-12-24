@@ -251,17 +251,13 @@ describe('#4725: write normalization must not reflow untouched prose', () => {
 });
 
 describe('#4304: fenced heading normalization compatibility', () => {
-  test('default Markdown normalization matches upstream/next around a fenced heading followed by prose', () => {
+  test('a fenced heading followed by prose is written as given (#7119)', () => {
     const input = '```md\n### Phase 99: Example\nprose\n```\n';
-    // Golden bytes from upstream/next. Bracket
-    // writers may opt into preserving the input fence, but the default seam
-    // remains the upstream implementation used by every legacy convention.
-    const upstreamBytes = '```md\n\n### Phase 99: Example\n\nprose\n```\n';
 
-    assert.equal(normalizeContent(MD, input).content, upstreamBytes);
+    assert.equal(normalizeContent(MD, input).content, input);
   });
 
-  test('bracket preservation uses the shared CommonMark scanner for tilde fences', () => {
+  test('a fenced heading and checklist in a tilde fence are written as given', () => {
     const input = [
       '~~~md',
       '### [CK.02] 99: Example',
@@ -270,10 +266,7 @@ describe('#4304: fenced heading normalization compatibility', () => {
       '',
     ].join('\n');
 
-    assert.equal(
-      normalizeContent(MD, input, { preserveFencedMarkdownStructure: true }).content,
-      input,
-    );
+    assert.equal(normalizeContent(MD, input).content, input);
   });
 });
 
@@ -926,14 +919,14 @@ describe('#5831: atomic write, restore and byte read in the shell-projection sea
   });
 
   test('a byte read of a FIFO fails with ENXIO instead of blocking', posixOnly, () => {
-    const { spawnSync } = require('node:child_process');
-    const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-    assert.strictEqual(spawnSync('mkfifo', [target], { timeout: PROBE_TIMEOUT_MS }).status, 0, 'mkfifo');
+    const { runNode, runHook, assertSeamExit, requireExited } = require('./helpers/process-seam.cjs');
+    // runHook with an explicit interpreter runs `mkfifo <target>`: the seam has no generic runner.
+    assertSeamExit(assert, runHook(target, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
     const lib = require.resolve('../gsd-core/bin/lib/shell-command-projection.cjs');
     const script = `try { require(${JSON.stringify(lib)}).platformReadBytesSync(${JSON.stringify(target)}); console.log('READ'); }` +
       ` catch (e) { console.log('THREW ' + e.code); }`;
-    const child = spawnSync(process.execPath, ['-e', script], { timeout: PROBE_TIMEOUT_MS, encoding: 'utf-8' });
-    assert.strictEqual(child.error, undefined, `the read must not block (${child.error && child.error.code})`);
+    const child = runNode(['-e', script]);
+    requireExited(child, 'the read must not block');
     assert.strictEqual(child.stdout.trim(), 'THREW ENXIO');
   });
 
@@ -967,4 +960,135 @@ describe('#5831: atomic write, restore and byte read in the shell-projection sea
       assert.strictEqual(fs.readFileSync(target, 'utf-8'), PREVIOUS);
     });
   }
+});
+
+describe('#7119: Markdown writes keep the lines of a fenced block', () => {
+  const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+  const doc = (...lines) => lines.join('\n') + '\n';
+  const write = (content, prior) => normalizeContent(MD, content, { prior }).content;
+  /** Inner lines of every fenced block; an unclosed block loses only its trailing blank lines. */
+  const fencedBodies = (text) => {
+    const lines = text.replace(/\n+$/, '').split('\n');
+    return scanFencedBlocks(lines, { listMarkerOpeners: true }).map((b) =>
+      lines.slice(b.openLineIdx + 1, b.closeLineIdx === -1 ? lines.length : b.closeLineIdx));
+  };
+
+  const unchanged = {
+    'bash block with # comment lines': doc('```bash', '# build', './gradlew build', '# test', './gradlew test', '```'),
+    'yaml list followed by a key': doc('```yaml', 'node:', '  - 22', '  - 24', 'os: linux', '```'),
+    'tilde fence': doc('~~~bash', 'a', '# c', '- x', 'y', '~~~'),
+    'four-backtick block with an inner three-backtick line': doc('````md', 'text', '```bash', '# c', '```', 'more', '````'),
+    'run of three and more blank lines': doc('```text', 'a', '', '', '', '', 'b', '```'),
+    'empty block': doc('```', '```'),
+    'indented fence': doc('  ```sh', '# c', '- x', 'y', '  ```'),
+    'unclosed fence': doc('```sh', 'a', '# c', '', '', '- x', 'y'),
+    'fence inside a list item': doc('- item', '', '  ```sh', '  a', '', '', '  # c', '  ```'),
+  };
+  for (const [name, input] of Object.entries(unchanged)) {
+    test(`${name} is written as given`, () => {
+      assert.strictEqual(write(input), input);
+    });
+    test(`${name} is written as given when new to a prior document`, () => {
+      assert.strictEqual(write('intro\n\n' + input, 'intro\n'), 'intro\n\n' + input);
+    });
+  }
+
+  test('a CRLF document keeps the fenced lines, with LF endings', () => {
+    const input = doc('```sh', 'a', '# c', '```');
+    assert.strictEqual(write(input.replace(/\n/g, '\r\n')), input);
+  });
+
+  test('a fence behind frontmatter and a byte-order mark is still found', () => {
+    const fm = doc('---', 'title: x', '---', '', '```sh', 'a', '# c', '```');
+    assert.strictEqual(write(fm), fm);
+    const bom = '\uFEFF' + doc('```sh', 'a', '# c', '```');
+    assert.strictEqual(write(bom), bom);
+  });
+
+  for (const char of ['`', '~']) {
+    for (const len of [3, 4, 5]) {
+      for (const delta of [-1, 0, 1]) {
+        test(`${char} opener of ${len} with a closer of ${len + delta}`, () => {
+          const body = ['a', '# c', '- x', 'y'];
+          const input = doc(char.repeat(len), ...body, char.repeat(len + delta), '# after', 'text');
+          const out = write(input).split('\n');
+          assert.deepStrictEqual(out.slice(1, 1 + body.length), body);
+          // A shorter run does not close, so the heading after it is still fenced.
+          assert.strictEqual(out[out.indexOf('# after') + 1], delta < 0 ? 'text' : '');
+        });
+      }
+    }
+  }
+
+  test('text outside fences is still normalized', () => {
+    assert.strictEqual(
+      write(doc('intro', '# H', '```', 'x', '```', 'a', '', '', '', '- i', 'b')),
+      doc('intro', '', '# H', '', '```', 'x', '```', '', 'a', '', '- i', '', 'b'),
+    );
+  });
+
+  for (const [marker, run] of [['- ', '```'], ['1. ', '```'], ['* ', '~~~'], ['- ', '~~~']]) {
+    test(`a fence opened on a list item (${marker}${run}) closes on its indented closer`, () => {
+      const pad = ' '.repeat(marker.length);
+      const block = [`${marker}${run}sh`, `${pad}x`, `${pad}# c`, `${pad}- y`, `${pad}z`, pad + run];
+      const out = write(doc(...block, '', 'text', '# H', 'more', '', '', '', '- a', 'b'));
+      assert.strictEqual(out, doc(...block, '', 'text', '', '# H', '', 'more', '', '- a', '', 'b'));
+      assert.strictEqual(write(out), out);
+    });
+  }
+
+  test('a list-item fence line inside an open block opens and closes nothing', () => {
+    const outer = write(doc('```md', '- ```sh', '# c', '```', '# H', 'text'));
+    assert.strictEqual(outer, doc('```md', '- ```sh', '# c', '```', '', '# H', '', 'text'));
+    assert.strictEqual(write(outer), outer);
+    const listed = doc('- ```md', '  - ```', '  # c', '  - ~~~', '  ```');
+    assert.strictEqual(write(listed), listed);
+  });
+
+  const fence = fc.record({
+    marker: fc.constantFrom('', '- ', '* ', '1. '),
+    char: fc.constantFrom('`', '~'),
+    len: fc.integer({ min: 3, max: 6 }),
+    body: fc.array(
+      fc.constantFrom('', '# c', '## d', '- x', '1. y', 'text', '  indented', '```', '~~~', '````'),
+      { maxLength: 8 },
+    ),
+  }).map(({ marker, char, len, body }) => {
+    const run = char.repeat(len);
+    const closes = (l) => l.startsWith(run);
+    const pad = ' '.repeat(marker.length);
+    return [marker + run, ...body.filter((l) => !closes(l)).map((l) => pad + l), pad + run];
+  });
+  const prose = fc.constantFrom('', 'text', '# h', '- item', '1. item', '  more');
+
+  test('property: fenced lines round-trip and the normalizer is idempotent', () => {
+    fc.assert(
+      fc.property(fc.array(fc.oneof(fence, prose.map((l) => [l])), { maxLength: 8 }), (parts) => {
+        const input = doc(...parts.flat());
+        const out = write(input);
+        assert.deepStrictEqual(fencedBodies(out), fencedBodies(input));
+        assert.strictEqual(write(out), out);
+        assert.deepStrictEqual(fencedBodies(write(input, 'intro\n')), fencedBodies(input));
+      }),
+      { seed: 7119, numRuns: 500 },
+    );
+  });
+
+  test('parity: the normalizer treats exactly the lines scanFencedBlocks marks as fenced', () => {
+    const line = fc.constantFrom('```', '````', '~~~', '```sh', '  ```', '    ```', '```a`b', '- ```', '1. ~~~', '# h', '- x', 'text', '');
+    fc.assert(
+      fc.property(fc.array(line, { maxLength: 14 }), (lines) => {
+        // A heading between two prose lines is spaced only when it is outside every fence.
+        const probe = [...lines, 'p', '# probe', 'q'];
+        const input = doc(...probe);
+        const out = write(input);
+        assert.deepStrictEqual(fencedBodies(out), fencedBodies(input));
+        const at = probe.length - 2;
+        const fenced = scanFencedBlocks(probe, { listMarkerOpeners: true }).some((b) =>
+          at > b.openLineIdx && (b.closeLineIdx === -1 || at < b.closeLineIdx));
+        assert.strictEqual(out.includes('p\n# probe\nq\n'), fenced);
+      }),
+      { seed: 7119, numRuns: 500 },
+    );
+  });
 });

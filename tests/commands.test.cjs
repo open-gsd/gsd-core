@@ -14,7 +14,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { runGsdTools, createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
+const { runGsdTools, runGsdToolsCaptured, createTempProject, createTempDir, cleanup } = require('./helpers.cjs');
+const { persistLaneEvidence, laneStatePath } = require('../gsd-core/bin/lib/lane-evidence.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { collectSections, tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
@@ -6417,6 +6419,33 @@ describe('gsd-tools.cjs dispatch/help/skip-list parity (DEFECT.GENERATIVE-FIX, #
     );
   });
 
+  test('lane-evidence verbs are routed, listed in --help and skip root resolution (#5019)', () => {
+    const help = parseHelpCommandNames(TOP_LEVEL_USAGE);
+    for (const verb of ['lane-evidence-persist', 'lane-evidence-read', 'lane-evidence-clear']) {
+      assert.ok(Object.prototype.hasOwnProperty.call(HOST_COMMAND_ROUTERS, verb), `${verb} must be routed`);
+      assert.ok(help.includes(verb), `${verb} must be listed in TOP_LEVEL_USAGE`);
+      assert.ok(skipsRootResolution(verb), `${verb} must skip root resolution`);
+    }
+  });
+
+  test('review-scope is routed, listed in --help and resolves the project root (#4863)', () => {
+    assert.ok(Object.prototype.hasOwnProperty.call(HOST_COMMAND_ROUTERS, 'review-scope'), 'review-scope must be routed');
+    assert.ok(parseHelpCommandNames(TOP_LEVEL_USAGE).includes('review-scope'), 'review-scope must be listed in TOP_LEVEL_USAGE');
+    assert.equal(skipsRootResolution('review-scope'), false, 'review-scope must not skip root resolution: rel and the REVIEWS.md containment are relative to the project root');
+  });
+
+  test('lane-evidence-clear accepts --keep-auto and keeps an auto state (#5019)', (t) => {
+    const dir = createTempDir('gsd-5019-');
+    t.after(() => cleanup(dir));
+    const review = path.join(dir, '01-REVIEW.md');
+    fs.mkdirSync(path.join(dir, 'gsd-review-lanes-abc123'));
+    persistLaneEvidence(review, 'abc123', 'auto', 'block', dir);
+    const env = isolatedEnv({ home: dir, override: { TMPDIR: dir, TEMP: dir, TMP: dir } });
+    const r = runGsdToolsCaptured(['lane-evidence-clear', review, '--keep-auto'], dir, env);
+    assert.strictEqual(r.exitCode, 0, r.stderr);
+    assert.strictEqual(fs.existsSync(laneStatePath(review, dir)), true);
+  });
+
   test('SKIP_ROOT_RESOLUTION is not exported as a mutable live Set (DEFECT.MUTABLE-EXPORTED-SET, #2928)', () => {
     const gsdTools = require('../gsd-core/bin/gsd-tools.cjs');
     assert.equal(
@@ -6578,6 +6607,147 @@ describe('#4055: merged-and-deleted phase branch must not be resurrected', () =>
       createdBranch = false;
     }
     assert.strictEqual(createdBranch, false, 'no phase branch may be created off a non-base branch');
+  });
+});
+
+// ─── #7058 — the phase branch is resolved from every declared path ──────────
+
+describe('#7058: phase-branch handling reads --files and --files-removed', () => {
+  const { createTempGitProject, TOOLS_PATH } = require('./helpers.cjs');
+  const git = (cwd, ...args) => gitOrThrow(args, { cwd }).trim();
+  const SEEDED = ['07-foo', '08-bar', '999.1-later', '0.1-early'];
+  const phaseFile = (dir, name) => `.planning/phases/${dir}/${name}.md`;
+  const branchNotice = (branch, base) =>
+    `Warning: resolved phase branch "${branch}" is absent and will not be recreated ` +
+    '(its phase directory already has committed history (the phase is resolved)); ' +
+    `committing on the current branch "${base}" instead of recreating it.`;
+
+  // Phase directories with committed history, and no phase branch yet.
+  function seed(t, strategy = 'phase') {
+    const tmpDir = createTempGitProject('gsd-7058-');
+    t.after(() => cleanup(tmpDir));
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'config.json'),
+      JSON.stringify({ commit_docs: true, branching_strategy: strategy, phase_branch_template: 'gsd/phase-{phase}-{slug}' }),
+    );
+    for (const dir of SEEDED) {
+      fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', dir), { recursive: true });
+      for (const name of ['keep', 'drop']) fs.writeFileSync(path.join(tmpDir, phaseFile(dir, name)), `${name}\n`);
+    }
+    git(tmpDir, 'add', '-A');
+    git(tmpDir, 'commit', '-m', 'chore: seed phases');
+    return { tmpDir, base: git(tmpDir, 'rev-parse', '--abbrev-ref', 'HEAD') };
+  }
+
+  const remove = (tmpDir, rel) => fs.unlinkSync(path.join(tmpDir, rel));
+  const change = (tmpDir, rel) => fs.writeFileSync(path.join(tmpDir, rel), 'changed\n');
+
+  function commit(tmpDir, flags) {
+    const proc = runNode([TOOLS_PATH, 'commit', 'docs(#7058): test', ...flags], { cwd: tmpDir });
+    throwIfFailed(proc, 'gsd-tools commit');
+    assert.strictEqual(JSON.parse(proc.stdout.trim()).committed, true);
+    return proc.stderr || '';
+  }
+
+  const assertStayed = (tmpDir, base) => {
+    assert.strictEqual(git(tmpDir, 'rev-parse', '--abbrev-ref', 'HEAD'), base);
+    assert.strictEqual(git(tmpDir, 'branch', '--list', 'gsd/*'), '');
+  };
+
+  test('a removal-only commit prints the notice the --files form prints', (t) => {
+    const { tmpDir, base } = seed(t);
+    remove(tmpDir, phaseFile('07-foo', 'drop'));
+    const stderr = commit(tmpDir, ['--files-removed', phaseFile('07-foo', 'drop')]);
+    assert.ok(stderr.includes(branchNotice('gsd/phase-07-foo', base)), `got stderr=${stderr}`);
+    assert.strictEqual(git(tmpDir, 'diff', '--name-status', 'HEAD~1', 'HEAD'), `D\t${phaseFile('07-foo', 'drop')}`);
+    assertStayed(tmpDir, base);
+  });
+
+  test('a mixed commit resolves the phase from a removed path', (t) => {
+    const { tmpDir, base } = seed(t);
+    change(tmpDir, '.planning/STATE.md');
+    remove(tmpDir, phaseFile('07-foo', 'drop'));
+    const stderr = commit(tmpDir, ['--files', '.planning/STATE.md', '--files-removed', phaseFile('07-foo', 'drop')]);
+    assert.ok(stderr.includes(branchNotice('gsd/phase-07-foo', base)), `got stderr=${stderr}`);
+    assertStayed(tmpDir, base);
+  });
+
+  test('the --files form is unchanged', (t) => {
+    const { tmpDir, base } = seed(t);
+    change(tmpDir, phaseFile('07-foo', 'keep'));
+    const stderr = commit(tmpDir, ['--files', phaseFile('07-foo', 'keep')]);
+    assert.ok(stderr.includes(branchNotice('gsd/phase-07-foo', base)), `got stderr=${stderr}`);
+    assertStayed(tmpDir, base);
+  });
+
+  for (const dir of ['999.1-later', '0.1-early']) {
+    test(`a removal-only commit under backlog phase ${dir} causes no branch handling`, (t) => {
+      const { tmpDir, base } = seed(t);
+      remove(tmpDir, phaseFile(dir, 'drop'));
+      const stderr = commit(tmpDir, ['--files-removed', phaseFile(dir, 'drop')]);
+      assert.doesNotMatch(stderr, /phase branch/);
+      assertStayed(tmpDir, base);
+    });
+  }
+
+  test('a removal-only commit only warns when the phase branch exists', (t) => {
+    const { tmpDir, base } = seed(t);
+    git(tmpDir, 'branch', 'gsd/phase-07-foo');
+    const tip = git(tmpDir, 'rev-parse', 'gsd/phase-07-foo');
+    remove(tmpDir, phaseFile('07-foo', 'drop'));
+    const stderr = commit(tmpDir, ['--files-removed', phaseFile('07-foo', 'drop')]);
+    assert.ok(
+      stderr.includes(`Warning: resolved phase branch "gsd/phase-07-foo" already exists; committing on the current branch "${base}" instead of switching.`),
+      `got stderr=${stderr}`,
+    );
+    assert.strictEqual(git(tmpDir, 'rev-parse', '--abbrev-ref', 'HEAD'), base);
+    assert.strictEqual(git(tmpDir, 'rev-parse', 'gsd/phase-07-foo'), tip);
+  });
+
+  test('with two phases declared, the --files phase is still the one resolved', (t) => {
+    const { tmpDir, base } = seed(t);
+    change(tmpDir, phaseFile('07-foo', 'keep'));
+    remove(tmpDir, phaseFile('08-bar', 'drop'));
+    const stderr = commit(tmpDir, ['--files', phaseFile('07-foo', 'keep'), '--files-removed', phaseFile('08-bar', 'drop')]);
+    assert.ok(stderr.includes(branchNotice('gsd/phase-07-foo', base)), `got stderr=${stderr}`);
+    assert.doesNotMatch(stderr, /phase-08-bar/);
+    assertStayed(tmpDir, base);
+  });
+
+  // A renumbering on the base branch: the number of the removed path's directory
+  // now belongs to a directory without committed history.
+  function renumber(tmpDir) {
+    const phases = path.join(tmpDir, '.planning', 'phases');
+    fs.renameSync(path.join(phases, '07-foo'), path.join(phases, '12-foo'));
+    fs.mkdirSync(path.join(phases, '07-new'));
+  }
+
+  test('a removed path whose number has a new owner creates that phase branch on the base branch', (t) => {
+    const { tmpDir } = seed(t);
+    renumber(tmpDir);
+    const stderr = commit(tmpDir, ['--files-removed', phaseFile('07-foo', 'drop')]);
+    assert.ok(stderr.includes('phase branch "gsd/phase-07-new" created; switched to it for this commit.'), `got stderr=${stderr}`);
+    assert.strictEqual(git(tmpDir, 'rev-parse', '--abbrev-ref', 'HEAD'), 'gsd/phase-07-new');
+  });
+
+  test('a removed path whose number has a new owner creates no branch off the base branch', (t) => {
+    const { tmpDir, base } = seed(t);
+    git(tmpDir, 'checkout', '-b', 'other');
+    renumber(tmpDir);
+    const stderr = commit(tmpDir, ['--files-removed', phaseFile('07-foo', 'drop')]);
+    assert.ok(
+      stderr.includes(`(the current branch "other" is not the resolved base branch "${base}")`),
+      `got stderr=${stderr}`,
+    );
+    assertStayed(tmpDir, 'other');
+  });
+
+  test('branching off: a removal-only commit prints no notice', (t) => {
+    const { tmpDir, base } = seed(t, 'none');
+    remove(tmpDir, phaseFile('07-foo', 'drop'));
+    const stderr = commit(tmpDir, ['--files-removed', phaseFile('07-foo', 'drop')]);
+    assert.doesNotMatch(stderr, /phase branch/);
+    assertStayed(tmpDir, base);
   });
 });
 

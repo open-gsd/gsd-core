@@ -18,7 +18,6 @@ const path = require('node:path');
 const fc = require('fast-check');
 const { cleanup } = require('./helpers.cjs');
 const { EMPTY_RELEASE_PLACEHOLDER } = require('../scripts/changeset/serialize.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runNode, OUTCOME, formatSeamResult, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const {
@@ -477,7 +476,7 @@ describe('changelog-release-notes CLI (#5922)', () => {
     }
   }
   function run(args) {
-    return runNode([SCRIPT, ...args], { timeoutMs: PROBE_TIMEOUT_MS });
+    return runNode([SCRIPT, ...args]);
   }
   // A timeout or spawn failure has exitCode null and must not pass as "non-zero".
   function assertFailed(r, label) {

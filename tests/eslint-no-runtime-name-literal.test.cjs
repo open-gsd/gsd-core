@@ -112,7 +112,7 @@ describe('no-runtime-name-literal — negative space (stays green)', () => {
     ['object key (data, not a comparison)', "const t = { claude: 1, hermes: 2 }; function f(runtime) { return t[runtime]; }"],
     ['computed lookup', "function f(runtime, table) { return table['claude'] && table[runtime]; }"],
     ['comparison against another identifier', 'function f(runtime, other) { return runtime === other; }'],
-    ['descriptor field read', 'function f(runtime, hb) { return hb(runtime).skipCompactAgents === true; }'],
+    ['descriptor field read', 'function f(runtime, hb) { return hb(runtime).specRootSkillPass === true; }'],
     ['empty-string absence check', "function f(runtime) { return runtime === ''; }"],
     ['array membership (not a comparison)', "function f(runtime) { return ['claude', 'codex'].includes(runtime); }"],
   ];

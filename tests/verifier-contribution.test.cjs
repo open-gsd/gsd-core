@@ -31,7 +31,6 @@ const { runGsdToolsAsync, cleanup } = require('./helpers.cjs');
 const { runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span } = require('./helpers/doc-bash-span.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { LOOP_HOST_CONTRACT } = require('../gsd-core/bin/lib/loop-host-contract.cjs');
 const REGISTRY = require('../gsd-core/bin/lib/capability-registry.cjs');
 
@@ -170,7 +169,7 @@ function runFence(fence, varName, { envelopes, overflow = false }) {
     '}',
   ].join('\n');
   const script = `${stub}\n${fence}\nprintf '%s' "$${varName}"\n`;
-  const r = runHook('-c', [script], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook('-c', [script], { interpreter: 'bash' });
   assert.equal(r.outcome === OUTCOME.TIMED_OUT || r.outcome === OUTCOME.SPAWN_FAILED, false, `fence run did not complete: ${r.summary}`);
   return { stdout: r.stdout, status: r.exitCode };
 }
@@ -287,14 +286,14 @@ describe('delivery of verifier contributions inside verify-phase-goal.md (#5984)
     const bad = path.join(dir, 'bad.json');
     fs.writeFileSync(bad, '{ not json');
     const script = `gsd_run() { cat "${bad}"; }\n${verifierContributionFence()}\nprintf '%s' "$VERIFIER_CONTRIBUTIONS"\n`;
-    const r = runHook('-c', [script], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runHook('-c', [script], { interpreter: 'bash' });
     assertSeamExit(assert, r, 0);
     assert.equal(r.stdout, '');
   });
 
   test('a failing render degrades to no contribution and never fails verification', () => {
     const script = `gsd_run() { echo boom >&2; return 1; }\n${verifierContributionFence()}\nprintf '%s' "$VERIFIER_CONTRIBUTIONS"\n`;
-    const r = runHook('-c', [script], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runHook('-c', [script], { interpreter: 'bash' });
     assertSeamExit(assert, r, 0);
     assert.equal(r.stdout, '');
   });

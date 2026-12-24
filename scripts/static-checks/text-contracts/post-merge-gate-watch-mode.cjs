@@ -2,9 +2,10 @@
 
 // A GSD test gate must not hang on a watch-mode runner (#1857, #2350, #4784, #5346): the regression-run, post-merge and
 // audit-fix gates normalize the command, bound it with the configured budget, and surface exit 124 with a watch/dev
-// hint; the regression gate aborts; execute-phase includes the shared verification step that reads the regression-gate
-// step; every build/test command config-get passes `--raw`; the Xcode arms pass -project and derive the destination from
-// the available simulators, and the skip arms assign their command variable; the package-manager fallbacks resolve through
+// hint; the regression gate aborts, and halts when its discovery block fails rather than reading the failure as no prior
+// phases (#6813); execute-phase includes the shared verification step that reads the regression-gate step; every
+// build/test command config-get passes `--raw`; the Xcode arms pass -project and derive the destination from the
+// available simulators, and the skip arms assign their command variable; the package-manager fallbacks resolve through
 // one verb and keep a literal fallback. The simulator-extraction pipeline, run for real, stays in
 // tests/test-gate-watch-mode.test.cjs. Pattern matches are linear scans here (the test's `\s+`, `[^\n]*` and `.*` were
 // unbounded). Each file is read through one document, so a file that is gone is one finding. Was the text half of that test.
@@ -139,7 +140,9 @@ module.exports = {
         }, `${label}: every build/test_command config-get must pass --raw so an unset key is empty, not the literal ""`);
     }
 
-    docOf(REGRESSION_GATE).has('REGRESSION GATE ABORTED', 'the regression gate must abort (not continue) on a watch-mode timeout');
+    docOf(REGRESSION_GATE)
+      .has('REGRESSION GATE ABORTED', 'the regression gate must abort (not continue) on a watch-mode timeout')
+      .has('If this block exits non-zero, HALT', 'the regression gate must halt when its discovery block fails, not read the failure as no prior phases (#6813)');
 
     docOf(EXECUTE_PHASE).has('steps/verify-phase-goal.md', 'execute-phase.md must include the shared verification step');
     docOf(VERIFY_PHASE_GOAL).has('steps/regression-gate.md', 'the shared verification step must reference the extracted regression-gate step');

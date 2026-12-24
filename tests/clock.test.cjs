@@ -29,7 +29,6 @@ const { stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
 const { makeFakeClock } = require('./helpers/clock.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 // 2020-06-15T02:00:00.000Z. Under America/Chicago (UTC−5 in June) this instant
 // is 2020-06-14 21:00 local — the local calendar day is 2020-06-14 while the UTC
@@ -42,7 +41,7 @@ const PINNED_MS = '1592186400000';
  * versions). GSD_TEST_MODE + GSD_NOW_MS pin realClock via the documented seam.
  */
 function clockInSubprocess(expr, env) {
-  const result = runNode(['-e', expr], { env, timeoutMs: PROBE_TIMEOUT_MS });
+  const result = runNode(['-e', expr], { env });
   throwIfFailed(result, `node -e ${expr}`);
   return result.stdout.trim();
 }

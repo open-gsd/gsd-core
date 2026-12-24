@@ -31,7 +31,7 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
@@ -39,7 +39,7 @@ const {
   createTempDir,
   readWorkflowCombined,
 } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
 const REVIEW_WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'review.md');
@@ -56,8 +56,8 @@ const STDIN_BOUND_MS = 5000;
 // lanes, so its rows skip rather than fail there.
 function detectShells() {
   const shells = [{ name: 'bash', cmd: 'bash' }];
-  const probe = spawnSync('zsh', ['-c', 'exit 0'], { timeout: PROBE_TIMEOUT_MS, windowsHide: true });
-  if (!probe.error && probe.status === 0) {
+  const probe = runHook('-c', ['exit 0'], { interpreter: 'zsh' });
+  if (probe.outcome === OUTCOME.EXITED && probe.exitCode === 0) {
     shells.push({ name: 'zsh', cmd: 'zsh' });
   } else {
     // gsd-core#4109: a skipped zsh lane reads identically to a passing one in
@@ -84,15 +84,16 @@ const SHELLS = detectShells();
 function extractBuildPromptBlock() {
   // #4559: the per-section run-dir copies (context, research, instructions, plan-N, ...) existed only
   // to feed per-lane trimming and are gone, so the old anchor (`gsd-review-context.md`) no longer
-  // exists. The block is bound by what it still owns: deriving `.plans-manifest.md` from the
-  // `*-PLAN.md` files and appending it to the combined prompt.
+  // exists. The block is bound by what it still owns: deriving `.plans-manifest.md` and appending it
+  // to the combined prompt. #4863 moved the id source from the `*-PLAN.md` glob to the
+  // `review-scope select` output (`.review-scope.json`).
   const content = readWorkflowCombined(REVIEW_WORKFLOW);
   const lines = content.split(/\r?\n/);
   const body = scanFencedBlocks(lines)
     .filter((b) => b.closeLineIdx !== -1 && (b.infoString || '').trim() === 'bash')
     .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
-    .find((blockBody) => blockBody.includes('> "${RUN_DIR}/.plans-manifest.md"') && blockBody.includes('-PLAN.md'));
-  assert.ok(body, 'no ```bash fence of review.md (+steps) derives .plans-manifest.md from *-PLAN.md');
+    .find((blockBody) => blockBody.includes('> "${RUN_DIR}/.plans-manifest.md"') && blockBody.includes('.review-scope.json'));
+  assert.ok(body, 'no ```bash fence of review.md (+steps) derives .plans-manifest.md from .review-scope.json');
   assert.ok(
     body.includes('gsd-review-prompt.md'),
     'the manifest-deriving block must append the manifest to gsd-review-prompt.md — wrong block',
@@ -117,7 +118,7 @@ function extractAllBashBlocks() {
  * block expects from prompt assembly. cwd is a dir with no .planning/, so the
  * literal-path `[ -f .planning/... ]` guards take their absent branch.
  */
-function buildFixture(phaseFiles) {
+function buildFixture(phaseFiles, selectedIds) {
   const root = createTempDir('gsd-3300-');
   const phaseDir = path.join(root, 'phase');
   const runDir = path.join(root, 'run');
@@ -126,6 +127,19 @@ function buildFixture(phaseFiles) {
   for (const [name, body] of Object.entries(phaseFiles)) {
     fs.writeFileSync(path.join(phaseDir, name), body);
   }
+  // #4863: the manifest ids come from the `review-scope select` output (`.review-scope.json`).
+  // `selectedIds` narrows the selection below the phase directory's plans (a scoped run).
+  const ids = selectedIds
+    ?? Object.keys(phaseFiles).filter((n) => n.endsWith('-PLAN.md')).map((n) => n.replace(/-PLAN\.md$/, ''));
+  fs.writeFileSync(
+    path.join(runDir, '.review-scope.json'),
+    JSON.stringify({
+      scope: 'full',
+      total: ids.length,
+      plans: ids.map((id) => ({ id, file: `${id}-PLAN.md`, path: '', gap_closure: false, executed: false })),
+      excluded: [],
+    }),
+  );
   fs.writeFileSync(path.join(root, 'instr.md'), 'instructions\n');
   fs.writeFileSync(path.join(root, 'roadmap.md'), 'roadmap\n');
   return {
@@ -148,16 +162,13 @@ function stageScript(shell, body, fx) {
   return scriptPath;
 }
 
-/** Run the block with stdin at EOF (`ignore`), bounded by PROBE_TIMEOUT_MS. */
+/** Run the block with stdin at EOF (`ignore`); it exits on its own. */
 function runBlock(shell, body, fx) {
   const scriptPath = stageScript(shell, body, fx);
-  return spawnSync(shell.cmd, [scriptPath], {
+  return runHook(scriptPath, [], {
+    interpreter: shell.cmd,
     cwd: fx.root,
     env: fx.env,
-    encoding: 'utf8',
-    stdin: 'ignore',
-    timeout: PROBE_TIMEOUT_MS,
-    windowsHide: true,
   });
 }
 
@@ -198,18 +209,12 @@ function runBlockWithOpenStdin(shell, body, fx) {
 const readIfPresent = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
 
 describe('#3300 build_prompt optional-section guards under nullglob', () => {
-  test('extracts the build_prompt block and keeps the #2962 nullglob shim (out-of-scope guard)', () => {
-    const body = extractBuildPromptBlock();
-    assert.ok(body.includes('nullglob'), 'block must keep the shopt nullglob half of the #2962 shim');
-    assert.ok(body.includes('NULL_GLOB'), 'block must keep the setopt NULL_GLOB half of the #2962 shim');
-  });
-
   for (const shell of SHELLS) {
     test(`[${shell.name}] absent optional sources: no context/research output file is created at all`, (t) => {
       const fx = buildFixture({ '01-PLAN.md': 'plan\n' }); // the common case: PLAN only
       t.after(() => cleanup(fx.root));
       const res = runBlock(shell, extractBuildPromptBlock(), fx);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       // #4559: lanes are no longer trimmed, so the per-section files that only fed the trimmer
       // (context, research, plan copies, ...) are not written by this block at all.
       assert.strictEqual(
@@ -234,11 +239,22 @@ describe('#3300 build_prompt optional-section guards under nullglob', () => {
       });
       t.after(() => cleanup(fx.root));
       const res = runBlock(shell, extractBuildPromptBlock(), fx);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       assert.strictEqual(readIfPresent(path.join(fx.runDir, 'gsd-review-context.md')), null);
       assert.strictEqual(readIfPresent(path.join(fx.runDir, 'gsd-review-research.md')), null);
       // The plans manifest is the one thing the block still owns.
       assert.match(readIfPresent(path.join(fx.runDir, '.plans-manifest.md')), /Total plans in this review: 1/);
+    });
+
+    test(`[${shell.name}] the manifest lists the selected plans, not every plan in the phase directory (#4863)`, (t) => {
+      const fx = buildFixture({ '01-PLAN.md': 'plan one\n', '02-PLAN.md': 'plan two\n' }, ['01']);
+      t.after(() => cleanup(fx.root));
+      const res = runBlock(shell, extractBuildPromptBlock(), fx);
+      assertSeamExit(assert, res, 0, 'block failed');
+      const manifest = readIfPresent(path.join(fx.runDir, '.plans-manifest.md'));
+      assert.match(manifest, /^- 01$/m);
+      assert.doesNotMatch(manifest, /^- 02$/m);
+      assert.match(manifest, /Total plans in this review: 1/);
     });
 
     test(`[${shell.name}] open, unconsumed stdin pipe: block completes within ${STDIN_BOUND_MS}ms`, async (t) => {
@@ -279,7 +295,7 @@ describe('#3959 plan path anchors (#4559: plan copies removed with the trimmer)'
       });
       t.after(() => cleanup(fx.root));
       const res = runBlock(shell, extractBuildPromptBlock(), fx);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       for (const name of ['gsd-review-plan-01.md', 'gsd-review-plan-02.md', 'gsd-review-plan-00.md']) {
         assert.strictEqual(readIfPresent(path.join(fx.runDir, name)), null, `${name} must not be written`);
       }

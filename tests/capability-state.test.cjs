@@ -20,7 +20,6 @@ const { cleanup, runGsdToolsAsync, installSpawnEnv } = require('./helpers.cjs');
 const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const {
-  PROBE_TIMEOUT_MS,
   INSTALL_TIMEOUT_MS,
   GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS,
 } = require('./helpers/timeouts.cjs');
@@ -790,11 +789,10 @@ describe('resolveCapabilityState — prototype pollution guard', () => {
 const gsdToolsPath = path.resolve(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
 // This helper's `capability state` spawns run at
-// GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS, not PROBE_TIMEOUT_MS (#5955): a block's
-// first spawn on a cold windows-latest runner was killed at the 15000ms probe
-// bound with no output, while the spawns after it took 0.5-2.4s. The bound is
-// a hang backstop, and the first-spawn latency stays visible in the test's
-// duration.
+// GSD_TOOLS_CLI_MODERATE_TIMEOUT_MS (#5955): a block's first spawn on a cold
+// windows-latest runner took longer than a short bound allowed and was killed
+// with no output, while the spawns after it took 0.5-2.4s. The bound is a hang
+// backstop, and the first-spawn latency stays visible in the test's duration.
 function runCapabilityState(cwd, configDir) {
   return runNode(
     [gsdToolsPath, 'capability', 'state', '--config-dir', configDir, '--raw', '--cwd', cwd],
@@ -1440,7 +1438,6 @@ describe('regressions: installed-runtime capability surface (#1160)', () => {
           '--config-dir', tmpInstalledConfigDir,
           '--cwd', tmpInstalledProjectDir,
         ],
-        { timeoutMs: PROBE_TIMEOUT_MS },
       );
       assertSeamExit(assert, result, 0, `gsd-tools exited ${result.exitCode}:\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
       const envelope = JSON.parse(result.stdout.trim());
@@ -1468,7 +1465,6 @@ describe('regressions: installed-runtime capability surface (#1160)', () => {
           '--config-dir', tmpInstalledConfigDir,
           '--cwd', tmpInstalledProjectDir,
         ],
-        { timeoutMs: PROBE_TIMEOUT_MS },
       );
       assertSeamExit(assert, result, 0, `gsd-tools exited ${result.exitCode}:\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
       const envelope = JSON.parse(result.stdout.trim());
@@ -1501,9 +1497,8 @@ describe('regressions: installed-runtime capability surface (#1160)', () => {
    * gsd-tools.cjs spawned against a COPIED install-root tree (fs.cpSync of the
    * executable runtime into a temp dir simulating a global skills-runtime
    * install with no commands/ sibling) rather than the bare source checkout.
-   * Same CLI-query shape as PROBE_TIMEOUT_MS (15000ms) elsewhere in this file,
-   * but a genuinely heavier pre-existing bound -- not equalized without bench
-   * data. Coincides numerically with tests/helpers/timeouts.cjs's
+   * A pre-existing 20000ms bound for a CLI query against a copied tree, not
+   * equalized with other bounds without bench data. Coincides numerically with tests/helpers/timeouts.cjs's
    * STAGED_HOOK_SCRIPT_TIMEOUT_MS but describes a different operation (a
    * gsd-tools.cjs CLI subcommand, not a staged hook script) -- kept local.
    */

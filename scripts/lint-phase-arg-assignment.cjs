@@ -99,9 +99,13 @@ const CANONICAL_FORMS = Object.freeze({
    */
   milestoneLine:
     'MILESTONE_ARG=$(echo "$GSD_ARGS" | tr -d \'\\r\' | sed -E \'s/--ws[[:space:]]+("[^"]*"|\'\\\'\'[^\'\\\'\']*\'\\\'\'|[A-Za-z0-9._-]+)/ /g\' | awk \'NF{$1=$1; print; exit}\')',
-  /** `/gsd:review --phase 4 --codex` — the phase is the value of a named flag. */
+  /**
+   * `/gsd:review --phase 4 --codex` and `--phase=4` — the phase is the value of a named flag, in either spelling.
+   * The value starts with a letter or digit, so `--phase --codex` yields no phase, and exactly one `=` or a run of
+   * blanks separates it from the flag, so `--phase==4` and `--phase = 4` yield none (#4863).
+   */
   phaseFlag:
-    'PHASE_ARG=$(echo "$GSD_ARGS" | sed -nE \'s/.*--phase[[:space:]]+([A-Za-z0-9._-]+).*/\\1/p\')',
+    'PHASE_ARG=$(echo "$GSD_ARGS" | sed -nE \'s/.*--phase(=|[[:space:]]+)([A-Za-z0-9][A-Za-z0-9._-]*).*/\\2/p\')',
   /** Skill dispatch passes the phase as `$1` (`Skill(skill="gsd-code-review", args="4")`). */
   firstPositional: 'PHASE_ARG="${1}"',
 });

@@ -12,6 +12,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
+const os = require('node:os');
+const { runGit } = require('./helpers/process-seam.cjs');
+const { cleanup } = require('./helpers.cjs');
+const { scrubGitLocationEnv } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 
 const { REVIEWER_LANES } = require('../gsd-core/bin/lib/review-lane-descriptor.cjs');
 const { resolveLanePlan, resolveLaneEffort, LANE_UNAVAILABLE } = require('../gsd-core/bin/lib/review-lane-invocation.cjs');
@@ -35,7 +39,17 @@ const {
   resolveSpawnModel,
   BANNER_SCAN_LINES,
   MODEL_VALUE_MAX,
+  extractCitations,
+  noteUnresolvedCitations,
+  listRepoFiles,
+  UNRESOLVED_CITATIONS_MARKER,
+  MAX_CITED_FILES,
+  MAX_CITED_FILE_BYTES,
+  MAX_TOTAL_CITED_BYTES,
+  UNRESOLVED_SHOWN,
+  hasSourceCitation,
 } = require('../gsd-core/bin/lib/review-lane-runner.cjs');
+const { stampIncompleteRead } = require('../gsd-core/bin/lib/review-read-check.cjs');
 
 const REVIEW_MD = path.join(__dirname, '..', 'gsd-core', 'workflows', 'review.md');
 
@@ -2489,5 +2503,469 @@ describe('runner — a lane result reports its review and error file locations (
     assert.equal(r.ok, false);
     assert.equal(r.reviewPath, undefined);
     assert.equal(r.errPath, undefined);
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * #4811 — a present citation must resolve against the file it names
+ * ------------------------------------------------------------------ */
+
+describe('#4811 — citation-resolution check', () => {
+  // A plan set of one 386-line plan, the shape the issue observed: the review cites a line that only
+  // exists as an offset into the assembled combined prompt.
+  const PLAN_REL = '.planning/phases/02-x/02-32-PLAN.md';
+  const lines = (n) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
+  const PROMPT = `## Plans to Review\n#### ${PLAN_REL}\n${lines(386)}`;
+  const repoFiles = (extra = {}) => ({ [`${ROOT}/${PLAN_REL}`]: lines(386), [`${ROOT}/src/a.ts`]: lines(10), ...extra });
+
+  const spawnDeps = (review, extra = {}) => {
+    const p = plan('claude');
+    const d = deps({
+      files: { ...repoFiles(extra), [p.promptPath]: PROMPT },
+      spawn: () => ({ status: 0, stdout: review, stderr: '' }),
+    });
+    return { p, d };
+  };
+
+  test('a spawn lane notes a citation past the end of its file, with the real line count', async () => {
+    const { p, d } = spawnDeps(`HIGH: the guard is missing (${PLAN_REL}:2489-2525).\n`);
+    await runLane(p, d, { repoRoot: ROOT });
+    const out = d.files[p.reviewPath];
+    assert.ok(out.includes(UNRESOLVED_CITATIONS_MARKER), out);
+    assert.ok(out.includes(`${PLAN_REL}:2489-2525`), out);
+    assert.ok(out.includes('386 lines'), out);
+  });
+
+  test('an openai-http lane notes the same citation', async () => {
+    const p = plan('ollama');
+    const review = `HIGH: see ${PLAN_REL}:2489.`;
+    const d = deps({
+      files: { ...repoFiles(), [p.promptPath]: PROMPT },
+      httpJson: async (url, o) =>
+        o.method === 'POST'
+          ? { ok: true, status: 200, body: JSON.stringify({ choices: [{ message: { content: review } }] }) }
+          : { ok: true, status: 200, body: JSON.stringify({ data: [{ id: 'm' }] }) },
+    });
+    const r = await runLane(p, d, { repoRoot: ROOT });
+    assert.equal(r.ok, true);
+    const out = d.files[p.reviewPath];
+    assert.ok(out.includes(UNRESOLVED_CITATIONS_MARKER), out);
+    assert.ok(out.includes(`${PLAN_REL}:2489`) && out.includes('386 lines'), out);
+  });
+
+  test('a review whose citations all resolve is written unchanged', async () => {
+    const review = `Strength: ${PLAN_REL}:386 and src/a.ts:1-10 hold.\n`;
+    const { p, d } = spawnDeps(review);
+    await runLane(p, d, { repoRoot: ROOT });
+    assert.equal(d.files[p.reviewPath], review);
+  });
+
+  test('a citation to a file missing from the repo is noted, not thrown', async () => {
+    const { p, d } = spawnDeps('Concern: src/missing.ts:4 is wrong.\n');
+    await runLane(p, d, { repoRoot: ROOT });
+    const out = d.files[p.reviewPath];
+    assert.ok(out.includes('src/missing.ts:4'), out);
+    assert.ok(out.includes('no such file in the repo'), out);
+  });
+
+  test('the file\'s last line resolves; one past it does not', () => {
+    const d = deps({ files: repoFiles() });
+    const at = (n) => noteUnresolvedCitations(`see src/a.ts:${n}`, ROOT, d);
+    assert.equal(at(9), 'see src/a.ts:9');
+    assert.equal(at(10), 'see src/a.ts:10');
+    assert.ok(at(11).includes(UNRESOLVED_CITATIONS_MARKER));
+    assert.ok(at(11).includes('src/a.ts:11 (src/a.ts has 10 lines)'));
+  });
+
+  test('line 0 does not resolve', () => {
+    const d = deps({ files: repoFiles() });
+    assert.ok(noteUnresolvedCitations('see src/a.ts:0', ROOT, d).includes(UNRESOLVED_CITATIONS_MARKER));
+  });
+
+  test('a range is checked at both ends', () => {
+    const d = deps({ files: repoFiles() });
+    assert.equal(noteUnresolvedCitations('see src/a.ts:2-10', ROOT, d), 'see src/a.ts:2-10');
+    assert.ok(noteUnresolvedCitations('see src/a.ts:2-11', ROOT, d).includes('src/a.ts:2-11'));
+  });
+
+  test('a path outside the repo is noted and never read', () => {
+    const reads = [];
+    const d = deps({ files: { ...repoFiles(), '/etc/hosts': 'x\n', '/x.ts': 'x\n' } });
+    d.readPlanBounded = (p, max) => { reads.push(p); return p in d.files && d.files[p].length <= max ? d.files[p] : null; };
+    const out = noteUnresolvedCitations('see /etc/hosts:1 and ../x.ts:1 and src/a.ts:1', ROOT, d);
+    assert.ok(out.includes('/etc/hosts:1 (no such file in the repo)'), out);
+    assert.ok(out.includes('../x.ts:1 (no such file in the repo)'), out);
+    assert.deepEqual(reads, [`${ROOT}/src/a.ts`]);
+  });
+
+  test('an absolute path inside the repo is checked like a relative one', () => {
+    const d = deps({ files: repoFiles() });
+    assert.equal(noteUnresolvedCitations(`see ${ROOT}/src/a.ts:3`, ROOT, d), `see ${ROOT}/src/a.ts:3`);
+    assert.ok(noteUnresolvedCitations(`see ${ROOT}/src/a.ts:30`, ROOT, d).includes('has 10 lines'));
+  });
+
+  test('a file that cannot be read within bounds is not flagged', () => {
+    const d = deps({ files: repoFiles() });
+    d.readPlanBounded = () => null; // a directory, a FIFO, or a file over the cap
+    assert.equal(noteUnresolvedCitations('see src/a.ts:999', ROOT, d), 'see src/a.ts:999');
+  });
+
+  test('a throwing filesystem seam never throws out of the check', () => {
+    const d = deps({ files: repoFiles() });
+    d.exists = () => { throw new Error('EACCES'); };
+    assert.equal(noteUnresolvedCitations('see src/a.ts:999', ROOT, d), 'see src/a.ts:999');
+    const d2 = deps({ files: repoFiles() });
+    d2.readPlanBounded = () => { throw new Error('EIO'); };
+    assert.equal(noteUnresolvedCitations('see src/a.ts:999', ROOT, d2), 'see src/a.ts:999');
+  });
+
+
+  test('a file cited twice is read once and each bad citation is listed once', () => {
+    const reads = [];
+    const d = deps({ files: repoFiles() });
+    d.readPlanBounded = (p) => { reads.push(p); return d.files[p] ?? null; };
+    const out = noteUnresolvedCitations('src/a.ts:20, src/a.ts:20, src/a.ts:21', ROOT, d);
+    assert.deepEqual(reads, [`${ROOT}/src/a.ts`]);
+    const note = out.slice(out.indexOf(`> ${UNRESOLVED_CITATIONS_MARKER}`));
+    assert.equal(note.split('src/a.ts:20 (').length - 1, 1, note);
+    assert.equal(note.split('src/a.ts:21 (').length - 1, 1, note);
+  });
+
+
+  test('wrapped and backslash citations resolve to the named file', () => {
+    const d = deps({ files: repoFiles() });
+    for (const text of ['`src/a.ts:12`', '(src/a.ts:12)', '[src/a.ts:12]', '**src/a.ts:12**', 'src\\a.ts:12']) {
+      const out = noteUnresolvedCitations(`see ${text}`, ROOT, d);
+      assert.ok(out.includes('src/a.ts:12 (src/a.ts has 10 lines)'), `${text} -> ${out}`);
+    }
+  });
+
+  test('the line count matches an editor\'s for CRLF, no trailing newline, and an empty file', () => {
+    const d = deps({ files: { [`${ROOT}/crlf.md`]: 'a\r\nb\r\nc\r\n', [`${ROOT}/bare.md`]: 'a\nb\nc', [`${ROOT}/empty.md`]: '' } });
+    assert.equal(noteUnresolvedCitations('crlf.md:3 bare.md:3', ROOT, d), 'crlf.md:3 bare.md:3');
+    assert.ok(noteUnresolvedCitations('crlf.md:4', ROOT, d).includes('crlf.md has 3 lines'));
+    assert.ok(noteUnresolvedCitations('bare.md:4', ROOT, d).includes('bare.md has 3 lines'));
+    assert.ok(noteUnresolvedCitations('empty.md:1', ROOT, d).includes('empty.md has 0 lines'));
+  });
+
+  test('URLs, times, versions and bare line references are not citations', () => {
+    for (const text of ['https://host/a/b.ts:12', 'http://localhost:8080', 'at 12:30 today', 'node v1.2:3', 'see line 42', 'L12-L18', 'C:\\x\\a.ts:3']) {
+      assert.deepEqual(extractCitations(text), [], text);
+    }
+  });
+
+  test('a bare plan filename resolves through the prompt\'s plan headers', async () => {
+    const { p, d } = spawnDeps('HIGH: 02-32-PLAN.md:2489 is unsafe.\n');
+    await runLane(p, d, { repoRoot: ROOT });
+    const out = d.files[p.reviewPath];
+    assert.ok(out.includes('02-32-PLAN.md:2489') && out.includes('386 lines'), out);
+  });
+
+  test('a bare filename that is not at the root is looked up among the files git lists', () => {
+    const d = deps({ files: repoFiles({ [`${ROOT}/src/index.ts`]: lines(10) }), repoFiles: () => ['src/index.ts', 'README.md'] });
+    assert.equal(noteUnresolvedCitations('see index.ts:5', ROOT, d), 'see index.ts:5');
+    const out = noteUnresolvedCitations('see index.ts:11', ROOT, d);
+    assert.ok(out.includes('index.ts:11 (index.ts has 10 lines)'), out);
+  });
+
+  test('a bare filename that two plans share, or that no file has, is noted with a request for its path', () => {
+    const d = deps({ files: repoFiles(), repoFiles: () => ['src/a.ts'] });
+    const two = noteUnresolvedCitations('see 02-32-PLAN.md:1', ROOT, d, { planPaths: ['a/02-32-PLAN.md', 'b/02-32-PLAN.md'] });
+    assert.ok(two.includes('02-32-PLAN.md:1 (names more than one reviewed plan; cite the repo-relative path)'), two);
+    const none = noteUnresolvedCitations('see review.md:220', ROOT, d);
+    assert.ok(none.includes('review.md:220 (no file of that name in the repo)'), none);
+  });
+
+  test('a bare filename that two tracked files share is noted with a request for its path', () => {
+    const d = deps({ files: repoFiles(), repoFiles: () => ['src/index.ts', 'lib/index.ts'] });
+    const out = noteUnresolvedCitations('see index.ts:1', ROOT, d);
+    assert.ok(out.includes('index.ts:1 (names more than one file in the repo; cite the repo-relative path)'), out);
+  });
+
+  test('prose that reads as a bare filename is noted as no file of that name', () => {
+    const d = deps({ files: repoFiles(), repoFiles: () => ['src/a.ts', 'README.md'] });
+    const out = noteUnresolvedCitations('Connect to example.com:443 on Node.js:18', ROOT, d);
+    assert.ok(out.includes('example.com:443 (no file of that name in the repo)'), out);
+    assert.ok(out.includes('Node.js:18 (no file of that name in the repo)'), out);
+  });
+
+  test('a bare filename is unchecked when git cannot list the files: absent, null or throwing seam', () => {
+    const review = 'see index.ts:5';
+    assert.equal(noteUnresolvedCitations(review, ROOT, deps({ files: repoFiles() })), review);
+    assert.equal(noteUnresolvedCitations(review, ROOT, deps({ files: repoFiles(), repoFiles: () => null })), review);
+    const throwing = deps({ files: repoFiles(), repoFiles: () => { throw new Error('git missing'); } });
+    assert.equal(noteUnresolvedCitations(review, ROOT, throwing), review);
+  });
+
+  test('the repo is listed at most once per review, however many bare names are cited', () => {
+    let calls = 0;
+    const d = deps({ files: repoFiles(), repoFiles: () => { calls += 1; return ['src/a.ts']; } });
+    noteUnresolvedCitations('x.md:1 y.md:2 z.md:3 w.md:4', ROOT, d);
+    assert.equal(calls, 1);
+    const none = deps({ files: repoFiles(), repoFiles: () => { calls += 1; return null; } });
+    noteUnresolvedCitations('x.md:1 y.md:2 z.md:3', ROOT, none);
+    assert.equal(calls, 2, 'a null listing is not retried within one review');
+  });
+
+  test('a control character never reaches the note and never joins a citation path', () => {
+    const d = deps({ files: repoFiles() });
+    const out = noteUnresolvedCitations('see src/a\x1b[31m.ts:99 and src/zz.ts:5', ROOT, d);
+    const note = out.slice(out.indexOf(`> ${UNRESOLVED_CITATIONS_MARKER}`));
+    assert.ok(note.startsWith('> '), out);
+    assert.ok(!note.includes('\x1b'), JSON.stringify(note));
+    assert.deepEqual(extractCitations('x\x1ba.ts:3').map((c) => c.path), ['a.ts']);
+    for (const c of extractCitations('src/a\x1b[31m.ts:99 \x07b.ts:1 \x7fc.ts:2')) {
+      assert.ok([...c.path].every((ch) => ch.charCodeAt(0) > 0x1f && ch.charCodeAt(0) !== 0x7f), JSON.stringify(c));
+    }
+    const c1 = noteUnresolvedCitations('see src/a\u009bb.ts:99 src/c\u202ed.ts:98', ROOT, deps({ files: repoFiles(), repoFiles: () => [] }));
+    const note1 = c1.slice(c1.indexOf(`> ${UNRESOLVED_CITATIONS_MARKER}`));
+    assert.ok(note1.startsWith('> '), c1);
+    assert.ok(!note1.includes('\u009b') && !note1.includes('\u202e'), JSON.stringify(note1));
+    assert.ok(note1.includes('b.ts:99 (no file of that name in the repo)') && note1.includes('d.ts:98 (no file of that name in the repo)'), JSON.stringify(note1));
+  });
+
+  test('a path git lists once per merge stage is one file, not several', () => {
+    const d = deps({
+      files: repoFiles({ [`${ROOT}/src/index.ts`]: lines(3) }),
+      repoFiles: () => ['src/index.ts', 'src/index.ts', 'src/index.ts'],
+    });
+    assert.equal(noteUnresolvedCitations('see index.ts:2', ROOT, d), 'see index.ts:2');
+    const out = noteUnresolvedCitations('see index.ts:9', ROOT, d);
+    assert.ok(out.includes('index.ts has 3 lines'), out);
+    assert.ok(!out.includes('names more than one file'), out);
+  });
+
+  test('a listed path containing a backslash is matched verbatim', () => {
+    const d = deps({ files: repoFiles(), repoFiles: () => ['dir/a\\b.ts'] });
+    const out = noteUnresolvedCitations('see b.ts:1', ROOT, d);
+    assert.ok(out.includes('b.ts:1 (no file of that name in the repo)'), out);
+  });
+
+  test('the note never becomes a leading discount marker', async () => {
+    const review = `> [reviewed-without-repo-access] blind.\n\nHIGH: ${PLAN_REL}:2489.\n`;
+    const d = deps({ files: repoFiles() });
+    const out = noteUnresolvedCitations(review, ROOT, d);
+    assert.ok(out.startsWith(review), out);
+    assert.ok(out.includes(UNRESOLVED_CITATIONS_MARKER));
+    const flagged = noteUnresolvedCitations(`HIGH: ${PLAN_REL}:2489.`, ROOT, d);
+    assert.ok(flagged.startsWith('HIGH:'), flagged);
+    assert.ok(!/^> \[(?:reviewed-without-repo-access|reviewed-without-source-citations|incomplete-read)\]/m.test(flagged), flagged);
+  });
+
+  test('diff-only lanes are not checked', async () => {
+    const p = plan('coderabbit');
+    const review = `src/a.ts:999 has an issue\n`;
+    const d = deps({ files: repoFiles(), spawn: () => ({ status: 0, stdout: review, stderr: '' }) });
+    await runLane(p, d, { repoRoot: ROOT });
+    assert.equal(d.files[p.reviewPath], review);
+  });
+
+  test('an empty review gets the stub, not a note', async () => {
+    const { p, d } = spawnDeps('');
+    await runLane(p, d, { repoRoot: ROOT });
+    assert.ok(!d.files[p.reviewPath].includes(UNRESOLVED_CITATIONS_MARKER));
+  });
+
+  test('extractCitations is total: it never throws and always returns an array', () => {
+    fc.assert(
+      fc.property(fc.string({ maxLength: 200 }), (s) => {
+        assert.ok(Array.isArray(extractCitations(s)));
+      }),
+      { seed: 4811, numRuns: 500 },
+    );
+  });
+
+  test('a review citing only in-range lines is never changed', () => {
+    const d = deps({ files: repoFiles() });
+    fc.assert(
+      fc.property(fc.array(fc.integer({ min: 1, max: 10 }), { maxLength: 8 }), fc.string({ maxLength: 40 }), (ns, filler) => {
+        const safe = filler.replace(/[:/\\.]/g, ' ');
+        const review = `${safe} ${ns.map((n) => `src/a.ts:${n}`).join(' ')}`;
+        assert.equal(noteUnresolvedCitations(review, ROOT, d), review);
+      }),
+      { seed: 4811, numRuns: 300 },
+    );
+  });
+});
+
+describe('#4811 — citation check bounds, parity and linearity', () => {
+  const lines10 = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join('\n') + '\n';
+
+  const capRun = (n) => {
+    const files = {};
+    const cites = [];
+    for (let i = 0; i < n; i += 1) {
+      files[`${ROOT}/f${i}.ts`] = 'one\n';
+      cites.push(`f${i}.ts:5`);
+    }
+    const reads = [];
+    const d = deps({ files });
+    d.readPlanBounded = (p) => { reads.push(p); return files[p] ?? null; };
+    return { reads, out: noteUnresolvedCitations(cites.join(' '), ROOT, d) };
+  };
+
+  test('distinct cited files are read up to the cap and no further', () => {
+    assert.equal(capRun(MAX_CITED_FILES - 1).reads.length, MAX_CITED_FILES - 1);
+    assert.equal(capRun(MAX_CITED_FILES).reads.length, MAX_CITED_FILES);
+    const past = capRun(MAX_CITED_FILES + 1);
+    assert.equal(past.reads.length, MAX_CITED_FILES);
+    assert.ok(!past.reads.includes(`${ROOT}/f${MAX_CITED_FILES}.ts`));
+    assert.ok(!past.out.includes(`f${MAX_CITED_FILES}.ts:5 (`), 'a file past the cap is unchecked, not flagged');
+  });
+
+  test('the note names UNRESOLVED_SHOWN citations and counts only what is past that', () => {
+    const d = deps({ files: { [`${ROOT}/src/a.ts`]: lines10 } });
+    const note = (n) => {
+      const cites = Array.from({ length: n }, (_, i) => `src/a.ts:${100 + i}`).join(' ');
+      const out = noteUnresolvedCitations(cites, ROOT, d);
+      return out.slice(out.indexOf(`> ${UNRESOLVED_CITATIONS_MARKER}`));
+    };
+    assert.equal(UNRESOLVED_SHOWN, 10);
+    const atCap = note(UNRESOLVED_SHOWN);
+    assert.ok(atCap.includes(`src/a.ts:${100 + UNRESOLVED_SHOWN - 1} (`) && !atCap.includes('more'), atCap);
+    const below = note(UNRESOLVED_SHOWN - 1);
+    assert.ok(!below.includes('more'), below);
+    const over = note(UNRESOLVED_SHOWN + 1);
+    assert.ok(!over.includes(`src/a.ts:${100 + UNRESOLVED_SHOWN} (`) && over.includes('and 1 more'), over);
+  });
+
+  test('reads are bounded per file and stop once the shared byte budget is spent', () => {
+    // Each file is exactly the per-file cap, so the budget is spent by the last file that fits.
+    const perFile = MAX_CITED_FILE_BYTES;
+    const fit = MAX_TOTAL_CITED_BYTES / perFile;
+    const body = 'x\n'.repeat(perFile / 2);
+    const files = {};
+    const cites = [];
+    for (let i = 0; i <= fit; i += 1) {
+      files[`${ROOT}/big${i}.md`] = body;
+      cites.push(`big${i}.md:${perFile}`);
+    }
+    const maxes = [];
+    const misses = [];
+    const d = deps({ files });
+    d.readPlanBounded = (p, max) => { if (!(p in files)) { misses.push(p); return null; } maxes.push(max); return files[p].length <= max ? files[p] : null; };
+    const out = noteUnresolvedCitations(cites.join(' '), ROOT, d);
+    assert.deepEqual(misses, [], 'every read names a fake file');
+    assert.equal(maxes.length, fit, 'the file past the budget is not read');
+    assert.ok(maxes.every((m) => m <= perFile));
+    assert.ok(out.includes(`big${fit - 1}.md:${perFile} (big${fit - 1}.md has ${perFile / 2} lines)`), out.slice(-400));
+    assert.ok(!out.includes(`big${fit}.md:${perFile} (`), 'a file past the budget is unchecked, not flagged');
+  });
+
+  test('a flagged review leaves the read check\'s marker detection unchanged', () => {
+    const d = deps({ files: { [`${ROOT}/src/a.ts`]: lines10 } });
+    const flagged = noteUnresolvedCitations('HIGH: src/a.ts:99 is unsafe.\n', ROOT, d);
+    assert.ok(flagged.includes(UNRESOLVED_CITATIONS_MARKER));
+    const check = { complete: false, truncated: true, compacted: false, missing: [], mismatched: {}, unchecked: [], uncheckedTotal: 0 };
+    // No leading discount marker is detected, so the read-check stamp goes first, ahead of the review.
+    assert.ok(stampIncompleteRead(flagged, check).startsWith('> [incomplete-read]'));
+    assert.ok(stampIncompleteRead(flagged, check).endsWith(flagged));
+  });
+
+  // The pre-#4811 presence pattern, kept here as the oracle the linear scan must agree with.
+  const PRESENCE_ORACLE = /(?<![/:])(?:[^\s:]*[/\\][^\s:]*|[^\s:]*\.[A-Za-z0-9]{1,16}):[0-9]+/;
+  const alphabet = fc.constantFrom('a', 'b', '/', '\\', '.', ':', '1', '9', '-', ' ', '\n', '`', '(', ')', 'ts', 'md', 'h', 'p', '–', '*', '\x1b', '\x07', '\x7f', '\u009b', '\u202e', '[');
+  const shortText = fc.array(alphabet, { maxLength: 40 }).map((a) => a.join(''));
+
+  test('hasSourceCitation agrees with the former presence pattern on every input', () => {
+    fc.assert(
+      fc.property(shortText, (s) => hasSourceCitation(s) === PRESENCE_ORACLE.test(s)),
+      { seed: 4811, numRuns: 5000 },
+    );
+    for (const s of ['see src/a.ts:3', 'x:a/b.ts:3', 'http://localhost:8080', 'a.ts:1', 'line 42', '', ':/a:1']) {
+      assert.equal(hasSourceCitation(s), PRESENCE_ORACLE.test(s), s);
+    }
+  });
+
+  test('every extracted citation is faithful to the text and counted by hasSourceCitation', () => {
+    fc.assert(
+      fc.property(fc.oneof(shortText, fc.string({ maxLength: 200 })), (s) => {
+        const found = extractCitations(s);
+        const normalized = s.replace(/\\/g, '/').replace(/–/g, '-');
+        for (const c of found) {
+          assert.ok(normalized.includes(c.text), `${JSON.stringify(s)} -> ${c.text}`);
+          assert.ok(Number.isInteger(c.line) && c.line >= 0);
+          assert.ok(c.end === null || Number.isInteger(c.end));
+        }
+        if (found.length > 0) assert.equal(hasSourceCitation(s), true, JSON.stringify(s));
+      }),
+      { seed: 4811, numRuns: 3000 },
+    );
+  });
+
+  test('a long hostile token is scanned in one pass, not backtracked', () => {
+    // The former presence pattern backtracked cubically here: 5,000 characters took seconds and
+    // this length would not finish, so a regression hangs this test instead of passing it.
+    const token = 'a/'.repeat(100_000);
+    assert.equal(hasSourceCitation(`x ${token}`), false);
+    assert.deepEqual(extractCitations(`x ${token}`), []);
+    assert.equal(hasSourceCitation(`x ${'b.'.repeat(100_000)}`), false);
+    assert.equal(hasSourceCitation(`${token}a.ts:1`), true);
+  });
+
+  test('colon-dense hostile text is scanned and noted in one pass', () => {
+    const d = deps({ files: {}, repoFiles: () => [] });
+    for (const hostile of ['a:'.repeat(100_000), 'a/a:'.repeat(25_000), 'a/a:1'.repeat(20_000)]) {
+      assert.ok(Array.isArray(extractCitations(hostile)));
+      assert.equal(typeof noteUnresolvedCitations(hostile, ROOT, d), 'string');
+    }
+  });
+
+  test('a partly spent byte budget bounds the next read to what is left, and a spent one reads nothing', () => {
+    assert.equal(MAX_TOTAL_CITED_BYTES, 8 * MAX_CITED_FILE_BYTES);
+    const sized = (n) => 'x'.repeat(n - 1) + '\n';
+    const files = {};
+    const order = [];
+    for (let i = 0; i < 7; i += 1) { files[`${ROOT}/full${i}.md`] = sized(MAX_CITED_FILE_BYTES); order.push(`full${i}.md`); }
+    files[`${ROOT}/rest.md`] = sized(MAX_CITED_FILE_BYTES - 10);
+    files[`${ROOT}/a11.md`] = sized(11);
+    files[`${ROOT}/b10.md`] = sized(10);
+    files[`${ROOT}/c1.md`] = sized(1);
+    order.push('rest.md', 'a11.md', 'b10.md', 'c1.md');
+    const maxes = {};
+    const misses = [];
+    const d = deps({ files });
+    d.readPlanBounded = (p, max) => {
+      if (!(p in files)) { misses.push(p); return null; }
+      maxes[p] = max;
+      return Buffer.byteLength(files[p], 'utf8') > max ? null : files[p];
+    };
+    const out = noteUnresolvedCitations(order.map((n) => `${n}:2`).join(' '), ROOT, d);
+    assert.deepEqual(misses, [], 'every read names a fake file');
+    assert.equal(maxes[`${ROOT}/a11.md`], 10);
+    assert.ok(!out.includes('a11.md:2 ('), 'a file over the remaining budget is unchecked');
+    assert.ok(out.includes('b10.md:2 (b10.md has 1 line)'), out.slice(-300));
+    assert.ok(!out.includes('c1.md:2 ('), 'a spent budget leaves the file unchecked');
+    assert.ok(!(`${ROOT}/c1.md` in maxes), 'a spent budget reads nothing');
+  });
+});
+
+describe('#4811 — listRepoFiles against a real git repo', () => {
+  const git = (cwd, args) => runGit(args, { cwd, env: { ...scrubGitLocationEnv(process.env), GIT_TERMINAL_PROMPT: '0' } });
+
+  test('lists tracked and untracked-not-ignored files, and is null outside a repo', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4811-'));
+    const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4811-'));
+    try {
+      assert.equal(git(dir, ['init', '-q']).exitCode, 0);
+      fs.writeFileSync(path.join(dir, '.gitignore'), 'ignored.txt\n');
+      fs.mkdirSync(path.join(dir, 'src'));
+      fs.writeFileSync(path.join(dir, 'src', 'a.ts'), 'a\n');
+      fs.writeFileSync(path.join(dir, 'ignored.txt'), 'x\n');
+      fs.writeFileSync(path.join(dir, 'untracked.md'), 'u\n');
+      const unborn = listRepoFiles(dir);
+      assert.ok(Array.isArray(unborn) && unborn.includes('untracked.md'), JSON.stringify(unborn));
+      assert.equal(git(dir, ['add', 'src/a.ts', '.gitignore']).exitCode, 0);
+      const listed = listRepoFiles(dir);
+      assert.ok(Array.isArray(listed));
+      for (const f of ['src/a.ts', '.gitignore', 'untracked.md']) assert.ok(listed.includes(f), `${f} in ${JSON.stringify(listed)}`);
+      assert.ok(!listed.includes('ignored.txt'));
+      const sub = listRepoFiles(path.join(dir, 'src'));
+      assert.ok(Array.isArray(sub) && sub.includes('a.ts'), JSON.stringify(sub));
+      assert.equal(listRepoFiles(plain), null);
+    } finally {
+      cleanup(dir);
+      cleanup(plain);
+    }
   });
 });

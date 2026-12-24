@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createCustomPhaseProject: fixture, runCustomPhaseCommand: run, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const phaseId = require('../gsd-core/bin/lib/phase-id.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
@@ -109,7 +108,7 @@ for (const verb of ['add', 'scaffold']) {
         : `require(${JSON.stringify(path.join(lib, 'commands.cjs'))}).cmdScaffold(${'require(' + JSON.stringify(require('node:path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'project-context.cjs')) + ').resolveProjectContext(' + JSON.stringify(cwd) + ')'}, 'phase-dir', {phase: 'bad\\0id', name: 'Foo'}, false)`;
       const script = `require(${JSON.stringify(path.join(lib, 'io.cjs'))}).setJsonErrorMode(true); const {ExitError} = require(${JSON.stringify(path.join(lib, 'cli-exit.cjs'))}); try { ${call} } catch (cause) { if (cause instanceof ExitError) process.exitCode = cause.code; else throw cause; }`;
       const result = require('./helpers/process-seam.cjs').runNode(['-e', script], {
-        timeoutMs: PROBE_TIMEOUT_MS, env: {...process.env, ...homeSandboxEnv(cwd)},
+        env: {...process.env, ...homeSandboxEnv(cwd)},
       });
       assert.notEqual(result.exitCode, 0, result.stdout);
       assert.equal(JSON.parse(result.stderr).reason, 'usage');

@@ -744,9 +744,8 @@ describe('Namespace router targets resolve to surviving skills', () => {
 // an unbounded readFileSync. A SKILL.md that is not a regular file (after following symlinks) or
 // is over the cap is skipped exactly as a missing one is.
 describe('regressions: #5121 skill-manifest bounds the SKILL.md read', () => {
-  const { execFileSync } = require('node:child_process');
+  const { runHook, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
   const { SKILL_FILE_MAX_BYTES } = require('../gsd-core/bin/lib/capability-ledger.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const posixOnly = process.platform === 'win32' ? { skip: 'symlink/FIFO fixtures are POSIX-only' } : {};
 
   let tmpDir;
@@ -801,11 +800,11 @@ describe('regressions: #5121 skill-manifest bounds the SKILL.md read', () => {
       place('good', '---\nname: good\ndescription: ok\n---\n');
       const dir = dirFor(root(), 'pipe');
       fs.mkdirSync(dir, { recursive: true });
-      try {
-        execFileSync('mkfifo', [path.join(dir, 'SKILL.md')], { stdio: 'pipe', timeout: PROBE_TIMEOUT_MS });
-      } catch {
-        return; // no mkfifo on this host
-      }
+      // runHook with an explicit interpreter runs `mkfifo <target>`: the seam has no generic runner.
+      const mk = runHook(path.join(dir, 'SKILL.md'), [], { interpreter: 'mkfifo' });
+      if (mk.outcome === OUTCOME.SPAWN_FAILED) return; // no mkfifo on this host
+      requireExited(mk, 'mkfifo');
+      if (mk.exitCode !== 0) return; // mkfifo refused on this host
       const m = manifest();
       assert.deepStrictEqual(m.skills.map((s) => s.name), ['good']);
       assert.strictEqual(rootEntry(m).skill_count, 1);

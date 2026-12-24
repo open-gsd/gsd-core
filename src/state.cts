@@ -48,7 +48,7 @@ const { renderBracketPhaseDisplay } = phaseIdDisplayMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
 // #3642: hasMilestoneSectioning no longer consumed here — its >=2 semantics answered sibling conflation, but this branch asks asserted-vs-section (>=1). It stays exported from roadmap-parser.cjs for its unit pins.
-const { getMilestoneInfo, extractCurrentMilestone, isMilestoneBoundedInRoadmap, hasAnyMilestoneSection, classifyMilestoneScalar, describeUnscopedMilestone } = roadmapParserMod;
+const { getMilestoneInfo, extractCurrentMilestoneScoped, isMilestoneBoundedInRoadmap, hasAnyMilestoneSection, classifyMilestoneScalar, describeUnscopedMilestone } = roadmapParserMod;
 import { platformWriteSync, platformReadSync, platformEnsureDir, retryRenameSync, toPosixPath, execGit, normalizeContent, platformRestoreFileSync, platformReadBytesSync, type FileIdentity } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -121,13 +121,14 @@ const { isPhaseComplete, VerificationStatusError } = verificationMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLifecycleMod = require('./phase-lifecycle.cjs');
 const { deriveProgressFromRoadmap } = phaseLifecycleMod;
+import { milestoneProgressSource } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
+const { phaseDirectoryOptions, listAllPhaseDirs, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateTransitionMod = require('./state-transition.cjs');
 // #3873 (ADR-3473 §8.8): FRONTMATTER_KEY_TO_BODY_LABEL below is now a
@@ -240,7 +241,7 @@ import {
   isSessionHeading,
   isSessionContinuityHeading,
 } from './state-document.cjs';
-import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode } from './markdown-sectionizer.cjs';
+import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode, maskFences } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { parseMarkdownTable, updateTableCell, deleteTableRow, insertTableRow, splitTableRow, isDelimiterRow } from './markdown-table.cjs';
 import { textEncodingError } from './validate.cjs';
@@ -857,14 +858,14 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
     // #1230/#1264 post-sync preservation, AND the #1695 curated-current_phase_name
     // delta (table-driven) that this phase adds. Field-name validation (security)
     // and the resync-progress decision stay in this adapter.
-    let precomputed: { updated: string[]; failed: string[] } = { updated: [], failed: [] };
+    let precomputed: { updated: string[]; failed: string[]; written: Record<string, string> } = { updated: [], failed: [], written: {} };
     const divergedFields: string[] = [];
     // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
     // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
     const preWriteState: StatePreWriteSnapshot = {};
     readModifyWriteStateMd(statePath, (content) => {
       const result = transitionCore(content, { kind: 'patch', patches }, { clock: realClock });
-      precomputed = (result.data as { updated: string[]; failed: string[] }) ?? precomputed;
+      precomputed = (result.data as typeof precomputed) ?? precomputed;
       return result.content;
     }, ctx, { resync: shouldResync, divergedFields, explicitProgressField: shouldResync, preWriteState });
 
@@ -884,17 +885,14 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
     // covered.
     const reconciled = reconcileReportedFields(statePath, preWriteState, precomputed.updated, divergedFields, NO_SECTION_TARGETS, true);
     // #4488, as in cmdStateUpdate: a field patchCore matched that already held
-    // the requested value changes no byte, so the reconcile above (which asks
-    // "what changed") drops it — alone (no snapshot at all) or beside a field
-    // that did change. It is updated when the persisted value is the requested
-    // one; a value the write pipeline discarded still differs and stays failed
-    // (trek-e review 5593733001, Minor 3).
-    const persisted = platformReadSync(statePath) || '';
-    const persistedFm = extractFrontmatter(persisted, statePath) as Record<string, unknown>;
-    const persistedBody = stripFrontmatter(persisted);
+    // the value changes no byte, so the reconcile above (which asks "what
+    // changed") drops it — alone (no snapshot at all) or beside a field that
+    // did change. It is updated when the persisted value is the one patchCore
+    // wrote; a value the write pipeline discarded still differs and stays
+    // failed (trek-e review 5593733001, Minor 3).
     const alreadyHeld = precomputed.updated.filter((field) => !reconciled.includes(field)
       && !STATE_UPDATED_PROVENANCE_EXCLUSION.includes(field)
-      && readStateTarget(persistedFm, persistedBody, field, NO_SECTION_TARGETS, true)?.trim() === String(patches[field]).trim());
+      && persistedHoldsWritten(statePath, field, precomputed.written[field]));
     const updated = [...reconciled, ...alreadyHeld];
     const updatedSet = new Set(updated);
     const failed = Object.keys(patches).filter((field) => !updatedSet.has(field));
@@ -911,6 +909,32 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
     }
     error('STATE.md not found');
   }
+}
+
+/**
+ * #6922: true when the persisted file holds the value the transition wrote. A
+ * body field is read from the line the write replaces.
+ */
+function persistedHoldsWritten(statePath: string, field: string, written: string): boolean {
+  const persisted = platformReadSync(statePath) || '';
+  const fm = extractFrontmatter(persisted, statePath) as Record<string, unknown>;
+  const body = stripFrontmatter(persisted);
+  // The write runs with fenced blocks hidden, so the probe does too.
+  const onDisk = (stateTransitionMod.isSessionScopedBodyField(field) ? null : stateTransitionMod.stateReplacedFieldValue(maskFences(body).masked, field))
+    ?? readStateTarget(fm, body, field, NO_SECTION_TARGETS, true);
+  return onDisk?.trim() === written.trim();
+}
+
+/**
+ * #6922: drop the names whose frontmatter key is gone after the write — a key
+ * that was removed was not preserved.
+ */
+function namesStillOnDisk(statePath: string, names: string[]): string[] {
+  const fm = extractFrontmatter(platformReadSync(statePath) || '', statePath) as Record<string, unknown>;
+  return names.filter((name) => {
+    const key = Object.keys(FRONTMATTER_KEY_TO_BODY_LABEL).find((k) => FRONTMATTER_KEY_TO_BODY_LABEL[k] === name) ?? name;
+    return resolveFrontmatterPath(fm, key) !== STATE_FIELD_ABSENT;
+  });
 }
 
 /**
@@ -1061,8 +1085,12 @@ function cmdStateUpdate(ctx: ProjectContext, field: string | undefined, value: s
     // `preWriteState.fm` is defined (a normal sync ran) or `updated` was
     // already false before this line.
     const noopBecauseAlreadyCorrect = updated && preWriteState.fm === undefined;
-    updated = reconciled.includes(field as string) || noopBecauseAlreadyCorrect;
-    const preserved = reconciled.filter((f) => f !== field);
+    // #6922: the value can change no byte while the sync still runs; the field
+    // is then updated when the file holds what `updateCore` wrote.
+    const written = (transitionData as { written?: string } | undefined)?.written ?? String(value);
+    updated = reconciled.includes(field as string) || noopBecauseAlreadyCorrect
+      || (updated && persistedHoldsWritten(statePath, field as string, written));
+    const preserved = namesStillOnDisk(statePath, reconciled.filter((f) => f !== field));
 
     if (updated) {
       // #3699 case D: surfaced so a caller can tell "wrote the body source" from
@@ -1247,6 +1275,32 @@ function unsummarizedPlansForPositionPhase(
   return scanOutstanding(phasesDir, retry.matches[0]);
 }
 
+/**
+ * The phase id `## Current Position` names; the milestone-lock checks compare the claim against it.
+ * `executingOnly` (#6996): null unless the `Phase:` line carries the `— EXECUTING` marker, which
+ * begin-phase writes and advance-plan keeps. Phase completion rewrites the line without it, except when
+ * a `**Current Phase:**` field takes that write: the line then keeps the marker of a finished phase. So the
+ * marker is stale (null) when that field exists and names another phase. Under custom naming an id is returned
+ * as it is spelled (`pay-01`), not the digits the prose parser would pick out of an unlisted spelling.
+ */
+function readPositionPhase(ctx: ProjectContext, content: string, executingOnly = false): string | null {
+  const body = stripFrontmatter(content);
+  const scope = matchCurrentPositionSection(body) ?? body;
+  const line = stateExtractField(scope, 'Phase');
+  if (executingOnly && !stateTransitionMod.hasExecutingMarker(line ?? '')) return null;
+  const directoryContext = phaseDirectoryOptions(ctx);
+  const idOf = (value: string | null): string | null => {
+    const { phase } = parseProsePhaseField(value, resolvePhaseIdConvention(ctx), directoryContext);
+    if (!executingOnly || phase === null) return phase;
+    const token = String(value).trim().replace(/^Phase[ \t]+/i, '').split(/[ \t:]/, 1)[0];
+    return phaseIdMod.customPhaseQuery(token, directoryContext) ? token : phase;
+  };
+  const id = idOf(line);
+  if (!executingOnly || id === null) return id;
+  const current = idOf(stateExtractField(body, 'Current Phase'));
+  return current !== null && phaseIdMod.comparePhaseNum(current, id, directoryContext) !== 0 ? null : id;
+}
+
 function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateAdvancePlan');
   const statePath = planningPaths(ctx).state;
@@ -1289,9 +1343,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     // claim: a mismatch means another session moved the single-slot position
     // away from the claimed phase (the #3311 flip) and must be surfaced, not
     // silently absorbed.
-    const body = stripFrontmatter(content);
-    const positionScope = matchCurrentPositionSection(body) ?? body;
-    const positionPhase = parseProsePhaseField(stateExtractField(positionScope, 'Phase'), resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)).phase;
+    const positionPhase = readPositionPhase(ctx, content);
     // #4093: a Current Position section with ZERO labeled fields has no
     // `Phase:` line either; frontmatter `current_phase` is the documented
     // survivor of body drift (the reporter's document still carried it, and
@@ -1304,7 +1356,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     }
     positionPhaseRef.value = positionPhase ?? fmPhase;
     if (positionPhase !== null) {
-      milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase);
+      milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase, undefined, phaseDirectoryOptions(ctx));
       if (milestoneConflict) {
         milestoneLockMod.warnMilestoneConflict(milestoneConflict, 'state.advance-plan');
       }
@@ -3283,54 +3335,103 @@ function countRoadmapPhaseHeadings(
   retiredPhaseNums: Set<string>,
   applyConventionTokenSentinelRules: boolean,
   directoryContext?: PhaseDirectoryContext,
+  // #6785: the whole document and its window scope. State and `roadmap analyze` share
+  // `selectDeclarationScan`'s window-or-fallback rule, but each caller's own `declared`
+  // reading decides whether the fallback replaces the window (state: headingDeclared;
+  // analyze: phases.length > 0), so the two can scan different text. Omitted by a caller
+  // that has only the window text.
+  declarationSource?: { raw: string; scope: Scope; hasPhaseDirs: boolean },
 ): number {
-  let count = 0;
-  if (convention === 'bracket') {
-    const introSrc = phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, true);
-    const phaseHeadingPattern = new RegExp(`^${introSrc}([\\w][\\w.-]*)(?:\\s*\\([^)\\n]{0,200}\\))?\\s*:`, 'i');
-    for (const h of tokenizeHeadings(scope)) {
+  // The heading reading of one text: the count, and whether any non-sentinel heading declared (#6785).
+  const scanHeadings = (text: string): { count: number; headingDeclared: boolean } => {
+    let count = 0;
+    let headingDeclared = false;
+    if (convention === 'bracket') {
+      const introSrc = phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, true);
+      const phaseHeadingPattern = new RegExp(`^${introSrc}([\\w][\\w.-]*)(?:\\s*\\([^)\\n]{0,200}\\))?\\s*:`, 'i');
+      for (const h of tokenizeHeadings(text)) {
+        if (h.level < 2 || h.level > 4) continue;
+        const m = phaseHeadingPattern.exec(h.text);
+        if (!m) continue;
+        const bracketId = m[1];
+        const token = m[2];
+        // Only count tokens that contain at least one digit — excludes
+        // pure-word section headings (Overview, Details) while keeping
+        // numeric phases (01, 05.1) and project-code IDs (PROJ-42).
+        if (!/\d/.test(token)) continue;
+        // A sentinel heading declares nothing, as in `roadmap analyze`: the
+        // bullets below an icebox heading are the window's declarations.
+        if (!roadmapParserMod.isSentinelPhase(token, bracketId)) headingDeclared = true;
+        // #612 READING-B: a bracket heading carries its sentinel in the
+        // bracket, so `### [GSD.999] 01:` is an icebox item even though its
+        // token is `01`.
+        if (bracketId && isSentinelPhaseId(`${bracketId}-${token}`, 'bracket')) continue;
+        // #612: under bracket the token rule composes with the bracket-id
+        // check as the engine's {0, 999} sentinel set.
+        if (bracketId && /^0\b/.test(token)) continue;
+        if (applyConventionTokenSentinelRules && /^999\b/.test(token)) continue;
+        // #1514: retired/folded phases are struck through in the ROADMAP;
+        // exclude them from the denominator (they can never be completed).
+        if (retiredPhaseNums.has(phaseKeyFromToken(token, directoryContext))) continue;
+        count++;
+      }
+      return { count, headingDeclared };
+    }
+    // LEGACY keeps its own sentinel rules (#3185 owns the read-path sentinel
+    // predicate; sync deliberately preserves its prior behavior). #5880: the
+    // headings themselves come from the one tokenizer the bracket branch uses, so
+    // only real ATX headings (levels 2-4, outside fences, at line start) count.
+    // A raw scan over the scope text also counted a heading quoted in a code span,
+    // a blockquote, a sentence, or the tail of a `#####` line.
+    const phaseHeadingPattern = new RegExp(`^${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, true)}([\\w][\\w.-]*)(?:\\s*\\([^)\\n]{0,200}\\))?\\s*:`, 'i');
+    for (const h of tokenizeHeadings(text)) {
       if (h.level < 2 || h.level > 4) continue;
       const m = phaseHeadingPattern.exec(h.text);
       if (!m) continue;
-      const bracketId = m[1];
-      const token = m[2];
-      // Only count tokens that contain at least one digit — excludes
-      // pure-word section headings (Overview, Details) while keeping
-      // numeric phases (01, 05.1) and project-code IDs (PROJ-42).
+      const token = m[1];
       if (!/\d/.test(token)) continue;
-      // #612 READING-B: a bracket heading carries its sentinel in the
-      // bracket, so `### [GSD.999] 01:` is an icebox item even though its
-      // token is `01`.
-      if (bracketId && isSentinelPhaseId(`${bracketId}-${token}`, 'bracket')) continue;
-      // #612: under bracket the token rule composes with the bracket-id
-      // check as the engine's {0, 999} sentinel set.
-      if (bracketId && /^0\b/.test(token)) continue;
-      if (applyConventionTokenSentinelRules && /^999\b/.test(token)) continue;
-      // #1514: retired/folded phases are struck through in the ROADMAP;
-      // exclude them from the denominator (they can never be completed).
+      // Same rule on read and sync: the heading declares only when it is not a
+      // sentinel; only the count keeps its legacy read/sync asymmetry.
+      const sentinel = roadmapParserMod.isSentinelPhase(token);
+      if (!sentinel) headingDeclared = true;
+      if (applyConventionTokenSentinelRules && sentinel) continue;
       if (retiredPhaseNums.has(phaseKeyFromToken(token, directoryContext))) continue;
       count++;
     }
-    return count;
-  }
-  // LEGACY keeps its own sentinel rules (#3185 owns the read-path sentinel
-  // predicate; sync deliberately preserves its prior behavior). #5880: the
-  // headings themselves come from the one tokenizer the bracket branch uses, so
-  // only real ATX headings (levels 2-4, outside fences, at line start) count.
-  // A raw scan over the scope text also counted a heading quoted in a code span,
-  // a blockquote, a sentence, or the tail of a `#####` line.
-  const phaseHeadingPattern = new RegExp(`^${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, true)}([\\w][\\w.-]*)(?:\\s*\\([^)\\n]{0,200}\\))?\\s*:`, 'i');
-  for (const h of tokenizeHeadings(scope)) {
-    if (h.level < 2 || h.level > 4) continue;
-    const m = phaseHeadingPattern.exec(h.text);
-    if (!m) continue;
-    const token = m[1];
-    if (!/\d/.test(token)) continue;
-    if (applyConventionTokenSentinelRules && isSentinelPhaseId(token)) continue;
+    return { count, headingDeclared };
+  };
+  const selected = declarationSource === undefined
+    ? { result: scanHeadings(scope), content: scope }
+    : roadmapParserMod.selectDeclarationScan({
+      rawContent: declarationSource.raw,
+      window: scope,
+      scope: declarationSource.scope,
+      hasPhaseDirs: declarationSource.hasPhaseDirs,
+      scan: scanHeadings,
+      declared: (reading) => reading.headingDeclared,
+    });
+  // #6785: only when the heading scan declared nothing does the declaration come
+  // from checklist bullets or a table, with `roadmap analyze`'s precedence
+  // (`scanMilestoneNonHeadingPhaseDecls`). A window that declares headings keeps
+  // its heading total, so a sibling milestone's deferred bullet or a Progress-table
+  // row never joins it and `state` agrees with `roadmap analyze`. The window's
+  // detail headings can sit after the next milestone heading, which is why a
+  // bullet- or table-declared milestone has no heading in its window.
+  if (selected.result.headingDeclared) return selected.result.count;
+  let declared = 0;
+  const customIds = directoryContext?.phaseNaming === 'custom' && convention !== 'bracket';
+  for (const { token, bracketId } of roadmapParserMod.scanMilestoneNonHeadingPhaseDecls(selected.content, convention, customIds)) {
+    // New declarations have no legacy sync total to preserve, so the sentinel
+    // predicate `roadmap analyze` uses applies on both paths and read and sync
+    // cannot disagree on them.
+    if (roadmapParserMod.isSentinelPhase(token, bracketId)) continue;
     if (retiredPhaseNums.has(phaseKeyFromToken(token, directoryContext))) continue;
-    count++;
+    declared++;
   }
-  return count;
+  // A window whose headings are all sentinels declares through its bullets; with
+  // none of those either, the heading count keeps its legacy value (the sync
+  // path still counts a sentinel-only window's headings).
+  return declared > 0 ? declared : selected.result.count;
 }
 
 /**
@@ -3356,6 +3457,7 @@ function scanStatePhaseDirs(
   phaseDirs: string[];
   phaseDirScope: Scope;
   roadmapScope: string | null;
+  roadmapScopeKind: Scope;
   roadmapRaw: string | null;
   retiredPhaseNums: Set<string>;
   directoryContext: PhaseDirectoryContext;
@@ -3365,6 +3467,7 @@ function scanStatePhaseDirs(
   // exclusion (#1514). Computed before the disk scan so retired phases
   // can be dropped from the dir set too.
   let roadmapScope: string | null = null;
+  let roadmapScopeKind: Scope = SCOPE.COMPLETE;
   let roadmapRaw: string | null = null;
   let retiredPhaseNums = new Set<string>();
   let directoryContext = phaseDirectoryOptions(ctx, undefined, '');
@@ -3372,7 +3475,9 @@ function scanStatePhaseDirs(
     const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
     roadmapRaw = platformReadSync(roadmapPath);
     if (roadmapRaw !== null) {
-      roadmapScope = extractCurrentMilestone(roadmapRaw, ctx);
+      const scoped = extractCurrentMilestoneScoped(roadmapRaw, ctx);
+      roadmapScope = scoped.value;
+      roadmapScopeKind = scoped.scope;
       directoryContext = {...directoryContext, roadmap: roadmapRaw};
       retiredPhaseNums = extractRetiredPhaseNumbers(roadmapScope, phaseConvention, directoryContext);
     }
@@ -3439,10 +3544,25 @@ function scanStatePhaseDirs(
     phaseDirs: [...seenPhaseNums.values()],
     phaseDirScope,
     roadmapScope,
+    roadmapScopeKind,
     roadmapRaw,
     retiredPhaseNums,
     directoryContext,
   };
+}
+
+/**
+ * #6785: the whole-document half of `countRoadmapPhaseHeadings`' input: the raw ROADMAP, its
+ * window scope, and whether any phase directory exists (the physical set, sentinels included,
+ * exactly what `roadmap analyze` tests before its whole-document fallback).
+ */
+function roadmapDeclarationSource(
+  raw: string | null,
+  scope: Scope,
+  phasesDir: string,
+): { raw: string; scope: Scope; hasPhaseDirs: boolean } | undefined {
+  if (raw === null) return undefined;
+  return { raw, scope, hasPhaseDirs: listAllPhaseDirs(phasesDir, { includeSentinels: true }).value.length > 0 };
 }
 
 /**
@@ -3596,6 +3716,7 @@ function buildStateFrontmatter(
             phaseDirs,
             phaseDirScope,
             roadmapScope,
+            roadmapScopeKind,
             roadmapRaw,
             retiredPhaseNums,
             directoryContext,
@@ -3637,7 +3758,7 @@ function buildStateFrontmatter(
           // fence-aware bracket strategy with #3185's canonical legacy
           // sentinel predicate for this read-path call.
           const roadmapPhaseCount = roadmapScope !== null
-            ? countRoadmapPhaseHeadings(roadmapScope, phaseConvention, retiredPhaseNums, true, directoryContext)
+            ? countRoadmapPhaseHeadings(roadmapScope, phaseConvention, retiredPhaseNums, true, directoryContext, roadmapDeclarationSource(roadmapRaw, roadmapScopeKind, phasesDir))
             : 0;
 
           cached = (() => {
@@ -3764,8 +3885,7 @@ function buildStateFrontmatter(
             // asserts the phase complete. max(disk, ROADMAP) keeps the disk
             // signal for gap detection (a verification-passed phase whose ROADMAP
             // row is not yet flipped still counts) while never UNDER-counting
-            // what the ROADMAP asserts. Scoped exactly like the denominator:
-            // the same milestone window (roadmapScope), the same
+            // what the ROADMAP asserts. Gated like the denominator: the same
             // safeToUseRoadmapCount gate, and never under the #3354/#3573
             // withhold — a whole-document Complete-row count must not leak
             // through an untrustworthy scope. Reuses deriveProgressFromRoadmap
@@ -3773,14 +3893,11 @@ function buildStateFrontmatter(
             // — no second ROADMAP parser here. A ROADMAP without a canonical
             // `## Progress` table resolves no table → floor inert (disk count
             // stands), the owner's own answer to "what is countable".
-            // #5165: the milestone-grouped `## Progress` table keeps every
-            // milestone's rows and sits OUTSIDE any narrower roadmapScope, so the
-            // floor names the milestone STATE asserts (assertedMilestoneVersion —
-            // present on every resync path, unlike the optional storedMilestone
-            // parameter) and the owner counts only that milestone's rows. No row
-            // for it => nulls => the floor is inert and the disk count stands.
-            const roadmapCompletedPhases = roadmapScope !== null && safeToUseRoadmapCount && !diskCountsWithheld
-              ? deriveProgressFromRoadmap(roadmapScope, assertedMilestoneVersion ?? storedMilestone).completedPhases
+            // #5165/#6920: the floor counts only the rows of the milestone STATE asserts, and
+            // reads a `Milestone`-column table from the whole ROADMAP (milestoneProgressSource).
+            const floorMilestone = assertedMilestoneVersion ?? storedMilestone;
+            const roadmapCompletedPhases = roadmapRaw !== null && roadmapScope !== null && safeToUseRoadmapCount && !diskCountsWithheld
+              ? deriveProgressFromRoadmap(milestoneProgressSource(roadmapRaw, roadmapScope, floorMilestone), floorMilestone).completedPhases
               : null;
             const flooredCompletedPhases = roadmapCompletedPhases !== null
               ? Math.max(diskCompletedPhases, roadmapCompletedPhases)
@@ -6415,7 +6532,7 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
     } catch (err) {
       return refusePlansNoLine(err);
     }
-    milestoneConflict = milestoneLockMod.claimMilestonePhase(ctx, String(phaseNumber));
+    milestoneConflict = milestoneLockMod.claimMilestonePhase(ctx, String(phaseNumber), undefined, phaseDirectoryOptions(ctx));
     if (milestoneConflict) {
       milestoneLockMod.warnMilestoneConflict(milestoneConflict, `state.begin-phase ${phaseNumber}`);
     }
@@ -7352,6 +7469,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   // exactly as buildStateFrontmatter does — otherwise `state sync --verify`
   // would keep re-deriving the inflated denominator and report "no drift".
   let syncRoadmapScope: string | null = null;
+  let syncRoadmapScopeKind: Scope = SCOPE.COMPLETE;
   let syncRoadmapRaw: string | null = null;
   let syncRetiredPhaseNums = new Set<string>();
   const syncConvention = resolvePhaseIdConvention(ctx);
@@ -7360,7 +7478,9 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
     if (roadmapRaw !== null) {
       syncRoadmapRaw = roadmapRaw;
       directoryContext = {...directoryContext, roadmap: roadmapRaw};
-      syncRoadmapScope = extractCurrentMilestone(roadmapRaw, ctx);
+      const syncScoped = extractCurrentMilestoneScoped(roadmapRaw, ctx);
+      syncRoadmapScope = syncScoped.value;
+      syncRoadmapScopeKind = syncScoped.scope;
       syncRetiredPhaseNums = extractRetiredPhaseNumbers(syncRoadmapScope, syncConvention, directoryContext);
     }
   } catch { /* fall through: no roadmap scope → no retired exclusion */ }
@@ -7467,7 +7587,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   // pre-existing legacy sync behavior while #3185 remains the read-path owner.
   let syncTotalPhases: number | null = null;
   const roadmapPhaseCount = syncRoadmapScope !== null
-    ? countRoadmapPhaseHeadings(syncRoadmapScope, syncConvention, syncRetiredPhaseNums, syncConvention === 'bracket', directoryContext)
+    ? countRoadmapPhaseHeadings(syncRoadmapScope, syncConvention, syncRetiredPhaseNums, syncConvention === 'bracket', directoryContext, roadmapDeclarationSource(syncRoadmapRaw, syncRoadmapScopeKind, phasesDir))
     : 0;
   if (roadmapPhaseCount > 0) {
     syncTotalPhases = Math.max(entries.length, roadmapPhaseCount);
@@ -8676,10 +8796,15 @@ export = {
   // Test seam (#1514): the pure retired/folded-phase parser, exposed so its
   // strikethrough-detection logic can be property-tested directly.
   _extractRetiredPhaseNumbers: extractRetiredPhaseNumbers,
+  // Test seam (#6785): the declared-phase counter behind progress.total_phases,
+  // so the declaring-form property runs over the window text in-process instead
+  // of spawning the CLI per generated roadmap.
+  _countRoadmapPhaseHeadings: countRoadmapPhaseHeadings,
   // Test seam (#3471 review): the second hand-maintained table beside
   // FIELD_CLASSIFICATION, exposed so a parity test can pin that every
   // `preserve-when-unchanged` row has a label here.
   _FRONTMATTER_KEY_TO_BODY_LABEL: FRONTMATTER_KEY_TO_BODY_LABEL,
+  readPositionPhase,
   // Test seam (ADR-3473 §8.7, #3872): the transaction diff and its pure
   // building blocks, exposed so the ~15 boundary/hostile/property rows in
   // the test matrix (dotted-path resolution, prototype-pollution safety,

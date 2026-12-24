@@ -17,7 +17,6 @@
 
 const fs = require('node:fs');
 const { runHook, OUTCOME } = require('./process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./timeouts.cjs');
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
 
 const PROC_ROOT = '/proc';
@@ -43,7 +42,7 @@ function liveProcessArgs() {
   if (process.platform === 'win32') return null;
   const viaProc = procArgs();
   if (viaProc !== null) return viaProc;
-  const r = runHook('-A', ['-o', 'args='], { interpreter: 'ps', timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook('-A', ['-o', 'args='], { interpreter: 'ps' });
   if (r.outcome !== OUTCOME.EXITED || r.exitCode !== 0) {
     throw new Error(`stall-leftovers: \`ps -A -o args=\` could not be read (${r.summary}); the leftover check cannot run`);
   }
@@ -81,7 +80,7 @@ function commOf(pid) {
       return '';
     }
   }
-  const r = runHook('-o', ['comm=', '-p', String(pid)], { interpreter: 'ps', timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook('-o', ['comm=', '-p', String(pid)], { interpreter: 'ps' });
   return r.outcome === OUTCOME.EXITED && r.exitCode === 0 ? r.stdout.trim() : '';
 }
 
@@ -101,7 +100,7 @@ function liveProcessEntries() {
     }
     return out;
   }
-  const r = runHook('-A', ['-o', 'pid=,args='], { interpreter: 'ps', timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook('-A', ['-o', 'pid=,args='], { interpreter: 'ps' });
   if (r.outcome !== OUTCOME.EXITED || r.exitCode !== 0) {
     throw new Error(`stall-leftovers: \`ps -A -o pid=,args=\` could not be read (${r.summary}); the stall cleanup cannot run`);
   }
@@ -123,7 +122,7 @@ function terminate(pid) {
 
 /** Let a just-started process reach its `exec` between two process-table reads: a child `sleep`, no timer API. */
 function settle(seconds) {
-  runHook(String(seconds), [], { interpreter: 'sleep', timeoutMs: PROBE_TIMEOUT_MS });
+  runHook(String(seconds), [], { interpreter: 'sleep' });
 }
 
 /**
