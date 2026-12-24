@@ -363,7 +363,8 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     // A recorded RED also counts for a live GREEN that descends from the commit that carries it.
     const redCarriers = read?.kind === 'found' ? read.value.entries.filter((c) => c.planId === planId && c.kind === 'test').map((c) => c.carrier) : [];
     const liveAfterRecord = recordPass || redCarriers.length === 0 ? [] : recordIds.filter((id) =>
-      greenShas(planCommits(ctx, id)).some((g) => redCarriers.some((r) => commitIsAncestor(ctx, r, g) === true)));
+      // The carrier is no GREEN of its own RED. An unanswered ancestry keeps the credit, as for two live commits.
+      greenFollowsRed(ctx, redCarriers, greenShas(planCommits(ctx, id)).filter((g) => !redCarriers.includes(g))) !== false);
     const fromRecord = recordPass || liveAfterRecord.length > 0;
     const anyRed = red || redCarriers.length > 0;
     // Both commit kinds exist, live or recorded, but no GREEN follows a RED: its own reason. A row that fails

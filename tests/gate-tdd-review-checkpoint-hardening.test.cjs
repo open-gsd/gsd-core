@@ -208,7 +208,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     { name: 'a recorded RED/GREEN pair passes after the branch is deleted and pruned', dir: () => squashed(audit([[RED, GREEN]])), expect: PASS },
     { name: 'a record passes when parallel plans each pair within their own plan', dir: () => squashed(audit([['test(01-02): red', 'feat(01-02): green'], [RED, GREEN]])), expect: PASS },
     { name: 'a record passes after the phase directory is archived', dir: () => { const d = squashed(audit([[RED, GREEN]])); fs.mkdirSync(path.join(d, '.planning', 'milestones', 'v1.0-phases'), { recursive: true }); git(d, 'mv', PHASE, '.planning/milestones/v1.0-phases/01-x'); git(d, 'commit', '-q', '-m', 'docs: archive'); return d; }, expect: PASS },
-    { name: 'a record passes when .planning is not tracked', dir: () => { const d = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }); git(d, 'rm', '-rq', '--cached', '.planning'); git(d, 'commit', '-q', '-m', 'chore: untrack planning'); return untrackedHistory(d); }, expect: PASS },
+    { name: 'a record passes when .planning is not tracked', birth: true, dir: () => { const d = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }); git(d, 'rm', '-rq', '--cached', '.planning'); git(d, 'commit', '-q', '-m', 'chore: untrack planning'); return untrackedHistory(d); }, expect: PASS },
     { name: '(control) a record older than the plan files gives no credit when .planning is not tracked (reset phase numbers)', dir: () => { const d = squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }); git(d, 'rm', '-rq', '--cached', '.planning'); git(d, 'commit', '-q', '-m', 'chore: untrack planning'); return untrackedHistory(d, '2000-01-01T00:00:00Z'); }, expect: NONE },
     { name: 'a record with CRLF lines is read', dir: () => squashed(audit([[RED, GREEN]]).replace(/\n/g, '\r\n')), expect: PASS },
     { name: '(control) no record and no reachable commit fails', dir: () => squashed('feat: squashed'), expect: NONE },
@@ -226,9 +226,12 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     { name: 'a recorded RED with a later live GREEN passes', dir: () => { const d = squashed(audit([[RED, null]])); commit(d, 'later.txt', GREEN); return d; }, expect: PASS },
     { name: 'a recorded RED alone misses only the GREEN', dir: () => squashed(audit([[RED, null]])), expect: { ...FAIL, missing: ['GREEN'] } },
     { name: 'a later fix on the squash does not discard the record', dir: () => { const d = squashed(audit([[RED, GREEN]])); commit(d, 'later.txt', 'fix(01-01): follow-up'); return d; }, expect: PASS },
+    { name: '(control) a squash commit does not follow the RED it records itself', dir: () => squashed(audit([[null, GREEN], [RED, null]]).replace('Phase 1 (#1)', 'feat(01-01): squashed')), expect: EARLY },
+    { name: '(control) a live GREEN that does not descend from the recorded RED fails', dir: () => { const d = squashed(audit([[RED, null]])); git(d, 'checkout', '-q', '-b', 'side', 'HEAD~1'); commit(d, 'side.txt', GREEN); git(d, 'checkout', '-q', 'merged'); git(d, 'merge', '-q', '--no-ff', '--no-edit', 'side'); return d; }, expect: FAIL },
+    { name: "a recorded RED with a dependent plan's later live GREEN passes (#4867)", dir: () => { const d = squashed(audit([[RED, null]])); w(d, SUMMARY.replace('01-01-SUMMARY', '01-02-PLAN'), plan('type: execute\ndepends_on: [01-01]')); commit(d, 'later.txt', 'feat(01-02): fix'); return d; }, expect: PASS },
   ];
-  for (const { name, dir, expect } of SCENARIOS) {
-    test(name, () => {
+  for (const { name, dir, expect, birth } of SCENARIOS) {
+    test(name, { skip: birth && NO_BIRTH_TIME_SKIP }, () => {
       const r = run(dir());
       const [row] = r.payload.rows;
       for (const key of ['status', 'reason', 'missing', 'green']) if (key in expect) assert.deepEqual(row[key], expect[key]);
@@ -277,7 +280,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     });
   }
 
-  test('a sub-repo with no commit does not drop another repo\'s record', () => {
+  test('a sub-repo with no commit does not drop another repo\'s record', { skip: NO_BIRTH_TIME_SKIP }, () => {
     const root = createTempDir('gate-5354-ws-');
     dirs.push(root);
     for (const name of ['app', 'empty']) {
@@ -358,7 +361,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     });
   }
 
-  test('a record in a planning.sub_repos squash commit passes the plan', () => {
+  test('a record in a planning.sub_repos squash commit passes the plan', { skip: NO_BIRTH_TIME_SKIP }, () => {
     const root = createTempDir('gate-5354-ws-');
     dirs.push(root);
     const app = path.join(root, 'app');
@@ -368,6 +371,37 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     writeTddPlan(root);
     w(root, SUMMARY, '# done\n');
     git(app, 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([[RED, GREEN]]));
+    assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.PASS);
+  });
+
+  /** A `planning.sub_repos` workspace with the plan files and one fresh repo per name. */
+  function workspace(names) {
+    const root = createTempDir('gate-5354-ws-');
+    dirs.push(root);
+    for (const name of names) {
+      fs.mkdirSync(path.join(root, name));
+      git(path.join(root, name), 'init', '-q');
+    }
+    w(root, '.planning/config.json', JSON.stringify({ planning: { sub_repos: names } }));
+    writeTddPlan(root);
+    w(root, SUMMARY, '# done\n');
+    return root;
+  }
+
+  // Git cannot order commits of two repos: that is no "not a descendant", as for two live commits.
+  test('a recorded RED in one sub-repo with a live GREEN in another passes', { skip: NO_BIRTH_TIME_SKIP }, () => {
+    const root = workspace(['app', 'lib']);
+    git(path.join(root, 'app'), 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([[RED, null]]));
+    commit(path.join(root, 'lib'), 'green.txt', GREEN);
+    assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.PASS);
+  });
+
+  test('an untracked record is read past a later TDD Audit message over 1 MiB', { skip: NO_BIRTH_TIME_SKIP }, () => {
+    const root = workspace(['app']);
+    const app = path.join(root, 'app');
+    git(app, 'commit', '-q', '--allow-empty', '--cleanup=verbatim', '-m', audit([[RED, GREEN]]));
+    w(root, 'big.txt', `chore: big\n\n## TDD Audit\n\n${'x'.repeat(2 * 1024 * 1024)}\n`);
+    git(app, 'commit', '-q', '--allow-empty', '-F', path.join(root, 'big.txt'));
     assert.equal(run(root).payload.rows[0].status, TDD_ROW_STATUS.PASS);
   });
 
@@ -497,8 +531,9 @@ describe('#5354 tdd review checkpoint after a squash', () => {
   test('the ship.md example table reads with no unread cell', () => {
     const doc = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8');
     const example = doc.split('```markdown').map((b) => b.split('```')[0].trim()).find((b) => b.startsWith('## TDD Audit'));
-    const read = auditEntries(example, [{ planId: 'example', anchored: /^[a-z]+:/ }]);
-    assert.deepEqual([read.unreadCells, read.unreadSections], [0, 0]);
+    assert.notEqual(example, undefined);
+    const read = auditEntries(example, [{ planId: 'example', anchored: /^[a-z]+\(/ }]);
+    assert.deepEqual([read.entries.length, read.unreadCells, read.unreadSections], [5, 0, 0]);
   });
 
   test('the row vocabulary is closed', () => {

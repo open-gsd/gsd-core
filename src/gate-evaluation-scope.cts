@@ -545,6 +545,9 @@ const AUDIT_SKIP_DETAIL: Record<AuditSkip['reason'], (skip: AuditSkip) => string
 
 export const auditSkipDetail = (skip: AuditSkip): string => AUDIT_SKIP_DETAIL[skip.reason](skip);
 
+/** The audit logs read full messages of many commits, past `execGit`'s 1 MiB default buffer. */
+const AUDIT_LOG_MAX_BUFFER = 64 * 1024 * 1024;
+
 /** The subject of a `` `sha` subject`` cell, or null for an empty one (`—`). */
 const auditCellSubject = (cell: string | undefined): string | null => {
   const id = /^`[0-9a-f]{4,64}`\s/.exec(cell ?? '');
@@ -614,6 +617,8 @@ export function recordedPlanCommits(
   type Message = [string, { time: number; message: string }];
   // One map over every repo, so the sort below orders the commits of all of them.
   const commits = new Map<string, Message[1]>();
+  const run: typeof execGitSeam = execGit ?? execGitSeam;
+  const runner: GitRunner = (args, opts) => run(args, { ...opts, maxBuffer: AUDIT_LOG_MAX_BUFFER });
   const read = (git: Git, args: string[]): Message[] => {
     const records: Message[] = [];
     for (const record of git(['log', NO_SHOW_SIGNATURE, format, ...args]).split('\x1e').slice(1)) {
@@ -639,7 +644,7 @@ export function recordedPlanCommits(
   try {
     const untracked: Git[] = [];
     const added: number[] = [];
-    for (const git of commitGits(ctx, execGit ?? execGitSeam)) {
+    for (const git of commitGits(ctx, runner)) {
       // A repo with no commit holds no record; `git log HEAD` there exits 128.
       if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', 'HEAD']) === null) continue;
       // A shallow boundary shows every file as added, so the walk stops there.
