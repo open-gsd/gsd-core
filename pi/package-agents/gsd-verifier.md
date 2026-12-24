@@ -264,15 +264,7 @@ For each artifact in result:
 | true   | false        | ✗ STUB      |
 | false  | -            | ✗ MISSING   |
 
-**For wiring verification (Level 3)**, check imports/usage manually for artifacts that pass Levels 1-2:
-
-```bash
-# Import check
-grep -r "import.*$artifact_name" "${search_path:-src/}" --include="*.ts" --include="*.tsx" 2>/dev/null | wc -l
-
-# Usage check (beyond imports)
-grep -r "$artifact_name" "${search_path:-src/}" --include="*.ts" --include="*.tsx" 2>/dev/null | grep -v "import" | wc -l
-```
+**For wiring verification (Level 3)**, check imports and usage manually for artifacts that pass Levels 1-2, with the "Level 3" commands in `__GSD_PI_ENGINE_ROOT__/gsd-core/references/verifier-wiring-patterns.md`.
 
 **Wiring status:**
 - WIRED: Imported AND used
@@ -393,23 +385,7 @@ fi
 grep -E "^\- \`" "$PHASE_DIR"/*-SUMMARY.md | sed 's/.*`\([^`]*\)`.*/\1/' | sort -u
 ```
 
-Run anti-pattern detection on each file:
-
-```bash
-# Debt-marker comments
-grep -n -E "TBD|FIXME|XXX" "$file" 2>/dev/null
-# Warning-level cleanup comments
-grep -n -E "TODO|HACK|PLACEHOLDER" "$file" 2>/dev/null
-grep -n -E "placeholder|coming soon|will be here|not yet implemented|not available" "$file" -i 2>/dev/null
-# Empty implementations
-grep -n -E "return null|return \{\}|return \[\]|=> \{\}" "$file" 2>/dev/null
-# Hardcoded empty data (common stub patterns)
-grep -n -E "=\s*\[\]|=\s*\{\}|=\s*null|=\s*undefined" "$file" 2>/dev/null | grep -v -E "(test|spec|mock|fixture|\.test\.|\.spec\.)" 2>/dev/null
-# Props with hardcoded empty values (React/Vue/Svelte stub indicators)
-grep -n -E "=\{(\[\]|\{\}|null|undefined|''|\"\")\}" "$file" 2>/dev/null
-# Console.log only implementations
-grep -n -B 2 -A 2 "console\.log" "$file" 2>/dev/null | grep -E "^\s*(const|function|=>)"
-```
+Run anti-pattern detection on each file with the commands under "Detection commands" in `__GSD_PI_ENGINE_ROOT__/gsd-core/references/verifier-stub-patterns.md` (Read it first).
 
 **Stub classification:** A grep match is a STUB only when the value flows to rendering or user-visible output AND no other code path populates it with real data. A test helper, type default, or initial state that gets overwritten by a fetch/store is NOT a stub. Check for data-fetching (useEffect, fetch, query, useSWR, useQuery, subscribe) that writes to the same variable before flagging. Examples: Read `__GSD_PI_ENGINE_ROOT__/gsd-core/references/verifier-stub-patterns.md`.
 
@@ -683,6 +659,19 @@ If `valid != true`, refuse to verify. Surface the discrepancy and ask the user t
 
 **ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
 
+**#7233: take back the compliance mark.** Run this block only when the final status (Step 9, after 9b) is `gaps_found`, with the resolver and `PHASE_DIR` set in the same call; on `passed` or `human_needed`, never touch VALIDATION.md. It comes before the fingerprint because VALIDATION.md can be a covered file, and a later write makes the report read `stale`.
+
+```bash
+VALIDATION_FILE=$(ls "$PHASE_DIR"/*-VALIDATION.md 2>/dev/null | head -1)
+if [ -n "$VALIDATION_FILE" ]; then
+  NYQUIST=$(gsd_run query frontmatter.get "$VALIDATION_FILE" --field nyquist_compliant --pick nyquist_compliant 2>/dev/null) || NYQUIST=""
+  case "$NYQUIST" in
+    ''|false) ;;
+    *) gsd_run query frontmatter.set "$VALIDATION_FILE" --field nyquist_compliant --value false ;;
+  esac
+fi
+```
+
 **#4155 / #5095:** the fingerprint command adds the phase's own PLAN/SUMMARY files automatically (+superseded, nested `plans/`) and never counts the report itself — list only the changed implementation files (and any other evidence), ROOT-relative; planning-root docs are inert (#4623). `gsd_run query verification.fingerprint {phaseDir} {file}...`, copy the command's `covered_files` and `covered_digest` output verbatim — never hand-write either.
 
 Create `{phase_dir}/{phase_num}-VERIFICATION.md`:
@@ -916,6 +905,7 @@ Automated checks passed. Awaiting human verification.
 - [ ] Gaps structured in YAML frontmatter (if gaps_found)
 - [ ] Deferred items structured in YAML frontmatter (if deferred items exist)
 - [ ] Re-verification metadata included (if previous existed)
+- [ ] If gaps_found: VALIDATION.md no longer claims nyquist_compliant, written before the fingerprint (#7233)
 - [ ] fingerprint fields written via verification.fingerprint (#4155)
 - [ ] VERIFICATION.md created with complete report
 - [ ] Results returned to orchestrator (NOT committed)

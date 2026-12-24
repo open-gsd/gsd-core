@@ -200,6 +200,15 @@ produced it. Present the error verbatim and stop — never read it as "no status
 Never silently proceed past a stale gate: if `STATUS` is still `stale` after the verifier ran,
 stop and present `$NEXT_ACTION` (#4623 covers what the digest hashes).
 
+**Commit the corrected VALIDATION.md (#7233).** On `gaps_found` the verifier has already taken back `nyquist_compliant`; this step only commits the file:
+
+```bash
+VALIDATION_FILE=$(find "${PHASE_DIR}" -maxdepth 1 -name '*-VALIDATION.md' 2>/dev/null | head -1)
+if [ "$STATUS" = "gaps_found" ] && [ -n "$VALIDATION_FILE" ]; then
+  gsd_run query commit "docs(phase-{X}): record VALIDATION.md after gaps found" --files "${VALIDATION_FILE}" >/dev/null 2>&1 || true
+fi
+```
+
 Otherwise return to the including step with `STATUS`, `ROUTE`, `NEXT_ACTION` and `NEXT_COMMAND`
 set.
 </step>
