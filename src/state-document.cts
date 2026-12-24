@@ -1181,7 +1181,6 @@ function readStateSectionEntries<T>(
   let hadTable = false;
   // A subheading of `outer` has been passed.
   let under = false;
-  let silent = null as { heading: HeadingToken; own: boolean; below: boolean } | null;
 
   const stray = (): void => { unreadable ??= section?.text ?? null; };
   const flush = (): void => {
