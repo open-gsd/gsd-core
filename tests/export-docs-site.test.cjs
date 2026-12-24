@@ -11,6 +11,15 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode, requireExited } = require('./helpers/process-seam.cjs');
 const { convertPage, headingSlug, planExport } = require('../scripts/export-docs-site.cjs');
+const { unified } = require('unified');
+const remarkParse = require('remark-parse').default;
+const remarkGfm = require('remark-gfm').default;
+const remarkMdx = require('remark-mdx').default;
+const remarkMath = require('remark-math').default;
+
+/** How GitHub reads a source page, and how the site reads a written one. */
+const github = unified().use(remarkParse).use(remarkGfm);
+const site = unified().use(remarkParse).use(remarkMdx).use(remarkGfm).use(remarkMath);
 
 const ROOT = path.join(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'export-docs-site.cjs');
@@ -39,38 +48,24 @@ const body = (markdown, options) => bodyOf(convert(markdown, options).content);
 const same = (markdown) => assert.equal(body(markdown), `${markdown}\n`);
 const reasons = (violations) => violations.map((v) => v.reason);
 
-/**
- * Tags left open, as MDX counts them in a page without code: a block tag alone
- * on its line pairs inside its quote or list, any other tag inside its paragraph.
- */
-function unbalanced(page) {
-  const found = [];
-  const blocks = new Map();
-  let inline = [];
-  const step = (stack, [, closing, name, selfClosing]) => {
-    if (selfClosing) return;
-    if (!closing) stack.push(name);
-    else if (stack.pop() !== name) found.push(`</${name}>`);
+const nodesOf = (node) => [node, ...(node.children ?? []).flatMap(nodesOf)];
+
+/** A written body as the site reads it. The heading ids are the site's own syntax. */
+const parsedBySite = (out) => nodesOf(site.parse(out.replace(/^([ \t>-]*#{1,6} .*?) \{#[^{}\n]*\}$/gm, '$1')));
+
+/** What could run on the site, in a written body. */
+const liveNodes = (out) => parsedBySite(out)
+  .filter((node) => /Expression$|^mdxjsEsm$|^math$|^inlineMath$/.test(node.type))
+  .map((node) => node.type);
+
+/** The text, code and link addresses a reader gets, whatever the spelling. */
+function reading(nodes) {
+  const of = (...types) => nodes.filter((node) => types.includes(node.type));
+  return {
+    text: of('text').map((node) => node.value).join('').replace(/\s+/g, ''),
+    code: of('code', 'inlineCode').map((node) => node.value),
+    links: of('link', 'image').map((node) => node.url),
   };
-  const endParagraph = () => {
-    found.push(...inline.map((name) => `<${name}>`));
-    inline = [];
-  };
-  for (const line of page.split('\n')) {
-    const prefix = /^(?:> ?|[ \t]|[-*+] )*/.exec(line)[0];
-    const rest = line.slice(prefix.length);
-    const alone = /^<(\/?)(div)\b[^<>]*?(\/?)>$/.exec(rest);
-    if (alone) {
-      endParagraph();
-      // A list marker and the indent of its item are the same container.
-      const key = prefix.replace(/[-*+] /g, '  ');
-      if (!blocks.has(key)) blocks.set(key, []);
-      step(blocks.get(key), alone);
-    } else if (!rest.trim()) endParagraph();
-    else for (const tag of rest.matchAll(/<(\/?)([a-z]+)\b[^<>]*?(\/?)>/g)) step(inline, tag);
-  }
-  endParagraph();
-  return [...found, ...[...blocks.values()].flat().map((name) => `<${name}>`)];
 }
 
 /** planExport over an in-memory tree. `repo` lists the other files and folders of the repository. */
@@ -241,13 +236,13 @@ describe('MDX safety', () => {
   test('angle brackets', () => {
     assert.equal(
       body('a <5 b <phase> c </content> d<br>e <https://x.test/a>'),
-      'a &lt;5 b &lt;phase> c &lt;/content> d<br />e [https://x.test/a](https://x.test/a)\n',
+      'a \\<5 b \\<phase> c \\</content> d<br />e [https://x.test/a](https://x.test/a)\n',
     );
-    assert.equal(body('a <b> b'), 'a &lt;b> b\n');
+    assert.equal(body('a <b> b'), 'a \\<b> b\n');
   });
 
   test('braces', () => {
-    assert.equal(body('{x} \\{y} `{z}`'), '\\{x\\} \\{y\\} `{z}`\n');
+    assert.equal(body('{x} \\{y} `{z}`'), '\\{x} \\{y} `{z}`\n');
   });
 
   test('comments', () => {
@@ -255,19 +250,20 @@ describe('MDX safety', () => {
     assert.equal(body('<!-- two\n\nlines -->\nafter'), 'after\n');
     same('```md\n<!-- kept -->\n```');
     same('`<!-- kept -->`');
-    assert.equal(body('open <!-- never closed\n\nstill here'), 'open &lt;!-- never closed\n\nstill here\n');
+    assert.equal(body('open <!-- never closed\n\nstill here'), 'open \\<!-- never closed\n\nstill here\n');
   });
 
   test('module keywords', () => {
-    assert.equal(body('import a\n\nexport b'), '&#105;mport a\n\n&#101;xport b\n');
+    assert.equal(body('import a\n\nexport b'), '&#x69;mport a\n\n&#x65;xport b\n');
     same('exports stay');
     same('the import stays');
     same('```js\nimport x from "y";\n```');
   });
 
   test('code is untouched', () => {
+    same('```sh\necho {a} <b> <!-- c -->\n```');
+    // Markers may change; what the code holds may not.
     for (const markdown of [
-      '```sh\necho {a} <b> <!-- c -->\n```',
       '~~~\n{a}\n```\n~~~',
       '````md\n```\n{a}\n```\n````',
       '- item\n\n  ```\n  {a} <b>\n  ```',
@@ -278,7 +274,12 @@ describe('MDX safety', () => {
       '1. Run:\n```bash\necho {x} <y>\n```',
       '- a\n```\n{a}\n```',
       '* a\n~~~\n<b> {a}\n~~~',
-    ]) same(markdown);
+      '```\n      ~~~\n\t{a}  \n\n\n<b>\n```',
+      '    indented {a}',
+    ]) {
+      const written = parsedBySite(body(markdown));
+      assert.deepEqual(reading(written).code, reading(nodesOf(github.parse(markdown))).code, markdown);
+    }
   });
 
   test('conversion properties', () => {
@@ -286,35 +287,59 @@ describe('MDX safety', () => {
       const code = text.replace(/[\r\uE000]/g, '').split('\n').map((line) => `x${line}`).join('\n');
       same(`\`\`\`\n${code}\n\`\`\``);
     }));
-    const pieces = fc.constantFrom('a', ' ', '\n', '\n\n', '`', '{', '}', '<', '>', '<!--', '-->', '<br>', '</p>', '[', '](', ')', '# ', '> ', '- ', '```', '\\', 'import ');
-    fc.assert(fc.property(fc.array(pieces, { maxLength: 40 }), (parts) => {
-      assert.equal(typeof convertPage(parts.join(''), { docPath: 'how-to/p.md' }).content, 'string');
-    }));
-    const prose = fc.array(
-      fc.constantFrom('a', ' ', '\n', '\n\n', '{', '}', '<', '>', '!', '-', '/', 'p', 'br', '<b>', '</b>', '<div>', '</div>', '> ', '- '),
-      { maxLength: 30 },
+    const pieces = fc.constantFrom(
+      'a', ' ', '\n', '\n\n', '`', '{', '}', '<', '>', '<!--', '-->', '<br>', '<b>', '</b>', '<div>', '</div>', '</p>',
+      '[', '](', ')', '# ', '> ', '- ', '```', '\\', 'import ', 'export ', '$', '$$', '[^', ']: ', '!', 'https://x.test/',
     );
-    fc.assert(fc.property(prose, (parts) => {
+    fc.assert(fc.property(fc.array(pieces, { maxLength: 40 }), (parts) => {
       const result = convert(`w${parts.join('')}`);
       // A page with a violation is not written.
       fc.pre(result.violations.length === 0);
-      // Heading ids are the one thing the export itself writes in braces.
-      const out = bodyOf(result.content).replace(/^(.*## .*) \{#[^{}]*\}$/gm, '$1');
-      assert.doesNotMatch(out.replace(/\\[{}]/g, ''), /[{}]/);
-      assert.doesNotMatch(out.replace(/<\/?(?:a|b|br|div|p)(?![\w-])[^<>]*>/g, ''), /</);
-      assert.deepEqual(unbalanced(out), [], out);
+      assert.deepEqual(liveNodes(bodyOf(result.content)), [], result.content);
     }));
+  });
+
+  test('a reader gets the same text, code and links from the source and the page', () => {
+    const word = fc.constantFrom('a', 'b {x}', '<c>', 'd $5', 'e|f', '#', 'import', '1. g', '!', '*', '_', '[h]', '&', '\\');
+    const escaped = word.map((w) => w.replace(/[!-/:-@[-`{-~]/g, '\\$&'));
+    const inline = fc.oneof(
+      escaped,
+      escaped.map((w) => `**${w}**`),
+      word.map((w) => `\`${w}\``),
+      escaped.map((w) => `[${w}](https://x.test/p)`),
+    );
+    const run = fc.array(inline, { minLength: 1, maxLength: 4 }).map((parts) => parts.join(' '));
+    const block = fc.oneof(
+      run,
+      run.map((r) => `## ${r}`),
+      run.map((r) => `- ${r}`),
+      run.map((r) => `> ${r}`),
+      run.map((r) => `\`\`\`\n${r}\n\`\`\``),
+    );
+    fc.assert(fc.property(fc.array(block, { minLength: 1, maxLength: 5 }), (blocks) => {
+      const markdown = blocks.join('\n\n');
+      const result = convert(markdown);
+      assert.deepEqual(result.violations, [], markdown);
+      assert.deepEqual(reading(parsedBySite(bodyOf(result.content))), reading(nodesOf(github.parse(markdown))), markdown);
+    }));
+  });
+
+  test('a page that would fail the proof is refused', () => {
+    // The caller's address and path are the two things written as they are.
+    for (const options of [{ resolveLink: () => 'javascript:alert(1)' }, { docPath: 'a*/{alert(1)}.md' }]) {
+      assert.deepEqual(reasons(convert('[x](y)', options).violations), ['unsafe_output'], JSON.stringify(options));
+    }
   });
 
   test('alerts', () => {
     for (const [kind, tag] of [['NOTE', 'Note'], ['TIP', 'Tip'], ['IMPORTANT', 'Info'], ['WARNING', 'Warning'], ['CAUTION', 'Danger']]) {
-      assert.equal(body(`> [!${kind}]\n> Read {this}.`), `<${tag}>\n\nRead \\{this\\}.\n\n</${tag}>\n`);
+      assert.equal(body(`> [!${kind}]\n> Read {this}.`), `<${tag}>\n  Read \\{this}.\n</${tag}>\n`);
     }
-    same('> [!OTHER]\n> text');
+    assert.equal(body('> [!OTHER]\n> text'), '> \\[!OTHER]\n> text\n');
     same('> plain quote');
     assert.equal(
       body('> [!NOTE]\n> - one\n>\n> ```\n> {a}\n> ```\n\nafter'),
-      '<Note>\n\n- one\n\n```\n{a}\n```\n\n</Note>\n\nafter\n',
+      '<Note>\n  - one\n\n  ```\n  {a}\n  ```\n</Note>\n\nafter\n',
     );
   });
 });
@@ -356,7 +381,8 @@ describe('links', () => {
   test('links', () => {
     for (const [from, to] of [
       ['[b](b.md)', '[b](/core/how-to/b)'],
-      ['[r](../reference/r.md "The {R}")', '[r](/core/reference/r "The \\{R\\}")'],
+      ['[r](../reference/r.md "The {R}")', '[r](/core/reference/r "The \\{R}")'],
+      ['[q](https://x.test/?a=1&b=2)', '[q](https://x.test/?a=1\\&b=2)'],
       ['[b](b.md#part-two)', '[b](/core/how-to/b#part-two)'],
       ['[s](#here)', '[s](#here)'],
       ['[h](hidden.md)', `[h](${BLOB}docs/how-to/hidden.md)`],
@@ -368,7 +394,8 @@ describe('links', () => {
       ['[m](mailto:a@b.test) [w](https://x.test/a.md)', '[m](mailto:a@b.test) [w](https://x.test/a.md)'],
       ['`[c](nowhere.md)`', '`[c](nowhere.md)`'],
       ['<a href="b.md">b</a>', '<a href="/core/how-to/b">b</a>'],
-      ['[ref][1]\n\n[1]: b.md', '[ref][1]\n\n[1]: /core/how-to/b'],
+      // A reference is written where it is used.
+      ['[ref][1]\n\n[1]: b.md', '[ref](/core/how-to/b)'],
     ]) assert.equal(linked(from).out, `${to}\n`, from);
   });
 
@@ -401,42 +428,48 @@ describe('links', () => {
 describe('one reading for GitHub and MDX', () => {
   /** Name, Markdown below the title, the written body (null: not written), violations. */
   const ROWS = [
-    ['a block tag sharing its line', '<details><summary>S</summary>\n\nbody\n\n</details>', '<details>\n\n<summary>S</summary>\n\nbody\n\n</details>', []],
-    ['an inline tag across paragraphs', '<b>a\n\nb</b>', '&lt;b>a\n\nb&lt;/b>', []],
-    ['a block tag in mid-line', 'text <details>', 'text &lt;details>', []],
-    ['a tag crossing emphasis', '*<b>a*</b>', '*&lt;b>a*&lt;/b>', []],
-    ['a fence after a list item', '1. Run:\n```bash\necho {x} <y>\n```\nThen {z}.', '1. Run:\n```bash\necho {x} <y>\n```\nThen \\{z\\}.', []],
-    ['setext headings, a rule and a table', 'Sub `x`\n---\n\nbody\n\n---\n\n| a |\n|---|\n| b |', '## Sub `x` {#sub-x}\n\nbody\n\n---\n\n| a |\n|---|\n| b |', []],
-    ['braces in a bare address', 'See https://x.test/a_{b} now.', 'See https://x.test/a_%7Bb%7D now.', []],
+    ['a block tag sharing its line', '<details><summary>S</summary>\n\nbody\n\n</details>', '<details>\n  <summary>S</summary>\n\n  body\n</details>', []],
+    ['an inline tag across paragraphs', '<b>a\n\nb</b>', '\\<b>a\n\nb\\</b>', []],
+    ['a block tag in mid-line', 'text <details>', 'text \\<details>', []],
+    ['a tag crossing emphasis', '*<b>a*</b>', '*\\<b>a*\\</b>', []],
+    ['a fence after a list item', '1. Run:\n```bash\necho {x} <y>\n```\nThen {z}.', '1. Run:\n\n```bash\necho {x} <y>\n```\n\nThen \\{z}.', []],
+    ['setext headings, a rule and a table', 'Sub `x`\n---\n\nbody\n\n---\n\n| a |\n|---|\n| b |', '## Sub `x` {#sub-x}\n\nbody\n\n---\n\n| a |\n| - |\n| b |', []],
+    ['braces in a bare address', 'See https://x.test/a_{b} now.', 'See [https://x.test/a\\_\\{b}](https://x.test/a_%7Bb%7D) now.', []],
     ['a space in an address', '[a](<b c.md>)', '[a](b%20c.md)', []],
     ['braces in an address', '[x](https://a.example/{y})', '[x](https://a.example/%7By%7D)', []],
-    ['a definition with no title as its tail', '[x]: https://a.example {alert(1)}', '[x]\\: https://a.example \\{alert(1)\\}', []],
-    ['a title', '[x](https://a.example "t {y} <z")', '[x](https://a.example "t \\{y\\} &lt;z")', []],
+    ['a definition with no title as its tail', '[x]: https://a.example {alert(1)}', '\\[x]: [https://a.example](https://a.example) \\{alert(1)}', []],
+    ['a title', '[x](https://a.example "t {y} <z")', '[x](https://a.example "t \\{y} \\<z")', []],
     ['a code span over two lines', '`x\n{y}` end', '`x {y}` end', []],
-    ['a comment between backticks', '`{a}`<!-- c -->` y', '`{a}`&#96; y', []],
-    ['a pipe inside a span in a table', '| a | b |\n|---|---|\n| `x | {a} y` |', '| a | b |\n|---|---|\n| &#96;x | \\{a\\} y&#96; |', []],
-    ['a setext underline ending a span', 'a `x\n---\n{b}` c', '## a &#96;x {#a-x}\n\\{b\\}&#96; c', []],
-    ['a thematic break ending a span', 'a `x\n***\n{b}` c', 'a &#96;x\n***\n\\{b\\}&#96; c', []],
-    ['a list from 2 after a paragraph', 'text\n2. a {b}', 'text\n2. a \\{b\\}', []],
-    ['a closing marker a laxer reader would see', '~~~\n      ~~~\n{a}\n~~~', '~~~~\n      ~~~\n{a}\n~~~~', []],
-    ['a lone carriage return', '`a\r---\r{b}` c', '## &#96;a {#a}\n\\{b\\}&#96; c', []],
+    ['a comment between backticks', '`{a}`<!-- c -->` y', '`{a}`\\` y', []],
+    ['a pipe inside a span in a table', '| a | b |\n|---|---|\n| `x | {a} y` |', '| a | b |\n| - | - |\n| \\`x | \\{a} y\\` |', []],
+    ['a setext underline ending a span', 'a `x\n---\n{b}` c', '## a \\`x {#a-x}\n\n\\{b}\\` c', []],
+    ['a thematic break ending a span', 'a `x\n***\n{b}` c', 'a \\`x\n\n---\n\n\\{b}\\` c', []],
+    ['a list from 2 after a paragraph', 'text\n2. a {b}', 'text\n2\\. a \\{b}', []],
+    ['a closing marker inside a fence', '~~~\n      ~~~\n{a}\n~~~', '```\n      ~~~\n{a}\n```', []],
+    ['a lone carriage return', '`a\r---\r{b}` c', '## \\`a {#a}\n\n\\{b}\\` c', []],
     ['a line separator', 'a\u2028b', null, ['line_separator']],
     ['a javascript link', '[x](javascript:alert(1))', 'x', ['unsafe_url']],
     ['an encoded scheme', '[x](java&#115;cript:alert(1))', 'x', ['unsafe_url']],
     ['a javascript href', '<a href="javascript:alert(1)">y</a>', '<a>y</a>', ['unsafe_url']],
     ['attributes that run or cover', '<img src="https://a.test/x.png" onerror="z" style="a">', '<img src="https://a.test/x.png" />', ['unsafe_attribute', 'unsafe_attribute']],
     ['a protocol-relative address', '[h](//a.test/x)', '[h](//a.test/x)', []],
-    ['a comment between a bracket and a parenthesis', '[a]<!-- c -->(javascript:x)', '[a]\\(javascript:x)', []],
+    ['a comment between a bracket and a parenthesis', '[a]<!-- c -->(javascript:x)', '\\[a]\\(javascript:x)', []],
     ['a long line', `a ${'b'.repeat(20001)}`, null, ['text_too_long']],
     ['a long paragraph', `${'b '.repeat(6000)}\n${'b '.repeat(6000)}`, null, ['text_too_long']],
+    ['a paragraph of addresses', 'www.a '.repeat(2001), null, ['text_too_long']],
+    ['a long run of blanks', `<b title="${' '.repeat(2002)}">x</b>`, null, ['text_too_long']],
+    ['a long page', 'a\n\n'.repeat(140000), null, ['text_too_long', 'title_missing']],
     // Found by fuzzing the output against the MDX parser.
-    ['a backtick after a bare address', 'https://x.test/`\n</p>', 'https://x.test/&#96;\n\n&lt;/p>', []],
-    ['an unclosed fence inside an item', '- \n    ~~~\n  <https://a.test/`\n</p>', '-\n    ~~~\n  <https://a.test/`\n    ~~~\n\n&lt;/p>', []],
-    ['a footnote holding a block tag', '[^1]: <summary>\n[x]\n10) </summary>', '[^1]: <summary> [x] 10) </summary>', []],
-    ['a footnote line inside a paragraph', '~~<em>\n    [^1]: </em>', '~~<em>\n\\[^1]: </em>', []],
-    ['nested markers under a paragraph', 'text\n- - a </p>', 'text\n\n- - a &lt;/p>', []],
-    ['a number after a definition', '[x]: https://a.test\n2. {a}', '[x]: https://a.test\n2\\. \\{a\\}', []],
-    ['tags closing on a lazy line', '- <b>\n</b>', '- <b> </b>', []],
+    ['a backtick after a bare address', 'https://x.test/`\n</p>', '[https://x.test/\\`](https://x.test/%60)\n\n\\</p>', []],
+    ['a hard break inside a tag', '<a href="y.md">![](  \n</a>', '<a href="y.md">!\\[]\\(<br /></a>', []],
+    ['a footnote label of other characters', 'a[^<x>]\n\n[^<x>]: {y}', 'a[^note-1]\n\n[^note-1]: \\{y}', []],
+    ['dollar signs', 'cost $5 and $x$ [$a$](https://a.test/$b)', 'cost \\$5 and \\$x\\$ [\\$a\\$](https://a.test/%24b)', []],
+    // A `!` in front of a written link must not turn it into an image.
+    ['a mark before an autolink', 'Wow!<https://x.test/a> b', 'Wow\\![https://x.test/a](https://x.test/a) b', []],
+    ['a mark before a comment and a link', 'a!<!-- c -->[x](u.md)', 'a\\![x](u.md)', []],
+    ['nested markers under a paragraph', 'text\n- - a </p>', 'text\n\n- - a \\</p>', []],
+    // A bare address found by the parser has no position of its own.
+    ['an address inside quotes and brackets', 'f("https://e.test/"+c)', 'f("[https://e.test/"+c](https://e.test/%22+c))', []],
   ];
 
   for (const [name, markdown, expected, violations] of ROWS) {
@@ -461,7 +494,7 @@ describe('one reading for GitHub and MDX', () => {
   });
 
   test('a module keyword left first by a dropped link', () => {
-    assert.equal(body('[](x)export const a = 1', { resolveLink: () => null }), '&#101;xport const a = 1\n');
+    assert.equal(body('[](x)export const a = 1', { resolveLink: () => null }), '&#x65;xport const a = 1\n');
   });
 
   test('a link to a page title is a link to the page', () => {
@@ -501,7 +534,7 @@ describe('page shape and configuration', () => {
     assert.deepEqual(shape('text\n'), ['title_missing']);
     assert.deepEqual(shape('# T\n\n# U\n'), ['title_duplicate']);
     assert.deepEqual(shape('# T\n\n```\n# not a title\n```\n'), []);
-    assert.deepEqual(shape('# T\n\ntext\n\n    indented code\n'), ['indented_code']);
+    assert.equal(body('text\n\n    indented code'), 'text\n\n```\nindented code\n```\n');
     assert.deepEqual(shape('# T\n\n- item\n\n    more of the item\n'), []);
   });
 

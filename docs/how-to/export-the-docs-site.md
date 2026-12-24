@@ -4,11 +4,17 @@ This page is for maintainers. `scripts/export-docs-site.cjs` turns the user-faci
 
 ## Check that the docs can be exported
 
+The script reads and writes Markdown with development dependencies. Install them once in the checkout that holds the script:
+
+```bash
+npm ci --ignore-scripts
+```
+
 ```bash
 node scripts/export-docs-site.cjs --check
 ```
 
-It converts every page and writes nothing. It catches the violations listed below; it does not run the site's parser, which checks the pages in the site's own build. Exit 0 means the docs can be exported, exit 1 lists the violations, and exit 64 means the command was used wrongly. Add `--json` to get the violations as data. `npm run lint:ci` runs this check.
+It converts every page and writes nothing. Each written page is parsed the way the site parses MDX, and refused if it holds anything that could run. It does not replace the site's own build. Exit 0 means the docs can be exported, exit 1 lists the violations, and exit 64 means the command was used wrongly. Add `--json` to get the violations as data. `npm run lint:ci` runs this check.
 
 ## Export into a site checkout
 
@@ -33,7 +39,6 @@ Each line names the file, the line number when there is one, and the kind:
 | `fence_unclosed` | A code fence is never closed | Close it |
 | `title_missing` | The page has no `# ` heading | Add one |
 | `title_duplicate` | The page has two `# ` headings | Make the second a `## ` heading |
-| `indented_code` | A block is indented by four spaces, which the site shows as prose | Use a code fence |
 | `config_entry_stale` | The exclude or redirect list names a page that is gone (`--check` only) | Edit `scripts/export-docs-site.config.json` |
 | `not_regular_file` | A symlink or other special file is where a page should be | Replace it with a real file |
 | `route_collision` | Two pages would get the same address | Rename one |
@@ -42,7 +47,8 @@ Each line names the file, the line number when there is one, and the kind:
 | `unsafe_attribute` | An HTML tag carries an attribute that is not on the safe list, such as `style` or `onclick` | Remove the attribute |
 | `unsafe_path` | A file or folder name of a page holds characters other than letters, digits, `.`, `_` and `-` | Rename it |
 | `line_separator` | A line holds a U+2028 or U+2029 character | Delete the character |
-| `text_too_long` | A line, paragraph or heading is longer than 20,000 characters | Split it |
+| `text_too_long` | A page is longer than 400,000 characters, a line or paragraph longer than 20,000, or one of them holds more than 2,000 brackets, markers, addresses or repeated blanks | Split it |
+| `unsafe_output` | The written page would not show as plain content: it would not parse, or it holds code, math or an element or attribute that is not allowed. The line is in the written page | Simplify the Markdown at that place; report it, because an ordinary page never causes this |
 
 ## Leave a page out
 

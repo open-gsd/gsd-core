@@ -36,6 +36,9 @@
     "!scripts/lint-evaluation-scope-drift.allowlist.json",
     "!scripts/lint-gate-evidence-drift.cjs",
     "!scripts/lint-gate-positive-control.cjs",
+    "!scripts/export-docs-site.cjs",
+    "!scripts/export-docs-site.config.json",
+    "!scripts/lib/docs-site-page.cjs",
     "pi",
     "vscode"
   ],
@@ -98,10 +101,16 @@
     "js-yaml": "^4.3.2",
     "mutation-testing-metrics": "^3.7.3",
     "re2js": "^2.8.7",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0",
+    "remark-mdx": "^3.1.1",
+    "remark-parse": "^11.0.0",
+    "remark-stringify": "^11.0.0",
     "saxes": "6.0.0",
     "tap-parser": "18.3.4",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.60.0"
+    "typescript-eslint": "^8.60.0",
+    "unified": "^11.0.5"
   },
   "overrides": {
     "qs": ">=6.15.2",
