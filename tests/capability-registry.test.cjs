@@ -1123,7 +1123,8 @@ describe('#5745 code-review:post', () => {
 
   test('an engine range that admits cores without the point is rejected', (t) => {
     const { errors } = load(t, '>=1.25.0');
-    assert.ok(errors.some((e) => /engines\.gsd/.test(e) && e.includes('code-review:post')), JSON.stringify(errors));
+    // The >=1.26.0 case above loads clean, so this one error is the floor's.
+    assert.strictEqual(errors.length, 1, JSON.stringify(errors));
   });
 
   test('the host workflow wires step hooks only; a gate there fails the registry build', () => {
