@@ -202,8 +202,9 @@ For the annotated (`--context quick`) render:
     can check the checkout, not the task.
   - An `agentVerdict` gate gets `quickContext` as a `<quick_context>` block at the start of its
     prompt. It is always advisory.
-- A skill step gets `quickContext` as JSON in the `args` of its `Skill(...)` call; an agent step
-  gets it as a `<quick_context>` block at the start of its prompt; contributions go into their
+- A skill step gets `quickContext` as JSON in the `args` of its `Skill(...)` call. The JSON is the
+  whole `args` string and replaces `${GSD_WS}`: `task_dir` already points into the workstream. An
+  agent step gets the object as a `<quick_context>` block at the start of its prompt; contributions go into their
   target prompt behind one `<quick_context>` block. `quickContext` is
   `{ quick_id, task_dir, task_file, cwd, modes, batch_id, planning, items }`, built by core; it is
   `null` when no annotated hook is active at the point.
