@@ -497,8 +497,9 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
       return;
     }
     fs.chmodSync(phaseDir, 0o300);
-    t.after(() => fs.chmodSync(phaseDir, 0o700));
-    assert.deepEqual(recordGates(root, phaseDir), { recorded: false, reason: GATES_REFUSAL.PLAN_SET_UNREADABLE });
+    const result = runGsdTools(['verification', 'record-gates', phaseDir], root);
+    fs.chmodSync(phaseDir, 0o700); // before the project's cleanup, which has to list it
+    assert.deepEqual(json(result, 'verification record-gates'), { recorded: false, reason: GATES_REFUSAL.PLAN_SET_UNREADABLE });
   });
 
   test('a project reached through a symlinked path records and reads skipped (macOS /var -> /private/var)', (t) => {

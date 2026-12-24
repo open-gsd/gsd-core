@@ -1743,8 +1743,10 @@ function isReportContained(phaseDir: string, filePath: string): boolean {
 type LocatedReport =
   | { kind: 'phase_dir_not_found' }
   /** No report file at all, as opposed to one without a readable `status` (#6943). */
-  | { kind: 'missing'; noReport: true }
-  | { kind: 'missing'; noReport?: undefined; filePath: string }
+  | { kind: 'missing'; noReport: true; unlisted?: undefined }
+  /** The directory could not be listed: whether it holds a report is unknown, so it is never `noReport`. */
+  | { kind: 'missing'; noReport?: undefined; unlisted: true }
+  | { kind: 'missing'; noReport?: undefined; unlisted?: undefined; filePath: string }
   | { kind: 'unparseable'; filePath: string }
   | { kind: 'status'; status: VerifierStatus; filePath: string; fm: Record<string, unknown> };
 
@@ -1777,8 +1779,7 @@ function locatePhaseReport(phaseDir: string, fsImpl: FsLike, convention?: string
       convention,
     });
   } catch {
-    // Directory unreadable → treat as missing
-    verificationFile = null;
+    return { kind: 'missing', unlisted: true };
   }
   if (!verificationFile) return { kind: 'missing', noReport: true };
 
@@ -2593,6 +2594,8 @@ function readVerificationStatus(
     // #6943: any report file, even one without a `status`, wins over the toggle. Major 1 on #7070:
     // `skipped` also needs the gates recorded for the current plan set, or a halted gate, a new plan
     // or a re-executed summary would read complete without the gates having run for it.
+    // An unlisted directory is not scanned either: a caller's fs seam may refuse it (planning inspect, #6746).
+    if (located.unlisted) return route(VERIFICATION_STATUS.MISSING);
     if (located.noReport !== true) return reportRoute(VERIFICATION_STATUS.MISSING, located.filePath);
     const skipped = verifierTurnedOff(phaseDir, opts.ctx) && !hasHaltedPlan(phaseDir) && gatesRecordedForPlanSet(phaseDir, opts.ctx);
     return route(skipped ? VERIFICATION_STATUS.SKIPPED : VERIFICATION_STATUS.MISSING);
@@ -2979,6 +2982,7 @@ function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: Gate
   const located = locatePhaseReport(phaseDir, defaultFsImpl);
   const validated = planningPhaseDirIdentity(phaseDir, ctx);
   if (validated === null) return refuse(GATES_REFUSAL.NOT_A_PHASE_DIRECTORY);
+  if (located.kind === 'missing' && located.unlisted) return refuse(GATES_REFUSAL.PLAN_SET_UNREADABLE);
   if (!(located.kind === 'missing' && located.noReport === true)) return refuse(GATES_REFUSAL.REPORT_EXISTS);
   if (!workflowVerifierOff(ctx, phaseDir)) return refuse(GATES_REFUSAL.VERIFIER_ON);
   if (!verifierTurnedOff(phaseDir, ctx)) return refuse(GATES_REFUSAL.PLANS_NOT_SUMMARIZED);
