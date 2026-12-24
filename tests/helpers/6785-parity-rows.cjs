@@ -61,6 +61,9 @@ const ROWS = [
   { name: 'A07: named table duplicate row ids', roadmap: build(['| Phase | Name | Status |', '|---|---|---|', '| 3 | A | Planned |', '| 3 | A | Planned |', '| 4 | B | Planned |', ...tail(['3', '4'])]), analyze: 2 },
   { name: 'A07b: named table row ids 3 and 03', roadmap: build(['| Phase | Name | Status |', '|---|---|---|', '| 3 | A | Planned |', '| 03 | A | Planned |', '| 4 | B | Planned |', ...tail(['3', '4'])]), analyze: 2 },
   { name: 'A19: fenced heading example above bullets', roadmap: build(['```markdown', '### Phase 9: Example', '```', '', ...bold(['3', '4']), ...tail(['3', '4'])]), analyze: 2 },
+  // #7265: a fence that is never closed hides nothing: the id scan `state` uses reads the view too, so it
+  // counts the two phases below the stray line, as `analyze` does.
+  { name: 'F1: bullets and headings below a fence that is never closed', roadmap: build(['```', '', '- [ ] **Phase 3: A**', '- [ ] **Phase 4: B**', '', '### Phase 3: A', '**Goal**: g', '', '### Phase 4: B', '**Goal**: g', '']), analyze: 2 },
 ];
 
 // Rows where state and `roadmap analyze` deliberately differ, each with the reason.
@@ -90,14 +93,6 @@ const PINNED_DIFFERENCES = [
     roadmap: build(['- [ ] **Phase 3: A**', '- [ ] **Phase 4: B**', '- [ ] **Phase 5: C**', '', '| Phase | Status |', '|---|---|', '| 3 | Planned |', ...tail(['3', '4', '5'])]),
     state: 1,
     analyze: 0,
-  },
-  {
-    // #7265: a fence that is never closed hides nothing from `analyze`, but the heading reader `state` uses
-    // hides everything below it, so state keeps its earlier reading and counts the one dir.
-    name: 'F1: bullets and headings below a fence that is never closed',
-    roadmap: build(['```', '', '- [ ] **Phase 3: A**', '- [ ] **Phase 4: B**', '', '### Phase 3: A', '**Goal**: g', '', '### Phase 4: B', '**Goal**: g', '']),
-    state: 1,
-    analyze: 2,
   },
 ];
 

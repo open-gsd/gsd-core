@@ -18,6 +18,8 @@ const path = require('node:path');
 const { locateRoadmapProgress, editRoadmapProgress, findProgressSection, isProgressHeadingTitle } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
 const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
 const { updateTraceabilityCell } = require('../gsd-core/bin/lib/markdown-table.cjs');
+const { getMilestonePhaseFilter } = require('../gsd-core/bin/lib/roadmap-parser.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const { runGsdTools, cleanup } = require('./helpers.cjs');
 const { createFixture } = require('./fixtures/index.cjs');
 
@@ -458,35 +460,54 @@ describe('#7265 CLI writers leave fenced examples as they are', () => {
     });
   }
 
-  // A fence opened on a list line: its closer must not pair with the next fence and hide the phase between them.
-  const listFence = (marker) => [
+  // A fence opened on a list line: its indented closer is no opener, so the phase below it is never hidden.
+  const LIST_FENCES = {
+    bullet: { open: '- ```sh', pad: '  ', below: ['```sh', 'ls', '```', ''] },
+    numbered: { open: '1. ```sh', pad: '   ', below: ['```sh', 'ls', '```', ''] },
+    'text before the run': { open: '- Run: ```sh', pad: '  ', below: ['```sh', 'ls', '```', ''] },
+    'no later block': { open: '- ```sh', pad: '  ', below: [] },
+  };
+  const listFence = ({ open, pad, below }) => [
     '# Roadmap', '', '## v1.1 Now', '',
     '### Phase 3: P3', '**Goal**: g', '',
-    `${marker}\`\`\`sh`, `${' '.repeat(marker.length)}npm test`, `${' '.repeat(marker.length)}\`\`\``, '',
+    open, `${pad}npm test`, `${pad}\`\`\``, '',
     '### Phase 4: P4', '**Goal**: h', '',
-    '```sh', 'ls', '```', '',
+    ...below,
     '## Progress', '',
     table(rowsOf([3, 'P3'], [4, 'P4'])),
   ].join('\n');
 
-  for (const marker of ['- ', '1. ']) {
+  for (const [shape, parts] of Object.entries(LIST_FENCES)) {
     for (const eol of ['\n', '\r\n']) {
-      const label = `list fence "${marker}" (${eol === '\n' ? 'LF' : 'CRLF'})`;
+      const label = `list fence, ${shape} (${eol === '\n' ? 'LF' : 'CRLF'})`;
+
+      test(`phase remove, ${label}: the phase below it keeps its section and row`, () => {
+        const { after } = write(listFence(parts), 'phase remove 3', eol);
+        assert.match(after, /### Phase 3: P4\r?\n\*\*Goal\*\*: h/);
+        assert.deepEqual(phaseRows(after), ['3. P4']);
+      });
+
+      test(`roadmap get-phase, ${label}: the phase below it is found`, () => {
+        const { output } = write(listFence(parts), 'roadmap get-phase 4', eol);
+        assert.equal(output.found, true);
+        assert.equal(output.goal, 'h');
+        assert.match(output.section, /^### Phase 4: P4/);
+      });
 
       test(`roadmap analyze, ${label}: the phase below it is listed and recorded`, () => {
-        const { output } = write(listFence(marker), 'roadmap analyze', eol);
+        const { output } = write(listFence(parts), 'roadmap analyze', eol);
         assert.deepEqual(output.phases.map((p) => p.number), ['3', '4']);
         assert.deepEqual(output.roadmap_record, { 3: false, 4: false });
       });
 
       test(`phase add, ${label}: the number below it is in use`, () => {
-        const { output } = write(listFence(marker), 'phase add Gamma', eol);
+        const { output } = write(listFence(parts), 'phase add Gamma', eol);
         assert.equal(output.phase_number, 5);
       });
 
       test(`milestone complete, ${label}: the unstarted phase below it refuses`, () => {
         finishedPhase(3);
-        fs.writeFileSync(roadmapFile(), listFence(marker).replace(/\n/g, eol));
+        fs.writeFileSync(roadmapFile(), listFence(parts).replace(/\n/g, eol));
         const result = runGsdTools('milestone complete v1.1 --dry-run', dir);
         assert.ok(!result.success);
         assert.match(result.error, /unstarted phase/);
@@ -505,7 +526,48 @@ describe('#7265 CLI writers leave fenced examples as they are', () => {
   test('init verify-work reads Mode from a code block of the section', () => {
     finishedPhase(3);
     const { output } = write(fencedFields, 'init verify-work 3', '\n');
-    assert.ok(JSON.stringify(output).includes('mvp-uat-framing'));
+    assert.ok(output.section_manifest.included.includes('mvp-uat-framing'), JSON.stringify(output.section_manifest));
+  });
+
+  test('phase remove under the bracket convention keeps the phase below a list fence', () => {
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{"phase_id_convention":"bracket","project_code":"CK"}');
+    fs.writeFileSync(path.join(dir, '.planning', 'STATE.md'), '---\nmilestone: v2.0\n---\n\n# State\n');
+    for (const name of ['CK.02-03-alpha', 'CK.02-04-beta']) fs.mkdirSync(path.join(dir, '.planning', 'phases', name), { recursive: true });
+    const content = listFence(LIST_FENCES.bullet)
+      .replace('## v1.1 Now', '## [CK.02] v2.0 Now')
+      .replace('### Phase 3: P3', '### [CK.02] 03: P3')
+      .replace('### Phase 4: P4', '### [CK.02] 04: P4');
+    const { after } = write(content, 'phase remove 3', '\n');
+    assert.match(after, /### \[CK\.02\] 03: P4\n\*\*Goal\*\*: h/);
+    assert.ok(after.includes('## Progress'), after);
+  });
+
+  test('state json counts the real bullet under ## Phases, not the fenced one', () => {
+    const content = '# Roadmap\n\n## Phases\n\n- [ ] **Phase 1: Real**\n\n```\n- [ ] **Phase 9: Example**\n```\n';
+    const { output } = write(content, 'state json', '\n');
+    assert.equal(output.progress.total_phases, 1);
+  });
+
+  for (const [label, content, warnings] of [
+    ['a fenced example heading only', '# Roadmap\n\n```\n### Phase 9: Example\n```\n', 0],
+    ['a real heading below a stray fence line', '# Roadmap\n\n```\n\n### Phase 1: A\n', 1],
+  ]) {
+    test(`the free-form warning with ${label}: ${warnings}`, (t) => {
+      fs.writeFileSync(roadmapFile(), content);
+      const warn = t.mock.method(console, 'warn', () => {});
+      getMilestonePhaseFilter(resolveProjectContext(dir), null, 'milestone-prefixed');
+      assert.equal(warn.mock.calls.filter((c) => String(c.arguments[0]).includes('free-form ROADMAP.md')).length, warnings);
+    });
+  }
+
+  test('update-plan-progress keeps a stale plan row that has an indented fence below it', () => {
+    const phaseDir = path.join(dir, '.planning', 'phases', '03-p3');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, '03-01-PLAN.md'), '# plan\n');
+    const rows = ['- [ ] 03-02-PLAN.md', '  ```sh', '  npm test', '  ```'].join('\n');
+    const content = `# Roadmap\n\n## v1.1 Now\n\n- [ ] **Phase 3: P3**\n\n### Phase 3: P3\n**Plans:** 1 plans\n\n- [ ] 03-01-PLAN.md\n${rows}\n\n## Progress\n\n${table(rowsOf([3, 'P3']))}`;
+    const { after } = write(content, 'roadmap update-plan-progress 3', '\n');
+    assert.ok(after.includes(rows), after);
   });
 
   test('init manager reads goal and depends_on from a code block of the section', () => {

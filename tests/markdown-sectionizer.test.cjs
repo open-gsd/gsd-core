@@ -2236,28 +2236,42 @@ describe('maskFences / editOutsideFences (#5460)', () => {
 
 // #7265: the one same-length view roadmap scans read.
 describe('blankFencedCode', () => {
-  const { blankFencedCode, closedFencesOutsideComments, maskExamples } = require('../gsd-core/bin/lib/markdown-table.cjs');
+  const { blankFencedCode, maskExamples } = require('../gsd-core/bin/lib/markdown-table.cjs');
+  const { matchFenceDelimiter } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
   const line = fc.oneof(
-    fc.constantFrom('```', '~~~', '````', '```js', '``` a`b', '  ```', '    ```', '- ```', '1. ~~~', '``` -->', '<!--', '-->', '# Heading', '- [ ] x', ''),
+    fc.constantFrom('```', '~~~', '````', '```js', '``` a`b', '  ```', '    ```', '- ```', '- Run: ```', '1. ~~~', '``` -->', '<!--', '-->', '# Heading', '- [ ] x', ''),
     fc.string({ maxLength: 12 }).filter((l) => !l.includes('\n') && !l.includes('\r')),
   );
   const blank = (l) => l.replace(/[^\r]/g, ' ');
 
-  test('property: a document without a closed fence outside comments is its own view', () => {
+  // A kept line, a blank line, or a line with only its delimiter run blanked.
+  const runBlanked = (l) => (matchFenceDelimiter(l) === null ? l : l.replace(/`{3,}|~{3,}/, (run) => ' '.repeat(run.length)));
+
+  test('property: a document without a delimiter line is its own view', () => {
     fc.assert(fc.property(fc.array(line, { maxLength: 14 }), fc.boolean(), (lines, crlf) => {
-      const content = lines.join(crlf ? '\r\n' : '\n');
-      fc.pre(closedFencesOutsideComments(content.split('\n')).length === 0);
+      const content = lines.filter((l) => matchFenceDelimiter(l) === null).join(crlf ? '\r\n' : '\n');
       assert.equal(blankFencedCode(content), content);
     }));
   });
 
-  test('property: same length and line breaks, every line kept or blank', () => {
+  test('property: same length and line breaks, every line kept, blank or without its run', () => {
     fc.assert(fc.property(fc.array(line, { maxLength: 14 }), fc.boolean(), (lines, crlf) => {
       const content = lines.join(crlf ? '\r\n' : '\n');
       const view = blankFencedCode(content);
       assert.equal(view.length, content.length);
       const before = content.split('\n');
-      for (const [i, l] of view.split('\n').entries()) assert.ok(l === before[i] || l === blank(before[i]), `line ${i}`);
+      for (const [i, l] of view.split('\n').entries()) assert.ok([before[i], blank(before[i]), runBlanked(before[i])].includes(l), `line ${i}`);
+    }));
+  });
+
+  test('property: a heading line that is not between two delimiter lines of equal indent is never blanked', () => {
+    fc.assert(fc.property(fc.array(line, { maxLength: 14 }), fc.boolean(), (lines, crlf) => {
+      const indents = lines.map((l) => (matchFenceDelimiter(l) === null ? -1 : l.search(/\S/)));
+      const view = blankFencedCode(lines.join(crlf ? '\r\n' : '\n')).split(/\r?\n/);
+      for (const [i, l] of lines.entries()) {
+        const between = indents.slice(0, i).some((indent) => indent !== -1 && indents.slice(i + 1).includes(indent));
+        if (/^#+ /.test(l) && !between) assert.equal(view[i], l, `line ${i}`);
+      }
     }));
   });
 
@@ -2271,14 +2285,29 @@ describe('blankFencedCode', () => {
       assert.equal(view(lines), hidden(lines, 1, 2, 3));
     });
 
-    test(`a fence that is never closed hides nothing: ${name}`, () => {
-      const lines = ['a', '```', 'x'];
-      assert.equal(view(lines), lines.join(eol));
+    test(`a fence that is never closed hides only its own run: ${name}`, () => {
+      const lines = ['a', '```', '# below'];
+      assert.equal(view(lines), hidden(lines, 1));
     });
 
-    test(`a fence inside a comment hides nothing: ${name}`, () => {
+    test(`a fence with both delimiters in one comment is blanked: ${name}`, () => {
       const lines = ['<!--', '```', 'x', '```', '-->'];
-      assert.equal(view(lines), lines.join(eol));
+      assert.equal(view(lines), hidden(lines, 1, 2, 3));
+    });
+
+    test(`delimiters of different indent make no example: ${name}`, () => {
+      const lines = ['```', '# between', '  ```'];
+      assert.equal(view(lines).split(eol)[1], '# between');
+    });
+
+    test(`an opener with an info string leaves the fence above it in doubt: ${name}`, () => {
+      const lines = ['```', '# between', '```js', 'x', '```'];
+      assert.equal(view(lines).split(eol)[1], '# between');
+    });
+
+    test(`a longer fence holds a shorter opener: ${name}`, () => {
+      const lines = ['````', '```js', '```', '````'];
+      assert.equal(view(lines), hidden(lines, 0, 1, 2, 3));
     });
 
     test(`a comment opened after a fence does not change the fence: ${name}`, () => {
@@ -2296,14 +2325,9 @@ describe('blankFencedCode', () => {
       assert.equal(view(lines).split(eol)[1], '    -->');
     });
 
-    test(`a fence opened on a list line closes with its own closer: ${name}`, () => {
+    test(`an indented closer of a list line opens nothing: ${name}`, () => {
       const lines = ['- ```sh', '  npm test', '  ```', '# between', '```', 'x', '```'];
-      assert.equal(view(lines), hidden(lines, 0, 1, 2, 4, 5, 6));
-    });
-
-    test(`a list fence with a line left of the item hides none of its own lines: ${name}`, () => {
-      const lines = ['- ```sh', 'npm test', '```'];
-      assert.equal(view(lines), lines.join(eol));
+      assert.equal(view(lines), hidden(lines, 2, 4, 5, 6));
     });
 
     test(`the placeholder line keeps the indent of the fence: ${name}`, () => {
