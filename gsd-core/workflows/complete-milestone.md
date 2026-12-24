@@ -91,7 +91,7 @@ If `"true"`: look for evidence that a security audit of the code this milestone 
 
 **If evidence exists:** note it in one line and continue.
 
-**If no evidence exists:** print this reminder — it is advisory only and NEVER blocks, gates, or delays the close:
+**If no evidence exists:** first look for an installed audit skill or tool (stay tool-agnostic — do not assume a specific one). When there is none, print `no audit tooling available`. Then print this reminder — it is advisory only and NEVER blocks, gates, or delays the close:
 
 ```
 ⚠ SECURITY AUDIT REMINDER (workflow.security_audit_phase: true)

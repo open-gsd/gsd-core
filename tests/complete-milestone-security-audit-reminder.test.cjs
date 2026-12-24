@@ -228,6 +228,28 @@ describe('security_audit_phase: complete-milestone.md reminder step', () => {
     );
   });
 
+  test('the no-evidence branch instructs looking for installed audit tooling', () => {
+    const lines = splitLines(step);
+    const fenced = new Set();
+    for (const block of scanFencedBlocks(lines)) {
+      const end = block.closeLineIdx === -1 ? lines.length - 1 : block.closeLineIdx;
+      for (let i = block.openLineIdx; i <= end; i += 1) fenced.add(i);
+    }
+    // Pin the instruction in prose outside the banner fence: the banner text alone
+    // also contains "no audit tooling available" and would mask the instruction being removed.
+    const prose = lines.filter((_, i) => !fenced.has(i)).join('\n');
+    assert.match(
+      prose,
+      /look for an installed audit skill or tool/i,
+      'the no-evidence branch must instruct looking for an installed audit skill or tool'
+    );
+    assert.match(
+      prose,
+      /no audit tooling available/i,
+      'the instruction must print "no audit tooling available" when none is installed'
+    );
+  });
+
   test('the reminder is non-blocking', () => {
     assert.match(
       step,
