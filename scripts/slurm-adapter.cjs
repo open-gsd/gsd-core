@@ -41,7 +41,7 @@ const FALLBACK_ARTIFACT_DIR = 'Artifacts/jobs';
 /**
  * Resolve the external_job.* runtime settings. Pure given {config, env,
  * registry}; degrades to hardcoded fallbacks if the registry/config are absent
- * so the adapter never unbounds a subprocess (CLAUDE.md bounded-subprocess).
+ * so the adapter never unbounds a subprocess (bounded-subprocess rule).
  *
  * Precedence: env override > nested config value > registry default > fallback.
  */
@@ -135,7 +135,7 @@ function cmdSubmit(flags, cwd) {
   const sbatchCmd = flags['--'];
   const expected = flags.expected.split(',').map((s) => s.trim()).filter(Boolean);
   const verify = flags.verify;
-  const resume = flags.resume || ('/gsd:execute-phase ' + phase);
+  const resume = flags.resume || ('/gsd-execute-phase ' + phase);
 
   // Resolve settings from config/env before any subprocess (env > config > default).
   const planningDir = findPlanningDir(cwd);
