@@ -297,6 +297,30 @@ describe('#2562 — progress/status scoped to the current milestone (derived fro
     assert.equal(inv.progress_percent, 0);
   });
 
+  // #6643: the table rows are keyed by the Progress owner's cell reader with `leadingInteger`, so a `N-NN` cell under the
+  // default convention is phase N (as before the grammar), never dropped: `3-01. X` -> 03, `10-12: X` -> 10, `3-1 X` -> 03.
+  for (const [cell, key] of [['3-01. Create layer', '03'], ['10-12: Many digits', '10'], ['3-1 Short tail', '03']]) {
+    test(`inspectWorkstream: the default-convention Progress cell ${JSON.stringify(cell)} counts as phase ${key} in the denominator`, () => {
+      const wsName = `ws-leading-integer-${/^[\d-]+/.exec(cell)[0]}`;
+      const wsDir = seedWorkstream(tmpDir, { name: wsName });
+      fs.writeFileSync(path.join(wsDir, 'STATE.md'), 'status: executing\n');
+      fs.writeFileSync(path.join(wsDir, 'ROADMAP.md'), [
+        '# Roadmap', '', '## Phases', '', '### Phase 1: Foo', '**Goal:** foo', '',
+        '## Progress', '',
+        '| Phase | Plans Complete | Status | Completed |',
+        '| --- | --- | --- | --- |',
+        '| 1. Foo | 1/1 | Complete | - |',
+        `| ${cell} | 0/1 | Not started | - |`,
+        '',
+      ].join('\n'));
+      writeWsPhase(wsDir, '1-foo', { plans: 1, summaries: 1, verification: 'gaps_found' });
+
+      const inv = inspectWorkstream(resolveProjectContext(tmpDir), wsName, { active: null });
+      assert.ok(inv);
+      assert.equal(inv.roadmap_phase_count, 2, `the ${key} row is a phase of the denominator`);
+    });
+  }
+
   // A sub-phase inserted mid-milestone (`3.1-…`) has no Progress-table row. It
   // inherits its parent's milestone and must land on BOTH sides of the rollup:
   // numerator-only would let completed_phases exceed the denominator and cap

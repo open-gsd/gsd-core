@@ -35,14 +35,14 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, blankFencesAndComments, getMilestoneInfo } = roadmapParserModule;
+const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CHECKLIST_NUMERIC_ID_SRC, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, blankFencesAndComments, getMilestoneInfo } = roadmapParserModule;
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
 import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet } from './markdown-sectionizer.cjs';
 import { findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
-import { normalizeMilestoneToken, editRoadmapProgress } from './roadmap-progress.cjs';
+import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe, milestoneRowMatch } from './roadmap-progress.cjs';
 import { platformWriteSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -1020,9 +1020,17 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
       : null;
     for (const r of table.value.rows) {
       if (wantMilestone !== null && (wantMilestone === '' || normalizeMilestoneToken(r['Milestone']) !== wantMilestone)) continue;
-      const cell = (r['Phase'] ?? '').trim();
-      const token = cell.match(/^[A-Za-z]?\d\S*?(?=\.?(?:\s|$))/)?.[0] ?? cell.match(new RegExp(`^${CUSTOM_PHASE_ID_SRC}?(?=\\.?(?:\\s|$))`))?.[0];
-      if (token && (/^[A-Za-z]?\d/.test(token) ? !isSentinelPhase(token) : isCustomId(token))) fold(token, parseRoadmapStatusCell(r['Status']) === WIRE_STATUS.COMPLETE);
+      // #6643: the Progress owner's cell grammar, under the project's convention, names the phase: `Phase 3: C` is the
+      // phase's row like `3. C`, and a cell the writers cannot find (`3)`, `3—C`, `3-`) records nothing. A cell the parser
+      // rejects is still read with the checklist entry's own token grammar (`P3`, `3-01`; under phase_naming a custom id,
+      // `AUTH`), so the table never reads a phase the checklist reads as complete less strictly than it does.
+      const cellText = (r['Phase'] ?? '').trim();
+      const parsedCell = parseProgressPhaseCell(cellText, { convention });
+      const token = parsedCell !== null
+        ? parsedCell.id
+        : cellText.match(new RegExp(`^(?:Phase[ \\t]+)?(${CHECKLIST_NUMERIC_ID_SRC})(?![\\w-])(?=[.:]?(?:\\s|$))`, 'i'))?.[1]
+          ?? (customIds ? cellText.match(new RegExp(`^(?:Phase[ \\t]+)?(${CUSTOM_PHASE_ID_SRC})(?=[.:]?(?:\\s|$))`, 'i'))?.[1] : undefined);
+      if (token && (isCustomId(token) || !isSentinelPhase(token))) fold(token, parseRoadmapStatusCell(r['Status']) === WIRE_STATUS.COMPLETE);
     }
     return scoped;
   }, archivedForRecord.activeRange);
@@ -1501,8 +1509,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   // below requires an ATX `#{2,4} Phase N` heading and therefore finds
   // nothing; the Progress-table row is the only other writable target, and
   // when its Phase cell does not match `phaseCellRe` (e.g. a word-prefixed
-  // `Phase 68` cell — deliberately unrecognized on the read side too,
-  // `deriveProgressFromRoadmap`'s `/^\d/` data-row filter) the command used
+  // `Phase 68` cell, which the writers deliberately refuse) the command used
   // to fall through to unrelated byte deltas (an UN-scoped plan-checkbox mark
   // anywhere in the document) and report `updated: true` while the phase's
   // own row stayed untouched — with the file-global write then letting the
@@ -1598,12 +1605,26 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // rejects "2.5 Extra" (replicates OLD's `\.?\s` intent on the now-TRIMMED
     // cell value, where end-of-string is the trimmed equivalent of "no more
     // characters after the optional dot").
-    const phaseCellRe = new RegExp(`^${phasePattern}\\.?(?:\\s|$)`, 'i');
-    const rowMatch = (row: Record<string, string>): boolean => phaseCellRe.test((row['Phase'] ?? '').trim());
+    // #6643: the Progress owner's row finder (`N`, `N.`, `N:`), the one `phase complete` writes; it refuses a
+    // word-prefixed cell.
+    const phaseCellRe = progressPhaseCellRe(phasePattern);
+    const isPhaseRow = (row: Record<string, string>): boolean => phaseCellRe.test((row['Phase'] ?? '').trim());
+    // Another milestone's row is not written: the row match of `phase complete`.
+    const rowMilestone = roadmapParserModule.progressRowMilestone(rawContent, ctx, phasePattern);
     const dateShape = /^\d{4}-\d{2}-\d{2}$/;
 
     roadmapContent = editProgressTableSlice(roadmapContent, (scoped) => {
       let text = scoped;
+      const { match: rowMatch, ambiguous } = milestoneRowMatch(scoped, isPhaseRow, rowMilestone);
+      if (ambiguous) warnings.push(`Progress table has two rows for phase ${formatDiagnosticToken(String(phaseNum))} and the current milestone is unknown: neither was updated, set \`milestone:\` in STATE.md`);
+      // #6643: every row of this phase names another milestone, so none is written; say so.
+      let matched = false;
+      let elsewhere = false;
+      updateTableCell(scoped, (row) => {
+        if (isPhaseRow(row)) { if (rowMatch(row)) matched = true; else elsewhere = true; }
+        return false;
+      }, 'Phase', (current) => current);
+      if (!ambiguous && elsewhere && !matched) warnings.push(`Progress table row for phase ${formatDiagnosticToken(String(phaseNum))} was not updated: its Milestone cell names another milestone than the current ${formatDiagnosticToken(String(rowMilestone))}. Add a row for the current milestone; do not overwrite the row found.`);
 
       const plansResult = updateTableCell(text, rowMatch, 'Plans Complete', ` ${summaryCount}/${planCount} `);
       if (plansResult.ok) { text = plansResult.value; tableRowFound = true; }
@@ -1659,10 +1680,10 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // phase's heading section is still written the command reports
     // `updated: true` and the unwritten Status cell looked like a silent bug.
     // The row stays byte-identical; the output now says so.
-    const wordPrefixedCellRe = new RegExp(`^Phase\\s+${phasePattern}\\.?(?:\\s|$)`, 'i');
+    const wordPrefixedCellRe = new RegExp(`^Phase\\s+${phasePattern}[.:]?(?:\\s|$)`, 'i');
     const progressTable = tableRowFound ? null : findTableWithColumns(originalContent, ['Phase', 'Status']);
     if (progressTable && progressTable.rows.some((row) => wordPrefixedCellRe.test((row['Phase'] ?? '').trim()))) {
-      warnings.push(`Progress table row for phase ${formatDiagnosticToken(String(phaseNum))} was not updated: its Phase cell is word-prefixed ("Phase N"), and only a bare phase number (N or N.) is recognized. Edit that row by hand or rewrite the cell as the bare number.`);
+      warnings.push(`Progress table row for phase ${formatDiagnosticToken(String(phaseNum))} was not updated: its Phase cell is word-prefixed ("Phase N"), and only a bare phase number (N, N. or N:) is recognized. Edit that row by hand or rewrite the cell as the bare number.`);
     }
 
     // Update plan count in phase detail section.

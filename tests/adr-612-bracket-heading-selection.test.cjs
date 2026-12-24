@@ -184,6 +184,10 @@ const BASE_SITES = [
   // migrated off its own hand-rolled `Phase\s+` literal.
   { file: 'roadmap-parser.cts', site: 'currentSectionHasPhaseDetails',
     baseline: B.LABEL_ONLY, src: 'Phase\\s+' },
+  // #6643: the heading that says the current window lists a Progress row's phase; a tag after the
+  // number is the site's own OPTIONAL_PHASE_TAG_SOURCE, not a bracket intro.
+  { file: 'roadmap-parser.cts', site: 'progressRowMilestone heading',
+    baseline: B.LABEL_ONLY, src: 'Phase\\s+' },
 ];
 
 // Every convention value that is NOT the bracket convention. A repo carrying any
@@ -749,7 +753,7 @@ describe('#612 PR-2: every selector call site declares the right baseline (live 
     'validate.cts': [1, 2],
     'state.cts': [0, 3],
     'planning-snapshot.cts': [0, 2],
-    'roadmap-parser.cts': [2, 3],
+    'roadmap-parser.cts': [2, 4],
     'roadmap-upgrade.cts': [0, 1],
     // #5007 (Phase 6 / ADR-4910 §8): phase.cts became a real selector consumer
     // once its six Phase 6 sites migrated onto phaseHeadingPrefixSrcFor /

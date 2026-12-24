@@ -1172,6 +1172,11 @@ export type StateTransitionDeps = {
    */
   roadmapProvider?: () => string | null;
   /**
+   * The project's `phase_id_convention` (#6643), so the Progress rows `completePhase` counts are read under the
+   * same cell grammar the state contract and the writers use. Optional: absent reads the default grammar.
+   */
+  phaseIdConvention?: string | null;
+  /**
    * Phase-inventory provider for `rebuild` (ADR-1817 §2): re-derives the
    * `## By-Phase Progress` table from canonical disk sources. Optional: when
    * absent, `rebuild` skips table reconciliation entirely (Leaky-Abstractions
@@ -2628,7 +2633,7 @@ function completePhaseCore(
     let derivedTotalPhases: number | null = null;
     const roadmapContent = deps.roadmapProvider ? deps.roadmapProvider() : null;
     if (roadmapContent) {
-      const derived = deriveProgressFromRoadmap(roadmapContent, currentMilestone);
+      const derived = deriveProgressFromRoadmap(roadmapContent, currentMilestone, deps.phaseIdConvention);
       // #4901: completed counters only ratchet up, like the frontmatter twin
       // (applyAuthoritativeProgressSubkeys, completedOnlyRaise). A derivation
       // that lands BELOW the recorded counter read a narrower scope than the
