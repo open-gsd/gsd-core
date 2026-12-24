@@ -75,6 +75,7 @@ const { classifyProject } = require('../gsd-core/bin/lib/smart-entry.cjs');
 const { inspectIgnoreRule } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { isStateJsonPublishPath } = require('../gsd-core/bin/lib/core-utils.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
@@ -1414,7 +1415,7 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
       writeFile(tmpDir, `.planning/${scope}/ROADMAP.md`, '# Roadmap\n');
     }
     assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
-    const entries = fs.readFileSync(exclude, 'utf8').split('\n').filter((line) => line.endsWith('state.json'));
+    const entries = splitLines(fs.readFileSync(exclude, 'utf8')).filter((line) => line.endsWith('state.json'));
     assert.deepStrictEqual(entries.sort(), ['/.planning/app/workstreams/on/state.json', '/.planning/state.json', '/.planning/workstreams/on/state.json']);
   });
 
