@@ -22,7 +22,8 @@ const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const auditMod = require('../gsd-core/bin/lib/audit.cjs');
-const { VERIFIER_STATUSES, VerificationStatusError } = require('../gsd-core/bin/lib/verification.cjs');
+const { VERIFIER_STATUSES, VerificationStatusError, displayRawStatus } = require('../gsd-core/bin/lib/verification.cjs');
+const { listInvisibleChars, stripInvisibleChars } = require('../gsd-core/bin/lib/security.cjs');
 
 function seedPhaseArtifact(dir, kind) {
   fs.mkdirSync(dir, { recursive: true });
@@ -197,6 +198,21 @@ function seedVerification(root, dirName, statusLine, extraFm = []) {
 
 const ARCHIVE_ROOT = (tmpDir) => path.join(tmpDir, '.planning', 'milestones', 'v1.3-phases');
 const ACTIVE_ROOT = (tmpDir) => path.join(tmpDir, '.planning', 'phases');
+
+/** Audit a throwaway project whose one report, under `root`, has this raw status. */
+function scanStatus(root, status) {
+  const tmpDir = createTempProject('gsd-6172-prop-');
+  try {
+    // A JSON string is a valid double-quoted scalar: any byte round-trips.
+    seedVerification(root(tmpDir), '12-alpha', `status: ${JSON.stringify(status)}`);
+    return { items: auditMod.auditOpenArtifacts(stubProjectContext(tmpDir)).items.verification_gaps };
+  } catch (err) {
+    if (!(err instanceof VerificationStatusError)) throw err;
+    return { threw: true };
+  } finally {
+    cleanup(tmpDir);
+  }
+}
 
 describe('#6172: archived out-of-set verification status does not abort audit-open', () => {
   // The item shows the raw status as written: case is not folded for display
@@ -398,6 +414,9 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
     ['a noncharacter', 'status: "passed\\ufffe"', 'passed\\ufffe'],
     ['twenty prompt tags', `status: "${'<user>'.repeat(20)}"`, `${'＜system-text＞'.repeat(9)}＜sy…(140 more)`],
     ['an escaped tag character at the cut', `status: "${'y'.repeat(114)}\\U000E0041z"`, `${'y'.repeat(114)}…(13 more)`],
+    ['a narrow no-break space inside a closed-set value', 'status: "pass\\u202fed"', 'pass\\u202fed'],
+    ['a no-break space', 'status: "human\\u00a0needed"', 'human\\u00a0needed'],
+    ['a newline and a tab', 'status: "a\\nb\\tc"', 'a\\nb\\tc'],
     ['a bidi isolate', 'status: "\\u2066passed\\u2069"', '\\u2066passed\\u2069'],
     ['a line shaped like a protocol marker', 'status: "user to=all: hi"', 'user to=all: hi'],
     ['a system tag', 'status: "<system>x"', '＜system-text＞x'],
@@ -411,6 +430,22 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
       assert.equal(item.status, shown);
     });
   }
+
+  test('#6172: every character `stripInvisibleChars` removes is escaped first, so it is never dropped from the display', () => {
+    const invisible = new Set();
+    for (let start = 0; start <= 0x10ffff; start += 0x1000) {
+      const block = Array.from({ length: 0x1000 }, (_, i) => start + i).filter((c) => c < 0xd800 || c > 0xdfff);
+      for (const ch of listInvisibleChars(String.fromCodePoint(...block))) invisible.add(ch);
+    }
+    // Variation selectors count only after an ASCII letter, so the walk above cannot see them all.
+    for (const c of ['\ufe00', '\ufe0f', '\u{e0100}', '\u{e01ef}']) invisible.add(c);
+    assert.ok(invisible.has('\u202f') && invisible.has('\u200b'), 'the walk found the known ones');
+    for (const ch of invisible) {
+      const shown = displayRawStatus(`pass${ch}ed`);
+      assert.equal(stripInvisibleChars(shown), shown, JSON.stringify(shown));
+      assert.notEqual(shown, 'passed', `U+${ch.codePointAt(0).toString(16)} was dropped`);
+    }
+  });
 
   test('#6172: an archived workstream milestone under milestones/ws-<slug>-<date>/phases is archived too', (t) => {
     const tmpDir = createTempProject('gsd-6172-wsarch-');
@@ -436,24 +471,11 @@ describe('#6172: archived out-of-set verification status does not abort audit-op
     const padArb = fc.constantFrom('', ' ', '\t', '  ');
     const memberArb = fc.tuple(padArb, fc.constantFrom(...VERIFIER_STATUSES), padArb).map(([a, m, b]) => `${a}${m}${b}`);
     const statusArb = fc.oneof(noiseArb, memberArb);
-    const scan = (root, status) => {
-      const tmpDir = createTempProject('gsd-6172-prop-');
-      try {
-        // A JSON string is a valid double-quoted scalar: any byte round-trips.
-        seedVerification(root(tmpDir), '12-alpha', `status: ${JSON.stringify(status)}`);
-        return { items: auditMod.auditOpenArtifacts(stubProjectContext(tmpDir)).items.verification_gaps };
-      } catch (err) {
-        if (!(err instanceof VerificationStatusError)) throw err;
-        return { threw: true };
-      } finally {
-        cleanup(tmpDir);
-      }
-    };
     fc.assert(fc.property(statusArb, (status) => {
       const trimmed = status.trim();
       const outsideClosedSet = trimmed.length > 0 && !VERIFIER_STATUSES.has(trimmed);
-      const archived = scan(ARCHIVE_ROOT, status);
-      const active = scan(ACTIVE_ROOT, status);
+      const archived = scanStatus(ARCHIVE_ROOT, status);
+      const active = scanStatus(ACTIVE_ROOT, status);
       const archivedItems = archived.threw ? null : archived.items;
       const expectedItems = outsideClosedSet || trimmed === 'gaps_found' || trimmed === 'human_needed' ? 1 : 0;
       return archivedItems !== null

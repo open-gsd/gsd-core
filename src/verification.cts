@@ -185,15 +185,19 @@ function describeRawStatus(raw: unknown): string {
   return capRawStatusToken(io.formatDiagnosticToken(rawStatusText(raw)));
 }
 
-/** Characters that print nothing, beyond the ones io.formatDiagnosticToken already escapes. */
-const UNPRINTED_CHAR_RE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\ufffe\uffff]/gu;
+/**
+ * Characters that print nothing, and every space but U+0020, beyond the ones
+ * io.formatDiagnosticToken already escapes. Covers all that `sanitizeForPrompt`
+ * strips (it takes U+202F for invisible), so nothing is dropped unseen.
+ */
+const UNPRINTED_CHAR_RE = /(?! )[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Zs}\ufffe\uffff]/gu;
 
 /**
  * `describeRawStatus` without the quotes, for a report line that already puts
  * the status in brackets (`audit-open`'s archived out-of-set item, #6172).
  * With no quotes around it a `"` needs no escape, and every character that
- * prints nothing (a soft hyphen, a variation selector) is escaped too: `passed`
- * with one added must not read as `passed`. Tags that mimic a prompt boundary
+ * prints nothing (a soft hyphen, a variation selector) or prints as an odd space
+ * (U+202F) is escaped too: `passed` with one added must not read as `passed`. Tags that mimic a prompt boundary
  * are neutralized before the cut, so the limit holds for what is shown.
  */
 function displayRawStatus(raw: unknown): string {

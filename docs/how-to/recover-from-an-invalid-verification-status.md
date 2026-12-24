@@ -8,7 +8,7 @@
 
 ## Identify the failing report
 
-A phase's `*-VERIFICATION.md` may carry only `status: passed`, `gaps_found`, or `human_needed`. Any other value stops every command that reads the report. One exception: `audit-open` lists such a report in an archived milestone as an open item, which you can acknowledge (see [`/gsd-complete-milestone`](../COMMANDS.md#gsd-complete-milestone)). The error names the file, the value it found, and the accepted values:
+A phase's `*-VERIFICATION.md` may carry only `status: passed`, `gaps_found`, or `human_needed`. Any other value stops every command that reads the report. The error names the file, the value it found, and the accepted values:
 
 ```bash
 node gsd-tools.cjs verification status .planning/phases/01-foo
@@ -19,6 +19,8 @@ Error: Verification report "/path/to/project/.planning/phases/01-foo/01-VERIFICA
 ```
 
 The command exits 1 and prints nothing to stdout. The value in the message is quoted, control characters are escaped, and it is cut at 120 characters.
+
+One exception: `audit-open` does not fail on such a report in an archived milestone. It lists the report as an open item, which you can acknowledge (see [`/gsd-complete-milestone`](../COMMANDS.md#gsd-complete-milestone)).
 
 `/gsd-health` (`validate health`) reports the same file as warning `W030` and exits 0, so the check does not fail on the defect it diagnoses:
 
