@@ -1265,9 +1265,12 @@ function phaseTableStarts(text: string): { plans: number; phase: number; status:
   return { plans: -1, phase, status };
 }
 
-/** The header of the phase table with a Plans column, outside fenced examples; -1: none. `phase.cts` writes rows by it. */
+/**
+ * The header of the phase table with a Plans column; -1: none. `phase.cts` writes rows by it, on the slice
+ * `editProgressTableSlice` hands it, which holds no fenced example.
+ */
 function findPhaseTableHeader(text: string): number {
-  return phaseTableStarts(blankFencedCode(text)).plans;
+  return phaseTableStarts(text).plans;
 }
 
 function editFromPhaseTable(scoped: string, edit: (scoped: string) => string): string {
