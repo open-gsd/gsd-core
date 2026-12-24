@@ -138,11 +138,13 @@ and measured-`updated[]` already catch them.
   plans). A phase is complete when the disk or the ROADMAP says so, counted once by phase key; where the
   ROADMAP is not trusted (withheld counts, unusable scope) only the disk counts. A ROADMAP mark counts only
   for a phase that the text giving the declared total declares, or that has a scanned folder of this
-  milestone; where no heading names a declared phase (bullets or a table only) every mark that is read counts. `completed_phases` is
+  milestone; a phase with more than one row is complete only when all of its rows are. `completed_phases` is
   never more than the declared total, and a complete phase adds no fraction. So a phase that finishes on
   disk before its ROADMAP row is marked does not lower the percent. `phase complete` writes the same
-  count into the body. Only completions above that count (a ratcheted or hand-raised counter) drop the largest open
-  fractions, and `openCredit`
+  count into body and frontmatter unless one of the two stored counters was already ahead. Only
+  completions above that count (a ratcheted or hand-raised counter) drop open fractions: first those of
+  phases whose verification is stale (smallest first, so that finishing a plan cannot lower the result),
+  then the largest. `openCredit`
   never exceeds `total_phases − completed_phases`. Without scan evidence the open phases earn 0. With no
   phase data the percent is the plan fraction; with neither it is null, as it is for a scope that is not
   COMPLETE. Every path that writes the percent passes the same scan evidence to `computeProgressPercent`;
