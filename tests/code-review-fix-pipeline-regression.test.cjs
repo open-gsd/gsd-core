@@ -1436,7 +1436,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     assert.ok(calls >= 2, 'helper must gate the loop entry and each iteration: found ' + calls);
     assert.ok(region.includes('while [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -lt $MAX_ITERATIONS ]; do'),
       'the loop must not start once nothing is in scope');
-    assert.ok(region.includes('if [ "$NO_SCOPE_LEFT" = false ] && [ "$REREVIEW_FAILED" = false ] && [ $ITERATION -ge $MAX_ITERATIONS ]; then'),
+    assert.ok(region.includes('if [ "$NO_SCOPE_LEFT" = false ] && [ "$REREVIEW_FAILED" = false ] &&\n    [ $ITERATION -ge $MAX_ITERATIONS ]; then'),
       'the degradation warning must not fire on a zero-scope or an unverified stop');
   });
 
@@ -1614,34 +1614,33 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
   const WORKFLOW_REL = path.join('gsd-core', 'workflows', 'code-review-fix.md');
   const OLD_REVIEW = '---\nstatus: issues_found\n---\nsentinel-6916\n';
 
-  // The shipped checksum and status blocks run around a stub reviewer that writes `stubReview`
-  // (nothing when null). The script writes the loop's state variables to a JSON file; FIXER=true
-  // marks a loop that went on to spawn the fixer.
+  // The shipped blocks before and after Agent() run in two separate shells, as the host runs them; the stub
+  // reviewer writes `stubReview` (nothing when null) between them. FIXER=true marks a loop that went on to
+  // spawn the fixer.
   function runLoop(t, stubReview, staleMarker = false) {
     const dir = createTempDir('gsd-6916-');
     t.after(() => cleanup(dir));
     if (staleMarker) fs.writeFileSync(path.join(dir, '01-REVIEW.unverified'), '');
     const review = path.join(dir, '01-REVIEW.md');
     fs.writeFileSync(review, OLD_REVIEW);
-    const script = [
-      `PHASE_DIR="${dir}"; PADDED_PHASE=01`,
+    const env = isolatedEnv({ home: dir, override: { STATE_FILE: path.join(dir, 'state.json') } });
+    const run = (script) => runBash(script, { stdout: '', rc: 0 }, { setE: false, env });
+    run([
+      `PHASE_DIR="${dir}"; PADDED_PHASE=01; ITERATION=1`,
       // the whole path fence: the same rm line also ends present_results, so it cannot anchor itself
       ...span(WORKFLOW_REL, 'REVIEW_PATH="${PHASE_DIR}', 'FIX_REPORT_PATH='),
+      ...span(WORKFLOW_REL, '# Backup previous REVIEW.md', 'fi'),
+    ]);
+    if (stubReview !== null) fs.writeFileSync(review, stubReview);
+    run([
+      `PHASE_DIR="${dir}"; PADDED_PHASE=01; ITERATION=1; REVIEW_PATH="${review}"; FIXER=false`,
       ...span(WORKFLOW_REL, 'REREVIEW_FAILED=false', 'REREVIEW_FAILED=false'),
-      'ITERATION=0', 'FIXER=false',
-      'while [ $ITERATION -lt 3 ]; do',
-      '  ITERATION=$((ITERATION + 1))',
-      ...span(WORKFLOW_REL, 'PRE_REVIEW_SUM=$(', 'fi'),
-      '  [ -n "$STUB_REVIEW" ] && printf "%b" "$STUB_REVIEW" > "$REVIEW_PATH"',
+      'while :; do',
       ...span(WORKFLOW_REL, 'NEW_STATUS=$(', 'echo "Issues remain'),
       '  FIXER=true; break',
       'done',
       'printf \'{"fixer":%s,"newStatus":"%s","failed":%s}\' "$FIXER" "${NEW_STATUS-}" "$REREVIEW_FAILED" > "$STATE_FILE"',
-    ];
-    runBash(script, { stdout: '', rc: 0 }, {
-      setE: false,
-      env: isolatedEnv({ home: dir, override: { STUB_REVIEW: stubReview ?? '', STATE_FILE: path.join(dir, 'state.json') } }),
-    });
+    ]);
     return { dir, ...JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), review: fs.readFileSync(review, 'utf8') };
   }
 
@@ -1663,6 +1662,11 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
     const r = runLoop(t, '---\nstatus: clean\n---\n');
     assert.strictEqual(r.fixer, false, 'no fixer after convergence');
     assert.deepStrictEqual([r.newStatus, r.failed], ['clean', false]);
+  });
+
+  test('a re-review with new open findings goes on to the fixer', { skip: BASH_SKIP }, (t) => {
+    const r = runLoop(t, '---\nstatus: issues_found\n---\nnew\n');
+    assert.deepStrictEqual([r.fixer, r.failed], [true, false]);
   });
 
   // present_results runs in a later step, and the host runs each of its fences in a fresh shell: a fence sees
@@ -1691,6 +1695,70 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
     assert.strictEqual(presented(loop.dir), false, 'no success claim over an unverified re-review');
     assert.strictEqual(fs.existsSync(path.join(loop.dir, '01-REVIEW.unverified')), false, 'the marker is spent');
   });
+
+  test('a missing fix report still removes the unverified marker', { skip: BASH_SKIP }, (t) => {
+    const { dir } = runLoop(t, null);
+    const env = isolatedEnv({
+      home: dir,
+      override: { FIX_REPORT_PATH: path.join(dir, 'absent.md'), REVIEW_PATH: path.join(dir, '01-REVIEW.md') },
+    });
+    const fence = stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results')[0];
+    requireExited(runHook('-c', [fence], { interpreter: 'bash', env }), 'present_results');
+    assert.strictEqual(fs.existsSync(path.join(dir, '01-REVIEW.unverified')), false);
+  });
+
+  // One fence of `step`, run in a fresh shell; gsd_run records each commit's arguments in `commits`.
+  function commitsOf(dir, src, step, marker, override) {
+    const commits = path.join(dir, 'commits');
+    const fence = stepFences(fs.readFileSync(src, 'utf8'), step).find((f) => f.includes(marker));
+    const env = isolatedEnv({ home: dir, override: { COMMIT_DOCS: 'true', ...override, COMMITS: commits } });
+    const script = `gsd_run() { [ "$2" != commit ] || printf '%s\\n' "$@" >> "$COMMITS"; }\n${fence}`;
+    const r = runHook('-c', [script], { interpreter: 'bash', env });
+    requireExited(r, step);
+    return { exitCode: r.exitCode, committed: fs.existsSync(commits) ? splitLines(fs.readFileSync(commits, 'utf8')) : [] };
+  }
+
+  test('commit_fix_report leaves an unverified REVIEW.md out of the commit', { skip: BASH_SKIP }, (t) => {
+    const { dir } = runLoop(t, '---\n---\nnew\n');
+    const review = path.join(dir, '01-REVIEW.md');
+    const fix = path.join(dir, '01-REVIEW-FIX.md');
+    fs.writeFileSync(fix, '---\nstatus: all_fixed\n---\n');
+    const r = commitsOf(dir, WORKFLOW_PATH, 'commit_fix_report', 'COMMIT_FILES=()', {
+      AUTO_MODE: 'true', REVIEW_PATH: review, FIX_REPORT_PATH: fix, HAS_STATUS: 'valid', PADDED_PHASE: '01',
+    });
+    assert.deepStrictEqual([r.committed.includes(fix), r.committed.includes(review)], [true, false]);
+  });
+
+  test('cleanup keeps the backups when an unverified review still says clean', { skip: BASH_SKIP }, (t) => {
+    const dir = createTempDir('gsd-6916-');
+    t.after(() => cleanup(dir));
+    const review = path.join(dir, '01-REVIEW.md');
+    const backup = path.join(dir, '01-REVIEW.iter1.md');
+    fs.writeFileSync(review, '---\nstatus: clean\n---\n');
+    fs.writeFileSync(backup, 'x');
+    fs.writeFileSync(path.join(dir, '01-REVIEW.unverified'), '');
+    commitsOf(dir, WORKFLOW_PATH, 'cleanup_iteration_backups', 'FINAL_STATUS=', {
+      AUTO_MODE: 'true', COMMIT_DOCS: 'false', REVIEW_PATH: review,
+      FIX_REPORT_PATH: path.join(dir, '01-REVIEW-FIX.md'), PADDED_PHASE: '01',
+    });
+    assert.strictEqual(fs.existsSync(backup), true);
+  });
+
+  for (const [name, current, stale] of [
+    ['a repeat review the reviewer did not replace is not committed', 'two', true],
+    ['a repeat review the reviewer replaced is committed', 'new', false],
+  ]) {
+    test(name, { skip: BASH_SKIP }, (t) => {
+      const dir = createTempDir('gsd-6916-');
+      t.after(() => cleanup(dir));
+      const body = (n) => `---\nstatus: issues_found\n---\n${n}\n`;
+      for (const [k, n] of [[9, 'one'], [10, 'two']]) fs.writeFileSync(path.join(dir, `01-REVIEW.pass-${k}.md`), body(n));
+      fs.writeFileSync(path.join(dir, '01-REVIEW.md'), body(current));
+      const src = path.join(path.dirname(WORKFLOW_PATH), 'code-review.md');
+      const r = commitsOf(dir, src, 'commit_review', 'HAS_STATUS=', { PHASE_DIR: dir, PADDED_PHASE: '01' });
+      assert.deepStrictEqual([r.exitCode, r.committed.includes(path.join(dir, '01-REVIEW.md'))], [stale ? 1 : 0, !stale]);
+    });
+  }
 
   test('a marker left by an interrupted run does not taint a converged loop', { skip: BASH_SKIP }, (t) => {
     assert.strictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n', true).dir), true);
