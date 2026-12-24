@@ -189,3 +189,51 @@ describe('isSecretKey — a path through a key field (#7417)', () => {
     }
   });
 });
+
+describe('config-save-defaults and the key fields (#7417)', () => {
+  const { cleanup, createTempDir, runGsdTools } = require('./helpers.cjs');
+  const { DETECTED_SEARCH_INTEGRATIONS } = require('../gsd-core/bin/lib/config.cjs');
+
+  /** A scratch home holding `store` as its defaults.json, and a save run against it. */
+  function scratch(t, store) {
+    const home = createTempDir('gsd-7417-defaults-');
+    t.after(() => cleanup(home));
+    const file = path.join(home, '.gsd', 'defaults.json');
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, store);
+    const save = (arg) => runGsdTools(['config-save-defaults', arg], home, { HOME: home, USERPROFILE: home, GSD_HOME: home });
+    return { save, read: () => fs.readFileSync(file, 'utf-8') };
+  }
+
+  test('every key field is one a save drops, so a mask is never stored', () => {
+    assert.deepStrictEqual(DETECTED_SEARCH_INTEGRATIONS.map(({ key }) => key).sort(), [...SECRET_CONFIG_KEYS].sort());
+  });
+
+  for (const key of [...SECRET_CONFIG_KEYS]) {
+    test(`a mask or a value sent for ${key} is dropped and the stored key stays`, (t) => {
+      const { save, read } = scratch(t, JSON.stringify({ [key]: 'MADEUP-STORED-1111' }));
+      for (const sent of ['****1111', 'MADEUP-SENT-2222']) {
+        const result = save(JSON.stringify({ [key]: sent, mode: 'yolo' }));
+        assert.ok(result.success, result.error);
+        assert.deepStrictEqual(JSON.parse(result.output).skipped, [key]);
+        assert.deepStrictEqual(JSON.parse(read()), { [key]: 'MADEUP-STORED-1111', mode: 'yolo' });
+        assert.doesNotMatch(result.output, /MADEUP/);
+      }
+    });
+  }
+
+  for (const [label, store, arg] of [
+    ['the argument, broken after a field name', '{}', '{"brave_search": MADEUPKEY3333}'],
+    ['the argument, not JSON at all', '{}', 'MADEUPKEY4444'],
+    ['the stored file', '{"brave_search": MADEUPKEY5555}', '{"mode":"yolo"}'],
+  ]) {
+    test(`a parse error does not quote ${label}`, (t) => {
+      const { save, read } = scratch(t, store);
+      const result = save(arg);
+      assert.strictEqual(result.success, false);
+      assert.match(result.error, /not valid JSON/);
+      assert.doesNotMatch(`${result.output}${result.error}`, /MADEUP/);
+      assert.strictEqual(read(), store);
+    });
+  }
+});
