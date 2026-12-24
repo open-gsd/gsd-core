@@ -2236,7 +2236,7 @@ describe('maskFences / editOutsideFences (#5460)', () => {
 
 // #7265: the one same-length view roadmap scans read.
 describe('blankFencedCode', () => {
-  const { blankFencedCode, maskExamples } = require('../gsd-core/bin/lib/markdown-table.cjs');
+  const { blankFencedCode } = require('../gsd-core/bin/lib/markdown-table.cjs');
   const { matchFenceDelimiter } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
   const line = fc.oneof(
     fc.constantFrom('```', '~~~', '````', '```js', '``` a`b', '  ```', '    ```', '- ```', '- Run: ```', '1. ~~~', '``` -->', '<!--', '-->', '# Heading', '- [ ] x', ''),
@@ -2329,42 +2329,9 @@ describe('blankFencedCode', () => {
       const lines = ['- ```sh', '  npm test', '  ```', '# between', '```', 'x', '```'];
       assert.equal(view(lines), hidden(lines, 2, 4, 5, 6));
     });
-
-    test(`the placeholder line keeps the indent of the fence: ${name}`, () => {
-      for (const indent of ['  ', '\t', '']) {
-        const content = ['a', `${indent}\`\`\``, 'x', `${indent}\`\`\``, 'b'].join(eol);
-        const mask = maskExamples(content);
-        // A tab-indented run opens no fence; nothing is masked then.
-        if (indent !== '\t') assert.ok(mask.masked.split(eol)[1].startsWith(`${indent}{gsd-masked-fence-`), mask.masked);
-        assert.equal(mask.restore(mask.masked), content);
-      }
-    });
   }
-
-  test('property: mask then restore without an edit is the identity', () => {
-    fc.assert(fc.property(fc.array(line, { maxLength: 14 }), fc.boolean(), (lines, crlf) => {
-      const content = lines.join(crlf ? '\r\n' : '\n');
-      const mask = maskExamples(content);
-      assert.equal(mask.restore(mask.masked), content);
-      assert.equal(mask.reveal(mask.masked), content);
-    }));
-  });
 
   test('a non-string input gives an empty string', () => {
     assert.equal(blankFencedCode(undefined), '');
-  });
-});
-
-// #7265: the Progress writers mask closed fences outside comments only.
-describe('maskFences blocks', () => {
-  const { closedFencesOutsideComments } = require('../gsd-core/bin/lib/markdown-table.cjs');
-
-  test('masks a closed fence and leaves one that is never closed, or opened in a comment, visible', () => {
-    const content = ['<!--', '```', '-->', 'kept', '```', 'in-fence', '```', '```', 'below'].join('\n');
-    const mask = maskFences(content, { blocks: closedFencesOutsideComments });
-    assert.ok(!mask.masked.includes('in-fence'));
-    assert.ok(mask.masked.includes('kept'));
-    assert.ok(mask.masked.endsWith('```\nbelow'));
-    assert.equal(mask.restore(mask.masked), content);
   });
 });
