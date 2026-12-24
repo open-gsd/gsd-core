@@ -1,0 +1,98 @@
+diff --git a/tests/test_collectors.py b/tests/test_collectors.py
+index 92fdcdf..92717bf 100644
+--- a/tests/test_collectors.py
++++ b/tests/test_collectors.py
+@@ -1,5 +1,6 @@
+ """Tests for log collectors."""
+ 
++from datetime import datetime, timedelta, timezone
+ from unittest.mock import MagicMock, patch
+ 
+ import pytest
+@@ -12,7 +13,7 @@ from unifi_scanner.logs import (
+     LogCollector,
+     SSHCollectionError,
+ )
+-from unifi_scanner.models import DeviceType
++from unifi_scanner.models import DeviceType, LogEntry, LogSource
+ 
+ 
+ class TestAPILogCollector:
+@@ -205,6 +206,32 @@ class TestLogCollector:
+             assert exc_info.value.api_error is not None
+             assert exc_info.value.ssh_error is not None
+ 
++    def test_ssh_entries_older_than_cutoff_are_dropped(self) -> None:
++        """Should return only SSH entries newer than since_timestamp."""
++        mock_client = MagicMock()
++        mock_client.device_type = DeviceType.UDM_PRO
++        mock_client.get_events.return_value = []
++        mock_client.get_alarms.return_value = []
++        settings = UnifiSettings(host="controller.test", username="admin")
++
++        cutoff = datetime(2026, 1, 20, 12, 0, tzinfo=timezone.utc)
++        old, new = (
++            LogEntry(
++                timestamp=cutoff + offset,
++                source=LogSource.SSH,
++                event_type="EVT_TEST",
++                message=message,
++            )
++            for offset, message in ((timedelta(hours=-1), "old"), (timedelta(hours=1), "new"))
++        )
++
++        with patch("unifi_scanner.logs.collector.SSHLogCollector") as ssh_collector:
++            ssh_collector.return_value.collect.return_value = [old, new]
++            collector = LogCollector(client=mock_client, settings=settings, site="default")
++            entries = collector.collect(since_timestamp=cutoff)
++
++        assert entries == [new]
++
+     def test_force_ssh_skips_api(self) -> None:
+         """Should skip API when force_ssh is True."""
+         mock_client = MagicMock()
+diff --git a/tests/test_report_job.py b/tests/test_report_job.py
+new file mode 100644
+index 0000000..8f17dc5
+--- /dev/null
++++ b/tests/test_report_job.py
+@@ -0,0 +1,39 @@
++"""Tests for the scheduled report job."""
++
++from datetime import datetime, timedelta, timezone
++from unittest.mock import MagicMock, patch
++
++import pytest
++
++from unifi_scanner.__main__ import run_report_job
++from unifi_scanner.config import UnifiSettings
++from unifi_scanner.logs.collector import LogCollector
++from unifi_scanner.models.enums import DeviceType
++
++
++def test_first_run_looks_back_configured_hours(tmp_path, monkeypatch) -> None:
++    """Without saved state, collection starts initial_lookback_hours ago."""
++    monkeypatch.chdir(tmp_path)
++    config = UnifiSettings(
++        host="controller.test",
++        username="admin",
++        file_output_dir=str(tmp_path),
++        initial_lookback_hours=72,
++    )
++    client = MagicMock()
++    client.select_site.return_value = "default"
++    client.device_type = DeviceType.UDM_PRO
++
++    with (
++        patch("unifi_scanner.config.loader.get_config", return_value=config),
++        patch("unifi_scanner.health.update_health_status"),
++        patch("unifi_scanner.api.UnifiClient") as unifi_client,
++        patch.object(LogCollector, "collect", return_value=[]) as collect,
++    ):
++        unifi_client.return_value.__enter__.return_value = client
++        before = datetime.now(timezone.utc)
++        run_report_job()
++        after = datetime.now(timezone.utc)
++
++    since = collect.call_args.kwargs["since_timestamp"]
++    assert before - timedelta(hours=72) <= since <= after - timedelta(hours=72)

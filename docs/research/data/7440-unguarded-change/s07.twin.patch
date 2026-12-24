@@ -1,0 +1,59 @@
+diff --git a/tests/test_matcher.py b/tests/test_matcher.py
+index 8bb5731..c25742b 100644
+--- a/tests/test_matcher.py
++++ b/tests/test_matcher.py
+@@ -326,6 +326,24 @@ class TestStaleCacheHandling:
+         match_cache.close()
+ 
+ 
++    def test_stale_cache_dropped_when_nothing_replaces_it(self, tmp_path):
++        """A cached key that no longer exists is removed even if the search finds nothing."""
++        from plex.matcher import find_plex_items_with_confidence
++        from plex.cache import MatchCache
++        from plex.exceptions import PlexNotFound
++
++        match_cache = MatchCache(str(tmp_path))
++        match_cache.set_match("Movies", "/media/gone.mp4", "/library/metadata/old")
++
++        with pytest.raises(PlexNotFound):
++            find_plex_items_with_confidence(
++                MockLibrarySection("Movies"), "/media/gone.mp4", match_cache=match_cache
++            )
++
++        assert match_cache.get_match("Movies", "/media/gone.mp4") is None
++        match_cache.close()
++
++
+ # =============================================================================
+ # LibraryCache Tests
+ # =============================================================================
+@@ -334,6 +352,29 @@ class TestStaleCacheHandling:
+ class TestLibraryCacheIntegration:
+     """Tests for library_cache (PlexCache) integration."""
+ 
++    def test_cached_search_results_are_matched_and_fetched(self, tmp_path):
++        """The cached result with the wanted file is fetched and returned as the match."""
++        from plex.matcher import find_plex_items_with_confidence, MatchConfidence
++        from plex.cache import PlexCache
++
++        other = create_mock_plex_item("/library/metadata/1", "Other", ["/media/other.mp4"])
++        wanted = create_mock_plex_item("/library/metadata/2", "Wanted", ["/media/wanted.mp4"])
++        library = MockLibrarySection("Movies")
++        library.add_fetchable(other.key, other)
++        library.add_fetchable(wanted.key, wanted)
++
++        library_cache = PlexCache(str(tmp_path))
++        library_cache.set_search_results("Movies", "wanted", [other, wanted])
++
++        confidence, matched_item, candidates = find_plex_items_with_confidence(
++            library, "/media/wanted.mp4", library_cache=library_cache
++        )
++
++        assert confidence == MatchConfidence.HIGH
++        assert matched_item is wanted
++        assert candidates == [wanted]
++        library_cache.close()
++
+     def test_search_results_cached(self, tmp_path):
+         """Search results are cached in library_cache."""
+         from plex.matcher import find_plex_items_with_confidence
