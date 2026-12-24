@@ -32,6 +32,7 @@ const path = require('node:path');
 const fc = require('fast-check');
 
 const { cleanup } = require('./helpers.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 
 const {
   stageUserArtifacts,
@@ -301,7 +302,7 @@ describe('user-artifact-staging: B. the crash window (F19)', () => {
     // as belonging to a still-live peer and refuse to recover it, which
     // would make this "the F19 regression row" test inert (it would pass
     // for the wrong reason — a skip, not a genuine recovery).
-    stageUserArtifacts(destDir, ['USER-PROFILE.md'], stagingRoot, { runId: '999999' });
+    stageUserArtifacts(destDir, ['USER-PROFILE.md'], stagingRoot, { runId: String(NEVER_LIVE_PID) });
 
     // Simulate the crash: the wipe ran, the process died before restore.
     cleanup(destDir);
@@ -418,7 +419,7 @@ describe('user-artifact-staging: C. recovery semantics', () => {
     // #2875 defect fix (owner-liveness guard, C14/C15 pattern): dead runId —
     // see B1's comment for why the default (this process's own live pid)
     // would make this test inert.
-    stageUserArtifacts(destDir, ['USER-PROFILE.md'], stagingRoot, { runId: '999999' });
+    stageUserArtifacts(destDir, ['USER-PROFILE.md'], stagingRoot, { runId: String(NEVER_LIVE_PID) });
     cleanup(destDir);
 
     const result = recoverOrphanedUserArtifacts(stagingRoot, configDir);
@@ -435,7 +436,7 @@ describe('user-artifact-staging: C. recovery semantics', () => {
     fs.writeFileSync(path.join(destDir, 'USER-PROFILE.md'), 'orphaned-content');
     // #2875 defect fix (owner-liveness guard, C14/C15 pattern): dead runId —
     // see B1's comment.
-    stageUserArtifacts(destDir, ['USER-PROFILE.md'], stagingRoot, { runId: '999999' });
+    stageUserArtifacts(destDir, ['USER-PROFILE.md'], stagingRoot, { runId: String(NEVER_LIVE_PID) });
     // The destDir file was NOT wiped this time — a fresh, different file is present.
     fs.writeFileSync(path.join(destDir, 'USER-PROFILE.md'), 'current-user-content');
 
@@ -455,7 +456,7 @@ describe('user-artifact-staging: C. recovery semantics', () => {
     fs.writeFileSync(path.join(destDir, 'dev-preferences.md'), 'c3');
     // #2875 defect fix (owner-liveness guard, C14/C15 pattern): dead runId —
     // see B1's comment.
-    stageUserArtifacts(destDir, ['dev-preferences.md'], stagingRoot, { runId: '999999' });
+    stageUserArtifacts(destDir, ['dev-preferences.md'], stagingRoot, { runId: String(NEVER_LIVE_PID) });
     // Remove the WHOLE parent tree, not just destDir.
     cleanup(path.join(configDir, 'legacy'));
     assert.ok(!fs.existsSync(destDir));
@@ -477,7 +478,7 @@ describe('user-artifact-staging: C. recovery semantics', () => {
     // "ordinary preserve step") deliberately keeps the default live runId —
     // it is not exercising recovery, only proving the recovered file is
     // re-stageable afterward.
-    stageUserArtifacts(destDir, ['USER-PROFILE.md'], stagingRoot, { runId: '999999' });
+    stageUserArtifacts(destDir, ['USER-PROFILE.md'], stagingRoot, { runId: String(NEVER_LIVE_PID) });
     cleanup(destDir);
 
     recoverOrphanedUserArtifacts(stagingRoot, configDir);
@@ -577,7 +578,7 @@ describe('user-artifact-staging: C. recovery semantics', () => {
     fs.writeFileSync(path.join(goodDestDir, 'USER-PROFILE.md'), 'good content');
     // #2875 defect fix (owner-liveness guard, C14/C15 pattern): dead runId —
     // see B1's comment.
-    stageUserArtifacts(goodDestDir, ['USER-PROFILE.md'], stagingRoot, { runId: '999999' });
+    stageUserArtifacts(goodDestDir, ['USER-PROFILE.md'], stagingRoot, { runId: String(NEVER_LIVE_PID) });
     cleanup(path.join(goodDestDir, 'USER-PROFILE.md'));
 
     let result;
@@ -634,8 +635,8 @@ describe('user-artifact-staging: C. recovery semantics', () => {
     fs.mkdirSync(destDir, { recursive: true });
     const stagingRoot = stagingRootFor(configDir);
 
-    // A pid that is essentially guaranteed not to exist right now.
-    const deadPid = '999999';
+    // A pid no OS hands out, so the liveness probe answers dead.
+    const deadPid = String(NEVER_LIVE_PID);
     const entryDir = path.join(stagingRoot, 'c15deadpidentry0');
     fs.mkdirSync(path.join(entryDir, 'files'), { recursive: true });
     fs.writeFileSync(path.join(entryDir, 'files', 'USER-PROFILE.md'), 'orphaned content');

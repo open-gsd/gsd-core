@@ -42,6 +42,7 @@ const { createTempDir, cleanup, sandboxHome, writePackageSourceMarkerFixture } =
 const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 
 function useIsolatedHome(t) {
   // A Windows temp directory is normally inside the caller's home directory.
@@ -8398,7 +8399,7 @@ describe('#2875: user-artifact-staging — call-site integration (C7 anti-inertn
     // file WITHOUT restoring or discarding. This is exactly the state a
     // process death between the wipe and the restore leaves behind.
     const stagingRoot = _resolveUserArtifactStagingRoot(first.configDir);
-    const staged = stageUserArtifacts(gsdCoreDir, ['USER-PROFILE.md'], stagingRoot, { runId: '999999' });
+    const staged = stageUserArtifacts(gsdCoreDir, ['USER-PROFILE.md'], stagingRoot, { runId: String(NEVER_LIVE_PID) });
     assert.deepEqual(staged.names, ['USER-PROFILE.md'], 'precondition: the orphan really did stage');
     fs.unlinkSync(profilePath);
     assert.ok(!fs.existsSync(profilePath), 'precondition: the file is genuinely gone before the second run');

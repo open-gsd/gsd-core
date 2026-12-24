@@ -23,6 +23,7 @@ const childProcess = require('node:child_process');
 const fc = require('fast-check');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { makeFaultyGit } = require('./helpers/faulty-deps.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
@@ -4968,9 +4969,8 @@ function deadPid() {
   const nodeExe = process.execPath;
   const result = spawnSync(nodeExe, ['-e', ''], { stdio: 'ignore', timeout: SUBPROCESS_TIMEOUT_MS });
   if (result.pid == null || result.status === null) {
-    // Fallback: use a PID above the system max — 2^31-1 always exceeds any
-    // real OS limit (Linux max: 4194304, macOS max: 99998, Windows: variable).
-    return 2147483647;
+    // Fallback: a PID no OS hands out.
+    return NEVER_LIVE_PID;
   }
   return result.pid;
 }
