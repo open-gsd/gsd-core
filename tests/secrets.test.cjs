@@ -102,3 +102,12 @@ describe('maskIfSecret — wiring', () => {
     assert.equal(maskIfSecret('not_a_secret', 42), 42);
   });
 });
+
+describe('isSecretKey — search-integration keys documented as masked', () => {
+  for (const key of ['brave_search', 'firecrawl', 'exa_search', 'tavily_search', 'ref_search', 'perplexity', 'jina']) {
+    test(`isSecretKeyTreats_${key}_AsSecret`, () => {
+      assert.equal(isSecretKey(key), true);
+      assert.equal(maskIfSecret(key, 'dummy-key-1234567890'), '****7890');
+    });
+  }
+});

@@ -12,6 +12,10 @@ export const SECRET_CONFIG_KEYS: ReadonlySet<string> = new Set([
   'brave_search',
   'firecrawl',
   'exa_search',
+  'tavily_search',
+  'ref_search',
+  'perplexity',
+  'jina',
 ]);
 
 export function isSecretKey(keyPath: string): boolean {
