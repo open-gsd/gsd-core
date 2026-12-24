@@ -40,7 +40,7 @@ const { output, error, ERROR_REASON } = io;
 const { planningDir } = planningWorkspace;
 const { CONFIG_DEFAULTS } = configLoader;
 const { resolveConfigValue } = configValueResolver;
-const { listMilestonePhaseDirs } = phaseLocator;
+const { listArchiveRoots, listMilestonePhaseDirs } = phaseLocator;
 const { SCOPE } = planningScopeMod;
 
 // WIN-1 parity (DEFECT.WINDOWS-FS-OPS): on Windows a concurrent reader, indexer,
@@ -211,7 +211,8 @@ export function cmdEstimateCheck(ctx: ProjectContext, args: string[], raw: boole
 
 /**
  * Thrown by `collectCalibrationSamples` when the phases directory EXISTS but
- * could not be read (EACCES/EIO, `scope: SCOPE.UNREADABLE`). #3882/ADR-3473
+ * could not be read (EACCES/EIO, `scope: SCOPE.UNREADABLE`), and since #7208
+ * when the milestones directory or one of its archive roots cannot. #3882/ADR-3473
  * §8.5: that is a NON-answer, not "zero completed phases" — silently
  * returning `[]` here would make an unreadable directory output-identical to
  * a genuinely empty one, which is exactly the defect class §8.5 exists to
@@ -245,14 +246,22 @@ export class PhasesUnreadableError extends Error {
  * measurement). It also inherits the `scope` discriminator for free, so an
  * unreadable phases directory is no longer indistinguishable from a real
  * empty one.
+ *
+ * #7208: milestone completion MOVES each phase directory into an archive
+ * (`milestones/vX.Y-phases/`, or `milestones/ws-<slug>-<date>/phases/` for a
+ * completed workstream), so the history is the active phases directory plus
+ * every archive root of the current scope (`listArchiveRoots`). Reading only
+ * the active one let the next rebuild erase each archived milestone's samples.
+ * Every root goes through the same owner call, so archived sentinels stay
+ * excluded and an unreadable root refuses the rebuild.
  */
 export function collectCalibrationSamples(ctx: ProjectContext): estimation.CalibrationSample[] {
   requireProjectContext(ctx, 'collectCalibrationSamples');
-  const phasesRoot = path.join(planningDir(ctx), 'phases');
-  const { value: phases, scope } = listMilestonePhaseDirs(phasesRoot);
-  if (scope === SCOPE.UNREADABLE) {
-    throw new PhasesUnreadableError(phasesRoot);
+  const archives = listArchiveRoots(ctx);
+  if (archives.scope === SCOPE.UNREADABLE) {
+    throw new PhasesUnreadableError(path.join(planningDir(ctx), 'milestones'));
   }
+  const roots = [path.join(planningDir(ctx), 'phases'), ...archives.value];
 
   const readBlock = (file: string, key: string): Record<string, unknown> | null => {
     let text: string;
@@ -265,48 +274,63 @@ export function collectCalibrationSamples(ctx: ProjectContext): estimation.Calib
   };
 
   const samples: estimation.CalibrationSample[] = [];
-  for (const phase of phases) {
-    const dir = path.join(phasesRoot, phase);
-    let files: string[];
-    try {
-      files = fs.readdirSync(dir).sort();
-    } catch {
-      continue;
+  // A phase directory copied into an archive instead of moved holds the same
+  // pair in two roots, and it counts once. A directory name reused by a later
+  // milestone (--reset-phase-numbers) holds a different plan, which only its
+  // figures tell apart, so they are part of the key.
+  const seen = new Set<string>();
+  for (const root of roots) {
+    const { value: phases, scope } = listMilestonePhaseDirs(root);
+    if (scope === SCOPE.UNREADABLE) {
+      throw new PhasesUnreadableError(root);
     }
+    for (const phase of phases) {
+      const dir = path.join(root, phase);
+      let files: string[];
+      try {
+        files = fs.readdirSync(dir).sort();
+      } catch {
+        continue;
+      }
 
-    // Pair PER PLAN, keyed on the `<NN>-<PP>` stem, NOT per phase directory.
-    // A phase routinely holds several plans (docs/reference/planning-artifacts.md:
-    // "one file per plan"). Taking the first plan with an estimate and the first
-    // summary with actuals independently cross-pairs one plan's projection with
-    // another's cost — a fabricated sample — and discards every later plan.
-    const stems = new Map<string, { plan?: string; summary?: string }>();
-    for (const f of files) {
-      const m = /^(.*?)-(PLAN|SUMMARY)\.md$/.exec(f);
-      if (m === null) continue;
-      const stem = m[1];
-      const entry = stems.get(stem) ?? {};
-      if (m[2] === 'PLAN') entry.plan = path.join(dir, f);
-      else entry.summary = path.join(dir, f);
-      stems.set(stem, entry);
-    }
+      // Pair PER PLAN, keyed on the `<NN>-<PP>` stem, NOT per phase directory.
+      // A phase routinely holds several plans (docs/reference/planning-artifacts.md:
+      // "one file per plan"). Taking the first plan with an estimate and the first
+      // summary with actuals independently cross-pairs one plan's projection with
+      // another's cost — a fabricated sample — and discards every later plan.
+      const stems = new Map<string, { plan?: string; summary?: string }>();
+      for (const f of files) {
+        const m = /^(.*?)-(PLAN|SUMMARY)\.md$/.exec(f);
+        if (m === null) continue;
+        const stem = m[1];
+        const entry = stems.get(stem) ?? {};
+        if (m[2] === 'PLAN') entry.plan = path.join(dir, f);
+        else entry.summary = path.join(dir, f);
+        stems.set(stem, entry);
+      }
 
-    for (const stem of [...stems.keys()].sort()) {
-      const { plan, summary } = stems.get(stem) as { plan?: string; summary?: string };
-      if (plan === undefined || summary === undefined) continue;
+      for (const stem of [...stems.keys()].sort()) {
+        const { plan, summary } = stems.get(stem) as { plan?: string; summary?: string };
+        if (plan === undefined || summary === undefined) continue;
 
-      const estimate = estimation.parseEstimate(readBlock(plan, 'estimate'));
-      const actuals = estimation.parseActuals(readBlock(summary, 'actuals'));
-      if (estimate === null || actuals === null) continue;
-      // #7268: unmarked actuals cover the diff alone, so their ratio to an estimate that also counts
-      // the files read and the verification output pins the factor low.
-      if (actuals.basis !== estimation.ACTUALS_BASIS_TOUCHED) continue;
+        const estimate = estimation.parseEstimate(readBlock(plan, 'estimate'));
+        const actuals = estimation.parseActuals(readBlock(summary, 'actuals'));
+        if (estimate === null || actuals === null) continue;
+        // #7268: unmarked actuals cover the diff alone, so their ratio to an estimate that also counts
+        // the files read and the verification output pins the factor low.
+        if (actuals.basis !== estimation.ACTUALS_BASIS_TOUCHED) continue;
 
-      // Measure against the RAW projection — see PhaseEstimate.rawTokens for why
-      // measuring against the calibrated figure makes the loop self-defeating.
-      samples.push({
-        estimateTokens: estimation.calibrationBasis(estimate),
-        actualTokens: actuals.tokens,
-      });
+        // Measure against the RAW projection — see PhaseEstimate.rawTokens for why
+        // measuring against the calibrated figure makes the loop self-defeating.
+        const sample: estimation.CalibrationSample = {
+          estimateTokens: estimation.calibrationBasis(estimate),
+          actualTokens: actuals.tokens,
+        };
+        const key = JSON.stringify([phase, stem, sample.estimateTokens, sample.actualTokens]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        samples.push(sample);
+      }
     }
   }
   return samples;

@@ -1466,6 +1466,78 @@ describe('#2855: getArchivedPhaseDirs does not leak cross-workstream archived ph
   });
 }
 
+// #7208: the archive roots of the current scope, with the scope discriminator
+// a whole-history rebuild (estimate-calibrate) needs to refuse an unreadable one.
+describe('listArchiveRoots (#7208)', () => {
+  let tmpDir;
+  beforeEach(() => { isolateWorkstreamEnv(); });
+  afterEach(() => {
+    restoreWorkstreamEnv();
+    if (tmpDir) { cleanup(tmpDir); tmpDir = null; }
+  });
+
+  test('lists both archive shapes, newest flat archive first, as getArchivedPhaseDirs reads them', () => {
+    tmpDir = createTempProject('gsd-7208-');
+    const milestonesDir = path.join(tmpDir, '.planning', 'milestones');
+    for (const rel of ['v1.9-phases/01-a', 'v1.10-phases/02-b', 'ws-auth-20261201/phases/03-c', 'not-an-archive/04-d']) {
+      fs.mkdirSync(path.join(milestonesDir, ...rel.split('/')), { recursive: true });
+    }
+    const ctx = stubProjectContext(tmpDir);
+
+    const roots = phaseLocator.listArchiveRoots(ctx);
+    assert.deepEqual(roots, {
+      value: [
+        path.join(milestonesDir, 'v1.10-phases'),
+        path.join(milestonesDir, 'v1.9-phases'),
+        path.join(milestonesDir, 'ws-auth-20261201', 'phases'),
+      ],
+      scope: 'complete',
+    });
+    assert.deepEqual(
+      [...new Set(phaseLocator.getArchivedPhaseDirs(ctx).map((entry) => path.dirname(entry.fullPath)))],
+      roots.value,
+    );
+  });
+
+  test('an absent milestones dir is a real empty', () => {
+    tmpDir = createTempProject('gsd-7208-');
+    assert.deepEqual(phaseLocator.listArchiveRoots(stubProjectContext(tmpDir)), { value: [], scope: 'complete' });
+  });
+
+  test('an existing-but-unreadable milestones dir is scope: unreadable, not a silent empty', () => {
+    tmpDir = createTempProject('gsd-7208-');
+    const milestonesDir = path.join(tmpDir, '.planning', 'milestones');
+    fs.mkdirSync(path.join(milestonesDir, 'v1.0-phases', '01-a'), { recursive: true });
+    const ctx = stubProjectContext(tmpDir);
+
+    const originalReaddirSync = fs.readdirSync;
+    fs.readdirSync = (...args) => {
+      if (args[0] === milestonesDir) {
+        const err = new Error('EACCES: permission denied, scandir');
+        err.code = 'EACCES';
+        throw err;
+      }
+      return originalReaddirSync.apply(fs, args);
+    };
+    try {
+      assert.deepEqual(phaseLocator.listArchiveRoots(ctx), { value: [], scope: 'unreadable' });
+      assert.deepEqual(phaseLocator.getArchivedPhaseDirs(ctx), [], 'the unscoped enumeration keeps its empty result');
+    } finally {
+      fs.readdirSync = originalReaddirSync;
+    }
+  });
+
+  test('stays in the active workstream\'s own tree', () => {
+    tmpDir = createTempProject('gsd-7208-');
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'milestones', 'v1.0-phases', '01-root'), { recursive: true });
+    const ownArchive = path.join(tmpDir, '.planning', 'workstreams', 'beta', 'milestones', 'v2.0-phases');
+    fs.mkdirSync(path.join(ownArchive, '02-own'), { recursive: true });
+    process.env.GSD_WORKSTREAM = 'beta';
+
+    assert.deepEqual(phaseLocator.listArchiveRoots(stubProjectContext(tmpDir)), { value: [ownArchive], scope: 'complete' });
+  });
+});
+
 // ═══════════════════════════════════════════════════════════════════════════
 // #3882 (ADR-3473 §8.2) — listAllPhaseDirs, the parity guarantee on
 // listMilestonePhaseDirs, sentinel-range boundaries, migrated-call-site

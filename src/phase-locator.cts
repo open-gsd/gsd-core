@@ -392,7 +392,7 @@ function compareArchiveVersionDesc(aName: string, bName: string): number {
 
 const FLAT_ARCHIVE_DIR_RE = /^v\d.*-phases$/;
 
-function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null): ArchiveVersionDir[] {
+function scanArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null): { value: ArchiveVersionDir[]; scope: Scope } {
   const cwd = ctx.projectRoot;
   // #3804: enumerate BOTH archive shapes under the CURRENT SCOPE's milestones
   // tree (planningDir — GSD_WORKSTREAM/GSD_PROJECT-aware, exactly the
@@ -426,7 +426,9 @@ function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
   try {
     entries = fs.readdirSync(milestonesDir, { withFileTypes: true });
   } catch {
-    return [];
+    // #7208 (ADR-3180 Decision 2): an absent milestones/ dir is a real empty
+    // (nothing archived yet); one that exists but cannot be read is a non-answer.
+    return { value: [], scope: fs.existsSync(milestonesDir) ? SCOPE.UNREADABLE : SCOPE.COMPLETE };
   }
   const flat = entries
     .filter(e => e.isDirectory() && FLAT_ARCHIVE_DIR_RE.test(e.name))
@@ -444,7 +446,29 @@ function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
     pushVersion(wsName, path.join(milestonesDir, wsName, 'phases'), 'workstream');
   }
 
-  return out;
+  return { value: out, scope: SCOPE.COMPLETE };
+}
+
+function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null): ArchiveVersionDir[] {
+  return scanArchiveVersionDirs(ctx, wsOverride).value;
+}
+
+/**
+ * #7208: the archive roots of the current scope (the same flat
+ * `milestones/v<version>-phases/` and workstream
+ * `milestones/ws-<slug>-<date>/phases/` directories, in the same order, as
+ * listArchiveVersionDirs, so a suffixed version such as `v1.0-rc1` is listed,
+ * unlike in getArchivedPhaseDirs) with a `scope` discriminator (ADR-3180
+ * Decision 2). An absent `milestones/` dir is a real empty; one that exists but
+ * cannot be read is UNREADABLE, so a caller that rebuilds from the whole
+ * history can refuse instead of reading "nothing archived". Each root's phase
+ * directories come from listMilestonePhaseDirs, which reports an unreadable
+ * root the same way.
+ */
+function listArchiveRoots(ctx: ProjectContext): { value: string[]; scope: Scope } {
+  requireProjectContext(ctx, 'listArchiveRoots');
+  const { value, scope } = scanArchiveVersionDirs(ctx);
+  return { value: value.map((entry) => entry.archivePath), scope };
 }
 
 /**
@@ -1349,6 +1373,7 @@ export = {
   findPhaseInternal,
   getArchivedPhaseDirs,
   getAllArchivedPhaseDirs,
+  listArchiveRoots,
   listMilestonePhaseDirs,
   listMilestoneSymlinkedPhaseDirs,
   listAllPhaseDirs,
