@@ -14,7 +14,7 @@
  * registry-scoped mirror, not the runtime source of truth:
  *
  *   - `LOOP_POINTS` is ADR-857 "Loop Extension Points", read from the generated
- *     `loop-host-contract.cjs` (the generator's `EXPECTED_POINTS_BY_STEP` owns the list).
+ *     `loop-host-contract.cjs` (listed in the generator's `EXPECTED_POINTS_BY_STEP`).
  *     A registry entry's `loopExtensionPoints` describes which of those points
  *     a third-party capability extends.
  *   - `HOOK_KINDS` mirrors ADR-857 Decision 4 "three hook kinds": `step`
