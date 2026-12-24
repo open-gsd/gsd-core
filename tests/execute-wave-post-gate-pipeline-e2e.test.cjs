@@ -648,7 +648,7 @@ describe('F. Real registry execute:wave:post shape — guard against accidental 
       `ui.safety-gate onError must be 'halt'; got ${uiGate.onError}`);
   });
 
-  test('[happy] real registry: execute:wave:post has exactly 2 steps (#3661 code-review ref.skill:code-review pointFrom:workflow.code_review_point onError:skip; #2856 live-dom-uat gsd-dom-verifier, onError:skip) and 2 contributions (external-job executor + mempalace capture-problems)', () => {
+  test('[happy] real registry: execute:wave:post has exactly 2 steps (#3661 code-review ref.skill:code-review pointFrom:workflow.code_review_point onError:skip; #2856 live-dom-uat gsd-dom-verifier, onError:skip) and 2 contributions (external-job executor + unguarded-change code-reviewer)', () => {
     const point = realRegistry.byLoopPoint['execute:wave:post'];
     assert.strictEqual(point.steps.length, 2,
       `execute:wave:post must have exactly 2 steps; got ${point.steps.length}`);
@@ -675,12 +675,14 @@ describe('F. Real registry execute:wave:post shape — guard against accidental 
     // mempalace are unrelated capabilities), so this assertion is unaffected
     // by #4740 removing claude-orchestration's execute:wave:pre contribution.
     // #5984: mempalace's into:verifier contribution moved to execute:post — the only point where a
-    // verifier is spawned and its prompt delivers contributions — so only external-job remains here.
-    assert.strictEqual(point.contributions.length, 1,
-      `execute:wave:post must have 1 contribution (external-job); got ${point.contributions.length}`);
+    // verifier is spawned and its prompt delivers contributions.
+    // #7432: unguarded-change contributes its opt-in rules to the code reviewer, which can run at this point.
     const capIds = point.contributions.map(c => c.capId).sort();
-    assert.deepStrictEqual(capIds, ['external-job'],
-      `execute:wave:post contributions must be external-job only; got ${capIds.join(',')}`);
+    assert.deepStrictEqual(capIds, ['external-job', 'unguarded-change'],
+      `execute:wave:post contributions must be external-job and unguarded-change; got ${capIds.join(',')}`);
+    const unguarded = point.contributions.find(c => c.capId === 'unguarded-change');
+    assert.strictEqual(unguarded.into, 'code-reviewer');
+    assert.strictEqual(unguarded.when, 'workflow.unguarded_change');
   });
 
   test('[happy] real registry: execute:wave:pre has 0 contributions (#4740 removed claude-orchestration\'s)', () => {
