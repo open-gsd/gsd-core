@@ -28,6 +28,7 @@ const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -131,7 +132,7 @@ describe('#4624 worktree worker lifecycle records', () => {
   });
 
   test('status --root scans every record and flags torn records as reconciliation candidates', () => {
-    run('record', ['--path', wtPath, '--pid', '4242', '--plan', '3', '--summary-path', summaryPath]);
+    run('record', ['--path', wtPath, '--pid', String(NEVER_LIVE_PID), '--plan', '3', '--summary-path', summaryPath]);
     require('node:fs').writeFileSync(path.join(dir, 'torn.worker.json'), '{ truncated');
     const r = run('status', ['--root', dir]);
     const out = JSON.parse(r.stdout);
@@ -181,7 +182,7 @@ describe('#4624 worktree worker lifecycle records', () => {
       '--path', wtPath, '--pid', String(process.pid), '--plan', '3', '--summary-path', summaryPath]);
     assert.equal(record.exitCode, 0, `record failed: ${record.stderr}`);
 
-    const deadPid = 2147483646; // max int32 — ESRCH on every platform, never a real pid
+    const deadPid = NEVER_LIVE_PID;
     runNode([GSD_TOOLS, 'query', 'worktree', 'worker-record',
       '--path', path.join(dir, 'agent-p4-1700000001'), '--pid', String(deadPid),
       '--plan', '4', '--summary-path', summaryPath]);
