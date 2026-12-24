@@ -8393,3 +8393,137 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
   });
 });
 }
+
+// #7265: a fenced example is documentation, never phase inventory, for every scan of `roadmap analyze`
+// and for the phase table the reader and the writer pick.
+{
+  const { writeProject, build, tail } = require('./helpers/6785-parity-rows.cjs');
+
+  describe('#7265: roadmap analyze does not read fenced examples', () => {
+    let tmpDir;
+    beforeEach(() => { tmpDir = createTempProject('gsd-7265-'); });
+    afterEach(() => { cleanup(tmpDir); });
+
+    const bullets = ['- [ ] **Phase 3: P3**', '- [ ] **Phase 4: P4**'];
+    const fenced = (lines, open = '```markdown', close = '```') => [open, ...lines, close, ''];
+    const roadmapFile = () => path.join(tmpDir, '.planning', 'ROADMAP.md');
+
+    function run(command) {
+      const result = runGsdTools(command, tmpDir);
+      assert.ok(result.success, `Command failed: ${result.error}`);
+      return JSON.parse(result.output);
+    }
+    function analyze(row, options) {
+      writeProject(tmpDir, row, options);
+      return run('roadmap analyze');
+    }
+    function assertPhases3And4(out, example = '9') {
+      assert.equal(out.phase_count, 2);
+      assert.deepEqual(out.phases.map((p) => p.number), ['3', '4']);
+      assert.ok(!(out.missing_phase_details ?? []).includes(example), 'missing_phase_details');
+      assert.ok(!(example in (out.roadmap_record ?? {})), 'roadmap_record');
+      assert.notEqual(out.next_phase, example);
+    }
+
+    const checklistExample = (open, close) => build([...bullets, '', ...fenced(['- [ ] **Phase 9: Example**'], open, close), ...tail(['3', '4'])]);
+    const headingExample = (open, close) => build([...fenced(['### Phase 9: Example'], open, close), ...bullets, ...tail(['3', '4'])]);
+
+    const FENCES = [
+      { name: 'backtick fence with an info string', open: '```markdown', close: '```' },
+      { name: 'tilde fence', open: '~~~', close: '~~~' },
+      { name: 'longer fence around a shorter one', open: '````\n```', close: '```\n````' },
+    ];
+    for (const fence of FENCES) {
+      for (const eol of ['\n', '\r\n']) {
+        const label = `${fence.name}, ${eol === '\n' ? 'LF' : 'CRLF'}`;
+        test(`checklist example beside bullets: ${label}`, () => {
+          assertPhases3And4(analyze({ roadmap: checklistExample(fence.open, fence.close).replace(/\n/g, eol) }));
+        });
+        test(`heading example above bullets: ${label}`, () => {
+          assertPhases3And4(analyze({ roadmap: headingExample(fence.open, fence.close).replace(/\n/g, eol) }));
+        });
+      }
+    }
+
+    test('a ticked fenced example does not tick the real phase', () => {
+      const out = analyze({ roadmap: build([...fenced(['- [x] **Phase 3: P3**']), '- [ ] **Phase 3: P3**', '', '### Phase 3: P3', '**Goal**: g', '']) });
+      assert.equal(out.phases[0].roadmap_complete, false);
+      assert.equal(out.roadmap_record['3'], false);
+      assert.deepEqual(out.checkbox_conflict, []);
+    });
+
+    const twoTables = () => build([
+      '### Phase 3: P3', '**Goal**: g', '', '## Progress', '',
+      ...fenced(['| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', '| 9. Ex | 1/1 | Complete | x |']),
+      '| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', '| 3. P3 | 0/1 | Planned | - |', '',
+    ]);
+
+    test('a fenced Progress table is not the phase table of roadmap_record', () => {
+      assert.deepEqual(analyze({ roadmap: twoTables() }).roadmap_record, { 3: false });
+    });
+
+    test('update-plan-progress writes the real table and leaves the fenced one as it is', () => {
+      const before = twoTables();
+      writeProject(tmpDir, { roadmap: before }, { completeFirst: true });
+      run('roadmap update-plan-progress 3');
+      const after = fs.readFileSync(roadmapFile(), 'utf-8');
+      const block = (text) => text.slice(text.indexOf('```markdown'), text.lastIndexOf('```'));
+      assert.equal(block(after), block(before));
+      assert.match(after, /\| 3\. P3 \| 1\/1 \| Complete/);
+    });
+
+    test('update-plan-progress still finds a table below a fence that is never closed', () => {
+      writeProject(tmpDir, { roadmap: build([
+        '### Phase 3: P3', '**Goal**: g', '', '## Progress', '',
+        '| Version | Status |', '|---|---|', '| v1.0 | Shipped |', '', '```', '',
+        '| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', '| 3. P3 | 0/1 | Planned | - |', '',
+      ]) }, { completeFirst: true });
+      run('roadmap update-plan-progress 3');
+      assert.match(fs.readFileSync(roadmapFile(), 'utf-8'), /\| 3\. P3 \| 1\/1 \| Complete/);
+    });
+
+    test('a fenced example with its own goal does not replace or hide the real goal', () => {
+      const out = analyze({ roadmap: build([
+        '### Phase 3: P3', '', ...fenced(['### Phase 9: Example', '**Goal**: example', '**Mode:** mvp', '**Depends on**: Phase 8']),
+        '**Goal**: real', '**Mode:** standard', '**Depends on**: Phase 2', '',
+      ]) });
+      assert.equal(out.phase_count, 1);
+      assert.equal(out.phases[0].goal, 'real');
+      assert.equal(out.phases[0].mode, 'standard');
+      assert.equal(out.phases[0].depends_on, 'Phase 2');
+    });
+
+    test('a goal inside a fence of a real section, with no fenced phase syntax, is still reported', () => {
+      const out = analyze({ roadmap: build(['### Phase 3: P3', '', ...fenced(['**Goal**: fenced']), '']) });
+      assert.equal(out.phases[0].goal, 'fenced');
+    });
+
+    test('a fenced custom-id checklist example is not a record', () => {
+      const out = analyze({
+        config: { phase_naming: 'custom' },
+        roadmap: build([...bullets, '', ...fenced(['- [x] **Phase AUTH: Example**']), ...tail(['3', '4'])]),
+      });
+      assertPhases3And4(out, 'AUTH');
+    });
+
+    test('bracket convention: a fenced heading and bullet are not counted', () => {
+      const out = analyze({
+        config: { phase_id_convention: 'bracket', project_code: 'GSD' },
+        dirs: ['GSD.01-03-alpha'],
+        roadmap: build([
+          ...fenced(['### [GSD.01] 09: Example', '- [ ] **[GSD.01] 09: Example**']),
+          '- [ ] **[GSD.01] 03: P3**', '- [ ] **[GSD.01] 04: P4**', '', '### 📋 v2.0 Later (Planned)', '',
+        ]),
+      });
+      assert.equal(out.phase_count, 2);
+      assert.deepEqual(out.phases.map((p) => p.number), ['03', '04']);
+      assert.ok(!(out.missing_phase_details ?? []).includes('09'), 'missing_phase_details');
+      assert.ok(!('9' in out.roadmap_record), 'roadmap_record');
+    });
+
+    test('a truncated window whose only heading is fenced falls back to the whole document', () => {
+      const out = analyze({ roadmap: build([...fenced(['### Phase 9: Example']), '- [ ] Phase 3: A', '- [ ] Phase 4: B', ...tail(['3', '4'])]) });
+      assertPhases3And4(out);
+    });
+  });
+}
