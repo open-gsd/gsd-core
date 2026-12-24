@@ -36,7 +36,7 @@ const isFunctionValue = (node) => ts.isArrowFunction(node) || ts.isFunctionExpre
 const functionName = (ref) => ref.slice(ref.indexOf('.') + 1);
 const isLiteral = (node) =>
   ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) || ts.isTemplateExpression(node) ||
-  ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node) || ts.isRegularExpressionLiteral(node);
+  ts.isArrayLiteralExpression(node) || ts.isRegularExpressionLiteral(node);
 
 function moduleRefs(module) {
   if (PATH_MODULES.has(module)) return ['path'];
@@ -188,7 +188,8 @@ class Solver {
   valueOfProperty(property, key) {
     if (ts.isShorthandPropertyAssignment(property)) return this.lookup(property.name);
     if (ts.isMethodDeclaration(property)) return [this.callees.written('fn', property)];
-    if (!ts.isPropertyAssignment(property)) return ['unknown'];
+    // A getter or setter is no value, so it is a member nobody knows.
+    if (!ts.isPropertyAssignment(property)) return memberOfRef('unknown', key);
     return this.read(property, key, () => {
       const found = this.union(this.node(property.initializer));
       if (goesByName(found, key)) for (const ref of byName(key)) found.add(ref);
@@ -225,7 +226,6 @@ class Solver {
     if (operator === ts.SyntaxKind.CommaToken || isAssignmentOperator(operator)) return this.node(node.right);
     if (isFunctionValue(node)) return new Set([this.callees.written('fn', node)]);
     if (ts.isObjectLiteralExpression(node)) return new Set([this.callees.written('object', node)]);
-    if (ts.isClassExpression(node)) return new Set(['unknown']);
     return new Set([operator !== undefined || isLiteral(node) ? 'other' : 'unknown']);
   }
 
@@ -291,6 +291,8 @@ class Callees {
   refsOf(node) {
     let found = this.refs.get(node);
     if (!found) this.refs.set(node, (found = [...new Solver(this).solve(node)]));
+    // Every caller walks the whole answer, so asking again is work too.
+    this.spend(found.length);
     return found;
   }
 

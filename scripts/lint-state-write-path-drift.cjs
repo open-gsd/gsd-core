@@ -74,8 +74,8 @@
  *
  *   A call by name is matched however it is spelled, aliased or chosen. A bare
  *   name imported or required from a relative path, or destructured from such a
- *   module, is a function of the project, not one of them; one called `path`,
- *   `fs` or `require` is taken for that. `path`, `fs` and `require` are what
+ *   module, is a function of the project, not one of them; one called `path`
+ *   or `fs` is taken for that. `path`, `fs` and `require` are what
  *   their values make them, through `?:`, `??`, aliases, members of object
  *   literals and destructuring, and go by their names where a value is unknown.
  *   A member call (`md.link(...)`, `editor.open(...)`) is matched by its method
