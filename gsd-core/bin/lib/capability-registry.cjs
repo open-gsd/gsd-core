@@ -757,6 +757,7 @@ const capabilities = {
         ],
         "ownsClaudePaths": true,
         "nativeModelAliases": true,
+        "embedsAgentReferences": true,
         "skillsGlobalOnboarding": true,
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
@@ -1373,7 +1374,8 @@ const capabilities = {
         ],
         "cwdFlag": "--cd",
         "promptFlag": null,
-        "modelFlag": "--model"
+        "modelFlag": "--model",
+        "promptStdinArg": "-"
       },
       "hostBehaviors": {
         "reapplyCommand": "$gsd-update --reapply",
@@ -6451,6 +6453,7 @@ const runtimes = {
         ],
         "ownsClaudePaths": true,
         "nativeModelAliases": true,
+        "embedsAgentReferences": true,
         "skillsGlobalOnboarding": true,
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
@@ -6853,7 +6856,8 @@ const runtimes = {
         ],
         "cwdFlag": "--cd",
         "promptFlag": null,
-        "modelFlag": "--model"
+        "modelFlag": "--model",
+        "promptStdinArg": "-"
       },
       "hostBehaviors": {
         "reapplyCommand": "$gsd-update --reapply",
