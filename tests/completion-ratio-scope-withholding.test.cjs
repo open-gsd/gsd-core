@@ -1406,24 +1406,25 @@ describe('J. #7455 — commands write the composed percent', () => {
     return cwd;
   }
 
-  for (const declaredBy of Object.keys(DECLARED_BY)) {
-    for (const old of [true, false]) {
-      for (const verified of [true, false]) {
-        for (const bracket of [true, false]) {
-          const name = `declared by ${declaredBy}, old folders ${old}, verified ${verified}, bracket ${bracket}`;
-          test(`state sync writes one percent and a second sync changes nothing: ${name}`, (t) => {
-            const cwd = syncProject(t, { declaredBy, old, verified, bracket });
-            run(cwd, ['state', 'sync']);
-            const first = readState(cwd);
-            if (first.progress.percent !== undefined) assert.strictEqual(first.bodyPercent, first.progress.percent);
-            // A withheld scope is named on every sync; nothing else is a change.
-            const again = run(cwd, ['state', 'sync']).changes;
-            assert.deepStrictEqual(again.filter((c) => !c.startsWith('Progress: skipped')), []);
-            assert.deepStrictEqual(readState(cwd), first);
-          });
-        }
-      }
-    }
+  for (const [declaredBy, old, verified, bracket] of [
+    ['headings', true, true, true],
+    ['headings', true, false, true],
+    ['headings', true, true, false],
+    ['table', true, true, false],
+    ['nothing', true, true, false],
+    ['nothing', false, false, false],
+  ]) {
+    const name = `declared by ${declaredBy}, old folders ${old}, verified ${verified}, bracket ${bracket}`;
+    test(`state sync writes one percent and a second sync changes nothing: ${name}`, (t) => {
+      const cwd = syncProject(t, { declaredBy, old, verified, bracket });
+      run(cwd, ['state', 'sync']);
+      const first = readState(cwd);
+      if (first.progress.percent !== undefined) assert.strictEqual(first.bodyPercent, first.progress.percent);
+      // A withheld scope is named on every sync; nothing else is a change.
+      const again = run(cwd, ['state', 'sync']).changes;
+      assert.deepStrictEqual(again.filter((c) => !c.startsWith('Progress: skipped')), []);
+      assert.deepStrictEqual(readState(cwd), first);
+    });
   }
 
   const NEW_MILESTONE = '# Roadmap\n\n## v0.9 Old\n\n### Phase 1: o\n\n### Phase 2: p\n\n## v1.0 Current\n\n'

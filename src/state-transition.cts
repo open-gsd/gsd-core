@@ -17,7 +17,7 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
-import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite } from './state-document.cjs';
+import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent } from './state-document.cjs';
 import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -91,13 +91,12 @@ export function stateReplaceProgressPercent(content: string, percent: number): s
       ? plainProgressPattern
       : null;
   if (!pattern) return null;
-  // #7455: the whole number goes, sign, range and decimals included
-  // (`70-80%`, `80.[bar] 81%`). The lookbehind keeps the match linear.
-  const machineSegment = /(?<![-+.\d])(?:[-+.\d]*\[[^\]\r\n]*\][ \t]*)?[-+.\d]*\d%/;
+  // #7455: the whole number goes, sign, range and decimals included (`70-80%`, `80.[bar] 81%`).
   const progress = formatProgressMachineSegment(percent);
-  const updatedBody = body.replace(pattern, (_match: string, prefix: string, value: string) => (
-    `${prefix}${machineSegment.test(value) ? value.replace(machineSegment, progress) : progress}`
-  ));
+  const updatedBody = body.replace(pattern, (_match: string, prefix: string, value: string) => {
+    const found = findProgressPercent(value);
+    return `${prefix}${found ? `${value.slice(0, found.start)}${progress}${value.slice(found.end)}` : progress}`;
+  });
   return content.slice(0, content.length - body.length) + updatedBody;
 }
 
@@ -889,6 +888,15 @@ function preservedValuesEqual(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * #7455: a stored completed counter above the total the derivation just measured counts another
+ * scope, so the derived one is taken. On withheld counts the derived counters are the stored ones.
+ */
+function exceedsMeasuredTotal(key: string, stored: unknown, derived: Record<string, unknown>): boolean {
+  const total = toFiniteNumber(derived[key === 'completed_plans' ? 'total_plans' : 'total_phases']);
+  return total !== null && (toFiniteNumber(stored) ?? 0) > total;
+}
+
+/**
  * #4129: the resync-arm progress merge. A resyncing write whose scan MEASURED
  * something no longer wholesale-replaces the curated block — the declared
  * `progress-ratchet` mergeStrategy ("completed_plans/completed_phases only ever
@@ -928,7 +936,7 @@ function mergeResyncProgressRatchet(
       const derivedNum = toFiniteNumber(derivedRecord[key]) ?? -Infinity;
       const curatedNum = toFiniteNumber(value) ?? -Infinity;
       // Ratchet up only (strictly greater, #2969); else keep curated.
-      if (derivedNum > curatedNum) continue;
+      if (derivedNum > curatedNum || exceedsMeasuredTotal(key, value, derivedRecord)) continue;
       // Numerically EQUAL keeps the derived value VERBATIM. The two sides
       // arrive in different scalar shapes (the re-parsed derived block
       // carries string totals "2" while the curated snapshot carries numbers
@@ -1029,6 +1037,14 @@ function recomputeMergedProgressPercent(
  */
 function applyPreserveAlways(field: string, cls: FieldClassification, ctx: PreservationCtx): void {
   restoreCuratedProgress(field, cls, ctx);
+  // #7455: a stored percent that is no number (`abc`) is not kept.
+  const restored = ctx.postFm[field] as Record<string, unknown> | undefined;
+  if (restored?.percent !== undefined && !isNumericScalar(restored.percent)) {
+    const block = { ...restored };
+    delete block.percent;
+    ctx.postFm[field] = block;
+    ctx.mutated = true;
+  }
   // #7455: a stored percent this falls back to is held to 0..100. #7266 keeps a
   // percent of an incomplete scope exactly as it is.
   if (ctx.percentKept || ctx.percentWithheld) return;
@@ -1122,7 +1138,8 @@ function restoreCuratedProgress(field: string, cls: FieldClassification, ctx: Pr
       // Frontmatter scalars arrive as STRINGS: coerce through `toFiniteNumber`
       // (#5619). A tie keeps the curated value and its spelling.
       if (ratchetUpKeys.has(key)
-        && (toFiniteNumber(derivedRecord[key]) ?? -Infinity) > (toFiniteNumber(value) ?? -Infinity)) continue;
+        && ((toFiniteNumber(derivedRecord[key]) ?? -Infinity) > (toFiniteNumber(value) ?? -Infinity)
+          || exceedsMeasuredTotal(key, value, derivedRecord))) continue;
       merged[key] = value;
     }
     // percent is recomputed over the counters actually written (#5619).
@@ -2774,9 +2791,12 @@ function completePhaseCore(
     ({ completed: newCompleted, total: derivedTotalPhases } = raiseToRecord(newCompleted, derivedTotalPhases, deps.phasesOnRecord));
     // #7455: a raise never lifts the count above the total; a stored one stays.
     // The total is the one the body shows (this write does not change that line),
-    // or the record's when it declares more.
+    // or the record's when it declares more. A shown total the recorded count
+    // already exceeds is stale and does not cap.
     const shownTotal = parseInt(stateExtractField(body, 'Total Phases') ?? '', 10);
-    const writtenTotal = shownTotal > 0 ? Math.max(shownTotal, deps.phasesOnRecord?.total ?? 0) : derivedTotalPhases ?? 0;
+    const writtenTotal = shownTotal > 0 && !(recordedCompleted > shownTotal)
+      ? Math.max(shownTotal, deps.phasesOnRecord?.total ?? 0)
+      : derivedTotalPhases ?? 0;
     if (writtenTotal > 0 && newCompleted > writtenTotal) newCompleted = Math.max(recordedCompleted || 0, writtenTotal);
     // #3057 B9: only mark 'Completed Phases' updated when the text actually
     // changed. `stateReplaceField` returns the full (re-)substituted content

@@ -73,6 +73,22 @@ export function collectOpenPhases(
   };
 }
 
+// #7455: the percent of a line: an optional bar, then the number before `%` (a decimal
+// comma counts). A version run such as `v1.2-` is not part of it. A match starts only at
+// the start of a number run and the bar holds no `[`, which keeps the read linear.
+const PERCENT_SEGMENT_RE = /(?<![-+.\d]|[\d,],)(?<kept>(?<=\p{L})(?:[\d.,]*[-+])+)?(?=[-+[]|\.?\d)(?:[-+.,\d]*\[[^[\]\r\n]*\][ \t]*)?[-+.,\d]*\d%/u;
+const PERCENT_NUMBER_RE = /(?:(?<![^ \t\]])-)?(?:(?<!\d)\d+(?:[.,]\d+)?|[.,]\d+)(?=%$)/;
+
+/** The span a progress bar replaces in `line`, and the percent it names; null without one. */
+export function findProgressPercent(line: string): { start: number; end: number; percent: number } | null {
+  const match = PERCENT_SEGMENT_RE.exec(line);
+  if (!match) return null;
+  const start = match.index + (match.groups?.['kept']?.length ?? 0);
+  const end = match.index + match[0].length;
+  const number = PERCENT_NUMBER_RE.exec(line.slice(start, end)) as RegExpExecArray;
+  return { start, end, percent: Number(number[0].replace(',', '.')) };
+}
+
 /** #7455: completed and declared phases as the frontmatter scan counts them. */
 export interface PhasesOnRecord {
   completed: number;

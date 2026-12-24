@@ -24,7 +24,7 @@
 import { locateRoadmapProgress, parseProgressPhaseCell } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
-const { isSentinelPhaseId } = phaseIdMod;
+const { isSentinelPhaseId, phaseNumberTokenSource } = phaseIdMod;
 // #5060: `phase-status.cjs` is a load-time leaf (no top-level requires), safe
 // to import here for the ROADMAP Status-cell reader.
 import { WIRE_STATUS, parseRoadmapStatusCell } from './phase-status.cjs';
@@ -71,14 +71,16 @@ function isCompleteRow(row: ProgressRows[number]): boolean {
   return parseRoadmapStatusCell(row['Status']) === WIRE_STATUS.COMPLETE;
 }
 
+/** A Progress-table cell that names a plan: a phase number, a dash, a plan number (`1-01`). */
+function planRowPattern(convention: string | null | undefined): RegExp {
+  return new RegExp(`^[^\\p{L}\\p{N}]*(?:Phase\\s+)?(?:${phaseNumberTokenSource(convention)})\\s*\\p{Pd}\\d`, 'iu');
+}
+
 /**
  * #7455: the ids of the phases the Progress table marks complete. A phase with
  * more than one row naming it (numbering restarted in a new milestone) is
  * complete only when all of them are; `keyOf` says which ids name the same phase.
  */
-/** A Progress-table cell that names a plan: a phase number, a hyphen, a plan number. */
-const PLAN_ROW_RE = /^[^\p{L}\p{N}]*(?:Phase\s+)?\d+[A-Z]?(?:\.\d+)*-\d/iu;
-
 export function completedRoadmapPhaseIds(
   roadmapContent: string,
   milestoneFilter: string | null | undefined,
@@ -89,11 +91,13 @@ export function completedRoadmapPhaseIds(
   if (!table) return [];
   // The rows that name a phase judge it; only a phase with none is judged by
   // the rows read by their leading number.
-  const named = phaseRows(rows, convention, false);
+  // A plan row (`1-01`) never decides about its phase, also where it reads as a name.
+  const planRow = planRowPattern(convention);
+  const isPhaseRow = ({ row }: { row: ProgressRows[number] }): boolean => !planRow.test(row['Phase'] ?? '');
+  const named = phaseRows(rows, convention, false).filter(isPhaseRow);
   const namedKeys = new Set(named.map(({ id }) => keyOf(id)));
-  // A plan row (`1-01`) never decides about its phase.
-  const judged = [...named, ...phaseRows(rows, convention)
-    .filter(({ row, id }) => !namedKeys.has(keyOf(id)) && !PLAN_ROW_RE.test(row['Phase'] ?? ''))];
+  const judged = [...named, ...phaseRows(rows, convention).filter(isPhaseRow)
+    .filter(({ id }) => !namedKeys.has(keyOf(id)))];
   const unfinished = new Set(judged.filter(({ row }) => !isCompleteRow(row)).map(({ id }) => keyOf(id)));
   return judged.filter(({ id }) => !unfinished.has(keyOf(id))).map(({ id }) => id);
 }
