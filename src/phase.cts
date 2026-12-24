@@ -154,7 +154,7 @@ import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from 
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
 import { transitionCore, isStatePastPhase } from './state-transition.cjs';
-import { raiseToRecord } from './state-document.cjs';
+import { countsToWrite } from './state-document.cjs';
 import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts } from './markdown-table.cjs';
 import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken } from './markdown-sectionizer.cjs';
 import { PathAcceptance, tryWithinRoot } from './security.cjs';
@@ -8686,10 +8686,10 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         const postCompletionRoadmapProgress = postCompletionProgressSource !== null
           ? deriveProgressFromRoadmapForIntent(postCompletionProgressSource, storedMilestone, resolvePhaseIdConvention(ctx))
           : null;
-        // #7455: the ROADMAP's count, raised to the phases on record.
+        // #7455: the phases on record, the same counts the body gets.
         const counted = postCompletionRoadmapProgress === null || postCompletionRoadmapProgress.completedPhases === null
           ? null
-          : raiseToRecord(postCompletionRoadmapProgress.completedPhases, postCompletionRoadmapProgress.totalPhases, onRecord);
+          : countsToWrite(postCompletionRoadmapProgress.completedPhases, postCompletionRoadmapProgress.totalPhases, onRecord);
         const authoritativeProgress: Record<string, number> | undefined = counted
           ? counted.total !== null && counted.total > 0
             ? { completed_phases: counted.completed, percent: clampPercentForIntent(counted.completed, counted.total) }

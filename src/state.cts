@@ -514,6 +514,8 @@ const _diskScanCache = new Map<string, {
   // #7455: what the walk saw of the open phases, for the composed percent.
   // Undefined when the counts are withheld. Never persisted.
   openPhases: OpenPhases | undefined;
+  // #7455: the completed count holds only phases this milestone declares.
+  declaredNamed: boolean;
 }>();
 
 /** The open-phase evidence of this invocation's disk scan, if one ran. */
@@ -533,7 +535,8 @@ function phasesOnRecord(content: string, ctx: ProjectContext): PhasesOnRecord | 
   const progress = built.progress as Record<string, unknown> | undefined;
   const completed = toFiniteNumber(progress?.completed_phases);
   const total = toFiniteNumber(progress?.total_phases);
-  return completed === null || total === null ? null : { completed, total };
+  const named = ctx.projectRoot !== undefined && _diskScanCache.get(ctx.projectRoot)?.declaredNamed === true;
+  return completed === null || total === null ? null : { completed, total, named };
 }
 
 // #6332: the cache is per invocation. The binary gets that for free from its
@@ -3396,11 +3399,13 @@ function countRoadmapPhaseHeadings(
   // analyze: phases.length > 0), so the two can scan different text. Omitted by a caller
   // that has only the window text.
   declarationSource?: { raw: string; scope: Scope; hasPhaseDirs: boolean },
-): number {
+): { count: number; keys: Set<string> | null } {
+  // #7455: `keys` names the counted phases, and is null when no heading declares one.
   // The heading reading of one text: the count, and whether any non-sentinel heading declared (#6785).
-  const scanHeadings = (text: string): { count: number; headingDeclared: boolean } => {
+  const scanHeadings = (text: string): { count: number; headingDeclared: boolean; keys: Set<string> } => {
     let count = 0;
     let headingDeclared = false;
+    const keys = new Set<string>();
     if (convention === 'bracket') {
       const introSrc = phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, true);
       const phaseHeadingPattern = new RegExp(`^${introSrc}([\\w][\\w.-]*)(?:\\s*\\([^)\\n]{0,200}\\))?\\s*:`, 'i');
@@ -3428,9 +3433,10 @@ function countRoadmapPhaseHeadings(
         // #1514: retired/folded phases are struck through in the ROADMAP;
         // exclude them from the denominator (they can never be completed).
         if (retiredPhaseNums.has(phaseKeyFromToken(token, directoryContext))) continue;
+        keys.add(phaseKeyFromToken(token, directoryContext));
         count++;
       }
-      return { count, headingDeclared };
+      return { count, headingDeclared, keys };
     }
     // LEGACY keeps its own sentinel rules (#3185 owns the read-path sentinel
     // predicate; sync deliberately preserves its prior behavior). #5880: the
@@ -3451,9 +3457,10 @@ function countRoadmapPhaseHeadings(
       if (!sentinel) headingDeclared = true;
       if (applyConventionTokenSentinelRules && sentinel) continue;
       if (retiredPhaseNums.has(phaseKeyFromToken(token, directoryContext))) continue;
+      keys.add(phaseKeyFromToken(token, directoryContext));
       count++;
     }
-    return { count, headingDeclared };
+    return { count, headingDeclared, keys };
   };
   const selected = declarationSource === undefined
     ? { result: scanHeadings(scope), content: scope }
@@ -3472,7 +3479,7 @@ function countRoadmapPhaseHeadings(
   // row never joins it and `state` agrees with `roadmap analyze`. The window's
   // detail headings can sit after the next milestone heading, which is why a
   // bullet- or table-declared milestone has no heading in its window.
-  if (selected.result.headingDeclared) return selected.result.count;
+  if (selected.result.headingDeclared) return { count: selected.result.count, keys: selected.result.keys };
   let declared = 0;
   const customIds = directoryContext?.phaseNaming === 'custom' && convention !== 'bracket';
   for (const { token, bracketId } of roadmapParserMod.scanMilestoneNonHeadingPhaseDecls(selected.content, convention, customIds)) {
@@ -3486,7 +3493,7 @@ function countRoadmapPhaseHeadings(
   // A window whose headings are all sentinels declares through its bullets; with
   // none of those either, the heading count keeps its legacy value (the sync
   // path still counts a sentinel-only window's headings).
-  return declared > 0 ? declared : selected.result.count;
+  return { count: declared > 0 ? declared : selected.result.count, keys: null };
 }
 
 /**
@@ -3832,9 +3839,10 @@ function buildStateFrontmatter(
           // extractRetiredPhaseNumbers). The shared helper composes its
           // fence-aware bracket strategy with #3185's canonical legacy
           // sentinel predicate for this read-path call.
-          const roadmapPhaseCount = roadmapScope !== null
+          const roadmapDeclared = roadmapScope !== null
             ? countRoadmapPhaseHeadings(roadmapScope, phaseConvention, retiredPhaseNums, true, directoryContext, roadmapDeclarationSource(roadmapRaw, roadmapScopeKind, phasesDir))
-            : 0;
+            : { count: 0, keys: null };
+          const roadmapPhaseCount = roadmapDeclared.count;
 
           cached = (() => {
             // #1761 read-path: mirror the cmdStateSync guard (#1794). When the
@@ -3971,13 +3979,14 @@ function buildStateFrontmatter(
             // #5165/#6920: the floor counts only the rows of the milestone STATE asserts, and
             // reads a `Milestone`-column table from the whole ROADMAP (milestoneProgressSource).
             const floorMilestone = assertedMilestoneVersion ?? storedMilestone;
-            const roadmapCompletedIds = roadmapRaw !== null && roadmapScope !== null && safeToUseRoadmapCount && !diskCountsWithheld
+            const floorApplies = roadmapRaw !== null && roadmapScope !== null && safeToUseRoadmapCount && !diskCountsWithheld;
+            const roadmapCompletedIds = floorApplies
               ? completedRoadmapPhaseIds(milestoneProgressSource(roadmapRaw, roadmapScope, floorMilestone), floorMilestone, phaseConvention)
               : [];
             const declaredPhases = safeToUseRoadmapCount ? Math.max(phaseDirs.length, roadmapPhaseCount) : phaseDirs.length;
             const evidence = collectOpenPhases(folders, roadmapCompletedIds
               .map((id) => phaseKeyFromToken(id, directoryContext))
-              .filter((key) => !retiredPhaseNums.has(key)));
+              .filter((key) => !retiredPhaseNums.has(key)), roadmapDeclared.keys);
             // #6279: the walk found no phase dir AND the asserted milestone's
             // phases sit in its `milestone complete` archive, so its plans
             // were moved, not deleted. Gated on that archive so a milestone
@@ -4005,6 +4014,7 @@ function buildStateFrontmatter(
               openPhases: diskCountsWithheld
                 ? { completed: 0, openFractions: [], phaseFolders: folders.length }
                 : evidence,
+              declaredNamed: floorApplies && roadmapDeclared.keys !== null,
             };
           })();
           _diskScanCache.set(cwd, cached);
@@ -7697,7 +7707,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   // pre-existing legacy sync behavior while #3185 remains the read-path owner.
   let syncTotalPhases: number | null = null;
   const roadmapPhaseCount = syncRoadmapScope !== null
-    ? countRoadmapPhaseHeadings(syncRoadmapScope, syncConvention, syncRetiredPhaseNums, syncConvention === 'bracket', directoryContext, roadmapDeclarationSource(syncRoadmapRaw, syncRoadmapScopeKind, phasesDir))
+    ? countRoadmapPhaseHeadings(syncRoadmapScope, syncConvention, syncRetiredPhaseNums, syncConvention === 'bracket', directoryContext, roadmapDeclarationSource(syncRoadmapRaw, syncRoadmapScopeKind, phasesDir)).count
     : 0;
   if (roadmapPhaseCount > 0) {
     syncTotalPhases = Math.max(entries.length, roadmapPhaseCount);

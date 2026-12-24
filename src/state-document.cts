@@ -48,13 +48,18 @@ export interface OpenPhases {
 /**
  * Join the scanned folders and the ROADMAP's completed phases, one phase at a
  * time: a phase is complete when either side says so. Both sides name a phase by
- * the same key. A complete phase gives no fraction.
+ * the same key. A complete phase gives no fraction. A ROADMAP key counts when
+ * the milestone declares it or has a folder for it, so a shipped milestone's row
+ * does not; `declaredKeys` is null when the declared phases cannot be named.
  */
 export function collectOpenPhases(
   folders: readonly { key: string; complete: boolean; fraction: number }[],
-  roadmapCompleteKeys: Iterable<string>
+  roadmapCompleteKeys: Iterable<string>,
+  declaredKeys: ReadonlySet<string> | null = null
 ): OpenPhases {
-  const completed = new Set(roadmapCompleteKeys);
+  const scanned = new Set(folders.map((f) => f.key));
+  const completed = new Set([...roadmapCompleteKeys]
+    .filter((key) => declaredKeys === null || declaredKeys.has(key) || scanned.has(key)));
   for (const f of folders) if (f.complete) completed.add(f.key);
   return {
     completed: completed.size,
@@ -67,6 +72,8 @@ export function collectOpenPhases(
 export interface PhasesOnRecord {
   completed: number;
   total: number;
+  /** The completed count holds only declared phases, so it replaces the table's. */
+  named: boolean;
 }
 
 /**
@@ -81,6 +88,15 @@ export function raiseToRecord(
 ): { completed: number; total: number | null } {
   if (!record || !(record.completed > completed)) return { completed, total };
   return { completed: record.completed, total: Math.max(total ?? 0, record.total) };
+}
+
+/** #7455: a record that names its phases replaces the table's counts; any other can only raise them. */
+export function countsToWrite(
+  completed: number,
+  total: number | null,
+  record: PhasesOnRecord | null | undefined
+): { completed: number; total: number | null } {
+  return record?.named ? { completed: record.completed, total: record.total } : raiseToRecord(completed, total, record);
 }
 
 interface ProgressRecord {

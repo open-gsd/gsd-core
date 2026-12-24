@@ -17,7 +17,7 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
-import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord } from './state-document.cjs';
+import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite } from './state-document.cjs';
 import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -926,16 +926,8 @@ function mergeResyncProgressRatchet(
       merged[key] = value;
     }
   }
-  keepStoredPlanTotal(merged, curatedRecord);
   recomputeMergedProgressPercent(merged, derivedRecord, curatedRecord, openPhases);
   return merged;
-}
-
-/** #4314: a scan that counted no plan files does not replace the stored project total. */
-function keepStoredPlanTotal(merged: Record<string, unknown>, curatedRecord: Record<string, unknown>): void {
-  if ((toFiniteNumber(merged.total_plans) ?? 0) === 0 && (toFiniteNumber(curatedRecord.total_plans) ?? 0) > 0) {
-    merged.total_plans = curatedRecord.total_plans;
-  }
 }
 
 /**
@@ -1047,7 +1039,6 @@ function restoreCuratedProgress(field: string, cls: FieldClassification, ctx: Pr
         && (toFiniteNumber(derivedRecord[key]) ?? -Infinity) > (toFiniteNumber(value) ?? -Infinity)) continue;
       merged[key] = value;
     }
-    keepStoredPlanTotal(merged, curatedRecord);
     // percent is recomputed over the counters actually written (#5619).
     recomputeMergedProgressPercent(merged, derivedRecord, curatedRecord, ctx.openPhases);
     next = merged;
@@ -2663,7 +2654,10 @@ function completePhaseCore(
     let derivedTotalPhases: number | null = null;
     const roadmapContent = deps.roadmapProvider ? deps.roadmapProvider() : null;
     if (roadmapContent) {
-      const derived = deriveProgressFromRoadmap(roadmapContent, currentMilestone, deps.phaseIdConvention);
+      const table = deriveProgressFromRoadmap(roadmapContent, currentMilestone, deps.phaseIdConvention);
+      // #7455: a table without a Milestone column also holds shipped rows.
+      const written = table.completedPhases === null ? null : countsToWrite(table.completedPhases, table.totalPhases, deps.phasesOnRecord);
+      const derived = written ? { ...table, completedPhases: written.completed, totalPhases: written.total } : table;
       // #4901: completed counters only ratchet up, like the frontmatter twin
       // (applyAuthoritativeProgressSubkeys, completedOnlyRaise). A derivation
       // that lands BELOW the recorded counter read a narrower scope than the
