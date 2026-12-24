@@ -244,6 +244,7 @@ import {
   readStateDecisions,
   readStateBlockers,
   isNothingWording,
+  blankBlockComments,
 } from './state-document.cjs';
 import type { StateEntryKind } from './state-document.cjs';
 import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode, maskFences } from './markdown-sectionizer.cjs';
@@ -6413,8 +6414,10 @@ function stripPlaceholderLines(body: string): string {
   const blank = (i: number): boolean => i < 0 || i >= end || lines[i].trim() === '';
   const answers = (i: number): boolean => !/yet[\s()_*.]*$/i.test(lines[i])
     && /[:?][*_]*$/.test(lines.slice(0, i).join('\n').trimEnd());
+  // What the readers see: a line inside a block comment is no placeholder.
+  const visible = blankBlockComments([...unfenced], new Map(tokenizeHeadings(body).map((h) => [h.line, h])));
   return lines
-    .filter((_, i) => !(i < end && isNothingWording(unfenced[i].trim()) && blank(i - 1) && blank(i + 1) && !answers(i)))
+    .filter((_, i) => !(i < end && isNothingWording(visible[i].trim()) && blank(i - 1) && blank(i + 1) && !answers(i)))
     .join('\n');
 }
 

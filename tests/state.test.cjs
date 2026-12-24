@@ -24614,8 +24614,9 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
     });
   });
 
-  describe('commands, executor, readers and validate share one heading rule and one wording list', () => {
-    const { readStateDecisions, readStateBlockers } = require('../gsd-core/bin/lib/state-document.cjs');
+  // `add-decision` and `add-blocker` keep their own older removal list until #7458.
+  describe('one heading rule for commands, executor, readers and validate; one wording list for readers and executor', () => {
+    const { readStateDecisions, readStateBlockers, isStateEntryHeading } = require('../gsd-core/bin/lib/state-document.cjs');
     const source = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'state.md'), 'utf-8');
     const body = source.slice(source.indexOf('```markdown')).split('\n```')[0];
     const HEAD = DOC.slice(0, DOC.indexOf('### Decisions'));
@@ -24627,10 +24628,19 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
       .map((m) => [m[2], m[1].length])
       .filter(([name]) => !Object.hasOwn(ENTRY_HEADINGS, name));
     assert.ok(others.length > 0 && body.includes('### Blockers/Concerns'), 'the template headings must be read');
+    // Two unrelated template headings go through the commands; the rule alone is asked about the rest.
+    const THROUGH_COMMANDS = ['Accumulated Context', 'Pending Todos'];
     const cases = [
       ...Object.keys(ENTRY_HEADINGS).flatMap((name) => [1, 2, 3, 4].map((level) => [name, level])),
-      ...others, ['Decision log', 2], ['Blockers and Concerns', 2],
+      ...others.filter(([name]) => THROUGH_COMMANDS.includes(name)), ['Decision log', 2], ['Blockers and Concerns', 2],
     ];
+    test('no other template heading is a decisions or blockers heading', () => {
+      for (const [name, level] of others.filter(([other]) => !THROUGH_COMMANDS.includes(other))) {
+        for (const kind of ['decisions', 'blockers']) {
+          assert.strictEqual(isStateEntryHeading(kind, { level, text: name, line: 1, offset: 0 }), false, `${kind}: ${name}`);
+        }
+      }
+    });
     const LISTS = [
       { kind: 'decisions', section: 'Decisions', entry: '- [Phase 5]: probe', argv: ['state', 'add-decision', '--phase', '5', '--summary', 'probe'] },
       { kind: 'blockers', section: 'Blockers', entry: '- probe', argv: ['state', 'add-blocker', '--text', 'probe'] },
@@ -24726,6 +24736,18 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
           const after = appendUnder(list, line);
           assert.ok(after.includes(`${line}\n${list.entry}\n`), after);
         }
+      });
+    }
+    for (const [name, text, expected] of [
+      ['a wording inside a block comment stays', '<!--\n\nNone\n\n-->', '<!--\n\nNone\n\n-->\n- y\n'],
+      // No `-->` follows, so the mark is text for the readers and the wording below it is a placeholder.
+      ['a wording below an unclosed comment mark goes', '<!--\n\nNone', '<!--\n- y\n'],
+    ]) {
+      test(name, () => {
+        fs.writeFileSync(statePath, DOC.replace('None yet.', text));
+        const result = appendTo('Blockers/Concerns', 'Blockers', '- y');
+        assert.strictEqual(result.ok, true, JSON.stringify(result));
+        assert.ok(read().includes(`### Blockers/Concerns\n\n${expected}`), read());
       });
     }
     for (const [wording, stays] of [['None.', true], ['N/A', true], ['No blockers', true], ['None yet.', false], ['No blockers yet', false]]) {

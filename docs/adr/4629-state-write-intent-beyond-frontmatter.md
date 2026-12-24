@@ -314,9 +314,13 @@ Reviews of #7456 added these rules to the same block.
   (`isNothingWording`, the readers' list). An append removes only those wordings, while readers also skip the
   template's description lines. A description paragraph or a comment stays, and so does a wording that answers
   a line ending in `:` or `?`, or one in a code fence. A wording ending in `yet` never answers: it is always a
-  placeholder. An append needs no prior when every other line that was there is still there, in order. Headings
-  are recognised by the readers' rule (`isStateEntryHeading`); a writer still ends a section at level 2 or 3,
-  as the commands do, until #7458.
+  placeholder. A wording inside a block comment is no placeholder, as for the readers (`blankBlockComments`).
+  An append needs no prior when every other line that was there is still there, in order. Headings follow the
+  shared rule `isStateEntryHeading`; readers also take `Decisions Made` at any level. A writer still ends a
+  section at level 2 or 3, as the commands do, until #7458. An append writes to the first heading of any alias
+  at level 2 or 3, while the assertion and `set-section` look for the exact name, so an intent that declares
+  another name than the file's heading is refused with nothing written; #7458 declares the heading found in
+  the file.
 - **Transitions.** `STATE_TRANSITION_POINTER_WRITES` says for every kind whether it is a pointer write and
   which phase it names. A transition that names a phase (`beginPhase`, `completePhase`, `plannedPhase`) needs
   a phase subject, and that phase; otherwise it is `subject_mismatch` before anything is applied, whatever

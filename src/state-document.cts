@@ -1139,7 +1139,7 @@ function isEntryPlaceholder(text: string): boolean {
  * holds the next `-->`. With a heading before that `-->`, or none at all, the
  * mark is text, and so is one inside a line. Linear.
  */
-function blankBlockComments(lines: string[], headings: ReadonlyMap<number, unknown>): string[] {
+export function blankBlockComments(lines: string[], headings: ReadonlyMap<number, unknown>): string[] {
   let close = 0;
   let heading = 0;
   for (let i = 0; i < lines.length; i++) {
