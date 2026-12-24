@@ -313,7 +313,11 @@ describe('#7265 CLI writers leave fenced examples as they are', () => {
     table(rowsOf(...ids.map((i) => [i, `P${i}`]))),
   ].join('\n');
   const phaseRows = (text) => text.slice(text.lastIndexOf('| Phase |')).split(/\r?\n/).filter((l) => /^\| \d/.test(l)).map((l) => l.split('|')[1].trim());
-  const fenceOf = (text) => text.slice(text.indexOf('```markdown'), text.indexOf('```', text.indexOf('```markdown') + 3));
+  // The write seam (`platformWriteSync`) can rewrite a CRLF document with LF, so line endings are folded before comparing.
+  const fenceOf = (text) => {
+    const lf = text.replace(/\r\n/g, '\n');
+    return lf.slice(lf.indexOf('```markdown'), lf.indexOf('```', lf.indexOf('```markdown') + 3));
+  };
 
   function write(content, command, eol) {
     const before = content.replace(/\n/g, eol);

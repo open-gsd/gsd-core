@@ -8496,7 +8496,8 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         writeProject(tmpDir, { roadmap: before }, { completeFirst: true });
         run('roadmap update-plan-progress 3');
         const after = fs.readFileSync(roadmapFile(), 'utf-8');
-        const block = (text) => text.slice(text.indexOf('```markdown'), text.lastIndexOf('```'));
+        // The write seam rewrites a CRLF document with LF, so line endings are folded before comparing.
+        const block = (text) => { const lf = text.replace(/\r\n/g, '\n'); return lf.slice(lf.indexOf('```markdown'), lf.lastIndexOf('```')); };
         assert.equal(block(after), block(before));
         assert.match(after, WRITTEN_ROW);
       });

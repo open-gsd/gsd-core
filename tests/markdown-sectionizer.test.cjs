@@ -2263,12 +2263,15 @@ describe('blankFencedCode', () => {
   });
 });
 
-// #7265: the progress-table writer edits around closed fences only.
-describe('maskFences closedOnly', () => {
-  test('masks a closed fence and leaves one that is never closed visible', () => {
-    const content = ['a', '```', 'in-fence', '```', '```', 'below'].join('\n');
-    const mask = maskFences(content, { closedOnly: true });
+// #7265: the Progress writers mask closed fences outside comments only.
+describe('maskFences blocks', () => {
+  const { closedFencesOutsideComments } = require('../gsd-core/bin/lib/markdown-table.cjs');
+
+  test('masks a closed fence and leaves one that is never closed, or opened in a comment, visible', () => {
+    const content = ['<!--', '```', '-->', 'kept', '```', 'in-fence', '```', '```', 'below'].join('\n');
+    const mask = maskFences(content, { blocks: closedFencesOutsideComments });
     assert.ok(!mask.masked.includes('in-fence'));
+    assert.ok(mask.masked.includes('kept'));
     assert.ok(mask.masked.endsWith('```\nbelow'));
     assert.equal(mask.restore(mask.masked), content);
   });
