@@ -8,14 +8,14 @@ value as `$TASK_FILE`. Otherwise the remaining, non-flag text of `$ARGUMENTS`
 IS the inline task list (a bulleted/numbered list, ≥2 items — the same
 grammar `parseTaskList` enforces).
 
-**Store the batch's modes (#6532).** Every `--resume` of this batch uses them, so pass the set the run uses to `create` (canonical order: `research`, then `validate`). A new shell call has neither variable: assign both, as Step 1 printed them, before this block, and run it in one call with the create block below:
+**Store the batch's modes and scope (#6532).** Every `--resume` of this batch uses them, so pass the set the run uses to `create` (canonical order: `research`, then `validate`). `create` puts the batch in the workstream of `GSD_WS`, or in the root when it is empty. A new shell call has none of the three variables: assign `RESEARCH_MODE`, `VALIDATE_MODE` and `GSD_WS`, as Step 1 printed them, before this block, and run it in one call with the create block below:
 ```bash
-case "${RESEARCH_MODE-}:${VALIDATE_MODE-}" in
-  true:true) QB_OPTIONS_JSON='{"modes":["research","validate"]}' ;;
-  true:false) QB_OPTIONS_JSON='{"modes":["research"]}' ;;
-  false:true) QB_OPTIONS_JSON='{"modes":["validate"]}' ;;
-  false:false) QB_OPTIONS_JSON='{"modes":[]}' ;;
-  *) echo "ERROR: RESEARCH_MODE and VALIDATE_MODE must be true or false, as Step 1 printed them. No batch was created: assign both and run this block again." >&2; exit 1 ;;
+case "${RESEARCH_MODE-}:${VALIDATE_MODE-}:${GSD_WS+set}" in
+  true:true:set) QB_OPTIONS_JSON='{"modes":["research","validate"]}' ;;
+  true:false:set) QB_OPTIONS_JSON='{"modes":["research"]}' ;;
+  false:true:set) QB_OPTIONS_JSON='{"modes":["validate"]}' ;;
+  false:false:set) QB_OPTIONS_JSON='{"modes":[]}' ;;
+  *) echo "ERROR: RESEARCH_MODE and VALIDATE_MODE must be true or false, and GSD_WS must be set (empty for the root), as Step 1 printed them. No batch was created: assign all three and run this block again." >&2; exit 1 ;;
 esac
 ```
 

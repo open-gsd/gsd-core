@@ -421,7 +421,7 @@ describe('#6532, real bash (the output of the shipped init block run by a shell)
     });
   }
 
-  for (const [label, args, shownWs] of [['a root run', '', 'GSD_WS='], ['a run with --ws foo', '--ws foo', "GSD_WS='--ws foo'"]]) {
+  for (const [label, args, shownWs] of [['a root run', '', "GSD_WS=''"], ['a run with --ws foo', '--ws foo', "GSD_WS='--ws foo'"]]) {
     test(`${label} prints GSD_WS as an assignment`, (t) => {
       const dir = createTempProject('gsd-6532-shown-ws-');
       t.after(() => cleanup(dir));
@@ -441,6 +441,7 @@ describe('#6532, real bash (the argument parsing of the shipped init block is th
     ['an item after the flags on their line', '--validate - add --ws support\n- second task', null],
     ['a quoted list', '--jobs 3 --validate "- add --ws support\n- second task"', null],
     ['a wrapped line of an item', '- first task\n  with the --ws support flag\n- second task', null],
+    ['a wrapped line of an item that starts with --ws', '- first task\n  --ws support is its flag\n- second task', null],
     ['the flag before a list that names another', '--ws foo --validate\n- add --ws support\n- second task', 'foo'],
     ['the flag before a quoted list', '--ws foo "- add --ws support\n- second task"', 'foo'],
     ['the flag on a line after the list', '- add --ws support\n- second task\n--ws foo', 'foo'],

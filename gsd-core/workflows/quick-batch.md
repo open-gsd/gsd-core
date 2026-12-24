@@ -55,15 +55,19 @@ if [[ "$QB_PARSE_JSON" == @file:* ]]; then QB_PARSE_JSON=$(cat "${QB_PARSE_JSON#
 
 Parse `$QB_PARSE_JSON` for `jobs` (`"auto"` or an integer), `validate` (bool), `research` (bool), `resume` (batch id or null). Store as `$JOBS`, `$VALIDATE_MODE`, `$RESEARCH_MODE`, `$RESUME_BATCH_ID` (empty for null). A new shell call has none of them, so assign the last three before the init block, which stops without them. These two mode variables are the invocation's flags only; the init block below replaces them with the modes the run uses (#6532).
 
-Extract the raw task-list text / `--file <path>` from the `<arguments>` block (everything that is not `--jobs <v>`, `--validate`, `--research`, `--resume <id>`, or `--file <path>`'s own flag pair).
+Extract the raw task-list text / `--file <path>` from the `<arguments>` block (everything that is not `--jobs <v>`, `--validate`, `--research`, `--resume <id>`, `--ws <name>`, or `--file <path>`'s own flag pair).
 
-Init loads the batch first on a resume (#6532): its section manifest and `modes` come from the modes `quick-batch create` stored in `BATCH.json`, and a resume whose mode flags differ from them is refused. A batch created before #6532 has no stored modes and keeps the flags. The block sets `$VALIDATE_MODE` and `$RESEARCH_MODE` from init's `modes`, never from the flags. Init and every `quick-batch create`/`resume`/`update`/`complete` call in the steps get the same `--ws`, so a workstream's batch is read where it was created:
+Init loads the batch first on a resume (#6532): its section manifest and `modes` come from the modes `quick-batch create` stored in `BATCH.json`, and a resume whose mode flags differ from them is refused. A batch created before #6532 has no stored modes and keeps the flags. The block sets `$VALIDATE_MODE` and `$RESEARCH_MODE` from init's `modes`, never from the flags. Init and every `quick-batch create`/`resume`/`update`/`complete` call in the steps get the same `--ws`, so a workstream's batch is read where it was created. `--ws` counts only as a flag: before the task list, or on a line after it that starts with `--`, unindented. The `awk` drops the list, so an item that mentions `--ws` picks no workstream:
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_ARGS=$(printf '%s\n' "$GSD_ARGS" | awk '
+  list && !/^--/ { next }
+  match($0, /(^|[ \t"\047])([-*]|[0-9]+[.)])[ \t]/) { list = 1; $0 = substr($0, 1, RSTART - 1) }
+  { print " " $0 }')
 case "${VALIDATE_MODE-}:${RESEARCH_MODE-}:${RESUME_BATCH_ID+set}" in
   true:true:set|true:false:set|false:true:set|false:false:set) ;;
   *) echo "ERROR: assign VALIDATE_MODE and RESEARCH_MODE (true or false) and RESUME_BATCH_ID (empty for a new batch) from parse-args' result, then run this block again." >&2; exit 1 ;;
@@ -78,7 +82,7 @@ VALIDATE_MODE=false; RESEARCH_MODE=false
 for QB_MODE in $(printf '%s' "$QB_MODES"); do
   case "$QB_MODE" in validate) VALIDATE_MODE=true ;; research) RESEARCH_MODE=true ;; esac
 done
-printf 'VALIDATE_MODE=%s\nRESEARCH_MODE=%s\n' "$VALIDATE_MODE" "$RESEARCH_MODE"
+printf "VALIDATE_MODE=%s\nRESEARCH_MODE=%s\nGSD_WS='%s'\n" "$VALIDATE_MODE" "$RESEARCH_MODE" "$GSD_WS"
 AGENT_SKILLS_PLANNER=$(gsd_run query agent-skills gsd-planner ${GSD_WS:+--ws=${GSD_WS##* }})
 AGENT_SKILLS_EXECUTOR=$(gsd_run query agent-skills gsd-executor ${GSD_WS:+--ws=${GSD_WS##* }})
 AGENT_SKILLS_CHECKER=$(gsd_run query agent-skills gsd-plan-checker ${GSD_WS:+--ws=${GSD_WS##* }})
@@ -86,9 +90,9 @@ AGENT_SKILLS_VERIFIER=$(gsd_run query agent-skills gsd-verifier ${GSD_WS:+--ws=$
 AGENT_SKILLS_RESEARCHER=$(gsd_run query agent-skills gsd-phase-researcher ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
-The two printed values are the run's modes; every later step uses them, not the flags.
+The three printed values are the run's modes and its workstream flag (empty for the root); every later step uses them, not the flags. A new shell call has none of them: assign all three, as printed, before any later block that reads them.
 
-**If the block exits non-zero:** when it says to assign a variable, do that and run it again. Otherwise print the CLI's error verbatim and STOP — the resume named an unknown or corrupt batch, one of another workstream, or mode flags that differ from the modes the batch was created with (the error says which). Do not dispatch anything. Init output with no `modes` array (not JSON, or an older `gsd-tools`) stops the block too.
+**If the block exits non-zero:** when it says to assign a variable, do that and run it again. Otherwise print the CLI's error verbatim and STOP — the resume named an unknown or corrupt batch, one of another workstream, or mode flags that differ from the modes the batch was created with, or `--ws` named no existing workstream (the error says which). Do not dispatch anything. Init output with no `modes` array (not JSON, or an older `gsd-tools`) stops the block too.
 
 Parse `$INIT` for: `planner_model`, `executor_model`, `checker_model`, `verifier_model`, `researcher_model`, `commit_docs`, `quick_dir`, `quick_batches_dir`, `roadmap_exists`, `planning_exists`.
 

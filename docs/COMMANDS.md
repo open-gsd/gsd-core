@@ -1110,6 +1110,7 @@ Batch several `/gsd-quick`-shaped tasks together — one coordinator plans, disp
 | `--validate` | Per-item plan-checker loop (max 2 iterations) + post-merge verification |
 | `--research` | Per-item researcher dispatched before planning |
 | `--resume <batch-id>` | Skip task-list parsing and batch creation; dispatch only the batch's still-eligible items. The batch keeps the `--validate`/`--research` modes it was created with: a resume with no mode flags uses them, and a resume with any other set of mode flags is refused |
+| `--ws <name>` | Scope the run to an existing workstream: its batch, item directories and STATE.md rows live there. Give it before the task list; `--ws` in the text of a task is not a flag. A resume needs the same `--ws` |
 
 **Not supported in v1:** `--discuss` and `--full` are rejected with a usage error before any dispatch — run `/gsd-quick --discuss`/`--full` per item instead.
 

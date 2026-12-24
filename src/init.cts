@@ -1822,6 +1822,16 @@ function cmdInitQuickBatch(
   options: Record<string, unknown> = {},
 ): void {
   requireProjectContext(ctx, 'cmdInitQuickBatch');
+  // Every write of a batch run goes to its workstream's directory, so a name that is none would create it.
+  const workstream = resolveEnvWorkstream();
+  if (workstream !== null && !fs.existsSync(planningDir(ctx))) {
+    const available = listAvailableWorkstreams(ctx, planningDir(ctx, null));
+    error(
+      `workstream ${workstream} does not exist (available: ${available.join(', ') || 'none'})`,
+      ERROR_REASON.USAGE,
+      { available_workstreams: available },
+    );
+  }
   const config = loadConfig(ctx);
 
   const result: Record<string, unknown> = {
