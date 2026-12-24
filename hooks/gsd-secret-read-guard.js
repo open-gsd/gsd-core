@@ -48,7 +48,7 @@
 // Bash analysis is a two-pass token scan, not a shell:
 //   pass 1 tokenizes with quote state (dollar-quoting included, below),
 //   comments, redirect operators (with fd digits and `>&N` dups),
-//   separators (recording the operator text), `$( )` /
+//   separators (recording the operator text), `$( )` / `${ cmd; }` (#5518) /
 //   backtick / `<( )` / `>( )` spans (recursed as nested commands, depth ≤ 3),
 //   and heredocs (one token per body, carrying its `<<` segment). A heredoc
 //   body is only ever run as a script when its segment's command is a shell
@@ -82,10 +82,10 @@
 //   segment's names as the sub-command's read operands, as `xargs cat <<< .env` does a here-string's words.
 //
 // Dollar-quoting (#5255): a command holding `$'…'` or `$"…"`, a run of `$`
-// before `{` or `(`, or a quote and zsh's arithmetic (`((`, `$[`), is scanned under
-// bash's, zsh's and dash's reading of it, then the scan as it was before
-// #5255, and denied on any; a `$'…'` word with
-// no value to check is denied as `ansi-c-unterminated` / `ansi-c-undecodable`.
+// before `{` or `(`, a quote and zsh's arithmetic (`((`, `$[`), or a heredoc tag
+// with a quote inside its `${…}`, is scanned under bash's, zsh's and dash's reading
+// of it, then the scan as it was before #5255, and denied on any; a `$'…'` word with no
+// value to check is denied as `ansi-c-unterminated` / `ansi-c-undecodable`.
 // The readings, and what they do not reach, are in "Bash command scan —
 // dollar-quoting" below.
 //
@@ -171,25 +171,18 @@
 //   expansion) is denied as the unquoted one; a word with no whitespace of its
 //   own and more than 12 optional defaults (or past 2 MB of variants) is denied
 //   outright, one with whitespace (a script, a sentence) gets each default on
-//   its own, all and none past that; a heredoc tag whose `${…}` holds a quoted `}`, which only
-//   the bash and zsh readings read and only with a trigger
-//   (`: <<${x#'}'}<newline>${x#'}'}<newline>cat .env`); some arithmetic the
-//   scan reads differently from the shell, given here by example with the
-//   shells that run each, not as a whole class:
-//   `if((' $(cat .env >&2) '));then :;fi` (bash),
-//   `{((' $(cat .env >&2) '));}` (bash, zsh),
-//   `echo $[ \[ ' $(cat .env >&2) ' ]` (bash, zsh),
-//   `echo $[ \] ' $(cat .env >&2) ' ]` (bash, zsh),
-//   `(( \( ' $(cat .env >&2) ' ))` (bash) and
-//   `(( \) ' $(cat .env >&2) ' ))` (bash, zsh). #5523's readings scan with the plain
-//   reading alone, so a command that needs one of them and #5255's
-//   reading of a `$'…'` span at once is not reached: `zsh -c $'{cat .env}'`
-//   (zsh) and `\r#;cat $'\''; cat .env #'` (bash). The tests
-//   pin each as allowed, and #6132 tracks them with the further
-//   shapes found while closing #5255. The promise is "no looser than
-//   the retired rules on plain commands, without arming the compound-`cd`
-//   prompt". Writes to secret files are out of scope (Write/Edit were never
-//   gated). Commands over 1 MiB are denied outright (`command-too-large`)
+//   its own, all and none past that. #5523's readings scan with the plain
+//   reading alone, so a command that needs one of them and #5255's reading of a
+//   `$'…'` span at once is not reached: `zsh -c $'{cat .env}'` (zsh) and
+//   `\r#;cat $'\''; cat .env #'` (bash). The tests pin each as allowed. Nor is
+//   a lone `'` after an escaped bracket in zsh's `$[ \[ ' … ]` (#6132), a
+//   quoted substitution after an escaped paren or bracket in arithmetic inside
+//   an unquoted `${x:-…}`, or what bash 3.2 runs after arithmetic that leaves a
+//   `${` open in `((…))` or a `$(` open in `$[ ]` (`(( ${x ))`, `: $[${$(]`).
+//   The promise is "no looser than the retired rules on plain commands, without
+//   arming the compound-`cd` prompt". Writes to secret files are out of scope
+//   (Write/Edit were never gated).
+//   Commands over 1 MiB are denied outright (`command-too-large`)
 //   rather than scanned partially or waved through, and so is a command
 //   whose scan overflows the stack or needs more than eight times that much
 //   work (`command-too-complex`), and one with an `env -S` string nested
@@ -1783,11 +1776,30 @@ function pushSubshellReading(nested, str, paren, e, reading) {
 }
 
 function readParenClose(str, i, ctx) {
+  if (ctx.funsubs !== undefined && ctx.funsubs.has(i)) return readFunsubClose(str, i, ctx);
   descend(ctx);
   // `$((` / `<((`: this reader finds the close by counting parens alone, whether
   // the text turns out to be arithmetic or a subshell.
   const at = str[i] === '(' ? findPlainParenClose(str, i, false, ctx) : scanCommandParenClose(str, i, ctx);
   ctx.depth--;
+  return at;
+}
+
+// The `}` ending the function substitution whose command starts at `i`, kept in ctx.funsubs (funsubsAsSubstitutions). When
+// no `}` stands at a command's start, the first that ends a `${…}`: ksh93 runs `${ cat .env }`.
+function readFunsubClose(str, i, ctx) {
+  const known = ctx.funsubs.get(i);
+  if (known !== -1) return known;
+  descend(ctx);
+  spanStep(ctx.orphans.length);
+  const orphans = [...ctx.orphans];
+  let at = scanCommandParenClose(str, i, ctx, true);
+  if (at === -1) {
+    ctx.orphans = orphans;
+    at = findBraceClose(str, i, ctx);
+  }
+  ctx.depth--;
+  ctx.funsubs.set(i, at);
   return at;
 }
 
@@ -2159,7 +2171,9 @@ function ansiCTagWord(str, i, shell) {
 // list (a comment, an array literal, arithmetic, an extended-glob group,
 // `[[ ]]`) is passed over without reading keywords in it: a phantom `case`
 // there would swallow the real `)` and hide what follows.
-function scanCommandParenClose(str, i, ctx) {
+// With `toBrace` the span is bash 5.3's `${ cmd; }` (#5518): it ends at the first `}` where a command can start that closes
+// no group, and -1 is returned when none does.
+function scanCommandParenClose(str, i, ctx, toBrace = false) {
   let depth = 1;
   // Heredocs this span's own commands opened. Their bodies start at this
   // span's next newline; a span nested here never reads them, and any still
@@ -2167,6 +2181,7 @@ function scanCommandParenClose(str, i, ctx) {
   const heredocTags = [];
   const frames = [];
   const close = (at) => {
+    if (toBrace && str[at] !== '}') return -1;
     for (const tag of heredocTags) ctx.orphans.push(tag);
     return at;
   };
@@ -2249,6 +2264,7 @@ function scanCommandParenClose(str, i, ctx) {
   while (i < str.length) {
     spanStep(1);
     const ch = str[i];
+    if (toBrace && ch === '}' && word === null && depth === 1 && braces === 0 && !cond && !frames.length && reservedOk('}')) return close(i);
     // bash deletes a backslash-newline before it reads a token, so it is no
     // word and leaves the word around it whole.
     if (ch === '\\' && str[i + 1] === '\n') { i += 2; continue; }
@@ -2411,7 +2427,7 @@ function scanCommandParenClose(str, i, ctx) {
         // it; otherwise its appends are dropped and the text is read again.
         const orphans = ctx.orphans;
         const waiting = orphans.length;
-        const probe = { orphans, depth: ctx.depth, reading: ctx.reading };
+        const probe = { orphans, depth: ctx.depth, reading: ctx.reading, funsubs: ctx.funsubs };
         const budget = probeBudget;
         probeBudget = 0; // none inside this one: each would re-read its text
         const e = findPlainParenClose(str, next + 1, false, probe);
@@ -3261,12 +3277,76 @@ function braceSequenceValues({ letters, quote, from, to, by, width, count }) {
   return values;
 }
 
+// #5518: bash 5.3 runs the command of `${ cmd; }` and `${| cmd; }` in the current shell, as ksh93 does the first.
+// The scans run once more with `funsubs` set when one met such an opener (funsubSeen), and tokenize then reads each as the
+// `$( )` it is to this guard. The scans before that read the text as they always did, so nothing they deny is allowed.
+// One in an unquoted `${x:-…}` is not read, as a `$( )` there is not.
+const FUNSUB_RE = /\$(?:\\\n)*\{(?:\\\n)*[ \t\n|]/;
+const FUNSUB_OPENER_RE = /\$(?:\\\n)*\{((?:\\\n)*)[ \t\n|]/g;
+let funsubs = null; // while that scan runs, the texts already rewritten, as commands and as heredoc bodies
+let funsubSeen = false;
+
+// `str` with each function substitution written as `$( )`. The walk reads a copy with every opener written `$(`, and only
+// those its readers step into, so none in a comment, a quote or a quoted heredoc's body, are written so in the result. In
+// a heredoc body quotes are text, and `\${ ` counts too: a shell that is fed the body runs it.
+function funsubsAsSubstitutions(str, isBody) {
+  const done = isBody ? funsubs.bodies : funsubs.commands;
+  let out = done.get(str);
+  if (out !== undefined) return out;
+  const marked = str.split('');
+  const ctx = { orphans: [], depth: 0, reading: 'bash', funsubs: new Map() };
+  for (const m of str.matchAll(FUNSUB_OPENER_RE)) {
+    let run = m.index;
+    let odd = true; // `$$` is the PID, so it opens none, also with a backslash-newline between the two
+    for (let k = run; ;) {
+      if (continuationBefore(str, k)) k -= 2;
+      else if (str[k - 1] === '$') { run = --k; odd = !odd; } else break;
+    }
+    if (escapedAt(str, run) ? odd && !isBody : !odd) continue;
+    const last = m.index + m[0].length - 1;
+    const brace = last - m[1].length - 1;
+    // A backslash-newline after the `$` goes in front of it here: the readers know `$(` only as two characters in a row.
+    for (let i = m.index; i < brace - 1; i++) marked[i] = str[i + 1];
+    marked[brace - 1] = '$';
+    marked[brace] = '(';
+    if (str[last] === '|') marked[last] = ' ';
+    ctx.funsubs.set(brace + 1, -1);
+  }
+  const text = marked.join('');
+  for (let i = 0; i < text.length;) i = (isBody ? bodyStep : scanCommandParenClose)(text, i, ctx) + 1;
+  out = str.split('');
+  for (const [start, close] of ctx.funsubs) {
+    if (close === -1) continue;
+    const bar = afterContinuations(str, start);
+    out[start - 1] = '(';
+    if (str[bar] === '|') out[bar] = ' ';
+    if (close < str.length) out[close] = ')'; // an unclosed one is read to the end, as an unclosed `$(` is
+  }
+  out = out.join('');
+  done.set(str, out);
+  return out;
+}
+
+// The last character of what starts at `i` in a heredoc body: a substitution, a backquote span, an escape or itself.
+function bodyStep(text, i, ctx) {
+  spanStep(1);
+  const paren = dollarParenAt(text, i, 'bash');
+  if (paren !== -1) return readParenClose(text, paren + 1, ctx);
+  if (text[i] !== '`') return text[i] === '\\' && text[i + 1] !== '$' ? i + 1 : i;
+  const end = backtickEnd(text, i + 1);
+  return end === -1 ? text.length : end;
+}
+
 // Tokens: { kind: 'word'|'op'|'sep', text, quoted: 'none'|'single'|'double', seg }.
 // `op` tokens carry `read` (an input redirect) and `dup` (`>&N`, consumes no
 // target). Nested command strings are collected separately. `unreadable` is
 // `{ code, text }` for the first `$'…'` word of the ANSI-C reading that has
 // no value to check — it never closes, or it does not decode — else null.
 function tokenize(str, reading) {
+  if (FUNSUB_RE.test(str)) {
+    funsubSeen = true;
+    if (funsubs !== null) str = funsubsAsSubstitutions(str, false);
+  }
   const tokens = [];
   const nested = [];
   // #6584: the text of a substitution is read by the span's shell, bash 5's prefix rule included.
@@ -3304,10 +3384,15 @@ function tokenize(str, reading) {
   // `time` and 2 after `time -p`; `closes` holds the `)` closing each `((`'s
   // inner paren (dparenClose); `subscriptsOpen` turns false at an unclosed
   // subscript, which ends bash's parse; `close` is scratch for the subscript
-  // just read.
+  // just read. The rest belong to collectArithmetic and queueDashRest (#6132).
   const further = {
     afterTime: 0,
     closes: new Map(),
+    arithmeticTo: 0,
+    lastQuote: null,
+    bracketsOpen: true,
+    restQueued: false,
+    dashQueued: false,
     subscriptsOpen: true,
     close: -1,
   };
@@ -3467,7 +3552,8 @@ function tokenize(str, reading) {
     for (const b of r.bodies) {
       tokens.push({ kind: 'heredoc', text: b.body, quoted: b.quoted, seg: b.seg });
       if (!b.quoted) {
-        if (shellSpans || heredocLinesJoined) collectShellSpans(b.body, nested); else collectSubstitutions(b.body, nested, reading); // bash expands $( ) here
+        const body = funsubs === null ? b.body : funsubsAsSubstitutions(b.body, true);
+        if (shellSpans || heredocLinesJoined) collectShellSpans(body, nested); else collectSubstitutions(body, nested, reading); // bash expands $( ) here
         orphanHeredocs = [];
       }
     }
@@ -3594,6 +3680,7 @@ function tokenize(str, reading) {
         continue;
       }
     }
+    if (ch === '$' && (!reading || reading === 'bash')) collectArithmetic(str, i, nested, further);
 
     if (ch === "'") {
       hasWord = true;
@@ -3611,6 +3698,7 @@ function tokenize(str, reading) {
       i++;
       while (i < str.length && str[i] !== '"') {
         if (str[i] === '$' && str[i + 1] !== '"') dollarDq = true;
+        if (!reading && expectTag === null && str[i] === '$') queueDashRest(str, i, nested, further);
         const el = dqElement(str, i, reading, expectTag !== null, nested, true);
         buf += el.text;
         i = el.next;
@@ -3880,6 +3968,7 @@ function tokenize(str, reading) {
       }
     }
     if (ch === '(' || ch === ')') {
+      if (ch === '(' && (!reading || reading === 'bash')) collectArithmetic(str, i, nested, further);
       sep(ch);
       i++;
       // `((` opens arithmetic, where bash reads no assignment, when a `))`
@@ -3977,6 +4066,59 @@ function arithmeticEnd(str, i, dparen) {
   if (str[i] !== '(' || str[j] !== '(') return 0;
   const close = dparenCloseFor(str, j + 1, dparen);
   return str[afterContinuations(str, close + 1)] === ')' ? close : 0;
+}
+
+// #6132: the shell expands the text of `((…))` and `$[…]` as it does "…", so a `'` there hides no `$( )` or backtick, where
+// tokenize, which reads it as words, skips a quoted one. Collects them from the arithmetic opening at `i`, over the span bash
+// gives it. bash ends `$[` at its own `]` even when a `${` inside is still open, where tokenize reads that `${` on: the text
+// after the `]` is then queued as well, once a call. An unclosed `$[` ends bash's parse, so none is looked for after one.
+// A `$` before the `$[` does not matter: after an escaped one or `$$` bash opens it, and zsh after any run.
+function collectArithmetic(str, i, nested, further) {
+  const open = afterContinuations(str, i + 1);
+  if (str[i] === '(') {
+    if (str[open] !== '(' || i < further.arithmeticTo) return; // the span around it was collected whole
+    if (further.lastQuote === null) further.lastQuote = str.lastIndexOf("'");
+    if (further.lastQuote < i) return; // no `'` for the span to hold, so no walk
+    const close = arithmeticEnd(str, i, further);
+    if (close <= 0) return;
+    further.arithmeticTo = close;
+    collectQuotedSubstitutions(str.slice(open + 1, close), nested);
+    return;
+  }
+  if (str[open] !== '[' || !further.bracketsOpen) return;
+  const close = subscriptClose(str, open, true);
+  chargeReader((close === -1 ? str.length : close) - i);
+  if (close === -1) {
+    further.bracketsOpen = false;
+    return;
+  }
+  const inner = str.slice(open + 1, close);
+  collectQuotedSubstitutions(inner, nested);
+  if (!further.restQueued && inner.lastIndexOf('${') > inner.lastIndexOf('}')) {
+    further.restQueued = true;
+    nested.push(str.slice(close + 1));
+  }
+}
+
+// The substitutions of arithmetic text that holds a `'`; without one tokenize finds them itself.
+function collectQuotedSubstitutions(text, nested) {
+  if (!text.includes("'")) return;
+  chargeReader(text.length);
+  collectSubstitutions(text, nested, 'bash');
+}
+
+// #6132: inside "…" dash takes the character after the name (`${x"…` or `${x:"…`) as an operator, a `"` included, and goes on to the `}`,
+// so `"${x"+}"` is one word. The expansion fails, but only in its own subshell: `echo "${x"+}"|cat .env` runs the read. Every
+// other shell refuses the text. Queues what follows that `}`, still inside the "…", once a call.
+const DASH_QUOTE_OPERATOR_RE = /\$\{(?:[A-Za-z_]\w*|\d+|[@*#?$!-])?:?"/y;
+function queueDashRest(str, i, nested, further) {
+  DASH_QUOTE_OPERATOR_RE.lastIndex = i;
+  if (further.dashQueued || !DASH_QUOTE_OPERATOR_RE.test(str)) return;
+  further.dashQueued = true;
+  const start = DASH_QUOTE_OPERATOR_RE.lastIndex;
+  if (!str.includes('}', start)) return; // the reader below recurses once per `"${`: a long run with no `}` spends the budget
+  const close = ansiCBraceClose(str, start, 'dash', null, true);
+  if (close !== -1) nested.push(`"${str.slice(close + 1)}`);
 }
 
 // Whether a word is a named fd to bash: `{name}`, or `{name[sub]}` with a
@@ -4161,7 +4303,8 @@ function ansiCQuoteClose(str, k) {
 // (`a[x y]=1 cmd` is one word to bash), or -1 when none does, which bash
 // reports as an unexpected end of input. Quotes (`$'…'` included), a
 // backslash, `$(…)`, `${…}` and backquotes hide a `]`; a nested `[` takes its own.
-function subscriptClose(str, i) {
+// For a `$[…]` (`inArithmetic`) a `${` hides nothing: bash ends it at its own `]` (#6132).
+function subscriptClose(str, i, inArithmetic) {
   let depth = 0;
   for (let k = i; k < str.length; k++) {
     const c = str[k];
@@ -4183,7 +4326,7 @@ function subscriptClose(str, i) {
     } else if (str[o] === '(') {
       k = findParenClose(str, o + 1);
       if (k >= str.length) return -1;
-    } else if (str[o] === '{') {
+    } else if (str[o] === '{' && !inArithmetic) {
       k = braceClose(str, o + 1);
       if (k === -1) return -1;
     } else if (c === '[') {
@@ -6898,13 +7041,11 @@ function underGnuEnvDash(read) {
     envDashAfterEnd = false;
   }
 }
-function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS) {
+function readFurther(command) {
   // Each pair is [namedFdBeforeAmp, subscriptJoins]. The loop runs them read as written, then again with
   // dollarRunsBlind once a pass met a run of `$` whose reading a `\$` or an even count changes
   // (dollarRunChoiceSeen); its first line skips a pair whose condition no earlier pass met.
   const passes = [[false, false], [false, true], [true, false], [true, true]];
-  setCommandBudget(budget, separatorBudget);
-  furtherThrew = false;
   budgetHeld = true;
   envSReading = ENV_S_READINGS[0];
   exemption.bashReadOnly = null;
@@ -6968,6 +7109,21 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
     namedFdBeforeAmp = false;
     dollarRunsBlind = false;
     envSReading = ENV_S_READINGS[1];
+  }
+}
+
+// readFurther, then once more with bash 5.3's function substitutions read, as scanBashReadings does (#5518).
+function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS) {
+  setCommandBudget(budget, separatorBudget);
+  furtherThrew = false;
+  funsubSeen = false;
+  const hit = readFurther(command);
+  if (hit !== null || !funsubSeen) return hit;
+  funsubs = { commands: new Map(), bodies: new Map() };
+  try {
+    return readFurther(command);
+  } finally {
+    funsubs = null;
   }
 }
 
@@ -7246,12 +7402,29 @@ function scanEachWay(command, depth) {
   return scanCommand(command, depth, false) || unreadable;
 }
 
+// #6132: a heredoc tag with a quote or a backslash inside a `${…}` of its own, which can hide a `}` (`<<${x#'}'}`): bash and
+// zsh read the tag to its real end, the plain reading to the first `}`. A here-string (`<<<`) has no tag.
+function tagBraceQuoted(text) {
+  const tags = /(?<!<)<<(?!<)-?[ \t]*/g;
+  while (tags.exec(text) !== null) {
+    let k = tags.lastIndex;
+    for (let depth = 0; k < text.length && (depth > 0 || !/[\s;&|<>()]/.test(text[k])); k++) {
+      if (text[k] === '$' && text[k + 1] === '{') { depth++; k++; }
+      else if (depth > 0 && text[k] === '}') depth--;
+      else if (depth > 0 && /['"\\]/.test(text[k])) return true;
+    }
+    tags.lastIndex = k;
+  }
+  return false;
+}
+
 // Whether `command` holds a form the readings are for (findSecretRead).
 function readsEachWay(command) {
   const joined = command.includes('\\\n') ? command.replace(/\\\n/g, '') : command;
   return joined.includes("$'") || joined.includes('$"') || joined.includes('$${') || joined.includes('$$(')
     // zsh's arithmetic holding a quote (zshMathEnd): `$[`, `$((` and `((`.
-    || ((joined.includes('"') || joined.includes("'")) && (joined.includes('((') || joined.includes('$[')));
+    || ((joined.includes('"') || joined.includes("'")) && (joined.includes('((') || joined.includes('$[')))
+    || tagBraceQuoted(joined);
 }
 
 // A Bash block for a read of the secret file `text` names.
@@ -9968,7 +10141,7 @@ function normalizeKimiPayload(data) {
 }
 
 // The Bash path's scans of `command`: one pass per reading of ENV_S_READINGS, in
-// its order (#5514), all on the one budget set here for the command, so the
+// its order (#5514), all on the one budget scanBashReadings sets for the command, so the
 // readings together do no more work than one scan may. Returns the block the
 // hook emits (null when none) and whether a scan threw. A read or a launch a pass
 // finds is returned before the next reading runs, so nothing a later reading does
@@ -9982,8 +10155,7 @@ function normalizeKimiPayload(data) {
 // after it still run, and the command gets the crash verdict only when nothing
 // denies it (main). Tests call it in process with a small budget, and can pass the
 // spawn check (`spawnCheck`): no command is known that overflows it alone.
-function scanBashReadings(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS, spawnCheck = scanDebuggerSpawn) {
-  setCommandBudget(budget, separatorBudget);
+function readBashReadings(command, spawnCheck) {
   splitSeen = false;
   splitTooDeep = false;
   let threw = false;
@@ -10021,6 +10193,22 @@ function scanBashReadings(command, budget = MAX_SCAN_CHARACTERS, separatorBudget
     return { block: held, threw };
   } finally {
     envSReading = ENV_S_READINGS[1];
+  }
+}
+
+// readBashReadings, then once more with bash 5.3's function substitutions read when it met one and found nothing (#5518),
+// on what is left of the same budget.
+function scanBashReadings(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS, spawnCheck = scanDebuggerSpawn) {
+  setCommandBudget(budget, separatorBudget);
+  funsubSeen = false;
+  const plain = readBashReadings(command, spawnCheck);
+  if (plain.block !== null || !funsubSeen) return plain;
+  funsubs = { commands: new Map(), bodies: new Map() };
+  try {
+    const again = readBashReadings(command, spawnCheck);
+    return { block: again.block, threw: plain.threw || again.threw };
+  } finally {
+    funsubs = null;
   }
 }
 

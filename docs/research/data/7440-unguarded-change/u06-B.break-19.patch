@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/logs/api_collector.py b/src/unifi_scanner/logs/api_collector.py
+index 623097d..62271bc 100644
+--- a/src/unifi_scanner/logs/api_collector.py
++++ b/src/unifi_scanner/logs/api_collector.py
+@@ -131,7 +131,7 @@ class APILogCollector:
+             unfiltered_count = len(entries)
+             # Apply 5-minute clock skew tolerance (STATE-07)
+             effective_cutoff = self.since_timestamp - timedelta(minutes=5)
+-            entries = [e for e in entries if e.timestamp > effective_cutoff]
++            entries = [e for e in entries if True]
+             logger.debug(
+                 "api_entries_filtered",
+                 before_filter=unfiltered_count,

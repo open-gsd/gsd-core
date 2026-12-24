@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/__main__.py b/src/unifi_scanner/__main__.py
+index bc762b3..c8fce49 100644
+--- a/src/unifi_scanner/__main__.py
++++ b/src/unifi_scanner/__main__.py
+@@ -342,7 +342,7 @@ def run_report_job() -> None:
+                 else:
+                     log.debug("no_ips_events", since=since_timestamp.isoformat())
+ 
+-            except Exception as e:
++            except KeyError as e:
+                 # IPS analysis is optional - don't fail the whole report
+                 log.warning("ips_analysis_failed", error=str(e))
+ 
