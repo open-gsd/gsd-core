@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/__main__.py b/src/unifi_scanner/__main__.py
+index bc762b3..42738ba 100644
+--- a/src/unifi_scanner/__main__.py
++++ b/src/unifi_scanner/__main__.py
+@@ -361,7 +361,7 @@ def run_report_job() -> None:
+             generator = ReportGenerator(
+                 display_timezone=config.schedule_timezone,
+             )
+-            html_content = generator.generate_html(report, ips_analysis=ips_analysis)
++            html_content = generator.generate_html(report, ips_analysis=None)
+             text_content = generator.generate_text(report, ips_analysis=ips_analysis)
+ 
+             # Set up delivery
