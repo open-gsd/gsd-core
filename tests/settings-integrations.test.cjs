@@ -33,7 +33,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
+const { createTempProject, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
 const {
   VALID_CONFIG_KEYS,
   isValidConfigKey,
@@ -602,5 +602,181 @@ describe('#2529 security — plaintext containment', () => {
         `config-get must show masked form (${expectedMask}) for ${key}. Got:\n${combined}`
       );
     }
+  });
+});
+
+// ─── #7417: every search API key field is masked ────────────────────────────
+
+const SEARCH_KEYS = [
+  'brave_search',
+  'firecrawl',
+  'exa_search',
+  'tavily_search',
+  'ref_search',
+  'perplexity',
+  'jina',
+  'serply_search',
+  'keenable_search',
+];
+
+// Dummy keys are joined from parts so secret scanners do not flag a literal.
+const dummyKey = (key, tail) => ['FAKEKEY', key, tail].join('-');
+
+function searchKeyProject(t) {
+  const tmp = createTempProject();
+  t.after(() => cleanup(tmp));
+  const env = homeSandboxEnv(tmp);
+  const run = (args) => {
+    const r = runGsdTools(args, tmp, env);
+    assert.ok(r.success, `${args.join(' ')} failed: ${r.error}`);
+    return r.output;
+  };
+  const json = (args) => JSON.parse(run(args));
+  const stored = () => JSON.parse(fs.readFileSync(path.join(tmp, '.planning', 'config.json'), 'utf-8'));
+  run(['config-ensure-section']);
+  return { run, json, stored };
+}
+
+describe('#7417 search API key masking', () => {
+  test('config-set and config-get never print a stored key', (t) => {
+    const { run, stored } = searchKeyProject(t);
+    for (const key of SEARCH_KEYS) {
+      const first = dummyKey(key, '1111');
+      const second = dummyKey(key, '2222');
+      const set1 = run(['config-set', key, first]);
+      const set2 = run(['config-set', key, second]);
+      const get = run(['config-get', key]);
+      const getRaw = run(['config-get', key, '--raw']);
+
+      for (const out of [set1, set2, get, getRaw]) {
+        assert.ok(!out.includes(first) && !out.includes(second), `${key} leaked: ${out}`);
+      }
+      assert.strictEqual(JSON.parse(set1).value, '****1111', key);
+      assert.strictEqual(JSON.parse(set2).value, '****2222', key);
+      assert.strictEqual(JSON.parse(set2).previousValue, '****1111', key);
+      assert.strictEqual(JSON.parse(set2).masked, true, key);
+      assert.strictEqual(JSON.parse(get), '****2222', key);
+      assert.strictEqual(getRaw, '****2222', key);
+      assert.strictEqual(stored()[key], second, `${key}: config.json keeps the plain key`);
+    }
+  });
+
+  test('dry run and unset mask the previous key', (t) => {
+    const { run, json, stored } = searchKeyProject(t);
+    for (const key of SEARCH_KEYS) {
+      const old = dummyKey(key, '1111');
+      const next = dummyKey(key, '2222');
+      run(['config-set', key, old]);
+
+      const dry = json(['config-set', key, next, '--dry-run']);
+      assert.strictEqual(dry.value, '****2222', key);
+      assert.strictEqual(dry.previousValue, '****1111', key);
+      assert.strictEqual(dry.masked, true, key);
+
+      const dryUnset = json(['config-set', key, 'null', '--dry-run']);
+      assert.strictEqual(dryUnset.previousValue, '****1111', key);
+      assert.strictEqual(dryUnset.masked, true, key);
+      assert.strictEqual(stored()[key], old, `${key}: a dry run writes nothing`);
+
+      const unset = json(['config-set', key, 'null']);
+      assert.strictEqual(unset.previousValue, '****1111', key);
+      assert.strictEqual(unset.masked, true, key);
+
+      const again = json(['config-set', key, 'null']);
+      assert.ok(!('previousValue' in again), `${key}: an absent previousValue stays absent`);
+    }
+  });
+
+  test('a boolean switch stays readable', (t) => {
+    const { run, json, stored } = searchKeyProject(t);
+    for (const key of SEARCH_KEYS) {
+      for (const [first, second] of [[true, false], [false, true]]) {
+        run(['config-set', key, String(first)]);
+
+        const dry = json(['config-set', key, String(second), '--dry-run']);
+        assert.strictEqual(dry.value, second, key);
+        assert.strictEqual(dry.previousValue, first, key);
+
+        const set = json(['config-set', key, String(second)]);
+        assert.strictEqual(set.value, second, key);
+        assert.strictEqual(set.previousValue, first, key);
+        assert.strictEqual(set.masked, true, key);
+
+        assert.strictEqual(json(['config-get', key]), second, key);
+        assert.strictEqual(run(['config-get', key, '--raw']), String(second), key);
+        assert.strictEqual(stored()[key], second, key);
+      }
+      assert.strictEqual(run(['config-set', key, 'false', '--raw']), `${key}=false`);
+
+      const dryUnset = json(['config-set', key, 'null', '--dry-run']);
+      assert.strictEqual(dryUnset.previousValue, false, key);
+      const unset = json(['config-set', key, 'null']);
+      assert.strictEqual(unset.previousValue, false, key);
+    }
+  });
+
+  test('a new key field masks at the reveal boundary', (t) => {
+    const { run, json } = searchKeyProject(t);
+    for (const [value, expected] of [['abcdefg', '****'], ['abcdefgh', '****efgh'], ['abcdefghi', '****fghi']]) {
+      run(['config-set', 'tavily_search', value]);
+      assert.strictEqual(json(['config-get', 'tavily_search']), expected, value);
+    }
+  });
+
+  test('unset key prints (unset)', (t) => {
+    const { run, json } = searchKeyProject(t);
+    for (const key of SEARCH_KEYS) {
+      run(['config-set', key, 'null']);
+      assert.strictEqual(json(['config-get', key, '--default', 'null']), '(unset)', key);
+    }
+  });
+
+  test('webrouter_search is a switch and prints as is', (t) => {
+    const { run, json } = searchKeyProject(t);
+    run(['config-set', 'webrouter_search', 'true']);
+    assert.strictEqual(json(['config-get', 'webrouter_search']), true);
+  });
+
+  test('config-new-project dry-run preview masks keys and keeps booleans', (t) => {
+    const tmp = createTempProject();
+    t.after(() => cleanup(tmp));
+    const env = homeSandboxEnv(tmp);
+    const key = dummyKey('tavily_search', '3333');
+    const choices = JSON.stringify({ tavily_search: key, jina: true });
+
+    const r = runGsdTools(['config-new-project', choices, '--dry-run'], tmp, env);
+    assert.ok(r.success, r.error);
+    assert.ok(!r.output.includes(key), r.output);
+    const { config } = JSON.parse(r.output);
+    assert.strictEqual(config.tavily_search, '****3333');
+    assert.strictEqual(config.jina, true);
+    assert.strictEqual(typeof config.firecrawl, 'boolean');
+
+    const bare = runGsdTools(['config-new-project', '{}', '--dry-run'], tmp, env);
+    assert.ok(bare.success, bare.error);
+    assert.strictEqual(typeof JSON.parse(bare.output).config.brave_search, 'boolean');
+  });
+
+  test('state load masks stored keys', (t) => {
+    const { run, json, stored } = searchKeyProject(t);
+    for (const key of SEARCH_KEYS) run(['config-set', key, dummyKey(key, '4444')]);
+    run(['config-set', 'model_profile', 'quality']);
+
+    const out = run(['state', 'load']);
+    for (const key of SEARCH_KEYS) {
+      assert.ok(!out.includes(dummyKey(key, '4444')), `state load leaked ${key}`);
+      assert.strictEqual(stored()[key], dummyKey(key, '4444'), `${key}: config.json keeps the plain key`);
+    }
+    const { config } = JSON.parse(out);
+    assert.strictEqual(config.brave_search, '****4444');
+    assert.strictEqual(config.firecrawl, '****4444');
+    assert.strictEqual(config.exa_search, '****4444');
+    assert.strictEqual(config.model_profile, 'quality');
+
+    for (const key of SEARCH_KEYS) run(['config-set', key, 'true']);
+    const switched = json(['state', 'load']).config;
+    assert.strictEqual(switched.brave_search, true);
+    assert.strictEqual(switched.firecrawl, true);
+    assert.strictEqual(switched.exa_search, true);
   });
 });

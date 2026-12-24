@@ -10,8 +10,16 @@
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
-const { maskSecret, isSecretKey, maskIfSecret } = require('../gsd-core/bin/lib/secrets.cjs');
+const {
+  maskSecret,
+  isSecretKey,
+  maskIfSecret,
+  maskConfigSecrets,
+  SECRET_CONFIG_KEYS,
+} = require('../gsd-core/bin/lib/secrets.cjs');
 
 describe('maskSecret — unset triad', () => {
   test('maskSecretReturnsUnsetForNull', () => {
@@ -100,5 +108,67 @@ describe('maskIfSecret — wiring', () => {
   test('maskIfSecretPassesThroughNonSecretNonString', () => {
     // Passthrough must preserve type — not coerce to string.
     assert.equal(maskIfSecret('not_a_secret', 42), 42);
+  });
+});
+
+// #7417: every documented search API key field is masked.
+const SEARCH_KEYS = [
+  'brave_search',
+  'firecrawl',
+  'exa_search',
+  'tavily_search',
+  'ref_search',
+  'perplexity',
+  'jina',
+  'serply_search',
+  'keenable_search',
+];
+
+describe('search API key fields (#7417)', () => {
+  test('all nine string key fields are secret and masked', () => {
+    for (const key of SEARCH_KEYS) {
+      assert.equal(isSecretKey(key), true, key);
+      assert.equal(maskIfSecret(key, 'abcdefgh'), '****efgh', key);
+    }
+  });
+
+  test('a boolean switch passes through a secret key unchanged', () => {
+    for (const key of SEARCH_KEYS) {
+      assert.strictEqual(maskIfSecret(key, true), true, key);
+      assert.strictEqual(maskIfSecret(key, false), false, key);
+    }
+  });
+
+  test('not in the secret set: webrouter_search is a switch', () => {
+    assert.equal(isSecretKey('webrouter_search'), false);
+    assert.equal(maskIfSecret('webrouter_search', 'abcdefgh'), 'abcdefgh');
+  });
+
+  test('maskConfigSecrets returns a masked shallow copy and leaves the input alone', () => {
+    const nested = { brave_search: 'abcdefgh' };
+    const input = { jina: 'abcdefgh', firecrawl: false, mode: 'interactive', nested };
+    const out = maskConfigSecrets(input);
+    assert.deepStrictEqual(out, { jina: '****efgh', firecrawl: false, mode: 'interactive', nested });
+    assert.strictEqual(out.nested, nested);
+    assert.strictEqual(input.jina, 'abcdefgh');
+  });
+
+  test('the documented key fields and the secret list are the same set', () => {
+    const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'CONFIGURATION.md'), 'utf-8');
+    const lines = doc.split(/\r?\n/);
+    const start = lines.indexOf('### Search API keys');
+    assert.notEqual(start, -1, 'docs/CONFIGURATION.md has no "Search API keys" section');
+    const documented = [];
+    for (const line of lines.slice(start + 1)) {
+      if (line.startsWith('#')) break;
+      // Cells are separated by unescaped pipes; the Type cell writes "\|" inside.
+      const cells = line.split(/(?<!\\)\|/).map((cell) => cell.trim());
+      const [, setting = '', type = ''] = cells;
+      if (setting.startsWith('`') && type.includes('string')) {
+        documented.push(setting.replaceAll('`', ''));
+      }
+    }
+    assert.ok(documented.length >= SEARCH_KEYS.length, `table yielded ${documented.length} rows`);
+    assert.deepStrictEqual(documented.sort(), [...SECRET_CONFIG_KEYS].sort());
   });
 });
