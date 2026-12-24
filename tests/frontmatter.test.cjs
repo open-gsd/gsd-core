@@ -1819,10 +1819,11 @@ describe('#1264: state.patch preserves curated progress frontmatter for non-prog
     // suppressed via its `progress`-is-`preserve-always` classification
     // filter, regardless of whether the value actually changed, is now
     // reported at DOTTED-LEAF granularity because it actually did.
-    // #7455: naming a progress field does not lower completed counters, so
-    // only the totals and the composed percent move.
+    // #7455: a stored completed counter above the measured total (22 of 8 plans)
+    // belongs to another scope, so the derived count is taken.
     assert.deepEqual(output.updated.slice().sort(), [
       'Total Plans in Phase',
+      'progress.completed_plans',
       'progress.percent',
       'progress.total_phases',
       'progress.total_plans',
@@ -1830,7 +1831,7 @@ describe('#1264: state.patch preserves curated progress frontmatter for non-prog
 
     const progress = readPersistedProgress(statePath);
     assertProgressEquals(progress, {
-      total_phases: 8, completed_phases: 6, total_plans: 8, completed_plans: 22, percent: 75,
+      total_phases: 8, completed_phases: 6, total_plans: 8, completed_plans: 6, percent: 75,
     });
   });
 });

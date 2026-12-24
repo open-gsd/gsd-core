@@ -25046,12 +25046,12 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     assert.ok(!(output.updated || []).includes('progress.percent'), JSON.stringify(output));
   });
 
-  test('planned-phase with another plan count removes the percent', (t) => {
+  // #4314 / #7455: `--plans` is one phase's count and no longer goes to progress.total_plans,
+  // so no counter changes and #7266 keeps the percent.
+  test('planned-phase with another plan count leaves the progress block', (t) => {
     const cwd = seed(t);
     run(cwd, ['state', 'planned-phase', '--phase', '12', '--name', 'Topic', '--plans', '1']);
-    const progress = progressOf(cwd);
-    assert.strictEqual(progress.total_plans, 1);
-    assert.ok(!('percent' in progress), JSON.stringify(progress));
+    assert.deepStrictEqual(progressOf(cwd), STORED);
   });
 
   for (const [name, args] of [['record-session', RECORD_SESSION], ['sync', SYNC]]) {
@@ -25270,8 +25270,10 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     });
   }
 
+  // #4314 / #7455: `Total Plans in Phase` no longer changes progress.total_plans, so the
+  // new percent comes from a body `Total Phases` that differs from the stored total.
   test('a new percent computed without a phases directory reaches the body line', (t) => {
-    const cwd = seed(t, { phases: false, body: ['**Total Plans in Phase:** 5', 'Progress: 61%'] });
+    const cwd = seed(t, { phases: false, body: ['**Total Phases:** 12', 'Progress: 61%'] });
     run(cwd, RECORD_SESSION);
     assert.notStrictEqual(progressOf(cwd).percent, 61, 'the case needs a new percent');
     const line = progressLineOf(cwd);

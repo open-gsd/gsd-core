@@ -33,6 +33,7 @@ const {
   fieldContinuationEnd,
   computeProgressPercent,
   collectOpenPhases,
+  findProgressPercent,
 } = require('../gsd-core/bin/lib/state-document.cjs');
 const { extractFrontmatter, stripFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
@@ -3735,4 +3736,45 @@ describe('computeProgressPercent and collectOpenPhases — properties (ADR-4629 
     ]);
     assert.deepStrictEqual([0, 1, 7, 12, 13].map(at), [67, 69, 85, 97, 99]);
   });
+});
+
+describe('findProgressPercent — table', () => {
+  // [line, the text the bar replaces, the percent it names]
+  const ROWS = [
+    ['80%', '80%', 80],
+    ['80.5%', '80.5%', 80.5],
+    ['80,5%', '80,5%', 80.5],
+    ['.5%', '.5%', 0.5],
+    ['-5%', '-5%', -5],
+    ['+40%', '+40%', 40],
+    ['70-80%', '70-80%', 80],
+    ['1000%', '1000%', 1000],
+    ['1.2.3%', '1.2.3%', 2.3],
+    ['[████] 81%', '[████] 81%', 81],
+    ['80.[████] 81%', '80.[████] 81%', 81],
+    ['80,[██] 5% (note 30%)', '80,[██] 5%', 5],
+    ['v1.2-50% (100% tested)', '50%', 50],
+    ['v1-[██] 40%', '[██] 40%', 40],
+    ['was 30% now 60%', '30%', 30],
+    ['done,75%', '75%', 75],
+    ['3/4 75%', '75%', 75],
+  ];
+  for (const [line, segment, percent] of ROWS) {
+    test(JSON.stringify(line), () => {
+      const found = findProgressPercent(line);
+      assert.deepStrictEqual([line.slice(found.start, found.end), found.percent], [segment, percent]);
+    });
+  }
+
+  for (const [name, line] of [
+    ['no percent', 'blocked'],
+    ['a space before the sign', '50 %'],
+    ['a long digit run', '9'.repeat(80000)],
+    ['many open brackets', '['.repeat(60000)],
+    ['many comma-joined digits', '1,,'.repeat(20000)],
+  ]) {
+    test(`no percent: ${name}`, () => {
+      assert.strictEqual(findProgressPercent(line), null);
+    });
+  }
 });

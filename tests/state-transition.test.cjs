@@ -6053,9 +6053,16 @@ describe('#7266: stored percent survives a derivation that withheld one', () => 
     assert.strictEqual(result.mutated, true);
   });
 
-  test('a named progress field that lowers a counter leaves no percent', () => {
+  // #4314 / #7455: a named field does not lower a completed counter that the total still holds.
+  test('a named progress field that derives a lower completed counter keeps the stored one', () => {
     const block = merge(namedOtherField, { ...derived, completed_plans: 1 });
-    assert.strictEqual(block.completed_plans, 1);
+    assert.strictEqual(block.completed_plans, 150);
+    assert.strictEqual(block.percent, 61);
+  });
+
+  test('a named progress field that lowers a total leaves no percent', () => {
+    const block = merge(namedOtherField, { ...derived, total_plans: 100, completed_plans: 90 });
+    assert.deepStrictEqual([block.total_plans, block.completed_plans], [100, 90]);
     assert.ok(!('percent' in block), JSON.stringify(block));
   });
 

@@ -31,6 +31,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
+const parity = require('./helpers/6785-parity-rows.cjs');
 const drift = require('../scripts/lint-completion-ratio-drift.cjs');
 const { clampPercent } = require('../gsd-core/bin/lib/phase-lifecycle.cjs');
 const { stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
@@ -1496,58 +1497,172 @@ describe('J. #7455 — commands write the composed percent', () => {
     assert.strictEqual(readState(cwd).progress.percent, 0);
   });
 
-  test('bracket headings over legacy folder names never give body and frontmatter two percents', (t) => {
+  test('bracket headings over legacy folder names: state sync writes what the next write derives', (t) => {
     const cwd = makeProject(t, { declared: 0, phases: [ph(1, 1, true), ph(1, 1, true), ph(1, 1, true)] });
     writeRoadmap(cwd, '# Roadmap\n\n## v0.9 Old\n\n### Phase 1: o\n\n### Phase 2: p\n\n## v1.0 Current\n\n'
       + '### [GSD.01] 03: a\n\n### [GSD.01] 04: b\n');
     writeFile(cwd, '.planning/config.json', JSON.stringify({ phase_id_convention: 'bracket' }));
     run(cwd, ['state', 'sync']);
+    const synced = readState(cwd);
+    assert.strictEqual(synced.bodyPercent, synced.progress.percent);
+    assert.strictEqual(synced.progress.percent, 50);
+    addDecision(cwd);
+    assert.deepStrictEqual(readState(cwd), synced);
+  });
+
+  // #6785 rows S3/X5c: the rebuild withholds its percent on a complete sync scope.
+  for (const [dirs, expected] of [
+    [['GSD.01-03-alpha'], { percent: 100, total: 1 }],
+    [['GSD.01-03-alpha', 'GSD.01-04-beta'], { percent: 50, total: 2 }],
+  ]) {
+    test(`state sync writes the counters beside a withheld percent: ${expected.total} phase(s)`, () => {
+      const row = parity.ROWS.find((r) => r.name.startsWith('X5c:'));
+      assert.deepStrictEqual(parity.syncTotals({ ...row, dirs }), expected);
+    });
+  }
+
+  // #7455: a stored completed count above the total just measured is of another scope.
+  test('a stored completed count above the measured total is not kept', (t) => {
+    const cwd = makeProject(t, {
+      phases: [ph(0, 0)], declared: 2,
+      progress: { total_phases: 18, completed_phases: 11, total_plans: 150, completed_plans: 150, percent: 61 },
+    });
+    run(cwd, ['state', 'update', 'Total Plans in Phase', '5']);
     const { progress, bodyPercent } = readState(cwd);
-    assert.strictEqual(progress.percent, undefined);
+    assert.deepStrictEqual(progress, { total_phases: 2, completed_phases: 0, total_plans: 0, completed_plans: 0, percent: 0 });
     assert.strictEqual(bodyPercent, 0);
   });
 
+  for (const args of [
+    ['state', 'patch', '--Progress', '25%'],
+    ['state', 'planned-phase', '--phase', '1', '--plans', '2'],
+  ]) {
+    test(`completed_plans above the measured total is not kept: ${args[1]}`, (t) => {
+      const cwd = makeProject(t, {
+        phases: [ph(2, 1)], declared: 2,
+        progress: { total_phases: 2, completed_phases: 2, total_plans: 12, completed_plans: 10, percent: 100 },
+      });
+      run(cwd, args);
+      const { total_plans: total, completed_plans: completed, completed_phases: phases } = readState(cwd).progress;
+      assert.deepStrictEqual([total, completed, phases], [2, 1, 2]);
+    });
+  }
+
+  test('a body Total Phases the recorded count already exceeds does not cap phase complete', (t) => {
+    const cwd = makeProject(t, { declared: 0, phases: [null, null, null, null, ph(1, 1, true)], progress: { total_phases: 6, completed_phases: 4 } });
+    const rows = [1, 2, 3, 4, 5, 6].map((n) => [`${n}. p${n}`, n < 5 ? 'Complete' : 'In Progress']);
+    writeRoadmap(cwd, `# Roadmap\n\n## v9.0 Other\n\n### Phase 5: p5\n\n${PROGRESS_TABLE(rows)}`);
+    const file = path.join(cwd, '.planning', 'STATE.md');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf-8').replace('Total Phases: 3', 'Total Phases: 2\nCompleted Phases: 4'));
+    run(cwd, ['phase', 'complete', '5']);
+    assert.strictEqual(stateExtractField(stripFrontmatter(fs.readFileSync(file, 'utf-8')), 'Completed Phases'), '5');
+  });
+
+  test('a repeated milestone complete keeps the percent of the archived phases', (t) => {
+    const cwd = makeProject(t, { phases: [ph(1, 1, true), ph(2, 1)] });
+    addDecision(cwd);
+    const args = ['milestone', 'complete', 'v1.0', '--confirm', '--force'];
+    run(cwd, args);
+    const { percent } = readState(cwd).progress;
+    run(cwd, args);
+    assert.strictEqual(readState(cwd).progress.percent, percent);
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, percent);
+  });
+
+  test('a percent the write removed is not reported as changed', (t) => {
+    const cwd = makeProject(t, {
+      phases: [ph(2, 2, true), ph(2, 1)], declared: 3,
+      progress: { total_phases: 3, completed_phases: 2, total_plans: 12, completed_plans: 10, percent: 67 },
+    });
+    writeRoadmap(cwd, '# Roadmap\n\n## v9.0 Other\n\n### Phase 1: a\n');
+    const result = run(cwd, ['state', 'update', 'Progress', '40%']);
+    assert.strictEqual(readState(cwd).progress.percent, undefined);
+    assert.ok(!(result.also_updated || []).includes('progress.percent'), JSON.stringify(result));
+  });
+
+  test('a second write in one process reads no evidence of the first scan', (t) => {
+    const stateLib = require('../gsd-core/bin/lib/state.cjs');
+    const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+    const cwd = makeProject(t, { phases: [ph(1, 1, true)], declared: 3, progress: { total_phases: 3, completed_phases: 2 } });
+    const file = path.join(cwd, '.planning', 'STATE.md');
+    const ctx = resolveProjectContext(cwd);
+    const write = (note) => stateLib.readModifyWriteStateMd(file, (content) => `${content}\n${note}\n`, ctx);
+    write('first');
+    assert.strictEqual(readState(cwd).progress.percent, 33);
+    cleanup(path.join(cwd, '.planning', 'phases'));
+    write('second');
+    assert.strictEqual(readState(cwd).progress.percent, 67);
+  });
+
+  test('state sync --verify says what it would rewrite', (t) => {
+    const cwd = makeProject(t, {
+      phases: [ph(2, 2, true), ph(1, 0)], declared: 3,
+      progress: { total_phases: 3, completed_phases: 2, total_plans: 12, completed_plans: 10, percent: 12 },
+    });
+    const file = path.join(cwd, '.planning', 'STATE.md');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf-8')
+      .replace('[░░░░░░░░░░] 0%', formatProgressMachineSegment(33))
+      .replace('Total Plans in Phase: 1', 'Total Plans in Phase: 2'));
+    const { changes } = run(cwd, ['state', 'sync', '--verify']);
+    assert.deepStrictEqual(changes, ['progress: frontmatter would be rewritten from the disk and the ROADMAP']);
+  });
+
+  test('a named percent that is the only change is an update', (t) => {
+    const cwd = makeProject(t, {
+      declared: 3, progress: { total_phases: 3, completed_phases: 2, total_plans: 12, completed_plans: 10, percent: 67 },
+    });
+    fs.rmdirSync(path.join(cwd, '.planning', 'phases'));
+    const result = run(cwd, ['state', 'update', 'Progress', '0%']);
+    assert.strictEqual(readState(cwd).progress.percent, 0);
+    assert.strictEqual(result.updated, true, JSON.stringify(result));
+  });
+
+  test('a stored percent that is no number is not kept', (t) => {
+    const cwd = makeProject(t, { declared: 3, progress: { percent: 'abc' } });
+    fs.rmdirSync(path.join(cwd, '.planning', 'phases'));
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, undefined);
+  });
+
+  // The other command and folder pairs compose their own percent over the stored one.
   for (const stored of [999, -50]) {
-    for (const args of [['state', 'add-decision', '--summary', 'x'], ['state', 'update', 'Status', 'Verifying'], ['state', 'sync']]) {
-      for (const folder of ['empty', 'missing']) {
-        // Without a phases folder `state sync` writes nothing at all.
-        if (folder === 'missing' && args[1] === 'sync') continue;
-        test(`a stored percent of ${stored} is not written back: ${args[1]}, ${folder} phases folder`, (t) => {
-          const cwd = makeProject(t, { declared: 3, progress: { percent: stored } });
-          if (folder === 'missing') fs.rmdirSync(path.join(cwd, '.planning', 'phases'));
-          run(cwd, args);
-          const { percent } = readState(cwd).progress;
-          assert.ok(percent === undefined || (percent >= 0 && percent <= 100), `percent ${percent}`);
-        });
-      }
+    for (const [args, folder] of [
+      [['state', 'add-decision', '--summary', 'x'], 'missing'],
+      [['state', 'update', 'Status', 'Verifying'], 'empty'],
+      [['state', 'update', 'Status', 'Verifying'], 'missing'],
+      [['state', 'sync'], 'empty'],
+    ]) {
+      test(`a stored percent of ${stored} is not written back: ${args[1]}, ${folder} phases folder`, (t) => {
+        const cwd = makeProject(t, { declared: 3, progress: { percent: stored } });
+        if (folder === 'missing') fs.rmdirSync(path.join(cwd, '.planning', 'phases'));
+        run(cwd, args);
+        const { percent } = readState(cwd).progress;
+        assert.ok(percent === undefined || (percent >= 0 && percent <= 100), `percent ${percent}`);
+      });
     }
   }
 
-  for (const value of ['80.5%', '70-80%', '-5%', '.5%', '1000%', '80.[████] 81%']) {
+  for (const [value, expected] of [
+    ...['80.5%', '80,5%', '70-80%', '-5%', '.5%', '1000%', '80.[████] 81%'].map((v) => [v, formatProgressMachineSegment(17)]),
+    ['v1.2-50% (100% tested)', `v1.2-${formatProgressMachineSegment(17)} (100% tested)`],
+  ]) {
     test(`the bar replaces the whole number in the body line: ${value}`, (t) => {
       const cwd = makeProject(t, { phases: [ph(2, 1)], declared: 3 });
       const file = path.join(cwd, '.planning', 'STATE.md');
       fs.writeFileSync(file, fs.readFileSync(file, 'utf-8').replace('[░░░░░░░░░░] 0%', value));
       run(cwd, ['state', 'sync']);
       const line = stateExtractField(stripFrontmatter(fs.readFileSync(file, 'utf-8')), 'Progress');
-      assert.strictEqual(line, formatProgressMachineSegment(17));
+      assert.strictEqual(line, expected);
     });
   }
 
-  for (const rows of [[['1-01', 'Complete']], [['1-01', 'Complete'], ['1-02', 'Complete']]]) {
-    test(`plan rows alone never finish a phase: ${rows.map(([id]) => id).join(', ')}`, (t) => {
+  for (const ids of [['1-01'], ['1-01', '1-02'], ['1–01'], ['1‑01'], ['1 -01']]) {
+    test(`plan rows alone never finish a phase: ${ids.join(', ')}`, (t) => {
       const cwd = makeProject(t, { declared: 2 });
-      fs.appendFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), PROGRESS_TABLE(rows));
+      fs.appendFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), PROGRESS_TABLE(ids.map((id) => [id, 'Complete'])));
       addDecision(cwd);
       assert.strictEqual(readState(cwd).progress.completed_phases, 0);
     });
   }
-
-  test('the percent named on Progress is read in linear time', () => {
-    const { _namedProgressPercent } = require('../gsd-core/bin/lib/state.cjs');
-    const start = process.hrtime.bigint();
-    assert.strictEqual(_namedProgressPercent({ Progress: '9'.repeat(80000) }), undefined);
-    // Linear takes well under a millisecond; the quadratic pattern took seconds.
-    assert.ok(process.hrtime.bigint() - start < 1_000_000_000n);
-  });
 });
