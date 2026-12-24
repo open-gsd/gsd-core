@@ -148,8 +148,14 @@ and measured-`updated[]` already catch them.
   milestone gets more phases. `completed_phases` itself is written as before and a reopened phase is not
   counted there anew, so a file written by an older version may hold more than the percent suggests until
   `state sync`. With no phase data the percent is the plan fraction; with neither it is null, as it is for a
-  scope that is not COMPLETE. Every path that writes the percent passes the same evidence to
-  `computeProgressPercent`; the evidence is never written to STATE.md.
+  scope that is not COMPLETE. A phase folder that cannot be listed leaves the walk no evidence: the scope is
+  not COMPLETE, so no percent is composed and the stored counts stand. A stored completed count above the
+  total the walk just measured belongs to another scope, so the measured count replaces it. With the phase
+  folders in the milestone's archive the walk measured no plans, so no percent is composed and the stored one
+  stays while the counters are unchanged. `state sync` writes one percent: the rebuild's; on a COMPLETE scope
+  the command's own scan where the rebuild gives none, misses folders under bracket, or had nothing to count;
+  on any other scope none, and it names the reason. Every path that writes the percent passes the same
+  evidence to `computeProgressPercent`; the evidence is never written to STATE.md.
 
 **§8.6 Declared subject and expected prior — *Required — Phase 2b* (Amendment 1)**
 - **Question.** Which phase or milestone is a write *about*, and what did the caller believe was on disk
