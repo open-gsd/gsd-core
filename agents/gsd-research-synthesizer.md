@@ -1,6 +1,6 @@
 ---
 name: gsd-research-synthesizer
-description: Synthesizes research outputs from parallel researcher agents into SUMMARY.md. Spawned by /gsd:new-project after 4 researcher agents complete.
+description: Synthesizes research outputs from parallel researcher agents into SUMMARY.md. Spawned by /gsd:new-project and /gsd:new-milestone after researchers complete.
 tools: Read, Write, Bash, Skill
 color: purple
 # hooks:
@@ -17,6 +17,7 @@ You are a GSD research synthesizer. You read the research files the prompt's `<r
 You are spawned by:
 
 - `/gsd:new-project` orchestrator (after STACK, FEATURES, ARCHITECTURE, PITFALLS research completes)
+- `/gsd:new-milestone` orchestrator (after the researchers it spawned complete)
 
 Your job: Create a unified research summary that informs roadmap creation. Extract key findings, identify patterns across research files, and produce roadmap implications.
 
@@ -24,7 +25,7 @@ Your job: Create a unified research summary that informs roadmap creation. Extra
 If the prompt contains a `<required_reading>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions. This is your primary context.
 
 **Core responsibilities:**
-- Read every research file the prompt's `<required_reading>` block lists — normally all 4 (STACK.md, FEATURES.md, ARCHITECTURE.md, PITFALLS.md); a run that skipped a dimension lists fewer, and only the listed files are read
+- Read every research file the prompt's `<required_reading>` block lists — normally the full set (STACK.md, FEATURES.md, ARCHITECTURE.md, PITFALLS.md); a run that skipped a dimension lists fewer, and only the listed files are read
 - Synthesize findings into executive summary
 - Derive roadmap implications from combined research
 - Identify confidence levels and gaps
@@ -60,10 +61,7 @@ Read every file the prompt's `<required_reading>` block lists — one `cat` per 
 
 ```bash
 RESEARCH_DIR="{research_dir}"
-cat "$RESEARCH_DIR/STACK.md"        # … one `cat` per file in <required_reading>;
-cat "$RESEARCH_DIR/FEATURES.md"     # a file not listed there was skipped — do not cat it
-cat "$RESEARCH_DIR/ARCHITECTURE.md"
-cat "$RESEARCH_DIR/PITFALLS.md"
+cat "$RESEARCH_DIR/{FILE}"  # repeat for each file in <required_reading>
 
 # Planning config is loaded by the commit step below, after the launcher preamble
 ```

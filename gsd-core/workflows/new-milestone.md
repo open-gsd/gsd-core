@@ -400,7 +400,7 @@ Agent(prompt="
 SUBSEQUENT MILESTONE — [target features] (new features and refactors) in an existing app.
 {EXISTING_CONTEXT}
 Focus ONLY on what this milestone's work needs, including the integration points and pitfalls in the existing codebase it couples to or could break.
-Ground those in the existing code: read the codebase map from `/gsd:map-codebase` when the project has one; otherwise inspect the source this work touches.
+Ground those in the existing code: read the codebase map from `/gsd:map-codebase` in `.planning/codebase/` when the project has one; otherwise inspect the source this work touches.
 </milestone_context>
 
 <question>{QUESTION}</question>
@@ -557,7 +557,7 @@ gsd_run query commit "docs: define milestone v[X.Y] requirements" --files "$REQU
 
 ## 10. Create Roadmap
 
-**When `agents_installed` is `false` (Step 7):** the roadmapper subagent does not exist — do not print the spawn banner below and do not run the roadmapper spawn. Generate the roadmap inline: read `{project_path}`, `{requirements_path}`, and the milestone goals, then write ROADMAP.md, STATE.md, and REQUIREMENTS.md traceability directly, following the numbering mode and write targets below. Continue at **Handle return** as if `## ROADMAP CREATED`. On this inline path `## ROADMAP BLOCKED` cannot occur — no subagent runs, so nothing can block — and if the user answers **Adjust**, the orchestrator itself revises ROADMAP.md, STATE.md, and REQUIREMENTS.md traceability with the revision notes and loops until approved; the **Handle return** handlers below must not re-spawn the roadmapper.
+**When `agents_installed` is `false` (Step 7):** the roadmapper subagent does not exist — do not print the spawn banner below and do not run the roadmapper spawn. Generate the roadmap inline: read `{project_path}`, `{requirements_path}`, `{config_path}`, `{milestones_path}`, and the milestone goals, then write ROADMAP.md, STATE.md, and REQUIREMENTS.md traceability directly, following the numbering mode and write targets below. Continue at **Handle return** as if `## ROADMAP CREATED`. On this inline path `## ROADMAP BLOCKED` cannot occur — no subagent runs, so nothing can block — and if the user answers **Adjust**, the orchestrator itself revises ROADMAP.md, STATE.md, and REQUIREMENTS.md traceability with the revision notes and loops until approved; the **Handle return** handlers below must not re-spawn the roadmapper.
 
 ```
 ### GSD ► CREATING ROADMAP

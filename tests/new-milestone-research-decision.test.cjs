@@ -2,7 +2,7 @@
  * GSD Tools Tests - New Milestone Research Decision (#5148)
  *
  * Structural tests for gsd-core/workflows/new-milestone.md (the #5148
- * approval, plus the two docs rows ruled in on 2026-11-05):
+ * approval, plus the docs row ruled in on 2026-11-05):
  *  1. research scope covers the existing codebase, not only new features,
  *     and per-dimension fields and the codebase-map instruction match it,
  *  2. `(Recommended)` is bound to `research_enabled`,
@@ -139,7 +139,7 @@ describe('new-milestone Step 8 research decision (#5148)', () => {
     const body = stepBody('## 8. Research Decision');
     const template = researcherTemplate(body);
     const context = template.slice(template.indexOf('<milestone_context>'), template.indexOf('</milestone_context>'));
-    assert.match(context, /read the codebase map from `\/gsd:map-codebase` when the project has one; otherwise inspect the source this work touches/);
+    assert.match(context, /read the codebase map from `\/gsd:map-codebase` in `\.planning\/codebase\/` when the project has one; otherwise inspect the source this work touches/);
     assert.doesNotMatch(workflow(), /codebase_map_files|\{codebase_map_lines\}/,
       'the approved scope is new-milestone.md only; no new init field feeds the researchers');
   });
@@ -218,6 +218,8 @@ describe('new-milestone Step 10 roadmapper uses research from this run (#5148)',
       'the inline path must state that ROADMAP BLOCKED cannot occur there');
     assert.match(inline, /the orchestrator itself revises ROADMAP\.md, STATE\.md, and REQUIREMENTS\.md traceability/,
       'the inline path must say the orchestrator itself revises the roadmap files on Adjust and loops until approved');
+    assert.match(inline, /read `\{project_path\}`, `\{requirements_path\}`, `\{config_path\}`, `\{milestones_path\}`, and the milestone goals/,
+      'the inline roadmap path must read the same inputs as the spawned roadmapper, including config and milestones');
   });
 });
 
@@ -261,12 +263,18 @@ describe('the research synthesizer agent file agrees with the subset prompt (#51
       const text = readFileNormalized(path.join(__dirname, '..', ...parts));
       assert.doesNotMatch(text, /Read all 4 research files|All 4 research files read/,
         'a skipped dimension writes no file, so the agent must not demand all four');
-      assert.doesNotMatch(text, /^cat "\$RESEARCH_DIR\/STACK\.md"$/m,
-        'no bare cat of a fixed file list; each cat is scoped to the required_reading list');
+      assert.doesNotMatch(text, /^\s*cat\s+"?\$RESEARCH_DIR\/(?:STACK|FEATURES|ARCHITECTURE|PITFALLS)\.md/m,
+        'no literal cat of any fixed dimension file; the cat step must be scoped to the required_reading list');
+      assert.match(text, /^cat "\$RESEARCH_DIR\/\{FILE\}"\s+# repeat for each file in <required_reading>$/m,
+        'the cat step must be one placeholder line repeated per listed file');
       assert.match(text, /research files the prompt's `<required_reading>` block lists/,
         'the agent file must defer its file list to <required_reading>');
-      assert.match(text, /one `cat` per file in <required_reading>/,
+      assert.match(text, /one `cat` per listed file/,
         'the cat step must be scoped to the required_reading list');
+      assert.match(text, /\/gsd:new-milestone/,
+        'the agent file must name /gsd:new-milestone as a spawner');
+      assert.doesNotMatch(text, /after 4 researcher/i,
+        'the agent file must not pin the researcher count to four');
     });
   }
 
@@ -279,5 +287,12 @@ describe('the research synthesizer agent file agrees with the subset prompt (#51
     const agent = readFileNormalized(path.join(__dirname, '..', 'agents', 'gsd-research-synthesizer.md'));
     assert.match(agent, /a skipped dimension's file is intentionally absent/,
       'the agent file must state the same expectation for a skipped dimension');
+    const docs = readFileNormalized(path.join(__dirname, '..', 'docs', 'reference', 'agents.md'));
+    const section = docs.slice(
+      docs.indexOf('### gsd-research-synthesizer'),
+      docs.indexOf('### gsd-planner', docs.indexOf('### gsd-research-synthesizer')),
+    );
+    assert.match(section, /\| \*\*Spawned by\*\* \| `\/gsd-new-project`, `\/gsd-new-milestone`/,
+      'docs/reference/agents.md must name both synthesizer spawners');
   });
 });
