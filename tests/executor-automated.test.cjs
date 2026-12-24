@@ -15,6 +15,7 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { runNode } = require('./helpers/process-seam.cjs');
 const grounding = require('../gsd-core/bin/lib/verify-command-grounding.cjs');
 const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const { GUARD_EXIT_CODE } = require('../gsd-core/bin/lib/executor-guard.cjs');
@@ -520,7 +521,7 @@ describe('#6216: query executor.automated', () => {
   for (const [label, file, re] of [
     ['a missing plan', () => path.join(fx.tmp, 'nope.md'), /cannot read the plan .*ENOENT/],
     ['a plan that is a directory', () => fx.wt, /cannot read the plan .*not a regular file/],
-    ['a plan over the size limit', (t) => plan(t, 'x'.repeat(PLAN_MAX_BYTES + 1)), /cannot read the plan .*over \d+ bytes/],
+    ['a plan over the size limit', (t) => plan(t, 'x'.repeat(PLAN_MAX_BYTES + 1)), /cannot read the plan .*exceeds the maximum of 8388608 bytes/],
     ['a verify block with an unclosed command', (t) => plan(t, '<task><verify><automated>cd ../main</verify></task>'), UNREAD],
     ['an unclosed command in an unclosed verify block', (t) => plan(t, '<task>\n<verify>\n  <automated>cd ../main\n</task>'), UNREAD],
     ['an unclosed command outside a verify block', (t) => plan(t, '<task><automated>cd ../main</task>'), UNREAD],
@@ -543,6 +544,14 @@ describe('#6216: query executor.automated', () => {
       assert.equal(/report the plan defect/.test(r.error), out.commands.some((c) => !c.ok));
     });
   }
+
+  test('refuses a plan that is a pipe without waiting for a writer', { skip: WINDOWS && 'Windows has no mkfifo' }, () => {
+    const fifo = path.join(fx.tmp, 'pipe-PLAN.md');
+    assert.equal(runNode(['-e', "require('node:child_process').execFileSync('mkfifo', [process.argv[1]])", fifo]).exitCode, 0);
+    const r = verb(fifo);
+    assert.equal(r.exitCode, GUARD_EXIT_CODE, r.error);
+    assert.match(r.error, /cannot read the plan .*not a regular file/);
+  });
 
   test('exits 42 outside a worktree, where the layout cannot be read, and on more commands than the extractor walks', (t) => {
     const file = plan(t, task('One', 'npm test'));

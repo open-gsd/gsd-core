@@ -18,6 +18,8 @@ import path from 'node:path';
 import cliExitModule = require('./cli-exit.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6216 CJS interop import of an `export =` module
 import grounding = require('./verify-command-grounding.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6216 CJS interop import of an `export =` module
+import capabilityLedger = require('./capability-ledger.cjs');
 import { GUARD_EXIT_CODE, readWorktree, type ExecutorGuardDeps } from './executor-guard.cjs';
 import { extractTaggedBlocks, stripTaggedBlocks } from './markdown-sectionizer.cjs';
 import { tryWithinRootLexical } from './security.cjs';
@@ -947,10 +949,8 @@ export interface AutomatedResult {
 }
 
 function readPlan(file: string): string {
-  const st = fs.statSync(file);
-  if (!st.isFile()) throw new Error('it is not a regular file');
-  if (st.size > PLAN_MAX_BYTES) throw new Error(`it is over ${PLAN_MAX_BYTES} bytes`);
-  const text = fs.readFileSync(file, 'utf8');
+  const text = capabilityLedger.readSmallRegularFile(file, PLAN_MAX_BYTES);
+  if (text === null) throw new Error('it does not exist (ENOENT)');
   if (text.includes('\0')) throw new Error('it is not UTF-8 text');
   return text;
 }
