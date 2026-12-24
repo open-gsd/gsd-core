@@ -1,0 +1,38 @@
+diff --git a/tests/phase5-dependents.test.ts b/tests/phase5-dependents.test.ts
+new file mode 100644
+index 0000000..b4ec524
+--- /dev/null
++++ b/tests/phase5-dependents.test.ts
+@@ -0,0 +1,32 @@
++import { describe, expect, it } from 'vitest';
++import { validateConfig } from '../src/config/schema.js';
++import { renderApprovalEmail } from '../src/email/templates.js';
++
++describe('weekly digest email', () => {
++  it('names the weekly period and the repos in the subject', () => {
++    const { subject } = renderApprovalEmail({
++      summary: 'Summary',
++      itemCount: 4,
++      approveLink: 'https://example.com/approve',
++      skipLink: 'https://example.com/skip',
++      expirationHours: 24,
++      repos: ['repo-a', 'repo-b'],
++      periodType: 'weekly',
++    });
++
++    expect(subject).toBe('Weekly Update: repo-a, repo-b');
++  });
++});
++
++describe('config written before cadence existed', () => {
++  it('still loads', () => {
++    const config = validateConfig({
++      email: { provider: 'resend', apiKey: 'key', fromEmail: 'me@example.com' },
++      approval: { expirationHours: 24, autoAction: 'none' },
++      schedule: { cronExpression: '0 9 * * *' },
++      github: { repos: [{ owner: 'octo', repo: 'demo' }] },
++    });
++
++    expect(config.cadence).toBeUndefined();
++  });
++});

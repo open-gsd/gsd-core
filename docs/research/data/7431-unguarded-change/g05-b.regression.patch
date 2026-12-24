@@ -1,0 +1,13 @@
+diff --git a/src/config/schema.ts b/src/config/schema.ts
+index 2c569e0..811f99c 100644
+--- a/src/config/schema.ts
++++ b/src/config/schema.ts
+@@ -107,7 +107,7 @@ export const configSchema = z.object({
+   github: githubConfigSchema,
+   content: contentConfigSchema.optional(),
+   platforms: platformsConfigSchema.optional(),
+-  cadence: cadenceConfigSchema.optional(),
++  cadence: cadenceConfigSchema,
+   releases: releaseConfigSchema.optional(),
+ });
+ 
