@@ -558,7 +558,7 @@ describe('shell fences name no root .planning/ artifact literal (#5861)', () => 
       assert.ok(flat.includes(`${path.join('.planning', 'config.json')}]`) && !flat.includes('beta'), `expected the root config.json, got: ${flat}`);
     });
 
-    for (const name of ['settings.md', 'settings-advanced.md']) {
+    for (const name of ['settings.md', 'settings-advanced.md', 'settings-integrations.md']) {
       test(`${name} config fence: --ws wins over the active-workstream pointer`, () => {
         const content = fs.readFileSync(path.join(REPO_ROOT, 'gsd-core', 'workflows', name), 'utf8');
         const fence = extractFenceContaining(content, '<step name="ensure_and_load_config">', '<step name="read_current">', 'GSD_CONFIG_PATH');
