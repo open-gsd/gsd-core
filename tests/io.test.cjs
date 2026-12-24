@@ -698,6 +698,11 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   plans_no_line: 'FAIL',
   quick_resume_not_found: 'NO_INPUT',
   quick_resume_ambiguous: 'USAGE',
+  quick_task_dir_not_found: 'NO_INPUT',
+  quick_task_dir_ambiguous: 'UNAVAILABLE',
+  quick_task_unreadable: 'UNAVAILABLE',
+  quick_task_file_exists: 'FAIL',
+  quick_task_write_failed: 'FAIL',
   // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 35 -> 42.
   review_scope_plan_not_found: 'NO_INPUT',
   review_scope_plan_ambiguous: 'USAGE',

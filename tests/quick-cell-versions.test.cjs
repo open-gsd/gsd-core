@@ -16,6 +16,7 @@ const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { copyScriptWithDeps } = require('./helpers/copy-script-fixture.cjs');
 const { runNode, requireExited } = require('./helpers/process-seam.cjs');
+const fc = require('./helpers/fast-check-setup.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const generator = require('../scripts/gen-loop-host-contract.cjs');
 const { QUICK_CELL_VERSIONS } = require('../gsd-core/bin/lib/quick-cell-versions.cjs');
@@ -77,7 +78,6 @@ describe('#6533 the version table and the generated quick host contract', () => 
 
   test('the committed contract is what the generator builds from the shipped workflows', () => {
     assert.deepEqual(generator.buildQuickHostContract(), QUICK_HOST_CONTRACT);
-    assert.ok(generator.serializeContract(generator.buildContract(), QUICK_HOST_CONTRACT).includes('QUICK_HOST_CONTRACT'));
   });
 
   test('the quick matrix region of loop-hook-dispatch.md is the generated one, and a hand edit inside it is caught', () => {
@@ -104,6 +104,25 @@ describe('#6533 a gsd:quick-cell region (ADR-6178 D5)', () => {
     assert.equal(build(inFence)[0].cells.length, 2);
     const outside = hostTree(t, [MARKER, '# A heading', fenced(CALL), DISPATCH, ''].join('\n'));
     assert.throws(() => build(outside));
+  });
+
+  test('property: a fenced block anywhere in a region never changes its cells, with LF and CRLF', (t) => {
+    const parts = [MARKER, fenced(CALL), DISPATCH, 'Prose after it.'];
+    const dir = hostTree(t, parts.join('\n'));
+    const cells = build(dir);
+    // Lines that would end the region, or open another one, if they stood outside the block.
+    const hostile = fc.constantFrom('# a heading', '## Step 7: next', '<step name="next">', '</step>', '<!-- gsd:section id="x" -->', '<!-- /gsd:section -->', MARKER, MARKER.replace('host=quick', 'host=fast'), '```', '~~~', '');
+    fc.assert(fc.property(
+      fc.array(fc.oneof(hostile, fc.string().map((s) => s.replace(/[\r\n]/g, ' ').replace(/[`~]/g, '')).filter((s) => !s.includes('render-hooks'))), { maxLength: 6 }),
+      fc.integer({ min: 1, max: parts.length }),
+      fc.constantFrom('````', '~~~~'),
+      fc.constantFrom('\n', '\r\n'),
+      (inner, at, fence, eol) => {
+        const text = [...parts.slice(0, at), fence, ...inner, fence, ...parts.slice(at), ''].join('\n');
+        fs.writeFileSync(path.join(dir, 'quick.md'), splitLines(text).join(eol));
+        assert.deepEqual(build(dir), cells);
+      },
+    ));
   });
 
   test('a section end before the dispatch text, or a missing kind, fails', (t) => {

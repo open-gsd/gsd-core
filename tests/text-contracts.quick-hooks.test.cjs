@@ -230,19 +230,19 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
   }, /must sit in Step 5 before the legacy one.* \(not in Step 5 before the legacy call\)/],
   ['theStopReportWithoutTheGateMessage', {
     [QUICK]: replaceOnce('names the gate and its message', 'names the gate'),
-  }, /skip Steps 6\.25 to 8 \(missing: its message\)/],
+  }, /skip every later step \(missing: its message\)/],
   ['planPreWithoutTheGateStop', {
     [QUICK]: replaceOnce(' A gate that stops the task, or a failed render above, follows **Gate stop (ADR-6178 D2):** in Step 6.', ''),
   }, /a gate stop its stop report \(plan:pre: no gate stop\)/],
-  ...['a failed annotated render', 'names the gate', 'the render error', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'Skip Steps 6.25, 6.5, 7 and 8'].map((part) => [`theStopReportWithout ${part}`, {
+  ...['a failed annotated render', 'names the gate', 'the render error', '`${QUICK_DIR}`', 'the commits left behind', 'not recorded', 'Skip every later step', 'after a stop at `plan:pre`, the rest of Step 5 and Step 6 too'].map((part) => [`theStopReportWithout ${part}`, {
     [QUICK]: replaceOnce(part, 'something'),
-  }, new RegExp(`skip Steps 6\\.25 to 8 \\(missing: ${escapeRegex(part)}\\)`)]),
+  }, new RegExp(`skip every later step \\(missing: ${escapeRegex(part)}\\)`)]),
   ['theTaskFileNotCommitted', {
     [QUICK]: withLine(/^- If `\$\{QUICK_DIR\}\/\$\{quick_id\}-TASK\.json` exists[^\n]*$/m, () => ''),
   }, /Step 8 must commit <quick_id>-TASK\.json and DESCRIPTION\.md/],
   ['theStopReportOffersResume', {
     [QUICK]: replaceOnce('does not offer `/gsd:quick resume', 'offers `/gsd:quick resume'),
-  }, /offer no resume and skip Steps 6\.25 to 8 \(missing: does not offer/],
+  }, /offer no resume and skip every later step \(missing: does not offer/],
   ['theStatusLineWithoutTheHookNote', {
     'commands/gsd/quick.md': withLine(/^\{If `resume\.has_task_file` is true: [^\n]*$/m, () => ''),
   }, /must say that a resumed run does not evaluate annotated hooks and gates again \(the status display has no note\)/],

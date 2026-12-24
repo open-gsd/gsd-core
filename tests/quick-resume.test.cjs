@@ -20,7 +20,7 @@ const { hasLegacyQuickTaskRow, resolveQuickResume, splitQuickResumeArgs } = requ
 const { hasQuickTaskRow, allocateIdsGivenUsed } = require('../gsd-core/bin/lib/quick-batch.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { span } = require('./helpers/doc-bash-span.cjs');
-const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { skipUnless, skipIfNoShell } = require('./helpers/bash-probe.cjs');
 const { GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runHook, runGit, requireExited } = require('./helpers/process-seam.cjs');
 
@@ -902,7 +902,7 @@ describe('#6530 the quick workflow\'s resume path (bash, stub gsd_run)', { skip:
 
   for (const shell of ['bash', 'zsh']) {
     test(`Step 4 (${shell}): a resumed run of a task that scheduled annotated hooks says they are not evaluated again (#6533)`, (t) => {
-      if (runHook('-c', ['exit 0'], { interpreter: shell }).exitCode !== 0) return t.skip(`${shell} is not available`);
+      if (skipIfNoShell(t, shell)) return;
       const note = span(QUICK, 'if [ -n "$QUICK_RESUMED" ] && [ -f ', 'if [ -n "$QUICK_RESUMED" ] && [ -f ');
       const say = (resumed, files) => {
         const dir = fs.mkdtempSync(path.join(work, 'a task-'));

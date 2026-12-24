@@ -84,6 +84,11 @@ const PHASE_ONLY = manifest('phase-only', {
   steps: [step('execute:post', 'phase execute-post', ['phase'])],
   contributions: [contribution('plan:pre', 'planner', 'PHASE-ONLY FRAGMENT', ['phase'])],
 });
+/** One capability per `executionContexts` value, each with a step that takes reviewer lanes. */
+const LANE_STEPS = [['lanes-none', undefined], ['lanes-both', BOTH], ['lanes-quick', ['quick']], ['lanes-phase', ['phase']]].map(([id, contexts]) => manifest(id, {
+  engines: { gsd: '>=1.26.0' },
+  steps: [step('execute:post', `${id} execute-post`, contexts, { supportsReviewerLanes: true })],
+}));
 const LEGACY = manifest('legacy-demo', {
   steps: [step('execute:post', 'legacy execute-post')],
   contributions: [contribution('plan:pre', 'planner', 'LEGACY FRAGMENT')],
@@ -94,6 +99,7 @@ let project;
 let taskDir;
 let homeAll;
 let homeUnannotated;
+let homeLanes;
 
 function installHome(prefix, manifests) {
   const home = createTempDir(prefix);
@@ -107,6 +113,15 @@ function installHome(prefix, manifests) {
 
 function cli(argv, { home = homeAll, stdin, cwd = project } = {}) {
   return withHost(() => require(TOOLS_PATH).runCliSync({ argv, cwd, env: { ...process.env, ...TEST_ENV_BASE, GSD_HOME: home }, stdin }));
+}
+
+/** The typed error payload of a call that must fail with nothing on stdout. */
+function refusal(argv, options = { stdin: 'demo task' }) {
+  const label = argv.join(' ');
+  const r = cli([...argv.filter((a) => a !== '--json-errors'), '--json-errors'], options);
+  assert.notEqual(r.exitCode, 0, label);
+  assert.equal(r.stdout, '', label);
+  return JSON.parse(r.stderr.trim().split('\n').pop());
 }
 
 function json(r, label) {
@@ -147,12 +162,14 @@ before(() => {
   fs.mkdirSync(taskDir, { recursive: true });
   homeAll = installHome('gsd-6533-home-all-', [ANNOTATED, QUICK_ONLY, PHASE_ONLY, LEGACY]);
   homeUnannotated = installHome('gsd-6533-home-plain-', [PHASE_ONLY, LEGACY]);
+  homeLanes = installHome('gsd-6533-home-lanes-', LANE_STEPS);
 });
 
 after(() => {
   cleanup(project);
   cleanup(homeAll);
   cleanup(homeUnannotated);
+  cleanup(homeLanes);
 });
 
 describe('#6533 the context filter of resolveActiveHooksForPoint (ADR-6178 D1)', () => {
@@ -241,40 +258,33 @@ describe('#6533 loop render-hooks --context (ADR-6178 D1, D3)', () => {
       ['loop', 'render-hooks', 'plan:pre', '--context', 'quick', '--quick-modes', 'none', '--raw'],
       ['loop', 'render-hooks', 'plan:pre', '--context', 'quick', '--quick', QUICK_ID, '--raw'],
     ];
-    for (const argv of refused) assert.notEqual(cli(argv).exitCode, 0, argv.join(' '));
+    for (const argv of refused) assert.equal(refusal(argv).reason, 'usage', argv.join(' '));
   });
 
   test('refuses a malformed quick id or mode set, with or without annotated hooks', () => {
     for (const id of ['26011-abc', '-260101-abc', '260101-ABC', '260101-abcd', '../260101-abc']) {
-      assert.notEqual(cli(quickArgs('plan:pre', id)).exitCode, 0, id);
-      assert.notEqual(cli(quickArgs('plan:pre', id), { home: homeUnannotated }).exitCode, 0, `${id} without annotated hooks`);
+      assert.equal(refusal(quickArgs('plan:pre', id)).reason, 'usage', id);
+      assert.equal(refusal(quickArgs('plan:pre', id), { home: homeUnannotated }).reason, 'usage', `${id} without annotated hooks`);
     }
     for (const modes of ['', 'full', 'validate,discuss', 'discuss,discuss', 'discuss, research', 'none,discuss']) {
-      assert.notEqual(cli(quickArgs('plan:pre', QUICK_ID, modes)).exitCode, 0, JSON.stringify(modes));
+      assert.equal(refusal(quickArgs('plan:pre', QUICK_ID, modes)).reason, 'usage', JSON.stringify(modes));
     }
   });
 
   test('with an annotated hook, a task with no directory or with two is a render error', (t) => {
-    assert.notEqual(cli(quickArgs('plan:pre', '260101-zzz')).exitCode, 0, 'no directory');
+    assert.equal(refusal(quickArgs('plan:pre', '260101-zzz')).reason, 'quick_task_dir_not_found');
     const twin = path.join(project, '.planning', 'quick', `${QUICK_ID}-twin`);
     t.after(() => cleanup(twin));
     fs.mkdirSync(twin);
-    assert.notEqual(cli(quickArgs('plan:pre')).exitCode, 0, 'two directories');
+    assert.equal(refusal(quickArgs('plan:pre')).reason, 'quick_task_dir_ambiguous');
   });
 });
 
 describe('#6533 a quick task directory that cannot be read is an error with its code, never a missing task (ADR-6178 D3)', () => {
-  const RENDER = ['loop', 'render-hooks', 'plan:pre', '--context', 'quick', '--quick', QUICK_ID, '--quick-modes', 'none', '--raw', '--json-errors'];
-  const VERB = ['quick-tasks-task-json', '--quick-id', QUICK_ID, '--quick-modes', 'none', '--raw', '--json-errors'];
+  const RENDER = ['loop', 'render-hooks', 'plan:pre', '--context', 'quick', '--quick', QUICK_ID, '--quick-modes', 'none', '--raw'];
+  const VERB = ['quick-tasks-task-json', '--quick-id', QUICK_ID, '--quick-modes', 'none', '--raw'];
   // The path the commands read: they resolve the project root, and macOS's temp directory is a link.
   const quickRoot = () => fs.realpathSync(path.dirname(taskDir));
-  /** The typed error payload of a failed call. */
-  const refusal = (argv) => {
-    const r = cli(argv, { stdin: 'demo task' });
-    assert.notEqual(r.exitCode, 0, argv.join(' '));
-    assert.equal(r.stdout, '', argv.join(' '));
-    return JSON.parse(r.stderr.trim().split('\n').pop());
-  };
   /** Make `method` fail with `code` for the one path `target()`. */
   const failOn = (t, method, target, code) => {
     const real = fs[method];
@@ -289,7 +299,8 @@ describe('#6533 a quick task directory that cannot be read is an error with its 
     for (const code of ['EACCES', 'EIO', 'ENOTDIR']) {
       test(`${name}: ${code} on the quick directory is reported with that code, and nothing is written`, (t) => {
         failOn(t, 'readdirSync', quickRoot(), code);
-        assert.equal(refusal(argv).code, code);
+        const { reason, code: reported } = refusal(argv);
+        assert.deepEqual({ reason, reported }, { reason: 'quick_task_unreadable', reported: code });
         t.mock.restoreAll();
         assert.deepEqual(listing(taskDir), []);
       });
@@ -297,14 +308,17 @@ describe('#6533 a quick task directory that cannot be read is an error with its 
 
     test(`${name}: control: a quick directory that does not exist is a missing task, with no error code`, (t) => {
       failOn(t, 'readdirSync', quickRoot(), 'ENOENT');
-      assert.equal('code' in refusal(argv), false);
+      const payload = refusal(argv);
+      assert.equal(payload.reason, 'quick_task_dir_not_found');
+      assert.equal('code' in payload, false);
     });
   }
 
   test('the render: a TASK.json that cannot be examined is reported with its code, not as a task with no file', (t) => {
     const real = fs.realpathSync(taskDir);
     failOn(t, 'statSync', path.join(real, `${QUICK_ID}-TASK.json`), 'EACCES');
-    assert.equal(refusal(RENDER).code, 'EACCES');
+    const { reason, code } = refusal(RENDER);
+    assert.deepEqual({ reason, code }, { reason: 'quick_task_unreadable', code: 'EACCES' });
   });
 
   test('a quick directory without read permission is reported with EACCES', {
@@ -371,7 +385,7 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
     fs.mkdirSync(twin);
     const result = json(cli(taskJson(), { home: homeUnannotated, stdin: 'demo task' }), 'id collision, unannotated');
     assert.deepEqual(result, { written: false, task_file: null, scheduled: 0 });
-    assert.notEqual(cli(taskJson(), { stdin: 'demo task' }).exitCode, 0, 'id collision, annotated');
+    assert.equal(refusal(taskJson()).reason, 'quick_task_dir_ambiguous');
     assert.deepEqual([...taskFiles(), ...listing(twin)], []);
   });
 
@@ -406,7 +420,7 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
   test('both files are renamed into place, DESCRIPTION.md first, and a failed rename is an error, never a direct write', (t) => {
     const names = [`${QUICK_ID}-DESCRIPTION.md`, `${QUICK_ID}-TASK.json`];
     const rename = fs.renameSync;
-    let renamed = [];
+    const renamed = [];
     let failing = null;
     t.mock.method(fs, 'renameSync', (from, to) => {
       const name = path.basename(to);
@@ -414,16 +428,14 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
       if (names.includes(name)) renamed.push(name);
       return rename(from, to);
     });
-    const write = () => {
-      clear();
-      renamed = [];
-      return cli(taskJson(), { stdin: 'x'.repeat(16 * 1024 + 1) });
-    };
-    json(write(), 'long description');
+    const long = { stdin: 'x'.repeat(16 * 1024 + 1) };
+    clear();
+    json(cli(taskJson(), long), 'long description');
     assert.deepEqual(renamed, names);
     for (const name of names) {
       failing = name;
-      assert.notEqual(write().exitCode, 0, `${name} cannot be renamed`);
+      clear();
+      assert.equal(refusal(taskJson(), long).reason, 'quick_task_write_failed', name);
       assert.ok(!taskFiles().includes(name), `${name} was written directly`);
     }
     clear();
@@ -509,29 +521,69 @@ describe('#6533 quick-tasks-task-json (ADR-6178 D3)', () => {
       taskJson('none', '26011-abc'),
       taskJson('full'),
       taskJson('validate,discuss'),
-      taskJson('none', '260101-zzz'),
       ['quick-tasks-task-json', '--quick-id', QUICK_ID, '--raw'],
       ['quick-tasks-task-json', '--quick-modes', 'none', '--raw'],
     ];
-    for (const argv of refused) assert.notEqual(cli(argv, { stdin: 'demo task' }).exitCode, 0, argv.join(' '));
+    for (const argv of refused) assert.equal(refusal(argv).reason, 'usage', argv.join(' '));
+    assert.equal(refusal(taskJson('none', '260101-zzz')).reason, 'quick_task_dir_not_found');
     assert.deepEqual(taskFiles(), []);
   });
 
   test('refuses an empty description and an unreadable stdin, writing nothing, and never rewrites a written task file', (t) => {
     clear();
     t.after(clear);
-    useGsdHome(t, homeAll);
-    for (const stdin of ['', ' \n\t']) assert.notEqual(cli(taskJson(), { stdin }).exitCode, 0, JSON.stringify(stdin));
+    for (const stdin of ['', ' \n\t']) assert.equal(refusal(taskJson(), { stdin }).reason, 'usage', JSON.stringify(stdin));
     assert.deepEqual(taskFiles(), []);
-    const unreadable = () => { throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' }); };
-    assert.throws(() => withHost(() => loopResolver.cmdQuickTasksTaskJson(resolveProjectContext(project), { quickId: QUICK_ID, quickModes: 'none', readDescription: unreadable }, true)),
-      (err) => err.name === 'ExitError' && err.code !== 0);
+    const read = fs.readFileSync;
+    const mocked = t.mock.method(fs, 'readFileSync', function (file, ...rest) {
+      if (file === 0) throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+      return read.call(fs, file, ...rest);
+    });
+    const { reason, code } = refusal(taskJson(), {});
+    mocked.mock.restore();
+    assert.deepEqual({ reason, code }, { reason: 'quick_task_unreadable', code: 'EIO' });
     assert.deepEqual(taskFiles(), []);
     json(cli(taskJson(), { stdin: 'first description' }), 'first write');
     const file = path.join(taskDir, `${QUICK_ID}-TASK.json`);
     const first = fs.readFileSync(file, 'utf8');
-    assert.notEqual(cli(taskJson('discuss,research,validate'), { stdin: 'second description' }).exitCode, 0);
+    assert.equal(refusal(taskJson('discuss,research,validate'), { stdin: 'second description' }).reason, 'quick_task_file_exists');
     assert.equal(fs.readFileSync(file, 'utf8'), first);
+  });
+});
+
+describe('#6533 review-lane dispatch-step resolves supportsReviewerLanes in the caller\'s context (ADR-6178 D1)', () => {
+  const dispatch = (capId, ...context) => ['review-lane', 'dispatch-step', '--cap-id', capId, '--point', 'execute:post',
+    '--repo-root', project, '--run-dir', project, ...context, '--raw'];
+
+  /** Whether the step's trait was found: with no lane asked for, an enabled trait stops one check later. */
+  async function traitFound(t, capId, ...context) {
+    const original = loader.loadRegistry;
+    t.mock.method(loader, 'loadRegistry', (options = {}) => original({ ...options, hostVersion: HOST_VERSION }));
+    const r = await require(TOOLS_PATH).runCli({ argv: dispatch(capId, ...context), cwd: project, env: { ...process.env, ...TEST_ENV_BASE, GSD_HOME: homeLanes }, stdin: '' });
+    t.mock.restoreAll();
+    const { reason } = json(r, `${capId} ${context.join(' ')}`);
+    assert.ok(['trait_not_enabled', 'no_lanes_selected'].includes(reason), reason);
+    return reason === 'no_lanes_selected';
+  }
+
+  for (const [context, expected] of [
+    [[], { 'lanes-none': true, 'lanes-both': true, 'lanes-quick': false, 'lanes-phase': true }],
+    [['--context', 'quick'], { 'lanes-none': false, 'lanes-both': true, 'lanes-quick': true, 'lanes-phase': false }],
+    [['--context', 'quick-legacy'], { 'lanes-none': true, 'lanes-both': false, 'lanes-quick': false, 'lanes-phase': false }],
+  ]) {
+    test(`${context.join(' ') || 'no --context (the phase loop)'}`, async (t) => {
+      const found = {};
+      for (const { id } of LANE_STEPS) found[id] = await traitFound(t, id, ...context);
+      assert.deepEqual(found, expected);
+    });
+  }
+
+  test('an unknown or empty --context is refused, never read as a step without the trait', async () => {
+    for (const context of [['--context', 'phase'], ['--context', 'quick-batch'], ['--context', ''], ['--context=']]) {
+      const r = await require(TOOLS_PATH).runCli({ argv: [...dispatch('lanes-quick', ...context), '--json-errors'], cwd: project, env: { ...process.env, ...TEST_ENV_BASE, GSD_HOME: homeLanes }, stdin: '' });
+      assert.notEqual(r.exitCode, 0, context.join(' '));
+      assert.equal(JSON.parse(r.stderr.trim().split('\n').pop()).reason, 'usage', context.join(' '));
+    }
   });
 });
 
