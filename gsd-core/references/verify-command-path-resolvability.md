@@ -1,6 +1,6 @@
 # Verify Command Path Resolvability (#2401)
 
-> Reference file for gsd-plan-checker agent. Loaded on-demand via `@` reference.
+> Reference file for gsd-plan-checker agent. Referenced by an `@` line.
 
 **Question:** Does each `<automated>` command's target directory actually resolve from the
 executor's cwd (the project root)? Format sanity above asks whether the *pattern* can match;
@@ -32,7 +32,7 @@ guess at anything else.
 
 Rules:
 - **Report, never prescribe.** State the target that failed to resolve and what was missing.
-  Choosing the replacement is the planner's job — it now receives the prior phase's proven
+  Choosing the replacement is the planner's job — it now receives the prior phase's
   commands (see `prior_verify_commands` in the planning context).
 - `status: pending_creation` means an earlier task in this phase creates that directory. **Not
   a finding.** Say nothing.

@@ -757,6 +757,7 @@ const capabilities = {
         ],
         "ownsClaudePaths": true,
         "nativeModelAliases": true,
+        "embedsAgentReferences": true,
         "skillsGlobalOnboarding": true,
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
@@ -2591,6 +2592,7 @@ const capabilities = {
           "context-warnings"
         ],
         "reapplyCommand": "/skill:gsd-update --reapply",
+        "contentRewriteProfile": "slash-lookahead-tilde-prose",
         "localInstallDeferred": true,
         "verificationStyle": "kimi-code",
         "agentManifestStyle": "none",
@@ -3175,7 +3177,6 @@ const capabilities = {
         "name": "opencode",
         "env": [
           "OPENCODE_CONFIG_DIR",
-          "OPENCODE_CONFIG",
           "XDG_CONFIG_HOME"
         ]
       },
@@ -6451,6 +6452,7 @@ const runtimes = {
         ],
         "ownsClaudePaths": true,
         "nativeModelAliases": true,
+        "embedsAgentReferences": true,
         "skillsGlobalOnboarding": true,
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
@@ -7693,6 +7695,7 @@ const runtimes = {
           "context-warnings"
         ],
         "reapplyCommand": "/skill:gsd-update --reapply",
+        "contentRewriteProfile": "slash-lookahead-tilde-prose",
         "localInstallDeferred": true,
         "verificationStyle": "kimi-code",
         "agentManifestStyle": "none",
@@ -7780,7 +7783,6 @@ const runtimes = {
         "name": "opencode",
         "env": [
           "OPENCODE_CONFIG_DIR",
-          "OPENCODE_CONFIG",
           "XDG_CONFIG_HOME"
         ]
       },
