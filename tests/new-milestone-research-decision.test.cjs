@@ -11,7 +11,7 @@
  *  4. Step 9 reads FEATURES.md only when the features dimension ran,
  *  5. Step 10 passes SUMMARY.md to the roadmapper only when research ran,
  *     and states the inline-roadmap branch when agents_installed is false,
- *  6. this run's outputs are cleared first, and only on a real spawn.
+ *  6. kept outputs are cleared first, only on a real spawn; a skipped dimension's file stays.
  */
 
 const { describe, test } = require('node:test');
@@ -144,10 +144,11 @@ describe('new-milestone Step 8 research decision (#5148)', () => {
       'the approved scope is new-milestone.md only; no new init field feeds the researchers');
   });
 
-  test('placeholders have a deterministic builder and outputs of an earlier run are cleared first', () => {
+  test('placeholders have a deterministic builder and kept outputs of an earlier run are cleared first', () => {
     const body = stepBody('## 8. Research Decision');
     assert.match(body, /`\{dimensions kept\}` is the list of dimensions that will run, in the order stack, features, architecture, pitfalls, and `\{N\}` is its count/);
     assert.match(body, /`\{required_reading_lines\}` is one line `- \{research_dir\}\/\{FILE\}` per dimension in `\{dimensions kept\}`/);
+    assert.match(body, /`\{replaced_files\}` is `\{research_dir\}\/SUMMARY\.md` followed by `, \{research_dir\}\/\{FILE\}` for each dimension in `\{dimensions kept\}`/);
     assert.match(body, /`\{research_summary_line\}` is `- \{research_dir\}\/SUMMARY\.md` when research ran and an empty string when it did not/);
     const disclose = body.indexOf('Replacing research files:');
     const clear = body.indexOf('rm -f "{research_dir}/SUMMARY.md"');
@@ -155,10 +156,11 @@ describe('new-milestone Step 8 research decision (#5148)', () => {
     assert.ok(disclose !== -1 && clear !== -1 && spawn !== -1, 'the disclosure, the removal, and the spawn must all exist');
     assert.ok(disclose < clear && clear < spawn, 'the replacement must be disclosed before the files are removed, and removal precedes the researcher spawn');
     assert.match(body, /earlier contents will be lost; only committed copies remain in git/);
-    assert.match(body, /`rm -f "\{research_dir\}\/STACK\.md"`, `rm -f "\{research_dir\}\/FEATURES\.md"`, `rm -f "\{research_dir\}\/ARCHITECTURE\.md"`, and `rm -f "\{research_dir\}\/PITFALLS\.md"`/,
-      'the removal must cover every dimension file, not only the kept ones');
-    assert.doesNotMatch(body.slice(body.indexOf('Replacing research files:'), body.indexOf('Spawn {N} parallel')),
-      /left in place and never read/, 'no stale file may be left behind for the synthesizer or self-heal');
+    assert.match(body, /Remove only `\{replaced_files\}`; leave a skipped dimension's file alone/);
+    assert.match(body, /`rm -f "\{research_dir\}\/\{FILE\}"`/,
+      'kept dimension files are removed through the {dimensions kept} FILE placeholder');
+    assert.doesNotMatch(body, /rm -f "\{research_dir\}\/(?:STACK|FEATURES|ARCHITECTURE|PITFALLS)\.md"/,
+      'removal must not name fixed dimension files; a skipped dimension keeps its file');
     assert.match(body, /When `agents_installed` is false the parallel research spawn is skipped and the roadmap is generated inline \(Step 7\)/,
       'the clearing must be conditional on the spawn actually going ahead');
     assert.match(body, /do not print the spawn banner below, do not run the `mkdir` below, and do not remove anything — the earlier research files stay on disk/,
@@ -181,9 +183,33 @@ describe('new-milestone Step 8 research decision (#5148)', () => {
       'the conditional removal must come after the guard, so the no-spawn path removes nothing');
     const noticeStart = body.indexOf('Replacing research files:');
     const notice = body.slice(noticeStart, body.indexOf('`', noticeStart));
-    for (const file of ['SUMMARY.md', 'STACK.md', 'FEATURES.md', 'ARCHITECTURE.md', 'PITFALLS.md']) {
-      assert.ok(notice.includes(`{research_dir}/${file}`), `the replacement notice must name ${file}`);
-    }
+    assert.equal(notice,
+      'Replacing research files: {replaced_files} — earlier contents will be lost; only committed copies remain in git',
+      'the replacement notice must list only the files really removed, via {replaced_files}');
+    assert.doesNotMatch(notice, /STACK\.md|FEATURES\.md|ARCHITECTURE\.md|PITFALLS\.md/,
+      'the notice must not list all four dimension files unconditionally');
+  });
+
+  test('a skipped Stack dimension leaves STACK.md in place after Step 8', () => {
+    const body = stepBody('## 8. Research Decision');
+    const fileRow = body.split('\n').find((line) => line.startsWith('| FILE |'));
+    assert.ok(fileRow, 'dimension table FILE row is missing');
+    const files = fileRow.split('|').slice(2, 6).map((cell) => cell.trim());
+    assert.deepEqual(files, ['STACK.md', 'FEATURES.md', 'ARCHITECTURE.md', 'PITFALLS.md']);
+    const dimensions = ['stack', 'features', 'architecture', 'pitfalls'];
+    const kept = ['features', 'architecture', 'pitfalls'];
+    const removed = ['SUMMARY.md', ...kept.map((dimension) => files[dimensions.indexOf(dimension)])];
+    assert.deepEqual(removed, ['SUMMARY.md', 'FEATURES.md', 'ARCHITECTURE.md', 'PITFALLS.md'],
+      'with Stack skipped, only SUMMARY.md and kept dimensions are removed');
+    assert.ok(!removed.includes('STACK.md'), 'STACK.md must stay on disk when Stack is skipped');
+    assert.match(body, /when Stack is skipped, `STACK\.md` stays on disk/);
+    assert.match(body, /Remove only `\{replaced_files\}`; leave a skipped dimension's file alone/);
+    assert.doesNotMatch(body, /rm -f "\{research_dir\}\/STACK\.md"/,
+      'Step 8 must not unconditionally remove STACK.md');
+    assert.match(body, /Read only the files listed above; do not read other research files in \{research_dir\}/,
+      'the synthesizer still reads only its listed files, so an old skipped file cannot pass as new research');
+    assert.match(body, /mark a skipped dimension's sections and confidence row `Not researched \(dimension skipped\)`/,
+      'SUMMARY.md still marks a skipped dimension so an old file cannot pass as new research');
   });
 
   test('the Skip branch defines the empty research_summary_line default', () => {
