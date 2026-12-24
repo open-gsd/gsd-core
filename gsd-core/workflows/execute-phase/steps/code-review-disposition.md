@@ -433,9 +433,9 @@ what had to go, not the strip itself.
 
 TITLE COMPARISON, and its FALSE-POSITIVE mode, which was previously unacknowledged.
 The strict instinct is right -- ids are reused across re-reviews, so a stale REVIEW-FIX.md
-must not mark a brand-new CR-01 as already fixed -- but gsd-code-fixer.md writes
-'### {finding_id}: {title}' under no contract that the title is copied byte-for-byte from
-REVIEW.md. A fixer that REFLOWS a long title produced a spurious stale note, left a
+must not mark a brand-new CR-01 as already fixed. gsd-code-fixer.md is told to copy the title
+into '### {finding_id}: {title}' verbatim and whole (#7064); that is an instruction to a model,
+not a guarantee. A fixer that REFLOWS a long title produced a spurious stale note, left a
 genuinely-fixed row 'open', and told the reader the fix report named a different finding.
 Runs of whitespace are collapsed because re-spacing carries no information. The BOUND, stated
 because it is easy to over-read this: a title WRAPPED across lines is NOT reconciled. A '###'
@@ -445,7 +445,7 @@ Not widened -- absorbing whatever follows a heading into the title would swallow
 prose and make this very check meaningless. Case changes and truncation stay strict too --
 they are the shapes a genuinely different finding actually takes, and widening to them would
 trade this false positive for the silent false NEGATIVE the strict match exists to prevent.
-Residual, stated: a fixer that re-cases or truncates still produces a spurious note. That is
+Residual, stated: a fixer that re-cases or truncates anyway still produces a spurious note. That is
 the safe direction (a visible note, not a silent wrong 'fixed'), and the note's wording below
 no longer asserts which of the two it is.
 
