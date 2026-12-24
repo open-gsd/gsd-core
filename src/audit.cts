@@ -36,7 +36,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE, scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { getAllArchivedPhaseDirs } = phaseLocator;
+const { getAllArchivedPhaseDirs, selectPhaseTarget } = phaseLocator;
 import { requireSafePath, sanitizeForDisplay, sanitizeLabel, PathAcceptance } from './security.cjs';
 import { platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1651,18 +1651,7 @@ function formatAuditReport(auditResult: AuditResult): string {
  */
 function resolvePhaseTargetDir(planDir: string, ctx: ProjectContext, phase: string, archivedMilestone: string | null): string | null {
   const { targets } = listAuditPhaseTargets(planDir, ctx);
-  const phaseTokenRe = new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i');
-  for (const target of targets) {
-    const phaseMatch = target.dir.match(phaseTokenRe);
-    const phaseNum = phaseMatch ? phaseMatch[1] : target.dir;
-    if (phaseNum !== phase) continue;
-    if (archivedMilestone) {
-      if (target.milestone === archivedMilestone) return target.fullPath;
-    } else if (target.milestone === undefined) {
-      return target.fullPath;
-    }
-  }
-  return null;
+  return selectPhaseTarget(targets, phase, archivedMilestone)?.fullPath ?? null;
 }
 
 // ─── cmdAuditAcknowledge ────────────────────────────────────────────────────────
