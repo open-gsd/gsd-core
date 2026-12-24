@@ -95,7 +95,10 @@ describe('delivery to the executor prompt (#7143): runs the shipped line and the
     const render = (...extra) => runGsdToolsCaptured(
       ['loop', 'render-hooks', 'execute:wave:pre', '--runtime', 'bogus-runtime', ...extra], cwd, vars,
     );
-    const { warnings } = JSON.parse(render().stdout);
+    const first = render();
+    assert.equal(first.exitCode, 0, first.stderr);
+    const { warnings } = JSON.parse(first.stdout);
+    assert.ok(Array.isArray(warnings), `no warnings array in: ${first.stdout}`);
     assert.equal(warnings.length, 1);
     const r = render('--into', 'executor');
     assert.equal(r.exitCode, 0, r.stderr);

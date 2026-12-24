@@ -717,6 +717,13 @@ describe('executor landing site (#7143)', () => {
       }
     }
   });
+
+  // execute-phase.md is the host itself, so only the second template can be missing on its own.
+  test('a missing template is named, not skipped', (t) => {
+    const files = makeValidWorkflowFiles();
+    delete files[templates[1]];
+    assert.throws(() => buildContract(fixtureDir(t, files)), /Could not read template execute-phase\/steps\/executor-isolation-dispatch\.md:/);
+  });
 });
 
 // ─── #3778 — quick.md is auxiliary without becoming a 6th serialized step ────
