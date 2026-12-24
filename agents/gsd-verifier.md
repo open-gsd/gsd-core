@@ -667,12 +667,12 @@ If `valid != true`, refuse to verify. Surface the discrepancy and ask the user t
 **#7233: take back the compliance mark.** Run this only when the final status (Step 9, after 9b) is `gaps_found`, with the resolver and `PHASE_DIR` in the same call; on `passed` or `human_needed`, never touch VALIDATION.md. It precedes the fingerprint: VALIDATION.md can be a covered file, and a later write reads `stale`. On `ERROR`, correct that line by hand before the fingerprint.
 
 ```bash
-: "${PHASE_DIR:?}"
+[ -d "$PHASE_DIR" ] || { echo "ERROR: PHASE_DIR is not a directory" >&2; exit 1; }
 VALIDATION_FILE=$(ls "$PHASE_DIR"/*-VALIDATION.md 2>/dev/null | head -1)
-CLAIM="^nyquist_compliant[[:space:]]*:[[:space:]]*[\"']?(true|yes|on)"
-if [ -n "$VALIDATION_FILE" ] && grep -qiE "$CLAIM" "$VALIDATION_FILE"; then
+if [ -n "$VALIDATION_FILE" ]; then
   gsd_run query frontmatter.set "$VALIDATION_FILE" --field nyquist_compliant --value false
-  if grep -qiE "$CLAIM" "$VALIDATION_FILE"; then echo "ERROR: $VALIDATION_FILE still claims nyquist_compliant" >&2; fi
+  MARK=$(gsd_run query frontmatter.get "$VALIDATION_FILE" --field nyquist_compliant --pick nyquist_compliant) || MARK=""
+  [ "$MARK" = false ] || echo "ERROR: $VALIDATION_FILE does not read nyquist_compliant: false" >&2
 fi
 ```
 

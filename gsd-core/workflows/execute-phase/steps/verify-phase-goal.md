@@ -194,7 +194,7 @@ NEXT_ACTION=$(printf '%s' "$VERIFICATION" | jq -r '.next_action')
 NEXT_COMMAND=$(printf '%s' "$VERIFICATION" | jq -r '.next_command')
 VALIDATION_FILE=$(find "${PHASE_DIR}" -maxdepth 1 -name '*-VALIDATION.md' 2>/dev/null | head -1)
 if [ "$STATUS" = "gaps_found" ] && [ -n "$VALIDATION_FILE" ]; then
-  COMMIT_REASON=$(gsd_run query commit "docs(phase-{X}): record VALIDATION.md after gaps found" --files "${VALIDATION_FILE}" --pick reason) || COMMIT_REASON=failed
+  COMMIT_REASON=$(gsd_run query commit "docs(phase-${PHASE_NUMBER}): record VALIDATION.md after gaps found" --files "${VALIDATION_FILE}" --pick reason) || COMMIT_REASON=failed
   case "$COMMIT_REASON" in
     committed|nothing_to_commit|skipped*) ;;
     *) echo "WARNING: VALIDATION.md was not committed (${COMMIT_REASON})" >&2 ;;
