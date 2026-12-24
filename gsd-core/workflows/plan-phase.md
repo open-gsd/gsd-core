@@ -204,7 +204,7 @@ Extract express-path args from $ARGUMENTS: `PRD_FILE` (`--prd <filepath>`), `ING
 mkdir -p "${expected_phase_dir}"
 ```
 
-Set `phase_dir="${expected_phase_dir}"` after creation.
+Set `phase_dir="${expected_phase_dir}"` after creation. `PHASE_DIR` in every later step is this directory, not init's `null`.
 
 **Existing artifacts from init:** `has_research`, `has_plans`, `plan_count`.
 

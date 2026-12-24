@@ -82,7 +82,7 @@ On the collision-only path, `prev_issue_count` resets to `Infinity` and only the
 
 ## After a bounce: commit
 
-Plan bounce runs this after § After planning, in the same shell as the CLI bootstrap above. Bind `GSD_WS` as § After planning does, and `PHASE_DIR` and `padded_phase` from the init values. Append this fence to the bootstrap and scan fences and run them together as one Bash invocation, only when the scan is clear and at least one bounced plan survives.
+Plan bounce runs this after § After planning, in the same shell as the CLI bootstrap above. Bind `GSD_WS` as § After planning does, `PHASE_DIR` as the phase directory in use (init's `phase_dir`, or `expected_phase_dir` when step 2 created it), and `padded_phase` from init. Append this fence to the bootstrap and scan fences and run them together as one Bash invocation, only when the scan is clear and at least one bounced plan survives.
 
 ```bash
 if [[ -z "${GSD_WS+x}" ]]; then
@@ -94,5 +94,5 @@ if [[ "${THREAT_ID_ISSUES:-}" != '[]' ]]; then
   exit 1
 fi
 : "${PHASE_DIR:?}"
-gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "refactor(${padded_phase}): bounce plans through external refinement" --files "${PHASE_DIR}/*-PLAN.md"
+gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "refactor(${padded_phase}): bounce plans through external refinement" --files "${PHASE_DIR}"/*-PLAN.md
 ```

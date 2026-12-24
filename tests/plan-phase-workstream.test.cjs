@@ -567,8 +567,9 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       assert.ok(given.length >= 1 && given.every((argv) => argv.includes('--ws=foo')), JSON.stringify(given));
     }
     const [bounce] = callerBound.filter((f) => f.source.includes('bounce plans'));
+    // The shell expands the pattern: `commit` skips a path that does not exist, so a literal `*` commits nothing.
     assert.deepEqual(record(bounce.source, '1', { env: { GSD_WS: '', THREAT_ID_ISSUES: '[]' } }),
-      [['commit', 'refactor(01): bounce plans through external refinement', '--files', './*-PLAN.md']]);
+      [['commit', 'refactor(01): bounce plans through external refinement', '--files', './01-01-PLAN.md']]);
   });
 
   test('a phase id is never read as shell text', () => {
