@@ -40,6 +40,8 @@ import phaseId = require('./phase-id.cjs');
 import frontmatterMod = require('./frontmatter.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-scan.cjs is an export= CommonJS module
 import scanPhasePlans = require('./plan-scan.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-dependency-graph.cjs is an export= CommonJS module (#6943)
+import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module (#6943)
 import configLoaderMod = require('./config-loader.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-workspace.cjs is an export= CommonJS module (#6943)
@@ -62,7 +64,8 @@ import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
 const { output, error } = io;
 const { extractPhaseToken, normalizePhaseName, scopeToPhase } = phaseId;
 const { extractFrontmatter, FRONTMATTER_UNPARSEABLE } = frontmatterMod;
-const { normalizeLineEndings } = coreUtilsMod;
+const { normalizeLineEndings, countMatchedSummaries } = coreUtilsMod;
+const { isSummaryFileHalted } = planDependencyGraphMod;
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 
@@ -2275,6 +2278,17 @@ function verifierTurnedOff(phaseDir: string, ctx: ProjectContext): boolean {
 }
 
 /**
+ * Whether a live plan of the phase is halted (its SUMMARY says `status: halted`). A halted summary counts as summarized,
+ * so with no verifier to look at the unfinished work, nothing else would keep the phase from reading `skipped`. A
+ * superseded plan's summary and one that belongs to no plan do not count.
+ */
+function hasHaltedPlan(phaseDir: string): boolean {
+  const scan = scanPhasePlans(phaseDir);
+  const halted = scan.summaryFiles.filter((file) => isSummaryFileHalted(path.join(phaseDir, file)));
+  return countMatchedSummaries(scan.planFiles, halted) > 0;
+}
+
+/**
  * #6943 (Major 1 on #7070): the record `verification record-gates` writes in
  * the phase directory when the verify step reaches the verifier with the
  * verifier off, so every gate before it (security, code review, close-parent,
@@ -2580,7 +2594,7 @@ function readVerificationStatus(
     // `skipped` also needs the gates recorded for the current plan set, or a halted gate, a new plan
     // or a re-executed summary would read complete without the gates having run for it.
     if (located.noReport !== true) return reportRoute(VERIFICATION_STATUS.MISSING, located.filePath);
-    const skipped = verifierTurnedOff(phaseDir, opts.ctx) && gatesRecordedForPlanSet(phaseDir, opts.ctx);
+    const skipped = verifierTurnedOff(phaseDir, opts.ctx) && !hasHaltedPlan(phaseDir) && gatesRecordedForPlanSet(phaseDir, opts.ctx);
     return route(skipped ? VERIFICATION_STATUS.SKIPPED : VERIFICATION_STATUS.MISSING);
   }
   if (located.kind === 'unparseable') return reportRoute(VERIFICATION_STATUS.UNPARSEABLE, located.filePath);
@@ -2937,6 +2951,8 @@ const GATES_REFUSAL = Object.freeze({
   /** `workflow.verifier` is on in the scope that holds the phase. */
   VERIFIER_ON: 'verifier_on',
   PLANS_NOT_SUMMARIZED: 'plans_not_summarized',
+  /** A plan's summary says `status: halted`: unfinished work that only a verifier could accept. */
+  PLAN_HALTED: 'plan_halted',
   PLAN_SET_UNREADABLE: 'plan_set_unreadable',
   /** The `GATES.json` there is a link or a directory, never written through. */
   RECORD_NOT_A_FILE: 'gates_record_not_a_file',
@@ -2966,6 +2982,7 @@ function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: Gate
   if (!(located.kind === 'missing' && located.noReport === true)) return refuse(GATES_REFUSAL.REPORT_EXISTS);
   if (!workflowVerifierOff(ctx, phaseDir)) return refuse(GATES_REFUSAL.VERIFIER_ON);
   if (!verifierTurnedOff(phaseDir, ctx)) return refuse(GATES_REFUSAL.PLANS_NOT_SUMMARIZED);
+  if (hasHaltedPlan(phaseDir)) return refuse(GATES_REFUSAL.PLAN_HALTED);
   const digest = planSetDigest(validated.real);
   if (digest === null) return refuse(GATES_REFUSAL.PLAN_SET_UNREADABLE);
   const file = path.join(validated.real, GATES_RECORD_FILE);

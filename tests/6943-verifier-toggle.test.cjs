@@ -221,8 +221,8 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
 
     const nested = project(t, OFF);
     fs.mkdirSync(path.join(nested.phaseDir, 'plans'));
-    fs.writeFileSync(path.join(nested.phaseDir, 'plans', '01-02-PLAN.md'), '---\nphase: 01\nplan: 02\n---\n\n# Plan\n');
-    summary(path.join(nested.phaseDir, 'plans'), '01-02-SUMMARY.md', 'status: halted');
+    fs.writeFileSync(path.join(nested.phaseDir, 'plans', 'PLAN-02.md'), '---\nphase: 01\nplan: 02\n---\n\n# Plan\n');
+    summary(path.join(nested.phaseDir, 'plans'), 'SUMMARY-02.md', 'status: halted');
     assert.deepEqual(recordGates(nested.root, nested.phaseDir), { recorded: false, reason: 'plan_halted' });
   });
 

@@ -145,7 +145,10 @@ if [ -f "$PHASE_DIR/GATES.json" ]; then gsd_run query commit "docs(phase-${PHASE
 
 It writes `GATES.json` (a digest of the phase's plans and summaries, not a report) only for an
 executed phase with no report, and the owner reads `skipped` while that digest matches: a new or
-changed plan or summary reads `missing` until the gates run again. An existing report still
+changed plan or summary reads `missing` until the gates run again. On `"reason": "plan_halted"` (a
+plan's summary says `status: halted`) the phase stays `missing` and running the gates again does not
+help: say so, and name the ways out (finish or supersede the plan, or set `workflow.verifier` back to
+`true`). An existing report still
 governs: a `stale`, `unparseable` or status-less one stops below, and its next action names the
 remedy (delete it and `GATES.json`, or set `workflow.verifier` back to `true`). On `skipped`, the caller reports
 `Verification skipped (workflow.verifier: false)` and treats the phase as complete (ADR-3180
