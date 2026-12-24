@@ -1550,7 +1550,7 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       're-entering execute_waves must not skip its first action');
     assert.match(text, /When delegation handles all of them, run this fragment again from step 1/);
     const delegation = flat(stepBlock(workflow(), 'cross_ai_delegation'));
-    assert.match(delegation, /When that empties the list, a run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` goes on to the wave-boundary refresh/,
+    assert.match(delegation, /If that empties the list, a run without `--wave`, `--interactive` or `COPILOT_SEQUENTIAL` goes on to the wave-boundary refresh/,
       'a selection cross-AI handled entirely must still refresh, not fall through to verification');
   });
 
