@@ -237,12 +237,12 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
   table order (the order rows are appended), and moves the older rows, unchanged, into the archive under a copy of the
   table's header and delimiter, so they still render as a table. Rows without a task directory (`/gsd-fast`) are moved
   like any other. `0` archives every row. It works on the table `quick-tasks-append` writes to (the first Quick Tasks
-  section with a recognized schema; a table in fenced code or an HTML comment is an example, never that table); other suffixed Quick Tasks sections, such as an older `(v1.0)` table, are left
+  section with a recognized schema; a table in fenced code or an HTML comment is an example, never that table, and a commented-out section is no section); other suffixed Quick Tasks sections, such as an older `(v1.0)` table, are left
   alone. A `/gsd-quick` task whose row moved still counts as recorded: `/gsd-quick resume` looks in the archive as
   well. Only a missing file counts as "no row" there: when STATE.md or the archive exists but cannot be read,
   `init quick --resume` exits 1 with the file name and the error code. `quick-tasks-append` checks only STATE.md, so running it by hand for that task adds a row again. It needs no
   phase position. Given alone, only the quick part runs; given with `--keep-recent`, both run in one archive block and
-  one STATE.md write, and a phase cutoff of 0 or less skips only the phase part. A run without a phase part leaves the
+  one STATE.md write, and a phase cutoff of 0 or less skips only the phase part. A run that moves only quick rows leaves the
   `progress.*` frontmatter as it is. A STATE.md without a Quick Tasks section has nothing to prune there (exit 0).
   Nothing runs it automatically; `workflow.auto_prune_state` keeps its phase-only meaning.
 - **Archive block.** Each run that archives something appends a `## Pruned <date> (...)` block whose heading records
