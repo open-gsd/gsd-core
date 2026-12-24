@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/__main__.py b/src/unifi_scanner/__main__.py
+index bc762b3..f5f20cb 100644
+--- a/src/unifi_scanner/__main__.py
++++ b/src/unifi_scanner/__main__.py
+@@ -328,7 +328,7 @@ def run_report_job() -> None:
+                     end=end_ms,
+                 )
+ 
+-                if raw_ips_events:
++                if False:
+                     # Convert to IPSEvent objects and analyze
+                     ips_events = [IPSEvent.from_api_event(e) for e in raw_ips_events]
+                     ips_analyzer = IPSAnalyzer(event_threshold=10)

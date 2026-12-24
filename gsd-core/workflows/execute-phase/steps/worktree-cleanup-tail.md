@@ -19,16 +19,54 @@ if [ -n "$PRIMARY_WT" ] && [ "$(pwd -P 2>/dev/null)" != "$(cd "$PRIMARY_WT" 2>/d
 MANIFEST_INDEX_PATH="$WAVE_WORKTREE_MANIFEST"
 case "$MANIFEST_INDEX_PATH" in [A-Za-z]:\\*) MANIFEST_INDEX_PATH="${MANIFEST_INDEX_PATH//\\//}" ;; esac
 MANIFEST_DIR=$(dirname "$MANIFEST_INDEX_PATH")
-if ! WT_TRACKED=$(git -C "$MANIFEST_DIR" --literal-pathspecs ls-files -- "${MANIFEST_INDEX_PATH##*/}") || [ -n "$WT_TRACKED" ]; then
+_check_manifest_untracked() {
+  MANIFEST_DIR="$MANIFEST_DIR" MANIFEST_PATH="$WAVE_WORKTREE_MANIFEST" node -e '
+const fs = require("fs");
+const path = require("path");
+const { spawnSync } = require("child_process");
+const dir = process.env.MANIFEST_DIR;
+const target = process.env.MANIFEST_PATH;
+const reqLeaf = path.basename(target);
+let diskLeaf = reqLeaf;
+try {
+  const reqStat = fs.lstatSync(target);
+  const names = fs.readdirSync(dir);
+  if (!names.includes(reqLeaf)) {
+    for (const name of names) {
+      if (name.toLowerCase() === reqLeaf.toLowerCase()) {
+        const cand = fs.lstatSync(path.join(dir, name));
+        if (cand.dev === reqStat.dev && cand.ino === reqStat.ino) { diskLeaf = name; break; }
+      }
+    }
+  }
+} catch (e) {
+  process.exit(1);
+}
+const res = spawnSync("git", ["-C", dir, "--literal-pathspecs", "ls-files", "-z"], {
+  encoding: "utf8",
+  env: { ...process.env, LC_ALL: "C", GIT_LITERAL_PATHSPECS: "1" },
+});
+if (res.error || res.status !== 0) process.exit(1);
+const ci = process.platform === "darwin" || process.platform === "win32";
+const tracked = (res.stdout || "").split("\0").filter(Boolean);
+const wanted = ci ? [reqLeaf.toLowerCase(), diskLeaf.toLowerCase()] : [reqLeaf, diskLeaf];
+for (const rel of tracked) {
+  if (rel.includes("/") || rel.includes("\\")) continue;
+  const cmp = ci ? rel.toLowerCase() : rel;
+  if (wanted.includes(cmp)) process.exit(2);
+}
+'
+}
+if ! _check_manifest_untracked; then
   echo "BLOCKED: cleanup requires a confirmed untracked wave manifest" >&2
   exit 1
 fi
 WT_PATHS_FILE=$(mktemp "${TMPDIR:-/tmp}/gsd-worktree-paths-XXXXXX")
 # JavaScript expands the template literal; the shell must leave it untouched.
 # shellcheck disable=SC2016
-node -e 'const fs=require("fs");const p=process.env.WAVE_WORKTREE_MANIFEST;try{if(!p)throw new Error("WAVE_WORKTREE_MANIFEST is unset");if(!fs.existsSync(p))throw new Error("manifest does not exist");const s=fs.readFileSync(p,"utf8");if(!s.trim())throw new Error("manifest is empty");const j=JSON.parse(s);if(!Array.isArray(j.worktrees)||!j.worktrees.length)throw new Error("empty_manifest");for(const w of j.worktrees){if(typeof w.worktree_path!=="string"||!w.worktree_path||typeof w.branch!=="string"||!w.branch||w.branch.includes("\0")||w.worktree_path.includes("\0"))throw new Error("invalid_manifest_entry");process.stdout.write(w.worktree_path+"\0"+w.branch+"\0")}}catch(e){console.error(`ERROR: cannot read worktree manifest ${p||"(unset)"}: ${e.message}`);process.exit(1)}' > "$WT_PATHS_FILE" || { echo "BLOCKED: cannot read WAVE_WORKTREE_MANIFEST; refusing cleanup (#3384)." >&2; rm -f "$WT_PATHS_FILE"; exit 1; }
+node -e 'const fs=require("fs");const p=process.env.WAVE_WORKTREE_MANIFEST;try{if(!p)throw new Error("WAVE_WORKTREE_MANIFEST is unset");if(!fs.existsSync(p))throw new Error("manifest does not exist");const s=fs.readFileSync(p,"utf8");if(!s.trim())throw new Error("manifest is empty");const j=JSON.parse(s);if(!Array.isArray(j.worktrees)||!j.worktrees.length)throw new Error("empty_manifest");for(const w of j.worktrees){if(typeof w.worktree_path!=="string"||!w.worktree_path||typeof w.branch!=="string"||!w.branch||w.branch.includes("\0")||w.worktree_path.includes("\0"))throw new Error("invalid_manifest_entry");process.stdout.write(w.worktree_path+"\0"+w.branch+"\0"+(w.merged===true?"1":"0")+"\0")}}catch(e){console.error(`ERROR: cannot read worktree manifest ${p||"(unset)"}: ${e.message}`);process.exit(1)}' > "$WT_PATHS_FILE" || { echo "BLOCKED: cannot read WAVE_WORKTREE_MANIFEST; refusing cleanup (#3384)." >&2; rm -f "$WT_PATHS_FILE"; exit 1; }
 CLEANUP_FAILED=0
-while IFS= read -r -d "" WT && IFS= read -r -d "" RECORDED_BRANCH; do
+while IFS= read -r -d "" WT && IFS= read -r -d "" RECORDED_BRANCH && IFS= read -r -d "" RECORDED_MERGED; do
   if ! [[ "$RECORDED_BRANCH" =~ ^((worktree-)?agent-|worktree-wf_)[A-Za-z0-9._/-]+$ ]]; then
     echo "⚠ Residual worktree at $WT does not name a recorded agent branch" >&2
     CLEANUP_FAILED=1
@@ -40,7 +78,12 @@ while IFS= read -r -d "" WT && IFS= read -r -d "" RECORDED_BRANCH; do
        ! printf '%s\n' "$WT_LIST" | tr -d '\r' | grep -Fx "branch refs/heads/$RECORDED_BRANCH" >/dev/null; then
       WT_REF_STATUS=0
       git show-ref --verify --quiet "refs/heads/$RECORDED_BRANCH" || WT_REF_STATUS=$?
-      if [ "$WT_REF_STATUS" -eq 1 ]; then continue; fi
+      if [ "$WT_REF_STATUS" -eq 1 ]; then
+        if [ "$RECORDED_MERGED" = "1" ]; then continue; fi
+        echo "⚠ Residual worktree at $WT and branch $RECORDED_BRANCH are gone without a recorded merge" >&2
+        CLEANUP_FAILED=1
+        continue
+      fi
       if [ "$WT_REF_STATUS" -eq 0 ]; then
         echo "⚠ Residual worktree at $WT is gone, but recorded branch $RECORDED_BRANCH is still present" >&2
         CLEANUP_FAILED=1
@@ -70,6 +113,33 @@ while IFS= read -r -d "" WT && IFS= read -r -d "" RECORDED_BRANCH; do
     CLEANUP_FAILED=1
     continue
   fi
+  MANIFEST="$WAVE_WORKTREE_MANIFEST" WT_MARK_PATH="$WT" WT_MARK_BRANCH="$WT_BRANCH" node -e '
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const p = process.env.MANIFEST;
+try {
+  const st = fs.lstatSync(p);
+  if (st.isSymbolicLink() || !st.isFile()) process.exit(0);
+  const j = JSON.parse(fs.readFileSync(p, "utf8"));
+  if (!Array.isArray(j.worktrees)) process.exit(0);
+  let changed = false;
+  for (const w of j.worktrees) {
+    if (w && w.worktree_path === process.env.WT_MARK_PATH && w.branch === process.env.WT_MARK_BRANCH && w.merged !== true) {
+      w.merged = true;
+      changed = true;
+    }
+  }
+  if (!changed) process.exit(0);
+  const tmp = path.join(path.dirname(p), `.wave-manifest-merge-${process.pid}-${crypto.randomBytes(6).toString("hex")}.tmp`);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(j, null, 2) + "\n", { encoding: "utf8", flag: "wx" });
+    fs.renameSync(tmp, p);
+  } catch {
+    try { fs.unlinkSync(tmp); } catch {}
+  }
+} catch {}
+'
   echo "Cleaning up residual worktree: $WT (branch: $WT_BRANCH)"
   git worktree unlock "$WT" 2>/dev/null || true
   if ! git worktree remove "$WT"; then
@@ -88,8 +158,7 @@ while IFS= read -r -d "" WT && IFS= read -r -d "" RECORDED_BRANCH; do
 done < "$WT_PATHS_FILE"
 rm -f "$WT_PATHS_FILE"
 git worktree prune
-if [ "$CLEANUP_FAILED" -eq 0 ] && [ ! -L "$WAVE_WORKTREE_MANIFEST" ] &&
-   WT_TRACKED=$(git -C "$MANIFEST_DIR" --literal-pathspecs ls-files -- "${MANIFEST_INDEX_PATH##*/}") && [ -z "$WT_TRACKED" ]; then
+if [ "$CLEANUP_FAILED" -eq 0 ] && [ ! -L "$WAVE_WORKTREE_MANIFEST" ] && _check_manifest_untracked; then
   rm -f "$WAVE_WORKTREE_MANIFEST"
   unset WAVE_WORKTREE_MANIFEST
 else

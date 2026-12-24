@@ -10021,9 +10021,14 @@ describe('durable wave worktree manifests (#4853)', () => {
 
     test('negative control: unknown subcommand returns sdk_unknown_command and lists manifest-path in hint', () => {
       const r = runManifestNode([
-        GSD_TOOLS, 'worktree', 'invalid-subcommand-xyz',
+        GSD_TOOLS, 'worktree', 'invalid-subcommand-xyz', '--json-errors',
       ]);
       assert.notEqual(r.exitCode, 0);
+      const raw = (r.stderr || r.stdout || '').trim();
+      const parsed = JSON.parse(raw);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, 'sdk_unknown_command');
+      assert.ok(String(parsed.message || '').includes('manifest-path'), `expected manifest-path in hint: ${raw}`);
     });
   });
 

@@ -1825,10 +1825,9 @@ describe('durable wave worktree manifest contract (#4853)', () => {
   }
 
   test('cleanup-tail agent branch pattern stays identical to worktree-safety source', () => {
-    const source = readFileNormalized(path.join(__dirname, '..', 'src', 'worktree-safety.cts'));
-    const pattern = /^const WORKTREE_AGENT_BRANCH_RE = \/(.+)\/;$/m.exec(source)[1];
+    const { WORKTREE_AGENT_BRANCH_RE } = require('../gsd-core/bin/lib/worktree-safety.cjs');
     const shell = extractCleanupTailBash();
-    assert.equal(/RECORDED_BRANCH" =~ (.+) \]\]/.exec(shell)[1], pattern);
+    assert.equal(/RECORDED_BRANCH" =~ (.+) \]\]/.exec(shell)[1], WORKTREE_AGENT_BRANCH_RE.source);
   });
 
   test('cleanup-tail bash removes residual worktrees and cleans up manifest on success', (t) => {
@@ -2214,6 +2213,8 @@ ${extractManifestCreationBash()}
     gitOrThrow(['branch', 'worktree-agent-unresolved'], { cwd: root });
     const refusal = runBashFile(script, { cwd: root });
     assert.notEqual(refusal.status, 0);
+    assert.ok(refusal.stderr.includes('worktree-agent-unresolved'), refusal.stderr);
+    assert.ok(refusal.stderr.includes('--allow-empty'), refusal.stderr);
     assert.ok(fs.existsSync(manifest));
     assert.equal(fs.existsSync(path.join(phase, 'wave-2-manifest.json')), false);
     gitOrThrow(['branch', '-d', 'worktree-agent-unresolved'], { cwd: root });
@@ -2253,7 +2254,6 @@ ${extractManifestCreationBash()}
     const script = path.join(root, 'resume.sh');
     fs.writeFileSync(script, `set -e
 gsd_run() { node "${GSD_TOOLS}" "$@"; }
-export ORCH_ROOT="${root}"
 gsd_run query worktree.worker-record --path "${wt}" --pid ${process.pid} --plan 1 --summary-path "${phase}/01-01-SUMMARY.md" >/dev/null
 ${sweep}
 `);
@@ -2265,6 +2265,130 @@ ${sweep}
     assert.equal(fs.readFileSync(manifest, 'utf8'), contents);
     assert.ok(fs.existsSync(wt));
     assert.ok(gitOrThrow(['branch', '--list', 'worktree-agent-live'], { cwd: root }).trim());
+
+    // Negative control: sweep stops when ORCH_ROOT cannot be resolved.
+    const failScript = path.join(root, 'resume-fail.sh');
+    fs.writeFileSync(failScript, `set -e
+gsd_run() { if [ "$2" = project-context ]; then return 1; fi; node "${GSD_TOOLS}" "$@"; }
+${sweep}
+`);
+    const failed = runBashFile(failScript, { cwd: root });
+    assert.notEqual(failed.status, 0);
+    assert.ok(failed.stderr.includes('FATAL: cannot resolve orchestrator root'), failed.stderr);
+  });
+
+  test('cleanup-wave and cleanup-tail refuse unmarked missing entries (wrong id and manual branch -D) and accept merged retries (#4853)', (t) => {
+    const cleanupTailBash = extractCleanupTailBash();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4853-merged-evidence-'));
+    t.after(() => cleanup(root));
+    const repo = path.join(root, 'repo');
+    fs.mkdirSync(repo);
+    gitOrThrow(['init', '-q', '-b', 'main'], { cwd: repo });
+    gitOrThrow(['config', 'user.email', 'test@example.com'], { cwd: repo });
+    gitOrThrow(['config', 'user.name', 'test'], { cwd: repo });
+    gitOrThrow(['config', 'commit.gpgsign', 'false'], { cwd: repo });
+    fs.writeFileSync(path.join(repo, 'init.txt'), 'init\n');
+    gitOrThrow(['add', 'init.txt'], { cwd: repo });
+    gitOrThrow(['commit', '-q', '-m', 'init'], { cwd: repo });
+    const baseSha = gitOrThrow(['rev-parse', 'HEAD'], { cwd: repo }).trim();
+    const phaseDir = path.join(repo, '.planning', 'phases', '01-sample');
+    fs.mkdirSync(phaseDir, { recursive: true });
+
+    // Case A: manifest names a wrong branch that never existed while a real branch exists.
+    const realWt = path.join(root, 'agent-real');
+    gitOrThrow(['worktree', 'add', '-q', '-b', 'worktree-agent-real', realWt, baseSha], { cwd: repo });
+    fs.writeFileSync(path.join(realWt, 'real.txt'), 'real work\n');
+    gitOrThrow(['add', 'real.txt'], { cwd: realWt });
+    gitOrThrow(['commit', '-q', '-m', 'real work'], { cwd: realWt });
+
+    const manifestA = path.join(phaseDir, 'wave-1-manifest.json');
+    fs.writeFileSync(manifestA, JSON.stringify({
+      orchestrator_root: repo,
+      worktrees: [{
+        worktree_path: path.join(root, 'agent-wrong'),
+        branch: 'worktree-agent-wrong',
+        expected_base: baseSha,
+      }],
+    }, null, 2));
+
+    const resA = runNode([GSD_TOOLS, 'query', 'worktree.cleanup-wave', '--manifest', manifestA], { cwd: repo });
+    assert.notEqual(resA.status, 0, 'Case A: cleanup-wave must block unmarked missing entry');
+    const jsonA = JSON.parse(resA.stdout);
+    assert.equal(jsonA.ok, false);
+    assert.equal(jsonA.entries[0].reason, 'branch_mismatch');
+    assert.ok(fs.existsSync(manifestA), 'Case A: manifest must be preserved');
+    assert.ok(gitOrThrow(['branch', '--list', 'worktree-agent-real'], { cwd: repo }).trim(), 'Case A: real branch untouched');
+
+    const tailA = runCleanupTail(root, repo, manifestA, cleanupTailBash);
+    assert.notEqual(tailA.status, 0, 'Case A: cleanup-tail must block unmarked missing entry');
+    assert.ok(fs.existsSync(manifestA), 'Case A: cleanup-tail must preserve manifest');
+    fs.unlinkSync(manifestA);
+
+    // Case B: recorded worktree removed and branch deleted with git branch -D without merging.
+    const deletedWt = path.join(root, 'agent-deleted');
+    gitOrThrow(['worktree', 'add', '-q', '-b', 'worktree-agent-deleted', deletedWt, baseSha], { cwd: repo });
+    fs.writeFileSync(path.join(deletedWt, 'lost.txt'), 'unmerged\n');
+    gitOrThrow(['add', 'lost.txt'], { cwd: deletedWt });
+    gitOrThrow(['commit', '-q', '-m', 'unmerged work'], { cwd: deletedWt });
+    const manifestB = path.join(phaseDir, 'wave-2-manifest.json');
+    fs.writeFileSync(manifestB, JSON.stringify({
+      orchestrator_root: repo,
+      worktrees: [{
+        worktree_path: deletedWt,
+        branch: 'worktree-agent-deleted',
+        expected_base: baseSha,
+      }],
+    }, null, 2));
+    gitOrThrow(['worktree', 'remove', '--force', deletedWt], { cwd: repo });
+    gitOrThrow(['branch', '-D', 'worktree-agent-deleted'], { cwd: repo });
+
+    const resB = runNode([GSD_TOOLS, 'query', 'worktree.cleanup-wave', '--manifest', manifestB], { cwd: repo });
+    assert.notEqual(resB.status, 0, 'Case B: cleanup-wave must block manually deleted unmerged branch');
+    const jsonB = JSON.parse(resB.stdout);
+    assert.equal(jsonB.ok, false);
+    assert.equal(jsonB.entries[0].reason, 'branch_mismatch');
+    assert.ok(fs.existsSync(manifestB), 'Case B: manifest must be preserved');
+
+    const tailB = runCleanupTail(root, repo, manifestB, cleanupTailBash);
+    assert.notEqual(tailB.status, 0, 'Case B: cleanup-tail must block manually deleted unmerged branch');
+    assert.ok(fs.existsSync(manifestB), 'Case B: cleanup-tail must preserve manifest');
+    fs.unlinkSync(manifestB);
+
+    // Positive control: entry 1 merges cleanly (persisting merged: true), entry 2 blocks dirty,
+    // then retry accepts entry 1 as already_clean, merges entry 2, and unlinks the manifest.
+    const wt2 = path.join(root, 'agent-second');
+    gitOrThrow(['worktree', 'add', '-q', '-b', 'worktree-agent-second', wt2, baseSha], { cwd: repo });
+    fs.writeFileSync(path.join(wt2, 'second.txt'), 'second work\n');
+    gitOrThrow(['add', 'second.txt'], { cwd: wt2 });
+    gitOrThrow(['commit', '-q', '-m', 'second work'], { cwd: wt2 });
+    fs.writeFileSync(path.join(wt2, 'dirty.tmp'), 'uncommitted\n');
+
+    const manifestRetry = path.join(phaseDir, 'wave-3-manifest.json');
+    fs.writeFileSync(manifestRetry, JSON.stringify({
+      orchestrator_root: repo,
+      worktrees: [
+        { worktree_path: realWt, branch: 'worktree-agent-real', expected_base: baseSha },
+        { worktree_path: wt2, branch: 'worktree-agent-second', expected_base: baseSha },
+      ],
+    }, null, 2));
+
+    const firstPass = runNode([GSD_TOOLS, 'query', 'worktree.cleanup-wave', '--manifest', manifestRetry], { cwd: repo });
+    assert.notEqual(firstPass.status, 0, 'first pass must block on dirty second worktree');
+    assert.ok(fs.existsSync(manifestRetry), 'manifest preserved after partial wave');
+    const persisted = JSON.parse(fs.readFileSync(manifestRetry, 'utf8'));
+    assert.equal(persisted.worktrees[0].merged, true, 'first entry must be marked merged in manifest');
+    assert.notEqual(persisted.worktrees[1].merged, true, 'blocked second entry must not be marked merged');
+
+    fs.unlinkSync(path.join(wt2, 'dirty.tmp'));
+    const secondPass = runNode([GSD_TOOLS, 'query', 'worktree.cleanup-wave', '--manifest', manifestRetry], { cwd: repo });
+    assert.equal(secondPass.status, 0, `retry must succeed: ${secondPass.stderr}`);
+    const retryJson = JSON.parse(secondPass.stdout);
+    assert.equal(retryJson.ok, true);
+    assert.equal(retryJson.entries[0].status, 'merged_removed');
+    assert.equal(retryJson.entries[0].reason, 'already_clean');
+    assert.equal(retryJson.entries[1].status, 'merged_removed');
+    assert.equal(retryJson.manifest_unlinked, true);
+    assert.equal(fs.existsSync(manifestRetry), false);
   });
 
   test('execute-phase dispatch block creates manifest and blocks overwrite on pre-existing manifest', (t) => {

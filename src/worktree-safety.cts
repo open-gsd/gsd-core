@@ -172,6 +172,7 @@ interface WorktreeDeps {
   statSync?: (p: string) => fs.Stats;
   findSummaryFiles?: (worktreePath: string) => string[];
   readFileSync?: (p: string) => string;
+  onEntryMerged?: (entry: CleanupManifestEntry) => void;
   mkdirSync?: (d: string, o?: { recursive?: boolean }) => void;
   copyFileSync?: (src: string, dest: string) => void;
   isPidAlive?: (pid: number) => boolean;
@@ -516,6 +517,12 @@ interface CleanupManifestEntry {
    * this guard exists to catch.
    */
   declared_deletions?: string[];
+  /**
+   * #4853: persisted by cleanup-wave / cleanup-tail after the entry's branch was
+   * verified merged into HEAD and before worktree/branch teardown, so a retry
+   * accepts a gone path+registration+branch only when merge evidence exists.
+   */
+  merged?: boolean;
 }
 
 function normalizeCleanupManifestEntry(entry: unknown): CleanupManifestEntry | null {
@@ -555,6 +562,7 @@ function normalizeCleanupManifestEntry(entry: unknown): CleanupManifestEntry | n
   };
   if (filesModified.length > 0) normalized.files_modified = filesModified;
   if (declaredDeletions.length > 0) normalized.declared_deletions = declaredDeletions;
+  if (e.merged === true) normalized.merged = true;
   return normalized;
 }
 
@@ -1748,6 +1756,13 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     const branchCheck = noGitEntry
       ? undefined
       : execGit(['-C', entry.worktree_path, 'rev-parse', '--abbrev-ref', 'HEAD'], { cwd: plan.repoRoot });
+    // #4853: record merge evidence in the manifest before tearing down the
+    // worktree and branch so a subsequent retry can distinguish an already-merged
+    // entry from one that never existed or was deleted without merging.
+    if (typeof deps.onEntryMerged === 'function') {
+      deps.onEntryMerged(entry);
+    }
+
     if (worktreeHalfRemoved) {
       // Identified above; no in-folder read ran.
     } else if (!gitResultOk(branchCheck)) {
@@ -1757,22 +1772,24 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       // "some branch by this name exists".
       //
       // Blocked unless git still binds this path to the branch the manifest names
-      // AND the directory is confirmed gone (ENOENT). Each way of failing that is a
-      // genuine mismatch: a different branch registered at the path is the swap the
-      // control exists to catch; a path git does not list at all is an entry naming
-      // something git has no record of; and a path that stats, or that fails to stat
-      // for any reason other than ENOENT, is a checkout that is present or merely
-      // unreadable — which blocked before this PR and must keep blocking.
-      const currentList = snapshotWorktreeList();
-      if (currentList.ok && !findRegistered(currentList, resolveAgainstRepoRoot(entry.worktree_path)) &&
-          !currentList.entries.some((listed) => listed.branch === entry.branch) &&
-          confirmedGone(entry.worktree_path)) {
-        const ref = execGit(['show-ref', '--verify', '--quiet', `refs/heads/${entry.branch}`], { cwd: plan.repoRoot });
-        if (ref.exitCode === 1 && !ref.timedOut && !ref.error) {
-          result.status = 'merged_removed';
-          result.reason = 'already_clean';
-          results.push(result);
-          continue;
+      // AND the directory is confirmed gone (ENOENT), OR the manifest itself
+      // already recorded `merged: true` for this entry on an earlier cleanup pass
+      // and the path, registration, and branch ref are now all gone (resumable
+      // retry). Without `merged: true`, a missing path + registration + branch
+      // (e.g. a wrong agent id or a manually deleted branch) has no evidence of
+      // being merged and must block as `branch_mismatch`, keeping the manifest.
+      if (entry.merged === true) {
+        const currentList = snapshotWorktreeList();
+        if (currentList.ok && !findRegistered(currentList, resolveAgainstRepoRoot(entry.worktree_path)) &&
+            !currentList.entries.some((listed) => listed.branch === entry.branch) &&
+            confirmedGone(entry.worktree_path)) {
+          const ref = execGit(['show-ref', '--verify', '--quiet', `refs/heads/${entry.branch}`], { cwd: plan.repoRoot });
+          if (ref.exitCode === 1 && !ref.timedOut && !ref.error) {
+            result.status = 'merged_removed';
+            result.reason = 'already_clean';
+            results.push(result);
+            continue;
+          }
         }
       }
       if (!absentAndIdentified(entry.worktree_path, entry.branch)) {
@@ -2046,6 +2063,13 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       continue; // #2852: isolate — repoRoot is not (or no longer) mid-merge
     }
 
+    // #4853: record merge evidence in the manifest before tearing down the
+    // worktree and branch so a subsequent retry can distinguish an already-merged
+    // entry from one that never existed or was deleted without merging.
+    if (typeof deps.onEntryMerged === 'function') {
+      deps.onEntryMerged(entry);
+    }
+
     if (worktreeHalfRemoved) {
       // #6512: never `worktree remove` (it refuses a folder with no `.git` entry); the
       // content checks, the guarded removal, the prune and the warning all live in the
@@ -2307,7 +2331,49 @@ function cmdWorktreeCleanupWave(ctx: ProjectContext, args: string[] = [], deps: 
 
   // The wave merges each agent branch into the checkout the orchestrator is in: git runs in worktreeRoot.
   const plan = planWorktreeWaveCleanup(ctx.worktreeRoot, manifest, { allowEmpty });
-  let result = executeWorktreeWaveCleanupPlan(plan);
+  const markEntryMerged = (entry: CleanupManifestEntry): void => {
+    try {
+      const curStat = fs.lstatSync(resolvedManifestPath);
+      if (curStat.isSymbolicLink() || !curStat.isFile() ||
+          curStat.dev !== stat.dev || curStat.ino !== stat.ino) {
+        return;
+      }
+      const parsed = JSON.parse(manifest) as Record<string, unknown>;
+      const list = Array.isArray(parsed)
+        ? parsed
+        : (Array.isArray(parsed?.worktrees) ? parsed.worktrees : null);
+      if (!list) return;
+      let changed = false;
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        const recPath = typeof rec.worktree_path === 'string'
+          ? rec.worktree_path
+          : (typeof rec.path === 'string' ? rec.path : '');
+        if (recPath === entry.worktree_path && rec.branch === entry.branch && rec.merged !== true) {
+          rec.merged = true;
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      const updated = `${JSON.stringify(parsed, null, 2)}\n`;
+      const tmpPath = path.join(
+        manifestParent,
+        `.wave-manifest-merge-${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`,
+      );
+      try {
+        fs.writeFileSync(tmpPath, updated, { encoding: 'utf8', flag: 'wx' });
+        renameWithRetry(tmpPath, resolvedManifestPath);
+        manifest = updated;
+        stat = fs.lstatSync(resolvedManifestPath);
+      } catch {
+        try { fs.unlinkSync(tmpPath); } catch { /* best-effort cleanup */ }
+      }
+    } catch {
+      // Best-effort persistence: if the manifest cannot be updated, retry stays fail-closed.
+    }
+  };
+  let result = executeWorktreeWaveCleanupPlan(plan, { onEntryMerged: markEntryMerged });
   let manifestUnlinked = false;
   if (result.ok) {
     try {
@@ -4705,4 +4771,5 @@ export = {
   cmdWorktreeManifestPath,
   WAVE_MANIFEST_BASENAME_RE,
   WAVE_MANIFEST_PATHSPEC_EXCLUDES,
+  WORKTREE_AGENT_BRANCH_RE,
 };

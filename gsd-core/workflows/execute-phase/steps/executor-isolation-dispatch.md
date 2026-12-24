@@ -152,6 +152,11 @@ The host has no harness-native isolation primitive, so **GSD** creates each work
 **Resume-first guard (#4624).** The launching turn may end while external workers are still live — that is expected here, not an error. So before the durable manifest creation block or dispatching ANY plan in this section, sweep for workers a previous session left behind:
 
 ```bash
+ORCH_ROOT=$(gsd_run query project-context --raw) && [ -n "$ORCH_ROOT" ] || {
+  echo "FATAL: cannot resolve orchestrator root" >&2
+  exit 1
+}
+export ORCH_ROOT
 gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees" 2>/dev/null || true
 ```
 
@@ -588,7 +593,9 @@ if [ -n "${WAVE_WORKTREE_MANIFEST:-}" ]; then
   if ! git worktree list --porcelain >/dev/null; then exit 1; fi
   _WAVE_BRANCHES=$(git branch --list 'worktree-agent-*' 'agent-*' 'worktree-wf_*') || exit 1
   if [ -n "$_WAVE_BRANCHES" ]; then
-    echo "BLOCKED: unresolved agent refs; inspect the wave before retiring its manifest" >&2
+    echo "BLOCKED: found agent-style branches:" >&2
+    printf '%s\n' "$_WAVE_BRANCHES" >&2
+    echo "Inspect these branches; once none belongs to this wave, retire the empty manifest with: gsd_run query worktree.cleanup-wave --manifest \"$WAVE_WORKTREE_MANIFEST\" --allow-empty" >&2
     exit 1
   fi
   node -e 'const fs=require("fs");const p=process.argv[1];const j=JSON.parse(fs.readFileSync(p,"utf8"));if(!Array.isArray(j.worktrees)||j.worktrees.length!==0)process.exit(1)' "$WAVE_WORKTREE_MANIFEST" || exit 1
