@@ -5,7 +5,7 @@
 -->
 ### Capture problems → fixes (MemPalace)
 
-**Gate first.** Read `.planning/config.json`. If `mempalace.enabled` is not `true`, or `mempalace.capture_artifacts` is `false`, **skip this entire section** and let verification complete unchanged. (This contribution is only injected when the capability is enabled; the `capture_artifacts` check lets you turn capture off without disabling the rest of the capability.)
+**Gate first.** Run `gsd_run query config-get mempalace --default '{}'` for the `mempalace.*` settings (never open `config.json`: it holds API keys). If `mempalace.enabled` is not `true`, or `mempalace.capture_artifacts` is `false`, **skip this entire section** and let verification complete unchanged. (This contribution is only injected when the capability is enabled; the `capture_artifacts` check lets you turn capture off without disabling the rest of the capability.)
 
 Otherwise — after verifying this phase, persist any *confirmed* problem→fix pairs into the palace so they are recalled in future phases. This is best-effort; if MemPalace is unreachable, skip silently — capture never fails a phase.
 
@@ -13,7 +13,7 @@ Otherwise — after verifying this phase, persist any *confirmed* problem→fix 
 
 For each confirmed bug/issue resolved in this phase:
 
-1. **Resolve the wing** (`mempalace.wing`, else `project_code`, else project dir) and target `room: problems`.
+1. **Resolve the wing** (`mempalace.wing`, else `project_code` (`gsd_run query config-get project_code --raw --default ""`), else project dir) and target `room: problems`.
 2. **Dedupe first.** Call `mempalace_check_duplicate` (interactive) before filing so re-runs don't create duplicate drawers.
 3. **File the drawer verbatim.** Store the problem statement and its fix as a drawer in `room: problems` — interactive: `mempalace_add_drawer`; headless: stage the artifact under the `problems/` folder and run `mempalace mine` with the daemon route and bounded retry of `gsd-mempalace-capture` step 3 — `--daemon --background` only when `mempalace daemon status` already reports a running daemon, never starting one (#6266) (no `--room` flag; a running daemon queues the write when another writer holds the palace lock, otherwise a held lock is retried and a failure is reported, #4700 — see [CLI reference](https://mempalaceofficial.com/reference/cli.html); room assignment is via `detect_room()` folder-path match per the [mining guide](https://mempalaceofficial.com/guide/mining.html); use the same staging pattern documented in `gsd-mempalace-capture` Step 3). Include provenance (`source_file`, phase id).
 4. **Mirror the KG fact** when `mempalace.mirror_kg` is on: add `(<bug>, fixed_by, <fix>)` with `valid_from` = the phase date via `mempalace_kg_add`.

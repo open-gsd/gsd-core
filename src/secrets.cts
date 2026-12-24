@@ -19,9 +19,12 @@ export const SECRET_CONFIG_KEYS: ReadonlySet<string> = new Set([
   'keenable_search',
 ]);
 
-/** True when any segment of the dot path is a key field: a value held inside one is the key too. */
+/**
+ * True when the dot path starts at a key field: a value held inside one is the key too. Key fields
+ * are top-level only, so the same name further down (`agent_skills.jina`) is a normal key.
+ */
 export function isSecretKey(keyPath: string): boolean {
-  return keyPath.split('.').some((segment) => SECRET_CONFIG_KEYS.has(segment));
+  return SECRET_CONFIG_KEYS.has(keyPath.split('.')[0]);
 }
 
 /** Scalar types that stringify meaningfully. */

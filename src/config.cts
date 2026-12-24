@@ -11,7 +11,7 @@ import path from 'node:path';
 import os from 'node:os';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { output, error, ERROR_REASON, formatDiagnosticToken } = io;
+const { output, error, ERROR_REASON, formatDiagnosticToken, serializeForOutput } = io;
 type ErrorReasonValue = typeof ERROR_REASON[keyof typeof ERROR_REASON];
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitMod = require('./cli-exit.cjs');
@@ -2121,7 +2121,7 @@ function resolvedConfigPath(ctx: ProjectContext, workstreamContext: WorkstreamCo
  * #7417: `config-get --all` prints the stored config with every search API key masked, so a
  * workflow never has to print the file itself. No defaults and no root inheritance are applied.
  */
-function cmdConfigGetAll(ctx: ProjectContext, raw: boolean, workstreamContext: WorkstreamContext | null = null): void {
+function cmdConfigGetAll(ctx: ProjectContext, _raw: boolean, workstreamContext: WorkstreamContext | null = null): void {
   requireProjectContext(ctx, 'cmdConfigGetAll');
   const configPath = resolvedConfigPath(ctx, workstreamContext);
 
@@ -2140,7 +2140,10 @@ function cmdConfigGetAll(ctx: ProjectContext, raw: boolean, workstreamContext: W
   if (config === null || typeof config !== 'object' || Array.isArray(config)) {
     error('Failed to read config.json: the file does not hold a JSON object', ERROR_REASON.CONFIG_PARSE_FAILED);
   }
-  output(maskConfigSecrets(config as Record<string, unknown>), raw);
+  const masked = maskConfigSecrets(config as Record<string, unknown>);
+  // Always the JSON itself: a large payload would become an `@file:` path (io.cts), which the
+  // workflows that print this do not follow.
+  output(masked, true, serializeForOutput(masked));
 }
 
 /**

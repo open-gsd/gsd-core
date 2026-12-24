@@ -2297,18 +2297,10 @@ function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void 
 
   const result: Record<string, unknown> = {
     commit_docs: flagOrFalse(config, 'commit_docs'),
-    brave_search:
-      typeof config.brave_search === 'string'
-        ? maskIfSecret('brave_search', config.brave_search)
-        : config.brave_search,
-    firecrawl:
-      typeof config.firecrawl === 'string'
-        ? maskIfSecret('firecrawl', config.firecrawl)
-        : config.firecrawl,
-    exa_search:
-      typeof config.exa_search === 'string'
-        ? maskIfSecret('exa_search', config.exa_search)
-        : config.exa_search,
+    // The loader passes on the stored value of any type, or `false`; booleans stay booleans.
+    brave_search: maskIfSecret('brave_search', config.brave_search as Parameters<typeof maskIfSecret>[1]),
+    firecrawl: maskIfSecret('firecrawl', config.firecrawl as Parameters<typeof maskIfSecret>[1]),
+    exa_search: maskIfSecret('exa_search', config.exa_search as Parameters<typeof maskIfSecret>[1]),
 
     phase_found: !!phaseInfo,
     // #2376: absolute — see comment on phase_dir in cmdInitExecutePhase.
