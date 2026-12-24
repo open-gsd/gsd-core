@@ -75,7 +75,8 @@ function auditReport(md) {
   if (exposed.length > 0) return `${exposed.join(', ')} sit outside a code fence in the Open Work section`;
   // The passed and tech_debt outputs still list an unchecked gate (not_check_predicate) as a warning.
   const silent = ['**If passed:**', '**If tech_debt'].filter((start) => {
-    const output = splitLines(md.slice(md.indexOf(start))).join('\n').split('\n---')[0];
+    const rest = splitLines(md.slice(md.indexOf(start)));
+    const output = rest.slice(0, rest.findIndex((l) => l.startsWith('## ▶'))).join('\n');
     return !md.includes(start) || !['`{cap_id}`', '`not_check_predicate`'].every((token) => output.includes(token));
   });
   if (silent.length > 0) return `the ${silent.join(' and ')} output must warn of each not_check_predicate gate`;
