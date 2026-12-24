@@ -1324,7 +1324,7 @@ describe('J. #7455 — commands write the composed percent', () => {
   test('a named percent does not count when the body has no Progress field', (t) => {
     const cwd = makeProject(t, { declared: 3, progress: { total_phases: 3, completed_phases: 2, percent: 67 } });
     const file = path.join(cwd, '.planning', 'STATE.md');
-    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^Progress:.*\n/m, ''));
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^Progress:.*\r?\n/m, ''));
     const out = run(cwd, ['state', 'patch', '--Status', 'Verifying', '--Progress', '80%']);
     assert.deepStrictEqual(out.failed, ['Progress']);
     assert.strictEqual(out.updated.includes('progress.percent'), false);
