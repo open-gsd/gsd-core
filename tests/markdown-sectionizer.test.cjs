@@ -2244,8 +2244,8 @@ describe('blankFencedCode', () => {
   );
   const blank = (l) => l.replace(/[^\r]/g, ' ');
 
-  // A kept line, a blank line, or a line with only its delimiter run blanked.
-  const runBlanked = (l) => (matchFenceDelimiter(l) === null ? l : l.replace(/`{3,}|~{3,}/, (run) => ' '.repeat(run.length)));
+  // A kept line, a blank line, or a line with only its delimiter run replaced by letters.
+  const runBlanked = (l) => (matchFenceDelimiter(l) === null ? l : l.replace(/`{3,}|~{3,}/, (run) => 'x'.repeat(run.length)));
 
   test('property: a document without a delimiter line is its own view', () => {
     fc.assert(fc.property(fc.array(line, { maxLength: 14 }), fc.boolean(), (lines, crlf) => {
@@ -2254,7 +2254,7 @@ describe('blankFencedCode', () => {
     }));
   });
 
-  test('property: same length and line breaks, every line kept, blank or without its run', () => {
+  test('property: same length and line breaks, every line kept, blank or with its run replaced', () => {
     fc.assert(fc.property(fc.array(line, { maxLength: 14 }), fc.boolean(), (lines, crlf) => {
       const content = lines.join(crlf ? '\r\n' : '\n');
       const view = blankFencedCode(content);
@@ -2285,9 +2285,9 @@ describe('blankFencedCode', () => {
       assert.equal(view(lines), hidden(lines, 1, 2, 3));
     });
 
-    test(`a fence that is never closed hides only its own run: ${name}`, () => {
+    test(`a fence that is never closed replaces only its own run: ${name}`, () => {
       const lines = ['a', '```', '# below'];
-      assert.equal(view(lines), hidden(lines, 1));
+      assert.equal(view(lines), ['a', 'xxx', '# below'].join(eol));
     });
 
     test(`a fence with both delimiters in one comment is blanked: ${name}`, () => {
@@ -2320,14 +2320,14 @@ describe('blankFencedCode', () => {
       assert.equal(view(lines), hidden(lines, 1, 3, 4, 5));
     });
 
-    test(`only the run of a commented delimiter line is hidden, so a comment end stays: ${name}`, () => {
+    test(`only the run of a commented delimiter line is replaced, so a comment end stays: ${name}`, () => {
       const lines = ['<!--', '``` -->', '```', 'x', '```'];
-      assert.equal(view(lines).split(eol)[1], '    -->');
+      assert.equal(view(lines).split(eol)[1], 'xxx -->');
     });
 
     test(`an indented closer of a list line opens nothing: ${name}`, () => {
       const lines = ['- ```sh', '  npm test', '  ```', '# between', '```', 'x', '```'];
-      assert.equal(view(lines), hidden(lines, 2, 4, 5, 6));
+      assert.equal(view(lines), hidden(lines, 4, 5, 6).replace('  ```', '  xxx'));
     });
   }
 
