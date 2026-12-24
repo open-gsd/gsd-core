@@ -243,6 +243,7 @@ tests/plan-authoring-verification-gaps.test.cjs	baseline (#6551)
 tests/plan-count-single-owner.test.cjs	baseline (#6551)
 tests/plan-document.test.cjs	baseline (#6551)
 tests/plan-phase-stall-detection.test.cjs	baseline (#6551)
+tests/plan-phase-workstream.test.cjs	#7290: runs the shipped plan-phase shell fences under bash and zsh against real workstream paths
 tests/plan-review-convergence.test.cjs	baseline (#6551)
 tests/planning-inspect.test.cjs	baseline (#6551)
 tests/planning-inspect.unit.test.cjs	baseline (#6551)

@@ -273,6 +273,7 @@ module.exports = {
   "tests/plan-phase-coverage-gate.process.test.cjs",
   "tests/plan-phase-drift-guard.test.cjs",
   "tests/plan-phase-stall-detection.test.cjs",
+  "tests/plan-phase-workstream.test.cjs",
   "tests/plan-pre-hook-e2e.test.cjs",
   "tests/plan-review-convergence.test.cjs",
   "tests/planner-memory-recall-5960.test.cjs",
