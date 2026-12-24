@@ -677,7 +677,10 @@ function resolvePhaseContext(
       );
     } else {
       drop = PHASE_DROP.UNRESOLVED;
-      phaseWarnings.push(`--phase ${shown(phaseArg)} did not match a phase directory; context omitted, the host phase is used where the dispatch contract allows it.`);
+      // A ROADMAP phase with no directory yet is the ordinary first discuss of that phase: no warning.
+      if (resolution?.status !== 'roadmap_only') {
+        phaseWarnings.push(`--phase ${shown(phaseArg)} did not match a phase directory; context omitted, the host phase is used where the dispatch contract allows it.`);
+      }
     }
   } else if (phaseDirArg !== undefined) {
     // Nothing to check it against; honouring it would make it the unconfined

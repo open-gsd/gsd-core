@@ -1739,6 +1739,14 @@ describe('cmdLoopRenderHooks --phase (#4030)', () => {
     assert.ok(r.warnings.length > 0, 'a drop carries a warning');
   });
 
+  test('[#4030] a ROADMAP phase with no directory yet drops as UNRESOLVED without a warning', (t) => {
+    const dir = plain('05-widgets').make(t);
+    fs.writeFileSync(path.join(dir, '.planning', 'ROADMAP.md'), '## Roadmap\n\n### Phase 6: Gadgets\n**Goal:** g\n');
+    const r = require('../gsd-core/bin/lib/loop-resolver.cjs').resolveActiveHooksForPoint(resolveProjectContext(dir), 'discuss:pre', { phase: '6' });
+    assert.strictEqual(r.phaseDrop, PHASE_DROP.UNRESOLVED);
+    assert.deepStrictEqual(r.warnings, []);
+  });
+
   test('[phase token] a locator value that differs from the validated token is dropped as INVALID_TOKEN', (t) => {
     let returned;
     const fresh = resolverWithLocator(t, (orig) => (...a) => {
