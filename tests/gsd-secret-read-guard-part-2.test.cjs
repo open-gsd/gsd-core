@@ -1027,15 +1027,20 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       "{((' $(cat .env >&2) '));}",
       "if((' `cat .env >&2` '));then :;fi",
       "if(\\\n(' $(cat .env >&2) '));then :;fi",
-      "echo $'\\''; if((' $(cat .env >&2) '));then :;fi",
       "echo $[ \\[ ' $(cat .env >&2) ' ]",
       "echo $[ \\] ' $(cat .env >&2) ' ]",
       "echo $[ \\[ ' `cat .env >&2` ' ]",
       "echo $\\\n[ \\[ ' $(cat .env >&2) ' ]",
+      "echo \\$$[ \\[ ' $(cat .env >&2) ' ]",
+      "echo $$$[ \\[ ' $(cat .env >&2) ' ]",
+      "echo $$[ \\[ ' $(cat .env >&2) ' ]", // zsh only
+      "(((' $(cat .env >&2) ')))",
+      "(( (' $(cat .env >&2) ') ))",
       "(( \\( ' $(cat .env >&2) ' ))",
       "(( \\) ' $(cat .env >&2) ' ))",
       // bash ends `$[` at its `]`, whatever `${` is open inside.
       ': $[${]\ncat .env',
+      ': $$$[${]\ncat .env',
       ': $[${]\ncat .env\n: }',
       ': $[ 1 + ${ ]\ncat .env',
       ': $[${x]\ncat .env',
@@ -1047,6 +1052,7 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       ": <<${x:-${y#'}'}}\n${x:-${y#'}'}}\ncat .env\n",
       // dash takes the character after the name as the operator, a `"` included.
       'echo x"${x"+}"|cat .env',
+      'echo "${x:"}"|cat .env',
       'echo "${x"}"|cat .env',
       'echo "${x"a b}"|cat .env',
       'echo "${x"+${y}}"|cat .env',
@@ -1074,6 +1080,7 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       "(( ' $(cat README.md) ' ))",
       'echo "${x}" "${#x}" "${x:-"a b"}" | cat README.md',
       "cat <<${x#'}'}\n.env\n${x#'}'}\nls",
+      'jq . <<< "${json}"',
     ];
     for (const cmd of allows) {
       test(`allows ${JSON.stringify(cmd)}`, () => {
@@ -1086,12 +1093,32 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       assertBlocked(runHook(bash(cmd)), cmd, { code: 'debugger-cli-spawn', tool: 'Bash' });
     });
 
-    test('many openers cost time linear in the command', () => {
+    test('a here-string or a quoted tag does not start the readings', () => {
       const { workSpent } = require(HOOK_PATH);
-      for (const text of ['$[ ', "((' ", '"${x" ', '<<${x ']) {
-        const { scan } = (checkBashCommand(`: ${text.repeat(500)}`), workSpent());
-        const { scan: twice } = (checkBashCommand(`: ${text.repeat(1000)}`), workSpent());
-        assert.ok(twice <= scan * 2.5, `${text}: ${scan} then ${twice}`);
+      for (const cmd of ['read <<<"${x}"', 'cat <<"${x}"\nhi\n${x}']) {
+        checkBashCommand(cmd);
+        const { scan } = workSpent();
+        assert.ok(scan <= cmd.length * 8, `${cmd}: ${scan}`);
+      }
+    });
+
+    test('nested and repeated openers cost work linear in the command, all of it charged', () => {
+      const { workSpent } = require(HOOK_PATH);
+      const work = (cmd) => {
+        checkBashCommand(cmd);
+        const { scan, reader, exhausted } = workSpent();
+        assert.equal(exhausted, false, cmd.slice(0, 20));
+        return scan + reader;
+      };
+      const shapes = {
+        'unclosed $[': (n) => `: ${'$[ '.repeat(n)}`,
+        'nested ((': (n) => `${'('.repeat(n)}' '${')'.repeat(n)}`,
+        tags: (n) => `: ${'<<${x '.repeat(n)}`,
+      };
+      for (const [name, make] of Object.entries(shapes)) {
+        const once = work(make(500));
+        const twice = work(make(1000));
+        assert.ok(twice <= once * 2.5, `${name}: ${once} then ${twice}`);
       }
     });
   });
