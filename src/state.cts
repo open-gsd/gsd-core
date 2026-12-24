@@ -241,7 +241,7 @@ import {
   isSessionHeading,
   isSessionContinuityHeading,
 } from './state-document.cjs';
-import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode } from './markdown-sectionizer.cjs';
+import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode, maskFences } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { parseMarkdownTable, updateTableCell, deleteTableRow, insertTableRow, splitTableRow, isDelimiterRow } from './markdown-table.cjs';
 import { textEncodingError } from './validate.cjs';
@@ -858,14 +858,14 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
     // #1230/#1264 post-sync preservation, AND the #1695 curated-current_phase_name
     // delta (table-driven) that this phase adds. Field-name validation (security)
     // and the resync-progress decision stay in this adapter.
-    let precomputed: { updated: string[]; failed: string[] } = { updated: [], failed: [] };
+    let precomputed: { updated: string[]; failed: string[]; written: Record<string, string> } = { updated: [], failed: [], written: {} };
     const divergedFields: string[] = [];
     // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
     // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
     const preWriteState: StatePreWriteSnapshot = {};
     readModifyWriteStateMd(statePath, (content) => {
       const result = transitionCore(content, { kind: 'patch', patches }, { clock: realClock });
-      precomputed = (result.data as { updated: string[]; failed: string[] }) ?? precomputed;
+      precomputed = (result.data as typeof precomputed) ?? precomputed;
       return result.content;
     }, ctx, { resync: shouldResync, divergedFields, explicitProgressField: shouldResync, preWriteState });
 
@@ -885,17 +885,14 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
     // covered.
     const reconciled = reconcileReportedFields(statePath, preWriteState, precomputed.updated, divergedFields, NO_SECTION_TARGETS, true);
     // #4488, as in cmdStateUpdate: a field patchCore matched that already held
-    // the requested value changes no byte, so the reconcile above (which asks
-    // "what changed") drops it — alone (no snapshot at all) or beside a field
-    // that did change. It is updated when the persisted value is the requested
-    // one; a value the write pipeline discarded still differs and stays failed
-    // (trek-e review 5593733001, Minor 3).
-    const persisted = platformReadSync(statePath) || '';
-    const persistedFm = extractFrontmatter(persisted, statePath) as Record<string, unknown>;
-    const persistedBody = stripFrontmatter(persisted);
+    // the value changes no byte, so the reconcile above (which asks "what
+    // changed") drops it — alone (no snapshot at all) or beside a field that
+    // did change. It is updated when the persisted value is the one patchCore
+    // wrote; a value the write pipeline discarded still differs and stays
+    // failed (trek-e review 5593733001, Minor 3).
     const alreadyHeld = precomputed.updated.filter((field) => !reconciled.includes(field)
       && !STATE_UPDATED_PROVENANCE_EXCLUSION.includes(field)
-      && readStateTarget(persistedFm, persistedBody, field, NO_SECTION_TARGETS, true)?.trim() === String(patches[field]).trim());
+      && persistedHoldsWritten(statePath, field, precomputed.written[field]));
     const updated = [...reconciled, ...alreadyHeld];
     const updatedSet = new Set(updated);
     const failed = Object.keys(patches).filter((field) => !updatedSet.has(field));
@@ -912,6 +909,32 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
     }
     error('STATE.md not found');
   }
+}
+
+/**
+ * #6922: true when the persisted file holds the value the transition wrote. A
+ * body field is read from the line the write replaces.
+ */
+function persistedHoldsWritten(statePath: string, field: string, written: string): boolean {
+  const persisted = platformReadSync(statePath) || '';
+  const fm = extractFrontmatter(persisted, statePath) as Record<string, unknown>;
+  const body = stripFrontmatter(persisted);
+  // The write runs with fenced blocks hidden, so the probe does too.
+  const onDisk = (stateTransitionMod.isSessionScopedBodyField(field) ? null : stateTransitionMod.stateReplacedFieldValue(maskFences(body).masked, field))
+    ?? readStateTarget(fm, body, field, NO_SECTION_TARGETS, true);
+  return onDisk?.trim() === written.trim();
+}
+
+/**
+ * #6922: drop the names whose frontmatter key is gone after the write — a key
+ * that was removed was not preserved.
+ */
+function namesStillOnDisk(statePath: string, names: string[]): string[] {
+  const fm = extractFrontmatter(platformReadSync(statePath) || '', statePath) as Record<string, unknown>;
+  return names.filter((name) => {
+    const key = Object.keys(FRONTMATTER_KEY_TO_BODY_LABEL).find((k) => FRONTMATTER_KEY_TO_BODY_LABEL[k] === name) ?? name;
+    return resolveFrontmatterPath(fm, key) !== STATE_FIELD_ABSENT;
+  });
 }
 
 /**
@@ -1062,8 +1085,12 @@ function cmdStateUpdate(ctx: ProjectContext, field: string | undefined, value: s
     // `preWriteState.fm` is defined (a normal sync ran) or `updated` was
     // already false before this line.
     const noopBecauseAlreadyCorrect = updated && preWriteState.fm === undefined;
-    updated = reconciled.includes(field as string) || noopBecauseAlreadyCorrect;
-    const preserved = reconciled.filter((f) => f !== field);
+    // #6922: the value can change no byte while the sync still runs; the field
+    // is then updated when the file holds what `updateCore` wrote.
+    const written = (transitionData as { written?: string } | undefined)?.written ?? String(value);
+    updated = reconciled.includes(field as string) || noopBecauseAlreadyCorrect
+      || (updated && persistedHoldsWritten(statePath, field as string, written));
+    const preserved = namesStillOnDisk(statePath, reconciled.filter((f) => f !== field));
 
     if (updated) {
       // #3699 case D: surfaced so a caller can tell "wrote the body source" from
@@ -1248,6 +1275,32 @@ function unsummarizedPlansForPositionPhase(
   return scanOutstanding(phasesDir, retry.matches[0]);
 }
 
+/**
+ * The phase id `## Current Position` names; the milestone-lock checks compare the claim against it.
+ * `executingOnly` (#6996): null unless the `Phase:` line carries the `— EXECUTING` marker, which
+ * begin-phase writes and advance-plan keeps. Phase completion rewrites the line without it, except when
+ * a `**Current Phase:**` field takes that write: the line then keeps the marker of a finished phase. So the
+ * marker is stale (null) when that field exists and names another phase. Under custom naming an id is returned
+ * as it is spelled (`pay-01`), not the digits the prose parser would pick out of an unlisted spelling.
+ */
+function readPositionPhase(ctx: ProjectContext, content: string, executingOnly = false): string | null {
+  const body = stripFrontmatter(content);
+  const scope = matchCurrentPositionSection(body) ?? body;
+  const line = stateExtractField(scope, 'Phase');
+  if (executingOnly && !stateTransitionMod.hasExecutingMarker(line ?? '')) return null;
+  const directoryContext = phaseDirectoryOptions(ctx);
+  const idOf = (value: string | null): string | null => {
+    const { phase } = parseProsePhaseField(value, resolvePhaseIdConvention(ctx), directoryContext);
+    if (!executingOnly || phase === null) return phase;
+    const token = String(value).trim().replace(/^Phase[ \t]+/i, '').split(/[ \t:]/, 1)[0];
+    return phaseIdMod.customPhaseQuery(token, directoryContext) ? token : phase;
+  };
+  const id = idOf(line);
+  if (!executingOnly || id === null) return id;
+  const current = idOf(stateExtractField(body, 'Current Phase'));
+  return current !== null && phaseIdMod.comparePhaseNum(current, id, directoryContext) !== 0 ? null : id;
+}
+
 function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateAdvancePlan');
   const statePath = planningPaths(ctx).state;
@@ -1290,9 +1343,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     // claim: a mismatch means another session moved the single-slot position
     // away from the claimed phase (the #3311 flip) and must be surfaced, not
     // silently absorbed.
-    const body = stripFrontmatter(content);
-    const positionScope = matchCurrentPositionSection(body) ?? body;
-    const positionPhase = parseProsePhaseField(stateExtractField(positionScope, 'Phase'), resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)).phase;
+    const positionPhase = readPositionPhase(ctx, content);
     // #4093: a Current Position section with ZERO labeled fields has no
     // `Phase:` line either; frontmatter `current_phase` is the documented
     // survivor of body drift (the reporter's document still carried it, and
@@ -1305,7 +1356,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     }
     positionPhaseRef.value = positionPhase ?? fmPhase;
     if (positionPhase !== null) {
-      milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase);
+      milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase, undefined, phaseDirectoryOptions(ctx));
       if (milestoneConflict) {
         milestoneLockMod.warnMilestoneConflict(milestoneConflict, 'state.advance-plan');
       }
@@ -6503,7 +6554,7 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
     } catch (err) {
       return refusePlansNoLine(err);
     }
-    milestoneConflict = milestoneLockMod.claimMilestonePhase(ctx, String(phaseNumber));
+    milestoneConflict = milestoneLockMod.claimMilestonePhase(ctx, String(phaseNumber), undefined, phaseDirectoryOptions(ctx));
     if (milestoneConflict) {
       milestoneLockMod.warnMilestoneConflict(milestoneConflict, `state.begin-phase ${phaseNumber}`);
     }
@@ -8775,6 +8826,7 @@ export = {
   // FIELD_CLASSIFICATION, exposed so a parity test can pin that every
   // `preserve-when-unchanged` row has a label here.
   _FRONTMATTER_KEY_TO_BODY_LABEL: FRONTMATTER_KEY_TO_BODY_LABEL,
+  readPositionPhase,
   // Test seam (ADR-3473 §8.7, #3872): the transaction diff and its pure
   // building blocks, exposed so the ~15 boundary/hostile/property rows in
   // the test matrix (dotted-path resolution, prototype-pollution safety,

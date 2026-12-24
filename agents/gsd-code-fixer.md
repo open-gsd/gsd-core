@@ -621,6 +621,9 @@ Status values:
 - `none_fixed`: All findings skipped (no fixes applied)
 
 **3. Body structure:**
+
+In the finding headings, copy each finding's id and `{title}` from its REVIEW.md `###` heading verbatim and whole — never shortened, re-cased or reworded. The disposition step matches id and exact title; any other title leaves the finding `open`.
+
 ```markdown
 # Phase {X}: Code Review Fix Report
 
