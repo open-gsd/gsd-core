@@ -40,7 +40,7 @@ const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestone
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
-import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet, scanFencedBlocks } from './markdown-sectionizer.cjs';
+import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet, scanFencedBlocks, matchFenceDelimiter } from './markdown-sectionizer.cjs';
 import { blankFencedCode, exampleRanges, hiddenLineStarts, findTableWithColumns, isDelimiterRow, parseMarkdownTable, splitTableRow, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
 import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe, milestoneRowMatch } from './roadmap-progress.cjs';
@@ -1278,8 +1278,9 @@ function namesPhaseColumn(example: string): boolean {
  * #7265: `scoped` with each fenced example as one marker line, and the way to put the examples back. The marker keeps
  * the opener's indent, so a list entry's nested lines stay nested. `shown`: `laid` (a text of the same length as
  * `scoped`) with the same ranges replaced, so an offset in it is an offset in `text`.
- * A fenced block of `scoped` can have one end inside an example. The run of its other end is replaced by a marker too,
- * so that taking the example out does not change how the remaining fences pair.
+ * A fenced block of `scoped` can have one end inside an example. Every fence run on its lines outside the examples is
+ * replaced by a marker too (the other end, and lines that were its content), so that taking the example out does not
+ * change how the remaining fences pair.
  */
 function withoutExamples(scoped: string, laid: string = scoped): { text: string; shown: string; restore: (edited: string) => string } {
   // Unguessable per call, as in `maskArchivedDetails`: a phase name or other edited-in text cannot forge a marker.
@@ -1295,9 +1296,11 @@ function withoutExamples(scoped: string, laid: string = scoped): { text: string;
     // The scanner the editors use.
     for (const { openLineIdx, closeLineIdx } of scanFencedBlocks(lines)) {
       if (closeLineIdx === -1 || inExample(starts[openLineIdx]) === inExample(starts[closeLineIdx])) continue;
-      const line = inExample(starts[openLineIdx]) ? closeLineIdx : openLineIdx;
-      const run = /`{3,}|~{3,}/.exec(lines[line])!;
-      cuts.push({ from: starts[line] + run.index, to: starts[line] + run.index + run[0].length });
+      for (let line = openLineIdx; line <= closeLineIdx; line++) {
+        if (inExample(starts[line]) || matchFenceDelimiter(lines[line]) === null) continue;
+        const run = /`{3,}|~{3,}/.exec(lines[line])!;
+        cuts.push({ from: starts[line] + run.index, to: starts[line] + run.index + run[0].length });
+      }
     }
     cuts.sort((a, b) => a.from - b.from);
   }
