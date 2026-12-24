@@ -32,6 +32,7 @@
  *   node scripts/benchmark-compact-content-variants.cjs --write         # write the committed baseline
  *   node scripts/benchmark-compact-content-variants.cjs --check         # recompute, diff vs committed baseline
  *   node scripts/benchmark-compact-content-variants.cjs --check --baseline-path=<path>
+ *   node scripts/benchmark-compact-content-variants.cjs --write --baseline-path=<path>
  *
  * Same CRITICAL contract as the sibling script: this — and `--check` especially — MUST NEVER
  * exit non-zero because a baseline is drifted, stale, or missing. Only a genuine I/O error
@@ -165,6 +166,47 @@ function buildReport(roots = VARIANT_ROOTS) {
 }
 
 /**
+ * The committed baseline shape: the report without `aggregate` (#6904), as in
+ * the sibling script. The aggregate is derived from the committed per-pair counts.
+ *
+ * @param {object} report
+ * @returns {object}
+ */
+function toBaseline(report) {
+  const baseline = { ...report };
+  delete baseline.aggregate;
+  return baseline;
+}
+
+/**
+ * Derive the aggregate from a baseline's per-pair counts. Entries without finite
+ * `offTokens` and `onTokens` (a hand-edited baseline) are skipped rather than summed.
+ *
+ * @param {Record<string, unknown>} baselinePairs
+ * @returns {{offTokens: number, onTokens: number, reductionPct: number}}
+ */
+function deriveBaselineAggregate(baselinePairs) {
+  const usable = Object.create(null);
+  for (const [name, pair] of Object.entries(baselinePairs)) {
+    if (pair && Number.isFinite(pair.offTokens) && Number.isFinite(pair.onTokens)) usable[name] = pair;
+  }
+  return computeAggregate(usable);
+}
+
+/**
+ * A baseline entry whose three counts are numbers or strings, or `null`: a hand-edited
+ * entry can be empty, or hold anything else JSON allows.
+ *
+ * @param {unknown} entry
+ * @returns {{offTokens: number|string, onTokens: number|string, reductionPct: number|string} | null}
+ */
+function readableEntry(entry) {
+  if (!entry) return null;
+  const counts = [entry.offTokens, entry.onTokens, entry.reductionPct];
+  return counts.every((count) => typeof count === 'number' || typeof count === 'string') ? entry : null;
+}
+
+/**
  * Format a human-readable drift summary between a (possibly missing/invalid)
  * committed baseline and a freshly-computed live report. Never throws.
  * @param {string} baselinePath
@@ -211,14 +253,16 @@ function formatDriftReport(baselinePath, live) {
   }
 
   for (const name of [...allNames].sort()) {
-    const b = baselinePairs[name];
-    const l = livePairs[name];
-    if (!b) {
+    const b = readableEntry(baselinePairs[name]);
+    const l = Object.hasOwn(livePairs, name) ? livePairs[name] : null;
+    if (!l) {
       anyDrift = true;
-      lines.push(`DRIFT: pair "${name}" is new (not in committed baseline) — live off=${l.offTokens} on=${l.onTokens} reduction=${l.reductionPct}%`);
-    } else if (!l) {
+      const was = b ? `off=${b.offTokens} on=${b.onTokens} reduction=${b.reductionPct}%` : 'entry has a missing or unreadable count';
+      lines.push(`DRIFT: pair "${name}" was removed (present in committed baseline, not found live) — baseline ${was}`);
+    } else if (!b) {
       anyDrift = true;
-      lines.push(`DRIFT: pair "${name}" was removed (present in committed baseline, not found live) — baseline off=${b.offTokens} on=${b.onTokens} reduction=${b.reductionPct}%`);
+      const why = Object.hasOwn(baselinePairs, name) ? 'has a missing or unreadable count in the committed baseline' : 'is new (not in committed baseline)';
+      lines.push(`DRIFT: pair "${name}" ${why} — live off=${l.offTokens} on=${l.onTokens} reduction=${l.reductionPct}%`);
     } else if (b.offTokens !== l.offTokens || b.onTokens !== l.onTokens || b.reductionPct !== l.reductionPct) {
       anyDrift = true;
       lines.push(
@@ -229,7 +273,7 @@ function formatDriftReport(baselinePath, live) {
     }
   }
 
-  const ba = (baseline && baseline.aggregate) || {};
+  const ba = deriveBaselineAggregate(baselinePairs);
   const la = live.aggregate;
   if (ba.offTokens !== la.offTokens || ba.onTokens !== la.onTokens || ba.reductionPct !== la.reductionPct) {
     anyDrift = true;
@@ -263,10 +307,10 @@ function main() {
   const opts = parseArgs(process.argv.slice(2));
 
   if (opts.write) {
-    const report = buildReport();
-    fs.mkdirSync(path.dirname(BASELINE_PATH), { recursive: true });
-    fs.writeFileSync(BASELINE_PATH, JSON.stringify(report, null, 2) + '\n');
-    process.stdout.write(`Wrote ${BASELINE_PATH}\n`);
+    const baseline = toBaseline(buildReport());
+    fs.mkdirSync(path.dirname(opts.baselinePath), { recursive: true });
+    fs.writeFileSync(opts.baselinePath, JSON.stringify(baseline, null, 2) + '\n');
+    process.stdout.write(`Wrote ${opts.baselinePath}\n`);
     return;
   }
 
@@ -289,6 +333,8 @@ module.exports = {
   computePairTokens,
   computeAggregate,
   buildReport,
+  toBaseline,
+  deriveBaselineAggregate,
   formatDriftReport,
   getTokenizerVersion,
   parseArgs,
