@@ -245,17 +245,7 @@ After the script returns, check that the bounced file still has valid YAML front
 ⚠ Bounced plan ${PLAN_FILE} failed checker validation — restoring original from pre-bounce backup.
 ```
 
-6. **Scan threat IDs and commit surviving bounced plans:** If at least one plan survived both the frontmatter validation and any checker re-run, run `plan-phase/steps/threat-id-check.md` § After planning using `PHASE` and the normalized `GSD_WS` before committing. If `THREAT_ID_ISSUES` is non-empty, restore the pre-bounce.md backups for the colliding plans and rescan; if collisions still remain (or the scan fails), display `THREAT_ID_ISSUES` and STOP without committing. Only when `THREAT_ID_ISSUES` is `[]` and at least one bounced plan still survives, commit the changes:
-Wherever the snippet shows `$ARGUMENTS`, write the parent command's original argument string there (#4772).
-
-```bash
-IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
-$ARGUMENTS
-GSD_ARGS_END
-GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
-gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "refactor(${padded_phase}): bounce plans through external refinement" --files "${PHASE_DIR}/*-PLAN.md"
-```
+6. **Scan threat IDs and commit surviving bounced plans:** If at least one plan survived both the frontmatter validation and any checker re-run, run `plan-phase/steps/threat-id-check.md` § After planning using `PHASE` and the normalized `GSD_WS` before committing. If `THREAT_ID_ISSUES` is non-empty, restore the pre-bounce.md backups for the colliding plans and rescan; if collisions still remain (or the scan fails), display `THREAT_ID_ISSUES` and STOP without committing. Only when `THREAT_ID_ISSUES` is `[]` and at least one bounced plan still survives, commit the changes with `plan-phase/steps/threat-id-check.md` § After a bounce: commit, in the same shell as that scan.
 
 Display summary:
 ```

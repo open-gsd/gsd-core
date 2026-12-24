@@ -79,3 +79,20 @@ On the collision-only path, `prev_issue_count` resets to `Infinity` and only the
     Options: "Proceed anyway" | "Abandon"
     If "Proceed anyway": accept current plans and continue to step 13.
     If "Abandon": stop workflow.
+
+## After a bounce: commit
+
+Plan bounce runs this after § After planning, in the same shell as the CLI bootstrap above. Bind `GSD_WS` as § After planning does, and `PHASE_DIR` and `padded_phase` from the init values. Append this fence to the bootstrap and scan fences and run them together as one Bash invocation, only when the scan is clear and at least one bounced plan survives.
+
+```bash
+if [[ -z "${GSD_WS+x}" ]]; then
+  echo "BLOCKED: threat-ID scan needs explicit workstream scope" >&2
+  exit 1
+fi
+if [[ "${THREAT_ID_ISSUES:-}" != '[]' ]]; then
+  echo "BLOCKED: phase commit requires a clear threat-ID scan" >&2
+  exit 1
+fi
+: "${PHASE_DIR:?}"
+gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "refactor(${padded_phase}): bounce plans through external refinement" --files "${PHASE_DIR}/*-PLAN.md"
+```
