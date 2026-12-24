@@ -3010,10 +3010,10 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
   });
 
   // ── #3583: single-percent parity — stdout, body bar, and frontmatter must
-  // agree, all derived through the SAME computeProgressPercent(min(plan,
-  // phase)) call the frontmatter sync seam (buildStateFrontmatter) uses. ──
+  // agree, all derived through the SAME computeProgressPercent call the
+  // frontmatter sync seam (buildStateFrontmatter) uses. ──
 
-  test('#3583: 3/4 plans done, 1/2 phases verified -> stdout, frontmatter, body bar, and state json all agree at 50', () => {
+  test('#3583: 3/4 plans done, 1/2 phases verified -> stdout, frontmatter, body bar, and state json all agree at 75', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
       '# Project State\n\n**Progress:** [░░░░░░░░░░] 0%\n'
@@ -3035,23 +3035,23 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     fs.writeFileSync(path.join(phase02Dir, '02-01-SUMMARY.md'), '# Summary\n');
     fs.writeFileSync(path.join(phase02Dir, '02-02-PLAN.md'), '# Plan\n');
 
-    // 3/4 plans summarized (75%), 1/2 phases verified (50%) -> min = 50.
+    // #7455: (1 complete phase + 1/2 of the open one) of 2 phases = 75.
     const result = runGsdTools('state update-progress', tmpDir);
     assert.ok(result.success, `Command failed: ${result.error}`);
     const output = JSON.parse(result.output);
     assert.strictEqual(output.updated, true);
-    assert.strictEqual(output.percent, 50, 'stdout percent should be min-capped at 50');
+    assert.strictEqual(output.percent, 75, 'stdout percent counts the open phase\'s finished plan');
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    assert.strictEqual(bodyProgressPercent(updated), 50, 'body bar should read 50%');
+    assert.strictEqual(bodyProgressPercent(updated), 75, 'body bar should read 75%');
 
     const jsonResult = runGsdTools('state json', tmpDir);
     assert.ok(jsonResult.success, `state json failed: ${jsonResult.error}`);
     const jsonOutput = JSON.parse(jsonResult.output);
-    assert.strictEqual(Number(jsonOutput.progress.percent), 50, 'frontmatter/state json percent should also be 50');
+    assert.strictEqual(Number(jsonOutput.progress.percent), 75, 'frontmatter/state json percent should also be 75');
   });
 
-  test('#3583: 3/4 plans, 0/2 phases verified -> all four surfaces are 0', () => {
+  test('#3583: 3/4 plans, 0/2 phases verified -> all four surfaces are 75', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
       '# Project State\n\n**Progress:** [██████████] 100%\n'
@@ -3076,15 +3076,16 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     assert.ok(result.success, `Command failed: ${result.error}`);
     const output = JSON.parse(result.output);
     assert.strictEqual(output.updated, true);
-    assert.strictEqual(output.percent, 0, 'stdout percent should be 0 (0/2 phases verified caps the min)');
+    // #7455: no phase is complete; the open phases earn 1 and 1/2 of 2.
+    assert.strictEqual(output.percent, 75, 'open phases earn credit per finished plan');
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    assert.strictEqual(bodyProgressPercent(updated), 0, 'body bar should read 0%');
+    assert.strictEqual(bodyProgressPercent(updated), 75, 'body bar should read 75%');
 
     const jsonResult = runGsdTools('state json', tmpDir);
     assert.ok(jsonResult.success, `state json failed: ${jsonResult.error}`);
     const jsonOutput = JSON.parse(jsonResult.output);
-    assert.strictEqual(Number(jsonOutput.progress.percent), 0, 'frontmatter/state json percent should also be 0');
+    assert.strictEqual(Number(jsonOutput.progress.percent), 75, 'frontmatter/state json percent should also be 75');
   });
 
   test('#3583: fully planned but partially realized ROADMAP still caps — no false 100%', () => {
@@ -16865,13 +16866,10 @@ describe('cmdStateSync nested plans/ layout (#3257)', () => {
     const planCountChange = parsed.changes.find(c => c.startsWith('Total Plans in Phase:'));
     assert.ok(planCountChange, `Total Plans in Phase change expected; got: ${JSON.stringify(parsed.changes)}`);
     assert.ok(planCountChange.includes('-> 3'), `current phase plan count must be 3; got: "${planCountChange}"`);
-    // Progress: computeProgressPercent uses min(plan_fraction, phase_fraction).
-    // plan_fraction = 3 summaries / 5 plans = 60%.
-    // phase_fraction = 1 completed phase / 2 total phases = 50%.
-    // min(60%, 50%) = 50% — the phase cap applies (#3242).
+    // #7455: (1 complete phase + 1/3 of the open one) of 2 phases = 67.
     const progressChange = parsed.changes.find(c => c.startsWith('Progress:'));
     assert.ok(progressChange, `Progress change expected; got: ${JSON.stringify(parsed.changes)}`);
-    assert.ok(progressChange.includes('50%'), `progress must reflect nested counts (min(3/5, 1/2)=50%); got: "${progressChange}"`);
+    assert.ok(progressChange.includes('67%'), `progress must reflect nested counts ((1 + 1/3) / 2 = 67%); got: "${progressChange}"`);
   });
 });
   });
@@ -19898,7 +19896,8 @@ describe('#6920: completed_phases floor on a milestone-grouped ROADMAP', () => {
     });
     const reported = progressOf(cwd);
     assert.strictEqual(Number(reported.completed_phases), 7);
-    assert.strictEqual(Number(reported.percent), 70);
+    // #7455: phases 8-10 have every plan summarized, so each earns full credit; capped at 99.
+    assert.strictEqual(Number(reported.percent), 99);
   });
 
   test('Complete rows of other milestones are not counted', (t) => {
