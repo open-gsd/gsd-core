@@ -1081,6 +1081,11 @@ export function isStateEntryHeading(kind: StateEntryKind, h: HeadingToken): bool
   return (h.level === 2 || h.level === 3) && ENTRY_HEADING_RE[kind].test(h.text);
 }
 
+/** Readers also take `Decisions Made` at any level, as they always have; writers do not. */
+function isReadEntryHeading(kind: StateEntryKind, h: HeadingToken): boolean {
+  return isStateEntryHeading(kind, h) || (kind === 'decisions' && /^Decisions Made$/i.test(h.text));
+}
+
 export interface StateDecision {
   phase: string;
   summary: string;
@@ -1152,8 +1157,8 @@ function readStateSectionEntries<T>(
     const heading = headings.get(index + 1);
     if (heading) {
       flush();
-      if (section && (heading.level <= section.level || isStateEntryHeading(otherKind, heading))) section = null;
-      if (!section && isStateEntryHeading(kind, heading)) section = heading;
+      if (section && (heading.level <= section.level || isReadEntryHeading(otherKind, heading))) section = null;
+      if (!section && isReadEntryHeading(kind, heading)) section = heading;
       return;
     }
     if (!section) return;

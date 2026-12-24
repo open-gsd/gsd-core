@@ -25046,6 +25046,19 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
         assert.deepStrictEqual(entries(doc(line, '', '- A')), { decisions: [], blockers: [] });
       });
     }
+
+    for (const heading of ['# Decisions Made', '#### Decisions Made']) {
+      test(`reads a table and a bullet under "${heading}", as before`, () => {
+        const content = doc(
+          heading, '',
+          '| Phase | Decision | Rationale |',
+          '|---|---|---|',
+          '| 1 | A | B |', '',
+          '- [Phase 2]: C',
+        );
+        assert.deepStrictEqual(entries(content).decisions, [d('1', 'A', 'B'), d('2', 'C')]);
+      });
+    }
   });
 
   test('table, bullets and repeated sections are all read in document order', () => {

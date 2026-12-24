@@ -236,7 +236,7 @@ node gsd-tools.cjs state-snapshot
 
 Returns JSON with: current position, phase, plan, status, progress, last activity, decisions, blockers, paused-at, and session continuity.
 
-`decisions` is a list of `{ phase, summary, rationale }` strings and `blockers` a list of strings. They are read from every level 2 or 3 section, in document order, headed `Decisions`, `Decisions Made` or `Accumulated … Decisions` (decisions), and `Blockers`, `Blockers/Concerns` or `Concerns` (blockers), in any case. An entry is a `-`, `*` or `+` list item, joined with its indented continuation lines; a decisions section may also hold Phase/Decision/Rationale table rows. A decision is written `[Phase N]: summary — rationale`; the label and the rationale are optional. `None`, `None yet.`, `No decisions yet.`, the template's own instructions, HTML comments and fenced examples are not entries.
+`decisions` is a list of `{ phase, summary, rationale }` strings and `blockers` a list of strings. They are read from every matching section, in document order: level 2 or 3 headings `Decisions` or `Accumulated … Decisions` and `Decisions Made` at any level (decisions), and level 2 or 3 headings `Blockers`, `Blockers/Concerns` or `Concerns` (blockers), in any case. An entry is a `-`, `*` or `+` list item, joined with its indented continuation lines; a decisions section may also hold Phase/Decision/Rationale table rows. A decision is written `[Phase N]: summary — rationale`; the label and the rationale are optional. `None`, `None yet.`, `No decisions yet.`, the template's own instructions, HTML comments and fenced examples are not entries.
 
 `state validate` reports `S010` when such a section holds other content and no entry of that kind was read.
 
