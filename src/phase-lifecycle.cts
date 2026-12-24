@@ -61,10 +61,23 @@ function completeIds(rows: ProgressRows, convention?: string | null): string[] {
     .map(({ id }) => id);
 }
 
-/** #7455: the phases `deriveProgressFromRoadmap` counts as completed, by id. */
-export function completedRoadmapPhaseIds(roadmapContent: string, milestoneFilter?: string | null, convention?: string | null): string[] {
+/**
+ * #7455: the ids of the phases the Progress table marks complete. A phase with
+ * more than one row (numbering restarted in a new milestone) is complete only
+ * when all of its rows are; `keyOf` says which ids name the same phase.
+ */
+export function completedRoadmapPhaseIds(
+  roadmapContent: string,
+  milestoneFilter: string | null | undefined,
+  convention: string | null | undefined,
+  keyOf: (id: string) => string,
+): string[] {
   const { table, rows } = locateRoadmapProgress(roadmapContent, { milestone: milestoneFilter });
-  return table ? completeIds(rows, convention) : [];
+  if (!table) return [];
+  const done = completeIds(rows, convention);
+  const all = phaseRows(rows, convention);
+  const count = (ids: string[], key: string): number => ids.filter((id) => keyOf(id) === key).length;
+  return done.filter((id) => count(done, keyOf(id)) === count(all.map((row) => row.id), keyOf(id)));
 }
 
 /**

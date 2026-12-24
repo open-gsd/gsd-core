@@ -41,6 +41,8 @@ export interface OpenPhases {
   completed: number;
   /** Plan fraction of every folder whose phase is not among them. */
   openFractions: readonly number[];
+  /** The same for the folders whose verification is stale; not in `openFractions`. */
+  staleFractions?: readonly number[];
   /** How many phase folders the scan saw; 0 or absent: none. */
   phaseFolders?: number;
 }
@@ -50,20 +52,22 @@ export interface OpenPhases {
  * time: a phase is complete when either side says so. Both sides name a phase by
  * the same key. A complete phase gives no fraction. A ROADMAP key counts when
  * the milestone declares it or has a folder for it, so a shipped milestone's row
- * does not; `declaredKeys` is null when the declared phases cannot be named.
+ * does not; with no declared phases named, only a folder's key counts.
  */
 export function collectOpenPhases(
-  folders: readonly { key: string; complete: boolean; fraction: number }[],
+  folders: readonly { key: string; complete: boolean; stale?: boolean; fraction: number }[],
   roadmapCompleteKeys: Iterable<string>,
   declaredKeys: ReadonlySet<string> | null = null
 ): OpenPhases {
   const scanned = new Set(folders.map((f) => f.key));
   const completed = new Set([...roadmapCompleteKeys]
-    .filter((key) => declaredKeys === null || declaredKeys.has(key) || scanned.has(key)));
+    .filter((key) => declaredKeys?.has(key) === true || scanned.has(key)));
   for (const f of folders) if (f.complete) completed.add(f.key);
+  const open = folders.filter((f) => !completed.has(f.key));
   return {
     completed: completed.size,
-    openFractions: folders.filter((f) => !completed.has(f.key)).map((f) => f.fraction),
+    openFractions: open.filter((f) => !f.stale).map((f) => f.fraction),
+    staleFractions: open.filter((f) => f.stale).map((f) => f.fraction),
     phaseFolders: folders.length,
   };
 }
@@ -1293,15 +1297,20 @@ export function computeProgressPercent(
 
 /**
  * The credit the open phases add to `completedPhases`. A counted completion
- * above what the folders and the ROADMAP show (a ratcheted or hand-raised
- * counter) could be any open phase, so the largest fractions are dropped: that
- * never overstates the result.
+ * above what the folders and the ROADMAP show is a kept (or hand-raised)
+ * counter. It means a phase whose verification became stale, so those are
+ * dropped first: smallest first, as only that order keeps a finished plan from
+ * lowering the result when there are more stale phases than kept completions.
+ * A completion beyond them could be any open phase, so the largest go.
  */
 function openCredit(completedPhases: number, totalPhases: number, openPhases: OpenPhases | undefined): number {
   if (!openPhases) return 0;
-  const fractions = openPhases.openFractions.map((f) => Math.min(1, Math.max(0, f))).sort((a, b) => a - b);
-  const counted = fractions.length - Math.max(0, completedPhases - openPhases.completed);
-  const credit = fractions.slice(0, Math.max(0, counted)).reduce((sum, f) => sum + f, 0);
+  const ascending = (list: readonly number[]): number[] => list.map((f) => Math.min(1, Math.max(0, f))).sort((a, b) => a - b);
+  const stale = ascending(openPhases.staleFractions ?? []);
+  const open = ascending(openPhases.openFractions);
+  const extra = Math.max(0, completedPhases - openPhases.completed);
+  const kept = [...stale.slice(extra), ...open.slice(0, Math.max(0, open.length - Math.max(0, extra - stale.length)))];
+  const credit = kept.reduce((sum, f) => sum + f, 0);
   return Math.min(credit, Math.max(0, totalPhases - completedPhases));
 }
 
