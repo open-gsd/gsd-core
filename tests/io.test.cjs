@@ -674,6 +674,10 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   config_no_file: 'UNAVAILABLE',
   config_parse_failed: 'UNAVAILABLE',
   config_invalid_key: 'USAGE',
+  config_defaults_invalid: 'UNAVAILABLE',
+  config_defaults_write_failed: 'UNAVAILABLE',
+  config_defaults_lock_unavailable: 'UNAVAILABLE',
+  config_defaults_lock_release_failed: 'UNAVAILABLE',
   sdk_fail_fast: 'INTERNAL',
   sdk_unknown_command: 'USAGE',
   sdk_missing_arg: 'USAGE',
@@ -698,7 +702,7 @@ const EXPECTED_REASON_OUTCOME_3912 = {
   plans_no_line: 'FAIL',
   quick_resume_not_found: 'NO_INPUT',
   quick_resume_ambiguous: 'USAGE',
-  // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 35 -> 42.
+  // #4863 adds the seven REVIEW_SCOPE_* refusals of review-scope select/carry/append: 39 -> 46.
   review_scope_plan_not_found: 'NO_INPUT',
   review_scope_plan_ambiguous: 'USAGE',
   review_scope_plan_name_clash: 'UNAVAILABLE',
@@ -725,7 +729,7 @@ function expectedErrorCode3912(reasonValue, version) {
   return CODE_FOR_3912.get(outcome);
 }
 
-describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 44-member enum', () => {
+describe('#3912 A1/B1: error() declares from ERROR_REASON, exhaustive over the 48-member enum', () => {
   afterEach(() => {
     resolveContractVersion({ argv: ['node', 'x'], env: {} }); // restore v1 default
   });
