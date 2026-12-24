@@ -358,6 +358,7 @@ tests/session-workflow-fences.test.cjs	#6798: runs the shipped pause and resume 
 tests/settings-json-symlink.test.cjs	#5037: joins the tier: its symlinked-settings cases are real Windows signal for the refuse-or-write-through policy
 tests/settings-jsonc.test.cjs	baseline (#6551)
 tests/sh-hook-paths.test.cjs	baseline (#6551)
+tests/sh-hooks-no-node.test.cjs	#6810: joins the tier: its node-present rows run the community .sh hooks under Git Bash with the inherited PATH, the signal the bug was reported on; only the symlinked node-less PATH rows skip themselves on win32
 tests/shared-hooks-dir-resolution.test.cjs	baseline (#6551)
 tests/shared-install-fixture.test.cjs	baseline (#6551)
 tests/shell-command-projection-dispatch.test.cjs	baseline (#6551)

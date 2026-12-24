@@ -359,6 +359,7 @@ module.exports = {
   "tests/settings-json-symlink.test.cjs",
   "tests/settings-jsonc.test.cjs",
   "tests/sh-hook-paths.test.cjs",
+  "tests/sh-hooks-no-node.test.cjs",
   "tests/shared-hooks-dir-resolution.test.cjs",
   "tests/shared-install-fixture.test.cjs",
   "tests/shell-command-projection-dispatch.test.cjs",
