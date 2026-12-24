@@ -204,6 +204,7 @@ Pattern B only (verify-only checkpoints). Skip for A/C.
    - Check `gsd_run check evaluation-scope --plan "{phase}-{plan}" --commits-only --raw` returns `commits` with ≥1 entry (commits on THIS branch only — #5164; a commit that lives only on another branch does not satisfy the check; exit `69` means the scope could not be resolved, which is a failed self-check, never "no commits yet")
    - Re-run ALL `<acceptance_criteria>` from every task — if any fail, fix before finalizing SUMMARY
    - Re-run the plan-level `<verification>` commands — log results in SUMMARY
+   - Run the coverage self-check from step name="create_summary"
    - Append `## Self-Check: PASSED` or `## Self-Check: FAILED` to SUMMARY
    Then commit (no narrative between Write and commit).
 
@@ -428,10 +429,12 @@ Create `{phase}-{plan}-SUMMARY.md` at `{phase_dir}/` (`phase_dir` from init, e.g
 
 **Frontmatter:** phase, plan, subsystem, tags | requires/provides/affects | tech-stack.added/patterns | key-files.created/modified | key-decisions | requirements-completed (**MUST** copy `requirements` array from PLAN.md frontmatter verbatim) | duration ($DURATION), completed ($PLAN_END_TIME date).
 
-**Coverage block (#1602):** Populate the `coverage:` frontmatter block — one entry per shipped deliverable (the structured form of each `## Accomplishments` bullet). For each deliverable, aggregate the task-level `<verify>` results and tests:
-- A task whose `<verify>` command passed or whose matching test passed → a `verification` entry with `kind` + `ref` (`tests/path#name`, Playwright screenshot ref, or command) + `status: pass`, and `human_judgment: false`.
-- A judgment-dependent deliverable (UX adequacy, external/multi-session behavior, anything no test asserts) → `human_judgment: true` with a `rationale`.
-- **Every deliverable MUST be classified.** If you cannot determine coverage, default to `human_judgment: true` with `rationale: "Coverage not determined at authoring time — verifier must classify"`. Never set `human_judgment: false` without a non-empty all-`pass` `verification` — `verify-work` auto-passes (skips the human) ONLY on that proof, so an unproven `false` still routes to the human but loses the audit trail. Omit the whole block only for a genuinely prose-only SUMMARY (verify-work then uses the legacy `## Accomplishments` path). The block is validated downstream by `gsd-tools uat classify-coverage`.
+**Coverage block (#1602):** Populate `coverage:` frontmatter — one entry per shipped deliverable (each `## Accomplishments` bullet), per `<coverage_guidance>` in `templates/summary.md`. For each, aggregate task-level `<verify>` results and tests:
+- A passing `<verify>` command or matching test → a `verification` entry (`kind`, `ref`, `status: pass`) and `human_judgment: false`.
+- Judgment-dependent work (UX adequacy, external/multi-session behavior, anything no test asserts) → `human_judgment: true` with a `rationale`.
+- Omit the `coverage:` block only when the SUMMARY lists no shipped deliverables (no `## Accomplishments` bullets); a SUMMARY that lists any deliverable carries the block, with `human_judgment: true` and a rationale for each deliverable whose coverage you cannot determine. Validated downstream by `gsd-tools uat classify-coverage`.
+
+**Coverage self-check (before the commit):** `gsd_run query uat.classify-coverage --summary "{phase_dir}/{phase}-{plan}-SUMMARY.md"` — a non-zero exit, non-JSON output, `missing_block: true` or `malformed_block` in `errors[]` is a failed self-check; fix the `coverage:` block.
 
 Title: `# Phase [X] Plan [Y]: [Name] Summary`
 
