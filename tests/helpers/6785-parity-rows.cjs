@@ -91,6 +91,14 @@ const PINNED_DIFFERENCES = [
     state: 1,
     analyze: 0,
   },
+  {
+    // #7265: a fence that is never closed hides nothing from `analyze`, but the heading reader `state` uses
+    // hides everything below it, so state keeps its earlier reading and counts the one dir.
+    name: 'F1: bullets and headings below a fence that is never closed',
+    roadmap: build(['```', '', '- [ ] **Phase 3: A**', '- [ ] **Phase 4: B**', '', '### Phase 3: A', '**Goal**: g', '', '### Phase 4: B', '**Goal**: g', '']),
+    state: 1,
+    analyze: 2,
+  },
 ];
 
 function writeProject(tmpDir, row, { completeFirst = false } = {}) {

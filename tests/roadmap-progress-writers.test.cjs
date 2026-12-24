@@ -373,4 +373,88 @@ describe('#7265 CLI writers leave fenced examples as they are', () => {
       assert.equal(phaseRows(after).length, command === 'phase remove 4' ? 1 : 3);
     });
   }
+
+  // Every row below puts the fenced example first, above the real entries.
+  const EXAMPLE = fence(`- [ ] **Phase 3: Example**\n- [ ] **Phase 9: Example**\n### Phase 9: Example\n${table(rowsOf([3, 'Example', '7/7', 'Example']))}`);
+  const exampleFirst = (ids, { above = '', status } = {}) => [
+    '# Roadmap',
+    '',
+    '## v1.1 Now',
+    '',
+    `${above}${EXAMPLE}`,
+    ...ids.map((i) => `- [ ] **Phase ${i}: P${i}**`),
+    '',
+    ...ids.map((i) => `### Phase ${i}: P${i}\n**Goal**: g\n`),
+    '## Progress',
+    '',
+    table(rowsOf(...ids.map((i) => [i, `P${i}`, '0/1', status]))),
+  ].join('\n');
+  const finishedPhase = (i) => {
+    const phaseDir = path.join(dir, '.planning', 'phases', `0${i}-p${i}`);
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, `0${i}-01-PLAN.md`), '# plan\n');
+    fs.writeFileSync(path.join(phaseDir, `0${i}-01-SUMMARY.md`), '# summary\n');
+    fs.writeFileSync(path.join(phaseDir, `0${i}-VERIFICATION.md`), '---\nstatus: passed\n---\n');
+  };
+
+  for (const eol of ['\n', '\r\n']) {
+    const name = eol === '\n' ? 'LF' : 'CRLF';
+
+    for (const [command, entry] of [['phase add Gamma', /\*\*Phase 5: Gamma\*\*/], ['phase insert 3 Hotfix', /\*\*Phase 0?3\.1: Hotfix\*\*/]]) {
+      test(`${command} (${name}): the entry is written outside the example, numbered from the real phases`, () => {
+        const { before, after } = write(exampleFirst([3, 4]), command, eol);
+        assert.equal(fenceOf(after), fenceOf(before));
+        assert.match(after, entry);
+      });
+    }
+
+    test(`roadmap update-plan-progress (${name}): the real bullet is ticked, not the example`, () => {
+      finishedPhase(3);
+      const { before, after } = write(exampleFirst([3, 4]), 'roadmap update-plan-progress 3', eol);
+      assert.equal(fenceOf(after), fenceOf(before));
+      assert.ok(after.includes('- [x] **Phase 3: P3**'), after);
+    });
+
+    test(`phase complete (${name}): the fenced table is not counted and is left as it is`, () => {
+      finishedPhase(3);
+      const { before, after, output } = write(exampleFirst([3, 4]), 'phase complete 3', eol);
+      assert.equal(fenceOf(after), fenceOf(before));
+      assert.equal(output.next_phase, '4');
+      assert.ok(after.includes('- [x] **Phase 3: P3**'), after);
+      assert.match(after, /\| 3\. P3 \| 1\/1 \| Complete/);
+    });
+  }
+
+  test('phase complete still ticks the phase when a fence line sits inside a comment above an example', () => {
+    finishedPhase(3);
+    const { after } = write(exampleFirst([3, 4], { above: '<!--\n```\n-->\n\n' }), 'phase complete 3', '\n');
+    assert.ok(after.includes('- [x] **Phase 3: P3**'), after);
+  });
+
+  test('phase remove edits the table below a comment that is never closed', () => {
+    const content = roadmap([3, 4], { example: fence('x\n'), heading: '<!-- draft note\n\n## Progress\n\n' });
+    const { after } = write(content, 'phase remove 4', '\n');
+    assert.deepEqual(phaseRows(after), ['3. P3']);
+  });
+
+  test('roadmap analyze: a stray fence does not take roadmap_record from the table', () => {
+    const content = exampleFirst([3], { status: 'Complete' }).replace(EXAMPLE, '```\n\n');
+    const { output } = write(content, 'roadmap analyze', '\n');
+    assert.deepEqual(output.roadmap_record, { 3: false });
+  });
+
+  for (const [label, above] of [['a fence line inside a comment', '<!--\n```\n-->\n\n'], ['a fence that is never closed', '```\n\n']]) {
+    test(`roadmap analyze lists the phases below ${label}`, () => {
+      const content = exampleFirst([3, 4]).replace(EXAMPLE, above);
+      const { output } = write(content, 'roadmap analyze', '\n');
+      assert.deepEqual(output.phases.map((p) => p.number), ['3', '4']);
+    });
+  }
+
+  for (const command of ['init manager', 'stats json']) {
+    test(`${command} lists no phase from a fenced example`, () => {
+      const { output } = write(exampleFirst([3, 4]), command, '\n');
+      assert.deepEqual(output.phases.map((p) => Number(p.number)), [3, 4]);
+    });
+  }
 });
