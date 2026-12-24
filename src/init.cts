@@ -3331,6 +3331,8 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
         action: 'verify',
         reason: `Implementation complete; verification ${phase['verification_status'] as string}`,
         command: phase['verification_next_command'],
+        // #6943: a route with no command (a report nothing regenerates) says what to do only in prose.
+        ...(phase['verification_next_command'] ? {} : { next_action: phase['verification_next_action'] }),
       });
     } else if (phase['disk_status'] === DISK_STATUS.PLANNED && phase['deps_satisfied']) {
       recommendedActions.push({

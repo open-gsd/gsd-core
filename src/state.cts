@@ -7317,8 +7317,8 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
           // Only warn if no verification exists (if verification passed, the above warning covers it)
           // #6943: with `workflow.verifier: false` there is no verification to run, so a phase the
           // owner reads as `skipped` is done and STATE.md lags it: S006's condition, not S007's.
-          const verdict = isPhaseComplete(phaseDirPath, { ctx, convention: validateConvention }).value.verification;
-          if (verificationFiles.length === 0 && verdict.status === VERIFICATION_STATUS.SKIPPED) {
+          if (verificationFiles.length === 0
+            && isPhaseComplete(phaseDirPath, { ctx, convention: validateConvention }).value.verification.status === VERIFICATION_STATUS.SKIPPED) {
             warnings.push(stateDiagnostic(
               'S006',
               SEVERITY.WARNING,

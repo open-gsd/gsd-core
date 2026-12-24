@@ -2288,11 +2288,13 @@ const GATES_RECORD_FILE = 'GATES.json';
  * listing: it holds a report of its own, or the record those gates leave when the verifier is off.
  * Fresh or not, both count, so the answer follows neither the plan set nor the toggle: `skipped`
  * reads `missing` again once the verifier is back on, and the phase's tests still guard the phases
- * after it. The regression gate's rule for a prior phase; the discovery block of
- * `execute-phase/steps/regression-gate.md` looks for the same three names.
+ * after it. The regression gate's rule for a prior phase. The discovery block of
+ * `execute-phase/steps/regression-gate.md` asks the same resolver (`verification resolve-file`) and
+ * looks for the same record, so neither counts a nested file or another phase's stray report.
  */
 function phaseRanGates(entries: readonly string[], phaseDirName: string): boolean {
-  return entries.includes(GATES_RECORD_FILE) || scopeToPhase([...entries], phaseDirName).some(isVerificationReportPath);
+  return entries.includes(GATES_RECORD_FILE)
+    || resolveVerificationFile([...entries], { allowBare: true, phaseToken: extractPhaseToken(phaseDirName), phaseDirName }) !== null;
 }
 
 /** #6943 (Nit 1 on #7070): the most bytes a gates record may hold. The writer's record is under 100 bytes. */
@@ -2917,16 +2919,32 @@ function cmdVerificationStatus(ctx: ProjectContext, phaseDirArg: string | undefi
  */
 function cmdVerificationRecordGates(ctx: ProjectContext, phaseDirArg: string | undefined, raw: boolean): void {
   if (!phaseDirArg) {
-    error('phase directory required for verification.record-gates');
+    error('phase directory required for verification.record-gates', io.ERROR_REASON.SDK_MISSING_ARG);
     return;
   }
   const phaseDir = path.resolve(ctx.projectRoot, phaseDirArg);
   if (isPhaseDirNotFound(defaultFsImpl, phaseDir)) {
-    error(phaseDirNotFoundMessage(phaseDir));
+    error(phaseDirNotFoundMessage(phaseDir), io.ERROR_REASON.PHASE_NOT_FOUND);
     return;
   }
   output(recordGatesForPhase(phaseDir, ctx), raw);
 }
+
+/** Why `verification record-gates` wrote nothing (`reason`, beside `recorded: false`): one closed set. */
+const GATES_REFUSAL = Object.freeze({
+  NOT_A_PHASE_DIRECTORY: 'not_a_phase_directory',
+  REPORT_EXISTS: 'report_exists',
+  /** `workflow.verifier` is on in the scope that holds the phase. */
+  VERIFIER_ON: 'verifier_on',
+  PLANS_NOT_SUMMARIZED: 'plans_not_summarized',
+  PLAN_SET_UNREADABLE: 'plan_set_unreadable',
+  /** The `GATES.json` there is a link or a directory, never written through. */
+  RECORD_NOT_A_FILE: 'gates_record_not_a_file',
+  /** The phase directory was swapped after the checks. */
+  PHASE_DIRECTORY_CHANGED: 'phase_directory_changed',
+} as const);
+
+type GatesRefusal = (typeof GATES_REFUSAL)[keyof typeof GATES_REFUSAL];
 
 /**
  * What `verification record-gates` answers. The write is bound to the directory the checks
@@ -2941,19 +2959,19 @@ function cmdVerificationRecordGates(ctx: ProjectContext, phaseDirArg: string | u
  * reader would not take.
  */
 function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: GatesRecordSeams): Record<string, unknown> {
-  const refuse = (reason: string) => ({ recorded: false, reason });
+  const refuse = (reason: GatesRefusal) => ({ recorded: false, reason });
   const located = locatePhaseReport(phaseDir, defaultFsImpl);
   const validated = planningPhaseDirIdentity(phaseDir, ctx);
-  if (validated === null) return refuse('not_a_phase_directory');
-  if (!(located.kind === 'missing' && located.noReport === true)) return refuse('report_exists');
-  if (!workflowVerifierOff(ctx, phaseDir)) return refuse('verifier_on');
-  if (!verifierTurnedOff(phaseDir, ctx)) return refuse('plans_not_summarized');
+  if (validated === null) return refuse(GATES_REFUSAL.NOT_A_PHASE_DIRECTORY);
+  if (!(located.kind === 'missing' && located.noReport === true)) return refuse(GATES_REFUSAL.REPORT_EXISTS);
+  if (!workflowVerifierOff(ctx, phaseDir)) return refuse(GATES_REFUSAL.VERIFIER_ON);
+  if (!verifierTurnedOff(phaseDir, ctx)) return refuse(GATES_REFUSAL.PLANS_NOT_SUMMARIZED);
   const digest = planSetDigest(validated.real);
-  if (digest === null) return refuse('plan_set_unreadable');
+  if (digest === null) return refuse(GATES_REFUSAL.PLAN_SET_UNREADABLE);
   const file = path.join(validated.real, GATES_RECORD_FILE);
   let existing: fs.Stats | null = null;
   try { existing = fs.lstatSync(file); } catch { /* no record yet */ }
-  if (existing !== null && !existing.isFile()) return refuse('gates_record_not_a_file');
+  if (existing !== null && !existing.isFile()) return refuse(GATES_REFUSAL.RECORD_NOT_A_FILE);
   seams?.afterRecordCheck?.();
   const content = `${JSON.stringify({ plan_set_digest: digest }, null, 2)}\n`;
   // Read as the reader reads it, so the answer cannot disagree with it: a record that became a link,
@@ -2967,7 +2985,7 @@ function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: Gate
     try {
       platformWriteSync(file, content, { verbatim: true, parentIdentity: { dev: validated.dev, ino: validated.ino } });
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENXIO') return refuse('phase_directory_changed');
+      if ((err as NodeJS.ErrnoException).code === 'ENXIO') return refuse(GATES_REFUSAL.PHASE_DIRECTORY_CHANGED);
       throw err;
     }
     try { written = fs.lstatSync(file, { bigint: true }); } catch { /* already gone */ }
@@ -2977,7 +2995,7 @@ function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: Gate
       const now = written === null ? null : fs.lstatSync(file, { bigint: true });
       if (written !== null && now !== null && now.isFile() && now.dev === written.dev && now.ino === written.ino) fs.unlinkSync(file);
     } catch { /* gone, or no longer ours to remove */ }
-    return refuse('phase_directory_changed');
+    return refuse(GATES_REFUSAL.PHASE_DIRECTORY_CHANGED);
   }
   return { recorded: true, file: path.join(phaseDir, GATES_RECORD_FILE), plan_set_digest: digest };
 }
@@ -3666,6 +3684,7 @@ const verificationModule = {
   verificationCompletesPhase,
   workflowVerifierOff,
   GATES_RECORD_FILE,
+  GATES_REFUSAL,
   phaseRanGates,
   planSetDigest,
   gatesRecordedForPlanSet,

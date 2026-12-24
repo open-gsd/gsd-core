@@ -28,11 +28,18 @@ PROJECT_ROOT=$(gsd_run query planning.inspect --pick generated_from.cwd)
 PHASE_REL=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick directory)
 PHASE_DIR="${PROJECT_ROOT}/${PHASE_REL}"
 [ -n "$PHASE_REL" ] && [ -d "$PHASE_DIR" ] || { echo "ERROR: phase ${PHASE_NUMBER} does not resolve to exactly one phase directory; check the phase number with: gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* } }${PHASE_NUMBER}" >&2; exit 1; }
-# Find every prior phase in the current milestone that has been through the gates: its VERIFICATION.md, or the
-# GATES.json a phase completed with workflow.verifier: false has instead (#6943). Entries are NUL-separated so a newline in a
-# directory name cannot split it; each directory is searched best-effort, and `|| :` keeps the last one's status from
-# deciding this block's exit status, which only the lookups above may fail.
-PRIOR_VERIFICATIONS=$(find -H "${PLANNING_ROOT}/phases" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | while IFS= read -rd '' _d; do [ "$_d" -ef "$PHASE_DIR" ] || find -H "$_d" \( -name "*-VERIFICATION.md" -o -name VERIFICATION.md -o -name GATES.json \) 2>/dev/null; done || :)
+# Find every prior phase in the current milestone that has been through the gates: its own report, as the verification
+# owner resolves it (never a nested file or another phase's stray), or the GATES.json a phase completed with the
+# verifier off has instead (#6943). init's has-prior-phases check applies the same rule. Entries are NUL-separated so a
+# newline in a directory name cannot split it, and `|| :` keeps the last entry's status from deciding this block's
+# exit status, which only the lookups above may fail.
+PRIOR_VERIFICATIONS=$(find -H "${PLANNING_ROOT}/phases" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | while IFS= read -rd '' _d; do
+  if [ ! -d "$_d" ] || [ "$_d" -ef "$PHASE_DIR" ]; then continue; fi
+  _v=$(gsd_run query verification.resolve-file "$_d" --raw </dev/null) || _v=""
+  _v=${_v##*/}; _v=${_v##*\\}  # its file name, whichever separator the platform printed
+  if [ -n "$_v" ]; then printf '%s\n' "$_d/$_v"; fi
+  if [ -e "$_d/GATES.json" ] || [ -L "$_d/GATES.json" ]; then printf '%s\n' "$_d/GATES.json"; fi
+done || :)
 ```
 
 If this block exits non-zero, HALT: the regression set could not be determined, which is not "no prior phases". Do not proceed to verification.
