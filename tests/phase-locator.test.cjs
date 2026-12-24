@@ -1499,6 +1499,21 @@ describe('listArchiveRoots (#7208)', () => {
     );
   });
 
+  test('lists a suffixed archive (v1.0-rc1-phases), which findPhaseInternal resolves and getArchivedPhaseDirs leaves out', () => {
+    tmpDir = createTempProject('gsd-7208-');
+    const milestonesDir = path.join(tmpDir, '.planning', 'milestones');
+    fs.mkdirSync(path.join(milestonesDir, 'v0.9-phases', '01-a'), { recursive: true });
+    fs.mkdirSync(path.join(milestonesDir, 'v1.0-rc1-phases', '02-b'), { recursive: true });
+    const ctx = stubProjectContext(tmpDir);
+
+    assert.deepEqual(phaseLocator.listArchiveRoots(ctx), {
+      value: [path.join(milestonesDir, 'v1.0-rc1-phases'), path.join(milestonesDir, 'v0.9-phases')],
+      scope: 'complete',
+    });
+    assert.equal(phaseLocator.findPhaseInternal(ctx, '2').directory, '.planning/milestones/v1.0-rc1-phases/02-b');
+    assert.deepEqual(phaseLocator.getArchivedPhaseDirs(ctx).map(({ name }) => name), ['01-a']);
+  });
+
   test('an absent milestones dir is a real empty', () => {
     tmpDir = createTempProject('gsd-7208-');
     assert.deepEqual(phaseLocator.listArchiveRoots(stubProjectContext(tmpDir)), { value: [], scope: 'complete' });

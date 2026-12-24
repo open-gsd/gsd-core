@@ -858,6 +858,15 @@ describe('archived phases keep their calibration samples (#7208)', () => {
     assert.deepEqual(persisted(tmpDir), [{ estimateTokens: 9000, actualTokens: 8000 }]);
   });
 
+  test('a phase archived under a suffixed version (v1.0-rc1) is counted', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writePair(tmpDir, 'milestones/v1.0-rc1-phases', '01-control', { estTokens: 9000, actTokens: 8000 });
+
+    assert.equal(calibrate(tmpDir).sample_count, 1);
+    assert.deepEqual(persisted(tmpDir), [{ estimateTokens: 9000, actualTokens: 8000 }]);
+  });
+
   test('active phases and every archive are summed', (t) => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
