@@ -251,11 +251,11 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   scaffold: { positionals: 2, valueFlags: ['phase'], multiwordFlags: ['name'] },
   'loop.render-hooks': {
     positionals: 3,
-    valueFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
-    eqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
-    nonEmptyFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
+    valueFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'into', 'runtime'],
+    eqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'into', 'runtime'],
+    nonEmptyFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'into', 'runtime'],
     // Only the `=` form was ever trimmed; a space-form value reaches the handler as typed.
-    trimEqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
+    trimEqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'into', 'runtime'],
   },
   // `--json` is accepted and ignored: the index is JSON either way and callers pass it.
   'phase-plan-index': { positionals: 2, booleanFlags: JSON_FLAG },
@@ -419,6 +419,12 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   'review-scope.select': { positionals: 2, valueFlags: ['phase-dir'], requiredFlags: ['phase-dir'], nonEmptyFlags: ['phase-dir'], passthroughAfter: '--' },
   'review-scope.carry': { positionals: 2, valueFlags: ['reviews-file', 'phase-dir'], requiredFlags: ['reviews-file', 'phase-dir'], nonEmptyFlags: ['reviews-file', 'phase-dir'] },
   'review-scope.append': { positionals: 2, valueFlags: ['reviews-file', 'block-file', 'phase-dir'], requiredFlags: ['reviews-file', 'block-file', 'phase-dir'], nonEmptyFlags: ['reviews-file', 'block-file', 'phase-dir'] },
+
+  // ─── external-job (#7282) ──────────────────────────────────────────────────
+  // Tokens after `--` are the scheduler command the adapter runs.
+  'external-job.submit': { positionals: 2, valueFlags: ['plan', 'phase', 'expected', 'verify', 'resume'], requiredFlags: ['plan', 'phase', 'expected', 'verify'], singleFlags: ['plan', 'phase', 'expected', 'verify', 'resume'], nonEmptyFlags: ['plan', 'phase', 'expected', 'verify', 'resume'], blankIsMissingFlags: ['plan', 'phase', 'expected', 'verify', 'resume'], passthroughAfter: '--' },
+  'external-job.poll': { positionals: 2, valueFlags: ['job', 'plan'], requiredFlags: ['job'], singleFlags: ['job', 'plan'], nonEmptyFlags: ['job', 'plan'], blankIsMissingFlags: ['job', 'plan'] },
+  'external-job.show': { positionals: 2, valueFlags: ['job'], requiredFlags: ['job'], singleFlags: ['job'], nonEmptyFlags: ['job'], blankIsMissingFlags: ['job'] },
 
   // ─── review pass history (#6699) ───────────────────────────────────────────
   // `--phase <N>` resolves the phase like every phase verb; `--phase-dir <dir>` names the directory outright.

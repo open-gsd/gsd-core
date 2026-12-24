@@ -13,7 +13,7 @@ For every `<task>` likely to exceed ~2 minutes of real compute, emit a
   trusting the child timeout. Define a progress signal and an abort condition.
 - `<runtime_budget>long_compute</runtime_budget>` — legitimately over ~30–60 min
   (HPC solver, model training, large simulations). Execute must **externalize**
-  this as an async external job (see the execute:wave:post fragment) rather than
+  this as an async external job (see the execute:wave:pre fragment) rather than
   blocking the agent turn.
 
 For any `long_compute` task, also declare the async contract the executor will

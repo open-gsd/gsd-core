@@ -557,5 +557,6 @@
   "scripts/lib/registration-ledger-preload.cjs",
   "scripts/lib/shellcheck-fetch.cjs",
   "scripts/lib/suite-detection.cjs",
-  "scripts/lib/vendor-bundle.cjs"
+  "scripts/lib/vendor-bundle.cjs",
+  "scripts/slurm-adapter.cjs"
 ]

@@ -648,7 +648,7 @@ describe('F. Real registry execute:wave:post shape — guard against accidental 
       `ui.safety-gate onError must be 'halt'; got ${uiGate.onError}`);
   });
 
-  test('[happy] real registry: execute:wave:post has exactly 2 steps (#3661 code-review ref.skill:code-review pointFrom:workflow.code_review_point onError:skip; #2856 live-dom-uat gsd-dom-verifier, onError:skip) and 2 contributions (external-job executor + mempalace capture-problems)', () => {
+  test('[happy] real registry: execute:wave:post has exactly 2 steps (#3661 code-review ref.skill:code-review pointFrom:workflow.code_review_point onError:skip; #2856 live-dom-uat gsd-dom-verifier, onError:skip) and no contributions', () => {
     const point = realRegistry.byLoopPoint['execute:wave:post'];
     assert.strictEqual(point.steps.length, 2,
       `execute:wave:post must have exactly 2 steps; got ${point.steps.length}`);
@@ -671,33 +671,18 @@ describe('F. Real registry execute:wave:post shape — guard against accidental 
       `execute:wave:post step ref must be { agent: 'gsd-dom-verifier' }; got ${JSON.stringify(domUatStep.ref)}`);
     assert.strictEqual(domUatStep.onError, 'skip',
       `execute:wave:post step onError must be 'skip'; got ${domUatStep.onError}`);
-    // #4740: claude-orchestration never contributed here (external-job +
-    // mempalace are unrelated capabilities), so this assertion is unaffected
-    // by #4740 removing claude-orchestration's execute:wave:pre contribution.
-    // #5984: mempalace's into:verifier contribution moved to execute:post — the only point where a
-    // verifier is spawned and its prompt delivers contributions — so only external-job remains here.
-    assert.strictEqual(point.contributions.length, 1,
-      `execute:wave:post must have 1 contribution (external-job); got ${point.contributions.length}`);
-    const capIds = point.contributions.map(c => c.capId).sort();
-    assert.deepStrictEqual(capIds, ['external-job'],
-      `execute:wave:post contributions must be external-job only; got ${capIds.join(',')}`);
+    // #5984 moved mempalace's verifier contribution to execute:post; #7143 moved external-job's
+    // executor contribution to execute:wave:pre, the only point where an executor still reads it.
+    assert.strictEqual(point.contributions.length, 0,
+      `execute:wave:post must have 0 contributions; got ${point.contributions.length}`);
   });
 
-  test('[happy] real registry: execute:wave:pre has 0 contributions (#4740 removed claude-orchestration\'s)', () => {
-    // #4740: the execute:wave:pre / into:executor contribution was pure
-    // orchestrator procedure (build a wave manifest, resolve the dispatch
-    // backend, spawn executor agents) with nothing an executor agent could
-    // act on — orchestration is not delivered through an agent contribution,
-    // so it was removed outright rather than retargeted. No capability
-    // contributes at execute:wave:pre anymore.
+  test('[happy] real registry: execute:wave:pre has 1 contribution (external-job into executor, #7143)', () => {
+    // #4740 removed claude-orchestration's orchestrator-procedure contribution from this point.
     const point = realRegistry.byLoopPoint['execute:wave:pre'];
     assert.strictEqual(point.steps.length, 0,
       `execute:wave:pre steps must be empty; got ${point.steps.length}`);
-    assert.strictEqual(point.contributions.length, 0,
-      `execute:wave:pre must have 0 contributions (#4740); got ${point.contributions.length}`);
-    const capIds = point.contributions.map(c => c.capId).sort();
-    assert.deepStrictEqual(capIds, [],
-      `execute:wave:pre contributions must be empty; got ${capIds.join(',')}`);
+    assert.deepStrictEqual(point.contributions.map(c => [c.capId, c.into]), [['external-job', 'executor']]);
   });
 
 });

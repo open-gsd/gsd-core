@@ -19,14 +19,11 @@ finite, and avoid blocking an agent turn on hours-long compute.
 
 Every executable task carries a runtime budget. Planners emit it via a
 `<runtime_budget>` element (taught by the `external-job` Capability's
-`plan:post` fragment); executors branch on it at `execute:wave:post`.
+`plan:post` fragment); executors branch on it (`execute:wave:pre` contribution).
 
-> **Contribution point.** `#1164` specifies classification at
-> `execute:wave:pre` and recording at `execute:wave:post`. This Capability still
-> contributes executor guidance at `execute:wave:post`; `execute-phase.md` now
-> renders `wave:pre` entries and dispatches generic step hooks there. Moving
-> external-job classification is a separate capability change, not part of
-> `#4148`. Until then, this guidance cannot classify the wave that already ran.
+> **Contribution point.** The executor guidance is delivered at `execute:wave:pre`,
+> into the executor prompts that `execute-phase` spawns (#7143). The delivery table in
+> [`loop-hook-dispatch.md`](../../gsd-core/references/loop-hook-dispatch.md) lists the other paths, which do not receive it.
 
 | Budget | Meaning | Execute behavior |
 |---|---|---|
@@ -57,6 +54,11 @@ SUMMARY.md deferred until verification
 `external_job_waiting`, and every resume/pause/dispatch path reconciles
 against the manifest — it never re-dispatches the plan (re-dispatching would
 duplicate the external job).
+
+**Known limit ([#7445](https://github.com/open-gsd/gsd-core/issues/7445)).** The
+running wave does not yet recognize `external_job_waiting`. It can report a waiting
+plan as failed. On the process-spawn path, the manifest can stay in the unmerged
+worktree.
 
 ## 4. The manifest — a versioned stability contract
 
@@ -132,4 +134,4 @@ to the registry default rather than producing `NaN` (no guessing).
 - **Contract:** [`planning-artifacts.md`](./planning-artifacts.md) — the manifest stability contract.
 - **Capability manifest:** [`../../capabilities/external-job/capability.json`](../../capabilities/external-job/capability.json).
 - **Pure module:** `src/external-job.cts` → `gsd-core/bin/lib/external-job.cjs`.
-- **Operator CLI:** `scripts/slurm-adapter.cjs`.
+- **Operator CLI:** `gsd-tools external-job <submit|poll|show>` (runs `scripts/slurm-adapter.cjs`).

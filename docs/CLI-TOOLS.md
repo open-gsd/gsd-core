@@ -1055,6 +1055,18 @@ node gsd-tools.cjs capability set code-review --gate workflow.code_review=false
 
 ---
 
+## External job commands
+
+```bash
+node gsd-tools.cjs external-job submit --plan <id> --phase <n> --expected <p1,p2> --verify <cmd> [--resume <cmd>] -- sbatch --parsable ...
+node gsd-tools.cjs external-job poll --job <job_id> [--plan <plan_id>]
+node gsd-tools.cjs external-job show --job <job_id>
+```
+
+`external-job` runs the scheduler adapter of the `external-job` capability. See [Run long compute as an async external job](how-to/async-external-jobs.md) and [Long-running operations](reference/long-running-operations.md).
+
+---
+
 ## Teams Status
 
 ### `query teams-status`
@@ -2222,10 +2234,11 @@ Keep the earlier passes of `/gsd-code-review` readable (#6699). Every pass write
 ### Loop hooks
 
 ```bash
-gsd-tools loop render-hooks <point> [--config-dir <path>] [--runtime <runtime>] [--active-cap <id>] [--after-fingerprint <phase-dir>]
+gsd-tools loop render-hooks <point> [--config-dir <path>] [--runtime <runtime>] [--active-cap <id>] [--after-fingerprint <phase-dir>] [--into executor]
+# --into and --active-cap cannot be combined
 ```
 
-Renders the active loop extension-point hooks for `<point>` (for example `plan:pre`) and prints `{ point, activeHooks, rendered }`, plus `warnings` and `skippedHooks` when there are any. `--config-dir` selects the runtime config directory; `--runtime` names the runtime explicitly instead of using the persisted one; `--active-cap <id>` makes the command print only `true` or `false`, whether that capability has an active hook at the point; `--after-fingerprint` drops `verify:post` steps whose declared artifact already exists in that phase directory, and errors when the directory cannot be read. Any other `loop` subcommand is an error.
+Renders the active loop extension-point hooks for `<point>` (for example `plan:pre`) and prints `{ point, activeHooks, rendered }`, plus `warnings` and `skippedHooks` when there are any. `--config-dir` selects the runtime config directory; `--runtime` names the runtime explicitly instead of using the persisted one; `--active-cap <id>` makes the command print only `true` or `false`, whether that capability has an active hook at the point; `--after-fingerprint` drops `verify:post` steps whose declared artifact already exists in that phase directory, and errors when the directory cannot be read. `--into executor` prints only that role's contribution block, wrapped in `<capability_executor_rules>`, and nothing when no active contribution targets it. Any other `loop` subcommand is an error.
 
 ### Package legitimacy
 

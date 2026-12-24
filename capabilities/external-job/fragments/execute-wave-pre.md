@@ -1,11 +1,3 @@
-<!-- external-job capability — execute:wave:post fragment, injected into the executor (#1164).
-
-     #1164 specifies classification at wave:pre and recording at wave:post. This
-     capability still contributes executor guidance at wave:post; execute-phase
-     now renders wave:pre entries and dispatches generic step hooks there. Moving
-     external-job classification is a separate capability change, not part of
-     #4148. Until then, this guidance cannot classify the wave that already ran. -->
-
 ## Externalize long-running compute (async external job)
 
 If the current plan's task is tagged `<runtime_budget>long_compute</runtime_budget>`
@@ -19,10 +11,13 @@ half-state:
    externalized.
 2. **Submit via the scheduler adapter** (default `external_job.backend: slurm`):
    ```bash
-   node scripts/slurm-adapter.cjs submit \
-     --plan <plan_id> --phase <phase> -- sbatch --parsable \
-     --output=Artifacts/jobs/%j/out.log ./run.sh
+   gsd_run external-job submit \
+     --plan <plan_id> --phase <phase> \
+     --expected <artifact_path> --verify '<verification_command>' \
+     -- sbatch --parsable --output=Artifacts/jobs/%j/out.log ./run.sh
    ```
+   `--expected` is a comma-separated list of the files the job must produce.
+   `--verify` is the command that checks them.
    The helper writes `.planning/async-jobs/<job>.json` (the versioned stability
    contract — `docs/reference/planning-artifacts.md`) and refuses to create a
    second non-terminal manifest for a `plan_id` that already has one

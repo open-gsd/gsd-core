@@ -232,3 +232,9 @@ still return. `metadata: null` on a worktree plan remains the #3302 halt conditi
 
 **Not changed:** the backend still has no loop dispatch path (2026-09-14 amendment). Which route
 should wire it is a separate decision, outside this amendment.
+
+## Amendment (2026-12-19): `external-job` no longer registers at `execute:wave:post`
+
+The 2026-07-06 amendment says that `external-job` also documents the `wave:post` registration constraint. It no
+longer does. [#7143](https://github.com/open-gsd/gsd-core/issues/7143) moved its executor contribution to
+`execute:wave:pre`, which now has an executor landing site.

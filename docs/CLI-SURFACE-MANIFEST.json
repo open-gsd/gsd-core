@@ -319,6 +319,79 @@
       ]
     },
     {
+      "verb": "external-job.poll",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "job": "value",
+        "plan": "value"
+      },
+      "required": [
+        "job"
+      ],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "job",
+        "plan"
+      ],
+      "single": [
+        "job",
+        "plan"
+      ]
+    },
+    {
+      "verb": "external-job.show",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "job": "value"
+      },
+      "required": [
+        "job"
+      ],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "job"
+      ],
+      "single": [
+        "job"
+      ]
+    },
+    {
+      "verb": "external-job.submit",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "expected": "value",
+        "phase": "value",
+        "plan": "value",
+        "resume": "value",
+        "verify": "value"
+      },
+      "required": [
+        "expected",
+        "phase",
+        "plan",
+        "verify"
+      ],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "expected",
+        "phase",
+        "plan",
+        "resume",
+        "verify"
+      ],
+      "single": [
+        "expected",
+        "phase",
+        "plan",
+        "resume",
+        "verify"
+      ],
+      "passthroughAfter": "--"
+    },
+    {
       "verb": "find-phase",
       "aliases": [],
       "positionals": "rest",
@@ -521,6 +594,7 @@
         "active-cap": "value",
         "after-fingerprint": "value",
         "config-dir": "value",
+        "into": "value",
         "runtime": "value"
       },
       "required": [],
@@ -529,12 +603,14 @@
         "active-cap",
         "after-fingerprint",
         "config-dir",
+        "into",
         "runtime"
       ],
       "nonEmpty": [
         "active-cap",
         "after-fingerprint",
         "config-dir",
+        "into",
         "runtime"
       ]
     },

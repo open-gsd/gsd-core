@@ -750,6 +750,7 @@
   "scripts/lib/shellcheck-fetch.cjs",
   "scripts/lib/suite-detection.cjs",
   "scripts/lib/vendor-bundle.cjs",
+  "scripts/slurm-adapter.cjs",
   "skills/gsd-ns-context/SKILL.md",
   "skills/gsd-ns-context/skills/docs-update/SKILL.md",
   "skills/gsd-ns-context/skills/extract-learnings/SKILL.md",

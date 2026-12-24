@@ -41,7 +41,7 @@ const FALLBACK_ARTIFACT_DIR = 'Artifacts/jobs';
 /**
  * Resolve the external_job.* runtime settings. Pure given {config, env,
  * registry}; degrades to hardcoded fallbacks if the registry/config are absent
- * so the adapter never unbounds a subprocess (CLAUDE.md bounded-subprocess).
+ * so the adapter never unbounds a subprocess (bounded-subprocess rule).
  *
  * Precedence: env override > nested config value > registry default > fallback.
  */
@@ -117,21 +117,28 @@ function findPlanningDir(start) {
   throw new ExitError(1, 'could not locate a .planning directory (walked up 10 levels)');
 }
 
-function cmdSubmit(flags) {
+/** Why `submit` cannot run with these flags, or null. `gsd-tools` asks before it calls `run`. */
+function submitRefusal(flags) {
+  const sbatchCmd = flags['--'];
+  if (!flags.plan || flags.phase === undefined) return 'submit requires --plan and --phase';
+  if (!Array.isArray(sbatchCmd) || sbatchCmd.length === 0) return 'submit requires an sbatch command after --';
+  if (!/[^,\s]/.test(flags.expected || '')) return 'submit requires --expected (comma-separated artifact paths)';
+  if (!flags.verify) return 'submit requires --verify (the command that verifies job output)';
+  return null;
+}
+
+function cmdSubmit(flags, cwd) {
+  const refusal = submitRefusal(flags);
+  if (refusal) throw new ExitError(1, refusal);
   const plan = flags.plan;
   const phase = flags.phase;
   const sbatchCmd = flags['--'];
-  if (!plan || phase === undefined || !Array.isArray(sbatchCmd) || sbatchCmd.length === 0) {
-    throw new ExitError(1, 'submit requires --plan, --phase, and an sbatch command after --\n' + usage());
-  }
-  const expected = (flags.expected || '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (expected.length === 0) throw new ExitError(1, 'submit requires --expected (comma-separated artifact paths)');
+  const expected = flags.expected.split(',').map((s) => s.trim()).filter(Boolean);
   const verify = flags.verify;
-  const resume = flags.resume || ('/gsd:execute-phase ' + phase);
-  if (!verify) throw new ExitError(1, 'submit requires --verify (the command that verifies job output)');
+  const resume = flags.resume || ('/gsd-execute-phase ' + phase);
 
   // Resolve settings from config/env before any subprocess (env > config > default).
-  const planningDir = findPlanningDir();
+  const planningDir = findPlanningDir(cwd);
   const settings = resolveExternalJobSettings({
     cwd: path.dirname(planningDir),
     env: process.env,
@@ -172,10 +179,10 @@ function cmdSubmit(flags) {
   process.stdout.write('state: external_job_waiting (SUMMARY deferred)\n');
 }
 
-function cmdPoll(flags) {
+function cmdPoll(flags, cwd) {
   const jobId = flags.job;
   if (!jobId) throw new ExitError(1, 'poll requires --job <job_id>\n' + usage());
-  const planningDir = findPlanningDir();
+  const planningDir = findPlanningDir(cwd);
   const settings = resolveExternalJobSettings({
     cwd: path.dirname(planningDir),
     env: process.env,
@@ -236,10 +243,10 @@ function formatShowReport(manifest) {
   return lines.join('\n') + '\n';
 }
 
-function cmdShow(flags) {
+function cmdShow(flags, cwd) {
   const jobId = flags.job;
   if (!jobId) throw new ExitError(1, 'show requires --job <job_id>\n' + usage());
-  const planningDir = findPlanningDir();
+  const planningDir = findPlanningDir(cwd);
   const manifestFile = m.manifestPath(planningDir, jobId);
   if (!fs.existsSync(manifestFile)) {
     throw new ExitError(1, 'no manifest for job ' + jobId + ' at ' + manifestFile);
@@ -248,14 +255,18 @@ function cmdShow(flags) {
   process.stdout.write(formatShowReport(manifest));
 }
 
-function main() {
-  const [, , sub, ...rest] = process.argv;
-  const flags = parseFlags(rest);
-  if (sub === 'submit') cmdSubmit(flags);
-  else if (sub === 'poll') cmdPoll(flags);
-  else if (sub === 'show') cmdShow(flags);
+// `gsd-tools external-job` calls this with the flags its argv seam parsed (#7282).
+function run(sub, flags, cwd) {
+  if (sub === 'submit') cmdSubmit(flags, cwd);
+  else if (sub === 'poll') cmdPoll(flags, cwd);
+  else if (sub === 'show') cmdShow(flags, cwd);
   else throw new ExitError(1, usage());
   return 0;
+}
+
+function main(argv = process.argv.slice(2), cwd = process.cwd()) {
+  const [sub, ...rest] = argv;
+  return run(sub, parseFlags(rest), cwd);
 }
 
 if (require.main === module) {
@@ -263,6 +274,9 @@ if (require.main === module) {
 }
 
 module.exports = {
+  main,
+  run,
+  submitRefusal,
   parseFlags,
   findPlanningDir,
   resolveExternalJobSettings,

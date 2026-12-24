@@ -7445,8 +7445,8 @@ const ROOT = path.join(__dirname, '..');
 const INSTALL = path.join(ROOT, 'bin', 'install.js');
 const MANIFEST_NAME = 'gsd-file-manifest.json';
 
-// The generator scripts the capability loader requires by relative path.
-const GENERATORS = ['gen-capability-registry.cjs', 'gen-loop-host-contract.cjs'];
+// The top-level scripts that gsd-core/bin requires by relative path.
+const GENERATORS = ['gen-capability-registry.cjs', 'gen-loop-host-contract.cjs', 'slurm-adapter.cjs'];
 
 // ---------------------------------------------------------------------------
 // Gap 1 — readHostVersion() prefers gsd-core/VERSION (the installer-written,
