@@ -739,6 +739,7 @@
       "autonomous/steps/gap-closure.md",
       "autonomous/steps/stop-summary.md",
       "code-review/steps/dispatch-fix.md",
+      "code-review/steps/reviewer-rules.md",
       "code-review/steps/structural-pre-pass.md",
       "complete-milestone/steps/git-tag.md",
       "complete-milestone/steps/project-md-evolution-review.md",
