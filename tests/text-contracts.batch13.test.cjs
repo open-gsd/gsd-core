@@ -9,6 +9,9 @@
  *
  * #6811: the `verifier-fingerprint-version` text contract. The verifier prompts and the report template show a
  * covered_digest of the version src/verification.cts emits.
+ *
+ * #7417: the `config-printout-masked` text contract. No shipped workflow or command gate puts a whole config.json on
+ * screen.
  */
 
 const { test, describe } = require('node:test');
@@ -324,6 +327,57 @@ describe('audit-milestone-verification-owner (#6812)', () => {
       );
       const findings = textContracts.run({ root, dir, only: [OWNER_CONTRACT], minContracts: 1 });
       assert.deepEqual(findings.map((f) => f.file), [lib]);
+    });
+  }
+});
+
+describe('config-printout-masked (#7417)', () => {
+  const ID = 'config-printout-masked';
+  const WORKFLOWS = ['settings', 'settings-advanced', 'complete-milestone', 'transition']
+    .map((name) => `gsd-core/workflows/${name}.md`);
+  const COMMANDS = ['graphify', 'mempalace-capture', 'mempalace-recall'].map((name) => `commands/gsd/${name}.md`);
+
+  // The shipped files, with one of them edited, in a temporary root; the edit must change the text.
+  function findingsFor(t, rel, edit) {
+    const root = createTempDir('gsd-7417-contract-');
+    t.after(() => cleanup(root));
+    for (const file of [...WORKFLOWS, ...COMMANDS]) {
+      const abs = path.join(root, ...file.split('/'));
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      let text = fs.readFileSync(path.join(ROOT, ...file.split('/')), 'utf8');
+      if (file === rel) {
+        const before = text;
+        text = edit(text);
+        assert.notEqual(text, before, `${file}: the edit changed the file`);
+      }
+      fs.writeFileSync(abs, text);
+    }
+    return textContracts.run({ root, only: [ID], minContracts: 1 });
+  }
+
+  const dropAll = (text) => text.split('gsd_run query config-get --all').join('gsd_run query config-get mode');
+  const addLine = (line) => (text) => `${text}\n${line}\n`;
+
+  test('the shipped files satisfy the contract', () => {
+    assert.deepEqual(textContracts.run({ root: ROOT, only: [ID], minContracts: 1 }), []);
+  });
+
+  const MUTATIONS = [
+    ...WORKFLOWS.flatMap((rel) => [
+      [rel, 'config-get --all is gone', dropAll],
+      [rel, 'the config path is printed with cat', addLine('cat "$GSD_CONFIG_PATH"')],
+      [rel, 'the config path is printed with cat and a fallback', addLine('cat "${CONFIG_PATH}" 2>/dev/null || true')],
+    ]),
+    ...COMMANDS.flatMap((rel) => [
+      [rel, 'config-get --all is gone', dropAll],
+      [rel, 'the config is opened with the Read tool', addLine('1. Read `{planning_root}/config.json` with the Read tool.')],
+    ]),
+  ];
+
+  for (const [rel, label, edit] of MUTATIONS) {
+    test(`${rel}: ${label}`, (t) => {
+      const findings = findingsFor(t, rel, edit);
+      assert.deepEqual(findings.map((f) => f.file.split(' ')[0]), [rel], JSON.stringify(findings));
     });
   }
 });

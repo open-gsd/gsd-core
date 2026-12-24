@@ -973,3 +973,66 @@ describe('#7417 config-get --all prints the stored config with search keys maske
     }
   });
 });
+
+// ─── #7417: a key path that goes into a key field ───────────────────────────
+
+describe('#7417 a key path through a search key field is masked', () => {
+  const secret = 'FAKE-nested-key-8888';
+  const stored = {
+    jina: [secret],
+    brave_search: { value: secret, deeper: { list: [secret] } },
+    exa_search: { enabled: true },
+    workflow: { auto_advance: true },
+    project_code: 'ALPHA-project',
+  };
+
+  function project(t) {
+    const tmp = createTempProject();
+    t.after(() => cleanup(tmp));
+    fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), JSON.stringify(stored));
+    return (args) => {
+      const r = runGsdTools(args, tmp, homeSandboxEnv(tmp));
+      assert.ok(r.success, r.error);
+      assert.ok(!r.output.includes('FAKE'), `${args.join(' ')}: ${r.output}`);
+      return r.output;
+    };
+  }
+
+  for (const [label, key] of [
+    ['an array element', 'jina.0'],
+    ['an object member', 'brave_search.value'],
+    ['a deeper path', 'brave_search.deeper.list.0'],
+  ]) {
+    test(`${label}: ${key}`, (t) => {
+      const run = project(t);
+      assert.strictEqual(JSON.parse(run(['config-get', key])), '****8888');
+      assert.strictEqual(run(['config-get', key, '--raw']), '****8888');
+    });
+  }
+
+  test('the --default route is masked', (t) => {
+    const run = project(t);
+    const args = ['config-get', 'brave_search.absent', '--default', secret];
+    assert.strictEqual(JSON.parse(run(args)), '****8888');
+    assert.strictEqual(run([...args, '--raw']), '****8888');
+  });
+
+  test('a boolean and a path through no key field stay readable', (t) => {
+    const run = project(t);
+    assert.strictEqual(JSON.parse(run(['config-get', 'exa_search.enabled'])), true);
+    assert.strictEqual(JSON.parse(run(['config-get', 'workflow.auto_advance'])), true);
+    assert.strictEqual(run(['config-get', 'project_code', '--raw']), 'ALPHA-project');
+  });
+
+  test('config-set masks the new and previous value', (t) => {
+    const run = project(t);
+    const next = 'FAKE-nested-key-9999';
+    run(['config-set', 'agent_skills.jina', secret]);
+    const dry = JSON.parse(run(['config-set', 'agent_skills.jina', next, '--dry-run']));
+    assert.deepStrictEqual([dry.value, dry.previousValue, dry.masked], ['****9999', '****8888', true]);
+    const set = JSON.parse(run(['config-set', 'agent_skills.jina', next]));
+    assert.deepStrictEqual([set.value, set.previousValue, set.masked], ['****9999', '****8888', true]);
+    const unset = JSON.parse(run(['config-set', 'agent_skills.jina', 'null']));
+    assert.strictEqual(unset.previousValue, '****9999');
+  });
+});

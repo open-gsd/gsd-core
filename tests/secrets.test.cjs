@@ -172,3 +172,17 @@ describe('search API key fields (#7417)', () => {
     assert.deepStrictEqual(documented.sort(), [...SECRET_CONFIG_KEYS].sort());
   });
 });
+
+describe('isSecretKey — a path through a key field (#7417)', () => {
+  test('any segment that names a key field masks the path', () => {
+    for (const keyPath of ['jina.0', 'brave_search.value', 'exa_search.a.0.b', 'agent_skills.ref_search']) {
+      assert.equal(isSecretKey(keyPath), true, keyPath);
+    }
+  });
+
+  test('a path with no such segment stays readable', () => {
+    for (const keyPath of ['workflow.auto_advance', 'brave_search_extra.value', 'search.my_jina', 'webrouter_search.0']) {
+      assert.equal(isSecretKey(keyPath), false, keyPath);
+    }
+  });
+});
