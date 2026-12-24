@@ -391,7 +391,7 @@ For browser-backed UAT, use a configured browser MCP server. The current Open GS
 
 #### SUMMARY `coverage:` block
 
-A SUMMARY.md may carry an optional `coverage:` frontmatter block — a list of per-deliverable entries that joins requirements → tests → verification status:
+A phase SUMMARY that lists deliverables carries a `coverage:` frontmatter block (a quick task needs none) — a list of per-deliverable entries that joins requirements → tests → verification status:
 
 | Field | Description |
 |-------|-------------|
@@ -409,6 +409,8 @@ A deliverable is auto-passed **only** when `human_judgment: false`, its `verific
 ```bash
 node gsd-tools.cjs uat classify-coverage --summary .planning/phases/01-foundation/01-01-SUMMARY.md
 ```
+
+The JSON result also carries `missing_block`. It is `true` when the SUMMARY has no `coverage:` block and `## Accomplishments` lists at least one item outside code and comments.
 
 The SUMMARY path is required: `--summary <path>`, or `--file <path>` as an alias. When both are given `--summary` wins. The path must be inside the project root.
 
@@ -2572,7 +2574,7 @@ Record state transition after plan-phase completes (Planned/Ready to execute).
 | Flag | Description |
 |------|-------------|
 | `--phase N` | Phase number that was planned |
-| `--plans N` | Number of plans generated |
+| `--plans N` | Number of plans generated: one whole number, 0 or more, given once. Any other value, a missing value or a repeated flag is a usage error and nothing is written |
 
 **Prerequisites:** Phase has been planned
 **Produces:** Updated `STATE.md` with post-planning state. When a different phase is executing (its `Phase:` line ends `— EXECUTING`), the executing phase's current phase, name, Phase/Plan/Status lines and Total Plans in Phase stay as they are (#6509): the planned phase is recorded on an `Also planned: Phase 3 (Name) — 2 plans` line in `## Current Position`, and the response carries `current_phase_kept` with the executing phase.

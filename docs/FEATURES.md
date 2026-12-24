@@ -2558,8 +2558,8 @@ the previous entry, so its `title:` is never attributed to another finding.
 
 Reconciliation applies an outcome only when the fix report names the **same** finding, because
 finding IDs are reused across re-reviews and a stale report would otherwise declare a brand-new
-`CR-01` already fixed. Titles are compared with runs of whitespace collapsed, so a fixer that
-re-spaces a title still reconciles. A title that differs otherwise — including one **wrapped across
+`CR-01` already fixed. The code fixer is instructed to copy each title verbatim and whole (#7064).
+Titles are compared with runs of whitespace collapsed, so a re-spaced title still reconciles. A title that differs otherwise — including one shortened despite that instruction, or **wrapped across
 lines**, since a `###` heading is one line and the continuation is a separate paragraph — leaves the
 row `open` and is reported, naming the ids it could not reconcile, rather than passing silently. The report does not claim to
 know whether such a report is stale or merely re-titled, because it cannot tell.
@@ -4261,8 +4261,9 @@ the floor. A duplicate flag, a negative-number value (`--plans -1`), and a
 documented free-text tail (`init quick <description>`) are deliberately
 left alone — none of them are the defect this closes, and forbidding them
 would just break working call sites for no gain. (The shared parser leaves
-`--plans -1` alone; `state planned-phase` and `state begin-phase` refuse it
-themselves, #7116.)
+`--plans -1` and a repeated `--plans` alone; `state planned-phase` and
+`state begin-phase` refuse both, and any value that is not one whole number,
+#7116, #7011.)
 
 **Half two — `--pick` on an absent field answered `''` at exit 0, exactly
 like a present-but-empty one (#3365).** `--pick <field>` extracted one field

@@ -115,6 +115,9 @@ const BASE_SITES = [
   // `checklistPattern` compiles) into roadmap-parser.cts, so `state` reads the same bullets.
   { file: 'roadmap-parser.cts', site: 'checklistEntrySrc (cmdRoadmapAnalyze checklistPattern, state declared-phase count)',
     baseline: B.LABEL_ONLY, src: 'Phase\\s+' },
+  // #6956: compiled with the literal 'bracket' convention; only `labelBracketPhases`, gated on it, reads it.
+  { file: 'roadmap.cts', site: 'BRACKET_PHASE_HEADING_LINE_RE',
+    baseline: B.LABEL_ONLY, src: 'Phase\\s+', runtimeGated: true },
   { file: 'validate.cts', site: 'buildRoadmapPhaseVariants checklistPattern',
     baseline: B.LABEL_ONLY, src: 'Phase\\s+' },
   { file: 'validate.cts', site: 'buildNotStartedPhaseVariants uncheckedPattern',
@@ -742,7 +745,7 @@ describe('#612 PR-2: every selector call site declares the right baseline (live 
     'commands.cts': [1, 0],
     'init.cts': [0, 2],
     'phase.cts': [1, 9],
-    'roadmap.cts': [3, 2],
+    'roadmap.cts': [3, 3],
     'validate.cts': [1, 2],
     'state.cts': [0, 3],
     'planning-snapshot.cts': [0, 2],

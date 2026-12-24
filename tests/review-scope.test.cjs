@@ -19,6 +19,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { runGsdTools, createTempDir, createTempProject, cleanup } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
+const { withNeighbourFileIds } = require('./helpers/neighbour-file-ids.cjs');
 const {
   parseReviewScopeArgs,
   selectReviewPlans,
@@ -1919,7 +1920,7 @@ describe('#4863 readPlanBounded options', () => {
     const link = path.join(root, 'link.md');
     fs.writeFileSync(real, 'abc');
     fs.writeFileSync(other, 'xyz');
-    const st = fs.statSync(real);
+    const st = fs.statSync(real, { bigint: true });
     assert.equal(readPlanBounded(real, 64), 'abc');
     assert.equal(readPlanBounded(real, 64, { noFollow: true, expect: { dev: st.dev, ino: st.ino } }), 'abc');
     assert.equal(readPlanBounded(other, 64, { noFollow: true, expect: { dev: st.dev, ino: st.ino } }), null);
@@ -1936,6 +1937,18 @@ describe('#4863 readPlanBounded options', () => {
     } else {
       assert.throws(() => readPlanBounded(link, 64, { noFollow: true }), { code: 'ELOOP' });
     }
+  });
+
+  test('a plan swapped for a file whose id differs only past 53 bits is refused', (t) => {
+    const fx = makePhase({ '12-01-PLAN.md': '# a\n', 'other.md': '# b\n' });
+    t.after(() => cleanup(fx.root));
+    const ids53 = withNeighbourFileIds(t, path.join(fx.dir, '12-01-PLAN.md'), path.join(fx.dir, 'other.md'));
+    assert.equal(collectReviewPlanCandidates(fx.dir).ok, true);
+    ids53.swap(true);
+    const r = collectReviewPlanCandidates(fx.dir);
+    assert.equal(r.ok, false);
+    assert.equal(r.file, '12-01-PLAN.md');
+    assert.match(r.detail, /^changed while it was read/);
   });
 });
 
