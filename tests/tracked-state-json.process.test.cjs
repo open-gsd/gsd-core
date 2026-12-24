@@ -621,7 +621,8 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
     const { tmpDir } = boundary(t, { noBoundary: true });
     setEnvForTest(t, { GIT_LITERAL_PATHSPECS: '1' });
     assert.ok(runGsdTools(BEGIN, tmpDir).success);
-    assert.ok(readExclude(tmpDir).includes('/.planning/state.json'), 'the copy is hidden');
+    delete process.env.GIT_LITERAL_PATHSPECS; // the test's own git must not inherit it either
+    assert.ok(isIgnored(tmpDir, '.planning/state.json'), 'the copy is hidden');
   });
 
   test('aBoundaryHidesTheUntrackedCopiesOfTheOtherScopes', (t) => {
