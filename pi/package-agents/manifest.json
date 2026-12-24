@@ -4,7 +4,7 @@
     "gsd-ai-researcher.md": "bdc567357f7361d7e427a2730bdac17c0b28ecb1bcbbc687df68d573f0ee9f3e",
     "gsd-assumptions-analyzer.md": "56b243f4c50403cbc133ad8c91ae40aa1aeceadd6624d0fd26406ebf8c113205",
     "gsd-behavior-verifier.md": "50fddcf18c6106d38c37c8110126e385c3ac1b2d46cc2341bdd079077e95da60",
-    "gsd-code-fixer.md": "d05aab34739ff8bb482130a0a121fa86cd7008182a02ef8c19e8458eef2671d1",
+    "gsd-code-fixer.md": "cc58e886330ce0bb6a70d3559381b5b43591e8cc16c3d8f0099f72ccab6d2f8e",
     "gsd-code-reviewer.md": "cfceb88baa6c7ad38de2b0bb6d4331d2bab3e4f642629211106d06fca487fc56",
     "gsd-codebase-mapper.md": "dc99acedb877aa8fa9dde6918b17d7c32085050ab0ed03d42f0f5e488f58732e",
     "gsd-debug-session-manager.md": "ff5761a92d851e29e0aa1004da75924df3303371d865a2676a020d04345492ab",
@@ -17,7 +17,7 @@
     "gsd-domain-researcher.md": "f1b07d9c79dcb89c90e5af7f61adfa5dc73ebe8429783d8cb281d7ae2bdc682b",
     "gsd-eval-auditor.md": "3470061303c52ab30fc94902d26d4f757ea9a123622533b7716c3943f761f71a",
     "gsd-eval-planner.md": "efc12a2822d77a5989db2e3efe83b7fda9f0509bb203910d7e26eb9369f89949",
-    "gsd-executor.md": "98cbc91b1ef714cedd6df21eb9006d7b8d539fb53c8d6116afce325b8ef2d18a",
+    "gsd-executor.md": "5210a57770ba98ab5d1b77a4e9fc9b69ae9cb87d92126d126139ae411f751c99",
     "gsd-framework-selector.md": "96d52931468372ee88c4f1d551c13c97d2be8079053b55d992e0ea1720d3d5c9",
     "gsd-integration-checker.md": "1be5244f367df1ee3a14f51a3aef4976e787b4d8ef66c21013af65fc959ef1f0",
     "gsd-intel-updater.md": "3ac5368ee9756c24d4957b5f7112173791160bea57cb88e64e9858d6ed0acd40",
@@ -34,7 +34,7 @@
     "gsd-ui-auditor.md": "0317295a8b24983c2f720e9feca191c7066e977155a14da924a99d41040b3845",
     "gsd-ui-checker.md": "cb0e0495eb469256f6df71aa94710c93ee51e025843604b3ae2ce4facd0ab947",
     "gsd-ui-researcher.md": "d72aadf189f9ea9e43261242443c4109baa67262c253984e767dce554cf76b99",
-    "gsd-user-profiler.md": "4328f32facd579a63cef2aee484e527e8688cd6f0df3627408ed5cb4a2483478",
+    "gsd-user-profiler.md": "90007fa8f450e3b307accf0f29ab3e80a1d7bc3251d662387b5cb0949239614e",
     "gsd-verifier.md": "de316c5290c68a6ac57f79cb58a1c1df77fdbbc4a15d8748bda9d69a524654cf"
   }
 }
