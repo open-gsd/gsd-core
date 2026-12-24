@@ -313,8 +313,8 @@ one hard block this hook owns.
 
 **Runtime hook: `gsd-agent-isolation-guard.js` — model check.** The
 `hooks.agent_model_guard` check (Claude Code only) is advisory,
-defence-in-depth: it warns by default and denies a wrong or an omitted
-model only when set to `"deny"`. Its baseline is recomputed at every
+defence-in-depth: it warns by default and denies a mismatch
+only when set to `"deny"`. Its baseline is recomputed at every
 dispatch, for every workstream an `init --ws` of the same session recorded
 (names only, the newest eight, only where the workstream's planning
 directory exists) and for the one `GSD_WORKSTREAM` or the session's
