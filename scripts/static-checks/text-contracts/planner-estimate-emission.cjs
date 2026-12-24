@@ -75,11 +75,28 @@ const ACTUALS_TEXTS = [
   'docs/reference/planning-artifacts.md',
   'docs/adr/2629-phase-effort-estimation-calibration.md',
 ];
-const ACTUALS_PARTS = [
-  ['the diff', /\bdiff\b/],
-  ['the files each task read', /files each task read/],
-  ['the verification output', /verification output/],
+
+// The three parts, as each side words them: the estimate rule projects them, the actuals record them.
+const SCOPE_PARTS = [
+  { part: 'the diff', estimate: /\bimplementation\b/, actuals: /\bdiff\b/ },
+  { part: 'the files each task read', estimate: /files each task reads/, actuals: /files each task read/ },
+  { part: 'the verification output', estimate: /verification output/, actuals: /verification output/ },
 ];
+const missingParts = (text, side) => SCOPE_PARTS.filter((scope) => !scope[side].test(text)).map((scope) => scope.part);
+
+// The estimate rule. Only its cost line is read: the words also occur elsewhere in the reference.
+const ESTIMATE_RULE = 'gsd-core/references/context-budget.md';
+function estimateScope(text) {
+  const rule = text.split(/\r?\n/).find((line) => line.includes('cost across the plan:'));
+  if (rule === undefined) return 'no "cost across the plan:" line';
+  const missing = missingParts(rule, 'estimate');
+  return missing.length === 0 || `the estimate rule does not name ${missing.join(', ')}`;
+}
+
+// The marker is fixed text, so the executor is told when it may be written: an executor that counted less and still
+// wrote it would calibrate on the narrower scope.
+const EXECUTOR_TEXTS = ['agents/gsd-executor.md', 'pi/package-agents/gsd-executor.md'];
+const MARKER_CONDITION = /`basis: touched` only when `tokens` counts all three parts; otherwise leave the line out/;
 
 // Each `actuals:` line with the indented lines under it.
 function actualsBlocks(text) {
@@ -109,7 +126,7 @@ function actualsScope(text) {
     });
     if (!marked) return 'the block does not carry the scope marker the parser accepts';
     const body = block.join('\n');
-    const missing = ACTUALS_PARTS.filter(([, pattern]) => !pattern.test(body)).map(([part]) => part);
+    const missing = missingParts(body, 'actuals');
     if (missing.length > 0) return `the block does not name ${missing.join(', ')}`;
   }
   return true;
@@ -180,6 +197,10 @@ module.exports = {
 
     for (const rel of ACTUALS_TEXTS) {
       ctx.doc(rel).satisfies(actualsScope, 'the actuals must cover what the estimate covers');
+    }
+    ctx.doc(ESTIMATE_RULE).satisfies(estimateScope, 'the estimate must cover what the actuals record');
+    for (const rel of EXECUTOR_TEXTS) {
+      ctx.doc(rel).has(MARKER_CONDITION, 'the executor must be told when the marker may be written');
     }
   },
 };
