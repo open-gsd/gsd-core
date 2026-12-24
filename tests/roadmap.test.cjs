@@ -8916,6 +8916,72 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       assert.match(run('phase complete 3').warnings.join('\n'), /has no row for phase 3 and has no `Plans Complete`/);
     });
 
+    const plansCount = table('| Phase | Plans Complete |', '| 3. P3 | 0/1 |');
+    const commented = (block) => ['<!--', ...block, '-->', ''];
+    for (const command of ['roadmap update-plan-progress 3', 'phase complete 3']) {
+      for (const [section, progress] of [['under Progress', true], ['with no Progress section', false]]) {
+        for (const [name, later] of [['a requirements table', REQ], ['a requirements table and a commented-out table', [...REQ, ...commented(REAL)]]]) {
+          for (const [eolName, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+            test(`${command} writes only the count of a Plans table above ${name}, ${section} (${eolName})`, () => {
+              const roadmap = phaseDoc(progress, false, plansExample, plansCount, later).replace(/\n/g, eol);
+              const { after } = outcome(roadmap, command);
+              assert.equal(after, roadmap.replace('| 3. P3 | 0/1 |', '| 3. P3 | 1/1 |'));
+            });
+          }
+        }
+      }
+    }
+
+    const fullPlans = (row) => table('| Phase | Plans Complete | Status |', row);
+    const hiddenPlans = commented(fullPlans('| 3. P3 | 0/1 | Old |'));
+    const belowComment = build([
+      '### Phase 3: P3', '**Goal**: g', '', '---', '', ...plansExample, ...hiddenPlans, ...fullPlans('| 3. P3 | 0/1 | Planned |'),
+    ]);
+    test('phase complete writes the Plans table below a commented-out one and a fenced example', () => {
+      const out = outcome(belowComment, 'phase complete 3');
+      assert.ok(out.after.includes(hiddenPlans.join('\n')), out.after);
+      assert.match(out.after, /\| 3\. P3 \| 1\/1 \| Complete *\|/);
+      assert.deepEqual(out.recordAfter, { 3: true });
+    });
+    for (const [command, id] of [[['phase', 'add', 'New'], '4'], [['phase', 'insert', '3', 'New'], '3.1']]) {
+      test(`phase ${command[1]} puts its row into the table below a commented-out one and a fenced example`, () => {
+        const out = outcome(belowComment, command);
+        assert.ok(out.after.includes(hiddenPlans.join('\n')), out.after);
+        assert.deepEqual(out.recordAfter, { 3: false, [id]: false });
+      });
+    }
+
+    const broken = table('| Phase | Status |', '| 3. P3 | Planned |', false);
+    for (const command of ['roadmap update-plan-progress 3', 'phase complete 3']) {
+      test(`${command} writes nothing and roadmap_record is unknown for a phase table without a delimiter row beside an example`, () => {
+        const out = outcome(phaseDoc(true, true, versionExample, broken), command);
+        assert.equal(out.record, null);
+        assert.equal(out.recordAfter, null);
+        assert.ok(out.after.includes([...versionExample, ...broken].join('\n')), out.after);
+      });
+
+      test(`${command} takes the complete phase table below one without a delimiter row`, () => {
+        const out = outcome(phaseDoc(true, true, versionExample, broken, REAL), command);
+        assert.ok(out.after.includes([...versionExample, ...broken].join('\n')), out.after);
+        assert.deepEqual([out.record, out.recordAfter], [{ 3: false }, { 3: true }]);
+      });
+    }
+
+    test('property: beside a fenced Plans example, a write changes only lines of one table', () => {
+      const fc = require('./helpers/fast-check-setup.cjs');
+      const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
+      const block = fc.constantFrom(plansCount, REAL, REQ, commented(REAL), ['## Progress', ''], ['text', '']);
+      fc.assert(fc.property(fc.array(block, { maxLength: 4 }), fc.nat(), fc.boolean(), (blocks, at, crlf) => {
+        const cut = at % (blocks.length + 1);
+        const content = [...blocks.slice(0, cut), plansExample, ...blocks.slice(cut)].flat().join(crlf ? '\r\n' : '\n');
+        const before = splitLines(content);
+        const after = splitLines(editProgressTableSlice(content, (scoped) => scoped.replace(/\|/g, '!')));
+        const changed = before.map((line, i) => (line === after[i] ? -1 : i)).filter((i) => i !== -1);
+        assert.equal(after.length, before.length);
+        changed.forEach((i, k) => assert.ok(before[i].startsWith('|') && (k === 0 || i === changed[k - 1] + 1), content));
+      }));
+    });
+
     const planEntry = ['- [ ] **Phase 3: P3**', '  - [ ] 03-01-PLAN.md'];
     const planDetail = ['### Phase 3: P3', '**Goal**: g', '**Plans:** 1 plan', ''];
     for (const [name, rows] of [['with a row of its own', ['Plans:', '- [ ] 03-01-PLAN.md', '']], ['with no row of its own', []]]) {
