@@ -1,7 +1,7 @@
 # Verify Command Validation (#4586)
 
 > Reference file for the gsd-planner agent (authoring) and the gsd-plan-checker agent (Check 8g).
-> Loaded on-demand via `@` reference from the `<failing_direction_contract>` block of the planner
+> Referenced by an `@` line from the `<failing_direction_contract>` block of the planner
 > spawn prompt in `gsd-core/workflows/plan-phase.md`; the checker reads the last section.
 
 **Where a validate-only mode exists for an `<automated>` command's language or tool, run it at plan

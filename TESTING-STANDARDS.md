@@ -506,6 +506,16 @@ A host that is not CI but must not skip sets `GSD_REQUIRE_BASH_TOOLS=1`
 ([docs/how-to/make-a-missing-test-tool-fail.md](docs/how-to/make-a-missing-test-tool-fail.md)).
 A new gate on a host capability goes through `skipUnless`, so it inherits the announcement.
 
+An optional shell (one the file does not require, absent from some CI images such as zsh on
+ubuntu) is not a `skipUnless` gate: that would fail the whole file under `CI`. Each test of an
+optional shell skips itself with an announced `t.skip` through `skipIfNoShell(t, name)` in
+`tests/helpers/bash-probe.cjs`, called first in the test body, never at `describe` level (a skipped
+`describe` registers no children). `skipIfNoShell` is the one owner of that rule (tested in
+`tests/bash-probe.test.cjs`); a test file does not carry its own copy of it. An optional-shell row
+must sit in a test file admitted to a tier whose CI lane has that shell (the macOS tier for
+zsh and ksh): in a file admitted only to ubuntu or win32 lanes it skips everywhere and tests
+nothing.
+
 ### A git fixture is a copy of a template
 
 `createFixture({ git: true })`, and so `createTempGitProject`, no longer runs git. Each of the four
