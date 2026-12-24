@@ -10,6 +10,8 @@
  * where it is a segment of its own.
  */
 
+const { escapeRegex } = require('../../gsd-core/bin/lib/pattern.cjs');
+
 const KEPT_CHARS = 64;
 const KEPT_VALUES = 64;
 // Longer than `/STATE.md`, the most that can decide whether a value names it.
@@ -61,7 +63,7 @@ function isOpen(value) {
   if (value.lost) return true;
   const segment = lastSegment(value.end);
   if (!segment.includes(ANY)) return false;
-  const known = segment.split(ANY).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const known = segment.split(ANY).map(escapeRegex);
   return new RegExp(`^${known.join('.*')}$`).test('STATE.md');
 }
 
