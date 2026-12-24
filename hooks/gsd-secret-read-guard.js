@@ -3294,11 +3294,12 @@ function tokenize(str, reading) {
   // `time` and 2 after `time -p`; `closes` holds the `)` closing each `((`'s
   // inner paren (dparenClose); `subscriptsOpen` turns false at an unclosed
   // subscript, which ends bash's parse; `close` is scratch for the subscript
-  // just read. The last four belong to collectArithmetic and queueDashRest (#6132).
+  // just read. The rest belong to collectArithmetic and queueDashRest (#6132).
   const further = {
     afterTime: 0,
     closes: new Map(),
     arithmeticTo: 0,
+    lastQuote: null,
     bracketsOpen: true,
     restQueued: false,
     dashQueued: false,
@@ -3985,9 +3986,10 @@ function collectArithmetic(str, i, nested, further) {
   const open = afterContinuations(str, i + 1);
   if (str[i] === '(') {
     if (str[open] !== '(' || i < further.arithmeticTo) return; // the span around it was collected whole
+    if (further.lastQuote === null) further.lastQuote = str.lastIndexOf("'");
+    if (further.lastQuote < i) return; // no `'` for the span to hold, so no walk
     const close = arithmeticEnd(str, i, further);
     if (close <= 0) return;
-    chargeReader(close - i);
     further.arithmeticTo = close;
     collectQuotedSubstitutions(str.slice(open + 1, close), nested);
     return;
@@ -4009,7 +4011,9 @@ function collectArithmetic(str, i, nested, further) {
 
 // The substitutions of arithmetic text that holds a `'`; without one tokenize finds them itself.
 function collectQuotedSubstitutions(text, nested) {
-  if (text.includes("'")) collectSubstitutions(text, nested, 'bash');
+  if (!text.includes("'")) return;
+  chargeReader(text.length);
+  collectSubstitutions(text, nested, 'bash');
 }
 
 // #6132: inside "…" dash takes the character after the name (`${x"…` or `${x:"…`) as an operator, a `"` included, and goes on to the `}`,
@@ -4020,7 +4024,9 @@ function queueDashRest(str, i, nested, further) {
   DASH_QUOTE_OPERATOR_RE.lastIndex = i;
   if (further.dashQueued || !DASH_QUOTE_OPERATOR_RE.test(str)) return;
   further.dashQueued = true;
-  const close = ansiCBraceClose(str, DASH_QUOTE_OPERATOR_RE.lastIndex, 'dash', null, true);
+  const start = DASH_QUOTE_OPERATOR_RE.lastIndex;
+  if (!str.includes('}', start)) return; // the reader below recurses once per `"${`: a long run with no `}` spends the budget
+  const close = ansiCBraceClose(str, start, 'dash', null, true);
   if (close !== -1) nested.push(`"${str.slice(close + 1)}`);
 }
 

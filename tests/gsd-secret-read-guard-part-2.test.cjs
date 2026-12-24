@@ -1052,6 +1052,9 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       ": <<${x:-${y#'}'}}\n${x:-${y#'}'}}\ncat .env\n",
       // dash takes the character after the name as the operator, a `"` included.
       'echo x"${x"+}"|cat .env',
+      'echo "${x"+$(echo "}")}"|cat .env',
+      'echo "${x"+`echo }`}"|cat .env',
+      "echo \"${x\"+'}'}\"|cat .env",
       'echo "${x:"}"|cat .env',
       'echo "${x"}"|cat .env',
       'echo "${x"a b}"|cat .env',
