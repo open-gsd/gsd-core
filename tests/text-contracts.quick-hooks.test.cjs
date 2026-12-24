@@ -186,6 +186,9 @@ contractSuite('quick-annotated-hook-dispatch', 'the annotated /gsd-quick call si
   ['executePostAfterAFailedMerge', {
     [QUICK]: replaceOnce('When the executor or the merge-back failed, dispatch nothing.', ''),
   }, /whatever the flags, before Step 6\.25 \(no success condition\)/],
+  ['executePostWithoutTheExecutorsSuccess', {
+    [QUICK]: replaceOnce('the executor returned success, the summary exists', 'the summary exists'),
+  }, /whatever the flags, before Step 6\.25 \(no success condition\)/],
   ['executePostPassesPhase', {
     [QUICK]: (text) => {
       const at = text.indexOf('QUICK_EXECUTE_POST_JSON=""');

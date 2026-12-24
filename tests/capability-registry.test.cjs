@@ -880,6 +880,79 @@ describe('topological step ordering', () => {
   });
 });
 
+describe('#6533 ordering follows execution contexts: only hooks one render can return together constrain each other', () => {
+  const hook = (capId, contexts, consumes, produces, extra = {}) => ({
+    capId, point: 'plan:pre', consumes, produces, onError: 'skip', ...(contexts ? { executionContexts: contexts } : {}), ...extra,
+  });
+  const sortSteps = (hooks) => topoSortSteps(hooks.map((h) => ({ capId: h.capId, step: h }))).map((e) => e.capId);
+  const sortContributions = (hooks) => buildRegistry(new Map(hooks.map(({ capId, ...h }) => [capId, {
+    id: capId, role: 'feature', title: capId, tier: 'full', requires: [], skills: [], agents: [], hooks: [], config: {}, steps: [], gates: [],
+    contributions: [{ fragment: { inline: capId }, into: 'planner', ...h }],
+  }]))).byLoopPoint['plan:pre'].contributions.map((c) => c.capId);
+  const assertBefore = (order, first, second) => assert.ok(order.indexOf(first) < order.indexOf(second), `${first} before ${second}: ${order.join(', ')}`);
+  // Phase: c-phase, then a-phase. Quick: d-quick, then b-quick. Across the two, a-phase and b-quick feed each other.
+  const crossed = (phase) => [
+    hook('a-phase', phase, ['Y.md'], ['X.md']),
+    hook('b-quick', ['quick'], ['X.md'], ['Y.md']),
+    hook('c-phase', phase, [], ['Y.md']),
+    hook('d-quick', ['quick'], [], ['X.md']),
+  ];
+
+  for (const [name, phase] of [['unannotated', undefined], ['["phase"]', ['phase']]]) {
+    test(`${name} and ["quick"] steps that feed each other are no cycle, and each context keeps its own order`, () => {
+      const order = sortSteps(crossed(phase));
+      assert.equal(order.length, 4);
+      assertBefore(order, 'c-phase', 'a-phase');
+      assertBefore(order, 'd-quick', 'b-quick');
+    });
+  }
+
+  test('["phase"] and ["quick"] planner contributions that feed each other are no cycle', () => {
+    const order = sortContributions(crossed(['phase']));
+    assert.equal(order.length, 4);
+    assertBefore(order, 'c-phase', 'a-phase');
+    assertBefore(order, 'd-quick', 'b-quick');
+  });
+
+  test('unannotated and ["quick"] planner contributions share the quick-batch render, so they are ordered and a cycle is an error', () => {
+    const consumer = hook('a-consumer', undefined, ['X.md'], []);
+    const producer = hook('b-producer', ['quick'], [], ['X.md']);
+    assert.deepEqual(sortContributions([consumer, producer]), ['b-producer', 'a-consumer']);
+    assert.throws(() => sortContributions([
+      hook('a-legacy', undefined, ['Y.md'], ['X.md']),
+      hook('b-quick', ['quick'], ['X.md'], ['Y.md']),
+    ]));
+    // That render feeds the planner only: a contribution into another agent is not in it.
+    assert.deepEqual(sortContributions([
+      hook('a-legacy', undefined, ['Y.md'], ['X.md'], { into: 'researcher' }),
+      hook('b-quick', ['quick'], ['X.md'], ['Y.md']),
+    ]), ['a-legacy', 'b-quick']);
+  });
+
+  for (const contexts of [undefined, ['phase'], ['quick'], ['phase', 'quick']]) {
+    test(`within one context the order and the cycle error stay: ${JSON.stringify(contexts) || 'field absent'}`, () => {
+      assert.deepEqual(sortSteps([hook('a-consumer', contexts, ['X.md'], []), hook('b-producer', contexts, [], ['X.md'])]), ['b-producer', 'a-consumer']);
+      assert.throws(() => sortSteps([hook('a', contexts, ['Y.md'], ['X.md']), hook('b', contexts, ['X.md'], ['Y.md'])]));
+    });
+  }
+
+  test('a step in both contexts is ordered against each; two of them that need opposite orders have no single order', () => {
+    const both = ['phase', 'quick'];
+    assert.deepEqual(sortSteps([
+      hook('a-quick', ['quick'], ['X.md'], []),
+      hook('b-phase', ['phase'], ['X.md'], []),
+      hook('c-both', both, [], ['X.md']),
+    ]), ['c-both', 'a-quick', 'b-phase']);
+    // Phase wants b2, p, b1; quick wants b1, q, b2. The registry holds one list per point.
+    assert.throws(() => sortSteps([
+      hook('b1', both, ['P.md'], ['B1.md']),
+      hook('b2', both, ['Q.md'], ['B2.md']),
+      hook('p', ['phase'], ['B2.md'], ['P.md']),
+      hook('q', ['quick'], ['B1.md'], ['Q.md']),
+    ]));
+  });
+});
+
 // ─── 4. --check drift detection ──────────────────────────────────────────────
 //
 // The real --check pipeline (gen-capability-registry.cjs main()) compares
