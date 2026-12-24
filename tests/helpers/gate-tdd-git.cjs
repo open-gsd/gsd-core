@@ -8,7 +8,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./git-fixture.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
-const { createTempGitProject } = require('../helpers.cjs');
+const { createTempGitProject, createTempDir, cleanup } = require('../helpers.cjs');
+const { platformSkip } = require('./bash-probe.cjs');
 
 const PHASE = '.planning/phases/01-x';
 const SUMMARY = `${PHASE}/01-01-SUMMARY.md`;
@@ -59,4 +60,12 @@ function tddProject(subjects) {
   return { dir, base };
 }
 
-module.exports = { git, commitDated, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY };
+// A `skip` value: false when the temp file system records creation times, else the announced reason.
+function skipWithoutBirthTime() {
+  const dir = createTempDir('gate-5354-birth-');
+  const born = fs.statSync(dir).birthtimeMs;
+  cleanup(dir);
+  return born > 0 ? false : platformSkip('no file creation time on this file system');
+}
+
+module.exports = { skipWithoutBirthTime, git, commitDated, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY };

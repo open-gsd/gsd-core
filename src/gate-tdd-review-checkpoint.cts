@@ -200,12 +200,12 @@ function unreadableReview(phase: string, tddPlans: number, unreadable: Unreadabl
  * dependent, #4867) whose GREEN the table lists after it: in the RED's row or a later one. `early` means a RED and
  * a GREEN are recorded but no GREEN follows the RED.
  */
-function recordedEvidence(planId: string, recorded: readonly RecordedCommit[]): { red: boolean; refactor: boolean; early: boolean; greenBy: string[] } {
+function recordedEvidence(planId: string, recorded: readonly RecordedCommit[]): { green: boolean; refactor: boolean; early: boolean; greenBy: string[] } {
   const redAt = recorded.findIndex((c) => c.planId === planId && c.kind === 'test');
   const isGreen = (c: RecordedCommit): boolean => GREEN_KINDS.includes(c.kind);
   const greens = redAt < 0 ? [] : recorded.slice(redAt + 1).filter(isGreen);
   return {
-    red: redAt >= 0,
+    green: recorded.some(isGreen),
     refactor: recorded.some((c) => c.planId === planId && c.kind === 'refactor'),
     early: redAt >= 0 && greens.length === 0 && recorded.some(isGreen),
     greenBy: [...new Set(greens.map((c) => c.planId))].sort(),
@@ -370,7 +370,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     // for a missing commit keeps the exact shape it always had (`missing` already says why).
     const early = !fromRecord && (record?.early ?? false);
     const status = passed || fromRecord ? TDD_ROW_STATUS.PASS : TDD_ROW_STATUS.FAIL;
-    const stillMissing = fromRecord || early ? [] : missing.filter((m) => m !== 'RED' || !anyRed);
+    const stillMissing = fromRecord || early ? [] : missing.filter((m) => (m === 'RED' ? !anyRed : !record?.green));
     const reason = status === TDD_ROW_STATUS.FAIL && stillMissing.length === 0 ? TDD_ROW_REASON.GREEN_BEFORE_RED : undefined;
     const recordSuppliers = recordPass ? record.greenBy : liveAfterRecord;
     const suppliers = fromRecord ? (recordSuppliers.includes(planId) ? [] : recordSuppliers) : greenFrom;
@@ -378,7 +378,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     rows.push({
       planId,
       red: fromRecord || anyRed,
-      green: fromRecord || green,
+      green: fromRecord || green || (!anyRed && (record?.green ?? false)),
       refactor: refactor || (record?.refactor ?? false),
       status,
       missing: stillMissing,

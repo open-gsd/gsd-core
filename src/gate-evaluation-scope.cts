@@ -546,7 +546,10 @@ const AUDIT_SKIP_DETAIL: Record<AuditSkip['reason'], (skip: AuditSkip) => string
 export const auditSkipDetail = (skip: AuditSkip): string => AUDIT_SKIP_DETAIL[skip.reason](skip);
 
 /** The subject of a `` `sha` subject`` cell, or null for an empty one (`—`). */
-const auditCellSubject = (cell: string | undefined): string | null => /^`[0-9a-f]{4,64}`\s+(.+)$/.exec(cell ?? '')?.[1] ?? null;
+const auditCellSubject = (cell: string | undefined): string | null => {
+  const id = /^`[0-9a-f]{4,64}`\s/.exec(cell ?? '');
+  return id === null ? null : (cell as string).slice(id[0].length).trimStart() || null;
+};
 
 /**
  * The table entries of one commit message, in table order. A subject matches its plan as a live one does.
