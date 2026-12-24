@@ -6,7 +6,7 @@
  */
 
 const ts = require('typescript');
-const { unwrap, operatorOf, literalKey, memberOf, moduleOf, EITHER_SIDE } = require('./raw-state-bindings.cjs');
+const { unwrap, operatorOf, memberOf, moduleOf, EITHER_SIDE } = require('./raw-state-bindings.cjs');
 
 // Method name (without `Sync`) -> index of the argument that is written to.
 const TARGET_ARGUMENT = new Map([
