@@ -46,7 +46,7 @@ function lastSegment(end) {
       continue;
     }
     const cancelled = segments.pop();
-    unsure ||= !directory && Boolean(cancelled?.includes(ANY));
+    unsure ||= Boolean(cancelled?.includes(ANY));
     directory = true;
   }
   const last = segments.at(-1) ?? '';

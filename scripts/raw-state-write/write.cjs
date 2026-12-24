@@ -266,10 +266,15 @@ class Judge extends Containers {
 
   callStrings(node) {
     const { expression: callee, arguments: args } = node;
-    const modelled = this.callees.pathHelpers(callee).flatMap((name) => this.pathStrings(name, args) ?? []);
-    // Unless the callee is certainly the helper, it may return anything.
+    const helpers = new Set();
+    const modelled = this.callees.pathHelpers(callee).flatMap((name) => {
+      const values = this.pathStrings(name, args);
+      if (values) helpers.add(name);
+      return values ?? [];
+    });
+    // Unless the callee is certainly one of these helpers, it may return anything.
     if (modelled.length > 0) {
-      return this.callees.isCertainly(callee, 'path') ? modelled : [...modelled, UNKNOWN];
+      return this.callees.isCertainly(callee, 'path', helpers) ? modelled : [...modelled, UNKNOWN];
     }
     const isRealpath = this.callees.calledNames(callee).some((name) => fsName(name) === 'realpath');
     if (isRealpath && args.length > 0) return this.stringsOf(args[0]);
@@ -331,10 +336,9 @@ class Judge extends Containers {
       if (ts.isReturnStatement(node) && node.expression) terms.push(this.bindings.expression(node.expression));
       if (!ts.isFunctionLike(node)) node.forEachChild(collect);
     };
-    const binding = this.bindings.resolve(callee);
-    const functions = this.callees.localFunctions(binding);
+    const { functions, only } = this.callees.functionsOf(callee);
     // It returns something else unless every value it has is a function of this file.
-    if (functions.length > 0 && this.callees.refsOf(callee).some((ref) => ref !== 'local')) terms.push(UNFOLLOWED);
+    if (functions.length > 0 && !only) terms.push(UNFOLLOWED);
     for (const fn of functions) {
       if (!fn.body) continue;
       if (ts.isBlock(fn.body)) fn.body.forEachChild(collect);
@@ -361,7 +365,7 @@ class Judge extends Containers {
   /** A function of this file whose every returned value is known, and not STATE.md. */
   returnsElsewhere(call) {
     const { expression: callee } = call;
-    if (!ts.isIdentifier(callee) || this.callees.localFunctions(this.bindings.resolve(callee)).length === 0) return false;
+    if (!ts.isIdentifier(callee) || this.callees.functionsOf(callee).functions.length === 0) return false;
     const values = this.stringsOf(call);
     return values.length > 0 && !values.some((value) => value.lost || isOpen(value) || namesState(value));
   }

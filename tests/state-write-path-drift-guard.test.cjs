@@ -1373,6 +1373,7 @@ lineRows('H16: a write function, however it is bound', [
   ['a read or an unknown function', lf('const g = c ? fs.readFileSync : pickPath;', call('g(statePath)')), [2]],
   ['a join or an injected function', lf('const j = helpers.pick ?? path.join;', call("j(statePath, 'x')")), [2]],
   ['dirname of an injected or required path', lf("const p = deps.path ?? require('path');", call('p.dirname(statePath)')), []],
+  ['a helper of an injected path under another name', lf('const { join: j } = deps.path;', "fs.writeFileSync(j(statePath, '..'), c);"), []],
   ['an unknown part cancelled after a known one', call("path.join(d, `${name}STATE.md`, 'x', '..', '..')"), [1]],
   ['an unknown part behind a known directory', call("'/repo/' + f(statePath)"), [1]],
   ['an unknown part behind an unknown one', call('root + f(statePath)'), [1]],
