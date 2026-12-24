@@ -19,7 +19,9 @@ const { runNode } = require('./helpers/process-seam.cjs');
 const grounding = require('../gsd-core/bin/lib/verify-command-grounding.cjs');
 const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const { GUARD_EXIT_CODE } = require('../gsd-core/bin/lib/executor-guard.cjs');
-const { scanCommand, cmdExecutorAutomated, MAX_NESTING, PLAN_MAX_BYTES } = require('../gsd-core/bin/lib/executor-automated.cjs');
+const {
+  scanCommand, cmdExecutorAutomated, MAX_NESTING, PLAN_MAX_BYTES, PATH_MAX_CHARS, READ_MAX_CHARS,
+} = require('../gsd-core/bin/lib/executor-automated.cjs');
 
 const REFERENCE = path.join(__dirname, '..', 'gsd-core', 'references', 'worktree-path-safety.md');
 const WINDOWS = process.platform === 'win32';
@@ -384,9 +386,6 @@ describe('#6216: what reading the command as shell adds', POSIX_ONLY, () => {
       for (let i = 0; i < 24; i++) cmd = `cat <<E${i} | bash\n$(${cmd}\n)\nE${i}`;
       return cmd;
     }],
-    ['nesting past the limit', () => '( '.repeat(MAX_NESTING + 1) + 'ls' + ' )'.repeat(MAX_NESTING + 1)],
-    ['payloads nested past the limit', () => 'eval '.repeat(MAX_NESTING + 1) + 'ls'],
-    ['a path longer than any system opens', () => `cat /${'a/'.repeat(20000)}`],
   ], /^cannot be read as shell: /);
 
   test('a worktree inside the main checkout may name its own paths, and no other path there', () => {
@@ -430,6 +429,41 @@ describe('#6216: what reading the command as shell adds', POSIX_ONLY, () => {
       const expected = verdict(`cd ${plain}`);
       for (const command of [`cd $'${spelled}'`, `printf 'cd ${spelled}' | bash`]) assert.equal(verdict(command), expected, command);
     }));
+  });
+
+  describe('each limit, one below it, at it and one above it', () => {
+    const TOO_DEEP = /^cannot be read as shell: nested more than 64 deep/;
+    const TOO_LONG = /^cannot be read as shell: a path of over 32768 characters/;
+    const TOO_MUCH = /^cannot be read as shell: its payloads add up to over 33554432 characters/;
+    const ENDLESS = /^cannot be read as shell: .* is a chain of links that does not end/;
+    // Each text read costs its length and 64 more, so many short payloads add up too.
+    const PER_TEXT = 64;
+    const chain = (n) => {
+      const dir = fs.mkdtempSync(path.join(fx.wt, 'chain-'));
+      for (let i = 0; i < n; i++) fs.symlinkSync(path.join(dir, i + 1 === n ? 'end' : `l${i + 1}`), path.join(dir, `l${i}`));
+      return `cat ${dir}/l0`;
+    };
+    for (const [label, limit, command, re] of [
+      ['nested groups', MAX_NESTING, (n) => `${'( '.repeat(n)}ls${' )'.repeat(n)}`, TOO_DEEP],
+      ['nested substitutions', MAX_NESTING, (n) => `echo ${'$( echo '.repeat(n)}${' )'.repeat(n)}`, TOO_DEEP],
+      ['nested payloads', MAX_NESTING, (n) => `${'eval '.repeat(n)}ls`, TOO_DEEP],
+      ['the length of a path', PATH_MAX_CHARS, (n) => `cat /${'a/'.repeat(n).slice(0, n - 1)}`, TOO_LONG],
+      ['the text read', READ_MAX_CHARS - PER_TEXT, (n) => `#${'x'.repeat(n - 1)}`, TOO_MUCH],
+      ['links to a path that does not exist', 40, chain, ENDLESS],
+    ]) {
+      test(`[boundary] ${label}`, () => {
+        assert.equal(scanCommand(command(limit - 1), roots()), null, 'one below the limit');
+        assert.equal(scanCommand(command(limit), roots()), null, 'at the limit');
+        assert.match(String(scanCommand(command(limit + 1), roots())), re, 'one above the limit');
+      });
+    }
+  });
+
+  test('[boundary] the text printf writes is refused above the limit before it is read', () => {
+    const piped = (n) => scanCommand(`printf '${'x'.repeat(1022)}%s' ${'ab '.repeat(n)}| bash`, roots());
+    const limit = READ_MAX_CHARS / 1024;
+    assert.match(String(piped(limit)), /: its payloads add up to over 33554432 characters/, 'at the limit');
+    assert.match(String(piped(limit + 1)), /: printf writes over 33554432 characters/, 'one above the limit');
   });
 
   test('a long command is judged in bounded time', () => {
@@ -545,6 +579,15 @@ describe('#6216: query executor.automated', () => {
     });
   }
 
+  test('[boundary] reads a plan one byte below the size limit, and one at it', (t) => {
+    const body = task('One', 'npm test');
+    for (const size of [PLAN_MAX_BYTES - 1, PLAN_MAX_BYTES]) {
+      const r = verb(plan(t, body + ' '.repeat(size - body.length)));
+      assert.equal(r.success, true, `${size} bytes: ${r.error}`);
+      assert.deepEqual(JSON.parse(r.output).commands.map((c) => c.ok), [true]);
+    }
+  });
+
   test('refuses a plan that is a pipe without waiting for a writer', { skip: WINDOWS && 'Windows has no mkfifo' }, () => {
     const fifo = path.join(fx.tmp, 'pipe-PLAN.md');
     assert.equal(runNode(['-e', "require('node:child_process').execFileSync('mkfifo', [process.argv[1]])", fifo]).exitCode, 0);
@@ -584,7 +627,9 @@ describe('#6216: query executor.automated', () => {
     const failed = call(file);
     assert.equal(failed.code, GUARD_EXIT_CODE);
     assert.match(failed.text, /the check could not run: unexpected/);
-    const many = call(plan(t, '<automated>ls</automated>'.repeat(20001)));
+    const plans = (n) => call(plan(t, '<automated>ls</automated>'.repeat(n)));
+    for (const n of [grounding.MAX_BLOCK_WALK - 1, grounding.MAX_BLOCK_WALK]) assert.deepEqual(plans(n), { code: 0, text: '' }, `${n} commands`);
+    const many = plans(grounding.MAX_BLOCK_WALK + 1);
     assert.equal(many.code, GUARD_EXIT_CODE);
     assert.match(many.text, /more than 20000 <automated> commands/);
   });

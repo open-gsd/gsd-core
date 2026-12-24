@@ -34,10 +34,10 @@ export const MAX_NESTING = 64;
 export const PLAN_MAX_BYTES = 8 * 1024 * 1024;
 
 /** The longest path followed; no system opens a longer one. */
-const PATH_MAX_CHARS = 32768;
+export const PATH_MAX_CHARS = 32768;
 
 /** How much text one command may make the check read, its payloads read again at each level included. */
-const READ_MAX_CHARS = 32 * 1024 * 1024;
+export const READ_MAX_CHARS = 32 * 1024 * 1024;
 
 const WIN = process.platform === 'win32';
 
@@ -167,8 +167,8 @@ class ShellReader {
 
   /** Read a list up to `close`: `)`, a closing word, or (null) the end of the text. */
   list(close: string | null): List {
-    this.nesting += 1;
     if (this.nesting > MAX_NESTING) unreadable(`nested more than ${MAX_NESTING} deep`);
+    this.nesting += 1;
     const out: List = [];
     let pipelines: Command[][] = [];
     let pipe: Command[] = [];
@@ -1008,7 +1008,7 @@ export function cmdExecutorAutomated(
       result.worktree_root = roots.worktree;
       result.main_checkout = roots.main;
       const found = grounding.extractAutomatedCommands(plan);
-      if (found.length >= grounding.MAX_BLOCK_WALK) refuse(`executor.automated: the plan holds more than ${grounding.MAX_BLOCK_WALK} <automated> commands`);
+      if (found.length > grounding.MAX_BLOCK_WALK) refuse(`executor.automated: the plan holds more than ${grounding.MAX_BLOCK_WALK} <automated> commands`);
       if (hasUnreadCommand(plan, found.length)) refuse('executor.automated: the plan holds an <automated> tag whose command cannot be read: it has no closing tag, is not in lower case, or stands in a <task> that cannot be read');
       for (const { task, command } of found) {
         // `MISSING …` on one line is the planner's note that no test exists yet: prose, never run.
