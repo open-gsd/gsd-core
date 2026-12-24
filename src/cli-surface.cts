@@ -178,8 +178,8 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   // because the #4222 base check treats any `--plan`, empty or not, as a plan-scoped write.
   'dispatch-isolation': {
     positionals: 1,
-    valueFlags: ['cwd-target', 'force-isolation', 'phase', 'plan', 'prompt', 'renew-held'],
-    bareEmptyFlags: ['plan'],
+    valueFlags: ['cwd-target', 'force-isolation', 'phase', 'plan', 'prompt', 'prompt-file', 'renew-held'],
+    bareEmptyFlags: ['plan', 'prompt-file'],
     booleanFlags: JSON_FLAG,
   },
   'dispatch-capacity': { positionals: 1, booleanFlags: JSON_FLAG },
@@ -187,8 +187,8 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   // "recording-only" message, so they are declared to reach it; bareEmptyFlags makes a bare flag read as '' (present).
   'inspect-dispatch-isolation': {
     positionals: 1,
-    valueFlags: ['cwd-target', 'force-isolation', 'phase', 'plan', 'prompt'],
-    bareEmptyFlags: ['force-isolation', 'phase', 'plan'],
+    valueFlags: ['cwd-target', 'force-isolation', 'phase', 'plan', 'prompt', 'prompt-file'],
+    bareEmptyFlags: ['force-isolation', 'phase', 'plan', 'prompt-file'],
     booleanFlags: JSON_FLAG,
   },
   // A missing or invalid --isolation prints the verb's usage line, so it is not a requiredFlag.
