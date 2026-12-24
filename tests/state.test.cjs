@@ -25287,8 +25287,12 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
       assert.deepStrictEqual(read(content), expected([], ['real']));
     });
 
-    test('a code fence opened inside a comment is not a fence', () => {
-      assert.deepStrictEqual(read(doc('<!--', '```', '-->', '', '## Blockers', '', '- real')), expected([], ['real']));
+    test('a fence opened inside a comment hides the headings after it, as it does from the writers', () => {
+      assert.deepStrictEqual(read(doc('<!--', '```', '-->', '', '## Blockers', '', '- real')), expected([], []));
+    });
+
+    test('a comment inside an entry leaves no padding behind', () => {
+      assert.deepStrictEqual(read(doc('## Blockers', '', '- real <!-- note --> one')), expected([], ['real  one']));
     });
 
     test('a comment marker inside a code fence opens no comment', () => {
@@ -25348,12 +25352,14 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
       assert.deepStrictEqual(read(content), expected([], ['API is down', 'slow CI']));
     });
 
-    test('a table under a subheading of a level-2 Decisions Made section', () => {
-      const content = doc(
-        '## Decisions Made', '', '### Phase 1', '', '| Phase | Decision | Rationale |', '|---|---|---|', '| 1 | A | B |', '',
-        '- not a decision',
-      );
-      assert.deepStrictEqual(read(content), expected([d('1', 'A', 'B')], []));
+    test('a table under a subheading of a Decisions Made section', () => {
+      for (const heading of ['## Decisions Made', '# Decisions Made']) {
+        const content = doc(
+          heading, '', '### Phase 1', '', '| Phase | Decision | Rationale |', '|---|---|---|', '| 1 | A | B |', '',
+          '- not a decision',
+        );
+        assert.deepStrictEqual(read(content), expected([d('1', 'A', 'B')], []), heading);
+      }
     });
 
     test('other content under such a subheading raises no S010', () => {
