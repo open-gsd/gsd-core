@@ -55,7 +55,7 @@ If execution stops partway through — a quota error, a network drop, or a crash
 
 GSD will skip plans where `SUMMARY.md` already exists and pick up from the first incomplete plan.
 
-**If the run stopped before phase verification**, its report is headed `Execution Stopped` and names each failed or incomplete plan with its reason, and phase verification has not run. Clear the reasons, then use the command at the end of the report. That command can skip a failed plan that already wrote a `SUMMARY.md`; [`/gsd-execute-phase`](../COMMANDS.md#gsd-execute-phase) says when, and how to execute the plan again.
+**If the run's report is headed `Execution Stopped`**, it names each failed or incomplete plan with its reason, and phase verification has not run. Clear the reasons, then use the command at the end of the report. That command can skip a failed plan that already wrote a `SUMMARY.md`; [`/gsd-execute-phase`](../COMMANDS.md#gsd-execute-phase) says when, and how to execute the plan again.
 
 **If commits exist but `SUMMARY.md` is missing** (the executor committed but did not write its summary before the session died), GSD surfaces a safe-resume gate and offers three options:
 

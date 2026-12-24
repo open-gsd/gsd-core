@@ -169,8 +169,11 @@ for them. Then:
   so the index in hand can be older), say in the report that the next run skips it and, unless its SUMMARY
   says `status: halted`, dispatches the dependents this stop held back that nothing else blocks, or with `--wave` only those in the
   wave it names (a `status: blocked` SUMMARY reads as none, so that plan runs again). To execute the plan again first, the
-  user deletes its `SUMMARY.md` (and commits the deletion when `.planning/` is tracked) before re-running;
-  if the plan has commits, `safe_resume_gate` then offers `re-execute from scratch`.
+  user deletes its `SUMMARY.md` (and commits the deletion when `.planning/` is tracked) before re-running.
+  If the plan has commits, they are still there: `safe_resume_gate` checks only the active incomplete plan, once, before
+  step 1, and offers `re-execute from scratch` for that one when it finds production commits of the plan
+  and no external job for it. For any other plan without an external job, the user reverts its commits first, or it runs
+  on top of them without a prompt.
 - Do NOT run `verify_phase_goal`, and do NOT mark the phase complete in ROADMAP or STATE.
 - Leave `REQUIREMENTS.md` as the waves left it, and say so in the report when this run counts a plan
   failed: a requirement that plan's SUMMARY let its executor or step 5.7 (`post-wave-requirements.md`)
