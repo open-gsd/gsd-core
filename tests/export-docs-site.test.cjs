@@ -595,6 +595,9 @@ describe('one reading for GitHub and MDX', () => {
     // The site puts a heading's text on a line of its own.
     ['a module keyword starting a heading', '## export const a = 1', '## &#x65;xport const a = 1 {#export-const-a--1}', []],
     ['an import keyword starting a heading', '## import your settings', '## &#x69;mport your settings {#import-your-settings}', []],
+    // A heading is one line, so a line break in it is a blank, and none at its start.
+    ['a module keyword after a line break starting a heading', '\\\nexport const a = 1\n---', '## &#x65;xport const a = 1 {#export-const-a--1}', []],
+    ['a line break inside a heading', 'a  \n*b\\\nc*\n---', '## a *b c* {#a-b-c}', []],
     ['a heading in a quote', '> ## In', '> ## In', []],
     ['a fence starting a list item', '- ```js\n  a\n  ```', '-\n  ```js\n  a\n  ```', []],
     ['an id of other characters', '<a id="a b">x</a>', '<a>x</a>', []],

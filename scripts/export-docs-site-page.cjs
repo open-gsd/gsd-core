@@ -473,8 +473,10 @@ const BLOCK_TEXT = new Set(['paragraph', 'heading', 'tableCell']);
 function tidy(node, hasElement) {
   const out = [];
   for (let child of node.children) {
+    // A heading is written on one line. As text, the blank is trimmed at its start like any other.
+    if (child.type === 'break' && node.type === 'heading') child = { type: 'text', value: ' ' };
     // Beside a tag, a line end can make MDX read the tag as a block of its own.
-    if (child.type === 'break' && hasElement) child = { type: 'mdxJsxTextElement', name: 'br', attributes: [], children: [] };
+    else if (child.type === 'break' && hasElement) child = { type: 'mdxJsxTextElement', name: 'br', attributes: [], children: [] };
     const last = out[out.length - 1];
     if (child.type !== 'text') out.push(child);
     else if (last?.type === 'text') last.value += child.value;
@@ -555,7 +557,7 @@ function siteForms(written) {
       if (/\{\s*#/.test(text)) refused ??= { line: i + 1, target: 'heading text with "{#", which the site takes for the id' };
       if (text.includes('{/*')) refused ??= { line: i + 1, target: 'heading text with "{/*", which the site may take for a comment' };
       bare.push(`${marks} ${text}`);
-      tagged.push(`<h${marks.length} id="${id}">`, text, `</h${marks.length}>`);
+      tagged.push(`<h${marks.length} id="${id}">`, text.trim(), `</h${marks.length}>`);
       return;
     }
     bare.push(line);
