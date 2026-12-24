@@ -17,35 +17,38 @@ const {
   STATE_PATH_NAME,
   Bindings,
   Reach,
-  childrenOf,
   walk,
   unwrap,
   operatorOf,
   isAssignmentOperator,
   EITHER_SIDE,
   literalKey,
-  propertyKey,
   memberOf,
   functionAround,
 } = require('./raw-state-bindings.cjs');
+const {
+  text,
+  UNKNOWN,
+  STATE_PATH,
+  STATE_TARGET_RE,
+  namesState,
+  isOpen,
+  isEmptyText,
+  unique,
+  oneOrMore,
+  concatOne,
+  trimSeparators,
+  joined,
+  basename,
+  kept,
+} = require('./raw-state-values.cjs');
+const { Callees, TARGET_ARGUMENT, fsName } = require('./raw-state-callees.cjs');
+const { opensForReading } = require('./raw-state-flags.cjs');
+const { Containers } = require('./raw-state-containers.cjs');
 
 const WORK_LIMIT = 2_000_000;
-const KEPT_CHARS = 64;
-const KEPT_VALUES = 64;
-
-const text = (end, whole = true) =>
-  end.length > KEPT_CHARS ? { end: end.slice(-KEPT_CHARS), whole: false } : { end, whole };
-const UNKNOWN = text('', false);
-const STATE_PATH = text('STATE.md', false);
-const STATE_TARGET_RE = /(?:^|[\\/])STATE\.md$/;
-
-// Method name (without `Sync`) -> index of the argument that is written to.
-const TARGET_ARGUMENT = new Map([
-  ['writeFile', 0], ['appendFile', 0], ['truncate', 0], ['createWriteStream', 0], ['open', 0],
-  ['rename', 1], ['copyFile', 1], ['cp', 1], ['link', 1], ['symlink', 1],
-]);
-
-const fsName = (name) => name?.replace(/Sync$/, '');
+// `fs` calls that give back content or other names, not the path they were given.
+const FS_READS = new Set(['read', 'readFile', 'readdir', 'readlink']);
 
 class WorkLimitReached extends Error {}
 
@@ -60,42 +63,10 @@ function parse(source) {
   return errors.length > 0 ? { errorAt: errors[0].start } : { sourceFile };
 }
 
-// ─── Values ─────────────────────────────────────────────────────────────────
-
-function unique(values) {
-  const byKey = new Map();
-  for (const value of values) byKey.set(`${value.whole}:${value.end}`, value);
-  return [...byKey.values()];
-}
-
-/** "Nothing known" spelled as one unknown value. */
-const oneOrMore = (values) => (values.length > 0 ? values : [UNKNOWN]);
-
-/** `a + b`: when the start of `b` is unknown, nothing before it is at the end. */
-const concatOne = (a, b) => (b.whole ? text(a.end + b.end, a.whole) : b);
-
-const lastSegment = (end) => end.slice(Math.max(end.lastIndexOf('/'), end.lastIndexOf('\\')) + 1);
-
-/** The path `join` gives when `value` is its last non-empty part. */
-function joined(value) {
-  const segment = lastSegment(value.end);
-  if (segment === '..' || segment === '.' || (value.end === '' && !value.whole)) return UNKNOWN;
-  return value.whole ? text(`/${value.end}`, false) : value;
-}
-
-function basename(value) {
-  const segment = lastSegment(value.end);
-  return segment === value.end ? value : text(segment);
-}
-
-const isEmptyText = (value) => value.whole && value.end === '';
-const namesState = (value) => STATE_TARGET_RE.test(value.end);
-
-const PATH_MODULES = new Set(['path', 'node:path']);
-
 /** Judges the expressions of one file, within that file's work limit. */
-class Judge {
+class Judge extends Containers {
   constructor(sourceFile) {
+    super();
     this.bindings = new Bindings(sourceFile);
     this.work = 0;
     this.memos = { strings: new Map(), entries: new Map() };
@@ -105,11 +76,17 @@ class Judge {
     this.cycleDepth = Infinity;
     // Results inside a cycle, kept only until the term that closes it is done.
     this.provisional = [];
-    this.droppedValues = false;
     this.reaches = new Map();
+    this.crossFunction = new Map();
+    this.callees = new Callees(
+      this.bindings,
+      (amount) => this.spend(amount),
+      (node) => this.knownText(node),
+    );
   }
 
   spend(amount) {
+    if (this.uncounted) return;
     this.work += amount;
     if (this.work > WORK_LIMIT) throw new WorkLimitReached();
   }
@@ -164,8 +141,10 @@ class Judge {
     this.spend(binding.records.length);
     const home = binding.functionRoot;
     // Across functions the order of execution is not in the text.
-    const sameFunction =
-      functionAround(use) === home && binding.records.every((record) => functionAround(record.node) === home);
+    if (!this.crossFunction.has(binding)) {
+      this.crossFunction.set(binding, binding.records.some((record) => functionAround(record.node) !== home));
+    }
+    const sameFunction = functionAround(use) === home && !this.crossFunction.get(binding);
     const { found, certain } = sameFunction ? reach.search(use, home) : { found: binding.records, certain: false };
     return binding.initial && !certain ? [...found, binding.initial] : [...found];
   }
@@ -173,33 +152,38 @@ class Judge {
   // ── Strings ──
 
   strings(term) {
-    return this.memoized('strings', term, () => this.kept(unique(this.computeStrings(term))));
-  }
-
-  /**
-   * At most KEPT_VALUES of `values`, those naming STATE.md first. After a value
-   * has been dropped, "not STATE.md" can no longer be said of this file.
-   */
-  kept(values) {
-    if (values.length <= KEPT_VALUES) return values;
-    this.droppedValues = true;
-    const state = values.filter(namesState);
-    return [...state, ...values.filter((value) => !namesState(value))].slice(0, KEPT_VALUES);
+    return this.memoized('strings', term, () => {
+      const values = unique(this.computeStrings(term));
+      this.spend(values.length);
+      return kept(values);
+    });
   }
 
   stringsOf(node) {
     return this.strings(this.bindings.expression(node));
   }
 
+  /** The one string the expression is, or null. */
+  knownText(node) {
+    if (this.uncounted) return literalKey(node);
+    const values = this.stringsOf(node);
+    return values.length === 1 && values[0].whole ? values[0].end : null;
+  }
+
   concat(left, right) {
     const first = oneOrMore(left);
     const second = oneOrMore(right);
     this.spend(first.length * second.length);
-    return this.kept(unique(first.flatMap((a) => second.map((b) => concatOne(a, b)))));
+    return kept(unique(first.flatMap((a) => second.map((b) => concatOne(a, b)))));
   }
 
   union(terms) {
     return terms.flatMap((term) => this.strings(term));
+  }
+
+  /** The values under `terms`; holding nothing that is followed is unknown. */
+  held(terms) {
+    return terms.length > 0 ? this.union(terms) : [UNKNOWN];
   }
 
   unionOf(...nodes) {
@@ -219,11 +203,11 @@ class Judge {
       case 'either':
         return this.union(term.terms);
       case 'member':
-        return this.union(this.lookup(term.base, term.key));
+        return this.held(this.lookup(term.base, term.key));
       case 'element':
-        return this.union(this.elements(term.base));
+        return this.held(this.elements(term.base));
       default:
-        return [];
+        return [UNKNOWN];
     }
   }
 
@@ -237,9 +221,9 @@ class Judge {
     if (ts.isBinaryExpression(node)) return this.binaryStrings(node);
     if (ts.isCallExpression(node)) return this.callStrings(node);
     const member = memberOf(node);
-    if (!member) return [];
+    if (!member) return [UNKNOWN];
     if (member.key === STATE_PATH_NAME) return [STATE_PATH];
-    return this.union(this.lookup(this.bindings.expression(member.object), member.key));
+    return this.held(this.lookup(this.bindings.expression(member.object), member.key));
   }
 
   templateStrings(node) {
@@ -253,90 +237,89 @@ class Judge {
   identifierStrings(node) {
     if (node.text === STATE_PATH_NAME) return [STATE_PATH];
     const records = this.reaching(this.bindings.resolve(node), node);
-    return this.union(records.map((record) => record.term));
+    return this.held(records.map((record) => record.term));
   }
 
   binaryStrings(node) {
     const operator = node.operatorToken.kind;
-    if (operator === ts.SyntaxKind.PlusToken || operator === ts.SyntaxKind.PlusEqualsToken) {
+    if (operator === ts.SyntaxKind.PlusToken) return this.sumStrings(node);
+    if (operator === ts.SyntaxKind.PlusEqualsToken) {
       return this.concat(this.stringsOf(node.left), this.stringsOf(node.right));
     }
     if (EITHER_SIDE.has(operator)) return this.unionOf(node.left, node.right);
     if (operator === ts.SyntaxKind.CommaToken || isAssignmentOperator(operator)) return this.stringsOf(node.right);
-    return [];
+    return [UNKNOWN];
+  }
+
+  /** `a + b + c …`, whose tree is as deep as the chain is long. */
+  sumStrings(node) {
+    const operands = [];
+    let left = node;
+    while (operatorOf(left) === ts.SyntaxKind.PlusToken) {
+      operands.push(left.right);
+      left = left.left;
+    }
+    let values = this.stringsOf(left);
+    for (let i = operands.length - 1; i >= 0; i--) values = this.concat(values, this.stringsOf(operands[i]));
+    return values;
   }
 
   callStrings(node) {
     const { expression: callee, arguments: args } = node;
-    switch (this.pathFunction(callee)) {
-      case 'join':
-      case 'resolve':
-        return this.joinStrings(args);
-      case 'normalize':
-        return args.length > 0 ? this.stringsOf(args[0]) : [];
-      case 'basename':
-        return args.length === 1 ? this.stringsOf(args[0]).map(basename) : [];
-      case 'dirname':
-        return [];
-      default:
-    }
+    const modelled = this.pathStrings(this.callees.pathFunction(callee), args);
+    if (modelled) return modelled;
+    if (fsName(this.callees.calledName(callee)) === 'realpath' && args.length > 0) return this.stringsOf(args[0]);
     if (ts.isIdentifier(callee) && callee.text === 'String' && args.length === 1) return this.stringsOf(args[0]);
     const member = memberOf(callee);
     if (member && (member.key === 'toString' || member.key === 'trim')) return this.stringsOf(member.object);
     if (member && member.key === 'get' && args.length === 1) {
-      return this.union(this.lookup(this.bindings.expression(member.object), literalKey(args[0])));
+      return this.held(this.lookup(this.bindings.expression(member.object), literalKey(args[0])));
     }
-    return this.union(this.returned(callee));
+    return this.held(this.returned(callee));
   }
 
-  /** `join` for `path.join`, `path.posix.join`, and a bare `join` not declared here. */
-  pathFunction(callee) {
-    if (ts.isIdentifier(callee)) {
-      const binding = this.bindings.resolve(callee);
-      return this.localFunctions(binding).length > 0 ? null : (binding.importedAs ?? callee.text);
+  /** The values of a `path` helper, or null when it is not one that is modelled. */
+  pathStrings(name, args) {
+    const first = () => (args.length > 0 ? this.stringsOf(args[0]) : [UNKNOWN]);
+    switch (name) {
+      case 'join':
+      case 'resolve':
+        return this.joinStrings(args);
+      case 'normalize':
+        return first().map(trimSeparators);
+      case 'toNamespacedPath':
+        return first();
+      case 'basename':
+        return args.length === 1 ? first().map(basename) : [UNKNOWN];
+      case 'dirname':
+        return [UNKNOWN];
+      case 'format':
+        return this.formatStrings(args[0]);
+      default:
+        return null;
     }
-    const member = memberOf(callee);
-    if (!member) return null;
-    let receiver = unwrap(member.object);
-    const flavor = memberOf(receiver);
-    if (flavor && (flavor.key === 'posix' || flavor.key === 'win32')) receiver = unwrap(flavor.object);
-    return this.isPathModule(receiver) ? member.key : null;
   }
 
-  /** `path`, `require('path')`, or a name imported or required from it. */
-  isPathModule(node) {
-    if (ts.isCallExpression(node)) return PATH_MODULES.has(literalKey(node.arguments[0]));
-    if (!ts.isIdentifier(node)) return false;
-    if (node.text === 'path') return true;
-    const imported = node.getSourceFile().statements.some(
-      (statement) =>
-        ts.isImportDeclaration(statement) && PATH_MODULES.has(statement.moduleSpecifier.text) &&
-        childrenOf(statement.importClause ?? statement.moduleSpecifier)
-          .some((part) => (part.name ?? part).text === node.text),
-    );
-    return imported || this.bindings.resolve(node).records.some(
-      ({ term }) => term.type === 'expression' && ts.isCallExpression(term.node) && this.isPathModule(term.node),
-    );
+  /** `path.format({ dir, base })`; without a `base` the name is not followed. */
+  formatStrings(argument) {
+    const base = argument && this.lookupBase(argument);
+    return base && base.length > 0 ? this.union(base).map(joined) : [UNKNOWN];
+  }
+
+  lookupBase(argument) {
+    return this.entriesOf(argument).filter((entry) => entry.key === 'base').map((entry) => entry.term);
   }
 
   joinStrings(args) {
+    const found = [];
     for (let i = args.length - 1; i >= 0; i--) {
-      if (ts.isSpreadElement(args[i])) return [UNKNOWN];
+      if (ts.isSpreadElement(args[i])) return [...found, UNKNOWN];
       const values = oneOrMore(this.stringsOf(args[i]));
-      if (!values.every(isEmptyText)) return values.map(joined);
+      for (const value of values) if (!isEmptyText(value)) found.push(joined(value));
+      // An argument that can be empty leaves the one before it at the end.
+      if (!values.some(isEmptyText)) return found;
     }
-    return [];
-  }
-
-  /** The functions of this file that the binding can name. */
-  localFunctions(binding) {
-    const functions = binding.callable ? [binding.callable] : [];
-    for (const { term } of binding.records) {
-      if (term.type !== 'expression') continue;
-      const value = unwrap(term.node);
-      if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) functions.push(value);
-    }
-    return functions;
+    return found.length > 0 ? found : [text('.')];
   }
 
   /** The terms of everything a call of a function in this file can return. */
@@ -348,7 +331,7 @@ class Judge {
       if (ts.isReturnStatement(node) && node.expression) terms.push(this.bindings.expression(node.expression));
       if (!ts.isFunctionLike(node)) node.forEachChild(collect);
     };
-    for (const fn of this.localFunctions(this.bindings.resolve(callee))) {
+    for (const fn of this.callees.localFunctions(this.bindings.resolve(callee))) {
       if (!fn.body) continue;
       if (ts.isBlock(fn.body)) fn.body.forEachChild(collect);
       else terms.push(this.bindings.expression(fn.body));
@@ -356,205 +339,112 @@ class Judge {
     return terms;
   }
 
-  // ── Containers ──
-
-  /** `{ key, term, map }` for everything `term` holds; a null key is an unknown one. */
-  entries(term) {
-    return this.memoized('entries', term, () => {
-      const entries = this.computeEntries(term);
-      this.spend(entries.length);
-      return entries;
-    });
-  }
-
-  entriesOf(node) {
-    return this.entries(this.bindings.expression(node));
-  }
-
-  /** The terms held under `key`; an unknown key on either side matches. */
-  lookup(base, key) {
-    return this.entries(base)
-      .filter((entry) => key === null || entry.key === null || entry.key === key)
-      .map((entry) => entry.term);
-  }
-
-  /** What iterating `base` yields. */
-  elements(base) {
-    return this.entries(base).map((entry) => (entry.map ? this.pair(entry) : entry.term));
-  }
-
-  pair(entry) {
-    entry.pairTerm ??= { type: 'pair', key: entry.key, value: entry.term };
-    return entry.pairTerm;
-  }
-
-  entriesOfAll(terms) {
-    return terms.flatMap((term) => this.entries(term));
-  }
-
-  computeEntries(term) {
-    switch (term.type) {
-      case 'expression':
-        return this.expressionEntries(term.node);
-      case 'pair':
-        return [
-          { key: '0', term: term.key === null ? { type: 'unknown' } : { type: 'text', text: term.key } },
-          { key: '1', term: term.value },
-        ];
-      case 'either':
-        return this.entriesOfAll(term.terms);
-      case 'member':
-        return this.entriesOfAll(this.lookup(term.base, term.key));
-      case 'element':
-        return this.entriesOfAll(this.elements(term.base));
-      default:
-        return [];
-    }
-  }
-
-  expressionEntries(node) {
-    const inner = unwrap(node);
-    if (inner !== node) return this.entriesOf(inner);
-    if (ts.isObjectLiteralExpression(node)) return this.objectEntries(node);
-    if (ts.isArrayLiteralExpression(node)) return this.arrayEntries(node);
-    if (ts.isNewExpression(node)) return this.collectionEntries(node);
-    if (ts.isIdentifier(node)) return this.identifierEntries(node);
-    if (ts.isCallExpression(node)) return this.callEntries(node);
-    if (ts.isConditionalExpression(node)) return [...this.entriesOf(node.whenTrue), ...this.entriesOf(node.whenFalse)];
-    if (EITHER_SIDE.has(operatorOf(node))) return [...this.entriesOf(node.left), ...this.entriesOf(node.right)];
-    const member = memberOf(node);
-    return member ? this.entriesOfAll(this.lookup(this.bindings.expression(member.object), member.key)) : [];
-  }
-
-  objectEntries(node) {
-    return node.properties.flatMap((property) => {
-      if (ts.isSpreadAssignment(property)) return this.entriesOf(property.expression);
-      if (ts.isShorthandPropertyAssignment(property)) {
-        return [{ key: property.name.text, term: this.bindings.expression(property.name) }];
-      }
-      if (!ts.isPropertyAssignment(property)) return [];
-      return [{ key: propertyKey(property.name), term: this.bindings.expression(property.initializer) }];
-    });
-  }
-
-  arrayEntries(node) {
-    return node.elements.flatMap((element, index) => {
-      if (!ts.isSpreadElement(element)) return [{ key: String(index), term: this.bindings.expression(element) }];
-      return this.entriesOf(element.expression).map((entry) => ({ ...entry, key: null }));
-    });
-  }
-
-  /** `new Map(pairs)` and `new Set(values)`. */
-  collectionEntries(node) {
-    const kind = ts.isIdentifier(node.expression) ? node.expression.text : '';
-    const [argument] = node.arguments ?? [];
-    if (!argument || (kind !== 'Map' && kind !== 'Set')) return [];
-    const items = this.elements(this.bindings.expression(argument));
-    if (kind === 'Set') return items.map((term) => ({ key: null, term }));
-    return items.flatMap((item) => {
-      const parts = this.entries(item);
-      const keys = parts.filter((part) => part.key === '0').flatMap((part) => this.strings(part.term));
-      const key = keys.length === 1 && keys[0].whole ? keys[0].end : null;
-      return parts.filter((part) => part.key === '1').map((part) => ({ key, term: part.term, map: true }));
-    });
-  }
-
-  identifierEntries(node) {
-    const binding = this.bindings.resolve(node);
-    const assigned = this.reaching(binding, node).flatMap((record) => this.entries(record.term));
-    return [...assigned, ...binding.puts];
-  }
-
-  callEntries(node) {
-    const { expression: callee, arguments: args } = node;
-    const member = memberOf(callee);
-    if (member) {
-      const receiver = unwrap(member.object);
-      const isObject = ts.isIdentifier(receiver) && receiver.text === 'Object';
-      const source = isObject ? args[0] : receiver;
-      if (source && member.key === 'freeze') return this.entriesOf(source);
-      if (source && member.key === 'values') return this.entriesOf(source).map(({ term }) => ({ key: null, term }));
-      if (source && member.key === 'entries') {
-        return this.entriesOf(source).map((entry) => ({ key: null, term: this.pair(entry) }));
-      }
-    }
-    return this.entriesOfAll(this.returned(callee));
-  }
-
   // ── Calls ──
-
-  /** The `fs` method name a call goes by, through aliases, or null. */
-  calledName(callee, seen = new Set()) {
-    let target = unwrap(callee);
-    if (operatorOf(target) === ts.SyntaxKind.CommaToken) target = unwrap(target.right);
-    const member = memberOf(target);
-    if (member) return member.key;
-    if (!ts.isIdentifier(target)) return null;
-    const binding = this.bindings.resolve(target);
-    if (this.localFunctions(binding).length > 0) return null;
-    const original = binding.importedAs ?? binding.destructuredFrom;
-    if (original) return original;
-    if (seen.has(binding)) return target.text;
-    seen.add(binding);
-    for (const { term } of binding.records) {
-      if (term.type !== 'expression') continue;
-      const name = this.calledName(term.node, seen);
-      if (TARGET_ARGUMENT.has(fsName(name))) return name;
-    }
-    return target.text;
-  }
 
   /** The expression a call writes to, or null when it writes no file. */
   writeTarget(call) {
-    const name = fsName(this.calledName(call.expression));
+    const name = fsName(this.callees.calledName(call.expression));
     const index = TARGET_ARGUMENT.get(name);
     if (index === undefined) return null;
     const args = call.arguments;
     if (args.length <= index || args.slice(0, index + 1).some(ts.isSpreadElement)) return null;
-    if (name === 'open' && this.opensForReading(args[1])) return null;
+    if (name === 'open' && opensForReading(args[1], this)) return null;
     return args[index];
   }
 
-  opensForReading(flags) {
-    if (!flags || ts.isFunctionLike(flags)) return true;
-    if (ts.isNumericLiteral(flags)) return flags.text === '0';
-    if ((memberOf(flags)?.key ?? flags.text) === 'O_RDONLY') return true;
-    const values = this.stringsOf(flags);
-    return values.length > 0 && values.every((value) => value.whole && /^rs?$/.test(value.end));
+  /** A call, or a member of it, whose result is not the path written in it. */
+  knownOtherwise(node) {
+    if (!ts.isCallExpression(node)) return false;
+    const { expression: callee } = node;
+    if (ts.isIdentifier(callee) && this.callees.localFunctions(this.bindings.resolve(callee)).length > 0) return true;
+    const member = memberOf(callee);
+    if (member && member.key === 'parse' && member.object.getText() === 'JSON') return true;
+    if (FS_READS.has(fsName(this.callees.calledName(callee)))) return true;
+    const helper = this.callees.pathFunction(callee);
+    if (helper === 'dirname') return true;
+    // A join that is known to end elsewhere, `..` included.
+    return (helper === 'join' || helper === 'resolve') && !this.stringsOf(node).some((v) => isOpen(v) || namesState(v));
   }
 
-  canBeState(node) {
-    return this.stringsOf(node).some(namesState);
+  /** Whether the expression, as written, names the state path. */
+  mentionsStatePath(expression) {
+    const pending = [expression];
+    while (pending.length > 0) {
+      const node = pending.pop();
+      this.spend(1);
+      if (ts.isTypeNode(node) || this.knownOtherwise(node)) continue;
+      if (this.isStatePathWord(node)) return true;
+      if (ts.isPropertyAccessExpression(node)) pending.push(node.expression);
+      else if (ts.isPropertyAssignment(node)) pending.push(node.initializer);
+      else node.forEachChild((child) => void pending.push(child));
+    }
+    return false;
   }
 
-  /** 'state', 'unresolved', or null when the call does not write STATE.md. */
+  isStatePathWord(node) {
+    if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
+      return STATE_TARGET_RE.test(trimSeparators(text(node.text)).end);
+    }
+    if (ts.isPropertyAccessExpression(node)) return node.name.text === STATE_PATH_NAME;
+    return ts.isIdentifier(node) && this.stringsOf(node).some(namesState);
+  }
+
+  /**
+   * 'state', 'unresolved' or null for one target. A value that is known decides;
+   * where some value is not, what the call says decides.
+   */
+  judge(target) {
+    const values = this.stringsOf(target);
+    if (values.some(namesState)) return 'state';
+    if (values.some((value) => value.lost)) return 'unresolved';
+    const open = values.length === 0 || values.some(isOpen);
+    return open && this.mentionsStatePath(target) ? 'state' : null;
+  }
+
+  /** `judge` of what the call writes to, or null when it writes no file. */
   verdict(call) {
     try {
       this.spend(1);
       const target = this.writeTarget(call);
-      if (!target) return null;
-      if (this.canBeState(target)) return 'state';
-      return this.droppedValues ? 'unresolved' : null;
+      return target ? this.judge(target) : null;
     } catch (error) {
       if (!(error instanceof WorkLimitReached)) throw error;
       // Past the limit, only a call that goes by a write's name is reported as
       // unjudged. Finding the name is not counted work.
-      return TARGET_ARGUMENT.has(fsName(this.calledName(call.expression))) ? 'unresolved' : null;
+      this.uncounted = true;
+      const written = TARGET_ARGUMENT.has(fsName(this.callees.calledName(call.expression)));
+      this.uncounted = false;
+      return written ? 'unresolved' : null;
     }
   }
 }
 
 // ─── Entry points ───────────────────────────────────────────────────────────
 
-const lineAt = (source, position) => source.slice(0, position).split('\n').length;
+/** `position -> 1-based line`, counting `\n` only, from one pass over the source. */
+function lineNumbers(source) {
+  const starts = [0];
+  for (let at = source.indexOf('\n'); at >= 0; at = source.indexOf('\n', at + 1)) starts.push(at + 1);
+  return (position) => {
+    let low = 0;
+    let high = starts.length;
+    while (high - low > 1) {
+      const middle = (low + high) >> 1;
+      if (starts[middle] <= position) low = middle;
+      else high = middle;
+    }
+    return low + 1;
+  };
+}
 
 function findInTree(source, sourceFile) {
   const judge = new Judge(sourceFile);
+  const lineAt = lineNumbers(source);
   const found = [];
   walk(sourceFile, (node) => {
     if (!ts.isCallExpression(node)) return;
     const kind = judge.verdict(node);
-    if (kind) found.push({ line: lineAt(source, node.getStart(sourceFile)), kind });
+    if (kind) found.push({ line: lineAt(node.getStart(sourceFile)), kind });
   });
   return found;
 }
@@ -567,7 +457,7 @@ function findInTree(source, sourceFile) {
 function findRawWrites(source) {
   try {
     const { sourceFile, errorAt } = parse(source);
-    return sourceFile ? findInTree(source, sourceFile) : [{ line: lineAt(source, errorAt), kind: 'unparsed' }];
+    return sourceFile ? findInTree(source, sourceFile) : [{ line: lineNumbers(source)(errorAt), kind: 'unparsed' }];
   } catch (error) {
     // Deeply nested source overflows the stack, in the parser or in a walk here.
     if (!(error instanceof RangeError)) throw error;
@@ -580,7 +470,7 @@ function canBeStatePath(expression) {
   const { sourceFile } = parse(`(${expression}\n);`);
   // Text that is not an expression cannot be judged, so it is not cleared.
   if (!sourceFile) return true;
-  return new Judge(sourceFile).canBeState(sourceFile.statements[0].expression);
+  return new Judge(sourceFile).judge(sourceFile.statements[0].expression) !== null;
 }
 
 module.exports = { findRawWrites, canBeStatePath };

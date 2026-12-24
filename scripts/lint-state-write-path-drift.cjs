@@ -869,10 +869,18 @@ const GOODHART_NOTE =
   'it only alongside the behavioral identity test\'s result (asserted at the consumer\'s output), ' +
   'never alone.';
 
+// For the findings that do not say what is wrong with the line.
+const REASON_NOTES = new Map([
+  [REASON.RAW_STATE_WRITE_UNPARSED, 'The file was not read, because of a syntax error or nesting too deep to follow: fix or split it, then run the guard again.'],
+  [REASON.RAW_STATE_WRITE_UNRESOLVED, 'The target of this write was not judged, because the file holds more assignments or values than the guard follows: write STATE.md through the state document seam, or make this target simpler.'],
+]);
+
 function printFindings(findings) {
   for (const f of findings) {
     process.stderr.write(`[${f.reason}] ${sanitizeForReport(f.file)}:${f.line}\n`);
     process.stderr.write(`    ${sanitizeForReport(f.source)}\n`);
+    const note = REASON_NOTES.get(f.reason);
+    if (note) process.stderr.write(`    ${note}\n`);
   }
 }
 

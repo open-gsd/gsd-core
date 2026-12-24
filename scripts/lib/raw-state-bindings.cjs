@@ -19,9 +19,15 @@ function childrenOf(node) {
   return children;
 }
 
-function walk(node, visit) {
-  visit(node);
-  node.forEachChild((child) => walk(child, visit));
+/** Every node of the tree, parents first, in source order. A loop, so depth costs no stack. */
+function walk(root, visit) {
+  const pending = [root];
+  while (pending.length > 0) {
+    const node = pending.pop();
+    visit(node);
+    const children = childrenOf(node);
+    for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
+  }
 }
 
 function unwrap(node) {
@@ -64,6 +70,24 @@ function memberOf(node) {
   if (ts.isPropertyAccessExpression(node)) return { object: node.expression, key: node.name.text };
   if (ts.isElementAccessExpression(node)) return { object: node.expression, key: literalKey(node.argumentExpression) };
   return null;
+}
+
+/** The module `require('x')` or `import('x')` loads, or null. */
+function moduleOf(node) {
+  const call = unwrap(node);
+  if (!ts.isCallExpression(call)) return null;
+  const { expression } = call;
+  const loads =
+    expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(expression) && expression.text === 'require');
+  return loads ? literalKey(call.arguments[0]) : null;
+}
+
+/** The module an import declaration or `import x = require()` takes names from. */
+function importedModule(node) {
+  if (ts.isImportEqualsDeclaration(node)) return literalKey(node.moduleReference.expression);
+  let current = node;
+  while (!ts.isImportDeclaration(current)) current = current.parent;
+  return current.moduleSpecifier.text;
 }
 
 // ─── Scopes and assignments ─────────────────────────────────────────────────
@@ -146,9 +170,11 @@ class Bindings {
     } else if (ts.isClassDeclaration(node) && node.name) {
       this.add(closest(node.parent, opensScope), node.name.text);
     } else if (ts.isImportSpecifier(node)) {
-      this.add(this.sourceFile, node.name.text).importedAs = (node.propertyName ?? node.name).text;
+      const binding = this.add(this.sourceFile, node.name.text);
+      binding.importedAs = (node.propertyName ?? node.name).text;
+      binding.module = importedModule(node);
     } else if ((ts.isImportClause(node) || ts.isNamespaceImport(node) || ts.isImportEqualsDeclaration(node)) && node.name) {
-      this.add(this.sourceFile, node.name.text);
+      this.add(this.sourceFile, node.name.text).module = importedModule(node);
     }
   }
 
@@ -180,11 +206,21 @@ class Bindings {
       this.assign(node.name, this.loopTerm(loop), node);
     } else if (node.initializer) {
       this.assign(node.name, this.expression(node.initializer), node);
+      this.recordModule(node.name, moduleOf(node.initializer));
     }
   }
 
+  recordModule(name, module) {
+    if (!module) return;
+    if (ts.isIdentifier(name)) this.resolve(name).module = module;
+    else for (const element of name.elements) if (ts.isBindingElement(element)) this.recordModule(element.name, module);
+  }
+
   recordParameter(node) {
-    const term = node.initializer ? this.expression(node.initializer) : { type: 'unknown' };
+    // A default is used only when the caller passes nothing.
+    const term = node.initializer
+      ? { type: 'either', terms: [{ type: 'unknown' }, this.expression(node.initializer)] }
+      : { type: 'unknown' };
     for (const [identifier, value] of this.targets(node.name, term)) {
       this.resolve(identifier).initial = { node, term: value };
     }
@@ -202,10 +238,16 @@ class Bindings {
       this.put(member.object, member.key, this.expression(right));
       return;
     }
-    const term = node.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken
-      ? { type: 'concat', left: this.expression(left), right: this.expression(right) }
-      : this.expression(right);
-    this.assign(left, term, node);
+    this.assign(left, this.assignedTerm(node), node);
+  }
+
+  assignedTerm({ left, right, operatorToken }) {
+    const operator = operatorToken.kind;
+    if (operator === ts.SyntaxKind.PlusEqualsToken) {
+      return { type: 'concat', left: this.expression(left), right: this.expression(right) };
+    }
+    if (operator === ts.SyntaxKind.EqualsToken || LOGICAL_ASSIGNMENTS.has(operator)) return this.expression(right);
+    return { type: 'unknown' };
   }
 
   assign(target, term, node) {
@@ -240,7 +282,8 @@ class Bindings {
     for (const [index, element] of pattern.elements.entries()) {
       if (!ts.isBindingElement(element)) continue;
       const key = byName ? propertyKey(element.propertyName ?? element.name) : String(index);
-      const value = element.dotDotDotToken ? term : this.part(term, key, element.initializer);
+      // What a rest element holds has keys of its own, which are not followed.
+      const value = element.dotDotDotToken ? { type: 'rest', base: term } : this.part(term, key, element.initializer);
       if (byName && ts.isIdentifier(element.name)) this.resolve(element.name).destructuredFrom = key;
       yield* this.targets(element.name, value);
     }
@@ -283,6 +326,16 @@ class Bindings {
 const within = (inner, outer) => inner.pos >= outer.pos && inner.end <= outer.end;
 const NOTHING = { found: [], certain: false };
 
+/** Some part of `node` may not run: `?.`, or a default in a destructuring or parameter. */
+function maySkipPart(node) {
+  if (ts.isOptionalChain(node) || ts.isBindingElement(node) || ts.isParameter(node)) return true;
+  if (ts.isShorthandPropertyAssignment(node)) return Boolean(node.objectAssignmentInitializer);
+  return (
+    operatorOf(node) === ts.SyntaxKind.EqualsToken &&
+    (ts.isArrayLiteralExpression(node.parent) || ts.isPropertyAssignment(node.parent))
+  );
+}
+
 /**
  * The backward search for one binding from one use. A certain assignment ends
  * it; one that may be skipped only adds its value.
@@ -317,10 +370,13 @@ class Reach {
     this.spend(1);
     const own = this.at.get(node);
     if (own) return { found: own, certain: !LOGICAL_ASSIGNMENTS.has(operatorOf(node)) };
-    if (!this.holders.has(node) || ts.isFunctionLike(node) || ts.isClassLike(node)) return NOTHING;
+    if (!this.holders.has(node) || ts.isFunctionLike(node)) return NOTHING;
+    // A static block or computed member name runs, but not for certain in this order.
+    if (ts.isClassLike(node)) return { found: this.allWithin(node), certain: false };
+    if (maySkipPart(node)) return { found: this.inOrder(this.children(node)).found, certain: false };
     if (ts.isIfStatement(node)) return this.branches(node.expression, node.thenStatement, node.elseStatement);
     if (ts.isConditionalExpression(node)) return this.branches(node.condition, node.whenTrue, node.whenFalse);
-    if (EITHER_SIDE.has(operatorOf(node))) {
+    if (EITHER_SIDE.has(operatorOf(node)) || LOGICAL_ASSIGNMENTS.has(operatorOf(node))) {
       const left = this.last(node.left);
       return { found: [...this.last(node.right).found, ...left.found], certain: left.certain };
     }
@@ -387,8 +443,9 @@ class Reach {
       const parent = child.parent;
       const step = this.inOrder(this.ranBefore(parent, child));
       for (const record of step.found) found.add(record);
-      if (step.certain) return { found, certain: true };
+      // Before the search may end: a loop runs its body again after its head.
       for (const record of this.alsoBefore(parent, child)) found.add(record);
+      if (step.certain) return { found, certain: true };
     }
     return { found, certain: false };
   }
@@ -404,6 +461,7 @@ module.exports = {
   operatorOf,
   isAssignmentOperator,
   EITHER_SIDE,
+  moduleOf,
   literalKey,
   propertyKey,
   memberOf,
