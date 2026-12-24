@@ -54,11 +54,19 @@ different phases that are *both* inside the project.
 **Contract at the edges:**
 - Omitting `--phase` reproduces the previous envelope exactly — no
   `context` key appears and no fallback phase is invented.
-- A token that matches no phase directory, matches more than one, matches
-  only an archived milestone's phase, resolves outside `.planning/phases`, or
-  carries a foreign project-code prefix, is not a phase token (unsafe characters, or a number that reads as another phase), or meets an unusable
-  `.planning/config.json` omits `context`, appends to the existing `warnings` array and sets the
-  envelope's typed `phaseDrop` code. `--phase` degrades; it never fails a render. A
+- `--phase` omits `context` and sets the envelope's typed `phaseDrop` code when the token:
+  - matches no phase directory;
+  - matches more than one phase directory;
+  - matches only the phase of an archived milestone;
+  - resolves outside `.planning/phases`;
+  - carries a foreign project-code prefix;
+  - is not a phase token (unsafe characters, or a number that reads as another phase);
+  - meets an unusable `.planning/config.json`.
+- A drop appends to the existing `warnings` array. A phase that the ROADMAP lists and that has no
+  directory yet is the exception: it drops as `UNRESOLVED` with no warning.
+- The workflow call sites take the phase from an `init.*` query. That query returns no phase number
+  for an ambiguous phase, so these sites pass no `--phase` and cannot report `AMBIGUOUS`.
+- `--phase` degrades; it never fails a render. A
   `ref.command` handler keeps the host's `${PHASE_NUMBER}` for the four drops that come from
   project state (`UNRESOLVED`, `ARCHIVED`, `AMBIGUOUS`, `CONFIG_FAULT`) and gets none for the rest.
   The handler also receives the `--ws` of the render call, when that call has one.

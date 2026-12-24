@@ -113,6 +113,9 @@ Dispatch the referenced unit. Exactly one of `ref.skill`, `ref.agent`, or `ref.c
   gsd_run ${ref.command} ${GSD_WS:+--ws=${GSD_WS##* }} --raw
   ```
 
+  The workflow call sites take the phase from an `init.*` query. That query returns no phase
+  number for an ambiguous phase, so these sites pass no `--phase` and cannot report `AMBIGUOUS`.
+
   `context.phaseDir` is not passed here — a capability that needs the directory, not just
   the token, resolves it itself from `--phase` the same way `init.*` does.
 
