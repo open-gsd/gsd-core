@@ -369,7 +369,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     assert.match(chain, /Skill\(skill="gsd-plan-phase", args="\$\{PHASE\} --auto/);
     // An inline autonomous run asks at a research stop as it asks at every blocker.
     assert.match(read('gsd-core/workflows/autonomous.md'), /When any phase operation fails or a blocker is detected, present 3 options via AskUserQuestion/);
-    assert.match(read('gsd-core/workflows/discuss-phase-assumptions/steps/auto-advance-dispatch.md'), /Skill\(skill="gsd-plan-phase", args="\$\{PHASE\} --auto"\)/);
+    assert.match(read('gsd-core/workflows/discuss-phase-assumptions/steps/auto-advance-dispatch.md'), /Skill\(skill="gsd-plan-phase", args="\$\{PHASE\} --auto\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\)/);
     assert.match(read('gsd-core/workflows/transition.md'), /\/gsd:plan-phase \[X\+1\] --auto/);
     const auto = read('gsd-core/workflows/autonomous.md');
     const withGapStep = `${auto}\n${read('gsd-core/workflows/autonomous/steps/gap-closure.md')}`;
@@ -452,22 +452,23 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     const mgr = read('gsd-core/workflows/manager.md').replace(/\s+/g, ' ');
     assert.match(mgr, /Symbols: `✓` done, `◆` active, `○` pending, `·` queued, `⚠` research ruling needed\./);
     // discuss-phase chains into plan-phase with --auto, so both discuss calls read the stop.
-    const discuss = 'Skill(skill="gsd-discuss-phase", args="{PHASE_NUM} {manager_flags.discuss}") ``` After discuss completes, if it printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), handle it as step 5 does; otherwise loop back to dashboard step.';
+    const ws = '${GSD_WS:+ ${GSD_WS}}'; // #7110: the workstream suffix every manager call carries
+    const discuss = 'Skill(skill="gsd-discuss-phase", args="{PHASE_NUM} {manager_flags.discuss}${GSD_WS:+ ${GSD_WS}}") ``` After discuss completes, if it printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), handle it as step 5 does; otherwise loop back to dashboard step.';
     assert.ok(mgr.includes(`Inline discuss: \`\`\` ${discuss}`), 'compound inline discuss');
     assert.ok(mgr.includes(`Run inline with any configured flags: \`\`\` ${discuss}`), 'Discuss Phase N');
-    assert.ok(mgr.includes('run `Skill(skill="gsd-verify-work", args="{PHASE_NUM}")`. If it printed `PLANNING STOPPED`, handle it as step 5 does.'), 'inline verification');
-    assert.ok(mgr.includes('- "Verify work": `Skill(skill="gsd-verify-work")`. If it printed `PLANNING STOPPED`, handle it as step 5 does, {N} being the phase it verified. Then loop to dashboard.'), 'the all-complete menu');
+    assert.ok(mgr.includes('run `Skill(skill="gsd-verify-work", args="{PHASE_NUM}${GSD_WS:+ ${GSD_WS}}")`. If it printed `PLANNING STOPPED`, handle it as step 5 does.'), 'inline verification');
+    assert.ok(mgr.includes('- "Verify work": `Skill(skill="gsd-verify-work", args="${GSD_WS}")`. If it printed `PLANNING STOPPED`, handle it as step 5 does, {N} being the phase it verified. Then loop to dashboard.'), 'the all-complete menu');
     assert.match(mgr, /- A phase in this session's `RESEARCH_STOPPED` list \(step 5\) → `✓ ⚠ ·` `⚠ Research ruling needed`, whatever its disk_status; drop its execute recommendation from `recommended_actions`, since its plans failed the research gate/);
-    assert.match(mgr, /Skill\(skill="gsd-plan-phase", args="\{N\} --auto \{manager_flags\.plan\}"\) ``` Display while it runs: ``` ◆ Planning Phase \{N\}[^`]*``` If it printed `PLANNING STOPPED`, handle it as step 5 does; otherwise loop back to dashboard step\./);
+    assert.match(mgr, /Skill\(skill="gsd-plan-phase", args="\{N\} --auto \{manager_flags\.plan\}\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\) ``` Display while it runs: ``` ◆ Planning Phase \{N\}[^`]*``` If it printed `PLANNING STOPPED`, handle it as step 5 does; otherwise loop back to dashboard step\./);
     const bg = span(read('gsd-core/workflows/manager.md'), '<step name="background_completion">', /<\/step>/).replace(/\s+/g, ' ');
     const stop = bg.indexOf('**If a plan-phase result carries `PLANNING STOPPED`**');
     assert.ok(stop !== -1 && stop < bg.indexOf('Display a brief notification'), 'the stop is read before the success notification');
     assert.match(bg, /- "Leave it": the phase keeps its `⚠` status\. If the chosen run ran plan-phase and it ended without printing `PLANNING STOPPED`, remove \{N\} from `RESEARCH_STOPPED`\. Then loop back to dashboard step\. 1\. Read the result message/, 'the stop clause ends at the dashboard, never in the success notification');
-    const retry = 'Skill(skill="gsd-execute-phase", args="{N}")` if the failed action was execution. If the plan run printed `PLANNING STOPPED`, handle it as this step\'s stop clause does; otherwise loop to dashboard after.';
-    assert.ok(bg.includes(`"Run this phase inline instead": Dispatch the same action inline via the appropriate Skill — use \`Skill(skill="gsd-plan-phase", args="{N}")\` if the failed action was planning, or \`${retry}`), 'permission-error retry');
-    assert.ok(bg.includes(`"Run inline instead": Dispatch the action inline via the appropriate Skill — use \`Skill(skill="gsd-plan-phase", args="{N}")\` if the failed action was planning, or \`${retry}`), 'other-error retry');
+    const retry = 'Skill(skill="gsd-execute-phase", args="{N}${GSD_WS:+ ${GSD_WS}}")` if the failed action was execution. If the plan run printed `PLANNING STOPPED`, handle it as this step\'s stop clause does; otherwise loop to dashboard after.';
+    assert.ok(bg.includes(`"Run this phase inline instead": Dispatch the same action inline via the appropriate Skill — use \`Skill(skill="gsd-plan-phase", args="{N}${ws}")\` if the failed action was planning, or \`${retry}`), 'permission-error retry');
+    assert.ok(bg.includes(`"Run inline instead": Dispatch the action inline via the appropriate Skill — use \`Skill(skill="gsd-plan-phase", args="{N}${ws}")\` if the failed action was planning, or \`${retry}`), 'other-error retry');
     assert.match(bg, /add \{N\} to `RESEARCH_STOPPED`\. Its plans stay on disk but are not ready to execute\./);
-    assert.match(bg, /"Plan inline now": `Skill\(skill="gsd-plan-phase", args="\{N\} \{manager_flags\.plan\}"\)` with any `--auto` removed from the flags, so plan-phase asks each question\. - "Discuss the phase": `Skill\(skill="gsd-discuss-phase", args="\{N\}"\)`\./);
+    assert.match(bg, /"Plan inline now": `Skill\(skill="gsd-plan-phase", args="\{N\} \{manager_flags\.plan\}\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\)` with any `--auto` removed from the flags, so plan-phase asks each question\. - "Discuss the phase": `Skill\(skill="gsd-discuss-phase", args="\{N\}\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\)`\./);
   });
 
   // transition's mode: yolo hand-off runs plan-phase with --auto, so a research question stops that run. The chain

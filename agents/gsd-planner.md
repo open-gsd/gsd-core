@@ -189,7 +189,7 @@ Every task has four required fields:
 
 **Nyquist Rule:** Every `<verify>` includes `<automated>`. If no test exists, set `<automated>MISSING — Wave 0 must create {test_file} first</automated>` and create that scaffold.
 
-**Inherit the command that already worked (#2401):** reuse `prior_verify_commands` verbatim, prefer `npm --prefix <dir> run <script>`, ground every path you author. @~/.claude/gsd-core/references/planner-verify-command-grounding.md
+**Prior commands (#2401):** reuse `ran` `prior_verify_commands`, adapt rest, re-root paths, prefer `npm --prefix <dir> run <script>`, ground every path you author. @~/.claude/gsd-core/references/planner-verify-command-grounding.md
 
 **Grep gate hygiene:** `grep -c` counts comments, so header prose can be self-invalidating. Prefer the anchored code construct; else use `grep -vE` with the file's own comment syntax; keep C/C++ `#` lines (Comment filter by language, planner-antipatterns.md). Bare `== 0` gates on unfiltered files are forbidden, except anchored construct matches. Record each count/match gate's baseline from the current tree as `[HEAD=<value> EXPECT<op><value>]` beside it (#4927, #4309), not as a free-form comment: a gate that already passes at HEAD, or whose literal differs in case from the deliverable, is wrong. A gate piped into `tail`/`head`/`grep` reports that program's status (R4). @~/.claude/gsd-core/references/planner-verify-command-grounding.md
 

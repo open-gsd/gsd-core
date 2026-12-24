@@ -757,6 +757,7 @@ const capabilities = {
         ],
         "ownsClaudePaths": true,
         "nativeModelAliases": true,
+        "embedsAgentReferences": true,
         "skillsGlobalOnboarding": true,
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
@@ -3176,7 +3177,6 @@ const capabilities = {
         "name": "opencode",
         "env": [
           "OPENCODE_CONFIG_DIR",
-          "OPENCODE_CONFIG",
           "XDG_CONFIG_HOME"
         ]
       },
@@ -6452,6 +6452,7 @@ const runtimes = {
         ],
         "ownsClaudePaths": true,
         "nativeModelAliases": true,
+        "embedsAgentReferences": true,
         "skillsGlobalOnboarding": true,
         "legacyCommandsGsdInstallMigration": true,
         "legacyCommandsGsdUninstall": "global",
@@ -7782,7 +7783,6 @@ const runtimes = {
         "name": "opencode",
         "env": [
           "OPENCODE_CONFIG_DIR",
-          "OPENCODE_CONFIG",
           "XDG_CONFIG_HOME"
         ]
       },

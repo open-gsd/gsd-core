@@ -1,6 +1,6 @@
 # Dimension 8 — Nyquist Compliance (checks 8a–8e)
 
-> Reference file for gsd-plan-checker agent. Loaded on-demand via `@` reference.
+> Reference file for gsd-plan-checker agent. Referenced by an `@` line.
 > Extracted from `agents/gsd-plan-checker.md` in #3172 to stay under the agent's
 > LARGE size cap. Checks 8a-8e are moved unchanged; the only edit is to the
 > Dimension 8 Output table, which gains a `Failing Direction` column and a
