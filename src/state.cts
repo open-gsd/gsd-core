@@ -1857,7 +1857,6 @@ function cmdStateUpdateProgress(ctx: ProjectContext, raw: boolean): void {
     return;
   }
   const { percent, completedPlans: fmCompletedPlans, totalPlans: fmTotalPlans } = preview;
-  const progressStr = formatProgressMachineSegment(percent);
 
   let updated = false;
 
