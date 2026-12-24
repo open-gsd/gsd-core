@@ -24,6 +24,7 @@ const { runHook } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 
 const GSD_ROOT = path.join(__dirname, '..', 'gsd-core');
 const CONFIG_TEMPLATE_PATH = path.join(GSD_ROOT, 'templates', 'config.json');
@@ -142,7 +143,7 @@ describe('security_audit_phase: complete-milestone.md reminder step', () => {
     );
   });
 
-  test('the config-get read is workstream-scoped: --ws is forwarded', () => {
+  test('the config-get read is workstream-scoped: --ws is forwarded', { skip: skipUnless('bash') }, () => {
     const lines = splitLines(step);
     let fence = null;
     for (const block of scanFencedBlocks(lines)) {
