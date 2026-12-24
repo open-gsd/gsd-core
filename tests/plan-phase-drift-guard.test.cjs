@@ -1093,7 +1093,9 @@ describe('plan-phase workflow: post-planning-gaps gap-analysis uses gsd_run laun
 
   test('post-planning-gaps block still gates on workflow.post_planning_gaps and preserves required args', () => {
     const hasGate = workflow.includes('workflow.post_planning_gaps');
-    const hasPhaseDir = workflow.includes('gsd_run check ${hook.check.query} "${PHASE_DIR}" "${PHASE_REQ_IDS}"');
+    // § 13e reads this step file for the gate dispatch itself.
+    const gates = fs.readFileSync(path.join(path.dirname(WORKFLOW_PATH), 'plan-phase', 'steps', 'plan-post-gates.md'), 'utf8');
+    const hasPhaseDir = gates.includes('gsd_run check ${hook.check.query} "${PHASE_DIR}" "${PHASE_REQ_IDS}"');
     const hasPickArg = workflow.includes('--pick phase_req_ids');
     assert.ok(
       hasGate,
