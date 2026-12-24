@@ -411,7 +411,8 @@ hide. Each rule below names what enforces it. Where nothing does yet, the rule s
    directories. The CLI prints a directory in several spellings (backslashes, JSON-escaped backslashes, and
    forward slashes from the commands that emit POSIX paths), and on Windows `fs.realpathSync` keeps an 8.3
    short name that `fs.realpathSync.native` expands. Mask the directory's own name, and build fixture paths
-   with `fs.realpathSync.native`. *Covered by a test of the mask in `tests/cli-parity.process.test.cjs`; the
+   with `canonicalizePath()` / `createCanonicalTempDir()` from `tests/helpers.cjs` (which wrap
+   `fs.realpathSync.native`). *Covered by a test of the mask in `tests/cli-parity.process.test.cjs`; the
    Windows lanes run only in the merge queue, so a Windows-only mistake here costs a queue ejection.*
 7. **A new synchronous call to an asynchronous command fails loudly.** The commands are
    `asyncHostCommandNames()` in `gsd-tools.cjs`, the capability routers named in a module's `asyncRouters`,
