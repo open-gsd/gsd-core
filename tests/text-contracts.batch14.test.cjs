@@ -72,7 +72,8 @@ describe('plan-phase-coverage-gate (#6814)', () => {
     ['anotherField', replaceOnce('--field requirements', '--field requirements_addressed'), /a field the plan format does not have/],
     ['aRootPlanGlob', replaceOnce('**Step 2: Compare.**', '**Step 2: Compare** each `*-PLAN.md`.'), /must not glob root plan files/],
     ['aMissingSectionEnd', replaceOnce('## 13a. Decision Coverage Gate', '## Decision Coverage Gate'), /closing marker/, HOST],
-    ['droppingTheLoadLine', replaceOnce('steps/requirements-coverage-gate.md', 'steps/gone.md'), /must load the gate/, HOST],
+    ['skippingPastStep13a', replaceOnce('Proceed to step 13a.', 'Proceed to step 14.'), /must go on with step 13a/],
+    ['droppingTheLoadLine',replaceOnce('steps/requirements-coverage-gate.md', 'steps/gone.md'), /must load the gate/, HOST],
   ];
   for (const [name, edit, expected, target] of MUTATIONS) {
     test(`${name} is exactly one finding`, (t) => {

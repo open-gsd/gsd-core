@@ -39,6 +39,8 @@ module.exports = {
       .lacks('requirements_addressed', 'step 13 must not read a field the plan format does not have')
       .lacks(/\bgrep\b/, "step 13 must not grep plan files' raw lines")
       .lacks('*-PLAN.md', 'step 13 must not glob root plan files (the live plan set comes from phase.list-plans)')
-      .has('only if it equals a `PLAN_REQS` line exactly', 'step 2 must count a requirement as covered only on an exact line match');
+      .has('only if it equals a `PLAN_REQS` line exactly', 'step 2 must count a requirement as covered only on an exact line match')
+      // #7290: step 14 would skip 13a-13e (decision coverage, STATE.md, ROADMAP, commit, post-planning gates).
+      .has('→ Proceed to step 13a.', 'a fully covered phase must go on with step 13a');
   },
 };

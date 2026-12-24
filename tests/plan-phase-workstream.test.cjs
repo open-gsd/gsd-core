@@ -139,7 +139,7 @@ const STUB = `gsd_run() {
 const BOUND = { PHASE: '1', MVP_MODE: 'true', padded_phase: '01' };
 
 /** Run one fence with `gsd_run` stubbed; returns the argv of each phase-scoped call it made. */
-function record(source, args, interpreter) {
+function record(source, args, interpreter, keep = ARGV_RE) {
   const dir = createTempDir('gsd-7290-');
   try {
     const log = path.join(dir, 'argv.log');
@@ -148,7 +148,7 @@ function record(source, args, interpreter) {
     return splitLines(text).filter(Boolean)
       .map((line) => line.split('\x1f').slice(0, -1))
       .map((argv) => (argv[0] === 'query' ? argv.slice(1) : argv))
-      .filter((argv) => ARGV_RE.test(argv.join(' ')));
+      .filter((argv) => keep.test(argv.join(' ')));
   } finally {
     cleanup(dir);
   }
@@ -269,8 +269,8 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       'check ui-plan-gate 1 --raw',
       'check verify-command-paths 1 --raw',
       'check verify-failure-directions 1 --raw',
-      'find-phase ',
-      'find-phase ',
+      'find-phase 1',
+      'find-phase 1',
       'find-phase 1 --pick plan_count',
       'init.plan-phase 1',
       'init.plan-phase 1 --pick expected_phase_dir',
@@ -281,13 +281,24 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       'phase.list-plans 1',
       'phase.mvp-mode 1 --pick active',
       'phases.list --type summaries --pick count',
-      'roadmap.annotate-dependencies ',
+      'roadmap.annotate-dependencies 1',
       'roadmap.get-phase 1',
       'roadmap.get-phase 1 --pick phase_name',
       'roadmap.get-phase 1 --pick section',
       'state.planned-phase --phase 1 --name 1 --plans 1',
       'verify context-drift 1',
     ]);
+  });
+
+  test('a dispatched ref.command gets the workstream', () => {
+    const text = fs.readFileSync(path.join(WORKFLOWS, 'plan-phase/steps/plan-pre-dispatch.md'), 'utf-8');
+    const hit = fences(text).filter((f) => f.lines.some((l) => l.includes('gsd_run ${ref.command}')));
+    assert.equal(hit.length, 1);
+    // The model fills in the validated command; the phase number comes from the phase-value block.
+    const source = ['PHASE_NUMBER=1', ...hit[0].lines].join('\n').replace('${ref.command}', 'stubfam stubsub');
+    const run = (args) => record(source, args, undefined, /^stubfam /);
+    assert.deepEqual(run('1 --ws foo'), [['stubfam', 'stubsub', '--phase', '1', '--raw', '--ws=foo']]);
+    assert.deepEqual(run('1'), [['stubfam', 'stubsub', '--phase', '1', '--raw']]);
   });
 
   test('every documented spelling of --ws selects foo', () => {
