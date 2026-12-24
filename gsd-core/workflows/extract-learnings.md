@@ -209,7 +209,9 @@ The planner reads it on the next `/gsd:plan-phase`, so estimates improve for THI
 over time.
 
 Report the returned `factor`, `sample_count`, and `confidence` in the summary output.
-`applied: false` means fewer than 3 phases carry both an estimate and actuals — that is
+Only actuals marked `basis: touched` are paired: older ones cover the diff alone and are
+skipped, so the factor starts again at 1 until three marked plans exist.
+`applied: false` means fewer than 3 plans carry both an estimate and marked actuals — that is
 expected early and is not an error. The verb rebuilds from scratch each run, so it is safe
 to re-run and never accumulates duplicates.
 

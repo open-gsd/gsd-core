@@ -297,6 +297,9 @@ export function collectCalibrationSamples(ctx: ProjectContext): estimation.Calib
       const estimate = estimation.parseEstimate(readBlock(plan, 'estimate'));
       const actuals = estimation.parseActuals(readBlock(summary, 'actuals'));
       if (estimate === null || actuals === null) continue;
+      // #7268: unmarked actuals cover the diff alone, so their ratio to an estimate that also counts
+      // the files read and the verification output pins the factor low.
+      if (actuals.basis !== estimation.ACTUALS_BASIS_TOUCHED) continue;
 
       // Measure against the RAW projection — see PhaseEstimate.rawTokens for why
       // measuring against the calibrated figure makes the loop self-defeating.
