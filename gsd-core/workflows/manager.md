@@ -142,10 +142,12 @@ If `all_complete` is true:
 ```
 ### MILESTONE COMPLETE
 
-All {phase_count} phases verified complete. Ready for final steps:
+All {phase_count} phases complete. Ready for final steps:
   → /gsd:verify-work — run acceptance testing
   → /gsd:complete-milestone — archive and wrap up
 ```
+
+If any phase's `verification_status` is `skipped`, add under the first line: `Verification skipped (workflow.verifier: false): phases {their numbers}`
 
 **Text mode (`workflow.text_mode: true` in config or `--text` flag):** Set `TEXT_MODE=true` if `--text` is present in `$ARGUMENTS` OR `text_mode` from init JSON is `true`. When TEXT_MODE is active, replace every `AskUserQuestion` call with a plain-text numbered list and ask the user to type their choice number. This is required for non-Claude runtimes (OpenAI Codex, Antigravity, etc.) where `AskUserQuestion` is not available.
 Ask user via AskUserQuestion:

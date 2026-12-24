@@ -62,7 +62,7 @@ import { parseMarkdownTable } from './markdown-table.cjs';
 import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
 
 const { output, error } = io;
-const { extractPhaseToken, normalizePhaseName, scopeToPhase } = phaseId;
+const { extractPhaseToken, normalizePhaseName, phaseArtifactTokenSpan, scopeToPhase } = phaseId;
 const { extractFrontmatter, FRONTMATTER_UNPARSEABLE } = frontmatterMod;
 const { normalizeLineEndings, countMatchedSummaries } = coreUtilsMod;
 const { isSummaryFileHalted } = planDependencyGraphMod;
@@ -1594,6 +1594,8 @@ interface RouteResultContext {
    * route from VERIFIER_OFF_REPORT_ROUTES instead of VERIFICATION_ROUTES, with this `remedy`.
    */
   verifierOffRemedy?: ReportRemedy;
+  /** #6943: the verifier is off and these summaries of live plans are halted: route from `haltedNextAction`. */
+  haltedSummaries?: string[];
 }
 
 /**
@@ -1641,23 +1643,33 @@ const VERIFIER_OFF_REPORT_ROUTES: Readonly<Partial<Record<VerificationStatus, Re
   }),
 });
 
-/** At most this many uncovered artifact names are spelled out in `next_action`; the rest are counted. */
-const STALE_NAMED_ARTIFACT_LIMIT = 5;
+/** At most this many artifact names are spelled out in `next_action`; the rest are counted. */
+const NAMED_ARTIFACT_LIMIT = 5;
+
+function nameArtifacts(items: string[]): string {
+  const shown = items.slice(0, NAMED_ARTIFACT_LIMIT).map((a) => io.formatDiagnosticToken(a));
+  const more = items.length - shown.length;
+  return `${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
+/**
+ * #6943: with the verifier off, a phase with a halted plan routes nowhere: execute-phase would run the gates again and
+ * `record-gates` would refuse again (`plan_halted`). Only the ways out are named.
+ */
+function haltedNextAction(summaries: string[]): string {
+  return `A plan is halted (status: halted in ${nameArtifacts(summaries)}) and workflow.verifier is false, so nothing checks the unfinished work and running the gates again does not help. `
+    + 'Finish the plan and update its SUMMARY.md, or supersede the plan, and then run execute-phase; or set workflow.verifier to true and run execute-phase to verify the phase as it is.';
+}
 
 function staleNextAction(detail: StaleDetail): string {
-  const name = (items: string[]): string => {
-    const shown = items.slice(0, STALE_NAMED_ARTIFACT_LIMIT).map((a) => io.formatDiagnosticToken(a));
-    const more = items.length - shown.length;
-    return `${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
-  };
   const reasons: string[] = [];
   if (detail.moved.length > 0) {
-    reasons.push(`covered source files changed after the verifier last ran: ${name(detail.moved)}`);
+    reasons.push(`covered source files changed after the verifier last ran: ${nameArtifacts(detail.moved)}`);
   } else if (detail.digestMoved) {
     reasons.push('covered source files changed after the verifier last ran');
   }
   if (detail.uncovered.length > 0) {
-    reasons.push(`the report never covered ${name(detail.uncovered)} (a current phase plan or summary it did not declare in covered_files)`);
+    reasons.push(`the report never covered ${nameArtifacts(detail.uncovered)} (a current phase plan or summary it did not declare in covered_files)`);
   }
   const tail = detail.digestMoved ? '' : '; no covered file changed';
   return `Verification is stale — ${reasons.join(', and ')}${tail}. ${STALE_REMEDY}`;
@@ -1671,7 +1683,9 @@ function staleNextAction(detail: StaleDetail): string {
  */
 function routeResult(status: VerificationStatus, ctx: RouteResultContext): VerificationStatusResult {
   const offEntry = ctx.verifierOffRemedy ? VERIFIER_OFF_REPORT_ROUTES[status] : undefined;
-  const entry = offEntry ?? VERIFICATION_ROUTES[status];
+  const entry: Readonly<VerificationRoute> = ctx.haltedSummaries
+    ? { next_action: haltedNextAction(ctx.haltedSummaries), command: '', tail: '' }
+    : offEntry ?? VERIFICATION_ROUTES[status];
   const detail = status === VERIFICATION_STATUS.STALE && ctx.staleDetail
     && (ctx.staleDetail.uncovered.length > 0 || ctx.staleDetail.moved.length > 0)
     ? ctx.staleDetail
@@ -1682,6 +1696,7 @@ function routeResult(status: VerificationStatus, ctx: RouteResultContext): Verif
     next_command: projectNextCommand(entry.command, ctx.runtime, `${ctx.phaseArg}${entry.tail}`),
     route: entry.command,
     ...(offEntry ? { remedy: ctx.verifierOffRemedy } : {}),
+    ...(ctx.haltedSummaries ? { halted_summaries: ctx.haltedSummaries } : {}),
     ...(ctx.message !== undefined ? { message: ctx.message } : {}),
     ...(detail && detail.uncovered.length > 0 ? { uncovered_artifacts: detail.uncovered } : {}),
     ...(detail && detail.moved.length > 0 ? { moved_files: detail.moved } : {}),
@@ -2279,14 +2294,15 @@ function verifierTurnedOff(phaseDir: string, ctx: ProjectContext): boolean {
 }
 
 /**
- * Whether a live plan of the phase is halted (its SUMMARY says `status: halted`). A halted summary counts as summarized,
- * so with no verifier to look at the unfinished work, nothing else would keep the phase from reading `skipped`. A
- * superseded plan's summary and one that belongs to no plan do not count.
+ * The summaries of live plans that say `status: halted`, phase-relative and sorted. A halted summary counts as
+ * summarized, so with no verifier to look at the unfinished work, nothing else would keep the phase from reading
+ * `skipped`. A superseded plan's summary and one that belongs to no plan do not count.
  */
-function hasHaltedPlan(phaseDir: string): boolean {
+function haltedPlanSummaries(phaseDir: string): string[] {
   const scan = scanPhasePlans(phaseDir);
-  const halted = scan.summaryFiles.filter((file) => isSummaryFileHalted(path.join(phaseDir, file)));
-  return countMatchedSummaries(scan.planFiles, halted) > 0;
+  return scan.summaryFiles
+    .filter((file) => isSummaryFileHalted(path.join(phaseDir, file)) && countMatchedSummaries(scan.planFiles, [file]) > 0)
+    .map(toPosix).sort();
 }
 
 /**
@@ -2326,26 +2342,39 @@ function readGatesRecordBytes(file: string): Buffer | null {
 }
 
 /**
+ * A plan or summary's name as the digest takes it: without the phase's own number, which `phase remove` rewrites in
+ * the directory's name and in the files directly in it when an earlier phase goes. A file in `plans/` keeps its whole
+ * name, as the renumbering leaves it alone. `bracket` only adds the `{CODE}.{MM}-` directory reading: any other name is
+ * read as without a convention, so the digest needs no config.
+ */
+function phaseFreeName(rel: string, phaseDirName: string): string {
+  const span = rel.includes('/') ? null : phaseArtifactTokenSpan(rel, phaseDirName, 'bracket');
+  return span === null ? rel : rel.slice(span.end);
+}
+
+/**
  * The phase's plan set as the gates saw it: every plan and summary file on
- * disk (superseded ones included), by phase-relative name and content (CRLF
+ * disk (superseded ones included), by name (`phaseFreeName`) and content (CRLF
  * folded to LF, so a checkout's line endings do not move it). A new plan, a
- * new or rewritten summary, or a renamed file moves the digest. null when the
- * scan is incomplete or a file cannot be read, which fails closed.
+ * new or rewritten summary, or a renamed file moves the digest; a renumbered
+ * phase does not. null when the scan is incomplete or a file cannot be read,
+ * which fails closed.
  */
 function planSetDigest(phaseDir: string): string | null {
   const scan = scanPhasePlans(phaseDir);
   if (scan.scope !== SCOPE.COMPLETE) return null;
-  const files = [...new Set([...scan.allPlanFiles, ...scan.summaryFiles].map(toPosix))].sort();
-  const aggregate = crypto.createHash('sha256');
+  const files = [...new Set([...scan.allPlanFiles, ...scan.summaryFiles].map(toPosix))];
+  const phaseDirName = path.basename(phaseDir);
   try {
-    for (const rel of files) {
+    const entries = files.map((rel) => {
       const text = fs.readFileSync(path.join(phaseDir, rel), 'utf-8').replace(/\r\n/g, '\n');
-      aggregate.update(`${rel}\n${crypto.createHash('sha256').update(text, 'utf-8').digest('hex')}\n`);
-    }
+      return `${phaseFreeName(rel, phaseDirName)}\n${crypto.createHash('sha256').update(text, 'utf-8').digest('hex')}\n`;
+    });
+    // Sorted as digested: the order of the names on disk can change with the phase's number.
+    return `sha256:${crypto.createHash('sha256').update(entries.sort().join(''), 'utf-8').digest('hex')}`;
   } catch {
     return null;
   }
-  return `sha256:${aggregate.digest('hex')}`;
 }
 
 /** Test seams for the window between a check and its use (Codex on #7070). Not for production callers. */
@@ -2403,6 +2432,8 @@ interface VerificationStatusResult {
    * (`stale`, status-less `missing`, `unparseable`, `gaps_found`): how to unblock it.
    */
   remedy?: ReportRemedy;
+  /** #6943: on a `missing` result with the verifier off, the halted summaries (phase-relative) that keep the phase from `skipped`. */
+  halted_summaries?: string[];
   /** #5118: the usage-error message on `phase_dir_not_found` (names the path it looked at). */
   message?: string;
   /**
@@ -2597,8 +2628,10 @@ function readVerificationStatus(
     // An unlisted directory is not scanned either: a caller's fs seam may refuse it (planning inspect, #6746).
     if (located.unlisted) return route(VERIFICATION_STATUS.MISSING);
     if (located.noReport !== true) return reportRoute(VERIFICATION_STATUS.MISSING, located.filePath);
-    const skipped = verifierTurnedOff(phaseDir, opts.ctx) && !hasHaltedPlan(phaseDir) && gatesRecordedForPlanSet(phaseDir, opts.ctx);
-    return route(skipped ? VERIFICATION_STATUS.SKIPPED : VERIFICATION_STATUS.MISSING);
+    if (!verifierTurnedOff(phaseDir, opts.ctx)) return route(VERIFICATION_STATUS.MISSING);
+    const haltedSummaries = haltedPlanSummaries(phaseDir);
+    if (haltedSummaries.length > 0) return route(VERIFICATION_STATUS.MISSING, { haltedSummaries });
+    return route(gatesRecordedForPlanSet(phaseDir, opts.ctx) ? VERIFICATION_STATUS.SKIPPED : VERIFICATION_STATUS.MISSING);
   }
   if (located.kind === 'unparseable') return reportRoute(VERIFICATION_STATUS.UNPARSEABLE, located.filePath);
   const { status: reportStatus, fm } = located;
@@ -2986,7 +3019,7 @@ function recordGatesForPhase(phaseDir: string, ctx: ProjectContext, seams?: Gate
   if (!(located.kind === 'missing' && located.noReport === true)) return refuse(GATES_REFUSAL.REPORT_EXISTS);
   if (!workflowVerifierOff(ctx, phaseDir)) return refuse(GATES_REFUSAL.VERIFIER_ON);
   if (!verifierTurnedOff(phaseDir, ctx)) return refuse(GATES_REFUSAL.PLANS_NOT_SUMMARIZED);
-  if (hasHaltedPlan(phaseDir)) return refuse(GATES_REFUSAL.PLAN_HALTED);
+  if (haltedPlanSummaries(phaseDir).length > 0) return refuse(GATES_REFUSAL.PLAN_HALTED);
   const digest = planSetDigest(validated.real);
   if (digest === null) return refuse(GATES_REFUSAL.PLAN_SET_UNREADABLE);
   const file = path.join(validated.real, GATES_RECORD_FILE);
@@ -3041,7 +3074,7 @@ const ALL_SUMMARIZED_DECISION = Object.freeze({
   UPDATE_ROADMAP: 'update-roadmap',
   /** Verified (or skipped, #6943) and marked complete: nothing to do. */
   EXIT_UNCHANGED: 'exit-unchanged',
-  /** Any other route (gaps_found, human_needed, unparseable, phase_dir_not_found): present the owner's route. */
+  /** Any other route (gaps_found, human_needed, unparseable, phase_dir_not_found, or a halted plan with the verifier off): present the owner's route. */
   PRESENT_ROUTE: 'present-route',
 } as const);
 

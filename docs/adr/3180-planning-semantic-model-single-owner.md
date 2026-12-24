@@ -1409,7 +1409,8 @@ user chose explicitly.
   verifier (security, code review, close-parent, regression). With the verifier off, the shared verify
   step runs `verification record-gates` where it would dispatch the verifier, which it reaches only when no
   gate halted. That writes `GATES.json` in the phase directory: the digest of every plan and summary file
-  there, by name and content (CRLF read as LF). The owner reads `skipped` only while the digest matches;
+  there, by name and content (CRLF read as LF). A name counts without the phase's own number, which `phase
+  remove` rewrites when it renumbers the phases after the removed one. The owner reads `skipped` only while the digest matches;
   otherwise `missing`, whose route reruns the gates. So a gate that halted leaves no record, and a new plan,
   a new or re-executed summary, or a renamed file moves the digest. A change to covered source, which makes
   a fingerprinted report stale, does not: the record speaks for the plan set, not for the source. The record is not a report: it carries no status, no agent writes it (the
@@ -1433,7 +1434,9 @@ user chose explicitly.
   looks at the unfinished work. With the verifier off, `record-gates` answers `plan_halted` and writes nothing,
   and the owner reads `missing` even when a record matches. Only the summary of a live plan counts: one of a
   superseded plan, or of no plan, does not. The accepted cost: a spike halted on purpose cannot complete while
-  the verifier is off. The ways out are to finish or supersede the plan, or to turn the verifier on.
+  the verifier is off. The ways out are to finish or supersede the plan, or to turn the verifier on. The
+  result has no command (`route: ""`), because rerunning the gates would only be refused again; `next_action`
+  names the ways out and `halted_summaries` the files.
 - **Why not reuse `missing` or `passed`.** `missing` is a verdict nobody produced; `skipped` is a verdict
   the user chose not to produce. Folding it into `passed` would let every "verified" surface claim a check
   that never ran. A distinct status lets each consumer decide, and lets the user see it.

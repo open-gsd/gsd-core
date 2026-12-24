@@ -31,15 +31,17 @@ PHASE_DIR="${PROJECT_ROOT}/${PHASE_REL}"
 # Find every prior phase in the current milestone that has been through the gates: its own report, as the verification
 # owner resolves it (never a nested file or another phase's stray), or the GATES.json a phase completed with the
 # verifier off has instead (#6943). init's has-prior-phases check applies the same rule. Entries are NUL-separated so a
-# newline in a directory name cannot split it, and `|| :` keeps the last entry's status from deciding this block's
-# exit status, which only the lookups above may fail.
+# newline in a directory name cannot split it. The owner exits 0 for a phase without a report, so a lookup that fails (or a
+# directory that cannot be listed) stops the block: that phase may have tests to guard.
 PRIOR_VERIFICATIONS=$(find -H "${PLANNING_ROOT}/phases" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | while IFS= read -rd '' _d; do
   if [ ! -d "$_d" ] || [ "$_d" -ef "$PHASE_DIR" ]; then continue; fi
-  _v=$(gsd_run query verification.resolve-file "$_d" --raw </dev/null) || _v=""
+  if [ ! -r "$_d" ] || ! _v=$(gsd_run query verification.resolve-file "$_d" --raw </dev/null); then
+    echo "ERROR: could not look up the verification report of $_d" >&2; exit 1
+  fi
   # Listed under "$_d" by file identity: the owner prints the platform's own separators.
   if [ -n "$_v" ]; then for _f in "$_d"/*VERIFICATION.md; do if [ "$_f" -ef "$_v" ]; then printf '%s\n' "$_f"; fi; done; fi
   if [ -e "$_d/GATES.json" ] || [ -L "$_d/GATES.json" ]; then printf '%s\n' "$_d/GATES.json"; fi
-done || :)
+done) || exit 1
 ```
 
 If this block exits non-zero, HALT: the regression set could not be determined, which is not "no prior phases". Do not proceed to verification.
