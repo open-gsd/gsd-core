@@ -460,18 +460,18 @@ const EXECUTOR_RULES_TAG = 'capability_executor_rules';
 /**
  * Pure: the block a landing site appends to `role`'s prompt, '' when no active contribution targets
  * it, null for a role without a landing site here. Each fragment is labelled with its capability
- * (ADR-857 decision 6). A literal closing tag of either kind inside a fragment is escaped so it
- * cannot end a block early.
+ * (ADR-857 decision 6). A literal opening or closing tag of either kind inside a fragment is
+ * escaped, so it cannot end a block early or imitate another capability's label.
  */
 function renderRoleRules(activeHooks: readonly ActiveHook[], role: string): string | null {
   if (role !== 'executor') return null;
   const tag = EXECUTOR_RULES_TAG;
-  const closing = new RegExp(`<(\\s*/\\s*(?:${tag}|contribution))`, 'gi');
+  const boundary = new RegExp(`<(\\s*(?:/\\s*)?(?:${tag}|contribution))`, 'gi');
   const fragments: string[] = [];
   for (const hook of activeHooks) {
     const inline: unknown = hook.fragment?.inline;
     if (hook.kind !== 'contribution' || hook.into !== role || typeof inline !== 'string' || inline === '') continue;
-    fragments.push(`<contribution from="${hook.capId}">\n${inline.replace(closing, '<\\$1')}\n</contribution>`);
+    fragments.push(`<contribution from="${hook.capId}">\n${inline.replace(boundary, '<\\$1')}\n</contribution>`);
   }
   return fragments.length === 0 ? '' : `<${tag}>\n${fragments.join('\n\n')}\n</${tag}>`;
 }
@@ -729,6 +729,11 @@ function cmdLoopRenderHooks(
   const activeCapId = typeof options['activeCap'] === 'string' ? options['activeCap'] : undefined;
   if (activeCapId !== undefined && activeCapId === '') {
     coreError('--active-cap requires a <capId> value (e.g. --active-cap tdd)');
+    return;
+  }
+  // --active-cap prints a verdict and returns before the role block: refuse, never drop --into.
+  if (activeCapId !== undefined && options['into'] !== undefined) {
+    coreError('--into cannot be combined with --active-cap');
     return;
   }
 
