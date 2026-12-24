@@ -1497,14 +1497,6 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     };
   }
 
-  // One `git worktree list` snapshot, reused below to match manifest entries to registered worktrees.
-  let listResult: WorktreeListResult;
-  try {
-    listResult = readWorktreeList(plan.repoRoot, { execGit });
-  } catch {
-    listResult = { ok: false, reason: 'git_list_failed', porcelain: '', entries: [] };
-  }
-
   const results: WaveCleanupEntryResult[] = [];
   const pending: CleanupManifestEntry[] = [];
   const allWarnings: WaveCleanupWarning[] = [];
@@ -1543,9 +1535,12 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   // worktree of a wave and block the rest as `branch_mismatch` — worse than the bug
   // this PR fixes, since a wave of parallel executors is the normal case.
   //
-  // Reuse the initial worktree list, refreshing only if the initial read failed.
-  // The snapshot precedes any teardown that prunes.
-  let worktreeListSnapshot: WorktreeListResult | null = listResult.ok ? listResult : null;
+  // Captured LAZILY, on the first entry that actually needs identity, and reused for
+  // the rest of the wave. Laziness is what keeps the read off the happy path — a wave
+  // whose worktrees are all present never spends the subprocess — and it is still
+  // early enough to be a true pre-prune snapshot, because every teardown that prunes
+  // consults this predicate first.
+  let worktreeListSnapshot: WorktreeListResult | null = null;
   const snapshotWorktreeList = (): WorktreeListResult => {
     if (!worktreeListSnapshot) {
       try {

@@ -5,6 +5,7 @@
 
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
@@ -222,7 +223,8 @@ describe('#7147 an executor prompt above the argument limit', () => {
     const manifest = path.join(project, 'gsd-worktree-wave-aBc123.json');
     fs.writeFileSync(manifest, '{"worktrees":[]}');
     fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
-    promptFile(prompt, path.join('.claude', 'gsd-executor-prompt-gsd-worktree-wave-aBc123-7-3-aaaaaa'));
+    const promptWave = crypto.createHash('sha256').update(manifest).digest('hex');
+    promptFile(prompt, path.join('.claude', `gsd-executor-prompt-${promptWave}-7-3-aaaaaa`));
     const copy = path.join(project, 'step-stdin-copy');
     const script = path.join(project, 'step.sh');
     fs.writeFileSync(script, [
