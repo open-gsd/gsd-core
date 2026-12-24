@@ -8623,6 +8623,14 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       });
     }
 
+    for (const [name, above] of [['alone', []], ['below a versions table', versionsTable]]) {
+      test(`phase complete reports the missing row of a table with no Plans column, ${name}`, () => {
+        const other = ['| Phase | Status | Completed |', '|---|---|---|', '| 2. P2 | Planned | - |', ''];
+        writeProject(tmpDir, { roadmap: underProgress(false, above, other) }, { completeFirst: true });
+        assert.match(run('phase complete 3').warnings.join('\n'), /has no row for phase 3 and has no `Plans Complete`/);
+      });
+    }
+
     test('update-plan-progress writes the real row when the fenced row names another phase', () => {
       const roadmap = underProgress(true, fenced(statusOnly('| 9. Ex | Complete |')), realTable);
       assert.match(write(roadmap, 'roadmap update-plan-progress 3'), COMPLETED);
