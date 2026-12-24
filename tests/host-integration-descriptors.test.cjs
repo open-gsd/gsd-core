@@ -537,6 +537,33 @@ describe('#6119: dispatch.backgroundSurvivesHeadless gates the flatten verdict',
     assert.strictEqual(shouldFlattenDispatch({ ...CAN_BACKGROUND, backgroundDispatch: false, backgroundSurvivesHeadless: true }), true);
   });
 
+  // Negotiation rebuilds the dispatch struct field by field. If it dropped this field, the
+  // negotiated struct would read as absent and a host that must flatten would background.
+  test('the negotiated dispatch gives the same verdict as the declared one', () => {
+    // The claude descriptor with the nesting rows corrected as #6007 plans.
+    const claude = structuredClone(registry.runtimes.claude.runtime.hostIntegration);
+    Object.assign(claude.dispatch, { backgroundDispatch: true, maxDepth: 3 });
+    const negotiatedFor = (value) => {
+      const axes = structuredClone(claude);
+      if (value === undefined) delete axes.dispatch.backgroundSurvivesHeadless;
+      else axes.dispatch.backgroundSurvivesHeadless = value;
+      return negotiateHostCapabilities(axes).effective.dispatch;
+    };
+
+    assert.strictEqual(shouldFlattenDispatch(negotiateHostCapabilities(claude).effective.dispatch), true);
+    for (const value of [false, 'undocumented', ...MALFORMED_SURVIVAL_VALUES]) {
+      const negotiated = negotiatedFor(value);
+      assert.strictEqual(negotiated.backgroundSurvivesHeadless, false, 'must degrade ' + JSON.stringify(value));
+      assert.strictEqual(shouldFlattenDispatch(negotiated), true, 'must flatten on ' + JSON.stringify(value));
+    }
+    assert.strictEqual(negotiatedFor(true).backgroundSurvivesHeadless, true);
+    assert.strictEqual(shouldFlattenDispatch(negotiatedFor(true)), false);
+
+    // Counter-case: an undeclared field stays absent, so the other axes still decide.
+    assert.strictEqual(Object.hasOwn(negotiatedFor(undefined), 'backgroundSurvivesHeadless'), false);
+    assert.strictEqual(shouldFlattenDispatch(negotiatedFor(undefined)), false);
+  });
+
   test('claude declares backgroundSurvivesHeadless: false (the documented -p background-wait ceiling)', () => {
     const dispatch = registry.runtimes.claude.runtime.hostIntegration.dispatch;
     assert.strictEqual(dispatch.backgroundSurvivesHeadless, false);
