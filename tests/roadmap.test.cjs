@@ -8988,6 +8988,9 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
     const realSection = ['### Phase 3: P3', '**Goal**: g', '', '- [ ] 03-01-PLAN.md', ''];
     const copy = ['  ```text', '### Phase 3: P3', '- [ ] 03-01-PLAN.md', '```', ''];
     const [s, t, e, f] = [stray('```'), stray('~~~'), shown('```'), shown('~~~')];
+    const long = ['````markdown', 'x', '````', ''];
+    // The stray pairs with the inner line of this example, so its closer opens a block that is never closed.
+    const unclosedInner = [s, ['````markdown', '```', '````', ''], t];
     for (const command of ['roadmap update-plan-progress 3', 'phase complete 3']) {
       for (const [name, parts, eols = ['\n']] of [
         ['one stray fence before an example', [s, e, realSection], ['\n', '\r\n']],
@@ -8998,6 +9001,7 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         ['tilde and then backtick strays', [t, f, realSection, s]],
         ['a stray fence and an indented block around a copy of the section', [s, e, copy, realSection]],
         ['a backtick and a tilde stray before an example', [s, t, e, realSection]],
+        ['a fenced block that opens in one example and closes in the next', [s, long, s, long, realSection]],
       ]) {
         for (const eol of eols) {
           test(`${command} ticks the plan row of the phase section with ${name} (${eol === '\n' ? 'LF' : 'CRLF'})`, () => {
@@ -9011,6 +9015,12 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         }
       }
     }
+
+    test('update-plan-progress ticks the row after an example that leaves an inner block unclosed', () => {
+      const roadmap = build([...unclosedInner, realSection].flat());
+      const { after } = outcome(roadmap, 'roadmap update-plan-progress 3');
+      assert.equal(after, roadmap.replace('- [ ] 03-01', '- [x] 03-01'));
+    });
 
     test('property: taking the examples out leaves the other fenced blocks as they pair in the original', () => {
       const fc = require('./helpers/fast-check-setup.cjs');
@@ -9037,14 +9047,6 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         };
         const inExample = (at) => exampleRanges(content).some(({ start, end }) => at >= start && at < end);
         const outside = (open, close) => !inExample(open) && (close === undefined || !inExample(close));
-        // Not claimed: a block that opens in an example and is unclosed, or closes in another example. It has no end
-        // outside an example to replace, so the lines it held outside them are read as fences again.
-        const sameExample = (open, close) => exampleRanges(content).some(({ start, end }) => [open, close].every((at) => at >= start && at < end));
-        const lineStarts = content.split('\n').map((_, i, all) => all.slice(0, i).reduce((n, line) => n + line.length + 1, 0));
-        fc.pre(scanFencedBlocks(content.split('\n')).every(({ openLineIdx, closeLineIdx }) => {
-          const [open, close] = [lineStarts[openLineIdx], lineStarts[closeLineIdx]];
-          return !inExample(open) || (close !== undefined && (!inExample(close) || sameExample(open, close)));
-        }));
         assert.deepEqual(blocksOf(scoped, () => true), blocksOf(content, outside), content);
       }));
     });
