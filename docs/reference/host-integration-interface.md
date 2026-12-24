@@ -48,12 +48,14 @@ the CLI query layer (`gsd-tools query dispatch-capacity`), never inside this
 pure negotiation module, and takes precedence over the descriptor value, which
 in turn takes precedence over the `1` fallback.
 
-`dispatch.backgroundSurvivesHeadless` (`true` \| `false` \| `undocumented`, added #6119) is
-optional and is not negotiated. `shouldFlattenDispatch` reads it from the declared descriptor:
-any present value other than `true` returns `true` (inline) in every session, because GSD reads no
-signal, for any host, that says whether the session is a one-shot run. An absent value leaves the
-verdict to the other fields. Pass the declared `dispatch`, not `effective.dispatch`: negotiation
-does not carry this field, so the negotiated struct reads as absent.
+`dispatch.backgroundSurvivesHeadless` (`true` \| `false` \| `undocumented`,
+added #6119) is optional. Negotiation keeps `true`, turns any other declared
+value into `false`, and leaves an undeclared field absent, so the field has the
+same effect in the declared `dispatch` and in `effective.dispatch`. In
+`shouldFlattenDispatch`, any present value other than `true` returns `true`
+(inline) in every session, because GSD reads no signal, for any host, that says
+whether the session is a one-shot run. An absent value leaves the verdict to the
+other fields.
 
 ## Classification + negotiation
 

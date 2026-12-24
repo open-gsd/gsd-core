@@ -456,10 +456,12 @@ Recorded as a dated section, since ADRs here are append-only. It refines the qui
 non-interactive) run. It is a sub-field for the same reason `isolation` and `maxConcurrency` are:
 only the fan-out decision reads it.
 
-- **Consumer.** `shouldFlattenDispatch` reads it from the declared descriptor, after the
-  background, nesting and depth gates. Any present value other than `true` returns `true` (inline),
-  because GSD reads no signal, for any host, that tells a one-shot run from an interactive one. It
-  is not negotiated, so `negotiateHostCapabilities` and `SAFE_DEFAULTS` are unchanged.
+- **Consumer.** `shouldFlattenDispatch` reads it after the background, nesting and depth gates.
+  Any present value other than `true` returns `true` (inline), because GSD reads no signal, for
+  any host, that tells a one-shot run from an interactive one.
+- **Negotiation.** `negotiateHostCapabilities` keeps `true`, turns any other declared value into
+  `false`, and leaves an undeclared field absent, so the field has the same effect in the declared
+  and the negotiated struct. `SAFE_DEFAULTS` is unchanged.
 - **Absent is not a claim.** Unlike the other dispatch sub-fields, an absent value is not
   fail-closed: it leaves the verdict to the other sub-fields. Only a descriptor that predates the
   field may omit it; a new one writes `undocumented` when the docs do not say. Making absence flatten
