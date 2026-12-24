@@ -856,7 +856,7 @@ test('#3602: spawn coverage detection is CRLF-safe', () => {
 
 test('#5328: the planner template and the segmented executor spawn pass the resolved model', () => {
   const read = (rel) => fs.readFileSync(path.join(ROOT, 'gsd-core', rel), 'utf8');
-  const spawns = read('templates/planner-subagent-prompt.md').match(/^Task\($[\s\S]*?^\)/gm) ?? [];
+  const spawns = read('templates/planner-subagent-prompt.md').match(/^Task\($[\s\S]{0,500}?^\)/gm) ?? [];
   assert.equal(spawns.length, 2);
   for (const spawn of spawns) assert.ok(passesResolvedModel(spawn, 'planner_model'), spawn);
   const route = read('workflows/execute-plan.md').split(/\r?\n/).find((l) => l.includes('Subagent route:')) ?? '';
