@@ -644,3 +644,43 @@ describe('#4748 — phase-argument-parsing.md\'s legacy normalizer pads a letter
     assert.equal(r.stdout, 'AUTH-101');
   });
 });
+
+describe('#7421 — execute-plan.md derives PHASE and PLAN separately from the plan filename', () => {
+  const text = fs.readFileSync(EXECUTE_PLAN, 'utf8');
+  const lines = splitLines(text);
+  const start = lines.findIndex((l) => l.includes('PLAN_FILE=$(basename "$PLAN_PATH")'));
+  assert.ok(start >= 0, 'the PLAN_FILE assignment is missing from execute-plan.md');
+  const end = lines.findIndex((l) => l.includes('PLAN="${PLAN_ID##*-}"'));
+  assert.ok(end > start, 'the PHASE/PLAN derivation block is missing from execute-plan.md');
+  const block = lines.slice(start, end + 1).join('\n');
+
+  function derive(planPath) {
+    const out = execFileSync('bash', [], {
+      input: `${block}\nprintf '%s\\n%s\\n' "$PHASE" "$PLAN"\n`,
+      encoding: 'utf8',
+      timeout: TIMEOUT,
+      env: { ...process.env, PLAN_PATH: planPath },
+    });
+    const [phase, plan] = out.split('\n');
+    return { phase, plan };
+  }
+
+  for (const [planPath, phase, plan] of [
+    ['/x/.planning/phases/06-alpha/06-01-PLAN.md', '06', '01'],
+    ['/x/.planning/phases/36.14-hotfix/36.14-02-PLAN.md', '36.14', '02'],
+    ['/x/.planning/phases/23.1.2-deep/23.1.2-01-PLAN.md', '23.1.2', '01'],
+    ['/x/.planning/phases/12A-api/12A-03-PLAN.md', '12A', '03'],
+    ['07-api/07-01-PLAN.md', '07', '01'],
+  ]) {
+    test(`${planPath} derives PHASE=${phase} and PLAN=${plan}`, () => {
+      assert.deepEqual(derive(planPath), { phase, plan });
+    });
+  }
+
+  test('a phase directory with its own digit groups does not change the result', () => {
+    assert.deepEqual(derive('/x/.planning/phases/07-2fa-login/07-01-PLAN.md'), {
+      phase: '07',
+      plan: '01',
+    });
+  });
+});
