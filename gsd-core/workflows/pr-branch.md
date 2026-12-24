@@ -446,6 +446,7 @@ condition is explicit and computable so no reading of it is ambiguous:
   strict mode
 - **Transient-only planning commits**: `NON_PLANNING == 0` and `STRUCTURAL == 0` and
   `PLANNING_COUNT > 0` → EXCLUDE (both modes)
+- **Commits with no files**: `NON_PLANNING`, `STRUCTURAL` and `PLANNING_COUNT` are all 0 → EXCLUDE (both modes)
 
 In strict mode this collapses to a single rule: `NON_PLANNING > 0` → INCLUDE, else EXCLUDE.
 
