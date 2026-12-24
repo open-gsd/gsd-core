@@ -3386,6 +3386,15 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
     }
   });
 
+  test('the code-review:post paragraph hands phase, phase dir and workstream to its hooks (#5745)', () => {
+    const line = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8').split(/\r?\n/).find((l) => l.startsWith('**`code-review:post` (#5745).**'));
+    assert.ok(line, 'the dispatch paragraph exists');
+    for (const form of [
+      '`args="${PHASE_NUMBER} --phase-dir ${PHASE_DIR}${GSD_WS:+ ${GSD_WS}}"`',
+      '`gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --phase-dir "${PHASE_DIR}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw`',
+    ]) assert.ok(line.includes(form), form);
+  });
+
   test('block 2 renders code-review:post once per ledger write and never blocks (#5745)', {
     skip: process.platform === 'win32' ? platformSkip('the fence is POSIX bash') : skipUnless('bash'),
   }, (t) => {
