@@ -105,6 +105,9 @@ interface DispatchCapability {
   background: boolean;
   subagentToolkit: SubagentToolkit;
   backgroundDispatch: boolean;
+  // #6119: optional. Absent means the host did not declare it, which is not the same as `false`;
+  // see shouldFlattenDispatch below.
+  backgroundSurvivesHeadless?: boolean;
   isolation: DispatchIsolation;
   // ADR-1239 Phase 1 (#3673): a numeric dispatch sub-field — not an enum axis
   // member (same "numeric dispatch sub-field, excluded from
@@ -453,6 +456,7 @@ function negotiateHostCapabilities(
   let effectiveMaxDepth: number;
   let effectiveIsolation: DispatchIsolation;
   let effectiveMaxConcurrency: number;
+  let effectiveSurvivesHeadless: boolean | undefined;
 
   if (hostDispatch === null) {
     // Host didn't declare dispatch at all — fail-closed to most-restrictive values
@@ -482,6 +486,9 @@ function negotiateHostCapabilities(
     if (hostDispatch.backgroundDispatch === 'undocumented') {
       warnings.push(`dispatch.backgroundDispatch is undocumented — degraded closed`);
     }
+    if (hostDispatch.backgroundSurvivesHeadless === 'undocumented') {
+      warnings.push(`dispatch.backgroundSurvivesHeadless is undocumented — degraded closed`);
+    }
     if (hostDispatch.isolation === 'undocumented') {
       warnings.push(`dispatch.isolation is undocumented — degraded closed (none)`);
     }
@@ -497,6 +504,13 @@ function negotiateHostCapabilities(
     effectiveNested             = (hostDispatch.nested === true) && engineDispatch.nested;
     effectiveBackground         = (hostDispatch.background === true) && engineDispatch.background;
     effectiveBackgroundDispatch = (hostDispatch.backgroundDispatch === true) && engineDispatch.backgroundDispatch;
+
+    // backgroundSurvivesHeadless (#6119): any declared value other than `true` degrades to
+    // `false`. An undeclared one stays absent, so the field has the same effect on
+    // shouldFlattenDispatch in the negotiated struct as in the declared one.
+    if (hostDispatch.backgroundSurvivesHeadless !== undefined) {
+      effectiveSurvivesHeadless = hostDispatch.backgroundSurvivesHeadless === true;
+    }
 
     // subagentToolkit: fail closed to read-only unless explicitly 'full'
     // (an 'undocumented' or 'read-only' value → read-only)
@@ -578,6 +592,7 @@ function negotiateHostCapabilities(
     background:         effectiveBackground,
     subagentToolkit:    effectiveSubagentToolkit,
     backgroundDispatch: effectiveBackgroundDispatch,
+    ...(effectiveSurvivesHeadless === undefined ? {} : { backgroundSurvivesHeadless: effectiveSurvivesHeadless }),
     isolation:          effectiveIsolation,
     maxConcurrency:     effectiveMaxConcurrency,
   };

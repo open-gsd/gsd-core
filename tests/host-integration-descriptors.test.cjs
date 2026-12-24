@@ -559,6 +559,12 @@ describe('#6119: dispatch.backgroundSurvivesHeadless gates the flatten verdict',
     assert.strictEqual(negotiatedFor(true).backgroundSurvivesHeadless, true);
     assert.strictEqual(shouldFlattenDispatch(negotiatedFor(true)), false);
 
+    // The sentinel is reported, like every other undocumented dispatch field.
+    const undocumented = structuredClone(claude);
+    undocumented.dispatch.backgroundSurvivesHeadless = 'undocumented';
+    const { warnings } = negotiateHostCapabilities(undocumented);
+    assert.strictEqual(warnings.filter((w) => w.includes('backgroundSurvivesHeadless')).length, 1);
+
     // Counter-case: an undeclared field stays absent, so the other axes still decide.
     assert.strictEqual(Object.hasOwn(negotiatedFor(undefined), 'backgroundSurvivesHeadless'), false);
     assert.strictEqual(shouldFlattenDispatch(negotiatedFor(undefined)), false);
