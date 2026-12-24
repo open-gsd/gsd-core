@@ -1775,7 +1775,8 @@ const PLAIN_RESERVED = new Set(['!', 'if', 'then', 'else', 'elif', 'fi', 'while'
 // It does not cap a command's total: scanByGrammar refills it before each of its
 // scans, and scanEachWay and findDebuggerCliSpawn set it back after each reading a
 // `${…}` word called for (probeBudgetLent). The reader budget caps the total: the
-// read-ahead's steps are charged to it like any other (spanStep).
+// read-ahead's steps are charged to it like any other (spanStep), except in the plain
+// reading's look for bash's close, which has an allowance of its own (nestedCloseSteps).
 let probeBudget = MAX_COMMAND_LENGTH;
 
 // Iterations of the span readers' loops, summed over the process: the work
