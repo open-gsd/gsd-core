@@ -34,6 +34,10 @@ Bind `PHASE` and `GSD_WS` from the dispatch context. Scan before the agent commi
 When the scan succeeds with an empty issue list, append the fence below to the bootstrap and scan fences and run them together as one Bash invocation. Do not run this commit fence on its own or with unresolved issues.
 
 ```bash
+if [[ -z "${GSD_WS+x}" ]]; then
+  echo "BLOCKED: threat-ID scan needs explicit workstream scope" >&2
+  exit 1
+fi
 if [[ "${THREAT_ID_ISSUES:-}" != '[]' ]]; then
   echo "BLOCKED: phase commit requires a clear threat-ID scan" >&2
   exit 1

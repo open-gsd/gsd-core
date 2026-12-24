@@ -362,7 +362,7 @@ artifact and the command to regenerate it). Then:
 - If `DRIFT.block` is `true` (opt-in `workflow.context_drift_action: block`): **exit the
   plan-phase workflow** rather than continuing. Do not spawn the researcher, the planner, or the
   pattern mapper against a premise the user has not yet reconciled. Point the user at re-running
-  `/gsd:plan-phase {X}` once the named artifacts are regenerated, or at disabling the check with
+  `/gsd:plan-phase {X} ${GSD_WS}` once the named artifacts are regenerated, or at disabling the check with
   `gsd_run query config-set workflow.context_drift_action warn` if the flag was a false positive.
 
 If `stale_artifacts` is empty, continue silently to §5 — nothing to report.
@@ -544,7 +544,7 @@ Read the `activeHooks` array directly from `PLAN_PRE_HOOKS_JSON` / `HOOKS_JSON` 
 
 **AI integration capability:** If the active `ai-integration` step hook is present, `AI_SPEC_PATH` is empty, and the phase goal contains AI keywords (`agent`, `llm`, `rag`, `chatbot`, `embedding`, `langchain`, `llamaindex`, `crewai`, `langgraph`, `openai`, `anthropic`, `vector`, `llm eval`), then:
 - In pipeline / `--auto` mode, invoke the hook's `ref.skill` via `Skill(skill="gsd-${ref.skill}", args="${PHASE} --auto ${GSD_WS}")`.
-- In manual mode, display the existing non-blocking `/gsd:ai-integration-phase {N}` recommendation and let the user continue planning without AI-SPEC or stop to run the capability workflow first.
+- In manual mode, display the existing non-blocking `/gsd:ai-integration-phase {N} ${GSD_WS}` recommendation and let the user continue planning without AI-SPEC or stop to run the capability workflow first.
 
 Run the UI deterministic gate whenever **any** `plan:pre` UI hook is active — including the step-only case (`workflow.ui_safety_gate` off). (`check.query` = `"ui.plan-gate"`, dot-normalized to `ui-plan-gate` per `loop-hook-dispatch.md` § `gate`.)
 
@@ -783,7 +783,7 @@ Display banner:
 
 Planner prompt:
 
-```markdown
+````markdown
 <planning_context>
 **Phase:** {phase_number}
 **Workstream option:** {GSD_WS} (assign `GSD_WS=""` for root)
@@ -983,7 +983,7 @@ Every task MUST include these fields — they are NOT optional:
 </quality_gate>
 <!-- gsd:protected:end -->
 <return_receipt>{receipt}</return_receipt>
-```
+````
 
 **If `CHUNKED_MODE` is `false` (default):** Spawn the planner as a single long-lived Agent:
 
@@ -1029,7 +1029,10 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
-PHASE_NUMBER="{phase_number}"
+IFS= read -rd '' PHASE_NUMBER <<'GSD_PHASE_END' || true
+{phase_number}
+GSD_PHASE_END
+PHASE_NUMBER=${PHASE_NUMBER%$'\n'}
 DISK_PLANS=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" | jq -r '.plan_count_all // 0')
 ```
 
@@ -1037,11 +1040,11 @@ If `DISK_PLANS` is greater than 0, offer (receipt case: Retry first): 1) Accept 
 
 ## 9b. Handle Phase Split Recommendation
 
-When the planner returns `## PHASE SPLIT RECOMMENDED`, the phase's source items exceed the context budget for full-fidelity implementation. Extract the planner's proposed sub-phase groupings and present the user three options via AskUserQuestion: Split into sub-phases (use `/gsd:phase --insert`, then replan each), Proceed anyway (return to planner accepting degraded quality), or Prioritize (AskUserQuestion multiSelect to choose now vs. later, create CONTEXT.md per sub-phase). Full banner text: `gsd-core/workflows/plan-phase/detail/elaboration.md` § 9b.
+When the planner returns `## PHASE SPLIT RECOMMENDED`, the phase's source items exceed the context budget for full-fidelity implementation. Extract the planner's proposed sub-phase groupings and present the user three options via AskUserQuestion: Split into sub-phases (use `/gsd:phase --insert ${GSD_WS}`, then replan each), Proceed anyway (return to planner accepting degraded quality), or Prioritize (AskUserQuestion multiSelect to choose now vs. later, create CONTEXT.md per sub-phase). Full banner text: `gsd-core/workflows/plan-phase/detail/elaboration.md` § 9b.
 
 ## 9c. Handle Source Audit Gaps
 
-When the planner returns `## ⚠ Source Audit: Unplanned Items Found`, items from REQUIREMENTS.md, RESEARCH.md, ROADMAP goal, or CONTEXT.md decisions have no corresponding plan. Present each gap to the user with three options: Add a plan (return to planner, step 8), Split phase (`/gsd:phase --insert`, then replan), or Defer (record in CONTEXT.md `## Deferred Ideas` with developer confirmation, proceed to step 10). Full banner text: `gsd-core/workflows/plan-phase/detail/elaboration.md` § 9c.
+When the planner returns `## ⚠ Source Audit: Unplanned Items Found`, items from REQUIREMENTS.md, RESEARCH.md, ROADMAP goal, or CONTEXT.md decisions have no corresponding plan. Present each gap to the user with three options: Add a plan (return to planner, step 8), Split phase (`/gsd:phase --insert ${GSD_WS}`, then replan), or Defer (record in CONTEXT.md `## Deferred Ideas` with developer confirmation, proceed to step 10). Full banner text: `gsd-core/workflows/plan-phase/detail/elaboration.md` § 9c.
 
 ## 10. Spawn gsd-plan-checker Agent
 
@@ -1058,7 +1061,7 @@ Display banner:
 
 Checker prompt:
 
-```markdown
+````markdown
 <verification_context>
 **Phase:** {phase_number}
 **Workstream option:** {GSD_WS} (assign `GSD_WS=""` for root)
@@ -1122,7 +1125,7 @@ If an actionable finding remains only in REVIEWS.md and would be invisible to /g
 - ## ISSUES FOUND — structured issue list
 </expected_output>
 <return_receipt>{receipt}</return_receipt>
-```
+````
 
 ```
 Agent(
@@ -1160,7 +1163,10 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
-PHASE_NUMBER="{phase_number}"
+IFS= read -rd '' PHASE_NUMBER <<'GSD_PHASE_END' || true
+{phase_number}
+GSD_PHASE_END
+PHASE_NUMBER=${PHASE_NUMBER%$'\n'}
 DISK_PLANS=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" | jq -r '.plan_count_all // 0')
 ```
 
@@ -1338,6 +1344,11 @@ when a discuss-phase decision silently dropped.
 no CONTEXT.md exists for this phase, or its `<decisions>` block is empty.
 
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 GATE_CFG=$(gsd_run query config-get workflow.context_coverage_gate --raw 2>/dev/null || echo "true")
 if [ "$GATE_CFG" != "false" ]; then
   # #2770: CONTEXT_PATH from step-1 init doesn't survive into this Bash block;
@@ -1345,7 +1356,7 @@ if [ "$GATE_CFG" != "false" ]; then
   # empty arg, so an unguarded empty glob would halt a context-less phase).
   CONTEXT_PATH=$(ls "${PHASE_DIR}"/*-CONTEXT.md 2>/dev/null | head -1)
   if [ -n "$CONTEXT_PATH" ]; then
-    GATE_RESULT=$(gsd_run query check.decision-coverage-plan "${PHASE_DIR}" "${CONTEXT_PATH}") && GATE_EXIT=0 || GATE_EXIT=$?
+    GATE_RESULT=$(gsd_run query check.decision-coverage-plan ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_DIR}" "${CONTEXT_PATH}") && GATE_EXIT=0 || GATE_EXIT=$?
     # 69 UNAVAILABLE (#5170) = the gate could not look: surface it and stop.
     [ "$GATE_EXIT" -eq 0 ] || { echo "Decision coverage gate could not run (exit ${GATE_EXIT}): $GATE_RESULT"; exit 1; }
     # BLOCKING: refuse to mark phase planned when a trackable decision is uncovered.
@@ -1438,30 +1449,7 @@ every other registered hook at this point).
 
 **Step and contribution dispatch:** dispatch every `kind == "step"` hook and inject every `kind == "contribution"` fragment per @gsd-core/references/loop-hook-dispatch.md (skip each kind silently when none), before gate evaluation below.
 
-⚠ **Validate `check` before shell use** (third-party manifest input; wherever `${hook.check.query}` appears, write the dot-normalized query, each `.` as `-`, and validate and pass that same value) — `loop-hook-dispatch.md` § `gate`.
-
-**For each active entry where `kind == "gate"`** (process in array order). **Dispatch by check shape** (the registry validates exactly one of `query`/`predicate`/`agentVerdict`):
-
-```bash
-# named-query gate:
-GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_DIR}" "${PHASE_REQ_IDS}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
-```
-OR, for a generic `predicate` gate (ADR-2008 / #2008), inline the predicate as compact JSON (`--phase-dir`/`--phase-number`/`--phase-req-ids` set env `GSD_GATE_PHASE_DIR`/`GSD_GATE_PHASE_NUMBER`/`GSD_GATE_PHASE_REQ_IDS`):
-```bash
-GATE_RESULT=$(gsd_run check predicate --predicate '<hook.check.predicate as JSON>' --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
-```
-(Read the hook's `check` object in-context to pick the branch; a gate with neither is a malformed registry entry — skip with a warning.)
-
-**Step 1 — did the CHECK COMMAND itself succeed?**
-If the check command failed (non-zero `CHECK_EXIT`, empty output, or unparseable JSON):
-- `onError == "halt"` → halt and surface command error.
-- `onError == "skip"` → log a warning and continue to the next hook.
-
-**Step 2 — read `GATE_RESULT.block` (boolean).** Only reached when command succeeded.
-
-- If `hook.blocking == true` and `GATE_RESULT.block == true`: halt. (gap-analysis is always `blocking: false` so this branch is informational only.)
-- If `hook.blocking == false` (advisory): if `GATE_RESULT.block == true` or non-empty `table`/`summary`, output the gap table and continue. Advisory gates never block phase completion.
-- If `hook.blocking == true` and `GATE_RESULT.block == false`: continue silently.
+**For each active entry where `kind == "gate"`** (process in array order): read and execute `gsd-core/workflows/plan-phase/steps/plan-post-gates.md`, which validates and runs the check and routes its result. A check that fails under `onError == "halt"`, or a `blocking` gate that returns `block: true`, stops the workflow.
 
 ## 14. Present Final Status
 
@@ -1504,9 +1492,9 @@ Verification: {Passed | Passed with override | Skipped}
 
 **Also available:**
 - cat {planning_root}/phases/{phase-dir}/*-PLAN.md — review plans
-- /gsd:plan-phase {X} --research — re-research first
-- /gsd:review --phase {X} --all — peer review plans with external AIs
-- /gsd:plan-phase {X} --reviews — replan incorporating review feedback
+- /gsd:plan-phase {X} --research ${GSD_WS} — re-research first
+- /gsd:review --phase {X} --all ${GSD_WS} — peer review plans with external AIs
+- /gsd:plan-phase {X} --reviews ${GSD_WS} — replan incorporating review feedback
 
 ---
 </offer_next>

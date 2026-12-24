@@ -48,6 +48,10 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+IFS= read -rd '' PHASE_NUMBER <<'GSD_PHASE_END' || true
+{phase_number}
+GSD_PHASE_END
+PHASE_NUMBER=${PHASE_NUMBER%$'\n'}
 # shellcheck disable=SC2086 # the validated command is a family and subcommand: splitting it into two words is intended
 gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
@@ -60,16 +64,30 @@ For each remaining active entry where `kind == "gate"`, in array order. ⚠ **Va
 
 ```bash
 # named-query gate (the validated query may be several words; splitting it is intended):
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 # shellcheck disable=SC2086
-GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_DIR}" "${PHASE_REQ_IDS}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
+GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_DIR}" "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 OR, for a `predicate` gate (ADR-2008):
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+IFS= read -rd '' PHASE_NUMBER <<'GSD_PHASE_END' || true
+{phase_number}
+GSD_PHASE_END
+PHASE_NUMBER=${PHASE_NUMBER%$'\n'}
 IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
 <hook.check.predicate as compact one-line JSON>
 GSD_PREDICATE_END
 PREDICATE_JSON=${PREDICATE_JSON%$'\n'}
-GATE_RESULT=$(gsd_run check predicate --predicate "$PREDICATE_JSON" --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw) && CHECK_EXIT=0 || CHECK_EXIT=$?
+GATE_RESULT=$(gsd_run check predicate --predicate "$PREDICATE_JSON" --phase-dir "${PHASE_DIR}" --phase-number "${PHASE_NUMBER}" --phase-req-ids "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
 
 A gate carrying neither — including an `agentVerdict` check, which has no runner at `plan:pre` — cannot be evaluated here: record a warning naming the `capId` and treat it as a check-command failure in step 1, **never** as a silent pass.

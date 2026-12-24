@@ -9,6 +9,7 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 FORCE_REPLAN=false
 if [[ "$GSD_ARGS" =~ (^|[[:space:]])--force([[:space:]]|$) ]]; then
   FORCE_REPLAN=true
@@ -31,7 +32,7 @@ EOF
 Phase ${phase_number} (${phase_name}) is already CLOSED (VERIFICATION status: passed).
 Replanning a closed phase will overwrite plan docs that no longer match the
 shipped code. If you intentionally want to replan over closed work, re-run
-with: /gsd:plan-phase ${phase_number} --force
+with: /gsd:plan-phase ${phase_number} --force ${GSD_WS}
 
 Otherwise, to view what shipped, see: ${verification_path}
 EOF

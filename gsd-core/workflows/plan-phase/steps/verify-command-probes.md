@@ -17,8 +17,12 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
-VERIFY_PATHS=$(gsd_run check verify-command-paths ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --raw) && VERIFY_PATHS_EXIT=0 || VERIFY_PATHS_EXIT=$?
-FAILING_DIRECTIONS=$(gsd_run check verify-failure-directions ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --raw) && FAILING_DIRECTIONS_EXIT=0 || FAILING_DIRECTIONS_EXIT=$?
+IFS= read -rd '' PHASE_NUMBER <<'GSD_PHASE_END' || true
+{phase_number}
+GSD_PHASE_END
+PHASE_NUMBER=${PHASE_NUMBER%$'\n'}
+VERIFY_PATHS=$(gsd_run check verify-command-paths ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --raw) && VERIFY_PATHS_EXIT=0 || VERIFY_PATHS_EXIT=$?
+FAILING_DIRECTIONS=$(gsd_run check verify-failure-directions ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --raw) && FAILING_DIRECTIONS_EXIT=0 || FAILING_DIRECTIONS_EXIT=$?
 ```
 
 Branch on each `*_EXIT` (#5170): `0` — the probe looked; use the JSON. `69` (`UNAVAILABLE`) — the
