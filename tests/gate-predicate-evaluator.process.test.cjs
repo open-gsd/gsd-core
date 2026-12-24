@@ -119,7 +119,7 @@ describe('a consumer that re-parses its argument never runs the phase directory 
       runShellText(spell(refused), { interpreter: 'sh', env, cwd: control });
       assert.equal(marker(control), true, 'positive control: this spelling executes the directory name');
 
-      assert.throws(() => run(spell(refused)), REFUSAL);
+      assert.throws(() => realRunIn(guarded)(spell(refused)), REFUSAL);
       assert.equal(marker(guarded), false);
       assert.equal(realRunIn(guarded)(spell(SUPPORTED)).block, false, 'the supported spelling runs and passes');
       assert.equal(marker(guarded), false);
