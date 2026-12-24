@@ -1231,8 +1231,22 @@ function scanCommentLine(line: string, inComment: boolean): { commentLine: boole
  * closed covers its own line only, so closed fences below it still count.
  */
 export function hiddenLineStarts(text: string): Set<number> {
+  return scanHiddenLines(text, false).hidden;
+}
+
+/**
+ * #7265: the comment lines of `text` alone, by the same pass, so a comment marker in a closed code fence opens no
+ * comment. The pass goes on past an unclosed fence line, which hides nothing: comments below it are still found.
+ */
+export function commentLineStarts(text: string): Set<number> {
+  return scanHiddenLines(text, true).comments;
+}
+
+/** The one pass of `hiddenLineStarts`: every hidden line, and those of them that are comment lines. */
+function scanHiddenLines(text: string, pastUnclosedFence: boolean): { hidden: Set<number>; comments: Set<number> } {
   const lines = splitLinesWithOffsets(text);
   const hidden = new Set<number>();
+  const comments = new Set<number>();
   let inComment = false;
   const lastCommentEnd = lines.reduce((last, { line }, i) => (line.includes('-->') ? i : last), -1);
   for (let i = 0; i < lines.length; i++) {
@@ -1240,17 +1254,21 @@ export function hiddenLineStarts(text: string): Set<number> {
     inComment = step.inComment && i < lastCommentEnd;
     if (step.commentLine) {
       hidden.add(lines[i].start);
+      comments.add(lines[i].start);
       continue;
     }
     const opener = matchFenceDelimiter(lines[i].line);
     if (opener === null || !opener.canOpen) continue;
     let close = i + 1;
     while (close < lines.length && !matchFenceDelimiter(lines[close].line)?.closes(opener)) close++;
-    if (close === lines.length) break;
+    if (close === lines.length) {
+      if (pastUnclosedFence) continue;
+      break;
+    }
     for (; i < close; i++) hidden.add(lines[i].start);
     hidden.add(lines[close].start);
   }
-  return hidden;
+  return { hidden, comments };
 }
 
 /**

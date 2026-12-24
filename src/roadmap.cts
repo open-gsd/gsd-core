@@ -41,7 +41,7 @@ const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestone
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
 import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet, scanFencedBlocks, matchFenceDelimiter } from './markdown-sectionizer.cjs';
-import { blankFencedCode, exampleRanges, hiddenLineStarts, findTableWithColumns, isDelimiterRow, parseMarkdownTable, splitTableRow, updateTableCell } from './markdown-table.cjs';
+import { blankFencedCode, exampleRanges, hiddenLineStarts, commentLineStarts, findTableWithColumns, isDelimiterRow, parseMarkdownTable, splitTableRow, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
 import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe, milestoneRowMatch } from './roadmap-progress.cjs';
 import { platformWriteSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
@@ -1363,14 +1363,16 @@ function phaseStatusHeader(text: string): number {
  *   for the other the whole `text`.
  */
 function phaseTableFor(slice: string): { text: string; restore: (edited: string) => string; header: number; from: number; to: number; around?: string; readOnly?: boolean } | null {
-  if (!exampleRanges(slice).some(({ start, end }) => namesPhaseColumn(slice.slice(start, end)))) {
+  const examples = exampleRanges(slice);
+  if (!examples.some(({ start, end }) => namesPhaseColumn(slice.slice(start, end)))) {
     const { text, restore } = withoutExamples(slice);
     const { plans, status } = phaseTableStarts(text);
     return { text, restore, header: plans !== -1 ? plans : status, from: Math.max(plans, 0), to: text.length };
   }
-  // The view has no fence left, so the lines hidden in it are those of HTML comments.
+  // Comments are read on `slice` without its examples (same offsets): the view has no fence left, so a `<!--` in a
+  // closed code block would open a comment there.
   const view = blankFencedCode(slice);
-  const hidden = hiddenLineStarts(view);
+  const hidden = commentLineStarts(examples.reduce((rest, { start, end }) => rest.slice(0, start) + rest.slice(start, end).replace(/[^\r\n]/g, ' ') + rest.slice(end), slice));
   const visible = view.replace(/[^\n]+/g, (line: string, at: number) => (hidden.has(at) ? line.replace(/[^\r]/g, ' ') : line));
   const { text, shown, restore } = withoutExamples(slice, visible);
   const { plans } = phaseTableStarts(shown);
