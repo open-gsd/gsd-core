@@ -365,6 +365,7 @@ describe('#6216: what reading the command as shell adds', POSIX_ONLY, () => {
     ['a printf %s operand, whose escapes are not decoded', "printf 'echo %s' '\\ncd ../main' | bash"],
     ['a command that stays inside behind env -', 'env - npm test'],
     ['env - ahead of a relative path inside', "env - FOO=1 bash -c 'cd scripts && cd ..'"],
+    ['a loop that leaves on a later turn, which step 0c says it does not see', 'cd a/b; for i in 1 2 3; do cd ..; done'],
     ['an empty command', ''],
   ]);
 

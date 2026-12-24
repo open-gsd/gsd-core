@@ -238,9 +238,12 @@ launchers and interpreters. What is outside them passes:
 - **A builtin outside the set.** `trap 'cd ../main' EXIT` is not read, and `CDPATH=.. cd main` is judged
   as a directory of the worktree.
 - **Which branch runs.** Commands are followed in the order they are written, so after `cd a || cd b`
-  the guard has followed both. A function's body is judged where it is defined, not where it is called.
+  the guard has followed both. A function's body is judged where it is defined, not where it is called,
+  and a loop's body as if it ran once: `cd a/b; for i in 1 2 3; do cd ..; done` passes. A directory that
+  does not exist counts as one a task makes, so `cd nope; cd ../main` passes when there is no `nope`.
 - **Text a shell reads from another program.** A heredoc, `echo` or `printf` piped to a shell is read;
-  `bash script.sh` and `curl … | bash` are not.
+  `bash script.sh` and `curl … | bash` are not. `printf` is read as `bash` prints it, with each operand
+  whole: a precision, `%c` and a number conversion change nothing.
 - **A launcher outside the set** `env` `timeout` `nohup` `stdbuf` `nice` `ionice` `setsid`, and whatever
   stands behind it. The builtins `builtin`, `command` and `exec` are followed too, and `command -v` is a
   lookup that runs nothing. `env -S` is not unpacked.
@@ -256,11 +259,14 @@ launchers and interpreters. What is outside them passes:
 - **A main checkout that is not the parent of the common git directory**, as with
   `git init --separate-git-dir` or a submodule: an absolute path into it passes. A directory change is
   still judged, because it is judged against the worktree.
+- **A Windows network share under a second name.** A share is looked up only under the name a checkout's
+  path has, so a main checkout on `//wsl.localhost/…` that a command names as `//wsl$/…` passes.
 
 It also refuses some harmless commands. A directory only the shell knows counts as one level
 down, so `cd "$d" && cd ../..` is refused even when `$d` is `a/b`. A value left to fill in, as in
 `git show <commit sha>`, is a pair of redirects to the shell, and is refused where they have no target; a
-plan writes the value or the command that finds it.
+plan writes the value or the command that finds it. An absolute path after a `:` is taken for one of this
+machine, so `docker run -v "$PWD":<path>` is refused where `<path>` is also the main checkout's.
 
 The sets mirror a toolchain this file does not own. A new member is one entry in
 `src/executor-automated.cts` and a row in `tests/executor-automated.test.cjs`, and the interpreter
