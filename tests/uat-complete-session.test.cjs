@@ -2497,7 +2497,7 @@ describe('#6390 an indented `# ` line in a value is text, never a heading', () =
   /** `content`, whose Current Test is test `n`, showing `lines` as its expected text. */
   const showing = (content, n, lines) => content.replace(`expected: |\n  ${EXPECTED[n]}\n`, `expected: |\n${lines.join('\n')}\n`);
 
-  for (const heading of ['  # Report', ' # Report', '   ## Notes', '  ## Tests', '  ## Summary', '  ## Current Test', '  #']) {
+  for (const heading of ['  ## Gaps', '  ## Deferred Follow-Ups', '  # Report', ' # Report', '   ## Notes', '  ## Tests', '  ## Summary', '  ## Current Test', '  #']) {
     const BLOCK = ['  The file starts with:', heading, '  and a table'];
     const EXPECTED_BLOCK = ['expected: |', ...BLOCK];
     for (const eol of ['\n', '\r\n']) {
@@ -2512,7 +2512,7 @@ describe('#6390 an indented `# ` line in a value is text, never a heading', () =
           const out = s.read();
           const next = n === 1 ? 2 : 1;
           const plain = doc({ updated: stampedUpdated(out), current: next, rows: { 3: PENDING, [n]: ['result: pass'] }, sum: [3, 1, 0, 2, 0, 0] });
-          const shown = next === 2 ? showing(plain, 2, BLOCK.map((l) => `  ${l.replace(/^ {1,2}/, '')}`)) : plain;
+          const shown = next === 2 ? showing(plain, 2, BLOCK.map((l) => `  ${l.replace(/^ {2}/, '')}`)) : plain;
           assert.equal(out, expecting(shown, 2, EXPECTED_BLOCK).replace(/\n/g, eol), `test ${n}`);
         }
       });
@@ -2526,6 +2526,34 @@ describe('#6390 an indented `# ` line in a value is text, never a heading', () =
       });
     }
   }
+
+  test('an issue and a deferral are recorded in their own sections, also when an `expected:` block holds those headings', (t) => {
+    const lines = ['expected: |', '  Shows:', '  ## Gaps', '  - none', '  ## Deferred Follow-Ups'];
+    const gap = gapEntry({ id: 'G-05-1', test: 1, reason: 'Nope' });
+    const s = setup(t, expecting(doc(OPEN), 2, lines));
+    assert.ok(record(s.dir, [REL, '1', '--result', 'issue', '--reason', 'Nope']).success);
+    assert.ok(record(s.dir, [REL, '3', '--result', 'skipped', '--deferred', '--reason', 'Later']).success);
+    const out = s.read();
+    const deferredAt = out.match(/deferred_at: (\S+)/)[1];
+    assert.equal(out, showing(expecting(doc({
+      updated: stampedUpdated(out),
+      current: 2,
+      rows: { 1: ['result: issue', 'reported: "Nope"', 'severity: major'], 3: ['result: skipped', 'reason: "Deferred follow-up: Later"'] },
+      sum: [3, 0, 1, 1, 1, 0],
+      gaps: ['## Gaps', '', ...gap],
+      tail: ['', '## Deferred Follow-Ups', '', '- test: 3', '  idea: "Later"', `  deferred_at: ${deferredAt}`],
+    }), 2, lines), 2, lines.slice(1)));
+  });
+
+  test('a file whose section headings are all indented is still read, by the verb and the readers', () => {
+    const { recordUatResult, parseCurrentTest, completeUatSession, parseUatItems } = lib();
+    const start = doc({ ...OPEN, gaps: ['## Gaps', '', ...gapEntry({ id: 'G-05-3', test: 3, reason: 'Old' })] }).replace(/^## /gm, ' ## ');
+    assert.equal(completeUatSession(start).status, 'partial');
+    assert.equal(parseUatItems(start).filter((i) => i.test === 3 && i.result === 'failed').length, 1);
+    const out = recordUatResult(start, { test: 1, result: 'pass', phaseNum: '05' }).content;
+    assert.equal(parseCurrentTest(out).number, 2);
+    assert.equal(auditItem(out, 1), undefined);
+  });
 
   test('an inline `expected:` that starts with `# ` is shown whole, and recording on leaves nothing of it behind', (t) => {
     const text = '# of unread items is shown';
@@ -2573,9 +2601,9 @@ describe('#6390 an indented `# ` line in a value is text, never a heading', () =
     }), { numRuns: 200 });
   });
 
-  test('a next test without a name says so, in place of a broken Current Test', () => {
+  test('a next test whose name the display sanitizer empties says so, in place of a broken Current Test', () => {
     const { recordUatResult, parseCurrentTest } = lib();
-    const start = doc(OPEN).replace(`### 2. ${NAMES[2]}`, '### 2.');
+    const start = doc(OPEN).replace(`### 2. ${NAMES[2]}`, '### 2. <|user|>');
     const shown = parseCurrentTest(recordUatResult(start, { test: 1, result: 'pass', phaseNum: '05' }).content);
     assert.deepEqual([shown.number, shown.name, shown.expected], [2, '(this test has no name)', EXPECTED[2]]);
   });
