@@ -55,6 +55,11 @@ SUMMARY.md deferred until verification
 against the manifest — it never re-dispatches the plan (re-dispatching would
 duplicate the external job).
 
+**Known limit ([#7445](https://github.com/open-gsd/gsd-core/issues/7445)).** The
+running wave does not yet recognize `external_job_waiting`. It can report a waiting
+plan as failed. On the process-spawn path, the manifest can stay in the unmerged
+worktree.
+
 ## 4. The manifest — a versioned stability contract
 
 The manifest schema, status enum, trust boundary, matching rules, and the
