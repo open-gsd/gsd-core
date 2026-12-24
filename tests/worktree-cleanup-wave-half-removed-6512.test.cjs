@@ -11,7 +11,7 @@ const { describe, test, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const { runGit } = require('./helpers/process-seam.cjs');
 const { gitOrThrow, DEFAULT_GIT_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
 const {
@@ -372,6 +372,42 @@ describe('#6512 wave cleanup of a half-removed worktree', () => {
     assert.equal(result.entries[0].reason, 'worktree_dirty');
     assert.ok(result.entries[0].stderr.includes('lost its .git entry'), result.entries[0].stderr);
     assert.deepEqual(state(repo, w), { folder: true, branch: true, listed: false, merged: false });
+  });
+
+  /** The executor's own ledger call in the worktree (#6216), as a finished or a stopped plan leaves it. */
+  function ledger(w, ...actions) {
+    for (const action of actions) {
+      const r = runGsdTools(['query', 'executor.ledger', action, '--phase', '01', '--plan', '02'], w.wt);
+      assert.equal(r.success, true, r.error);
+    }
+    assert.ok(fs.existsSync(path.join(w.wt, '.gsd', 'executor-ledger', '.gitignore')));
+  }
+
+  for (const [label, hex, actions] of [
+    ['row 20: a closed plan, which leaves the ledger directory and its `.gitignore`,', '2034567', ['record', 'clear']],
+    ['row 21: a plan that stopped before `clear`, which leaves its record too,', '2134567', ['record']],
+  ]) {
+    test(`[regression] ${label} is not work: merged and removed (#6216)`, () => {
+      const repo = makeRepo();
+      const w = addWorktree(repo, hex);
+      ledger(w, ...actions);
+      halfRemove(w);
+
+      assertRemovedAndMerged(repo, w, runWave(repo, [w]), [WAVE_CLEANUP_WARNING.ACCEPTED_HALF_REMOVED_WORKTREE]);
+    });
+  }
+
+  test('[security] row 22: a file of another name in the ledger directory, which its `.gitignore` hides, is work: kept (#6216)', () => {
+    const repo = makeRepo();
+    const w = addWorktree(repo, '2234568');
+    ledger(w, 'record', 'clear');
+    fs.writeFileSync(path.join(w.wt, '.gsd', 'executor-ledger', 'notes.md'), 'mine\n');
+    halfRemove(w);
+
+    const result = runWave(repo, [w]);
+
+    assertKept(repo, w, result, 'worktree_has_work', { merged: true });
+    assert.ok(result.entries[0].stderr.includes('.gsd/executor-ledger/.gitignore'), result.entries[0].stderr);
   });
 
   test('[parity] the half-removed warning code is exported and distinct from every other code', () => {

@@ -33,7 +33,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { cleanup } = require('./helpers.cjs');
+const { cleanup, runGsdTools } = require('./helpers.cjs');
 const { runGit } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { makeFaultyGit, withFaultyFs } = require('./helpers/faulty-deps.cjs');
@@ -1033,15 +1033,17 @@ describe('ADR-5812 reapOrphanWorktrees: the .claude/worktrees residue pass', () 
 
   /**
    * A harness worktree whose git bookkeeping is then forgotten: the `.git` file is deleted and (unless `prune:false`)
-   * the admin entry is pruned. It holds an ignored node_modules, as the real residue does.
+   * the admin entry is pruned. It holds an ignored node_modules, as the real residue does. `prepare` runs in it while
+   * it is still a worktree.
    */
-  function residueDir(repo, { name = NAME, branch = `worktree-${name}`, prune = true } = {}) {
+  function residueDir(repo, { name = NAME, branch = `worktree-${name}`, prune = true, prepare = () => {} } = {}) {
     const wt = path.join(rootOf(repo), name);
     fs.mkdirSync(rootOf(repo), { recursive: true });
     if (branch === null) git(['worktree', 'add', '--detach', wt], repo);
     else git(['worktree', 'add', wt, '-b', branch], repo);
     fs.mkdirSync(path.join(wt, 'node_modules', 'pkg'), { recursive: true });
     fs.writeFileSync(path.join(wt, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1;\n');
+    prepare(wt);
     cleanup(path.join(wt, '.git'));
     if (prune) git(['worktree', 'prune'], repo);
     return wt;
@@ -1228,6 +1230,64 @@ describe('ADR-5812 reapOrphanWorktrees: the .claude/worktrees residue pass', () 
         assert.ok(fs.existsSync(wt));
       });
     }
+
+    describe('the executor ledger (#6216)', () => {
+      const LEDGER = path.join('.gsd', 'executor-ledger');
+      const TEMP = '.tmp-123-0123456789ab';
+      const ledger = (...actions) => (wt) => {
+        for (const action of actions) {
+          const r = runGsdTools(['query', 'executor.ledger', action, '--phase', '01', '--plan', '02'], wt);
+          assert.strictEqual(r.success, true, r.error);
+        }
+        assert.ok(fs.existsSync(path.join(wt, LEDGER, '.gitignore')));
+      };
+
+      for (const [label, actions, add] of [
+        ['its directory and `.gitignore`, which `clear` leaves', ['record', 'clear'], () => {}],
+        ['a record of a plan that stopped before `clear`', ['record'], () => {}],
+        ['the empty temporary file of a killed `record`', ['record'], (wt) => fs.writeFileSync(path.join(wt, LEDGER, TEMP), '')],
+        ['the whole temporary file of a killed `record`', ['record'], (wt) => fs.copyFileSync(path.join(wt, LEDGER, '01+02.json'), path.join(wt, LEDGER, TEMP))],
+        ['the temporary file of its `.gitignore`', ['record'], (wt) => fs.writeFileSync(path.join(wt, LEDGER, TEMP), '*\n')],
+      ]) {
+        test(`[regression] ${label} is not work: reaped`, () => {
+          const repo = adrRepo();
+          const wt = residueDir(repo, { prepare: ledger(...actions) });
+          add(wt);
+
+          assert.deepStrictEqual(rows(repo), [[NAME, 'reaped', 'unregistered_residue']]);
+          assert.ok(!fs.existsSync(wt));
+        });
+      }
+
+      for (const [label, add, actions = ['record', 'clear']] of [
+        ['a file of another name beside the records', (wt) => fs.writeFileSync(path.join(wt, LEDGER, 'notes.md'), 'mine\n')],
+        ['a JSON file that is no record', (wt) => fs.writeFileSync(path.join(wt, LEDGER, 'notes.json'), '{}\n')],
+        ['a file with the name of a record and other content', (wt) => fs.writeFileSync(path.join(wt, LEDGER, 'design+notes.json'), 'mine\n')],
+        ['a file with the name of a temporary file and other content', (wt) => fs.writeFileSync(path.join(wt, LEDGER, TEMP), 'mine\n')],
+        ['a temporary file with a record of a plan whose id no record has', (wt) => fs.writeFileSync(path.join(wt, LEDGER, TEMP), fs.readFileSync(path.join(wt, LEDGER, '01+02.json'), 'utf8').replace('"02"', '"my notes"')), ['record']],
+        ['a record under the name of another plan', (wt) => fs.renameSync(path.join(wt, LEDGER, '01+02.json'), path.join(wt, LEDGER, '01+03.json')), ['record']],
+        ['a record with more text than one holds', (wt) => fs.appendFileSync(path.join(wt, LEDGER, '01+02.json'), ' '.repeat(4096)), ['record']],
+        ['a directory with the name of a record', (wt) => fs.mkdirSync(path.join(wt, LEDGER, '01+03.json'))],
+        ...(process.platform === 'win32' ? [] : [['a link with the name of a record to one elsewhere', (wt) => {
+          const [record, kept] = [path.join(wt, LEDGER, '01+02.json'), path.resolve(wt, '../../../.git/kept.json')];
+          fs.renameSync(record, kept);
+          fs.symlinkSync(kept, record);
+        }, ['record']]]),
+        ['more lines in its `.gitignore`', (wt) => fs.writeFileSync(path.join(wt, LEDGER, '.gitignore'), '*\n# mine\n')],
+        ['other text of the same length that hides as much in its `.gitignore`', (wt) => fs.writeFileSync(path.join(wt, LEDGER, '.gitignore'), '**')],
+        ['a `.gitignore` like it in another directory', (wt) => { fs.mkdirSync(path.join(wt, '.gsd', 'other')); fs.writeFileSync(path.join(wt, '.gsd', 'other', '.gitignore'), '*\n'); }],
+        ['a `.gitignore` above it', (wt) => fs.writeFileSync(path.join(wt, '.gsd', '.gitignore'), '*\n')],
+      ]) {
+        test(`[security] ${label} keeps the directory as residue_has_work`, () => {
+          const repo = adrRepo();
+          const wt = residueDir(repo, { prepare: ledger(...actions) });
+          add(wt);
+
+          assert.deepStrictEqual(rows(repo), [[NAME, 'skipped', 'residue_has_work']]);
+          assert.ok(fs.existsSync(wt));
+        });
+      }
+    });
 
     test('[independence] ignored files (a node_modules, a build directory the rules ignore) are disposable', () => {
       const repo = adrRepo();

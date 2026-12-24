@@ -606,6 +606,38 @@ function writeOnce(dir: string, file: string, body: string): boolean {
   }
 }
 
+/** The ledger directory's own `.gitignore`, as `record` writes it. */
+const LEDGER_IGNORE = '*\n';
+
+/** Whether `name` in the ledger directory is, by its content, what `record` puts there: a record, or the temporary file of a killed process. */
+function isLedgerEntry(ledger: string, name: string): boolean {
+  const file = path.join(ledger, name);
+  if (fs.lstatSync(file).size > RECORD_MAX_BYTES) return false;
+  const text = fs.readFileSync(file, 'utf8');
+  const record = parseRecord(text);
+  if (/^\.tmp-\d+-[0-9a-f]{12}$/.test(name)) return record !== null || text === '' || text === LEDGER_IGNORE;
+  return record !== null && name === ledgerFileName(record.phase, record.plan);
+}
+
+/**
+ * Whether `rel`, an untracked `.gitignore` in the worktree folder `dir`, is the ledger's own: at its exact path, with
+ * exactly the content `record` writes, and beside nothing but ledger files. Worktree cleanup then removes it with the
+ * folder (ADR-5812 decision 2). Anything else there may be work its `*` hides, so the answer is no, as it is when the
+ * directory cannot be read.
+ */
+export function isLedgerIgnoreFile(dir: string, rel: string): boolean {
+  if (rel !== `.gsd/${LEDGER_DIR}/.gitignore`) return false;
+  const ledger = path.join(dir, '.gsd', LEDGER_DIR);
+  const ignore = path.join(ledger, '.gitignore');
+  try {
+    if (fs.lstatSync(ignore).size !== LEDGER_IGNORE.length || fs.readFileSync(ignore, 'utf8') !== LEDGER_IGNORE) return false;
+    return fs.readdirSync(ledger, { withFileTypes: true })
+      .every((entry) => entry.isFile() && (entry.name === '.gitignore' || isLedgerEntry(ledger, entry.name)));
+  } catch {
+    return false;
+  }
+}
+
 /** The ledger directory, confined to `<root>/.gsd/executor-ledger` and ignored by its own `.gitignore`. */
 function ledgerDir(root: string, create: boolean): string {
   const gsd = path.join(root, '.gsd');
@@ -633,7 +665,7 @@ function ledgerDir(root: string, create: boolean): string {
   } catch (err) {
     present = errCode(err) !== 'ENOENT';
   }
-  if (present || !writeOnce(dir, ignore, '*\n')) {
+  if (present || !writeOnce(dir, ignore, LEDGER_IGNORE)) {
     let content: string | null = null;
     try {
       if (fs.lstatSync(ignore).isFile()) content = fs.readFileSync(ignore, 'utf8');
@@ -648,6 +680,19 @@ function ledgerDir(root: string, create: boolean): string {
     }
   }
   return dir;
+}
+
+/** The ledger record `text` holds, of whatever plan, or null when it holds none. */
+function parseRecord(text: string): LedgerRecord | null {
+  try {
+    const parsed = JSON.parse(text) as LedgerRecord;
+    if (parsed && parsed.schema === 1 && isLedgerToken(parsed.phase) && isLedgerToken(parsed.plan) &&
+        typeof parsed.plan_head_before === 'string' && SHA_RE.test(parsed.plan_head_before) &&
+        typeof parsed.branch === 'string' && isRecordedAt(parsed.recorded_at)) {
+      return parsed;
+    }
+  } catch { /* not JSON */ }
+  return null;
 }
 
 /** `recorded_at` as a record writes it: a UTC timestamp in `Date#toISOString` form. */
@@ -684,14 +729,8 @@ function readRecord(file: string, phase: string, plan: string): LedgerRecord | n
       try { fs.closeSync(fd); } catch { /* nothing was written through it */ }
     }
   }
-  try {
-    const parsed = JSON.parse(text) as LedgerRecord;
-    if (parsed && parsed.schema === 1 && parsed.phase === phase && parsed.plan === plan &&
-        typeof parsed.plan_head_before === 'string' && SHA_RE.test(parsed.plan_head_before) &&
-        typeof parsed.branch === 'string' && isRecordedAt(parsed.recorded_at)) {
-      return parsed;
-    }
-  } catch { /* fall through */ }
+  const record = parseRecord(text);
+  if (record !== null && record.phase === phase && record.plan === plan) return record;
   return fail(`${file} is not this plan's ledger record`, ERROR_REASON.LEDGER_RECORD_INVALID);
 }
 

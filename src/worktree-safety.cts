@@ -35,6 +35,12 @@ function seamProbes(): Pick<typeof import('./project-context.cjs'), 'probeGitTop
   const { probeGitTopLevel, probeGitDirs } = require('./project-context.cjs') as typeof import('./project-context.cjs');
   return { probeGitTopLevel, probeGitDirs };
 }
+/** The executor ledger's test for its own ignore file (#6216), resolved at call time: executor-guard.cts loads project-context.cts. */
+function isLedgerIgnoreFile(dir: string, rel: string): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6216 require cycle through project-context.cts, see above
+  const guard = require('./executor-guard.cjs') as typeof import('./executor-guard.cjs');
+  return guard.isLedgerIgnoreFile(dir, rel);
+}
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4941 io.cts is an `export =` module, which only `import x = require` can name
 import ioMod = require('./io.cjs');
 
@@ -3303,7 +3309,7 @@ type WorkVerdict = 'clean' | 'work' | 'unverified';
  * D2: does the directory hold anything git lacks? It must match the tip of one harness branch, compared in a
  * throwaway index so neither the checkout's index nor the directory is touched: no modified or deleted file, no
  * untracked file that is not ignored, no untracked `.gitignore` at any depth (one holding `*` would hide everything,
- * itself included), and no content at a submodule path. This is the test `git worktree remove` applies without
+ * itself included; the executor ledger's own is the one exception, #6216), and no content at a submodule path. This is the test `git worktree remove` applies without
  * `--force`. If git cannot compare against any branch the answer is `unverified`.
  *
  * #6512: a caller that must name what it found passes `held`; every path is added and every category is then collected
@@ -3360,7 +3366,7 @@ function residueHoldsWork(execGit: ExecGitFn, readDirSafe: (dir: string) => stri
         }
       }
       for (const ignoreFile of gitignores) {
-        if (tracked.has(ignoreFile)) continue;
+        if (tracked.has(ignoreFile) || isLedgerIgnoreFile(dir, ignoreFile)) continue;
         if (held === undefined) return 'work';
         note([ignoreFile]);
       }

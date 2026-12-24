@@ -26,7 +26,7 @@ const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const guardModule = require('../gsd-core/bin/lib/executor-guard.cjs');
 const {
   evaluateGuard, cmdExecutorGuard, cmdExecutorLedgerRecord, cmdExecutorLedgerRead, cmdExecutorLedgerClear,
-  resolveLanding, ledgerFileName, isLedgerToken, GUARD_EXIT_CODE, LEDGER_TOKEN_MAX, RECORD_MAX_BYTES,
+  resolveLanding, ledgerFileName, isLedgerToken, isLedgerIgnoreFile, GUARD_EXIT_CODE, LEDGER_TOKEN_MAX, RECORD_MAX_BYTES,
 } = guardModule;
 
 const GIT_CFG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6216-gitcfg-'));
@@ -320,8 +320,8 @@ describe('executor.ledger (#6216): the plan base, recorded once in the worktree'
     assert.ok(!fs.existsSync(path.join(wt, '.gsd')));
 
     const { path: file } = json(run(args('record'), wt, tmp));
-    const other = JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), plan: '02' });
-    for (const content of [other, 'not json']) {
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const content of [JSON.stringify({ ...record, plan: '02' }), JSON.stringify({ ...record, phase: '02' }), 'not json']) {
       fs.writeFileSync(file, content);
       const res = refusal(args('clear'), wt, tmp);
       assert.equal(res.exitCode, 1, content);
@@ -403,6 +403,16 @@ describe('executor.ledger (#6216): the plan base, recorded once in the worktree'
     const unknown = refusal(['executor.ledger', 'write', '--phase', '02', '--plan', '01'], wt, tmp);
     assert.notEqual(unknown.exitCode, 0);
     assert.equal(unknown.reason, 'usage');
+  });
+
+  test('isLedgerIgnoreFile knows the file record writes, at its exact path only, and says no where it cannot read', (t) => {
+    const { tmp, wt } = mkFixture(t);
+    const IGNORE = '.gsd/executor-ledger/.gitignore';
+    assert.equal(isLedgerIgnoreFile(wt, IGNORE), false, 'no ledger yet');
+    assert.equal(run(['executor.ledger', 'record', '--phase', '02', '--plan', '04'], wt, tmp).exitCode, 0);
+    assert.equal(isLedgerIgnoreFile(wt, IGNORE), true);
+    assert.equal(isLedgerIgnoreFile(wt, '.gitignore'), false);
+    assert.equal(isLedgerIgnoreFile(wt, `sub/${IGNORE}`), false);
   });
 
   test('ids of 63 and 64 characters are recorded and read back; 65 is refused before anything is written', (t) => {
