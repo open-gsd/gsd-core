@@ -102,7 +102,7 @@ When an `<acceptance_criteria>` or `<verify>` block uses a **negative grep** —
 
 **The gate:** plan creation FAILS (error, `valid: false`) when a confidently-extracted (quoted) negative-grep literal also appears in an `<action>` block. When the grep literal is unquoted and cannot be extracted unambiguously, the gate WARNS instead of failing (so you still get the plan, with the risk surfaced).
 
-This count form is for one file. Over a directory or several files write `test -e dir && ! grep -rq 'LITERAL' dir` (R1, planner-guidance.md).
+This count form is for one file. Over a directory write `test -e dir && ! grep -rq 'LITERAL' dir`; several paths need one `test -e` each, because it checks only one (R1, planner-guidance.md).
 
 ### Bad — JSDoc sample echoes the forbidden literal
 

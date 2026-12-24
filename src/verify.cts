@@ -1186,17 +1186,26 @@ function scanFileWideNegativeGateConflict(content: string): { warnings: string[]
 const GREP_WORD_RE = /(?<![\w-])[ef]?grep(?=\s)/g;
 /** One shell word; an unquoted operator, parenthesis or backtick ends it. */
 const SHELL_WORD_RE = /(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\s'"\\|;&()<>\u0060])+/y;
-const NUMBER_COMPARISON_RE = /(?:[=!]=|[<>]=?|=)\s*["']?\d+(?![\w.-])|-(?:eq|ne|gt|ge|lt|le)\s+["']?(?:\d+|\$)/y;
+const NUMBER_COMPARISON_RE =
+  /(?:[=!]=|[<>]=?|=)\s*["'\u0060]?\d+(?!\w|[.-]\w)|-(?:eq|ne|gt|ge|lt|le)\s+["'\u0060]?(?:\d+|\$)/y;
+/** What prose puts between a command and the value it states: "returns", "must be at least". */
+const VERB_RE = /(?:(?:must|should)\s+)?(?:returns?|prints?|outputs?|reports?|equals?|is|be)\s+(?:(?:exactly|at\s+(?:least|most))\s+)?/y;
 /**
- * A comparison after a closing backtick, which may be a shell substitution or
- * inline code in prose. The number must end the clause: "returns 0 for every
- * file" and "returns 3 lines" state something else.
+ * A number stated without an operator. It must end the clause: "returns 0 for
+ * every file", "returns 3 lines" and "prints 0, 1 or 2" state something else.
  */
-const SPAN_COMPARISON_RE =
-  /(?:(?:(?:must|should)\s+)?(?:returns?|prints?|outputs?|equals|is|be)\s+(?:exactly\s+)?)?\u0060?(?:(?:[=!]=|[<>]=?|=)\s*["']?|-(?:eq|ne|gt|ge|lt|le)\s+["']?|(?<=[a-z]\s+\u0060?))\d+["']?\u0060?\s*(?:$|[.;](?:\s|$)|[\])[#&|}<])/y;
+const STATED_NUMBER_RE = /["'\u0060]?\d+["'\u0060]?(?:\s+match(?:es)?)?\s*(?:$|,(?!\s*\d|[^.;\u0060]*\b(?:per|each|every)\b)|[.;](?:\s|$)|[\])[#&|}<])/y;
 const REDIRECT_RE = /(?:\d*|&)(?:>>?|<)&?\s*(?=[^\s()<>])/y;
-/** The end of a command substitution or inline-code span, after an optional `|| true`. */
-const COUNT_CLOSE_RE = /(?:\|\|\s*(?:true|:|echo\s+["']?0["']?)\s*)?([)\u0060])["']?\s*/y;
+/** The end of a command substitution or inline-code span (which may be bold), after an optional `|| true`. */
+const COUNT_CLOSE_RE = /(?:\|\|\s*(?:true|:|echo\s+["']?0["']?)\s*)?([)\u0060])["']?(?:\*\*)?\s*/y;
+/** `git grep -c` names the file even when it searches only one. */
+const GIT_COMMAND_RE = /\bgit(?:\s+(?:-[Cc]\s+\S+|-[pP]|--[\w-]+(?:=\S*)?))*\s+$/;
+/** A word that shows an unquoted command has ended and its sentence goes on. */
+const CLAUSE_BREAK_RE = /[^./][,:.]$|^(?:and|or|but|then|so|when|while|with|exits?|status)$/i;
+/** A file name, not a word of the sentence: a path, or a name such as Makefile or LICENSE. */
+const FILE_NAME_RE = /[./$~]|^(?:[A-Z][a-z]+file|[A-Z]{2,})$/;
+/** A shell comment or a `[HEAD=… EXPECT…]` baseline (#4309): what follows is not an argument. */
+const ARGUMENTS_END_RE = /^(?:#|\[HEAD=)/;
 const REVERSED_COMPARISON_RE = /\d["']?\s+(?:=\s+["']?\$\(|(?:[=!]=|-(?:eq|ne|gt|ge|lt|le))\s+["']?(?:\$\(|\u0060))\s*$/;
 const GREP_LONG_WITH_VALUE: ReadonlySet<string> = new Set([
   '--regexp', '--file', '--include', '--exclude', '--exclude-dir', '--exclude-from', '--max-count',
@@ -1213,24 +1222,26 @@ interface GrepArguments {
   compared: boolean;
 }
 
+/** What a sticky regex matches at `at`, or an empty string. */
+function matchAt(re: RegExp, line: string, at: number): string {
+  re.lastIndex = at;
+  return re.exec(line)?.[0] ?? '';
+}
+
 function readGrepArguments(line: string, start: number): GrepArguments {
   const args: GrepArguments = { end: start, count: false, recursive: false, noFilename: false, files: [], compared: false };
-  const matchAt = (re: RegExp, at: number): string => {
-    re.lastIndex = at;
-    return re.exec(line)?.[0] ?? '';
-  };
   let patternSeen = false;
   let optionsDone = false;
   let skipValue = false;
   for (;;) {
     while (/\s/.test(line[args.end] ?? '')) args.end++;
-    if (!skipValue && matchAt(NUMBER_COMPARISON_RE, args.end) !== '') {
+    if (!skipValue && matchAt(NUMBER_COMPARISON_RE, line, args.end) !== '') {
       args.compared = true;
       return args;
     }
-    const redirect = matchAt(REDIRECT_RE, args.end);
-    const word = matchAt(SHELL_WORD_RE, args.end + redirect.length);
-    if (word === '') return args;
+    const redirect = matchAt(REDIRECT_RE, line, args.end);
+    const word = matchAt(SHELL_WORD_RE, line, args.end + redirect.length);
+    if (word === '' || ARGUMENTS_END_RE.test(word)) return args;
     args.end += redirect.length + word.length;
     if (redirect !== '') continue;
     if (skipValue) {
@@ -1266,27 +1277,42 @@ function readGrepArguments(line: string, start: number): GrepArguments {
  * count reduced to one number first (`grep -rc … | awk …`), a glob (how many
  * files it matches is not in the text), `-h` on one named file, and a count
  * captured in a variable that a later command compares.
+ *
+ * `isCommand` says that the whole line is shell. In prose only a backtick span
+ * or a `$(` marks code. Outside them the words after `grep` may belong to the
+ * sentence: a word that starts a new clause clears the line, and without `-r`
+ * every word must look like a file name.
  */
-function comparesPerFileCount(line: string): boolean {
+function comparesPerFileCount(line: string, isCommand: boolean): boolean {
   GREP_WORD_RE.lastIndex = 0;
   let grep: RegExpExecArray | null;
+  let end = 0;
+  let inBackticks = false;
   while ((grep = GREP_WORD_RE.exec(line)) !== null) {
-    const { end, count, recursive, noFilename, files, compared } = readGrepArguments(line, grep.index + grep[0].length);
+    const before = line.slice(end, grep.index);
+    if ((before.match(/\u0060+/g) ?? []).length % 2 === 1) inBackticks = !inBackticks;
+    const args = readGrepArguments(line, grep.index + grep[0].length);
+    const { count, noFilename, files } = args;
+    const recursive = args.recursive || GIT_COMMAND_RE.test(before);
+    end = args.end;
     GREP_WORD_RE.lastIndex = end;
     if (!count || !(recursive || files.length > 1)) continue;
     if (noFilename && files.length === 1 && /\.\w+["']?$/.test(files[0])) continue;
-    if (compared) {
-      // Not closed by `)` or a backtick, so the "files" may be prose ("grep -c x a.ts and it is == 0").
-      if (files.length < 2 || files.every((file) => /[./$~]/.test(file))) return true;
-      continue;
+    if (!isCommand && !inBackticks && !/\$\([^()\u0060]*$/.test(before)) {
+      if (files.some((file) => CLAUSE_BREAK_RE.test(file))) continue;
+      if (!recursive && !files.every((file) => FILE_NAME_RE.test(file))) continue;
     }
+    if (args.compared) return true;
     COUNT_CLOSE_RE.lastIndex = end;
     const close = COUNT_CLOSE_RE.exec(line);
-    if (close === null) continue;
-    const comparison = close[1] === ')' ? NUMBER_COMPARISON_RE : SPAN_COMPARISON_RE;
-    comparison.lastIndex = end + close[0].length;
-    if (comparison.test(line)) return true;
-    if (REVERSED_COMPARISON_RE.test(line.slice(Math.max(0, grep.index - 40), grep.index))) return true;
+    // Outside a span, a backtick opens the next one: "grep -c x a.ts returns `0`".
+    if (close === null || (close[1] === '\u0060' && !inBackticks)) continue;
+    const afterClose = end + close[0].length;
+    const verb = matchAt(VERB_RE, line, afterClose);
+    const value = afterClose + verb.length;
+    if (matchAt(NUMBER_COMPARISON_RE, line, line[value] === '\u0060' ? value + 1 : value) !== '') return true;
+    if (verb !== '' && matchAt(STATED_NUMBER_RE, line, value) !== '') return true;
+    if (REVERSED_COMPARISON_RE.test(before.replace(GIT_COMMAND_RE, ''))) return true;
   }
   return false;
 }
@@ -1309,9 +1335,10 @@ function comparesPerFileCount(line: string): boolean {
  *   R1 (error) exact count out of `grep -c` with N ≥ 2 — `grep -c` counts LINES,
  *       not matches. Hedged counts (`>=`, "at least"), `== 0` (the #429/#968
  *       family) and the `== 1` presence idiom stay clean.
- *       #7276: also any number compared with a `grep -c` that is recursive or
- *       names several files (comparesPerFileCount) — it prints one
- *       `file:count` line per file, so the comparison does not test the count.
+ *       #7276: also any number compared with a `grep -c` that is recursive,
+ *       names several files or is a `git grep` (comparesPerFileCount) — it
+ *       prints one `file:count` line per file, so the comparison does not test
+ *       the count.
  *   R2 (error) bulk observed-failing claims — "all N tests … observed failing" /
  *       "tests N through M … each … observed failing". A test asserting a
  *       non-change cannot go red before the change exists. Per-test
@@ -1416,7 +1443,7 @@ function scanQuantitativeCriteria(content: string): { errors: string[]; warnings
       // R1 — exact count out of `grep -c` (N ≥ 2). Spaced `==`/`-eq` (the
       // #429 zeroCmp idiom, excluding assignments and >=/<=/!=), or the prose
       // "returns exactly N".
-      if (hasCountGrep(seg) && !comparesPerFileCount(seg)) {
+      if (hasCountGrep(seg) && !comparesPerFileCount(seg, zone.automated)) {
         const exact: number[] = [];
         let m: RegExpExecArray | null;
         const shellCmp = /\s==?\s*(\d+)\b/g;
@@ -1503,15 +1530,15 @@ function scanQuantitativeCriteria(content: string): { errors: string[]; warnings
 
     // R1 (#7276) — a per-file count compared with a number. Judged by line:
     // splitShellSegments cuts at the `||` of `$(grep -rc … || true)`.
-    if (text.split('\n').some(comparesPerFileCount)) {
+    if (text.split('\n').some((line) => comparesPerFileCount(line, zone.automated))) {
       record(
         errors,
         'R1',
-        '[plan-criteria R1] `grep -c` with `-r` or several files prints one `file:count` line per file, not a ' +
-          'number, so comparing its output with a number does not test the count. For "absent under this ' +
-          'path" use `test -e path && ! grep -rq \'PATTERN\' path`; for "count under this path" use ' +
+        '[plan-criteria R1] `grep -c` with `-r` or several files, or as `git grep`, prints one `file:count` line ' +
+          'per file, not a number, so comparing its output with a number does not test the count. For "absent ' +
+          'under this path" use `test -e path && ! grep -rq \'PATTERN\' path`; for "count under this path" use ' +
           '`test -e path && test "$(grep -r \'PATTERN\' path | wc -l)" -ge N`. Without the `test -e`, a path that ' +
-          'does not exist reads as no match.',
+          'does not exist reads as no match; several paths need one `test -e` each.',
         seenErr,
       );
     }

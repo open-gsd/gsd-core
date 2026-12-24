@@ -5937,6 +5937,13 @@ describe('#4024: scanQuantitativeCriteria — pure unit tests', () => {
       'test $(grep -rc tok src 2>/dev/null || true) -eq 0',
       'test 0 -eq $(grep -rc tok src)',
       'cd app && test `grep -rc tok src` -gt 0',
+      'grep -c tok one two == 0',
+      'test $(git grep -c x src tests) -eq 0',
+      'test $(git grep -c tok -- src) -eq 0',
+      'test $(git -C app --no-pager grep -c tok a.ts) -eq 0',
+      'test 0 -eq $(git grep -c x src tests)',
+      'grep -rc tok src == 0 # none left',
+      `test 0 -eq ${' '.repeat(200)}$(grep -rc tok src)`,
     ]) {
       assert.strictEqual(perFileCount('', command).length, 1, command);
     }
@@ -5946,6 +5953,16 @@ describe('#4024: scanQuantitativeCriteria — pure unit tests', () => {
       '`grep -rc tok src` must be 0.',
       '`grep -rc tok src` is >= 1.',
       '`grep -rc tok src` -ge 1 [HEAD=0 EXPECT>=1]',
+      '`grep -rc tok src` == 0, and the build passes.',
+      '`grep -rc tok src` == 0 (no hits)',
+      '`grep -rc tok src` returns 0, confirming removal.',
+      '`grep -rc tok src` returns 0 matches.',
+      '`grep -c tok one two` returns 0.',
+      '`grep -rc tok src` must report at least 1.',
+      '**`grep -rc tok src`** == 0',
+      'grep -rc tok src tests == 0',
+      'grep -rc tok src == 0.',
+      'grep -c tok Makefile Dockerfile == 0',
     ]) {
       assert.strictEqual(perFileCount(`  - ${criterion}`, '').length, 1, criterion);
     }
@@ -5969,6 +5986,8 @@ describe('#4024: scanQuantitativeCriteria — pure unit tests', () => {
       'test $(grep --count --after-context 2 tok a.ts) -eq 0',
       'grep -rc tok src > counts.txt',
       'grep -rc tok src > 03-counts.txt',
+      'grep -c "## Quickstart" README.md   # [HEAD=0 EXPECT>=1]',
+      'grep -c tok a.ts # expect == 0',
     ]) {
       assert.deepStrictEqual(perFileCount('', command), [], command);
     }
@@ -5980,6 +5999,17 @@ describe('#4024: scanQuantitativeCriteria — pure unit tests', () => {
       'grep -c tok src/a.ts, then b.ts returns 0.',
       'Run grep -rc tok src and confirm the exit status == 1.',
       'Step 1 = `grep -rc tok src` prints the counts.',
+      'grep -c tok src/a.ts returns `0`.',
+      'Running grep -c tok src/a.ts must return `0`.',
+      'Run grep -c tok a.ts and the result is `0`.',
+      'The grep -c check on a.ts reports `0`.',
+      'grep -c tok a.ts returns == 0',
+      'grep -c tok a.ts Expected == 0',
+      '`grep -c tok a.ts [HEAD=0 EXPECT>=1]`',
+      '`grep -rc tok src` prints 0, 1 or 2.',
+      '`grep -rc tok src` returns 0, one line per file.',
+      'Run grep -rc tok src, then grep -c tok a.ts == 0',
+      '`git grep -c tok | wc -l` == 0',
     ]) {
       assert.deepStrictEqual(perFileCount(`  - ${criterion}`, ''), [], criterion);
     }
