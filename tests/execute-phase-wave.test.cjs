@@ -1500,7 +1500,10 @@ describe('execute-phase workflow: #5966 wave-boundary refresh', () => {
       'a gap-closure run must not be widened by its own footer');
     assert.match(text, /For each failed plan that wrote a `SUMMARY\.md` \(look for the file: a stop at step 2 comes before the re-read, so the index in hand can be older\), say in the report that the next run skips it and, unless its SUMMARY says `status: halted`, dispatches the dependents this stop held back that nothing else blocks, or with `--wave` only those in the wave it names \(a `status: blocked` SUMMARY reads as none, so that plan runs again\)/,
       'the re-run the footer names builds on the failed plan, so the report must say so');
-    assert.match(text, /To execute the plan again first, the user deletes its `SUMMARY\.md` \(and commits the deletion when `\.planning\/` is tracked\) before re-running/);
+    assert.match(text, /To execute the plan again first, the user deletes its `SUMMARY\.md` \(and commits the deletion when `\.planning\/` is tracked\) before re-running\. If the plan has commits, they are still there: `safe_resume_gate` checks only the active incomplete plan, once, before step 1, and offers `re-execute from scratch` for that one when it finds production commits of the plan and no external job for it\. For any other plan without an external job, the user reverts its commits first, or it runs on top of them without a prompt\./,
+      'the prompt comes for one plan, so the report must not promise it for every failed plan');
+    assert.match(flat(stepBlock(workflow(), 'safe_resume_gate')), /derive `CURRENT_PLAN_ID` from the active incomplete plan in `INIT`/, 'control: the gate checks one plan');
+    assert.match(flat(stepBlock(workflow(), 'safe_resume_gate')), /If production commits exist and `SUMMARY\.md is missing`/, 'control: a commit that only deletes the SUMMARY is not enough');
     assert.match(text, /Present the footer below, then exit: skip the rest of `execute-phase\.md`/,
       'the stop must end the run, not fall back into the host flow');
     const content = workflow();
