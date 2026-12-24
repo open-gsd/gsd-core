@@ -516,7 +516,8 @@ describe('#2481 — ADR-443 mechanism callers, as they actually exist', () => {
     );
   });
 
-  test('quota recovery records the escalation again after the backoff sleep (#5328)', () => {
+  // allow-test-rule: source-text-is-the-product see #5328
+  test('quota recovery text names resolve-execution again between the backoff sleep and the re-dispatch (#5328)', () => {
     const step = quotaRecovery.slice(
       quotaRecovery.indexOf('- **`ESCALATED == "true"`**'), quotaRecovery.indexOf('- **`EXHAUSTED == "true"`**'),
     );
