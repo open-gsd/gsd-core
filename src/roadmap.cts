@@ -40,7 +40,7 @@ const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestone
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
 import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet } from './markdown-sectionizer.cjs';
-import { closedFencesOutsideComments, blankFencedCode, maskExamples, findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
+import { closedFencesOutsideComments, blankFencedCode, maskExamples, readSectionField, findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
 import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe, milestoneRowMatch } from './roadmap-progress.cjs';
 import { platformWriteSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
@@ -211,7 +211,8 @@ function buildPhaseHeadingRegex(escapedPhase: string, convention?: string | null
  */
 function searchPhaseInContent(content: string, escapedPhase: string, phaseNum: string, convention?: string | null): PhaseSearchResult | null {
   const headingPattern = buildPhaseHeadingRegex(escapedPhase, convention);
-  const headings = tokenizeHeadings(content);
+  // #7265: the heading and the section end are found on the view; the section is printed from `content`.
+  const headings = tokenizeHeadings(blankFencedCode(content));
   const headingIndex = headings.findIndex((heading) => headingPattern.test(heading.text));
   const headerMatch = headingIndex === -1 ? null : headings[headingIndex].text.match(headingPattern);
 
@@ -513,10 +514,6 @@ function collectAnalyzePhases(
   // checkboxes are matched on a same-length copy, so offsets fit `content`.
   const visible = blankFencedCode(content);
   const nextPhaseHeading = new RegExp(`\\n {0,3}#{2,4}\\s+${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, convention)}[A-Za-z]?\\d[\\d.-]*`, 'i');
-  const sectionFrom = (text: string, start: number): string => {
-    const next = text.slice(start).match(nextPhaseHeading);
-    return text.slice(start, next ? start + next.index! : text.length);
-  };
   const modeOf = (section: string): string | null => {
     const m = section.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i);
     return m ? m[1].trim().toLowerCase() : null;
@@ -543,14 +540,15 @@ function collectAnalyzePhases(
     // heading was invisible to this boundary lookup, letting the PRIOR phase's
     // goal/mode/depends_on extraction bleed across the section boundary into
     // the next phase's own body.
-    // #7265: each field is read from the raw section first. Only a field that
-    // section does not give is read past a fenced example, from the blanked one.
-    const section = sectionFrom(content, sectionStart);
-    const visibleSection = sectionFrom(visible, sectionStart);
-    const goal = roadmapParserModule.extractPhaseFieldMultiline(section, 'Goal')
-      ?? roadmapParserModule.extractPhaseFieldMultiline(visibleSection, 'Goal');
-    const mode = modeOf(section) ?? modeOf(visibleSection);
-    const depends_on = dependsOf(section) ?? dependsOf(visibleSection);
+    const fromStart = content.slice(sectionStart);
+    const visibleFrom = visible.slice(sectionStart);
+    const nextInView = visibleFrom.search(nextPhaseHeading);
+    const visibleSection = nextInView === -1 ? visibleFrom : visibleFrom.slice(0, nextInView);
+    const field = (read: (section: string) => string | null): string | null =>
+      readSectionField(fromStart, visibleSection, nextPhaseHeading, read);
+    const goal = field((section) => roadmapParserModule.extractPhaseFieldMultiline(section, 'Goal'));
+    const mode = field(modeOf);
+    const depends_on = field(dependsOf);
 
     // Check completion on disk
     const lookup = resolvePhaseDirectoryLookup(ctx, phaseNum, undefined, directoryContext);

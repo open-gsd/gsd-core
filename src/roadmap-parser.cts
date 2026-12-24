@@ -1224,9 +1224,8 @@ function hasPhaseListingTableHeader(content: string): boolean {
  * derivation the phase filter builds its membership set from — never a second
  * copy of either scan.
  *
- * Fence-aware on both scans (tokenizeHeadings + stripFencedCode), matching
- * `hasPhaseEntries` above: a fenced markdown EXAMPLE of either syntax is not
- * a declared phase.
+ * The heading and bullet scans read the view (`blankFencedCode`), so a fenced
+ * markdown EXAMPLE of either syntax is not a declared phase.
  *
  * #3185: deliberately NOT isSentinelPhaseId here. That predicate treats a
  * leading 0 as sentinel milestone 0, which would swallow the #2554 decimal
@@ -1267,7 +1266,9 @@ function scanMilestonePhaseIdSets(
     `^${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, convention, capturing)}(${context?.phaseNaming === 'custom' && convention !== 'bracket' ? phaseIdModule.phaseScanTokenSource(context) : '[\\w][\\w.-]*'})(?:\\s*\\([^)\\n]{0,200}\\))?\\s*:`,
     'i',
   );
-  for (const h of tokenizeHeadings(window)) {
+  // #7265: both scans read the view, so a stray fence line hides no declared phase.
+  const view = blankFencedCode(window);
+  for (const h of tokenizeHeadings(view)) {
     if (h.level < 2 || h.level > 4) continue;
     const pm = phaseHeadingPattern.exec(h.text);
     if (!pm) continue;
@@ -1285,8 +1286,7 @@ function scanMilestonePhaseIdSets(
   // collapsing to a zero-count pass-all filter.
   let bm: RegExpExecArray | null;
   const scanner = new RegExp(BULLET_PHASE_LINE_PATTERN.source, 'gim');
-  const unfenced = stripFencedCode(window).text;
-  while ((bm = scanner.exec(unfenced)) !== null) {
+  while ((bm = scanner.exec(view)) !== null) {
     if (!/^999\b/.test(bm[1])) addId(bm[1]);
   }
   // #3577: table-declared ids join the same membership set — the milestone

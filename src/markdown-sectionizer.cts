@@ -78,6 +78,8 @@ export interface DeleteSectionOptions extends CollectSectionOptions {
    * heading-level boundary still applies, and the earlier boundary wins.
    */
   endOffset?: number;
+  /** A same-length copy of `content` in which the section's start and end are found; the cut is made in `content`. */
+  view?: string;
 }
 
 /** Recognised bullet markers. */
@@ -339,18 +341,6 @@ export interface FencedBlockRecord {
 /** One list marker and its padding, directly before a fence run. */
 const LIST_MARKER_BEFORE_FENCE_RE = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) {1,4}(?=[`~])/;
 
-/** The width of the list marker before a fence run on `line`, or 0: where a list-line opener starts (#7119). */
-export function listMarkerWidth(line: string): number {
-  return LIST_MARKER_BEFORE_FENCE_RE.exec(line)?.[0].length ?? 0;
-}
-
-/** How many leading spaces of `line`, up to `markerWidth`, count as the list opener's indent when looking for its closer. */
-export function fenceIndentWidth(line: string, markerWidth: number): number {
-  let width = 0;
-  while (width < markerWidth && line[width] === ' ') width++;
-  return width;
-}
-
 /**
  * Shared low-level fence-scanning engine. Walks `lines` and returns every
  * fenced block found, applying the EXACT SAME CommonMark delimiter rules as
@@ -386,9 +376,9 @@ export function scanFencedBlocks(
   for (let i = 0; i < lines.length; i++) {
     let start = 0;
     if (open !== null) {
-      start = fenceIndentWidth(lines[i], markerWidth);
+      while (start < markerWidth && lines[i][start] === ' ') start++;
     } else if (listMarkerOpeners) {
-      start = listMarkerWidth(lines[i]);
+      start = LIST_MARKER_BEFORE_FENCE_RE.exec(lines[i])?.[0].length ?? 0;
     }
     const m = matchFenceDelimiter(lines[i].slice(start));
     if (!m) continue;
@@ -1400,7 +1390,7 @@ export function deleteSection(
 
   const { levelBounded = true, stopAtLevel } = opts;
 
-  const headings = tokenizeHeadings(content);
+  const headings = tokenizeHeadings(opts.view ?? content);
   const targetIdx = headings.findIndex(headingPredicate);
   if (targetIdx === -1) return content;
 

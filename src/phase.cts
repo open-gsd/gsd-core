@@ -3690,12 +3690,14 @@ function updateRoadmapAfterPhaseRemoval(
       `^Phase\\s+${padTolerant}${OPTIONAL_PHASE_TAG_SOURCE}\\s*:`,
       'i',
     );
+    // #7265: the section's start and end are found on the view, and the cut is made in the text itself.
     content = deleteSection(
       content,
       (h) => h.level >= 2 && h.level <= 4 && phaseHeadingRe.test(h.text),
+      { view: blankFencedCode(content) },
     );
-    // #7265: the passes below never see a closed fence: an example is not removed or renumbered. Masked after the
-    // section delete, which is fence-aware and takes the removed section's own fences with it.
+    // #7265: the passes below never see an example: it is not removed or renumbered. Masked after the section
+    // delete, which takes the removed section's own examples with it.
     const fences = maskExamples(content);
     content = fences.masked;
     content = content.replace(
@@ -3753,13 +3755,22 @@ function updateRoadmapAfterPhaseRemoval(
     const renumbersLater = milestoneTargetId === null && !customTarget && (!isDecimal || decimalTarget !== null);
     // When the removed phase's row cannot be told apart, no Progress row is deleted or renumbered, and a warning says so.
     let progressRowAmbiguous = false;
-    content = editRoadmapProgress(content, (progressSection) => {
+    // #7265: the directories are already renamed here, so a throw of a table edit becomes a warning.
+    const editProgress = (edit: (progressSection: string) => string): void => {
+      try {
+        content = editRoadmapProgress(content, edit, { headingless: 'skip' });
+      } catch (err) {
+        progressRowAmbiguous = true;
+        warnings.push(`Progress table: ${(err as Error).message}; remove the row of phase ${targetPhase} by hand${renumbersLater ? ' and renumber the later ones' : ''}`);
+      }
+    };
+    editProgress((progressSection) => {
       const found = milestoneRowMatch(progressSection, isRemovedProgressRow, removedMilestone);
       progressRowAmbiguous = found.ambiguous;
       if (found.ambiguous) warnings.push(`Progress table: more than one row has phase ${targetPhase} and it is not known which one belongs to the removed phase, so no row was deleted or renumbered; remove that row by hand${renumbersLater ? ' and renumber the later ones' : ''}`);
       const deleteResult = deleteTableRow(progressSection, found.match);
       return deleteResult.ok ? deleteResult.value : progressSection;
-    }, { headingless: 'skip' });
+    });
 
     const renumberToken = (token: string): string => {
       if (decimalTarget === null) return decrementRoadmapPhaseToken(token, removedInt);
@@ -3845,7 +3856,7 @@ function updateRoadmapAfterPhaseRemoval(
       // every other byte of the row (ADR-2143 §7 byte-parity) while only the
       // digits actually change.
       // #5762: the slice is the Progress owner's; no `## Progress` heading means no renumber.
-      content = editRoadmapProgress(content, (progressSection) => {
+      editProgress((progressSection) => {
         if (progressRowAmbiguous) return progressSection;
         let ordinalSection = progressSection;
 
@@ -3910,7 +3921,7 @@ function updateRoadmapAfterPhaseRemoval(
         }
 
         return ordinalSection;
-      }, { headingless: 'skip' });
+      });
       // Plan references (`NN-MM`) are keyed by the integer phase, which a decimal removal leaves in place.
       if (!isDecimal) {
         content = content.replace(
@@ -5343,10 +5354,12 @@ function planBracketRoadmapRemoval(
       )
     );
   };
-  const selectedTargetHeading = tokenizeHeadings(originalContent).find(isTargetHeading);
+  // #7265: the section's start and end are found on the view, and the cut is made in the text itself.
+  const view = blankFencedCode(originalContent);
+  const selectedTargetHeading = tokenizeHeadings(view).find(isTargetHeading);
   let deletionEndOffset: number | undefined;
   if (selectedTargetHeading) {
-    const nextDistinctPhaseHeading = tokenizeHeadings(originalContent).find(
+    const nextDistinctPhaseHeading = tokenizeHeadings(view).find(
       (heading) => heading.offset > selectedTargetHeading.offset
         && isDistinctReaderPhaseHeading(heading, targetId),
     );
@@ -5368,7 +5381,7 @@ function planBracketRoadmapRemoval(
       nextDistinctPhaseHeading?.offset ?? originalContent.length,
     );
   }
-  let content = deleteSection(originalContent, isTargetHeading, { endOffset: deletionEndOffset });
+  let content = deleteSection(originalContent, isTargetHeading, { endOffset: deletionEndOffset, view });
   let roadmapLinesRewritten = content === originalContent ? 0 : 1;
   const ranges = currentMilestoneRawRanges(content, ctx, 'bracket');
   // #4304: progress/table-row deletion is
