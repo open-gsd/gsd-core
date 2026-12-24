@@ -13,6 +13,7 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -195,6 +196,68 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     const { root, phaseDir } = project(t, OFF, { executed: false });
     assert.deepEqual(recordGates(root, phaseDir), { recorded: false, reason: GATES_REFUSAL.PLANS_NOT_SUMMARIZED });
     assert.equal(status(root, phaseDir).status, 'missing');
+  });
+
+  const summary = (phaseDir, name, frontmatter) => fs.writeFileSync(path.join(phaseDir, name), `---\n${frontmatter}\n---\n\n# Summary\n`);
+
+  test('a phase with a halted plan is refused: nothing is recorded, it stays missing and phase complete refuses it', (t) => {
+    for (const value of ['halted', 'Halted', 'halted # designed stop']) {
+      const { root, phaseDir } = project(t, OFF);
+      summary(phaseDir, '01-01-SUMMARY.md', `status: ${value}`);
+      assert.deepEqual(recordGates(root, phaseDir), { recorded: false, reason: 'plan_halted' }, value);
+      assert.equal(fs.existsSync(path.join(phaseDir, 'GATES.json')), false, value);
+      assert.equal(status(root, phaseDir).status, 'missing', value);
+      const complete = runGsdTools(['--json-errors', 'phase', 'complete', '1'], root);
+      assert.equal(complete.success, false, value);
+      assert.equal(phase1(root).marked, false, value);
+    }
+  });
+
+  test('one halted plan among finished ones is enough, in the phase directory or in plans/', (t) => {
+    const flat = project(t, OFF);
+    fs.writeFileSync(path.join(flat.phaseDir, '01-02-PLAN.md'), '---\nphase: 01\nplan: 02\n---\n\n# Plan\n');
+    summary(flat.phaseDir, '01-02-SUMMARY.md', 'status: halted');
+    assert.deepEqual(recordGates(flat.root, flat.phaseDir), { recorded: false, reason: 'plan_halted' });
+
+    const nested = project(t, OFF);
+    fs.mkdirSync(path.join(nested.phaseDir, 'plans'));
+    fs.writeFileSync(path.join(nested.phaseDir, 'plans', '01-02-PLAN.md'), '---\nphase: 01\nplan: 02\n---\n\n# Plan\n');
+    summary(path.join(nested.phaseDir, 'plans'), '01-02-SUMMARY.md', 'status: halted');
+    assert.deepEqual(recordGates(nested.root, nested.phaseDir), { recorded: false, reason: 'plan_halted' });
+  });
+
+  test('a record whose digest matches does not make a phase with a halted plan skipped', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    const sha = (text) => crypto.createHash('sha256').update(text, 'utf-8').digest('hex');
+    /** The digest `record-gates` writes: every plan and summary, by name and content. */
+    const digest = () => `sha256:${sha(['01-01-PLAN.md', '01-01-SUMMARY.md']
+      .map((name) => `${name}\n${sha(fs.readFileSync(path.join(phaseDir, name), 'utf8'))}\n`).join(''))}`;
+    const writeRecord = () => fs.writeFileSync(path.join(phaseDir, 'GATES.json'), JSON.stringify({ plan_set_digest: digest() }));
+    assert.equal(recordGates(root, phaseDir).plan_set_digest, digest(), 'control: the test builds the digest the command writes');
+    writeRecord();
+    assert.equal(status(root, phaseDir).status, 'skipped', 'control: a record built here is read');
+    summary(phaseDir, '01-01-SUMMARY.md', 'status: halted');
+    writeRecord();
+    assert.equal(status(root, phaseDir).status, 'missing');
+  });
+
+  test('controls: a halted summary of a superseded plan or of no plan is not a halted plan, and with the verifier on nothing changes', (t) => {
+    const superseded = project(t, OFF);
+    fs.writeFileSync(path.join(superseded.phaseDir, '01-02-PLAN.md'), '---\nphase: 01\nplan: 02\nstatus: superseded\n---\n\n# Plan\n');
+    summary(superseded.phaseDir, '01-02-SUMMARY.md', 'status: halted');
+    assert.equal(recordGates(superseded.root, superseded.phaseDir).recorded, true);
+    assert.equal(status(superseded.root, superseded.phaseDir).status, 'skipped');
+
+    const stray = project(t, OFF);
+    summary(stray.phaseDir, '01-SPIKE-SUMMARY.md', 'status: halted');
+    assert.equal(recordGates(stray.root, stray.phaseDir).recorded, true);
+
+    const on = project(t, ON);
+    summary(on.phaseDir, '01-01-SUMMARY.md', 'status: halted');
+    assert.equal(recordGates(on.root, on.phaseDir).reason, GATES_REFUSAL.VERIFIER_ON);
+    fs.utimesSync(path.join(on.phaseDir, '01-01-SUMMARY.md'), SUMMARY_TIME, SUMMARY_TIME);
+    writeReport(on.phaseDir, 'status: passed');
+    assert.equal(status(on.root, on.phaseDir).status, 'passed');
   });
 
   test('any report wins over the toggle: its own status, and a report with no status stays missing', (t) => {
@@ -784,7 +847,7 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
   test('the reasons record-gates refuses for are one closed, frozen set', () => {
     assert.ok(Object.isFrozen(GATES_REFUSAL));
     assert.deepEqual(Object.values(GATES_REFUSAL).sort(), [
-      'gates_record_not_a_file', 'not_a_phase_directory', 'phase_directory_changed', 'plan_set_unreadable',
+      'gates_record_not_a_file', 'not_a_phase_directory', 'phase_directory_changed', 'plan_halted', 'plan_set_unreadable',
       'plans_not_summarized', 'report_exists', 'verifier_on',
     ]);
   });
@@ -865,6 +928,17 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
     assert.deepEqual(codes(), ['S007']);
     recordGates(root, phaseDir);
     assert.deepEqual(codes(), ['S006']);
+  });
+
+  test('state validate: the remedy for a skipped phase names the status STATE.md holds, planned or executing', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    recordGates(root, phaseDir);
+    const remedy = () => json(runGsdTools(['state', 'validate'], root), 'state validate').warnings.find((w) => w.code === 'S006').remedy;
+    const executing = remedy();
+    const file = path.join(root, '.planning', 'STATE.md');
+    const planned = fs.readFileSync(file, 'utf8').replace('status: executing', 'status: planned').replace('Status: Executing Phase 1', 'Status: Planned');
+    fs.writeFileSync(file, planned);
+    assert.notDeepEqual(remedy(), executing);
   });
 
   test('phase complete accepts a skipped phase and marks it complete', (t) => {
