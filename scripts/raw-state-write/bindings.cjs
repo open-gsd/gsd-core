@@ -226,14 +226,7 @@ class Bindings {
       this.assign(node.name, this.loopTerm(loop), node);
     } else if (node.initializer) {
       this.assign(node.name, this.expression(node.initializer), node);
-      this.recordModule(node.name, moduleOf(node.initializer));
     }
-  }
-
-  recordModule(name, module) {
-    if (!module) return;
-    if (ts.isIdentifier(name)) this.resolve(name).module = module;
-    else for (const element of name.elements) if (ts.isBindingElement(element)) this.recordModule(element.name, module);
   }
 
   recordParameter(node) {
@@ -253,7 +246,7 @@ class Bindings {
 
   recordAssignment(node) {
     const { left, right } = node;
-    const member = memberOf(left);
+    const member = memberOf(unwrap(left));
     if (member) {
       this.put(member.object, member.key, this.expression(right));
       return;
@@ -277,7 +270,9 @@ class Bindings {
   }
 
   /** `[identifier, term]` for every name a plain or destructuring target binds. */
-  *targets(target, term) {
+  *targets(wrapped, term) {
+    // `(p as T) = x` and `(p) = x` assign `p`.
+    const target = unwrap(wrapped);
     if (ts.isIdentifier(target)) {
       yield [target, term];
     } else if (ts.isObjectBindingPattern(target) || ts.isArrayBindingPattern(target)) {
@@ -304,7 +299,6 @@ class Bindings {
       const key = byName ? propertyKey(element.propertyName ?? element.name) : String(index);
       // What a rest element holds has keys of its own, which are not followed.
       const value = element.dotDotDotToken ? { type: 'rest', base: term } : this.part(term, key, element.initializer);
-      if (byName && ts.isIdentifier(element.name)) this.resolve(element.name).destructuredFrom = key;
       yield* this.targets(element.name, value);
     }
   }

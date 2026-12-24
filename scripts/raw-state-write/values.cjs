@@ -36,27 +36,30 @@ function lastSegment(end) {
   const segments = [];
   // The last of `segments` is what a `..` left, so it is a directory.
   let directory = false;
+  // A `..` has cancelled an unknown segment, which need not have been one name.
+  let unsure = false;
   for (const segment of end.split(/[\\/]/)) {
     if (segment === '' || segment === '.') continue;
     if (segment !== '..') {
       segments.push(segment);
       directory = false;
-    } else if (segments.pop()?.includes(ANY) && !directory) {
-      // What an unknown segment stood for is not known, so neither is the rest.
-      segments.push(ANY);
-    } else {
-      directory = true;
+      continue;
     }
+    const cancelled = segments.pop();
+    unsure ||= !directory && Boolean(cancelled?.includes(ANY));
+    directory = true;
   }
   const last = segments.at(-1) ?? '';
-  return directory && last.includes(ANY) ? '' : last;
+  // Also where it is what would be left had a cancelled unknown been one name.
+  if (!directory || isStateSegment(last)) return last;
+  if (unsure) return ANY;
+  return last.includes(ANY) ? '' : last;
 }
 
+const isStateSegment = (segment) => segment === 'STATE.md' || segment === `${ANY}STATE.md`;
+
 /** STATE.md by name, whatever unknown text stands before it. */
-function namesState(value) {
-  const segment = lastSegment(value.end);
-  return segment === 'STATE.md' || segment === `${ANY}STATE.md`;
-}
+const namesState = (value) => isStateSegment(lastSegment(value.end));
 
 /** The unknown text of this value could still make it STATE.md. */
 function isOpen(value) {

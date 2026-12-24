@@ -45,6 +45,10 @@ const { opensForReading } = require('./flags.cjs');
 const { Containers } = require('./containers.cjs');
 
 const WORK_LIMIT = 2_000_000;
+// `fs` calls that give back content or other names, not the path they were given.
+const FS_READS = new Set(['read', 'readFile', 'readdir', 'readlink']);
+const DIRNAME = new Set(['dirname']);
+const JOINS = new Set(['join', 'resolve']);
 /** A value from somewhere that is not followed. */
 const UNFOLLOWED = { type: 'unknown' };
 
@@ -262,10 +266,13 @@ class Judge extends Containers {
 
   callStrings(node) {
     const { expression: callee, arguments: args } = node;
-    const modelled = this.pathStrings(this.callees.pathFunction(callee), args);
-    // A helper known by its name alone may be another function, so it clears nothing.
-    if (modelled) return this.callees.pathRef(callee) === null ? [...modelled, UNKNOWN] : modelled;
-    if (fsName(this.callees.calledName(callee)) === 'realpath' && args.length > 0) return this.stringsOf(args[0]);
+    const modelled = this.callees.pathHelpers(callee).flatMap((name) => this.pathStrings(name, args) ?? []);
+    // Unless the callee is certainly the helper, it may return anything.
+    if (modelled.length > 0) {
+      return this.callees.isCertainly(callee, 'path') ? modelled : [...modelled, UNKNOWN];
+    }
+    const isRealpath = this.callees.calledNames(callee).some((name) => fsName(name) === 'realpath');
+    if (isRealpath && args.length > 0) return this.stringsOf(args[0]);
     if (ts.isIdentifier(callee) && callee.text === 'String' && args.length === 1) return this.stringsOf(args[0]);
     const member = memberOf(callee);
     if (member && (member.key === 'toString' || member.key === 'trim')) return this.stringsOf(member.object);
@@ -326,7 +333,8 @@ class Judge extends Containers {
     };
     const binding = this.bindings.resolve(callee);
     const functions = this.callees.localFunctions(binding);
-    if (functions.length > 0 && this.callees.canBeOther(binding)) terms.push(UNFOLLOWED);
+    // It returns something else unless every value it has is a function of this file.
+    if (functions.length > 0 && this.callees.refsOf(callee).some((ref) => ref !== 'local')) terms.push(UNFOLLOWED);
     for (const fn of functions) {
       if (!fn.body) continue;
       if (ts.isBlock(fn.body)) fn.body.forEachChild(collect);
@@ -337,15 +345,17 @@ class Judge extends Containers {
 
   // ── Calls ──
 
-  /** The expression a call writes to, or null when it writes no file. */
-  writeTarget(call) {
-    const name = fsName(this.callees.calledName(call.expression));
-    const index = TARGET_ARGUMENT.get(name);
-    if (index === undefined) return null;
+  /** The expressions a call can write to: one for each write it can be. */
+  writeTargets(call) {
     const args = call.arguments;
-    if (args.length <= index || args.slice(0, index + 1).some(ts.isSpreadElement)) return null;
-    if (name === 'open' && opensForReading(args[1], this)) return null;
-    return args[index];
+    const targets = this.callees.calledNames(call.expression).map((called) => {
+      const name = fsName(called);
+      const index = TARGET_ARGUMENT.get(name);
+      if (index === undefined) return null;
+      if (args.length <= index || args.slice(0, index + 1).some(ts.isSpreadElement)) return null;
+      return name === 'open' && opensForReading(args[1], this) ? null : args[index];
+    });
+    return [...new Set(targets.filter(Boolean))];
   }
 
   /** A function of this file whose every returned value is known, and not STATE.md. */
@@ -362,12 +372,10 @@ class Judge extends Containers {
     const { expression: callee } = node;
     if (this.returnsElsewhere(node)) return true;
     const member = memberOf(callee);
-    if (member && member.key === 'parse' && member.object.getText() === 'JSON') return true;
-    if (this.callees.isFsRead(callee)) return true;
-    const helper = this.callees.pathRef(callee);
-    if (helper === 'dirname') return true;
+    if (member?.key === 'parse' && ts.isIdentifier(member.object) && member.object.text === 'JSON') return true;
+    if (this.callees.isCertainly(callee, 'fs', FS_READS) || this.callees.isCertainly(callee, 'path', DIRNAME)) return true;
     // A join that is known to end elsewhere, `..` included.
-    return (helper === 'join' || helper === 'resolve') && !this.stringsOf(node).some((v) => isOpen(v) || namesState(v));
+    return this.callees.isCertainly(callee, 'path', JOINS) && !this.stringsOf(node).some((v) => isOpen(v) || namesState(v));
   }
 
   /** Whether the expression, as written, names the state path. */
@@ -410,8 +418,8 @@ class Judge extends Containers {
   /** `judge` of what the call writes to, or null when it writes no file. */
   verdict(call) {
     this.spend(1);
-    const target = this.writeTarget(call);
-    return target ? this.judge(target) : null;
+    const kinds = this.writeTargets(call).map((target) => this.judge(target));
+    return kinds.find((kind) => kind === 'state') ?? kinds.find(Boolean) ?? null;
   }
 }
 

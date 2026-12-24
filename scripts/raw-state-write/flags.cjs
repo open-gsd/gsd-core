@@ -4,7 +4,6 @@
 
 const ts = require('typescript');
 const { unwrap, operatorOf, memberOf } = require('./bindings.cjs');
-const { sourcesOf } = require('./callees.cjs');
 
 // `fs.constants` names that do not create, truncate or open for writing.
 const HARMLESS = new Set([
@@ -50,6 +49,13 @@ function flagsOf(expression, judge, seen) {
   const named = constant(member ? member.key : node.text);
   if (named) return named;
   return ts.isIdentifier(node) ? ofVariable(node, judge, seen) : WRITE;
+}
+
+/** The expressions a term can stand for. */
+function* sourcesOf(term) {
+  if (term.type === 'expression') yield { node: term.node };
+  else if (term.type === 'member') yield {};
+  else if (term.type === 'either') for (const inner of term.terms) yield* sourcesOf(inner);
 }
 
 function ofVariable(node, judge, seen) {
