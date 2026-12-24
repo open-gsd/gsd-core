@@ -2,4 +2,4 @@
 type: Changed
 pr: 0
 ---
-**The reported milestone percentage now counts every phase equally** — an open phase earns credit for each finished plan, so the percentage for a milestone with an open phase differs from earlier versions, and every state write uses the same rule. A phase counts as completed when the disk or the ROADMAP says so, each phase once, and a ROADMAP row of a phase that the milestone neither declares nor has a folder for no longer counts; `state sync` recounts them, so it can lower the number. It reads 100 when the count of completed phases reaches the total. Naming a progress field no longer lowers a completed counter. (#7455)
+**The reported milestone percentage now counts every phase equally, from what the disk and the ROADMAP show** — a finished phase counts 1, also after it got more work while its report still says `passed`, and an open phase earns credit for each finished plan, so the percentage differs from earlier versions. The stored completed count decides only with no phase folder and no ROADMAP mark; a file written by an older version may hold a higher count than the percent suggests until `state sync` corrects it. (#7455)

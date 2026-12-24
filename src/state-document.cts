@@ -1273,8 +1273,7 @@ export function normalizeStateStatus(status: string | null | undefined, pausedAt
  * from that alone and `completedPhases` gives no credit (a phase finished and
  * then reopened counts as finished). Where they show nothing, the stored count
  * decides. At most 99 while `completedPhases` is below the total or a phase is
- * open. Without phase data the plan fraction is used. This is the only place
- * that composes the percentage.
+ * open. Without phase data the plan fraction is used. Only this composes it.
  */
 export function computeProgressPercent(
   completedPlans: number | null,

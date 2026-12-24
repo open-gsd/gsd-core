@@ -132,25 +132,22 @@ and measured-`updated[]` already catch them.
   `computeProgressPercent(11, 11, 1, 3, 'complete') === 33` — phase 1's plans all complete, phases 2–3
   declared with no plan files (#4210 case C, the direct test of (a)). Reads 33 today; MUST still read 33
   after any composition change.
-- **Composition (Amendment 2).** `percent = round(100 × (completed_phases + openCredit) / total_phases)`,
-  capped at 99 while `completed_phases < total_phases`. `openCredit` is the sum of
-  `min(1, summaries / plans)` over the phases the disk scan did not find complete (0 for a phase with no
-  plans). A phase is complete when the disk or the ROADMAP says so, counted once by phase key; where the
-  ROADMAP is not trusted (withheld counts, unusable scope) only the disk counts. A ROADMAP mark counts only
-  for a phase that the text giving the declared total declares, or that has a scanned folder of this
-  milestone; a phase with more than one row is complete only when all of its rows are. `completed_phases` is
-  never more than the declared total, and a complete phase adds no fraction. So a phase that finishes on
-  disk before its ROADMAP row is marked does not lower the percent. `phase complete` writes the same
-  count into body and frontmatter unless one of the two stored counters was already ahead. Only
-  completions above that count (a ratcheted or hand-raised counter) drop open fractions: first those of
-  phases whose verification is stale (smallest first, so that finishing a plan cannot lower the result),
-  then the largest. `openCredit`
-  never exceeds `total_phases − completed_phases`. Without scan evidence the open phases earn 0. With no
-  phase data the percent is the plan fraction; with neither it is null, as it is for a scope that is not
-  COMPLETE. Every path that writes the percent passes the same scan evidence to `computeProgressPercent`;
-  the evidence is never written to STATE.md. 100 is reached when the stored count of completed phases
-  reaches the total; that count never falls on ordinary writes, so a finished phase that gains a plan keeps
-  its credit, and `state sync` recounts it from the disk and the ROADMAP.
+- **Composition (Amendment 2).** `percent = round(100 × (completed + reopened + Σ fractions) / total_phases)`,
+  from what the disk and the ROADMAP show. A phase is complete when either says so, counted once by phase
+  key; where the ROADMAP is not trusted (withheld counts, unusable scope) only the disk counts. A ROADMAP
+  mark counts only for a phase that the text giving the declared total declares, or that has a scanned folder
+  of this milestone; a phase with more than one row naming it is complete only when all of them are. A
+  reopened phase is one not complete whose own report says `passed` and is only stale. Every other scanned
+  phase adds `min(1, summaries / plans)` (0 with no plans). The stored `completed_phases` gives no credit
+  beside this evidence; with no scanned folder and no counted mark, or withheld counts, the percent is
+  `completed_phases / total_phases`. The value is capped at 99 while the stored `completed_phases` is below
+  `total_phases` or a phase with a folder is still open, and is never above 100. The percent then falls only
+  when plans are added to an open phase, a report finds gaps, a ROADMAP mark or folder is taken away, or the
+  milestone gets more phases. `completed_phases` itself is written as before and a reopened phase is not
+  counted there anew, so a file written by an older version may hold more than the percent suggests until
+  `state sync`. With no phase data the percent is the plan fraction; with neither it is null, as it is for a
+  scope that is not COMPLETE. Every path that writes the percent passes the same evidence to
+  `computeProgressPercent`; the evidence is never written to STATE.md.
 
 **§8.6 Declared subject and expected prior — *Required — Phase 2b* (Amendment 1)**
 - **Question.** Which phase or milestone is a write *about*, and what did the caller believe was on disk
