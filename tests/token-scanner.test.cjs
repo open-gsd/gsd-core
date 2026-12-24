@@ -170,7 +170,7 @@ describe('firstUnprovenMarker', () => {
       // An assignment value, a redirection target.
       'd="@"', 'a=1 b="@"', 'x+="@"', 'body="@"', 'cat < "@"', 'echo x > "@"', 'echo x >"@"', 'echo x 2> "@"',
       // An argument of a data command, behind the reserved words that start a command; a path beside the placeholder in its quotes.
-      'test -d "@"', '[ "@" = x ]', '[ -n "@" ]', 'echo "@"', 'printf %s "@"', 'cat "@"', 'ls -A "@"', 'grep -q x "@"', 'cd "@" && ls', 'FOO=1 echo "@"', 'echo "@" "@"', 'test -f "@/marker.txt"', 'echo "a@b"',
+      'test -d "@"', '[ "@" = x ]', '[ -n "@" ]', 'echo "@"', 'printf %s "@"', 'cat "@"', 'ls -A "@"', 'grep -q x "@"', 'cd "@" && ls', 'FOO=1 echo "@"', 'echo "@" "@"', 'test -f "@/marker.txt"', 'echo "a@b"', 'echo Open items for "@"', 'for x in a; do echo "@"; done', 'for  x in a; do echo "@"; done',
       'if test -d "@"; then echo y; fi', '! test -d "@"', 'while test -d "@"; do :; done', 'test -d "@" -a -c "@"',
       // The path operand of find, and an argument after the script of a script runner.
       'find "@" -maxdepth 0 -type d', 'find -L "@" -maxdepth 0', 'touch "@/ok"', 'exec python3 -I check.py "@"', 'exec python3 -I -B check.py "@"',
@@ -268,7 +268,7 @@ describe('firstUnprovenMarker', () => {
       'test $((GSD_MARK)) -gt 3', 'echo GSD_MARK', 'n="@"; [[ n -gt 3 ]]', 'n="@"; let n', 'n="@"; declare -i m=n', 'n="@"; typeset -i m=n', 'n="@"; local m=n', 'n="@"; a[n]=1',
       // An integer variable of bash (`OPTIND`, `RANDOM`) evaluates its value, and `_` holds the last argument.
       'd="@"; OPTIND=d', 'd="@"; RANDOM=d', 'd="@"; RANDOM+=d', 'd="@"; printf -v RANDOM d', 'echo "@"; [[ _ -gt 0 ]]', 'echo "@"; let _',
-      'd="@"; printf -vRANDOM d', 'd="@"; for OPTIND in d; do :; done', 'echo "@"; OPTIND=_', 'cd "@"; OPTIND=PWD',
+      'd="@"; printf -vRANDOM d', 'd="@"; for OPTIND in d; do :; done', 'echo "@"; OPTIND=_', 'd="@"; select OPTIND in d; do :; done', 'echo "@"; OPTIND=OLDPWD', `echo "@"; OPTIND=${'0,'.repeat(40)}_`, 'cd "@"; OPTIND=PWD',
       // The command word itself, and a word of a command after a separator.
       '"@"', '"@" arg', 'echo ok; eval "@"', 'echo ok\neval "@"', 'FOO=1 eval "@"', 'echo ok && node -e "@"', 'echo a 2>&1; eval "@"', 'echo x & eval "@"',
     ]) assert.equal(first(bad), 'GSD_MARK', bad);

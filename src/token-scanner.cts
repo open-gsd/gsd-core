@@ -150,10 +150,15 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
     const words = command.split(/\s/).filter(Boolean);
     let next = seen;
     const written = words.map((word) => word.replaceAll(CUT, () => quoted[next++]));
+    // `for NAME` and `select NAME` assign the name.
+    const head = words.findIndex((word) => !KEYWORDS.includes(word));
+    if ((words[head] === 'for' || words[head] === 'select') && !VALUE_ASSIGNMENT.test(`${words[head + 1]}=`)) return cuts[0];
     for (const [i, word] of words.entries()) {
       if (!SHELL_WORD.test(word)) return cuts[seen] ?? holds;
       assigned ||= word.includes(CUT) && VALUE_ASSIGNMENT.test(word);
-      otherAssigned ||= ASSIGNMENT.test(word) && !VALUE_ASSIGNMENT.test(word);
+      const other = ASSIGNMENT.test(word) && !VALUE_ASSIGNMENT.test(word);
+      if (other && HOLDER.test(word.slice(word.indexOf('=') + 1))) return cuts[0];
+      otherAssigned ||= other;
       if (word.includes(CUT) && !allowedPosition(words.slice(0, i), word, written.slice(0, i + 1), words.slice(i + 1))) return cuts[seen];
       seen += word.split(CUT).length - 1;
     }
@@ -166,8 +171,10 @@ export function firstUnprovenMarker(raw: string, names: readonly string[]): stri
  * A shell splits at any other (`eval>./cat`, `>& cat`).
  */
 const SHELL_WORD = /^(?:\d{0,9}[<>]&(?:\d{1,9}|-)|(?:\d{0,9}(?:>>|<>|>|<))?[^<>&]{0,4096})$/;
-/** Where bash reads a name as arithmetic and runs code from the variable's value (`_` and `PWD` hold it without an assignment): `[[`, `let`, `declare`, `typeset`, `local`, `printf -v`, a `for` or `select` over a name that is not lowercase, a value that names `_`, `PWD` or `OLDPWD`, and a subscript (`a[d]`). An assignment to an integer variable of bash (`OPTIND=d`) does too. */
-const ARITHMETIC = /\[\[|(?<![\w./-])(?:(?:let|declare|typeset|local)(?![\w./-])|printf[ \t]+-v|(?:for|select)[ \t]+(?![a-z][a-z0-9]{0,127}(?!\w)))|\w\[|=[^\s;&|<>]{0,64}(?<!\w)(?:_|PWD|OLDPWD)(?!\w)/;
+/** Where bash reads a name as arithmetic and runs code from the variable's value (`_` and `PWD` hold it without an assignment): `[[`, `let`, `declare`, `typeset`, `local`, `printf -v` and a subscript (`a[d]`). An assignment to an integer variable of bash (`OPTIND=d`) does too. */
+const ARITHMETIC = /\[\[|(?<![\w./-])(?:(?:let|declare|typeset|local)(?![\w./-])|printf[ \t]+-v)|\w\[/;
+/** The names that hold the last argument or a directory without an assignment: an assignment or loop that names one reads the value. */
+const HOLDER = /(?<!\w)(?:_|PWD|OLDPWD)(?!\w)/;
 /** A redirection word (`2>&1`, `>out`): not an argument of the command; one that ends in its operator (`>`, `2>`, `>|`) takes the next word as its target. */
 const REDIRECTION_WORD = /^\d{0,9}[<>]/;
 /** True when a redirection word ends in its operator (`>`, `2>`): the next word is its target. A `>|` holds a lone pipe, which the byte check refuses first. */
