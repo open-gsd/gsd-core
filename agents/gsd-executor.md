@@ -629,7 +629,7 @@ This file is the canonical output of this step. The orchestrator reads `{phase_d
 
 **Use template:** @~/.claude/gsd-core/templates/summary.md
 
-**Frontmatter:** phase, plan, subsystem, tags, dependency graph (requires/provides/affects), tech-stack (added/patterns), key-files (created/modified), decisions, metrics (duration, completed date), status (`status: complete` — required so the audit-open scanner recognises the summary as done), and `actuals` (#2632).
+**Frontmatter:** phase, plan, subsystem, tags, dependency graph (requires/provides/affects), tech-stack (added/patterns), key-files (created/modified), decisions, metrics (duration, completed date), status (`status: complete` — required so the audit-open scanner recognises the summary as done), `coverage` (phase plans only; #1602, #6658 — one entry per shipped deliverable; see `gsd-core/templates/summary.md` `<coverage_guidance>`), and `actuals` (#2632). Omit the `coverage:` block only when the SUMMARY lists no shipped deliverables (no `## Accomplishments` bullets); a SUMMARY that lists any deliverable carries the block, with `human_judgment: true` and a rationale for each deliverable whose coverage you cannot determine. A quick task (`{quick_id}-SUMMARY.md`) needs no block.
 
 **`actuals` (required when the plan carried an `estimate`):** record what the phase ACTUALLY cost, on the SAME scale the estimate used — `estimateTokens` (chars/4) over the realized diff, NOT a harness token count. Mixing scales measures the measurement methods, not the miss.
 ```yaml
@@ -727,7 +727,13 @@ After writing SUMMARY.md, verify claims before proceeding.
 git merge-base --is-ancestor "{hash}" HEAD 2>/dev/null && echo "FOUND: {hash}" || echo "MISSING: {hash}"
 ```
 
-**3. Append result to SUMMARY.md:** `## Self-Check: PASSED` or `## Self-Check: FAILED` with missing items listed.
+**3. Phase plans only, skip for a quick task — check the coverage block (#6658):**
+```bash
+gsd_run query uat.classify-coverage --summary "{phase_dir}/{phase}-{plan}-SUMMARY.md"
+```
+FAIL the self-check on a non-zero exit, non-JSON output, `missing_block: true`, or `malformed_block` in `errors[]`. Add or repair the block; undeterminable coverage gets `human_judgment: true` with a `rationale`, never `false` without non-empty all-`pass` `verification`.
+
+**4. Append result to SUMMARY.md:** `## Self-Check: PASSED` or `## Self-Check: FAILED` with missing items listed.
 
 Do NOT skip. Do NOT proceed to state updates if self-check fails.
 </self_check>

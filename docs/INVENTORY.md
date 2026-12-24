@@ -370,6 +370,8 @@ Full roster at `gsd-core/references/*.md`. References are shared knowledge docum
 | `debugger-semantic-recall.md` | Semantic knowledge-base recall via MemPalace (keyword-fallback) loaded by `gsd-debugger`. |
 | `debugger-techniques.md` | Full step-by-step bodies for the 10 debugging techniques (binary search, delta debugging, git bisect, …) routed by `gsd-debugger`'s technique-selection table. |
 | `verifier-wiring-patterns.md` | Data-flow trace procedure and the four wiring patterns (Component→API, API→Database, Form→Handler, State→Render) loaded by `gsd-verifier`. |
+| `verifier-own-processes.md` | The full running-jobs and finish-your-own-processes rules for spot-checks and probes (#6627), read by `gsd-verifier` before its first spot-check or probe. |
+| `verifier-stub-patterns.md` | Stub red-flag examples (React components, API routes, wiring) read by `gsd-verifier` at its Step 7 stub classification. |
 | `mandatory-initial-read.md` | Shared required-reading boilerplate injected into agent prompts. |
 | `gsd-run-resolver.md` | Canonical `gsd_run` bootstrap resolver block; workflows reference this file instead of copying the shell probe. |
 | `executor-ready-ids-gate.md` | Shared ready-ids gate the executor loads: resolve the plan, then mark only requirement IDs that are ready. Extracted so the executor prompt stays within its size cap. |
@@ -480,7 +482,7 @@ The `gsd-planner` agent is decomposed into a core agent plus reference modules t
 | `planner-graphify-auto-update.md` | How `load_graph_context` surfaces `.last-build-status.json` auto-update state (running / failed / stale head) alongside the existing staleness annotation. Opt-in via `graphify.auto_update` (#3347). |
 | `planner-interface-context.md` | Interface context rules for executors — how to extract key interfaces/types/exports from existing code and document new interfaces that downstream plans will consume. |
 | `planner-load-graph-context.md` | Planner's load_graph_context step: knowledge-graph freshness + dependency-context query via the gsd_run launcher (extracted from gsd-planner.md). |
-| `planner-verify-command-grounding.md` | Verify Command Grounding rules (#2401): inherit `prior_verify_commands` verbatim when the story repeats, prefer `npm --prefix <dir> run <script>` over `cd <dir> && npm run <script>`, and ground every authored path. Also the root-relative path-form rule (#4767): every path in the plan body is repo-root-relative and every `<automated>` command assumes cwd at the checkout root; only `<required_reading>` inputs are absolute (#2376), and a harvested command carrying an absolute path is re-rooted before reuse. |
+| `planner-verify-command-grounding.md` | Verify Command Grounding rules (#2401): reuse `ran: true` `prior_verify_commands` when the story repeats and adapt the rest, prefer `npm --prefix <dir> run <script>` over `cd <dir> && npm run <script>`, and ground every authored path. Also the root-relative path-form rule (#4767): every path in the plan body is repo-root-relative and every `<automated>` command assumes cwd at the checkout root; only `<required_reading>` inputs are absolute (#2376), and a harvested command carrying an absolute path is re-rooted before reuse. |
 | `planner-coupling.md` | Same-wave shared-mutable-state coupling rules (#3724): when non-file coupling requires `depends_on` or a re-wave, and the `coupling_justified` frontmatter declaration that plan-checker Dimension 3b recognizes for deliberately order-independent pairs. |
 | `planner-failing-direction.md` | Stated Failing Direction rules (#3172): every runnable `<automated>` carries a `<fails_when>` sibling naming an observable failure signal, the pairing and placeholder rules, the `MISSING` sentinel exemption, and the authoring test ("if this command were silently doing nothing, what would tell me?"). |
 | `planner-verify-command-validation.md` | Validate-only tier for `<automated>` commands (#4586): the closed table of sanctioned plan-time validators (`bash -n`, `node --check`, `ast.parse`, `SET PARSEONLY ON`, `cargo metadata --no-deps`), the forms that look like validators and are not (`py_compile`, `cargo check`, `npm run --dry-run`, `terraform validate`), the `[VALIDATED: …]` / `[UNVALIDATABLE: …]` notation recorded inside `<verify>`, and the plan-checker Check 8g severities. |
@@ -831,7 +833,7 @@ Full listing: `hooks/`.
 | Hook | Event | Purpose |
 |------|-------|---------|
 | `gsd-statusline.js` | `statusLine` | Displays model, task, directory, context usage |
-| `gsd-context-monitor.js` | `PostToolUse` / `AfterTool` | Injects agent-facing context warnings at 35%/25% remaining by default (configurable — see [CONFIGURATION.md](CONFIGURATION.md)) |
+| `gsd-context-monitor.js` | `PostToolUse` | Injects agent-facing context warnings at 35%/25% remaining by default (configurable — see [CONFIGURATION.md](CONFIGURATION.md)) |
 | `gsd-check-update.js` | `SessionStart` | Background check for new GSD versions |
 | `gsd-check-update-worker.js` | (worker) | Background worker helper for check-update |
 | `gsd-update-banner.js` | `SessionStart` | Opt-in banner surfacing update availability when GSD statusline isn't used (PR #2795) |
@@ -841,6 +843,7 @@ Full listing: `hooks/`.
 | `gsd-cursor-stop.js` | Cursor `stop` | Cursor-native verify-work reminder on agent stop (ADR-1239 / #2089) |
 | `gsd-cursor-subagent-start.js` | Cursor `subagentStart` | Cursor-native subagent context injection (ADR-1239 / #2089); hard-blocks an executor subagent whose session is not actually isolated when the project resolves to `harness-worktree` (#3045) |
 | `gsd-cursor-subagent-stop.js` | Cursor `subagentStop` | Cursor-native subagent completion reminder (ADR-1239 / #2089) |
+| `gsd-antigravity-adapter.js` | Antigravity `SessionStart` / `PreToolUse` / `PostToolUse` | Protocol adapter run by every GSD entry in Antigravity's native `hooks.json` — maps the camelCase `toolCall` payload to the Claude shape, runs the shared hook script, and translates its verdict to `{decision}` / `{}` / `injectSteps` JSON on exit 0; blocking rows fail closed (#6648) |
 | `gsd-windsurf-pre-write.js` | Windsurf/Cascade `pre_write_code` | Blocking (exit-code-2) write-path guard — blocks a write resolving to a different git root than cwd, or inside `.git/` internals (ADR-1239 / #2100) |
 | `gsd-windsurf-pre-command.js` | Windsurf/Cascade `pre_run_command` | Blocking (exit-code-2) destructive-command guard — conservative deny-list (`rm -rf` root/home wipes, force-push to a protected branch) (ADR-1239 / #2100) |
 | `gsd-prompt-guard.js` | `PreToolUse` | Scans `.planning/` writes for prompt-injection patterns (advisory) |
@@ -861,7 +864,7 @@ Full listing: `hooks/`.
 | `gsd-phase-boundary.sh` | `PostToolUse` | Phase-boundary detection for workflow transitions; opt-in, a no-op unless `hooks.community` is `true` |
 | `gsd-graphify-update.sh` | `PostToolUse` | Auto-rebuild knowledge graph after main HEAD advances (opt-in, default off — #3347) |
 | `managed-hooks-registry.cjs` | (helper) | Exports `MANAGED_HOOKS`, the authoritative list of hook files GSD ships and checks for staleness after an update; required by `gsd-check-update-worker.js`. Not registered to a runtime event. Files of removed features must not be listed, or users who have not cleaned them up get permanent stale warnings (#1750) |
-| `gsd-node-runner.sh` | (helper) | Portable node resolver managed JS hook commands route through under `--portable-hooks`: install-time node path first, then `command -v node`, then well-known layouts — resolves at hook-fire time so a shared config root works in every environment (#3662) |
+| `gsd-node-runner.sh` | (helper) | Portable node resolver managed JS hook commands route through under `--portable-hooks`: install-time node path first, then the absolute `PATH` entries, then well-known layouts — resolves at hook-fire time so a shared config root works in every environment (#3662). `--resolve-only` prints the resolved node path (exit 127 when none) for the community `.sh` hooks, which are a silent no-op without a runtime (#6810) |
 
 ### Hook Library (`hooks/lib/`)
 

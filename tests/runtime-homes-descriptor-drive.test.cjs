@@ -481,9 +481,11 @@ describe('#3023 review finding 1: whitespace-only env override falls back to def
 
 describe('descriptor-driven equivalence: xdg runtimes (opencode, kilo)', () => {
   // opencode
-  test('opencode: OPENCODE_CONFIG (file-path) → dirname', () => {
-    process.env['OPENCODE_CONFIG'] = '/home/u/cfg/opencode.json';
-    assert.strictEqual(String(getGlobalConfigDir('opencode')).replace(/\\/g, '/'), '/home/u/cfg');
+  // #7019: OPENCODE_CONFIG is an extra config file OpenCode merges in, not its home.
+  test('opencode: OPENCODE_CONFIG alone leaves the home and skills base at ~/.config/opencode', () => {
+    process.env['OPENCODE_CONFIG'] = '/tmp/x/opencode.json';
+    assert.strictEqual(getGlobalConfigDir('opencode'), path.join(HOME, '.config', 'opencode'));
+    assert.strictEqual(getGlobalSkillsBase('opencode'), path.join(HOME, '.config', 'opencode', 'skills'));
   });
 
   test('opencode: OPENCODE_CONFIG_DIR takes precedence over OPENCODE_CONFIG', () => {
@@ -492,20 +494,16 @@ describe('descriptor-driven equivalence: xdg runtimes (opencode, kilo)', () => {
     assert.strictEqual(String(getGlobalConfigDir('opencode')).replace(/\\/g, '/'), '/dir/wins');
   });
 
-  test('opencode: OPENCODE_CONFIG takes precedence over XDG_CONFIG_HOME', () => {
+  test('opencode: XDG_CONFIG_HOME decides the home when OPENCODE_CONFIG is also set', () => {
     process.env['OPENCODE_CONFIG'] = '/cfg/opencode.json';
-    process.env['XDG_CONFIG_HOME'] = '/xdg/should/lose';
-    assert.strictEqual(String(getGlobalConfigDir('opencode')).replace(/\\/g, '/'), '/cfg');
+    process.env['XDG_CONFIG_HOME'] = '/xdg';
+    assert.strictEqual(getGlobalConfigDir('opencode'), path.join('/xdg', 'opencode'));
+    assert.strictEqual(getGlobalSkillsBase('opencode'), path.join('/xdg', 'opencode', 'skills'));
   });
 
   test('opencode: XDG_CONFIG_HOME → ~/.config/opencode subdir', () => {
     process.env['XDG_CONFIG_HOME'] = '/xdg';
     assert.strictEqual(getGlobalConfigDir('opencode'), path.join('/xdg', 'opencode'));
-  });
-
-  test('opencode: tilde in OPENCODE_CONFIG → dirname expands tilde', () => {
-    process.env['OPENCODE_CONFIG'] = '~/cfg/opencode.json';
-    assert.strictEqual(getGlobalConfigDir('opencode'), path.join(HOME, 'cfg'));
   });
 
   // kilo
@@ -1308,31 +1306,10 @@ describe('getGlobalConfigDir — explicitDir override and opencode/kilo file-pat
     });
   });
 
-  // ── opencode: OPENCODE_CONFIG file-path step ──────────────────────────────
-  test('opencode: OPENCODE_CONFIG → path.dirname(expandTilde(value))', () => {
-    withEnv('OPENCODE_CONFIG_DIR', undefined, () => {
-      withEnv('XDG_CONFIG_HOME', undefined, () => {
-        withEnv('OPENCODE_CONFIG', '/home/u/cfg/opencode.json', () => {
-          assert.strictEqual(String(getGlobalConfigDir('opencode')).replace(/\\/g, '/'), '/home/u/cfg');
-        });
-      });
-    });
-  });
-
   test('opencode: OPENCODE_CONFIG_DIR takes precedence over OPENCODE_CONFIG', () => {
     withEnv('OPENCODE_CONFIG_DIR', '/dir/wins', () => {
       withEnv('OPENCODE_CONFIG', '/file/loses.json', () => {
         assert.strictEqual(String(getGlobalConfigDir('opencode')).replace(/\\/g, '/'), '/dir/wins');
-      });
-    });
-  });
-
-  test('opencode: OPENCODE_CONFIG takes precedence over XDG_CONFIG_HOME', () => {
-    withEnv('OPENCODE_CONFIG_DIR', undefined, () => {
-      withEnv('OPENCODE_CONFIG', '/cfg/opencode.json', () => {
-        withEnv('XDG_CONFIG_HOME', '/xdg/should/lose', () => {
-          assert.strictEqual(String(getGlobalConfigDir('opencode')).replace(/\\/g, '/'), '/cfg');
-        });
       });
     });
   });
