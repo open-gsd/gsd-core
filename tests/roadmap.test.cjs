@@ -8497,6 +8497,27 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: true });
     });
 
+    // A phase table with Phase and Status and no Plans column, which `roadmap_record` finds by its own scan.
+    const statusTable = (id) => ['| Phase | Status |', '|---|---|', `| ${id}. P${id} | Complete |`, ''];
+    const withTables = (...tables) => build(['### Phase 3: P3', '**Goal**: g', '', '## Progress', '', ...tables.flat()]);
+
+    for (const eol of ['\n', '\r\n']) {
+      const label = eol === '\n' ? 'LF' : 'CRLF';
+      const record = (roadmap) => analyze({ roadmap: roadmap.replace(/\n/g, eol) }).roadmap_record;
+
+      test(`roadmap_record reads the real table below a fenced one with no Plans column (${label})`, () => {
+        assert.deepEqual(record(withTables(fenced(statusTable('9')), statusTable('3'))), { 3: true });
+      });
+
+      test(`roadmap_record takes nothing from a fenced table with no Plans column and no real one (${label})`, () => {
+        assert.deepEqual(record(withTables(fenced(statusTable('9')))), {});
+      });
+
+      test(`roadmap_record of a table with no Plans column and no fence (${label})`, () => {
+        assert.deepEqual(record(withTables(statusTable('3'))), { 3: true });
+      });
+    }
+
     test('a fenced example with its own goal does not replace or hide the real goal', () => {
       const out = analyze({ roadmap: build([
         '### Phase 3: P3', '', ...fenced(['### Phase 9: Example', '**Goal**: example', '**Mode:** mvp', '**Depends on**: Phase 8']),
