@@ -976,39 +976,55 @@ describe('J. #7455 — computeProgressPercent composes from per-phase fractions'
     assert.strictEqual(collectOpenPhases(folders, ['1', '4']).completed, 1);
   });
 
-  test('property: finishing a plan never lowers the percent with verified, stale and open phases', () => {
+  test('property: finishing, verifying and marking never lower the percent, whatever counter is stored', () => {
     const PHASE = fc.record({
       plans: fc.integer({ min: 1, max: 6 }),
       summaries: fc.integer({ min: 0, max: 6 }),
-      status: fc.constantFrom('verified', 'stale', 'open'),
+      status: fc.constantFrom('verified', 'reopened', 'open', 'gaps'),
+      marked: fc.boolean(),
     });
-    const STEP = fc.record({ kind: fc.constantFrom('finish', 'addPlan'), pick: fc.nat() });
-    fc.assert(fc.property(fc.array(PHASE, { minLength: 1, maxLength: 5 }), fc.array(STEP, { maxLength: 12 }), (start, steps) => {
-      const phases = start.map((p) => ({ ...p, summaries: Math.min(p.plans, p.summaries) }));
-      let counter = 0;
-      // One ordinary write: the completed counter never falls.
-      const write = () => {
-        const evidence = collectOpenPhases(phases.map((p, i) => ({
-          key: `${i + 1}`, complete: p.status === 'verified', stale: p.status === 'stale', fraction: p.summaries / p.plans,
-        })), []);
-        counter = Math.max(counter, evidence.completed);
-        return computeProgressPercent(1, 2, counter, phases.length, SCOPE.COMPLETE, evidence);
-      };
-      let percent = write();
-      for (const step of steps) {
-        const phase = phases[step.pick % phases.length];
-        if (step.kind === 'addPlan') {
-          phase.plans++;
-          percent = write();
-        } else if (phase.summaries < phase.plans) {
-          phase.summaries++;
-          if (phase.status === 'verified') phase.status = 'stale';
+    const STEP = fc.record({ kind: fc.constantFrom('finish', 'addPlan', 'verify', 'gaps', 'mark'), pick: fc.nat() });
+    fc.assert(fc.property(fc.array(PHASE, { minLength: 1, maxLength: 5 }), fc.array(STEP, { maxLength: 12 }), fc.nat(),
+      (start, steps, seed) => {
+        const phases = start.map((p) => ({ ...p, summaries: Math.min(p.plans, p.summaries) }));
+        const declared = new Set(phases.map((_, i) => `${i + 1}`));
+        let counter = seed % (phases.length + 1);
+        // One ordinary write: the completed counter never falls.
+        const write = () => {
+          const evidence = collectOpenPhases(phases.map((p, i) => ({
+            key: `${i + 1}`, complete: p.status === 'verified', reopened: p.status === 'reopened', fraction: p.summaries / p.plans,
+          })), phases.flatMap((p, i) => (p.marked ? [`${i + 1}`] : [])), declared);
+          counter = Math.max(counter, evidence.completed);
+          const at = (stored) => computeProgressPercent(1, 2, stored, phases.length, SCOPE.COMPLETE, evidence);
+          const percent = at(counter);
+          assert.strictEqual(Math.min(99, percent), Math.min(99, at(phases.length)), 'an inflated counter adds nothing');
+          if (counter < phases.length) assert.ok(percent < 100);
+          return percent;
+        };
+        let percent = write();
+        for (const step of steps) {
+          const phase = phases[step.pick % phases.length];
+          let rises = false;
+          if (step.kind === 'finish' && phase.summaries < phase.plans) {
+            phase.summaries++;
+            if (phase.status === 'verified') phase.status = 'reopened';
+            rises = true;
+          } else if (step.kind === 'addPlan') {
+            phase.plans++;
+          } else if (step.kind === 'verify') {
+            phase.status = 'verified';
+            rises = true;
+          } else if (step.kind === 'gaps') {
+            phase.status = 'gaps';
+          } else if (step.kind === 'mark') {
+            phase.marked = true;
+            rises = true;
+          }
           const next = write();
-          assert.ok(next >= percent, `${next} < ${percent}`);
+          if (rises) assert.ok(next >= percent, `${step.kind}: ${next} < ${percent}`);
           percent = next;
         }
-      }
-    }));
+      }));
   });
 
   test('pinned control (11, 11, 1, 3) is 33 (ADR-4629 §8.5)', () => {
@@ -1041,9 +1057,10 @@ describe('J. #7455 — computeProgressPercent composes from per-phase fractions'
     assert.strictEqual(computeProgressPercent(1, 2, 0, 1, SCOPE.TRUNCATED, { completed: 0, openFractions: [0.5] }), null);
   });
 
-  test('extra completions drop the largest open fractions first', () => {
-    const scan = { completed: 1, openFractions: [0.2, 0.5] };
-    assert.strictEqual(computeProgressPercent(17, 30, 2, 3, SCOPE.COMPLETE, scan), 73);
+  test('a stored counter gives no credit beside evidence', () => {
+    const scan = { completed: 1, openFractions: [0.2, 0.5], reopened: 0 };
+    assert.strictEqual(computeProgressPercent(17, 30, 2, 3, SCOPE.COMPLETE, scan), 57);
+    assert.strictEqual(computeProgressPercent(17, 30, 3, 3, SCOPE.COMPLETE, scan), 57);
   });
 
   test('property: composition invariants (§8.5 a, b)', () => {
@@ -1061,21 +1078,9 @@ describe('J. #7455 — computeProgressPercent composes from per-phase fractions'
     }));
   });
 
-  test('property: extra completions are not counted twice', () => {
-    fc.assert(fc.property(PHASES_ARB, fc.nat(), fc.nat(), (phases, extraSeed, pickSeed) => {
-      const open = phases.map((p, i) => (p.complete ? -1 : i)).filter((i) => i >= 0);
-      const extra = extraSeed % (open.length + 1);
-      const counted = phases.length - open.length + extra;
-      const percent = composeFrom(phases, counted);
-      const chosen = new Set();
-      for (let k = 0; k < extra; k++) chosen.add(open[(pickSeed + k) % open.length]);
-      const assigned = phases.map((p, i) => (chosen.has(i) ? { ...p, complete: true } : p));
-      assert.ok(percent <= composeFrom(assigned), 'never above any assignment of the extra completions');
-      if (extra > 0) {
-        const caughtUp = phases.map((p, i) => (i === open[pickSeed % open.length] ? { ...p, complete: true } : p));
-        assert.ok(composeFrom(caughtUp, counted) >= percent, 'monotone when the scan catches up');
-      }
-    }));
+  test('without a folder or a counted mark the stored counter decides', () => {
+    const nothing = { completed: 0, openFractions: [], reopened: 0 };
+    assert.strictEqual(computeProgressPercent(0, 0, 2, 3, SCOPE.COMPLETE, nothing), 67);
   });
 });
 
@@ -1313,7 +1318,97 @@ describe('J. #7455 — commands write the composed percent', () => {
     assert.deepStrictEqual([first, planned, read()], [67, 67, 67]);
   });
 
-  for (const [value, expected] of [['999%', 100], ['-5%', 0]]) {
+  const PASSED = '---\nstatus: passed\n---\n\n# Verification\n';
+  const later = (cwd, rel, text) => {
+    writeFile(cwd, rel, text);
+    const at = new Date(Date.now() + 60000);
+    fs.utimesSync(path.join(cwd, rel), at, at);
+  };
+  const verify = (cwd, n) => later(cwd, `.planning/phases/0${n}-p${n}/0${n}-VERIFICATION.md`, PASSED);
+  const percents = (cwd, args, steps) => steps.map((step) => {
+    step(cwd);
+    run(cwd, args);
+    return readState(cwd).progress.percent;
+  });
+
+  for (const args of [['state', 'add-decision', '--summary', 'x'], ['phase', 'complete', '2']]) {
+    test(`verifying a phase does not lower the percent beside a reopened one: ${args[0]}`, (t) => {
+      const cwd = makeProject(t, { phases: [ph(2, 2, true), ph(2, 2)], declared: 3 });
+      const reopen = (c) => {
+        for (const plan of ['03', '04']) writeFile(c, `.planning/phases/01-p1/01-${plan}-PLAN.md`, '# Plan\n');
+        later(c, '.planning/phases/01-p1/01-03-SUMMARY.md', '# Summary\n');
+      };
+      addDecision(cwd);
+      reopen(cwd);
+      addDecision(cwd);
+      assert.strictEqual(readState(cwd).progress.percent, 67);
+      assert.deepStrictEqual(percents(cwd, args, [(c) => verify(c, 2)]), [67]);
+    });
+  }
+
+  test('a gap plan in a verified phase beside a reopened one never lowers the percent', (t) => {
+    const cwd = makeProject(t, { phases: [ph(2, 1, true), ph(1, 1, true)], declared: 3 });
+    const old = new Date(Date.now() - 60000);
+    fs.utimesSync(path.join(cwd, '.planning/phases/01-p1/01-VERIFICATION.md'), old, old);
+    const gap = (c) => {
+      writeFile(c, '.planning/phases/02-p2/02-02-PLAN.md', '# Plan\n');
+      later(c, '.planning/phases/02-p2/02-02-SUMMARY.md', '# Summary\n');
+    };
+    const reverify = (c) => {
+      const at = new Date(Date.now() + 120000);
+      fs.utimesSync(path.join(c, '.planning/phases/02-p2/02-VERIFICATION.md'), at, at);
+    };
+    const seen = percents(cwd, ['state', 'add-decision', '--summary', 'x'], [() => {}, gap, reverify]);
+    assert.deepStrictEqual(seen, [67, 67, 67]);
+  });
+
+  for (const [status, extra] of [['gaps_found', 'covered_files:\n  - .planning/phases/01-p1/01-01-PLAN.md\ncovered_digest: v3:sha256:00\n'], ['human_needed', '']]) {
+    test(`a stale ${status} report leaves the phase its fraction`, (t) => {
+      const cwd = makeProject(t, { phases: [ph(2, 0)], declared: 3 });
+      writeFile(cwd, '.planning/phases/01-p1/01-VERIFICATION.md', `---\nstatus: ${status}\n${extra}---\n`);
+      later(cwd, '.planning/phases/01-p1/01-01-SUMMARY.md', '# Summary\n');
+      addDecision(cwd);
+      assert.strictEqual(readState(cwd).progress.percent, 17);
+    });
+  }
+
+  // STATE.md as an older version left it: shipped rows counted into completed_phases.
+  for (const args of [['state', 'add-decision', '--summary', 'x'], ['state', 'sync'], ['phase', 'complete', '3']]) {
+    test(`an inflated stored counter gives no credit: ${args.slice(0, 2).join(' ')}`, (t) => {
+      const cwd = makeProject(t, {
+        phases: [null, null, ph(1, 0)], declared: 0,
+        progress: { total_phases: 3, completed_phases: 2, total_plans: 1, completed_plans: 0, percent: 0 },
+      });
+      writeRoadmap(cwd, '# Roadmap\n\n## v0.9 Old\n\n### Phase 1: a\n### Phase 2: b\n\n## v1.0 Current\n\n'
+        + '### Phase 3: c\n### Phase 4: d\n### Phase 5: e\n\n' + PROGRESS_TABLE([['1. a', 'Complete'], ['2. b', 'Complete']]));
+      if (args[0] === 'phase') {
+        later(cwd, '.planning/phases/03-p3/03-01-SUMMARY.md', '# Summary\n');
+        verify(cwd, 3);
+      }
+      run(cwd, args);
+      assert.strictEqual(readState(cwd).progress.percent, args[0] === 'phase' ? 33 : 0);
+    });
+  }
+
+  test('an inflated counter beside a bulleted milestone gives no credit', (t) => {
+    const cwd = makeProject(t, {
+      phases: [null, null, null, ph(2, 0)], declared: 0,
+      progress: { total_phases: 1, completed_phases: 3, total_plans: 2, completed_plans: 0, percent: 0 },
+    });
+    writeRoadmap(cwd, '# Roadmap\n\n## v1.0 Current\n\n- [ ] **Phase 4: a**\n- [ ] **Phase 5: b**\n\n'
+      + PROGRESS_TABLE([['1. x', 'Complete'], ['2. y', 'Complete'], ['3. z', 'Complete']]));
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 0);
+  });
+
+  test('a plan row under a finished phase does not undo it', (t) => {
+    const cwd = makeProject(t, { declared: 2 });
+    fs.appendFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), PROGRESS_TABLE([['1. a', 'Complete'], ['1-01', 'Planned']]));
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.completed_phases, 1);
+  });
+
+  for (const [value, expected] of [['999%', 100], ['-5%', 0], ['70-80%', 80], ['80.5%', 81]]) {
     test(`a named percent is held to 0-100: ${value}`, (t) => {
       const cwd = makeProject(t, { declared: 3, progress: { total_phases: 3, completed_phases: 2, percent: 67 } });
       run(cwd, ['state', 'update', 'Progress', value]);
