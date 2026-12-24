@@ -6,15 +6,15 @@
  */
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: CommonJS require, as in every router
-import io = require('./io.cjs');
+import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: CommonJS require, as in every router
 import commandArgProjection = require('./command-arg-projection.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: CommonJS require, as in every router
 import cliSurface = require('./cli-surface.cjs');
 
-const { ERROR_REASON } = io;
 const { parseNamedArgsOrExit } = commandArgProjection;
 const { specFor } = cliSurface;
+const { routeCjsCommandFamily } = cjsCommandRouterAdapter;
 
 interface SlurmAdapter {
   run(sub: string, flags: Record<string, unknown>, cwd: string): number;
@@ -28,21 +28,25 @@ interface RouteExternalJobCommandOptions {
 }
 
 function routeExternalJobCommand({ args, cwd, error }: RouteExternalJobCommandOptions): void {
-  const sub = args[1];
-  if (sub !== 'submit' && sub !== 'poll' && sub !== 'show') {
-    error('Usage: external-job <submit|poll|show> ...', sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
-    return;
-  }
-  const flags = parseNamedArgsOrExit(args, specFor(`external-job.${sub}`), error);
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: CommonJS require, as in every router
-  const adapter = require('../../../scripts/slurm-adapter.cjs') as SlurmAdapter;
-  try {
-    adapter.run(sub, flags, cwd);
-  } catch (e) {
-    // The adapter throws its own ExitError class, which the dispatcher would print as a crash.
-    if (!(e instanceof adapter.ExitError)) throw e;
-    error(e.message, ERROR_REASON.USAGE);
-  }
+  const run = (sub: string) => (): void => {
+    const flags = parseNamedArgsOrExit(args, specFor(`external-job.${sub}`), error);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: loaded only for a known subcommand
+    const adapter = require('../../../scripts/slurm-adapter.cjs') as SlurmAdapter;
+    try {
+      adapter.run(sub, flags, cwd);
+    } catch (e) {
+      // The adapter throws its own ExitError class, which the dispatcher would print as a crash.
+      if (!(e instanceof adapter.ExitError)) throw e;
+      error(e.message);
+    }
+  };
+  routeCjsCommandFamily({
+    args,
+    subcommands: ['poll', 'show', 'submit'],
+    handlers: { poll: run('poll'), show: run('show'), submit: run('submit') },
+    unknownMessage: (_sub: string, available: string[]) => `Usage: external-job <${available.join('|')}> ...`,
+    error,
+  });
 }
 
 export = { routeExternalJobCommand };
