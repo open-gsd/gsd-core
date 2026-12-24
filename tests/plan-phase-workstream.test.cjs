@@ -194,14 +194,16 @@ function fenceWith(needle, rel) {
   return hit[0].source;
 }
 
+// A `{name}` placeholder: `${name}` is a shell variable, which the model leaves alone.
+const PLACEHOLDER = /(?<!\$)\{([A-Za-z_]\w*)\}/g;
+const fillPlaceholders = (source, values) => source
+  .replace(PLACEHOLDER, (hit, name) => (Object.hasOwn(values, name) ? values[name] : hit));
+
 // What the model fills in. `$ARGUMENTS` is the typed text.
-const filled = (source, args, phase = '1', { phaseDir = '.', reqIds = 'TBD' } = {}) => source
-  .replace('$ARGUMENTS', () => args)
-  .replaceAll('{phase_number}', () => phase)
-  .replaceAll('{phase_dir}', () => phaseDir)
+const filled = (source, args, phase = '1', { phaseDir = '.', reqIds = 'TBD' } = {}) => fillPlaceholders(
+  source.replace('$ARGUMENTS', () => args),
+  { phase_number: phase, phase_dir: phaseDir, phase_req_ids: reqIds, project_root: '.' })
   .replaceAll('<PHASE_DIR from the phase-value block above>', () => phaseDir)
-  .replaceAll('{phase_req_ids}', () => reqIds)
-  .replaceAll('{project_root}', '.')
   .replaceAll('${hook.check.query}', 'gap-analysis-plan-post')
   .replaceAll('${ref.command}', 'stubfam stubsub')
   .replaceAll('<hook.check.predicate as compact one-line JSON>', '{}');
@@ -495,26 +497,40 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
     }
   });
 
-  test('a phase name from the roadmap is printed, never run', () => {
+  /** Run the closed-phase gate with the init values filled in; no variable comes from the environment. */
+  function closedPhaseGate(args, values, inspect = () => {}) {
     const [block, ...more] = fences(read('plan-phase/steps/closed-phase-gate.md'))
       .filter((f) => f.lines.includes('FORCE_REPLAN=false'));
     assert.equal(more.length, 0);
+    const dir = createTempDir('gsd-7290-');
+    try {
+      const source = fillPlaceholders(block.lines.join('\n').replace('$ARGUMENTS', () => args), values);
+      inspect(sh(source, dir, {}), dir);
+    } finally {
+      cleanup(dir);
+    }
+  }
+
+  const PHASE_VALUES = { phase_number: '7', phase_name: 'a', verification_path: 'v.md' };
+
+  test('the closed-phase gate stops on the filled-in Complete status, and on no other', () => {
+    closedPhaseGate('7', { ...PHASE_VALUES, phase_status: 'Complete' }, (res) => {
+      assert.equal(res.exitCode, 1, res.stderr);
+      assert.match(res.stderr, /already CLOSED/);
+    });
+    closedPhaseGate('7', { ...PHASE_VALUES, phase_status: 'Planned' }, (res) => {
+      assert.equal(res.exitCode, 0, res.stderr);
+    });
+  });
+
+  test('a phase name from the roadmap is printed, never run', () => {
     const name = 'Fix $(touch pwned)';
     for (const args of ['7', '7 --reviews']) {
-      const dir = createTempDir('gsd-7290-');
-      try {
-        const source = block.lines.join('\n')
-          .replace('$ARGUMENTS', () => args)
-          .replaceAll('{phase_number}', () => '7')
-          .replaceAll('{phase_name}', () => name)
-          .replaceAll('{verification_path}', () => 'v.md');
-        const res = sh(source, dir, { phase_status: 'Complete' });
+      closedPhaseGate(args, { ...PHASE_VALUES, phase_name: name, phase_status: 'Complete' }, (res, dir) => {
         assert.equal(res.exitCode, 1, res.stderr);
         assert.ok(res.stderr.includes(`Phase 7 (${name})`), res.stderr);
         assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
-      } finally {
-        cleanup(dir);
-      }
+      });
     }
   });
 
@@ -541,7 +557,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
 
   test('a threat-ID fence refuses to run without a caller-bound workstream', () => {
     const callerBound = scopedFences(CALLER_BOUND);
-    assert.equal(callerBound.length, 2);
+    assert.equal(callerBound.length, 3);
     for (const fence of callerBound) {
       const { res, calls } = run(fence.source, '1 --ws foo');
       assert.equal(res.exitCode, 1, fence.source);
@@ -550,6 +566,9 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       const given = record(fence.source, '1', { env: { GSD_WS: '--ws foo', THREAT_ID_ISSUES: '[]' } });
       assert.ok(given.length >= 1 && given.every((argv) => argv.includes('--ws=foo')), JSON.stringify(given));
     }
+    const [bounce] = callerBound.filter((f) => f.source.includes('bounce plans'));
+    assert.deepEqual(record(bounce.source, '1', { env: { GSD_WS: '', THREAT_ID_ISSUES: '[]' } }),
+      [['commit', 'refactor(01): bounce plans through external refinement', '--files', './*-PLAN.md']]);
   });
 
   test('a phase id is never read as shell text', () => {
@@ -580,9 +599,8 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       'check.decision-coverage-plan . ./01-CONTEXT.md',
       'commit docs(): create phase plan --files ./01-01-PLAN.md ./../../STATE.md ./../../ROADMAP.md',
       'commit docs(): plan  (chunked) --files ./-PLAN.md',
-      'commit docs(01): generate context from ADR ingest --files /01-CONTEXT.md',
-      'commit docs(01): generate context from PRD --files /01-CONTEXT.md',
-      'commit refactor(01): bounce plans through external refinement --files ./*-PLAN.md',
+      'commit docs(01): generate context from ADR ingest --files ./01-CONTEXT.md',
+      'commit docs(01): generate context from PRD --files ./01-CONTEXT.md',
       'find-phase 1',
       'find-phase 1',
       'find-phase 1 --pick plan_count',
@@ -694,6 +712,19 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
         .flatMap((line, i) => (/^\s*```bash\b/.test(line) && !opened.has(i) ? [i + 1] : []));
       assert.deepEqual(swallowed, [], rel);
     }
+  });
+
+  // Filling in a `{name}` placeholder must not be readable as also filling the shell variable `${name}`.
+  test('no bash fence spells a placeholder and a shell variable the same', () => {
+    const bad = loadedFiles().flatMap((rel) => fences(read(rel))
+      .filter((f) => f.info.trim().startsWith('bash'))
+      .flatMap((f) => {
+        const source = f.lines.join('\n');
+        const names = new Set([...source.matchAll(PLACEHOLDER)].map((m) => m[1]));
+        return [...names].filter((name) => source.includes(`\${${name}}`))
+          .map((name) => `${rel} fence at ${f.start + 1}: {${name}} and \${${name}}`);
+      }));
+    assert.deepEqual(bad, []);
   });
 
   test('the scan reports an unset or missing workstream', () => {
