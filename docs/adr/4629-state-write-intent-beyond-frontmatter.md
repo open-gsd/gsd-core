@@ -149,10 +149,14 @@ and measured-`updated[]` already catch them.
   counted there anew, so a file written by an older version may hold more than the percent suggests until
   `state sync`. With no phase data the percent is the plan fraction; with neither it is null, as it is for a
   scope that is not COMPLETE. A phase folder that cannot be listed leaves the walk no evidence: the scope is
-  not COMPLETE, so no percent is composed and the stored counts stand. A stored completed count above the
-  total the walk just measured belongs to another scope, so the measured count replaces it. With the phase
-  folders in the milestone's archive the walk measured no plans, so no percent is composed and the stored one
-  stays while the counters are unchanged. `state sync` writes one percent: the rebuild's; on a COMPLETE scope
+  not COMPLETE, so no percent is composed and the stored counts stand. On a write that names a progress
+  field, a stored completed count above the total the walk just measured (a total above 0) belongs to another
+  scope, so the measured count replaces it; any other write keeps it, and it gives the percent no credit. With
+  the phase folders in the milestone's archive the walk measured no plans, so no percent is composed and the
+  stored one stays while the counters are unchanged; where the ROADMAP then declares no phase either, the
+  stored totals and counts stay with it, except on `state sync`. A Progress-table cell is a plan row only when
+  a dash and a digit follow the convention's longest phase id, so under milestone-prefixed ids `1-01` is a
+  phase. `state sync` writes one percent: the rebuild's; on a COMPLETE scope
   the command's own scan where the rebuild gives none, misses folders under bracket, or had nothing to count;
   on any other scope none, and it names the reason. Every path that writes the percent passes the same
   evidence to `computeProgressPercent`; the evidence is never written to STATE.md.
