@@ -2824,16 +2824,14 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
 
     const output = JSON.parse(result.output);
     assert.strictEqual(output.updated, true, 'updated should be true');
-    // #3583: percent is now min(plan_fraction, phase_fraction) — the SAME
-    // value the frontmatter sync seam derives — not raw plan throughput.
-    // Plan fraction is 1/2 (50%), but neither phase has a passing
-    // *-VERIFICATION.md, so completed_phases is 0/2 (0%) and the min caps at 0.
-    assert.strictEqual(output.percent, 0, 'percent should be 0 (min-capped: 0/2 phases verified)');
+    // #3583/#7455: the SAME value the frontmatter sync seam derives. Phase 01 is
+    // open at all its plans (1), phase 02 has none done (0), so (1 + 0) / 2.
+    assert.strictEqual(output.percent, 50, 'percent should be 50 (1 of 2 phase fractions)');
     assert.strictEqual(output.completed, 1, 'completed should be 1');
     assert.strictEqual(output.total, 2, 'total should be 2');
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    assert.ok(updated.includes('0%'), 'STATE.md Progress should contain 0% (min-capped)');
+    assert.strictEqual(bodyProgressPercent(updated), 50, 'STATE.md Progress should contain 50%');
   });
 
   test('#3233: zero plans (0/0) is a no-op — does not clobber the Progress record', () => {
@@ -2947,15 +2945,14 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     assert.ok(result.success, `Command failed: ${result.error}`);
     const out = JSON.parse(result.output);
     assert.strictEqual(out.updated, true);
-    // #3583: min-capped, not raw plan throughput — phase 01 has no passing
-    // *-VERIFICATION.md, so completed_phases is 0/1 and the min caps at 0.
-    assert.strictEqual(out.percent, 0);
+    // #7455: phase 01 is open with 1 of 2 plans done, so half of 1 phase.
+    assert.strictEqual(out.percent, 50);
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    // The body line advanced to 0% (min-capped) AND its descriptive suffix survived.
+    // The body line advanced to 50% AND its descriptive suffix survived.
     // CONTRIBUTING.md "Prohibited: Raw Text Matching" — assert on the field
     // extractor's parsed value, not a substring of the whole rendered file.
-    assert.strictEqual(bodyProgressPercent(updated), 0, 'body Progress line must update to 0% (min-capped)');
+    assert.strictEqual(bodyProgressPercent(updated), 50, 'body Progress line must update to 50%');
     const progressField = stateDocument.stateExtractField(updated, 'Progress');
     assert.ok(progressField && progressField.includes('(1/2 plans complete)'),
       'descriptive suffix must survive on the extracted Progress field');
@@ -2969,7 +2966,7 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
       path.join(tmpDir, '.planning', 'STATE.md'),
       '# Project State\n\n**Progress:** [█████░░░░░] 50% (2/4 plans done; blocked on API keys)\n'
     );
-    // 1 of 1 plan summarized, but no passing *-VERIFICATION.md → 0% (min-capped, see below).
+    // 1 of 1 plan summarized, but no passing *-VERIFICATION.md → 99% (open, see below).
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '01');
     fs.mkdirSync(phaseDir, { recursive: true });
     fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '# Plan\n');
@@ -2978,11 +2975,10 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     const result = runGsdTools('state update-progress', tmpDir);
     assert.ok(result.success);
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    // #3583: min-capped, not raw plan throughput — phase 01 has no passing
-    // *-VERIFICATION.md, so completed_phases is 0/1 and the min caps at 0
-    // even though the single plan is fully summarized.
+    // #7455: the one phase is at all its plans but not verified, so it reads 99,
+    // never 100.
     // CONTRIBUTING.md "Prohibited: Raw Text Matching" — parsed value, not rendered text.
-    assert.strictEqual(bodyProgressPercent(updated), 0, 'the machine segment updates to 0% (min-capped)');
+    assert.strictEqual(bodyProgressPercent(updated), 99, 'the machine segment updates to 99%');
     const progressField = stateDocument.stateExtractField(updated, 'Progress');
     assert.ok(progressField && progressField.includes('(2/4 plans done; blocked on API keys)'),
       'the descriptive suffix is preserved verbatim on the extracted Progress field');
@@ -3250,9 +3246,9 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     // *-VERIFICATION.md. If the verb ever re-derives completed_phases from
     // summary parity instead of routing through the same isPhaseComplete
     // (verification-passed) owner buildStateFrontmatter uses, this becomes a
-    // false 100% (plan fraction 2/2 AND a summary-parity phase fraction 1/1
-    // both read 100%). The correct min-capped answer is 0, because
-    // completed_phases is 0/1 under the verification-passed definition.
+    // false 100%. The correct answer is 99 (#7455: the phase is open at all
+    // its plans), with completed_phases 0 under the verification-passed
+    // definition.
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
       '# Project State\n\n**Progress:** [░░░░░░░░░░] 0%\n'
@@ -3271,13 +3267,14 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     assert.strictEqual(output.updated, true);
     assert.strictEqual(
       output.percent,
-      0,
+      99,
       'completed_phases must come from verification-passed status (isPhaseComplete), not summary parity — ' +
       'a summary-parity derivation would wrongly report 100 here'
     );
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    assert.strictEqual(bodyProgressPercent(updated), 0, 'body bar must reflect the verification-passed derivation, not summary parity');
+    assert.strictEqual(bodyProgressPercent(updated), 99, 'body bar must reflect the verification-passed derivation, not summary parity');
+    assert.strictEqual(Number(frontmatterLib.extractFrontmatter(updated).progress.completed_phases), 0);
   });
 
   test('#3583 finding 1: percent and completed/total must come from the SAME (stored-milestone-scoped) window, not a differently-scoped auto-derive', () => {
@@ -3346,9 +3343,11 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
 
     // The mutual-consistency assertion finding 1 requires: completed/total
     // must describe the SAME window percent was computed against (v2.0 only:
-    // phase 02, 1 plan, not phase-verified → percent 0; NOT phase 03's leaked
-    // unsummarized plan folded into the denominator).
-    assert.strictEqual(output.percent, 0, 'v2.0-scoped plan fraction (1/1) is capped to 0 by the missing phase verification');
+    // phase 02, 1 plan done, not phase-verified; NOT phase 03's leaked
+    // unsummarized plan folded into the plan counts).
+    // #7455: phase 02's fraction 1 over a total_phases of 2. The 2 counts the
+    // preamble heading and is what the frontmatter held before this change.
+    assert.strictEqual(output.percent, 50, 'one open phase at all its plans, of total_phases 2');
     assert.strictEqual(output.total, 1, 'total must be v2.0-scoped (phase 02 only) — Phase 03 must not leak in from the auto-derived scan');
     assert.strictEqual(output.completed, 1, 'completed must be v2.0-scoped (phase 02 only)');
   });
@@ -4832,7 +4831,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
       'Status: Executing Phase 1',
       'Last activity: 2026-08-01 — did a thing',
       '',
-      'Progress: [█████░░░░░] 50% (1/2 plans done)',
+      'Progress: [█████████░] 90% (1/2 plans done)',
       '',
       '## Accumulated Context',
       '',
@@ -4862,7 +4861,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
     assert.ok(pos, 'Current Position section should exist');
     assert.match(
       pos[1],
-      new RegExp(`^Progress: \\[${'░'.repeat(10)}\\] ${out.percent}% \\(1/2 plans done\\)$`, 'm'),
+      new RegExp(`^Progress: \\[${'█'.repeat(5)}${'░'.repeat(5)}\\] ${out.percent}% \\(1/2 plans done\\)$`, 'm'),
       'the real plain line takes the machine-segment rewrite with its suffix intact',
     );
     const fm = frontmatterLib.extractFrontmatter(content);
@@ -4885,7 +4884,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
       '',
       '## Current Position',
       '',
-      '**Progress:** [█████░░░░░] 50% (2/4 plans done; blocked on API keys)',
+      '**Progress:** [█████████░] 90% (2/4 plans done; blocked on API keys)',
       '',
     ].join('\n'));
     seedOnePhaseTwoPlans();
@@ -4906,7 +4905,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
     assert.ok(pos, 'Current Position section should exist');
     assert.match(
       pos[1],
-      new RegExp(`^\\*\\*Progress:\\*\\* \\[${'░'.repeat(10)}\\] ${out.percent}% \\(2/4 plans done; blocked on API keys\\)$`, 'm'),
+      new RegExp(`^\\*\\*Progress:\\*\\* \\[${'█'.repeat(5)}${'░'.repeat(5)}\\] ${out.percent}% \\(2/4 plans done; blocked on API keys\\)$`, 'm'),
       'the real line-start bold line takes the machine-segment rewrite with its suffix intact',
     );
   });
@@ -4948,7 +4947,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
       '',
       freeText,
       '',
-      '**Progress:** [█████░░░░░] 50%',
+      '**Progress:** [█████████░] 90%',
       '',
       '## Accumulated Context',
       '',
@@ -4975,7 +4974,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
     const beforeFirstSection = lines.slice(0, firstSectionIdx === -1 ? lines.length : firstSectionIdx).join('\n');
     assert.match(
       beforeFirstSection,
-      new RegExp(`^\\*\\*Progress:\\*\\* \\[${'░'.repeat(10)}\\] ${out.percent}%$`, 'm'),
+      new RegExp(`^\\*\\*Progress:\\*\\* \\[${'█'.repeat(5)}${'░'.repeat(5)}\\] ${out.percent}%$`, 'm'),
       'the line-start bold status line is the one rewritten',
     );
   });

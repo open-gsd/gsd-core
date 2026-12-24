@@ -1516,15 +1516,19 @@ describe('J. #7455 — commands write the composed percent', () => {
       const cwd = project(t, { declared: 3, progress: HIGH });
       const out = run(cwd, ['state', 'update', 'Progress', '[████████░░] 80%']);
       assert.strictEqual(out.updated, true);
-      assert.deepStrictEqual(readState(cwd).progress, { ...HIGH, percent: 80 });
+      // A phases folder that holds no plans still sets total_plans to 0 (#6279).
+      const totalPlans = folder === 'empty' ? 0 : HIGH.total_plans;
+      assert.deepStrictEqual(readState(cwd).progress, { ...HIGH, total_plans: totalPlans, percent: 80 });
     });
 
     for (const [field, value] of [['Total Phases', '9'], ['Total Plans in Phase', '7']]) {
       test(`naming ${field} does not write the stale body percent: ${folder} phases folder`, (t) => {
-        for (const progress of [HIGH, { percent: 67 }]) {
+        // With no phases folder the named total of 9 stands, so 2 of 9.
+        const highPercent = folder === 'missing' && field === 'Total Phases' ? 22 : 67;
+        for (const [progress, percent] of [[HIGH, highPercent], [{ percent: 67 }, 67]]) {
           const cwd = project(t, { declared: 0, progress });
           run(cwd, ['state', 'update', field, value]);
-          assert.strictEqual(readState(cwd).progress.percent, 67);
+          assert.strictEqual(readState(cwd).progress.percent, percent);
         }
       });
     }
