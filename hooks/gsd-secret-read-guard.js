@@ -144,9 +144,9 @@
 //   an `env -S` string in the sub-command of `xargs`, a `find -exec` action or
 //   `watch -x` (`xargs env -S 'cat .env'`, `find . -exec env -S 'cat .env' \;`,
 //   `watch -x env -S 'cat .env'`), though the secret-read scan does read a
-//   shell script there (#6114; the debugger-spawn check reads none of these
-//   sub-commands, #6147); the sub-command's own words are still checked as
-//   operands. `env -S`
+//   shell script there (#6114; the debugger-spawn check reads the `xargs` and
+//   `find` sub-commands, #6147, not the `watch -x` one); the sub-command's own
+//   words are still checked as operands. `env -S`
 //   strings are
 //   split by GNU coreutils env's rules, and also by FreeBSD/macOS env's (a
 //   backslash before a blank is that blank) and uutils env's (a
@@ -1801,7 +1801,7 @@ const ZSH_GROUP_AFTER = new Set(['if', 'then', 'elif', 'else', 'while', 'until',
 // word. The walk stays linear over a command: a `{` straight after an operator stops at
 // once, and any other `{` either opens a group (a separator) or ends in an ordinary word,
 // and the next walk stops at either.
-function zshAtCommandPosition(tokens) {
+function zshAtCommandPosition(tokens, glued) {
   let j = tokens.length - 1;
   for (;;) {
     if (j < 0) return true;
@@ -1810,6 +1810,9 @@ function zshAtCommandPosition(tokens) {
       || (t.kind === 'word' && t.quoted === 'none' && ZSH_GROUP_AFTER.has(t.text))) {
       j--;
     } else if (t.kind === 'word' && j > 0 && tokens[j - 1].kind === 'op' && !tokens[j - 1].dup) {
+      j -= 2;
+    } else if (glued && t.kind === 'word' && j > 0 && tokens[j - 1].quoted === 'none' && tokens[j - 1].text === 'repeat') {
+      // `repeat COUNT {cmd}` (#6138): any one word counts. Glued only: to bash `repeat` may be a function and a spaced `{` its operand.
       j -= 2;
     } else if (t.kind === 'sep' && t.text === '}') {
       const next = tokens[j + 1];
@@ -1827,7 +1830,7 @@ function zshAtCommandPosition(tokens) {
 function zshBraceIsSeparator(str, i, tokens, hasWord) {
   const depth = tokens.zshBraceDepth || 0;
   if (str[i] === '{') {
-    if (hasWord || !zshAtCommandPosition(tokens)) return false;
+    if (hasWord || !zshAtCommandPosition(tokens, !/\s/.test(str.charAt(i + 1)))) return false;
     tokens.zshBraceDepth = depth + 1;
     return true;
   }
@@ -6428,13 +6431,29 @@ function findSecretReadUnderEachShellReading(command) {
   return null;
 }
 
+// zsh runs `{cmd}` with no blank (#6138): check again under the read scan's zsh grouping reading.
+// A bug in that reading is reported like any reading's (findSecretReadUnderEachShellReading).
+function findDebuggerCliSpawnGrouped(command) {
+  if (!needsZsh(command)) return null;
+  setZsh(true);
+  try {
+    return findDebuggerCliSpawn(command, 0);
+  } catch (e) {
+    if (unfinishedBy(e)) throw e;
+    if (readingBug === null) readingBug = e;
+    return null;
+  } finally {
+    setZsh(false);
+  }
+}
+
 // The debugger-spawn scan, under the earlier reading of a brace tag as well.
 // It reads spans as it did before #5515 (no heredoc queue): a queued orphan takes lines a real shell runs
 // (`echo $(cat <<EOF) x` then `claude --agent gsd-debugger` spawns it).
 function findDebuggerCliSpawnEitherWay(command) {
   orphanBodies = false;
   try {
-    const spawn = findDebuggerCliSpawn(command, 0);
+    const spawn = findDebuggerCliSpawn(command, 0) ?? findDebuggerCliSpawnGrouped(command);
     if (spawn !== null || !braceTagRead) return spawn;
     heredocBraceTags = false;
     try {
@@ -7646,7 +7665,10 @@ function findDebuggerCliSpawnUnder(command, depth, reading) {
     bySeg.get(t.seg).push(t);
   }
 
-  for (const segTokens of bySeg.values()) {
+  // What `xargs` or a `find` action runs is appended and read as one more command (#6147). Its words are
+  // already split, so it uses no nesting level: only an eval or a shell script inside it does.
+  const runs = [...bySeg.values()];
+  for (const segTokens of runs) {
     const words = [];
     for (let k = 0; k < segTokens.length; k++) {
       const t = segTokens[k];
@@ -7662,6 +7684,17 @@ function findDebuggerCliSpawnUnder(command, depth, reading) {
     const cmd = resolveCommand(words);
     if (!cmd) continue;
     const { base, operands } = cmd;
+
+    if (base === 'xargs' || base === 'find') {
+      const at = base === 'xargs' ? xargsCommandIndex(operands, 0, operands.length) : -1;
+      const launched = base === 'find' ? findActionCommands(operands) : at === -1 ? [] : [operands.slice(at)];
+      // Charged as read, so a long `xargs xargs …` or `find -exec find …` chain ends at the work budget.
+      for (const run of launched) {
+        chargeReader(run.length);
+        runs.push(run);
+      }
+      continue;
+    }
 
     if (base === 'eval') {
       if (depth < MAX_NESTING_DEPTH) {
@@ -9330,13 +9363,21 @@ function findXargsShellScriptRead(script, replaceStr, upstream, depth) {
 // scanShellInterpreter, so `find . -exec sh -c 'cat .env' \;` reads its script. An action whose command is not a
 // shell needs nothing more: its operands are already find's operands, which the ordinary check reads.
 const FIND_ACTIONS = new Set(['-exec', '-execdir', '-ok', '-okdir']);
-function scanFindActions(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading) {
+// The words of each action's command, up to its `;` or `{} +`; the debugger check reads them too (#6147).
+function findActionCommands(operands) {
+  const actions = [];
   for (let i = 0; i < operands.length; i++) {
     if (!FIND_ACTIONS.has(operands[i].text)) continue;
     const action = [];
     let j = i + 1;
-    while (j < operands.length && operands[j].text !== ';' && operands[j].text !== '+') action.push(operands[j++]);
+    while (j < operands.length && operands[j].text !== ';' && !(operands[j].text === '+' && operands[j - 1].text === '{}')) action.push(operands[j++]);
     i = j;
+    actions.push(action);
+  }
+  return actions;
+}
+function scanFindActions(operands, heredocs, hereStrings, s, bySeg, sepAfter, depth, reading) {
+  for (const action of findActionCommands(operands)) {
     const hit = scanLaunchedCommand(action, s, bySeg, sepAfter, depth, reading);
     if (hit) return hit;
     const unseen = withUnseenWords(action, '{}');

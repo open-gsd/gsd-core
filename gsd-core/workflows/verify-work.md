@@ -128,7 +128,9 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 (find "${PLANNING_ROOT}/phases" -name "*-UAT.md" -type f 2>/dev/null || true)
 ```
 
-**If active sessions exist AND no $ARGUMENTS provided:**
+A phase argument is what `$ARGUMENTS` holds apart from `--ws <name>`.
+
+**If active sessions exist AND no phase argument:**
 
 Read each file's frontmatter (status, phase) and Current Test section.
 
@@ -150,22 +152,18 @@ Wait for user response.
 - If user replies with number (1, 2) → Load that file, go to `resume_from_file`
 - If user replies with phase number → Treat as new session, go to `create_uat_file`
 
-**If active sessions exist AND $ARGUMENTS provided:**
+**If a phase argument is given:**
 
-Check if session exists for that phase. If yes, offer to resume or restart.
+Check if an active session exists for that phase. If yes, offer to resume or restart.
 If no, continue to `create_uat_file`.
 
-**If no active sessions AND no $ARGUMENTS:**
+**If no active sessions AND no phase argument:**
 
 ```
 No active UAT sessions.
 
 Provide a phase number to start testing (e.g., /gsd:verify-work 4)
 ```
-
-**If no active sessions AND $ARGUMENTS provided:**
-
-Continue to `create_uat_file`.
 </step>
 
 <!-- gsd:section id="automated-ui-verification" when="state:ui-phase-active" -->
@@ -227,20 +225,20 @@ If `section_manifest` is `null` or `"mvp-uat-framing"` is in its `included` list
 
 When `MVP_MODE=false` (mode is null, absent, or the phase has no `**Mode:**` line in ROADMAP.md), fall back to the standard UAT generation path — no behavioral change.
 
-**Coverage-aware deterministic classification (#1602).** Before deriving checkpoints from prose, classify each SUMMARY's structured `coverage:` block. For each `*-SUMMARY.md`:
+**Coverage-aware deterministic classification (#1602).** Before deriving checkpoints from prose, classify each `*-SUMMARY.md`'s structured `coverage:` block:
 
 ```bash
 COVERAGE=$(gsd_run query uat.classify-coverage --summary "$SUMMARY_FILE")
 ```
 
-Read the JSON result (`mode`, `total`, `all_auto_covered`, `auto_passed[]`, `present[]`, `errors[]`):
+Read the JSON (`mode`, `total`, `all_auto_covered`, `auto_passed[]`, `present[]`, `errors[]`, `missing_block`):
 
-- **`mode: legacy`** (no `coverage:` block, OR a malformed block that could not be parsed) → **fall through** to the prose-based extraction below. Do NOT auto-pass anything. If `errors[]` is non-empty (a `malformed_block`), note the broken coverage block to the user before proceeding so the SUMMARY can be fixed.
+- **`mode: legacy`** (no `coverage:` block, OR an unparseable malformed block) → **fall through** to prose extraction below. Do NOT auto-pass anything. If `errors[]` is non-empty (a `malformed_block`), tell the user the coverage block is broken before proceeding so the SUMMARY can be fixed. If `missing_block` is `true`, tell the user `summary_file` lacks its coverage block.
 - **`mode: coverage`** →
-  - Each `auto_passed[]` entry is recorded in UAT.md as `result: pass`, `source: automated` (see `create_uat_file`) — **do not present it as a checkpoint.** It is deterministically covered by the passing tests in its `verification` refs.
-  - Each `present[]` entry becomes a human UAT checkpoint: use its `description` as the test and carry its `rationale` into the checkpoint context. The `reason` (`human_judgment` / `no_verification` / `verification_not_passing` / `validation_failed`) explains why a human is needed.
+  - Each `auto_passed[]` entry is recorded in UAT.md as `result: pass`, `source: automated` (see `create_uat_file`) — **not a checkpoint.** Passing tests in its `verification` refs cover it.
+  - Each `present[]` entry becomes a human UAT checkpoint: use its `description` as the test and carry its `rationale` into the checkpoint context. The `reason` (`human_judgment` / `no_verification` / `verification_not_passing` / `validation_failed`) says why a human is needed.
   - If `all_auto_covered` is `true` (every entry auto-passed, including the `coverage: []` case) → do NOT generate zero checkpoints; present a **single confirmation summary** listing the auto-covered deliverables with their covering tests and ask the user to confirm.
-  - Surface any `errors[]` to the user (malformed coverage block) but still treat their entries as human checkpoints — **never drop a deliverable** (fail-safe).
+  - Surface any `errors[]` to the user (malformed coverage block) but treat their entries as human checkpoints — **never drop a deliverable** (fail-safe).
 
 The cold-start smoke test injection below still applies in `coverage` mode.
 
@@ -623,7 +621,7 @@ Resolve whether the secure-phase step hook is enabled: an entry with `kind == "s
 If the secure-phase step hook is enabled AND `SECURITY_FILE` is empty, dispatch the registry-provided skill stem:
 
 ```
-Skill(skill="gsd-${ref.skill}", args="{phase}")
+Skill(skill="gsd-${ref.skill}", args="{phase}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 After the skill returns, refresh `SECURITY_FILE`:
