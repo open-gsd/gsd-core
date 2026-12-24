@@ -3758,6 +3758,7 @@ describe('findProgressPercent — table', () => {
     ['was 30% now 60%', '30%', 30],
     ['done,75%', '75%', 75],
     ['3/4 75%', '75%', 75],
+    ['[bar 50%] 60%', '[bar 50%] 60%', 60],
   ];
   for (const [line, segment, percent] of ROWS) {
     test(JSON.stringify(line), () => {
@@ -3772,6 +3773,10 @@ describe('findProgressPercent — table', () => {
     ['a long digit run', '9'.repeat(80000)],
     ['many open brackets', '['.repeat(60000)],
     ['many comma-joined digits', '1,,'.repeat(20000)],
+    ['a long version run', `v${'1-'.repeat(20000)}`],
+    ['a long sign run after a letter', `a${'-'.repeat(60000)}`],
+    ['a long dotted run after a letter', `v${'1.-'.repeat(20000)}`],
+    ['many comma-sign pairs', ',-'.repeat(30000)],
   ]) {
     test(`no percent: ${name}`, () => {
       assert.strictEqual(findProgressPercent(line), null);

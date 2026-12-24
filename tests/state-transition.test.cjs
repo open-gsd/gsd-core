@@ -4544,6 +4544,23 @@ describe('ADR-3473 §8.6 matrix rows 13-17 (+10/11 pinned): the measured-vs-unme
   });
 });
 
+describe('#7455: a named write replaces a stored completed count above the measured total', () => {
+  // Frontmatter counters arrive as strings; they are read as numbers.
+  test('string counters are numbers', () => {
+    const tx = openStateTransaction({
+      snapshot: { progress: { total_phases: '18', completed_phases: '11', total_plans: '150', completed_plans: '150' } },
+      resync: true,
+      explicitProgressField: true,
+      bodyDeltas: neutralBodyDeltasForMatrix(),
+    });
+    const { postFm } = applyStatePreservation({
+      transaction: tx,
+      postFm: { progress: { total_phases: '2', completed_phases: '0', total_plans: '1', completed_plans: '0' } },
+    });
+    assert.deepStrictEqual(postFm.progress, { total_phases: '2', completed_phases: '0', total_plans: '1', completed_plans: '0' });
+  });
+});
+
 describe('ADR-3473 §8.6 matrix row 36: property — preservation never drops a curated key the derived block lacks', () => {
   // Scoped to `progress`, the one preserve-always/progress-ratchet field
   // this phase's centerpiece logic governs (this file's other property test,

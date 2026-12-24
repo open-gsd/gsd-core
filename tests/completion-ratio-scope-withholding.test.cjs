@@ -982,15 +982,22 @@ describe('J. #7455 — commands write the composed percent', () => {
     assert.strictEqual(progress.percent, 73);
   });
 
-  test('an archived milestone reads its phase fraction', (t) => {
-    const cwd = makeProject(t, {
-      declared: 3,
-      progress: { total_phases: 3, completed_phases: 2, total_plans: 10, completed_plans: 1, percent: 10 },
+  // The plans of an archived milestone were moved, not measured, so no percent is composed and the
+  // stored one stays while the four counters are unchanged (#7266); a changed counter removes it.
+  for (const [name, declared, expected] of [
+    ['keeps the stored percent while the counters are unchanged', 3, 10],
+    ['has no percent once a counter changes', 4, undefined],
+  ]) {
+    test(`an archived milestone ${name}`, (t) => {
+      const cwd = makeProject(t, {
+        declared,
+        progress: { total_phases: 3, completed_phases: 2, total_plans: 10, completed_plans: 1, percent: 10 },
+      });
+      fs.mkdirSync(path.join(cwd, '.planning', 'milestones', 'v1.0-phases'), { recursive: true });
+      addDecision(cwd);
+      assert.strictEqual(readState(cwd).progress.percent, expected);
     });
-    fs.mkdirSync(path.join(cwd, '.planning', 'milestones', 'v1.0-phases'), { recursive: true });
-    addDecision(cwd);
-    assert.strictEqual(readState(cwd).progress.percent, 67);
-  });
+  }
 
   for (const [name, options, expected] of [
     ['an open phase', { phases: FIXTURE_ROW1 }, 85],
@@ -1522,7 +1529,8 @@ describe('J. #7455 — commands write the composed percent', () => {
     });
   }
 
-  // #7455: a stored completed count above the total just measured is of another scope.
+  // #7455: a stored completed count above the total just measured is of another scope. A write that
+  // names a progress field replaces it, where that total is above 0.
   test('a stored completed count above the measured total is not kept', (t) => {
     const cwd = makeProject(t, {
       phases: [ph(0, 0)], declared: 2,
@@ -1530,24 +1538,132 @@ describe('J. #7455 — commands write the composed percent', () => {
     });
     run(cwd, ['state', 'update', 'Total Plans in Phase', '5']);
     const { progress, bodyPercent } = readState(cwd);
-    assert.deepStrictEqual(progress, { total_phases: 2, completed_phases: 0, total_plans: 0, completed_plans: 0, percent: 0 });
+    // A plan total of 0 is no scope, so the stored completed plans stay.
+    assert.deepStrictEqual(progress, { total_phases: 2, completed_phases: 0, total_plans: 0, completed_plans: 150, percent: 0 });
     assert.strictEqual(bodyPercent, 0);
   });
 
-  for (const args of [
-    ['state', 'patch', '--Progress', '25%'],
-    ['state', 'planned-phase', '--phase', '1', '--plans', '2'],
+  // `planned-phase` names no progress field: the stored counts stay and give the percent no credit.
+  for (const [args, completedPlans] of [
+    [['state', 'patch', '--Progress', '25%'], 1],
+    [['state', 'planned-phase', '--phase', '1', '--plans', '2'], 10],
   ]) {
-    test(`completed_plans above the measured total is not kept: ${args[1]}`, (t) => {
+    test(`completed_plans above the measured total: ${args[1]}`, (t) => {
       const cwd = makeProject(t, {
         phases: [ph(2, 1)], declared: 2,
         progress: { total_phases: 2, completed_phases: 2, total_plans: 12, completed_plans: 10, percent: 100 },
       });
       run(cwd, args);
-      const { total_plans: total, completed_plans: completed, completed_phases: phases } = readState(cwd).progress;
-      assert.deepStrictEqual([total, completed, phases], [2, 1, 2]);
+      const { total_plans: total, completed_plans: completed, completed_phases: phases, percent } = readState(cwd).progress;
+      assert.deepStrictEqual([total, completed, phases, percent], [2, completedPlans, 2, 25]);
     });
   }
+
+  test('a write that names no progress field keeps counts above the measured total without credit', (t) => {
+    const cwd = makeProject(t, {
+      phases: [ph(0, 0)], declared: 2,
+      progress: { total_phases: 18, completed_phases: 11, total_plans: 150, completed_plans: 150, percent: 61 },
+    });
+    addDecision(cwd);
+    assert.deepStrictEqual(readState(cwd).progress, { total_phases: 2, completed_phases: 11, total_plans: 0, completed_plans: 150, percent: 0 });
+  });
+
+  test('without a phases folder nothing was measured, so a stored count above the total stands', (t) => {
+    const cwd = makeProject(t, { declared: 0, progress: { total_phases: 6, completed_phases: 5 } });
+    fs.rmdirSync(path.join(cwd, '.planning', 'phases'));
+    const file = path.join(cwd, '.planning', 'STATE.md');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf-8').replace('Total Phases: 3', 'Total Phases: 4'));
+    addDecision(cwd);
+    const { completed_phases: completed, percent } = readState(cwd).progress;
+    assert.deepStrictEqual([completed, percent], [5, 100]);
+  });
+
+  test('unreadable phases directory: the stored completed plans stay', (t) => {
+    const cwd = makeProject(t, { declared: 3, progress: { total_phases: 3, completed_phases: 2, total_plans: 12, completed_plans: 10 } });
+    fs.rmdirSync(path.join(cwd, '.planning', 'phases'));
+    makePhasesDirUnreadable(cwd);
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.completed_plans, 10);
+  });
+
+  const withConvention = (t, convention, phase, cell) => {
+    const cwd = makeProject(t, { declared: 0 });
+    writeRoadmap(cwd, `# Roadmap\n\n## v1.0 Current\n\n### Phase ${phase}: a\n\n${PROGRESS_TABLE([[cell, 'Complete']])}`);
+    if (convention) writeFile(cwd, '.planning/config.json', JSON.stringify({ phase_id_convention: convention }));
+    addDecision(cwd);
+    return readState(cwd).progress.completed_phases || 0;
+  };
+
+  // The longest id of the convention is read first: only what FOLLOWS it can make a plan row.
+  // Under milestone-prefixed ids `1-01` is therefore phase 1-01 (ambiguous by design).
+  for (const [convention, phase, cell, completed] of [
+    ['milestone-prefixed', '3-01', '3-01. A', 1],
+    ['milestone-prefixed', '3-01', '3-01-02', 0],
+    ['milestone-prefixed', '1-01', '1-01', 1],
+    [null, '1', '1-01', 0],
+    ['bracket', '1', '1-01', 0],
+    ['bracket', '1', '1. A', 1],
+    ['custom', '1', '1-01', 0],
+    ['custom', '1', '1. A', 1],
+  ]) {
+    test(`phase row or plan row under ${convention || 'the default'} ids: ${cell}`, (t) => {
+      assert.strictEqual(withConvention(t, convention, phase, cell), completed);
+    });
+  }
+
+  for (const args of [['state', 'add-decision', '--summary', 'x'], ['state', 'sync']]) {
+    test(`milestone-prefixed rows marked complete keep their count: ${args[1]}`, (t) => {
+      const cwd = makeProject(t, { declared: 0, progress: { total_phases: 3, completed_phases: 2, percent: 67 } });
+      writeRoadmap(cwd, `# Roadmap\n\n## v1.0 Current\n\n### Phase 1-01: a\n\n### Phase 1-02: b\n\n### Phase 1-03: c\n\n${PROGRESS_TABLE([['1-01. a', 'Complete'], ['1-02. b', 'Complete'], ['1-03. c', 'Planned']])}`);
+      writeFile(cwd, '.planning/config.json', JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+      writeFile(cwd, '.planning/phases/1-03-c/1-03-01-PLAN.md', '# Plan\n');
+      run(cwd, args);
+      const { completed_phases: completed, percent } = readState(cwd).progress;
+      assert.deepStrictEqual([completed, percent], [2, 67]);
+    });
+  }
+
+  // #7455: phases in the archive and a ROADMAP section that declares none measure nothing.
+  test('a shipped milestone in the archive keeps its totals, counts and percent', (t) => {
+    const cwd = makeProject(t, {
+      declared: 3, phases: [ph(2, 2, true), ph(2, 2, true), ph(2, 2, true)],
+      progress: { total_phases: 3, completed_phases: 3, total_plans: 6, completed_plans: 6, percent: 100 },
+    });
+    run(cwd, ['milestone', 'complete', 'v1.0', '--confirm', '--force']);
+    writeRoadmap(cwd, '# Roadmap\n\n## v1.0 Current ✅ SHIPPED\n\nSee milestones/v1.0-ROADMAP.md\n');
+    addDecision(cwd);
+    assert.deepStrictEqual(readState(cwd).progress, { total_phases: 3, completed_phases: 3, total_plans: 6, completed_plans: 6, percent: 100 });
+  });
+
+  test('milestone complete twice keeps the percent with only a Progress table', (t) => {
+    const cwd = makeProject(t, {
+      declared: 0, phases: [ph(1, 1, true), ph(1, 1, true)],
+      progress: { total_phases: 2, completed_phases: 2, total_plans: 2, completed_plans: 2, percent: 100 },
+    });
+    writeRoadmap(cwd, `# Roadmap\n\n${PROGRESS_TABLE([['1. a', 'Complete'], ['2. b', 'Complete']])}`);
+    const args = ['milestone', 'complete', 'v1.0', '--confirm', '--force'];
+    run(cwd, args);
+    run(cwd, args);
+    assert.strictEqual(readState(cwd).progress.percent, 100);
+  });
+
+  test('a decimal comma in the body line is read when nothing else gives a percent', (t) => {
+    const cwd = makeProject(t, { declared: 0 });
+    const file = path.join(cwd, '.planning', 'STATE.md');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf-8').replace('[░░░░░░░░░░] 0%', '80,5%'));
+    addDecision(cwd);
+    assert.strictEqual(readState(cwd).progress.percent, 81);
+  });
+
+  test('a body total the completion reaches does not cap the body count', (t) => {
+    const cwd = makeProject(t, { declared: 0, phases: [null, null, null, null, ph(1, 1, true)], progress: { total_phases: 6, completed_phases: 4 } });
+    const rows = [1, 2, 3, 4, 5, 6].map((n) => [`${n}. p${n}`, n < 5 ? 'Complete' : 'In Progress']);
+    writeRoadmap(cwd, `# Roadmap\n\n## v9.0 Other\n\n### Phase 5: p5\n\n${PROGRESS_TABLE(rows)}`);
+    const file = path.join(cwd, '.planning', 'STATE.md');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf-8').replace('Total Phases: 3', 'Total Phases: 4\nCompleted Phases: 4'));
+    run(cwd, ['phase', 'complete', '5']);
+    assert.strictEqual(stateExtractField(stripFrontmatter(fs.readFileSync(file, 'utf-8')), 'Completed Phases'), '5');
+  });
 
   test('a body Total Phases the recorded count already exceeds does not cap phase complete', (t) => {
     const cwd = makeProject(t, { declared: 0, phases: [null, null, null, null, ph(1, 1, true)], progress: { total_phases: 6, completed_phases: 4 } });
@@ -1605,8 +1721,10 @@ describe('J. #7455 — commands write the composed percent', () => {
     fs.writeFileSync(file, fs.readFileSync(file, 'utf-8')
       .replace('[░░░░░░░░░░] 0%', formatProgressMachineSegment(33))
       .replace('Total Plans in Phase: 1', 'Total Plans in Phase: 2'));
-    const { changes } = run(cwd, ['state', 'sync', '--verify']);
-    assert.deepStrictEqual(changes, ['progress: frontmatter would be rewritten from the disk and the ROADMAP']);
+    // The clock seam pins the day the fixture's `Last Activity` holds, so sync changes no other line.
+    const pinned = runGsdTools(['state', 'sync', '--verify'], cwd, { GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.parse('2026-01-01T12:00:00Z')) });
+    assert.ok(pinned.success, pinned.error);
+    assert.deepStrictEqual(JSON.parse(pinned.output).changes, ['progress: frontmatter would be rewritten from the disk and the ROADMAP']);
   });
 
   test('a named percent that is the only change is an update', (t) => {

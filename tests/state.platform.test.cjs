@@ -221,4 +221,30 @@ describe('#7266: stored progress.percent with an unreadable phases directory', (
       assert.strictEqual(Number(progress.completed_plans), 10);
     });
   }
+
+  test('phase complete warns once about a phase folder that cannot be listed', { skip: cannotDenyRead }, (t) => {
+    const cwd = createTempProject('gsd-7455-unreadable-warn-');
+    const planning = path.join(cwd, '.planning');
+    const locked = path.join(planning, 'phases', '01-a');
+    const write = (file, text) => {
+      fs.mkdirSync(path.dirname(path.join(planning, file)), { recursive: true });
+      fs.writeFileSync(path.join(planning, file), text);
+    };
+    t.after(() => {
+      fs.chmodSync(locked, 0o755);
+      cleanup(cwd);
+    });
+    write('ROADMAP.md', '# Roadmap\n\n## v1.0 Current\n\n### Phase 1: a\n\n### Phase 2: b\n');
+    write('phases/01-a/01-01-PLAN.md', '# Plan\n');
+    write('phases/02-b/02-01-PLAN.md', '# Plan\n');
+    write('phases/02-b/02-01-SUMMARY.md', '# Summary\n');
+    write('phases/02-b/02-VERIFICATION.md', '---\nstatus: passed\n---\n');
+    write('STATE.md', ['---', 'milestone: v1.0', 'status: executing', '---', '', '# Project State', '', 'Phase: 2', 'Status: Executing', ''].join('\n'));
+    fs.chmodSync(locked, 0o000);
+
+    const result = runGsdTools(['phase', 'complete', '2'], cwd);
+    assert.ok(result.success, result.error);
+    const named = JSON.parse(result.output).warnings.filter((w) => w.includes('01-a'));
+    assert.strictEqual(named.length, 1, JSON.stringify(named));
+  });
 });
