@@ -1699,8 +1699,9 @@ function currentMilestoneName(raw: string, ctx: ProjectContext): string | null {
 
 /** #6643: with no Progress section a writer takes the first phase table of `text`; one inside an HTML comment or a closed code fence is never written. */
 function writesHiddenTable(text: string): boolean {
-  // #7265: `text` is whole here, so the header is looked for on the view: a table in an example is not the one written.
-  return findProgressSection(text) === null && hiddenLineStarts(text).has(findPhaseTableHeader(blankFencedCode(text)));
+  // #7265: `text` is whole here, so the header outside examples decides; with none there, the header in the example does.
+  const outside = findPhaseTableHeader(blankFencedCode(text));
+  return findProgressSection(text) === null && hiddenLineStarts(text).has(outside !== -1 ? outside : findPhaseTableHeader(text));
 }
 
 function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, description: string): { content: string; progress: ProgressWrite; order: ProgressWrite } {
@@ -7665,15 +7666,12 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
 
         // #6643: a phase with no row of its own (inserted before #6506, hand-added) gets one appended to the Progress table
         // in `text`, instead of the cell updates finding nothing and the table never counting it; `slice` holds the phase's
-        // entry and heading, which name it. Returns `text` unchanged when a row exists or none can be written. `inProgress`:
-        // `text` comes from a Progress section (#7265: it starts at the phase table, so it may no longer carry the heading).
-        const appendMissingRow = (text: string, slice: string, inProgress: boolean): string => {
+        // entry and heading, which name it. Returns `text` unchanged when a row exists or none can be written.
+        const appendMissingRow = (text: string, slice: string): string => {
           // A table outside a Progress section is the Progress table only with its columns: `Phase`, `Plans` and `Status`.
           const headerAt = findPhaseTableHeader(text);
           const columns = headerAt === -1 ? [] : splitTableRow(text.slice(headerAt).split('\n', 1)[0].trim()).map((c) => c.trim());
-          // A table with no `Plans` column can take no row, and inside a Progress section that is reported below.
-          const reportable = headerAt === -1 && inProgress;
-          if (!reportable && findProgressSection(text) === null && !columns.some((c) => c.toLowerCase() === 'status')) return text;
+          if (findProgressSection(text) === null && !columns.some((c) => c.toLowerCase() === 'status')) return text;
           // The probe is a no-op update of the Phase cell, so a ragged row that rowMatch finds is never duplicated.
           const rowProbe = updateTableCell(text, rowMatch, 'Phase', (current) => current);
           // A row the READERS count as this phase (`3-01. C` under the default convention, via `leadingInteger`) that the
@@ -7773,7 +7771,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // the phase's one row updated when that row names the current milestone; any other existing row is reported
         // unless it already records the completion.
         const writeOutsideRow = (scoped: string, windowText: string): string => {
-          const appended = appendMissingRow(scoped, windowText, true);
+          const appended = appendMissingRow(scoped, windowText);
           if (appended !== scoped) return appended;
           const phaseRow = phaseRowIn(scoped);
           const found: Record<string, string>[] = [];
@@ -7812,7 +7810,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           windowHasProgress ||= findProgressSection(slice) !== null;
           if (!writesHiddenTable(s)) {
             s = editProgressTableSlice(s, (scoped) => {
-              const appended = appendMissingRow(scoped, slice, findProgressSection(s) !== null);
+              const appended = appendMissingRow(scoped, slice);
               // The appended row already carries the count, status and date; rewriting it would collapse a column-aligned
               // row to ` n/m `.
               return appended !== scoped ? appended : updateProgressRow(scoped);

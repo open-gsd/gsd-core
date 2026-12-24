@@ -14,6 +14,7 @@ import { realClock } from './clock.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { PHASE_ENTRY_BOLD_CLOSE_SRC, isBoxCharChecked, isPhaseEntryChecked, phaseEntryRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { splitLines, detectEol, joinLines } from './text-lines.cjs';
+import { randomBytes } from 'node:crypto';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, error, formatDiagnosticToken, declineNoOp } = ioMod;
@@ -1032,15 +1033,17 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   // A phase table that does not parse (e.g. a ragged row) makes the record unknown: null, so ship stops.
   let tableUnreadable = false;
   const archivedForRecord = roadmapParserModule.maskArchivedDetails(rawContent, ctx);
-  editProgressTableSlice(archivedForRecord.visible, (scoped) => {
+  // Read only: the section the writers edit, without its examples.
+  editRoadmapProgress(archivedForRecord.visible, (section) => {
+    // #7265: looking for fences again in `scoped` could pair two stray lines an example kept apart.
+    const scoped = withoutExamples(section).text;
     // The reader's own choice (phaseTableStarts): the Plans table, else the first with a Phase and a Status cell.
-    // `scoped` holds no example; looking for fences again could pair two stray lines an example kept apart.
     const { plans, status } = phaseTableStarts(scoped);
     const header = plans !== -1 ? plans : status;
-    if (header === -1) return scoped;
+    if (header === -1) return section;
     const table = parseMarkdownTable(scoped.slice(header));
     // A phase table whose Phase/Status headers are not recognised (other case or wording) is unknown: null, so ship stops.
-    if (!table.ok || !table.value.columns.includes('Phase') || !table.value.columns.includes('Status')) { tableUnreadable = true; return scoped; }
+    if (!table.ok || !table.value.columns.includes('Phase') || !table.value.columns.includes('Status')) { tableUnreadable = true; return section; }
     const wantMilestone = table.value.columns.includes('Milestone')
       ? normalizeMilestoneToken(roadmapParserModule.getMilestoneInfo(ctx).value?.version)
       : null;
@@ -1058,8 +1061,8 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
           ?? (customIds ? cellText.match(new RegExp(`^(?:Phase[ \\t]+)?(${CUSTOM_PHASE_ID_SRC})(?=[.:]?(?:\\s|$))`, 'i'))?.[1] : undefined);
       if (token && (isCustomId(token) || !isSentinelPhase(token))) fold(token, parseRoadmapStatusCell(r['Status']) === WIRE_STATUS.COMPLETE);
     }
-    return scoped;
-  }, archivedForRecord.activeRange);
+    return section;
+  }, { active: archivedForRecord.activeRange });
 
   const result = {
     milestones,
@@ -1242,28 +1245,23 @@ function insideOpenDetails(text: string, idx: number): boolean {
 /**
  * #5221: the header rows a phase table can start at, as offsets (-1: none). `plans`: the first
  * table row whose cells name `Phase` and `Plans Complete` (or `Plans`), compared
- * case-insensitively. `phase` and `status`: before that row, the first with a cell `Phase`, and
- * the first with a cell `Phase` and a cell `Status`, spelled so.
+ * case-insensitively. `status`: before that row, the first with a cell `Phase` and a cell
+ * `Status`, spelled so.
  * #7265: the writer (`editFromPhaseTable`) and the reader (`roadmap analyze`'s `roadmap_record`)
- * share the Plans table and neither sees a fenced example. Without a Plans table they differ: the
- * reader takes `status`, the table whose Status it reports; the writer takes `phase` inside a
- * Progress section, so that a `Phase`/`Completed` table above that one is written too, and else
- * the whole slice, where a `Phase` column may belong to any table.
+ * share the Plans table and neither sees a fenced example. Without a Plans table the reader takes
+ * `status`, the table whose Status it reports, and the writer the whole slice.
  */
-function phaseTableStarts(text: string): { plans: number; phase: number; status: number } {
-  let phase = -1;
+function phaseTableStarts(text: string): { plans: number; status: number } {
   let status = -1;
   for (const m of text.matchAll(/^[ \t]*\|.*$/gm)) {
     const parts = m[0].split('|');
     const cells = parts.map((c) => c.trim().toLowerCase());
-    if (cells.includes('phase') && (cells.includes('plans complete') || cells.includes('plans'))) return { plans: m.index, phase, status };
+    if (cells.includes('phase') && (cells.includes('plans complete') || cells.includes('plans'))) return { plans: m.index, status };
     // A cell here stands between two pipes.
     const inner = parts.slice(1, -1);
-    if (!inner.some((c) => /^[ \t]*Phase[ \t]*$/.test(c))) continue;
-    if (phase === -1) phase = m.index;
-    if (status === -1 && inner.some((c) => /^[ \t]*Status[ \t]*$/.test(c))) status = m.index;
+    if (status === -1 && inner.some((c) => /^[ \t]*Phase[ \t]*$/.test(c)) && inner.some((c) => /^[ \t]*Status[ \t]*$/.test(c))) status = m.index;
   }
-  return { plans: -1, phase, status };
+  return { plans: -1, status };
 }
 
 /**
@@ -1274,26 +1272,34 @@ function findPhaseTableHeader(text: string): number {
   return phaseTableStarts(text).plans;
 }
 
-function editFromPhaseTable(scoped: string, edit: (scoped: string) => string): string {
-  // #7265: the writers never see a fenced example. Each is one marker line while `edit` runs, then itself again.
-  let tag = 'gsdexample';
-  while (scoped.includes(tag)) tag += 'x';
-  const examples: { marker: string; text: string }[] = [];
+/** #7265: `scoped` with each fenced example as one marker line, and the way to put the examples back. */
+function withoutExamples(scoped: string): { text: string; restore: (edited: string) => string } {
+  // Unguessable per call, as in `maskArchivedDetails`: a phase name or other edited-in text cannot forge a marker.
+  const nonce = randomBytes(8).toString('hex');
+  const examples: string[] = [];
   let text = '';
   let taken = 0;
   for (const { start, end } of exampleRanges(scoped)) {
-    const marker = `${tag}-${examples.length}-end`;
-    examples.push({ marker, text: scoped.slice(start, end) });
-    text += scoped.slice(taken, start) + marker;
+    text += `${scoped.slice(taken, start)}gsd-example-${nonce}-${examples.length}-end`;
+    examples.push(scoped.slice(start, end));
     taken = end;
   }
   text += scoped.slice(taken);
+  const markers = new RegExp(`gsd-example-${nonce}-(\\d+)-end`, 'g');
+  return { text, restore: (edited) => edited.replace(markers, (_marker, i: string) => examples[Number(i)]) };
+}
+
+function editFromPhaseTable(scoped: string, edit: (scoped: string) => string): string {
+  // #7265: the writers never see a fenced example.
+  const { text, restore } = withoutExamples(scoped);
   // #5221: Status/Completed bind to the first table carrying that column; start at the phase table so an
-  // earlier versions table is never the target.
-  const { plans, phase } = phaseTableStarts(text);
-  const from = Math.max(plans !== -1 ? plans : findProgressSection(text) !== null ? phase : 0, 0);
-  const edited = text.slice(0, from) + edit(text.slice(from));
-  return examples.reduce((out, example) => out.split(example.marker).join(example.text), edited);
+  // earlier versions table is never the target. A slice with no Plans column keeps the whole-slice scan.
+  const { plans } = phaseTableStarts(text);
+  // #7265: with no Progress section, a slice whose only Plans table is an example has no table to write; a
+  // `Phase` column found by scanning it whole is some other table's.
+  if (plans === -1 && findProgressSection(text) === null && findPhaseTableHeader(scoped) !== -1) return scoped;
+  const from = Math.max(plans, 0);
+  return restore(text.slice(0, from) + edit(text.slice(from)));
 }
 
 // ─── #6270: plan rows versus PLAN files ──────────────────────────────────────────────────────────────────────────

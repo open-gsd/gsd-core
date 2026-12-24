@@ -1254,8 +1254,8 @@ export function hiddenLineStarts(text: string): Set<number> {
 }
 
 /**
- * #7265: the view that `roadmap analyze` and the phase-table writers (`roadmap update-plan-progress`,
- * `phase complete`) read. A copy of `content` of the same length in which the lines of each
+ * #7265: the view that `roadmap analyze` reads; the phase-table writers (`roadmap update-plan-progress`,
+ * `phase complete`, `phase add`, `phase add-batch`, `phase insert`) pass over the same examples (`exampleRanges`). A copy of `content` of the same length in which the lines of each
  * example (see `exampleCloser`) are spaces and every other fence delimiter run is the letter `x`; `\r` and `\n` stay,
  * so an offset in the view is an offset in `content`. No delimiter is left, so the heading reader hides nothing on
  * the view. Only the run of a stray delimiter is replaced, so a `-->` or `<!--` beside it stays, and not by spaces,
