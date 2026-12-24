@@ -40,7 +40,7 @@ const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestone
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
-import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet } from './markdown-sectionizer.cjs';
+import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import { blankFencedCode, exampleRanges, hiddenLineStarts, findTableWithColumns, isDelimiterRow, parseMarkdownTable, splitTableRow, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
 import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe, milestoneRowMatch } from './roadmap-progress.cjs';
@@ -1278,39 +1278,41 @@ function namesPhaseColumn(example: string): boolean {
  * #7265: `scoped` with each fenced example as one marker line, and the way to put the examples back. The marker keeps
  * the opener's indent, so a list entry's nested lines stay nested. `shown`: `laid` (a text of the same length as
  * `scoped`) with the same ranges replaced, so an offset in it is an offset in `text`.
- * With an example taken out, two stray fence lines it kept apart can look like a pair. Their runs are replaced by
- * markers too, until `exampleRanges` finds none; a single unclosed fence forms no range and stays.
+ * A fenced block of `scoped` can have one end inside an example. The run of its other end is replaced by a marker too,
+ * so that taking the example out does not change how the remaining fences pair.
  */
 function withoutExamples(scoped: string, laid: string = scoped): { text: string; shown: string; restore: (edited: string) => string } {
   // Unguessable per call, as in `maskArchivedDetails`: a phase name or other edited-in text cannot forge a marker.
   const nonce = randomBytes(8).toString('hex');
   const examples: string[] = [];
+  const ranges = exampleRanges(scoped);
+  const cuts = ranges.map(({ start, end }) => ({ from: start + scoped.slice(start, end).search(/\S/), to: end }));
+  if (ranges.length > 0) {
+    const lines = scoped.split('\n');
+    const starts: number[] = [];
+    lines.reduce((at, line) => { starts.push(at); return at + line.length + 1; }, 0);
+    const inExample = (at: number): boolean => ranges.some(({ start, end }) => at >= start && at < end);
+    // The scanner the editors use.
+    for (const { openLineIdx, closeLineIdx } of scanFencedBlocks(lines)) {
+      if (closeLineIdx === -1 || inExample(starts[openLineIdx]) === inExample(starts[closeLineIdx])) continue;
+      const line = inExample(starts[openLineIdx]) ? closeLineIdx : openLineIdx;
+      const run = /`{3,}|~{3,}/.exec(lines[line])!;
+      cuts.push({ from: starts[line] + run.index, to: starts[line] + run.index + run[0].length });
+    }
+    cuts.sort((a, b) => a.from - b.from);
+  }
   let text = '';
   let shown = '';
   let taken = 0;
-  for (const { start, end } of exampleRanges(scoped)) {
-    const from = start + scoped.slice(start, end).search(/\S/);
+  for (const { from, to } of cuts) {
     const marker = `gsd-example-${nonce}-${examples.length}-end`;
     text += scoped.slice(taken, from) + marker;
     shown += laid.slice(taken, from) + marker;
-    examples.push(scoped.slice(from, end));
-    taken = end;
+    examples.push(scoped.slice(from, to));
+    taken = to;
   }
   text += scoped.slice(taken);
   shown += laid.slice(taken);
-  for (let found = examples.length > 0 ? exampleRanges(text) : []; found.length > 0; found = exampleRanges(text)) {
-    // From the end, and each closer before its opener, so the offsets still to be used hold.
-    for (const { start, end } of found.reverse()) {
-      for (const line of [text.lastIndexOf('\n', end - 1) + 1, start]) {
-        const run = /`{3,}|~{3,}/.exec(text.slice(line, end))!;
-        const at = line + run.index;
-        const marker = `gsd-example-${nonce}-${examples.length}-end`;
-        examples.push(run[0]);
-        text = text.slice(0, at) + marker + text.slice(at + run[0].length);
-        shown = shown.slice(0, at) + marker + shown.slice(at + run[0].length);
-      }
-    }
-  }
   const markers = new RegExp(`gsd-example-${nonce}-(\\d+)-end`, 'g');
   return { text, shown, restore: (edited) => edited.replace(markers, (_marker, i: string) => examples[Number(i)]) };
 }
