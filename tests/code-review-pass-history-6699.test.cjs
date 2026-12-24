@@ -16,6 +16,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
+const { withNeighbourFileIds } = require('./helpers/neighbour-file-ids.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n');
@@ -848,7 +849,7 @@ describe('#6699 review pass history', () => {
         return;
       }
       const lstat = fs.lstatSync;
-      t.mock.method(fs, 'lstatSync', (p, ...rest) => (p === link ? fs.statSync(secret) : lstat.call(fs, p, ...rest)));
+      t.mock.method(fs, 'lstatSync', (p, ...rest) => (p === link ? fs.statSync(secret, ...rest) : lstat.call(fs, p, ...rest)));
       const { archivePass } = require('../gsd-core/bin/lib/review-history.cjs');
       const res = archivePass(phaseDir);
       assert.equal(res.ok, false);
@@ -971,6 +972,21 @@ describe('#6699 review pass history', () => {
       const res = archivePass(phaseDir);
       assert.equal(res.ok, false);
       assert.match(res.error, /cannot archive 07-REVIEW\.md: EEXIST/);
+    });
+
+    test('a REVIEW.md swapped for a file whose id differs only past 53 bits', (t) => {
+      put('07-REVIEW.md', 'x\n');
+      const other = path.join(tmpDir, 'other.md');
+      fs.writeFileSync(other, 'y\n');
+      const ids53 = withNeighbourFileIds(t, path.join(phaseDir, '07-REVIEW.md'), other);
+      const { archivePass } = require('../gsd-core/bin/lib/review-history.cjs');
+      ids53.swap(true);
+      const res = archivePass(phaseDir);
+      assert.equal(res.ok, false);
+      assert.match(res.error, /changed while it was being read/);
+      assert.equal(fs.existsSync(path.join(phaseDir, '07-REVIEW.pass-1.md')), false);
+      ids53.swap(false);
+      assert.equal(archivePass(phaseDir).ok, true, 'the same id without a swap is archived');
     });
 
     test('a phase directory outside the project under --raw: stderr and a non-zero exit, no stdout', () => {

@@ -8040,7 +8040,7 @@ describe('state sync command', () => {
   });
 
   test('drifted STATE.md + correct filesystem: after sync, fields match disk', () => {
-    // STATE says phase 1 with 0 plans, but disk has phase 2 with 3 plans
+    // STATE says phase 1 with 0 plans; disk has 1 plan for phase 1 and 3 for phase 2
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
       `# Project State\n\n**Status:** Planning\n**Current Phase:** 1\n**Total Plans in Phase:** 0\n**Current Plan:** 0\n**Progress:** 0%\n`
@@ -8064,8 +8064,8 @@ describe('state sync command', () => {
     assert.ok(output.synced, 'Should report synced');
 
     const stateAfter = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    // Total plans in current phase (phase 2 since it's highest with incomplete plans) should be 3
-    assert.ok(stateAfter.match(/Total Plans in Phase.*3/), 'Total Plans should match disk (3)');
+    // #7205: the named phase 1 answers, although phase 2 is the incomplete one
+    assert.match(stateAfter, /^\*\*Total Plans in Phase:\*\* 1$/m, 'Total Plans should match phase 1 on disk (1)');
   });
 
   test('run sync twice is idempotent', () => {
@@ -8141,6 +8141,168 @@ describe('state sync command', () => {
 
     const after = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
     assert.strictEqual(after, content, '--verify must not write, regardless of what a real sync would change');
+  });
+});
+
+// #7205: Total Plans in Phase is the plan count of the phase STATE.md names as current.
+describe('#7205: state sync counts the current phase\'s plans', () => {
+  let tmpDir;
+
+  beforeEach(() => { tmpDir = createFixture(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  const statePath = () => path.join(tmpDir, '.planning', 'STATE.md');
+
+  // dirs: [name, plans, summaries = plans]
+  function writeProject({ fm = [], body, recorded = 99, dirs, heading = true }) {
+    const phasesDir = path.join(tmpDir, '.planning', 'phases');
+    cleanup(phasesDir);
+    for (const [name, plans, summaries = plans] of dirs) {
+      const dir = path.join(phasesDir, name);
+      fs.mkdirSync(dir, { recursive: true });
+      for (let i = 1; i <= plans; i++) {
+        fs.writeFileSync(path.join(dir, `01-0${i}-PLAN.md`), '# Plan\n');
+        if (i <= summaries) fs.writeFileSync(path.join(dir, `01-0${i}-SUMMARY.md`), '# Summary\n');
+      }
+    }
+    fs.writeFileSync(statePath(), [
+      ...(fm.length ? ['---', ...fm, '---', ''] : []),
+      '# Project State', '', ...(heading ? ['## Current Position', ''] : []), ...body,
+      'Current Plan: 1', `Total Plans in Phase: ${recorded}`, '',
+    ].join('\n'));
+  }
+
+  function sync(args = ['state', 'sync'], env = {}) {
+    const result = runGsdTools(args, tmpDir, env);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    return JSON.parse(result.output);
+  }
+
+  function syncedTotal(env) {
+    sync(undefined, env);
+    return Number(/^Total Plans in Phase: (\d+)/m.exec(fs.readFileSync(statePath(), 'utf-8'))[1]);
+  }
+
+  const ALPHA_BETA = [['01-alpha', 1], ['02-beta', 3]];
+
+  test('all complete: --verify proposes no change to a correct current-phase count', () => {
+    writeProject({ fm: ["current_phase: '02'"], body: ['Phase: 02 (Beta)'], recorded: 3, dirs: ALPHA_BETA });
+    const output = sync(['state', 'sync', '--verify']);
+    assert.deepStrictEqual(output.changes.filter((c) => c.startsWith('Total Plans in Phase')), []);
+    assert.strictEqual(syncedTotal(), 3);
+  });
+
+  test('current phase complete and another incomplete: the current phase wins', () => {
+    writeProject({ body: ['Phase: 01 (Alpha)'], dirs: [['01-alpha', 1], ['02-beta', 3, 1]] });
+    assert.strictEqual(syncedTotal(), 1);
+  });
+
+  test('current phase incomplete: its own count', () => {
+    writeProject({ body: ['Phase: 02 (Beta)'], dirs: [['01-alpha', 1], ['02-beta', 3, 2]] });
+    assert.strictEqual(syncedTotal(), 3);
+  });
+
+  test('current phase and a later one both incomplete: the current phase wins', () => {
+    writeProject({ body: ['Phase: 01 (Alpha)'], dirs: [['01-alpha', 2, 1], ['02-beta', 3, 1]] });
+    assert.strictEqual(syncedTotal(), 2);
+  });
+
+  // The emphasis strip must not eat the `_` of a custom id.
+  for (const [label, ids, current, dirs] of [
+    ['CORE_API', ['AUTH', 'CORE_API'], 'CORE_API', [['01-login', 1], ['CORE_API-x', 3]]],
+    ['A_B beside AB', ['AB', 'A_B'], 'A_B', [['AB-x', 1], ['A_B-y', 3]]],
+  ]) {
+    test(`custom id with an underscore: ${label}`, () => {
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_naming: 'custom' }));
+      fs.writeFileSync(
+        path.join(tmpDir, '.planning', 'ROADMAP.md'),
+        `# Roadmap\n\n${ids.map((id) => `### Phase ${id}: T\n**Goal:** g\n`).join('\n')}`,
+      );
+      writeProject({ body: [`Phase: ${current}`], dirs });
+      assert.strictEqual(syncedTotal(), 3);
+    });
+  }
+
+  for (const [label, position, dirs] of [
+    ['decimal 7.2', { fm: ["current_phase: '7.2'"], body: [] }, [['07.1-a', 1], ['07.2-b', 3]]],
+    ['unpadded 2', { body: ['Phase: 2'] }, ALPHA_BETA],
+    ['over-padded decimal 010.1', { body: ['Phase: 010.1'] }, [['10.1-a', 3], ['100-other', 5, 0]]],
+    ['decorated Current Phase field', { body: ['Current Phase: 2 of 5 (Beta)'] }, ALPHA_BETA],
+    ['bold Current Phase value', { body: ['Current Phase: **2** of 5'] }, ALPHA_BETA],
+    ['project-code directory names', { body: ['Phase: 02'] }, [['CK-01-alpha', 1], ['CK-02-beta', 3]]],
+    // sync regenerates current_phase from the body, so the count must follow the body too
+    ['body over stale frontmatter', { fm: ["current_phase: '01'"], body: ['Phase: 02'] }, ALPHA_BETA],
+    ['frontmatter only', { fm: ["current_phase: '02'"], body: [] }, ALPHA_BETA],
+    ['folder slug that starts with digits', { body: ['Phase: 02'] }, [['01-alpha', 1], ['02-24-7-autonomy', 3]]],
+  ]) {
+    test(`resolves the current phase directory: ${label}`, () => {
+      writeProject({ ...position, dirs });
+      assert.strictEqual(syncedTotal(), 3);
+    });
+  }
+
+  // One folder answers for the phase: its only incomplete one, else the first.
+  for (const [label, dirs, expected] of [
+    ['the incomplete one, listed before a complete one', [['02-beta', 3, 1], ['02-old', 5]], 3],
+    ['the incomplete one, listed after a complete one', [['02-aaa', 5], ['02-beta', 3, 1]], 3],
+    ['both complete: the first', [['02-aaa', 5], ['02-beta', 3]], 5],
+    ['both incomplete: the first', [['02-aaa', 5, 0], ['02-beta', 3, 1]], 5],
+    ['an empty folder does not answer', [['02-aaa', 0], ['02-beta', 3]], 3],
+  ]) {
+    test(`two folders for the current phase, ${label}`, () => {
+      writeProject({ body: ['Phase: 02'], dirs });
+      assert.strictEqual(syncedTotal(), expected);
+    });
+  }
+
+  test('body without a Current Position heading over stale frontmatter: one sync settles', () => {
+    writeProject({ fm: ["current_phase: '01'"], body: ['Phase: 02'], heading: false, dirs: ALPHA_BETA });
+    // Pinned clock: last_updated is the one line that would differ between two runs.
+    const pinned = { GSD_TEST_MODE: '1', GSD_NOW_MS: '1700000000000' };
+    assert.strictEqual(syncedTotal(pinned), 3);
+    const first = fs.readFileSync(statePath(), 'utf-8');
+    assert.match(first, /^current_phase: ['"]?02['"]?$/m);
+    sync(undefined, pinned);
+    assert.strictEqual(fs.readFileSync(statePath(), 'utf-8'), first);
+  });
+
+  test('resolves the current phase directory under the bracket convention', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'bracket' }));
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'ROADMAP.md'),
+      '# Roadmap\n\n## [GSD.02] v2.0\n\n### [GSD.02] 01: Setup\n**Goal:** a\n\n### [GSD.02] 05: Real work\n**Goal:** b\n',
+    );
+    writeProject({ fm: ['milestone: v2.0'], body: ['Phase: 05'], dirs: [['GSD.02-01-setup', 1], ['GSD.02-05-real', 3]] });
+    assert.strictEqual(syncedTotal(), 3);
+  });
+
+  for (const [label, body] of [['no current phase named', []], ['no directory for the current phase', ['Phase: 09']]]) {
+    test(`${label}: the disk scan answers as before`, () => {
+      writeProject({ body, dirs: ALPHA_BETA });
+      assert.strictEqual(syncedTotal(), 1);
+    });
+  }
+
+  for (const [plans, expected] of [[0, 1], [1, 1], [2, 2]]) {
+    test(`current phase directory with ${plans} plan(s) gives ${expected}`, () => {
+      writeProject({ body: ['Phase: 02'], dirs: [['01-alpha', 1], ['02-beta', plans]] });
+      assert.strictEqual(syncedTotal(), expected);
+    });
+  }
+
+  test('property: padded, unpadded and suffixed ids of one phase give one count', () => {
+    fc.assert(fc.property(
+      fc.integer({ min: 1, max: 99 }),
+      fc.option(fc.integer({ min: 1, max: 9 }), { nil: null }),
+      fc.integer({ min: 1, max: 4 }),
+      fc.constantFrom((id) => id, (id) => `0${id}`, (id) => `${id} of 120`, (id) => `${id} (Current)`),
+      (major, sub, plans, spell) => {
+        const id = sub === null ? String(major) : `${major}.${sub}`;
+        const dir = `${String(major).padStart(2, '0')}${sub === null ? '' : `.${sub}`}-current`;
+        writeProject({ body: [`Phase: ${spell(id)}`], dirs: [[dir, plans], ['100-other', 5, 0]] });
+        assert.strictEqual(syncedTotal(), plans);
+      },
+    ), { numRuns: 12 });
   });
 });
 
