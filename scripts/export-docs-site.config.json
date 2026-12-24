@@ -40,7 +40,7 @@
     "/core/concepts/context-management": "explanation/context-engineering.md",
     "/core/guides/new-project": "tutorials/your-first-project.md",
     "/core/guides/phase-lifecycle": "explanation/the-phase-loop.md",
-    "/core/guides/code-review": "explanation/review-pipeline-design.md",
+    "/core/guides/code-review": "COMMANDS.md",
     "/core/guides/autonomous-mode": "how-to/run-phases-autonomously.md",
     "/core/guides/cross-ai-review": "how-to/set-up-cross-ai-review.md",
     "/core/configuration/settings": "CONFIGURATION.md",

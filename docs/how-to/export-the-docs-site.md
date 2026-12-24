@@ -8,7 +8,7 @@ This page is for maintainers. `scripts/export-docs-site.cjs` turns the user-faci
 node scripts/export-docs-site.cjs --check
 ```
 
-It converts every page and writes nothing. Exit 0 means the docs can be exported, exit 1 lists the violations, and exit 64 means the command was used wrongly. Add `--json` to get the violations as data. `npm run lint:ci` runs this check.
+It converts every page and writes nothing. It catches the violations listed below; it does not run the site's parser, which checks the pages in the site's own build. Exit 0 means the docs can be exported, exit 1 lists the violations, and exit 64 means the command was used wrongly. Add `--json` to get the violations as data. `npm run lint:ci` runs this check.
 
 ## Export into a site checkout
 
@@ -37,7 +37,12 @@ Each line names the file, the line number when there is one, and the kind:
 | `config_entry_stale` | The exclude or redirect list names a page that is gone (`--check` only) | Edit `scripts/export-docs-site.config.json` |
 | `not_regular_file` | A symlink or other special file is where a page should be | Replace it with a real file |
 | `route_collision` | Two pages would get the same address | Rename one |
-| `target_not_generated` | The site has a hand-made file where a page would be written | Move or delete the file in the site repository |
+| `target_not_generated` | The site has a hand-made file where a page would be written, or a symlinked folder on the way to it | Move or delete the file or link in the site repository |
+| `unsafe_url` | A link or `href`/`src` uses a scheme other than `http`, `https` or `mailto` | Use one of those, or a relative path |
+| `unsafe_attribute` | An HTML tag carries an attribute that is not on the safe list, such as `style` or `onclick` | Remove the attribute |
+| `unsafe_path` | A file or folder name of a page holds characters other than letters, digits, `.`, `_` and `-` | Rename it |
+| `line_separator` | A line holds a U+2028 or U+2029 character | Delete the character |
+| `text_too_long` | A line, paragraph or heading is longer than 20,000 characters | Split it |
 
 ## Leave a page out
 
