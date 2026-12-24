@@ -577,7 +577,7 @@ Runtime Engine (Claude Code / Antigravity CLI)
     │   Reads: stdin (session JSON)
     │   Writes: stdout (formatted status), /tmp/claude-ctx-{session}.json (bridge)
     │
-    ├── PostToolUse/AfterTool event ──► gsd-context-monitor.js
+    ├── PostToolUse event ──► gsd-context-monitor.js
     │   Reads: stdin (tool event JSON), /tmp/claude-ctx-{session}.json (bridge)
     │   Writes: stdout (hookSpecificOutput with additionalContext warning)
     │
@@ -640,7 +640,7 @@ One `opencode` runtime serves OpenCode 1.x and 2.x ([ADR-5331](adr/5331-opencode
 ### Abstraction Points
 
 1. **Tool name mapping** — Each runtime has its own tool names (e.g., Claude's `Bash` → Copilot's `execute`)
-2. **Hook event names** — Claude uses `PostToolUse`, Antigravity uses `AfterTool`
+2. **Hook event names** — Claude and Antigravity use `PreToolUse`/`PostToolUse`; Antigravity reads them from its own `hooks.json`
 3. **Agent frontmatter** — Each runtime has its own agent definition format
 4. **Path conventions** — Each runtime stores config in different directories
 5. **Model references** — `inherit` profile lets GSD defer to runtime's model selection
