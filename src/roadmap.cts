@@ -39,8 +39,8 @@ const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestone
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
-import { tokenizeHeadings, iterateBullets, stripFencedCode, blankFencedCode, updateBullet } from './markdown-sectionizer.cjs';
-import { closedFencesOutsideComments, findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
+import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet } from './markdown-sectionizer.cjs';
+import { closedFencesOutsideComments, blankFencedCode, maskExamples, findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
 import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe, milestoneRowMatch } from './roadmap-progress.cjs';
 import { platformWriteSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
@@ -224,7 +224,7 @@ function searchPhaseInContent(content: string, escapedPhase: string, phaseNum: s
       'i',
       { bold: 'required' },
     );
-    const checklistMatch = content.match(checklistPattern);
+    const checklistMatch = blankFencedCode(content).match(checklistPattern);
 
     if (checklistMatch) {
       return {
@@ -382,9 +382,8 @@ function cmdRoadmapGetPhase(ctx: ProjectContext, phaseNum: string, raw: boolean)
     // markdown-table row declaration (the same last-resort tier
     // getRoadmapPhaseInternal gained). Zero-pad-tolerant id compare (#3572
     // lesson: the declared form may be padded).
-    const stripPad = (s: string) => s.replace(/^0+(?=.)/, '');
-    const tableHit = collectTablePhaseRows(milestoneContent).find((tr) => stripPad(tr.id) === stripPad(phaseNum))
-      ?? collectTablePhaseRows(fullContent).find((tr) => stripPad(tr.id) === stripPad(phaseNum));
+    const tableHit = collectTablePhaseRows(milestoneContent).find((tr) => zeroPadKey(tr.id) === zeroPadKey(phaseNum))
+      ?? collectTablePhaseRows(fullContent).find((tr) => zeroPadKey(tr.id) === zeroPadKey(phaseNum));
     if (tableHit) {
       output(
         { found: true, phase_number: phaseNum, phase_name: tableHit.name ?? `Phase ${tableHit.id}`, goal: null, section: tableHit.row.trim() },
@@ -1546,7 +1545,10 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // anything — not just that they ran. Every transform below still runs
     // unconditionally exactly as before; only the final write-and-report
     // step becomes conditional on `roadmapContent !== originalContent`.
-    const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
+    const roadmapOnDisk = fs.readFileSync(roadmapPath, 'utf-8');
+    // #7265: every scan and pass below sees each fenced example as one placeholder line; restored before the write.
+    const examples = maskExamples(roadmapOnDisk);
+    const rawContent = examples.masked;
     // #5553: every transform below runs on the text with archived `<details>`
     // blocks hidden, so none can reach an archive; restored before the write.
     const archived = roadmapParserModule.maskArchivedDetails(rawContent, ctx);
@@ -2133,7 +2135,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     } else if (finalContent === null) {
       archiveRestoreFailed = true;
     } else if (phaseRepresentationFound && finalContent !== rawContent) {
-      platformWriteSync(roadmapPath, finalContent);
+      platformWriteSync(roadmapPath, examples.restore(finalContent) ?? error('roadmap update-plan-progress could not put a fenced code block of ROADMAP.md back after its edit; ROADMAP.md was not written'));
       updated = true;
     }
     if (!phaseRepresentationFound) {
@@ -2337,7 +2339,9 @@ function cmdRoadmapAnnotateDependencies(ctx: ProjectContext, phaseNum: string | 
   let staleLegacy: string[] = [];
   let droppedGenerated: string[] = [];
   withPlanningLock(ctx, () => {
-    const content = fs.readFileSync(roadmapPath, 'utf-8');
+    // #7265: fenced examples are placeholder lines while the section is located and rebuilt.
+    const examples = maskExamples(fs.readFileSync(roadmapPath, 'utf-8'));
+    const content = examples.masked;
     // #3413: preserve the file's own EOL style when the checklist block below
     // is rebuilt and spliced back in — splitLines() cleans each captured line
     // of any dangling \r, so rejoining with a bare '\n' would silently
@@ -2519,9 +2523,10 @@ function cmdRoadmapAnnotateDependencies(ctx: ProjectContext, phaseNum: string | 
       () => leadingNewline + plansHeader + newListBlock
     );
 
-    const nextContent = content.slice(0, phaseStart) + newPhaseSection + content.slice(phaseEnd);
+    const nextContent = examples.restore(content.slice(0, phaseStart) + newPhaseSection + content.slice(phaseEnd))
+      ?? error('roadmap annotate-dependencies could not put a fenced code block of ROADMAP.md back after its edit; ROADMAP.md was not written');
     // #5321: compare post-normalize (platformWriteSync collapses blank runs), not raw strings.
-    if (!contentChangedAfterNormalize(roadmapPath, content, nextContent)) return;
+    if (!contentChangedAfterNormalize(roadmapPath, examples.restore(content) ?? content, nextContent)) return;
     platformWriteSync(roadmapPath, nextContent);
     updated = true;
   });

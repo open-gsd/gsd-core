@@ -154,8 +154,8 @@ import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from 
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
 import { transitionCore, isStatePastPhase } from './state-transition.cjs';
-import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts, closedFencesOutsideComments } from './markdown-table.cjs';
-import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, maskFences, type HeadingToken } from './markdown-sectionizer.cjs';
+import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts, blankFencedCode, maskExamples } from './markdown-table.cjs';
+import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken, type FenceMask } from './markdown-sectionizer.cjs';
 import { PathAcceptance, tryWithinRoot } from './security.cjs';
 // #5060: the Phase Status Module owns the ROADMAP Status-cell token vocabulary.
 import { PHASE_STATUS, WIRE_STATUS, parseRoadmapStatusCell, rewriteRoadmapStatusCell, toRoadmapStatusCell, phaseStatus } from './phase-status.cjs';
@@ -427,7 +427,7 @@ function cmdPhaseNextDecimal(ctx: ProjectContext, basePhase: string, raw: boolea
     if (fs.existsSync(roadmapPath)) {
       try {
         const roadmapContent = fs.readFileSync(roadmapPath, 'utf-8');
-        scanDecimals(roadmapContent);
+        scanDecimals(blankFencedCode(roadmapContent));
       } catch {
         // ROADMAP.md read failure is non-fatal — fall back to the directory-only
         // scan (empty rawContent) so on-disk decimal directories are still counted.
@@ -481,7 +481,7 @@ function getRoadmapModeForPhase(ctx: ProjectContext, phaseNum: string): string |
   const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) return null;
 
-  const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
+  const rawContent = blankFencedCode(fs.readFileSync(roadmapPath, 'utf-8'));
   const milestoneContent = extractCurrentMilestone(rawContent, ctx);
   const fullContent = stripShippedMilestones(rawContent);
   const convention = resolvePhaseIdConvention(ctx);
@@ -1697,6 +1697,11 @@ function currentMilestoneName(raw: string, ctx: ProjectContext): string | null {
   return getMilestoneInfo(ctx).value?.version ?? null;
 }
 
+/** #7265: `edited`, a writer's masked roadmap, with its fenced examples back. Fails the command, writing nothing, when one was lost. */
+function restoreExamples(examples: FenceMask, edited: string, command: string): string {
+  return examples.restore(edited) ?? error(`${command} could not put a fenced code block of ROADMAP.md back after its edit; ROADMAP.md was not written`);
+}
+
 /** #6643: with no Progress section a writer takes the first phase table of `text` outside closed code fences (#7265); one inside an HTML comment is never written. */
 function writesHiddenTable(text: string): boolean {
   return findProgressSection(text) === null && hiddenLineStarts(text).has(findPhaseTableHeader(text));
@@ -2091,7 +2096,7 @@ function collectSiblingWorktreePhaseNums(
       /* worktree has no .planning (or no copy of this scope) — normal, contributes nothing */
     }
     try {
-      const content = fs.readFileSync(path.join(siblingPlanningDir(wt), 'ROADMAP.md'), 'utf-8');
+      const content = blankFencedCode(fs.readFileSync(path.join(siblingPlanningDir(wt), 'ROADMAP.md'), 'utf-8'));
       if (bracketContext) {
         // Resolved without `bracketWriteContext`, whose `error()` writes to
         // stderr before throwing: a sibling with no project code or no
@@ -2345,7 +2350,9 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
   const bracketContext = convention === 'bracket' ? bracketWriteContext(ctx, config) : null;
 
   const { newPhaseId, dirName, roadmapEntry, progressTable, executionOrder } = withPlanningLock(ctx, () => {
-    const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
+    // #7265: every scan below sees each fenced example as one placeholder line; restored before the write.
+    const examples = maskExamples(fs.readFileSync(roadmapPath, 'utf-8'));
+    const rawContent = examples.masked;
     const content = currentMilestoneWindowOrRefuse(rawContent, ctx, 'phase add');
     if (bracketContext) assertBracketAddWindowLocated(rawContent, ctx, bracketContext, 'phase add');
 
@@ -2404,7 +2411,7 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
     const recorded = recordNewPhase(spliceRoadmapBlock(rawContent, insertAt, phaseEntry), ctx, _newPhaseId, description, undefined,
       bracketContext && typeof _newPhaseId === 'number' ? renderPhaseId(bracketPhaseId(bracketContext, _newPhaseId)) : undefined, true);
 
-    platformWriteSync(roadmapPath, recorded.content, { verbatim: true });
+    platformWriteSync(roadmapPath, restoreExamples(examples, recorded.content, 'phase add'), { verbatim: true });
     return { newPhaseId: _newPhaseId, dirName: _dirName, roadmapEntry: recorded.entry, progressTable: recorded.progress_table, executionOrder: recorded.execution_order };
   });
 
@@ -2467,7 +2474,8 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
   const bracketContext = convention === 'bracket' ? bracketWriteContext(ctx, config) : null;
 
   const results = withPlanningLock(ctx, () => {
-    let rawContent = fs.readFileSync(roadmapPath, 'utf-8');
+    const examples = maskExamples(fs.readFileSync(roadmapPath, 'utf-8'));
+    let rawContent = examples.masked;
     const content = currentMilestoneWindowOrRefuse(rawContent, ctx, 'phase add-batch');
     if (bracketContext) assertBracketAddWindowLocated(rawContent, ctx, bracketContext, 'phase add-batch');
     let maxPhase = 0;
@@ -2575,7 +2583,7 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
         naming_mode: naming.phaseNaming,
       });
     }
-    platformWriteSync(roadmapPath, rawContent, { verbatim: true });
+    platformWriteSync(roadmapPath, restoreExamples(examples, rawContent, 'phase add-batch'), { verbatim: true });
     return added;
   });
   output({ phases: results, count: results.length }, raw);
@@ -2922,7 +2930,8 @@ function cmdPhaseInsert(
   const bracketContext = convention === 'bracket' ? bracketWriteContext(ctx, insertConfig) : null;
 
   const { decimalPhase, dirName, roadmapEntry, progressTable, executionOrder } = withPlanningLock(ctx, () => {
-    const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
+    const examples = maskExamples(fs.readFileSync(roadmapPath, 'utf-8'));
+    const rawContent = examples.masked;
     const content = currentMilestoneWindowOrRefuse(rawContent, ctx, 'phase insert');
 
     // #4304: canonicalize a bracket argument
@@ -3254,7 +3263,7 @@ function cmdPhaseInsert(
     platformEnsureDir(dirPath);
     platformWriteSync(path.join(dirPath, '.gitkeep'), '');
 
-    platformWriteSync(roadmapPath, updatedContent);
+    platformWriteSync(roadmapPath, restoreExamples(examples, updatedContent, 'phase insert'));
     return { decimalPhase: _decimalPhase, dirName: _dirName, roadmapEntry, progressTable, executionOrder };
   });
 
@@ -3686,7 +3695,7 @@ function updateRoadmapAfterPhaseRemoval(
     );
     // #7265: the passes below never see a closed fence: an example is not removed or renumbered. Masked after the
     // section delete, which is fence-aware and takes the removed section's own fences with it.
-    const fences = maskFences(content, { blocks: closedFencesOutsideComments });
+    const fences = maskExamples(content);
     content = fences.masked;
     content = content.replace(
       // The entry prefix is the phase-entry grammar's (#5764): line-anchored, so a
@@ -3953,7 +3962,12 @@ function updateRoadmapAfterPhaseRemoval(
       }
     }
 
-    content = fences.restore(content) ?? originalContent;
+    const restored = fences.restore(content);
+    if (restored === null) {
+      warnings.push('ROADMAP.md was not updated: a fenced code block could not be put back after the edit. Remove the phase from ROADMAP.md by hand.');
+      return false;
+    }
+    content = restored;
     platformWriteSync(roadmapPath, content);
     // #3685 / #3691: compare NORMALIZED bytes (what platformWriteSync actually
     // persists), not the raw pre-normalize `content` string, against the raw
@@ -5758,7 +5772,7 @@ function cmdPhaseRemove(
     const targetId = bracketPhaseId(removeContext, removedInt, removedSubphase);
     const legacyOnly = legacyOnlyBracketRemovalTarget(
       subdirs,
-      roadmapContentBeforeRemoval!,
+      blankFencedCode(roadmapContentBeforeRemoval!),
       targetPhase,
       targetId,
       targetDir !== null,
@@ -7445,7 +7459,10 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
       let phaseWasAlreadyComplete = false;
 
       if (fs.existsSync(roadmapPath)) {
-        const originalRoadmapContent = fs.readFileSync(roadmapPath, 'utf-8');
+        const roadmapOnDisk = fs.readFileSync(roadmapPath, 'utf-8');
+        // #7265: this and every later scan sees each fenced example as one placeholder line; restored in the write.
+        const examples = maskExamples(roadmapOnDisk);
+        const originalRoadmapContent = examples.masked;
         roadmapContent = originalRoadmapContent;
 
         const phaseEscaped = phaseMarkdownRegexSource(phaseNum, directoryContext);
@@ -7890,17 +7907,18 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           warnings.push(`Progress table has no row for phase ${phaseNum} and ${progressRowNoPlans ? '' : 'its '}${why}: the row was skipped, add \`${phaseNum}. <name>\` to the Progress table by hand`);
         }
 
+        const roadmapAfter = restoreExamples(examples, roadmapContent, 'phase complete');
         writes.push({
           filePath: roadmapPath,
-          before: originalRoadmapContent,
-          after: roadmapContent,
+          before: roadmapOnDisk,
+          after: roadmapAfter,
         });
         // #3685 / #3691: normalize both sides before comparing — see
         // contentChangedAfterNormalize's doc (shell-command-projection.cts).
         // A raw `!==` here false-positives whenever this phase-complete
         // roadmap mutation regenerates a section in a different-but-
         // equivalent raw shape than the already-normalized on-disk original.
-        roadmapUpdated = contentChangedAfterNormalize(roadmapPath, originalRoadmapContent, roadmapContent);
+        roadmapUpdated = contentChangedAfterNormalize(roadmapPath, roadmapOnDisk, roadmapAfter);
 
         const reqPath = path.join(planningDir(ctx), 'REQUIREMENTS.md');
         if (fs.existsSync(reqPath)) {

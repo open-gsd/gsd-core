@@ -10,8 +10,8 @@
  * {ok,data|kind}; the two never mix (different modules).
  */
 
-import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks, matchFenceDelimiter } from './markdown-sectionizer.cjs';
-import type { HeadingToken, Section } from './markdown-sectionizer.cjs';
+import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks, matchFenceDelimiter, maskFences } from './markdown-sectionizer.cjs';
+import type { HeadingToken, Section, FenceMask } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
 export type { Result } from './write-set.cjs';
@@ -1243,9 +1243,43 @@ export function closedFencesOutsideComments(lines: string[]): Array<{ openLineId
   return scanHiddenLines(lines).fences;
 }
 
-/** The one pass behind the two readings above: hidden line indexes, and the closed fences among them. */
-function scanHiddenLines(lines: string[]): { hidden: number[]; fences: Array<{ openLineIdx: number; closeLineIdx: number }> } {
+/**
+ * #7265: the one view every roadmap scan reads. A copy of `content` of the same length in which the lines of
+ * each EXAMPLE, a closed code fence that does not open inside an HTML comment, are spaces; `\r` and `\n` stay,
+ * so an offset in the view is an offset in `content`. A fence that is never closed hides nothing.
+ */
+export function blankFencedCode(content: string): string {
+  if (typeof content !== 'string') return '';
+  const lines = content.split('\n');
+  for (const { openLineIdx, closeLineIdx } of exampleBlocks(lines)) {
+    for (let i = openLineIdx; i <= closeLineIdx; i++) lines[i] = lines[i].replace(/[^\r]/g, ' ');
+  }
+  return lines.join('\n');
+}
+
+/**
+ * #7265: the same reading for a writer that runs several replacing passes: each example is one plain
+ * placeholder line until `restore` puts it back. Plain, because a `-->` would close a comment left open above.
+ */
+export function maskExamples(content: string): FenceMask {
+  return maskFences(content, { blocks: exampleBlocks, comment: false });
+}
+
+/**
+ * The lines both readings above hide: each example, and, when there is one, each delimiter line inside an HTML
+ * comment. Such a line may have paired with a line of an example; left alone once that example is gone, the
+ * comment-unaware heading reader would take it for a fence that is never closed and stop at it.
+ */
+function exampleBlocks(lines: string[]): Array<{ openLineIdx: number; closeLineIdx: number }> {
+  const { fences, commented } = scanHiddenLines(lines);
+  if (fences.length === 0) return fences;
+  return [...fences, ...commented.map((i) => ({ openLineIdx: i, closeLineIdx: i }))].sort((a, b) => a.openLineIdx - b.openLineIdx);
+}
+
+/** The one pass behind the readings above: hidden line indexes, and the closed fences among them. */
+function scanHiddenLines(lines: string[]): { hidden: number[]; fences: Array<{ openLineIdx: number; closeLineIdx: number }>; commented: number[] } {
   const hidden: number[] = [];
+  const commented: number[] = []; // delimiter lines a comment hides
   const fences: Array<{ openLineIdx: number; closeLineIdx: number }> = [];
   let inComment = false;
   const lastCommentEnd = lines.reduce((last, line, i) => (line.includes('-->') ? i : last), -1);
@@ -1254,6 +1288,7 @@ function scanHiddenLines(lines: string[]): { hidden: number[]; fences: Array<{ o
     inComment = step.inComment && i < lastCommentEnd;
     if (step.commentLine) {
       hidden.push(i);
+      if (matchFenceDelimiter(lines[i]) !== null) commented.push(i);
       continue;
     }
     const opener = matchFenceDelimiter(lines[i]);
@@ -1265,7 +1300,7 @@ function scanHiddenLines(lines: string[]): { hidden: number[]; fences: Array<{ o
     for (; i < close; i++) hidden.push(i);
     hidden.push(close);
   }
-  return { hidden, fences };
+  return { hidden, fences, commented };
 }
 
 /** A requirement ID cell: one token with a digit (`REQ-02`, `AUTH-1`, `R2.1`), never a sentence. */

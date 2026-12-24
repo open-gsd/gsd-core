@@ -37,9 +37,9 @@
  * owner deliberately does not share.
  */
 
-import { hiddenLineStarts, closedFencesOutsideComments, findTableWithColumns, splitTableRow, updateTableCell } from './markdown-table.cjs';
+import { hiddenLineStarts, blankFencedCode, maskExamples, findTableWithColumns, splitTableRow, updateTableCell } from './markdown-table.cjs';
 import type { MarkdownTable } from './markdown-table.cjs';
-import { tokenizeHeadings, headingSliceRange, editHeadingSlice, maskFences } from './markdown-sectionizer.cjs';
+import { tokenizeHeadings, headingSliceRange, editHeadingSlice } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6643: phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
@@ -454,7 +454,7 @@ export function editRoadmapProgress(
   options: EditRoadmapProgressOptions = {},
 ): string {
   const outsideFences = (slice: string): string => {
-    const mask = maskFences(slice, { blocks: closedFencesOutsideComments });
+    const mask = maskExamples(slice);
     return mask.restore(edit(mask.masked)) ?? slice;
   };
   const section = findProgressSection(content, { active: options.active });
@@ -505,14 +505,16 @@ export function milestoneProgressSource(roadmap: string, window: string, milesto
 
 /** Which table is the Progress table, and what is its milestone slice. */
 export function locateRoadmapProgress(content: string, options: LocateRoadmapProgressOptions = {}): RoadmapProgressLocation {
-  const section = findProgressSection(content);
-  const scoped = section ? content.slice(section.start, section.end) : content;
+  // #7265: a fenced example is not the Progress table. Same length, so `section` fits `content`.
+  const view = blankFencedCode(content);
+  const section = findProgressSection(view);
+  const scoped = section ? view.slice(section.start, section.end) : view;
   // `sectionMiss: 'document'` widens each column set's probe from the section to the whole
   // document, set by set, so an earlier set found anywhere still beats a later set in the section.
   const widen = section !== null && options.sectionMiss === 'document';
   let table: MarkdownTable | null = null;
   for (const columns of options.columns ?? [CANONICAL_COLUMNS]) {
-    table = findTableWithColumns(scoped, [...columns]) ?? (widen ? findTableWithColumns(content, [...columns]) : null);
+    table = findTableWithColumns(scoped, [...columns]) ?? (widen ? findTableWithColumns(view, [...columns]) : null);
     if (table) break;
   }
   if (!table) return { table: null, rows: [], section };

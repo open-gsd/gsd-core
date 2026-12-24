@@ -69,7 +69,7 @@ import unusableInputMod = require('./unusable-input.cjs');
 const { UNUSABLE_REASON, warnUnusableInput } = unusableInputMod;
 import { tokenizeHeadings, stripTaggedBlocks, withSection, stripFencedCode, scanFencedBlocks, scanInlineCodeSpans } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { isDelimiterRow, splitTableRow } from './markdown-table.cjs';
+import { blankFencedCode, isDelimiterRow, splitTableRow } from './markdown-table.cjs';
 import { findProgressSection, locateRoadmapProgress, milestoneCellRelation, milestoneProgressSection, progressSections } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
@@ -2479,7 +2479,7 @@ function withPhaseSection(
   const headingRe = new RegExp(`^\\s*(?:\\[[^\\]]{1,200}\\]\\s*)?Phase\\s+${src}(?=[\\s:(]|$)`, 'i');
   // levelBounded runs to the next same-or-higher heading, so cut at a deeper phase heading too.
   const ownBody = !levelBounded ? edit : (body: string): string => {
-    const cut = body.search(/^#{1,6}[ \t]+(?:\[[^\]\n]{1,200}\][ \t]*)?Phase\s+\S/m);
+    const cut = blankFencedCode(body).search(/^#{1,6}[ \t]+(?:\[[^\]\n]{1,200}\][ \t]*)?Phase\s+\S/m);
     return cut === -1 ? edit(body) : edit(body.slice(0, cut)) + body.slice(cut);
   };
   return withSection(content, (h: HeadingToken) => headingRe.test(h.text), ownBody, { levelBounded });
@@ -2571,7 +2571,7 @@ function findRoadmapBulletPhaseInContent(content: string, phaseNum: unknown, pha
   // the single bullet line as the section (no multi-line body) — used only as a
   // last resort, AFTER heading lookup on scoped + full content has failed, so a
   // heading with a Requirements/Goal section always wins.
-  const bulletMatch = content.match(bulletPhaseLineFor(phaseNum, phaseSource));
+  const bulletMatch = blankFencedCode(content).match(bulletPhaseLineFor(phaseNum, phaseSource));
   if (!bulletMatch) return null;
   return {
     found: true,
@@ -3422,7 +3422,7 @@ function activeScope(content: string, ctx?: ProjectContext): { start: number; en
   if (open) {
     anchor = headingAt;
   } else {
-    const firstActive = [...content.matchAll(new RegExp(ACTIVE_SCOPE_PHASE_ENTRY_SRC, 'gim'))]
+    const firstActive = [...blankFencedCode(content).matchAll(new RegExp(ACTIVE_SCOPE_PHASE_ENTRY_SRC, 'gim'))]
       .find((m) => !insideBareDetails(tags, m.index));
     anchor = firstActive?.index ?? content.length;
   }
@@ -3507,7 +3507,7 @@ function phaseChecklistBullet(phasePattern: string, anyState: boolean): RegExp {
  */
 function progressRowMilestone(content: string, ctx: ProjectContext, phasePattern: string | null): string | null {
   if (phasePattern !== null) {
-    const window = extractCurrentMilestone(content, ctx);
+    const window = blankFencedCode(extractCurrentMilestone(content, ctx));
     const bullet = phaseChecklistBullet(phasePattern, true);
     const heading = new RegExp(`^#{2,4}\\s*${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY)}${phasePattern}${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s])`, 'im');
     if (!window.split('\n').some((line) => bullet.test(line)) && !heading.test(window)) return null;

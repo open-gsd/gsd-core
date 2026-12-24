@@ -53,6 +53,7 @@ const { planningPaths, planningRoot, planningDir, resolvePhaseIdConvention, reso
 // blocks first, then inline spans) so the `statePhaseTokens` harvest sees
 // PROSE, not quoted literals.
 import { stripFencedCode, stripInlineCode } from './markdown-sectionizer.cjs';
+import { blankFencedCode } from './markdown-table.cjs';
 import { platformReadSync, execGit } from './shell-command-projection.cjs';
 import { phaseEntryRegExp } from './phase-entry-grammar.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -780,7 +781,7 @@ function buildRoadmapDeclaredPhasesField(
   }
   let content: string;
   try {
-    content = fs.readFileSync(roadmapPath, 'utf-8');
+    content = blankFencedCode(fs.readFileSync(roadmapPath, 'utf-8'));
   } catch {
     return {
       declared: { value: [], scope: SCOPE.UNREADABLE },
@@ -854,7 +855,7 @@ function buildRoadmapPhaseCheckboxesField(
   }
   let content: string;
   try {
-    content = fs.readFileSync(roadmapPath, 'utf-8');
+    content = blankFencedCode(fs.readFileSync(roadmapPath, 'utf-8'));
   } catch {
     return { value: {}, scope: SCOPE.UNREADABLE };
   }
@@ -912,7 +913,7 @@ function buildRoadmapBracketIncoherencesField(
   if (convention !== 'bracket') return { value: [], scope: SCOPE.COMPLETE };
   let content: string;
   try {
-    content = fs.readFileSync(roadmapPath, 'utf-8');
+    content = blankFencedCode(fs.readFileSync(roadmapPath, 'utf-8'));
   } catch {
     return { value: [], scope: SCOPE.UNREADABLE };
   }
@@ -1159,7 +1160,7 @@ function buildCurrentMilestoneRoadmapPhaseIdsField(
   if (!fs.existsSync(roadmapPath)) return { value: [], scope: SCOPE.UNREADABLE };
   let content: string;
   try {
-    content = fs.readFileSync(roadmapPath, 'utf-8');
+    content = blankFencedCode(fs.readFileSync(roadmapPath, 'utf-8'));
   } catch {
     return { value: [], scope: SCOPE.UNREADABLE };
   }

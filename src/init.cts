@@ -14,6 +14,7 @@ import { realClock } from './clock.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { isBoxCharChecked, isPhaseEntryChecked, phaseEntryRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { collectSection } from './markdown-sectionizer.cjs';
+import { blankFencedCode } from './markdown-table.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
@@ -722,7 +723,7 @@ function detectPhaseMvpMode(ctx: ProjectContext, phaseNumber: string | null): bo
   try {
     const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
     if (!fs.existsSync(roadmapPath)) return false;
-    const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
+    const rawContent = blankFencedCode(fs.readFileSync(roadmapPath, 'utf-8'));
     const content = extractCurrentMilestone(rawContent, ctx);
     const escapedPhase = escapeRegex(phaseNumber);
     // #4906 Phase 5 (#4984): NOT migrated onto phaseHeadingPrefixSrcFor — same
@@ -2691,7 +2692,7 @@ function cmdInitMilestoneOp(ctx: ProjectContext, raw: boolean): void {
   const roadmapPhaseNumbers: string[] = [];
   try {
     const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
-    const roadmapRaw = fs.readFileSync(roadmapPath, 'utf-8');
+    const roadmapRaw = blankFencedCode(fs.readFileSync(roadmapPath, 'utf-8'));
     const currentSection = extractCurrentMilestone(roadmapRaw, ctx);
     // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag, owned by
     // buildPhaseHeadingScanRegex (phase-id.cts) so this scan also recognizes
@@ -2878,7 +2879,8 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
   if (!fs.existsSync(paths.state)) {
     error(`No STATE.md found. Run ${formatGsdSlash('new-milestone', _slashRuntime) as string} first.`);
   }
-  const rawContent = fs.readFileSync(paths.roadmap, 'utf-8');
+  // #7265: a fenced example declares nothing to the manager.
+  const rawContent = blankFencedCode(fs.readFileSync(paths.roadmap, 'utf-8'));
   const content = extractCurrentMilestone(rawContent, ctx);
   const directoryContext = phaseDirectoryOptions(ctx, config, rawContent);
 
@@ -3836,7 +3838,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   const progressConvention = resolvePhaseIdConvention(ctx);
   try {
     const roadmapContent = extractCurrentMilestone(
-      fs.readFileSync(path.join(planningDir(ctx), 'ROADMAP.md'), 'utf-8'),
+      blankFencedCode(fs.readFileSync(path.join(planningDir(ctx), 'ROADMAP.md'), 'utf-8')),
       ctx,
     );
     // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag, owned by

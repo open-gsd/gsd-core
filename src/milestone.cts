@@ -23,7 +23,7 @@ import { requireProjectContext, type ProjectContext } from './project-context.cj
 import { transitionCore } from './state-transition.cjs';
 import { writeSetComplete } from './write-set.cjs';
 import type { WriteSet } from './write-set.cjs';
-import { updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, resetQuickTaskRows, traceabilityRowExists, hasRequirementTable, requirementIdMatches, QUICK_TASKS_SECTION_ABSENT } from './markdown-table.cjs';
+import { updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, resetQuickTaskRows, traceabilityRowExists, hasRequirementTable, requirementIdMatches, QUICK_TASKS_SECTION_ABSENT, blankFencedCode } from './markdown-table.cjs';
 import { requireSafePath, PathAcceptance, type ContainedPath } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- audit.cjs is an export= CommonJS module
 import auditMod = require('./audit.cjs');
@@ -813,7 +813,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
         );
       }
 
-      const roadmapContent = fs.readFileSync(roadmapPath, 'utf-8');
+      const roadmapContent = blankFencedCode(fs.readFileSync(roadmapPath, 'utf-8'));
       // #3184/#2946: scope the unstarted-phase guard to the same `version`
       // window `getMilestonePhaseFilter` used above, NOT to
       // extractCurrentMilestone's own STATE.md-derived window — those two

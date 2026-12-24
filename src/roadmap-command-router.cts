@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROADMAP_SUBCOMMANDS } from './command-aliases.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
+import { blankFencedCode } from './markdown-table.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeCjsCommandFamily } = cjsCommandRouterAdapter;
@@ -94,7 +95,7 @@ function checkW021(content: string): W021Warning[] {
   const UNPREFIXED_PHASE_RE = /^#{2,4}\s*(?:\[[^\]]{1,200}\]\s*)?Phase\s+(\d+[A-Za-z]?(?:\.\d+)*)(?:\s*\([^)\n]{0,200}\))?\s*:/i;
 
   let currentMilestoneMajor: number | null = null;
-  const lines = content.split('\n');
+  const lines = blankFencedCode(content).split('\n');
 
   for (const line of lines) {
     const milestoneMatch = line.match(MILESTONE_RE);

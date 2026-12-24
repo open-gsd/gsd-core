@@ -61,6 +61,7 @@ const {
   foldBracketId,
 } = phaseIdMod;
 import { tokenizeHeadings } from './markdown-sectionizer.cjs';
+import { blankFencedCode } from './markdown-table.cjs';
 
 // ── Issue #26: regex constants (W005, W006-archived) ────────────────────────
 // Matches legacy numeric dirs (01-setup), milestone-prefixed dirs (02-01-setup),
@@ -274,7 +275,8 @@ export function buildRoadmapPhaseVariants(roadmapContent: string, convention?: s
   // — the disagreement `sentinelPhases` exists to close.
   const checklistPattern = phaseEntryRegExp(`${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, capturing)}([\\w][\\w.-]*)\\s*:`, 'gi');
   let cm: RegExpExecArray | null;
-  while ((cm = checklistPattern.exec(roadmapContent)) !== null) {
+  const view = blankFencedCode(roadmapContent);
+  while ((cm = checklistPattern.exec(view)) !== null) {
     const cBracketId = g ? cm[1] : undefined;
     const cToken = cm[1 + g];
     if (cBracketId && isSentinelPhaseId(`${cBracketId}-${cToken}`, 'bracket')) sentinelOnly.add(cToken);
@@ -295,7 +297,8 @@ export function buildNotStartedPhaseVariants(roadmapContent: string, convention?
   // retro-granted bracket tolerance would suppress a live W006.
   const uncheckedPattern = phaseEntryRegExp(`${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention)}([\\w][\\w.-]*)[:\\s*]`, 'gi', { state: 'unchecked' });
   let um: RegExpExecArray | null;
-  while ((um = uncheckedPattern.exec(roadmapContent)) !== null) {
+  const view = blankFencedCode(roadmapContent);
+  while ((um = uncheckedPattern.exec(view)) !== null) {
     for (const variant of phaseVariants(um[1])) notStartedPhases.add(variant);
   }
   return notStartedPhases;

@@ -207,24 +207,6 @@ export function stripFencedCode(content: string): StripFencedResult {
   return { text: kept.join('\n'), unterminatedFence: openFence !== null };
 }
 
-// ─── blankFencedCode (#7265) ──────────────────────────────────────────────────
-
-/**
- * A copy of `content` of the same length in which every line of a fenced block,
- * delimiter lines included, is spaces; `\r` and `\n` stay. A reader that scans
- * the copy gets offsets that are valid in the original. It hides the lines
- * `stripFencedCode` removes: an unclosed fence hides everything to the end.
- */
-export function blankFencedCode(content: string): string {
-  if (typeof content !== 'string') return '';
-  const lines = content.split('\n');
-  for (const block of scanFencedBlocks(lines)) {
-    const end = block.closeLineIdx === -1 ? lines.length - 1 : block.closeLineIdx;
-    for (let i = block.openLineIdx; i <= end; i++) lines[i] = lines[i].replace(/[^\r]/g, ' ');
-  }
-  return lines.join('\n');
-}
-
 // ─── stripInlineCode ──────────────────────────────────────────────────────────
 
 /**
@@ -1171,11 +1153,13 @@ export interface FenceMask {
  * The fence grammar is `scanFencedBlocks`' (the one every reader here uses), and an unterminated
  * fence masks to the end of the content, as `stripFencedCode` treats it.
  * `blocks` (#7265) names the blocks to mask from the content's lines, for a caller with a narrower
- * reading than `scanFencedBlocks`' (the Progress writers mask closed fences outside comments only).
+ * reading than `scanFencedBlocks`' (the roadmap writers mask closed fences outside comments only).
+ * `comment: false` (#7265) makes the placeholder plain text, for a caller whose document may hold an
+ * unclosed `<!--` that the marker's `-->` would close.
  */
 export function maskFences(
   content: string,
-  { blocks: blocksOf = scanFencedBlocks }: { blocks?: (lines: string[]) => Array<{ openLineIdx: number; closeLineIdx: number }> } = {},
+  { blocks: blocksOf = scanFencedBlocks, comment = true }: { blocks?: (lines: string[]) => Array<{ openLineIdx: number; closeLineIdx: number }>; comment?: boolean } = {},
 ): FenceMask {
   const identity: FenceMask = { masked: content, restore: (edited) => edited };
   if (typeof content !== 'string' || content.length === 0) return identity;
@@ -1183,8 +1167,9 @@ export function maskFences(
   const blocks = blocksOf(lines);
   if (blocks.length === 0) return identity;
   let nonce = 0;
-  while (content.includes(`<!-- gsd-masked-fence-${nonce}-`)) nonce += 1;
-  const placeholder = (i: number): string => `<!-- gsd-masked-fence-${nonce}-${i} -->`;
+  const [head, tail] = comment ? ['<!-- ', ' -->'] : ['{', '}'];
+  while (content.includes(`${head}gsd-masked-fence-${nonce}-`)) nonce += 1;
+  const placeholder = (i: number): string => `${head}gsd-masked-fence-${nonce}-${i}${tail}`;
   const kept: string[] = [];
   const originals: string[] = [];
   let cursor = 0;
