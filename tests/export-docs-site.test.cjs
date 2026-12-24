@@ -664,6 +664,8 @@ describe('page shape and configuration', () => {
   test('page shape', () => {
     const shape = (source) => reasons(convertPage(source, { docPath: 'how-to/p.md' }).violations);
     assert.deepEqual(shape('# T\n\n```\nopen\n'), ['fence_unclosed']);
+    for (const last of ['```', '~~~~', '```` x']) assert.deepEqual(shape(`# T\n\n\`\`\`\`\nopen\n${last}\n`), ['fence_unclosed'], last);
+    for (const last of ['````', '`````', '  ````  ']) assert.deepEqual(shape(`# T\n\n\`\`\`\`\nclosed\n${last}\n`), [], last);
     assert.deepEqual(shape('text\n'), ['title_missing']);
     assert.deepEqual(shape('# T\n\n# U\n'), ['title_duplicate']);
     assert.deepEqual(shape('# T\n\n```\n# not a title\n```\n'), []);

@@ -261,8 +261,9 @@ function unclosedAtEnd(node, source) {
   const lines = source.slice(start.offset, end.offset).trimEnd().split('\n');
   const open = /^(`{3,}|~{3,})/.exec(lines[0]);
   if (!open) return false;
-  const close = new RegExp(`^[ \\t>]*${open[1][0]}{${open[1].length},}[ \\t]*$`);
-  return lines.length === 1 || !close.test(lines[lines.length - 1]);
+  // The closing line repeats the opening marker, or is longer.
+  const close = /^[ \t>]*(`+|~+)[ \t]*$/.exec(lines[lines.length - 1]);
+  return lines.length === 1 || !close?.[1].startsWith(open[1]);
 }
 
 /** Headings, definitions and footnotes, all of which act on the whole page. */
