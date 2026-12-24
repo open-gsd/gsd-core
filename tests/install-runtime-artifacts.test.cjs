@@ -1535,18 +1535,23 @@ describe('skills wrapper threads install scope into converter isGlobal (regressi
   // string) as the converter's 3rd positional arg. For antigravity/copilot that
   // param was `isGlobal`, so LOCAL installs always took the GLOBAL path branch and
   // leaked ~/.gemini/antigravity or ~/.copilot instead of the workspace path.
-  for (const { runtime, globalMarker, localMarker } of [
-    { runtime: 'antigravity', globalMarker: '~/.gemini/antigravity', localMarker: '.agents' },
-    { runtime: 'copilot', globalMarker: '~/.copilot', localMarker: '.github' },
+  for (const { runtime, defaultHome, localMarker } of [
+    { runtime: 'antigravity', defaultHome: '.gemini/antigravity', localMarker: '.agents' },
+    { runtime: 'copilot', defaultHome: '.copilot', localMarker: '.github' },
   ]) {
+    const globalMarker = `~/${defaultHome}`;
     test(`${runtime}: local skill content uses workspace path, not global home`, (t) => {
-      const globalDir = createTempDir(`gsd-ial-g-${runtime}-`);
+      const homeDir = createTempDir(`gsd-ial-g-${runtime}-`);
       const localDir = createTempDir(`gsd-ial-l-${runtime}-`);
-      t.after(() => { cleanup(globalDir); cleanup(localDir); });
+      t.after(() => { cleanup(homeDir); cleanup(localDir); });
       // #3738: antigravity's global skills kind resolves its `home` override
       // from os.homedir(); sandbox HOME (with the #3712 marker) so the global
-      // install writes inside globalDir instead of the runner's real home.
-      sandboxHome(t, globalDir);
+      // install writes inside homeDir instead of the runner's real home.
+      // The config dir is the runtime's default one because antigravity names
+      // the dir it is installed into (#6906).
+      sandboxHome(t, homeDir);
+      const globalDir = path.join(homeDir, ...defaultHome.split('/'));
+      fs.mkdirSync(globalDir, { recursive: true });
 
       installRuntimeArtifacts(runtime, globalDir, 'global', RESOLVED_CORE);
       installRuntimeArtifacts(runtime, localDir, 'local', RESOLVED_CORE);
@@ -9433,6 +9438,25 @@ describe('retargetInstalledIncludes (#5123)', () => {
   test('is idempotent', () => {
     const once = retarget('@~/.copilot/gsd-core/references/a.md', 'copilot', '/opt/cfg/');
     assert.equal(retarget(once, 'copilot', '/opt/cfg/'), once);
+  });
+
+  test('an install root under the default home: a resolved include is kept, a default one is retargeted once', () => {
+    for (const [runtime, home] of [['copilot', '.copilot'], ['antigravity', '.gemini/antigravity']]) {
+      const prefix = `$HOME/${home}/p.p/`;
+      const resolved = `@~/${home}/p.p/gsd-core/a.md @$HOME/${home}/p.p/gsd-core/b.md`;
+      assert.equal(retarget(resolved, runtime, prefix), resolved, runtime);
+      const once = retarget(`@~/${home}/gsd-core/a.md @~/${home}/pxp/b.md`, runtime, prefix);
+      assert.equal(once, `@${prefix}gsd-core/a.md @${prefix}pxp/b.md`, runtime);
+      assert.equal(retarget(once, runtime, prefix), once, runtime);
+      // the plain (no `@`) form that already names the nested root is kept too
+      const plain = `~/${home}/p.p/gsd-core/c.md`;
+      assert.equal(retarget(plain, runtime, prefix), plain, runtime);
+      // an install root itself named `gsd-core`: the default gsd-core include is still retargeted, once
+      const nested = `$HOME/${home}/gsd-core/`;
+      const nestedOnce = retarget(`@~/${home}/gsd-core/a.md`, runtime, nested);
+      assert.equal(nestedOnce, `@${nested}gsd-core/a.md`, runtime);
+      assert.equal(retarget(nestedOnce, runtime, nested), nestedOnce, runtime);
+    }
   });
 
   test('the compiled-rule cache stays bounded across 1000 distinct install prefixes (#6747)', () => {
