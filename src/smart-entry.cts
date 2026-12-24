@@ -34,7 +34,6 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { PhaseDirectoryContext } from './phase-id.cjs';
 import { collectSection } from './markdown-sectionizer.cjs';
-import { blankFencedCode } from './markdown-table.cjs';
 import { readOnlyGitEnv } from './read-only-git-env.cjs';
 import { formatGsdSlash, resolveRuntime, runtimeCommand } from './runtime-slash.cjs';
 // #6797 (ADR-4962): the pause is per session; the store owns the handoff grammar, identity and ownership.
@@ -566,7 +565,7 @@ export function detectSignals(ctx: ProjectContext, now: () => number = Date.now)
   let milestonePhases: string[] = [];
   if (hasRoadmap) {
     try {
-      const roadmapContent = blankFencedCode(fs.readFileSync(paths.roadmap, 'utf8'));
+      const roadmapContent = fs.readFileSync(paths.roadmap, 'utf8');
       const derived = deriveProgressFromRoadmap(roadmapContent, null, resolvePhaseIdConvention(ctx));
       roadmapTotalPhases = derived.totalPhases;
       roadmapCompletedPhases = derived.completedPhases;

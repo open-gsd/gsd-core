@@ -14,7 +14,6 @@ import { realClock } from './clock.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { isBoxCharChecked, isPhaseEntryChecked, phaseEntryRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { collectSection } from './markdown-sectionizer.cjs';
-import { blankFencedCode, readSectionField } from './markdown-table.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
@@ -725,8 +724,6 @@ function detectPhaseMvpMode(ctx: ProjectContext, phaseNumber: string | null): bo
     if (!fs.existsSync(roadmapPath)) return false;
     const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
     const content = extractCurrentMilestone(rawContent, ctx);
-    // #7265: the section is located on the view; its field is read from `content`.
-    const view = blankFencedCode(content);
     const escapedPhase = escapeRegex(phaseNumber);
     // #4906 Phase 5 (#4984): NOT migrated onto phaseHeadingPrefixSrcFor — same
     // out-of-scope reasoning as roadmapPhaseMatchesExactPrefix above (only the
@@ -736,18 +733,17 @@ function detectPhaseMvpMode(ctx: ProjectContext, phaseNumber: string | null): bo
     // tests/adr-612-bracket-heading-selection.test.cjs census.
     // phase-id-owner: deliberately unmigrated (#4984 revert) — see comment above.
     const phaseHeader = new RegExp(`#{2,4}\\s*Phase\\s+${escapedPhase}(?:\\s*\\([^)\\n]{0,200}\\))?\\s*:`, 'i');
-    const headerMatch = view.match(phaseHeader);
+    const headerMatch = content.match(phaseHeader);
     if (!headerMatch || headerMatch.index === undefined) return false;
     const sectionStart = headerMatch.index;
-    const rest = view.slice(sectionStart + headerMatch[0].length);
-    const nextHeading = /\n#{2,4}\s+Phase\s+\S/i;
-    const nextHeaderMatch = rest.match(nextHeading);
+    const rest = content.slice(sectionStart + headerMatch[0].length);
+    const nextHeaderMatch = rest.match(/\n#{2,4}\s+Phase\s+\S/i);
     const sectionEnd = nextHeaderMatch
       ? sectionStart + headerMatch[0].length + (nextHeaderMatch.index as number)
-      : view.length;
-    const mode = readSectionField(content.slice(sectionStart, sectionEnd), view.slice(sectionStart, sectionEnd), nextHeading,
-      (section) => section.match(/\*\*Mode:\*\*\s*([^\n]+)/i)?.[1].trim().toLowerCase() ?? null);
-    return mode === 'mvp';
+      : content.length;
+    const section = content.slice(sectionStart, sectionEnd);
+    const modeMatch = section.match(/\*\*Mode:\*\*\s*([^\n]+)/i);
+    return modeMatch ? modeMatch[1].trim().toLowerCase() === 'mvp' : false;
   } catch {
     return false;
   }
@@ -2695,7 +2691,7 @@ function cmdInitMilestoneOp(ctx: ProjectContext, raw: boolean): void {
   const roadmapPhaseNumbers: string[] = [];
   try {
     const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
-    const roadmapRaw = blankFencedCode(fs.readFileSync(roadmapPath, 'utf-8'));
+    const roadmapRaw = fs.readFileSync(roadmapPath, 'utf-8');
     const currentSection = extractCurrentMilestone(roadmapRaw, ctx);
     // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag, owned by
     // buildPhaseHeadingScanRegex (phase-id.cts) so this scan also recognizes
@@ -2884,9 +2880,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
   }
   const rawContent = fs.readFileSync(paths.roadmap, 'utf-8');
   const content = extractCurrentMilestone(rawContent, ctx);
-  // #7265: a fenced example declares nothing to the manager; a section's fields are read from `content`.
-  const view = blankFencedCode(content);
-  const directoryContext = phaseDirectoryOptions(ctx, config, blankFencedCode(rawContent));
+  const directoryContext = phaseDirectoryOptions(ctx, config, rawContent);
 
   // #3185 (ADR-3180 Decision 1): "which phase directories belong to the
   // CURRENT milestone" is the scoped question listMilestonePhaseDirs owns —
@@ -2902,7 +2896,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
   // sub-entry self-titled "Phase N ...") overwriting an already-recorded
   // phase's own (first) checkbox; anchoring alone does not fully close that
   // "last-match-wins" composition defect.
-  for (const line of view.split(/\r?\n/)) {
+  for (const line of content.split(/\r?\n/)) {
     const checkbox = parsePhaseChecklistLine(line, phaseIdConvention, directoryContext);
     if (checkbox && !_checkboxStates.has(checkbox.phaseToken)) {
       _checkboxStates.set(checkbox.phaseToken, checkbox.checked);
@@ -2918,7 +2912,7 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
   const bracketIdsByPhaseNumber = new Map<string, string>();
   let match: RegExpExecArray | null;
 
-  while ((match = phasePattern.exec(view)) !== null) {
+  while ((match = phasePattern.exec(content)) !== null) {
     const bracketId = capturesBracketId ? match[1] : undefined;
     const phaseNum = capturesBracketId ? match[2] : match[1];
     if (bracketId) bracketIdsByPhaseNumber.set(phaseNum, bracketId);
@@ -2934,20 +2928,20 @@ function cmdInitManager(ctx: ProjectContext, raw: boolean): void {
     }
 
     const sectionStart = match.index;
-    const nextHeading = new RegExp(
+    const restOfContent = content.slice(sectionStart);
+    const nextHeader = restOfContent.match(new RegExp(
       `\\n#{2,4}\\s+${phaseHeadingPrefixNoCapture}${phaseScanTokenSource(directoryContext, phaseIdConvention)}`,
       'i',
-    );
-    const nextHeader = view.slice(sectionStart).match(nextHeading);
+    ));
     const sectionEnd = nextHeader
       ? sectionStart + (nextHeader.index as number)
-      : view.length;
-    const original = content.slice(sectionStart, sectionEnd);
-    const visible = view.slice(sectionStart, sectionEnd);
+      : content.length;
+    const section = content.slice(sectionStart, sectionEnd);
 
-    const goal = readSectionField(original, visible, nextHeading, (section) => roadmapParser.extractPhaseFieldMultiline(section, 'Goal'));
-    const depends_on = readSectionField(original, visible, nextHeading,
-      (section) => section.match(/\*\*Depends on(?::\*\*|\*\*:)\s*([^\n]+)/i)?.[1].trim() ?? null);
+    const goal = roadmapParser.extractPhaseFieldMultiline(section, 'Goal');
+
+    const dependsMatch = section.match(/\*\*Depends on(?::\*\*|\*\*:)\s*([^\n]+)/i);
+    const depends_on = dependsMatch ? dependsMatch[1].trim() : null;
 
     let diskStatus: string = DISK_STATUS.NO_DIRECTORY;
     let planCount = 0;
@@ -3842,7 +3836,7 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   const progressConvention = resolvePhaseIdConvention(ctx);
   try {
     const roadmapContent = extractCurrentMilestone(
-      blankFencedCode(fs.readFileSync(path.join(planningDir(ctx), 'ROADMAP.md'), 'utf-8')),
+      fs.readFileSync(path.join(planningDir(ctx), 'ROADMAP.md'), 'utf-8'),
       ctx,
     );
     // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag, owned by

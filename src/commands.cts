@@ -56,7 +56,6 @@ import phaseLocatorMod = require('./phase-locator.cjs');
 const { phaseDirectoryOptions, getArchivedPhaseDirs, findPhaseInternal, listMilestonePhaseDirs } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
-import { blankFencedCode } from './markdown-table.cjs';
 const { extractCurrentMilestone, stripShippedMilestones: _stripShippedMilestones, getMilestoneInfo, getRoadmapPhaseInternal } = roadmapParserMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
@@ -4032,7 +4031,7 @@ function cmdScaffold(ctx: ProjectContext, type: string, options: ScaffoldOptions
       const scaffoldConfig = phaseDirectoryOptions(ctx, undefined, '');
       const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
       const roadmap = scaffoldConfig.phaseNaming === 'custom' && fs.existsSync(roadmapPath)
-        ? blankFencedCode(fs.readFileSync(roadmapPath, 'utf8')) : '';
+        ? fs.readFileSync(roadmapPath, 'utf8') : '';
       const [{dirPath}] = phaseLocatorMod.createPhaseDirectories(ctx, [{
         id: phase, slug: slug || '',
         directoryId: scaffoldConfig.phaseNaming === 'custom' && isCustomPhaseId(phase) ? phase : padded,
@@ -4090,7 +4089,7 @@ function cmdStats(ctx: ProjectContext, format: string | undefined, raw: boolean)
   try {
     const roadmapRaw = platformReadSync(roadmapPath);
     if (roadmapRaw === null) throw new Error('roadmap missing');
-    const roadmapContent = extractCurrentMilestone(blankFencedCode(roadmapRaw), ctx);
+    const roadmapContent = extractCurrentMilestone(roadmapRaw, ctx);
     // Matches both plain numeric (Phase 1:) and milestone-prefixed (Phase 2-01:) headings.
     // Also tolerates optional [bracket-token] scope prefix on phase headings.
     // #1729: `(?:\s*\([^)\n]{0,200}\))?` tolerates a pre-colon ( ) tag (literal mirror of OPTIONAL_PHASE_TAG_SOURCE).

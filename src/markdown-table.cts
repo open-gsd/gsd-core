@@ -10,8 +10,8 @@
  * {ok,data|kind}; the two never mix (different modules).
  */
 
-import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks, matchFenceDelimiter, maskFences } from './markdown-sectionizer.cjs';
-import type { HeadingToken, Section, FenceMask, MaskedBlock, FenceDelimiter } from './markdown-sectionizer.cjs';
+import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks, matchFenceDelimiter } from './markdown-sectionizer.cjs';
+import type { HeadingToken, Section, FenceDelimiter } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
 export type { Result } from './write-set.cjs';
@@ -1225,78 +1225,60 @@ function scanCommentLine(line: string, inComment: boolean): { commentLine: boole
 }
 
 /**
- * #6643: the start offset of every line of `text` that is inside an HTML comment or an EXAMPLE (see
- * `exampleCloser`): example or removed text. One pass, so a comment marker inside an example means nothing. A
- * stray fence line must not hide a real table below it: it opens nothing and the pass goes on, and a comment that
- * is never closed covers its own line only.
+ * #6643: the start offset of every line of `text` that is inside an HTML comment or a CLOSED code fence: example or
+ * removed text. One pass, so a fence delimiter inside a comment and a comment marker inside a fence mean nothing.
+ * A stray opener must not hide a real table below it: an unclosed fence ends the pass, and a comment that is never
+ * closed covers its own line only, so closed fences below it still count.
  */
 export function hiddenLineStarts(text: string): Set<number> {
   const lines = splitLinesWithOffsets(text);
-  return new Set(scanHiddenLines(lines.map((l) => l.line)).hidden.map((i) => lines[i].start));
-}
-
-/** #7265: the examples of `lines` that do not open inside an HTML comment. */
-export function closedFencesOutsideComments(lines: string[]): ExampleLines[] {
-  return scanHiddenLines(lines).examples.filter((example) => !example.commented);
+  const hidden = new Set<number>();
+  let inComment = false;
+  const lastCommentEnd = lines.reduce((last, { line }, i) => (line.includes('-->') ? i : last), -1);
+  for (let i = 0; i < lines.length; i++) {
+    const step = scanCommentLine(lines[i].line, inComment);
+    inComment = step.inComment && i < lastCommentEnd;
+    if (step.commentLine) {
+      hidden.add(lines[i].start);
+      continue;
+    }
+    const opener = matchFenceDelimiter(lines[i].line);
+    if (opener === null || !opener.canOpen) continue;
+    let close = i + 1;
+    while (close < lines.length && !matchFenceDelimiter(lines[close].line)?.closes(opener)) close++;
+    if (close === lines.length) break;
+    for (; i < close; i++) hidden.add(lines[i].start);
+    hidden.add(lines[close].start);
+  }
+  return hidden;
 }
 
 /**
- * #7265: the one view every roadmap scan reads. A copy of `content` of the same length in which the lines of
- * each example, and every other fence delimiter run, are spaces; `\r` and `\n` stay, so an offset in the view is
- * an offset in `content`. No delimiter is left, so the heading reader hides nothing on the view.
+ * #7265: the view `roadmap analyze` reads. A copy of `content` of the same length in which the lines of each
+ * example (see `exampleCloser`), and every other fence delimiter run, are spaces; `\r` and `\n` stay, so an offset
+ * in the view is an offset in `content`. No delimiter is left, so the heading reader hides nothing on the view.
+ * Only the run of a stray delimiter is blanked, so a `-->` or `<!--` beside it stays.
  */
 export function blankFencedCode(content: string): string {
   if (typeof content !== 'string') return '';
   const lines = content.split('\n');
-  const spaces = (text: string): string => text.replace(/[^\r]/g, ' ');
-  for (const { openLineIdx, closeLineIdx, startColumn = 0, endColumn } of exampleBlocks(lines)) {
-    for (let i = openLineIdx; i <= closeLineIdx; i++) {
-      const end = endColumn ?? lines[i].length;
-      lines[i] = lines[i].slice(0, startColumn) + spaces(lines[i].slice(startColumn, end)) + lines[i].slice(end);
+  const blank = (text: string): string => text.replace(/[^\r]/g, ' ');
+  const lastCommentEnd = lines.reduce((last, line, i) => (line.includes('-->') ? i : last), -1);
+  let inComment = false;
+  for (let i = 0; i < lines.length; i++) {
+    const delimiter = matchFenceDelimiter(lines[i]);
+    const close = delimiter?.canOpen ? exampleCloser(lines, i, delimiter, inComment) : -1;
+    if (close === -1) {
+      inComment = scanCommentLine(lines[i], inComment).inComment && i < lastCommentEnd;
+      if (delimiter !== null) lines[i] = lines[i].replace(/`{3,}|~{3,}/, blank);
+      continue;
     }
+    // Comment markers inside an example mean nothing, so `inComment` stands.
+    for (; i < close; i++) lines[i] = blank(lines[i]);
+    lines[close] = blank(lines[close]);
   }
   return lines.join('\n');
 }
-
-/**
- * #7265, the one rule every roadmap reader and writer follows. WHERE something is (phase headings, bullets,
- * tables, section ends, numbers in use, whether a phase exists) is read from the view above, or from the masked
- * text in a writer. WHAT a located phase section says (Mode, Goal, Depends on, Requirements, any other field) is
- * read from the ORIGINAL text of that section: a user may keep a field in a code block of the phase's own section.
- * This is that second half. `original` and `view` are the same section of a document and of its view;
- * `nextHeading` cuts the original where it was cut before, and only a field that gives nothing there is read
- * from the view, past a fenced example.
- */
-export function readSectionField<T>(original: string, view: string, nextHeading: RegExp, read: (section: string) => T | null): T | null {
-  // The search starts past the section's own heading line.
-  const from = original.indexOf('\n');
-  const cut = from === -1 ? -1 : original.slice(from).search(nextHeading);
-  return read(cut === -1 ? original : original.slice(0, from + cut)) ?? read(view);
-}
-
-/**
- * #7265: the same reading for a writer that runs several replacing passes: each example is one plain
- * placeholder line until `restore` puts it back. Plain, because a `-->` would close a comment left open above.
- * `inserted` are the texts the writer is about to add, which no placeholder may repeat.
- */
-export function maskExamples(content: string, ...inserted: string[]): FenceMask {
-  return maskFences(content, { blocks: exampleBlocks, comment: false, avoid: inserted });
-}
-
-/**
- * What both readings above hide: each example whole, and the delimiter run of every other delimiter line. Only
- * the run, so a `-->` or `<!--` beside it stays.
- */
-function exampleBlocks(lines: string[]): MaskedBlock[] {
-  const { examples, stray } = scanHiddenLines(lines);
-  const runs = stray.map((i) => {
-    const run = /`{3,}|~{3,}/.exec(lines[i])!;
-    return { openLineIdx: i, closeLineIdx: i, startColumn: run.index, endColumn: run.index + run[0].length };
-  });
-  return [...examples, ...runs].sort((a, b) => a.openLineIdx - b.openLineIdx);
-}
-
-interface ExampleLines { openLineIdx: number; closeLineIdx: number; commented: boolean }
 
 /**
  * #7265, what an example is: a pair of delimiter lines that is one block beyond doubt. The opener is indented 0 to
@@ -1317,31 +1299,6 @@ function exampleCloser(lines: string[], at: number, opener: FenceDelimiter, comm
     if (delimiter.canOpen && delimiter.trailing.trim() !== '' && delimiter.char === opener.char && delimiter.len >= opener.len) return -1;
   }
   return -1;
-}
-
-/** The one pass behind the readings above: hidden line indexes, the examples, and the delimiter lines of none. */
-function scanHiddenLines(lines: string[]): { hidden: number[]; examples: ExampleLines[]; stray: number[] } {
-  const hidden: number[] = [];
-  const examples: ExampleLines[] = [];
-  const stray: number[] = [];
-  let inComment = false;
-  const lastCommentEnd = lines.reduce((last, line, i) => (line.includes('-->') ? i : last), -1);
-  for (let i = 0; i < lines.length; i++) {
-    const delimiter = matchFenceDelimiter(lines[i]);
-    const close = delimiter?.canOpen ? exampleCloser(lines, i, delimiter, inComment) : -1;
-    if (close === -1) {
-      const step = scanCommentLine(lines[i], inComment);
-      inComment = step.inComment && i < lastCommentEnd;
-      if (step.commentLine) hidden.push(i);
-      if (delimiter !== null) stray.push(i);
-      continue;
-    }
-    // Comment markers inside an example mean nothing, so `inComment` stands.
-    examples.push({ openLineIdx: i, closeLineIdx: close, commented: inComment });
-    for (; i < close; i++) hidden.push(i);
-    hidden.push(close);
-  }
-  return { hidden, examples, stray };
 }
 
 /** A requirement ID cell: one token with a digit (`REQ-02`, `AUTH-1`, `R2.1`), never a sentence. */

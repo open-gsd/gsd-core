@@ -37,7 +37,7 @@
  * owner deliberately does not share.
  */
 
-import { hiddenLineStarts, blankFencedCode, maskExamples, findTableWithColumns, splitTableRow, updateTableCell } from './markdown-table.cjs';
+import { hiddenLineStarts, findTableWithColumns, splitTableRow, updateTableCell } from './markdown-table.cjs';
 import type { MarkdownTable } from './markdown-table.cjs';
 import { tokenizeHeadings, headingSliceRange, editHeadingSlice } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -443,25 +443,15 @@ export function findProgressSection(content: string, options: FindProgressSectio
  * `headingless: 'whole'` (default) gives `edit` that same whole document,
  * `'skip'` leaves it untouched (a destructive writer that must not guess a
  * table by column names alone).
- *
- * #7265: a closed fence is an example, so `edit` sees one placeholder line in its
- * place and no writer can remove, renumber or write a row in it. A fence that is
- * never closed hides nothing, so a table below one is still found.
  */
 export function editRoadmapProgress(
   content: string,
   edit: (scoped: string) => string,
   options: EditRoadmapProgressOptions = {},
 ): string {
-  const outsideFences = (slice: string): string => {
-    const mask = maskExamples(slice);
-    const restored = mask.restore(edit(mask.masked));
-    if (restored === null) throw new Error('could not put a fenced code block of ROADMAP.md back after editing its Progress table; ROADMAP.md was not written');
-    return restored;
-  };
   const section = findProgressSection(content, { active: options.active });
-  if (!section) return options.headingless === 'skip' ? content : outsideFences(content);
-  return editHeadingSlice(content, section, outsideFences);
+  if (!section) return options.headingless === 'skip' ? content : edit(content);
+  return editHeadingSlice(content, section, edit);
 }
 
 /** Each level-2 Progress section of `roadmap` in document order; `at` is its heading's offset. */
@@ -507,16 +497,14 @@ export function milestoneProgressSource(roadmap: string, window: string, milesto
 
 /** Which table is the Progress table, and what is its milestone slice. */
 export function locateRoadmapProgress(content: string, options: LocateRoadmapProgressOptions = {}): RoadmapProgressLocation {
-  // #7265: a fenced example is not the Progress table. Same length, so `section` fits `content`.
-  const view = blankFencedCode(content);
-  const section = findProgressSection(view);
-  const scoped = section ? view.slice(section.start, section.end) : view;
+  const section = findProgressSection(content);
+  const scoped = section ? content.slice(section.start, section.end) : content;
   // `sectionMiss: 'document'` widens each column set's probe from the section to the whole
   // document, set by set, so an earlier set found anywhere still beats a later set in the section.
   const widen = section !== null && options.sectionMiss === 'document';
   let table: MarkdownTable | null = null;
   for (const columns of options.columns ?? [CANONICAL_COLUMNS]) {
-    table = findTableWithColumns(scoped, [...columns]) ?? (widen ? findTableWithColumns(view, [...columns]) : null);
+    table = findTableWithColumns(scoped, [...columns]) ?? (widen ? findTableWithColumns(content, [...columns]) : null);
     if (table) break;
   }
   if (!table) return { table: null, rows: [], section };

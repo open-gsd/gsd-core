@@ -40,7 +40,7 @@ const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestone
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
 import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet } from './markdown-sectionizer.cjs';
-import { closedFencesOutsideComments, blankFencedCode, maskExamples, readSectionField, findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
+import { blankFencedCode, findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
 import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe, milestoneRowMatch } from './roadmap-progress.cjs';
 import { platformWriteSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
@@ -211,8 +211,7 @@ function buildPhaseHeadingRegex(escapedPhase: string, convention?: string | null
  */
 function searchPhaseInContent(content: string, escapedPhase: string, phaseNum: string, convention?: string | null): PhaseSearchResult | null {
   const headingPattern = buildPhaseHeadingRegex(escapedPhase, convention);
-  // #7265: the heading and the section end are found on the view; the section is printed from `content`.
-  const headings = tokenizeHeadings(blankFencedCode(content));
+  const headings = tokenizeHeadings(content);
   const headingIndex = headings.findIndex((heading) => headingPattern.test(heading.text));
   const headerMatch = headingIndex === -1 ? null : headings[headingIndex].text.match(headingPattern);
 
@@ -225,7 +224,7 @@ function searchPhaseInContent(content: string, escapedPhase: string, phaseNum: s
       'i',
       { bold: 'required' },
     );
-    const checklistMatch = blankFencedCode(content).match(checklistPattern);
+    const checklistMatch = content.match(checklistPattern);
 
     if (checklistMatch) {
       return {
@@ -511,17 +510,8 @@ function collectAnalyzePhases(
   const detailKeys = new Set<string>();
   let statusError: PhaseStatusError;
   // #7265: a fenced example declares nothing. Headings, section ends and
-  // checkboxes are matched on a same-length copy, so offsets fit `content`.
+  // checkboxes are matched on a same-length view, so offsets fit `content`.
   const visible = blankFencedCode(content);
-  const nextPhaseHeading = new RegExp(`\\n {0,3}#{2,4}\\s+${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, convention)}[A-Za-z]?\\d[\\d.-]*`, 'i');
-  const modeOf = (section: string): string | null => {
-    const m = section.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i);
-    return m ? m[1].trim().toLowerCase() : null;
-  };
-  const dependsOf = (section: string): string | null => {
-    const m = section.match(/\*\*Depends on(?::\*\*|\*\*:)\s*([^\n]+)/i);
-    return m ? m[1].trim() : null;
-  };
   while ((match = phasePattern.exec(visible)) !== null) {
     const bracketId = G ? match[1] : undefined;
     const phaseNum = match[1 + G];
@@ -540,15 +530,22 @@ function collectAnalyzePhases(
     // heading was invisible to this boundary lookup, letting the PRIOR phase's
     // goal/mode/depends_on extraction bleed across the section boundary into
     // the next phase's own body.
-    const fromStart = content.slice(sectionStart);
-    const visibleFrom = visible.slice(sectionStart);
-    const nextInView = visibleFrom.search(nextPhaseHeading);
-    const visibleSection = nextInView === -1 ? visibleFrom : visibleFrom.slice(0, nextInView);
-    const field = (read: (section: string) => string | null): string | null =>
-      readSectionField(fromStart, visibleSection, nextPhaseHeading, read);
-    const goal = field((section) => roadmapParserModule.extractPhaseFieldMultiline(section, 'Goal'));
-    const mode = field(modeOf);
-    const depends_on = field(dependsOf);
+    const nextPhaseHeading = new RegExp(`\\n {0,3}#{2,4}\\s+${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, convention)}[A-Za-z]?\\d[\\d.-]*`, 'i');
+    const sectionOf = (text: string): string => {
+      const rest = text.slice(sectionStart);
+      const next = rest.search(nextPhaseHeading);
+      return next === -1 ? rest : rest.slice(0, next);
+    };
+    // #7265: a user may keep a field in a code block of the phase's own section,
+    // so a field is read from the original section first; only a field that
+    // gives nothing there is read from the view, past a fenced example.
+    const section = sectionOf(content);
+    const visibleSection = sectionOf(visible);
+    const field = (read: (text: string) => string | null): string | null => read(section) ?? read(visibleSection);
+
+    const goal = field((text) => roadmapParserModule.extractPhaseFieldMultiline(text, 'Goal'));
+    const mode = field((text) => text.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i)?.[1].trim().toLowerCase() ?? null);
+    const depends_on = field((text) => text.match(/\*\*Depends on(?::\*\*|\*\*:)\s*([^\n]+)/i)?.[1].trim() ?? null);
 
     // Check completion on disk
     const lookup = resolvePhaseDirectoryLookup(ctx, phaseNum, undefined, directoryContext);
@@ -1229,15 +1226,12 @@ function insideOpenDetails(text: string, idx: number): boolean {
  * name `Phase` and `Plans Complete` (or `Plans`), compared case-insensitively. The one
  * predicate `editFromPhaseTable` (writer) and `roadmap analyze`'s `roadmap_record` (reader)
  * both pick the table by, so they never disagree on which table is the phase table. -1: none.
- * #7265: a row inside a closed fence is an example and is passed over.
+ * #7265: found on the view, so a table in a fenced example is passed over.
  */
 function findPhaseTableHeader(text: string): number {
-  const fences = closedFencesOutsideComments(text.split('\n'));
-  for (const m of text.matchAll(/^[ \t]*\|.*$/gm)) {
+  for (const m of blankFencedCode(text).matchAll(/^[ \t]*\|.*$/gm)) {
     const cells = m[0].split('|').map((c) => c.trim().toLowerCase());
-    if (!cells.includes('phase') || !(cells.includes('plans complete') || cells.includes('plans'))) continue;
-    const line = text.slice(0, m.index).split('\n').length - 1;
-    if (!fences.some((f) => line > f.openLineIdx && line < f.closeLineIdx)) return m.index;
+    if (cells.includes('phase') && (cells.includes('plans complete') || cells.includes('plans'))) return m.index;
   }
   return -1;
 }
@@ -1543,10 +1537,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // anything — not just that they ran. Every transform below still runs
     // unconditionally exactly as before; only the final write-and-report
     // step becomes conditional on `roadmapContent !== originalContent`.
-    const roadmapOnDisk = fs.readFileSync(roadmapPath, 'utf-8');
-    // #7265: every scan and pass below sees each fenced example as one placeholder line; restored before the write.
-    const examples = maskExamples(roadmapOnDisk);
-    const rawContent = examples.masked;
+    const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
     // #5553: every transform below runs on the text with archived `<details>`
     // blocks hidden, so none can reach an archive; restored before the write.
     const archived = roadmapParserModule.maskArchivedDetails(rawContent, ctx);
@@ -2133,7 +2124,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     } else if (finalContent === null) {
       archiveRestoreFailed = true;
     } else if (phaseRepresentationFound && finalContent !== rawContent) {
-      platformWriteSync(roadmapPath, examples.restore(finalContent) ?? error('roadmap update-plan-progress could not put a fenced code block of ROADMAP.md back after its edit; ROADMAP.md was not written'));
+      platformWriteSync(roadmapPath, finalContent);
       updated = true;
     }
     if (!phaseRepresentationFound) {
@@ -2337,9 +2328,7 @@ function cmdRoadmapAnnotateDependencies(ctx: ProjectContext, phaseNum: string | 
   let staleLegacy: string[] = [];
   let droppedGenerated: string[] = [];
   withPlanningLock(ctx, () => {
-    // #7265: fenced examples are placeholder lines while the section is located and rebuilt.
-    const examples = maskExamples(fs.readFileSync(roadmapPath, 'utf-8'));
-    const content = examples.masked;
+    const content = fs.readFileSync(roadmapPath, 'utf-8');
     // #3413: preserve the file's own EOL style when the checklist block below
     // is rebuilt and spliced back in — splitLines() cleans each captured line
     // of any dangling \r, so rejoining with a bare '\n' would silently
@@ -2521,10 +2510,9 @@ function cmdRoadmapAnnotateDependencies(ctx: ProjectContext, phaseNum: string | 
       () => leadingNewline + plansHeader + newListBlock
     );
 
-    const nextContent = examples.restore(content.slice(0, phaseStart) + newPhaseSection + content.slice(phaseEnd))
-      ?? error('roadmap annotate-dependencies could not put a fenced code block of ROADMAP.md back after its edit; ROADMAP.md was not written');
+    const nextContent = content.slice(0, phaseStart) + newPhaseSection + content.slice(phaseEnd);
     // #5321: compare post-normalize (platformWriteSync collapses blank runs), not raw strings.
-    if (!contentChangedAfterNormalize(roadmapPath, examples.restore(content) ?? content, nextContent)) return;
+    if (!contentChangedAfterNormalize(roadmapPath, content, nextContent)) return;
     platformWriteSync(roadmapPath, nextContent);
     updated = true;
   });

@@ -78,8 +78,6 @@ export interface DeleteSectionOptions extends CollectSectionOptions {
    * heading-level boundary still applies, and the earlier boundary wins.
    */
   endOffset?: number;
-  /** A same-length copy of `content` in which the section's start and end are found; the cut is made in `content`. */
-  view?: string;
 }
 
 /** Recognised bullet markers. */
@@ -1144,12 +1142,7 @@ export interface FenceMask {
    * a placeholder was lost or duplicated by the edit, so the caller can fail closed.
    */
   restore(edited: string): string | null;
-  /** A part of the masked text as the original had it: every placeholder it holds replaced by its block. */
-  reveal(part: string): string;
 }
-
-/** Whole lines, or, with `startColumn`/`endColumn` on a one-line block, only that part of the line. */
-export interface MaskedBlock { openLineIdx: number; closeLineIdx: number; startColumn?: number; endColumn?: number }
 
 /**
  * Hide every fenced code block from a line-oriented edit. State-transition writers locate their
@@ -1159,37 +1152,24 @@ export interface MaskedBlock { openLineIdx: number; closeLineIdx: number; startC
  * `restore` splices the blocks back byte-for-byte (CRLF included — the original line text is kept).
  * The fence grammar is `scanFencedBlocks`' (the one every reader here uses), and an unterminated
  * fence masks to the end of the content, as `stripFencedCode` treats it.
- * `blocks` (#7265) names the blocks to mask from the content's lines, for a caller with a narrower
- * reading than `scanFencedBlocks`' (the roadmap writers mask closed fences outside comments only).
- * `comment: false` (#7265) makes the placeholder plain text, for a caller whose document may hold an
- * unclosed `<!--` that the marker's `-->` would close. That placeholder also keeps the opening line's
- * indent and a CRLF line's `\r`, so a pass that decides by either still reads the block's line right.
- * `avoid` names texts the edit will insert, which no placeholder may repeat.
  */
-export function maskFences(
-  content: string,
-  { blocks: blocksOf = scanFencedBlocks, comment = true, avoid = [] }: { blocks?: (lines: string[]) => MaskedBlock[]; comment?: boolean; avoid?: string[] } = {},
-): FenceMask {
-  const identity: FenceMask = { masked: content, restore: (edited) => edited, reveal: (part) => part };
+export function maskFences(content: string): FenceMask {
+  const identity: FenceMask = { masked: content, restore: (edited) => edited };
   if (typeof content !== 'string' || content.length === 0) return identity;
   const lines = content.split('\n');
-  const blocks = blocksOf(lines);
+  const blocks = scanFencedBlocks(lines);
   if (blocks.length === 0) return identity;
   let nonce = 0;
-  const [head, tail] = comment ? ['<!-- ', ' -->'] : ['{', '}'];
-  while ([content, ...avoid].some((text) => text.includes(`${head}gsd-masked-fence-${nonce}-`))) nonce += 1;
-  const placeholder = (i: number): string => `${head}gsd-masked-fence-${nonce}-${i}${tail}`;
+  while (content.includes(`<!-- gsd-masked-fence-${nonce}-`)) nonce += 1;
+  const placeholder = (i: number): string => `<!-- gsd-masked-fence-${nonce}-${i} -->`;
   const kept: string[] = [];
   const originals: string[] = [];
   let cursor = 0;
-  for (const { openLineIdx, closeLineIdx, startColumn, endColumn } of blocks) {
-    const end = closeLineIdx === -1 ? lines.length - 1 : closeLineIdx;
-    for (; cursor < openLineIdx; cursor++) kept.push(lines[cursor]);
-    const whole = lines.slice(openLineIdx, end + 1).join('\n');
-    const from = startColumn ?? (comment ? 0 : /^[ \t]*/.exec(whole)![0].length);
-    const to = endColumn ?? whole.length - (!comment && whole.endsWith('\r') ? 1 : 0);
-    originals.push(whole.slice(from, to));
-    kept.push(whole.slice(0, from) + placeholder(originals.length - 1) + whole.slice(to));
+  for (const block of blocks) {
+    const end = block.closeLineIdx === -1 ? lines.length - 1 : block.closeLineIdx;
+    for (; cursor < block.openLineIdx; cursor++) kept.push(lines[cursor]);
+    originals.push(lines.slice(block.openLineIdx, end + 1).join('\n'));
+    kept.push(placeholder(originals.length - 1));
     cursor = end + 1;
   }
   for (; cursor < lines.length; cursor++) kept.push(lines[cursor]);
@@ -1205,9 +1185,6 @@ export function maskFences(
         restored = restored.slice(0, at) + originals[i] + restored.slice(at + marker.length);
       }
       return restored;
-    },
-    reveal(part: string): string {
-      return originals.reduce((text, original, i) => text.split(placeholder(i)).join(original), part);
     },
   };
 }
@@ -1390,7 +1367,7 @@ export function deleteSection(
 
   const { levelBounded = true, stopAtLevel } = opts;
 
-  const headings = tokenizeHeadings(opts.view ?? content);
+  const headings = tokenizeHeadings(content);
   const targetIdx = headings.findIndex(headingPredicate);
   if (targetIdx === -1) return content;
 

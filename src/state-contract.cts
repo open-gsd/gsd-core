@@ -143,7 +143,6 @@ interface Owners {
   resolvePhaseIdConvention: typeof import('./planning-workspace.cjs')['resolvePhaseIdConvention'];
   getMilestoneInfo: typeof import('./roadmap-parser.cjs')['getMilestoneInfo'];
   collectSection: typeof import('./markdown-sectionizer.cjs')['collectSection'];
-  blankFencedCode: typeof import('./markdown-table.cjs')['blankFencedCode'];
   stateFieldValue: typeof import('./state-document.cjs')['stateFieldValue'];
   extractFrontmatter: typeof import('./frontmatter.cjs')['extractFrontmatter'];
   stripFrontmatter: typeof import('./frontmatter.cjs')['stripFrontmatter'];
@@ -169,7 +168,6 @@ function owners(): Owners {
   const roadmapParserMod = require('./roadmap-parser.cjs') as typeof import('./roadmap-parser.cjs');
   const markdownSectionizerMod = require('./markdown-sectionizer.cjs') as typeof import('./markdown-sectionizer.cjs');
   const stateDocumentMod = require('./state-document.cjs') as typeof import('./state-document.cjs');
-  const markdownTableMod = require('./markdown-table.cjs') as typeof import('./markdown-table.cjs');
   const frontmatterMod = require('./frontmatter.cjs') as typeof import('./frontmatter.cjs');
   const smartEntryMod = require('./smart-entry.cjs') as typeof import('./smart-entry.cjs');
   const configLoaderMod = require('./config-loader.cjs') as typeof import('./config-loader.cjs');
@@ -187,7 +185,6 @@ function owners(): Owners {
     resolvePhaseIdConvention: planningWorkspaceMod.resolvePhaseIdConvention,
     getMilestoneInfo: roadmapParserMod.getMilestoneInfo,
     collectSection: markdownSectionizerMod.collectSection,
-    blankFencedCode: markdownTableMod.blankFencedCode,
     stateFieldValue: stateDocumentMod.stateFieldValue,
     extractFrontmatter: frontmatterMod.extractFrontmatter,
     stripFrontmatter: frontmatterMod.stripFrontmatter,
@@ -311,9 +308,7 @@ function phasesFromChecklist(
   let match: RegExpExecArray | null;
   const bulletRe = convention === MILESTONE_PREFIXED ? PHASE_BULLET_MILESTONE_RE : PHASE_BULLET_RE;
   const pattern = new RegExp(bulletRe.source, bulletRe.flags);
-  // #7265: a fenced example lists no phase. Same length, so the section's offsets fit the view.
-  const body = owners().blankFencedCode(roadmapContent).slice(section.bodyStart, section.bodyEnd);
-  while ((match = pattern.exec(body)) !== null) {
+  while ((match = pattern.exec(section.body)) !== null) {
     const checked = match[1] === 'x' || match[1] === 'X';
     const number = match[2];
     if (isSentinelPhaseId(number)) continue;

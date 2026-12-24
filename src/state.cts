@@ -243,7 +243,7 @@ import {
 } from './state-document.cjs';
 import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode, maskFences } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { parseMarkdownTable, updateTableCell, deleteTableRow, insertTableRow, splitTableRow, isDelimiterRow, blankFencedCode } from './markdown-table.cjs';
+import { parseMarkdownTable, updateTableCell, deleteTableRow, insertTableRow, splitTableRow, isDelimiterRow } from './markdown-table.cjs';
 import { textEncodingError } from './validate.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import healthDiagnosticTypesMod = require('./health-diagnostic-types.cjs');
@@ -3460,7 +3460,7 @@ function scanStatePhaseDirs(
     const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
     roadmapRaw = platformReadSync(roadmapPath);
     if (roadmapRaw !== null) {
-      const scoped = extractCurrentMilestoneScoped(blankFencedCode(roadmapRaw), ctx);
+      const scoped = extractCurrentMilestoneScoped(roadmapRaw, ctx);
       roadmapScope = scoped.value;
       roadmapScopeKind = scoped.scope;
       directoryContext = {...directoryContext, roadmap: roadmapRaw};

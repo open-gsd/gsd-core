@@ -69,7 +69,7 @@ import unusableInputMod = require('./unusable-input.cjs');
 const { UNUSABLE_REASON, warnUnusableInput } = unusableInputMod;
 import { tokenizeHeadings, stripTaggedBlocks, withSection, stripFencedCode, scanFencedBlocks, scanInlineCodeSpans } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { blankFencedCode, isDelimiterRow, splitTableRow } from './markdown-table.cjs';
+import { isDelimiterRow, splitTableRow } from './markdown-table.cjs';
 import { findProgressSection, locateRoadmapProgress, milestoneCellRelation, milestoneProgressSection, progressSections } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
@@ -1224,8 +1224,9 @@ function hasPhaseListingTableHeader(content: string): boolean {
  * derivation the phase filter builds its membership set from — never a second
  * copy of either scan.
  *
- * The heading and bullet scans read the view (`blankFencedCode`), so a fenced
- * markdown EXAMPLE of either syntax is not a declared phase.
+ * Fence-aware on both scans (tokenizeHeadings + stripFencedCode), matching
+ * `hasPhaseEntries` above: a fenced markdown EXAMPLE of either syntax is not
+ * a declared phase.
  *
  * #3185: deliberately NOT isSentinelPhaseId here. That predicate treats a
  * leading 0 as sentinel milestone 0, which would swallow the #2554 decimal
@@ -1266,9 +1267,7 @@ function scanMilestonePhaseIdSets(
     `^${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, convention, capturing)}(${context?.phaseNaming === 'custom' && convention !== 'bracket' ? phaseIdModule.phaseScanTokenSource(context) : '[\\w][\\w.-]*'})(?:\\s*\\([^)\\n]{0,200}\\))?\\s*:`,
     'i',
   );
-  // #7265: both scans read the view, so a stray fence line hides no declared phase.
-  const view = blankFencedCode(window);
-  for (const h of tokenizeHeadings(view)) {
+  for (const h of tokenizeHeadings(window)) {
     if (h.level < 2 || h.level > 4) continue;
     const pm = phaseHeadingPattern.exec(h.text);
     if (!pm) continue;
@@ -1286,7 +1285,8 @@ function scanMilestonePhaseIdSets(
   // collapsing to a zero-count pass-all filter.
   let bm: RegExpExecArray | null;
   const scanner = new RegExp(BULLET_PHASE_LINE_PATTERN.source, 'gim');
-  while ((bm = scanner.exec(view)) !== null) {
+  const unfenced = stripFencedCode(window).text;
+  while ((bm = scanner.exec(unfenced)) !== null) {
     if (!/^999\b/.test(bm[1])) addId(bm[1]);
   }
   // #3577: table-declared ids join the same membership set — the milestone
@@ -1402,8 +1402,10 @@ function scanMilestoneNonHeadingPhaseDecls(
   // (`checklistEntrySrc`, with its custom-id reading) and deduped by its
   // occurrence key. A sentinel named-table row is excluded on both sides (the
   // callers' `isSentinelPhase`; `analyze` filters it in `collectAnalyzePhases`).
-  // Known difference from `roadmap analyze`: `analyze` also lists named-table
-  // rows beside the window's headings, where this scan is not invoked.
+  // Known differences from `roadmap analyze`: it also lists named-table rows
+  // beside the window's headings, where this scan is not invoked; and it skips a
+  // fenced block only when the block is beyond doubt (`blankFencedCode`), while
+  // this scan drops whatever `stripFencedCode` drops.
   const unfenced = stripFencedCode(window).text;
   const G = convention === 'bracket' ? 1 : 0;
   const scanner = new RegExp(checklistEntrySrc(convention, true, customIds && convention !== 'bracket'), 'gim');
@@ -2479,7 +2481,7 @@ function withPhaseSection(
   const headingRe = new RegExp(`^\\s*(?:\\[[^\\]]{1,200}\\]\\s*)?Phase\\s+${src}(?=[\\s:(]|$)`, 'i');
   // levelBounded runs to the next same-or-higher heading, so cut at a deeper phase heading too.
   const ownBody = !levelBounded ? edit : (body: string): string => {
-    const cut = blankFencedCode(body).search(/^#{1,6}[ \t]+(?:\[[^\]\n]{1,200}\][ \t]*)?Phase\s+\S/m);
+    const cut = body.search(/^#{1,6}[ \t]+(?:\[[^\]\n]{1,200}\][ \t]*)?Phase\s+\S/m);
     return cut === -1 ? edit(body) : edit(body.slice(0, cut)) + body.slice(cut);
   };
   return withSection(content, (h: HeadingToken) => headingRe.test(h.text), ownBody, { levelBounded });
@@ -2571,7 +2573,7 @@ function findRoadmapBulletPhaseInContent(content: string, phaseNum: unknown, pha
   // the single bullet line as the section (no multi-line body) — used only as a
   // last resort, AFTER heading lookup on scoped + full content has failed, so a
   // heading with a Requirements/Goal section always wins.
-  const bulletMatch = blankFencedCode(content).match(bulletPhaseLineFor(phaseNum, phaseSource));
+  const bulletMatch = content.match(bulletPhaseLineFor(phaseNum, phaseSource));
   if (!bulletMatch) return null;
   return {
     found: true,
@@ -3053,7 +3055,7 @@ function getMilestonePhaseFilter(ctx: ProjectContext, versionOverride?: string |
     // duplicate review caught since the drift guard exempts this file by
     // construction).
     const hasVersionedMilestonesGlobal = hasVersionedMilestones(roadmapContent);
-    const hasPhaseHeadings = /#{2,4}\s*(?:\[[^\]]{1,200}\]\s*)?Phase\s+[\w]/i.test(blankFencedCode(roadmapContent));
+    const hasPhaseHeadings = /#{2,4}\s*(?:\[[^\]]{1,200}\]\s*)?Phase\s+[\w]/i.test(roadmapContent);
     if (!hasVersionedMilestonesGlobal && hasPhaseHeadings && phaseIdConvention === 'milestone-prefixed') {
       console.warn(
         '[gsd] Deprecated: free-form ROADMAP.md detected (no versioned milestone headings). ' +
@@ -3422,7 +3424,7 @@ function activeScope(content: string, ctx?: ProjectContext): { start: number; en
   if (open) {
     anchor = headingAt;
   } else {
-    const firstActive = [...blankFencedCode(content).matchAll(new RegExp(ACTIVE_SCOPE_PHASE_ENTRY_SRC, 'gim'))]
+    const firstActive = [...content.matchAll(new RegExp(ACTIVE_SCOPE_PHASE_ENTRY_SRC, 'gim'))]
       .find((m) => !insideBareDetails(tags, m.index));
     anchor = firstActive?.index ?? content.length;
   }
@@ -3507,7 +3509,7 @@ function phaseChecklistBullet(phasePattern: string, anyState: boolean): RegExp {
  */
 function progressRowMilestone(content: string, ctx: ProjectContext, phasePattern: string | null): string | null {
   if (phasePattern !== null) {
-    const window = blankFencedCode(extractCurrentMilestone(content, ctx));
+    const window = extractCurrentMilestone(content, ctx);
     const bullet = phaseChecklistBullet(phasePattern, true);
     const heading = new RegExp(`^#{2,4}\\s*${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY)}${phasePattern}${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s])`, 'im');
     if (!window.split('\n').some((line) => bullet.test(line)) && !heading.test(window)) return null;
