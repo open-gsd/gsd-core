@@ -6,7 +6,8 @@
  */
 const W031_FACTS = Object.freeze([
   'gsd-tools state prune to archive old Decisions and Recently Completed entries',
-  '--keep-recent-quick N',
+  'gsd-tools state prune --keep-recent 3 --keep-recent-quick N',
+  '--keep-recent-quick without --keep-recent leaves those entries alone',
   'STATE-ARCHIVE.md',
   'rows without a task directory included',
   'gsd-tools milestone archive-quick <version>',

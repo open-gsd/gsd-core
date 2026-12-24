@@ -1048,6 +1048,28 @@ describe('#2142 escalation: milestone.archive-quick — narrow archival entry po
     assert.strictEqual(table.rows.length, 0, 'an unlinked directory still triggers the reset, deleting directory-less rows');
   });
 
+  test('quickArchiveResetSkipsAnExampleTableAboveTheRealOne', () => {
+    // #6389: the example in the comment is not the table; its row stays and the real rows are cleared.
+    writeQuickTaskDir(tmpDir, '2026-09-05-unlinked-leftover');
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    const example = ['<!--', '| # | Description | Date | Commit | Directory |', '|---|---|---|---|---|', '| 90 | old example | d | c | — |', '-->', ''].join('\n');
+    const withExample = (state) => {
+      const at = state.indexOf('| # |');
+      assert.notStrictEqual(at, -1, 'the fixture holds a Quick Tasks table');
+      return state.slice(0, at) + example + state.slice(at);
+    };
+    fs.writeFileSync(statePath, withExample(quickTasksStateWithRows(3)));
+
+    const result = runSdkQuery(['milestone.archive-quick', 'v1.0'], tmpDir);
+    assert.ok(result.success, `milestone.archive-quick failed: ${result.error}`);
+    assert.strictEqual(result.data.state_updated, true);
+    const after = fs.readFileSync(statePath, 'utf-8');
+    assert.ok(after.includes(example), 'the example is unchanged');
+    const table = findTableBySchema(after.replace(example, ''), 'QuickTasks');
+    assert.ok(table, 'the real table header survives');
+    assert.strictEqual(table.rows.length, 0, 'the real rows are cleared');
+  });
+
   test('quickArchiveLeavesTableAloneWhenQuickDirHoldsNoDirectory', () => {
     // .planning/quick/ exists but holds only a file: nothing to move, so the
     // directory-less rows stay exactly as they were.

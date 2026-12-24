@@ -1106,6 +1106,16 @@ describe('quick-batch: manifest tracks identity, options, base revision, stage s
 // ─── hasQuickTaskRow idempotency-key primitive (direct unit coverage) ────────────
 
 describe('quick-batch: hasQuickTaskRow idempotency primitive', () => {
+  test('a row of an example table is no row, and a row of the real table below it is one (#6389)', () => {
+    const head = ['| # | Description | Date | Commit | Directory |', '|---|---|---|---|---|'];
+    for (const [open, close] of [['<!--', '-->'], ['```', '```']]) {
+      const state = ['# STATE', '', '### Quick Tasks Completed', '', open, ...head, '| 260101-abc | example | d | c | — |', close, '',
+        ...head, '| 260102-def | real | d | c | — |', ''].join('\n');
+      assert.equal(hasQuickTaskRow(state, '260101-abc'), false);
+      assert.equal(hasQuickTaskRow(state, '260102-def'), true);
+    }
+  });
+
   test('returns false when no Quick Tasks Completed section exists', () => {
     assert.equal(hasQuickTaskRow('# STATE\n\nnothing here\n', '260101-abc'), false);
   });

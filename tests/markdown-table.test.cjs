@@ -2419,6 +2419,110 @@ describe('pruneQuickTaskRows (#6389)', () => {
   });
 });
 
+// #6389: a table in an HTML comment or in fenced code is an example, not the Quick Tasks table, also when it stands
+// above the real one. Every writer that locates the table takes the first header that is not hidden.
+describe('an example table above the Quick Tasks table (#6389)', () => {
+  const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
+  const { pruneQuickTaskRows } = require('../gsd-core/bin/lib/markdown-table.cjs');
+  const fs = require('node:fs');
+  const path = require('node:path');
+
+  const HEADER = '| # | Description | Date | Commit | Directory |';
+  const DELIM = '|---|-------------|------|--------|-----------|';
+  const LEGACY = ['| Date | Slug | Scope | Artifacts |', '|------|------|-------|-----------|'];
+  const old = (n) => `| ${n} | task ${n} | 2026-01-01 | c${n} | — |`;
+  const example = [HEADER, DELIM, old(90), old(91)];
+  const END = ['', '### Blockers/Concerns', 'None', ''];
+  const doc = (above, table, eol = '\n', heading = '### Quick Tasks Completed') => ['# STATE', '', heading, '', ...above, ...table, ...END].join(eol);
+  const HIDDEN = [
+    ['commented out', ['<!--', ...example, '-->', '']],
+    ['commented out, opening on its header line', [`<!-- ${HEADER}`, ...example.slice(1), '-->', '']],
+    ['in a ``` fence', ['```md', ...example, '```', '']],
+    ['in an indented ~~~ fence', ['  ~~~', ...example, '  ~~~', '']],
+    ['commented out, in another shape', ['<!--', ...LEGACY, '| a | b | c | d |', '-->', '']],
+    ['commented out, with a second one in a fence', ['<!--', ...example, '-->', '', '```', ...example, '```', '']],
+    ['commented out, with no blank line before the table', ['<!--', ...example, '-->']],
+  ];
+
+  for (const [label, above] of HIDDEN) {
+    for (const eol of ['\n', '\r\n']) {
+      const name = `an example ${label} (${eol === '\n' ? 'LF' : 'CRLF'})`;
+      test(`${name}: the append writes below the last real row and numbers from the real rows`, () => {
+        const row = '| 8 | add import | 2026-07-13 | a574966 | — |';
+        assert.deepEqual(
+          appendQuickTaskRow(doc(above, [HEADER, DELIM, old(7)], eol), { description: 'add import', date: '2026-07-13', commit: 'a574966' }),
+          { ok: true, value: { content: doc(above, [HEADER, DELIM, old(7), row], eol), row, variant: 'no-status', warnings: [] } },
+        );
+      });
+      test(`${name}: the prune moves real rows and leaves the example`, () => {
+        const pruned = pruneQuickTaskRows(doc(above, [HEADER, DELIM, old(1), old(2), old(3)], eol), 1);
+        assert.equal(pruned.ok, true, pruned.reason);
+        assert.equal(pruned.value.content, doc(above, [HEADER, DELIM, old(3)], eol));
+        assert.deepEqual(pruned.value.archived.map((l) => l.trimEnd()), [old(1), old(2)]);
+        assert.equal(pruned.value.kept, 1);
+      });
+      test(`${name}: the reset clears the real rows and leaves the example`, () => {
+        assert.deepEqual(resetQuickTaskRows(doc(above, [HEADER, DELIM, old(1), old(2)], eol)),
+          { ok: true, value: { content: doc(above, [HEADER, DELIM], eol), cleared: 2, variant: 'no-status' } });
+      });
+      test(`${name}: a real table in an old shape is migrated, the example is not`, () => {
+        const migrated = migrateQuickTasksTable(doc(above, [...LEGACY, '| 2026-04-17 | 260417-abc | bootstrap | roles/x |'], eol));
+        assert.equal(migrated.ok, true, migrated.reason);
+        assert.equal(migrated.value.migrated, true);
+        assert.equal(migrated.value.rows, 1);
+        const [head] = migrated.value.content.split('| # | Description | Date | Commit | Status | Directory |');
+        assert.equal(head, doc(above, [], eol).slice(0, head.length), 'everything above the real table is unchanged');
+        assert.equal(head.length, ['# STATE', '', '### Quick Tasks Completed', '', ...above, ''].join(eol).length);
+      });
+    }
+
+    test(`an example ${label} does not make its section the Quick Tasks section`, () => {
+      const real = (rows) => ['### Quick Tasks Completed (v1.0)', '', HEADER, DELIM, ...rows, ''];
+      const state = (rows) => doc(above, [], '\n', '### Quick Tasks Completed (v1.1+)') + real(rows).join('\n');
+      const row = '| 8 | add import | d | c | — |';
+      const appended = appendQuickTaskRow(state([old(7)]), { description: 'add import', date: 'd', commit: 'c' });
+      assert.equal(appended.ok, true, appended.reason);
+      assert.equal(appended.value.content, state([old(7), row]));
+    });
+
+    test(`with only an example ${label}, there is no table: every writer refuses`, () => {
+      const state = doc(above, []);
+      assert.equal(appendQuickTaskRow(state, { description: 'x', date: 'd', commit: 'c' }).ok, false);
+      assert.equal(pruneQuickTaskRows(state, 0).ok, false);
+      assert.equal(resetQuickTaskRows(state).ok, false);
+      assert.equal(migrateQuickTasksTable(state).ok, false);
+    });
+  }
+
+  test('a comment that ends right above the table hides nothing of it (control)', () => {
+    const state = doc(['<!-- newest last -->'], [HEADER, DELIM, old(7)]);
+    const appended = appendQuickTaskRow(state, { description: 'x', date: 'd', commit: 'c' });
+    assert.equal(appended.ok, true, appended.reason);
+    assert.equal(appended.value.content, doc(['<!-- newest last -->'], [HEADER, DELIM, old(7), '| 8 | x | d | c | — |']));
+  });
+
+  for (const [label, above] of HIDDEN.slice(0, 3)) {
+    test(`CLI: quick-tasks-append and state prune work on the real table below an example ${label}`, (t) => {
+      const tmpDir = createTempProject('gsd-6389-example-');
+      t.after(() => cleanup(tmpDir));
+      const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+      /** The `#` of every row outside the example, whose rows are numbered 90 and up. */
+      const numbers = (file) => splitLines(fs.readFileSync(file, 'utf8')).map((l) => /^\| (\d+) \|/.exec(l)).filter(Boolean).map((m) => Number(m[1]));
+      fs.writeFileSync(statePath, doc(above, [HEADER, DELIM, old(1), old(2), old(3)]));
+      const shown = numbers(statePath).filter((n) => n >= 90);
+
+      const appended = runGsdTools(['quick-tasks-append', '--task', 'NEWEST'], tmpDir);
+      assert.ok(appended.success, appended.error);
+      assert.deepEqual(numbers(statePath), [...shown, 1, 2, 3, 4], 'the new row is the last one of the real table');
+
+      const pruned = runGsdTools(['state', 'prune', '--keep-recent-quick', '1'], tmpDir);
+      assert.ok(pruned.success, pruned.error);
+      assert.deepEqual(numbers(statePath), [...shown, 4]);
+      assert.deepEqual(numbers(path.join(tmpDir, '.planning', 'STATE-ARCHIVE.md')), [1, 2, 3], 'no example row is archived');
+    });
+  }
+});
+
 describe('appendQuickTaskRow numbering after rows were pruned (#6389)', () => {
   const { pruneQuickTaskRows } = require('../gsd-core/bin/lib/markdown-table.cjs');
 
