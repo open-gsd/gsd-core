@@ -254,7 +254,7 @@ API key fields accept a string value (the key itself). They can also be set to t
 | `serply_search` | string \| boolean \| null | `null` | Serply API key used in the web-discovery waterfall. Masked in display |
 | `keenable_search` | string \| boolean \| null | `null` | Keenable API key used in the web-discovery waterfall. Masked in display |
 
-**Masking convention (`gsd-core/bin/lib/secrets.cjs`):** keys 8+ characters render as `****<last-4>`; shorter keys render as `****`; `null`/empty renders as `(unset)`. Plaintext is written as-is to `.planning/config.json` — that file is the security boundary — but the CLI, confirmation tables, logs, and `AskUserQuestion` descriptions never display the plaintext. This applies to the output of `config-get`, `config-set` and `state load`: `config-set brave_search <key>` returns a JSON payload with the value masked. `true`/`false` are switches, not keys, and stay readable.
+**Masking convention (`gsd-core/bin/lib/secrets.cjs`):** keys 8+ characters render as `****<last-4>`; shorter keys render as `****`; `null`/empty renders as `(unset)`. Plaintext is written as-is to `.planning/config.json` — that file is the security boundary — but the CLI, confirmation tables, logs, and `AskUserQuestion` descriptions never display the plaintext. This applies to the output of `config-get`, `config-set` and `state load`: `config-set brave_search <key>` returns a JSON payload with the value masked. `true`/`false` are switches, not keys, and stay readable. A key path that goes into a key field (`config-get jina.0`, `config-get brave_search.value`) is masked the same way.
 
 ### Code-review CLI routing
 
