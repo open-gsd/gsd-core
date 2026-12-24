@@ -537,9 +537,9 @@ describe('#6216: Windows paths, in the spelling Git Bash uses and with a drive l
 
   test('judges the checkouts’ own shares, in any letter case', (t) => {
     const [main, worktree] = ['\\\\gsd-test.invalid\\m\\main', '\\\\gsd-test.invalid\\w\\wt'];
-    // The network answers from here: a link in the worktree to the main checkout, and nothing else.
+    // The network answers from here, in any letter case as a share does: a link in the worktree to the main checkout, and nothing else.
     t.mock.method(fs.realpathSync, 'native', (p) => {
-      if (path.normalize(p) === `${worktree}\\link`) return main;
+      if (path.normalize(p).toLowerCase() === `${worktree}\\link`) return main;
       throw new Error('ENOENT');
     });
     t.mock.method(fs, 'readlinkSync', () => { throw new Error('ENOENT'); });
