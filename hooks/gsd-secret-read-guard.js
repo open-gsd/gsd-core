@@ -4401,15 +4401,14 @@ function assignedMatch(text, check) {
     const values = assignedLiterals.get(name);
     // A name assigned one value takes it: no second candidate as written, so such names never multiply.
     if (values.size > 1 && variants.length * (values.size + 1) > MAX_PARAM_VARIANTS) return text;
-    const ref = new RegExp(`\\$(?:\\{${name}\\}|${name}(?![A-Za-z0-9_]))`, 'g');
     const next = values.size > 1 ? [...variants] : [];
     let chars = 0;
     for (const variant of variants) {
-      const refs = variant.split(ref).length - 1;
+      const refs = [...variant.matchAll(ASSIGNED_REF_RE)].filter((m) => (m[1] || m[2]) === name).length;
       for (const value of values) {
         chars += variant.length + refs * value.length;
         if (chars > MAX_PARAM_VARIANT_CHARS) return text;
-        next.push(variant.replace(ref, () => value));
+        next.push(variant.replace(ASSIGNED_REF_RE, (ref, braced, bare) => ((braced || bare) === name ? value : ref)));
       }
     }
     chargeScan(chars);
