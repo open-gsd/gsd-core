@@ -1,0 +1,13 @@
+diff --git a/plex/matcher.py b/plex/matcher.py
+index 20ee540..8e188fd 100644
+--- a/plex/matcher.py
++++ b/plex/matcher.py
+@@ -268,7 +268,7 @@ def find_plex_items_with_confidence(
+             if cached_results is not None:
+                 # Cache hit - match against cached data, then fetch actual items
+                 log_debug(f"Search cache hit: {len(cached_results)} results")
+-                for item_data in cached_results:
++                for item_data in cached_results[:1]:
+                     if _cached_item_has_file(item_data, filename_lower, case_insensitive=True):
+                         # Found match in cache - fetch actual item
+                         try:

@@ -17,6 +17,7 @@ const { createTempProject, cleanup, runGsdTools, delay } = require('./helpers.cj
 const { runGit, runHook: seamRunHook } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 
 const {
   graphifyStatus,
@@ -608,9 +609,8 @@ describe('auto-update', () => {
       });
       t.after(() => cleanupHookRepo(tmpDir));
       fs.mkdirSync(path.join(tmpDir, '.planning/graphs'), { recursive: true });
-      // PID 1 is init; kill -0 1 succeeds for root but fails for non-root.
-      // Use a very large PID number unlikely to exist (max pid = 4194304 on linux).
-      fs.writeFileSync(path.join(tmpDir, '.planning/graphs/.rebuild.lock'), '4194303');
+      // A pid above every OS limit, so the hook's `kill -0` finds no process.
+      fs.writeFileSync(path.join(tmpDir, '.planning/graphs/.rebuild.lock'), String(NEVER_LIVE_PID));
 
       const mockBin = makeMockGraphifyBin(tmpDir, { sleepMs: 500 });
       const r = runHook(
