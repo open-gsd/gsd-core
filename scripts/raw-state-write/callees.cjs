@@ -221,12 +221,20 @@ class Solver {
     if (ts.isCallExpression(node)) return this.call(node);
     if (ts.isConditionalExpression(node)) return this.union(this.node(node.whenTrue), this.node(node.whenFalse));
     const operator = operatorOf(node);
-    if (EITHER_SIDE.has(operator)) return this.union(this.node(node.left), this.node(node.right));
+    if (EITHER_SIDE.has(operator)) return this.either(node);
     if (operator === ts.SyntaxKind.CommaToken || isAssignmentOperator(operator)) return this.node(node.right);
     if (isFunctionValue(node)) return new Set([this.callees.written('fn', node)]);
     if (ts.isObjectLiteralExpression(node)) return new Set([this.callees.written('object', node)]);
     if (ts.isClassExpression(node)) return new Set(['unknown']);
     return new Set([operator !== undefined || isLiteral(node) ? 'other' : 'unknown']);
+  }
+
+  /** `a || b ?? c …`, as one union: a chain is as deep as it is long. */
+  either(node) {
+    const operands = [];
+    let left = node;
+    for (; EITHER_SIDE.has(operatorOf(left)); left = left.left) operands.push(left.right);
+    return this.union(...[left, ...operands].map((operand) => this.node(operand)));
   }
 
   /** `require('x')`, under any alias of `require`, and the import helpers. */
