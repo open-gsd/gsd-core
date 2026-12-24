@@ -136,7 +136,9 @@ and measured-`updated[]` already catch them.
   capped at 99 while `completed_phases < total_phases`. `openCredit` is the sum of
   `min(1, summaries / plans)` over the phases the disk scan did not find complete (0 for a phase with no
   plans). A phase is complete when the disk or the ROADMAP says so, counted once by phase key; where the
-  ROADMAP is not trusted (withheld counts, unusable scope) only the disk counts. `completed_phases` is
+  ROADMAP is not trusted (withheld counts, unusable scope) only the disk counts. A ROADMAP mark counts only
+  for a phase that the text giving the declared total declares, or that has a scanned folder of this
+  milestone; where no heading names a declared phase (bullets or a table only) every mark that is read counts. `completed_phases` is
   never more than the declared total, and a complete phase adds no fraction. So a phase that finishes on
   disk before its ROADMAP row is marked does not lower the percent. `phase complete` writes the same
   count into the body. Only completions above that count (a ratcheted or hand-raised counter) drop the largest open
