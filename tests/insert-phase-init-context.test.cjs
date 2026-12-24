@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
-const { runHook } = require('./helpers/process-seam.cjs');
+const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -32,7 +32,7 @@ function stepFence(step, nth = 0) {
  * Run one step's fence with `args` as the typed $ARGUMENTS and `gsd_run` stubbed. `argv` is what `verb` received (undefined
  * if it never ran); `fail` makes `verb` print an error and exit 1; `reached` tells whether the code after the fence ran.
  */
-function runFence(step, verb, args, { nth = 0, fail = false } = {}) {
+function runFence(step, verb, args, { nth = 0, fail = false, shell = 'bash' } = {}) {
   const dir = createTempDir('gsd-5583-');
   try {
     const log = path.join(dir, 'argv.log');
@@ -44,7 +44,8 @@ function runFence(step, verb, args, { nth = 0, fail = false } = {}) {
       fence,
       ': > "$ARGV.next"',
     ].join('\n');
-    const res = runHook('-c', [script], { interpreter: 'bash', cwd: dir, env: isolatedEnv({ home: dir, override: { ARGV: log, FAIL: fail ? '1' : '' } }) });
+    const [flag, ...rest] = shell === 'zsh' ? ['-f', '-c', script] : ['-c', script];
+    const res = runHook(flag, rest, { interpreter: shell, cwd: dir, env: isolatedEnv({ home: dir, override: { ARGV: log, FAIL: fail ? '1' : '' } }) });
     const raw = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')) : undefined;
     const argv = raw && raw.length && raw[raw.length - 1] === '' ? raw.slice(0, -1) : raw;
     return { res, argv, reached: fs.existsSync(`${log}.next`), marker, pwned: fs.existsSync(marker) };
@@ -233,4 +234,73 @@ describe('#5583: insert-phase forwards --sibling and refuses empty input', () =>
     assert.deepEqual(JSON.parse(res.stderr), { error: 'phase.insert failed' });
     assert.equal(reached, false);
   });
+});
+
+// #6968: the Bash tool runs the user's shell, which is zsh on macOS, so each fence that splits the typed arguments runs
+// in both. The zsh rows are reported as skipped where zsh is not installed; the bash rows always run.
+const probe = runHook('--version', [], { interpreter: 'zsh' });
+const NO_ZSH = !(probe.outcome === OUTCOME.EXITED && probe.exitCode === 0) && 'zsh is not installed';
+
+const SPLIT_FENCES = [
+  { step: 'init_context', verb: 'init.phase-op', nth: 0, expected: (ws, after) => [...ws, after] },
+  { step: 'insert_phase', verb: 'phase.insert', nth: 0, expected: (ws, after, desc) => [...ws, after, desc] },
+  { step: 'update_project_state', verb: 'state.add-roadmap-evolution', nth: 1, expected: (ws, after, desc) => [...ws, '--phase', '{decimal_phase}', '--action', 'inserted', '--after', after, '--note', desc, '--urgent'] },
+];
+
+/** Rows of [typed arguments, --ws flags, after-phase, description], as bash splits them. */
+const SPLIT_ROWS = {
+  'an after-phase and a description': [
+    ['--insert 5 some description', [], '5', 'some description'],
+    ['--insert 5 "some description"', [], '5', '"some description"'],
+  ],
+  'leading flags, a quoted after-phase and --ws before, between and after': [
+    ['--ws B --insert -x "5" Fix it', ['--ws=B'], '5', 'Fix it'],
+    ["--insert --ws B '5' Fix it", ['--ws=B'], '5', 'Fix it'],
+    ['--insert "5" --ws B Fix it', ['--ws=B'], '5', 'Fix it'],
+    ['--insert 5 Fix it --ws B', ['--ws=B'], '5', 'Fix it'],
+  ],
+  'globs, a tilde, $x, a backtick, a quote and a backslash stay literal': [
+    ['--insert 5 * ? [a] ~ =ls $x `y "q a\\b', [], '5', '* ? [a] ~ =ls $x `y "q a\\b'],
+  ],
+  'a \\c or an escaped space before --ws in the description is not expanded': [
+    ['--insert 5 fix a\\c here --ws B', ['--ws=B'], '5', 'fix a\\c here'],
+    ['--insert 5 fix\\x20--ws prod', [], '5', 'fix\\x20--ws prod'],
+  ],
+  'several spaces and a tab between words': [
+    ['  --insert   5\t some \t  description  here  ', [], '5', 'some description here'],
+  ],
+};
+
+for (const shell of ['bash', 'zsh']) {
+  describe(`#6968: insert-phase splits its arguments under ${shell}`, { skip: shell === 'zsh' && NO_ZSH }, () => {
+    for (const { step, verb, nth, expected } of SPLIT_FENCES) {
+      for (const [name, rows] of Object.entries(SPLIT_ROWS)) {
+        test(`${step}: ${name}`, () => {
+          for (const [args, ws, after, desc] of rows) {
+            const { res, argv } = runFence(step, verb, args, { nth, shell });
+            assert.equal(res.exitCode, 0, res.stderr);
+            assert.deepEqual(argv, expected(ws, after, desc), args);
+          }
+        });
+      }
+    }
+
+    test('insert_phase: only an after-phase, or nothing, is refused', () => {
+      for (const args of ['--insert 5', '--insert', '']) {
+        const { res, argv } = runFence('insert_phase', 'phase.insert', args, { shell });
+        assert.equal(res.exitCode, 1, args);
+        assert.match(res.stderr, /Both phase number and description required/, args);
+        assert.equal(argv, undefined, args);
+      }
+    });
+  });
+}
+
+test('#6968: property: bash and zsh give phase.insert the same arguments', { skip: NO_ZSH }, () => {
+  const word = fc.constantFrom('alpha', '*', '?', '[a]', '~', '=ls', '$x', '"q', 'a\\b', '-x', '5');
+  fc.assert(fc.property(fc.array(word, { minLength: 2, maxLength: 6 }), (words) => {
+    const args = `--insert ${words.join(' ')}`;
+    const [bash, zsh] = ['bash', 'zsh'].map((shell) => runFence('insert_phase', 'phase.insert', args, { shell }));
+    assert.deepEqual([zsh.res.exitCode, zsh.argv], [bash.res.exitCode, bash.argv], args);
+  }), { seed: 6968, numRuns: 20 });
 });
