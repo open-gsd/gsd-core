@@ -9,7 +9,8 @@
 
 import { splitTableRow, parseMarkdownTable } from './markdown-table.cjs';
 import { clampPercentFromFraction } from './phase-lifecycle.cjs';
-import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings, matchFenceDelimiter } from './markdown-sectionizer.cjs';
+import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings } from './markdown-sectionizer.cjs';
+import { blankHtmlComments } from './decisions.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { parsePlanningDoc, FIELD_LINE_BREAK_RE } from './planning-document.cjs';
@@ -1081,8 +1082,8 @@ export function isStateEntryHeading(kind: StateEntryKind, h: HeadingToken): bool
   return (h.level === 2 || h.level === 3) && ENTRY_HEADING_RE[kind].test(h.text);
 }
 
-/** Where such a section ends, for readers and writers alike: at a level 1-3 heading, or one of its own level or higher. */
-export function endsStateEntrySection(sectionLevel: number, headingLevel: number): boolean {
+/** Where the readers end such a section: at a level 1-3 heading, or one of its own level or higher. */
+function endsStateEntrySection(sectionLevel: number, headingLevel: number): boolean {
   return headingLevel <= Math.max(3, sectionLevel);
 }
 
@@ -1129,52 +1130,13 @@ function isEntryPlaceholder(text: string): boolean {
 }
 
 /**
- * The lines of `body` without code fences and HTML comments; line numbers stay.
- * One pass for both, so a fence inside a comment is no fence and a comment mark
- * inside a fence is no comment. A comment that never closes stays text.
+ * Headings that take in what their subheadings hold, as these readers always
+ * have: list items for blockers, table rows for decisions.
  */
-function visibleEntryLines(body: string): string[] {
-  const lastClose = body.lastIndexOf('-->');
-  let offset = 0;
-  let fence: ReturnType<typeof matchFenceDelimiter> = null;
-  let inComment = false;
-  return body.split('\n').map((rawLine) => {
-    const lineStart = offset;
-    offset += rawLine.length + 1;
-    const line = rawLine.replace(/\r$/, '');
-    if (!inComment) {
-      const delimiter = matchFenceDelimiter(line);
-      if (fence) {
-        if (delimiter?.closes(fence)) fence = null;
-        return '';
-      }
-      if (delimiter?.canOpen) {
-        fence = delimiter;
-        return '';
-      }
-    }
-    let kept = '';
-    let cursor = 0;
-    while (cursor < line.length) {
-      if (inComment) {
-        const close = line.indexOf('-->', cursor);
-        if (close === -1) break;
-        cursor = close + 3;
-        inComment = false;
-        continue;
-      }
-      const open = line.indexOf('<!--', cursor);
-      if (open === -1 || lineStart + open + 4 > lastClose) {
-        kept += line.slice(cursor);
-        break;
-      }
-      kept += line.slice(cursor, open);
-      cursor = open + 4;
-      inComment = true;
-    }
-    return kept;
-  });
-}
+const CARRYING_HEADING_RE: Record<StateEntryKind, RegExp> = {
+  decisions: /^Decisions Made$/i,
+  blockers: /^Blockers$/i,
+};
 
 /** The dash between a decision's summary and its rationale. */
 const RATIONALE_DASH_RE = /\s—(?:\s|$)/;
@@ -1185,12 +1147,19 @@ function readStateSectionEntries<T>(
   fromItem: (text: string) => T,
   fromRow: (cells: string[]) => T | null,
 ): StateSectionEntries<T> {
-  const visible = visibleEntryLines(body);
-  const headings = new Map(tokenizeHeadings(visible.join('\n')).map((h) => [h.line, h]));
+  // Fences first, so a comment mark in one is text; both keep the line numbers. Headings come
+  // from the raw text, as in the writers.
+  // NUL marks what a comment held, so no padding is left in an entry.
+  const visible = blankHtmlComments(maskFencedLines(body), '\0').replace(/\0+/g, '').split('\n');
+  const headings = new Map(tokenizeHeadings(body).map((h) => [h.line, h]));
   const otherKind: StateEntryKind = kind === 'decisions' ? 'blockers' : 'decisions';
   const entries: T[] = [];
   let unreadable: string | null = null;
   let section: HeadingToken | null = null;
+  let other: HeadingToken | null = null;
+  let outer: HeadingToken | null = null;
+  // Under a subheading of `outer` that is no decisions or blockers heading.
+  let carried = false;
   let item: { indent: number; parts: string[]; gap: boolean } | null = null;
   let table: string[] = [];
 
@@ -1222,17 +1191,25 @@ function readStateSectionEntries<T>(
     const heading = headings.get(index + 1);
     if (heading) {
       flush();
+      if (outer && heading.level <= outer.level) outer = null;
       if (section && (endsStateEntrySection(section.level, heading.level) || isReadEntryHeading(otherKind, heading))) section = null;
+      if (other && (endsStateEntrySection(other.level, heading.level) || isReadEntryHeading(kind, heading))) other = null;
       if (!section && isReadEntryHeading(kind, heading)) section = heading;
+      if (!other && isReadEntryHeading(otherKind, heading)) other = heading;
+      // `Blockers` took its subheadings in at level 2 only; `Decisions Made` at any level.
+      if (CARRYING_HEADING_RE[kind].test(heading.text) && (kind === 'decisions' || heading.level === 2)) outer = heading;
+      carried = !section && !other && outer !== null;
       return;
     }
-    if (!section) return;
+    // Carried content never counts as unreadable: `section` is null there.
+    if (!section && !carried) return;
     if (text.startsWith('|')) {
       if (item !== null) flush();
       table.push(text);
       return;
     }
     if (table.length > 0) flush();
+    if (carried && kind === 'decisions') return;
     if (!text) {
       // A blank line: only an indented line can still continue the entry.
       if (item !== null) item.gap = true;
@@ -1242,11 +1219,19 @@ function readStateSectionEntries<T>(
       flush();
       return;
     }
+    // A numbered item is a list of its own, not the rest of a bullet.
+    if (/^[ \t]*\d+[.)](?:\s|$)/.test(line)) {
+      flush();
+      stray();
+      return;
+    }
     // Any whitespace may follow the mark; `[\s\S]` keeps U+2028 and a lone CR in the entry.
     const bullet = /^([ \t]*)[-*+](?:\s+([\s\S]*))?$/.exec(line);
     if (bullet && !(item && bullet[1].length > item.indent)) {
       flush();
-      item = { indent: bullet[1].length, parts: [bullet[2] ?? ''], gap: false };
+      // A placeholder takes no continuation: what follows it is content of its own.
+      const first = bullet[2] ?? '';
+      if (!isEntryPlaceholder(first.trim())) item = { indent: bullet[1].length, parts: [first], gap: false };
     } else if (item && (!item.gap || /^[ \t]/.test(line))) {
       item.parts.push(bullet ? bullet[2] ?? '' : text);
       item.gap = false;

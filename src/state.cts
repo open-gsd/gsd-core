@@ -12,7 +12,7 @@ import path from 'node:path';
 import { escapeRegex } from './pattern.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { output, error, declineNoOp, formatDiagnosticToken, ERROR_REASON } = ioMod;
+const { output, error, declineNoOp, formatDiagnosticToken, ERROR_REASON, INVISIBLE_OR_BIDI_RE } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitModule = require('./cli-exit.cjs');
 const { ExitError } = cliExitModule;
@@ -241,7 +241,6 @@ import {
   isSessionHeading,
   isSessionContinuityHeading,
   isStateEntryHeading,
-  endsStateEntrySection,
   readStateDecisions,
   readStateBlockers,
 } from './state-document.cjs';
@@ -1867,12 +1866,6 @@ function cmdStateUpdateProgress(ctx: ProjectContext, raw: boolean): void {
   }
 }
 
-/** A STATE.md entry is one line: each line break, with the whitespace around it, becomes one space. */
-function foldLineBreaks(value: string): string {
-  if (!FIELD_LINE_BREAK_RE.test(value)) return value;
-  return value.split(FIELD_LINE_BREAK_RE).map(piece => piece.trim()).filter(Boolean).join(' ');
-}
-
 function cmdStateAddDecision(ctx: ProjectContext, options: StateAddDecisionOptions, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateAddDecision');
   const statePath = planningPaths(ctx).state;
@@ -1904,7 +1897,7 @@ function cmdStateAddDecision(ctx: ProjectContext, options: StateAddDecisionOptio
     phaseId = resolveCurrentPhaseId(fm, stripFrontmatter(rawState), resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)) ?? undefined;
   }
 
-  const entry = `- [Phase ${phaseId || '?'}]: ${foldLineBreaks(summaryText)}${rationaleText ? ` — ${foldLineBreaks(rationaleText)}` : ''}`;
+  const entry = `- [Phase ${phaseId || '?'}]: ${summaryText}${rationaleText ? ` — ${rationaleText}` : ''}`;
   let _added = false;
   let created = false;
 
@@ -1920,7 +1913,7 @@ function cmdStateAddDecision(ctx: ProjectContext, options: StateAddDecisionOptio
       const bs = h.offset + hl.length + 1;
       let se = content.length;
       for (let j = i + 1; j < hs.length; j++) {
-        if (endsStateEntrySection(h.level, hs[j].level)) { se = hs[j].offset - 1; break; }
+        if (STOP_H2_H3(hs[j].level)) { se = hs[j].offset - 1; break; }
       }
       return { bodyStart: bs, bodyEnd: se, body: content.slice(bs, se) };
     })();
@@ -1961,11 +1954,10 @@ function cmdStateAddBlocker(ctx: ProjectContext, text: string | StateAddBlockerO
   // exit), so a caller gating on `$?` never reads success while nothing was written.
   if (!fs.existsSync(statePath)) return error('STATE.md not found', ERROR_REASON.USAGE);
   const blockerOptions: StateAddBlockerOptions = typeof text === 'object' && text !== null ? text : { text: text };
-  const blockerInput = readTextArgOrFile(ctx, blockerOptions.text, blockerOptions.text_file, 'text');
+  const blockerText = readTextArgOrFile(ctx, blockerOptions.text, blockerOptions.text_file, 'text');
 
-  if (!blockerInput || !blockerInput.trim()) return error('text required — pass a non-blank --text or --text-file', ERROR_REASON.USAGE);
+  if (!blockerText || !blockerText.trim()) return error('text required — pass a non-blank --text or --text-file', ERROR_REASON.USAGE);
 
-  const blockerText = foldLineBreaks(blockerInput);
   const entry = `- ${blockerText}`;
   let _added = false;
   let created = false;
@@ -1982,7 +1974,7 @@ function cmdStateAddBlocker(ctx: ProjectContext, text: string | StateAddBlockerO
       const bs = h.offset + hl.length + 1;
       let se = content.length;
       for (let j = i + 1; j < hs.length; j++) {
-        if (endsStateEntrySection(h.level, hs[j].level)) { se = hs[j].offset - 1; break; }
+        if (STOP_H2_H3(hs[j].level)) { se = hs[j].offset - 1; break; }
       }
       return { bodyStart: bs, bodyEnd: se, body: content.slice(bs, se) };
     })();
@@ -2182,7 +2174,7 @@ function cmdStateResolveBlocker(ctx: ProjectContext, text: string, raw: boolean)
     const bs = h.offset + hl.length + 1;
     let se = content.length;
     for (let j = i + 1; j < hs.length; j++) {
-      if (endsStateEntrySection(h.level, hs[j].level)) { se = hs[j].offset - 1; break; }
+      if (STOP_H2_H3(hs[j].level)) { se = hs[j].offset - 1; break; }
     }
     const sectionBody = content.slice(bs, se);
     const lines = sectionBody.split('\n');
@@ -7164,7 +7156,7 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
   // Before the phase checks, so their early returns report it too.
   for (const { unreadable } of [readStateDecisions(body), readStateBlockers(body)]) {
     if (unreadable === null) continue;
-    const chars = Array.from(unreadable.replace(/\p{Cc}/gu, ''));
+    const chars = Array.from(unreadable.replace(/\p{Cc}/gu, '').replace(INVISIBLE_OR_BIDI_RE, ''));
     const heading = chars.length > 80 ? `${chars.slice(0, 80).join('')}…` : chars.join('');
     warnings.push(stateDiagnostic(
       'S010',
