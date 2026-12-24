@@ -3368,7 +3368,10 @@ describe('planning inspect — #6746 phases/ symlinked outside the planning root
     }
     const result = runInspect(tmpDir);
     assert.strictEqual(result.success, true, result.error);
-    return result.output.split(tmpDir).join('<PROJECT>').split(externalDir).join('<EXTERNAL>');
+    // On Windows the output spells a root with `/`, or with `\` escaped by JSON.
+    const mask = (text, dir, label) => [JSON.stringify(dir).slice(1, -1), dir, dir.replace(/\\/g, '/')]
+      .reduce((masked, spelling) => masked.split(spelling).join(label), text);
+    return mask(mask(result.output, tmpDir, '<PROJECT>'), externalDir, '<EXTERNAL>');
   }
 
   for (const where of ['phases', 'milestones']) {
