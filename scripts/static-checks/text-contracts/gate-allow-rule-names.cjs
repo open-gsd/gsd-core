@@ -27,6 +27,7 @@ module.exports = {
       ['python flags', (t) => same(documented(t, '- Python flags:'), code.PYTHON_FLAGS)],
       ['reserved words', (t) => same(spans(line(t, 'A command may stand behind')).filter((s) => !s.includes('=')), code.KEYWORDS)],
       ['find flags', (t) => same(spans(line(t, '- Path operand of `find`')).filter((s) => /^-[A-Z]$/.test(s)), code.FIND_PATH_FLAGS)],
+      ['integer variables', (t) => same(spans(/bash integer variable \(([^)]*)\)/.exec(t)?.[1] ?? ''), code.INTEGER_VARIABLES)],
       ['refused data options', (t) => {
         // One clause per rule: "`test` and `[` refuse `-v` and `-R`, and `printf` refuses `-v`".
         const documentedRefusals = line(t, '  The variable is any argument.').split(', and ').flatMap((clause) => {

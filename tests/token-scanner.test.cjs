@@ -29,7 +29,7 @@ const path = require('node:path');
 // missed on first pass; both invariants below are added in response to it.
 const fc = require('./helpers/fast-check-setup.cjs');
 
-const { tokenizeShellLike, indentWidth, firstUnprovenMarker, BLOCKED_DATA_OPTIONS, INTEGER_VARIABLES } = require('../gsd-core/bin/lib/token-scanner.cjs');
+const { tokenizeShellLike, indentWidth, firstUnprovenMarker, BLOCKED_DATA_OPTIONS } = require('../gsd-core/bin/lib/token-scanner.cjs');
 const { tokenize: gitCmdTokenize } = require(path.join(__dirname, '..', 'hooks', 'lib', 'git-cmd.js'));
 
 // ─── tokenizeShellLike — rows 1-5 ──────────────────────────────────────────
@@ -268,7 +268,7 @@ describe('firstUnprovenMarker', () => {
       'test $((GSD_MARK)) -gt 3', 'echo GSD_MARK', 'n="@"; [[ n -gt 3 ]]', 'n="@"; let n', 'n="@"; declare -i m=n', 'n="@"; typeset -i m=n', 'n="@"; local m=n', 'n="@"; a[n]=1',
       // An integer variable of bash (`OPTIND`, `RANDOM`) evaluates its value, and `_` holds the last argument.
       'd="@"; OPTIND=d', 'd="@"; RANDOM=d', 'd="@"; RANDOM+=d', 'd="@"; printf -v RANDOM d', 'echo "@"; [[ _ -gt 0 ]]', 'echo "@"; let _',
-      'd="@"; printf -vRANDOM d', 'd="@"; for OPTIND in d; do :; done', 'echo "@"; OPTIND=_', 'echo "@"; d=_ OPTIND=d', 'for d in _; do echo "@"; OPTIND=d; done', 'd="@"; time for OPTIND in d; do :; done', 'd="@"; time -p for OPTIND in d; do :; done', 'd="@"; time -- for OPTIND in d; do :; done', 'd="@"; coproc c for OPTIND in d; do :; done', 'echo "@"; for d\nin _\ndo OPTIND=d; done', ...INTEGER_VARIABLES.map((name) => `d="@"; ${name}=d`), 'd="@"; if :; then for OPTIND in d; do :; done; fi', 'd="@"; select OPTIND in d; do :; done', 'echo "@"; OPTIND=OLDPWD', `echo "@"; OPTIND=${'0,'.repeat(40)}_`, 'cd "@"; OPTIND=PWD',
+      'd="@"; printf -vRANDOM d', 'd="@"; for OPTIND in d; do :; done', 'echo "@"; OPTIND=_', 'echo "@"; d=_ OPTIND=d', 'for d in _; do echo "@"; OPTIND=d; done', 'd="@"; time for OPTIND in d; do :; done', 'd="@"; time -p for OPTIND in d; do :; done', 'd="@"; time -- for OPTIND in d; do :; done', 'd="@"; coproc c for OPTIND in d; do :; done', 'echo "@"; for d\nin _\ndo OPTIND=d; done', ...['BASHPID', 'EPOCHSECONDS', 'HISTCMD', 'LINENO', 'MAILCHECK', 'OPTIND', 'RANDOM', 'SECONDS', 'SRANDOM'].map((name) => `d="@"; for ${name} in d; do :; done`), 'd="@"; if :; then for OPTIND in d; do :; done; fi', 'd="@"; select OPTIND in d; do :; done', 'echo "@"; OPTIND=OLDPWD', `echo "@"; OPTIND=${'0,'.repeat(40)}_`, 'cd "@"; OPTIND=PWD',
       // The command word itself, and a word of a command after a separator.
       '"@"', '"@" arg', 'echo ok; eval "@"', 'echo ok\neval "@"', 'FOO=1 eval "@"', 'echo ok && node -e "@"', 'echo a 2>&1; eval "@"', 'echo x & eval "@"',
     ]) assert.equal(first(bad), 'GSD_MARK', bad);
