@@ -3254,12 +3254,90 @@ function braceSequenceValues({ letters, quote, from, to, by, width, count }) {
   return values;
 }
 
+// #5518: bash 5.3 runs the command of `${ cmd; }` and `${| cmd; }` in the current shell; every other shell refuses the text.
+// The scans run once more with `funsubs` set when one met such an opener (funsubSeen), and tokenize then reads each as the
+// `$( )` it is to this guard. The scans before that read the text as they always did, so nothing they deny is allowed.
+const FUNSUB_RE = /\$(?:\\\n)*\{(?:\\\n)*[ \t\n|]/;
+let funsubs = false;
+let funsubSeen = false;
+
+// `str` with each function substitution written as `$( )`, last one first, so one inside another is a `$( )` by the time
+// funsubClose steps over it. A `$` that is escaped, or paired as `$$` (the PID), opens none.
+function funsubsAsSubstitutions(str) {
+  let out = str;
+  for (let i = str.lastIndexOf('{'); i > 0; i = str.lastIndexOf('{', i - 1)) {
+    let end = i;
+    while (str[end - 1] === '\n' && str[end - 2] === '\\') end -= 2;
+    let dollars = 0;
+    while (str[end - 1 - dollars] === '$') dollars++;
+    let slashes = 0;
+    while (str[end - 1 - dollars - slashes] === '\\') slashes++;
+    if ((dollars - (slashes % 2)) % 2 !== 1) continue;
+    const first = afterContinuations(str, i + 1);
+    if (!' \t\n|'.includes(str[first] ?? '}')) continue;
+    const close = funsubClose(out, str[first] === '|' ? first + 1 : first);
+    if (close === -1) continue;
+    chargeReader(out.length);
+    const gap = str[first] === '|' ? ' ' : str[first];
+    out = `${out.slice(0, i)}(${out.slice(i + 1, first)}${gap}${out.slice(first + 1, close)})${out.slice(close + 1)}`;
+  }
+  return out;
+}
+
+// Words after which bash still reads a reserved word, so a `{` opens a group and a `}` closes one.
+const FUNSUB_KEEPS_START = new Set(['{', 'if', 'then', 'elif', 'else', 'fi', 'while', 'until', 'do', 'done', 'esac', 'time', '!', 'function', ']]']);
+
+// Index of the `}` that ends the function substitution whose command starts at `i`: the first at a command's start that
+// closes no `{` group of its own. -1 when there is none, and bash then runs nothing. A heredoc body in it is read as commands.
+function funsubClose(str, i) {
+  const ctx = { orphans: [], depth: 0, reading: 'bash' };
+  let groups = 0;
+  let atStart = true;
+  while (i < str.length) {
+    spanStep(1);
+    const ch = str[i];
+    if (';&|()\n'.includes(ch)) { atStart = true; i++; continue; }
+    if (ch === ' ' || ch === '\t') { i++; continue; }
+    if (ch === '#') {
+      const newline = str.indexOf('\n', i);
+      if (newline === -1) return -1;
+      spanStep(newline - i);
+      i = newline;
+      continue;
+    }
+    if (ch === '}' && atStart) {
+      if (groups === 0) return i;
+      groups--;
+      i++;
+      continue;
+    }
+    const from = i;
+    while (i < str.length && !' \t\n;&|()'.includes(str[i])) {
+      spanStep(1);
+      const open = dollarParenAt(str, i, 'bash', false);
+      if (open !== -1) { i = readParenClose(str, open + 1, ctx) + 1; continue; }
+      if (str[i] === '$' && str[i + 1] === '{') { i = findBraceClose(str, i + 2, ctx) + 1; continue; }
+      const past = skipQuoted(str, i, ctx);
+      i = past === -1 ? i + 1 : past;
+    }
+    const word = str.slice(from, i);
+    if (atStart && word === '{') groups++;
+    // The word after `function` is a name, and the `{` after it opens the body.
+    atStart = atStart && (FUNSUB_KEEPS_START.has(word) || /(?:^|[\s;&|(){}])function[ \t]+$/.test(str.slice(Math.max(0, from - 40), from)));
+  }
+  return -1;
+}
+
 // Tokens: { kind: 'word'|'op'|'sep', text, quoted: 'none'|'single'|'double', seg }.
 // `op` tokens carry `read` (an input redirect) and `dup` (`>&N`, consumes no
 // target). Nested command strings are collected separately. `unreadable` is
 // `{ code, text }` for the first `$'…'` word of the ANSI-C reading that has
 // no value to check — it never closes, or it does not decode — else null.
 function tokenize(str, reading) {
+  if (FUNSUB_RE.test(str)) {
+    funsubSeen = true;
+    if (funsubs) str = funsubsAsSubstitutions(str);
+  }
   const tokens = [];
   const nested = [];
   // #6584: the text of a substitution is read by the span's shell, bash 5's prefix rule included.
@@ -6953,13 +7031,11 @@ function underGnuEnvDash(read) {
     envDashAfterEnd = false;
   }
 }
-function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS) {
+function readFurther(command) {
   // Each pair is [namedFdBeforeAmp, subscriptJoins]. The loop runs them read as written, then again with
   // dollarRunsBlind once a pass met a run of `$` whose reading a `\$` or an even count changes
   // (dollarRunChoiceSeen); its first line skips a pair whose condition no earlier pass met.
   const passes = [[false, false], [false, true], [true, false], [true, true]];
-  setCommandBudget(budget, separatorBudget);
-  furtherThrew = false;
   budgetHeld = true;
   envSReading = ENV_S_READINGS[0];
   exemption.bashReadOnly = null;
@@ -7023,6 +7099,21 @@ function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudg
     namedFdBeforeAmp = false;
     dollarRunsBlind = false;
     envSReading = ENV_S_READINGS[1];
+  }
+}
+
+// readFurther, then once more with bash 5.3's function substitutions read, as scanBashReadings does (#5518).
+function scanFurtherReading(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS) {
+  setCommandBudget(budget, separatorBudget);
+  furtherThrew = false;
+  funsubSeen = false;
+  const hit = readFurther(command);
+  if (hit !== null || !funsubSeen) return hit;
+  funsubs = true;
+  try {
+    return readFurther(command);
+  } finally {
+    funsubs = false;
   }
 }
 
@@ -10040,7 +10131,7 @@ function normalizeKimiPayload(data) {
 }
 
 // The Bash path's scans of `command`: one pass per reading of ENV_S_READINGS, in
-// its order (#5514), all on the one budget set here for the command, so the
+// its order (#5514), all on the one budget scanBashReadings sets for the command, so the
 // readings together do no more work than one scan may. Returns the block the
 // hook emits (null when none) and whether a scan threw. A read or a launch a pass
 // finds is returned before the next reading runs, so nothing a later reading does
@@ -10054,8 +10145,7 @@ function normalizeKimiPayload(data) {
 // after it still run, and the command gets the crash verdict only when nothing
 // denies it (main). Tests call it in process with a small budget, and can pass the
 // spawn check (`spawnCheck`): no command is known that overflows it alone.
-function scanBashReadings(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS, spawnCheck = scanDebuggerSpawn) {
-  setCommandBudget(budget, separatorBudget);
+function readBashReadings(command, spawnCheck) {
   splitSeen = false;
   splitTooDeep = false;
   let threw = false;
@@ -10093,6 +10183,22 @@ function scanBashReadings(command, budget = MAX_SCAN_CHARACTERS, separatorBudget
     return { block: held, threw };
   } finally {
     envSReading = ENV_S_READINGS[1];
+  }
+}
+
+// readBashReadings, then once more with bash 5.3's function substitutions read when it met one and found nothing (#5518),
+// on what is left of the same budget.
+function scanBashReadings(command, budget = MAX_SCAN_CHARACTERS, separatorBudget = MAX_SCAN_SEPARATORS, spawnCheck = scanDebuggerSpawn) {
+  setCommandBudget(budget, separatorBudget);
+  funsubSeen = false;
+  const plain = readBashReadings(command, spawnCheck);
+  if (plain.block !== null || !funsubSeen) return plain;
+  funsubs = true;
+  try {
+    const again = readBashReadings(command, spawnCheck);
+    return { block: again.block, threw: plain.threw || again.threw };
+  } finally {
+    funsubs = false;
   }
 }
 
