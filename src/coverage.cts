@@ -33,6 +33,7 @@ const { toPosixPath } = coreUtils;
 import { sanitizeForDisplay, PathAcceptance } from './security.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
+import { collectSection, stripFencedCode } from './markdown-sectionizer.cjs';
 
 // ─── Frozen typed-IR surface ────────────────────────────────────────────────
 
@@ -114,6 +115,12 @@ interface ClassifyResult {
   auto_passed: (EntryView & { source: 'automated' })[];
   present: (EntryView & { reason: string })[];
   errors: CoverageError[];
+  /**
+   * #6658: true exactly when the SUMMARY has no `coverage:` key AND its `## Accomplishments`
+   * section has any list item (code and comments excluded) — a deliverable-bearing SUMMARY
+   * whose author never wrote the block. Additive: `mode` and every other field are unchanged.
+   */
+  missing_block: boolean;
 }
 
 // ─── YAML-subset block parser (scoped to the coverage schema) ────────────────
@@ -409,7 +416,7 @@ function entryView(entry: unknown): EntryView {
   return view;
 }
 
-function legacyResult(summaryFile: string, errors: CoverageError[]): ClassifyResult {
+function legacyResult(summaryFile: string, errors: CoverageError[], missingBlock = false): ClassifyResult {
   return {
     mode: MODE.LEGACY,
     summary_file: summaryFile,
@@ -418,13 +425,30 @@ function legacyResult(summaryFile: string, errors: CoverageError[]): ClassifyRes
     auto_passed: [],
     present: [],
     errors,
+    missing_block: missingBlock,
   };
+}
+
+/**
+ * #6658: true when `## Accomplishments` lists at least one item. Fenced code and HTML comments
+ * are ignored (an unclosed comment hides the rest); quoted, 4-space and empty items do not count.
+ */
+function listsAccomplishments(content: string): boolean {
+  const fence = locateFrontmatterFence(content);
+  const body = (fence !== null && fence.closed ? content.slice(fence.closingFenceEnd) : content).replace(/^\uFEFF/, '');
+  // Each chunk after a `<!--` shows only what follows its first `-->`; one linear pass.
+  const [head, ...chunks] = stripFencedCode(body).text.split('<!--');
+  const visible = head + chunks.map((c) => (c.includes('-->') ? c.slice(c.indexOf('-->') + 3) : '')).join('');
+  const section = collectSection(visible, (h) => h.level === 2 && h.text.toLowerCase() === 'accomplishments');
+  return (section?.body.split('\n') ?? []).some(
+    (line) => /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+\S/.test(line) && !/^ {0,3}([-*_])(?:[ \t]*\1){2,}\s*$/.test(line),
+  );
 }
 
 /** Pure classification core — no I/O. Testable in isolation. */
 function classifyContent(content: string, summaryFile: string): ClassifyResult {
   const { found, entries, malformed } = parseCoverage(content);
-  if (!found) return legacyResult(summaryFile, []);
+  if (!found) return legacyResult(summaryFile, [], listsAccomplishments(content));
   if (malformed) {
     // A coverage block is present but unparseable. Fail-safe: fall back to the
     // prose `## Accomplishments` path (the human still gets UAT) and surface the
@@ -461,6 +485,7 @@ function classifyContent(content: string, summaryFile: string): ClassifyResult {
     auto_passed: autoPassed,
     present,
     errors: allErrors,
+    missing_block: false,
   };
 }
 
