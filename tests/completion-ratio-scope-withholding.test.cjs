@@ -998,7 +998,7 @@ describe('J. #7455 — computeProgressPercent composes from per-phase fractions'
           const at = (stored) => computeProgressPercent(1, 2, stored, phases.length, SCOPE.COMPLETE, evidence);
           const percent = at(counter);
           assert.strictEqual(Math.min(99, percent), Math.min(99, at(phases.length)), 'an inflated counter adds nothing');
-          if (counter < phases.length) assert.ok(percent < 100);
+          if (counter < phases.length || evidence.openFractions.length > 0) assert.ok(percent < 100);
           return percent;
         };
         let percent = write();
@@ -1081,6 +1081,11 @@ describe('J. #7455 — computeProgressPercent composes from per-phase fractions'
   test('without a folder or a counted mark the stored counter decides', () => {
     const nothing = { completed: 0, openFractions: [], reopened: 0 };
     assert.strictEqual(computeProgressPercent(0, 0, 2, 3, SCOPE.COMPLETE, nothing), 67);
+  });
+
+  test('an open phase keeps the percent below 100 whatever counter is stored', () => {
+    const scan = { completed: 2, openFractions: [1], reopened: 0 };
+    assert.strictEqual(computeProgressPercent(2, 2, 3, 3, SCOPE.COMPLETE, scan), 99);
   });
 });
 
@@ -1407,6 +1412,15 @@ describe('J. #7455 — commands write the composed percent', () => {
     addDecision(cwd);
     assert.strictEqual(readState(cwd).progress.completed_phases, 1);
   });
+
+  for (const rows of [[['1. a', 'Planned'], ['1-01', 'Complete']], [['1-01', 'Complete'], ['1-02', 'Planned']]]) {
+    test(`plan rows alone do not finish a phase: ${rows[0][0]}, ${rows[1][0]}`, (t) => {
+      const cwd = makeProject(t, { declared: 2 });
+      fs.appendFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), PROGRESS_TABLE(rows));
+      addDecision(cwd);
+      assert.strictEqual(readState(cwd).progress.completed_phases, 0);
+    });
+  }
 
   for (const [value, expected] of [['999%', 100], ['-5%', 0], ['70-80%', 80], ['80.5%', 81]]) {
     test(`a named percent is held to 0-100: ${value}`, (t) => {
