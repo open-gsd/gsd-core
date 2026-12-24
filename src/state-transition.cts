@@ -977,12 +977,22 @@ function applyPreserveAlways(field: string, cls: FieldClassification, ctx: Prese
   ctx.mutated = true;
 }
 
+function carriesOnlyStoredTotal(derived: unknown, curated: unknown): boolean {
+  if (derived === null || typeof derived !== 'object') return false;
+  const rec = derived as Record<string, unknown>;
+  return ['total_phases', 'completed_phases', 'completed_plans'].every((key) => rec[key] === undefined)
+    && toFiniteNumber(rec.total_plans) === toFiniteNumber((curated as Record<string, unknown>).total_plans);
+}
+
 function restoreCuratedProgress(field: string, cls: FieldClassification, ctx: PreservationCtx): void {
   const curated = ctx.snapshot[field];
   if (!curated) return;
   const derived = ctx.postFm[field];
-  const derivedMeasured = scanMeasuredSomething(cls, derived);
   const curatedMeasured = scanMeasuredSomething(cls, curated);
+  // #4314/#7455: with no scan, a derived block that only carries the stored
+  // plan total forward measured nothing.
+  const onlyCarried = ctx.openPhases === undefined && carriesOnlyStoredTotal(derived, curated);
+  const derivedMeasured = !onlyCarried && scanMeasuredSomething(cls, derived);
   // On a resyncing write an UNMEASURED curated block is not worth protecting
   // when the derivation measured something or the caller named a progress
   // field (#3756 / ADR-3473 §8.6). Naming a field does not override a measured

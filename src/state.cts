@@ -4028,7 +4028,9 @@ function buildStateFrontmatter(
               openPhases: diskCountsWithheld
                 ? { completed: 0, openFractions: [], reopened: 0, phaseFolders: folders.length }
                 : evidence,
-              declaredNamed: floorApplies,
+              // With no phase declared by name the Progress table is all that
+              // declares them, so its counts are only raised.
+              declaredNamed: floorApplies && roadmapDeclared.keys !== null,
             };
           })();
           _diskScanCache.set(cwd, cached);
@@ -7647,6 +7649,8 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   }
 
   let totalDiskPlans = 0;
+  let totalDiskSummaries = 0;
+  const syncFolders: { key: string; complete: boolean; reopened: boolean; fraction: number }[] = [];
   let highestIncompletePhase: string | null = null;
   let _highestIncompletePhaseNum: string | null = null;
   let highestIncompletePhaseplanCount = 0;
@@ -7676,6 +7680,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
     const { planCount: plans, summaryCount: summaries } = scanPhasePlans(dirPath);
     if (plans > 0 && currentDirs.has(dir)) currentCounts.push({ plans, open: summaries < plans });
     totalDiskPlans += plans;
+    totalDiskSummaries += summaries;
     // ADR-3180 §7.4 (#3186, #2957 disk-strict): route through the single
     // canonical owner (isPhaseComplete), not scanPhasePlans's own `completed`
     // field ("are all plans summarized?" — a different question). This is the
@@ -7691,6 +7696,13 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
     // written nothing.
     const completion = isPhaseComplete(dirPath, { ctx: resolveProjectContext(dirPath), convention: syncConvention });
     if (completion.value.statusError) throw completion.value.statusError;
+    syncFolders.push({
+      key: phaseKeyFromDir(dir, syncConvention, directoryContext),
+      complete: completion.value.complete,
+      reopened: completion.value.verification.status === verificationMod.VERIFICATION_STATUS.STALE
+        && verificationMod.phaseReportSaysPassed(dirPath, syncConvention),
+      fraction: plans > 0 ? Math.min(1, summaries / plans) : 0,
+    });
 
     // Track the highest phase with incomplete plans (or any plans)
     const phaseMatch = dir.match(new RegExp(`^(${phaseNumberTokenSource(syncConvention)})`, 'i'));
@@ -7792,8 +7804,17 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
       // two scans can leave the bar one write behind the frontmatter.
       const built = buildStateFrontmatter(stripFrontmatter(content), ctx, typeof existingSyncFm.milestone === 'string' ? existingSyncFm.milestone : null, readStoredTotalPhases(existingSyncFm), readStoredCompletedPhases(existingSyncFm), readStoredTotalPlans(existingSyncFm), readStoredCompletedPlans(existingSyncFm), isMilestoneExplicitlyNull(existingSyncFm), true);
       const composed = (built['progress'] as Record<string, unknown> | undefined)?.['percent'];
-      percent = typeof composed === 'number' ? composed
-        : totalDiskPlans === 0 && syncTotalPhases === 0 ? 0 : null;
+      // The bar is composed from this command's own scan where the rebuild
+      // withholds (bracket), saw none of its phase folders, or had nothing to
+      // count and repeats the body line.
+      const own = collectOpenPhases(syncFolders, []);
+      // Only the bracket scan here is narrowed to the milestone, so only there
+      // does a different folder count mean the rebuild missed some.
+      const seen = scannedOpenPhases(ctx.projectRoot)?.phaseFolders ?? 0;
+      const rebuildMissed = syncConvention === 'bracket' ? seen !== syncFolders.length : seen === 0 && syncFolders.length > 0;
+      const nothingToCount = totalDiskPlans === 0 && syncTotalPhases === 0;
+      percent = typeof composed === 'number' && !rebuildMissed && !nothingToCount ? composed
+        : computeProgressPercent(totalDiskSummaries, totalDiskPlans, own.completed, syncTotalPhases, syncScope, own) ?? 0;
     }
   }
 
@@ -8943,7 +8964,7 @@ export = {
   // Test seam (#6785): the declared-phase counter behind progress.total_phases,
   // so the declaring-form property runs over the window text in-process instead
   // of spawning the CLI per generated roadmap.
-  _countRoadmapPhaseHeadings: countRoadmapPhaseHeadings,
+  _countRoadmapPhaseHeadings: (...args: Parameters<typeof countRoadmapPhaseHeadings>) => countRoadmapPhaseHeadings(...args).count,
   // Test seam (#3471 review): the second hand-maintained table beside
   // FIELD_CLASSIFICATION, exposed so a parity test can pin that every
   // `preserve-when-unchanged` row has a label here.
