@@ -775,20 +775,39 @@ function visibleLines(sectionText: string): string[] {
  * for which milestone is active, so document order is the pinned tie-break.
  */
 function selectQuickTasksSection(stateContent: string): Section | null {
-  const candidates = collectSections(stateContent, isQuickTasksHeading);
-  if (candidates.length === 0) return null;
+  const sections = quickTasksSections(stateContent);
+  return sections.find((section) => isQuickTasksTable(parseMarkdownTable(visibleLines(section.body).join('\n')))) ?? sections[0] ?? null;
+}
 
-  const boundedOf = (cand: Section): Section | null =>
-    collectSection(stateContent, (h: HeadingToken) => h.offset === cand.heading.offset);
-
-  const firstBounded = boundedOf(candidates[0]);
-  for (const cand of candidates) {
-    const bounded = boundedOf(cand);
-    if (!bounded) continue;
-    const parsed = parseMarkdownTable(visibleLines(bounded.body).join('\n'));
-    if (parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks') return bounded;
+/**
+ * Every heading-matching section in document order, bounded as above. Headings are looked up with the hidden lines
+ * (`hiddenLineStarts`) blanked at their length, so a commented-out section is none and a commented-out heading ends none.
+ */
+function quickTasksSections(stateContent: string): Section[] {
+  const hidden = hiddenLineStarts(stateContent);
+  let shown = '';
+  for (const { line, start } of splitLinesWithOffsets(stateContent)) {
+    shown += stateContent.slice(shown.length, start) + (hidden.has(start) ? ' '.repeat(line.length) : line);
   }
-  return firstBounded;
+  shown += stateContent.slice(shown.length);
+  return collectSections(shown, isQuickTasksHeading)
+    .map((cand) => collectSection(shown, (h: HeadingToken) => h.offset === cand.heading.offset))
+    .filter((section): section is Section => section !== null)
+    .map((section) => ({ ...section, body: stateContent.slice(section.bodyStart, section.bodyEnd) }));
+}
+
+const isQuickTasksTable = (parsed: Result<MarkdownTable>): boolean =>
+  parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks';
+
+/**
+ * #6389: the rows of every recognized Quick Tasks table, an older milestone's section included: what "this task's row
+ * is already there" is judged on. The sections are the writers' own, so a pipe row in a later section is no row.
+ */
+export function quickTaskRows(stateContent: string): Record<string, string>[] {
+  return quickTasksSections(stateContent).flatMap((section) => {
+    const parsed = parseSplitTable(section.body);
+    return parsed.ok && isQuickTasksTable(parsed) ? parsed.value.rows : [];
+  });
 }
 
 /** A Quick Tasks table read across the gaps in it (`parseSplitTable`). */
@@ -806,14 +825,14 @@ interface SplitTable extends MarkdownTable {
 
 /**
  * #6389: `parseMarkdownTable`, plus the rows a gap cuts off from the table: the ONE answer to "which rows does this
- * Quick Tasks table hold", asked by every reader (`hasQuickTaskRow`, `hasLegacyQuickTaskRow`) and by the append, the
+ * Quick Tasks table hold", asked by `quickTaskRows` (every reader) and by the append, the
  * migration and the prune. The table is the first one outside fenced code and HTML comments (`visibleLines`).
  * `parseMarkdownTable` stops at the first line that does not start with `|`, so a hand-made
  * blank line hides every row below it. A later run of pipe lines belongs to the table when it is outside fenced code
  * and HTML comments, has no delimiter row of its own (that is another table) and holds a line of the header's width (a
  * `|` note does not); its lines of that width are rows. Rows below another table of the same width are that table's.
  */
-export function parseSplitTable(sectionText: string): Result<SplitTable> {
+function parseSplitTable(sectionText: string): Result<SplitTable> {
   const visible = visibleLines(sectionText);
   const parsed = parseMarkdownTable(visible.join('\n'));
   if (!parsed.ok) return parsed;

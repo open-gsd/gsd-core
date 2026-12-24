@@ -8822,9 +8822,9 @@ function cmdStatePruneQuick(
     archived.push(...published.run.archivedSections);
     return published.run.newContent;
   }, ctx, {
-    // Without a phase part only the Quick Tasks table changes, so curated `progress.*` stays, as in
-    // quick-tasks-append (#3356). Asked of the run applied: it can be an interrupted one with a phase part.
-    resync: () => applied.cutoff !== null,
+    // When only Quick Tasks rows moved, curated `progress.*` stays, as in quick-tasks-append (#3356). Asked of the
+    // run applied: it can be an interrupted one whose phase part moved entries.
+    resync: () => archived.some((s) => s.section !== QUICK_ARCHIVE_SECTION),
     atomicWrite: true,
     onWriteFailure: (stateErr) => {
       if (rollback !== null) rollback.restore(stateErr);

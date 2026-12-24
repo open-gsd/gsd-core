@@ -14,9 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isFlagToken } from './command-arg-projection.cjs';
-import { collectSections } from './markdown-sectionizer.cjs';
-import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { parseSplitTable, matchTableSchema } from './markdown-table.cjs';
+import { quickTaskRows } from './markdown-table.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { platformReadBytesSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
@@ -116,16 +114,9 @@ function idPrefixFor(dirName: string, slug: string): { prefix: string; form: IdF
   return null;
 }
 
-// A copy of src/quick-batch.cts's heading rule: that module is frozen for a
-// branch that also edits the quick command and workflow (row 48 of
-// tests/gsd-quick-batch-quick-regression.test.cjs), so the lookup cannot move
-// there in this change. A parity property in tests/quick-resume.test.cjs fails
-// if this copy and hasQuickTaskRow disagree on any generated STATE.md.
-const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
-
 /**
  * `hasQuickTaskRow` (src/quick-batch.cts) for one task directory: the same
- * section and table resolution, and the row must also name `dirName` in its
+ * rows (`quickTaskRows`), and the row must also name `dirName` in its
  * `Directory` cell, as a whole `[0-9a-z-]` run (so `x-fix` never matches
  * `x-fix-login`). Named for the legacy date `#` it was written for, which two
  * same-day tasks share; `quickTaskRowExists` now uses it for every id form,
@@ -134,18 +125,8 @@ const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
  */
 function hasLegacyQuickTaskRow(stateContent: string, datePrefix: string, dirName: string): boolean {
   if (!stateContent) return false;
-  const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
-  for (const section of sections) {
-    const parsed = parseSplitTable(section.body);
-    if (!parsed.ok) continue;
-    const schema = matchTableSchema(parsed.value.columns);
-    if (!schema || schema.id !== 'QuickTasks') continue;
-    for (const row of parsed.value.rows) {
-      if (row['#'] !== datePrefix) continue;
-      if (String(row['Directory'] ?? '').split(/[^0-9a-z-]+/).includes(dirName)) return true;
-    }
-  }
-  return false;
+  return quickTaskRows(stateContent).some((row) => row['#'] === datePrefix
+    && String(row['Directory'] ?? '').split(/[^0-9a-z-]+/).includes(dirName));
 }
 
 /**

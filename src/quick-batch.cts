@@ -37,12 +37,9 @@ import path from 'node:path';
 import { requireSafePath, safeJsonParse, PathAcceptance } from './security.cjs';
 import {
   appendQuickTaskRow,
-  parseSplitTable,
-  matchTableSchema,
+  quickTaskRows,
 } from './markdown-table.cjs';
 import type { Result } from './write-set.cjs';
-import { collectSections } from './markdown-sectionizer.cjs';
-import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { posixNormalize, platformWriteSync, platformReadBytesSync } from './shell-command-projection.cjs';
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
@@ -900,28 +897,16 @@ function loadBatch(ctx: ProjectContext, batchId: string): Result<QuickBatchManif
 
 // ─── Exactly-once STATE.md completion ───────────────────────────────────────────
 
-const QUICK_TASKS_HEADING_RE = /^quick tasks completed\b/i;
-
 /**
  * Idempotency check backing exactly-once STATE completion: does a "Quick
  * Tasks Completed" table row already carry this `quickId` in its `#` column?
- * Mirrors `appendQuickTaskRow`'s own section/table resolution (heading match
- * -> parseSplitTable, rows below a gap included -> matchTableSchema) without modifying it, so the two
- * can never silently diverge on what counts as "the" Quick Tasks table.
+ * `quickTaskRows` and `appendQuickTaskRow` share one section rule
+ * (src/markdown-table.cts), so the two cannot diverge on what counts as a
+ * Quick Tasks table.
  */
 function hasQuickTaskRow(stateContent: string, quickId: string): boolean {
   if (!stateContent) return false;
-  const sections = collectSections(stateContent, (h: HeadingToken) => QUICK_TASKS_HEADING_RE.test(h.text.trim()));
-  for (const section of sections) {
-    const parsed = parseSplitTable(section.body);
-    if (!parsed.ok) continue;
-    const match = matchTableSchema(parsed.value.columns);
-    if (!match || match.id !== 'QuickTasks') continue;
-    for (const row of parsed.value.rows) {
-      if (row['#'] === quickId) return true;
-    }
-  }
-  return false;
+  return quickTaskRows(stateContent).some((row) => row['#'] === quickId);
 }
 
 interface CompleteQuickItemFields {
