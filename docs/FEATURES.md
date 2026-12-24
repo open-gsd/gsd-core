@@ -4139,7 +4139,7 @@ The reason `planning inspect` maps into its own flat schema rather than serializ
 - REQ-SC-04: A missing `ROADMAP.md`, a missing or unreadable `.planning/`, an unwritable target, or any other failure NEVER errors the parent command. A directory that is not a GSD project stays untouched — the publisher will not create `.planning/` in order to publish into it.
 - REQ-SC-05: The skills own the file; readers never write it. It is a derived cache — safe to delete, regenerated at the next boundary. It is git-ignored by default: a new project commits `/state.json` and `/workstreams/*/state.json` in the `.gitignore` at the project planning root, `.planning/` or `.planning/<project>/` under `GSD_PROJECT` (written by `config-new-project`), and the first publish adds `/<prefix>state.json` (one anchored line per planning root, workstreams included) to `.git/info/exclude` as a per-clone fallback. A rule that already hides the file makes the entry alone a no-op; the migration still runs. The exclude entry and the migration below are a no-op when no git repo owns the project (git's work tree root is the project root or below it; for a project nested in an enclosing repo, that repo must track a file under the project), the planning path contains a newline (rejected: gitignore cannot express it), or `commit_docs` resolves to false (set as `commit_docs` or `planning.commit_docs`, or `.planning/` git-ignored — the same tiers as the commit policy); `commit --files` reports an ignored, untracked `state.json` in `skipped_files` instead of failing; no wire-format change. An already-tracked copy is migrated once: the publish runs the idempotent `git --literal-pathspecs rm --cached --ignore-unmatch` over every tracked publish path (the file stays on disk), writes the `/state.json` rule beside each, and stages both; the next `commit` carries them. A `!` rule of the user keeps the copy tracked. `/gsd-health` reports a copy GSD left tracked as advisory `W034` with the command to run once (never applied by `--repair`).
 
-**Composed, never re-derived.** Milestone identity comes from `getMilestoneInfo`; phase rows from `locateRoadmapProgress` (Roadmap Progress Module), the same `## Progress` locator the progress counters use, so `state.json` can never disagree with the rest of GSD about which phases are complete; the recommended action from `classifyProject`. This module introduces no second answer to any question GSD already answers.
+**Composed, never re-derived.** Milestone identity comes from `getMilestoneInfo`; phase rows from `locateRoadmapProgress` (Roadmap Progress Module), which also finds the table for the progress counters; the recommended action from `classifyProject`. This module introduces no second answer to any question GSD already answers. With several `## Progress` tables, `phases[]` lists the rows of all of them, while the counters use one.
 
 The reason the contract does not reuse `planning inspect`'s schema is in [Why the planning read surfaces have separate schemas](explanation/planning-surface-schemas.md#why-the-state-contract-does-not-reuse-planning-inspects-schema).
 
@@ -4261,8 +4261,9 @@ the floor. A duplicate flag, a negative-number value (`--plans -1`), and a
 documented free-text tail (`init quick <description>`) are deliberately
 left alone — none of them are the defect this closes, and forbidding them
 would just break working call sites for no gain. (The shared parser leaves
-`--plans -1` alone; `state planned-phase` and `state begin-phase` refuse it
-themselves, #7116.)
+`--plans -1` and a repeated `--plans` alone; `state planned-phase` and
+`state begin-phase` refuse both, and any value that is not one whole number,
+#7116, #7011.)
 
 **Half two — `--pick` on an absent field answered `''` at exit 0, exactly
 like a present-but-empty one (#3365).** `--pick <field>` extracted one field
