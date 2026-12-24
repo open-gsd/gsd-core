@@ -8599,6 +8599,30 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       });
     }
 
+    const versionsTable = ['| Version | Status |', '|---|---|', '| v1.0 | Shipped |', ''];
+    for (const command of ['roadmap update-plan-progress 3', 'phase complete 3']) {
+      test(`${command} writes the Phase and Status table below a versions table, with no fence`, () => {
+        const after = write(underProgress(false, versionsTable, realTable), command);
+        assert.ok(after.includes(versionsTable.join('\n')));
+        assert.match(after, COMPLETED);
+        assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: true });
+      });
+
+      // Controls: a header spelled otherwise is not the phase table, and a Plans table is found below another table.
+      test(`${command} leaves a table headed phase and status as it was`, () => {
+        const table = ['| phase | status |', '|---|---|', '| 3. P3 | Planned |', ''];
+        assert.ok(write(underProgress(false, table), command).includes(table.join('\n')));
+      });
+
+      test(`${command} writes the Plans table below a versions table`, () => {
+        const plans = ['| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', '| 3. P3 | 0/1 | Planned | - |', ''];
+        const after = write(underProgress(false, versionsTable, plans), command);
+        assert.ok(after.includes(versionsTable.join('\n')));
+        assert.match(after, COMPLETED);
+        assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: true });
+      });
+    }
+
     test('update-plan-progress writes the real row when the fenced row names another phase', () => {
       const roadmap = underProgress(true, fenced(statusOnly('| 9. Ex | Complete |')), realTable);
       assert.match(write(roadmap, 'roadmap update-plan-progress 3'), COMPLETED);
