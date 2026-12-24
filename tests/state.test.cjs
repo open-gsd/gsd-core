@@ -25275,6 +25275,7 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
   test('a new percent computed without a phases directory reaches the body line', (t) => {
     const cwd = seed(t, { phases: false, body: ['**Total Plans in Phase:** 5', 'Progress: 61%'] });
     run(cwd, RECORD_SESSION);
+    assert.notStrictEqual(progressOf(cwd).percent, 61, 'the case needs a new percent');
     const line = progressLineOf(cwd);
     assert.ok(line.endsWith(` ${progressOf(cwd).percent}%`), line);
   });
