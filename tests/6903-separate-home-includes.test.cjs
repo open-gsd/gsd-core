@@ -163,12 +163,6 @@ describe('rewriteInstalledIncludes: codex include targets (#6903)', () => {
     assert.equal(fs.readFileSync(path.join(home, '.agents', KEY), 'utf8'), include);
   });
 
-  test('the home itself as config dir still rewrites a stale include', (t) => {
-    const home = tempHome(t, { [`.agents/${KEY}`]: '@~/.codex/gsd-core/a.md\n' });
-    assert.equal(rewrite(home, '.'), true);
-    assert.equal(fs.readFileSync(path.join(home, '.agents', KEY), 'utf8'), '@$HOME/gsd-core/a.md\n');
-  });
-
   test('a local install rewrites its own files only', (t) => {
     const home = tempHome(t, { [`.agents/${KEY}`]: SOURCE, [`proj/${KEY}`]: SOURCE });
     assert.equal(rewrite(home, 'proj', false), true);

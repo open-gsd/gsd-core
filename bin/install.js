@@ -11481,8 +11481,10 @@ function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, instal
       const rewritten = rewriteContent.replace(
         /@(~|\$HOME)\/\.(?:claude|codex)\/gsd-core\//g,
         (match, home, offset, text) => {
-          // The config dir lies below the matched default payload, and this include already names it.
-          if (customPrefix?.startsWith(match.slice(1)) && text.startsWith(`@${customPrefix}`, offset)) return match;
+          // The config dir is the matched default payload or lies below it, and this include already names it.
+          // When it is that payload, only `gsd-core/gsd-core/` tells a rewritten include from a stale one.
+          const own = `@${customPrefix}` === match ? `${match}gsd-core/` : `@${customPrefix}`;
+          if (own.startsWith(match) && text.startsWith(own, offset)) return match;
           return `@${customPrefix ?? `${home}/.codex/`}gsd-core/`;
         },
       );
