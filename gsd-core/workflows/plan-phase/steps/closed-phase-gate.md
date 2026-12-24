@@ -2,7 +2,7 @@
 
 The init JSON includes `phase_status` — one of `Pending | Planned | In Progress | Executed | Complete | Needs Review`. `Complete` means the phase has all summaries AND a `VERIFICATION.md` with `status: passed`. Replanning a closed phase silently rewrites plan docs that no longer match the shipped code, so the workflow must hard-stop here unless the operator explicitly overrides.
 
-Parse `phase_status` from the init JSON, then:
+Parse `phase_status` from the init JSON, write the init JSON's `phase_number`, `phase_name` and `verification_path` over the `{…}` placeholders, then:
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -14,6 +14,19 @@ FORCE_REPLAN=false
 if [[ "$GSD_ARGS" =~ (^|[[:space:]])--force([[:space:]]|$) ]]; then
   FORCE_REPLAN=true
 fi
+# Names and paths come from the roadmap: read them as literal text.
+IFS= read -rd '' phase_number <<'GSD_PHASE_END' || true
+{phase_number}
+GSD_PHASE_END
+phase_number=${phase_number%$'\n'}
+IFS= read -rd '' phase_name <<'GSD_PHASE_NAME_END' || true
+{phase_name}
+GSD_PHASE_NAME_END
+phase_name=${phase_name%$'\n'}
+IFS= read -rd '' verification_path <<'GSD_VERIFICATION_PATH_END' || true
+{verification_path}
+GSD_VERIFICATION_PATH_END
+verification_path=${verification_path%$'\n'}
 
 if [ "${phase_status}" = "Complete" ]; then
   if [[ "$GSD_ARGS" =~ (^|[[:space:]])--reviews([[:space:]]|$) ]]; then

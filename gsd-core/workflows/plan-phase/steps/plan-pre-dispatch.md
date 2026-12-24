@@ -60,7 +60,7 @@ Wait for each result before the next hook. A step is advisory: on error record a
 
 ## Gates
 
-For each remaining active entry where `kind == "gate"`, in array order. ⚠ **Validate `check` before shell use** (third-party manifest input; `loop-hook-dispatch.md` § `gate`): replace every `.` in `check.query` with `-`, check that normalized value against `^[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)*$` in-context, and write the dot-normalized query wherever `${hook.check.query}` appears below. Serialize `check.predicate` to compact one-line JSON and pass it as a **single argv element** through the quoted heredoc below — never re-quote it into a shell string, where an apostrophe would close the literal. A malformed check is routed per `onError` in step 1, never run.
+For each remaining active entry where `kind == "gate"`, in array order. ⚠ **Validate `check` before shell use** (third-party manifest input; `loop-hook-dispatch.md` § `gate`): replace every `.` in `check.query` with `-`, check that normalized value against `^[a-z][a-z0-9]*(-[a-z0-9]+)*( [a-z][a-z0-9]*(-[a-z0-9]+)*)*$` in-context, and write the dot-normalized query wherever `${hook.check.query}` appears below. Serialize `check.predicate` to compact one-line JSON and pass it as a **single argv element** through the quoted heredoc below — never re-quote it into a shell string, where an apostrophe would close the literal. A malformed check is routed per `onError` in step 1, never run. `{phase_req_ids}` is the init JSON value (`TBD` when empty). `gsd_run` comes from the launcher line in the phase-value block: run that line first in the same Bash call whenever `gsd_run` is not defined.
 
 ```bash
 # named-query gate (the validated query may be several words; splitting it is intended):
@@ -69,6 +69,14 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+IFS= read -rd '' PHASE_DIR <<'GSD_PHASE_DIR_END' || true
+<PHASE_DIR from the phase-value block above>
+GSD_PHASE_DIR_END
+PHASE_DIR=${PHASE_DIR%$'\n'}
+IFS= read -rd '' PHASE_REQ_IDS <<'GSD_REQ_IDS_END' || true
+{phase_req_ids}
+GSD_REQ_IDS_END
+PHASE_REQ_IDS=${PHASE_REQ_IDS%$'\n'}
 # shellcheck disable=SC2086
 GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_DIR}" "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
@@ -83,6 +91,14 @@ IFS= read -rd '' PHASE_NUMBER <<'GSD_PHASE_END' || true
 {phase_number}
 GSD_PHASE_END
 PHASE_NUMBER=${PHASE_NUMBER%$'\n'}
+IFS= read -rd '' PHASE_DIR <<'GSD_PHASE_DIR_END' || true
+<PHASE_DIR from the phase-value block above>
+GSD_PHASE_DIR_END
+PHASE_DIR=${PHASE_DIR%$'\n'}
+IFS= read -rd '' PHASE_REQ_IDS <<'GSD_REQ_IDS_END' || true
+{phase_req_ids}
+GSD_REQ_IDS_END
+PHASE_REQ_IDS=${PHASE_REQ_IDS%$'\n'}
 IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
 <hook.check.predicate as compact one-line JSON>
 GSD_PREDICATE_END

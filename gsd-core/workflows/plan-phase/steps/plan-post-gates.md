@@ -1,6 +1,6 @@
 # plan:post gate dispatch (plan-phase step 13e)
 
-This file is Read, not textually substituted: wherever a snippet below shows `$ARGUMENTS`, write the parent command's original argument string there (#4772).
+This file is Read, not textually substituted: wherever a snippet below shows `$ARGUMENTS`, write the parent command's original argument string there (#4772). `{phase_dir}` and `{phase_req_ids}` are the init JSON values (`TBD` for empty requirement ids). `gsd_run` comes from the launcher line that opens the first fence: run that line first in the same Bash call whenever `gsd_run` is not defined.
 
 ⚠ **Validate `check` before shell use** (third-party manifest input; wherever `${hook.check.query}` appears, write the dot-normalized query, each `.` as `-`, and validate and pass that same value) — `loop-hook-dispatch.md` § `gate`. Serialize `check.predicate` to compact one-line JSON and pass it through the quoted heredoc below, never re-quoted into a shell string.
 
@@ -14,6 +14,14 @@ $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+IFS= read -rd '' PHASE_DIR <<'GSD_PHASE_DIR_END' || true
+{phase_dir}
+GSD_PHASE_DIR_END
+PHASE_DIR=${PHASE_DIR%$'\n'}
+IFS= read -rd '' PHASE_REQ_IDS <<'GSD_REQ_IDS_END' || true
+{phase_req_ids}
+GSD_REQ_IDS_END
+PHASE_REQ_IDS=${PHASE_REQ_IDS%$'\n'}
 # shellcheck disable=SC2086
 GATE_RESULT=$(gsd_run check ${hook.check.query} "${PHASE_DIR}" "${PHASE_REQ_IDS}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}) && CHECK_EXIT=0 || CHECK_EXIT=$?
 ```
@@ -28,6 +36,14 @@ IFS= read -rd '' PHASE_NUMBER <<'GSD_PHASE_END' || true
 {phase_number}
 GSD_PHASE_END
 PHASE_NUMBER=${PHASE_NUMBER%$'\n'}
+IFS= read -rd '' PHASE_DIR <<'GSD_PHASE_DIR_END' || true
+{phase_dir}
+GSD_PHASE_DIR_END
+PHASE_DIR=${PHASE_DIR%$'\n'}
+IFS= read -rd '' PHASE_REQ_IDS <<'GSD_REQ_IDS_END' || true
+{phase_req_ids}
+GSD_REQ_IDS_END
+PHASE_REQ_IDS=${PHASE_REQ_IDS%$'\n'}
 IFS= read -rd '' PREDICATE_JSON <<'GSD_PREDICATE_END' || true
 <hook.check.predicate as compact one-line JSON>
 GSD_PREDICATE_END

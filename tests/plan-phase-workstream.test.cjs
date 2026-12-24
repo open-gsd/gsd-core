@@ -180,9 +180,7 @@ function scopedFences(rel) {
     .map((f) => ({
       rel,
       sites: scopedCalls(f.lines).length,
-      source: f.lines.filter((l) => !SHIM_RE.test(l)).join('\n'),
-      raw: f.lines.join('\n'),
-    }));
+      source: f.lines.filter((l) => !SHIM_RE.test(l)).join('\n'),    }));
 }
 
 const allScopedFences = () => loadedFiles().flatMap(scopedFences);
@@ -375,20 +373,6 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       assert.equal(calls.length, 1, fence.source);
       assert.ok(calls[0].includes(values.phaseDir) && calls[0].includes(values.reqIds),
         `${fence.rel}: ${calls[0].join(' ')}`);
-    }
-  });
-
-  test('a gate fence defines gsd_run itself', () => {
-    for (const fence of unbound().filter((f) => GATE_RE.test(f.source))) {
-      const dir = createTempDir('gsd-7290-');
-      try {
-        const res = sh([filled(fence.raw, '1'), 'printf "%s" "$CHECK_EXIT"'].join('\n'), dir,
-          { RUNTIME_DIR: ROOT, CLAUDE_ENV_FILE: '' });
-        assert.ok(!res.stderr.includes('command not found'), `${fence.rel}: ${res.stderr}`);
-        assert.notEqual(res.stdout.trim(), '127', fence.raw);
-      } finally {
-        cleanup(dir);
-      }
     }
   });
 

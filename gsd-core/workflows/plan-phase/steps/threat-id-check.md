@@ -44,7 +44,7 @@ if [[ "${THREAT_ID_ISSUES:-}" != '[]' ]]; then
 fi
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "docs($PHASE): create phase plan" --files \
+gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs($PHASE): create phase plan" --files \
   "${PLANNING_ROOT}"/phases/"$PHASE"-*/"$PHASE"-*-PLAN.md "${PLANNING_ROOT}/ROADMAP.md"
 ```
 

@@ -203,9 +203,14 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    If the scan reports collisions, return the structured issues to the planner to revise the
    affected uncommitted entries from this batch with distinct IDs, then scan again. Allow at
    most two revisions. If collisions remain or the scan fails, report the result and stop
-   before committing the entry.
+   before committing the entry. Wherever the snippet shows `$ARGUMENTS`, write the parent command's original argument string there (#4772).
 ```bash
-gsd_run query commit "docs(${PADDED_PHASE}): plan ${plan_id} (chunked)" --files "${PHASE_DIR}/${plan_id}-PLAN.md"
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs(${PADDED_PHASE}): plan ${plan_id} (chunked)" --files "${PHASE_DIR}/${plan_id}-PLAN.md"
 ```
 
 8. **Recovery:** any entry that did not reach `marker_received` (missing file in step 6, or

@@ -84,8 +84,9 @@ carried over between them) and sets `GSD_WS`:
   (flat mode, backward compatible). It is always re-assigned, so a stale value never leaks in.
 - Every `gsd_run query agent-skills <agent>` and `gsd_run query init.*` call in those
   workflows forwards it as the single token `${GSD_WS:+--ws=${GSD_WS##* }}`, and in
-  `plan-phase` so does every other phase-scoped call: the probes, the gates, the plan counts
-  and the planning record. The explicit
+  `plan-phase.md` and the files under `plan-phase/` so does every other phase-scoped call: the
+  probes, the gates, the plan counts, the planning record and the commits (under a
+  `git.branching_strategy`, a commit takes the branch name from the roadmap it reads). The explicit
   flag has the highest priority above, so the workstream a command was started for wins over
   the session pointer and the shared marker. The single-token form is required because zsh
   does not word-split an unquoted `$GSD_WS`.
@@ -98,8 +99,9 @@ carried over between them) and sets `GSD_WS`:
 
 Two tests fail CI on a new call that omits the flag. `tests/agent-skills.test.cjs` scans the
 `agent-skills`, `init.*` and phase-writing calls in all of `gsd-core/workflows/`.
-`tests/plan-phase-workstream.test.cjs` scans every `gsd_run` call and every `/gsd:` suggestion
-of `plan-phase.md` and the files it loads, with an exemption list that states each reason.
+`tests/plan-phase-workstream.test.cjs` scans every `gsd_run` call and every command suggestion
+of `plan-phase.md` and the files it loads, with an exemption list that states each reason, and
+every `gsd_run` call of the references `plan-phase.md` names, listing those without the flag.
 
 This ensures workstream scope chains automatically through the workflow:
 `new-milestone → discuss-phase → plan-phase → execute-phase → transition`
