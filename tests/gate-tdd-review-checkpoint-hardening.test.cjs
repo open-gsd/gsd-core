@@ -216,7 +216,8 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     { name: '(control) a made-up SUMMARY commit hash fails without a record (#7115)', dir: () => squashed('feat: squashed', RG, { hash: () => 'f'.repeat(40) }), expect: NONE },
     { name: '(control) a table outside the TDD Audit section is no record', dir: () => squashed(`## TDD Audit\n\n## Other\n\n| \`a1b2c3d\` ${RED} | \`e4f5a6b\` ${GREEN} |`), expect: NONE },
     { name: '(control) a record in a commit that did not touch the phase directory is not read', dir: () => squashed(audit([[RED, GREEN]]), RG, { touchPhase: false }), expect: NONE },
-    { name: '(control) a record without a RED fails', dir: () => squashed(audit([[null, GREEN]])), expect: { ...FAIL, missing: ['RED'] } },
+    { name: '(control) a record without a RED fails', dir: () => squashed(audit([[null, GREEN]])), expect: { ...FAIL, missing: ['RED'], green: true } },
+    { name: '(control) a live RED with a record-only GREEN misses the GREEN', dir: () => { const d = squashed(audit([[null, GREEN]])); commit(d, 'later.txt', RED); return d; }, expect: { ...FAIL, missing: ['GREEN'], reason: undefined, green: false } },
     { name: '(control) a recorded GREEN before its RED fails', dir: () => squashed(audit([[null, GREEN], [RED, null]])), expect: EARLY },
     { name: '(control) a recorded GREEN listed before its RED beside another test fails', dir: () => squashed(audit([['test: misc', GREEN], [RED, null]])), expect: EARLY },
     { name: "(control) a recorded GREEN beside another plan's test, listed before its RED, fails", dir: () => squashed(audit([['test(01-02): red', GREEN], [RED, null]])), expect: EARLY },
@@ -230,7 +231,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
     test(name, () => {
       const r = run(dir());
       const [row] = r.payload.rows;
-      for (const key of ['status', 'reason', 'missing']) if (key in expect) assert.deepEqual(row[key], expect[key]);
+      for (const key of ['status', 'reason', 'missing', 'green']) if (key in expect) assert.deepEqual(row[key], expect[key]);
       assert.equal(r.payload.violations, expect.violations);
       for (const key of ['block', 'outcome']) if (key in expect) assert.equal(r[key], expect[key]);
     });

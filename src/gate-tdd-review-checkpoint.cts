@@ -196,7 +196,7 @@ function unreadableReview(phase: string, tddPlans: number, unreadable: Unreadabl
 }
 
 /**
- * The recorded evidence of one plan (#5354): `red` when the table has its `test(...)`, and the plans (itself or a
+ * The recorded evidence of one plan (#5354): `green` when the table lists any `feat` or `fix`, and the plans (itself or a
  * dependent, #4867) whose GREEN the table lists after it: in the RED's row or a later one. `early` means a RED and
  * a GREEN are recorded but no GREEN follows the RED.
  */
@@ -370,7 +370,7 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     // for a missing commit keeps the exact shape it always had (`missing` already says why).
     const early = !fromRecord && (record?.early ?? false);
     const status = passed || fromRecord ? TDD_ROW_STATUS.PASS : TDD_ROW_STATUS.FAIL;
-    const stillMissing = fromRecord || early ? [] : missing.filter((m) => (m === 'RED' ? !anyRed : !record?.green));
+    const stillMissing = fromRecord || early ? [] : missing.filter((m) => (m === 'RED' ? !anyRed : anyRed || !record?.green));
     const reason = status === TDD_ROW_STATUS.FAIL && stillMissing.length === 0 ? TDD_ROW_REASON.GREEN_BEFORE_RED : undefined;
     const recordSuppliers = recordPass ? record.greenBy : liveAfterRecord;
     const suppliers = fromRecord ? (recordSuppliers.includes(planId) ? [] : recordSuppliers) : greenFrom;

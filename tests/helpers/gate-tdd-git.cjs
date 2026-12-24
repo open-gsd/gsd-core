@@ -65,7 +65,9 @@ function skipWithoutBirthTime() {
   const dir = createTempDir('gate-5354-birth-');
   const born = fs.statSync(dir).birthtimeMs;
   cleanup(dir);
-  return born > 0 ? false : platformSkip('no file creation time on this file system');
+  // Announced under its own title: the default one names bash-block tests.
+  return born > 0 ? false : platformSkip('no file creation time on this file system', (reason) =>
+    require('node:test').test(`TDD Audit creation-time tests skipped on this host: ${reason}`, { skip: reason }, () => {}));
 }
 
 module.exports = { skipWithoutBirthTime, git, commitDated, w, commit, plan, tddProject, writeTddPlan, PHASE, SUMMARY };
