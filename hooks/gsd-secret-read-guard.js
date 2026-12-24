@@ -778,6 +778,52 @@ function namesSecretOperand(tok) {
   return named(tok) || tok.split(/\s+/).some((w) => w.includes('\\') && named(w));
 }
 
+// #7173: a leading `/…/`, `s/…/` or `print if /…/` in a sed or `perl -e` script is a regex, not a path. It is set
+// aside only when the whole command is that one sed or perl command (LONE_SCRIPT_COMMAND_RE): no separator, pipe,
+// assignment or group, no redirect but `2>/dev/null`, `>&N`, `<&N` and `>&-`, no `$` or backtick outside single
+// quotes, no braces. Each run of characters is matched whole (the lookahead), so a long command cannot backtrack.
+const LONE_SCRIPT_COMMAND_RE = /^\s*(?:[\w.-]*\/)*(?:sed|perl)(?:[ \t]+(?:2>[ \t]*\/dev\/null|[0-9]?[<>]&[0-9-]|(?:'[^']*'|"[^"\\$`]*(?:\\.[^"\\$`]*)*"|\\.|[^\s'"\\$`;&|<>(){}#]+(?![^\s'"\\$`;&|<>(){}#]))+))*\s*$/;
+const SCRIPT_PATTERN_RE = /^(s|print if )?\/(?:\\.|[^\\/\n'"`$@{};&|<>])*\//;
+const SUBSTITUTE_REST_RE = /^[\w-]*\/[gimpsxIM0-9]*$/; // a one-word replacement; flags without `e` or `w`
+function withoutScriptPattern(base, text) {
+  if (!/\s/.test(text)) return text;
+  const match = SCRIPT_PATTERN_RE.exec(text);
+  if (match === null) return text;
+  const [pattern, lead] = match;
+  const rest = text.slice(pattern.length);
+  const closed = lead === 's' ? SUBSTITUTE_REST_RE.test(rest) : rest === '' || (!lead && base === 'sed' && /^[dp]$/.test(rest));
+  return closed ? `${lead || ''}//${rest}` : text;
+}
+// A file operand perl's two-argument `open` does not take as a plain name: it trims blanks and reads a leading
+// `+<`, `<`, `>` or `|` or a trailing `|` as a mode.
+const PERL_OPEN_RE = /^[\s+<>|]|\|\s*$/;
+
+// The switches that neither add script text nor run code; the second of each pair takes the script after it.
+const SED_SWITCHES = [/^-(?:[nrEszu]+|i[A-Za-z0-9._]*)$/, /^-[nrEszu]*e$/];
+const PERL_SWITCHES = [/^-(?:[nplw0as]+|[nplw0as]*i[A-Za-z0-9._]*|I[A-Za-z0-9._/-]+)$/, /^-[nplw0as]*[eE]$/];
+// The index of the one script of a sed or perl command whose switches are all listed, else -1.
+function scriptIndex(base, operands) {
+  if (base !== 'sed' && base !== 'perl') return -1;
+  const [plain, takesScript] = base === 'sed' ? SED_SWITCHES : PERL_SWITCHES;
+  // The script is the first word that is not a switch, or BSD sed's `-i ''`.
+  const k = operands.findIndex(({ text }, i) => !text.startsWith('-')
+    && !(base === 'sed' && text === '' && i > 0 && operands[i - 1].text === '-i'));
+  let scripts = 0;
+  for (let i = 0; i < operands.length; i++) {
+    const { text } = operands[i];
+    if (i === k) continue;
+    if (!text.startsWith('-')) {
+      if (base === 'perl' && PERL_OPEN_RE.test(text)) return -1;
+    } else if (takesScript.test(text)) {
+      if (i !== k - 1) return -1;
+      scripts++;
+    } else if (!plain.test(text)) {
+      return -1;
+    }
+  }
+  return base === 'sed' || scripts === 1 ? k : -1; // without -e, perl takes the word for a file
+}
+
 // ---------------------------------------------------------------------------
 // Grep glob analysis
 // ---------------------------------------------------------------------------
@@ -7514,6 +7560,7 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     }
   }
 
+  const lone = depth === 0 && LONE_SCRIPT_COMMAND_RE.test(command);
   heredocBodiesBySegMap.set(bySeg, heredocsBySeg);
   const heads = segmentHeads(bySeg, maxSeg);
   assignedLiterals = withAssignedLiterals(assignedLiterals, heads);
@@ -7708,6 +7755,7 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     if (NON_READING_COMMANDS.has(base)) continue;
 
     const nameOnly = nameOnlyOperandIndices(base, operands);
+    const script = lone ? scriptIndex(base, operands) : -1;
     // #6650: an assigned `$x` withdraws the carve-out above, but its value in the pattern slot is still a pattern.
     // Asked only when the command assigns a name: nothing else reads it, and every segment would build a set.
     let patterns = NO_PATTERNS;
@@ -7718,7 +7766,8 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     for (let k = 0; k < operands.length; k++) {
       if (nameOnly.has(k)) continue;
       assignedRefs = patterns.has(k) ? 'none' : wordRefs(operands[k]);
-      const named = operandSecretMatch(operands[k].text);
+      const word = k === script ? withoutScriptPattern(base, operands[k].text) : operands[k].text;
+      const named = operandSecretMatch(word);
       if (named !== null) return secretRead(named[0] !== '@' && curlOperandOpensSecret(base, operands, k) ? curlOpened : named);
       if (curlOperandOpensSecret(base, operands, k)) return secretRead(curlOpened);
     }
