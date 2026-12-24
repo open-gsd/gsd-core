@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/__main__.py b/src/unifi_scanner/__main__.py
+index ada03d8..8c8462d 100644
+--- a/src/unifi_scanner/__main__.py
++++ b/src/unifi_scanner/__main__.py
+@@ -203,7 +203,7 @@ def run_report_job() -> None:
+                 settings=config,
+                 site=site,
+             )
+-            log_entries = collector.collect(since_timestamp=since_timestamp)
++            log_entries = collector.collect()
+             log.info("logs_collected", count=len(log_entries))
+ 
+             # Handle empty result (no new events since last run)
