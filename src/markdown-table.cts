@@ -61,6 +61,9 @@ export const TABLE_SCHEMAS: Record<string, CanonicalTableVariant[]> = {
       columns: ['#', 'Description', 'Date', 'Commit', 'Status', 'Directory'],
     },
   ],
+  TddAudit: [
+    { label: 'default', columns: ['Test commit', 'Impl commit', 'gate-status'] },
+  ],
   Security: [
     { label: 'trust-boundaries', columns: ['Boundary', 'Description', 'Data Crossing'] },
     {

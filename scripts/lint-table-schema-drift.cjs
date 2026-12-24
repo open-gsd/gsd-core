@@ -29,6 +29,7 @@ const SCHEMA_SOURCE_FILES = {
   RoadmapProgress: path.join('gsd-core', 'templates', 'roadmap.md'),
   RequirementsTraceability: path.join('gsd-core', 'templates', 'requirements.md'),
   QuickTasks: path.join('gsd-core', 'workflows', 'quick.md'),
+  TddAudit: path.join('gsd-core', 'workflows', 'ship.md'),
   Security: path.join('gsd-core', 'templates', 'SECURITY.md'),
 };
 

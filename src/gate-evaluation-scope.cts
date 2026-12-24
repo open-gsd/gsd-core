@@ -31,17 +31,20 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execGit as execGitSeam } from './shell-command-projection.cjs';
+import { execGit as execGitSeam, toPosixPath } from './shell-command-projection.cjs';
 import type { SpawnResultOutput } from './shell-command-projection.cjs';
 import { gateVerdict, gateUnreadable, gateUsageFailure, isGateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
+import { collectSections } from './markdown-sectionizer.cjs';
+import { findTableWithColumns, TABLE_SCHEMAS } from './markdown-table.cjs';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
-import { readPlanScanEvidence, statEvidence } from './gate-evidence.cjs';
+import { readPlanScanEvidence, statEvidence, evidenceFound } from './gate-evidence.cjs';
+import type { Observed } from './gate-evidence.cjs';
 import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -416,6 +419,8 @@ function stdoutOrThrow(result: SpawnResultOutput, args: readonly string[]): stri
   if (result.timedOut) throw new ScopeUnreadable('git-timeout');
   if (result.exitCode === 127) throw new ScopeUnreadable('git-unavailable');
   if (result.exitCode !== 0) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}`, result.exitCode);
+  // A child that exits 0 can still have overflowed the output buffer (ENOBUFS): the output is cut.
+  if (result.error) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}`);
   return result.stdout;
 }
 
@@ -472,34 +477,229 @@ function isAncestor(git: Git, sha: string, of: string): boolean {
 }
 
 /**
+ * The repos the commits of the project live in, in the order they are asked. A single-repo project is
+ * `projectRoot` itself (the exact argv, no hardening). A `planning.sub_repos` workspace (#5867) is the
+ * workspace root, when it is a repo itself, then each sub-repo. Throws `ScopeUnreadable` when the config or a
+ * sub-repo path is bad.
+ */
+function commitGits(ctx: ProjectContext, runner: GitRunner): Git[] {
+  const projectDir = ctx.projectRoot;
+  const names = readSubRepoNames(ctx);
+  if (names.length === 0) return [makeGit(projectDir, runner)];
+  let rootGit: Git | null = null;
+  try {
+    const rootTop = topLevelOf(projectDir, runner, SUB_REPO_GIT_HARDENING);
+    if (realDir(rootTop) === realDir(projectDir)) rootGit = makeGit(projectDir, runner, SUB_REPO_GIT_HARDENING);
+  } catch (error) {
+    if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
+  }
+  return [
+    ...(rootGit === null ? [] : [rootGit]),
+    ...names.map((name) => makeGit(containedSubRepoDir(ctx, name), runner, SUB_REPO_GIT_HARDENING)),
+  ];
+}
+
+/** `planSubjectPattern` under the project's configured code, compiled; null for an unusable plan id. */
+function planSubjectMatcher(ctx: ProjectContext, planId: string): RegExp | null {
+  const pattern = planSubjectPattern(planId, configuredProjectCode(ctx));
+  return pattern === null ? null : new RegExp(pattern);
+}
+
+/** The `<type>` of a `<type>(<scope>):` commit subject, or undefined. */
+export function subjectKind(subject: string): string | undefined {
+  return /^([a-z]+)\(/.exec(subject)?.[1];
+}
+
+/** One `## TDD Audit` table entry of a plan. */
+export interface RecordedCommit {
+  planId: string;
+  kind: string;
+}
+
+/** The Test and Impl columns of the `## TDD Audit` table, named by the registry the ship.md header is pinned to; each cell is `` `sha` subject`` or `—`. */
+const [AUDIT_TEST_COLUMN, AUDIT_IMPL_COLUMN] = TABLE_SCHEMAS.TddAudit[0].columns;
+
+/** Why `recordedPlanCommits` did not read an audit input; callers and tests compare codes, and `auditSkipDetail` renders one. */
+export const AUDIT_SKIP_REASON = Object.freeze({
+  NO_BIRTH_TIME: 'NO_BIRTH_TIME',
+  UNREAD_AUDIT_TABLE: 'UNREAD_AUDIT_TABLE',
+  UNREAD_AUDIT_CELL: 'UNREAD_AUDIT_CELL',
+  NO_PLAN_SUBJECT: 'NO_PLAN_SUBJECT',
+  SHALLOW_HISTORY: 'SHALLOW_HISTORY',
+  RECORD_OLDER_THAN_PLAN_FILES: 'RECORD_OLDER_THAN_PLAN_FILES',
+  RECORD_OUTSIDE_PLAN_HISTORY: 'RECORD_OUTSIDE_PLAN_HISTORY',
+  OTHER_RECORDS_UNCHECKED: 'OTHER_RECORDS_UNCHECKED',
+});
+export interface AuditSkip { reason: (typeof AUDIT_SKIP_REASON)[keyof typeof AUDIT_SKIP_REASON]; planId?: string }
+
+const AUDIT_SKIP_DETAIL: Record<AuditSkip['reason'], (skip: AuditSkip) => string> = {
+  NO_BIRTH_TIME: () => 'no plan file creation time for the fallback',
+  UNREAD_AUDIT_TABLE: () => `a TDD Audit section has no readable table with the ${AUDIT_TEST_COLUMN} and ${AUDIT_IMPL_COLUMN} columns`,
+  UNREAD_AUDIT_CELL: () => 'a TDD Audit cell is not a `sha` subject pair',
+  NO_PLAN_SUBJECT: (skip) => `plan id ${skip.planId} matches no commit subject`,
+  SHALLOW_HISTORY: () => 'the clone is shallow, so older history is missing',
+  RECORD_OLDER_THAN_PLAN_FILES: () => 'a TDD Audit record is older than the plan files, so it is not counted',
+  RECORD_OUTSIDE_PLAN_HISTORY: () => 'a TDD Audit record is in a commit outside the history of the plan files',
+  OTHER_RECORDS_UNCHECKED: () => 'git could not search the other commit messages for a TDD Audit record',
+};
+
+export const auditSkipDetail = (skip: AuditSkip): string => AUDIT_SKIP_DETAIL[skip.reason](skip);
+
+/** The audit logs read full messages of many commits, past `execGit`'s 1 MiB default buffer. */
+const AUDIT_LOG_MAX_BUFFER = 64 * 1024 * 1024;
+
+/** The subject of a `` `sha` subject`` cell, or null for an empty one (`—`). */
+const auditCellSubject = (cell: string | undefined): string | null => {
+  const id = /^`[0-9a-f]{4,64}`\s/.exec(cell ?? '');
+  return id === null ? null : (cell as string).slice(id[0].length).trimStart() || null;
+};
+
+/**
+ * The table entries of one commit message, in table order. A subject matches its plan as a live one does.
+ * `unreadSections` counts the `## TDD Audit` sections without a readable table of both columns (other headers, a
+ * row of the wrong cell count), `unreadCells` the filled cells that are not `—` and do not parse: their entries are
+ * not in the result.
+ */
+export function auditEntries(message: string, patterns: readonly { planId: string; anchored: RegExp }[]): { entries: RecordedCommit[]; unreadSections: number; unreadCells: number } {
+  const entries: RecordedCommit[] = [];
+  let unreadSections = 0;
+  let unreadCells = 0;
+  for (const section of collectSections(message, () => true)) {
+    if (section.heading.level !== 2 || section.heading.text !== 'TDD Audit') continue;
+    const table = findTableWithColumns(section.body, [AUDIT_TEST_COLUMN, AUDIT_IMPL_COLUMN]);
+    if (table === null) unreadSections += 1;
+    for (const row of table?.rows ?? []) {
+      for (const cell of [row[AUDIT_TEST_COLUMN], row[AUDIT_IMPL_COLUMN]]) {
+        if (cell && cell !== '—' && auditCellSubject(cell) === null) unreadCells += 1;
+      }
+      // Test before Impl: the entry order is the order the gate reads RED and GREEN in.
+      for (const subject of [auditCellSubject(row[AUDIT_TEST_COLUMN]), auditCellSubject(row[AUDIT_IMPL_COLUMN])]) {
+        const kind = subject === null ? undefined : subjectKind(subject);
+        const plan = subject === null ? undefined : patterns.find((p) => p.anchored.test(subject));
+        if (kind && plan) entries.push({ planId: plan.planId, kind });
+      }
+    }
+  }
+  return { entries, unreadSections, unreadCells };
+}
+
+/**
+ * The commits the ship step recorded in the `## TDD Audit` table (ship.md steps 8-9), so a squash merge keeps them
+ * (#5354): the entries of the plans in `planIds`, oldest commit first, over every repo of `commitGits`, each with the
+ * `carrier` commit whose message holds it. In a repo that tracks any of `planFiles`, only messages of commits in
+ * their history count, followed through exact moves (an archived or migrated phase), so a same-named phase
+ * elsewhere, or an earlier milestone with reset phase numbers, earns nothing. A repo that tracks none of them reads
+ * only messages not older than the commit that added them in another repo of the workspace, or, when no repo tracks
+ * them (`commit_docs` false), than the oldest plan file on disk, and none when the file system gives no creation
+ * time. That time bound cannot tell workstreams apart: a newer record of the same plan id also counts.
+ * `unreadable` when git could not answer, which is not "no record". `skipped` names each input that was dropped
+ * (`AUDIT_SKIP_REASON`), so the caller can say the record was not read in full.
+ */
+export function recordedPlanCommits(
+  ctx: ProjectContext, planIds: readonly string[], planFiles: readonly string[], execGit?: GitRunner,
+): Observed<{ entries: (RecordedCommit & { carrier: string })[]; skipped: AuditSkip[] }> {
+  requireProjectContext(ctx, 'recordedPlanCommits');
+  const skipped: AuditSkip[] = [];
+  const skip = (reason: AuditSkip['reason']): void => { if (!skipped.some((s) => s.reason === reason)) skipped.push({ reason }); };
+  const patterns = planIds.flatMap((planId) => {
+    const anchored = planSubjectMatcher(ctx, planId);
+    if (anchored === null) skipped.push({ reason: AUDIT_SKIP_REASON.NO_PLAN_SUBJECT, planId });
+    return anchored === null ? [] : [{ planId, anchored }];
+  });
+  // `%x1e` opens a record, so the `--name-status` lines of a followed log stay with their commit.
+  const format = '--format=%x1e%H%x1f%ct%x1f%B%x1f';
+  const grep = ['--fixed-strings', '--grep=## TDD Audit'];
+  // Git reads history by path, so a file that exists but cannot be stat'ed is still asked about.
+  const present = planFiles.map((file) => ({ file, stat: statEvidence(file) })).filter(({ stat }) => stat.kind !== 'none');
+  const files = present.map(({ file }) => toPosixPath(path.relative(ctx.projectRoot, file)));
+  const births = present.map(({ stat }) => (stat.kind === 'found' ? Math.floor(stat.value.birthtimeMs / 1000) : 0));
+  const born = births.length > 0 && births.every((b) => b > 0) ? Math.min(...births) : 0;
+  type Message = [string, { time: number; message: string }];
+  // One map over every repo, so the sort below orders the commits of all of them.
+  const commits = new Map<string, Message[1]>();
+  const run: typeof execGitSeam = execGit ?? execGitSeam;
+  const runner: GitRunner = (args, opts) => run(args, { ...opts, maxBuffer: AUDIT_LOG_MAX_BUFFER });
+  const read = (git: Git, args: string[]): Message[] => {
+    const records: Message[] = [];
+    for (const record of git(['log', NO_SHOW_SIGNATURE, format, ...args]).split('\x1e').slice(1)) {
+      const [sha, time, message, status = ''] = record.split('\x1f');
+      records.push([sha, { time: Number(time), message }]);
+      // The commit that added or copied this file starts its history: an older one belongs to another file.
+      if (/^[AC]\d*\t/.test(status.trimStart())) break;
+    }
+    // git lists newest first, so each list is read backwards to keep commit order between equal times.
+    return records.reverse();
+  };
+  const holdsPlan = (records: readonly Message[]): boolean => records.some(([, c]) => auditEntries(c.message, patterns).entries.length > 0);
+  const keep = (records: readonly Message[]): void => { for (const [sha, commit] of records) commits.set(sha, commit); };
+  // Only explains a row with no record: a failure here is a note, never the loss of the entries already read.
+  const noteDropped = (git: Git, args: string[], reason: AuditSkip['reason']): void => {
+    try {
+      if (holdsPlan(read(git, [...grep, ...args, 'HEAD']))) skip(reason);
+    } catch (error) {
+      if (!(error instanceof ScopeUnreadable)) throw error;
+      skip(AUDIT_SKIP_REASON.OTHER_RECORDS_UNCHECKED);
+    }
+  };
+  try {
+    const untracked: Git[] = [];
+    const added: number[] = [];
+    for (const git of commitGits(ctx, runner)) {
+      // A repo with no commit holds no record; `git log HEAD` there exits 128.
+      if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', 'HEAD']) === null) continue;
+      // A shallow boundary shows every file as added, so the walk stops there.
+      if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') skip(AUDIT_SKIP_REASON.SHALLOW_HISTORY);
+      // `--follow` takes one path; `-M100%` follows an exact move, never a merely similar file.
+      const history: Message[] = [];
+      for (const file of files) {
+        const records = read(git, ['--follow', '-M100%', '--name-status', 'HEAD', '--', file]);
+        if (records.length > 0) added.push(records[0][1].time);
+        history.push(...records);
+      }
+      if (history.length === 0) {
+        untracked.push(git);
+        continue;
+      }
+      keep(history);
+      if (!holdsPlan(history)) noteDropped(git, [], AUDIT_SKIP_REASON.RECORD_OUTSIDE_PLAN_HISTORY);
+    }
+    // No plan file has history here: the record is in a commit made after the plan files first existed, as the
+    // repo that tracks them says, else as the disk does. With neither, nothing proves that, so nothing is read.
+    const since = added.length > 0 ? Math.min(...added) : born;
+    for (const git of untracked) {
+      if (since <= 0) {
+        skip(AUDIT_SKIP_REASON.NO_BIRTH_TIME);
+        continue;
+      }
+      const records = read(git, [...grep, `--since=${since} +0000`, 'HEAD']);
+      keep(records);
+      if (!holdsPlan(records)) noteDropped(git, [`--until=${since - 1} +0000`], AUDIT_SKIP_REASON.RECORD_OLDER_THAN_PLAN_FILES);
+    }
+    const recorded: (RecordedCommit & { carrier: string })[] = [];
+    for (const [carrier, { message }] of [...commits].sort((a, b) => a[1].time - b[1].time)) {
+      const table = auditEntries(message, patterns);
+      recorded.push(...table.entries.map((entry) => ({ ...entry, carrier })));
+      if (table.unreadSections > 0) skip(AUDIT_SKIP_REASON.UNREAD_AUDIT_TABLE);
+      if (table.unreadCells > 0) skip(AUDIT_SKIP_REASON.UNREAD_AUDIT_CELL);
+    }
+    return evidenceFound({ entries: recorded, skipped });
+  } catch (error) {
+    if (error instanceof ScopeUnreadable) return { kind: 'unreadable', reason: error.reason };
+    throw error;
+  }
+}
+
+/**
  * Whether commit `sha` is an ancestor of commit `of` (#5275): ancestry, never log position or commit
  * date, so a history merged from worktree branches is judged by what it descends from. `null` means
  * git could not answer (missing, hung, a bad object): the caller must not read that as "no".
  */
 export function commitIsAncestor(ctx: ProjectContext, sha: string, of: string, execGit?: GitRunner): boolean | null {
   requireProjectContext(ctx, 'commitIsAncestor');
-  const projectDir = ctx.projectRoot;
   if (!isSafeRefArgument(sha) || !isSafeRefArgument(of)) return null;
   const runner = execGit ?? execGitSeam;
   try {
-    const names = readSubRepoNames(ctx);
-    if (names.length === 0) return isAncestor(makeGit(ctx.projectRoot, runner), sha, of);
-    // #5867: the commits of a `planning.sub_repos` workspace live in the sub-repos (and the
-    // workspace root, when it is a repo itself). A repo that does not hold the commit cannot answer
-    // (exit 128 -> unanswered). The first repo that holds both commits is authoritative (a clone's
-    // answer is the same).
-    let rootGit: Git | null = null;
-    try {
-      const rootTop = topLevelOf(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
-      if (realDir(rootTop) === realDir(projectDir)) rootGit = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
-    } catch (error) {
-      if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
-    }
-    const gits: Git[] = [
-      ...(rootGit === null ? [] : [rootGit]),
-      ...names.map((name) => makeGit(containedSubRepoDir(ctx, name), runner, SUB_REPO_GIT_HARDENING)),
-    ];
-    for (const git of gits) {
+    for (const git of commitGits(ctx, runner)) {
       try {
         return isAncestor(git, sha, of);
       } catch (error) {

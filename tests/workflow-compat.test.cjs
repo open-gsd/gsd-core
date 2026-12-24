@@ -185,6 +185,10 @@ describe('feat-41: ship.md TDD Audit gate-status extraction', () => {
       'ship.md must explain that a 100%-missing table is noise and should be skipped (#2431)');
   });
 
+  test('#5354: a branch with plan test commits keeps the section, the record tdd.review-checkpoint reads', () => {
+    assert.match(workflow, /and no subject starts with `test\(<phase>-<plan>\):`, skip this section/);
+  });
+
   test('#2431: step 9 (aggregate trailer) is also gated on real values existing', () => {
     // The aggregate gate-status trailer is the companion to the TDD Audit
     // section; both must be skipped together when no real gate-status exists.

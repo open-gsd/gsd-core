@@ -343,13 +343,16 @@ Records are separated by `\x1e`; the fields inside each are `\x1f`-separated —
 
 Pair commits by their conventional-commit type (the `type:` prefix of the subject):
 
-- A `test:` commit is the RED row. Pair it with the next following **implementation** commit — a `feat:` or `fix:` — as its **Impl commit** (the GREEN step), skipping over any intervening `refactor:`, `docs:`, or `chore:` commits so they are never mistaken for the GREEN step.
+- A `test:` commit is the RED row. Its **Impl commit** (the GREEN step) is a following **implementation** commit — a `feat:` or `fix:` — skipping over any intervening `refactor:`, `docs:`, or `chore:` commits.
+- Pair `test(<plan>):` with the next implementation commit of that plan. Finish all same-plan pairs first. A test still without one takes the next commit of a dependent: one that lists it in `depends_on`, directly or through a chain. A `test:` with no scope takes only an unscoped commit.
+- Pair a `test:` commit only with an implementation commit that descends from it (`git merge-base --is-ancestor <test sha> <impl sha>` succeeds). An implementation commit can supply its own plan and each plan it depends on, directly or through a chain. When it descends from no test commit of such a plan, list its row above the first test row of that plan, also when the row holds its own test.
+- A dependent's commit fills the Impl cell of every row that still waits for it, also when it already fills its own row. Every other implementation commit fills one row. Keep all other rows in the commit order of their first commit: `tdd.review-checkpoint` counts a GREEN only in the RED's row or a later one.
 - A `refactor:`, `docs:`, or `chore:` commit that is not consumed as an Impl pairing is a standalone row with Impl commit `—`.
-- A `feat:`/`fix:` commit with no preceding unpaired `test:` is a standalone row.
+- A `feat:`/`fix:` commit that no `test:` row took is a standalone row.
 
 Surface each commit's `gate-status:` value, normalized to exactly one of `skill`, `fallback`, `exempt`, or `missing` — never the raw trailer text. A commit whose trailer is absent, whose value is none of the first three, or which carries more than one `gate-status:` trailer (ambiguous) is counted as **missing** and still listed. This section is informational; it never blocks the ship.
 
-**Self-suppress when every commit is missing (#2431):** the execute pipeline only writes `gate-status:` trailers when TDD mode is active. If every commit in the scan normalizes to `missing`, skip this section and the aggregate trailer (step 9) entirely — a 100%-missing table is pure noise. Only emit when at least one commit carries a real value (`skill`, `fallback`, or `exempt`).
+**Self-suppress when every commit is missing (#2431):** the execute pipeline only writes `gate-status:` trailers when TDD mode is active. If every commit in the scan normalizes to `missing` and no subject starts with `test(<phase>-<plan>):`, skip this section — a 100%-missing table is pure noise. Otherwise emit it: `tdd.review-checkpoint` reads it after a squash merge (#5354).
 
 Harden every table cell against injection, not just subjects: escape `|` as `\|` and strip `\r`/`\n` from both commit subjects and the rendered `gate-status` value. Prefer NUL (`-z` / `%x00`) record separation, and reject any record whose fields contain the `\x1f`/`\x1e` delimiters, so an adversarial commit message cannot corrupt record or field boundaries.
 
@@ -358,16 +361,16 @@ Harden every table cell against injection, not just subjects: escape `|` as `\|`
 
 | Test commit | Impl commit | gate-status |
 |---|---|---|
-| `a1b2c3d` test: failing parser test | `e4f5g6h` feat: implement parser | skill |
-| `i7j8k9l` test: failing export test | `m0n1o2p` feat: implement export | fallback |
-| `q3r4s5t` refactor: extract helper | — | exempt |
+| `a1b2c3d` test(03-01): failing parser test | `e4f5a6b` feat(03-01): implement parser | skill |
+| `c7d8e9f` test(03-02): failing export test | `0a1b2c3` feat(03-02): implement export | fallback |
+| `d4e5f6a` refactor(03-02): extract helper | — | exempt |
 
 Aggregate: 2 skill, 1 fallback, 1 exempt — 0 missing.
 ```
 
 This `## TDD Audit` section is the final body section — it renders after the configured `pr_body_sections`, immediately before the aggregate trailer — so the frozen core sections and the append-only configured sections both keep their existing order.
 
-**9. Aggregate gate-status trailer (final line)** (only when step 8 was emitted — i.e., at least one real `gate-status` value exists):
+**9. Aggregate gate-status trailer (final line)** (only when at least one real `gate-status` value exists):
 
 After every other section — including any configured `pr_body_sections` — emit the audit aggregate as a single Git trailer on the **final line** of the PR body, preceded by a blank line so it parses as a valid trailer:
 
@@ -375,7 +378,7 @@ After every other section — including any configured `pr_body_sections` — em
 gate-status: skill=2, fallback=1, exempt=1, missing=0
 ```
 
-Use the exact key order `skill=`, `fallback=`, `exempt=`, `missing=` so downstream tooling parses it stably. Keeping it last means a GitHub squash-merge that defaults its commit message to the PR description carries the aggregate into `${BASE_BRANCH}`, preserving the audit footprint in `git log` after the PR branch is deleted. (Best-effort: it depends on the repo's squash-message default; the in-body `## TDD Audit` section is the source of truth regardless.)
+Use the exact key order `skill=`, `fallback=`, `exempt=`, `missing=` so downstream tooling parses it stably. Keeping it last means a GitHub squash-merge that defaults its commit message to the PR description carries the aggregate into `${BASE_BRANCH}`, preserving the audit footprint in `git log` after the PR branch is deleted. (Best-effort: the squash commit carries the trailer and the `## TDD Audit` section only when its message is the PR description. `tdd.review-checkpoint` reads commit messages only, so another squash message loses the record.)
 </step>
 
 <step name="create_pr">
@@ -396,7 +399,7 @@ gh pr create \
 
 If `--draft` flag was passed: add `--draft`.
 
-Report: "PR #{number} created: {url}"
+Report: "PR #{number} created: {url}". When the body has a `## TDD Audit` section, add: "Squash-merge with the PR description as the commit message, or `tdd.review-checkpoint` loses this record."
 </step>
 
 <step name="optional_review">
