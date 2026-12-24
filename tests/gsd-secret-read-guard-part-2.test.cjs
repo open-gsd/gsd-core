@@ -982,13 +982,6 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     // Each is allowed on `next` too. A change that closes one updates the
     // header's list with it. Plain strings, not R``: `${` would interpolate.
     const shapes = [
-      ": <<${x#'}'}\n${x#'}'}\ncat .env\n",
-      "if((' $(cat .env >&2) '));then :;fi",
-      "{((' $(cat .env >&2) '));}",
-      "echo $[ \\[ ' $(cat .env >&2) ' ]",
-      "echo $[ \\] ' $(cat .env >&2) ' ]",
-      "(( \\( ' $(cat .env >&2) ' ))",
-      "(( \\) ' $(cat .env >&2) ' ))",
       "zsh -c $'{cat .env}'",
       "\r#;cat $'\\''; cat .env #'",
     ];
@@ -1021,6 +1014,85 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
     test('denied since #5513: a `<<` with no tag before the `)` of a `$( )`', () => {
       const cmd = '$(E<<\n)\ncat .env';
       assertBlocked(runHook(bash(cmd)), cmd);
+    });
+  });
+
+  describe('arithmetic, `$[${]`, dash\'s `"${x"…}"` and a quoted `}` in a heredoc tag (#6132)', () => {
+    // Each read the file in a real shell: bash 5.2 for the first three groups, dash for the last.
+    const blocks = [
+      // Arithmetic text is expanded as "…" is, so a `'` hides no substitution in it.
+      "if((' $(cat .env >&2) '));then :;fi",
+      "while((' $(cat .env >&2) '));do break;done",
+      "!((' $(cat .env >&2) '))",
+      "{((' $(cat .env >&2) '));}",
+      "if((' `cat .env >&2` '));then :;fi",
+      "if(\\\n(' $(cat .env >&2) '));then :;fi",
+      "echo $'\\''; if((' $(cat .env >&2) '));then :;fi",
+      "echo $[ \\[ ' $(cat .env >&2) ' ]",
+      "echo $[ \\] ' $(cat .env >&2) ' ]",
+      "echo $[ \\[ ' `cat .env >&2` ' ]",
+      "echo $\\\n[ \\[ ' $(cat .env >&2) ' ]",
+      "(( \\( ' $(cat .env >&2) ' ))",
+      "(( \\) ' $(cat .env >&2) ' ))",
+      // bash ends `$[` at its `]`, whatever `${` is open inside.
+      ': $[${]\ncat .env',
+      ': $[${]\ncat .env\n: }',
+      ': $[ 1 + ${ ]\ncat .env',
+      ': $[${x]\ncat .env',
+      // A quoted or escaped `}` in the `${…}` of a heredoc tag.
+      ": <<${x#'}'}\n${x#'}'}\ncat .env\n",
+      ': <<${x#"}"}\n${x#"}"}\ncat .env\n',
+      ": <<-${x#'}'}\n\t${x#'}'}\ncat .env\n",
+      ": <<A${x#'}'}\nA${x#'}'}\ncat .env\n",
+      ": <<${x:-${y#'}'}}\n${x:-${y#'}'}}\ncat .env\n",
+      // dash takes the character after the name as the operator, a `"` included.
+      'echo x"${x"+}"|cat .env',
+      'echo "${x"}"|cat .env',
+      'echo "${x"a b}"|cat .env',
+      'echo "${x"+${y}}"|cat .env',
+      'echo "${"+}"|cat .env',
+      'echo "${1"+}"|cat .env',
+      'echo "${@"+}"|cat .env',
+      'echo "${x"+}b"|cat .env',
+      'echo "${x"+}"&cat .env',
+      'echo "${x"+}"|echo "${x"+}"|cat .env',
+      '(echo "${x"+}");cat .env',
+    ];
+    for (const cmd of blocks) {
+      test(`blocks ${JSON.stringify(cmd)}`, () => {
+        assert.equal(checkBashCommand(cmd)?.code, 'secret-read');
+      });
+    }
+
+    const allows = [
+      "((echo ' $(cat .env) '); echo y)", // two subshells, where the quote is one
+      "(( x = 1 )); echo '$(cat .env)'",
+      "echo $[1+2] '$(cat .env)'",
+      "echo 'if(( $(cat .env) ))' '$[ $(cat .env) ]'",
+      "git commit -m \"$(cat <<'EOF'\nif((' $(cat .env) ')); $[ ' $(cat .env) ' ]\nEOF\n)\"",
+      'echo $[${a[0]} + ${#a[@]}]; ls',
+      "(( ' $(cat README.md) ' ))",
+      'echo "${x}" "${#x}" "${x:-"a b"}" | cat README.md',
+      "cat <<${x#'}'}\n.env\n${x#'}'}\nls",
+    ];
+    for (const cmd of allows) {
+      test(`allows ${JSON.stringify(cmd)}`, () => {
+        assert.equal(checkBashCommand(cmd), null);
+      });
+    }
+
+    test('a debugger spawn in arithmetic is seen too', () => {
+      const cmd = "if((' $(claude --agent gsd-debugger -p x) '));then :;fi";
+      assertBlocked(runHook(bash(cmd)), cmd, { code: 'debugger-cli-spawn', tool: 'Bash' });
+    });
+
+    test('many openers cost time linear in the command', () => {
+      const { workSpent } = require(HOOK_PATH);
+      for (const text of ['$[ ', "((' ", '"${x" ', '<<${x ']) {
+        const { scan } = (checkBashCommand(`: ${text.repeat(500)}`), workSpent());
+        const { scan: twice } = (checkBashCommand(`: ${text.repeat(1000)}`), workSpent());
+        assert.ok(twice <= scan * 2.5, `${text}: ${scan} then ${twice}`);
+      }
     });
   });
 
