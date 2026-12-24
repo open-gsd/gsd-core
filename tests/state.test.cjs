@@ -1048,7 +1048,7 @@ stopped_at: Plan 2 of Phase 3
     // recognized (reader-side legacy vocabulary, ADR-2207 removed the writers).
     const statusTests = [
       { input: 'In progress', expected: 'executing' },
-      { input: 'Ready to execute', expected: 'executing' },
+      { input: 'Ready to execute', expected: 'planned' },
       { input: 'Paused', expected: 'paused' },
       { input: 'Paused at Plan 3', expected: 'Paused at Plan 3' },
       { input: 'Ready to plan', expected: 'planning' },
@@ -2200,7 +2200,7 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
     assert.ok(updated.includes('**Current Plan:** 2'), 'Current Plan should be updated to 2');
-    assert.ok(updated.includes('**Status:** Ready to execute'), 'Status should be Ready to execute');
+    assert.ok(updated.includes('**Status:** In progress'), 'Status should be In progress');
     assert.ok(
       updated.includes(`**Last Activity:** ${PINNED_DATE}`),
       `Last Activity should be the pinned date ${PINNED_DATE}`,
@@ -2297,7 +2297,7 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
     assert.ok(updated.includes('Plan: 3 of 5 in current phase'),
       'should preserve compound format with updated plan number');
-    assert.ok(updated.includes('Status: Ready to execute'),
+    assert.ok(updated.includes('Status: In progress'),
       'Status should be updated');
   });
 
@@ -8040,7 +8040,7 @@ describe('state sync command', () => {
   });
 
   test('drifted STATE.md + correct filesystem: after sync, fields match disk', () => {
-    // STATE says phase 1 with 0 plans, but disk has phase 2 with 3 plans
+    // STATE says phase 1 with 0 plans; disk has 1 plan for phase 1 and 3 for phase 2
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
       `# Project State\n\n**Status:** Planning\n**Current Phase:** 1\n**Total Plans in Phase:** 0\n**Current Plan:** 0\n**Progress:** 0%\n`
@@ -8064,8 +8064,8 @@ describe('state sync command', () => {
     assert.ok(output.synced, 'Should report synced');
 
     const stateAfter = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    // Total plans in current phase (phase 2 since it's highest with incomplete plans) should be 3
-    assert.ok(stateAfter.match(/Total Plans in Phase.*3/), 'Total Plans should match disk (3)');
+    // #7205: the named phase 1 answers, although phase 2 is the incomplete one
+    assert.match(stateAfter, /^\*\*Total Plans in Phase:\*\* 1$/m, 'Total Plans should match phase 1 on disk (1)');
   });
 
   test('run sync twice is idempotent', () => {
@@ -8141,6 +8141,168 @@ describe('state sync command', () => {
 
     const after = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
     assert.strictEqual(after, content, '--verify must not write, regardless of what a real sync would change');
+  });
+});
+
+// #7205: Total Plans in Phase is the plan count of the phase STATE.md names as current.
+describe('#7205: state sync counts the current phase\'s plans', () => {
+  let tmpDir;
+
+  beforeEach(() => { tmpDir = createFixture(); });
+  afterEach(() => { cleanup(tmpDir); });
+
+  const statePath = () => path.join(tmpDir, '.planning', 'STATE.md');
+
+  // dirs: [name, plans, summaries = plans]
+  function writeProject({ fm = [], body, recorded = 99, dirs, heading = true }) {
+    const phasesDir = path.join(tmpDir, '.planning', 'phases');
+    cleanup(phasesDir);
+    for (const [name, plans, summaries = plans] of dirs) {
+      const dir = path.join(phasesDir, name);
+      fs.mkdirSync(dir, { recursive: true });
+      for (let i = 1; i <= plans; i++) {
+        fs.writeFileSync(path.join(dir, `01-0${i}-PLAN.md`), '# Plan\n');
+        if (i <= summaries) fs.writeFileSync(path.join(dir, `01-0${i}-SUMMARY.md`), '# Summary\n');
+      }
+    }
+    fs.writeFileSync(statePath(), [
+      ...(fm.length ? ['---', ...fm, '---', ''] : []),
+      '# Project State', '', ...(heading ? ['## Current Position', ''] : []), ...body,
+      'Current Plan: 1', `Total Plans in Phase: ${recorded}`, '',
+    ].join('\n'));
+  }
+
+  function sync(args = ['state', 'sync'], env = {}) {
+    const result = runGsdTools(args, tmpDir, env);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    return JSON.parse(result.output);
+  }
+
+  function syncedTotal(env) {
+    sync(undefined, env);
+    return Number(/^Total Plans in Phase: (\d+)/m.exec(fs.readFileSync(statePath(), 'utf-8'))[1]);
+  }
+
+  const ALPHA_BETA = [['01-alpha', 1], ['02-beta', 3]];
+
+  test('all complete: --verify proposes no change to a correct current-phase count', () => {
+    writeProject({ fm: ["current_phase: '02'"], body: ['Phase: 02 (Beta)'], recorded: 3, dirs: ALPHA_BETA });
+    const output = sync(['state', 'sync', '--verify']);
+    assert.deepStrictEqual(output.changes.filter((c) => c.startsWith('Total Plans in Phase')), []);
+    assert.strictEqual(syncedTotal(), 3);
+  });
+
+  test('current phase complete and another incomplete: the current phase wins', () => {
+    writeProject({ body: ['Phase: 01 (Alpha)'], dirs: [['01-alpha', 1], ['02-beta', 3, 1]] });
+    assert.strictEqual(syncedTotal(), 1);
+  });
+
+  test('current phase incomplete: its own count', () => {
+    writeProject({ body: ['Phase: 02 (Beta)'], dirs: [['01-alpha', 1], ['02-beta', 3, 2]] });
+    assert.strictEqual(syncedTotal(), 3);
+  });
+
+  test('current phase and a later one both incomplete: the current phase wins', () => {
+    writeProject({ body: ['Phase: 01 (Alpha)'], dirs: [['01-alpha', 2, 1], ['02-beta', 3, 1]] });
+    assert.strictEqual(syncedTotal(), 2);
+  });
+
+  // The emphasis strip must not eat the `_` of a custom id.
+  for (const [label, ids, current, dirs] of [
+    ['CORE_API', ['AUTH', 'CORE_API'], 'CORE_API', [['01-login', 1], ['CORE_API-x', 3]]],
+    ['A_B beside AB', ['AB', 'A_B'], 'A_B', [['AB-x', 1], ['A_B-y', 3]]],
+  ]) {
+    test(`custom id with an underscore: ${label}`, () => {
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_naming: 'custom' }));
+      fs.writeFileSync(
+        path.join(tmpDir, '.planning', 'ROADMAP.md'),
+        `# Roadmap\n\n${ids.map((id) => `### Phase ${id}: T\n**Goal:** g\n`).join('\n')}`,
+      );
+      writeProject({ body: [`Phase: ${current}`], dirs });
+      assert.strictEqual(syncedTotal(), 3);
+    });
+  }
+
+  for (const [label, position, dirs] of [
+    ['decimal 7.2', { fm: ["current_phase: '7.2'"], body: [] }, [['07.1-a', 1], ['07.2-b', 3]]],
+    ['unpadded 2', { body: ['Phase: 2'] }, ALPHA_BETA],
+    ['over-padded decimal 010.1', { body: ['Phase: 010.1'] }, [['10.1-a', 3], ['100-other', 5, 0]]],
+    ['decorated Current Phase field', { body: ['Current Phase: 2 of 5 (Beta)'] }, ALPHA_BETA],
+    ['bold Current Phase value', { body: ['Current Phase: **2** of 5'] }, ALPHA_BETA],
+    ['project-code directory names', { body: ['Phase: 02'] }, [['CK-01-alpha', 1], ['CK-02-beta', 3]]],
+    // sync regenerates current_phase from the body, so the count must follow the body too
+    ['body over stale frontmatter', { fm: ["current_phase: '01'"], body: ['Phase: 02'] }, ALPHA_BETA],
+    ['frontmatter only', { fm: ["current_phase: '02'"], body: [] }, ALPHA_BETA],
+    ['folder slug that starts with digits', { body: ['Phase: 02'] }, [['01-alpha', 1], ['02-24-7-autonomy', 3]]],
+  ]) {
+    test(`resolves the current phase directory: ${label}`, () => {
+      writeProject({ ...position, dirs });
+      assert.strictEqual(syncedTotal(), 3);
+    });
+  }
+
+  // One folder answers for the phase: its only incomplete one, else the first.
+  for (const [label, dirs, expected] of [
+    ['the incomplete one, listed before a complete one', [['02-beta', 3, 1], ['02-old', 5]], 3],
+    ['the incomplete one, listed after a complete one', [['02-aaa', 5], ['02-beta', 3, 1]], 3],
+    ['both complete: the first', [['02-aaa', 5], ['02-beta', 3]], 5],
+    ['both incomplete: the first', [['02-aaa', 5, 0], ['02-beta', 3, 1]], 5],
+    ['an empty folder does not answer', [['02-aaa', 0], ['02-beta', 3]], 3],
+  ]) {
+    test(`two folders for the current phase, ${label}`, () => {
+      writeProject({ body: ['Phase: 02'], dirs });
+      assert.strictEqual(syncedTotal(), expected);
+    });
+  }
+
+  test('body without a Current Position heading over stale frontmatter: one sync settles', () => {
+    writeProject({ fm: ["current_phase: '01'"], body: ['Phase: 02'], heading: false, dirs: ALPHA_BETA });
+    // Pinned clock: last_updated is the one line that would differ between two runs.
+    const pinned = { GSD_TEST_MODE: '1', GSD_NOW_MS: '1700000000000' };
+    assert.strictEqual(syncedTotal(pinned), 3);
+    const first = fs.readFileSync(statePath(), 'utf-8');
+    assert.match(first, /^current_phase: ['"]?02['"]?$/m);
+    sync(undefined, pinned);
+    assert.strictEqual(fs.readFileSync(statePath(), 'utf-8'), first);
+  });
+
+  test('resolves the current phase directory under the bracket convention', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ phase_id_convention: 'bracket' }));
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'ROADMAP.md'),
+      '# Roadmap\n\n## [GSD.02] v2.0\n\n### [GSD.02] 01: Setup\n**Goal:** a\n\n### [GSD.02] 05: Real work\n**Goal:** b\n',
+    );
+    writeProject({ fm: ['milestone: v2.0'], body: ['Phase: 05'], dirs: [['GSD.02-01-setup', 1], ['GSD.02-05-real', 3]] });
+    assert.strictEqual(syncedTotal(), 3);
+  });
+
+  for (const [label, body] of [['no current phase named', []], ['no directory for the current phase', ['Phase: 09']]]) {
+    test(`${label}: the disk scan answers as before`, () => {
+      writeProject({ body, dirs: ALPHA_BETA });
+      assert.strictEqual(syncedTotal(), 1);
+    });
+  }
+
+  for (const [plans, expected] of [[0, 1], [1, 1], [2, 2]]) {
+    test(`current phase directory with ${plans} plan(s) gives ${expected}`, () => {
+      writeProject({ body: ['Phase: 02'], dirs: [['01-alpha', 1], ['02-beta', plans]] });
+      assert.strictEqual(syncedTotal(), expected);
+    });
+  }
+
+  test('property: padded, unpadded and suffixed ids of one phase give one count', () => {
+    fc.assert(fc.property(
+      fc.integer({ min: 1, max: 99 }),
+      fc.option(fc.integer({ min: 1, max: 9 }), { nil: null }),
+      fc.integer({ min: 1, max: 4 }),
+      fc.constantFrom((id) => id, (id) => `0${id}`, (id) => `${id} of 120`, (id) => `${id} (Current)`),
+      (major, sub, plans, spell) => {
+        const id = sub === null ? String(major) : `${major}.${sub}`;
+        const dir = `${String(major).padStart(2, '0')}${sub === null ? '' : `.${sub}`}-current`;
+        writeProject({ body: [`Phase: ${spell(id)}`], dirs: [[dir, plans], ['100-other', 5, 0]] });
+        assert.strictEqual(syncedTotal(), plans);
+      },
+    ), { numRuns: 12 });
   });
 });
 
@@ -9319,7 +9481,7 @@ describe('#3873 row 29 (property): every projection agrees with its schema row',
 
 // ─── #3873 phase-3 row 26: statusEnumIsExactlyTheLifecycleSet ──────────────
 // CORRECTED contract (verified by executing `normalizeStateStatus`, not by
-// reading `STATUS_LIFECYCLE_ENUM`'s prior docstring claim): the enum's seven
+// reading `STATUS_LIFECYCLE_ENUM`'s prior docstring claim): the enum's eight
 // members are the values the normalizer maps recognized input TO — they are
 // NOT a runtime-enforced closed set for the `status` key. `normalizeStateStatus`
 // (`src/state-document.cts`) is deliberately lenient: its fallback is
@@ -11262,9 +11424,9 @@ describe('#1257 — planned-phase and begin-phase pipe-table regressions', () =>
     }
   });
 
-  test('Finding 1: planned-phase advances frontmatter status to executing when body Status is pipe-table', () => {
+  test('Finding 1: planned-phase advances frontmatter status to planned when body Status is pipe-table', () => {
     // The frontmatter status must advance after planned-phase sets Status to 'Ready to execute'.
-    // (syncStateFrontmatter maps 'ready to execute' → 'executing'.)
+    // (syncStateFrontmatter maps 'ready to execute' → 'planned', #7130.)
     const dir = make1257TempProject(TABLE_STATUS_PLANNING_1257);
     try {
       runGsdTools(
@@ -11277,10 +11439,10 @@ describe('#1257 — planned-phase and begin-phase pipe-table regressions', () =>
       const fmMatch = after.match(/^---\r?\n([\s\S]*?)\r?\n---/);
       assert.ok(fmMatch, 'STATE.md must have YAML frontmatter after planned-phase');
       const fm = fmMatch[1];
-      // syncStateFrontmatter maps 'Ready to execute' → 'executing' in normalizeStateStatus
+      // syncStateFrontmatter maps 'Ready to execute' → 'planned' in normalizeStateStatus
       assert.ok(
-        /^status:\s*executing\s*$/m.test(fm),
-        `frontmatter status must be 'executing' after planned-phase on pipe-table STATUS; got frontmatter:\n${fm}`
+        /^status:\s*planned\s*$/m.test(fm),
+        `frontmatter status must be 'planned' after planned-phase on pipe-table STATUS; got frontmatter:\n${fm}`
       );
     } finally {
       cleanup(dir);
@@ -19656,6 +19818,214 @@ describe('#4129: completed_phases derives from the ROADMAP authority and survive
 });
 
 // ═════════════════════════════════════════════════════════════════════════
+// #6920: on a milestone-grouped ROADMAP the milestone window ends before the
+// top-level `## Progress` table, so the #4129 floor must read the whole file.
+// ═════════════════════════════════════════════════════════════════════════
+
+describe('#6920: completed_phases floor on a milestone-grouped ROADMAP', () => {
+  const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const rowsFor = (milestone, phases, complete) => phases.map((p, i) => ({ p, milestone, done: i < complete }));
+  const section = (title, phases) => [`## ${title}`, '', ...phases.flatMap((p) => [`### Phase ${p}: P${p}`, ''])];
+
+  function roadmap(sections, rows, { milestoneColumn = true } = {}) {
+    const cells = (r) => [`${r.p}.`, ...(milestoneColumn ? [r.milestone] : []), '1/1', r.done ? 'Complete' : 'Planned', r.done ? '2026-01-01' : '-'];
+    const header = ['Phase', ...(milestoneColumn ? ['Milestone'] : []), 'Plans Complete', 'Status', 'Completed'];
+    return [
+      '# Roadmap',
+      '',
+      ...sections.flat(),
+      '## Progress',
+      '',
+      `| ${header.join(' | ')} |`,
+      `|${header.map(() => '---').join('|')}|`,
+      ...rows.map((r) => `| ${cells(r).join(' | ')} |`),
+      '',
+    ].join('\n');
+  }
+
+  function project(t, { roadmapText, phases = range(1, 7), verified = [], milestone = 'v4.0', stored = null }) {
+    const cwd = createTempDir('gsd-6920-');
+    t.after(() => cleanup(cwd));
+    const planningDir = path.join(cwd, '.planning');
+    fs.mkdirSync(path.join(planningDir, 'phases'), { recursive: true });
+    if (roadmapText !== null) fs.writeFileSync(path.join(planningDir, 'ROADMAP.md'), roadmapText);
+    const progress = stored === null
+      ? []
+      : ['progress:', '  total_phases: 7', `  completed_phases: ${stored}`, '  total_plans: 7', '  completed_plans: 7'];
+    fs.writeFileSync(path.join(planningDir, 'STATE.md'), [
+      '---', 'gsd_state_version: 1.0', `milestone: ${milestone}`, 'status: executing', ...progress, '---',
+      '', '# Project State', '', '## Current Position', '', 'Status: Executing', '',
+      '## Session', '', 'Last session: 2026-01-03T10:00:00.000Z', 'Stopped at: x', 'Resume file: None', '',
+    ].join('\n'));
+    for (const p of phases) {
+      const pp = String(p).padStart(2, '0');
+      const dir = path.join(planningDir, 'phases', `${pp}-p${p}`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${pp}-01-PLAN.md`), '# Plan\n');
+      fs.writeFileSync(path.join(dir, `${pp}-01-SUMMARY.md`), '# Summary\n');
+      if (verified.includes(p)) writePassedVerification(cwd, `${pp}-p${p}`, pp);
+    }
+    return cwd;
+  }
+
+  function progressOf(cwd) {
+    const result = runGsdTools(['state', 'json'], cwd);
+    assert.ok(result.success, `state json failed: ${result.error}`);
+    return JSON.parse(result.output).progress;
+  }
+
+  function storedAfterWrite(cwd) {
+    const result = runGsdTools(['state', 'record-session', '--stopped-at', 'x'], cwd);
+    assert.ok(result.success, `record-session failed: ${result.error}`);
+    return frontmatterLib.extractFrontmatter(fs.readFileSync(path.join(cwd, '.planning', 'STATE.md'), 'utf-8')).progress;
+  }
+
+  const active = (phases) => section('v4.0 milestone (ACTIVE)', phases);
+  const planned = section('v5.0 milestone (Planned)', [20, 21]);
+
+  test('every row Complete floors the count, on read and on write', (t) => {
+    const cwd = project(t, { roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v4.0', range(1, 7), 7)) });
+    const reported = progressOf(cwd);
+    assert.strictEqual(Number(reported.completed_phases), 7);
+    assert.strictEqual(Number(reported.percent), 100);
+    assert.strictEqual(Number(storedAfterWrite(cwd).completed_phases), 7);
+  });
+
+  test('only the Complete rows of the milestone floor the count', (t) => {
+    const cwd = project(t, {
+      roadmapText: roadmap([active(range(1, 10)), planned], rowsFor('v4.0', range(1, 10), 7)),
+      phases: range(1, 10),
+    });
+    const reported = progressOf(cwd);
+    assert.strictEqual(Number(reported.completed_phases), 7);
+    assert.strictEqual(Number(reported.percent), 70);
+  });
+
+  test('Complete rows of other milestones are not counted', (t) => {
+    const rows = [...rowsFor('v3.0', [30, 31], 2), ...rowsFor('v4.0', range(1, 7), 5), ...rowsFor('v5.0', [20, 21], 2)];
+    const cwd = project(t, { roadmapText: roadmap([active(range(1, 7)), planned], rows) });
+    assert.strictEqual(Number(progressOf(cwd).completed_phases), 5);
+  });
+
+  test('a flat table without a Milestone column outside the window stays inert', (t) => {
+    const cwd = project(t, {
+      roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v4.0', range(1, 7), 7), { milestoneColumn: false }),
+    });
+    assert.strictEqual(Number(progressOf(cwd).completed_phases), 0);
+  });
+
+  test('a milestone with no matching row keeps the disk count', (t) => {
+    const cwd = project(t, {
+      roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v3.0', [30, 31], 2)),
+      verified: [1],
+    });
+    assert.strictEqual(Number(progressOf(cwd).completed_phases), 1);
+  });
+
+  test('a disk count above the row count stands', (t) => {
+    const cwd = project(t, {
+      roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v4.0', range(1, 7), 1)),
+      verified: [1, 2, 3],
+    });
+    assert.strictEqual(Number(progressOf(cwd).completed_phases), 3);
+  });
+
+  test('a single-milestone ROADMAP keeps flooring', (t) => {
+    const cwd = project(t, { roadmapText: roadmap([active(range(1, 7))], rowsFor('v4.0', range(1, 7), 7)) });
+    assert.strictEqual(Number(progressOf(cwd).completed_phases), 7);
+  });
+
+  for (const [label, shape] of [
+    ['#3354 asserted milestone with no heading', {
+      roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v9.0', range(1, 7), 7)), milestone: 'v9.0',
+    }],
+    ['#3573 absent ROADMAP', { roadmapText: null }],
+    ['#5038 explicit null milestone', {
+      roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v4.0', range(1, 7), 7)), milestone: 'null',
+    }],
+  ]) {
+    test(`${label} keeps the stored counters`, (t) => {
+      const cwd = project(t, { ...shape, stored: 2 });
+      const after = storedAfterWrite(cwd);
+      assert.strictEqual(Number(after.completed_phases), 2);
+      assert.strictEqual(Number(after.total_phases), 7);
+    });
+  }
+
+  test('phase complete derives both counters from rows already Complete in the grouped table', (t) => {
+    // Rows 1-4 already read Complete; the recorded counters still say 3.
+    // Whether `phase complete` marks a grouped row outside the milestone's section is not covered.
+    const cwd = project(t, {
+      roadmapText: roadmap([active(range(1, 7)), planned], rowsFor('v4.0', range(1, 7), 4)),
+      phases: range(1, 4),
+      verified: [4],
+      stored: 3,
+    });
+    const statePath = path.join(cwd, '.planning', 'STATE.md');
+    fs.appendFileSync(statePath, ['', '**Current Phase:** 4', '**Total Phases:** 7', '**Completed Phases:** 3', ''].join('\n'));
+    const result = runGsdTools(['phase', 'complete', '4'], cwd);
+    assert.ok(result.success, `phase complete failed: ${result.error}`);
+    const content = fs.readFileSync(statePath, 'utf-8');
+    assert.match(content, /^\*\*Completed Phases:\*\* 4$/m);
+    assert.strictEqual(Number(frontmatterLib.extractFrontmatter(content).progress.completed_phases), 4);
+  });
+
+  test('Milestone cells are matched whole: v4.0 does not count v4.0.1', (t) => {
+    const patch = section('v4.0.1 milestone (Planned)', [20, 21, 22]);
+    const rows = [...rowsFor('v4.0', range(1, 7), 2), ...rowsFor('v4.0.1', [20, 21, 22], 3)];
+    const cwd = project(t, { roadmapText: roadmap([active(range(1, 7)), patch], rows) });
+    assert.strictEqual(Number(progressOf(cwd).completed_phases), 2);
+  });
+
+  // A shipped section and the active one, each with its own `## Progress` table.
+  const tableOf = (rows) => roadmap([], rows).replace('# Roadmap\n\n', '');
+  const shipped = [...section('v3.0 milestone (Shipped)', [30, 31]), tableOf(rowsFor('v3.0', [30, 31], 2))];
+  for (const [label, before] of [
+    ['a shipped section', shipped],
+    ['a shipped section inside <details>', ['<details>', '<summary>v3.0 shipped</summary>', '', ...shipped, '</details>', '']],
+  ]) {
+    const ownTables = () => ['# Roadmap', '', ...before, ...active(range(1, 7)), tableOf(rowsFor('v4.0', range(1, 7), 5))].join('\n');
+
+    test(`the milestone's own table floors state json after ${label} with its own`, (t) => {
+      const cwd = project(t, { roadmapText: ownTables() });
+      assert.strictEqual(Number(progressOf(cwd).completed_phases), 5);
+    });
+
+    test(`phase complete counts the milestone's own table after ${label} with its own`, (t) => {
+      // Rows 1-5 read Complete; the recorded counters still say 4.
+      const cwd = project(t, { roadmapText: ownTables(), phases: range(1, 5), verified: [5], stored: 4 });
+      const statePath = path.join(cwd, '.planning', 'STATE.md');
+      fs.appendFileSync(statePath, ['', '**Current Phase:** 5', '**Total Phases:** 7', '**Completed Phases:** 4', ''].join('\n'));
+      const result = runGsdTools(['phase', 'complete', '5'], cwd);
+      assert.ok(result.success, `phase complete failed: ${result.error}`);
+      const content = fs.readFileSync(statePath, 'utf-8');
+      assert.match(content, /^\*\*Completed Phases:\*\* 5$/m);
+      assert.strictEqual(Number(frontmatterLib.extractFrontmatter(content).progress.completed_phases), 5);
+    });
+
+    // The shipped section's table comes first; the grouped one follows a planned section.
+    const groupedLast = () => ['# Roadmap', '', ...before, ...active(range(1, 7)), ...planned, tableOf(rowsFor('v4.0', range(1, 7), 5))].join('\n');
+
+    test(`the grouped table floors state json after ${label} with its own`, (t) => {
+      const cwd = project(t, { roadmapText: groupedLast() });
+      assert.strictEqual(Number(progressOf(cwd).completed_phases), 5);
+    });
+
+    test(`phase complete counts the grouped table after ${label} with its own`, (t) => {
+      // Rows 1-5 read Complete; the recorded counters still say 4.
+      const cwd = project(t, { roadmapText: groupedLast(), phases: range(1, 5), verified: [5], stored: 4 });
+      const statePath = path.join(cwd, '.planning', 'STATE.md');
+      fs.appendFileSync(statePath, ['', '**Current Phase:** 5', '**Total Phases:** 7', '**Completed Phases:** 4', ''].join('\n'));
+      const result = runGsdTools(['phase', 'complete', '5'], cwd);
+      assert.ok(result.success, `phase complete failed: ${result.error}`);
+      const content = fs.readFileSync(statePath, 'utf-8');
+      assert.match(content, /^\*\*Completed Phases:\*\* 5$/m);
+      assert.strictEqual(Number(frontmatterLib.extractFrontmatter(content).progress.completed_phases), 5);
+    });
+  }
+});
+
+// ═════════════════════════════════════════════════════════════════════════
 // #3872 / ADR-3473 §8.7: what a command reports it wrote
 // (.gsd/phase/feat-3872-transaction-diff-reporting/{40-design,50-test-matrix}.md)
 //
@@ -24379,4 +24749,225 @@ describe('#7010: CLI state add-decision treats frontmatter current_phase null/~ 
       assert.doesNotMatch(fallbackWritten, /- \[Phase (?:null|~)\]:/);
     }
   });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #6922 — a date-only `Last Activity` write (`state update`, `state patch`) keeps
+// the description that shares the body line, and the key derived from it.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('#6922: a date-only Last Activity update keeps the description', () => {
+  const OLD = '2026-01-10';
+  const NEW = '2026-02-20';
+  const DESC = 'Phase 1 complete, transitioned to Phase 2';
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createFixture();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  const statePath = () => path.join(tmpDir, '.planning', 'STATE.md');
+  const readState = () => fs.readFileSync(statePath(), 'utf-8');
+  const readFm = () => frontmatterLib.extractFrontmatter(readState(), statePath());
+  const plain = (date, desc) => `Last activity: ${date} — ${desc}`;
+
+  function seed(line, fmDesc = DESC) {
+    fs.writeFileSync(statePath(), [
+      '---',
+      "gsd_state_version: '1.0'",
+      'status: executing',
+      `last_activity: ${OLD}`,
+      ...(fmDesc ? [`last_activity_desc: ${JSON.stringify(fmDesc)}`] : []),
+      '---',
+      '',
+      '# Project State',
+      '',
+      '## Current Position',
+      '',
+      'Phase: 2 of 3 (Build)',
+      'Plan: 1 of 2 in current phase',
+      'Status: Executing Phase 2',
+      line,
+      '',
+    ].join('\n'));
+  }
+
+  function run(args) {
+    const r = runGsdTools(args, tmpDir);
+    assert.ok(r.success, `${args.join(' ')} failed: ${r.error}`);
+    return JSON.parse(r.output);
+  }
+
+  const update = (value) => run(['state', 'update', 'Last Activity', value]);
+  const assertLine = (line) => assert.ok(splitLines(readState()).includes(line), `missing "${line}" in:\n${readState()}`);
+
+  for (const [label, date] of [['a new date', NEW], ['the same date', OLD]]) {
+    test(`${label} keeps the description in the body and the frontmatter`, () => {
+      seed(plain(OLD, DESC));
+      // Once on the seed, once on a repeat run that changes no body byte.
+      for (const attempt of ['first', 'repeat']) {
+        assert.strictEqual(update(date).updated, true, `${attempt} run`);
+        assertLine(plain(date, DESC));
+        assert.strictEqual(readFm().last_activity_desc, DESC);
+      }
+    });
+  }
+
+  test('a value with its own description replaces both', () => {
+    seed(plain(OLD, DESC));
+    update(`${NEW} — new text`);
+    assertLine(plain(NEW, 'new text'));
+    assert.strictEqual(readFm().last_activity_desc, 'new text');
+  });
+
+  for (const [label, value, date, desc] of [
+    ['a new date', NEW, NEW, DESC],
+    ['the same date', OLD, OLD, DESC],
+    ['a value with its own description', `${NEW} — new text`, NEW, 'new text'],
+  ]) {
+    test(`state patch with ${label} writes the expected description`, () => {
+      seed(plain(OLD, DESC));
+      for (const attempt of ['first', 'repeat']) {
+        const { updated, failed } = run(['state', 'patch', '--Last Activity', value]);
+        assert.ok(updated.includes('Last Activity'), `${attempt} run: ${JSON.stringify(updated)}`);
+        assert.deepStrictEqual(failed, [], `${attempt} run`);
+        assertLine(plain(date, desc));
+        assert.strictEqual(readFm().last_activity_desc, desc);
+      }
+    });
+  }
+
+  test('no description is invented when there is none', () => {
+    seed(`Last activity: ${OLD}`, null);
+    update(NEW);
+    assertLine(`Last activity: ${NEW}`);
+    assert.strictEqual(readFm().last_activity_desc, undefined);
+  });
+
+  for (const value of [NEW, `${NEW} 10:30`, 'today', '']) {
+    test(`every name reported as preserved after writing "${value}" exists on disk`, () => {
+      seed(plain(OLD, DESC));
+      const { preserved } = update(value);
+      const fm = readFm();
+      for (const name of preserved) {
+        const key = name === 'Last Activity Description' ? 'last_activity_desc' : name;
+        assert.ok(Object.prototype.hasOwnProperty.call(fm, key), `${name} is reported preserved but absent`);
+      }
+    });
+  }
+
+  for (const [label, before] of [
+    ['a time', `${OLD} 09:00 — ${DESC}`],
+    ['an en dash', `${OLD} \u2013 ${DESC}`],
+    ['a zoned time', `${OLD}T09:00:00Z — ${DESC}`],
+    ['a UTC time', `${OLD} 09:00 UTC — ${DESC}`],
+    ['a one-digit hour', `${OLD} 9:00 — ${DESC}`],
+    ['an unspaced em dash', `${OLD}—${DESC}`],
+    ['an unspaced en dash', `${OLD}\u2013${DESC}`],
+  ]) {
+    test(`a line with ${label} keeps the description on a date-only update`, () => {
+      seed(`Last activity: ${before}`);
+      assert.strictEqual(update(NEW).updated, true);
+      assertLine(plain(NEW, DESC));
+      assert.strictEqual(readFm().last_activity_desc, DESC);
+    });
+  }
+
+  test('the description comes from the line that is replaced, not from a later one', () => {
+    const archived = 'Last activity: 2025-01-01 — ARCHIVED';
+    seed(`**Last Activity**: ${OLD} — REAL\n\n## Archive\n\n${archived}`, 'REAL');
+    assert.strictEqual(update(NEW).updated, true);
+    assertLine(`**Last Activity**: ${NEW} — REAL`);
+    assertLine(archived);
+  });
+
+  // The body line only: the frontmatter readers do not see this spelling.
+  test('a lone **Last Activity**: line keeps its description', () => {
+    seed(`**Last Activity**: ${OLD} — ${DESC}`);
+    assert.strictEqual(update(NEW).updated, true);
+    assertLine(`**Last Activity**: ${NEW} — ${DESC}`);
+  });
+
+  for (const [command, write] of [
+    ['state update', () => assert.strictEqual(update(NEW).updated, true)],
+    ['state patch', () => assert.deepStrictEqual(run(['state', 'patch', '--Last Activity', NEW]).failed, [])],
+  ]) {
+    test(`${command} reports the write when a fenced example line comes first`, () => {
+      const example = 'Last activity: 2025-01-01 — EXAMPLE';
+      seed(`\`\`\`\n${example}\n\`\`\`\n${plain(OLD, DESC)}`);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        write();
+        assertLine(plain(NEW, DESC));
+        assertLine(example);
+      }
+    });
+  }
+
+  test('a padded date counts as a bare date', () => {
+    seed(plain(OLD, DESC));
+    assert.strictEqual(update(` ${NEW} `).updated, true);
+    assertLine(plain(NEW, DESC));
+    assert.strictEqual(readFm().last_activity_desc, DESC);
+  });
+
+  test('a CRLF file keeps the description on a date-only update', () => {
+    seed(plain(OLD, DESC));
+    fs.writeFileSync(statePath(), readState().replace(/\n/g, '\r\n'));
+    assert.strictEqual(update(NEW).updated, true);
+    assertLine(plain(NEW, DESC));
+    assert.strictEqual(readFm().last_activity_desc, DESC);
+  });
+
+  test('a description holding a second dash, hyphens and a colon is kept byte for byte', () => {
+    const rich = 'Phase 2 — step-3: done -- ok';
+    seed(plain(OLD, rich), rich);
+    update(NEW);
+    assertLine(plain(NEW, rich));
+    assert.strictEqual(readFm().last_activity_desc, rich);
+  });
+
+  for (const [label, line] of [
+    ['bold', (date) => `**Last Activity:** ${date} — ${DESC}`],
+    ['plain', (date) => `Last Activity: ${date} — ${DESC}`],
+    ['table', (date) => `| Field | Value |\n| --- | --- |\n| Last Activity | ${date} — ${DESC} |`],
+  ]) {
+    test(`the ${label} spelling of the line keeps the description`, () => {
+      seed(line(OLD));
+      update(NEW);
+      assertLine(line(NEW).split('\n').pop());
+      assert.strictEqual(readFm().last_activity_desc, DESC);
+    });
+  }
+
+  for (const args of [
+    ['state', 'planned-phase', '--phase', '2', '--name', 'Build', '--plans', '2'],
+    ['state', 'advance-plan'],
+  ]) {
+    test(`${args[1]} keeps the description`, () => {
+      seed(plain(OLD, DESC));
+      run(args);
+      assertLine(plain(OLD, DESC));
+      assert.strictEqual(readFm().last_activity_desc, DESC);
+    });
+  }
+
+  for (const [args, desc] of [
+    [['state', 'complete-phase', '--phase', '2'], 'Phase 2 marked complete'],
+    [['milestone', 'complete', 'v1.0', '--confirm'], 'Milestone v1.0 completed and archived'],
+  ]) {
+    test(`${args[0]} ${args[1]} writes its own description`, () => {
+      seed(plain(OLD, DESC));
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n## Milestone v1.0\n\n### Phase 2: Build\n');
+      // `milestone complete` refuses a ROADMAP phase that was never started.
+      const phaseDir = path.join(tmpDir, '.planning', 'phases', '02-build');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      fs.writeFileSync(path.join(phaseDir, '02-01-PLAN.md'), '# Plan\n');
+      fs.writeFileSync(path.join(phaseDir, '02-01-SUMMARY.md'), '# Summary\n');
+      run(args);
+      assert.strictEqual(readFm().last_activity_desc, desc);
+    });
+  }
 });

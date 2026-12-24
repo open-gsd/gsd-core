@@ -1288,8 +1288,45 @@ function resolveCodexHooksJsonDestination(targetDir: string): string {
   return effectiveHooksJsonPath;
 }
 
-function reconcileCodexHooksJsonEvent(targetDir: string, eventName: string, opts: ReconcileCodexOpts = {}): ReconcileResult {
-  const hooksJsonPath = path.join(targetDir, 'hooks.json');
+type CodexHooksJsonRead =
+  | { ok: true; raw: string; parsed: Record<string, unknown> }
+  | { ok: false; error: string; stage: 'read'; code: string }
+  | { ok: false; error: string; stage: 'parse' };
+
+/**
+ * #5953: the one reader of a Codex hooks.json, shared by the strip (planCodexHooksJsonEvent) and
+ * the uninstall preflight (codexHooksJsonRemovalRefusal) so they cannot disagree on what is
+ * unparseable. Never throws: a read failure carries the raw fs message and code, a parse failure the
+ * "hooks.json parse failed" message; blank content parses to {}. A parse message quotes the file,
+ * so the preflight prints its own instead.
+ */
+function readCodexHooksJson(filePath: string): CodexHooksJsonRead {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    return { ok: false, error: (err as Error).message, stage: 'read', code: String((err as NodeJS.ErrnoException).code) };
+  }
+  if (!raw.trim()) return { ok: true, raw, parsed: {} };
+  try {
+    return { ok: true, raw, parsed: JSON.parse(raw) as Record<string, unknown> };
+  } catch (err) {
+    return { ok: false, error: `hooks.json parse failed: ${err && (err as Error).message ? (err as Error).message : String(err)}`, stage: 'parse' };
+  }
+}
+
+interface CodexHooksJsonPlan {
+  destination: string;
+  nextContent: string;
+  changed: boolean;
+  shouldWrite: boolean;
+}
+
+/**
+ * Decide what reconcileCodexHooksJsonEvent would do to hooks.json without writing it, so the
+ * uninstall preflight (#5953) asks the writer's own code whether a removal changes the file.
+ */
+function planCodexHooksJsonEvent(targetDir: string, eventName: string, opts: ReconcileCodexOpts = {}): CodexHooksJsonPlan {
   const managedCommand = typeof opts.managedCommand === 'string' ? opts.managedCommand : null;
   const commandWindows = typeof opts.commandWindows === 'string' ? opts.commandWindows : null;
   const matcher = typeof opts.matcher === 'string' ? opts.matcher : undefined;
@@ -1298,15 +1335,10 @@ function reconcileCodexHooksJsonEvent(targetDir: string, eventName: string, opts
   let parsed: Record<string, unknown> = {};
   let currentContent: string | null = null;
   if (fs.existsSync(effectiveHooksJsonPath)) {
-    const raw = fs.readFileSync(effectiveHooksJsonPath, 'utf8');
-    currentContent = raw;
-    if (raw.trim()) {
-      try {
-        parsed = JSON.parse(raw) as Record<string, unknown>;
-      } catch (err) {
-        throw new Error(`hooks.json parse failed: ${err && (err as Error).message ? (err as Error).message : String(err)}`);
-      }
-    }
+    const read = readCodexHooksJson(effectiveHooksJsonPath);
+    if (!read.ok) throw new Error(read.error);
+    currentContent = read.raw;
+    parsed = read.parsed;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
 
@@ -1388,13 +1420,21 @@ function reconcileCodexHooksJsonEvent(targetDir: string, eventName: string, opts
   if (Object.keys(hookTable).length === 0) delete parsed['hooks'];
 
   const nextContent = `${JSON.stringify(parsed, null, 2)}\n`;
-  const changed = currentContent !== nextContent;
+  // A removal that found no managed hook leaves the file as it is: reformatting a user's file
+  // is not a removal, and it would make uninstall need write access for nothing (#5953).
+  const changed = (managedCommand !== null || removedLegacy) && currentContent !== nextContent;
   const shouldWrite = changed && (currentContent !== null || Object.keys(parsed).length > 0);
+
+  return { destination: effectiveHooksJsonPath, nextContent, changed, shouldWrite };
+}
+
+function reconcileCodexHooksJsonEvent(targetDir: string, eventName: string, opts: ReconcileCodexOpts = {}): ReconcileResult {
+  const { destination, nextContent, changed, shouldWrite } = planCodexHooksJsonEvent(targetDir, eventName, opts);
   if (shouldWrite) {
-    atomicWriteFileSync(effectiveHooksJsonPath, nextContent, 'utf8');
+    atomicWriteFileSync(destination, nextContent, 'utf8');
   }
 
-  return { changed: changed || removedLegacy, wrote: shouldWrite, path: hooksJsonPath };
+  return { changed, wrote: shouldWrite, path: path.join(targetDir, 'hooks.json') };
 }
 
 // ---------------------------------------------------------------------------
@@ -2698,6 +2738,52 @@ function windsurfHooksJsonRemovalRefusal(targetDir: string): string | null {
   }
 }
 
+/**
+ * #5953: the refusal message when stripping `eventNames` from the Codex hooks.json would throw, else
+ * null. The strip runs after skills, agent .toml files and config.toml are already removed, so the
+ * uninstall runs this before its first removal. Mirrors the strip's own steps: resolve the
+ * destination through the one resolver, read and parse it, then, only if the strip's own plan would
+ * rewrite it, check that the directory can take atomicWriteFileSync's temp file. As in
+ * kimiHooksTomlRemovalRefusal, the check is on the directory, not on whether the file itself can be
+ * replaced (an immutable file, a sticky directory with another owner).
+ */
+function codexHooksJsonRemovalRefusal(targetDir: string, eventNames: readonly string[]): string | null {
+  const hooksJsonPath = path.join(targetDir, 'hooks.json');
+  const unreadable = (code: string | undefined): string => `hooks.json at "${hooksJsonPath}" cannot be read (${code}).`;
+  try {
+    fs.lstatSync(hooksJsonPath);
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    return code === 'ENOENT' ? null : unreadable(code);
+  }
+  try {
+    const destination = resolveCodexHooksJsonDestination(targetDir);
+    if (!fs.existsSync(destination)) return null;
+    const read = readCodexHooksJson(destination);
+    if (!read.ok) {
+      return read.stage === 'read' ? unreadable(read.code) : `hooks.json at "${hooksJsonPath}" is not valid JSON.`;
+    }
+    const wouldWrite = eventNames.some(
+      (eventName) => planCodexHooksJsonEvent(targetDir, eventName, { managedCommand: null }).shouldWrite,
+    );
+    if (!wouldWrite) return null;
+    const writeDir = path.dirname(destination);
+    try {
+      fs.accessSync(writeDir, fs.constants.W_OK | fs.constants.X_OK);
+    } catch (cause) {
+      return (
+        `hooks.json at "${hooksJsonPath}" cannot be rewritten: GSD cannot create its temporary file in "${writeDir}" ` +
+        `(${(cause as NodeJS.ErrnoException).code}). Make that directory writable, then re-run.`
+      );
+    }
+    return null;
+  } catch (err) {
+    const { code, message } = err as NodeJS.ErrnoException;
+    const isLinkRefusal = Object.values(CODEX_HOOKS_JSON_SYMLINK_REFUSAL).some((known) => known === code);
+    return isLinkRefusal ? message : unreadable(code);
+  }
+}
+
 function reconcileWindsurfHooksJson(hooksJsonPath: string, managedEntries: WindsurfManagedEntries | null): ReconcileResult {
   const { nextContent, changed, shouldWrite } = planWindsurfHooksJson(hooksJsonPath, managedEntries);
   if (shouldWrite) {
@@ -2874,6 +2960,343 @@ function removeWindsurfHooksJson(targetDir: string): { changed: boolean } {
     } catch { /* best-effort: leave the file */ }
   }
   return { changed: result.changed };
+}
+
+// ---------------------------------------------------------------------------
+// Antigravity native hooks.json (#6648)
+//
+// Antigravity never loads the `hooks` key of its settings.json; it reads a
+// NAMED-HOOK MAP from ~/.gemini/config/hooks.json (global) or
+// <project>/.agents/hooks.json (local):
+//   { "<hookName>": { "enabled"?: bool, "SessionStart": [handler, ...],
+//                     "PreToolUse"|"PostToolUse": [{ matcher, hooks: [handler] }] } }
+// with handler = { type: 'command', command, timeout? }. GSD writes one named hook per managed
+// settings-json row, keyed by the script stem (`gsd-<name>`), whose command runs the protocol adapter
+// (hooks/gsd-antigravity-adapter.js) so every shared guard keeps its Claude-shaped contract.
+// The rows, their gating, their timeouts and their blocking-ness are SETTINGS_JSON_HOOK_ROWS' own;
+// only the tool-name vocabulary below and the adapter command differ.
+// ---------------------------------------------------------------------------
+
+const GSD_ANTIGRAVITY_ADAPTER_SCRIPT = 'gsd-antigravity-adapter.js';
+const ANTIGRAVITY_HOOK_KEY_PREFIX = 'gsd-';
+
+/** Claude Code tool token -> Antigravity tool name (antigravity.google/docs/hooks.md, matcher is a regex on the tool name). */
+const ANTIGRAVITY_TOOL_BY_CLAUDE_TOKEN: Readonly<Record<string, string>> = Object.freeze({
+  Read: 'read_file',
+  Write: 'write_file',
+  Edit: 'edit_file',
+  MultiEdit: 'edit_file',
+  Bash: 'run_command',
+  SHELL: 'run_command',
+  Agent: 'invoke_subagent',
+  Task: 'invoke_subagent',
+});
+
+/**
+ * Map a Claude `A|B|C` matcher to an anchored Antigravity alternation `^(?:x|y)$`. Tokens without an
+ * Antigravity tool (Grep, the lean-ctx MCP tools) are dropped; null when none maps, so the row is not registered.
+ */
+function mapClaudeMatcherToAntigravity(claudeMatcher: string): string | null {
+  const names: string[] = [];
+  for (const token of claudeMatcher.split('|')) {
+    const name = Object.prototype.hasOwnProperty.call(ANTIGRAVITY_TOOL_BY_CLAUDE_TOKEN, token)
+      ? ANTIGRAVITY_TOOL_BY_CLAUDE_TOKEN[token]
+      : undefined;
+    if (name !== undefined && !names.includes(name)) names.push(name);
+  }
+  return names.length === 0 ? null : `^(?:${names.join('|')})$`;
+}
+
+type AntigravityHookEvent = 'SessionStart' | 'PreToolUse' | 'PostToolUse';
+
+interface AntigravityHookSpec {
+  readonly key: string;
+  readonly script: string;
+  readonly event: AntigravityHookEvent;
+  readonly matcher?: string;
+  readonly timeout?: number;
+  readonly command: string;
+}
+
+interface AntigravityHookPlan {
+  readonly specs: AntigravityHookSpec[];
+  /** Rows not registered, with why (script not staged, or no Antigravity tool in the matcher). */
+  readonly skipped: Array<{ file: string; reason: string }>;
+  readonly configuredEntrypoints: ConfiguredEntrypoint[];
+}
+
+interface AntigravityHooksJsonOpts {
+  platform?: string;
+  /** #4840: false drops the context monitor row (no statusline metrics writer). */
+  contextWarnings?: boolean;
+  portableHooks?: boolean;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** The registrations GSD would write, from SETTINGS_JSON_HOOK_ROWS. `exists(file)` says whether a script is (or will be) staged. */
+function planAntigravityHookSpecs(
+  targetDir: string,
+  hooksJsonPath: string,
+  exists: (file: string) => boolean,
+  opts: AntigravityHooksJsonOpts,
+): AntigravityHookPlan {
+  const configuredEntrypoints: ConfiguredEntrypoint[] = [];
+  const plan: AntigravityHookPlan = { specs: [], skipped: [], configuredEntrypoints };
+  if (!exists(GSD_ANTIGRAVITY_ADAPTER_SCRIPT)) {
+    plan.skipped.push({ file: GSD_ANTIGRAVITY_ADAPTER_SCRIPT, reason: 'adapter not staged' });
+    return plan;
+  }
+  const platform = opts.platform || process.platform;
+  const win32 = platform === 'win32';
+  let base: string | null;
+  if (win32) {
+    // Windows hooks run through cmd.exe: no POSIX runner substitution, and no `$HOME`, so the path is absolute
+    // even for a portable install. Bare `node` first, so cmd.exe does not strip an outer quote pair.
+    base = `node "${shellCmdProjection.posixNormalize(targetDir)}/hooks/${GSD_ANTIGRAVITY_ADAPTER_SCRIPT}"`;
+    configuredEntrypoints.push({
+      runtime: 'antigravity',
+      configPath: hooksJsonPath,
+      scriptPath: path.join(targetDir, 'hooks', GSD_ANTIGRAVITY_ADAPTER_SCRIPT),
+      platform,
+      interpreterCandidates: ['node'],
+      command: base,
+    });
+  } else {
+    base = buildHookCommand(targetDir, GSD_ANTIGRAVITY_ADAPTER_SCRIPT, {
+      runtime: 'antigravity',
+      platform,
+      portableHooks: opts.portableHooks === true,
+      configPath: hooksJsonPath,
+      configuredEntrypoints,
+    });
+  }
+  const bash = resolveBashExecutable({ platform, env: opts.env });
+  if (base === null) {
+    plan.skipped.push({ file: GSD_ANTIGRAVITY_ADAPTER_SCRIPT, reason: 'node executable path unavailable' });
+    return plan;
+  }
+  for (const row of SETTINGS_JSON_HOOK_ROWS) {
+    // Claude-only rows (autopause) are never registered on another runtime.
+    if ('opts' in row.command && OPTIONAL_COMMAND_KEYS.has(row.command.opts)) continue;
+    if (row.file === CONTEXT_MONITOR_HOOK && opts.contextWarnings === false) continue;
+    if (!exists(row.file)) {
+      plan.skipped.push({ file: row.file, reason: 'script not staged' });
+      continue;
+    }
+    const event: AntigravityHookEvent = row.event === 'SessionStart' ? 'SessionStart' : row.event === 'post' ? 'PostToolUse' : 'PreToolUse';
+    let matcher: string | undefined;
+    if (event !== 'SessionStart') {
+      const mapped = row.matcher === undefined ? null : mapClaudeMatcherToAntigravity(row.matcher);
+      if (mapped === null) {
+        plan.skipped.push({ file: row.file, reason: 'no Antigravity tool matches' });
+        continue;
+      }
+      matcher = mapped;
+    }
+    const isShell = row.file.endsWith('.sh');
+    if (isShell && bash === null) {
+      plan.skipped.push({ file: row.file, reason: BASH_UNAVAILABLE_MESSAGE });
+      continue;
+    }
+    const blocking = event === 'PreToolUse' && row.timeout === 'blocking';
+    const timeout = resolveRowTimeout(row.timeout);
+    plan.specs.push({
+      key: hookStem(row.file),
+      script: row.file,
+      event,
+      ...(matcher === undefined ? {} : { matcher }),
+      ...(timeout === undefined ? {} : { timeout }),
+      // win32: the adapter is told which bash to start, or PATH could give it the System32 WSL launcher.
+      command: `${base} ${event} ${row.file}${blocking ? ' --blocking' : ''}${isShell && win32 ? ` "--bash=${bash}"` : ''}`,
+    });
+  }
+  return plan;
+}
+
+function buildAntigravityHookValue(spec: AntigravityHookSpec): Record<string, unknown> {
+  const handler: Record<string, unknown> = { type: 'command', command: spec.command };
+  if (spec.timeout !== undefined) handler['timeout'] = spec.timeout;
+  return {
+    [spec.event]: spec.event === 'SessionStart'
+      ? [handler]
+      : [{ matcher: spec.matcher, hooks: [handler] }],
+  };
+}
+
+function antigravityHandlerCommands(value: unknown): string[] {
+  const commands: string[] = [];
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return commands;
+  for (const groups of Object.values(value as Record<string, unknown>)) {
+    if (!Array.isArray(groups)) continue;
+    for (const group of groups as unknown[]) {
+      if (!group || typeof group !== 'object') continue;
+      const g = group as Record<string, unknown>;
+      if (typeof g['command'] === 'string') commands.push(g['command']);
+      if (Array.isArray(g['hooks'])) {
+        for (const h of g['hooks'] as unknown[]) {
+          if (h && typeof h === 'object' && typeof (h as Record<string, unknown>)['command'] === 'string') {
+            commands.push((h as Record<string, string>)['command']);
+          }
+        }
+      }
+    }
+  }
+  return commands;
+}
+
+/** A named hook GSD wrote: a `gsd-` key whose handler command runs the GSD adapter. `hooksDir` narrows it to one install. */
+function isManagedAntigravityHook(key: string, value: unknown, hooksDir?: string): boolean {
+  if (!key.startsWith(ANTIGRAVITY_HOOK_KEY_PREFIX)) return false;
+  const needles = hooksDir === undefined
+    ? [`/${GSD_ANTIGRAVITY_ADAPTER_SCRIPT}`]
+    : [
+        `${shellCmdProjection.posixNormalize(hooksDir)}/${GSD_ANTIGRAVITY_ADAPTER_SCRIPT}`,
+        `${projectPortableHookBaseDir({ configDir: path.dirname(hooksDir), homeDir: os.homedir() })}/hooks/${GSD_ANTIGRAVITY_ADAPTER_SCRIPT}`,
+      ];
+  return antigravityHandlerCommands(value).some((command) => needles.some((needle) => command.includes(needle)));
+}
+
+/**
+ * The hooks.json content after reconciling GSD's named hooks: every entry GSD does not own keeps its place and bytes;
+ * GSD's follow in row order. `specs === null` removes this install's hooks. A same-named hook GSD does not own is kept and
+ * reported in `foreign` (the GSD one is not written over it).
+ */
+function planAntigravityHooksJson(
+  hooksJsonPath: string,
+  specs: readonly AntigravityHookSpec[] | null,
+  hooksDir: string,
+): { nextContent: string; changed: boolean; shouldWrite: boolean; foreign: string[]; empty: boolean } {
+  let current: Record<string, unknown> = {};
+  let currentContent: string | null = null;
+  if (fs.existsSync(hooksJsonPath)) {
+    currentContent = fs.readFileSync(hooksJsonPath, 'utf8');
+    if (currentContent.trim()) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(currentContent);
+      } catch {
+        // The parser's own message quotes the file, which is not ours to print.
+        throw new Error(`Antigravity hooks.json at "${hooksJsonPath}" is not valid JSON, refusing to change it.`);
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(`Antigravity hooks.json at "${hooksJsonPath}" is not a JSON object, refusing to change it.`);
+      }
+      current = parsed as Record<string, unknown>;
+    }
+  }
+  // Null prototype: a `__proto__` key in the user's file stays an ordinary own key.
+  const next = Object.create(null) as Record<string, unknown>;
+  // A user's `enabled` on a GSD hook outlives the rewrite.
+  const enabled = new Map<string, unknown>();
+  for (const [key, value] of Object.entries(current)) {
+    const replaceable = specs === null ? isManagedAntigravityHook(key, value, hooksDir) : isManagedAntigravityHook(key, value);
+    if (!replaceable) next[key] = value;
+    else if (Object.prototype.hasOwnProperty.call(value, 'enabled')) enabled.set(key, (value as Record<string, unknown>)['enabled']);
+  }
+  const foreign: string[] = [];
+  for (const spec of specs || []) {
+    if (Object.prototype.hasOwnProperty.call(next, spec.key)) {
+      foreign.push(spec.key);
+      continue;
+    }
+    const value = buildAntigravityHookValue(spec);
+    next[spec.key] = enabled.has(spec.key) ? { enabled: enabled.get(spec.key), ...value } : value;
+  }
+  const nextContent = `${JSON.stringify(next, null, 2)}\n`;
+  const changed = currentContent !== nextContent;
+  const empty = Object.keys(next).length === 0;
+  return { nextContent, changed, shouldWrite: changed && (currentContent !== null || !empty), foreign, empty };
+}
+
+function antigravityStagedPredicate(targetDir: string): (file: string) => boolean {
+  return (file) => fs.existsSync(path.join(targetDir, 'hooks', file));
+}
+
+/**
+ * #5978 / #6524 parity: refuse, before anything is written, a symlinked hooks.json that would change (without
+ * GSD_ALLOW_SYMLINKED_DEST) or a directory that cannot take the temp file. `src` is the install source: the scripts are
+ * not staged yet when install() calls this at its start. Throws; returns nothing.
+ */
+function antigravityHooksJsonInstallPreflight(
+  hooksJsonDir: string,
+  targetDir: string,
+  src: string,
+  opts?: AntigravityHooksJsonOpts,
+): void {
+  const o = opts || {};
+  const hooksJsonPath = path.join(hooksJsonDir, 'hooks.json');
+  const inSource = (file: string): boolean =>
+    fs.existsSync(path.join(src, 'hooks', 'dist', file)) || fs.existsSync(path.join(src, 'hooks', file));
+  const plan = planAntigravityHookSpecs(targetDir, hooksJsonPath, inSource, o);
+  try {
+    if (!planAntigravityHooksJson(hooksJsonPath, plan.specs, path.join(targetDir, 'hooks')).shouldWrite) return;
+    resolveHooksJsonDestination(hooksJsonPath, 'Antigravity');
+    if (fs.existsSync(hooksJsonPath)) return;
+    // Nothing there yet: the nearest directory that exists has to take the new entries.
+    let dir = hooksJsonDir;
+    while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+    fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
+  } catch (err) {
+    const message = (err as Error).message;
+    // `cleanRefusal`: the installer prints the message alone, without a stack trace.
+    throw Object.assign(
+      new Error(message.includes(hooksJsonPath) ? message : `Antigravity hooks.json at "${hooksJsonPath}" cannot be written: ${message}`),
+      { cleanRefusal: true },
+    );
+  }
+}
+
+/** The refusal message when removing GSD's named hooks would change a symlinked hooks.json without the opt-in, else null. */
+function antigravityHooksJsonRemovalRefusal(hooksJsonDir: string, targetDir: string): string | null {
+  const hooksJsonPath = path.join(hooksJsonDir, 'hooks.json');
+  if (!fs.existsSync(hooksJsonPath)) return null;
+  try {
+    if (!planAntigravityHooksJson(hooksJsonPath, null, path.join(targetDir, 'hooks')).shouldWrite) return null;
+    resolveHooksJsonDestination(hooksJsonPath, 'Antigravity');
+    return null;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
+/**
+ * Write GSD's named hooks into `<hooksJsonDir>/hooks.json`. The scripts and the adapter are already staged under
+ * `<targetDir>/hooks/` by the shared hooks bundle; a row whose script is not there is skipped and reported.
+ */
+function writeAntigravityHooksJson(
+  hooksJsonDir: string,
+  targetDir: string,
+  src: string,
+  opts?: AntigravityHooksJsonOpts,
+): { hooksJsonPath: string; changed: boolean; registered: string[]; skipped: Array<{ file: string; reason: string }>; foreign: string[]; configuredEntrypoints: ConfiguredEntrypoint[] } {
+  const o = opts || {};
+  const hooksJsonPath = path.join(hooksJsonDir, 'hooks.json');
+  antigravityHooksJsonInstallPreflight(hooksJsonDir, targetDir, src, o);
+  const plan = planAntigravityHookSpecs(targetDir, hooksJsonPath, antigravityStagedPredicate(targetDir), o);
+  const result = planAntigravityHooksJson(hooksJsonPath, plan.specs, path.join(targetDir, 'hooks'));
+  if (result.shouldWrite) {
+    fs.mkdirSync(hooksJsonDir, { recursive: true });
+    atomicWriteFileSync(resolveHooksJsonDestination(hooksJsonPath, 'Antigravity'), result.nextContent, 'utf8');
+  }
+  return {
+    hooksJsonPath,
+    changed: result.changed,
+    registered: plan.specs.map((s) => s.key).filter((k) => !result.foreign.includes(k)),
+    skipped: plan.skipped,
+    foreign: result.foreign,
+    configuredEntrypoints: plan.configuredEntrypoints,
+  };
+}
+
+/** Remove this install's GSD named hooks; the file goes only when nothing else remains (a symlink is emptied, never unlinked). */
+function removeAntigravityHooksJson(hooksJsonDir: string, targetDir: string): { changed: boolean } {
+  const hooksJsonPath = path.join(hooksJsonDir, 'hooks.json');
+  if (!fs.existsSync(hooksJsonPath)) return { changed: false };
+  const result = planAntigravityHooksJson(hooksJsonPath, null, path.join(targetDir, 'hooks'));
+  if (!result.changed) return { changed: false };
+  atomicWriteFileSync(resolveHooksJsonDestination(hooksJsonPath, 'Antigravity'), result.nextContent, 'utf8');
+  if (result.empty && !fs.lstatSync(hooksJsonPath).isSymbolicLink()) fs.unlinkSync(hooksJsonPath);
+  return { changed: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -3280,7 +3703,9 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
   // its own native config.toml via writeKimiHooksToml and never writes
   // settings.json, so this guard must skip it too, or the console would log
   // "Configured ..." for a settings object finishInstall() never persists.
-  if (hooksSurface === 'none' || hooksSurface === 'kimi-hooks-toml') return;
+  // #6648: antigravity never loads settings.json's `hooks` key; its registrations go to the native hooks.json
+  // (writeAntigravityHooksJson), so this guard skips it too.
+  if (hooksSurface === 'none' || hooksSurface === 'kimi-hooks-toml' || hooksSurface === 'antigravity-hooks-json') return;
 
   if (!settings.hooks) {
     settings.hooks = {};
@@ -3952,6 +4377,7 @@ export = {
   writeWindsurfHooksJson,
   removeWindsurfHooksJson,
   windsurfHooksJsonRemovalRefusal,
+  codexHooksJsonRemovalRefusal,
   windsurfHooksJsonInstallPreflight,
   WINDSURF_HOOK_EVENTS,
   WINDSURF_EVENT_SCRIPT_MAP,
@@ -3962,6 +4388,18 @@ export = {
   removeCommonJsMarkerIfGsdOwned,
   GSD_WINDSURF_HOOK_MARKER,
 
+  // Antigravity native hooks.json (#6648)
+  mapClaudeMatcherToAntigravity,
+  planAntigravityHookSpecs,
+  planAntigravityHooksJson,
+  writeAntigravityHooksJson,
+  removeAntigravityHooksJson,
+  antigravityHooksJsonRemovalRefusal,
+  antigravityHooksJsonInstallPreflight,
+  isManagedAntigravityHook,
+  ANTIGRAVITY_TOOL_BY_CLAUDE_TOKEN,
+  GSD_ANTIGRAVITY_ADAPTER_SCRIPT,
+
   // Copilot
   buildCopilotHookConfig,
   writeCopilotHookConfig,
@@ -3969,6 +4407,7 @@ export = {
 
   // Codex hooks.json
   resolveCodexHooksJsonDestination,
+  readCodexHooksJson,
   CODEX_HOOKS_JSON_SYMLINK_REFUSAL,
   reconcileCodexHooksJsonEvent,
   reconcileCodexHooksJsonSessionStart,

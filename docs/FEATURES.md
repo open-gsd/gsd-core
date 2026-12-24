@@ -2558,8 +2558,8 @@ the previous entry, so its `title:` is never attributed to another finding.
 
 Reconciliation applies an outcome only when the fix report names the **same** finding, because
 finding IDs are reused across re-reviews and a stale report would otherwise declare a brand-new
-`CR-01` already fixed. Titles are compared with runs of whitespace collapsed, so a fixer that
-re-spaces a title still reconciles. A title that differs otherwise — including one **wrapped across
+`CR-01` already fixed. The code fixer is instructed to copy each title verbatim and whole (#7064).
+Titles are compared with runs of whitespace collapsed, so a re-spaced title still reconciles. A title that differs otherwise — including one shortened despite that instruction, or **wrapped across
 lines**, since a `###` heading is one line and the continuation is a separate paragraph — leaves the
 row `open` and is reported, naming the ids it could not reconcile, rather than passing silently. The report does not claim to
 know whether such a report is stale or merely re-titled, because it cannot tell.
@@ -2605,6 +2605,8 @@ A run that changes nothing rewrites nothing, so a re-executed phase does not pro
 with no content.
 
 The ledger is read, rebuilt and written whole with no lock, so two overlapping writers could lose an update; no lost update has been reproduced. It is not the Review Dispositions Ledger of reviews-mode planning ([ADR-3806](adr/3806-review-dispositions-ledger.md)).
+
+**Earlier passes stay readable (#6699).** A second `/gsd-code-review` is narrowed to the files changed since the last review and rewrites `<NN>-REVIEW.md`, so before each `/gsd-code-review` pass overwrites it the report is copied to `<NN>-REVIEW.pass-<k>.md` (`gsd-tools query review.archive-pass`; the re-reviews of an `--auto` fix loop keep `<NN>-REVIEW.iter<N>.md` instead). The reviewer is told the highest finding number per prefix already used in the current report, the archives, the `--auto` `.iter<N>.md` backups and the ledger (`id_seed: CR=<n> BL=<n> WR=<n> IN=<n>`, from `review.id-seed`) and numbers on from it, so a second pass never reuses an id the ledger has a decision for. `--fix` also hands the fixer every finding that is still open (a ledger row that is `open`; with no ledger yet, a finding of an earlier pass the current report lacks), in fix scope and missing from the current report, with its full text taken from the pass that raised it, as `<NN>-REVIEW-CARRIED.md` (`review.open-findings`), and this holds when the newest pass came back clean. The fixer fixes them under the same rules and reports them under their own ids; the orchestrator deletes the carried file once the fixer returns. A reviewer pass that left the report unchanged is not archived twice, and `review.check-ids` warns after a pass when its ids do not continue past the earlier ones. The fix step prints "All issues resolved." only when none are left: otherwise it prints `N earlier finding(s) from previous review passes remain open: <ids>`. Neither `.pass-<k>.md` nor `-REVIEW-CARRIED.md` is the current review. A finding that a later pass raises again under a new id is a new finding to the ledger; matching titles across ids is not done.
 
 The record is a sibling artifact rather than a section inside REVIEW.md (see [why a sibling file](explanation/review-pipeline-design.md)).
 The gate remains advisory throughout: it reports and records, and never blocks phase completion.
@@ -4019,14 +4021,14 @@ See [Archiving quick tasks](how-to/handle-quick-and-fast-tasks.md#archiving-quic
 
 **Behavior:** A planner authoring a per-task `<automated>` verify command has no line of sight to whether the path it just wrote actually resolves, and `gsd-plan-checker` had no deterministic way to check — so it hand-reasoned the filesystem and, in the motivating case, prescribed two successively-wrong replacement paths (the second citing a `package.json` that did not exist). Two changes close that:
 
-1. **Prior-command inheritance.** The nearest prior phase's `<automated>` commands are surfaced to the planner as `prior_verify_commands`, **at every context window**. Cross-phase enrichment was previously gated on `context_window >= 500000`; at 200k the planner re-invented the command and got it wrong. This payload is a handful of one-liners, so it is never gated.
+1. **Prior-command inheritance.** The nearest prior phase's `<automated>` commands are surfaced to the planner as `prior_verify_commands`, **at every context window**. Each entry carries `ran`: it is true only when the command's plan completed (a readable, non-empty SUMMARY that is not `blocked`, `halted` or failed), which does not say the command passed. Cross-phase enrichment was previously gated on `context_window >= 500000`; at 200k the planner re-invented the command and got it wrong. This payload is a handful of one-liners, so it is never gated.
 2. **A deterministic probe.** `gsd-tools check verify-command-paths <N>` resolves each `<automated>` command's target directory and reports whether it exists and holds the manifest the command needs. `/gsd-plan-phase` runs it before the plan-check pass and hands the JSON to the checker, which acts on `severity` instead of guessing. `/gsd-quick --validate` runs the same probe over its own plan directory via `--dir` (#4767).
 
 **It never executes command text.** PLAN.md is model-authored, so running it from the checker would be arbitrary code execution — and would trigger the real lint/build as a side effect. The probe only resolves paths and stats directories; a `package.json` it finds is read for script names only.
 
 The reason this is a recognizer and not a shell parser is in [Why plan verify commands are checked the way they are](explanation/plan-verify-command-checks.md).
 
-**It reports, it never prescribes.** The payload carries the target that failed and what was missing; there is deliberately no `suggestion` field. Choosing the replacement is the planner's job — and the planner now has the prior phase's proven command to reach for.
+**It reports, it never prescribes.** The payload carries the target that failed and what was missing; there is deliberately no `suggestion` field. Choosing the replacement is the planner's job — and the planner now has the prior phase's commands to reach for.
 
 **Not findings:** a target an earlier task in this phase creates (`pending_creation`), a command with no `cd`/`--prefix` at all, and the Nyquist `MISSING — Wave 0 …` sentinel, which Dimension 8 owns.
 
@@ -4137,7 +4139,7 @@ The reason `planning inspect` maps into its own flat schema rather than serializ
 - REQ-SC-04: A missing `ROADMAP.md`, a missing or unreadable `.planning/`, an unwritable target, or any other failure NEVER errors the parent command. A directory that is not a GSD project stays untouched — the publisher will not create `.planning/` in order to publish into it.
 - REQ-SC-05: The skills own the file; readers never write it. It is a derived cache — safe to delete, regenerated at the next boundary.
 
-**Composed, never re-derived.** Milestone identity comes from `getMilestoneInfo`; phase rows from `locateRoadmapProgress` (Roadmap Progress Module), the same `## Progress` locator the progress counters use, so `state.json` can never disagree with the rest of GSD about which phases are complete; the recommended action from `classifyProject`. This module introduces no second answer to any question GSD already answers.
+**Composed, never re-derived.** Milestone identity comes from `getMilestoneInfo`; phase rows from `locateRoadmapProgress` (Roadmap Progress Module), which also finds the table for the progress counters; the recommended action from `classifyProject`. This module introduces no second answer to any question GSD already answers. With several `## Progress` tables, `phases[]` lists the rows of all of them, while the counters use one.
 
 The reason the contract does not reuse `planning inspect`'s schema is in [Why the planning read surfaces have separate schemas](explanation/planning-surface-schemas.md#why-the-state-contract-does-not-reuse-planning-inspects-schema).
 
@@ -4258,7 +4260,10 @@ non-zero-exit `InvalidArgs` failure instead of a token quietly falling on
 the floor. A duplicate flag, a negative-number value (`--plans -1`), and a
 documented free-text tail (`init quick <description>`) are deliberately
 left alone — none of them are the defect this closes, and forbidding them
-would just break working call sites for no gain.
+would just break working call sites for no gain. (The shared parser leaves
+`--plans -1` and a repeated `--plans` alone; `state planned-phase` and
+`state begin-phase` refuse both, and any value that is not one whole number,
+#7116, #7011.)
 
 **Half two — `--pick` on an absent field answered `''` at exit 0, exactly
 like a present-but-empty one (#3365).** `--pick <field>` extracted one field

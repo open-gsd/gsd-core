@@ -490,14 +490,16 @@ export function scanForInjection(text: unknown, opts: { strict?: boolean; file?:
 
   if (opts.strict) {
     // Check for suspicious Unicode that could hide instructions
-    // (zero-width chars, RTL override, homoglyph attacks)
-    if (/[\u200B-\u200F\u2028-\u202F\uFEFF\u00AD]/.test(text)) {
+    // (zero-width chars, RTL override, homoglyph attacks). Same definition the
+    // sanitizer strips: listInvisibleChars / stripInvisibleChars share one pattern.
+    const invisibles = listInvisibleChars(text);
+    if (invisibles.some(ch => !isTagBlockChar(ch))) {
       findings.push('Contains suspicious zero-width or invisible Unicode characters');
     }
 
     // Layer 1: Unicode tag block U+E0000–E007F (2025 supply-chain attack vector)
     // These characters are invisible and can embed hidden instructions
-    if (/[\uDB40\uDC00-\uDB40\uDC7F]/u.test(text) || /[\u{E0000}-\u{E007F}]/u.test(text)) {
+    if (invisibles.some(isTagBlockChar)) {
       findings.push('Contains Unicode tag block characters (U+E0000–E007F) — invisible instruction injection vector');
     }
 
@@ -513,6 +515,61 @@ export function scanForInjection(text: unknown, opts: { strict?: boolean; file?:
 }
 
 /**
+ * The one definition of "invisible character" shared by the strict scanner
+ * (scanForInjection) and the sanitizer (sanitizeForPrompt): every
+ * Default_Ignorable_Code_Point (zero-width and direction marks, U+2060-206F, soft
+ * hyphen, U+034F, Hangul/Khmer fillers, the Mongolian free variation selectors
+ * U+180B-180D and U+180F and vowel separator U+180E, BOM, the tag block
+ * U+E0000-E007F and the default-ignorable U+E0080-E0FFF) plus U+2028, U+2029, U+202F, EXCEPT the variation selectors
+ * (U+FE00-FE0F, U+E0100-E01EF) that carry emoji and CJK glyph selection. The three
+ * RGI subdivision flags (England, Scotland, Wales) are captured by group 1 and are
+ * not invisible characters; any other tag run is. A second rule
+ * (STRAY_VARIATION_SELECTOR_PATTERN) is applied after this pass. The two hooks read
+ * the same definition from hooks/lib/invisible-chars.js (a hook cannot require the
+ * compiled lib); tests/invisible-char-parity.test.cjs holds the two equal.
+ */
+export const INVISIBLE_CHAR_PATTERN =
+  '(\\u{1F3F4}\\u{E0067}\\u{E0062}(?:\\u{E0065}\\u{E006E}\\u{E0067}|\\u{E0073}\\u{E0063}\\u{E0074}|\\u{E0077}\\u{E006C}\\u{E0073})\\u{E007F})' +
+  '|(?![\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}])[\\p{Default_Ignorable_Code_Point}\\u2028\\u2029\\u202F]';
+
+/**
+ * A run of variation selectors after an ASCII character other than 0-9, # and *:
+ * ASCII letters and punctuation have no variant glyph, so a selector there only hides
+ * a marker such as [SYS<FE0F>TEM]. Keycaps keep theirs; selectors after emoji or CJK
+ * (non-ASCII) are kept. Applied after INVISIBLE_CHAR_PATTERN has removed the
+ * ignorables, so a selector split off by a zero-width character is caught too.
+ */
+export const STRAY_VARIATION_SELECTOR_PATTERN =
+  '(?<=[\\u0000-\\u007F])(?<![0-9#*])[\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}]+';
+
+/** Remove every invisible character (see INVISIBLE_CHAR_PATTERN); valid subdivision flags survive. */
+export function stripInvisibleChars(text: string): string {
+  const reduced = text.replace(new RegExp(INVISIBLE_CHAR_PATTERN, 'gu'), (_m: string, flag: string | undefined) => flag ?? '');
+  return reduced.replace(new RegExp(STRAY_VARIATION_SELECTOR_PATTERN, 'gu'), '');
+}
+
+/** The invisible characters in `text`: first-pass characters in order, then stray variation selectors (see INVISIBLE_CHAR_PATTERN). */
+export function listInvisibleChars(text: string): string[] {
+  const found: string[] = [];
+  let reduced = '';
+  let last = 0;
+  for (const m of text.matchAll(new RegExp(INVISIBLE_CHAR_PATTERN, 'gu'))) {
+    reduced += text.slice(last, m.index);
+    last = m.index + m[0].length;
+    if (m[1] === undefined) found.push(m[0]);
+    else reduced += m[0];
+  }
+  reduced += text.slice(last);
+  for (const m of reduced.matchAll(new RegExp(STRAY_VARIATION_SELECTOR_PATTERN, 'gu'))) found.push(m[0]);
+  return found;
+}
+
+function isTagBlockChar(ch: string): boolean {
+  const cp = ch.codePointAt(0) as number;
+  return cp >= 0xE0000 && cp <= 0xE007F;
+}
+
+/**
  * Sanitize text that will be embedded in agent prompts or planning documents.
  * Strips known injection markers while preserving legitimate content.
  */
@@ -521,8 +578,8 @@ export function sanitizeForPrompt(text: unknown): string {
 
   let sanitized = text;
 
-  // Strip zero-width characters that could hide instructions
-  sanitized = sanitized.replace(/[\u200B-\u200F\u2028-\u202F\uFEFF\u00AD]/g, '');
+  // Strip every invisible character that could hide instructions (shared definition with the strict scanner)
+  sanitized = stripInvisibleChars(sanitized);
 
   // Neutralize XML/HTML tags that mimic system boundaries
   // Note: <instructions> is excluded — GSD uses it as legitimate prompt structure

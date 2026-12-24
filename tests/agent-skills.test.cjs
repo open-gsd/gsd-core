@@ -780,6 +780,22 @@ describe('agent-skills global: prefix', () => {
     assert.ok(r.success, `Command failed: ${r.error}`);
     assert.strictEqual(r.ir.block, '', 'block must be empty for empty global: prefix');
   });
+
+  // #7019: a host such as OpenChamber points OPENCODE_CONFIG at its own run folder.
+  test('OpenCode global: skill resolves when OPENCODE_CONFIG points elsewhere (#7019)', () => {
+    const skillDir = path.join(fakeHome, '.config', 'opencode', 'skills', 'tdd');
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '# tdd\n');
+    writeConfig(tmpDir, { agent_skills: { 'gsd-planner': ['global:tdd'] } });
+
+    const r = runAgentSkillsJson(['agent-skills', 'gsd-planner'], tmpDir, {
+      ...isolatedEnv({ home: fakeHome }),
+      GSD_RUNTIME: 'opencode',
+      OPENCODE_CONFIG: path.join(fakeHome, 'run', 'instances', '1', 'opencode.managed.json'),
+    });
+    assert.ok(r.success, `Command failed: ${r.error}`);
+    assert.ok(r.ir.block.includes('tdd/SKILL.md'), `block must reference the global skill: ${JSON.stringify(r.ir)}`);
+  });
 });
 
 // ─── loadTrustedGlobalRoots unit tests (#52) ──────────────────────────────────
@@ -2013,6 +2029,8 @@ describe('regressions: workflows forward the started workstream to agent-skills 
   // quote is not an option: the macOS sed mishandles one against an optional empty group.)
   const WS_NAME = '[A-Za-z0-9][A-Za-z0-9._-]*';
   const CANONICAL_PARSE = String.raw`GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?(${WS_NAME}).*/--ws \1/p' | head -1)`;
+  // #6968: insert-phase.md feeds the same parse with printf, since zsh's echo rewrites backslashes.
+  const PARSE_START_RE = /^GSD_WS=\$\((?:echo|printf '%s\\n') " \$GSD_ARGS"/;
   // The single-token call-site expansion: `--ws=<name>` or nothing. One token
   // is what makes it safe under zsh, which does not word-split `$GSD_WS`.
   const FLAG_EXPANSION = '${GSD_WS:+--ws=${GSD_WS##* }}';
@@ -2050,11 +2068,14 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     return out;
   }
 
-  /** Every fenced agent-skills / init.* call that does not carry a defined workstream flag. */
-  function unforwardedCalls(markdown) {
+  // #7117: the verbs that add, insert and remove phases are held to the same rule.
+  const PHASE_WRITE_RE = /\bgsd_run (?:query )?phase\.(?:add|insert|remove)(?![A-Za-z0-9.-])/;
+
+  /** Every fenced call matching `callRe` that does not carry a defined workstream flag. */
+  function unforwardedCalls(markdown, callRe = CALL_RE) {
     const bad = [];
     for (const fence of fences(markdown)) {
-      const calls = fence.lines.filter((l) => CALL_RE.test(l.text) && !/^\s*#/.test(l.text));
+      const calls = fence.lines.filter((l) => callRe.test(l.text) && !/^\s*#/.test(l.text));
       for (const call of calls) {
         const viaFile = call.text.includes('GSD_WS_ARG');
         const expected = viaFile ? FLAG_EXPANSION.split('GSD_WS').join('GSD_WS_ARG') : FLAG_EXPANSION;
@@ -2082,6 +2103,19 @@ describe('regressions: workflows forward the started workstream to agent-skills 
       }
     }
     assert.deepStrictEqual(failures, []);
+  });
+
+  test('[#7117] every fenced phase.add / phase.insert / phase.remove in a --ws-parsing workflow forwards GSD_WS', () => {
+    const failures = [];
+    let seen = 0;
+    for (const file of corpus) {
+      const text = fs.readFileSync(file, 'utf-8');
+      if (!splitLines(text).some((l) => PARSE_START_RE.test(l))) continue;
+      seen += fences(text).flatMap((f) => f.lines).filter((l) => PHASE_WRITE_RE.test(l.text)).length;
+      for (const msg of unforwardedCalls(text, PHASE_WRITE_RE)) failures.push(`${path.relative(REPO_ROOT, file)} ${msg}`);
+    }
+    assert.deepStrictEqual(failures, []);
+    assert.ok(seen >= 4, `add, insert, remove and remove --force are scanned, saw ${seen}`);
   });
 
   test('[regression #6218] no workflow expands the persisted $GSD_WS_ARG unquoted: zsh does not word-split it', () => {
@@ -2119,9 +2153,9 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     const variants = new Map();
     for (const file of corpus) {
       for (const line of splitLines(fs.readFileSync(file, 'utf-8'))) {
-        if (line.startsWith('GSD_WS=$(echo " $GSD_ARGS"')) {
+        if (PARSE_START_RE.test(line)) {
           // A trailing ` # ...` note is allowed (Read-loaded files, and disjointness from their spine).
-          const key = line.replace(/ # .*$/, '');
+          const key = line.replace(/ # .*$/, '').replace(PARSE_START_RE, 'GSD_WS=$$(echo " $$GSD_ARGS"');
           variants.set(key, (variants.get(key) || []).concat(path.relative(REPO_ROOT, file)));
         }
       }

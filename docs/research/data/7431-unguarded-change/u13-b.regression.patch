@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/logs/collector.py b/src/unifi_scanner/logs/collector.py
+index d437494..593e2ea 100644
+--- a/src/unifi_scanner/logs/collector.py
++++ b/src/unifi_scanner/logs/collector.py
+@@ -215,7 +215,7 @@ class LogCollector:
+                     sources.append("ssh")
+ 
+                 # Merge with WS + API entries
+-                merged_events = self._merge_events(merged_events, ssh_entries)
++                merged_events = self._merge_events(api_events, ssh_entries)
+ 
+                 logger.info(
+                     "log_collection_complete",

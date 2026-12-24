@@ -371,11 +371,11 @@ export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], re
 }
 
 /** The stat identity a read must still see on the file it opens. */
-type FileIdentity = { dev: number; ino: number };
+type FileIdentity = { dev: bigint; ino: bigint };
 
 /** Why `file` is not a regular, in-tree, capped file (null with its identity when it is). `root` is the realpath of the allowed tree, or null for none. */
 function checkReadableFile(file: string, root: string | null, maxBytes: number): { why: string } | { identity: FileIdentity } {
-  const st = fs.lstatSync(file);
+  const st = fs.lstatSync(file, { bigint: true });
   if (st.isSymbolicLink()) return { why: 'is a symbolic link' };
   if (root !== null && tryWithinRoot(file, root, PathAcceptance.AbsoluteInsideRoot) === null) return { why: 'resolves outside the phase directory' };
   if (!st.isFile()) return { why: 'is not a regular file' };
@@ -581,6 +581,27 @@ export function checkReviewsFilePath(file: string, phaseDir: string, projectRoot
     return { ok: false, detail: `${formatDiagnosticToken(file)} is not directly inside the phase directory ${formatDiagnosticToken(phaseDir)}` };
   }
   return { ok: true, path: path.join(phase, name) };
+}
+
+/**
+ * Whether `phaseDir` is a real (not linked) directory directly inside a phases directory of the project's `.planning` directory,
+ * by the same containment and layout rules as `checkReviewsFilePath`, and the resolved path to use (#6699). A phase directory that
+ * is itself a symbolic link is refused: a link inside `.planning` could still point at another phase's files.
+ */
+export function checkPhaseDirPath(phaseDir: string, projectRoot: string): CheckReviewsFilePathResult {
+  let root: string;
+  let phase: string;
+  try {
+    if (fs.lstatSync(phaseDir).isSymbolicLink()) return { ok: false, detail: `the phase directory ${formatDiagnosticToken(phaseDir)} is a symbolic link` };
+    root = fs.realpathSync(path.join(projectRoot, '.planning'));
+    phase = fs.realpathSync(phaseDir);
+  } catch {
+    return { ok: false, detail: `the phase directory ${formatDiagnosticToken(phaseDir)} is not an existing directory under this project's .planning directory` };
+  }
+  if (tryWithinRoot(phase, root, PathAcceptance.AbsoluteInsideRoot) === null || !isPhaseDirLayout(path.relative(root, phase).split(path.sep))) {
+    return { ok: false, detail: `the phase directory ${formatDiagnosticToken(phaseDir)} is not inside a phases directory of this project's .planning directory` };
+  }
+  return { ok: true, path: phase };
 }
 
 // ── prior-review carry ──────────────────────────────────────────────────────

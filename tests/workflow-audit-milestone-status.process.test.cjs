@@ -236,8 +236,8 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
     });
   }
 
-  // #6978, after --reset-phase-numbers: the unscoped lookup answers another milestone's directory (or another
-  // milestone's ambiguity) for the number, and the block, asking for the audited milestone alone, reads that
+  // #6978, after --reset-phase-numbers: the unscoped lookup answers another milestone's directory, or refuses a number
+  // that several archived directories hold (ADR-7241), and the block, asking for the audited milestone alone, reads that
   // milestone's own phase, or records phase_dir_not_found when it has none. Cases 1-3 are the issue's; the version is
   // written with and without its v.
   const OLD = '.planning/milestones/v1.0-phases/01-old';
@@ -247,12 +247,12 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
     [
       "case 1: an older archive holds the same number; the audited milestone's archived phase is read",
       { '.planning/ROADMAP.md': roadmap('v3.0'), [at(OLD)]: report('status: gaps_found'), [at(NEW)]: report('status: passed') },
-      '01', '2.0', { directory: OLD }, S.PASSED, NEW,
+      '01', '2.0', { ambiguous: 2 }, S.PASSED, NEW,
     ],
     [
       "case 1: an older archive holds the same number; the audited milestone's archived phase is read, the version written v2.0",
       { '.planning/ROADMAP.md': roadmap('v3.0'), [at(OLD)]: report('status: gaps_found'), [at(NEW)]: report('status: passed') },
-      '01', 'v2.0', { directory: OLD }, S.PASSED, NEW,
+      '01', 'v2.0', { ambiguous: 2 }, S.PASSED, NEW,
     ],
     [
       "case 2: an older archive's ambiguous number does not stop a phase the audited milestone has no directory for",
@@ -281,7 +281,7 @@ describe('audit-milestone step 2 reads the owner (#6812)', { skip: SKIP }, () =>
   ]) {
     test(`[real bash + real CLI: the block's exit status and variables] ${title}`, (t) => {
       const { dir, home } = project(t, files);
-      // The unscoped lookup answers another milestone's directory, so the scope is what the block's answer rests on.
+      // The unscoped lookup never answers the audited milestone's directory, so the scope is what the block's answer rests on.
       const found = runGsdTools(['query', 'find-phase', phase], dir);
       assert.ok(found.success, found.error);
       const answer = JSON.parse(found.output);

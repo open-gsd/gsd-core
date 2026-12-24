@@ -258,7 +258,7 @@ if [ -z "$FILES_OVERRIDE" ]; then
     if (files.length) console.log(files.join('\n'));
 NODE
   }
-  
+
   if [ -n "$SUMMARIES" ]; then
     # Rewrapped through unquoted command substitution (gsd-core#4109): a bare
     # `$VAR` word-splits under bash but not zsh, collapsing every element onto
@@ -275,7 +275,7 @@ NODE
       # Extract key_files.created and key_files.modified using node for reliable YAML parsing
       # This avoids fragile awk parsing that breaks on indentation differences
       EXTRACTED=$(extract_summary_files "$summary")
-      
+
       # Add extracted files to REVIEW_FILES array
       if [ -n "$EXTRACTED" ]; then
         while IFS= read -r file; do
@@ -285,7 +285,7 @@ NODE
         done <<< "$EXTRACTED"
       fi
     done
-    
+
     if [ ${#REVIEW_FILES[@]} -eq 0 ]; then
       echo "Warning: SUMMARY artifacts found but contained no file paths. Falling back to the phase evaluation scope."
     fi
@@ -765,23 +765,19 @@ elif [ ${#EXPLICIT_REVIEWER_SLUGS[@]} -gt 0 ]; then
 fi
 ```
 
-Step complete when `EXTERNAL_EVIDENCE_BLOCK` is set — to the evidence block, or to the empty
-string. Both are success; there is no other outcome.
+Step complete when `EXTERNAL_EVIDENCE_BLOCK` is set (evidence block or empty string); both succeed.
 </step>
 
 <step name="spawn_reviewer">
-Compute the review output path:
+Pass archive, id seed (#6699):
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
+gsd_run query review.archive-pass --phase-dir "$PHASE_DIR" --raw >/dev/null || { echo "Error: pass not archived; reviewer not spawned." >&2; exit 1; }
+ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw) || ID_SEED=""
+echo "id_seed: ${ID_SEED}"
 ```
 
-`DIFF_BASE` for agent context (in case the agent needs it) is already set by `compute_file_scope`
-above — reuse it verbatim rather than re-deriving it here. #3191/#3995/#3661: this MUST be the
-SAME value the Tier-3 file-scope step and (#4209) the external reviewer-lane dispatch both use —
-the reviewer agent consumes `diff_base` exactly when `files:` is empty, i.e. the same fail-closed
-scenario Tier 3 protects, so a second, divergent recomputation here would silently re-arm the
-mis-scoping one tier down AND make the external lane review a different diff than the internal
-reviewer (a previously-latent bug #4209 made observable — see B3 in `.wolf/buglog.json`).
+`DIFF_BASE` (from `compute_file_scope`): reuse verbatim, never re-derive (#3191/#3995/#3661/#4209); the reviewer reads `diff_base` when `files:` is empty; Tier-3 and the external lane share it.
 
 Build required_reading block for agent:
 ```bash
@@ -836,18 +832,8 @@ if [ -n "$FALLOW_JSON_PATH" ] && [ -f "$FALLOW_JSON_PATH" ]; then
 fi
 ```
 
-Gather the capability review rules addressed to this reviewer (#4790): active `contribution` hooks with `into: code-reviewer`,
-read from the loop point the review step is registered at (`workflow.code_review_point`, default `execute:post`). This is
-advisory by construction: any failure leaves the prompt without them and never blocks the review. The fragments are handed over once,
-below, beside — never instead of — `${AGENT_SKILLS_REVIEWER}`:
-```bash
-REVIEWER_POINT=$(gsd_run query config-get workflow.code_review_point --raw 2>/dev/null) || REVIEWER_POINT="execute:post"
-case "$REVIEWER_POINT" in execute:post|execute:wave:post) ;; *) REVIEWER_POINT="execute:post" ;; esac
-REVIEWER_HOOKS_JSON=$(gsd_run loop render-hooks "${REVIEWER_POINT}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || REVIEWER_HOOKS_JSON=""
-if [[ "$REVIEWER_HOOKS_JSON" == @file:* ]]; then REVIEWER_HOOKS_JSON=$(cat "${REVIEWER_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
-# A literal closing tag inside a fragment is escaped so third-party text cannot end the block early.
-REVIEWER_CONTRIBUTIONS=$(printf '%s' "$REVIEWER_HOOKS_JSON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const h=(JSON.parse(s).activeHooks||[]).filter(x=>x&&x.kind==="contribution"&&x.into==="code-reviewer"&&x.fragment&&typeof x.fragment.inline==="string"&&x.fragment.inline!=="").map(x=>x.fragment.inline.split("</capability_review_rules>").join("<"+String.fromCharCode(92)+"/capability_review_rules>"));if(h.length)process.stdout.write("<capability_review_rules>\n"+h.join("\n\n")+"\n</capability_review_rules>")}catch(e){}})' 2>/dev/null || true)
-```
+Gather the capability review rules addressed to this reviewer (#4790):
+read and execute `gsd-core/workflows/code-review/steps/reviewer-rules.md`. It sets `REVIEWER_CONTRIBUTIONS`, handed over once, below.
 
 Spawn the gsd-code-reviewer agent:
 
@@ -875,6 +861,7 @@ ${EXTERNAL_EVIDENCE_BLOCK}
 depth: ${REVIEW_DEPTH}
 phase_dir: ${PHASE_DIR}
 review_path: ${REVIEW_PATH}
+id_seed: {the id_seed echoed above; omit this line when empty}
 ${DIFF_BASE:+diff_base: ${DIFF_BASE}}
 files:
 ${CONFIG_FILES}
@@ -926,14 +913,16 @@ if [ -f "${REVIEW_PATH}" ]; then
     const match = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
     if (match && /status:/.test(match[1])) { console.log('valid'); } else { console.log('invalid'); }
   " 2>/dev/null)
-  
+
   if [ "$HAS_STATUS" = "valid" ]; then
     echo "REVIEW.md created at ${REVIEW_PATH}"
-    
+    gsd_run query review.check-ids --phase-dir "$PHASE_DIR" --raw || :
+
     if [ "$COMMIT_DOCS" = "true" ]; then
-      gsd_run query commit \
-        "docs(${PADDED_PHASE}): add code review report" \
-        --files "${REVIEW_PATH}"
+      ( shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true
+        gsd_run query commit \
+          "docs(${PADDED_PHASE}): add code review report" \
+          --files "${REVIEW_PATH}" "${PHASE_DIR}/${PADDED_PHASE}-REVIEW.pass-"*.md )
     fi
   else
     echo "Warning: REVIEW.md exists but has invalid or missing frontmatter (no status field)."
@@ -995,7 +984,7 @@ Display inline summary to user:
 
   Depth:           ${REVIEW_DEPTH} (${DEPTH_PROVENANCE})
   Files Reviewed:  ${FILES_REVIEWED}
-  
+
   Findings:
     Critical:  ${CRITICAL}
     Warning:   ${WARNING}

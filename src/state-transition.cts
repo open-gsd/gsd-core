@@ -16,8 +16,8 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice } from './state-document.cjs';
-import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd } from './state-document.cjs';
+import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
+import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
@@ -1172,6 +1172,11 @@ export type StateTransitionDeps = {
    */
   roadmapProvider?: () => string | null;
   /**
+   * The project's `phase_id_convention` (#6643), so the Progress rows `completePhase` counts are read under the
+   * same cell grammar the state contract and the writers use. Optional: absent reads the default grammar.
+   */
+  phaseIdConvention?: string | null;
+  /**
    * Phase-inventory provider for `rebuild` (ADR-1817 §2): re-derives the
    * `## By-Phase Progress` table from canonical disk sources. Optional: when
    * absent, `rebuild` skips table reconciliation entirely (Leaky-Abstractions
@@ -1596,6 +1601,11 @@ function samePhaseToken(a: string | number, b: string | number): boolean {
   return norm(a) === norm(b);
 }
 
+/** Whether a `Phase:` line value carries the `— EXECUTING` marker `begin-phase` writes. */
+export function hasExecutingMarker(line: string): boolean {
+  return /—\s*EXECUTING\b/i.test(line);
+}
+
 /**
  * #6509: the phase the Current Position `Phase:` line says is EXECUTING, when it is a different phase from
  * `planned`; null when nothing is executing, the line is missing or unparseable, or it names the planned phase.
@@ -1607,7 +1617,7 @@ function executingPhaseOtherThan(body: string, planned: string | number): string
   if (line === undefined) return null;
   // Only the `— EXECUTING` marker `begin-phase` writes: a position line without one is the planning position even when
   // the frontmatter status says `executing` (#3818's tests pin `planned-phase` advancing it there).
-  if (!/—\s*EXECUTING\b/i.test(line)) return null;
+  if (!hasExecutingMarker(line)) return null;
   // Both sides go through the same prose parser, so a prefixed id (`M-02`) and its bare spelling are one phase.
   const id = phaseIdMod.parsePhaseFromProse(line).phase;
   const plannedId = phaseIdMod.parsePhaseFromProse(String(planned)).phase ?? String(planned);
@@ -2321,11 +2331,12 @@ function advancePlanCore(content: string, deps: StateTransitionDeps): StateTrans
   if (planField !== null && planDisplayValue !== undefined) {
     body = stateReplaceField(body, 'Plan', planDisplayValue) || body;
   }
-  body = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, 'Ready to execute') || body;
+  // #7130: a plan of this phase is done, so the phase is executing; `Ready to execute` means no plan has started.
+  body = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, 'In progress') || body;
   body = stateReplaceFieldIfTemplate(body, 'Last Activity', lastActivityDefaults, today) || body;
   body = stateReplaceFieldIfTemplate(body, 'Last activity', lastActivityDefaults, today) || body;
   body = mutateCurrentPositionForAdvance(body, {
-    status: 'Ready to execute',
+    status: 'In progress',
     lastActivity: today,
     // Both spellings, each with its own value. The section writes whichever
     // name it actually carries; passing only the header's name is what left
@@ -2373,7 +2384,7 @@ function nextPhaseWording(disk: NextPhaseDisk | null): { status: string; current
     case 'PLANNED':
       return { status: 'Ready to execute', currentPlan: 'Not started', stoppedAt: 'ready to execute' };
     case 'IN_PROGRESS':
-      return { status: 'Ready to execute', currentPlan: String(disk.summaryCount + 1), stoppedAt: 'ready to execute' };
+      return { status: 'In progress', currentPlan: String(disk.summaryCount + 1), stoppedAt: 'ready to execute' };
     case 'EXECUTED':
     case 'NEEDS_REVIEW':
       return {
@@ -2623,7 +2634,7 @@ function completePhaseCore(
     let derivedTotalPhases: number | null = null;
     const roadmapContent = deps.roadmapProvider ? deps.roadmapProvider() : null;
     if (roadmapContent) {
-      const derived = deriveProgressFromRoadmap(roadmapContent, currentMilestone);
+      const derived = deriveProgressFromRoadmap(roadmapContent, currentMilestone, deps.phaseIdConvention);
       // #4901: completed counters only ratchet up, like the frontmatter twin
       // (applyAuthoritativeProgressSubkeys, completedOnlyRaise). A derivation
       // that lands BELOW the recorded counter read a narrower scope than the
@@ -2679,6 +2690,28 @@ function completePhaseCore(
 // ----------------------------------------------------------------------------
 
 /**
+ * #7130: does the document say work on `phase` has begun? A Status of `Executing Phase <id>` alone decides, with
+ * both ids compared as written (`3-01` is not `3-02`). Otherwise the Current Position `Phase:` line names the phase
+ * and either the Status is an executing or verifying one, or the line still carries `begin-phase`'s `— EXECUTING`
+ * marker and the `Plan:` line is past the first plan.
+ */
+function phaseWorkHasBegun(body: string, phase: string | number): boolean {
+  const status = stateExtractField(body, 'Status')?.trim() ?? '';
+  const executingId = /^Executing Phase\s+(\S+)/i.exec(status)?.[1];
+  if (executingId !== undefined) return samePhaseToken(executingId, phase);
+  const plannedId = phaseIdMod.parsePhaseFromProse(String(phase)).phase ?? String(phase);
+  const section = sliceCurrentPositionSection(body);
+  const line = section === null ? undefined : /^Phase:[ \t]*([^\r\n]*)/im.exec(section)?.[1];
+  if (section === null || line === undefined) return false;
+  const id = phaseIdMod.parsePhaseFromProse(line).phase;
+  if (id === null || !samePhaseToken(id, plannedId)) return false;
+  const token = normalizeStateStatus(status, null);
+  if (token === 'executing' || token === 'verifying') return true;
+  const plan = stateExtractField(section, 'Plan') ?? stateExtractField(section, 'Current Plan') ?? '';
+  return /—\s*EXECUTING\b/i.test(line) && parseInt(plan, 10) > 1;
+}
+
+/**
  * Apply a `plannedPhase` transition to STATE.md content.
  *
  * Migrates `cmdStatePlannedPhase` (state.cts) onto the substrate. Updates the
@@ -2730,8 +2763,10 @@ function plannedPhaseCore(
   const statusDefaults = KNOWN_TEMPLATE_DEFAULTS['Status'];
   const lastActivityDefaults = KNOWN_TEMPLATE_DEFAULTS['Last Activity'];
 
-  // Status — template-aware (preserve executor-authored values).
-  const statusAfter = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, 'Ready to execute');
+  // Status — template-aware (preserve executor-authored values). #7130: re-planning a phase whose work has begun
+  // must not record it as only planned. Read before any write below.
+  const plannedStatus = phaseWorkHasBegun(body, intent.phaseNumber) ? 'In progress' : 'Ready to execute';
+  const statusAfter = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, plannedStatus);
   if (statusAfter !== null && statusAfter !== body) {
     body = statusAfter;
     updated.push('Status');
@@ -2788,7 +2823,7 @@ function plannedPhaseCore(
     body,
     {
       phase: `${intent.phaseNumber}${labelName ? ` (${labelName})` : ''} — READY TO EXECUTE`,
-      status: 'Ready to execute',
+      status: plannedStatus,
       lastActivity: `${today} — Phase ${intent.phaseNumber} planning complete`,
     },
     statusDefaults,
@@ -3268,6 +3303,38 @@ function milestoneCompleteCore(
     : { content: reassemble(body), updated };
 }
 
+/**
+ * The value on the very line `stateReplaceField` would rewrite, or null when it
+ * would rewrite nothing. Found by replacing it with a marker, so the read cannot
+ * pick a different line than the write (#6922).
+ */
+export function stateReplacedFieldValue(content: string, field: string): string | null {
+  // Frontmatter is never the line written, so it is never the line read.
+  const body = stripFrontmatter(content);
+  const probe = stateReplaceField(body, field, '\u0000');
+  if (probe === null) return null;
+  let start = 0;
+  while (start < body.length && body[start] === probe[start]) start++;
+  let tail = 0;
+  while (tail < body.length - start && body[body.length - 1 - tail] === probe[probe.length - 1 - tail]) tail++;
+  return body.slice(start, body.length - tail).trim();
+}
+
+/**
+ * #6922: the `Last Activity` line holds the date and the description, so a bare
+ * date written to it keeps the description. Shared by `patch` and `update`.
+ * A time belongs to the old date and is dropped. The separator is written as the
+ * spaced form the description readers split on, an en dash as an em dash; a
+ * plain hyphen separates only when spaced.
+ */
+function keepActivityDescription(body: string, field: string, value: string): string {
+  const date = value.trim();
+  if (field.toLowerCase() !== 'last activity' || leadingCalendarDate(date) !== date) return value;
+  const kept = /^\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:Z| UTC)?)?(?:\s*([—–]{1,2})\s*|\s+(-{1,2})\s+)(\S.*)$/
+    .exec(stateReplacedFieldValue(body, field) ?? '');
+  return kept ? `${date} ${(kept[1] ?? kept[2]).replace('–', '—')} ${kept[3]}` : value;
+}
+
 // ----------------------------------------------------------------------------
 // patch — intent implementation (Phase 6)
 // ----------------------------------------------------------------------------
@@ -3339,8 +3406,12 @@ function patchCore(
 
   const updated: string[] = [];
   const failed: string[] = [];
+  // #6922: the value each field really got, which is what the adapter compares
+  // with the persisted line — it can be longer than the requested one.
+  const written: Record<string, string> = {};
 
   for (const [field, value] of Object.entries(intent.patches)) {
+    written[field] = value;
     // Body-first: a key that resolves against a body field is the
     // legitimate, documented case (display-cased body fields — Status,
     // Current Plan, Phase — are never frontmatter keys) and wins
@@ -3360,7 +3431,8 @@ function patchCore(
       // the value matched (#4488), as stateReplaceField reports it.
       replaced = inSession !== body || sessionSourceExists(body, sessionWriteLabels) ? inSession : null;
     } else {
-      replaced = stateReplaceField(body, field, value);
+      written[field] = keepActivityDescription(body, field, value);
+      replaced = stateReplaceField(body, field, written[field]);
     }
     if (replaced !== null) {
       body = replaced;
@@ -3392,7 +3464,7 @@ function patchCore(
     // formatting), which would falsely defeat `readModifyWriteStateMd`'s
     // #948 no-op write guard for every patch that updates nothing, not just
     // a frontmatter-shaped one.
-    return { content, updated, data: { updated, failed } };
+    return { content, updated, data: { updated, failed, written } };
   }
 
   const result = hasFrontmatter
@@ -3401,7 +3473,7 @@ function patchCore(
       ? `${fmPrefix}${body}`
       : body;
 
-  return { content: result, updated, data: { updated, failed } };
+  return { content: result, updated, data: { updated, failed, written } };
 }
 
 // ----------------------------------------------------------------------------
@@ -3435,13 +3507,15 @@ function updateCore(
   // rule for the other writer; this one had not adopted it.
   const sessionWriteLabels = sessionLabelsForBodyField(intent.field);
   let result: string | null;
+  let written = intent.value;
   if (sessionWriteLabels) {
     // Replace-only by contract: the session writer never inserts a missing field.
     const replaced = stateReplaceFieldInSession(body, sessionWriteLabels.primary, sessionWriteLabels.fallback, intent.value);
     // A field already holding the value matched; unchanged with no field is the miss (#4488).
     result = replaced !== body || sessionSourceExists(body, sessionWriteLabels) ? replaced : null;
   } else {
-    result = stateReplaceField(body, intent.field, intent.value);
+    written = keepActivityDescription(body, intent.field, intent.value);
+    result = stateReplaceField(body, intent.field, written);
   }
   if (result === null) {
     // #3699 case D — the frontmatter fallback.
@@ -3491,7 +3565,7 @@ function updateCore(
     return { content, updated: [], data: { updated: false } };
   }
   const reassembled = reassemble(result);
-  return { content: reassembled, updated: [intent.field], data: { updated: true } };
+  return { content: reassembled, updated: [intent.field], data: { updated: true, written } };
 }
 
 // ----------------------------------------------------------------------------
