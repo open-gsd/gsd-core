@@ -271,20 +271,23 @@ describe('state.json never dirties the tree, as real git judges it (#5505)', () 
   });
 
   test('aNegatedActiveCopyStillMigratesItsSiblingCopy', (t) => {
-    const tmpDir = createTempGitProject();
-    t.after(() => cleanup(tmpDir));
-    const wsDir = path.join(tmpDir, '.planning', 'workstreams', 'ws1');
-    fs.mkdirSync(wsDir, { recursive: true });
-    for (const dir of [path.join(tmpDir, '.planning'), wsDir]) {
-      fs.writeFileSync(path.join(dir, 'STATE.md'), STATE_MD);
-      fs.writeFileSync(path.join(dir, 'state.json'), '{}\n');
+    // git lets the later line win, so the second spelling negates too.
+    for (const rules of ['!/state.json\n', '/state.json\n!/state.*\n']) {
+      const tmpDir = createTempGitProject();
+      t.after(() => cleanup(tmpDir));
+      const wsDir = path.join(tmpDir, '.planning', 'workstreams', 'ws1');
+      fs.mkdirSync(wsDir, { recursive: true });
+      for (const dir of [path.join(tmpDir, '.planning'), wsDir]) {
+        fs.writeFileSync(path.join(dir, 'STATE.md'), STATE_MD);
+        fs.writeFileSync(path.join(dir, 'state.json'), '{}\n');
+      }
+      fs.writeFileSync(path.join(tmpDir, '.planning', '.gitignore'), rules);
+      git(tmpDir, 'add', '-A');
+      git(tmpDir, 'commit', '-q', '-m', 'seed');
+      assert.ok(runGsdTools(BEGIN, tmpDir).success);
+      assert.ok(isTracked(tmpDir, '.planning/state.json'), 'the negated copy stays tracked');
+      assert.ok(!isTracked(tmpDir, '.planning/workstreams/ws1/state.json'), 'the sibling copy migrates');
     }
-    fs.writeFileSync(path.join(tmpDir, '.planning', '.gitignore'), '!/state.json\n');
-    git(tmpDir, 'add', '-A');
-    git(tmpDir, 'commit', '-q', '-m', 'seed');
-    assert.ok(runGsdTools(BEGIN, tmpDir).success);
-    assert.ok(isTracked(tmpDir, '.planning/state.json'), 'the negated copy stays tracked');
-    assert.ok(!isTracked(tmpDir, '.planning/workstreams/ws1/state.json'), 'the sibling copy migrates');
   });
 
   test('aStagedEditOfTheUsersOwnGitignoreIsNotCarriedIntoAScopedCommit', (t) => {

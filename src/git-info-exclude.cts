@@ -169,8 +169,11 @@ export function inspectIgnoreRule(dir: string, filename: string, subpath = ''): 
     const present = splitLines(existing);
     // Git decides what a negation is: `!state.json`, an `info/exclude` line or a parent `.gitignore` all count, not only our literal spelling.
     if (present.includes(`!${line}`)) return { state: 'negated', line, existing };
-    if (present.includes(line)) return { state: 'present', line, existing };
+    // Only a `!` line of this file can beat our own line: with none, git is not asked.
+    const ours = present.includes(line);
+    if (ours && !present.some((l) => l.startsWith('!'))) return { state: 'present', line, existing };
     const verdict = subpath === '' ? ignoreVerdict(dir, filename) : 'open';
+    if (ours && verdict !== 'negated') return { state: 'present', line, existing };
     // a failed probe cannot rule out a user's negation: the copy stays tracked
     if (verdict === 'unknown') return { state: 'unsafe', line, existing };
     return { state: verdict === 'negated' ? 'negated' : 'absent', line, existing };
