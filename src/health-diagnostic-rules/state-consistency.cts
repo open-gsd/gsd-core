@@ -441,8 +441,10 @@ const RULE_W031: Rule = {
           `STATE.md is ${lines} lines, more than ${STATE_MD_OVERSIZE_FACTOR}x its ` +
           `${STATE_MD_LINE_TARGET}-line target — it is a digest, not an archive`,
         remedy: adviseRemedy(
-          'Run `gsd-tools state prune` to archive old Decisions and Recently Completed entries, and add `--keep-recent-quick N` ' +
-          'to move all but the newest N Quick Tasks rows into STATE-ARCHIVE.md, unchanged (rows without a task directory included). ' +
+          'Run `gsd-tools state prune` to archive old Decisions and Recently Completed entries. ' +
+          'To also move all but the newest N Quick Tasks rows into STATE-ARCHIVE.md, unchanged (rows without a task directory included), ' +
+          'run `gsd-tools state prune --keep-recent 3 --keep-recent-quick N`; ' +
+          '`--keep-recent-quick` without `--keep-recent` leaves those entries alone. ' +
           '`gsd-tools milestone archive-quick <version>` instead moves every directory under .planning/quick/ into ' +
           'milestones/<version>-quick/ and then resets the table. ' +
           'The reset runs whenever at least one directory exists under .planning/quick/, whether or not a table row links to it, ' +
