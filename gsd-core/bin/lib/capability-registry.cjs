@@ -1374,7 +1374,8 @@ const capabilities = {
         ],
         "cwdFlag": "--cd",
         "promptFlag": null,
-        "modelFlag": "--model"
+        "modelFlag": "--model",
+        "promptStdinArg": "-"
       },
       "hostBehaviors": {
         "reapplyCommand": "$gsd-update --reapply",
@@ -6855,7 +6856,8 @@ const runtimes = {
         ],
         "cwdFlag": "--cd",
         "promptFlag": null,
-        "modelFlag": "--model"
+        "modelFlag": "--model",
+        "promptStdinArg": "-"
       },
       "hostBehaviors": {
         "reapplyCommand": "$gsd-update --reapply",

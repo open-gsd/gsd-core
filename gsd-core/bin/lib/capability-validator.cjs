@@ -1792,6 +1792,14 @@ function validateRuntimeBody(cap) {
           'runtime.orchestratorExec.modelFlag must be a string or null (got: ' + JSON.stringify(oe.modelFlag) + ')',
         );
       }
+
+      // promptStdinArg — optional; string or null (#7147). The argument that makes the host read the
+      // executor prompt from stdin (codex: -).
+      if (oe.promptStdinArg !== undefined && oe.promptStdinArg !== null && typeof oe.promptStdinArg !== 'string') {
+        errors.push(
+          'runtime.orchestratorExec.promptStdinArg must be a string or null (got: ' + JSON.stringify(oe.promptStdinArg) + ')',
+        );
+      }
     }
   }
 
