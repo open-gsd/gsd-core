@@ -447,7 +447,7 @@ describe('the command', () => {
       ['--docs', repo.docs, '--out', repo.site, '--force'],
       ['--check', '--out', repo.site],
       [],
-    ]) assert.equal(run(args).exitCode, 2, args.join(' '));
+    ]) assert.equal(run(args).exitCode, 64, args.join(' '));
     assert.deepEqual(fs.readdirSync(notASite), []);
     assert.deepEqual(Object.keys(snapshot(repo.site)), ['docs.json']);
   });

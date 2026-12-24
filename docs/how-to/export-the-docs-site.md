@@ -8,7 +8,7 @@ This page is for maintainers. `scripts/export-docs-site.cjs` turns the user-faci
 node scripts/export-docs-site.cjs --check
 ```
 
-It converts every page and writes nothing. Exit 0 means the docs can be exported, exit 1 lists the violations, and exit 2 means the command was used wrongly. Add `--json` to get the violations as data. `npm run lint:ci` runs this check.
+It converts every page and writes nothing. Exit 0 means the docs can be exported, exit 1 lists the violations, and exit 64 means the command was used wrongly. Add `--json` to get the violations as data. `npm run lint:ci` runs this check.
 
 ## Export into a site checkout
 

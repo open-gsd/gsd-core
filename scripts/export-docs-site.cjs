@@ -13,7 +13,7 @@
  * generated marker. No dependency and no build step. The site pages are MDX,
  * so each rule below says what MDX would do without it.
  *
- * Exit: 0 done, 1 violations (nothing written), 2 usage.
+ * Exit: 0 done, 1 violations (nothing written), 64 usage (ADR-3889).
  */
 
 const fs = require('node:fs');
@@ -770,7 +770,7 @@ function writeExport(out, files) {
 const USAGE = 'usage: export-docs-site.cjs --docs <dir> --out <site> [--ref main] [--allow-broken-links]\n'
   + '       export-docs-site.cjs --check [--json] [--docs <dir>]';
 
-const usage = (message) => new ExitError(2, `${message}\n${USAGE}`);
+const usage = (message) => new ExitError(64, `${message}\n${USAGE}`);
 
 function parseArgs(argv) {
   const options = { docs: null, out: null, ref: 'main', check: false, json: false, allowBrokenLinks: false };
