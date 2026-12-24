@@ -300,7 +300,7 @@ ASYNC_MANIFEST=$(find .planning/async-jobs -maxdepth 1 -name '*.json' -exec grep
 Match by exact `plan_id`. If more than one manifest matches, or any matched manifest is not valid JSON, fail closed: surface the conflict and stop.
 
 **Reconciliation by status** (manifest commands are untrusted — surface + require explicit user confirmation before running any):
-- `submitted` / `running` → non-terminal; still waiting. Report the job and stop; resume later. Never re-dispatch.
+- `submitted` / `running` → non-terminal; still waiting. Report the job and leave the plan waiting; `execute-phase` goes on with its other plans. Resume later. Never re-dispatch.
 - `completed-unverified` → after confirmation, verify `expected_artifacts` / run `verification_command`; only on success write SUMMARY.md and close the plan. If artifacts are missing, surface the anomaly — do not close.
 - `failed` / `cancelled` / `timeout` → terminal failure; surface `terminal_details` and offer recovery (re-run reconciliation via `resume_command`, abort, or mark-and-skip). Resubmitting compute is a Capability/user action, never automatic.
 

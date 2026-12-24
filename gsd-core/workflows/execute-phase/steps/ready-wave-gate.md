@@ -1,8 +1,8 @@
 # Ready-wave gate (#4628)
 
 Read and follow this fragment from `execute-phase.md` step 1
-(`discover_and_group_plans`). It owns the #4628 readiness rules and the external-job skip so the host
-stays inside its ADR-857 Phase 6 byte budget (#1168).
+(`discover_and_group_plans`). It owns the #4628 readiness rules, the external-job skip and the `mark-and-skip`
+skip, so the host stays inside its ADR-857 Phase 6 byte budget (#1168).
 
 `phase-plan-index` now exposes, additively: `ready_plans` (top level), and —
 on every INCOMPLETE plan — `ready` plus `unresolved_dependencies`. `runnable`
@@ -31,7 +31,8 @@ an external job, which the index lists as ready too: a `.planning/async-jobs/*.j
 `status`, whose `plan_id` names the plan by its `id`, or else by its phase and plan number, padded or not and
 joined by `-` or `.` (`03-01` or `3.1` for `03-01-train`). Dispatching it would run the job twice. Report it
 by name: "Skipping {plan.id}: external job {job_id} is {status} ({manifest path})", and reconcile it only as
-`docs/reference/planning-artifacts.md` says for that `status`. If that writes the plan's SUMMARY, run the
+`docs/reference/planning-artifacts.md` says for that `status`. A job that is still waiting holds back only this
+plan: the run goes on with its other plans. If reconciling writes the plan's SUMMARY, run the
 read again and filter its answer from the start. When a plan the other skips leave in the
 selection is named by two manifests, or by one that is not valid JSON or has a `version` or `status` which
 that document does not recognize, dispatch nothing and report the manifests: step 1 ends the run as below, a
@@ -40,14 +41,23 @@ selection, so its old manifests stop nothing. A manifest left over from an earli
 plan that has the same number: say in the report that the user can remove a file that is not for this plan,
 and never remove one yourself.
 
-**A waiting job is not done either.** End the run, before step 1's all-filtered decision, when this skip takes the
-last plan out of the selection. `verification all-summarized` reads the index, not the manifests, so with every other plan
-complete it can answer `resume-at-gates` and send an unfinished phase to verification. Print a report headed
+**A plan the user chose to `mark-and-skip` (#5966).** Step 1 and every wave-boundary refresh also skip a plan for
+which the user made that choice at `safe_resume_gate` in this run. It has no SUMMARY, so the index lists it as ready.
+Report it by name: "Skipping {plan.id}: skipped by the user at safe_resume_gate". A plan either skip drops is not
+ready for `cross_ai_delegation` either, whatever `--cross-ai` or its frontmatter says.
+
+**A plan skipped this way is not done either.** End the run, before step 1's all-filtered decision, when no plan is
+left in the selection and one that the run's filters keep has an external job or was chosen to `mark-and-skip`, even
+if another skip also applies to it. `verification all-summarized`
+reads the index, not the manifests or the user's choice, so with every other plan complete it can answer `resume-at-gates` and send an unfinished phase to verification. Print a report headed
 `## Phase {X}: {Name} Execution Stopped`, those last two words in English whatever `response_language` is
 because the workflows that launch this one look for them, name each incomplete plan the run's filters keep with
 its reason, present the footer of `wave-refresh.md` § When the run stops, and exit. A run that has `--wave` or
-executes its plans inline, and skipped a plan here, ends the same way after its other plans, instead of
-reporting a finished wave or going on to verification.
+executes its plans inline, and skipped such a plan, ends the same way after its other plans, before
+`aggregate_results`, instead of reporting a finished wave or going on to verification. Only a plan that the run's
+filters keep counts: with `--wave 1`, one skipped in wave 3 does not end the run this way. In any run, step 6 of
+`execute_waves` does not call such a plan's wave complete: it prints `## Wave {N}: {skipped plan ids} not done` in
+place of `## Wave {N} Complete`.
 
 **Waiting is not done (#4628).** In step 1's all-filtered decision (the
 `exit-not-ready` outcome of `verification all-summarized`, #6096), after the
