@@ -1,0 +1,13 @@
+diff --git a/plex/matcher.py b/plex/matcher.py
+index 20ee540..b6e8788 100644
+--- a/plex/matcher.py
++++ b/plex/matcher.py
+@@ -235,7 +235,7 @@ def find_plex_items_with_confidence(
+                 item = library.fetchItem(cached_key)
+                 if item is not None:
+                     log_info(f"Cache hit: {item.title}")
+-                    return (MatchConfidence.HIGH, item, [item])
++                    return (MatchConfidence.HIGH, item, [])
+             except Exception as e:
+                 # Item not found at cached key - cache is stale
+                 log_debug(f"Cached key stale, invalidating: {e}")

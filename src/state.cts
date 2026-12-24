@@ -128,7 +128,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, listAllPhaseDirs, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
+const { phaseDirectoryOptions, listAllPhaseDirs, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, lookupPhaseInDir, lookupPhaseInMilestone } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateTransitionMod = require('./state-transition.cjs');
 // #3873 (ADR-3473 §8.8): FRONTMATTER_KEY_TO_BODY_LABEL below is now a
@@ -1249,30 +1249,15 @@ function unsummarizedPlansForPositionPhase(
   positionPhase: string,
 ): { dir: string; outstanding: string[]; planCount: number; summaryCount: number } | null {
   const phasesDir = planningPaths(ctx).phases;
-  // #3185 (ADR-3180 Decision 1): "which phase directories exist" is owned by
-  // listMilestonePhaseDirs — no hand-rolled readdirSync here. The owner
-  // handles an absent phasesDir as a real empty and refuses sentinels.
-  //
-  // Two passes, narrowest first: the CURRENT-MILESTONE window (so an archived
-  // milestone's stale `01-*` directory cannot shadow the live one), then —
-  // only when the window cannot answer (no bounded ROADMAP, or the position
-  // phase is simply not in it) — an unscoped read, which the owner documents
-  // as a real answer. This is a lookup of ONE phase token STATE.md names, not
-  // a milestone enumeration, so the unscoped retry is in-contract.
+  // The current-milestone window comes first so an archived milestone's stale
+  // `01-*` directory cannot shadow the live one (#3185).
   const convention = resolvePhaseIdConvention(ctx);
   const lookup = resolvePhaseDirectoryLookup(ctx, positionPhase);
-  const windowed = listMilestonePhaseDirs(phasesDir, { ctx, phaseIdConvention: convention });
-  const candidateDirs = windowed.scope === SCOPE.COMPLETE ? windowed.value : [];
-  // Canonical phase-token → directory matching (phase-id owner, #2562): both
-  // sides of the comparison derived by the same function, never a local regex.
-  const directoryContext = phaseDirectoryOptions(ctx);
-  const { matches } = matchPhaseDirsForLookup(candidateDirs, lookup, undefined, directoryContext);
-  if (matches.length > 0) return scanOutstanding(phasesDir, matches[0]);
-  const unscoped = listMilestonePhaseDirs(phasesDir);
-  if (unscoped.scope !== SCOPE.COMPLETE) return null;
-  const retry = matchPhaseDirsForLookup(unscoped.value, lookup, undefined, directoryContext);
-  if (retry.matches.length === 0) return null;
-  return scanOutstanding(phasesDir, retry.matches[0]);
+  const dir = lookupPhaseInMilestone(ctx, phasesDir, lookup, {
+    directoryContext: phaseDirectoryOptions(ctx),
+    phaseIdConvention: convention,
+  });
+  return dir === null ? null : scanOutstanding(phasesDir, dir);
 }
 
 /**
@@ -3908,7 +3893,7 @@ function buildStateFrontmatter(
             // reads a `Milestone`-column table from the whole ROADMAP (milestoneProgressSource).
             const floorMilestone = assertedMilestoneVersion ?? storedMilestone;
             const roadmapCompletedPhases = roadmapRaw !== null && roadmapScope !== null && safeToUseRoadmapCount && !diskCountsWithheld
-              ? deriveProgressFromRoadmap(milestoneProgressSource(roadmapRaw, roadmapScope, floorMilestone), floorMilestone).completedPhases
+              ? deriveProgressFromRoadmap(milestoneProgressSource(roadmapRaw, roadmapScope, floorMilestone), floorMilestone, phaseConvention).completedPhases
               : null;
             const flooredCompletedPhases = roadmapCompletedPhases !== null
               ? Math.max(diskCompletedPhases, roadmapCompletedPhases)
@@ -7256,8 +7241,9 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
   const validateConvention = resolvePhaseIdConvention(ctx);
   let phaseDirPath: string;
   try {
-    const entries = fs.readdirSync(phasesDir, { withFileTypes: true });
-    const phaseDir = entries.find(entry => entry.isDirectory() && phaseKeyFromDir(entry.name, validateConvention, directoryContext) === selectedPhaseKey);
+    const { matches, readError } = lookupPhaseInDir(phasesDir, { key: selectedPhaseKey, convention: validateConvention }, { directoryContext });
+    if (readError) throw readError;
+    const phaseDir = matches[0];
     if (!phaseDir) {
       warnings.push(stateDiagnostic(
         'S004',
@@ -7268,7 +7254,7 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
       emit({ valid: false, warnings, scope });
       return;
     }
-    phaseDirPath = path.join(phasesDir, phaseDir.name);
+    phaseDirPath = path.join(phasesDir, phaseDir);
   } catch {
     warnings.push(stateDiagnostic(
       'S004',
@@ -7332,12 +7318,12 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
         for (const vf of verificationFiles) {
           try {
             const vContent = fs.readFileSync(path.join(phaseDirPath, vf), 'utf-8');
-            if (/status:\s*passed/i.test(vContent) && /executing/i.test(status)) {
+            if (/status:\s*passed/i.test(vContent) && /executing|^planned$/i.test(status)) {
               warnings.push(stateDiagnostic(
                 'S006',
                 SEVERITY.WARNING,
                 `Status drift: STATE.md says "${status}" but ${vf} shows verification passed — phase may be complete`,
-                'Run state complete-phase (or otherwise advance STATE.md status past "executing")',
+                `Run state complete-phase (or otherwise advance STATE.md status past "${status}")`,
               ));
             }
           } catch { /* best-effort (#2245 audit): cmdStateValidate is a diagnostic
@@ -7347,8 +7333,8 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
              * N-1 files were consulted fine. */ }
         }
 
-        // Check if all plans have summaries but status still says executing
-        if (diskPlans > 0 && diskSummaries >= diskPlans && /executing/i.test(status)) {
+        // Check if all plans have summaries but status still says executing or planned
+        if (diskPlans > 0 && diskSummaries >= diskPlans && /executing|^planned$/i.test(status)) {
           // Only warn if no verification exists (if verification passed, the above warning covers it)
           if (verificationFiles.length === 0) {
             // S007 stays WARNING (not INFO): closely related to S006 (both
@@ -7359,7 +7345,7 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
               'S007',
               SEVERITY.WARNING,
               `All ${diskPlans} plans have summaries but status is still "${status}" — phase may be ready for verification`,
-              'Run phase verification, then advance STATE.md status past "executing"',
+              `Run phase verification, then advance STATE.md status past "${status}"`,
             ));
           }
         }
@@ -7552,11 +7538,10 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   // Raw first: a custom id can hold `_`, which the emphasis strip would remove.
   const currentPhase = parsePhaseFromProse(namedPhase, syncConvention, directoryContext).phase
     ?? parsePhaseFromProse((namedPhase ?? '').replace(/[*_`~]/g, ''), syncConvention, directoryContext).phase;
-  const dirsNamed = (id: string): string[] => matchPhaseDirsForLookup(
-    entries,
+  const dirsNamed = (id: string): string[] => lookupPhaseInDir(
+    phasesDir,
     resolvePhaseDirectoryLookup(ctx, id, undefined, directoryContext),
-    undefined,
-    phaseLocatorMod.phaseDirectoryContextForRoot(directoryContext, phasesDir),
+    { directoryContext: phaseLocatorMod.phaseDirectoryContextForRoot(directoryContext, phasesDir), candidates: entries },
   ).matches;
   let currentMatches = currentPhase === null ? [] : dirsNamed(currentPhase);
   // Extra zero padding (`010.1` for folder `10.1-x`): retry with the canonical key.
