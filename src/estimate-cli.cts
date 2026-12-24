@@ -229,9 +229,9 @@ export class PhasesUnreadableError extends Error {
  * Pair each completed phase's PLAN estimate with its SUMMARY actuals.
  *
  * A phase contributes a sample only when BOTH sides are present and well-formed.
- * A plan with no `estimate` block, a summary with no `actuals`, or a malformed
- * value is skipped rather than guessed — a fabricated sample would silently
- * steer every future estimate.
+ * A plan with no `estimate` block, a summary with no `actuals`, actuals without
+ * `basis: touched` (#7268), or a malformed value is skipped rather than guessed —
+ * a fabricated sample would silently steer every future estimate.
  *
  * #3882 (ADR-3473 §8.2): this used to hand-roll a raw `readdirSync` over the
  * phases directory, treating every directory (including sentinel phases —

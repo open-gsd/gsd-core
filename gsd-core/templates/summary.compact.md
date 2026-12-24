@@ -25,7 +25,7 @@ affects: [list of phase names or keywords that will need this context]
 # Same estimateTokens scale (chars/4) and the same parts as the estimate, never a harness token count.
 actuals:
   tokens: [chars/4 over the diff + the files each task read + the verification output]
-  basis: touched
+  basis: touched  # only if tokens counts all three parts; else delete this line
   tasks: [tasks completed]
   commits: [commits made]
 

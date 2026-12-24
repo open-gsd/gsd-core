@@ -11,7 +11,7 @@ provides:
 affects: [list of phase names or keywords]
 actuals:
   tokens: [chars/4 over the diff + the files each task read + the verification output]
-  basis: touched
+  basis: touched  # only if tokens counts all three parts; else delete this line
   tasks: [tasks completed]
   commits: [commits made]
 tech-stack:
