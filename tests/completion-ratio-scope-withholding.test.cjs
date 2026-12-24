@@ -954,6 +954,21 @@ describe('J. #7455 — computeProgressPercent composes from per-phase fractions'
     }));
   });
 
+  test('property: rows of phases the milestone does not declare never change the count or the percent', () => {
+    fc.assert(fc.property(MIXED_ARB, fc.array(fc.integer({ min: 100, max: 120 }), { maxLength: 5 }), (phases, foreign) => {
+      const declared = new Set(phases.map((_, i) => `${i + 1}`));
+      const disk = phases.flatMap((p, i) => (['roadmapNoFolder', 'notStarted'].includes(p.kind) ? [] : [{
+        key: `${i + 1}`, complete: p.kind.startsWith('disk'), fraction: p.fraction,
+      }]));
+      const rows = phases.flatMap((p, i) => (p.kind === 'roadmapNoFolder' ? [`${i + 1}`] : []));
+      const without = collectOpenPhases(disk, rows, declared);
+      const withForeign = collectOpenPhases(disk, [...rows, ...foreign.map(String)], declared);
+      assert.deepStrictEqual(withForeign, without);
+      const percent = (e) => computeProgressPercent(1, 2, e.completed, phases.length, SCOPE.COMPLETE, e);
+      assert.strictEqual(percent(withForeign), percent(without));
+    }));
+  });
+
   test('pinned control (11, 11, 1, 3) is 33 (ADR-4629 §8.5)', () => {
     assert.strictEqual(computeProgressPercent(11, 11, 1, 3, SCOPE.COMPLETE), 33);
   });
@@ -1206,9 +1221,10 @@ describe('J. #7455 — commands write the composed percent', () => {
       const stored = { total_phases: 2, completed_phases: 1, total_plans: 412, completed_plans: 4, percent: 50 };
       const cwd = makeProject(t, { phases, declared: 2, progress: stored });
       const out = run(cwd, ['state', 'planned-phase', '--phase', '2', '--plans', '9']);
-      const expected = phases.length > 0 ? 13 : 412;
+      // #6279: a scan that measured no plans takes the total to 0.
+      const expected = phases.length > 0 ? 13 : 0;
       assert.strictEqual(readState(cwd).progress.total_plans, expected);
-      assert.strictEqual(out.updated.includes('progress.total_plans'), expected !== 412);
+      assert.strictEqual(out.updated.includes('progress.total_plans'), true);
     });
   }
 
@@ -1252,14 +1268,37 @@ describe('J. #7455 — commands write the composed percent', () => {
     assert.strictEqual('also_updated' in quiet, false);
   });
 
-  test('planned-phase then add-decision keeps the stored plan total (empty phases folder)', (t) => {
+  test('planned-phase then add-decision keeps the stored plan total when the counts are withheld (#4314)', (t) => {
     const stored = { total_phases: 2, completed_phases: 1, total_plans: 412, completed_plans: 4, percent: 50 };
-    const cwd = makeProject(t, { declared: 2, progress: stored });
+    const cwd = makeProject(t, { progress: stored });
+    // STATE asserts v1.0; no ROADMAP heading names it.
+    writeRoadmap(cwd, '# Roadmap\n\n## v2.0 Old\n\n### Phase 1: a\n\n## v2.1 Next\n\n### Phase 2: b\n');
     run(cwd, ['state', 'planned-phase', '--phase', '2', '--plans', '9']);
     assert.strictEqual(readState(cwd).progress.total_plans, 412);
     addDecision(cwd);
     assert.strictEqual(readState(cwd).progress.total_plans, 412);
   });
+
+  // Shipped rows 1 and 2 share a Progress table that has no Milestone column.
+  const SHIPPED_ROWS = '# Roadmap\n\n## v0.9 Old\n\n### Phase 1: a\n### Phase 2: b\n\n'
+    + '## v1.0 Current\n\n### Phase 3: c\n### Phase 4: d\n### Phase 5: e\n\n'
+    + '## Progress\n\n| Phase | Plans Complete | Status | Completed |\n|---|---|---|---|\n'
+    + '| 1. a | 1/1 | Complete | 2026-01-01 |\n| 2. b | 1/1 | Complete | 2026-01-01 |\n';
+
+  for (const args of [['state', 'add-decision', '--summary', 'x'], ['state', 'sync'], ['phase', 'complete', '3']]) {
+    test(`a shipped milestone's rows do not count: ${args.slice(0, 2).join(' ')}`, (t) => {
+      const cwd = makeProject(t, { phases: [null, null, ph(1, 1, true)], declared: 0 });
+      writeRoadmap(cwd, SHIPPED_ROWS);
+      fs.appendFileSync(path.join(cwd, '.planning', 'STATE.md'), '\n**Total Phases:** 3\n**Completed Phases:** 0\n**Progress:** [] 0%\n');
+      run(cwd, args);
+      const { progress } = readState(cwd);
+      assert.deepStrictEqual([progress.completed_phases, progress.percent], [1, 33]);
+      if (args[0] === 'phase') {
+        const body = fs.readFileSync(path.join(cwd, '.planning', 'STATE.md'), 'utf8');
+        assert.match(body, /\*\*Completed Phases:\*\* 1\b/);
+      }
+    });
+  }
 
   const HIGH = { total_phases: 3, completed_phases: 2, total_plans: 5, completed_plans: 25, percent: 67 };
   for (const folder of ['empty', 'missing']) {
