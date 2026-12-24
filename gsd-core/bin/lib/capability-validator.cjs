@@ -3966,10 +3966,28 @@ function computeRequiresClosure(id, capMap) {
 
 // ─── Topological ordering ─────────────────────────────────────────────────────
 
+/**
+ * Whether one render can return both hooks (ADR-6178 D1), so that the order between them matters: the phase loop's,
+ * the annotated quick one, or the one legacy quick-batch site, which hands unannotated and annotated `plan:pre`
+ * contributions to the same planner.
+ */
+function shareAContext(a, b, hookKind) {
+  if (runsInPhase(a) && runsInPhase(b)) return true;
+  if (isAnnotated(a) && isAnnotated(b)) return true;
+  const inQuickBatchPlanner = (hook) => hook.point === 'plan:pre' && hook.into === 'planner' &&
+    (!Object.prototype.hasOwnProperty.call(hook, 'executionContexts') || isAnnotated(hook));
+  return hookKind === 'contributions' && inQuickBatchPlanner(a) && inQuickBatchPlanner(b);
+}
+
+/**
+ * Order the hooks of one point so that a producer precedes its consumers. Only hooks that share a context constrain
+ * each other. The registry holds one list per point, so two hooks listing both contexts whose phase order and quick
+ * order are opposite still have no valid order: that is reported as a cycle.
+ */
 function topoSortHookEntries(entries, hookKey, hookKind) {
   if (entries.length <= 1) return entries;
 
-  // Build adjacency: entry A must come before entry B if B consumes something A produces
+  // Build adjacency: entry A must come before entry B if B consumes something A produces and one render returns both
   const n = entries.length;
   const inDegree = new Array(n).fill(0);
   const adj = Array.from({ length: n }, () => []);
@@ -3977,7 +3995,7 @@ function topoSortHookEntries(entries, hookKey, hookKind) {
   for (let i = 0; i < n; i++) {
     const producesI = new Set(entries[i][hookKey].produces || []);
     for (let j = 0; j < n; j++) {
-      if (i === j) continue;
+      if (i === j || !shareAContext(entries[i][hookKey], entries[j][hookKey], hookKind)) continue;
       const consumesJ = entries[j][hookKey].consumes || [];
       for (const artifact of consumesJ) {
         if (producesI.has(artifact)) {
