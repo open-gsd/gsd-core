@@ -1155,8 +1155,8 @@ function blankBlockComments(lines: string[], headings: ReadonlyMap<number, unkno
   return lines;
 }
 
-/** The dash between a decision's summary and its rationale. */
-const RATIONALE_DASH_RE = /\s—(?:\s|$)/;
+/** The dash between a decision's summary and its rationale. Entry text is trimmed, so a space after it means a rationale follows. */
+const RATIONALE_DASH_RE = /\s—\s/;
 
 function readStateSectionEntries<T>(
   body: string,
