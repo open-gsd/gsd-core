@@ -92,7 +92,7 @@ dispatches are foreground: do not set `run_in_background`, because the second di
    straight to step 4.
 2. **RED dispatch.** Emit the plan-start heartbeat, then dispatch step 3's sequential `Agent()` prompt with `model`
    set to `TDD_RED_MODEL` (omit `model=` when it is `inherit` or empty, the existing rule), add
-   `gsd-core/references/tdd-gate-dispatch.md` to the embedded `<execution_context>` list, and add the line
+   `~/.claude/gsd-core/references/tdd-gate-dispatch.md` to the `<execution_context>` list, and add the line
    `TDD_GATE=red` to the `<objective>`. Change three things in that prompt: drop the "Create SUMMARY.md" sentence from
    the `<objective>`; drop the `REQUIRED ORDER: Write SUMMARY.md` line from `<sequential_execution>`; and replace
    `<success_criteria>` with exactly `- [ ] The failing test is committed with the RED commit scope` and
@@ -102,7 +102,7 @@ dispatches are foreground: do not set `run_in_background`, because the second di
    RED halt (`INVALID_RED`, or the test passed before any implementation); a `SUMMARY.md` exists for the plan; or
    an implementation commit for the plan exists. A halted plan follows the wave's normal failure handling.
 4. **GREEN/REFACTOR dispatch.** Dispatch the same sequential prompt again with `model` set to `TDD_GREEN_MODEL` (same
-   omit rule), `gsd-core/references/tdd-gate-dispatch.md` embedded, and the line `TDD_GATE=green-refactor`. Keep the
+   omit rule), `~/.claude/gsd-core/references/tdd-gate-dispatch.md` in its `<execution_context>` list, and the line `TDD_GATE=green-refactor`. Keep the
    sequential prompt's `SUMMARY.md`, `STATE.md` and `ROADMAP.md` success criteria: this dispatch finishes the plan.
 5. **Continue as usual.** The wave's spot-checks, SUMMARY handling and STATE/ROADMAP reads use the second dispatch's
    result, exactly as they use a single dispatch's.
