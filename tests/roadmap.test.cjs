@@ -8997,6 +8997,7 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         ['backtick and then tilde strays', [s, e, realSection, t, f]],
         ['tilde and then backtick strays', [t, f, realSection, s]],
         ['a stray fence and an indented block around a copy of the section', [s, e, copy, realSection]],
+        ['a backtick and a tilde stray before an example', [s, t, e, realSection]],
       ]) {
         for (const eol of eols) {
           test(`${command} ticks the plan row of the phase section with ${name} (${eol === '\n' ? 'LF' : 'CRLF'})`, () => {
@@ -9016,13 +9017,13 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
       const { exampleRanges } = require('../gsd-core/bin/lib/markdown-table.cjs');
       const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
-      // One stray character per document: a stray of the other one inside a block that loses an end would open a block.
-      const piece = fc.constantFrom('stray', '```', '~~~', 'text', 'section');
-      fc.assert(fc.property(fc.array(piece, { maxLength: 8 }), fc.constantFrom('```', '~~~'), fc.boolean(), (pieces, fence, crlf) => {
+      const strayLine = fc.tuple(fc.constantFrom('', ' ', '   ', '    '), fc.constantFrom('```', '````', '~~~', '~~~~~')).map(([indent, run]) => ({ indent, run }));
+      const piece = fc.oneof(strayLine, fc.constantFrom('```', '~~~', 'text', 'section'));
+      fc.assert(fc.property(fc.array(piece, { maxLength: 8 }), fc.boolean(), (pieces, crlf) => {
         const eol = crlf ? '\r\n' : '\n';
         // Trailing spaces make each stray line findable; it stays a bare fence.
         const content = pieces.flatMap((p, i) => {
-          if (p === 'stray') return [`${fence}${' '.repeat(i + 1)}`];
+          if (typeof p === 'object') return [`${p.indent}${p.run}${' '.repeat(i + 1)}`];
           if (p === 'section') return realSection;
           return p === 'text' ? [p] : shown(p);
         }).join(eol);
@@ -9036,6 +9037,14 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         };
         const inExample = (at) => exampleRanges(content).some(({ start, end }) => at >= start && at < end);
         const outside = (open, close) => !inExample(open) && (close === undefined || !inExample(close));
+        // Not claimed: a block that opens in an example and is unclosed, or closes in another example. It has no end
+        // outside an example to replace, so the lines it held outside them are read as fences again.
+        const sameExample = (open, close) => exampleRanges(content).some(({ start, end }) => [open, close].every((at) => at >= start && at < end));
+        const lineStarts = content.split('\n').map((_, i, all) => all.slice(0, i).reduce((n, line) => n + line.length + 1, 0));
+        fc.pre(scanFencedBlocks(content.split('\n')).every(({ openLineIdx, closeLineIdx }) => {
+          const [open, close] = [lineStarts[openLineIdx], lineStarts[closeLineIdx]];
+          return !inExample(open) || (close !== undefined && (!inExample(close) || sameExample(open, close)));
+        }));
         assert.deepEqual(blocksOf(scoped, () => true), blocksOf(content, outside), content);
       }));
     });
