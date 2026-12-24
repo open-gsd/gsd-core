@@ -661,9 +661,9 @@ describe('#6648 antigravity adapter verdicts and Windows registration', () => {
   // Large payloads go in through the async runner: spawnSync can lose the end of a large stdin pipe on macOS.
   const writeCall = (size) => ({ hookEventName: 'PreToolUse', cwd: dir, toolCall: { name: 'write_file', args: { Path: '/a', Content: 'x'.repeat(size) } } });
   const payloadBytes = (size) => Buffer.byteLength(JSON.stringify(require('../hooks/gsd-antigravity-adapter.js').toClaudePayload('PreToolUse', writeCall(size))));
-  async function verdictOfLarge(script, size, env, extra = []) {
+  async function verdictOfLarge(script, size, env, extra = ['--blocking']) {
     const input = JSON.stringify(writeCall(size));
-    const r = await runSeamAsync(process.execPath, [path.join(dir, 'gsd-antigravity-adapter.js'), 'PreToolUse', script, '--blocking', ...extra], { input, cwd: dir, env });
+    const r = await runSeamAsync(process.execPath, [path.join(dir, 'gsd-antigravity-adapter.js'), 'PreToolUse', script, ...extra], { input, cwd: dir, env });
     assert.equal(r.exitCode, 0, r.stderr);
     return JSON.parse(r.stdout);
   }
@@ -683,7 +683,7 @@ describe('#6648 antigravity adapter verdicts and Windows registration', () => {
   });
 
   test('a shell hook reads a large payload to its end', async () => {
-    const got = await verdictOfLarge('count.sh', 200000, process.env, [`--bash=${hooksSurface.resolveBashExecutable() || 'bash'}`]);
+    const got = await verdictOfLarge('count.sh', 200000, process.env, ['--blocking', `--bash=${hooksSurface.resolveBashExecutable() || 'bash'}`]);
     assert.equal(got.reason, String(payloadBytes(200000)));
   });
 
@@ -697,6 +697,7 @@ describe('#6648 antigravity adapter verdicts and Windows registration', () => {
     const over = await verdictOfLarge('unread0.js', atLimit + 1, env);
     assert.equal(over.decision, 'deny');
     assert.ok(over.reason.includes(gone), over.reason);
+    assert.deepEqual(await verdictOfLarge('unread2.js', atLimit + 1, env, []), {}, 'a row that may not block lets the call through');
   });
 
   test('an unread pipe (EPIPE on POSIX, EOF on Windows) is judged by the exit status', () => {
