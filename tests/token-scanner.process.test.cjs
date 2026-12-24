@@ -109,7 +109,7 @@ describe('firstUnprovenMarker against the real shell', () => {
       for (const text of RUNS) {
         runShellText(spell(text), { interpreter: 'bash', env: hostile, cwd });
         assert.equal(fs.existsSync(ran), true, text);
-        fs.rmSync(ran);
+        cleanup(ran);
         assert.notEqual(firstUnprovenMarker(spell(text), NAMES), undefined, text);
       }
     });
