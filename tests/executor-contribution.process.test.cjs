@@ -173,6 +173,7 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
       `submit --plan --phase 3 ${tail}`, `submit --plan 3.1 --phase 3 --bogus x ${tail}`,
       'poll --job ""', 'show --job 1 --job 2',
       'submit --plan 3.1 --phase 3 --expected a --verify true', 'submit --plan 3.1 --phase 3 --expected a --verify true --',
+      'submit --plan 3.1 --phase 3 --expected " , " --verify true -- sbatch',
     ]) {
       const r = run(cwd, `gsd_run external-job ${args.replace(/^(\w+)/, '$1 --json-errors')}`);
       assert.equal(r.exitCode, 1, args);
