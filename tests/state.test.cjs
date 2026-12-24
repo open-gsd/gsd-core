@@ -24971,3 +24971,245 @@ describe('#6922: a date-only Last Activity update keeps the description', () => 
     });
   }
 });
+
+describe('#7457 snapshot and validate read the shipped STATE.md', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createFixture();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  const statePath = () => path.join(tmpDir, '.planning', 'STATE.md');
+  const seed = (content) => fs.writeFileSync(statePath(), content);
+  const doc = (...lines) => ['# Project State', '', ...lines, ''].join('\n');
+
+  function ok(args) {
+    const result = runGsdTools(args, tmpDir);
+    assert.ok(result.success, `${args.join(' ')} failed: ${result.error}`);
+    return JSON.parse(result.output);
+  }
+  const snapshot = () => ok(['state-snapshot']);
+  const validate = () => ok(['state', 'validate']);
+  const entries = (content) => {
+    seed(content);
+    const { decisions, blockers } = snapshot();
+    return { decisions, blockers };
+  };
+  const d = (phase, summary, rationale = '') => ({ phase, summary, rationale });
+
+  test('snapshot returns what the writers put into the shipped template', () => {
+    seed(readShippedStateTemplateBody([]));
+    ok(['state', 'add-decision', '--phase', '3', '--summary', 'S', '--rationale', 'R']);
+    ok(['state', 'add-blocker', '--text', 'T']);
+
+    const output = snapshot();
+    assert.deepStrictEqual(output.decisions, [d('3', 'S', 'R')]);
+    assert.deepStrictEqual(output.blockers, ['T']);
+    assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+  });
+
+  test('the untouched template has no entries and no S010', () => {
+    const template = readShippedStateTemplateBody([]);
+    for (const heading of ['### Decisions', '### Blockers/Concerns']) {
+      assert.ok(template.includes(heading), `shipped state template must keep ${heading}`);
+    }
+    assert.deepStrictEqual(entries(template), { decisions: [], blockers: [] });
+    assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+  });
+
+  describe('headings', () => {
+    const DECISION_HEADINGS = ['Decisions', 'DECISIONS', 'Decisions Made', 'Accumulated Decisions', 'accumulated project decisions'];
+    const BLOCKER_HEADINGS = ['Blockers', 'BLOCKERS', 'Blockers/Concerns', 'blockers/concerns', 'Concerns'];
+
+    for (const hashes of ['##', '###']) {
+      for (const heading of DECISION_HEADINGS) {
+        test(`reads decisions under "${hashes} ${heading}"`, () => {
+          assert.deepStrictEqual(entries(doc(`${hashes} ${heading}`, '', '- [Phase 1]: A')).decisions, [d('1', 'A')]);
+        });
+      }
+      for (const heading of BLOCKER_HEADINGS) {
+        test(`reads blockers under "${hashes} ${heading}"`, () => {
+          assert.deepStrictEqual(entries(doc(`${hashes} ${heading}`, '', '- A')).blockers, ['A']);
+        });
+      }
+    }
+
+    for (const line of [
+      '# Decisions', '#### Decisions', '## Decisions Pending', '## Accumulated Context',
+      '# Blockers', '#### Blockers', '## Blockers resolved', '### Old Concerns',
+    ]) {
+      test(`reads nothing under "${line}"`, () => {
+        assert.deepStrictEqual(entries(doc(line, '', '- A')), { decisions: [], blockers: [] });
+      });
+    }
+  });
+
+  test('table, bullets and repeated sections are all read in document order', () => {
+    const content = doc(
+      '## Decisions Made', '',
+      '- [Phase 1]: first', '',
+      '| Phase | Decision | Rationale |',
+      '|---|---|---|',
+      '| 2 | second | because |', '',
+      '- [Phase 3]: third', '',
+      '## Blockers', '',
+      '- one', '',
+      '## Other', '',
+      '- not an entry', '',
+      '### Decisions', '',
+      '- [Phase 4]: fourth', '',
+      '### Concerns', '',
+      '- two',
+    );
+    assert.deepStrictEqual(entries(content), {
+      decisions: [d('1', 'first'), d('2', 'second', 'because'), d('3', 'third'), d('4', 'fourth')],
+      blockers: ['one', 'two'],
+    });
+  });
+
+  test('label and rationale are optional; the first dash splits', () => {
+    const content = doc(
+      '## Decisions', '',
+      '- no label',
+      '- [Phase 2.1]: no rationale',
+      '- [Phase 3]: a — b — c',
+    );
+    assert.deepStrictEqual(entries(content).decisions, [
+      d('', 'no label'),
+      d('2.1', 'no rationale'),
+      d('3', 'a', 'b — c'),
+    ]);
+  });
+
+  test('wrapped entries and other bullet marks, to the end of the file', () => {
+    const content = [
+      '# Project State', '',
+      '## Decisions', '',
+      '* [Phase 1]: starred', '  wrapped — why', '  and more',
+      '+ plussed', '',
+      '## Blockers', '',
+      '* one', '+ two', '- three', '  wraps to the end',
+    ].join('\n');
+    assert.deepStrictEqual(entries(content), {
+      decisions: [d('1', 'starred wrapped', 'why and more'), d('', 'plussed')],
+      blockers: ['one', 'two', 'three wraps to the end'],
+    });
+  });
+
+  describe('placeholders are not entries', () => {
+    for (const line of [
+      'None', 'None.', 'None yet.', 'none yet', 'No decisions yet.',
+      '- None', '* None yet.', '- No decisions yet.', '-',
+      '- [Phase X]: [Decision summary]', '[Issues that affect future work]', '- [Issues that affect future work]',
+      'Migrated from GSD-2. Review PROJECT.md for key decisions.',
+      '<!-- add entries below -->', '---', '* * *',
+    ]) {
+      test(`"${line}"`, () => {
+        const content = doc('## Decisions', '', line, '', '## Blockers', '', line);
+        assert.deepStrictEqual(entries(content), { decisions: [], blockers: [] });
+        assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+      });
+    }
+  });
+
+  test('entries that start with a bracket are entries', () => {
+    const content = doc(
+      '## Decisions', '',
+      '- [Phase 3]: [Decision summary]',
+      '',
+      '## Blockers', '',
+      '- [Phase 3]: the API is down',
+      '- [link](https://example.invalid) is down',
+    );
+    assert.deepStrictEqual(entries(content), {
+      decisions: [d('3', '[Decision summary]')],
+      blockers: ['[Phase 3]: the API is down', '[link](https://example.invalid) is down'],
+    });
+  });
+
+  test('fenced examples are not entries and raise no S010', () => {
+    const content = doc(
+      '## Decisions', '', '```', '- [Phase 1]: example', 'example prose', '```', '',
+      '## Blockers', '', '~~~', '- example', '~~~',
+    );
+    assert.deepStrictEqual(entries(content), { decisions: [], blockers: [] });
+    assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+  });
+
+  describe('S010: a section with content that no reader can use', () => {
+    for (const [label, name, lines] of [
+      ['prose under Decisions', 'Decisions', ['### Decisions', '', 'We went with Postgres.']],
+      ['a numbered list under Blockers/Concerns', 'Blockers/Concerns', ['### Blockers/Concerns', '', '1. the API is down']],
+      ['a two-column decisions table', 'Decisions Made', ['## Decisions Made', '', '| Phase | Decision |', '|---|---|', '| 1 | A |']],
+      ['a table under Concerns', 'Concerns', ['## Concerns', '', '| Item | Owner |', '|---|---|', '| API | me |']],
+    ]) {
+      test(`S010 names the section: ${label}`, () => {
+        seed(doc('## Current Position', '', 'Phase: 1 of 1', '', ...lines));
+        fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-a'), { recursive: true });
+
+        const output = validate();
+        assert.strictEqual(output.valid, false);
+        assert.deepStrictEqual(output.warnings.map((w) => [w.code, w.severity]), [['S010', SEVERITY.WARNING]]);
+        assert.ok(output.warnings[0].message.includes(`"${name}"`), output.warnings[0].message);
+        assert.strictEqual(runGsdToolsCaptured(['state', 'validate', '--strict'], tmpDir).exitCode, 1);
+      });
+    }
+
+    test('text beside an entry, and an absent section, raise no S010', () => {
+      seed(doc('## Decisions', '', 'We talked a lot.', '', '- [Phase 1]: A'));
+      assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+      seed(doc('## Current Position', '', 'Phase: 1 of 1'));
+      assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+      assert.deepStrictEqual(entries(doc('Nothing here.')), { decisions: [], blockers: [] });
+    });
+
+    test('S010 is reported when validate stops early: no phase, then no phases folder', () => {
+      seed(doc('## Blockers', '', 'prose'));
+      assert.deepStrictEqual(validate().warnings.map((w) => w.code).sort(), ['S002', 'S010']);
+
+      seed(doc('## Current Position', '', 'Phase: 1 of 1', '', '## Blockers', '', 'prose'));
+      cleanup(path.join(tmpDir, '.planning', 'phases'));
+      assert.deepStrictEqual(validate().warnings.map((w) => w.code).sort(), ['S004', 'S010']);
+    });
+  });
+
+  test('a CRLF document reads the same as LF', () => {
+    const content = doc(
+      '## Decisions', '', '- [Phase 1]: A — B', '  wrapped', '',
+      '| Phase | Decision | Rationale |', '|---|---|---|', '| 2 | C | D |', '',
+      '## Blockers', '', '- one', '  more', '', 'None yet.',
+    );
+    const lf = entries(content);
+    assert.deepStrictEqual(lf, { decisions: [d('1', 'A', 'B wrapped'), d('2', 'C', 'D')], blockers: ['one more'] });
+    assert.deepStrictEqual(entries(content.replace(/\n/g, '\r\n')), lf);
+  });
+
+  test('property: a decision written by add-decision is read back by state-snapshot', () => {
+    const fcShared = require('./helpers/fast-check-setup.cjs');
+    const template = readShippedStateTemplateBody([]);
+    const summaryFile = path.join(tmpDir, 'summary.txt');
+    const rationaleFile = path.join(tmpDir, 'rationale.txt');
+    // No line breaks or control characters, and no em dash: the entry is one line split at " — ".
+    const oneLine = fcShared.string({ unit: 'grapheme', maxLength: 40 }).filter((s) => !/[\p{Cc}\u2028\u2029—]/u.test(s));
+
+    fcShared.assert(
+      fcShared.property(
+        fcShared.stringMatching(/^[1-9][0-9]?(\.[1-9])?$/),
+        oneLine.filter((s) => s.trim() !== ''),
+        oneLine,
+        (phase, summary, rationale) => {
+          seed(template);
+          fs.writeFileSync(summaryFile, summary);
+          fs.writeFileSync(rationaleFile, rationale);
+          ok(['state', 'add-decision', '--phase', phase, '--summary-file', summaryFile, '--rationale-file', rationaleFile]);
+          assert.deepStrictEqual(snapshot().decisions, [d(phase, summary.trim(), rationale.trim())]);
+        },
+      ),
+      { seed: 42, numRuns: 100 },
+    );
+  });
+});
