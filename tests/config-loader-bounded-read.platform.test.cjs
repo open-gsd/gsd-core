@@ -35,6 +35,7 @@ const { runNode, runHook, OUTCOME, assertSeamExit } = require('./helpers/process
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const LIB_DIR = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
 const CONFIG_LOADER_PATH = path.join(LIB_DIR, 'config-loader.cjs');
@@ -2651,6 +2652,171 @@ describe('#5759 windowsDeviceNamespacePath', () => {
       fc.boolean(),
       (stem, suffix, upper) => windowsDeviceNamespacePath((upper ? stem.toUpperCase() : stem) + suffix) === null,
     ));
+  });
+});
+
+// #7129: the generate commands read a user-chosen --output before (and after) writing it, so a
+// FIFO blocked in open(2) and /dev/stdout failed or blocked. No FIFOs or /dev on Windows.
+describe('#7129 generate-claude-md / generate-claude-profile with a special --output', { skip: SKIP_WIN32 }, () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7129-'));
+    fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'PROJECT.md'), '# Demo Project\n\n## What This Is\n\nA demo service.\n');
+    fs.writeFileSync(path.join(tmpDir, 'analysis.json'), JSON.stringify({ data_source: 'x', dimensions: {} }));
+  });
+  afterEach(() => { cleanup(tmpDir); });
+
+  const env = () => installSpawnEnv({ GSD_RUNTIME: 'claude', GSD_WORKSTREAM: '' });
+  const run = (argv, childEnv = env()) => runNode([TOOLS_PATH, ...argv], { cwd: tmpDir, env: childEnv });
+  const COMMANDS = [
+    ['generate-claude-md', ['generate-claude-md']],
+    ['generate-claude-profile', ['generate-claude-profile', '--analysis', 'analysis.json']],
+  ];
+  /** The document the command writes to a new regular file of the same extension. */
+  function regularDocument(argv, name) {
+    assertExitedByItself(run([...argv, '--output', name]));
+    return fs.readFileSync(path.join(tmpDir, name), 'utf8');
+  }
+
+  // Polls a non-blocking read end, so it is open before the command starts. The parent closes its
+  // stdin once the command has exited; end of file after that is the whole document.
+  const FIFO_READER = [
+    'const fs = require("node:fs");',
+    'const fd = fs.openSync(process.argv[1], fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);',
+    'const buf = Buffer.alloc(4096); const chunks = []; let done = false;',
+    'process.stdin.on("end", () => { done = true; }).resume();',
+    'process.stderr.write("ready");',
+    '(function poll() {',
+    '  let n = -1;',
+    '  try { n = fs.readSync(fd, buf, 0, buf.length, null); } catch (e) { if (e.code !== "EAGAIN") throw e; }',
+    '  if (n > 0) { chunks.push(Buffer.from(buf.subarray(0, n))); setImmediate(poll); return; }',
+    '  if (n === 0 && done) { process.stdout.write(Buffer.concat(chunks)); return; }',
+    '  setTimeout(poll, 5);',
+    '})();',
+  ].join('\n');
+
+  function runIntoFifo(argv, fifo) {
+    const { spawn } = require('node:child_process');
+    return new Promise((resolve, reject) => {
+      const reader = spawn(process.execPath, ['-e', FIFO_READER, fifo], { stdio: ['pipe', 'pipe', 'pipe'] });
+      let received = '';
+      let command = null;
+      let stdout = '';
+      let stderr = '';
+      let status = null;
+      const kill = setTimeout(() => {
+        if (command) command.kill('SIGKILL');
+        reader.kill('SIGKILL');
+        reject(new Error(`${argv[0]} did not finish: ${stderr}`));
+      }, PROBE_TIMEOUT_MS * 3);
+      reader.stdout.on('data', (d) => { received += d; });
+      reader.on('close', () => { clearTimeout(kill); resolve({ status, stdout, stderr, received }); });
+      reader.stderr.once('data', () => {
+        command = spawn(process.execPath, [TOOLS_PATH, ...argv], { cwd: tmpDir, env: env(), stdio: ['ignore', 'pipe', 'pipe'] });
+        command.stdout.on('data', (d) => { stdout += d; });
+        command.stderr.on('data', (d) => { stderr += d; });
+        command.on('close', (code) => { status = code; reader.stdin.end(); });
+      });
+    });
+  }
+
+  for (const [name, argv] of COMMANDS) {
+    test(`${name} --output a FIFO with a reader delivers the document and exits 0`, async () => {
+      const expected = regularDocument(argv, 'ref.md');
+      const fifo = path.join(tmpDir, 'out.md');
+      makeFifo(fifo);
+
+      const r = await runIntoFifo([...argv, '--output', 'out.md'], fifo);
+
+      assert.strictEqual(r.status, 0, r.stderr);
+      assert.strictEqual(r.received, expected);
+      const result = JSON.parse(r.stdout);
+      if (name === 'generate-claude-md') assert.strictEqual(result.profile_status, 'placeholder_added');
+    });
+
+    test(`${name} --output /dev/stdout puts the document on the pipe and exits 0`, () => {
+      const expected = regularDocument(argv, 'ref');
+
+      const r = run([...argv, '--output', '/dev/stdout']);
+
+      assertExitedByItself(r);
+      assert.strictEqual(r.stdout.slice(0, expected.length), expected);
+      const result = JSON.parse(r.stdout.slice(expected.length));
+      if (name === 'generate-claude-md') assert.strictEqual(result.profile_status, 'placeholder_added');
+    });
+
+    test(`${name} --output /dev/null (a user-chosen device) exits 0`, () => {
+      const r = run([...argv, '--output', '/dev/null']);
+
+      assertExitedByItself(r);
+      assert.strictEqual(JSON.parse(r.stdout).action, 'created');
+    });
+  }
+
+  test('a configured claude_md_path of /dev/null is refused and named', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ claude_md_path: '/dev/null' }));
+
+    for (const [, argv] of COMMANDS) {
+      const r = run(argv);
+
+      assertExited(r);
+      assert.strictEqual(r.exitCode, 1, r.summary);
+      assert.match(r.stderr, /ENXIO: \/dev\/null is not a regular file/);
+    }
+  });
+
+  test('a config-derived target that is a FIFO is refused without blocking', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ claude_md_path: 'derived.md' }));
+    const fifo = path.join(tmpDir, 'derived.md');
+    makeFifo(fifo);
+
+    for (const [, argv] of COMMANDS) {
+      const r = run(argv);
+
+      assertExited(r);
+      assert.notStrictEqual(r.exitCode, 0, r.summary);
+      assert.match(r.stderr, /ENXIO/);
+    }
+    assert.ok(fs.lstatSync(fifo).isFIFO(), 'the FIFO is left in place');
+  });
+
+  test('a --global target that is a FIFO is refused without blocking, even with --output', () => {
+    const home = path.join(tmpDir, 'home');
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    const fifo = path.join(home, '.claude', 'CLAUDE.md');
+    makeFifo(fifo);
+
+    const r = run(['generate-claude-profile', '--analysis', 'analysis.json', '--global', '--output', 'x.md'],
+      isolatedEnv({ home, override: { GSD_RUNTIME: 'claude' } }));
+
+    assertExited(r);
+    assert.notStrictEqual(r.exitCode, 0, r.summary);
+    assert.match(r.stderr, /ENXIO/);
+    assert.ok(fs.lstatSync(fifo).isFIFO(), 'the FIFO is left in place');
+  });
+
+  test('regular-file targets: marked content is replaced, unmarked content is kept unless --force', () => {
+    const target = path.join(tmpDir, 'r.md');
+    const section = regularDocument(COMMANDS[1][1], 'profile-ref.md');
+
+    fs.writeFileSync(target, 'HAND\n');
+    let r = run(['generate-claude-md', '--output', 'r.md']);
+    assertExitedByItself(r);
+    assert.strictEqual(JSON.parse(r.stdout).action, 'skipped');
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), 'HAND\n');
+
+    assertExitedByItself(run(['generate-claude-md', '--output', 'r.md', '--force']));
+    assert.ok(fs.readFileSync(target, 'utf8').startsWith('HAND\n'), 'hand-written text survives --force');
+
+    fs.writeFileSync(target, 'HAND\n');
+    assertExitedByItself(run([...COMMANDS[1][1], '--output', 'r.md']));
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), `HAND\n\n${section}`);
+
+    fs.writeFileSync(target, 'A\n\n<!-- GSD:profile-start -->\nold\n<!-- GSD:profile-end -->\n\nB\n');
+    assertExitedByItself(run([...COMMANDS[1][1], '--output', 'r.md']));
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), `A\n\n${section.trimEnd()}\n\nB\n`);
   });
 });
 
