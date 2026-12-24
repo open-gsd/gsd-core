@@ -1947,7 +1947,8 @@ describe('#4863 readPlanBounded options', () => {
     ids53.swap(true);
     const r = collectReviewPlanCandidates(fx.dir);
     assert.equal(r.ok, false);
-    assert.match(JSON.stringify(r), /12-01-PLAN\.md/);
+    assert.equal(r.file, '12-01-PLAN.md');
+    assert.match(r.detail, /^changed while it was read/);
   });
 });
 
