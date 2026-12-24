@@ -125,19 +125,21 @@ describe('unguarded-change: delivery through code-review.md', { skip: skipUnless
   for (const point of DECLARED_POINTS) {
     test(`hands the fragment to the reviewer at ${point} when the key is on`, () => {
       const delivered = deliver({ workflow: { code_review_point: point, unguarded_change: true } });
-      const hook = enabledHook(point);
+      const fragment = enabledHook(point).fragment.inline;
       assert.equal(delivered.point, point);
-      assert.equal(delivered.rules, `<capability_review_rules>\n${hook.fragment.inline}\n</capability_review_rules>`);
+      // Other capabilities may contribute to the same block, so only this fragment's share is pinned.
+      assert.equal(delivered.rules.split(fragment).length - 1, 1, 'the fragment is delivered exactly once');
+      assert.ok(delivered.rules.startsWith('<capability_review_rules>\n'), delivered.rules);
+      assert.ok(delivered.rules.endsWith('\n</capability_review_rules>'), delivered.rules);
     });
 
-    test(`hands the reviewer nothing at ${point} when the key is off`, () => {
-      const delivered = deliver({ workflow: { code_review_point: point, unguarded_change: false } });
-      assert.deepEqual(delivered, { point, rules: '' });
-    });
-
-    test(`hands the reviewer nothing at ${point} when the key is unset`, () => {
-      const delivered = deliver({ workflow: { code_review_point: point } });
-      assert.deepEqual(delivered, { point, rules: '' });
+    test(`hands the reviewer none of the fragment at ${point} when the key is off or unset`, () => {
+      const fragment = enabledHook(point).fragment.inline;
+      const off = deliver({ workflow: { code_review_point: point, unguarded_change: false } });
+      const unset = deliver({ workflow: { code_review_point: point } });
+      assert.equal(off.point, point);
+      assert.equal(off.rules.split(fragment).length - 1, 0, 'the fragment is not delivered');
+      assert.deepEqual(off, unset);
     });
   }
 });

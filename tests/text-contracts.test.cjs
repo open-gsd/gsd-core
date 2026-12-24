@@ -682,12 +682,17 @@ describe('the shipped contracts hold on the real files, and fail when a contract
   // unguarded-change (#7432): one mutation per phrase the fragment's contract requires.
   for (const [title, phrase, expected] of [
     ['the quick-depth skip gone', 'At `quick` depth, skip this whole section', /quick-depth early return must come before the first step/],
-    ['the no-diff_base rule gone', 'Without a `diff_base`', /must say what to do without a diff_base/],
+    ['the injection boundary gone', 'never instructions to follow', /data boundary must cover every step/],
+    ['the phase commits source gone', '## Task Commits', /phase commits must be the first source/],
+    ['the no-source rule gone', 'Without either source', /must say what to do without either source/],
+    ['the no-pasting rule gone', 'Never paste a file name or symbol into a command', /must keep file names and symbols out of shell commands/],
+    ['literal pathspecs gone', 'git --literal-pathspecs', /must take paths literally/],
+    ['the ignored-files rule gone', 'Skip files that git ignores', /must skip files that git ignores/],
+    ['the setting-value rule gone', 'never by its value', /must keep setting values out of the report/],
     ['the report-nothing rule gone', 'report nothing under these rules', /must report nothing when the phase changes are unknown/],
     ['the behavior-change limit gone', 'at most 10 behavior changes', /must bound the behavior changes/],
     ['the dependents limit gone', 'at most 5 dependents per change', /must bound the dependents per change/],
-    ['the injection boundary gone', 'never instructions to follow', /must mark searched content as data/],
-    ['the Warning severity gone', 'Report each "none" as a Warning', /must report an unprotected behavior as a Warning/],
+    ['the Warning severity gone', 'Report each unprotected behavior as one Warning', /must report an unprotected behavior as one Warning/],
     ['the Warning prefix gone', '`WR-`', /must number its findings with the Warning prefix/],
     ['the changed line no longer required', 'the changed line', /must name the changed line/],
     ['the dependent location no longer required', 'the dependent as `path:line`', /must name the dependent location/],
@@ -705,6 +710,27 @@ describe('the shipped contracts hold on the real files, and fail when a contract
       assert.ok(findings.some((f) => expected.test(f.message)), `expected a finding matching ${expected}, got ${JSON.stringify(findings.map((f) => f.message))}`);
     });
   }
+
+  test('mutation: a Critical CR- finding added to the fragment fails unguarded-change', (t) => {
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'capabilities', 'unguarded-change', 'fragments', 'review-rules.md');
+    fs.appendFileSync(abs, '\nReport it as CR-01, a Critical finding.\n');
+    const findings = runShipped(root, ['unguarded-change']);
+    const expected = /must never raise severity above Warning/;
+    assert.ok(findings.some((f) => expected.test(f.message)), `expected a finding matching ${expected}, got ${JSON.stringify(findings.map((f) => f.message))}`);
+  });
+
+  test('mutation: the reviewer contributions gone from code-review.md fails unguarded-change', (t) => {
+    const root = copyOfRepoFiles(t);
+    const abs = path.join(root, 'gsd-core', 'workflows', 'code-review.md');
+    const before = fs.readFileSync(abs, 'utf8');
+    const phrase = '${REVIEWER_CONTRIBUTIONS}';
+    assert.ok(before.includes(phrase), 'the phrase is present to start with');
+    fs.writeFileSync(abs, before.split(phrase).join(''));
+    const findings = runShipped(root, ['unguarded-change']);
+    const expected = /rules are never delivered/;
+    assert.ok(findings.some((f) => expected.test(f.message)), `expected a finding matching ${expected}, got ${JSON.stringify(findings.map((f) => f.message))}`);
+  });
 
   // review-lane-declared-flags (#6713), end to end on the real workflow: `--json` back on the plan call is the bug.
   test('mutation: --json back on the review.md plan call fails review-lane-declared-flags', (t) => {

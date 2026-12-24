@@ -3,7 +3,7 @@
   "role": "feature",
   "version": "1.25.0",
   "title": "Unguarded-change review rules",
-  "description": "Opt-in, advisory rules for the code reviewer: at standard and deep depth it lists the behavior a phase changed, finds the code that relies on it, and reports each dependent that no test protects as a Warning with the smallest test that would catch a break. Adds no agent, command or artifact and never blocks a phase.",
+  "description": "Opt-in, advisory rules for the code reviewer: at standard and deep depth it lists the behavior a phase changed, finds the code that relies on it, and reports each behavior that no test protects as a Warning with the smallest test that would catch a break. Adds no agent, command or artifact and never blocks a phase.",
   "tier": "full",
   "requires": [],
   "engines": {
