@@ -1144,22 +1144,23 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
      * feature: c1 edits only config.json (excluded); c2 adds src/a.js, a
      *          phase plan, a milestone phase plan and edits config.json again,
      *          so picking c2 leaves config.json unmerged.
+     * `prefix` puts the whole project below the git root.
      */
-    function buildFixture() {
+    function buildFixture(prefix = '') {
       const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-prbranch-7150-'));
       activeDirs.push(base);
       const dir = path.join(base, 'repo with space');
       initRepo(dir);
-      writeFile(dir, 'src/a/keep.js', 'keep\n');
-      writeFile(dir, '.planning/config.json', '{"v":1}\n');
+      writeFile(dir, `${prefix}src/a/keep.js`, 'keep\n');
+      writeFile(dir, `${prefix}.planning/config.json`, '{"v":1}\n');
       commitAll(dir, 'chore: base');
       git(['checkout', '-q', '-b', 'feature'], dir);
-      writeFile(dir, '.planning/config.json', '{"v":2}\n');
+      writeFile(dir, `${prefix}.planning/config.json`, '{"v":2}\n');
       commitAll(dir, 'chore: c1 planning-only');
-      writeFile(dir, 'src/a.js', 'code\n');
-      writeFile(dir, '.planning/config.json', '{"v":3}\n');
-      writeFile(dir, '.planning/phases/01/PLAN.md', 'plan\n');
-      writeFile(dir, '.planning/milestones/v1.0-phases/02/PLAN.md', 'plan\n');
+      writeFile(dir, `${prefix}src/a.js`, 'code\n');
+      writeFile(dir, `${prefix}.planning/config.json`, '{"v":3}\n');
+      writeFile(dir, `${prefix}.planning/phases/01/PLAN.md`, 'plan\n');
+      writeFile(dir, `${prefix}.planning/milestones/v1.0-phases/02/PLAN.md`, 'plan\n');
       commitAll(dir, 'feat: c2');
       return dir;
     }
@@ -1368,6 +1369,372 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
           runPrBranch(dir, 'pkg', strict, { included });
           const history = git(['log', '--name-only', '--format=', 'main..feature-pr'], dir).split('\n').filter(Boolean);
           assert.deepStrictEqual(history, ['pkg/src/a.js']);
+        } finally {
+          teardown();
+        }
+      });
+    }
+
+    // ── #7151: a project below the git root ──────────────────────────────
+    // Against the unfixed workflow (origin/next): rows 68, 75 strict, the root
+    // twin of 79, row 80 and the root twin of 81 are controls (they
+    // pass); every other row from 66 on is FAIL. Rows 80 and 81 guard the
+    // support of git older than 2.28.
+
+    // main commits `base`; feature adds `added` and deletes `deleted`. Paths
+    // are relative to the git root.
+    function buildDirtyFixture({ base: tracked = {}, added = {}, deleted = [] }) {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-prbranch-7151-'));
+      activeDirs.push(tmp);
+      const dir = path.join(tmp, 'repo with space');
+      initRepo(dir);
+      writeFile(dir, 'keep.txt', 'keep\n');
+      for (const [rel, content] of Object.entries(tracked)) writeFile(dir, rel, content);
+      commitAll(dir, 'chore: base');
+      git(['checkout', '-q', '-b', 'feature'], dir);
+      for (const rel of deleted) git(['rm', '-q', rel], dir);
+      for (const [rel, content] of Object.entries(added)) writeFile(dir, rel, content);
+      commitAll(dir, 'feat: planning changes');
+      return dir;
+    }
+
+    // Judges the unfiltered branch as if it were the PR branch.
+    function verifyGates(dir, project, strict, { over = {}, files = false } = {}) {
+      const cwd = path.join(dir, project);
+      const vars = {
+        CURRENT_BRANCH: 'feature',
+        TARGET: 'main',
+        PR_BRANCH: 'feature',
+        PR_STRICT: String(strict),
+        PROJECT_ROOT: projectRoot(cwd),
+      };
+      const declarations = fence('MILESTONE_PHASES_RE=');
+      vars.FORBIDDEN_RE = sh([
+        GSD_RUN, declarations, fence('MILESTONE_PHASE_DIRS='), 'printf \'%s\' "$FORBIDDEN_RE"',
+      ], cwd, vars);
+      const [forbidden, total, allowed, deletions, other, totalFiles] = sh([
+        declarations,
+        fence('PLANNING_DELETIONS=$('),
+        'printf \'%s\\0%s\\0%s\\0%s\\0%s\\0%s\' "$FORBIDDEN" "$PLANNING_TOTAL" "$ALLOWED" "$PLANNING_DELETIONS" "$OTHER" "$TOTAL_FILES"',
+      ], cwd, { ...vars, ...over }).split('\0');
+      return {
+        ...(files ? { files: Number(totalFiles) } : {}),
+        forbidden: Number(forbidden),
+        total: Number(total),
+        allowed: Number(allowed),
+        deletions: Number(deletions),
+        other: other.split('\n').filter(Boolean),
+      };
+    }
+
+    function gatesOf(fixture, project, strict) {
+      try {
+        return verifyGates(buildDirtyFixture(fixture), project, strict);
+      } finally {
+        teardown();
+      }
+    }
+
+    // One transient planning file added, one tracked planning file deleted.
+    const addedAndDeleted = (prefix) => ({
+      base: { [`${prefix}.planning/phases/01/del.md`]: 'tracked plan to delete\n' },
+      added: { [`${prefix}.planning/phases/01/PLAN.md`]: 'a different, new plan\n' },
+      deleted: [`${prefix}.planning/phases/01/del.md`],
+    });
+
+    const bucketFiles = (prefix) => ({
+      added: {
+        [`${prefix}.planning/intel/map.md`]: 'intel\n',
+        [`${prefix}.planning/STATE.md`]: 'state\n',
+        [`${prefix}.planning/milestones/v1.0-ROADMAP.md`]: 'roadmap\n',
+      },
+    });
+
+    for (const strict of [false, true]) {
+      const mode = strict ? 'strict' : 'default';
+
+      test(`66: #7151 ${mode} mode, a project at pkg/: forbidden and planning total are counted`, () => {
+        assert.deepStrictEqual(gatesOf(addedAndDeleted('pkg/'), 'pkg', strict), {
+          forbidden: 2, total: 2, allowed: 0, deletions: 1, other: [],
+        });
+      });
+
+      test(`67: #7151 ${mode} mode, a project at pkg/: intel/ is reported as other, structural files are not`, () => {
+        assert.deepStrictEqual(gatesOf(bucketFiles('pkg/'), 'pkg', strict), strict
+          ? { forbidden: 3, total: 3, allowed: 0, deletions: 0, other: [] }
+          : { forbidden: 0, total: 3, allowed: 3, deletions: 0, other: ['.planning/intel/map.md'] });
+      });
+
+      test(`68: #7151 ${mode} mode, a root project keeps its counts`, () => {
+        assert.deepStrictEqual(gatesOf(addedAndDeleted(''), '.', strict), {
+          forbidden: 2, total: 2, allowed: 0, deletions: 1, other: [],
+        });
+        assert.deepStrictEqual(gatesOf(bucketFiles(''), '.', strict), strict
+          ? { forbidden: 3, total: 3, allowed: 0, deletions: 0, other: [] }
+          : { forbidden: 0, total: 3, allowed: 3, deletions: 0, other: ['.planning/intel/map.md'] });
+      });
+
+      test(`69: #7151 ${mode} mode, a .planning/ outside the project root is not counted`, () => {
+        // One file inside the project, three outside it.
+        const fixture = {
+          added: {
+            'pkg/.planning/phases/01/PLAN.md': 'plan\n',
+            'other/.planning/phases/01/PLAN.md': 'plan\n',
+            '.planning/phases/01/PLAN.md': 'plan\n',
+            '.planning/phases/02/PLAN.md': 'plan\n',
+          },
+        };
+        assert.deepStrictEqual(gatesOf(fixture, 'pkg', strict), {
+          forbidden: 1, total: 1, allowed: 0, deletions: 0, other: [],
+        });
+      });
+
+      test(`70: #7151 ${mode} mode, a project directory with a dot, a plus, a space and a non-ASCII letter`, () => {
+        // Unescaped, `p.k+g` would match the sibling `pXkkg`.
+        const fixture = {
+          added: {
+            'p.k+g é/.planning/phases/01/PLAN.md': 'plan\n',
+            'p.k+g é/.planning/intel/map.md': 'intel\n',
+            'pXkkg é/.planning/phases/01/PLAN.md': 'plan\n',
+          },
+        };
+        assert.deepStrictEqual(gatesOf(fixture, 'p.k+g é', strict), strict
+          ? { forbidden: 2, total: 2, allowed: 0, deletions: 0, other: [] }
+          : { forbidden: 1, total: 2, allowed: 1, deletions: 0, other: ['.planning/intel/map.md'] });
+      });
+
+      test(`71: #7151 ${mode} mode, a milestone phase plan of a project at pkg/ is forbidden`, () => {
+        const fixture = { added: { 'pkg/.planning/milestones/v1-phases/01/PLAN.md': 'plan\n' } };
+        assert.deepStrictEqual(gatesOf(fixture, 'pkg', strict), {
+          forbidden: 1, total: 1, allowed: 0, deletions: 0, other: [],
+        });
+      });
+
+      const noRoot = /PROJECT_ROOT is not set or cannot be entered/;
+      for (const [name, over, message] of [
+        ['PROJECT_ROOT is unset', () => ({ PROJECT_ROOT: '' }), noRoot],
+        ['PROJECT_ROOT cannot be entered', (dir) => ({ PROJECT_ROOT: path.join(dir, 'missing') }), noRoot],
+        ['PR_BRANCH is unreadable', () => ({ PR_BRANCH: 'no-such-branch' }), /git cannot read the ref 'no-such-branch'/],
+        ['TARGET is unreadable', () => ({ TARGET: 'no-such-target' }), /git cannot read the ref 'no-such-target'/],
+      ]) {
+        test(`72: #7151 ${mode} mode, verify stops instead of counting 0 when ${name}`, () => {
+          try {
+            const dir = buildDirtyFixture(addedAndDeleted('pkg/'));
+            assert.throws(
+              () => verifyGates(dir, 'pkg', strict, { over: over(dir) }),
+              (err) => err.status !== 0 && message.test(err.stderr),
+            );
+          } finally {
+            teardown();
+          }
+        });
+      }
+
+      test(`73: #7151 ${mode} mode, diff.relative=true leaves the file total and the gates as they are`, () => {
+        try {
+          const dir = buildDirtyFixture({
+            added: { 'pkg/.planning/phases/01/PLAN.md': 'plan\n', 'other/a.js': 'code\n' },
+          });
+          git(['config', 'diff.relative', 'true'], dir);
+          assert.deepStrictEqual(verifyGates(dir, 'pkg', strict, { files: true }), {
+            files: 2, forbidden: 1, total: 1, allowed: 0, deletions: 0, other: [],
+          });
+        } finally {
+          teardown();
+        }
+      });
+
+      test(`74: #7151 ${mode} mode, a project directory with a quote and a backslash`, {
+        skip: process.platform === 'win32' && 'Windows file names cannot hold a quote or a backslash',
+      }, () => {
+        const project = 'q"uote back\\slash [1]';
+        assert.deepStrictEqual(gatesOf(addedAndDeleted(`${project}/`), project, strict), {
+          forbidden: 2, total: 2, allowed: 0, deletions: 1, other: [],
+        });
+      });
+
+      // The target changed config.json after the branch point, so picking the
+      // branch's mixed commit, the one classify includes, leaves it unmerged.
+      test(`75: #7151 ${mode} mode, #4606 below the git root: the same resolution as at the root`, () => {
+        try {
+          const dir = buildNestedFixture();
+          writeFile(dir, 'pkg/.planning/config.json', '{"v":3}\n');
+          git(['add', '-A'], dir);
+          git(['commit', '-q', '--amend', '--no-edit'], dir);
+          git(['checkout', '-q', 'main'], dir);
+          writeFile(dir, 'pkg/.planning/config.json', '{"v":2}\n');
+          commitAll(dir, 'chore: the target changes config.json');
+          git(['checkout', '-q', 'feature'], dir);
+          const result = runPrBranch(dir, 'pkg', strict);
+          assert.deepStrictEqual(result.diff, strict ? ['pkg/src/a.js'] : ['pkg/.planning/config.json', 'pkg/src/a.js']);
+          assert.strictEqual(git(['show', 'feature-pr:pkg/.planning/config.json'], dir).trim(), strict ? '{"v":2}' : '{"v":3}');
+          assert.strictEqual(result.gates, '0 0');
+        } finally {
+          teardown();
+        }
+      });
+
+      test(`76: #7151 ${mode} mode, diff.relative=true: a commit outside the project is not dropped`, () => {
+        try {
+          const dir = buildNestedFixture();
+          writeFile(dir, 'other/a.js', 'code\n');
+          commitAll(dir, 'feat: outside the project');
+          git(['config', 'diff.relative', 'true'], dir);
+          assert.deepStrictEqual(runPrBranch(dir, 'pkg', strict).diff, ['other/a.js']);
+        } finally {
+          teardown();
+        }
+      });
+    }
+
+    // Strict mode forbids every .planning/ path, so only default mode keeps the
+    // third bucket whose conflicts the pick loop resolves.
+    test('77: #7151 a conflict outside the project .planning/ still stops the run, with diff.relative=true', () => {
+      try {
+        const dir = buildNestedFixture();
+        writeFile(dir, 'other/.planning/config.json', '{"v":2}\n');
+        commitAll(dir, 'chore: excluded edit outside the project');
+        writeFile(dir, 'other/.planning/config.json', '{"v":3}\n');
+        commitAll(dir, 'feat: included edit outside the project');
+        git(['config', 'diff.relative', 'true'], dir);
+        assert.throws(
+          () => runPrBranch(dir, 'pkg', false),
+          (err) => err.status !== 0 && /Conflict outside[\s\S]*other\/\.planning\/config\.json/.test(err.stderr),
+        );
+        assert.strictEqual(git(['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim(), 'feature');
+        assert.strictEqual(git(['branch', '--list', 'feature-pr'], dir).trim(), '');
+      } finally {
+        teardown();
+      }
+    });
+
+    // ── #7151: the classify counts ───────────────────────────────────────
+
+    // One commit on the current branch that writes `files`, classified from `project`.
+    function classify(dir, project, files, over = {}) {
+      for (const rel of files) writeFile(dir, rel, `${rel}\n`);
+      git(['add', '-A'], dir);
+      git(['commit', '-q', '--allow-empty', '-m', 'feat: classify me'], dir);
+      const [nonPlanning, planning, structural] = sh([
+        fence('MILESTONE_PHASES_RE='),
+        fence('NON_PLANNING='),
+        'printf \'%s %s %s\' "$NON_PLANNING" "$PLANNING_COUNT" "$STRUCTURAL"',
+      ], path.join(dir, project), {
+        CURRENT_BRANCH: 'feature',
+        HASH: git(['rev-parse', 'HEAD'], dir).trim(),
+        PROJECT_ROOT: path.join(dir, project),
+        ...over,
+      }).split(' ').map(Number);
+      return { nonPlanning, planning, structural };
+    }
+
+    for (const [name, prefix] of [['the git root', ''], ['pkg/', 'pkg/'], ['a/b/', 'a/b/']]) {
+      const project = prefix || '.';
+
+      test(`78: #7151 a project at ${name}: a commit of only config.json counts no non-planning path`, () => {
+        try {
+          const dir = buildDirtyFixture({ added: { [`${prefix}src/a.js`]: 'code\n' } });
+          assert.deepStrictEqual(classify(dir, project, [`${prefix}.planning/config.json`]), {
+            nonPlanning: 0, planning: 1, structural: 0,
+          });
+          git(['config', 'diff.relative', 'true'], dir);
+          assert.deepStrictEqual(
+            classify(dir, project, [`${prefix}.planning/STATE.md`, `${prefix}.planning/intel/é.md`]),
+            { nonPlanning: 0, planning: 2, structural: 1 },
+          );
+        } finally {
+          teardown();
+        }
+      });
+
+      test(`79: #7151 a project at ${name}: a path outside .planning/ or outside the project is non-planning`, () => {
+        try {
+          const dir = buildDirtyFixture({ added: { [`${prefix}src/a.js`]: 'code\n' } });
+          const outside = prefix ? 'elsewhere/.planning/config.json' : 'src/b.js';
+          assert.deepStrictEqual(classify(dir, project, [`${prefix}.planning/config.json`, outside]), {
+            nonPlanning: 1, planning: 1, structural: 0,
+          });
+          // An empty commit keeps the count it has at the root.
+          assert.deepStrictEqual(classify(dir, project, []), { nonPlanning: 1, planning: 0, structural: 0 });
+        } finally {
+          teardown();
+        }
+      });
+    }
+
+    for (const [name, root] of [['unset', ''], ['missing', 'no-such-directory']]) {
+      test(`82: #7151 classify stops when PROJECT_ROOT is ${name}`, () => {
+        try {
+          const dir = buildDirtyFixture({ added: { 'src/b.js': 'code\n' } });
+          assert.throws(
+            () => classify(dir, '.', ['src/a.js'], { PROJECT_ROOT: root }),
+            (err) => err.status !== 0 && /PROJECT_ROOT is not set or cannot be entered[\s\S]*detect_state/.test(err.stderr),
+          );
+        } finally {
+          teardown();
+        }
+      });
+    }
+
+    // Both refs resolve, so only the diff can report the failure.
+    const BROKEN_DIFF = 'git() { for a; do case $a in diff) echo "error: unable to read a tree" >&2; return 128;; esac; done; command git "$@"; }';
+
+    test('83: #7151 verify stops instead of counting 0 when git cannot diff two readable refs', () => {
+      try {
+        const dir = buildDirtyFixture(addedAndDeleted('pkg/'));
+        assert.throws(
+          () => sh([
+            BROKEN_DIFF, fence('MILESTONE_PHASES_RE='), 'FORBIDDEN_RE=\'^\\.planning/phases/\'',
+            fence('PLANNING_DELETIONS=$('),
+          ], path.join(dir, 'pkg'), { TARGET: 'main', PR_BRANCH: 'feature', PROJECT_ROOT: path.join(dir, 'pkg') }),
+          (err) => err.status !== 0 && /git could not diff main\.\.feature/.test(err.stderr),
+        );
+      } finally {
+        teardown();
+      }
+    });
+
+    // ── #7151: git older than 2.28 rejects --no-relative ─────────────────
+
+    const OLD_GIT = 'git() { for a; do case $a in --no-relative) echo "error: invalid option: $a" >&2; return 129;; esac; done; command git "$@"; }';
+
+    for (const [name, project, prefix] of [['the git root', '.', ''], ['pkg/', 'pkg', 'pkg/']]) {
+      test(`80: #7151 git without --no-relative, a project at ${name}: a conflict outside the filter stops and restores the branch`, () => {
+        try {
+          const dir = buildDirtyFixture({ base: { [`${prefix}src/c.js`]: 'base\n' }, added: { [`${prefix}src/c.js`]: 'feature\n' } });
+          git(['checkout', '-q', 'main'], dir);
+          writeFile(dir, `${prefix}src/c.js`, 'target\n');
+          commitAll(dir, 'chore: target edit');
+          git(['checkout', '-q', 'feature'], dir);
+          const vars = {
+            CURRENT_BRANCH: 'feature', TARGET: 'main', PR_BRANCH: 'feature-pr', PR_STRICT: 'false',
+            PROJECT_ROOT: path.join(dir, project), INCLUDED_COMMITS: git(['rev-parse', 'feature'], dir).trim(),
+          };
+          sh([fence('git checkout -b "$PR_BRANCH" "$TARGET"')], dir, vars);
+          assert.throws(
+            () => sh([
+              OLD_GIT, fence('MILESTONE_PHASES_RE='),
+              'FILTER_PATHS=.planning/phases/', 'FORBIDDEN_RE=\'^\\.planning/phases/\'',
+              fence('for HASH in $(printf \'%s\' "$INCLUDED_COMMITS")'),
+            ], path.join(dir, project), vars),
+            (err) => err.status !== 0 && /Conflict outside[\s\S]*src\/c\.js[\s\S]*Restored feature/.test(err.stderr),
+          );
+          assert.strictEqual(git(['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim(), 'feature');
+          assert.strictEqual(git(['status', '--porcelain'], dir).trim(), '');
+          assert.strictEqual(git(['branch', '--list', 'feature-pr'], dir).trim(), '');
+        } finally {
+          teardown();
+        }
+      });
+
+      test(`81: #7151 git without --no-relative, a project at ${name}: verify counts`, () => {
+        try {
+          const dir = buildDirtyFixture(addedAndDeleted(prefix));
+          const out = sh([
+            OLD_GIT, fence('MILESTONE_PHASES_RE='), 'FORBIDDEN_RE=\'^\\.planning/phases/\'',
+            fence('PLANNING_DELETIONS=$('), 'printf \'%s %s %s\' "$FORBIDDEN" "$PLANNING_DELETIONS" "$TOTAL_FILES"',
+          ], path.join(dir, project), { TARGET: 'main', PR_BRANCH: 'feature', PROJECT_ROOT: path.join(dir, project) });
+          assert.strictEqual(out, '2 1 2');
         } finally {
           teardown();
         }

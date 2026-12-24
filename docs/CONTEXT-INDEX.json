@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "count": 333,
+  "count": 338,
   "classes": {
     "ARCH": 1,
     "CI": 2,
@@ -18,8 +18,8 @@
     "PROC": 14,
     "PROHIB": 10,
     "RELEASE-NOTES": 31,
-    "RULESET": 61,
-    "SEAM": 58,
+    "RULESET": 62,
+    "SEAM": 62,
     "SESSION": 9,
     "WAVE": 5,
     "WORKSTREAM": 5,
@@ -234,7 +234,7 @@
     {
       "id": "PHASE.RESOLUTION.status",
       "klass": "PHASE",
-      "value": "implemented (ADR-7241 PR 1 #7252, PR 2 #7253): resolvePhase in phase-locator.cts owns the record; findPhaseInternal, the init phase verbs and find-phase (cmdFindPhase, phase.cts) project from it. The drift lint that keeps it the only owner is PR 3 (#7254)"
+      "value": "implemented (ADR-7241 PR 1 #7252, PR 2 #7253): resolvePhase in phase-locator.cts owns the record; findPhaseInternal, the init phase verbs and find-phase (cmdFindPhase, phase.cts) project from it. PR 3 (#7254) moved the nine remaining single-phase lookups behind the locator and added the drift lint that keeps it the only owner (scripts/lint-phase-resolution-drift.cjs, zero baseline)"
     },
     {
       "id": "PHASE.RESOLUTION.term",
@@ -947,6 +947,11 @@
       "value": "every docs/adr/NNNN-*.md must open with - **Status:** Accepted|Proposed|Superseded (by [ADR-NNNN](file.md))|Legacy + - **Date:** YYYY-MM-DD immediately after title"
     },
     {
+      "id": "RULESET.AGENT_MODE_CONTRACT",
+      "klass": "RULESET",
+      "value": "every mode a workflow, command, reference, template or agent passes to a literal gsd-* subagent must be defined by that agent in both its full and .compact.md variants. Definition forms read by the guard: a <mode name=\"x\"> block, an <x_mode> block (gsd-doc-writer), a goal value (gsd-debugger \"**goal: x**\", gsd-debug-session-manager \"- `goal` — `a` | `b`\" input bullet), a \"- `MODE`\" input bullet (gsd-doc-synthesizer), a \"- `preservation_mode`\" input bullet (gsd-doc-writer), and a \"### name\" heading under \"## Modes\" in a references/*.md file the agent text points at (planner-chunked.md). Caller channels read by the guard: line-leading \"Mode: x\" / \"**Mode:** x\" (the {a | b}, {if cond: \"a\", else: \"b\"} and ${c ? 'a' : 'b'} placeholders expand on this channel, on the mode and preservation_mode fields of a <doc_assignment>, on the goal channel and on the uppercase MODE channel, not on \"**Chunked mode: x.**\"), uppercase \"MODE: x\", \"mode: x\" inside <doc_assignment>, \"preservation_mode: x\" inside <doc_assignment>, \"goal: x\" inside <mode> (to gsd-debugger) and <session_params> (to gsd-debug-session-manager), \"**Chunked mode: x.**\", and a flag-bound \"--mode a|b\" option (FLAG_BOUND_MODE_USES, ingest-docs). A goal any caller passes to gsd-debug-session-manager is also a use of gsd-debugger (FORWARDED_GOAL_USES: the manager's Step 2 template fills `goal: {goal}` from the goal it received), so the debugger's goal modes stay bound while a caller reaches them only through the manager. Each Mode:, **Mode:**, MODE:, mode:, preservation_mode:, goal: and **Chunked mode:** channel line in a caller file that yields a mode name must sit inside a parsed gsd-* delegation or a bound prompt (a BOUND_MODE_USES row's fenced block, whose names on every channel the row must list in modes), except the three NOT_A_DELEGATION exemptions (discuss-phase-assumptions.md \"assumptions\", new-project.md \"mvp\", references/user-story-template.md \"mvp\"), which are ROADMAP.md phase modes or log headers, not delegations. Every Mode/mode/MODE/goal/preservation_mode line (in these spellings: bullet, numbered item, blockquote, heading or a nesting of those, table cell (| Mode: x |, | Mode | x |), HTML comment (<!-- Mode: x -->), **Mode**:, _Mode:_, backticked, quoted, capitalised value, empty value, a lowercase mode:/preservation_mode: line outside <doc_assignment>) inside a fenced block, a parsed gsd-* prompt or the unfenced prose of a caller file must yield an agent mode name a reader reads, else the line fails; a parsed Agent(...) prompt literal is read as its value only (its lines are not read again as text of the fence around it); the only exceptions are the UNREAD_CHANNEL_ALLOWED rows, each naming file, line text, an anchor (text on a line within 3 lines of the channel line, in the same fenced block, prompt or prose region, so a second block, or a second copy of the line further down the region, is not covered) and why no name is read from it (it is no mode passed to an agent, or the modes it carries are bound by another row): `MODE: {MODE}` in ingest-docs.md, whose values are the --mode flag choices; display banners in autonomous.md and pr-branch.md; the `**Mode:** Auto-generated` header of autonomous/templates/minimal-context.md; the doc-writer and project-researcher return-format templates and the project-researcher research-modes table header; the `goal: {goal}` Step 2 placeholder of the session manager, whose goals FORWARDED_GOAL_USES credits to gsd-debugger; the `**goal: x**` definition headings of gsd-debugger.md; the `goal: find_and_fix | find_root_cause_only` field of the templates/DEBUG.md session file (also the one STRAY_GOAL_NOT_A_DELEGATION row, the only exemption from the stray-`goal:` rule below). A `{if ...}` or ${c ? 'a' : b} expansion yields names only when every branch is a quoted name, otherwise the line yields no name and fails. A `goal:` line outside a <mode> or <session_params> block fails (also behind a bullet, number, blockquote or heading prefix), and every `goal: x` code span in a caller file, on any line whatever its verb, must be either listed in PROSE_GOAL_USES (a goal-channel use of gsd-debugger: the line contains the row's phrase, names no other gsd-* agent and yields a name) or classified in PROSE_GOAL_NOT_A_DELEGATION with a why (gsd-debugger.md dispatching on its own goal input, planner-source-audit.md naming the ROADMAP.md `goal:` field); a classification pins the names its span yields and covers only a line that names no gsd-* agent, so a span on that line that yields other names, or a spawn added to the line, is unclassified. Prompts built in a fenced block (prompt=filled_prompt; also the templates/planner-subagent-prompt.md template, prompt=filled_template) are bound by a BOUND_MODE_USES row anchored on the fenced template; each such row carries promptVar (the variable the Agent call passes as prompt=) and every gsd-* delegation passing that variable must target the row's agent, else the row is stale; a gsd-* delegation whose prompt is a variable (prompt=x, including prompt=f\"Mode: x\") that no row binds by workflow, promptVar and agent fails, unless a MODELESS_PROMPT_VARS row lists it (the ui-phase and ui-review prompts: no Mode line, and the agent defines no mode); a row without promptVar (prose delegation, elaboration.md) has no consuming call and is bound instead by its anchor line naming the bound agent, and the Mode lines in its fenced block must still be defined by that agent. Guard: tests/agent-mode-parity-6696.test.cjs with parser tests/helpers/agent-mode-delegations.cjs (#6696); a mode defined but never passed is an orphan and also fails"
+    },
+    {
       "id": "RULESET.AGENT_SIZE_BUDGET",
       "klass": "RULESET",
       "value": "agent-size-budget (#1074; sibling of WORKFLOW_SIZE_BUDGET; BYTES not lines per #717/#683, rebased from lines in PR 3/3) = differential attribution size ratchet (PRIMARY anti-creep since #2724/ADR-2719 §4, same mechanism and same `Emitted-Drift-Ack-Growth:` commit trailer (ADR-3942, superseding ADR-2719 §3's fragment model) as WORKFLOW_SIZE_BUDGET, scoped to agents/gsd-*.md) + loose tier hard caps (red lines, never raised on approach: XL<=57344 / LARGE<=49152 / DEFAULT<=24576); net-new agents are DEFAULT-tier (no separate new-file cap). Sizes are measured via the shared scripts/workflow-size.cjs measureMdFiles(dir,predicate) counter (tests/helpers/emitted-runtime.cjs's currentSizes() and the guard's own tier-cap checks both import it). A grown agent fails the differential guard — ack + justify, or extract LAZILY to gsd-core/references/. DISTINCT from DEFECT.AGENT-FILE-SIZE-CAP-BREACH (a separate 45K-CHAR extraction-evidence threshold on gsd-planner via planner-decomposition/reachability tests): that guard proves mode-sections were extracted; this one bounds total agent bytes. Two guards, two units (chars vs bytes), two purposes. The prior per-file baseline (tests/agent-size-baseline.json, `npm run size:baseline`) is REMOVED by #2724"
@@ -1417,6 +1422,16 @@
       "value": "listMilestonePhaseDirs(phasesDir, opts) is the single canonical owner of milestone-scoped phase-directory enumeration (ADR-3180 Decision 1, Phase 3, #3185)"
     },
     {
+      "id": "SEAM.phase-locator-symlinked-phase-enum.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/phase-locator.platform.test.cjs"
+    },
+    {
+      "id": "SEAM.phase-locator-symlinked-phase-enum.owns",
+      "klass": "SEAM",
+      "value": "listMilestoneSymlinkedPhaseDirs(phasesDir, opts) is the single owner of the phase directories that are themselves symbolic links directly under phases/ (every such link whose name matches, whatever its target: a directory or a file in or outside the planning root, or a dangling or looping link; decided by the Dirent alone, the target is never stat'd), which listMilestonePhaseDirs omits because Dirent.isDirectory() is false for a link; same opts, window, sort and absent/unreadable answers as listMilestonePhaseDirs, sentinels refused unless includeSentinels is true (the orphan enumeration passes it, as listAllPhaseDirs does), and the two results are disjoint (#6746)"
+    },
+    {
       "id": "SEAM.phase-next-decimal-inventory.enforced-by",
       "klass": "SEAM",
       "value": "test:tests/adr-612-bracket-write-path.test.cjs"
@@ -1445,6 +1460,16 @@
       "id": "SEAM.phase-remove-window-guard-fences.owns",
       "klass": "SEAM",
       "value": "fencedRoadmapLineNumbers is the shared CommonMark fence exclusion for computeBracketRenumberMapping, bracketPhaseOwnSubphases, bracketOwnedLineOutsideActiveWindow, and updateRoadmapAfterBracketPhaseRemoval; fenced headings, checklists, tables, and references are documentation, never live phase inventory, mutation targets, or outside-window ownership evidence, and an unclosed fence owns through EOF (#4304)"
+    },
+    {
+      "id": "SEAM.phase-resolution-lookups.enforced-by",
+      "klass": "SEAM",
+      "value": "test:tests/lint-phase-resolution-drift.test.cjs"
+    },
+    {
+      "id": "SEAM.phase-resolution-lookups.owns",
+      "klass": "SEAM",
+      "value": "no code under src/ outside phase-locator.cts resolves a single phase from a directory listing (ADR-7241 §5, #7254). A caller limited to one phases directory uses lookupPhaseInDir (it chooses which listed names may answer and in what order, and states its own policy for several matches and for an unreadable directory), lookupPhaseInMilestone (current-milestone window first, then the whole directory) or selectPhaseTarget (one audit target). scripts/lint-phase-resolution-drift.cjs fails on a second resolver in any shape its header lists, and the header states its limits; pairings, sweeps and picks by status are exempt per function and kind with a reason, and an unused exemption fails"
     },
     {
       "id": "SEAM.phase-resolution.enforced-by",

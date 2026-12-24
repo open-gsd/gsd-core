@@ -1,0 +1,40 @@
+diff --git a/tests/phase5-dependents.test.ts b/tests/phase5-dependents.test.ts
+new file mode 100644
+index 0000000..24fcb63
+--- /dev/null
++++ b/tests/phase5-dependents.test.ts
+@@ -0,0 +1,34 @@
++import { describe, expect, it } from 'vitest';
++import { renderApprovalEmail } from '../src/email/templates.js';
++
++const base = {
++  summary: 'Summary',
++  itemCount: 4,
++  approveLink: 'https://example.com/approve',
++  skipLink: 'https://example.com/skip',
++  expirationHours: 24,
++};
++
++describe('weekly digest email', () => {
++  it('names the weekly period and the repos in the subject', () => {
++    const { subject } = renderApprovalEmail({
++      ...base,
++      repos: ['repo-a', 'repo-b'],
++      periodType: 'weekly',
++    });
++
++    expect(subject).toBe('Weekly Update: repo-a, repo-b');
++  });
++});
++
++describe('release email sent without a release tag', () => {
++  it('is still laid out as a release announcement', () => {
++    const { html } = renderApprovalEmail({
++      ...base,
++      repos: ['repo-a'],
++      periodType: 'release',
++    });
++
++    expect(html).toContain('RELEASE ANNOUNCEMENT');
++  });
++});

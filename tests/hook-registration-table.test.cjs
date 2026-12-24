@@ -26,7 +26,8 @@ describe('settings-json hook registration parity (golden)', () => {
 
   test('the golden covers every settings-json runtime the registry declares', () => {
     assert.deepEqual(runtimes.map((r) => r.id).sort(), Object.keys(golden).sort());
-    assert.ok(runtimes.length >= 6);
+    // augment, claude, codebuddy, hermes, qwen; antigravity registers in its own hooks.json (#6648).
+    assert.ok(runtimes.length >= 5);
   });
 
   for (const rt of runtimes) {

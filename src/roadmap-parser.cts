@@ -70,7 +70,7 @@ const { UNUSABLE_REASON, warnUnusableInput } = unusableInputMod;
 import { tokenizeHeadings, stripTaggedBlocks, withSection, stripFencedCode, scanFencedBlocks, scanInlineCodeSpans } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { isDelimiterRow, splitTableRow } from './markdown-table.cjs';
-import { findProgressSection } from './roadmap-progress.cjs';
+import { findProgressSection, locateRoadmapProgress, milestoneCellRelation, milestoneProgressSection, progressSections } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -1302,14 +1302,17 @@ const NUMERIC_PHASE_ID_RE = /^\d+(?:-\d+)*[A-Za-z]?(?:\.\d+)*$/;
 /** #5221: a `phase_naming: custom` id (`Phase AUTH:`). */
 const CUSTOM_PHASE_ID_SRC = '[A-Za-z][\\w-]{0,63}';
 
+/** #6643: the numeric phase id a checklist entry carries (`3`, `P3`, `3A`, `3-01`, `3.1`); the Progress table's fallback read uses the same token. */
+// phase-id-owner: uses [.-] (dot-or-dash) separator variant, not the canonical dot-only token; swapping to PHASE_NUMBER_TOKEN_SOURCE would drop hyphenated phase-id matches.
+const CHECKLIST_NUMERIC_ID_SRC = '[A-Za-z]?\\d+[A-Z]?(?:[.-]\\d+)*';
+
 /**
  * #5221: source of a `- [ ] **Phase N:` checklist entry, the one shape `roadmap analyze` reads and
  * phase add/insert anchor on. Token is the last group; `custom` also admits a custom id before `:`.
  * Moved here from `roadmap.cts` (#6785) so `state`'s declared-phase count reads the same bullets.
  */
 function checklistEntrySrc(convention: string | null | undefined, capturing = false, custom = false): string {
-  // phase-id-owner: uses [.-] (dot-or-dash) separator variant, not the canonical dot-only token; swapping to PHASE_NUMBER_TOKEN_SOURCE would drop hyphenated phase-id matches.
-  const numeric = '[A-Za-z]?\\d+[A-Z]?(?:[.-]\\d+)*';
+  const numeric = CHECKLIST_NUMERIC_ID_SRC;
   // numeric must end at a word edge, else `P1-setup` matches as `P1` before the custom alternative is tried.
   const token = custom ? `(?:${numeric}(?![\\w-])|${CUSTOM_PHASE_ID_SRC}(?=:))` : numeric;
   return `${phaseEntryPrefixSrc({ bold: 'required' })}${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, capturing)}(${token})`;
@@ -3489,6 +3492,72 @@ function phaseChecklistBullet(phasePattern: string, anyState: boolean): RegExp {
   );
 }
 
+/**
+ * #6643: the milestone whose Progress rows are phase `phasePattern`'s: the current milestone's own ROADMAP section names
+ * it, else STATE.md's `milestone:`. Null when neither does, or when the current window does not list the phase (its own
+ * checklist entry or heading), so another milestone's row is never claimed by a guess. `phasePattern` null asks for the
+ * current milestone alone.
+ */
+function progressRowMilestone(content: string, ctx: ProjectContext, phasePattern: string | null): string | null {
+  if (phasePattern !== null) {
+    const window = extractCurrentMilestone(content, ctx);
+    const bullet = phaseChecklistBullet(phasePattern, true);
+    const heading = new RegExp(`^#{2,4}\\s*${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY)}${phasePattern}${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s])`, 'im');
+    if (!window.split('\n').some((line) => bullet.test(line)) && !heading.test(window)) return null;
+  }
+  if (currentMilestoneRawRanges(content, ctx)) {
+    const version = getMilestoneInfo(ctx).value?.version;
+    if (version) return version;
+  }
+  try {
+    const stateRaw = platformReadSync(path.join(planningDir(ctx), 'STATE.md'));
+    const scalar = stateRaw === null ? null : readStateMilestoneScalar(stateRaw);
+    return scalar === null ? null : classifyMilestoneScalar(scalar).version;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * #6643: the Progress section a writer may edit, as an `active` range in `archived.visible`. Undefined (the caller's default) when
+ * no milestone window resolves or at most one section is visible. Of several: the one in the current window, else the first with a
+ * `Milestone` row of `milestone`, else the last unless it is another milestone's own, else the first if it precedes every milestone
+ * heading, else null. Another's own: the NEAREST milestone heading before it is a different milestone's, and either every row
+ * naming a milestone names that one, or no row names one and a later milestone heading follows.
+ */
+function progressWriteRange(
+  raw: string,
+  archived: { visible: string; restore: (edited: string) => string | null },
+  ctx: ProjectContext,
+  milestone: string | null,
+): { start: number; end: number } | null | undefined {
+  const ranges = currentMilestoneRawRanges(raw, ctx);
+  const { visible } = archived;
+  const sections = progressSections(visible);
+  if (!ranges || sections.length <= 1) return undefined;
+  const at = (offset: number): { start: number; end: number } => ({ start: offset, end: offset + 1 });
+  // A shipped heading is masked out of `visible`, so ownership is judged in `raw`: restore a mark set at the heading.
+  const rawOffset = (offset: number): number => archived.restore(`${visible.slice(0, offset)}\u0000${visible.slice(offset)}`)?.indexOf('\u0000') ?? offset;
+  const windows = [ranges.primary, ...(ranges.details ? [ranges.details] : [])];
+  const own = sections.find((s) => { const o = rawOffset(s.at); return windows.some((w) => o >= w.start && o < w.end); });
+  if (own) return at(own.at);
+  const counted = milestoneProgressSection(visible, milestone, (cell) => milestoneCellRelation(cell, milestone ?? '') === 'this');
+  if (counted) return at(counted.at);
+  const milestones = tokenizeHeadings(raw).filter((h) => h.level <= 2 && MILESTONE_LEADING_VERSION_RE.test(h.text));
+  const headingBefore = (offset: number) => milestones.filter((m) => m.offset < offset).at(-1);
+  const last = sections[sections.length - 1];
+  const lastAt = rawOffset(last.at);
+  const owner = headingBefore(lastAt);
+  if (owner === undefined) return at(last.at);
+  const owned = extractMilestoneHeadingName(owner.text)?.version ?? '';
+  const { table, rows } = locateRoadmapProgress(last.text);
+  const named = (table?.columns.includes('Milestone') ? rows : []).map((row) => milestoneCellRelation(row['Milestone'], owned)).filter((r) => r !== 'unnamed');
+  const othersOwn = milestoneCellRelation(owned, milestone ?? '') !== 'this'
+    && (named.length > 0 ? named.every((r) => r === 'this') : milestones.some((m) => m.offset > lastAt));
+  if (!othersOwn) return at(last.at);
+  return headingBefore(rawOffset(sections[0].at)) === undefined ? at(sections[0].at) : null;
+}
+
 /** A checklist bullet of ANY phase: ends the rows nested under the previous one. */
 const ANY_PHASE_BULLET = phaseEntryRegExp('Phase[ \\t]', 'i');
 
@@ -3566,7 +3635,9 @@ export = {
   scanMilestonePhaseIds,
   scanMilestoneNonHeadingPhaseDecls,
   selectDeclarationScan,
+  progressRowMilestone,
   checklistEntrySrc,
+  CHECKLIST_NUMERIC_ID_SRC,
   CUSTOM_PHASE_ID_SRC,
   isSentinelPhase,
   occurrenceKey,
@@ -3595,6 +3666,8 @@ export = {
   // #4304: destructive ROADMAP writers classify details blocks through
   // the same closed-summary rule as stripClosedMilestoneDetails.
   isClosedMilestoneDetails,
+  // #6643: which Progress section a writer may edit.
+  progressWriteRange,
   // #5679: the owning milestone version of a ROADMAP offset, archive-aware.
   milestoneVersionAtOffset,
   // #5679: same-length copy with fenced blocks, code spans and HTML comments blanked.
