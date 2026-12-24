@@ -1922,6 +1922,13 @@ const capabilities = {
     },
     "skills": [],
     "agents": [],
+    "commands": [
+      {
+        "family": "external-job",
+        "module": "external-job-command-router.cjs",
+        "router": "routeExternalJobCommand"
+      }
+    ],
     "hooks": [],
     "config": {
       "external_job.enabled": {
@@ -8631,6 +8638,11 @@ const commandFamilies = {
     "capId": "claude-orchestration",
     "module": "claude-orchestration-command-router.cjs",
     "router": "routeClaudeOrchestrationCommand"
+  },
+  "external-job": {
+    "capId": "external-job",
+    "module": "external-job-command-router.cjs",
+    "router": "routeExternalJobCommand"
   },
   "extract-messages": {
     "capId": "profile-pipeline",

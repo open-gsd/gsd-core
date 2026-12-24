@@ -132,6 +132,7 @@ build/
 /gsd-core/bin/lib/claude-settings-sources.cjs
 /gsd-core/bin/lib/session-advisor.cjs
 /gsd-core/bin/lib/external-job.cjs
+/gsd-core/bin/lib/external-job-command-router.cjs
 /gsd-core/bin/lib/runtime-artifact-install-plan.cjs
 /gsd-core/bin/lib/state-transition.cjs
 # #3873: schema leaf module (ADR-3473 §8.8) — emitted artifact, never edited.

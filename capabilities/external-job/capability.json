@@ -17,6 +17,13 @@
   },
   "skills": [],
   "agents": [],
+  "commands": [
+    {
+      "family": "external-job",
+      "module": "external-job-command-router.cjs",
+      "router": "routeExternalJobCommand"
+    }
+  ],
   "hooks": [],
   "config": {
     "external_job.enabled": {

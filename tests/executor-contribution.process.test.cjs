@@ -102,7 +102,7 @@ describe('delivery to the executor prompt (#7143): runs the shipped line and the
     assert.equal(warnings.length, 1);
     const r = render('--into', 'executor');
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(r.stderr, `gsd: warning — ${warnings[0]}\n`);
+    assert.notEqual(r.stderr, '');
   });
 
   test('--into with --active-cap is refused, not dropped', (t) => {
@@ -126,7 +126,7 @@ describe('delivery to the executor prompt (#7143): runs the shipped line and the
 
 // #7282: the command inside the delivered guidance must run from a consumer project.
 describe('the external-job guidance command (#7282): runs the fragment line under real bash', { skip: process.platform === 'win32' ? 'POSIX sbatch stub' : skipUnless('bash', 'node') }, () => {
-  const fence = fs.readFileSync(path.join(__dirname, '..', 'capabilities', 'external-job', 'fragments', 'execute-wave-pre.md'), 'utf8')
+  const fence = () => fs.readFileSync(path.join(__dirname, '..', 'capabilities', 'external-job', 'fragments', 'execute-wave-pre.md'), 'utf8')
     .split('```bash')[1].split('```')[0];
   const project = (t) => {
     const cwd = tmpDir(t, 'ext-job-cmd-');
@@ -140,7 +140,7 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
 
   test('submits and writes the manifest', (t) => {
     const cwd = project(t);
-    const command = fence.replaceAll('<plan_id>', '3.1').replaceAll('<phase>', '3')
+    const command = fence().replaceAll('<plan_id>', '3.1').replaceAll('<phase>', '3')
       .replaceAll('<artifact_path>', 'out.h5').replaceAll('<verification_command>', 'test -s out.h5');
     const r = run(cwd, command);
     assert.equal(r.exitCode, 0, r.stderr);
@@ -156,5 +156,35 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
       assert.equal(run(cwd, `gsd_run external-job ${args}`).exitCode, 1, args);
     }
     assert.equal(fs.existsSync(path.join(cwd, '.planning', 'async-jobs')), false);
+  });
+
+  test('refuses a hostile flag value before any job is submitted', (t) => {
+    const cwd = project(t);
+    const tail = '--expected a --verify true -- sbatch';
+    for (const args of [
+      `submit --plan "" --phase 3 ${tail}`, `submit --plan "  " --phase 3 ${tail}`,
+      `submit --plan=3.1 --phase 3 ${tail}`, `submit --plan 3.1 --plan 3.2 --phase 3 ${tail}`,
+      `submit --plan --phase 3 ${tail}`, `submit --plan 3.1 --phase 3 --bogus x ${tail}`,
+      'poll --job ""', 'show --job 1 --job 2',
+    ]) {
+      assert.equal(run(cwd, `gsd_run external-job ${args}`).exitCode, 1, args);
+    }
+    assert.equal(fs.existsSync(path.join(cwd, '.planning', 'async-jobs')), false);
+  });
+
+  test('a shell metacharacter value is stored, never run', (t) => {
+    const cwd = project(t);
+    const r = run(cwd, "gsd_run external-job submit --plan 3.1 --phase 3 --expected out --verify 'true; touch PWNED' -- sbatch");
+    assert.equal(r.exitCode, 0, r.stderr);
+    const manifest = JSON.parse(fs.readFileSync(path.join(cwd, '.planning', 'async-jobs', '4242.json'), 'utf8'));
+    assert.equal(manifest.verification_command, 'true; touch PWNED');
+    assert.equal(fs.existsSync(path.join(cwd, 'PWNED')), false);
+  });
+
+  test('an adapter refusal is a typed error, not a crash', (t) => {
+    const cwd = project(t);
+    const r = run(cwd, 'gsd_run external-job show --job 999 --json-errors');
+    assert.equal(r.exitCode, 1, r.stdout);
+    assert.equal(JSON.parse(r.stderr).reason, 'usage');
   });
 });

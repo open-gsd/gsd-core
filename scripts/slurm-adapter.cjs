@@ -248,15 +248,18 @@ function cmdShow(flags, cwd) {
   process.stdout.write(formatShowReport(manifest));
 }
 
-// `gsd-tools external-job` calls this with its own argv and project directory (#7282).
-function main(argv = process.argv.slice(2), cwd = process.cwd()) {
-  const [sub, ...rest] = argv;
-  const flags = parseFlags(rest);
+// `gsd-tools external-job` calls this with the flags its argv seam parsed (#7282).
+function run(sub, flags, cwd) {
   if (sub === 'submit') cmdSubmit(flags, cwd);
   else if (sub === 'poll') cmdPoll(flags, cwd);
   else if (sub === 'show') cmdShow(flags, cwd);
   else throw new ExitError(1, usage());
   return 0;
+}
+
+function main(argv = process.argv.slice(2), cwd = process.cwd()) {
+  const [sub, ...rest] = argv;
+  return run(sub, parseFlags(rest), cwd);
 }
 
 if (require.main === module) {
@@ -265,6 +268,7 @@ if (require.main === module) {
 
 module.exports = {
   main,
+  run,
   parseFlags,
   findPlanningDir,
   resolveExternalJobSettings,
