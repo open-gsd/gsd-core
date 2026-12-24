@@ -42,13 +42,16 @@ const EXEMPT = [
 ];
 
 // The reference files plan-phase.md names. A call there without the flag is listed here: [file, command, reason].
+// The command is the whole call after `gsd_run`, so another call of the same verb is not covered by an entry.
 const REFERENCE_LISTED = [
   ['agent-contracts.md', 'query verification.status', 'an example in a table of completion markers; nobody runs it from there'],
   ['compact-content-gate.md', 'query agent-skills', 'names the CLI seam, not a call to run'],
   ['loop-hook-dispatch.md', 'check', 'names the command in prose'],
-  ['loop-hook-dispatch.md', 'task resolve-content', 'reads the plan at the path it is given'],
-  ['planner-verify-command-validation.md', 'query init.plan-phase', '#7291 rewrites this line in its own PR'],
-  ['tdd.md', 'check tdd-red-evidence', 'reads the evidence record it is given'],
+  ['loop-hook-dispatch.md', 'check ...', 'names the command in prose'],
+  ['loop-hook-dispatch.md', 'task resolve-content --plan <path> --task-id <tracker-id> --raw', 'reads the plan at the path it is given'],
+  ['planner-verify-command-validation.md', 'query init.plan-phase <phase_number> --pick prior_verify_commands', '#7291 rewrites this line in its own PR'],
+  ['tdd.md', 'check tdd-red-evidence', 'names the command in prose'],
+  ['tdd.md', 'check tdd-red-evidence <record.json> --raw', 'reads the evidence record it is given'],
 ];
 
 // Every `/gsd:<command>` in the loaded files carries `${GSD_WS}`, except a line holding one of these.
@@ -178,7 +181,8 @@ function scopedFences(rel) {
     .map((f) => ({
       rel,
       sites: scopedCalls(f.lines).length,
-      source: f.lines.filter((l) => !SHIM_RE.test(l)).join('\n'),    }));
+      source: f.lines.filter((l) => !SHIM_RE.test(l)).join('\n'),
+    }));
 }
 
 const allScopedFences = () => loadedFiles().flatMap(scopedFences);
@@ -409,6 +413,47 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
     }
   }
 
+  // A phase in the roadmap without a directory: init answers phase_dir null and step 2 creates expected_phase_dir.
+  test('the plan:post gap check reads the directory step 2 created, by the value the step file names', () => {
+    const step = 'plan-phase/steps/plan-post-gates.md';
+    const sentence = read(step).match(/`\{phase_dir\}`[^.]*\./)[0];
+    const named = [...sentence.matchAll(/`((?:expected_)?phase_dir)`/g)].map((m) => m[1]);
+    const gate = (dirAtInit) => {
+      const dir = createTempDir('gsd-7290-');
+      try {
+        const planning = path.join(dir, '.planning');
+        seed(planning, {
+          extra: ['**Requirements:** REQ-1'],
+          requirements: '# Requirements\n\n- [ ] **REQ-1**: one\n',
+        });
+        const phases = path.join(planning, 'phases');
+        if (!dirAtInit) fs.rmSync(phases, { recursive: true });
+        const exec = (source) => {
+          const res = sh(source, dir, { TOOLS });
+          assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+          return res.stdout;
+        };
+        const init = JSON.parse(exec('node "$TOOLS" init.plan-phase 1'));
+        assert.equal(init.phase_dir === null, !dirAtInit);
+        const created = init.phase_dir || init.expected_phase_dir;
+        fs.mkdirSync(created, { recursive: true });
+        fs.writeFileSync(path.join(created, '01-01-PLAN.md'), '---\nrequirements: [REQ-1]\n---\n# Plan REQ-1\n');
+        // A sentence naming no field says "the init JSON value", which for {phase_dir} is phase_dir.
+        const phaseDir = String((named.length ? named : ['phase_dir']).map((n) => init[n]).find(Boolean) ?? null);
+        const source = fenceWith('gsd_run check ${hook.check.query}', step);
+        const out = exec(['gsd_run() { node "$TOOLS" "$@"; }',
+          filled(source, '1', '1', { phaseDir, reqIds: init.phase_req_ids }), 'printf \'%s\' "$GATE_RESULT"'].join('\n'));
+        const { passed, counts } = JSON.parse(out);
+        return { passed, counts };
+      } finally {
+        cleanup(dir);
+      }
+    };
+    const there = gate(true);
+    assert.equal(there.counts.covered, 1, JSON.stringify(there));
+    assert.deepEqual(gate(false), there);
+  });
+
   test('the plan commit takes the milestone branch from foo\'s roadmap', () => {
     const foo = branchesAfterCommit('milestone', '1 --ws foo', 'foo');
     assert.ok(foo.length === 1 && foo[0].includes('v2.0'), foo.join(' '));
@@ -631,7 +676,7 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
         }
       });
       return calls.filter((c) => !c.flagged && exemption(commandOf(c.text)) === -1).flatMap((c) => {
-        const entry = REFERENCE_LISTED.find(([file, command]) => file === name && commandOf(c.text).startsWith(command));
+        const entry = REFERENCE_LISTED.find(([file, command]) => file === name && commandOf(c.text).trim() === command);
         if (entry) used.add(entry);
         return entry ? [] : [`${name}: no workstream flag: ${c.text.trim()}`];
       });
