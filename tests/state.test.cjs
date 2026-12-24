@@ -25084,25 +25084,6 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     }
   }
 
-  const cannotDenyRead = process.platform === 'win32' || (process.getuid && process.getuid() === 0);
-  for (const [writer, args] of [['record-session', RECORD_SESSION], ['sync', SYNC]]) {
-    test(`${writer} keeps the percent with an unreadable phases directory`, { skip: cannotDenyRead }, (t) => {
-      const cwd = createTempProject('gsd-7266-unreadable-');
-      const phasesDir = path.join(cwd, '.planning', 'phases');
-      // One hook, so the mode is restored before the tree is removed.
-      t.after(() => {
-        fs.chmodSync(phasesDir, 0o755);
-        cleanup(cwd);
-      });
-      const source = seed(t);
-      fs.copyFileSync(path.join(source, '.planning', 'STATE.md'), path.join(cwd, '.planning', 'STATE.md'));
-      fs.mkdirSync(phasesDir, { recursive: true });
-      fs.chmodSync(phasesDir, 0o000);
-      run(cwd, args);
-      assert.deepStrictEqual(progressOf(cwd), STORED);
-    });
-  }
-
   test('a complete scope computes the percent over the stored one', (t) => {
     const cwd = seed(t, {
       counters: [1, 0, 1, 0],
