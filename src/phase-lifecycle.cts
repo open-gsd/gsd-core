@@ -75,9 +75,11 @@ export function completedRoadmapPhaseIds(
   const { table, rows } = locateRoadmapProgress(roadmapContent, { milestone: milestoneFilter });
   if (!table) return [];
   const done = completeIds(rows, convention);
-  const all = phaseRows(rows, convention);
-  const count = (ids: string[], key: string): number => ids.filter((id) => keyOf(id) === key).length;
-  return done.filter((id) => count(done, keyOf(id)) === count(all.map((row) => row.id), keyOf(id)));
+  const perKey = (ids: string[]): Map<string, number> =>
+    ids.map(keyOf).reduce((counts, key) => counts.set(key, (counts.get(key) ?? 0) + 1), new Map<string, number>());
+  const doneRows = perKey(done);
+  const allRows = perKey(phaseRows(rows, convention).map((row) => row.id));
+  return done.filter((id) => doneRows.get(keyOf(id)) === allRows.get(keyOf(id)));
 }
 
 /**
