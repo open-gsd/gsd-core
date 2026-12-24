@@ -275,10 +275,6 @@ export function collectCalibrationSamples(ctx: ProjectContext): estimation.Calib
   const readText = (file: string): string | null => readHistory(file, (f) => fs.readFileSync(f, 'utf-8'));
 
   const samples: estimation.CalibrationSample[] = [];
-  // A phase directory copied into an archive instead of moved holds the same
-  // pair in two roots, and it counts once. A directory name reused by a later
-  // milestone (--reset-phase-numbers) holds a different plan, which only its
-  // figures tell apart, so they are part of the key.
   const seen = new Set<string>();
   for (const root of roots) {
     // listMilestonePhaseDirs reads a root that cannot be reached as an absent one, so reach it first.
@@ -321,16 +317,20 @@ export function collectCalibrationSamples(ctx: ProjectContext): estimation.Calib
         // the files read and the verification output pins the factor low.
         if (actuals.basis !== estimation.ACTUALS_BASIS_TOUCHED) continue;
 
-        // Measure against the RAW projection — see PhaseEstimate.rawTokens for why
-        // measuring against the calibrated figure makes the loop self-defeating.
-        const sample: estimation.CalibrationSample = {
-          estimateTokens: estimation.calibrationBasis(estimate),
-          actualTokens: actuals.tokens,
-        };
-        const key = JSON.stringify([phase, stem, sample.estimateTokens, sample.actualTokens]);
+        // A phase that was copied into an archive holds the same plan twice, and it counts once. Archiving never
+        // rewrites the files and keeps the directory name, plus `.1`, `.2`, … when that is taken, so a copy has the same
+        // name without that suffix and the same text. The name alone is not enough, because a later milestone can reuse
+        // it, and neither is the text, because two phases can have identical files.
+        const key = JSON.stringify([phase.replace(/\.[\d.]+$/, ''), stem, planText, summaryText]);
         if (seen.has(key)) continue;
         seen.add(key);
-        samples.push(sample);
+
+        // Measure against the RAW projection — see PhaseEstimate.rawTokens for why
+        // measuring against the calibrated figure makes the loop self-defeating.
+        samples.push({
+          estimateTokens: estimation.calibrationBasis(estimate),
+          actualTokens: actuals.tokens,
+        });
       }
     }
   }

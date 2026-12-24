@@ -23,6 +23,7 @@ const path = require('node:path');
 
 const { createTempProject, cleanup, runGsdTools, captureFdSync } = require('./helpers.cjs');
 const { mockListing } = require('./helpers/listing-mock.cjs');
+const fc = require('./helpers/fast-check-setup.cjs');
 const est = require('../gsd-core/bin/lib/phase-estimation.cjs');
 const estimateCli = require('../gsd-core/bin/lib/estimate-cli.cjs');
 // io.cjs owns error()/ERROR_REASON/JSON-error-mode — driven directly here so
@@ -77,8 +78,9 @@ function writePhase(tmpDir, phaseDir, { estTokens, actTokens, tasks = 3, commits
  * Write the #7208 fixture: one `<NN>-01` PLAN/SUMMARY pair in
  * `.planning/<root>/<phaseDir>/`, where `root` is `phases` or an archive root
  * such as `milestones/v1.0-phases` or `milestones/ws-<slug>-<date>/phases`.
+ * `body` is the text of the plan below its frontmatter.
  */
-function writePair(tmpDir, root, phaseDir, { estTokens, actTokens }) {
+function writePair(tmpDir, root, phaseDir, { estTokens, actTokens, body = 'x' }) {
   const dir = path.join(tmpDir, '.planning', ...root.split('/'), phaseDir);
   fs.mkdirSync(dir, { recursive: true });
   const nn = phaseDir.split('-')[0];
@@ -91,7 +93,7 @@ function writePair(tmpDir, root, phaseDir, { estTokens, actTokens }) {
     '  tasks: 1',
     '  confidence: high',
     '---',
-    'x',
+    body,
     '',
   ].join('\n'));
   fs.writeFileSync(path.join(dir, `${nn}-01-SUMMARY.md`), [
@@ -1005,15 +1007,83 @@ describe('archived phases keep their calibration samples (#7208)', () => {
     assert.deepEqual(persisted(tmpDir), [{ estimateTokens: 9000, actualTokens: 8000 }]);
   });
 
-  test('a phase name reused by a later milestone is a different pair and counts again', (t) => {
-    // --reset-phase-numbers lets a new milestone reuse an archived directory
-    // name; only the figures tell the two plans apart.
+  test('a copy that `phases clear` archives under a collision name counts once', (t) => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
-    writePair(tmpDir, 'milestones/v1.0-phases', '01-setup', { estTokens: 100, actTokens: 200 });
-    writePair(tmpDir, 'phases', '01-setup', { estTokens: 300, actTokens: 900 });
+    const root = path.dirname(writePair(tmpDir, 'milestones/v1.0-phases', '01-control', { estTokens: 9000, actTokens: 8000 }));
+    // The second round copies the copy, whose name is taken as well.
+    for (const name of ['01-control', '01-control.1']) {
+      fs.cpSync(path.join(root, name), path.join(tmpDir, '.planning', 'phases', name), { recursive: true });
+      archive(tmpDir, 'phases clear --confirm --archive-version v1.0');
+      assert.ok(fs.existsSync(path.join(root, `${name}.1`)), 'the copy must land beside the original, under a new name');
+      assert.equal(calibrate(tmpDir).sample_count, 1);
+    }
+    assert.deepEqual(persisted(tmpDir), [{ estimateTokens: 9000, actualTokens: 8000 }]);
+  });
 
-    assert.equal(calibrate(tmpDir).sample_count, 2);
+  test('a phase name reused by a later milestone is a different pair and counts again', (t) => {
+    // --reset-phase-numbers lets a new milestone reuse an archived directory
+    // name. Two plans can have the same figures, and one plan can be run twice.
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    writePair(tmpDir, 'milestones/v1.0-phases', '01-setup', { estTokens: 100, actTokens: 200, body: 'first' });
+    writePair(tmpDir, 'milestones/v1.1-phases', '01-setup', { estTokens: 100, actTokens: 200, body: 'second' });
+    writePair(tmpDir, 'phases', '01-setup', { estTokens: 100, actTokens: 300, body: 'second' });
+
+    assert.equal(calibrate(tmpDir).sample_count, 3);
+  });
+
+  test('another plan or another phase counts again even when its files are identical', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    const dir = writePair(tmpDir, 'milestones/v1.0-phases', '01-a', { estTokens: 100, actTokens: 200 });
+    for (const kind of ['PLAN', 'SUMMARY']) {
+      fs.copyFileSync(path.join(dir, `01-01-${kind}.md`), path.join(dir, `01-02-${kind}.md`));
+    }
+    fs.cpSync(dir, path.join(path.dirname(dir), '02-b'), { recursive: true });
+
+    assert.equal(calibrate(tmpDir).sample_count, 4);
+  });
+
+  test('property: moving phases into archives never changes the set of samples', (t) => {
+    // Few names, figures and labels, so that they repeat across milestones. Every plan has its own text.
+    const plan = fc.record({
+      phaseDir: fc.constantFrom('01-setup', '02-api'),
+      estTokens: fc.constantFrom(100, 200),
+      actTokens: fc.constantFrom(300, 400),
+    });
+    const milestone = fc.record({
+      plans: fc.uniqueArray(plan, { selector: (p) => p.phaseDir, maxLength: 2 }),
+      copyBack: fc.boolean(),
+      label: fc.constantFrom('v1.0', 'v1.0-rc1', '1.0', 'MVP', null),
+    });
+    const inOrder = (samples) => samples.map((s) => `${s.estimateTokens}/${s.actualTokens}`).sort();
+
+    fc.assert(fc.property(fc.array(milestone, { minLength: 1, maxLength: 4 }), (milestones) => {
+      const tmpDir = createTempProject();
+      t.after(() => cleanup(tmpDir));
+      const phases = path.join(tmpDir, '.planning', 'phases');
+      const samples = () => inOrder(estimateCli.collectCalibrationSamples(resolveProjectContext(tmpDir)));
+      const written = [];
+      let archived = null;
+      for (const { plans, copyBack, label } of milestones) {
+        for (const { phaseDir, ...figures } of plans) {
+          writePair(tmpDir, 'phases', phaseDir, { ...figures, body: `plan ${written.length}` });
+          written.push({ estimateTokens: figures.estTokens, actualTokens: figures.actTokens });
+        }
+        // An archived phase copied back into phases/ is still one plan.
+        const copy = archived && path.join(phases, path.basename(archived));
+        if (copyBack && copy && !fs.existsSync(copy)) fs.cpSync(archived, copy, { recursive: true });
+        assert.deepEqual(samples(), inOrder(written), 'before the move');
+
+        archive(tmpDir, `phases clear --confirm --force${label ? ` --archive-version ${label}` : ''}`);
+        assert.deepEqual(fs.readdirSync(phases), [], 'every phase must have moved');
+        assert.deepEqual(samples(), inOrder(written), 'after the move');
+        if (label && plans.length > 0) {
+          archived = path.join(tmpDir, '.planning', 'milestones', `${label}-phases`, plans[0].phaseDir);
+        }
+      }
+    }), { numRuns: 25 });
   });
 
   test('a sentinel phase inside an archive contributes nothing', (t) => {
