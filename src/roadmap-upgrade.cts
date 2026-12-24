@@ -83,6 +83,7 @@ const { extractCanonicalPlanId } = coreUtilsMod;
 // (tokenizeHeadings is built on this same seam) — reused here instead of a
 // third independent fence parser.
 const { scanFencedBlocks, updateBullet, updateHeading } = markdownSectionizerMod;
+import { blankFencedCode } from './markdown-table.cjs';
 // ADR-5057 §6 (Phase 13, #5217): every mutation of a planning artifact goes
 // through its seam — headings/bullets through the sectionizer, PROJECT.md
 // prose through PlanningDoc, STATE.md through its own write seam.
@@ -333,9 +334,11 @@ interface ApplyMigrationResult {
 function parseRoadmapPhases(lines: string[]): ParsedPhaseEntry[] {
   const results: ParsedPhaseEntry[] = [];
   let currentMilestoneInt: number | null = null;
+  // #7265: a fenced example is no phase and no milestone, so it takes no sub-index.
+  const view = blankFencedCode(lines.join('\n')).split('\n');
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const line = view[i];
 
     const milestoneMatch = line.match(MILESTONE_HEADING_RE);
     if (milestoneMatch) {

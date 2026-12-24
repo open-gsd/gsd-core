@@ -154,7 +154,7 @@ import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from 
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
 import { transitionCore, isStatePastPhase } from './state-transition.cjs';
-import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts, blankFencedCode, maskExamples } from './markdown-table.cjs';
+import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts, blankFencedCode, maskExamples, readSectionField } from './markdown-table.cjs';
 import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken, type FenceMask } from './markdown-sectionizer.cjs';
 import { PathAcceptance, tryWithinRoot } from './security.cjs';
 // #5060: the Phase Status Module owns the ROADMAP Status-cell token vocabulary.
@@ -481,7 +481,7 @@ function getRoadmapModeForPhase(ctx: ProjectContext, phaseNum: string): string |
   const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) return null;
 
-  const rawContent = blankFencedCode(fs.readFileSync(roadmapPath, 'utf-8'));
+  const rawContent = fs.readFileSync(roadmapPath, 'utf-8');
   const milestoneContent = extractCurrentMilestone(rawContent, ctx);
   const fullContent = stripShippedMilestones(rawContent);
   const convention = resolvePhaseIdConvention(ctx);
@@ -502,23 +502,24 @@ function getRoadmapModeForPhase(ctx: ProjectContext, phaseNum: string): string |
   const phaseHeader = buildPhaseHeadingRegex(escapedPhase, convention);
 
   for (const content of [milestoneContent, fullContent]) {
-    const heading = tokenizeHeadings(content).find((h) => phaseHeader.test(h.text));
+    // #7265: the section is located on the view; its field is read from `content`.
+    const view = blankFencedCode(content);
+    const heading = tokenizeHeadings(view).find((h) => phaseHeader.test(h.text));
     if (!heading) continue;
-    const headingLineEnd = content.indexOf('\n', heading.offset);
+    const headingLineEnd = view.indexOf('\n', heading.offset);
     const headerMatchLength =
-      (headingLineEnd === -1 ? content.length : headingLineEnd) - heading.offset;
+      (headingLineEnd === -1 ? view.length : headingLineEnd) - heading.offset;
 
     const sectionStart = heading.offset;
-    const rest = content.slice(sectionStart);
-    const nextHeader = rest.slice(headerMatchLength).match(
-      new RegExp(`\\n#{2,4}\\s+${headingIntro}\\S`, 'i'),
-    );
+    const rest = view.slice(sectionStart);
+    const nextHeading = new RegExp(`\\n#{2,4}\\s+${headingIntro}\\S`, 'i');
+    const nextHeader = rest.slice(headerMatchLength).match(nextHeading);
     const sectionEnd = nextHeader
       ? sectionStart + headerMatchLength + (nextHeader.index as number)
-      : content.length;
-    const section = content.slice(sectionStart, sectionEnd);
-    const modeMatch = section.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i);
-    if (modeMatch) return modeMatch[1].trim().toLowerCase();
+      : view.length;
+    const mode = readSectionField(content.slice(sectionStart, sectionEnd), view.slice(sectionStart, sectionEnd), nextHeading,
+      (section) => section.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i)?.[1].trim().toLowerCase() ?? null);
+    if (mode !== null) return mode;
   }
 
   return null;
@@ -2351,7 +2352,7 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
 
   const { newPhaseId, dirName, roadmapEntry, progressTable, executionOrder } = withPlanningLock(ctx, () => {
     // #7265: every scan below sees each fenced example as one placeholder line; restored before the write.
-    const examples = maskExamples(fs.readFileSync(roadmapPath, 'utf-8'));
+    const examples = maskExamples(fs.readFileSync(roadmapPath, 'utf-8'), description);
     const rawContent = examples.masked;
     const content = currentMilestoneWindowOrRefuse(rawContent, ctx, 'phase add');
     if (bracketContext) assertBracketAddWindowLocated(rawContent, ctx, bracketContext, 'phase add');
@@ -2474,7 +2475,7 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
   const bracketContext = convention === 'bracket' ? bracketWriteContext(ctx, config) : null;
 
   const results = withPlanningLock(ctx, () => {
-    const examples = maskExamples(fs.readFileSync(roadmapPath, 'utf-8'));
+    const examples = maskExamples(fs.readFileSync(roadmapPath, 'utf-8'), ...descriptions);
     let rawContent = examples.masked;
     const content = currentMilestoneWindowOrRefuse(rawContent, ctx, 'phase add-batch');
     if (bracketContext) assertBracketAddWindowLocated(rawContent, ctx, bracketContext, 'phase add-batch');
@@ -2930,7 +2931,7 @@ function cmdPhaseInsert(
   const bracketContext = convention === 'bracket' ? bracketWriteContext(ctx, insertConfig) : null;
 
   const { decimalPhase, dirName, roadmapEntry, progressTable, executionOrder } = withPlanningLock(ctx, () => {
-    const examples = maskExamples(fs.readFileSync(roadmapPath, 'utf-8'));
+    const examples = maskExamples(fs.readFileSync(roadmapPath, 'utf-8'), description);
     const rawContent = examples.masked;
     const content = currentMilestoneWindowOrRefuse(rawContent, ctx, 'phase insert');
 
@@ -7954,9 +7955,10 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           // Traceability table cannot bleed other phases' REQ-IDs into the
           // citation scan (isolated-review MEDIUM on the inline lookahead,
           // whose lazy capture swallowed everything to section end).
-          const reqLine = sectionText
-            ? roadmapParserMod.extractPhaseFieldMultiline(sectionText, 'Requirements')
-            : null;
+          // #7265: the section was located on the masked text; its field is read from the original.
+          const originalSection = examples.reveal(sectionText);
+          const reqLine = readSectionField(originalSection, blankFencedCode(originalSection), new RegExp(phaseSectionHeadingPrefix, 'i'),
+            (section) => roadmapParserMod.extractPhaseFieldMultiline(section, 'Requirements'));
 
           const originalReqContent = fs.readFileSync(reqPath, 'utf-8');
           let reqContent = originalReqContent;

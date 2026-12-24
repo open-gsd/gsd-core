@@ -455,7 +455,9 @@ export function editRoadmapProgress(
 ): string {
   const outsideFences = (slice: string): string => {
     const mask = maskExamples(slice);
-    return mask.restore(edit(mask.masked)) ?? slice;
+    const restored = mask.restore(edit(mask.masked));
+    if (restored === null) throw new Error('could not put a fenced code block of ROADMAP.md back after editing its Progress table; ROADMAP.md was not written');
+    return restored;
   };
   const section = findProgressSection(content, { active: options.active });
   if (!section) return options.headingless === 'skip' ? content : outsideFences(content);

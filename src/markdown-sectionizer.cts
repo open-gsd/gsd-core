@@ -339,6 +339,18 @@ export interface FencedBlockRecord {
 /** One list marker and its padding, directly before a fence run. */
 const LIST_MARKER_BEFORE_FENCE_RE = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) {1,4}(?=[`~])/;
 
+/** The width of the list marker before a fence run on `line`, or 0: where a list-line opener starts (#7119). */
+export function listMarkerWidth(line: string): number {
+  return LIST_MARKER_BEFORE_FENCE_RE.exec(line)?.[0].length ?? 0;
+}
+
+/** How many leading spaces of `line`, up to `markerWidth`, count as the list opener's indent when looking for its closer. */
+export function fenceIndentWidth(line: string, markerWidth: number): number {
+  let width = 0;
+  while (width < markerWidth && line[width] === ' ') width++;
+  return width;
+}
+
 /**
  * Shared low-level fence-scanning engine. Walks `lines` and returns every
  * fenced block found, applying the EXACT SAME CommonMark delimiter rules as
@@ -374,9 +386,9 @@ export function scanFencedBlocks(
   for (let i = 0; i < lines.length; i++) {
     let start = 0;
     if (open !== null) {
-      while (start < markerWidth && lines[i][start] === ' ') start++;
+      start = fenceIndentWidth(lines[i], markerWidth);
     } else if (listMarkerOpeners) {
-      start = LIST_MARKER_BEFORE_FENCE_RE.exec(lines[i])?.[0].length ?? 0;
+      start = listMarkerWidth(lines[i]);
     }
     const m = matchFenceDelimiter(lines[i].slice(start));
     if (!m) continue;
@@ -1142,7 +1154,12 @@ export interface FenceMask {
    * a placeholder was lost or duplicated by the edit, so the caller can fail closed.
    */
   restore(edited: string): string | null;
+  /** A part of the masked text as the original had it: every placeholder it holds replaced by its block. */
+  reveal(part: string): string;
 }
+
+/** Whole lines, or, with `startColumn`/`endColumn` on a one-line block, only that part of the line. */
+export interface MaskedBlock { openLineIdx: number; closeLineIdx: number; startColumn?: number; endColumn?: number }
 
 /**
  * Hide every fenced code block from a line-oriented edit. State-transition writers locate their
@@ -1155,29 +1172,34 @@ export interface FenceMask {
  * `blocks` (#7265) names the blocks to mask from the content's lines, for a caller with a narrower
  * reading than `scanFencedBlocks`' (the roadmap writers mask closed fences outside comments only).
  * `comment: false` (#7265) makes the placeholder plain text, for a caller whose document may hold an
- * unclosed `<!--` that the marker's `-->` would close.
+ * unclosed `<!--` that the marker's `-->` would close. That placeholder also keeps the opening line's
+ * indent and a CRLF line's `\r`, so a pass that decides by either still reads the block's line right.
+ * `avoid` names texts the edit will insert, which no placeholder may repeat.
  */
 export function maskFences(
   content: string,
-  { blocks: blocksOf = scanFencedBlocks, comment = true }: { blocks?: (lines: string[]) => Array<{ openLineIdx: number; closeLineIdx: number }>; comment?: boolean } = {},
+  { blocks: blocksOf = scanFencedBlocks, comment = true, avoid = [] }: { blocks?: (lines: string[]) => MaskedBlock[]; comment?: boolean; avoid?: string[] } = {},
 ): FenceMask {
-  const identity: FenceMask = { masked: content, restore: (edited) => edited };
+  const identity: FenceMask = { masked: content, restore: (edited) => edited, reveal: (part) => part };
   if (typeof content !== 'string' || content.length === 0) return identity;
   const lines = content.split('\n');
   const blocks = blocksOf(lines);
   if (blocks.length === 0) return identity;
   let nonce = 0;
   const [head, tail] = comment ? ['<!-- ', ' -->'] : ['{', '}'];
-  while (content.includes(`${head}gsd-masked-fence-${nonce}-`)) nonce += 1;
+  while ([content, ...avoid].some((text) => text.includes(`${head}gsd-masked-fence-${nonce}-`))) nonce += 1;
   const placeholder = (i: number): string => `${head}gsd-masked-fence-${nonce}-${i}${tail}`;
   const kept: string[] = [];
   const originals: string[] = [];
   let cursor = 0;
-  for (const block of blocks) {
-    const end = block.closeLineIdx === -1 ? lines.length - 1 : block.closeLineIdx;
-    for (; cursor < block.openLineIdx; cursor++) kept.push(lines[cursor]);
-    originals.push(lines.slice(block.openLineIdx, end + 1).join('\n'));
-    kept.push(placeholder(originals.length - 1));
+  for (const { openLineIdx, closeLineIdx, startColumn, endColumn } of blocks) {
+    const end = closeLineIdx === -1 ? lines.length - 1 : closeLineIdx;
+    for (; cursor < openLineIdx; cursor++) kept.push(lines[cursor]);
+    const whole = lines.slice(openLineIdx, end + 1).join('\n');
+    const from = startColumn ?? (comment ? 0 : /^[ \t]*/.exec(whole)![0].length);
+    const to = endColumn ?? whole.length - (!comment && whole.endsWith('\r') ? 1 : 0);
+    originals.push(whole.slice(from, to));
+    kept.push(whole.slice(0, from) + placeholder(originals.length - 1) + whole.slice(to));
     cursor = end + 1;
   }
   for (; cursor < lines.length; cursor++) kept.push(lines[cursor]);
@@ -1193,6 +1215,9 @@ export function maskFences(
         restored = restored.slice(0, at) + originals[i] + restored.slice(at + marker.length);
       }
       return restored;
+    },
+    reveal(part: string): string {
+      return originals.reduce((text, original, i) => text.split(placeholder(i)).join(original), part);
     },
   };
 }

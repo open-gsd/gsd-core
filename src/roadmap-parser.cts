@@ -3053,7 +3053,7 @@ function getMilestonePhaseFilter(ctx: ProjectContext, versionOverride?: string |
     // duplicate review caught since the drift guard exempts this file by
     // construction).
     const hasVersionedMilestonesGlobal = hasVersionedMilestones(roadmapContent);
-    const hasPhaseHeadings = /#{2,4}\s*(?:\[[^\]]{1,200}\]\s*)?Phase\s+[\w]/i.test(roadmapContent);
+    const hasPhaseHeadings = /#{2,4}\s*(?:\[[^\]]{1,200}\]\s*)?Phase\s+[\w]/i.test(blankFencedCode(roadmapContent));
     if (!hasVersionedMilestonesGlobal && hasPhaseHeadings && phaseIdConvention === 'milestone-prefixed') {
       console.warn(
         '[gsd] Deprecated: free-form ROADMAP.md detected (no versioned milestone headings). ' +
