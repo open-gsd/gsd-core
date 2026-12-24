@@ -25316,6 +25316,16 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
       assert.deepStrictEqual(read(content), expected([], ['example blocker']));
     });
 
+    test('a line that is only an opening mark is no content when a closing mark follows', () => {
+      seed(doc('## Current Position', '', 'Phase: 1 of 1', '', '## Decisions', '', 'None yet.', '', '<!--', '### Old', '', '- x', '-->'));
+      fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-a'), { recursive: true });
+      assert.strictEqual(findWarning(validate(), 'S010'), undefined);
+      assert.strictEqual(validate().valid, true);
+      assert.deepStrictEqual(read(doc('## Blockers', '', '- real', '<!--', '## Old', '-->')), expected([], ['real']));
+      // With no closing mark after it, the line is text.
+      assert.deepStrictEqual(read(doc('## Blockers', '', '- real', '<!--')), expected([], ['real <!--']));
+    });
+
     test('a NUL byte in an entry stays', () => {
       assert.deepStrictEqual(read(doc('## Blockers', '', '- a\u0000b')), expected([], ['a\u0000b']));
     });
