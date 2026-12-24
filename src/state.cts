@@ -242,6 +242,7 @@ import {
   isSessionHeading,
   isSessionContinuityHeading,
   type OpenPhases,
+  type PhasesOnRecord,
 } from './state-document.cjs';
 import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode, maskFences } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -518,6 +519,21 @@ const _diskScanCache = new Map<string, {
 /** The open-phase evidence of this invocation's disk scan, if one ran. */
 function scannedOpenPhases(cwd: string | undefined): OpenPhases | undefined {
   return cwd ? _diskScanCache.get(cwd)?.openPhases : undefined;
+}
+
+/**
+ * #7455: the phase counts the frontmatter of `content` would derive now, for a
+ * transition that writes them into the body. null when the scan derives none.
+ */
+function phasesOnRecord(content: string, ctx: ProjectContext): PhasesOnRecord | null {
+  const stored = extractFrontmatter(content) as Record<string, unknown>;
+  const built = buildStateFrontmatter(stripFrontmatter(content), ctx,
+    typeof stored.milestone === 'string' ? stored.milestone : null,
+    undefined, undefined, undefined, undefined, isMilestoneExplicitlyNull(stored), true);
+  const progress = built.progress as Record<string, unknown> | undefined;
+  const completed = toFiniteNumber(progress?.completed_phases);
+  const total = toFiniteNumber(progress?.total_phases);
+  return completed === null || total === null ? null : { completed, total };
 }
 
 // #6332: the cache is per invocation. The binary gets that for free from its
@@ -3779,7 +3795,6 @@ function buildStateFrontmatter(
 
           let diskTotalPlans = 0;
           let diskTotalSummaries = 0;
-          let diskCompletedPhases = 0;
           const folders: { key: string; complete: boolean; fraction: number }[] = [];
 
           for (const dir of phaseDirs) {
@@ -3805,7 +3820,6 @@ function buildStateFrontmatter(
             // rethrown past the best-effort catch below, nothing persisted and
             // nothing cached.
             if (completion.value.statusError) throw completion.value.statusError;
-            if (completion.value.complete) diskCompletedPhases++;
             folders.push({
               key: phaseKeyFromDir(dir, phaseConvention, directoryContext),
               complete: completion.value.complete,
@@ -3933,8 +3947,8 @@ function buildStateFrontmatter(
             // #5038: silent sibling of milestonedButUnbounded.
             const explicitNullWithheld = milestoneExplicitlyNull && !milestoneBounded && roadmapHasAnyMilestoneSection;
             const diskCountsWithheld = milestonedButUnbounded || roadmapAbsentWithAssertedMilestone || explicitNullWithheld;
-            // #4129: floor the completed-phases numerator at the ROADMAP's own
-            // milestone Complete-row count. The disk numerator counts ONLY
+            // #4129/#7455: a phase is completed when the disk or the ROADMAP's
+            // milestone Complete rows say so, counted once by phase key. The disk counts ONLY
             // phase dirs whose *-VERIFICATION.md routes `passed` (isPhaseComplete,
             // #2957 disk-strict — the gate stays untouched), so a completed
             // phase whose verification reads `stale` (a SUMMARY committed or
@@ -3943,10 +3957,10 @@ function buildStateFrontmatter(
             // count forever — while every other surface (the ROADMAP row
             // `phase complete` just flipped, the body `Completed Phases` field
             // completePhaseCore derives from deriveProgressFromRoadmap) still
-            // asserts the phase complete. max(disk, ROADMAP) keeps the disk
-            // signal for gap detection (a verification-passed phase whose ROADMAP
-            // row is not yet flipped still counts) while never UNDER-counting
-            // what the ROADMAP asserts. Gated like the denominator: the same
+            // asserts the phase complete. The union keeps the disk signal (a
+            // verification-passed phase whose ROADMAP row is not yet flipped) next
+            // to every phase the ROADMAP asserts, and is never more than the
+            // declared total. A retired phase is in neither. Gated like the denominator: the same
             // safeToUseRoadmapCount gate, and never under the #3354/#3573
             // withhold — a whole-document Complete-row count must not leak
             // through an untrustworthy scope. Reuses deriveProgressFromRoadmap
@@ -3960,7 +3974,10 @@ function buildStateFrontmatter(
             const roadmapCompletedIds = roadmapRaw !== null && roadmapScope !== null && safeToUseRoadmapCount && !diskCountsWithheld
               ? completedRoadmapPhaseIds(milestoneProgressSource(roadmapRaw, roadmapScope, floorMilestone), floorMilestone, phaseConvention)
               : [];
-            const flooredCompletedPhases = Math.max(diskCompletedPhases, roadmapCompletedIds.length);
+            const declaredPhases = safeToUseRoadmapCount ? Math.max(phaseDirs.length, roadmapPhaseCount) : phaseDirs.length;
+            const evidence = collectOpenPhases(folders, roadmapCompletedIds
+              .map((id) => phaseKeyFromToken(id, directoryContext))
+              .filter((key) => !retiredPhaseNums.has(key)));
             // #6279: the walk found no phase dir AND the asserted milestone's
             // phases sit in its `milestone complete` archive, so its plans
             // were moved, not deleted. Gated on that archive so a milestone
@@ -3977,19 +3994,17 @@ function buildStateFrontmatter(
               // safeToUseRoadmapCount — in the #3573 shape milestoneBounded is
               // vacuously true (its gate requires roadmapRaw), so the safe-count
               // arm would otherwise swallow the withhold.
-              totalPhases: diskCountsWithheld
-                ? null
-                : (safeToUseRoadmapCount ? Math.max(phaseDirs.length, roadmapPhaseCount) : phaseDirs.length),
+              totalPhases: diskCountsWithheld ? null : declaredPhases,
               milestoneBounded,
-              completedPhases: diskCountsWithheld ? null : flooredCompletedPhases,
+              completedPhases: diskCountsWithheld ? null : Math.min(evidence.completed, declaredPhases),
               totalPlans: diskCountsWithheld ? null : diskTotalPlans,
               completedPlans: diskCountsWithheld ? null : diskTotalSummaries,
               plansMeasured: phaseDirs.length > 0 || !archivedPhasesExist,
               phaseDirScope,
               // Withheld counts give no open credit, but the folders were still seen.
               openPhases: diskCountsWithheld
-                ? { completedOnDisk: 0, openFractions: [], phaseFolders: folders.length }
-                : collectOpenPhases(folders, roadmapCompletedIds.map((id) => phaseKeyFromToken(id, directoryContext))),
+                ? { completed: 0, openFractions: [], phaseFolders: folders.length }
+                : evidence,
             };
           })();
           _diskScanCache.set(cwd, cached);
@@ -8930,6 +8945,7 @@ export = {
   // pure verifier. No production caller constructs a StateWriteIntent yet (C3+),
   // so these are reached only by their positive-control tests.
   applyStateWriteIntent,
+  phasesOnRecord,
   _verifyStateWriteIntent: verifyStateWriteIntent,
   STATE_WRITE_INTENT_FAILURE,
   // Test seam (audit M1): inject a deterministic isPidAlive so the liveness-gated

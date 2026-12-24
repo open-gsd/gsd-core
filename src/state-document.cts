@@ -35,40 +35,52 @@ export function toFiniteNumber(value: unknown): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
-/** What a disk scan knows about the phases it did not find complete. */
+/** What a disk scan and the ROADMAP say about which phases are complete. */
 export interface OpenPhases {
-  completedOnDisk: number;
+  /** Phases the disk or the ROADMAP calls complete, each counted once. */
+  completed: number;
+  /** Plan fraction of every folder whose phase is not among them. */
   openFractions: readonly number[];
-  /** Phases the ROADMAP marks complete that have no folder. */
-  completedWithoutFolder?: number;
-  /** Phases the ROADMAP marks complete while their folder is still open. */
-  completedInRoadmapWithOpenFolder?: number;
   /** How many phase folders the scan saw; 0 or absent: none. */
   phaseFolders?: number;
 }
 
 /**
- * Sort the scanned folders and the ROADMAP's completed phases into evidence, one
- * phase at a time. Both sides name a phase by the same key. A ROADMAP-complete
- * phase gives no fraction: it is already counted as a completed phase.
+ * Join the scanned folders and the ROADMAP's completed phases, one phase at a
+ * time: a phase is complete when either side says so. Both sides name a phase by
+ * the same key. A complete phase gives no fraction.
  */
 export function collectOpenPhases(
   folders: readonly { key: string; complete: boolean; fraction: number }[],
   roadmapCompleteKeys: Iterable<string>
 ): OpenPhases {
-  const roadmap = new Set(roadmapCompleteKeys);
-  const open = folders.filter((f) => !f.complete);
-  const scanned = new Set(folders.map((f) => f.key));
-  const completeOnDisk = new Set(folders.filter((f) => f.complete).map((f) => f.key));
+  const completed = new Set(roadmapCompleteKeys);
+  for (const f of folders) if (f.complete) completed.add(f.key);
   return {
-    completedOnDisk: folders.length - open.length,
-    openFractions: open.filter((f) => !roadmap.has(f.key)).map((f) => f.fraction),
-    completedWithoutFolder: [...roadmap].filter((key) => !scanned.has(key)).length,
-    completedInRoadmapWithOpenFolder: new Set(
-      open.filter((f) => roadmap.has(f.key) && !completeOnDisk.has(f.key)).map((f) => f.key)
-    ).size,
+    completed: completed.size,
+    openFractions: folders.filter((f) => !completed.has(f.key)).map((f) => f.fraction),
     phaseFolders: folders.length,
   };
+}
+
+/** #7455: completed and declared phases as the frontmatter scan counts them. */
+export interface PhasesOnRecord {
+  completed: number;
+  total: number;
+}
+
+/**
+ * The counts a transition writes: the ROADMAP table's, or the record's when the
+ * disk knows a completed phase the table does not. The record brings its own
+ * declared total, as that table may lack the row.
+ */
+export function raiseToRecord(
+  completed: number,
+  total: number | null,
+  record: PhasesOnRecord | null | undefined
+): { completed: number; total: number | null } {
+  if (!record || !(record.completed > completed)) return { completed, total };
+  return { completed: record.completed, total: Math.max(total ?? 0, record.total) };
 }
 
 interface ProgressRecord {
@@ -1264,18 +1276,15 @@ export function computeProgressPercent(
 }
 
 /**
- * The credit the open phases add to `completedPhases`. A counted completion that
- * neither the folders nor the ROADMAP account for (a ratcheted or hand-raised
+ * The credit the open phases add to `completedPhases`. A counted completion
+ * above what the folders and the ROADMAP show (a ratcheted or hand-raised
  * counter) could be any open phase, so the largest fractions are dropped: that
  * never overstates the result.
  */
 function openCredit(completedPhases: number, totalPhases: number, openPhases: OpenPhases | undefined): number {
   if (!openPhases) return 0;
   const fractions = openPhases.openFractions.map((f) => Math.min(1, Math.max(0, f))).sort((a, b) => a - b);
-  const accounted = openPhases.completedOnDisk
-    + (openPhases.completedWithoutFolder ?? 0)
-    + (openPhases.completedInRoadmapWithOpenFolder ?? 0);
-  const counted = fractions.length - Math.max(0, completedPhases - accounted);
+  const counted = fractions.length - Math.max(0, completedPhases - openPhases.completed);
   const credit = fractions.slice(0, Math.max(0, counted)).reduce((sum, f) => sum + f, 0);
   return Math.min(credit, Math.max(0, totalPhases - completedPhases));
 }

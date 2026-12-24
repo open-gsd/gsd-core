@@ -17,8 +17,8 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
-import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus } from './state-document.cjs';
-import type { OpenPhases } from './state-document.cjs';
+import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord } from './state-document.cjs';
+import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
@@ -1200,6 +1200,11 @@ export type StateTransitionDeps = {
    * same cell grammar the state contract and the writers use. Optional: absent reads the default grammar.
    */
   phaseIdConvention?: string | null;
+  /**
+   * #7455: the phases the disk or the ROADMAP calls complete, for the body
+   * counter `completePhase` writes. Optional: absent counts the ROADMAP alone.
+   */
+  phasesOnRecord?: PhasesOnRecord | null;
   /**
    * Phase-inventory provider for `rebuild` (ADR-1817 §2): re-derives the
    * `## By-Phase Progress` table from canonical disk sources. Optional: when
@@ -2673,6 +2678,8 @@ function completePhaseCore(
         if (derived.totalPhases !== null) derivedTotalPhases = derived.totalPhases;
       }
     }
+    // #7455: a phase the disk calls complete counts too, ROADMAP row or not.
+    ({ completed: newCompleted, total: derivedTotalPhases } = raiseToRecord(newCompleted, derivedTotalPhases, deps.phasesOnRecord));
     // #3057 B9: only mark 'Completed Phases' updated when the text actually
     // changed. `stateReplaceField` returns the full (re-)substituted content
     // whenever the field pattern matches, REGARDLESS of whether newCompleted
