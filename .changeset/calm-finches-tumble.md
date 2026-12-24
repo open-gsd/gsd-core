@@ -1,5 +1,5 @@
 ---
 type: Fixed
-pr: 7294
+pr: 7293
 ---
 **`estimate-calibrate` keeps the samples of archived phases** — the rebuild read only `.planning/phases/`, so once `milestone complete` moved a milestone's phase directories into `.planning/milestones/vX.Y-phases/`, the next run replaced the saved calibration without their samples, often with an empty list. It now also reads every archive of the current scope, including a completed workstream's `milestones/ws-*/phases/`. A pair found in more than one place counts once, and an archive directory that exists but cannot be read refuses the rebuild with `estimate_phases_unreadable` and leaves the saved calibration unchanged (#7208).
