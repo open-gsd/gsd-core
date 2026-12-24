@@ -8960,10 +8960,10 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         assert.ok(out.after.includes([...versionExample, ...broken].join('\n')), out.after);
       });
 
-      test(`${command} takes the complete phase table below one without a delimiter row`, () => {
+      test(`${command} does not pass over a phase table without a delimiter row to a complete one`, () => {
         const out = outcome(phaseDoc(true, true, versionExample, broken, REAL), command);
-        assert.ok(out.after.includes([...versionExample, ...broken].join('\n')), out.after);
-        assert.deepEqual([out.record, out.recordAfter], [{ 3: false }, { 3: true }]);
+        assert.ok(out.after.includes([...versionExample, ...broken, ...REAL].join('\n')), out.after);
+        assert.deepEqual([out.record, out.recordAfter], [null, null]);
       });
     }
 
@@ -9068,6 +9068,95 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         assert.deepEqual(beside.warnings, plain.warnings);
       });
     }
+
+    // Beside an example, the first header of a shape names the table: the Plans shape first, then Phase/Status.
+    const THREE_WRITERS = [['roadmap update-plan-progress 3'], ['phase complete 3'], [['phase', 'add', 'New']]];
+    const exampleNine = fenced(table('| Phase | Plans Complete | Status | Completed |', '| 9. Ex | 1/1 | Complete | 2026-01-01 |').slice(0, 3));
+    const plansStatus = (row) => table('| Phase | Plans Complete | Status |', row);
+    const inText = ['  ```text', ...plansStatus('| 3. P3 | 0/1 | Block |').slice(0, 3), '```', ''];
+    const header = (row, delimiter) => table('| Phase | Status |', row, delimiter);
+    const noDelimiter = header('| 3. P3 | Planned |', false);
+    const ownerTable = table('| Phase | Owner | Status |', '| 3. P3 | a | Complete |');
+    const otherPhase = header('| 2. P2 | Complete |');
+    for (const [command] of THREE_WRITERS) {
+      const name = [command].flat().slice(0, 2).join(' ');
+      const tablesOf = (text) => splitLines(text).filter((line) => line.startsWith('|'));
+      for (const [shape, ticked, blocks] of [
+        ['a table inside a fence that is no example', false, [versionExample, inText, plansStatus('| 3. P3 | 0/1 | Planned |')]],
+        ['a header without a delimiter row above a complete table', false, [versionExample, noDelimiter, ownerTable]],
+        ['a row above a header without a delimiter row', true, [versionExample, ['| Area | Owner |', ...noDelimiter]]],
+        ['a header without a delimiter row above a table without the phase', true, [versionExample, noDelimiter, otherPhase]],
+        ['a row above a header without a delimiter row, above a table without the phase', true, [versionExample, ['| Area | Owner |', ...noDelimiter], otherPhase]],
+      ]) {
+        test(`${name} writes no table and roadmap_record is unknown for ${shape} beside an example`, () => {
+          const block = blocks.flat();
+          const out = outcome(phaseDoc(true, ticked, block), command);
+          assert.equal(out.record, null);
+          assert.equal(out.recordAfter, null);
+          assert.ok(out.after.includes(block.join('\n')), out.after);
+        });
+      }
+
+      test(`${name} reads no row of the only table, a fenced example`, () => {
+        const out = outcome(phaseDoc(true, false, exampleNine), command);
+        assert.ok(!('9' in (out.record ?? {})) && !('9' in (out.recordAfter ?? {})));
+        assert.ok(out.after.includes(exampleNine.join('\n')), out.after);
+        assert.deepEqual(tablesOf(out.after), tablesOf(exampleNine.join('\n')));
+      });
+
+      test(`${name} takes the first of two complete tables below a fenced example`, () => {
+        const second = plansStatus('| 3. P3 | 0/1 | Second |');
+        const out = outcome(phaseDoc(true, false, exampleNine, plansStatus('| 3. P3 | 0/1 | Planned |'), second), command);
+        assert.ok(out.after.includes(exampleNine.join('\n')), out.after);
+        assert.ok(out.after.includes(second.join('\n')), out.after);
+        assert.deepEqual(out.record, { 3: false });
+      });
+
+      test(`${name} takes the table above a fence that is no example`, () => {
+        const out = outcome(phaseDoc(false, false, versionExample, plansStatus('| 3. P3 | 0/1 | Planned |'), inText), command);
+        assert.ok(out.after.includes(inText.join('\n')), out.after);
+        assert.deepEqual(out.record, { 3: false });
+      });
+    }
+
+    // The chosen table ends after the line break of its last row, so a row moved into it keeps the file's line ends.
+    const gapped = ['| Phase | Plans Complete | Status |', '|---|---|---|', '| 2. P2 | 0/1 | Planned |', '| 9. P9 | 0/1 | Planned |'];
+    for (const command of [['phase', 'add', 'New'], ['phase', 'add-batch', '--descriptions', '["New"]'], ['phase', 'insert', '3', 'New'], 'phase complete 3']) {
+      for (const [name, after] of [['followed by text', ['', 'text', '']], ['at the end of the file', ['']], ['at the end of the file without a line break', []]]) {
+        test(`${[command].flat().slice(0, 2).join(' ')} leaves no doubled carriage return in a CRLF table ${name}`, () => {
+          const roadmap = build(['- [ ] **Phase 3: P3**', '', '### Phase 3: P3', '**Goal**: g', '', '## Progress', '', ...exampleNine, ...gapped, ...after]);
+          const out = outcome(roadmap.replace(/\n/g, '\r\n'), command);
+          assert.ok(!out.after.includes('\r\r'), JSON.stringify(out.after));
+          const rows = splitLines(out.after).filter((line) => /^\| (2|3|03|4|9)\b/.test(line));
+          assert.equal(rows.length, 4, out.after);
+          assert.match(rows[1], /^\| (3\.|4\.|03\.1\.|3\.1\.) /);
+          assert.match(rows[3], /^\| 9\. P9 \|/);
+        });
+      }
+    }
+
+    test('property: beside an example the first header of a shape names the table, or nothing is read and written', () => {
+      const fc = require('./helpers/fast-check-setup.cjs');
+      const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
+      const block = fc.record({ plans: fc.boolean(), kind: fc.constantFrom('complete', 'broken', 'fenced', 'commented') });
+      fc.assert(fc.property(fc.array(block, { maxLength: 3 }), (blocks) => {
+        const lines = blocks.map(({ plans, kind }, i) => {
+          const rows = table(plans ? '| Phase | Plans Complete | Status |' : '| Phase | Status |', plans ? `| 3. P3 | ${i}/9 | Planned |` : `| 3. P3 | Planned ${i} |`, kind !== 'broken');
+          if (kind === 'fenced') return ['  ```text', ...rows.slice(0, -1), '```', ''];
+          return kind === 'commented' ? commented(rows) : rows;
+        });
+        // The model: the first header of the Plans shape outside comments, else the first of the other shape.
+        const seen = blocks.map((b, i) => ({ ...b, i })).filter((b) => b.kind !== 'commented');
+        const first = seen.find((b) => b.plans) ?? seen[0];
+        const chosen = first?.kind === 'complete' ? first.i : -1;
+        const unknown = first !== undefined && chosen === -1;
+        const roadmap = phaseDoc(true, false, plansExample, ...lines);
+        assert.deepEqual(analyze({ roadmap }, { completeFirst: true }).roadmap_record ?? null, unknown ? null : first === undefined ? {} : { 3: false });
+        const written = editProgressTableSlice(roadmap, (scoped) => scoped.replace(/3\. P3/g, '3. Done'));
+        const expected = lines.map((l, i) => (i === chosen ? l.map((line) => line.replace('3. P3', '3. Done')) : l));
+        assert.equal(written, phaseDoc(true, false, plansExample, ...expected), roadmap);
+      }), { numRuns: 20 });
+    });
 
     const planEntry = ['- [ ] **Phase 3: P3**', '  - [ ] 03-01-PLAN.md'];
     const planDetail = ['### Phase 3: P3', '**Goal**: g', '**Plans:** 1 plan', ''];
