@@ -36,6 +36,8 @@ const { agentCalls } = require('../scripts/static-checks/text-contracts/model-ro
 
 const ROOT = path.join(__dirname, '..');
 const REVIEW_WORKFLOW = path.join(ROOT, 'gsd-core', 'workflows', 'code-review.md');
+// The step both reviewer-spawning workflows run to gather the rules (#6915).
+const RULES_STEP = 'gsd-core/workflows/code-review/steps/reviewer-rules.md';
 
 const tmps = [];
 function tmpDir(prefix) {
@@ -170,7 +172,7 @@ describe('install and render of a reviewer-targeted contribution (#4790)', () =>
 // ─── 4. delivery ────────────────────────────────────────────────────────────
 
 /**
- * The shipped bash fence in code-review.md that gathers reviewer contributions, run for real with
+ * The shipped bash fence in reviewer-rules.md that gathers reviewer contributions, run for real with
  * `gsd_run` stubbed. The stub serves the config and hook envelopes a test supplies, so the fence's
  * own logic (point resolution, filtering, wrapping, overflow handling) is what is under test.
  */
@@ -179,8 +181,9 @@ function reviewWorkflowText() {
 }
 
 function reviewerContributionFence() {
-  // Pulled by its first words (so a reflow of the prose around it does not break the test) and run as one unit.
-  const lines = span('gsd-core/workflows/code-review.md', 'REVIEWER_POINT=$(', 'REVIEWER_CONTRIBUTIONS=$(');
+  // Pulled by its first words (so a reflow of the prose around it does not break the test) and run as one unit. It ends
+  // with the fence's own print: the orchestrator can only hand over what it read from the output (#6915).
+  const lines = span(RULES_STEP, 'REVIEWER_POINT=$(', `printf '%s' "$REVIEWER_CONTRIBUTIONS"`);
   assert.ok(lines.length >= 5 && lines.length < 20, `the reviewer-contribution block should be a short contiguous span, got ${lines.length} lines`);
   return lines.join('\n');
 }
@@ -210,7 +213,7 @@ function runFence({ configPoint = 'execute:post', configFails = false, envelopes
     '  return 0',
     '}',
   ].join('\n');
-  const script = `${stub}\n${reviewerContributionFence()}\nprintf '%s' "$REVIEWER_CONTRIBUTIONS"\n`;
+  const script = `${stub}\n${reviewerContributionFence()}\n`;
   const r = runHook('-c', [script], { interpreter: 'bash' });
   // A timeout must not pass as an empty-output run: fail with the outcome named.
   assert.equal(r.outcome === OUTCOME.TIMED_OUT || r.outcome === OUTCOME.SPAWN_FAILED, false, `fence run did not complete: ${r.summary}`);
@@ -219,7 +222,7 @@ function runFence({ configPoint = 'execute:post', configFails = false, envelopes
 
 const hook = (into, inline, kind = 'contribution') => ({ kind, into, capId: 'x', fragment: { inline } });
 
-describe('delivery of reviewer contributions inside code-review.md (#4790)', { skip: skipUnless('bash', 'node') }, () => {
+describe('delivery of reviewer contributions to the reviewer prompt (#4790)', { skip: skipUnless('bash', 'node') }, () => {
   test('an active reviewer fragment is delivered once, wrapped, and nothing else is', () => {
     const r = runFence({
       envelopes: {
@@ -286,7 +289,7 @@ describe('delivery of reviewer contributions inside code-review.md (#4790)', { s
     const dir = tmpDir('rev-contrib-bad-');
     const bad = path.join(dir, 'bad.json');
     fs.writeFileSync(bad, '{ not json');
-    const script = `gsd_run() { if [ "$2" = config-get ]; then printf execute:post; else cat "${bad}"; fi; }\n${reviewerContributionFence()}\nprintf '%s' "$REVIEWER_CONTRIBUTIONS"\n`;
+    const script = `gsd_run() { if [ "$2" = config-get ]; then printf execute:post; else cat "${bad}"; fi; }\n${reviewerContributionFence()}\n`;
     const r = runHook('-c', [script], { interpreter: 'bash' });
     assertSeamExit(assert, r, 0);
     assert.equal(r.stdout, '');
@@ -355,6 +358,8 @@ describe('every reviewer spawn carries the capability review rules (#6915)', { s
     test(`the reviewer prompt of ${rel} ends with the rules, once, after the persona skills`, () => {
       const spawns = reviewerSpawns(rel);
       assert.equal(spawns.length, 1);
+      const text = shippedText(rel);
+      assert.ok(text.includes(RULES_STEP) && text.indexOf(RULES_STEP) < text.indexOf(spawns[0]), 'the workflow gathers the rules before it spawns the reviewer');
       const prompt = expandPrompt(spawns[0], { ...VARS, REVIEWER_CONTRIBUTIONS: RULES_BLOCK });
       assert.ok(prompt.endsWith(`PERSONA SKILLS\n\n${RULES_BLOCK}`), prompt);
       assert.equal(prompt.split(RULES_BLOCK).length - 1, 1, 'the block arrives exactly once');
