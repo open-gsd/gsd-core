@@ -69,8 +69,8 @@ same helper.
 extended. Its scan surface is declared (§ Scan surface). Axis 2 reads the syntax tree (#5279,
 `scripts/raw-state-write/`, outside `scripts/lib/` because that folder is shipped to users): a target whose value is known is judged by that value, a target that is
 unknown on some path is reported when the call as written names the state path, a file it cannot parse or finish
-is reported, and what it does not follow (class members and values passed between functions or files among
-them) is listed in the guard's header.
+is reported, and what it does not follow is listed in the guard's header: a value that comes out of any call
+or operation the header does not name is unknown, and once it is in a variable a write to it is not reported.
 
 **6. The completion-ratio composition + the write-side aggregates get an owner — scoped, not wholesale.**
 `progress.*` is NOT claimed wholesale: ADR-3180 §7.6 already owns the rounding kernel and scope discriminator,

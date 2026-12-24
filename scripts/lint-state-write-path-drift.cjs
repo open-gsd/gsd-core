@@ -70,27 +70,36 @@
  *
  *   `./raw-state-write/write.cjs` reads each file with the TypeScript parser (no
  *   type checker). It is outside `lib/` because the installer copies `lib/` into
- *   users' installs, which have no `typescript`. Calls are matched by method name, however they are spelled
- *   or aliased; a name imported or required from a relative path is a function
- *   of the project, not one of them. The target is followed through the
- *   variables, containers, `path` helpers and functions of that file. A value
+ *   users' installs, which have no `typescript`.
+ *
+ *   A call by name is matched however it is spelled or aliased; a name imported
+ *   or required from a relative path is a function of the project, not one of
+ *   them. A member call (`md.link(...)`, `editor.open(...)`) is matched by its
+ *   method name whatever the object is. The target is followed through the
+ *   variables, containers, `path` helpers and functions of that file, and asked
+ *   which name it ends in as a path. Unknown text is taken to hold no
+ *   separator, so `${statePath}.tmp-${pid}` does not end in STATE.md. A value
  *   that is known decides; where some value is unknown and the call, as written,
  *   names the state path (`statePath`, or a string that can end in STATE.md), it
- *   is a finding. The result of `path.dirname`, an `fs` read, `JSON.parse`, a
- *   function of the file whose every return is known, and a join known to end
- *   elsewhere does not count as naming it. A file that cannot be parsed, or
- *   that exhausts the work limit, is a finding of its own, never a pass.
+ *   is a finding. The condition of `?:` is no part of the target. The result of
+ *   `path.dirname`, an `fs` read, `JSON.parse`, a function of the file whose
+ *   every return is known, and a `path` join known to end elsewhere does not
+ *   count as naming it. A file that cannot be parsed, or that exhausts the work
+ *   limit, is a finding of its own, never a pass.
  *
- *   NOT FOLLOWED: a value passed into a function or read from another file,
- *   methods of a local object, class members (fields, methods and `this.x`),
- *   enum members, callback parameters, immediately invoked functions,
- *   `.filter/.slice/.map` on a container, `m.keys()`, `Object.keys(o)`, a
- *   nested member assignment or put (`a.b.c = x`, `o.list.push(x)`), a put
- *   through an alias of a container, `fn.call/apply/bind`, `Reflect`, a write
- *   function stored under another property name, and
- *   `new fs.WriteStream`. A target whose only mention of the state path is in
- *   one of these is not reported. The test-time check of #5120 is the backstop
- *   for the writes a test runs.
+ *   NOT FOLLOWED: a value that comes out of any call or operation not named
+ *   above is unknown, and once it is in a variable a write to that variable is
+ *   not reported. For example: string and array methods, project helpers such
+ *   as `toPosixPath` and `safeJoin`, an unknown suffix added to a path,
+ *   `String.raw`, `for…in`, `Object.assign` and `Object.fromEntries`. Nor is a
+ *   value passed into a function or read from another file, methods of a local
+ *   object, class members (fields, methods and `this.x`), enum members,
+ *   callback parameters, immediately invoked functions, `.filter/.slice/.map`
+ *   on a container, `m.keys()`, `Object.keys(o)`, a nested member assignment or
+ *   put (`a.b.c = x`, `o.list.push(x)`), a put through an alias of a container,
+ *   `fn.call/apply/bind`, `Reflect`, a write function stored under another
+ *   property name, or `new fs.WriteStream`. The test-time check of #5120 is the
+ *   backstop for the writes a test runs.
  *
  *   AXIS 3 — FRONTMATTER-SHAPED WRITE (§8.3(b), closed Phase 2 / #3469).
  *   `findUnstrippedContentWrites` below flags a `stateReplaceField(` call
