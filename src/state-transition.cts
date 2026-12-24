@@ -939,6 +939,10 @@ function isAbsentScalar(value: unknown): boolean {
   return value.trim() === '' || frontmatter.isYamlNullScalar(value);
 }
 
+function isNumericScalar(value: unknown): boolean {
+  return !isAbsentScalar(value) && toFiniteNumber(value) !== null;
+}
+
 /**
  * #7266 (maintainer decision 2026-12-22): a derivation that withheld the percent (an incomplete
  * scope) says nothing about it, so `block` keeps the stored percent, as spelled, while all four
@@ -950,12 +954,11 @@ export function keepStoredPercentOnUnchangedCounters(
   block: Record<string, unknown>,
   stored: Record<string, unknown>,
 ): boolean {
-  const isNumeric = (value: unknown): boolean => !isAbsentScalar(value) && toFiniteNumber(value) !== null;
-  if (isNumeric(block.percent) || !isNumeric(stored.percent)) return false;
+  if (isNumericScalar(block.percent) || !isNumericScalar(stored.percent)) return false;
   const unchanged = ['total_phases', 'completed_phases', 'total_plans', 'completed_plans'].every((key) => (
     isAbsentScalar(block[key]) || isAbsentScalar(stored[key])
       ? isAbsentScalar(block[key]) && isAbsentScalar(stored[key])
-      : isNumeric(block[key]) && toFiniteNumber(block[key]) === toFiniteNumber(stored[key])
+      : isNumericScalar(block[key]) && toFiniteNumber(block[key]) === toFiniteNumber(stored[key])
   ));
   if (unchanged) block.percent = stored.percent;
   return unchanged;
@@ -1095,6 +1098,10 @@ function applyPreserveAlways(field: string, cls: FieldClassification, ctx: Prese
     next = merged;
   } else {
     next = cloneCurated(curated);
+    // #7266: the restored block's percent is the stored one too, unless the derivation had its own.
+    const restored = (next as Record<string, unknown>).percent;
+    const own = (derived as Record<string, unknown> | null | undefined)?.percent;
+    if (ctx.percentWithheld && isNumericScalar(restored) && !isNumericScalar(own)) ctx.percentKept = true;
   }
   if (preservedValuesEqual(ctx.postFm[field], next)) return;
   ctx.postFm[field] = next;

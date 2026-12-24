@@ -5007,6 +5007,11 @@ function assertStatePreservationOptions(options: unknown, caller: string): asser
   }
 }
 
+function withoutPercent(block: unknown): unknown {
+  if (typeof block !== 'object' || block === null) return block;
+  return Object.fromEntries(Object.entries(block).filter(([key]) => key !== 'percent'));
+}
+
 function applyPostSyncPreservation(
   originalContent: string,
   transformedContent: string,
@@ -5209,7 +5214,11 @@ function applyPostSyncPreservation(
       // copy — this is exactly the duplicated-rule shape this epic exists to
       // remove. `stateFieldValuesDiffer` is a function declaration (hoisted),
       // so calling it here, above its textual definition, is safe.
-      if (stateFieldValuesDiffer(before, after)) divergedFields.push(key);
+      // #7266: a kept percent is no disagreement, so only the rest of the progress block counts.
+      const differs = key === 'progress' && preservation.percentKept
+        ? stateFieldValuesDiffer(withoutPercent(before), withoutPercent(after))
+        : stateFieldValuesDiffer(before, after);
+      if (differs) divergedFields.push(key);
     }
     // ADR-3408 §8.5 Row 2 (D1's actual bug, the reason the guards had to be
     // deleted rather than merely relocated): the loop above can only see a
@@ -5246,13 +5255,6 @@ function applyPostSyncPreservation(
   // counters never move down) must not be undone by the intent, so completed
   // sub-keys apply only-raise here (see applyAuthoritativeProgressSubkeys).
   let authoritativeReasserted = false;
-  // #7266: a percent from the caller's intent replaces a kept one.
-  let percentKept = preservation.percentKept;
-  const intentProgress = authoritativeFm?.['progress'] as Record<string, unknown> | undefined;
-  if (percentKept && toFiniteNumber(intentProgress?.['percent']) !== null) {
-    delete (preservation.postFm['progress'] as Record<string, unknown>)['percent'];
-    percentKept = false;
-  }
   if (authoritativeFm) {
     for (const [key, value] of Object.entries(authoritativeFm)) {
       if (typeof value === 'string' && value.trim().length > 0 && preservation.postFm[key] !== value) {
@@ -5294,7 +5296,7 @@ function applyPostSyncPreservation(
     preservation.postFm['progress'] && (preservation.postFm['progress'] as Record<string, unknown>)['percent'],
   );
   // #7266: a kept percent is the stored one, not a measurement, so the body line stays as written.
-  if (persistedPercent !== null && !percentKept) {
+  if (persistedPercent !== null && !preservation.percentKept) {
     const reconciled = stateReplaceProgressPercent(finalContent, persistedPercent);
     if (reconciled !== null) finalContent = reconciled;
   }

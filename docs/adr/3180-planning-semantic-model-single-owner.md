@@ -1391,7 +1391,12 @@ carried over unchanged. Maintainer decision (2026-12-22, #7266):
 - **Exception.** An explicit refresh of `Progress` (`state update Progress`, `state patch` naming
   `Progress`) still removes it. Naming another progress field (`Total Plans in Phase`,
   `Total Phases`) does not.
-- **Scope only.** A `COMPLETE` scope with nothing to count also renders no percentage; that write
-  keeps nothing on that account. The body `Progress:` line is not rewritten from a kept percentage.
+- **Scope only.** A `COMPLETE` scope with nothing to count also renders no percentage; this
+  amendment does not apply to it. The older whole-block restore still does: a write that restores the
+  stored `progress` block keeps its percentage there (`state record-session` on stored 0/0/0/0 and
+  100 ends with 100), while `state sync` removes it.
+- **Body line.** On a non-`COMPLETE` scope a stored percentage that a write keeps, by either route,
+  does not rewrite the body `Progress:` line, and it is not reported as a preservation over a
+  disagreeing derivation.
 - **Never computed.** No percentage is derived from a non-`COMPLETE` scope. Rule 4 is otherwise
   unchanged, and the read surfaces (`state json` and the others of Amendment 7) still omit it.
