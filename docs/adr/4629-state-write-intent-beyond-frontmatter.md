@@ -135,16 +135,18 @@ and measured-`updated[]` already catch them.
 - **Composition (Amendment 2).** `percent = round(100 × (completed_phases + openCredit) / total_phases)`,
   capped at 99 while `completed_phases < total_phases`. `openCredit` is the sum of
   `min(1, summaries / plans)` over the phases the disk scan did not find complete (0 for a phase with no
-  plans). The scan accounts for completions phase by phase: complete on disk, complete in the ROADMAP
-  without a folder, or complete in the ROADMAP while the folder is open (that folder adds no fraction).
-  Only completions that are still unexplained (a ratcheted or hand-raised counter) drop the largest open
+  plans). A phase is complete when the disk or the ROADMAP says so, counted once by phase key; where the
+  ROADMAP is not trusted (withheld counts, unusable scope) only the disk counts. `completed_phases` is
+  never more than the declared total, and a complete phase adds no fraction. So a phase that finishes on
+  disk before its ROADMAP row is marked does not lower the percent. `phase complete` writes the same
+  count into the body. Only completions above that count (a ratcheted or hand-raised counter) drop the largest open
   fractions, and `openCredit`
   never exceeds `total_phases − completed_phases`. Without scan evidence the open phases earn 0. With no
   phase data the percent is the plan fraction; with neither it is null, as it is for a scope that is not
   COMPLETE. Every path that writes the percent passes the same scan evidence to `computeProgressPercent`;
   the evidence is never written to STATE.md. 100 is reached when the stored count of completed phases
   reaches the total; that count never falls on ordinary writes, so a finished phase that gains a plan keeps
-  its credit, and `state sync` recounts it from disk.
+  its credit, and `state sync` recounts it from the disk and the ROADMAP.
 
 **§8.6 Declared subject and expected prior — *Required — Phase 2b* (Amendment 1)**
 - **Question.** Which phase or milestone is a write *about*, and what did the caller believe was on disk
