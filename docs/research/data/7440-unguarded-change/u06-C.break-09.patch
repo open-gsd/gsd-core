@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/__main__.py b/src/unifi_scanner/__main__.py
+index ada03d8..3e5d9e0 100644
+--- a/src/unifi_scanner/__main__.py
++++ b/src/unifi_scanner/__main__.py
+@@ -223,7 +223,7 @@ def run_report_job() -> None:
+             # Build report
+             now = datetime.now(timezone.utc)
+             report = Report(
+-                period_start=since_timestamp,  # Use actual cutoff timestamp
++                period_start=now - timedelta(hours=24),  # Use actual cutoff timestamp
+                 period_end=now,
+                 site_name=site,
+                 controller_type=client.device_type or DeviceType.UNKNOWN,

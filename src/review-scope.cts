@@ -371,11 +371,11 @@ export function selectReviewPlans(candidates: readonly ReviewPlanCandidate[], re
 }
 
 /** The stat identity a read must still see on the file it opens. */
-type FileIdentity = { dev: number; ino: number };
+type FileIdentity = { dev: bigint; ino: bigint };
 
 /** Why `file` is not a regular, in-tree, capped file (null with its identity when it is). `root` is the realpath of the allowed tree, or null for none. */
 function checkReadableFile(file: string, root: string | null, maxBytes: number): { why: string } | { identity: FileIdentity } {
-  const st = fs.lstatSync(file);
+  const st = fs.lstatSync(file, { bigint: true });
   if (st.isSymbolicLink()) return { why: 'is a symbolic link' };
   if (root !== null && tryWithinRoot(file, root, PathAcceptance.AbsoluteInsideRoot) === null) return { why: 'resolves outside the phase directory' };
   if (!st.isFile()) return { why: 'is not a regular file' };

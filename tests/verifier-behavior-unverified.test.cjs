@@ -196,7 +196,7 @@ describe('bug #3321: gsd-verifier runs probes instead of trusting SUMMARY claims
     assert.deepEqual(contract.executionSteps, [
       'Build the `PROBES` list from explicit PLAN declarations first; include conventional `scripts/*/tests/probe-*.sh` when the phase is a migration/tooling phase or the success criteria mention probes.',
       'For every documented probe path, if the file is missing or unreadable, mark `MISSING_PROBE` and set `status: gaps_found`. Do not require the executable bit because probes run through `bash "$probe"`.',
-      'Run each probe from the built `PROBES` list from the repository root:',
+      'Run each probe from the built `PROBES` list from the repository root, unless held back above (`? SKIP (not run)`):',
       'Exit code 0 is PASS. Any non-zero exit is FAILED and must include stdout/stderr evidence in VERIFICATION.md.',
       'Do not substitute executor narration, SUMMARY.md PASS-marker counts, or a different dry-run driver command for the probe result.',
     ]);
@@ -204,7 +204,7 @@ describe('bug #3321: gsd-verifier runs probes instead of trusting SUMMARY claims
     assert.deepEqual(contract.statusRows, [{
       probe: 'scripts/.../probe-name.sh',
       command: 'bash "$probe"',
-      statuses: 'PASS / FAILED / MISSING_PROBE',
+      statuses: 'PASS / FAILED / MISSING_PROBE / ? SKIP (not run)',
     }]);
     assert.equal(contract.summaryClaimsRejected, true);
   });

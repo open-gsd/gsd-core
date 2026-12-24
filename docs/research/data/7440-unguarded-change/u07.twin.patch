@@ -1,0 +1,45 @@
+diff --git a/tests/test_wireless_rules.py b/tests/test_wireless_rules.py
+index 6463cdd..b3e9e0d 100644
+--- a/tests/test_wireless_rules.py
++++ b/tests/test_wireless_rules.py
+@@ -307,6 +307,40 @@ class TestEngineIntegration:
+         assert finding.severity == Severity.MEDIUM
+         assert "[Performance]" in finding.title
+ 
++    def test_engine_shows_unnamed_access_points_by_id(self, engine):
++        """An access point without a name is identified by its id in the title."""
++        entry = LogEntry.from_unifi_event({
++            "time": 1705084800000,
++            "key": "EVT_WU_Roam",
++            "msg": "Client roamed",
++            "user": "11:22:33:44:55:66",
++            "ap_from": "aa:aa:aa:aa:aa:aa",
++            "ap_to": "bb:bb:bb:bb:bb:bb",
++        })
++
++        findings = engine.analyze([entry])
++
++        assert findings[0].title == (
++            "[Wireless] Client roamed from aa:aa:aa:aa:aa:aa to bb:bb:bb:bb:bb:bb"
++        )
++
++    def test_engine_counts_user_and_guest_roams_for_flapping(self, engine):
++        """User and guest roams of one client add up toward the flapping threshold."""
++        entries = [
++            LogEntry.from_unifi_event({
++                "time": 1705084800000 + i * 1000,
++                "key": key,
++                "msg": "Client roamed",
++                "user": "11:22:33:44:55:66",
++            })
++            for i, key in enumerate(["EVT_WU_Roam"] * 3 + ["EVT_WG_Roam"] * 2)
++        ]
++
++        findings = engine.analyze(entries)
++
++        titles = [f.title for f in findings]
++        assert "[Wireless] Client flapping detected (5 roams)" in titles
++
+ 
+ class TestRssiToQuality:
+     """Tests for RSSI-to-quality translation (WIFI-05)."""

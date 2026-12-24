@@ -1048,7 +1048,7 @@ stopped_at: Plan 2 of Phase 3
     // recognized (reader-side legacy vocabulary, ADR-2207 removed the writers).
     const statusTests = [
       { input: 'In progress', expected: 'executing' },
-      { input: 'Ready to execute', expected: 'executing' },
+      { input: 'Ready to execute', expected: 'planned' },
       { input: 'Paused', expected: 'paused' },
       { input: 'Paused at Plan 3', expected: 'Paused at Plan 3' },
       { input: 'Ready to plan', expected: 'planning' },
@@ -2200,7 +2200,7 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
     assert.ok(updated.includes('**Current Plan:** 2'), 'Current Plan should be updated to 2');
-    assert.ok(updated.includes('**Status:** Ready to execute'), 'Status should be Ready to execute');
+    assert.ok(updated.includes('**Status:** In progress'), 'Status should be In progress');
     assert.ok(
       updated.includes(`**Last Activity:** ${PINNED_DATE}`),
       `Last Activity should be the pinned date ${PINNED_DATE}`,
@@ -2297,7 +2297,7 @@ describe('cmdStateAdvancePlan (state advance-plan)', () => {
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
     assert.ok(updated.includes('Plan: 3 of 5 in current phase'),
       'should preserve compound format with updated plan number');
-    assert.ok(updated.includes('Status: Ready to execute'),
+    assert.ok(updated.includes('Status: In progress'),
       'Status should be updated');
   });
 
@@ -9481,7 +9481,7 @@ describe('#3873 row 29 (property): every projection agrees with its schema row',
 
 // ─── #3873 phase-3 row 26: statusEnumIsExactlyTheLifecycleSet ──────────────
 // CORRECTED contract (verified by executing `normalizeStateStatus`, not by
-// reading `STATUS_LIFECYCLE_ENUM`'s prior docstring claim): the enum's seven
+// reading `STATUS_LIFECYCLE_ENUM`'s prior docstring claim): the enum's eight
 // members are the values the normalizer maps recognized input TO — they are
 // NOT a runtime-enforced closed set for the `status` key. `normalizeStateStatus`
 // (`src/state-document.cts`) is deliberately lenient: its fallback is
@@ -11424,9 +11424,9 @@ describe('#1257 — planned-phase and begin-phase pipe-table regressions', () =>
     }
   });
 
-  test('Finding 1: planned-phase advances frontmatter status to executing when body Status is pipe-table', () => {
+  test('Finding 1: planned-phase advances frontmatter status to planned when body Status is pipe-table', () => {
     // The frontmatter status must advance after planned-phase sets Status to 'Ready to execute'.
-    // (syncStateFrontmatter maps 'ready to execute' → 'executing'.)
+    // (syncStateFrontmatter maps 'ready to execute' → 'planned', #7130.)
     const dir = make1257TempProject(TABLE_STATUS_PLANNING_1257);
     try {
       runGsdTools(
@@ -11439,10 +11439,10 @@ describe('#1257 — planned-phase and begin-phase pipe-table regressions', () =>
       const fmMatch = after.match(/^---\r?\n([\s\S]*?)\r?\n---/);
       assert.ok(fmMatch, 'STATE.md must have YAML frontmatter after planned-phase');
       const fm = fmMatch[1];
-      // syncStateFrontmatter maps 'Ready to execute' → 'executing' in normalizeStateStatus
+      // syncStateFrontmatter maps 'Ready to execute' → 'planned' in normalizeStateStatus
       assert.ok(
-        /^status:\s*executing\s*$/m.test(fm),
-        `frontmatter status must be 'executing' after planned-phase on pipe-table STATUS; got frontmatter:\n${fm}`
+        /^status:\s*planned\s*$/m.test(fm),
+        `frontmatter status must be 'planned' after planned-phase on pipe-table STATUS; got frontmatter:\n${fm}`
       );
     } finally {
       cleanup(dir);

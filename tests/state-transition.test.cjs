@@ -1509,8 +1509,8 @@ describe('ADR-1769 Phase 2: advancePlan with frontmatter (#1255 pattern — code
     // Body Status must be updated (not the YAML status key).
     const bodyStatus = stateExtractField(result.content, 'Status');
     assert.ok(
-      /Ready to execute/.test(bodyStatus || ''),
-      `body Status should be "Ready to execute"; got ${JSON.stringify(bodyStatus)}`,
+      /In progress/.test(bodyStatus || ''),
+      `body Status should be "In progress"; got ${JSON.stringify(bodyStatus)}`,
     );
     assert.strictEqual(result.data && result.data.advanced, true);
   });
@@ -5508,6 +5508,42 @@ describe('regressions (#7116): a negative --plans count is refused', () => {
         assert.equal(stateExtractField(content, 'Total Plans in Phase'), total);
       });
     }
+
+    // #7011: --plans takes one whole number, once, no larger than Number.MAX_SAFE_INTEGER.
+    // The `-1` and `--plans=3 --plans 4` rows are controls: they also pass on the base.
+    const WHOLE = /^Invalid --plans value\. Expected a non-negative integer\.$/;
+    const TWICE = /^--plans given more than once$/;
+    for (const [plansArgs, message] of [
+      ...['3.5', '3x', '0x3', '1e2', ' 3', '3 ', '+3', '3\n', '-1'].map((v) => [['--plans', v], WHOLE]),
+      ...['9007199254740992', '9'.repeat(23)].map((v) => [['--plans', v], WHOLE]),
+      [['--plans'], WHOLE],
+      [['--plans', '--name', 'x'], WHOLE],
+      [['--plans', ''], WHOLE],
+      [['--plans', '3', '--plans', '4'], TWICE],
+      [['--plans=3', '--plans', '4'], /--plans=3/],
+    ]) {
+      test(`#7011: state ${verb} ${JSON.stringify(plansArgs)} is a usage error and writes nothing`, (t) => {
+        const { result, content, planningDir } = run(verb, verbArgs, plansArgs, t);
+        assert.equal(result.success, false);
+        const failure = JSON.parse(result.error);
+        assert.match(failure.message, message);
+        assert.equal(failure.reason, 'usage');
+        assert.equal(content, STATE_FIXTURE, 'STATE.md must be byte-identical');
+        assert.deepEqual(fs.readdirSync(planningDir).filter((f) => f.endsWith('.lock') || f === 'state.json'), []);
+      });
+    }
+
+    test(`#7011: state ${verb} --plans 007 leaves a total of 7`, (t) => {
+      const { result, content } = run(verb, verbArgs, ['--plans', '007'], t);
+      assert.equal(result.success, true, result.error);
+      assert.equal(stateExtractField(content, 'Total Plans in Phase'), '7');
+    });
+
+    test(`#7011: state ${verb} --plans 9007199254740991 is stored exactly`, (t) => {
+      const { result, content } = run(verb, verbArgs, ['--plans', '9007199254740991'], t);
+      assert.equal(result.success, true, result.error);
+      assert.equal(stateExtractField(content, 'Total Plans in Phase'), '9007199254740991');
+    });
   }
 });
 

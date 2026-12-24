@@ -68,7 +68,7 @@ import stateMod = require('./state.cjs');
 const { readStateHeadFreshness } = stateMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
+const { phaseDirectoryOptions, resolvePhaseDirectoryLookup, lookupPhaseInDir } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import unusableInput = require('./unusable-input.cjs');
 const { warnUnusableInput, UNUSABLE_REASON } = unusableInput;
@@ -358,41 +358,41 @@ function detectVerifyFailed(ctx: ProjectContext, currentPhaseRaw: string | null)
   // the same current-checkout grammar. Bracket is the only opt-in widening.
   const convention = resolvePhaseIdConvention(ctx) === 'bracket' ? 'bracket' : undefined;
   const directoryContext = phaseDirectoryOptions(ctx);
-  let entries: string[] = [];
-  try {
-    entries = fs.readdirSync(phasesDir)
-      .map((name) => {
-        const custom = customPhaseQuery(name, directoryContext);
-        const parts = custom && customDirectoryOwner(name, custom);
-        return { name, phaseToken: parts ? parts.id : phaseTokenFromDirName(name, convention) };
-      })
-      .filter((entry): entry is { name: string; phaseToken: string } => entry.phaseToken !== null)
-      .sort((a, b) => comparePhaseNum(a.phaseToken, b.phaseToken, directoryContext) || a.name.localeCompare(b.name))
-      .map((entry) => entry.name);
-  } catch {
-    return false;
-  }
-  if (entries.length === 0) return false;
+  const { candidates: phaseEntries } = lookupPhaseInDir(phasesDir, null, {
+    directoryContext,
+    // Every entry with a phase token, files included, in token then name order.
+    candidates: (listed) => {
+      try {
+        return listed
+          .map(({ name }) => {
+            const custom = customPhaseQuery(name, directoryContext);
+            const parts = custom && customDirectoryOwner(name, custom);
+            return { name, phaseToken: parts ? parts.id : phaseTokenFromDirName(name, convention) };
+          })
+          .filter((entry): entry is { name: string; phaseToken: string } => entry.phaseToken !== null)
+          .sort((a, b) => comparePhaseNum(a.phaseToken, b.phaseToken, directoryContext) || a.name.localeCompare(b.name))
+          .map((entry) => entry.name);
+      } catch {
+        return [];
+      }
+    },
+  });
+  if (phaseEntries.length === 0) return false;
 
+  // The phase lookup is resolved only now: under bracket it loads the config,
+  // which may rewrite config.json.
   const phaseToken = phaseTokenFromState(currentPhaseRaw, directoryContext);
   let targetDir: string | undefined;
   if (phaseToken) {
     const lookup = resolvePhaseDirectoryLookup(ctx, phaseToken, undefined, directoryContext);
-    // #2528: the fourth directory-resolution site, and the one where a miss is
-    // silent — a phase whose directory cannot be found reports "not failed",
-    // which reads identically to a healthy phase. It must therefore apply the
-    // same canonical selection as the locator and the two command scans, or a
-    // dir like `05-80-20-cleanup` (phase 5 named "80/20 Cleanup") never
-    // surfaces its own failed verification. `entries` is already sorted, and
-    // `matchPhaseDirs` filters without reordering, so taking the first match
-    // preserves the previous `.find()` selection exactly.
-    const { matches } = matchPhaseDirsForLookup(entries, lookup, undefined, directoryContext);
-    targetDir = matches[0];
-    if (!targetDir) return false;
+    // #2528: a miss here reads as "not failed", so this uses the shared phase
+    // match, or `05-80-20-cleanup` never surfaces its own failed verification.
+    targetDir = lookupPhaseInDir(phasesDir, lookup, { directoryContext, candidates: phaseEntries }).matches[0];
   } else {
-    // No current phase in state — fall back to the highest-numbered phase dir.
-    targetDir = entries[entries.length - 1];
+    // No current phase in state: the highest-numbered phase dir.
+    targetDir = phaseEntries[phaseEntries.length - 1];
   }
+  if (!targetDir) return false;
   const latestDir = path.join(phasesDir, targetDir);
   let files: string[] = [];
   try {
@@ -566,7 +566,7 @@ export function detectSignals(ctx: ProjectContext, now: () => number = Date.now)
   if (hasRoadmap) {
     try {
       const roadmapContent = fs.readFileSync(paths.roadmap, 'utf8');
-      const derived = deriveProgressFromRoadmap(roadmapContent);
+      const derived = deriveProgressFromRoadmap(roadmapContent, null, resolvePhaseIdConvention(ctx));
       roadmapTotalPhases = derived.totalPhases;
       roadmapCompletedPhases = derived.completedPhases;
       // #5228: the ordered phase list of the current milestone, from the same
@@ -669,6 +669,11 @@ function isComplete(s: SmartEntrySignals): boolean {
   return /\b(milestone\s+complete|all\s+phases\s+complete|complete(d)?)\b/i.test(s.status);
 }
 
+/** #7130: the status reads as the `planned` token, `Ready to execute` included. A missing status does not. */
+function isPlanned(s: SmartEntrySignals): boolean {
+  return normalizeStateStatus(s.status, null) === 'planned';
+}
+
 /** Idle-stranded: clean tree, committed work not shipped, optionally stale. */
 function isIdleStranded(s: SmartEntrySignals): boolean {
   if (/\bcomplete(d)?|done|shipped|paused\b/i.test(s.status)) return false;
@@ -689,6 +694,8 @@ export function classify(s: SmartEntrySignals): Situation {
   if (s.verify_failed) return 'verify-failed';
   if (s.total_phases === null || s.total_phases <= 0 || !s.has_roadmap) return 'needs-first-phase';
   if (isComplete(s)) return 'complete';
+  // #7130: the `planned` token is a phase that has its plans, so its next step is to execute them.
+  if (isPlanned(s)) return 'executing';
   if (/\bplanning|planned\b/i.test(s.status)) return 'planning';
   if (/\bexecut(e|ing)|active|in.progress|building\b/i.test(s.status)) return 'executing';
   // #3864: `verif` (not `verify`) — the same stem state-document's
@@ -720,7 +727,9 @@ export function actionsFor(situation: Situation, s: SmartEntrySignals, runtime =
   // #4859: commands are printed verbatim, so name them the way this runtime registers them.
   const cmd = (name: string): string => formatGsdSlash(name, runtime) as string;
   const phaseN = s.current_phase ?? '';
-  const execLabel = phaseN === '' ? 'Continue executing' : `Continue executing phase ${phaseN}`;
+  // #7130: a `planned` phase takes the execute route, but nothing in it is being continued.
+  const execVerb = isPlanned(s) ? 'Execute' : 'Continue executing';
+  const execLabel = phaseN === '' ? execVerb : `${execVerb} phase ${phaseN}`;
   switch (situation) {
     case 'no-project':
       return [
@@ -849,7 +858,7 @@ function buildSummary(situation: Situation, s: SmartEntrySignals): string {
     case 'planning':
       return `${phaseSummary(s)} — needs a plan`;
     case 'executing':
-      return progressLine('executing', s);
+      return progressLine(isPlanned(s) ? 'planned' : 'executing', s);
     case 'verify-pending':
       return progressLine('ready to verify', s);
     case 'idle-stranded':

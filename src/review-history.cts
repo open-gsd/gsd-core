@@ -88,29 +88,31 @@ const SEVERITY_OF_PREFIX: Record<string, string> = { CR: 'critical', BL: 'critic
 /**
  * One review artifact read whole as bytes: a regular file, never a link, under the size bound. The file is opened with
  * `O_NOFOLLOW` and everything is read through that one descriptor, whose identity must be the one `lstat` saw, so a swap
- * between the check and the read is refused instead of followed.
+ * between the check and the read is refused instead of followed. Both stats use `{ bigint: true }`, because a Windows
+ * file id exceeds 2^53 and two files can share one Number (#7122).
  */
 function readBytes(file: string): { ok: true; bytes: Buffer } | Failure {
   const name = path.basename(file);
   let fd = -1;
   try {
-    const before = fs.lstatSync(file);
+    const before = fs.lstatSync(file, { bigint: true });
     if (before.isSymbolicLink()) return fail(`${name} is a symbolic link`);
     if (!before.isFile()) return fail(`${name} is not a regular file`);
     fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOCTTY ?? 0) | (fs.constants.O_NOFOLLOW ?? 0));
-    const st = fs.fstatSync(fd);
+    const st = fs.fstatSync(fd, { bigint: true });
+    const size = Number(st.size);
     if (!st.isFile()) return fail(`${name} is not a regular file`);
     if (st.dev !== before.dev || st.ino !== before.ino) return fail(`${name} changed while it was being read`);
-    if (st.size > MAX_ARTIFACT_BYTES) return fail(`${name} is larger than ${MAX_ARTIFACT_BYTES} bytes`);
+    if (size > MAX_ARTIFACT_BYTES) return fail(`${name} is larger than ${MAX_ARTIFACT_BYTES} bytes`);
     // One byte past the fstat size shows the file grew after the open.
-    const buf = Buffer.alloc(st.size + 1);
+    const buf = Buffer.alloc(size + 1);
     let off = 0;
     while (off < buf.length) {
       const n = fs.readSync(fd, buf, off, buf.length - off, off);
       if (n <= 0) break;
       off += n;
     }
-    if (off > st.size) return fail(`${name} changed while it was being read`);
+    if (off > size) return fail(`${name} changed while it was being read`);
     return { ok: true, bytes: buf.subarray(0, off) };
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ELOOP') return fail(`${name} is a symbolic link`);

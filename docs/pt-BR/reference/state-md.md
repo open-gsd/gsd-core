@@ -111,7 +111,8 @@ paused_at: null
 |---|---|
 | `discussing` | `discussing` |
 | `planning` | `planning`, `ready to plan`, `planning complete` ou `planning phase N` |
-| `executing` | `executing`, `in progress`, `ready to execute` ou `executing phase N` |
+| `planned` | `planned` ou `ready to execute` |
+| `executing` | `executing`, `in progress` ou `executing phase N` |
 | `verifying` | `verifying`, `phase complete — ready for verification` ou `verifying phase N` |
 | `completed` | `completed`, `complete`, `done`, `phase complete`, `phase N complete`, `all phases complete`, `milestone complete`, `<version> milestone complete`, `awaiting next milestone` ou `complete ✓` |
 | `paused` | `paused`, `stopped` ou `paused_at` está presente |

@@ -49,6 +49,11 @@ const MODULE_OWNED_HOOKS = new Set([
   // Validated behaviorally by tests/windsurf-hooks-bridge.test.cjs.
   'gsd-windsurf-pre-write.js',
   'gsd-windsurf-pre-command.js',
+  // Antigravity protocol adapter (#6648) — its hooks.json commands are built in
+  // src/runtime-hooks-surface.cts from GSD_ANTIGRAVITY_ADAPTER_SCRIPT, never a literal
+  // buildHookCommand(..., '<hook-name>', ...) call this source-scan matches.
+  // Validated behaviorally by tests/antigravity-hooks-json-6648.test.cjs.
+  'gsd-antigravity-adapter.js',
   // gsd-check-update-worker.js is an implementation detail of gsd-check-update.js
   // (spawned internally via child_process.spawn), never itself registered as a
   // hook entry point.

@@ -1,0 +1,13 @@
+diff --git a/worker/processor.py b/worker/processor.py
+index 7128a3c..87fc213 100644
+--- a/worker/processor.py
++++ b/worker/processor.py
+@@ -946,7 +946,7 @@ class SyncWorker:
+                     result.add_warning('tags', e)
+ 
+         # NON-CRITICAL: Add to studio collection - TOGGLE CHECK FIRST
+-        if getattr(self.config, 'sync_collection', True) and data.get('studio'):
++        if getattr(self.config, 'sync_studio', True) and getattr(self.config, 'sync_collection', True) and data.get('studio'):
+             studio = data.get('studio')
+             try:
+                 current_collections = [c.tag for c in getattr(plex_item, 'collections', [])]

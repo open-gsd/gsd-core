@@ -69,7 +69,7 @@ describe('templates registry producers (#6787)', () => {
     const producersOf = (file) => (rows.find((r) => r.file === file) || { producers: [] }).producers;
     assert.deepEqual(producersOf('NN-UAT.md'), ['execute-phase', 'verify-work']);
     assert.deepEqual(producersOf('NN-VALIDATION.md'), ['plan-phase', 'validate-phase']);
-    assert.deepEqual(producersOf('CLAUDE.md'), ['new-project', 'profile-user']);
+    assert.deepEqual(producersOf('CLAUDE.md'), ['map-codebase', 'new-project', 'profile-user']);
   });
 });
 

@@ -39,3 +39,44 @@ issue:
     estimated_context: "~80%"
   fix_hint: "Split into: 01 (schema + API), 02 (middleware + lib), 03 (UI components)"
 ```
+
+## Dimension 7b: Scope Reduction Detection
+
+```yaml
+issue:
+  dimension: scope_reduction
+  severity: blocker
+  required_property: "Locked decisions are delivered at full recorded scope"
+  description: "Plan reduces D-26 from 'calculated costs in impulses' to 'static hardcoded labels'"
+  plan: "03"
+  task: 1
+  decision: "D-26: Config exibe referências de custo calculados em impulsos"
+  plan_action: "static labels v1 — NOT wired to billing"
+  fix_hint: "Either implement D-26 fully (fetch from billingPrecosOriginaisModel) or return PHASE SPLIT RECOMMENDED"
+```
+
+## Dimension 12: Pattern Compliance
+
+**Pattern not referenced:**
+```yaml
+issue:
+  dimension: pattern_compliance
+  severity: warning
+  required_property: "Every new file names its closest PATTERNS.md analog, or cites RESEARCH.md if none exists"
+  description: "Plan 01-03 creates src/controllers/auth.ts but does not reference analog src/controllers/users.ts from PATTERNS.md"
+  file: "01-03-PLAN.md"
+  expected_analog: "src/controllers/users.ts"
+  fix_hint: "Add analog reference and pattern excerpts to plan action section"
+```
+
+**Shared pattern missing:**
+```yaml
+issue:
+  dimension: pattern_compliance
+  severity: warning
+  required_property: "Plans reusing a PATTERNS.md shared pattern reference it"
+  description: "Plan 01-02 creates a controller but does not include the shared auth middleware pattern from PATTERNS.md"
+  file: "01-02-PLAN.md"
+  shared_pattern: "Authentication"
+  fix_hint: "Add auth middleware pattern from PATTERNS.md ## Shared Patterns to plan"
+```

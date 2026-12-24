@@ -70,7 +70,7 @@ Common types: Tech stack, Timeline, Budget, Dependencies, Compatibility, Perform
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| [Choice] | [Why] | [✓ Good / ⚠️ Revisit / — Pending] |
+| [Choice] | [Why] | [✓ Good / ⚠️ Revisit / — Pending / 🔒 Locked (ADR)] |
 
 ---
 *Last updated: [date] after [trigger]*
@@ -132,6 +132,7 @@ Common types: Tech stack, Timeline, Budget, Dependencies, Compatibility, Perform
   - ✓ Good — decision proved correct
   - ⚠️ Revisit — decision may need reconsideration
   - — Pending — too early to evaluate
+  - 🔒 Locked (ADR) — fixed by an ADR; never reopen it or rewrite its outcome
 
 **Last Updated:**
 - Always note when and why the document was updated

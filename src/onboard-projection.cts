@@ -411,7 +411,7 @@ function buildOnboardProjection(ctx: ProjectContext, options: BuildOnboardProjec
     needs_fast_codebase_map: needsFastCodebaseMap,
     has_codebase_map: hasCodebaseMap,
     has_fast_codebase_map: hasFastCodebaseMap,
-    codebase_dir_exists: fs.existsSync(path.join(planningRoot(ctx), 'codebase')),
+    codebase_dir_exists: fs.existsSync(path.join(planningDir(ctx), 'codebase')),
     fast_codebase_map_files_required: FAST_CODEBASE_MAP_FILES,
     codebase_map_files_present: codebaseMapFiles,
     missing_codebase_map_files: missingCodebaseMapFiles,
@@ -431,7 +431,7 @@ function buildOnboardProjection(ctx: ProjectContext, options: BuildOnboardProjec
     requirements_path: toPosixPath(path.join(planningDir(ctx), 'REQUIREMENTS.md')),
     roadmap_path: toPosixPath(path.join(planningDir(ctx), 'ROADMAP.md')),
     state_path: toPosixPath(path.join(planningDir(ctx), 'STATE.md')),
-    codebase_dir: toPosixPath(path.join(planningRoot(ctx), 'codebase')),
+    codebase_dir: toPosixPath(path.join(planningDir(ctx), 'codebase')),
     onboarding_dir: toPosixPath(path.join(planningRoot(ctx), 'onboarding')),
   };
 }

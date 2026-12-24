@@ -1,6 +1,6 @@
 # ADR-7241: Phase resolution — one owner turns a phase reference into one phase, for every caller
 
-- **Status:** Proposed — design lock for epic [#7241](https://github.com/open-gsd/gsd-core/issues/7241). Ratified to `Accepted` when the epic's *Done when* list holds.
+- **Status:** Accepted — ratified 2026-12-23 (originally Proposed 2026-12-16)
 - **Date:** 2026-12-16
 - **Issue:** [#7241](https://github.com/open-gsd/gsd-core/issues/7241)
 - **Supersedes:** nothing.
@@ -79,7 +79,9 @@ Every existing JSON key of `find-phase` and of the `init` phase verbs keeps its 
 
 ### 5. Enforcement
 
-A drift lint, in the style of `scripts/lint-phase-id-drift.cjs` (ADR-2121), fails when code outside `src/phase-locator.cts` lists `phases/` or `milestones/*-phases` to resolve a single phase. Its baseline is zero after PR 2. Enumeration (`listMilestonePhaseDirs`, ADR-3180 §7.3) and sweeps that must see every directory (`phases clear`, milestone archival) are out of its scope. When PR 1 lands, `CONTEXT.md` gains a `SEAM.phase-resolution.owns` / `.enforced-by` claim (ADR-3626) pointing at the owner's tests.
+A drift lint, in the style of `scripts/lint-phase-id-drift.cjs` (ADR-2121), fails when code outside `src/phase-locator.cts` lists `phases/` or `milestones/*-phases` to resolve a single phase. Its baseline is zero. Enumeration (`listMilestonePhaseDirs`, ADR-3180 §7.3) and sweeps that must see every directory (`phases clear`, milestone archival) are out of its scope. When PR 1 lands, `CONTEXT.md` gains a `SEAM.phase-resolution.owns` / `.enforced-by` claim (ADR-3626) pointing at the owner's tests.
+
+Nine functions still resolved a phase from their own directory listing after PR 2. Each searches a set of directories that it chooses itself, and they differ in which of several matches they take, so they do not use `resolvePhase`. PR 3 gives the owner three lookups for them (`lookupPhaseInDir`, `lookupPhaseInMilestone`, `selectPhaseTarget`), and each function keeps its previous result. No single-phase lookup is exempt from the lint. Functions that pair every declared phase with its directory, test each directory in a sweep, or pick a phase by its status are exempt by name and kind with a reason, and an unused exemption fails. The lint reads syntax, so its header lists the shapes it cannot see, such as a listing passed to another function.
 
 ## Consequences
 
@@ -97,15 +99,26 @@ A drift lint, in the style of `scripts/lint-phase-id-drift.cjs` (ADR-2121), fail
 | ADR | This document; `CONTEXT.md` term facts. Doc-only. |
 | PR 1 | The owner and record in `src/phase-locator.cts`; every `findPhaseInternal` caller and the `init` verbs move onto it; the `init.cts` helpers are deleted; `SEAM.phase-resolution` claim; the `tests/phase-locator.test.cjs` newest-archive-wins correction. |
 | PR 2 | `cmdFindPhase` projects from the record, including `--milestone`; `/gsd-audit-milestone` and `/gsd-undo` updated; the `milestone-archive`, `audit-milestone` and `undo` stale tests corrected. |
-| PR 3 | The drift lint at a zero baseline; this ADR ratified to `Accepted`. |
+| PR 3 | The nine remaining single-phase lookups move behind the owner; the drift lint at a zero baseline; this ADR ratified to `Accepted`. |
 
 **Done when** (ratifies this ADR):
-- [ ] `findPhaseInternal`, `cmdFindPhase` and the `init` phase verbs return the same directory for the same reference, proven by a parity test.
-- [ ] Each §2 rule has a behaviour test through the owner's interface.
-- [ ] `find-phase --milestone` resolves all three #6978 cases.
-- [ ] `/gsd-audit-milestone` has no "cannot scope by version" stop.
-- [ ] The drift lint runs in `lint:ci` at a zero baseline.
-- [ ] `init.cts` no longer defines `guardedFindPhase`, `guardedGetRoadmapPhase`, `applyRoadmapFallback` or `resolvePhaseDisplayName`.
+- [x] `findPhaseInternal`, `cmdFindPhase` and the `init` phase verbs return the same directory for the same reference, proven by a parity test.
+- [x] Each §2 rule has a behaviour test through the owner's interface.
+- [x] `find-phase --milestone` resolves all three #6978 cases.
+- [x] `/gsd-audit-milestone` has no "cannot scope by version" stop.
+- [x] The drift lint runs in `lint:ci` at a zero baseline.
+- [x] `init.cts` no longer defines `guardedFindPhase`, `guardedGetRoadmapPhase`, `applyRoadmapFallback` or `resolvePhaseDisplayName`.
+
+## Ratification (2026-12-23)
+
+| Condition | Evidence |
+|---|---|
+| Same directory from every resolver | `tests/phase-resolution-parity.test.cjs`, "ADR-7241 command parity" |
+| Each §2 rule tested through the owner | `tests/phase-locator.resolution.test.cjs`, whose suites name rules 1 to 6 |
+| The #6978 cases | `tests/find-phase-milestone-scope.test.cjs` |
+| No "cannot scope by version" stop | #7204 removed exits 4 and 5 from `/gsd-audit-milestone`. Exit 3 stays: it stops on a number that is ambiguous inside the audited milestone. |
+| The drift lint | `scripts/lint-phase-resolution-drift.cjs` in `lint:ci`; `tests/lint-phase-resolution-drift.test.cjs` asserts that the repository has no violation |
+| The `init.cts` helpers | None of the four is defined under `src/` |
 
 ## Alternatives considered
 

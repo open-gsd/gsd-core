@@ -280,12 +280,18 @@ const CLAUDE_INSTRUCTIONS: Record<string, Record<string, string>> = {
 function buildClaudeMdFallbacks(runtime: unknown): Record<string, string> {
   return {
     project: `Project not yet initialized. Run ${String(formatGsdSlash('new-project', runtime))} to set up.`,
-    stack: 'Technology stack not yet documented. Will populate after codebase mapping or first phase.',
-    conventions: 'Conventions not yet established. Will populate as patterns emerge during development.',
+    stack: 'Technology stack not yet documented.',
+    conventions: 'Conventions not yet established.',
     architecture: 'Architecture not yet mapped. Follow existing patterns found in the codebase.',
     skills: 'No project skills found. Add skills to any of: `.claude/skills/`, `.agents/skills/`, `.cursor/skills/`, `.github/skills/`, or `.codex/skills/` with a `SKILL.md` index file.',
   };
 }
+
+// #7107: fallback texts written by earlier versions; `--auto` still treats them as unedited.
+const LEGACY_FALLBACKS: Record<string, string> = {
+  stack: 'Technology stack not yet documented. Will populate after codebase mapping or first phase.',
+  conventions: 'Conventions not yet established. Will populate as patterns emerge during development.',
+};
 
 // Directories where project skills may live (checked in order)
 const SKILL_SEARCH_DIRS = ['.claude/skills', '.agents/skills', '.cursor/skills', '.github/skills', '.codex/skills'];
@@ -1392,6 +1398,7 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
           const references = fallbackText === undefined || `${heading}\n\n${fallbackText}` === expectedBody
             ? [expectedBody]
             : [expectedBody, `${heading}\n\n${fallbackText}`];
+          if (LEGACY_FALLBACKS[name]) references.push(`${heading}\n\n${LEGACY_FALLBACKS[name]}`);
           const disposition = classifyAutoSection(
             fileContent, existingContent, outputPath, name, references, `<!-- GSD:${name}-start source:${gen.source} -->`, writePrior,
           );

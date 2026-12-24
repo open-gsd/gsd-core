@@ -293,7 +293,7 @@ run the default required matrix:
 - Windows / Node 24 scoped Windows/path/shell tests
 - Ubuntu / Node 24 coverage
 
-PRs that touch workflow, package, test-runner, install, release, or Windows
+PRs that touch ruleset, package, test-runner, install, release, or Windows
 sensitive surfaces also run install/slow on the primary Ubuntu lane and the full
 parity matrix:
 
@@ -302,24 +302,39 @@ parity matrix:
 
 ### Canonical code-paths list
 
-The `changes` job treats these paths as code-touching:
+The `changes` job treats these paths as product code (`code_changed` and
+`product_changed` are both true):
 
 ```
 bin/**
+src/**
 gsd-core/**
 agents/**
 commands/**
 hooks/**
+skills/**
 tests/**
 scripts/**
+eslint-rules/**
 package.json
 package-lock.json
 tsconfig*.json
-.github/workflows/**
 .github/rulesets/**
 ```
 
-This list should stay aligned with changeset/docs policy where those gates care
+The one exception is the data log `tests/ci-timeout-budget-history.jsonl`, which
+counts as neither.
+
+CI YAML outside `.github/rulesets/` is a separate class: `code_changed` is true
+but `product_changed` is false, so a PR that changes only these files runs the
+workflow-lint and workflow-contract tests and not the matrix:
+
+```
+.github/**/*.yml
+.github/**/*.yaml
+```
+
+The product list should stay aligned with changeset/docs policy where those gates care
 about the same user-facing surfaces.
 
 ### Adding a new code path
@@ -330,8 +345,8 @@ When adding a directory or file that should trigger real tests:
 2. Add targeted tests for that surface in the same classifier.
 3. If it requires macOS/extra-Windows coverage, mark the classifier rule
    `fullMatrix: true`.
-4. Add the same glob to `changeset-required.yml` if changesets should be required
-   for that path
+4. Add the path to `USER_FACING_PREFIXES` in `scripts/changeset/lint.cjs` if
+   changesets should be required for it
 
 The old `test-skip.yml` inverse-path workflow was removed. Do not add required
 checks for individual matrix jobs; require the aggregate `Required tests` context

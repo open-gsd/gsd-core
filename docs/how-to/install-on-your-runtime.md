@@ -448,6 +448,8 @@ npx @opengsd/gsd-core@latest --antigravity --global
 
 The installer auto-detects the Antigravity config directory (`~/.gemini/antigravity`, `~/.gemini/antigravity-ide`, or `~/.gemini/antigravity-cli`). Uses Gemini-compatible settings policy. Global skills and agents install under `~/.gemini/config/skills/` and `~/.gemini/config/agents/` — the directories Antigravity scans for machine-local discovery (#3738); the config directory above holds settings and GSD's runtime files.
 
+Hooks are registered in Antigravity's native `hooks.json`: `~/.gemini/config/hooks.json` for a global install, `.agents/hooks.json` in the project for a local one. GSD owns only its `gsd-*` entries there. Antigravity never loads `settings.json` `hooks`, so reinstalling removes the GSD entries an earlier version wrote there. On Windows the commands run `node` from your `PATH`, and the `.sh` hooks are registered only when Git Bash is found. Antigravity documents no message field for `PostToolUse`, so GSD's post-tool advisories do not reach the agent.
+
 **Override the install directory:**
 
 ```bash

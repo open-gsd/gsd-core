@@ -280,6 +280,9 @@ Exit workflow (skip auto loop).
 <step name="auto_iteration_loop">
 Only runs if AUTO_MODE is true. If AUTO_MODE is false, skip this step entirely.
 
+First read and execute `gsd-core/workflows/code-review/steps/reviewer-rules.md`: it sets
+`REVIEWER_CONTRIBUTIONS`, which every re-review prompt below ends with when it is not empty (#6915).
+
 ```bash
 if [ "$AUTO_MODE" = "true" ]; then
   # Iteration semantics: the initial fix pass (step 5) is iteration 1.
@@ -362,7 +365,9 @@ ${FILES_CONFIG}
 
 Re-review the phase at ${REVIEW_DEPTH} depth. Write findings to ${REVIEW_PATH}.
 Do NOT commit the output — the orchestrator handles that.
-${AGENT_SKILLS_REVIEWER}")
+${AGENT_SKILLS_REVIEWER}${REVIEWER_CONTRIBUTIONS:+
+
+${REVIEWER_CONTRIBUTIONS}}")
     # ORCHESTRATOR RULE — CODEX RUNTIME: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result before proceeding.
     
     # Check new REVIEW.md status
@@ -529,14 +534,10 @@ This commit happens ONCE at the end of the workflow, after all iterations (if --
 
 This is the step's second and final call site, and without it REQ-REVIEW-10 is unreachable in every
 shipped path. `execute-phase.md`'s `code_review_gate` runs the same step immediately after review,
-where `<NN>-REVIEW-FIX.md` cannot yet exist — the gate invokes review with neither `--fix` nor
-`--auto` — so every row it writes is `open` by construction. The reconciliation logic that turns
-those rows into `fixed` / `skipped` is reachable only once a fix report is on disk, which is here.
-Wired anywhere earlier and it reads a report that has not been written; wired into `code-review.md`
-instead, it is unreachable — that workflow delegates through `code-review/steps/dispatch-fix.md`,
-which exits the workflow after invoking this one, so there is no point in it that is after
-REVIEW-FIX.md exists. Placing it here also covers a direct invocation of this workflow, which a
-wiring in `code-review.md` would miss.
+where `<NN>-REVIEW-FIX.md` cannot yet exist, so every row it writes is `open` by construction. Rows
+turn `fixed` / `skipped` only once a fix report is on disk, which is here. `code-review.md` has no
+such point: it delegates through `code-review/steps/dispatch-fix.md`, which exits after invoking this
+workflow. Placing it here also covers a direct invocation of this workflow.
 
 Placed AFTER `commit_fix_report` deliberately: the fix report must be on disk and committed before
 the ledger claims anything about it, and the step's own reconciliation reads

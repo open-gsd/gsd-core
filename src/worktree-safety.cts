@@ -1032,6 +1032,14 @@ const WAVE_CLEANUP_WARNING = Object.freeze({
    * not routine. Advisory, never a gate: the entry still merged.
    */
   ACCEPTED_ABSENT_WORKTREE: 'accepted_absent_worktree',
+  /**
+   * #6512 (ADR-5812 decision 8): an entry was merged although its folder still
+   * existed without a `.git` entry (a half-removed worktree). Identity came from
+   * git's registration alone, no git command ran inside the folder, and the
+   * folder was removed only after the ADR-5812 content checks passed. `detail`
+   * is git's `prunable` reason. Advisory, never a gate: the entry still merged.
+   */
+  ACCEPTED_HALF_REMOVED_WORKTREE: 'accepted_half_removed_worktree',
 });
 
 interface WaveCleanupWarning {
@@ -1042,7 +1050,8 @@ interface WaveCleanupWarning {
   /**
    * #4415: git's own words for why it considers the registration stale — the
    * text of the porcelain `prunable` line. Present only on
-   * ACCEPTED_ABSENT_WORKTREE, and null when git marked the entry prunable with
+   * ACCEPTED_ABSENT_WORKTREE and ACCEPTED_HALF_REMOVED_WORKTREE (#6512), and
+   * null when git marked the entry prunable with
    * no reason (it emits the marker bare in some versions).
    */
   detail?: string | null;
@@ -1547,6 +1556,37 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     allWarnings.push(warning);
   };
 
+  // #6512 (ADR-5812 decision 8): a third state besides present and absent. The folder
+  // exists as a real directory with no `.git` entry, so `git -C <folder>` walks up and
+  // reads the ENCLOSING repository (usually the main checkout) instead of failing.
+  // `lacksGitEntry` is asked before every in-folder git read; `halfRemoved` additionally
+  // needs git's pre-prune registration to bind the path to the entry's branch.
+  const lstatSafeWave = deps.lstatSafe || defaultLstatSafe;
+  const lacksGitEntry = (worktreePath: string): boolean => {
+    const resolved = resolveAgainstRepoRoot(worktreePath);
+    return lstatSafeWave(resolved) !== null && dotGitConfirmedAbsent(path.join(resolved, '.git'), lstatSafeWave);
+  };
+  const halfRemoved = (worktreePath: string, branch: string): boolean => {
+    const resolved = resolveAgainstRepoRoot(worktreePath);
+    const stat = lstatSafeWave(resolved);
+    if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) return false;
+    if (!dotGitConfirmedAbsent(path.join(resolved, '.git'), lstatSafeWave)) return false;
+    const registered = registeredFor(worktreePath);
+    if (!registered || registered.branch !== branch) return false;
+    lastAcceptedPrunableReason = registered.prunable;
+    return true;
+  };
+  const noteAcceptedHalfRemoved = (result: WaveCleanupEntryResult, entry: CleanupManifestEntry): void => {
+    const warning: WaveCleanupWarning = {
+      code: WAVE_CLEANUP_WARNING.ACCEPTED_HALF_REMOVED_WORKTREE,
+      branch: entry.branch,
+      path: entry.worktree_path,
+      detail: lastAcceptedPrunableReason === 'prunable' ? null : lastAcceptedPrunableReason,
+    };
+    result.warnings.push(warning);
+    allWarnings.push(warning);
+  };
+
   // #2852: every per-entry failure site marks the SAME shape — status='blocked',
   // a reason code, the captured stderr, push to results, flip the overall `ok`
   // flag — and then either `continue` (isolate, the default) or, for the one
@@ -1559,6 +1599,27 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     results.push(result);
     ok = false;
   }
+
+  // #6512 (ADR-5812 decision 8): teardown of a half-removed worktree after its branch
+  // merged. False means the entry was blocked here (folder and branch kept).
+  const teardownHalfRemoved = (result: WaveCleanupEntryResult, entry: CleanupManifestEntry): boolean => {
+    const removal = removeHalfRemovedWorktree(plan.repoRoot, entry.worktree_path, entry.branch, deps);
+    if (!removal.ok) {
+      blockEntry(result, removal.reason, removal.stderr);
+      return false;
+    }
+    if (!confirmedGone(entry.worktree_path)) {
+      blockEntry(result, 'worktree_remove_failed', `worktree ${entry.worktree_path} still exists after its removal; refusing to prune or delete its branch`);
+      return false;
+    }
+    const prune = execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
+    if (!gitResultOk(prune)) {
+      blockEntry(result, 'worktree_remove_failed', prune?.stderr || '');
+      return false;
+    }
+    noteAcceptedHalfRemoved(result, entry);
+    return true;
+  };
 
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
@@ -1584,8 +1645,25 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     // worktree on the wrong branch blocks, unchanged), and only a FAILED read
     // asks git and the filesystem why.
     let worktreeAbsent = false;
-    const branchCheck = execGit(['-C', entry.worktree_path, 'rev-parse', '--abbrev-ref', 'HEAD'], { cwd: plan.repoRoot });
-    if (!gitResultOk(branchCheck)) {
+    // #6512 (ADR-5812 decision 8): a folder without a `.git` entry is never read with
+    // `git -C` (it would answer for the enclosing repository). Half-removed and
+    // registered to this branch: identity comes from the registration alone. Anything
+    // else is the unchanged mismatch block.
+    let worktreeHalfRemoved = false;
+    const noGitEntry = lacksGitEntry(entry.worktree_path);
+    if (noGitEntry) {
+      if (!halfRemoved(entry.worktree_path, entry.branch)) {
+        blockEntry(result, 'branch_mismatch', '');
+        continue; // #2852: isolate
+      }
+      worktreeHalfRemoved = true;
+    }
+    const branchCheck = noGitEntry
+      ? undefined
+      : execGit(['-C', entry.worktree_path, 'rev-parse', '--abbrev-ref', 'HEAD'], { cwd: plan.repoRoot });
+    if (worktreeHalfRemoved) {
+      // Identified above; no in-folder read ran.
+    } else if (!gitResultOk(branchCheck)) {
       // The in-worktree read failed. Ask git WHY, instead of asking the
       // filesystem WHETHER: identity is still on record in the porcelain output,
       // so the #3677 swap control keeps its teeth here rather than degrading to
@@ -1606,7 +1684,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       }
       worktreeAbsent = true;
       noteAcceptedAbsent(result, entry);
-    } else if (branchCheck.stdout.trim() !== entry.branch) {
+    } else if (branchCheck?.stdout.trim() !== entry.branch) {
       blockEntry(result, 'branch_mismatch', branchCheck?.stderr || '');
       continue; // #2852: isolate
     }
@@ -1700,7 +1778,16 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     // What is claimed is only the narrow thing true either way — a missing
     // source cannot be read, so skipping the read loses nothing that still
     // exists. (Codex review round 1.)
-    if (!worktreeAbsent) {
+    // #6512: the `.git` entry may have been removed after the branch read above (the
+    // harness runs while the gauntlet does). Ask again before the in-folder reads below.
+    if (!worktreeAbsent && !worktreeHalfRemoved && lacksGitEntry(entry.worktree_path)) {
+      if (!halfRemoved(entry.worktree_path, entry.branch)) {
+        blockEntry(result, 'worktree_dirty', `worktree ${entry.worktree_path} lost its .git entry and is not registered to ${entry.branch}; refusing to read it`);
+        continue; // #2852: isolate
+      }
+      worktreeHalfRemoved = true;
+    }
+    if (!worktreeAbsent && !worktreeHalfRemoved) {
       // Safety net: rescue uncommitted SUMMARY.md artifacts before the dirty check.
       // The executor leaves <quick_id>-SUMMARY.md uncommitted by contract — the
       // orchestrator commits it.  Mirrors quick.md shell fallback (#2296, #2070, #2838, #3804).
@@ -1860,7 +1947,12 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       continue; // #2852: isolate — repoRoot is not (or no longer) mid-merge
     }
 
-    if (worktreeAbsent) {
+    if (worktreeHalfRemoved) {
+      // #6512: never `worktree remove` (it refuses a folder with no `.git` entry); the
+      // content checks, the guarded removal, the prune and the warning all live in the
+      // shared teardown.
+      if (!teardownHalfRemoved(result, entry)) continue; // #2852: isolate — the merge already landed
+    } else if (worktreeAbsent) {
       // #4415 (Codex review round 2): this entry was accepted WITHOUT the rescue
       // and dirty checks, on the evidence that it had no checkout. Never issue
       // `worktree remove --force` for it. If a registered checkout has since
@@ -1913,25 +2005,32 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         // Asked of git, so a `remove` that failed for any reason OTHER than the
         // path being gone — a lock this did not clear, a permissions error — still
         // blocks instead of being tidied away by a prune.
-        if (!absentAndIdentified(entry.worktree_path, entry.branch)) {
-          blockEntry(result, 'worktree_remove_failed', remove?.stderr || '');
-          // #2852: isolate — the merge already landed on repoRoot; only this entry's
-          // worktree/branch teardown is affected.
-          continue;
+        if (halfRemoved(entry.worktree_path, entry.branch)) {
+          // #6512: `remove` refuses a folder whose `.git` entry is gone ("validation
+          // failed"), and it went missing after the checks above. Same teardown as an
+          // entry identified as half-removed up front.
+          if (!teardownHalfRemoved(result, entry)) continue; // #2852: isolate
+        } else {
+          if (!absentAndIdentified(entry.worktree_path, entry.branch)) {
+            blockEntry(result, 'worktree_remove_failed', remove?.stderr || '');
+            // #2852: isolate — the merge already landed on repoRoot; only this entry's
+            // worktree/branch teardown is affected.
+            continue;
+          }
+          // NB: `git worktree prune` is repository-wide maintenance, not an
+          // entry-scoped operation — it clears every stale admin entry, not only this
+          // one. NOT harmless, and an earlier version of this comment was wrong to
+          // say so (Codex review round 4): because identity now comes from the
+          // registration, a prune here destroys the evidence later entries in the same
+          // wave need. That is why the identity read is a snapshot taken before the
+          // loop; see `worktreeListSnapshot`.
+          const prune = execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
+          if (!gitResultOk(prune)) {
+            blockEntry(result, 'worktree_remove_failed', prune?.stderr || '');
+            continue; // #2852: isolate
+          }
         }
-        // NB: `git worktree prune` is repository-wide maintenance, not an
-        // entry-scoped operation — it clears every stale admin entry, not only this
-        // one. NOT harmless, and an earlier version of this comment was wrong to
-        // say so (Codex review round 4): because identity now comes from the
-        // registration, a prune here destroys the evidence later entries in the same
-        // wave need. That is why the identity read is a snapshot taken before the
-        // loop; see `worktreeListSnapshot`.
-        const prune = execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
-        if (!gitResultOk(prune)) {
-          blockEntry(result, 'worktree_remove_failed', prune?.stderr || '');
-          continue; // #2852: isolate
-        }
-    }
+      }
     }
 
     const branchDelete = execGit(['branch', '-D', entry.branch], { cwd: plan.repoRoot });
@@ -3206,11 +3305,23 @@ type WorkVerdict = 'clean' | 'work' | 'unverified';
  * untracked file that is not ignored, no untracked `.gitignore` at any depth (one holding `*` would hide everything,
  * itself included), and no content at a submodule path. This is the test `git worktree remove` applies without
  * `--force`. If git cannot compare against any branch the answer is `unverified`.
+ *
+ * #6512: a caller that must name what it found passes `held`; every path is added and every category is then collected
+ * instead of stopping at the first (the caller bounds what it prints). The verdict is the same either way.
+ * `ignoreDeleted` (wave cleanup only): a tracked file deleted in the folder is not work, since the folder merely lacks
+ * it and removing the folder loses nothing.
  */
-function residueHoldsWork(execGit: ExecGitFn, readDirSafe: (dir: string) => string[] | null, topLevel: string, dir: string, tips: string[], gitignores: string[], topNames: string[]): WorkVerdict {
+function residueHoldsWork(execGit: ExecGitFn, readDirSafe: (dir: string) => string[] | null, topLevel: string, dir: string, tips: string[], gitignores: string[], topNames: string[], held?: Set<string>, ignoreDeleted = false): WorkVerdict {
   let compared = false;
   for (const tip of tips) {
     const verdict = withThrowawayIndex((index): WorkVerdict => {
+      let found = false;
+      const note = (paths: string[]): void => {
+        found = true;
+        for (const p of paths) if (p !== '' && held !== undefined) held.add(p);
+      };
+      // Without `held` the first finding ends the check, as before; `found` is then never true at a later failure.
+      const unverified = (): WorkVerdict => (found ? 'work' : 'unverified');
       // No fsmonitor and no hook: `read-tree` and `update-index` write the index, which fires `post-index-change`,
       // and the throwaway directory holds no hook. (A filter the repo itself configures still runs, as for `git status`.)
       const run = (args: string[]): GitResult => execGit(
@@ -3221,19 +3332,25 @@ function residueHoldsWork(execGit: ExecGitFn, readDirSafe: (dir: string) => stri
       // `--refresh` exits 1 when a file differs from the index: that is the answer `diff-files` gives next, not a failure.
       const refreshed = run(['update-index', '-q', '--refresh']);
       if (refreshed.exitCode !== 0 && refreshed.exitCode !== 1) return 'unverified';
-      const modified = run(['diff-files', '--name-only', '-z']);
+      const modified = run(['diff-files', '--name-only', ...(ignoreDeleted ? ['--diff-filter=d'] : []), '-z']);
       if (!gitResultOk(modified)) return 'unverified';
-      if (modified.stdout !== '') return 'work';
+      if (modified.stdout !== '') {
+        if (held === undefined) return 'work';
+        note(modified.stdout.split('\0'));
+      }
       const untracked = run(['ls-files', '--others', '--exclude-standard', '-z']);
-      if (!gitResultOk(untracked)) return 'unverified';
-      if (untracked.stdout !== '') return 'work';
+      if (!gitResultOk(untracked)) return unverified();
+      if (untracked.stdout !== '') {
+        if (held === undefined) return 'work';
+        note(untracked.stdout.split('\0'));
+      }
       // The staged listing, a hundred top-level names at a time: one listing of a repository with many tracked paths
       // overflows the output buffer of a single git call, and the answer would be `unverified` for every candidate.
       const tracked = new Set<string>();
       const gitlinks: string[] = [];
       for (let from = 0; from < topNames.length; from += 100) {
         const staged = run(['ls-files', '-s', '-z', '--', ...topNames.slice(from, from + 100).map((n) => `:(literal)${n}`)]);
-        if (!gitResultOk(staged)) return 'unverified';
+        if (!gitResultOk(staged)) return unverified();
         for (const record of staged.stdout.split('\0')) {
           const tab = record.indexOf('\t');
           if (tab === -1) continue;
@@ -3242,12 +3359,19 @@ function residueHoldsWork(execGit: ExecGitFn, readDirSafe: (dir: string) => stri
           if (record.startsWith('160000')) gitlinks.push(rel);
         }
       }
-      for (const ignoreFile of gitignores) if (!tracked.has(ignoreFile)) return 'work';
+      for (const ignoreFile of gitignores) {
+        if (tracked.has(ignoreFile)) continue;
+        if (held === undefined) return 'work';
+        note([ignoreFile]);
+      }
       for (const link of gitlinks) {
         const inside = readDirSafe(path.join(dir, link));
-        if (inside !== null && inside.length > 0) return 'work';
+        if (inside !== null && inside.length > 0) {
+          if (held === undefined) return 'work';
+          note([link]);
+        }
       }
-      return 'clean';
+      return found ? 'work' : 'clean';
     }, 'unverified');
     if (verdict === 'clean') return 'clean';
     if (verdict === 'work') compared = true;
@@ -3280,7 +3404,7 @@ function isHarnessCopy(topLevel: string, dir: string, realDir: string, rel: stri
  * harness did not create. Listed with `git ls-files --others --ignored` against an empty throwaway index, so every
  * ignored match is seen, including files inside a wholly ignored directory such as `node_modules/`.
  */
-function residueHoldsUserData(execGit: ExecGitFn, topLevel: string, dir: string): 'none' | 'present' | 'unverified' {
+function residueHoldsUserData(execGit: ExecGitFn, topLevel: string, dir: string, held?: Set<string>): 'none' | 'present' | 'unverified' {
   return withThrowawayIndex((index): 'none' | 'present' | 'unverified' => {
     const listed = execGit(
       ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${path.dirname(index)}`, '--work-tree', dir, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...RESIDUE_USER_DATA_PATHSPECS],
@@ -3288,10 +3412,15 @@ function residueHoldsUserData(execGit: ExecGitFn, topLevel: string, dir: string)
     );
     if (!gitResultOk(listed)) return 'unverified';
     const realDir = canonicalPath(dir);
+    // #6512: with `held` every offending path is collected, not just the first.
+    let present = false;
     for (const rel of listed.stdout.split('\0')) {
-      if (rel !== '' && !isHarnessCopy(topLevel, dir, realDir, rel)) return 'present';
+      if (rel === '' || isHarnessCopy(topLevel, dir, realDir, rel)) continue;
+      if (held === undefined) return 'present';
+      present = true;
+      held.add(rel);
     }
-    return 'none';
+    return present ? 'present' : 'none';
   }, 'unverified');
 }
 
@@ -3302,18 +3431,46 @@ function residueHoldsUserData(execGit: ExecGitFn, topLevel: string, dir: string)
  * reserved path, since that is where the files are.
  */
 function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, expectedExact: ExactIdentity | null, stranded: boolean, deps: WorktreeDeps, results: ReapResult[]): void {
+  const outcome = reapDirectory(
+    { dirs: [sweep.claudeDir, sweep.root], root: sweep.root, rootIdent: sweep.rootIdent, rootExact: sweep.rootExact },
+    dir, expected, expectedExact, stranded, deps,
+  );
+  if (outcome.kind === 'skipped') results.push({ path: outcome.at, status: 'skipped', reason: outcome.reason });
+  else if (outcome.kind === 'reaped') results.push({ path: dir, status: 'reaped', reason: 'unregistered_residue', contents: outcome.contents });
+}
+
+/**
+ * #6512 (ADR-5812 decision 8): the directory a removed folder sits directly in, and what that directory must still
+ * match. The residue sweep passes `.claude` and `.claude/worktrees`; wave cleanup passes the folder's own parent.
+ */
+interface ReapParent {
+  /** Directories that must still be real (not linked) directories, outermost first; the last is `root`. */
+  dirs: string[];
+  root: string;
+  rootIdent: { dev: number; ino: number; birthtimeMs: number };
+  rootExact: ExactIdentity | null;
+}
+
+/** What the D5 protocol did: removed the folder, kept it with a reason, or found it already taken by someone else. */
+type ReapOutcome =
+  | { kind: 'reaped'; contents: string[] }
+  | { kind: 'skipped'; at: string; reason: string }
+  | { kind: 'gone' };
+
+/** The ONE D5 removal protocol, shared by the residue sweep and wave cleanup so the two cannot drift. */
+function reapDirectory(sweep: ReapParent, dir: string, expected: fs.Stats, expectedExact: ExactIdentity | null, stranded: boolean, deps: WorktreeDeps): ReapOutcome {
   const lstatSafe = deps.lstatSafe || defaultLstatSafe;
   const renameDir = deps.renameDir || renameWithRetry;
   const removeDir = deps.removeDir || defaultRemoveDir;
   const identitySafe = deps.identitySafe || defaultIdentitySafe;
-  const skip = (at: string, reason: string): void => { results.push({ path: at, status: 'skipped', reason }); };
+  const skip = (at: string, reason: string): ReapOutcome => ({ kind: 'skipped', at, reason });
 
   const rootStillSafe = (): boolean => {
-    const claudeStat = lstatSafe(sweep.claudeDir);
-    const rootStat = lstatSafe(sweep.root);
-    return claudeStat !== null && claudeStat.isDirectory() && !claudeStat.isSymbolicLink()
-      && rootStat !== null && rootStat.isDirectory() && !rootStat.isSymbolicLink()
-      && canonicalPath(sweep.root) === sweep.root;
+    for (const guarded of sweep.dirs) {
+      const guardedStat = lstatSafe(guarded);
+      if (guardedStat === null || !guardedStat.isDirectory() || guardedStat.isSymbolicLink()) return false;
+    }
+    return canonicalPath(sweep.root) === sweep.root;
   };
   const isDirectChild = (p: string): boolean => path.dirname(canonicalPath(p)) === sweep.root;
   // An inode of 0 is "unknown" (some network and FAT volumes): then the birth time has to match as well.
@@ -3336,8 +3493,7 @@ function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, exp
   if (!rootStillSafe() || rootNow === null || !sameIdentity(rootNow, sweep.rootIdent) || !sameExact(sweep.root, sweep.rootExact)
     || stat === null || stat.isSymbolicLink() || !stat.isDirectory() || !sameIdentity(stat, expected) || !sameExact(dir, expectedExact)
     || lstatSafe(path.join(dir, '.git')) !== null || !isDirectChild(dir)) {
-    skip(dir, 'residue_unreadable');
-    return;
+    return skip(dir, 'residue_unreadable');
   }
 
   let target = dir;
@@ -3350,15 +3506,13 @@ function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, exp
       // The candidate is gone and the root is the same directory (device and inode): a concurrent sweep took it,
       // and reports it, so this sweep reports no row. A root that was moved or recreated gets the failure row.
       const parent = lstatSafe(sweep.root);
-      if (lstatSafe(dir) === null && parent !== null && sameIdentity(parent, sweep.rootIdent) && sameExact(sweep.root, sweep.rootExact)) return;
-      skip(dir, 'residue_remove_failed');
-      return;
+      if (lstatSafe(dir) === null && parent !== null && sameIdentity(parent, sweep.rootIdent) && sameExact(sweep.root, sweep.rootExact)) return { kind: 'gone' };
+      return skip(dir, 'residue_remove_failed');
     }
     // 3. It must have landed where expected, as a real directory; otherwise put it back.
     const landed = lstatSafe(reserved);
     if (landed === null || landed.isSymbolicLink() || !landed.isDirectory() || !isDirectChild(reserved) || !sameIdentity(landed, expected) || !sameExact(reserved, expectedExact)) {
-      try { renameDir(reserved, dir); skip(dir, 'residue_unreadable'); } catch { skip(reserved, 'residue_unreadable'); }
-      return;
+      try { renameDir(reserved, dir); return skip(dir, 'residue_unreadable'); } catch { return skip(reserved, 'residue_unreadable'); }
     }
     target = reserved;
   }
@@ -3370,11 +3524,10 @@ function removeResidue(sweep: ResidueSweep, dir: string, expected: fs.Stats, exp
   try {
     removeDir(target);
   } catch {
-    if (target === dir) { skip(dir, 'residue_remove_incomplete'); return; }
-    try { renameDir(target, dir); skip(dir, 'residue_remove_incomplete'); } catch { skip(target, 'residue_remove_incomplete'); }
-    return;
+    if (target === dir) return skip(dir, 'residue_remove_incomplete');
+    try { renameDir(target, dir); return skip(dir, 'residue_remove_incomplete'); } catch { return skip(target, 'residue_remove_incomplete'); }
   }
-  results.push({ path: dir, status: 'reaped', reason: 'unregistered_residue', contents });
+  return { kind: 'reaped', contents };
 }
 
 /** The sweep itself: every direct child of the root is either not a candidate, kept with a row, or removed. */
@@ -3448,6 +3601,90 @@ function findUnregisteredResidue(sweep: ResidueSweep, repoRoot: string, deps: Wo
 
     removeResidue(sweep, dir, stat, exact, stranded, deps, results);
   }
+}
+
+type HalfRemovedRemoval = { ok: true } | { ok: false; reason: string; stderr: string };
+
+/**
+ * #6512 (ADR-5812 decision 8): remove the folder of a half-removed worktree (no `.git` entry, still registered) after
+ * its branch merged. The folder is compared against the merged branch's tip with the decision 2, 3 and 4 checks (the
+ * age guard is dropped: the executor has returned and the merge was just verified), then removed by the decision 5
+ * protocol with the folder's own parent as the root. Anything held, or not verifiable, keeps the folder and names why.
+ */
+function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branch: string, deps: WorktreeDeps): HalfRemovedRemoval {
+  const execGit = deps.execGit || execGitDefault;
+  const lstatSafe = deps.lstatSafe || defaultLstatSafe;
+  const identitySafe = deps.identitySafe || defaultIdentitySafe;
+  const walkLimit = deps.residueWalkLimit ?? RESIDUE_WALK_LIMIT;
+  const readDirSafe = deps.readDirSafe || ((d: string): string[] | null => readDirBounded(d, walkLimit + 1));
+  const unverified = (what: string): HalfRemovedRemoval => ({ ok: false, reason: 'worktree_has_work', stderr: `worktree ${worktreePath} kept: ${what} could not be verified` });
+  // At most RESIDUE_CONTENTS_LIMIT paths are named; the rest are counted.
+  const holds = (what: string, paths: string[]): HalfRemovedRemoval => {
+    const named = paths.slice(0, RESIDUE_CONTENTS_LIMIT).map(neutralizeName).join(', ');
+    const more = paths.length > RESIDUE_CONTENTS_LIMIT ? `, +${paths.length - RESIDUE_CONTENTS_LIMIT} more` : '';
+    return {
+      ok: false,
+      reason: 'worktree_has_work',
+      stderr: `worktree ${worktreePath} kept: ${what}${paths.length > 0 ? `: ${named}${more}` : ''}`,
+    };
+  };
+
+  const top = canonicalPath(repoRoot);
+  const resolved = path.resolve(repoRoot, worktreePath);
+  // The parent chain is checked as written, below the repository root, before it is canonicalised: the residue sweep
+  // refuses a linked `.claude` or `.claude/worktrees`, and this path must not follow one either.
+  const linkedAt = firstNonDirectoryBelow(repoRoot, path.dirname(resolved), lstatSafe);
+  if (linkedAt !== null) {
+    return { ok: false, reason: 'worktree_remove_failed', stderr: `worktree ${worktreePath} kept: ${neutralizeName(linkedAt)} is not a real directory` };
+  }
+  const parentDir = canonicalPath(path.dirname(resolved));
+  const dir = path.join(parentDir, path.basename(resolved));
+  // The exact identity is read before the Number-typed stat, as the sweep does.
+  const exact = identitySafe(dir);
+  const stat = lstatSafe(dir);
+  if (stat === null || stat.isSymbolicLink() || !stat.isDirectory() || !dotGitConfirmedAbsent(path.join(dir, '.git'), lstatSafe)) return unverified('its folder state');
+
+  const tip = execGit(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: top });
+  if (!gitResultOk(tip) || tip.stdout.trim() === '') return unverified(`branch ${branch}`);
+
+  // D3 disqualifiers, except the age guard.
+  const rel = path.relative(top, dir);
+  if (rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+    const tracked = execGit(['ls-files', '-z', '--', `:(icase,literal)${rel.split(path.sep).join('/')}`], { cwd: top });
+    if (!gitResultOk(tracked)) return unverified('whether the main checkout tracks it');
+    if (tracked.stdout !== '') return holds('the main checkout tracks files at its path', []);
+  }
+  const realDir = canonicalPath(dir);
+  if (isContainedIn(canonicalPath(deps.cwd ?? process.cwd()), realDir) || isContainedIn(top, realDir)) return holds('it holds the working directory or the repository root', []);
+  const walk = walkResidue(dir, stat, deps);
+  if (walk.nestedRepo) return holds('it contains a repository', []);
+  if (walk.overLimit || walk.unreadable || walk.ageUnknown) return unverified('its contents');
+  const topNames = readDirSafe(dir);
+  if (topNames === null) return unverified('its contents');
+
+  // D2: nothing git lacks, against the merged branch's tip.
+  const work = new Set<string>();
+  const workVerdict = residueHoldsWork(execGit, readDirSafe, top, dir, [tip.stdout.trim()], walk.gitignores, topNames, work, true);
+  if (workVerdict === 'work') return holds('it holds content its branch lacks', [...work]);
+  if (workVerdict === 'unverified') return unverified('its content against the branch');
+  // D4: no ignored secret or user-data file the harness did not create.
+  const data = new Set<string>();
+  const dataVerdict = residueHoldsUserData(execGit, top, dir, data);
+  if (dataVerdict === 'present') return holds('it holds ignored user data', [...data]);
+  if (dataVerdict === 'unverified') return unverified('its ignored files');
+
+  // D5 with the folder's parent as the root.
+  const parentExact = identitySafe(parentDir);
+  const parentStat = lstatSafe(parentDir);
+  if (parentStat === null || parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
+    return { ok: false, reason: 'worktree_remove_failed', stderr: `worktree ${worktreePath} kept: its parent directory is not a real directory` };
+  }
+  const outcome = reapDirectory(
+    { dirs: [parentDir], root: parentDir, rootIdent: { dev: parentStat.dev, ino: parentStat.ino, birthtimeMs: parentStat.birthtimeMs }, rootExact: parentExact },
+    dir, stat, exact, false, deps,
+  );
+  if (outcome.kind === 'skipped') return { ok: false, reason: 'worktree_remove_failed', stderr: `worktree folder ${neutralizeName(outcome.at)} kept: ${outcome.reason}` };
+  return { ok: true };
 }
 
 /**
@@ -3555,6 +3792,37 @@ function defaultMtimeSafe(file: string): Date | null {
 
 function defaultLstatSafe(p: string): fs.Stats | null {
   try { return fs.lstatSync(p); } catch { return null; }
+}
+
+/**
+ * #6512: the first directory on the chain from `base` down to `parent` (as written, nothing canonicalised) that is
+ * missing, linked, or not a directory; null when the chain is clean or `parent` is not below `base`.
+ */
+function firstNonDirectoryBelow(base: string, parent: string, lstatSafe: (p: string) => fs.Stats | null): string | null {
+  const rel = path.relative(base, parent);
+  if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null; // allow-handrolled-containment: an ancestor-walk guard that must stay lexical, since the unresolved chain (links included) is what is inspected
+  let current = base;
+  for (const segment of rel.split(path.sep)) {
+    current = path.join(current, segment);
+    const stat = lstatSafe(current);
+    if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) return current;
+  }
+  return null;
+}
+
+/**
+ * #6512: a `.git` entry is missing only when the filesystem says ENOENT. `lstatSafe` answers null for every failure, so
+ * a registered worktree whose folder cannot be read (EACCES) would read as half-removed and be torn down. Any other
+ * errno means "could not be read", which keeps the pre-#6512 path.
+ */
+function dotGitConfirmedAbsent(gitEntry: string, lstatSafe: (p: string) => fs.Stats | null): boolean {
+  if (lstatSafe(gitEntry) !== null) return false;
+  try {
+    fs.lstatSync(gitEntry);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === 'ENOENT';
+  }
 }
 
 function defaultIdentitySafe(p: string): ExactIdentity | null {

@@ -28,6 +28,7 @@ import {
   stripFencedCode,
   extractTaggedBlocks,
   collectSection,
+  scanInlineCodeSpans,
 } from './markdown-sectionizer.cjs';
 import { indentWidth } from './token-scanner.cjs';
 import { escapeRegex } from './pattern.cjs';
@@ -187,13 +188,83 @@ const bulletTitledColonRe = new RegExp(
 );
 
 /**
- * #4130: the parse-miss guard's probe — a line whose bold lead-in ATTEMPTS the
- * ID grammar (see `ID_ATTEMPT_SOURCE`) but failed all three bullet patterns
- * above. Bare `D-` attempts behave exactly as before #4130; a digit-initial
- * prefix run (`D4-`… including a typo'd `D4x-`) is new evidence of an attempt,
- * so the malformed-prefixed bullet fails loud instead of silently vanishing.
+ * #4130: the parse-miss guard's original probe, `- **D…` no grammar read. It
+ * reports at once, numbered id or not, even for an id already read.
  */
 const parseMissGuardRe = new RegExp(`^\\s*-\\s+\\*\\*${ID_ATTEMPT_SOURCE}`);
+
+/**
+ * #6710: the wider probe. A marker (list, with any checkbox, or ATX heading), or
+ * none before a bold opener; then emphasis, brackets and glyphs; then an id.
+ * Linear: one `\s` after the marker (the lead-in takes the rest), atomic id.
+ */
+const decisionShapedRe = new RegExp(
+  '^\\s*(?:((?:[-*+]|\\d{1,9}[.)])\\s(?:\\s*\\[[ xX]\\]\\s)?)|(#{1,6}\\s)|(?=\\*\\*|__))' +
+    '([\\s*_~\\[(`\\p{S}\\p{M}\\p{Cf}]*)' +
+    `(?=(${ID_ATTEMPT_SOURCE}[A-Za-z0-9_-]*))\\4`,
+  'u',
+);
+/** The wider probe counts only a numbered id (`D-03`, `D4-01`, `D-INFRA-01`), not `D-Bus`. */
+// phase-id-owner: the decision-id grammar (`D-INFRA-01`), not a phase id or bracket project code.
+const numberedIdRe = /^D[0-9]*-(?:[A-Za-z][A-Za-z0-9_]*-)*[0-9]/;
+/** What may follow the id: `[tag]`, `(tag)` and more ids after `,` `/` `&` `;` `–` or `and`. */
+const idListRe = /^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|(?:[,/&;](?:\s*and(?=\s))?|–|and(?=\s))\s*D[0-9]*-[A-Za-z0-9_-]+(?![A-Za-z0-9_-])))*/;
+/** What makes an unbolded id a declaration: after the list and emphasis, `:` or a spaced dash or hyphen. */
+const idTerminatorRe = /^[*_~`)\]]*(?::|\s+(?:[—–]|--?)\s)/;
+/** A bare bold paragraph declares with a `:` after the list and emphasis, or a dash inside the bold. */
+const boldLineTerminatorRe = /^(?:[*_~`)\]]*:|\s*[—–]|\s+--?\s)/;
+/** The hyphen of an id range (`D-01-D-02`): one between a numbered id and the next. */
+const rangeHyphenRe = /(?<=[0-9][a-z]?)-(?=D[0-9]*-[A-Za-z0-9])/;
+
+/**
+ * The ids a decision-shaped line attempts, else none, the lead id first. Bold
+ * after a marker is an attempt on its own; an unbolded mention
+ * (`- D-02 is related to caching.`) stays prose.
+ */
+function decisionShapedLineIds(line: string): string[] {
+  const m = decisionShapedRe.exec(line);
+  if (m === null) return [];
+  const [head, listMarker, heading, leadIn, id] = m;
+  if (leadIn.includes('~~')) return []; // struck through: withdrawn
+  const rest = line.slice(head.length);
+  const list = idListRe.exec(rest)?.[0] ?? '';
+  const tail = rest.slice(list.length);
+  const bold = leadIn.includes('**') || leadIn.includes('__');
+  const declares =
+    listMarker === undefined && heading === undefined
+      ? boldLineTerminatorRe.test(tail)
+      : bold || heading !== undefined || idTerminatorRe.test(tail);
+  if (!parseMissGuardRe.test(line) && !(declares && numberedIdRe.test(id))) return [];
+  const more = list.replace(/\[[^\]]*\]|\([^)]*\)/g, '').match(/D[0-9]*-[A-Za-z0-9_-]+/g) ?? [];
+  // Closing `_` emphasis is not part of an id; the lookbehind keeps the trim linear.
+  return [id, ...more.filter((x) => numberedIdRe.test(x))]
+    .flatMap((x) => x.split(rangeHyphenRe))
+    .map((x) => x.replace(/(?<!_)_+$/, ''));
+}
+
+/** A same-length copy with closed HTML comments blanked; an unclosed or backticked `<!--` is text. Linear. */
+function blankHtmlComments(text: string): string {
+  const spans = scanInlineCodeSpans(text);
+  let out = '';
+  let at = 0;
+  let span = 0;
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf('<!--', from);
+    if (open === -1) break;
+    while (span < spans.length && spans[span].end <= open) span += 1;
+    if (span < spans.length && spans[span].start <= open) {
+      from = spans[span].end;
+      continue;
+    }
+    const close = text.indexOf('-->', open + 2);
+    if (close === -1) break;
+    out += text.slice(at, open) + text.slice(open, close + 3).replace(/[^\n]/g, ' ');
+    at = close + 3;
+    from = at;
+  }
+  return out + text.slice(at);
+}
 
 /**
  * #4130: bare-token evidence of decision-shaped content — a `D…-<alnum>` token
@@ -202,6 +273,19 @@ const parseMissGuardRe = new RegExp(`^\\s*-\\s+\\*\\*${ID_ATTEMPT_SOURCE}`);
  * (DECISION_ID_SOURCE) instead of silently ignoring prefixed mentions.
  */
 const decisionTokenRe = new RegExp(`\\bD[0-9]*-[A-Za-z0-9]`, 'm');
+
+// #6993: inside a decisions block or section only a token leading a line or table
+// cell counts (after list, heading or emphasis marks); a citation in prose does not.
+// Limit: a citation wrapped so that it starts a line still counts as leading.
+// `^` with the m flag also matches after U+2028/U+2029, so every run excludes them too (linear).
+const leadDecisionTokenRe =
+  /(?:^|\|)(?:(?![\r\n\u2028\u2029|])[\s\p{P}\p{S}\p{M}\p{Cf}]|\d{1,9}[.)]|[A-Za-z]\)|\[[xX]\])*D[0-9]*-[A-Za-z0-9]/mu;
+// A labelled id counts as leading too: inside the bold run that opens a bullet
+// (`- [TAG] **Decision D-01:**`), or anywhere in a heading line.
+const labelledDecisionTokenRe =
+  /^[^\S\r\n\u2028\u2029]*(?:#{1,6}[^\S\r\n\u2028\u2029][^\r\n\u2028\u2029]*?|(?:(?:[-*+]|\d{1,9}[.)]|[A-Za-z]\))[^\S\r\n\u2028\u2029]+)+(?:\[[^\]\r\n\u2028\u2029]*\][^\S\r\n\u2028\u2029]*)?(\*\*|__)(?:(?!\1)[^\r\n\u2028\u2029])*?)(?<![A-Za-z0-9])D[0-9]*-[A-Za-z0-9]/m;
+const hasLeadDecisionToken = (text: string): boolean =>
+  leadDecisionTokenRe.test(text) || labelledDecisionTokenRe.test(text);
 
 /**
  * #2347: format-agnostic evidence that a block/section holds real decision
@@ -490,7 +574,8 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
   let current: Decision | null = null;
   let openIndent: number | null = null;
   let parseMisses = 0;
-  const unreadableIds: string[] = [];
+  const unreadableIds = new Set<string>();
+  const candidates: { ids: string[]; shown: string }[] = [];
 
   const flush = (): void => {
     if (current) {
@@ -502,7 +587,22 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
     }
   };
 
-  for (const line of lines) {
+  // parseMisses > 0 forces could-not-parse even when other decisions parsed.
+  // #4794: the ids let a caller capturing stdout (a JSON gate) name what to fix.
+  const recordMiss = (ids: string[], shown: string): void => {
+    parseMisses += 1;
+    for (const id of ids) unreadableIds.add(id);
+    console.warn(`parseDecisions: ignored unparseable decision bullet: ${shown}`);
+  };
+
+  // #6710: the wider shapes only record ids, judged after the loop; they never change the walk.
+  const visible = blankHtmlComments(lines.join('\n')).split('\n');
+  const note = (index: number, from = 0): void => {
+    const ids = decisionShapedLineIds(visible[index]).slice(from);
+    if (ids.length > 0) candidates.push({ ids, shown: lines[index].trim() });
+  };
+
+  for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
 
     // Track category headings (`### Heading`)
@@ -519,6 +619,7 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
         .replace(/[‘’‚‛“”„‟''"`]/g, '')
         .trim();
       inDiscretion = DISCRETION_HEADINGS.has(normalized);
+      note(index);
       continue;
     }
 
@@ -541,6 +642,10 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
       current.text += ' ' + trimmed;
       continue;
     }
+
+    // A grammar reads only the lead id of `- **D-03, D-04:**` (#6710); a range it reads as neither end.
+    const lead = (bulletColonRe.exec(line) ?? bulletEmDashRe.exec(line) ?? bulletTitledColonRe.exec(line))?.[1];
+    if (lead !== undefined) note(index, rangeHyphenRe.test(lead) ? 0 : 1);
 
     // Colon form: `- **D[phase]-NN[ [tags]]:** text`
     const colonMatch = line.match(bulletColonRe);
@@ -590,23 +695,16 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
       continue;
     }
 
-    // Parse-miss guard (FIX B + #1343, grammar widened #4130): a line whose bold
-    // lead-in ATTEMPTS the ID grammar but failed all three patterns — flush,
-    // warn, and record the miss. `ID_ATTEMPT_SOURCE` accepts the bare `D-` form
-    // (as before) plus a digit-initial prefix run, so a typo'd phase prefix
-    // (`D4x-01`) fails loud instead of silently vanishing, while a letter-initial
-    // run (`Deferred-until`) stays prose and stays invisible.
-    // parseMisses > 0 forces could-not-parse even when other decisions parsed.
+    // Parse-miss guard (FIX B + #1343, #4130): `- **D…` no grammar read — flush and report it.
     if (parseMissGuardRe.test(line)) {
       flush();
-      parseMisses += 1;
-      // #4794: carry the attempted id so a caller capturing stdout (a JSON gate)
-      // can name the decision to fix — today it exists only in this stderr warn.
-      const attempted = line.match(/\*\*\s*(D(?:[0-9][A-Za-z0-9]*)?-[A-Za-z0-9_-]*)/);
-      if (attempted && !unreadableIds.includes(attempted[1])) unreadableIds.push(attempted[1]);
-      console.warn(`parseDecisions: ignored unparseable decision bullet: ${trimmed}`);
+      recordMiss(decisionShapedLineIds(line), trimmed);
       continue;
     }
+
+    // #6710: a deeper non-heading line is the open decision's elaboration, not a declaration.
+    const nested = current && openIndent !== null && indentWidth(line) > openIndent;
+    if (!nested || trimmed.startsWith('#')) note(index);
 
     // Continuation line for current decision (indented with space OR tab,
     // non-bullet, non-empty) — tab indentation must work too (review F12).
@@ -621,7 +719,13 @@ function parseDecisionLines(block: string): ParseDecisionLinesResult {
     }
   }
   flush();
-  return { decisions: out, parseMisses, unreadableIds };
+  // #6710: decided last, so a reference may come before the declaration.
+  const read = new Set(out.map((d) => d.id));
+  for (const { ids, shown } of candidates) {
+    const unread = ids.filter((id) => !read.has(id));
+    if (unread.length > 0) recordMiss(unread, shown);
+  }
+  return { decisions: out, parseMisses, unreadableIds: [...unreadableIds] };
 }
 
 // ─── Primary entry point: extractDecisions ────────────────────────────────────
@@ -661,10 +765,10 @@ export function extractDecisions(content: unknown): DecisionExtraction {
     // FIX A: Block present but 0 extracted and no parse-misses.
     // Only report could-not-parse when there is genuine evidence of real decisions
     // that failed to parse: a bold-lead-in bullet (`- **…**`, any ID grammar — #2347),
-    // a bare `D[phase]-<alnum>` token (#4130) in the block text, or an unterminated fence. An empty scaffold
+    // a line leading with a `D[phase]-<alnum>` token (#4130, #6993), or an unterminated fence. An empty scaffold
     // (<decisions></decisions>) or an all-prose block has no such evidence — treat
     // as none-present so the gate passes cleanly.
-    const hasDecisionTokenInBlock = decisionTokenRe.test(combined);
+    const hasDecisionTokenInBlock = hasLeadDecisionToken(combined);
     const hasBoldLeadInBullet = boldLeadInBulletRe.test(combined);
     if (hasDecisionTokenInBlock || hasBoldLeadInBullet || unterminatedFence) {
       return { decisions: [], outcome: 'could-not-parse' };
@@ -693,10 +797,10 @@ export function extractDecisions(content: unknown): DecisionExtraction {
     }
     // FIX A: Heading found but 0 extracted and no parse-misses.
     // Report could-not-parse when the section body holds a decision-entry-shaped
-    // bold-lead-in bullet (`- **…**`, any ID grammar — #2347) or a `D[phase]-<alnum>` token (#4130). A
+    // bold-lead-in bullet (`- **…**`, any ID grammar — #2347) or a line-leading `D[phase]-<alnum>` token (#4130). A
     // heading with only prose, sub-headings, or all-discretion content (no such
     // evidence) is a legitimate empty/discretion section → none-present.
-    const hasDecisionTokenInSection = decisionTokenRe.test(section.body);
+    const hasDecisionTokenInSection = hasLeadDecisionToken(section.body);
     const hasBoldLeadInBulletInSection = boldLeadInBulletRe.test(section.body);
     if (hasDecisionTokenInSection || hasBoldLeadInBulletInSection) {
       return { decisions: [], outcome: 'could-not-parse' };

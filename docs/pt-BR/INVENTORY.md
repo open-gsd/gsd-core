@@ -465,7 +465,7 @@ Listagem completa: `hooks/`.
 | Hook | Evento | Finalidade |
 |------|--------|-----------|
 | `gsd-statusline.js` | `statusLine` | Exibe modelo, tarefa, diretório, uso de contexto |
-| `gsd-context-monitor.js` | `PostToolUse` / `AfterTool` | Injeta avisos de contexto voltados ao agente a 35%/25% de contexto restante |
+| `gsd-context-monitor.js` | `PostToolUse` | Injeta avisos de contexto voltados ao agente a 35%/25% de contexto restante |
 | `gsd-check-update.js` | `SessionStart` | Verificação em segundo plano de novas versões do GSD |
 | `gsd-check-update-worker.js` | (worker) | Auxiliar de worker em segundo plano para check-update |
 | `gsd-update-banner.js` | `SessionStart` | Banner opt-in que levanta a disponibilidade de atualização quando a statusline GSD não é usada (PR #2795) |

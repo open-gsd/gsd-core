@@ -589,27 +589,30 @@ export const MAX_TOTAL_PLAN_BYTES = 8 * MAX_PLAN_BYTES;
  * a file over `maxBytes`, or one that grew past its `fstat` size after the open. Throws when the
  * path cannot be opened. With `opts.noFollow` the open refuses a symlink (it throws); with
  * `opts.expect` a file whose `dev`/`ino` differ from the pair the caller checked is null (#4863).
+ * The pair is read with `{ bigint: true }`, because a Windows file id exceeds 2^53 and two files
+ * can share one Number (#7122).
  */
 export function readPlanBounded(
   p: string,
   maxBytes: number,
-  opts?: { noFollow?: boolean; expect?: { dev: number; ino: number } },
+  opts?: { noFollow?: boolean; expect?: { dev: bigint; ino: bigint } },
 ): string | null {
   const noFollow = opts?.noFollow === true ? (fs.constants.O_NOFOLLOW ?? 0) : 0;
   const fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOCTTY ?? 0) | noFollow);
   try {
-    const st = fs.fstatSync(fd);
+    const st = fs.fstatSync(fd, { bigint: true });
+    const size = Number(st.size);
     if (opts?.expect !== undefined && (st.dev !== opts.expect.dev || st.ino !== opts.expect.ino)) return null;
-    if (!st.isFile() || st.size > maxBytes) return null;
+    if (!st.isFile() || size > maxBytes) return null;
     // One byte past the fstat size shows the file grew after the open.
-    const buf = Buffer.alloc(st.size + 1);
+    const buf = Buffer.alloc(size + 1);
     let off = 0;
     while (off < buf.length) {
       const n = fs.readSync(fd, buf, off, buf.length - off, off);
       if (n <= 0) break;
       off += n;
     }
-    return off > st.size ? null : buf.toString('utf8', 0, off);
+    return off > size ? null : buf.toString('utf8', 0, off);
   } finally {
     fs.closeSync(fd);
   }
