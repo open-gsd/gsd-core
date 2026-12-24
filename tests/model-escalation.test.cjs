@@ -227,16 +227,17 @@ test('modelFamily agrees with the catalog: each alias maps to its tier id and ea
   for (const [id, alias] of Object.entries(CLAUDE_POLICY_ID_TO_ALIAS)) assert.equal(modelFamily(id), alias, id);
 });
 
-test('property: both guard warnings hold the printable part of each input', () => {
+test('property: two inputs give the same guard warning only when their printable parts are the same', () => {
   const { formatNotWritten, formatNotRecorded } = require('../gsd-core/bin/lib/model-escalation.cjs');
   const { printablePath } = require('../gsd-core/bin/lib/config-file-read.cjs');
   const { sanitizeModelForMessage } = require('../gsd-core/bin/lib/model-catalog.cjs');
   const text = fc.string({ unit: 'binary', maxLength: 200 });
-  fc.assert(fc.property(text, text, (a, b) => {
-    return formatNotRecorded(a).includes(printablePath(a))
-      && formatNotRecorded(a, b).includes(printablePath(b))
-      && formatNotWritten(a, b).includes(printablePath(a))
-      && formatNotWritten(a, b).includes(sanitizeModelForMessage(b));
+  fc.assert(fc.property(text, text, text, (a, b, c) => {
+    const samePath = printablePath(b) === printablePath(c);
+    assert.equal(formatNotRecorded(b) === formatNotRecorded(c), samePath);
+    assert.equal(formatNotRecorded(a, b) === formatNotRecorded(a, c), samePath);
+    assert.equal(formatNotWritten(b, a) === formatNotWritten(c, a), samePath);
+    assert.equal(formatNotWritten(a, b) === formatNotWritten(a, c), sanitizeModelForMessage(b) === sanitizeModelForMessage(c));
   }));
 });
 
