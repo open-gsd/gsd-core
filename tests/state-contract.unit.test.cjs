@@ -75,7 +75,6 @@ const { classifyProject } = require('../gsd-core/bin/lib/smart-entry.cjs');
 const { inspectIgnoreRule } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
 const { isStateJsonPublishPath } = require('../gsd-core/bin/lib/core-utils.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
@@ -1273,13 +1272,11 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
     fs.mkdirSync(path.join(tmpDir, '.git'));
     if (config) fs.writeFileSync(path.join(planningDirOf(tmpDir), 'config.json'), JSON.stringify(config));
     const calls = [];
+    const asked = []; // [planning-relative dir, file] of each ignore verdict git was asked for
     interceptGit(t, (args, opts) => {
       calls.push(args);
-      if (args[0] === 'rev-parse') {
-        const prefix = path.relative(tmpDir, opts.cwd).split(path.sep).join('/') || '.planning';
-        const excludeRel = path.relative(opts.cwd, path.join(tmpDir, '.git', 'info', excludeName)).split(path.sep).join('/');
-        return fakeGit(`${excludeRel}\n${prefix}/\n${fs.realpathSync(tmpDir)}`);
-      }
+      if (args[0] === 'rev-parse') return fakeGit(`../.git/info/${excludeName}\n.planning/\n${fs.realpathSync(tmpDir)}`);
+      if (args.includes('-v')) asked.push([path.relative(planningDirOf(tmpDir), opts.cwd).split(path.sep).join('/'), args.at(-1)]);
       if (args[0] === 'ls-files') return fakeGit(args.includes('--others') ? untracked : tracked);
       if (args.includes('rm')) return fakeGit('', rm);
       if (args.includes('--diff-filter=D')) return fakeGit(removed);
@@ -1290,7 +1287,7 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
       if (args[0] === 'check-ignore' && args.at(-1).endsWith('.gitignore')) return fakeGit('', ignored);
       return fakeGit('', 1); // check-ignore: no rule speaks, nothing is ignored
     });
-    return { tmpDir, calls, exclude: path.join(tmpDir, '.git', 'info', excludeName) };
+    return { tmpDir, calls, asked, exclude: path.join(tmpDir, '.git', 'info', excludeName) };
   };
   const ruleFile = (tmpDir) => path.join(planningDirOf(tmpDir), '.gitignore');
   // Captured from real git: `git diff --no-color --no-ext-diff --no-textconv --text -U0 -- .planning/.gitignore` after
@@ -1409,14 +1406,14 @@ describe('state contract — exclude and untrack branches, git faked (#5505)', (
   test('anUntrackedCopyOfAnotherScopeIsHiddenUnlessItsScopeOptsOut', (t) => {
     const scopes = { 'workstreams/on': true, 'workstreams/off': false, app: false, 'app/workstreams/on': true };
     const untracked = Object.keys(scopes).map((scope) => `.planning/${scope}/state.json\0`).join('');
-    const { tmpDir, exclude } = fakeRepo(t, { untracked, config: { commit_docs: true } });
+    const { tmpDir, asked } = fakeRepo(t, { untracked, config: { commit_docs: true } });
     for (const [scope, commitDocs] of Object.entries(scopes)) {
       writeFile(tmpDir, `.planning/${scope}/config.json`, JSON.stringify({ commit_docs: commitDocs }));
       writeFile(tmpDir, `.planning/${scope}/ROADMAP.md`, '# Roadmap\n');
     }
     assert.strictEqual(publishStateContract(stubProjectContext(tmpDir)).published, true);
-    const entries = splitLines(fs.readFileSync(exclude, 'utf8')).filter((line) => line.endsWith('state.json'));
-    assert.deepStrictEqual(entries.sort(), ['/.planning/app/workstreams/on/state.json', '/.planning/state.json', '/.planning/workstreams/on/state.json']);
+    // The exclude writer asks git about a copy before it hides it, so the asked dirs are the scopes it acts on.
+    assert.deepStrictEqual([...new Set(asked.map(String))].sort(), [',state.json', 'app/workstreams/on,state.json', 'workstreams/on,state.json']);
   });
 
   test('publishingLeavesALegacyShapedConfigByteIdentical', (t) => {
