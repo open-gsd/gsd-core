@@ -2198,8 +2198,10 @@ function phaseKeyFromProse(
   convention?: string | null,
 ): string | null {
   if (value == null) return null;
-  const clean = String(value).replace(/[*_`~]/g, '');
-  const { phase } = parsePhaseFromProse(clean, convention, context);
+  const raw = String(value);
+  // #7205: a custom id can hold `_`, so it is read before the emphasis strip.
+  const phase = (context?.phaseNaming === 'custom' ? parsePhaseFromProse(raw, convention, context).phase : null)
+    ?? parsePhaseFromProse(raw.replace(/[*_`~]/g, ''), convention, context).phase;
   return phase === null ? null : phaseKeyFromToken(phase, context);
 }
 
