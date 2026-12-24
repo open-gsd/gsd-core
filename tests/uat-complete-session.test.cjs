@@ -2416,10 +2416,15 @@ describe('#6390 the verb records what the readers can read', () => {
     ['a single-quoted scalar', "'It''s \"fine\"'", '"It\'s \\"fine\\""'],
   ]) {
     test(`the gap's truth keeps ${label}`, (t) => {
-      const s = setup(t, BASE.replace(`expected: ${EXPECTED[2]}`, `expected: ${expected}`));
+      const withExpected = (content) => content.replace(`expected: ${EXPECTED[2]}`, `expected: ${expected}`);
+      const s = setup(t, withExpected(BASE));
       const r = record(s.dir, [REL, '2', '--result', 'issue', '--reason', 'broken']);
       assert.ok(r.success, r.error);
-      assert.equal(s.read().split('\n').find((l) => l.startsWith('  truth: ')), `  truth: ${truth}`);
+      const out = s.read();
+      const gap = gapEntry({ id: 'G-05-2', test: 2, reason: 'broken' }).map((l) => (l.startsWith('  truth: ') ? `  truth: ${truth}` : l));
+      assert.equal(out, withExpected(doc({
+        updated: stampedUpdated(out), rows: { 2: ['result: issue', 'reported: "broken"', 'severity: major'] }, sum: [3, 1, 1, 1, 0, 0], gaps: ['## Gaps', '', ...gap],
+      })));
     });
   }
 
@@ -2497,6 +2502,16 @@ describe('#6390 an indented `# ` line in a value is text, never a heading', () =
   /** `content`, whose Current Test is test `n`, showing `lines` as its expected text. */
   const showing = (content, n, lines) => content.replace(`expected: |\n  ${EXPECTED[n]}\n`, `expected: |\n${lines.join('\n')}\n`);
 
+  const CLOCK = () => new Date('2026-05-05T00:00:00Z');
+  /** `content` after `uat complete-session` at CLOCK: the status, the stamp and the Current Test body, nothing else. */
+  const completed = (content, status) => {
+    const eol = content.includes('\r\n') ? '\r\n' : '\n';
+    const from = content.search(/^ ?## Current Test/m) + content.match(/^ ?## Current Test/m)[0].length;
+    const to = [...content.matchAll(/^ ?(?:## Tests|# Setup)\r?$/gm)][0].index;
+    return `${content.slice(0, from)}${eol}${eol}[testing complete]${eol}${eol}${content.slice(to)}`
+      .replace('status: testing', `status: ${status}`).replace(/^updated: [^\r\n]*/m, 'updated: 2026-05-05T00:00:00.000Z');
+  };
+
   for (const heading of ['  ## Gaps', '  ## Deferred Follow-Ups', '  # Report', ' # Report', '   ## Notes', '  ## Tests', '  ## Summary', '  ## Current Test', '  #']) {
     const BLOCK = ['  The file starts with:', heading, '  and a table'];
     const EXPECTED_BLOCK = ['expected: |', ...BLOCK];
@@ -2548,7 +2563,7 @@ describe('#6390 an indented `# ` line in a value is text, never a heading', () =
   test('a file whose section headings are all indented is still read, by the verb and the readers', () => {
     const { recordUatResult, parseCurrentTest, completeUatSession, parseUatItems } = lib();
     const start = doc({ ...OPEN, gaps: ['## Gaps', '', ...gapEntry({ id: 'G-05-3', test: 3, reason: 'Old' })] }).replace(/^## /gm, ' ## ');
-    assert.equal(completeUatSession(start).status, 'partial');
+    assert.equal(completeUatSession(start, { clock: CLOCK }).content, completed(start, 'partial'));
     assert.equal(parseUatItems(start).filter((i) => i.test === 3 && i.result === 'failed').length, 1);
     const out = recordUatResult(start, { test: 1, result: 'pass', phaseNum: '05' }).content;
     assert.equal(parseCurrentTest(out).number, 2);
@@ -2561,7 +2576,43 @@ describe('#6390 an indented `# ` line in a value is text, never a heading', () =
     const two = doc({ ...OPEN, gaps: [' ## Gaps', '', ...gaps(3)], tail: ['', '## Notes', '', 'text', '## Gaps', '', ...gaps(2)] });
     assert.deepEqual(parseUatItems(two).filter((i) => i.result === 'failed').map((i) => i.test), [3]);
     const tests = doc(OPEN).replace('\n## Tests\n', '\n ## Tests\n').replace('\n## Gaps\n', '\n## Tests\n\n## Gaps\n');
-    assert.equal(completeUatSession(tests).status, 'partial');
+    assert.equal(completeUatSession(tests, { clock: CLOCK }).content, completed(tests, 'partial'));
+  });
+
+  const DONE = { rows: { 1: ['result: pass'], 2: ['result: pass'] }, sum: [3, 3, 0, 0, 0, 0] };
+  const indentTests = (content, indent = ' ') => content.replace('\n## Tests\n', `\n${indent}## Tests\n`);
+  const noAwaiting = (content) => content.replace('awaiting: user response\n', '');
+  for (const [status, fields] of [['complete', DONE], ['partial', OPEN]]) {
+    for (const [label, start] of [
+      ['an indented `## Tests`', indentTests(doc(fields))],
+      ['an indented `## Tests` below a Current Test without `awaiting:`', indentTests(noAwaiting(doc(fields)))],
+      ['an indented `## Tests` right below the shown text', indentTests(noAwaiting(doc(fields)).replace(/\n\n## Tests\n/, '\n## Tests\n'))],
+      ['an indented heading between Current Test and `## Tests`', doc(fields).replace('\n## Tests\n', '\n # Setup\n\nUse the beta build.\n\n## Tests\n')],
+      ['an indented heading in the shown text and an indented `## Tests`', indentTests(showing(doc(fields), 1, ['  Shows:', '  ## Tests']))],
+      ['a shown text with an indentation indicator', indentTests(showing(doc(fields), 1, ['    Shows:', '  ## Tests']).replace('expected: |\n', 'expected: |2\n'))],
+    ]) {
+      for (const [name, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+        test(`uat complete-session (${status}) replaces only the Current Test of ${label} (${name})`, () => {
+          const content = start.replace(/\n/g, eol);
+          const r = lib().completeUatSession(content, { clock: CLOCK });
+          assert.deepEqual([r.status, r.content], [status, completed(content, status)]);
+        });
+      }
+    }
+  }
+
+  test('an indented `# note` below a result ends neither the tests complete-session reads nor the document it keeps', () => {
+    const start = doc({ ...OPEN, rows: { 1: ['result: pass', '  # retest on the beta'], 3: PENDING } });
+    assert.equal(lib().completeUatSession(start, { clock: CLOCK }).content, completed(start, 'partial'));
+  });
+
+  test('uat complete-session refuses to delete a result that only the Current Test section holds', (t) => {
+    // An empty `expected: |` takes the indented heading as its text, so `## Tests` is not found.
+    const start = indentTests(noAwaiting(showing(doc(DONE), 1, [''])));
+    const s = setup(t, start);
+    const r = runGsdTools(['query', 'uat.complete-session', REL, '--json-errors'], s.dir);
+    assert.equal(refusalOf(r), R().WRITE_CHECK_FAILED);
+    assert.equal(s.read(), start);
   });
 
   test('an inline `expected:` that starts with `# ` is shown whole, and recording on leaves nothing of it behind', (t) => {
@@ -2758,7 +2809,9 @@ describe('#6390 HTML comments: one masked view of the whole document', () => {
       const r = record(s.dir, [REL, '1', '--result', 'pass', '--replace']);
       assert.ok(r.success, r.error);
       const out = s.read();
-      assert.doesNotMatch(out, /- test: 1/);
+      assert.equal(out, doc({
+        updated: frontmatterOf(out).updated, current: 2, rows: { 1: ['result: pass'] }, sum: [3, 2, 0, 1, 0, 0], tail: ['', '## Deferred Follow-Ups', ''],
+      }).replace(/\n/g, eol));
       assertReadersAgree(input, out, 1, 'pass');
     });
 
