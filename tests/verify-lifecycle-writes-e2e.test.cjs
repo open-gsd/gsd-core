@@ -666,6 +666,19 @@ describe('#7233: a gaps_found verdict takes back the Nyquist compliance mark', (
     );
   });
 
+  test('a file without frontmatter gets a block holding only the mark', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
+    fs.writeFileSync(validationPath, '# Validation\n\nbody\n');
+
+    const res = runComplianceBlock(projectDir, phaseDir);
+
+    assert.doesNotMatch(res.stderr, /ERROR/);
+    assert.strictEqual(
+      fs.readFileSync(validationPath, 'utf-8'),
+      '---\nnyquist_compliant: false\n---\n\n# Validation\n\nbody\n',
+    );
+  });
+
   test('every spelling that reads as true is taken back', posixOnly, (t) => {
     const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
     for (const line of ['True', 'TRUE', 'yes', 'on', '"true"', "'true'", 'true\r'].map((v) => `nyquist_compliant: ${v}`)

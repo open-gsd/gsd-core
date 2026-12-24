@@ -11,7 +11,7 @@ module.exports = {
     ctx.doc('agents/gsd-verifier.md')
       .slice('<output>', '</output>')
       .has(/only when the final status \(Step 9, after 9b\) is `gaps_found`/i, 'the compliance block must be limited to a final gaps_found')
-      .has('On `ERROR`, correct that line by hand before the fingerprint', 'a write that did not take must be corrected')
+      .has('On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun the block; else correct the mark by hand before the fingerprint', 'each ERROR must name its remedy')
       .has(/frontmatter\.set "\$VALIDATION_FILE" --field nyquist_compliant --value false\n\s*MARK=\$\(gsd_run query frontmatter\.get/, 'the mark is set, then read back')
       .before('--field nyquist_compliant --value false', 'gsd_run query verification.fingerprint {phaseDir}', 'the write must come before the fingerprint command');
 
