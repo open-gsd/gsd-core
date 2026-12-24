@@ -466,6 +466,41 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.equal(status(b.root, b.phaseDir).status, 'skipped');
   });
 
+  test('a phase directory that cannot be listed is unknown, not a phase without a report (#6943)', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    assert.equal(recordGates(root, phaseDir).recorded, true);
+    const ctx = resolveProjectContext(root);
+    assert.equal(verification.readVerificationStatus(phaseDir, { ctx }).status, 'skipped', 'the control: listed, it is skipped');
+    const refuse = () => { throw new Error('not read'); };
+    const unread = verification.readVerificationStatus(phaseDir, { ctx, fs: { readdirSync: refuse, readFileSync: refuse, statSync: refuse } });
+    assert.equal(unread.status, 'missing');
+  });
+
+  test('planning inspect reads missing, not skipped, for a phases store outside the planning directory (#6943)', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    assert.equal(recordGates(root, phaseDir).recorded, true);
+    const row = () => json(runGsdTools(['planning', 'inspect'], root), 'planning inspect').phases[0];
+    const inside = row();
+    assert.deepEqual([inside.scope, inside.complete, inside.verification.status], ['complete', true, 'skipped'], 'the control: inside, it is complete');
+    const store = path.join(root, 'store', 'phases');
+    fs.mkdirSync(path.dirname(store), { recursive: true });
+    fs.renameSync(path.join(root, '.planning', 'phases'), store);
+    if (!linked(t, store, path.join(root, '.planning', 'phases'), 'dir')) return;
+    const outside = row();
+    assert.deepEqual([outside.scope, outside.complete, outside.verification.status], ['unreadable', false, 'missing']);
+  });
+
+  test('record-gates names a phase directory it cannot list as unreadable, not as one that holds a report (#6943)', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    if (process.platform === 'win32' || process.getuid() === 0) {
+      t.skip('needs a directory whose listing its owner is refused');
+      return;
+    }
+    fs.chmodSync(phaseDir, 0o300);
+    t.after(() => fs.chmodSync(phaseDir, 0o700));
+    assert.deepEqual(recordGates(root, phaseDir), { recorded: false, reason: GATES_REFUSAL.PLAN_SET_UNREADABLE });
+  });
+
   test('a project reached through a symlinked path records and reads skipped (macOS /var -> /private/var)', (t) => {
     const { root } = project(t, OFF);
     // The project as a user reaches it through a link (a symlinked home, checkout or temp root): every path
