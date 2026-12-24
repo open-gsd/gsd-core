@@ -91,7 +91,7 @@ import { gateVerdict } from './gate-verdict.cjs';
 import phaseLocatorMod = require('./phase-locator.cjs');
 const {
   phaseDirectoryOptions, findPhaseInternal, resolvePhaseDirectory, getArchivedPhaseDirs, listMilestonePhaseDirs, listAllPhaseDirs,
-  resolvePhaseDirectoryLookup, matchPhaseDirsForLookup,
+  resolvePhaseDirectoryLookup, lookupPhaseInDir,
 } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- planning-scope.cjs is an export= CommonJS module
 import planningScopeMod = require('./planning-scope.cjs');
@@ -290,22 +290,26 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
     // the ENUMERATION path scopes anything; the LOOKUP path below has no
     // enumeration to report a scope for.
     let phaseScope: string | null = null;
+    let picked: string | null = null;
     if (phase) {
-      // LOOKUP (b): search the physical set, plus archived when asked.
-      const lookupPool = [...readSubdirectories(phasesDir, true), ...archivedLabels];
+      // LOOKUP (b): search the physical set, plus archived when asked (#3185).
+      // Under bracket, the active project+milestone identity wins before legacy
+      // names; other milestones' directories are never first-picked.
       const directoryContext = phaseDirectoryOptions(ctx);
       const lookup = resolvePhaseDirectoryLookup(ctx, phase, undefined, directoryContext);
-      // The pool is #3185's (physical set + archived); the matcher is this
-      // PR's. `dirs` is deliberately not read here: on this base it is not
-      // assigned until the branch below picks a match. Under bracket, the
-      // active project+milestone identity wins before migration-window legacy
-      // names; differently-qualified historical dirs are never first-picked.
-      const { matches } = matchPhaseDirsForLookup(lookupPool, lookup, undefined, directoryContext);
+      const { matches } = lookupPhaseInDir(phasesDir, lookup, {
+        directoryContext,
+        candidates: (entries) => [
+          ...entries.filter((e) => e.isDirectory()).map((e) => e.name).sort((a, b) => comparePhaseNum(a, b)),
+          ...archivedLabels,
+        ],
+      });
       const match = matches[0];
       if (!match) {
         output({ files: [], count: 0, phase_dir: null, error: 'Phase not found' }, raw, '');
         return;
       }
+      picked = match;
       dirs = [match];
     } else {
       // ENUMERATION (a): milestone-scoped and sentinel-filtered, plus
@@ -359,7 +363,7 @@ function cmdPhasesList(ctx: ProjectContext, options: PhaseListOptions, raw: bool
       const result: Record<string, unknown> = {
         files,
         count: files.length,
-        phase_dir: phase ? dirs[0].replace(/^\d+(?:\.\d+)*-?/, '') : null,
+        phase_dir: picked !== null ? picked.replace(/^\d+(?:\.\d+)*-?/, '') : null,
         // #3185 (ADR-3180 Decision 2): the enumeration's scope, so a consumer
         // can tell a genuinely-empty milestone from one it could not scope.
         phase_scope: phaseScope,
@@ -411,9 +415,12 @@ function cmdPhaseNextDecimal(ctx: ProjectContext, basePhase: string, raw: boolea
     };
 
     if (fs.existsSync(phasesDir)) {
-      const entries = fs.readdirSync(phasesDir, { withFileTypes: true });
-      const dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
-      baseExists = matchPhaseDirs(dirs, normalized, convention, lookup.bracketContext, phaseDirectoryOptions(ctx)).matches.length > 0;
+      // One pass on the canonical spelling: no legacy second pass.
+      const { matches, readError } = lookupPhaseInDir(phasesDir, { ...lookup, legacyNormalized: undefined }, {
+        directoryContext: phaseDirectoryOptions(ctx),
+      });
+      if (readError) throw readError;
+      baseExists = matches.length > 0;
     }
 
     const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
@@ -943,23 +950,21 @@ function locatePlanIndexPhaseDir(
   let phaseDir: string | null = null;
   let ambiguousMatches: string[] | null = null;
   try {
-    const entries = fs.readdirSync(phasesDir, { withFileTypes: true });
-    const dirs = entries
-      .filter((e) => e.isDirectory())
-      .map((e) => e.name)
-      .sort((a, b) => comparePhaseNum(a, b, directoryContext));
-    // #2528: selection delegates to the canonical two-pass matcher shared with
-    // the locator and the find-phase scan (this site previously first-matched
-    // with `.find()` and had no multi-match guard — the #2237 fail-loud rule
-    // now applies here too, so the three resolution paths cannot disagree).
-    const { matches } = matchPhaseDirsForLookup(dirs, lookup, undefined, directoryContext);
+    const { matches } = lookupPhaseInDir(phasesDir, lookup, {
+      directoryContext,
+      candidates: (entries) => entries
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort((a, b) => comparePhaseNum(a, b, directoryContext)),
+    });
+    // #2528, #2237: several directories for one phase are reported, never first-picked.
     if (matches.length > 1) {
       ambiguousMatches = matches;
     } else if (matches.length === 1) {
       phaseDir = path.join(phasesDir, matches[0]);
     }
   } catch {
-    // phases dir doesn't exist
+    // unusable directory names: not found
   }
   return { phaseDir, normalized, ambiguousMatches };
 }
@@ -5688,13 +5693,13 @@ function cmdPhaseRemove(
     ? bracketIdsInContext(phasesDir, removeContext).map(({ dir }) => dir)
     : subdirs;
   const directoryContext = phaseDirectoryOptions(ctx);
-  let { matches: phaseDirMatches } = matchPhaseDirs(
-    candidateDirs,
-    removeConvention === 'bracket' ? normalized : phaseLookupQuery(targetPhase, directoryContext),
-    removeConvention === 'bracket' ? 'bracket' : undefined,
-    undefined,
-    directoryContext,
-  );
+  // One pass, no bracket context, over the names listed above.
+  let { matches: phaseDirMatches } = lookupPhaseInDir(phasesDir, {
+    normalized: removeConvention === 'bracket' ? normalized : phaseLookupQuery(targetPhase, directoryContext),
+    legacyNormalized: undefined,
+    convention: removeConvention === 'bracket' ? 'bracket' : undefined,
+    bracketContext: undefined,
+  }, { directoryContext, candidates: candidateDirs });
   if (removeContext && requestedSlug !== undefined) {
     phaseDirMatches = phaseDirMatches.filter((dir) =>
       bracketDirSlug(dir, parsePhaseId(dir)) === requestedSlug);
