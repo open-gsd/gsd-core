@@ -54,7 +54,7 @@ different file, which may hold real credentials. When an exemption is configured
 guard's refusal of a Bash command says so, so an agent that used a relative name knows
 to retry with the absolute one.
 
-Bash also honors an exemption only when every command in the line is one of `cat`, `head`, `tail`, `grep`, `egrep`, `fgrep`, `rg`, `wc`, `diff`, `cmp`, `sort`, `uniq`, `cut`, `nl` or `od`, with no `$( )`, backtick or `<( )` body. Any other command in the line (`mv`, `ln`, `cp`, `git`, `awk`, `sed`, a shell or interpreter) withdraws the exemption for the whole line: `cat /abs/.env.production | grep KEY` is allowed, `mv a b && cat /abs/.env.production` is refused.
+Bash also honors an exemption only when every command in the line is one of `cat`, `head`, `tail`, `grep`, `egrep`, `fgrep`, `rg`, `wc`, `diff`, `cmp`, `sort`, `uniq`, `cut`, `nl` or `od`, with no `$( )`, backtick, `<( )` or `>( )` body, and no zsh `=( )` body in a `${…}` word. Any other command in the line (`mv`, `ln`, `cp`, `git`, `awk`, `sed`, a shell or interpreter) withdraws the exemption for the whole line: `cat /abs/.env.production | grep KEY` is allowed, `mv a b && cat /abs/.env.production` is refused.
 
 ## When the read is still refused
 

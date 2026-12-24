@@ -97,8 +97,9 @@
 // absolute or cwd-relative path; Bash honors the absolute path only, and only
 // when EVERY command on the line is one of cat/head/tail/grep/egrep/fgrep/rg/
 // wc/diff/cmp/sort/uniq/cut/nl/od (after wrapper resolution) with no `$( )`/
-// backtick/`<( )` body, heredoc or file-writing redirect or option; any other
-// command (mv, ln, cp, git, sh, awk, sed, …) withdraws it for the whole line. A Grep
+// backtick/`<( )`/`>( )` body, zsh `=( )` body in a `${…}` word, heredoc or
+// file-writing redirect or option; any other command (mv, ln, cp, git, sh, awk,
+// sed, …) withdraws it for the whole line. A Grep
 // `glob` is never widened, and a colon-joined word (`HEAD:.env.production`)
 // never matches. An unreadable config or repository means no exemption.
 //
