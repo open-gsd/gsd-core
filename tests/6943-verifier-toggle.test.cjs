@@ -853,8 +853,9 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
       const on = project(t, ON);
       report(on);
       const routed = verifyAction(on.root);
-      assert.notEqual(routed.command, '', label);
-      assert.equal('next_action' in routed, false, `${label}: the command is the action`);
+      // With the verifier on, only an unparseable report has no command (its YAML is fixed by hand).
+      assert.equal(routed.command === '', label === 'unparseable', label);
+      assert.equal(routed.next_action, label === 'unparseable' ? status(on.root, on.phaseDir).next_action : undefined, label);
     }
   });
 
@@ -1079,7 +1080,7 @@ describe('#6943: execute-phase reads the toggle before dispatching the verifier'
   });
 
   test('execute-phase parses verifier_enabled from the init bundle the dispatch step reads it from', () => {
-    const parsed = splitLines(fs.readFileSync(path.join(STEP_FILE, '..', '..', '..', 'execute-phase.md'), 'utf8')).filter((l) => l.startsWith('Parse JSON for: '));
+    const parsed = splitLines(fs.readFileSync(path.join(STEP_FILE, '..', '..', '..', 'execute-phase.md'), 'utf8')).filter((l) => l.startsWith('Parse JSON for: `executor_model`'));
     assert.equal(parsed.length, 1);
     assert.ok(parsed[0].includes('`verifier_enabled`'), parsed[0]);
   });
