@@ -31,15 +31,26 @@ const REFUSAL_RE = /\[\[ -z "\$\{GSD_WS\+x\}" \]\]/;
 // Every `gsd_run` call carries the workstream, except these. An entry that matches no call fails the scan.
 const EXEMPT = [
   [/^loop render-hooks(?![\w.-])/, '#7292: hook rendering'],
-  [/^query config-get(?![\w.-])/, 'reads a setting'],
-  [/^query config-set(?![\w.-])/, 'writes a setting'],
-  [/^query commit(?![\w.-])/, 'commits the paths it is given'],
-  [/^query check auto-mode(?![\w.-])/, 'reads the auto-chain setting'],
+  [/^query config-get(?![\w.-])/, 'setting; open question whether a workstream has its own'],
+  [/^query config-set(?![\w.-])/, 'setting; open question whether a workstream has its own'],
+  [/^query check auto-mode(?![\w.-])/, 'setting; open question whether a workstream has its own'],
   [/^query teams-status(?![\w.-])/, 'runtime: whether an agent team is active'],
   [/^query dispatch-capacity(?![\w.-])/, 'runtime: how many agents can run'],
   [/^query frontmatter\.get(?![\w.-])/, 'reads the file at the path it is given'],
-  [/^verify codebase-drift(?![\w.-])/, 'the codebase map is written once for the project'],
-  [/^intel api-surface(?![\w.-])/, 'intel is written once for the project'],
+  [/^verify codebase-drift(?![\w.-])/, 'the codebase map exists only in the root'],
+  [/^intel (?:api-surface|query)(?![\w.-])/, 'intel is written once for the project'],
+];
+
+// The reference files plan-phase.md names. A call there without the flag is listed here: [file, command, reason].
+// "open" entries are phase-scoped, reported on #7290 and not changed by it.
+const REFERENCE_LISTED = [
+  ['agent-contracts.md', 'query verification.status', 'open'],
+  ['compact-content-gate.md', 'query agent-skills', 'names the CLI seam, not a call to run'],
+  ['loop-hook-dispatch.md', 'check', 'names the command in prose'],
+  ['loop-hook-dispatch.md', 'task resolve-content', 'reads the plan at the path it is given'],
+  ['planner-revision.md', 'query commit', 'open'],
+  ['planner-verify-command-validation.md', 'query init.plan-phase', 'open'],
+  ['tdd.md', 'check tdd-red-evidence', 'reads the evidence record it is given'],
 ];
 
 // Every `/gsd:<command>` in the loaded files carries `${GSD_WS}`, except a line holding one of these.
@@ -170,6 +181,7 @@ function scopedFences(rel) {
       rel,
       sites: scopedCalls(f.lines).length,
       source: f.lines.filter((l) => !SHIM_RE.test(l)).join('\n'),
+      raw: f.lines.join('\n'),
     }));
 }
 
@@ -183,9 +195,12 @@ function fenceWith(needle, rel) {
 }
 
 // What the model fills in. `$ARGUMENTS` is the typed text.
-const filled = (source, args, phase = '1') => source
+const filled = (source, args, phase = '1', { phaseDir = '.', reqIds = 'TBD' } = {}) => source
   .replace('$ARGUMENTS', () => args)
   .replaceAll('{phase_number}', () => phase)
+  .replaceAll('{phase_dir}', () => phaseDir)
+  .replaceAll('<PHASE_DIR from the phase-value block above>', () => phaseDir)
+  .replaceAll('{phase_req_ids}', () => reqIds)
   .replaceAll('{project_root}', '.')
   .replaceAll('${hook.check.query}', 'gap-analysis-plan-post')
   .replaceAll('${ref.command}', 'stubfam stubsub')
@@ -211,24 +226,34 @@ const STUB = `gsd_run() {
   esac
 }`;
 
-// Values the orchestrator binds before these fences run. A fence that reads the phase number itself gets no PHASE.
-const BOUND = { PHASE: '1', MVP_MODE: 'true', padded_phase: '01', PHASE_DIR: '.', PHASE_REQ_IDS: 'TBD' };
+// Values the orchestrator binds before these fences run. A fence gets no value it sets itself: one that reads the
+// phase number gets no PHASE, and one that assigns (or fills when empty) the phase directory or the requirement ids
+// starts with them unset.
+const BOUND = { PHASE: '1', MVP_MODE: 'true', padded_phase: '01' };
+const SET_BY_SOME = { PHASE_DIR: '.', PHASE_REQ_IDS: 'TBD' };
+const GATE_RE = /gsd_run check (?:\$\{hook\.check\.query\}|predicate)/;
 function bound(source) {
   const { PHASE, ...rest } = BOUND;
-  return source.includes('GSD_PHASE_END') ? rest : { PHASE, ...rest };
+  const unset = Object.entries(SET_BY_SOME).filter(([name]) => !new RegExp(`^${name}=`, 'm').test(source));
+  return {
+    ...(source.includes('GSD_PHASE_END') ? {} : { PHASE }),
+    ...rest,
+    ...Object.fromEntries(unset),
+  };
 }
 
 /**
  * Run one fence with `gsd_run` stubbed. `calls` holds the argv of each call owed the workstream; `pwned` says whether
  * a file of that name appeared.
  */
-function run(source, args, { interpreter, phase, env = {} } = {}) {
+function run(source, args, { interpreter, phase, values, env = {} } = {}) {
   const dir = createTempDir('gsd-7290-');
   try {
     const log = path.join(dir, 'argv.log');
     fs.writeFileSync(path.join(dir, '01-CONTEXT.md'), '# Context\n');
-    const res = sh([STUB, filled(source, args, phase)].join('\n'), dir, { ARGV: log, ...bound(source), ...env },
-      interpreter);
+    fs.writeFileSync(path.join(dir, '01-01-PLAN.md'), '# Plan\n');
+    const res = sh([STUB, filled(source, args, phase, values)].join('\n'), dir,
+      { ARGV: log, ...bound(source), ...env }, interpreter);
     const text = fs.existsSync(log) ? fs.readFileSync(log, 'utf-8') : '';
     const calls = splitLines(text).filter(Boolean)
       .map((line) => line.split('\x1f').slice(0, -1))
@@ -258,7 +283,7 @@ function seed(planning, { name = 'a', goal = 'g', extra = [], files = {}, requir
  * Run one fence with the built CLI on a project that has phase 1 in the root and in `foo`, and print `vars`.
  * `direct` runs one CLI call in the same project, as the reference answer of a scope.
  */
-function runReal({ root, foo, needle, rel, vars, args = '1 --ws foo', env = {} }, direct = []) {
+function runReal({ root, foo, needle, rel, vars, args = '1 --ws foo', env = {}, values }, direct = []) {
   const dir = createTempDir('gsd-7290-');
   try {
     const planning = path.join(dir, '.planning');
@@ -273,7 +298,7 @@ function runReal({ root, foo, needle, rel, vars, args = '1 --ws foo', env = {} }
     const answers = direct.map((argv) => exec(`node "$TOOLS" ${argv}`, {}).trim());
     const source = fenceWith(needle, rel);
     const { PHASE } = bound(source);
-    const out = exec(['gsd_run() { node "$TOOLS" "$@"; }', filled(source, args), print].join('\n'),
+    const out = exec(['gsd_run() { node "$TOOLS" "$@"; }', filled(source, args, '1', values), print].join('\n'),
       { ...(PHASE ? { PHASE } : {}), ...env });
     return { values: out.split('\x1e').slice(0, vars.length).map((v) => v.trim()), answers };
   } finally {
@@ -333,11 +358,137 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       needle: '${hook.check.query}',
       rel: 'plan-phase/steps/plan-post-gates.md',
       vars: ['GATE_RESULT'],
-      env: { PHASE_DIR: '.planning/workstreams/foo/phases/01-a', PHASE_REQ_IDS: 'REQ-9' },
+      values: { phaseDir: '.planning/workstreams/foo/phases/01-a', reqIds: 'REQ-9' },
     });
     const { table } = JSON.parse(values[0]);
     assert.ok(table.includes('Not covered'), table);
     assert.ok(!table.includes('Missing from REQUIREMENTS.md'), table);
+  });
+
+  test('a gate fence reads the phase directory and requirement ids itself, as literal text', () => {
+    const gates = unbound().filter((f) => GATE_RE.test(f.source));
+    assert.equal(gates.length, 4);
+    const values = { phaseDir: 'd $(touch pwned)', reqIds: 'REQ-$(touch pwned)' };
+    for (const fence of gates) {
+      const { calls, pwned } = run(fence.source, '1', { values });
+      assert.equal(pwned, false, `${fence.rel}: a value ran\n${fence.source}`);
+      assert.equal(calls.length, 1, fence.source);
+      assert.ok(calls[0].includes(values.phaseDir) && calls[0].includes(values.reqIds),
+        `${fence.rel}: ${calls[0].join(' ')}`);
+    }
+  });
+
+  test('a gate fence defines gsd_run itself', () => {
+    for (const fence of unbound().filter((f) => GATE_RE.test(f.source))) {
+      const dir = createTempDir('gsd-7290-');
+      try {
+        const res = sh([filled(fence.raw, '1'), 'printf "%s" "$CHECK_EXIT"'].join('\n'), dir,
+          { RUNTIME_DIR: ROOT, CLAUDE_ENV_FILE: '' });
+        assert.ok(!res.stderr.includes('command not found'), `${fence.rel}: ${res.stderr}`);
+        assert.notEqual(res.stdout.trim(), '127', fence.raw);
+      } finally {
+        cleanup(dir);
+      }
+    }
+  });
+
+  // 13d commits, and under a branching strategy a commit creates the branch named by the roadmap it reads.
+  function branchesAfterCommit(strategy, args, scope) {
+    const dir = createTempDir('gsd-7290-');
+    try {
+      const planning = path.join(dir, '.planning');
+      const scopes = {
+        root: { base: planning, rel: '.planning', version: 'v1.0', name: 'rootph' },
+        foo: { base: path.join(planning, 'workstreams', 'foo'), rel: '.planning/workstreams/foo', version: 'v2.0', name: 'fooph' },
+      };
+      for (const { base, version, name } of Object.values(scopes)) {
+        const phaseDir = path.join(base, 'phases', `01-${name}`);
+        fs.mkdirSync(phaseDir, { recursive: true });
+        fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '# Plan\n');
+        fs.writeFileSync(path.join(base, 'ROADMAP.md'),
+          `# Roadmap\n\n## Milestone ${version}: m\n\n### Phase 1: ${name}\n**Goal:** g\n`);
+        fs.writeFileSync(path.join(base, 'STATE.md'), `# State\n\nmilestone: ${version}\n`);
+      }
+      fs.writeFileSync(path.join(planning, 'config.json'), JSON.stringify({ branching_strategy: strategy }));
+      const script = [
+        'git init -q -b main . && git config user.email t@t && git config user.name t || exit 1',
+        'echo x > README && git add README && git commit -qm init || exit 1',
+        'gsd_run() { node "$TOOLS" "$@"; }',
+        filled(fenceWith('create phase plan" --files "${PHASE_DIR}"', SPINE), args),
+        "printf '\\036'",
+        "git branch --format='%(refname:short)'",
+      ].join('\n');
+      const res = sh(script, dir,
+        { TOOLS, padded_phase: '01', PADDED_PHASE: '01', PHASE_DIR: `${scopes[scope].rel}/phases/01-${scopes[scope].name}` });
+      assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+      return splitLines(res.stdout.split('\x1e')[1]).filter((b) => b && b !== 'main');
+    } finally {
+      cleanup(dir);
+    }
+  }
+
+  test('the plan commit takes the milestone branch from foo\'s roadmap', () => {
+    const foo = branchesAfterCommit('milestone', '1 --ws foo', 'foo');
+    assert.ok(foo.length === 1 && foo[0].includes('v2.0'), foo.join(' '));
+    const root = branchesAfterCommit('milestone', '1', 'root');
+    assert.ok(root.length === 1 && root[0].includes('v1.0'), root.join(' '));
+  });
+
+  test('the plan commit takes the phase branch from foo\'s phase 1', () => {
+    const foo = branchesAfterCommit('phase', '1 --ws foo', 'foo');
+    assert.ok(foo.length === 1 && foo[0].includes('fooph'), foo.join(' '));
+    const root = branchesAfterCommit('phase', '1', 'root');
+    assert.ok(root.length === 1 && root[0].includes('rootph'), root.join(' '));
+  });
+
+  test('the API surface path is the file the command writes, under --ws foo', () => {
+    const blocks = fences(read(SPINE)).filter((f) => f.lines.includes('gsd_run intel api-surface'));
+    assert.equal(blocks.length, 1);
+    const dir = createTempDir('gsd-7290-');
+    try {
+      const planning = path.join(dir, '.planning');
+      seed(planning);
+      seed(path.join(planning, 'workstreams', 'foo'));
+      fs.writeFileSync(path.join(planning, 'config.json'), JSON.stringify({ intel: { enabled: true } }));
+      const exec = (source, env) => {
+        const res = sh(source, dir, { TOOLS, ...env });
+        assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+        return res.stdout;
+      };
+      const pick = (field) => exec(`node "$TOOLS" init.plan-phase --ws=foo 1 --pick ${field}`, {}).trim();
+      const out = exec([
+        'gsd_run() { node "$TOOLS" "$@"; }',
+        blocks[0].lines.join('\n'),
+        "printf '\\036%s' \"$API_SURFACE_PATH\"",
+      ].join('\n'), { PROJECT_ROOT: pick('project_root'), STATE_PATH: pick('state_path') });
+      const value = out.split('\x1e')[1];
+      assert.ok(fs.existsSync(path.resolve(dir, value)), `no file at ${value}`);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  test('a phase name from the roadmap is printed, never run', () => {
+    const [block, ...more] = fences(read('plan-phase/steps/closed-phase-gate.md'))
+      .filter((f) => f.lines.includes('FORCE_REPLAN=false'));
+    assert.equal(more.length, 0);
+    const name = 'Fix $(touch pwned)';
+    for (const args of ['7', '7 --reviews']) {
+      const dir = createTempDir('gsd-7290-');
+      try {
+        const source = block.lines.join('\n')
+          .replace('$ARGUMENTS', () => args)
+          .replaceAll('{phase_number}', () => '7')
+          .replaceAll('{phase_name}', () => name)
+          .replaceAll('{verification_path}', () => 'v.md');
+        const res = sh(source, dir, { phase_status: 'Complete' });
+        assert.equal(res.exitCode, 1, res.stderr);
+        assert.ok(res.stderr.includes(`Phase 7 (${name})`), res.stderr);
+        assert.equal(fs.existsSync(path.join(dir, 'pwned')), false);
+      } finally {
+        cleanup(dir);
+      }
+    }
   });
 
   test('walking skeleton counts foo\'s summaries', () => {
@@ -400,6 +551,11 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       'check verify-command-paths 1 --raw',
       'check verify-failure-directions 1 --raw',
       'check.decision-coverage-plan . ./01-CONTEXT.md',
+      'commit docs(): create phase plan --files ./01-01-PLAN.md ./../../STATE.md ./../../ROADMAP.md',
+      'commit docs(): plan  (chunked) --files ./-PLAN.md',
+      'commit docs(01): generate context from ADR ingest --files /01-CONTEXT.md',
+      'commit docs(01): generate context from PRD --files /01-CONTEXT.md',
+      'commit refactor(01): bounce plans through external refinement --files ./*-PLAN.md',
       'find-phase 1',
       'find-phase 1',
       'find-phase 1 --pick plan_count',
@@ -471,6 +627,35 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
     const used = new Set();
     assert.deepEqual(loadedFiles().flatMap((rel) => suggestions(rel, read(rel), used)), []);
     assert.deepEqual(SUGGESTION_EXEMPT.filter(([text]) => !used.has(text)), []);
+  });
+
+  test('every call of the references plan-phase names carries the workstream, or is listed', () => {
+    const names = [...new Set([...read(SPINE).matchAll(/gsd-core\/references\/([a-z0-9-]+\.md)/g)].map((m) => m[1]))];
+    assert.ok(names.includes('planner-revision.md'), names.join(' '));
+    const used = new Set();
+    const bad = names.flatMap((name) => {
+      const markdown = read(`../references/${name}`);
+      const inFence = new Set();
+      const calls = fences(markdown).flatMap((f) => {
+        for (let n = f.start; n <= f.end; n++) inFence.add(n);
+        return fenceCalls(f.lines);
+      });
+      splitLines(markdown).forEach((line, idx) => {
+        if (inFence.has(idx)) return;
+        for (const span of line.match(/`[^`]*`/g) || []) {
+          for (const text of span.slice(1, -1).split(/(?=\bgsd_run\s)/)) {
+            if (ANY_CALL.test(text)) calls.push({ text, flagged: text.includes(FLAG) });
+          }
+        }
+      });
+      return calls.filter((c) => !c.flagged && exemption(commandOf(c.text)) === -1).flatMap((c) => {
+        const entry = REFERENCE_LISTED.find(([file, command]) => file === name && commandOf(c.text).startsWith(command));
+        if (entry) used.add(entry);
+        return entry ? [] : [`${name}: no workstream flag: ${c.text.trim()}`];
+      });
+    });
+    assert.deepEqual(bad, []);
+    assert.deepEqual(REFERENCE_LISTED.filter((entry) => !used.has(entry)), []);
   });
 
   // A prompt fence that holds inner fences needs a longer marker, or its inner closer ends it and every later

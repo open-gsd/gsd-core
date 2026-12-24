@@ -2863,7 +2863,8 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
     const open = lines.indexOf('```bash');
     const close = lines.findIndex((line, i) => i > open && line === '```');
     assert.ok(open > 0 && close > open, 'step 13b carries its bash fence');
-    const fence = lines.slice(open + 1, close).join('\n');
+    // Without the CLI bootstrap line, which would replace the gsd_run stub below.
+    const fence = lines.slice(open + 1, close).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
     const project = phaseProject(t, [['08-01-PLAN.md', null], ['08-02-PLAN.md', 'superseded'], ['08-03-PLAN.md', null]]);
     // #6257: the fence assigns its own phase number from the runtime placeholder and reads the curated name from the
     // ROADMAP and the live count from find-phase, so nothing is preset here: an unassigned variable would be an error.
