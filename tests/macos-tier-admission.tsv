@@ -76,6 +76,8 @@ tests/complete-milestone-release-map-routing.test.cjs	baseline (#6551)
 tests/config-loader-bounded-read.platform.test.cjs	baseline (#6551)
 tests/config-loader.test.cjs	baseline (#6551)
 tests/config-schema.property.test.cjs	baseline (#6551)
+tests/config.platform.test.cjs	#5681: joins the tier: its defaults-store rows create symlinks
+tests/config.process.test.cjs	#5681: joins the tier: its defaults-store rows create FIFOs and symlinks and check mode bits, and its lock rows spawn processes
 tests/config.test.cjs	baseline (#6551)
 tests/copilot-install.test.cjs	baseline (#6551)
 tests/core-utils.test.cjs	baseline (#6551)
