@@ -120,9 +120,8 @@ function findPlanningDir(start) {
 /** Why `submit` cannot run with these flags, or null. `gsd-tools` asks before it calls `run`. */
 function submitRefusal(flags) {
   const sbatchCmd = flags['--'];
-  if (!flags.plan || flags.phase === undefined || !Array.isArray(sbatchCmd) || sbatchCmd.length === 0) {
-    return 'submit requires --plan, --phase, and an sbatch command after --\n' + usage();
-  }
+  if (!flags.plan || flags.phase === undefined) return 'submit requires --plan and --phase';
+  if (!Array.isArray(sbatchCmd) || sbatchCmd.length === 0) return 'submit requires an sbatch command after --';
   if (!/[^,\s]/.test(flags.expected || '')) return 'submit requires --expected (comma-separated artifact paths)';
   if (!flags.verify) return 'submit requires --verify (the command that verifies job output)';
   return null;
