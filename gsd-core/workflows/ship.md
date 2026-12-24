@@ -345,6 +345,7 @@ Pair commits by their conventional-commit type (the `type:` prefix of the subjec
 
 - A `test:` commit is the RED row. Its **Impl commit** (the GREEN step) is a following **implementation** commit — a `feat:` or `fix:` — skipping over any intervening `refactor:`, `docs:`, or `chore:` commits.
 - Pair `test(<plan>):` with the next implementation commit of that plan. Finish all same-plan pairs first. A test still without one takes the next commit of a dependent: one that lists it in `depends_on`, directly or through a chain. A `test:` with no scope takes only an unscoped commit.
+- Pair a `test:` commit only with an implementation commit that descends from it (`git merge-base --is-ancestor <test sha> <impl sha>` succeeds). List an implementation commit that no test took, and that does not descend from a test of its plan, above that test row.
 - A dependent's commit fills the Impl cell of every row that still waits for it, also when it already fills its own row. Every other implementation commit fills one row. Keep rows in the commit order of their first commit: `tdd.review-checkpoint` counts a GREEN only in the RED's row or a later one.
 - A `refactor:`, `docs:`, or `chore:` commit that is not consumed as an Impl pairing is a standalone row with Impl commit `—`.
 - A `feat:`/`fix:` commit that no `test:` row took is a standalone row.
@@ -360,9 +361,9 @@ Harden every table cell against injection, not just subjects: escape `|` as `\|`
 
 | Test commit | Impl commit | gate-status |
 |---|---|---|
-| `a1b2c3d` test: failing parser test | `e4f5g6h` feat: implement parser | skill |
-| `i7j8k9l` test: failing export test | `m0n1o2p` feat: implement export | fallback |
-| `q3r4s5t` refactor: extract helper | — | exempt |
+| `a1b2c3d` test: failing parser test | `e4f5a6b` feat: implement parser | skill |
+| `c7d8e9f` test: failing export test | `0a1b2c3` feat: implement export | fallback |
+| `d4e5f6a` refactor: extract helper | — | exempt |
 
 Aggregate: 2 skill, 1 fallback, 1 exempt — 0 missing.
 ```
