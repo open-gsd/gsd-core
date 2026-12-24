@@ -82,7 +82,8 @@ const failingVerb = (verb, rc, out = '') =>
  * sized for).
  */
 function runPlanReqs(root, { plans, cwd = root, ws = '', crlf = false, gsdRun = REAL_GSD_RUN, extra = [] }) {
-  const lines = span(PLAN_PHASE, 'PLAN_REQS=$(', 'PLAN_REQS=$(')
+  // From the block's own reading of the phase number to the line itself.
+  const lines = span(PLAN_PHASE, "IFS= read -rd '' PHASE_NUMBER", 'PLAN_REQS=$(')
     .map((l) => l.replaceAll('{phase_number}', '1').replaceAll('{project_root}', root));
   const preamble = [
     `cd ${sq(cwd)}`,
