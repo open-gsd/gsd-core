@@ -26,6 +26,7 @@ const { cleanup, createTempDir } = require('./helpers.cjs');
 const { INSTALL_SCRIPT, commitAgentlessSurface } = require('./helpers/install-shared.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 const fc = require('fast-check');
 const { CLAUDE_AGENT_ALIASES: _CLAUDE_AGENT_ALIASES } = require('../gsd-core/bin/lib/model-resolver.cjs');
 const { escapeRegex: _escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
@@ -3559,7 +3560,7 @@ describe('#2586 Codex context-monitor: stop installing, clean up on reinstall', 
         const profileContent = '# My Profile\n';
         fs.writeFileSync(profile, profileContent);
         // A dead owner pid marks the staging entry as a crashed run's, not a live one's.
-        stageUserArtifacts(gsdDir, ['USER-PROFILE.md'], path.join(codexHome, '.gsd-staging', 'user-artifacts'), { runId: '999999' });
+        stageUserArtifacts(gsdDir, ['USER-PROFILE.md'], path.join(codexHome, '.gsd-staging', 'user-artifacts'), { runId: String(NEVER_LIVE_PID) });
         fs.unlinkSync(profile);
         const tree = snapshotCodexHome();
 
