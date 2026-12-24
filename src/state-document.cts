@@ -10,7 +10,6 @@
 import { splitTableRow, parseMarkdownTable } from './markdown-table.cjs';
 import { clampPercentFromFraction } from './phase-lifecycle.cjs';
 import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings } from './markdown-sectionizer.cjs';
-import { blankHtmlComments } from './decisions.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { parsePlanningDoc, FIELD_LINE_BREAK_RE } from './planning-document.cjs';
@@ -1121,6 +1120,8 @@ const NOTHING_WORDINGS: ReadonlySet<string> = new Set([
 
 function isEntryPlaceholder(text: string): boolean {
   if (SHIPPED_ENTRY_SECTION_TEXTS.has(text)) return true;
+  // A text that is one comment and nothing else.
+  if (text.startsWith('<!--') && text.indexOf('-->', 2) === text.length - 3) return true;
   // A "nothing here" wording, with an optional period and `()`, `_` or `*` around it. By index: linear.
   let start = 0;
   let end = text.length;
@@ -1130,13 +1131,29 @@ function isEntryPlaceholder(text: string): boolean {
 }
 
 /**
- * Headings that take in what their subheadings hold, as these readers always
- * have: list items for blockers, table rows for decisions.
+ * Blanks block comments: a line that starts with `<!--`, through the line that
+ * holds the next `-->`. With a heading before that `-->`, or none at all, the
+ * mark is text, and so is one inside a line. Linear.
  */
-const CARRYING_HEADING_RE: Record<StateEntryKind, RegExp> = {
-  decisions: /^Decisions Made$/i,
-  blockers: /^Blockers$/i,
-};
+function blankBlockComments(lines: string[], headings: ReadonlyMap<number, unknown>): string[] {
+  let close = 0;
+  let heading = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^[ \t]*<!--/.test(lines[i])) continue;
+    let end = i;
+    if (!lines[i].includes('-->', lines[i].indexOf('<!--') + 2)) {
+      close = Math.max(close, i + 1);
+      while (close < lines.length && !lines[close].includes('-->')) close++;
+      end = close;
+    }
+    heading = Math.max(heading, i + 1);
+    while (heading < lines.length && !headings.has(heading + 1)) heading++;
+    if (end >= lines.length || heading <= end) continue;
+    lines.fill('', i, end + 1);
+    i = end;
+  }
+  return lines;
+}
 
 /** The dash between a decision's summary and its rationale. */
 const RATIONALE_DASH_RE = /\s—(?:\s|$)/;
@@ -1147,11 +1164,10 @@ function readStateSectionEntries<T>(
   fromItem: (text: string) => T,
   fromRow: (cells: string[]) => T | null,
 ): StateSectionEntries<T> {
-  // Fences first, so a comment mark in one is text; both keep the line numbers. Headings come
-  // from the raw text, as in the writers.
-  // NUL marks what a comment held, so no padding is left in an entry.
-  const visible = blankHtmlComments(maskFencedLines(body), '\0').replace(/\0+/g, '').split('\n');
+  // Headings come from the raw text, as in the writers. Fences are masked first, so a comment
+  // mark in one is text; both keep the line numbers.
   const headings = new Map(tokenizeHeadings(body).map((h) => [h.line, h]));
+  const visible = blankBlockComments(maskFencedLines(body).split('\n'), headings);
   const otherKind: StateEntryKind = kind === 'decisions' ? 'blockers' : 'decisions';
   const entries: T[] = [];
   let unreadable: string | null = null;
@@ -1160,8 +1176,14 @@ function readStateSectionEntries<T>(
   let outer: HeadingToken | null = null;
   // Under a subheading of `outer` that is no decisions or blockers heading.
   let carried = false;
-  let item: { indent: number; parts: string[]; gap: boolean } | null = null;
+  let item: { indent: number; parts: string[]; gap: boolean; placeholder: boolean } | null = null;
   let table: string[] = [];
+  let inTable = false;
+  let skipTable = false;
+  let hadTable = false;
+  // A subheading of `outer` has been passed.
+  let under = false;
+  let silent = null as { heading: HeadingToken; own: boolean; below: boolean } | null;
 
   const stray = (): void => { unreadable ??= section?.text ?? null; };
   const flush = (): void => {
@@ -1186,26 +1208,53 @@ function readStateSectionEntries<T>(
     }
   };
 
+  // A level-2 decisions section with nothing of its own, but lists or tables under its subheadings.
+  const closeSilent = (): void => {
+    if (silent && !silent.own && silent.below) unreadable ??= silent.heading.text;
+    silent = null;
+  };
+
   visible.forEach((line, index) => {
     const text = line.trim();
     const heading = headings.get(index + 1);
     if (heading) {
       flush();
+      inTable = false;
       if (outer && heading.level <= outer.level) outer = null;
+      if (silent && heading.level <= silent.heading.level) closeSilent();
       if (section && (endsStateEntrySection(section.level, heading.level) || isReadEntryHeading(otherKind, heading))) section = null;
       if (other && (endsStateEntrySection(other.level, heading.level) || isReadEntryHeading(kind, heading))) other = null;
       if (!section && isReadEntryHeading(kind, heading)) section = heading;
       if (!other && isReadEntryHeading(otherKind, heading)) other = heading;
-      // `Blockers` took its subheadings in at level 2 only; `Decisions Made` at any level.
-      if (CARRYING_HEADING_RE[kind].test(heading.text) && (kind === 'decisions' || heading.level === 2)) outer = heading;
+      if (outer) under = true;
+      // Blockers headings take their subheadings in at level 2; `Decisions Made` at any level.
+      else if (kind === 'decisions' ? /^Decisions Made$/i.test(heading.text) : heading.level === 2 && ENTRY_HEADING_RE.blockers.test(heading.text)) {
+        outer = heading;
+        under = false;
+        hadTable = false;
+      }
+      if (kind === 'decisions' && heading.level === 2 && section === heading) silent = { heading, own: false, below: false };
       carried = !section && !other && outer !== null;
       return;
     }
+    const pipe = text.startsWith('|');
+    const rule = /^([-*_])(?:[ \t]*\1){2,}$/.test(text);
+    if (pipe && !inTable) {
+      // Under a subheading, `Decisions Made` reads a table only as the section's first.
+      skipTable = kind === 'decisions' && hadTable && under && outer !== null && (carried || section === outer);
+      hadTable = true;
+    }
+    inTable = pipe;
+    if (silent && text && !rule) {
+      const listed = /^(?:[-*+]|\d+[.)])\s+/.exec(text);
+      if (section === silent.heading) silent.own = true;
+      else if (!section && !other && (pipe || (listed && !isEntryPlaceholder(text.slice(listed[0].length))))) silent.below = true;
+    }
     // Carried content never counts as unreadable: `section` is null there.
     if (!section && !carried) return;
-    if (text.startsWith('|')) {
+    if (pipe) {
       if (item !== null) flush();
-      table.push(text);
+      if (!skipTable) table.push(text);
       return;
     }
     if (table.length > 0) flush();
@@ -1215,32 +1264,35 @@ function readStateSectionEntries<T>(
       if (item !== null) item.gap = true;
       return;
     }
-    if (/^([-*_])(?:[ \t]*\1){2,}$/.test(text)) {
+    if (rule) {
       flush();
       return;
     }
-    // A numbered item is a list of its own, not the rest of a bullet.
-    if (/^[ \t]*\d+[.)](?:\s|$)/.test(line)) {
+    // As in CommonMark, only a numbered list that starts at 1 interrupts.
+    if (/^[ \t]*0{0,8}1[.)](?:\s|$)/.test(line)) {
       flush();
       stray();
       return;
     }
     // Any whitespace may follow the mark; `[\s\S]` keeps U+2028 and a lone CR in the entry.
     const bullet = /^([ \t]*)[-*+](?:\s+([\s\S]*))?$/.exec(line);
-    if (bullet && !(item && bullet[1].length > item.indent)) {
+    const indented = /^[ \t]/.test(line);
+    if (bullet && !(item && !item.placeholder && bullet[1].length > item.indent)) {
       flush();
-      // A placeholder takes no continuation: what follows it is content of its own.
       const first = bullet[2] ?? '';
-      if (!isEntryPlaceholder(first.trim())) item = { indent: bullet[1].length, parts: [first], gap: false };
-    } else if (item && (!item.gap || /^[ \t]/.test(line))) {
+      item = { indent: bullet[1].length, parts: [first], gap: false, placeholder: isEntryPlaceholder(first.trim()) };
+    } else if (item && (item.placeholder ? indented && !item.gap : indented || !item.gap)) {
+      // A placeholder wording that goes on over an indented line is an entry.
       item.parts.push(bullet ? bullet[2] ?? '' : text);
       item.gap = false;
+      item.placeholder = false;
     } else {
       flush();
       if (!isEntryPlaceholder(text)) stray();
     }
   });
   flush();
+  closeSilent();
 
   return { entries, unreadable: entries.length === 0 ? unreadable : null };
 }

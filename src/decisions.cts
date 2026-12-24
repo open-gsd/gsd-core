@@ -243,7 +243,7 @@ function decisionShapedLineIds(line: string): string[] {
 }
 
 /** A same-length copy with closed HTML comments blanked; an unclosed or backticked `<!--` is text. Linear. */
-export function blankHtmlComments(text: string, fill = ' '): string {
+function blankHtmlComments(text: string): string {
   const spans = scanInlineCodeSpans(text);
   let out = '';
   let at = 0;
@@ -259,7 +259,7 @@ export function blankHtmlComments(text: string, fill = ' '): string {
     }
     const close = text.indexOf('-->', open + 2);
     if (close === -1) break;
-    out += text.slice(at, open) + text.slice(open, close + 3).replace(/[^\n]/g, fill);
+    out += text.slice(at, open) + text.slice(open, close + 3).replace(/[^\n]/g, ' ');
     at = close + 3;
     from = at;
   }
