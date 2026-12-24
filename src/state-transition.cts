@@ -453,6 +453,10 @@ export type StateTransactionInit = {
   namedPercent?: number;
   /** The disk scan's open-phase evidence, for the merged percent (#7455). Never persisted. */
   openPhases?: OpenPhases;
+  /** #7266: true when the write named `Progress` itself, the one refresh that keeps withholding. */
+  explicitPercentRefresh?: boolean;
+  /** #7266: true when the derivation rendered no percent because its scope is incomplete. */
+  percentWithheld?: boolean;
 };
 
 export type StateTransaction = {
@@ -464,6 +468,8 @@ export type StateTransaction = {
   readonly explicitProgressField: boolean;
   readonly namedPercent?: number;
   readonly openPhases?: OpenPhases;
+  readonly explicitPercentRefresh: boolean;
+  readonly percentWithheld: boolean;
 };
 
 /**
@@ -518,6 +524,8 @@ function createStateTransaction(kind: StateTransactionKind, init: StateTransacti
     explicitProgressField: init.explicitProgressField === true,
     namedPercent: init.namedPercent,
     openPhases: init.openPhases,
+    explicitPercentRefresh: init.explicitPercentRefresh === true,
+    percentWithheld: init.percentWithheld === true,
   });
 }
 
@@ -714,6 +722,8 @@ export type StatePreservationInput = {
 export type StatePreservationResult = {
   postFm: Record<string, unknown>;
   mutated: boolean;
+  /** #7266: `progress.percent` is the stored one, carried over; no caller may treat it as measured. */
+  percentKept: boolean;
 };
 
 /**
@@ -735,6 +745,10 @@ export type PreservationCtx = {
   explicitProgressField?: boolean;
   namedPercent?: number;
   openPhases?: OpenPhases;
+  /** #7266: see `StateTransactionInit` for these two; `percentKept` is set by `applyPreserveAlways`. */
+  explicitPercentRefresh?: boolean;
+  percentWithheld?: boolean;
+  percentKept?: boolean;
 };
 
 /**
@@ -893,9 +907,10 @@ function preservedValuesEqual(a: unknown, b: unknown): boolean {
  *   (`computeProgressPercent`), because either side's stored percent was
  *   computed against that side's counters and the merged block may mix them
  *   (curated completed, derived totals). Recomputation runs ONLY when the
- *   derived block itself carried a percent — an upstream withhold
- *   (#1761 milestone-unbounded, #3217 scope) nulled percent deliberately and
- *   this merge must not resurrect it.
+ *   derived block itself carried a percent. When it carried none (an upstream
+ *   withhold, #1761 milestone-unbounded, #3217 scope) no percent is computed;
+ *   the stored one stays only while all four counters are unchanged
+ *   (`keepStoredPercentOnUnchangedCounters`, #7266).
  *
  * Frontmatter scalars arrive as STRINGS ("2", not 2), so every comparison
  * coerces through `toFiniteNumber` — never a `typeof === 'number'` test
@@ -932,12 +947,55 @@ function mergeResyncProgressRatchet(
   return merged;
 }
 
+/** True when a frontmatter scalar carries no value. `Number()` reads both `null` and `''` as 0. */
+function isAbsentScalar(value: unknown): boolean {
+  if (typeof value !== 'string') return value === undefined || value === null;
+  return value.trim() === '' || frontmatter.isYamlNullScalar(value);
+}
+
+function isNumericScalar(value: unknown): boolean {
+  return !isAbsentScalar(value) && toFiniteNumber(value) !== null;
+}
+
+/**
+ * #7266 (maintainer decision 2026-12-22): a derivation that withheld the percent (an incomplete
+ * scope) says nothing about it, so `block` keeps the stored percent, as spelled, while all four
+ * counters are numerically equal in `block` and `stored` (absent on both sides counts as equal).
+ * In every other case `block` is left as it is. Never computes a percent. Returns true when it kept
+ * one. The caller decides whether the percent is missing because it was withheld.
+ */
+export function keepStoredPercentOnUnchangedCounters(
+  block: Record<string, unknown>,
+  stored: Record<string, unknown>,
+): boolean {
+  if (isNumericScalar(block.percent) || !isNumericScalar(stored.percent)) return false;
+  const unchanged = ['total_phases', 'completed_phases', 'total_plans', 'completed_plans'].every((key) => (
+    isAbsentScalar(block[key]) || isAbsentScalar(stored[key])
+      ? isAbsentScalar(block[key]) && isAbsentScalar(stored[key])
+      : isNumericScalar(block[key]) && toFiniteNumber(block[key]) === toFiniteNumber(stored[key])
+  ));
+  if (unchanged) block.percent = stored.percent;
+  return unchanged;
+}
+
+/** #7266: the preservation arms keep a stored percent only when the derivation withheld it. */
+function keepWithheldPercent(
+  ctx: PreservationCtx,
+  block: Record<string, unknown>,
+  stored: Record<string, unknown>,
+): boolean {
+  if (!ctx.percentWithheld || !keepStoredPercentOnUnchangedCounters(block, stored)) return false;
+  ctx.percentKept = true;
+  return true;
+}
+
 /**
  * Make `merged.percent` the progress computation over the counters `merged` actually carries (#5619,
  * #4129). Only when the derived side measured a percent: a derivation that withheld one (an incomplete
- * scope, #1761/#3217) stays withheld, never invented. Same verbatim rule as the counters: assign only
- * when the recomputed value numerically differs, so a string-spelled derived percent ("67") is not
- * churned into a number-spelled 67 (phantom-divergence noise, not a change).
+ * scope, #1761/#3217) gets none computed (see `keepStoredPercentOnUnchangedCounters`). Same
+ * verbatim rule as the counters: assign only when the recomputed value numerically differs, so a
+ * string-spelled derived percent ("67") is not churned into a number-spelled 67
+ * (phantom-divergence noise, not a change).
  * Counters with no data to compose from leave the stored percent: the derived one is then only the
  * body's `Progress` line (#7455).
  */
@@ -971,7 +1029,9 @@ function recomputeMergedProgressPercent(
  */
 function applyPreserveAlways(field: string, cls: FieldClassification, ctx: PreservationCtx): void {
   restoreCuratedProgress(field, cls, ctx);
-  // #7455: a kept stored percent is held to 0..100.
+  // #7455: a stored percent this falls back to is held to 0..100. #7266 keeps a
+  // percent of an incomplete scope exactly as it is.
+  if (ctx.percentKept || ctx.percentWithheld) return;
   const kept = ctx.postFm[field] as Record<string, unknown> | undefined;
   const keptPercent = toFiniteNumber(kept?.percent);
   if (keptPercent !== null && (keptPercent < 0 || keptPercent > 100)) {
@@ -1021,12 +1081,18 @@ function restoreCuratedProgress(field: string, cls: FieldClassification, ctx: Pr
   // mergeStrategy, finally enforced on the write path: totals derived both
   // directions (#2440), completed counters up-only (#2969), percent
   // recomputed from the merged counters.
+  // #7266: naming another progress field (`Total Plans in Phase`, `Total Phases`) is not a refresh
+  // of the percent, so a block built from the derivation still keeps a withheld one.
+  const keepWithheld = (block: Record<string, unknown>): void => {
+    if (!ctx.explicitPercentRefresh) keepWithheldPercent(ctx, block, curated as Record<string, unknown>);
+  };
   let next: unknown;
   if (ctx.resync && !curatedMeasured && (ctx.explicitProgressField || derivedMeasured)) {
     if (!derived) return;
     // The derivation stands, except a percent it had no data for.
     const block = { ...(derived as Record<string, unknown>) };
     recomputeMergedProgressPercent(block, derived as Record<string, unknown>, curated as Record<string, unknown>, ctx.openPhases);
+    keepWithheld(block);
     next = block;
   } else if (cls.mergeStrategy === 'progress-ratchet' && ctx.resync && derived && derivedMeasured && curatedMeasured) {
     // #4129 resync arm — see mergeResyncProgressRatchet's doc. Reached only
@@ -1036,6 +1102,7 @@ function restoreCuratedProgress(field: string, cls: FieldClassification, ctx: Pr
       (derived ?? {}) as Record<string, unknown>,
       ctx.openPhases,
     );
+    keepWithheld(next as Record<string, unknown>);
   } else if (cls.mergeStrategy === 'progress-ratchet' && ctx.deriveProgressKeys && derived && derivedMeasured) {
     // #2440: total_plans and total_phases always take the derived (post-sync)
     // value even under !resync. This is used by cmdStatePlannedPhase where
@@ -1060,9 +1127,18 @@ function restoreCuratedProgress(field: string, cls: FieldClassification, ctx: Pr
     }
     // percent is recomputed over the counters actually written (#5619).
     recomputeMergedProgressPercent(merged, derivedRecord, curatedRecord, ctx.openPhases);
+    keepWithheld(merged);
     next = merged;
   } else {
     next = cloneCurated(curated);
+    // #7266: the restored block's percent is the stored one too, unless the derivation had its own.
+    const restored = (next as Record<string, unknown>).percent;
+    const own = (derived as Record<string, unknown> | null | undefined)?.percent;
+    if (ctx.percentWithheld && isNumericScalar(restored) && !isNumericScalar(own)) {
+      // #7266: the refresh that names `Progress` removes it here too.
+      if (ctx.explicitPercentRefresh) delete (next as Record<string, unknown>).percent;
+      else ctx.percentKept = true;
+    }
   }
   if (preservedValuesEqual(ctx.postFm[field], next)) return;
   ctx.postFm[field] = next;
@@ -1138,7 +1214,7 @@ export function applyStatePreservation(input: StatePreservationInput): StatePres
   // exist to let the body / factory-reset win, and restoring curated values
   // over that would re-lock exactly what the command was invoked to replace.
   if (transaction.kind === 'rebuild') {
-    return { postFm: input.postFm, mutated: false };
+    return { postFm: input.postFm, mutated: false, percentKept: false };
   }
 
   const ctx: PreservationCtx = {
@@ -1151,6 +1227,9 @@ export function applyStatePreservation(input: StatePreservationInput): StatePres
     explicitProgressField: transaction.explicitProgressField === true,
     namedPercent: transaction.namedPercent,
     openPhases: transaction.openPhases,
+    explicitPercentRefresh: transaction.explicitPercentRefresh === true,
+    percentWithheld: transaction.percentWithheld === true,
+    percentKept: false,
   };
 
   for (const field of Object.keys(FIELD_CLASSIFICATION)) {
@@ -1167,7 +1246,7 @@ export function applyStatePreservation(input: StatePreservationInput): StatePres
     }
   }
 
-  return { postFm: ctx.postFm, mutated: ctx.mutated };
+  return { postFm: ctx.postFm, mutated: ctx.mutated, percentKept: ctx.percentKept === true };
 }
 
 // ----------------------------------------------------------------------------
