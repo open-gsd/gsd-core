@@ -1127,7 +1127,16 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
         if (!/no bash block found/.test(err.message)) throw err;
         return '';
       }
-      return sh([GSD_RUN, block, 'printf \'%s\' "${PROJECT_ROOT:-}"'], cwd, { TARGET: 'main', CURRENT_BRANCH: 'feature', ...vars });
+      // Git Bash prints a folder below the temp folder as `/tmp/…`. Its running shells share one `/tmp`, taken
+      // from the first one's temp folder, and a test can start a shell with another temp folder: the next
+      // shell may not find the path. So on Windows the shell that resolved the root prints its drive path.
+      const onWindows = process.platform === 'win32';
+      const print = onWindows
+        ? '[ -z "${PROJECT_ROOT:-}" ] || { cd "$PROJECT_ROOT" && pwd -W; }'
+        : 'printf \'%s\' "${PROJECT_ROOT:-}"';
+      const root = sh([GSD_RUN, block, print], cwd, { TARGET: 'main', CURRENT_BRANCH: 'feature', ...vars }).replace(/\r?\n$/, '');
+      if (onWindows) assert.match(root, /^(?:[A-Za-z]:\/|$)/, 'the root must mean the same folder in every shell');
+      return root;
     }
 
     /**
