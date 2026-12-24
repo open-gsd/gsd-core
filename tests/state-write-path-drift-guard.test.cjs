@@ -1311,6 +1311,11 @@ describe('H14: the work limit', () => {
     test(`${name} gives a verdict`, () => assert.deepStrictEqual(reasons(text), []));
   }
 
+  test('1000 choices among 100 names are judged', () => {
+    const choice = `(${Array.from({ length: 100 }, (_, i) => `q${i}`).join(' || ')})(x, c);`;
+    assert.deepStrictEqual(reasons(lf(...Array(1000).fill(choice), call('statePath'))), [REASON.RAW_STATE_WRITE]);
+  });
+
   test('3000 declarations with 3000 writes are judged', () => {
     const lines = Array.from({ length: 3000 }, (_, i) => `const p${i} = path.join(d, 'f${i}'); fs.writeFileSync(p${i}, c);`);
     assert.deepStrictEqual(reasons(lf(...lines)), []);
