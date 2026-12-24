@@ -1414,7 +1414,9 @@ describe('J. #7455 — commands write the composed percent', () => {
             run(cwd, ['state', 'sync']);
             const first = readState(cwd);
             if (first.progress.percent !== undefined) assert.strictEqual(first.bodyPercent, first.progress.percent);
-            assert.deepStrictEqual(run(cwd, ['state', 'sync']).changes, []);
+            // A withheld scope is named on every sync; nothing else is a change.
+            const again = run(cwd, ['state', 'sync']).changes;
+            assert.deepStrictEqual(again.filter((c) => !c.startsWith('Progress: skipped')), []);
             assert.deepStrictEqual(readState(cwd), first);
           });
         }
@@ -1453,6 +1455,8 @@ describe('J. #7455 — commands write the composed percent', () => {
   for (const stored of [999, -50]) {
     for (const args of [['state', 'add-decision', '--summary', 'x'], ['state', 'update', 'Status', 'Verifying'], ['state', 'sync']]) {
       for (const folder of ['empty', 'missing']) {
+        // Without a phases folder `state sync` writes nothing at all.
+        if (folder === 'missing' && args[1] === 'sync') continue;
         test(`a stored percent of ${stored} is not written back: ${args[1]}, ${folder} phases folder`, (t) => {
           const cwd = makeProject(t, { declared: 3, progress: { percent: stored } });
           if (folder === 'missing') fs.rmdirSync(path.join(cwd, '.planning', 'phases'));

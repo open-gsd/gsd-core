@@ -967,7 +967,8 @@ function persistedHoldsWritten(statePath: string, field: string, written: string
 function namedProgressPercent(patches: Record<string, unknown>): number | undefined {
   const entry = Object.entries(patches).find(([field]) => field.toLowerCase() === 'progress');
   // A hyphen is a minus only at the start or after a space: `70-80%` names 80.
-  const match = entry ? /((?:(?<!\S)-)?\d+(?:\.\d+)?)%/.exec(String(entry[1])) : null;
+  // The lookbehind starts a number only once, which keeps the read linear.
+  const match = entry ? /((?:(?<!\S)-)?(?<!\d)\d+(?:\.\d+)?)%/.exec(String(entry[1])) : null;
   return match ? Math.max(0, clampPercentFromFraction(Number(match[1]) / 100)) : undefined;
 }
 
@@ -4463,13 +4464,16 @@ function applyAuthoritativeProgressSubkeys(
     if (subkey === 'percent') continue; // composed below, never applied raw (#5165)
     if (!getFieldClassification(`progress.${subkey}`)) continue;
     const isCompletedCounter = subkey === 'completed_phases' || subkey === 'completed_plans';
+    // #7455: a raise never lifts completed_phases above total_phases.
+    const total = subkey === 'completed_phases' && opts.completedOnlyRaise ? toFiniteNumber(base['total_phases']) : null;
+    const next = total !== null && total > 0 ? Math.min(value, total) : value;
     if (isCompletedCounter && opts.completedOnlyRaise) {
       const currentNum = toFiniteNumber(base[subkey]);
-      if (currentNum !== null && currentNum >= value) continue;
+      if (currentNum !== null && currentNum >= next) continue;
     }
-    if (isCompletedCounter && !Object.is(base[subkey], value)) completedMoved = true;
-    if (!Object.is(base[subkey], value)) {
-      base[subkey] = value;
+    if (isCompletedCounter && !Object.is(base[subkey], next)) completedMoved = true;
+    if (!Object.is(base[subkey], next)) {
+      base[subkey] = next;
       changed = true;
     }
   }
@@ -4506,6 +4510,8 @@ function syncStateFrontmatter(
   ctx: ProjectContext | undefined,
   authoritativeFm?: Record<string, unknown>,
   sanctionedPermanentEmptyFallback?: boolean,
+  /** #7455: the percent `state sync` wrote into the body; a derived percent takes it. */
+  bodyPercent?: number,
 ): string {
   if (ctx !== undefined) requireProjectContext(ctx, 'syncStateFrontmatter');
   const cwd = ctx?.projectRoot;
@@ -4744,6 +4750,11 @@ function syncStateFrontmatter(
         applyAuthoritativeProgressSubkeys(derivedFm, value, { completedOnlyRaise: true, openPhases: scannedOpenPhases(cwd) });
       }
     }
+  }
+
+  const derivedProgress = derivedFm['progress'] as Record<string, unknown> | undefined;
+  if (bodyPercent !== undefined && derivedProgress?.['percent'] !== undefined) {
+    derivedFm['progress'] = { ...derivedProgress, percent: bodyPercent };
   }
 
   // #3257: propagate full-line frontmatter comments from the extracted source onto the
@@ -4991,7 +5002,7 @@ function withStateLock<T>(statePath: string, fn: () => T): T {
  * closed, and an `open()` transaction reaching this function would mean a
  * preservation-governed write silently skipped preservation.
  */
-function writeStateMd(statePath: string, content: string, transaction: StateTransaction, ctx?: ProjectContext, clock?: StateLockClock): void {
+function writeStateMd(statePath: string, content: string, transaction: StateTransaction, ctx?: ProjectContext, clock?: StateLockClock, bodyPercent?: number): void {
   if (ctx !== undefined) requireProjectContext(ctx, 'writeStateMd');
   const cwd = ctx?.projectRoot;
   if (transaction.kind !== 'rebuild') {
@@ -5030,7 +5041,7 @@ function writeStateMd(statePath: string, content: string, transaction: StateTran
     // always `true` here today, but the derivation is what keeps the
     // fallback's scope tied to the transaction type rather than a
     // hard-coded constant that could silently drift from it.
-    const synced = syncStateFrontmatter(content, ctx, undefined, transaction.kind === 'rebuild');
+    const synced = syncStateFrontmatter(content, ctx, undefined, transaction.kind === 'rebuild', bodyPercent);
     platformWriteSync(statePath, synced);
   } finally {
     releaseStateLock(lockPath);
@@ -7733,9 +7744,10 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   // disagreement. Non-bracket conventions still pass false, preserving the
   // pre-existing legacy sync behavior while #3185 remains the read-path owner.
   let syncTotalPhases: number | null = null;
-  const roadmapPhaseCount = syncRoadmapScope !== null
-    ? countRoadmapPhaseHeadings(syncRoadmapScope, syncConvention, syncRetiredPhaseNums, syncConvention === 'bracket', directoryContext, roadmapDeclarationSource(syncRoadmapRaw, syncRoadmapScopeKind, phasesDir)).count
-    : 0;
+  const roadmapDeclared = syncRoadmapScope !== null
+    ? countRoadmapPhaseHeadings(syncRoadmapScope, syncConvention, syncRetiredPhaseNums, syncConvention === 'bracket', directoryContext, roadmapDeclarationSource(syncRoadmapRaw, syncRoadmapScopeKind, phasesDir))
+    : null;
+  const roadmapPhaseCount = roadmapDeclared?.count ?? 0;
   if (roadmapPhaseCount > 0) {
     syncTotalPhases = Math.max(entries.length, roadmapPhaseCount);
   } else {
@@ -7765,6 +7777,8 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
     milestoneBounded = false;
   }
   let percent: number | null = null;
+  // #7455: the frontmatter this command leaves takes the percent of its body line.
+  let frontmatterStale = false;
   if (!milestoneBounded) {
     changes.push(`Progress: skipped — milestone ${versionStr} cannot be bounded to a versioned ROADMAP phase set (#1761)`);
   } else {
@@ -7804,17 +7818,29 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
       // two scans can leave the bar one write behind the frontmatter.
       const built = buildStateFrontmatter(stripFrontmatter(content), ctx, typeof existingSyncFm.milestone === 'string' ? existingSyncFm.milestone : null, readStoredTotalPhases(existingSyncFm), readStoredCompletedPhases(existingSyncFm), readStoredTotalPlans(existingSyncFm), readStoredCompletedPlans(existingSyncFm), isMilestoneExplicitlyNull(existingSyncFm), true);
       const composed = (built['progress'] as Record<string, unknown> | undefined)?.['percent'];
-      // The bar is composed from this command's own scan where the rebuild
-      // withholds (bracket), saw none of its phase folders, or had nothing to
-      // count and repeats the body line.
-      const own = collectOpenPhases(syncFolders, []);
-      // Only the bracket scan here is narrowed to the milestone, so only there
-      // does a different folder count mean the rebuild missed some.
+      // This command's own scan composes the bar only where the rebuild gives
+      // no percent, misses folders under bracket (the only convention whose
+      // scan here is narrowed to the milestone), or had nothing to count and
+      // repeats the body line. It holds the declared phases only, when the
+      // ROADMAP declares them by name.
       const seen = scannedOpenPhases(ctx.projectRoot)?.phaseFolders ?? 0;
-      const rebuildMissed = syncConvention === 'bracket' ? seen !== syncFolders.length : seen === 0 && syncFolders.length > 0;
+      const rebuildMissed = syncConvention === 'bracket' && seen !== syncFolders.length;
       const nothingToCount = totalDiskPlans === 0 && syncTotalPhases === 0;
-      percent = typeof composed === 'number' && !rebuildMissed && !nothingToCount ? composed
-        : computeProgressPercent(totalDiskSummaries, totalDiskPlans, own.completed, syncTotalPhases, syncScope, own) ?? 0;
+      if (typeof composed === 'number' && !rebuildMissed && !nothingToCount) {
+        percent = composed;
+      } else {
+        const declared = roadmapDeclared?.keys ?? null;
+        const own = collectOpenPhases(declared === null ? syncFolders : syncFolders.filter(f => declared.has(f.key)), []);
+        percent = computeProgressPercent(totalDiskSummaries, totalDiskPlans, own.completed,
+          declared === null ? syncTotalPhases : roadmapPhaseCount, syncScope, own) ?? 0;
+      }
+      const stored = existingSyncFm['progress'] as Record<string, unknown> | undefined;
+      const storedCompleted = toFiniteNumber(stored?.['completed_phases']);
+      const storedTotal = toFiniteNumber(stored?.['total_phases']);
+      frontmatterStale = typeof composed === 'number' && !syncFrontmatterWasUnparseable
+        && Object.keys(existingSyncFm).length > 0
+        && (toFiniteNumber(stored?.['percent']) !== percent
+          || (storedCompleted !== null && storedTotal !== null && storedCompleted > storedTotal));
     }
   }
 
@@ -7830,6 +7856,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   modified = syncResult.content;
   const coreChanges = (syncResult.data as { changes?: string[] } | undefined)?.changes ?? [];
   changes.push(...coreChanges);
+  if (frontmatterStale && changes.length === 0) changes.push('progress: frontmatter rewritten from the disk and the ROADMAP');
 
   // #3881 (ADR-3473 §8.5): only warn when a write will actually regenerate the
   // frontmatter — if nothing changed this run, the unparseable block (if any)
@@ -7857,7 +7884,7 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
     // and the snapshot is carried anyway because §8.7's reporting needs it.
     writeStateMd(statePath, modified, stateTransitionMod.rebuildStateTransaction({
       snapshot: extractFrontmatter(content, statePath),
-    }), ctx);
+    }), ctx, undefined, percent ?? undefined);
   }
 
   output({ synced: true, changes, dry_run: false }, raw, undefined);
@@ -8965,6 +8992,7 @@ export = {
   // so the declaring-form property runs over the window text in-process instead
   // of spawning the CLI per generated roadmap.
   _countRoadmapPhaseHeadings: (...args: Parameters<typeof countRoadmapPhaseHeadings>) => countRoadmapPhaseHeadings(...args).count,
+  _namedProgressPercent: namedProgressPercent,
   // Test seam (#3471 review): the second hand-maintained table beside
   // FIELD_CLASSIFICATION, exposed so a parity test can pin that every
   // `preserve-when-unchanged` row has a label here.

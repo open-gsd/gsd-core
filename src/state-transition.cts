@@ -91,7 +91,9 @@ export function stateReplaceProgressPercent(content: string, percent: number): s
       ? plainProgressPattern
       : null;
   if (!pattern) return null;
-  const machineSegment = /(?:\[[^\]\r\n]*\][ \t]*)?\d{1,3}%/;
+  // #7455: the whole number goes, sign, range and decimals included
+  // (`70-80%`, `80.[bar] 81%`). The lookbehind keeps the match linear.
+  const machineSegment = /(?<![-+.\d])(?:[-+.\d]*\[[^\]\r\n]*\][ \t]*)?[-+.\d]*\d%/;
   const progress = formatProgressMachineSegment(percent);
   const updatedBody = body.replace(pattern, (_match: string, prefix: string, value: string) => (
     `${prefix}${machineSegment.test(value) ? value.replace(machineSegment, progress) : progress}`
@@ -969,6 +971,13 @@ function recomputeMergedProgressPercent(
  */
 function applyPreserveAlways(field: string, cls: FieldClassification, ctx: PreservationCtx): void {
   restoreCuratedProgress(field, cls, ctx);
+  // #7455: a kept stored percent is held to 0..100.
+  const kept = ctx.postFm[field] as Record<string, unknown> | undefined;
+  const keptPercent = toFiniteNumber(kept?.percent);
+  if (keptPercent !== null && (keptPercent < 0 || keptPercent > 100)) {
+    ctx.postFm[field] = { ...kept, percent: Math.min(100, Math.max(0, keptPercent)) };
+    ctx.mutated = true;
+  }
   // #7455: a percent the caller named stands when the scan saw no phase folder.
   if (!ctx.resync || ctx.namedPercent === undefined || (ctx.openPhases?.phaseFolders ?? 0) > 0) return;
   const current = (ctx.postFm[field] ?? {}) as Record<string, unknown>;
@@ -2684,6 +2693,9 @@ function completePhaseCore(
     }
     // #7455: a phase the disk calls complete counts too, ROADMAP row or not.
     ({ completed: newCompleted, total: derivedTotalPhases } = raiseToRecord(newCompleted, derivedTotalPhases, deps.phasesOnRecord));
+    // #7455: a raise never lifts the count above the total; a stored one stays.
+    const writtenTotal = derivedTotalPhases || parseInt(stateExtractField(body, 'Total Phases') ?? '', 10);
+    if (writtenTotal > 0 && newCompleted > writtenTotal) newCompleted = Math.max(recordedCompleted || 0, writtenTotal);
     // #3057 B9: only mark 'Completed Phases' updated when the text actually
     // changed. `stateReplaceField` returns the full (re-)substituted content
     // whenever the field pattern matches, REGARDLESS of whether newCompleted

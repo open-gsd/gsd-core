@@ -76,6 +76,9 @@ function isCompleteRow(row: ProgressRows[number]): boolean {
  * more than one row naming it (numbering restarted in a new milestone) is
  * complete only when all of them are; `keyOf` says which ids name the same phase.
  */
+/** A Progress-table cell that names a plan: a phase number, a hyphen, a plan number. */
+const PLAN_ROW_RE = /^[^\p{L}\p{N}]*(?:Phase\s+)?\d+[A-Z]?(?:\.\d+)*-\d/iu;
+
 export function completedRoadmapPhaseIds(
   roadmapContent: string,
   milestoneFilter: string | null | undefined,
@@ -88,7 +91,9 @@ export function completedRoadmapPhaseIds(
   // the rows read by their leading number.
   const named = phaseRows(rows, convention, false);
   const namedKeys = new Set(named.map(({ id }) => keyOf(id)));
-  const judged = [...named, ...phaseRows(rows, convention).filter(({ id }) => !namedKeys.has(keyOf(id)))];
+  // A plan row (`1-01`) never decides about its phase.
+  const judged = [...named, ...phaseRows(rows, convention)
+    .filter(({ row, id }) => !namedKeys.has(keyOf(id)) && !PLAN_ROW_RE.test(row['Phase'] ?? ''))];
   const unfinished = new Set(judged.filter(({ row }) => !isCompleteRow(row)).map(({ id }) => keyOf(id)));
   return judged.filter(({ id }) => !unfinished.has(keyOf(id))).map(({ id }) => id);
 }
