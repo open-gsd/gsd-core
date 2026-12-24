@@ -108,7 +108,25 @@ function closest(node, wanted) {
   return current;
 }
 
-const functionAround = (node) => closest(node, isFunctionRoot);
+/** `closest`, remembered for every node passed, so that deep trees are climbed once. */
+function remembered(wanted) {
+  const answers = new WeakMap();
+  return (node) => {
+    const passed = [];
+    let current = node;
+    let found = answers.get(current);
+    while (!found && !wanted(current)) {
+      passed.push(current);
+      current = current.parent;
+      found = answers.get(current);
+    }
+    found ??= current;
+    for (const below of passed) answers.set(below, found);
+    return found;
+  };
+}
+
+const functionAround = remembered(isFunctionRoot);
 
 /**
  * The names of one file: where each is declared, what is assigned to it
@@ -121,6 +139,8 @@ class Bindings {
     this.globals = new Map();
     this.expressions = new Map();
     walk(sourceFile, (node) => this.declare(node));
+    // Built after `declare`, which is what makes a node a scope with names.
+    this.scopeAround = remembered((node) => this.scopes.has(node) || !node.parent);
     walk(sourceFile, (node) => this.record(node));
   }
 
@@ -146,7 +166,7 @@ class Bindings {
   /** The binding `identifier` refers to; an undeclared name belongs to the file. */
   resolve(identifier) {
     const name = identifier.text;
-    for (let node = identifier; node; node = node.parent) {
+    for (let node = identifier; node; node = node.parent && this.scopeAround(node.parent)) {
       const binding = this.scopes.get(node)?.get(name);
       if (binding) return binding;
     }
@@ -346,18 +366,34 @@ class Reach {
     this.spend = spend;
     this.at = new Map();
     this.holders = new Set();
-    this.childLists = new Map();
+    // Parent -> its children that hold an assignment, in source order.
+    this.held = new Map();
     for (const record of records) {
       if (!this.at.has(record.node)) this.at.set(record.node, []);
       this.at.get(record.node).push(record);
       for (let node = record.node; node && !this.holders.has(node); node = node.parent) this.holders.add(node);
     }
+    for (const node of this.holders) {
+      if (!this.held.has(node.parent)) this.held.set(node.parent, []);
+      this.held.get(node.parent).push(node);
+    }
+    for (const nodes of this.held.values()) nodes.sort((a, b) => a.pos - b.pos);
   }
 
-  children(node) {
-    let children = this.childLists.get(node);
-    if (!children) this.childLists.set(node, (children = childrenOf(node)));
-    return children;
+  holdersIn(node) {
+    return this.held.get(node) ?? [];
+  }
+
+  /** How many of `nodes` stand before `child` in the source. */
+  countBefore(nodes, child) {
+    let low = 0;
+    let high = nodes.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (nodes[middle].pos < child.pos) low = middle + 1;
+      else high = middle;
+    }
+    return low;
   }
 
   allWithin(node) {
@@ -373,7 +409,7 @@ class Reach {
     if (!this.holders.has(node) || ts.isFunctionLike(node)) return NOTHING;
     // A static block or computed member name runs, but not for certain in this order.
     if (ts.isClassLike(node)) return { found: this.allWithin(node), certain: false };
-    if (maySkipPart(node)) return { found: this.inOrder(this.children(node)).found, certain: false };
+    if (maySkipPart(node)) return { found: this.inOrder(this.holdersIn(node)).found, certain: false };
     if (ts.isIfStatement(node)) return this.branches(node.expression, node.thenStatement, node.elseStatement);
     if (ts.isConditionalExpression(node)) return this.branches(node.condition, node.whenTrue, node.whenFalse);
     if (EITHER_SIDE.has(operatorOf(node)) || LOGICAL_ASSIGNMENTS.has(operatorOf(node))) {
@@ -388,12 +424,13 @@ class Reach {
     const unordered =
       ts.isIterationStatement(node, false) || ts.isSwitchStatement(node) || ts.isTryStatement(node) ||
       ts.isLabeledStatement(node);
-    return unordered ? { found: this.allWithin(node), certain: false } : this.inOrder(this.children(node));
+    return unordered ? { found: this.allWithin(node), certain: false } : this.inOrder(this.holdersIn(node));
   }
 
-  inOrder(nodes) {
+  /** The assignments of the first `end` of `nodes`, the last one first. */
+  inOrder(nodes, end = nodes.length) {
     const found = [];
-    for (let i = nodes.length - 1; i >= 0; i--) {
+    for (let i = end - 1; i >= 0; i--) {
       const step = this.last(nodes[i]);
       for (const record of step.found) found.push(record);
       if (step.certain) return { found, certain: true };
@@ -410,19 +447,18 @@ class Reach {
     return { found: [...found, ...before.found], certain: before.certain };
   }
 
-  /** The parts of `parent` that have run when control enters `child`. */
+  /** `[nodes, end]`: the parts of `parent` that have run when control enters `child`. */
   ranBefore(parent, child) {
-    if (ts.isIfStatement(parent)) return child === parent.expression ? [] : [parent.expression];
-    if (ts.isConditionalExpression(parent)) return child === parent.condition ? [] : [parent.condition];
-    if (ts.isTryStatement(parent) || ts.isCaseBlock(parent)) return [];
+    const all = (nodes) => [nodes, nodes.length];
+    if (ts.isIfStatement(parent)) return all(child === parent.expression ? [] : [parent.expression]);
+    if (ts.isConditionalExpression(parent)) return all(child === parent.condition ? [] : [parent.condition]);
+    if (ts.isTryStatement(parent) || ts.isCaseBlock(parent)) return all([]);
     // The incrementor is earlier in the text than the body but has not run on the first pass.
     if (ts.isForStatement(parent) && child === parent.statement) {
-      return [parent.initializer, parent.condition].filter(Boolean);
+      return all([parent.initializer, parent.condition].filter(Boolean));
     }
-    const siblings = this.children(parent);
-    const index = siblings.indexOf(child);
-    this.spend(index);
-    return siblings.slice(0, index);
+    const held = this.holdersIn(parent);
+    return [held, this.countBefore(held, child)];
   }
 
   /** Assignments that may have run before `child` without having to. */
@@ -441,7 +477,8 @@ class Reach {
     const found = new Set();
     for (let child = use; child !== functionRoot; child = child.parent) {
       const parent = child.parent;
-      const step = this.inOrder(this.ranBefore(parent, child));
+      this.spend(1);
+      const step = this.inOrder(...this.ranBefore(parent, child));
       for (const record of step.found) found.add(record);
       // Before the search may end: a loop runs its body again after its head.
       for (const record of this.alsoBefore(parent, child)) found.add(record);

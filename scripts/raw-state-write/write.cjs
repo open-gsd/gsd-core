@@ -5,9 +5,10 @@
  * (#5279). Syntax tree only: no type checker, nothing followed across files and
  * no argument followed into a function.
  *
- * A string expression is judged by its set of possible values, each the known
- * END of the string plus whether that end is the whole string. A variable holds
- * what the assignments that can reach its use put there.
+ * A string expression is judged by its set of possible values, each the END of
+ * the string with a mark where its text is unknown, and asked as a path which
+ * name it ends in. A variable holds what the assignments that can reach its use
+ * put there.
  *
  * Anything that cannot be judged is a finding, never a pass.
  */
@@ -30,16 +31,12 @@ const {
   text,
   UNKNOWN,
   STATE_PATH,
-  STATE_TARGET_RE,
+  SEPARATOR,
   namesState,
   isOpen,
   unique,
   oneOrMore,
   concatOne,
-  trimSeparators,
-  joined,
-  joinStep,
-  joinEnd,
   basename,
   kept,
 } = require('./values.cjs');
@@ -48,8 +45,8 @@ const { opensForReading } = require('./flags.cjs');
 const { Containers } = require('./containers.cjs');
 
 const WORK_LIMIT = 2_000_000;
-// `fs` calls that give back content or other names, not the path they were given.
-const FS_READS = new Set(['read', 'readFile', 'readdir', 'readlink']);
+/** A value from somewhere that is not followed. */
+const UNFOLLOWED = { type: 'unknown' };
 
 class WorkLimitReached extends Error {}
 
@@ -87,7 +84,6 @@ class Judge extends Containers {
   }
 
   spend(amount) {
-    if (this.uncounted) return;
     this.work += amount;
     if (this.work > WORK_LIMIT) throw new WorkLimitReached();
   }
@@ -166,7 +162,6 @@ class Judge extends Containers {
 
   /** The one string the expression is, or null. */
   knownText(node) {
-    if (this.uncounted) return literalKey(node);
     const values = this.stringsOf(node);
     return values.length === 1 && values[0].whole ? values[0].end : null;
   }
@@ -268,7 +263,8 @@ class Judge extends Containers {
   callStrings(node) {
     const { expression: callee, arguments: args } = node;
     const modelled = this.pathStrings(this.callees.pathFunction(callee), args);
-    if (modelled) return modelled;
+    // A helper known by its name alone may be another function, so it clears nothing.
+    if (modelled) return this.callees.pathRef(callee) === null ? [...modelled, UNKNOWN] : modelled;
     if (fsName(this.callees.calledName(callee)) === 'realpath' && args.length > 0) return this.stringsOf(args[0]);
     if (ts.isIdentifier(callee) && callee.text === 'String' && args.length === 1) return this.stringsOf(args[0]);
     const member = memberOf(callee);
@@ -287,7 +283,6 @@ class Judge extends Containers {
       case 'resolve':
         return this.joinStrings(args);
       case 'normalize':
-        return first().map(trimSeparators);
       case 'toNamespacedPath':
         return first();
       case 'basename':
@@ -304,7 +299,7 @@ class Judge extends Containers {
   /** `path.format({ dir, base })`; without a `base` the name is not followed. */
   formatStrings(argument) {
     const base = argument && this.lookupBase(argument);
-    return base && base.length > 0 ? this.union(base).map(joined) : [UNKNOWN];
+    return base && base.length > 0 ? this.union(base) : [UNKNOWN];
   }
 
   lookupBase(argument) {
@@ -312,24 +307,12 @@ class Judge extends Containers {
   }
 
   joinStrings(args) {
-    const found = [];
-    // The ways the arguments read so far leave the end still open.
-    let open = [{ skip: 0, gone: false }];
-    for (let i = args.length - 1; i >= 0 && open.length > 0; i--) {
-      if (ts.isSpreadElement(args[i])) return [...found, UNKNOWN];
-      const values = oneOrMore(this.stringsOf(args[i]));
-      const next = new Map();
-      this.spend(open.length * values.length);
-      for (const from of open) {
-        for (const value of values) {
-          const { found: end, state } = joinStep(from, value);
-          if (end) found.push(end);
-          else next.set(`${state.skip}:${state.gone}`, state);
-        }
-      }
-      open = [...next.values()];
+    let values = [text('.')];
+    for (const argument of args) {
+      const part = ts.isSpreadElement(argument) ? [UNKNOWN] : this.stringsOf(argument);
+      values = this.concat(this.concat(values, [SEPARATOR]), part);
     }
-    return [...found, ...open.map(joinEnd)];
+    return values;
   }
 
   /** The terms of everything a call of a function in this file can return. */
@@ -341,7 +324,10 @@ class Judge extends Containers {
       if (ts.isReturnStatement(node) && node.expression) terms.push(this.bindings.expression(node.expression));
       if (!ts.isFunctionLike(node)) node.forEachChild(collect);
     };
-    for (const fn of this.callees.localFunctions(this.bindings.resolve(callee))) {
+    const binding = this.bindings.resolve(callee);
+    const functions = this.callees.localFunctions(binding);
+    if (functions.length > 0 && this.callees.canBeOther(binding)) terms.push(UNFOLLOWED);
+    for (const fn of functions) {
       if (!fn.body) continue;
       if (ts.isBlock(fn.body)) fn.body.forEachChild(collect);
       else terms.push(this.bindings.expression(fn.body));
@@ -377,8 +363,8 @@ class Judge extends Containers {
     if (this.returnsElsewhere(node)) return true;
     const member = memberOf(callee);
     if (member && member.key === 'parse' && member.object.getText() === 'JSON') return true;
-    if (FS_READS.has(fsName(this.callees.calledName(callee)))) return true;
-    const helper = this.callees.pathFunction(callee);
+    if (this.callees.isFsRead(callee)) return true;
+    const helper = this.callees.pathRef(callee);
     if (helper === 'dirname') return true;
     // A join that is known to end elsewhere, `..` included.
     return (helper === 'join' || helper === 'resolve') && !this.stringsOf(node).some((v) => isOpen(v) || namesState(v));
@@ -394,6 +380,8 @@ class Judge extends Containers {
       if (this.isStatePathWord(node)) return true;
       if (ts.isPropertyAccessExpression(node)) pending.push(node.expression);
       else if (ts.isPropertyAssignment(node)) pending.push(node.initializer);
+      // The condition picks the target and is no part of it.
+      else if (ts.isConditionalExpression(node)) pending.push(node.whenTrue, node.whenFalse);
       else node.forEachChild((child) => void pending.push(child));
     }
     return false;
@@ -401,7 +389,7 @@ class Judge extends Containers {
 
   isStatePathWord(node) {
     if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
-      return STATE_TARGET_RE.test(trimSeparators(text(node.text)).end);
+      return namesState(text(node.text));
     }
     if (ts.isPropertyAccessExpression(node)) return node.name.text === STATE_PATH_NAME;
     return ts.isIdentifier(node) && this.stringsOf(node).some(namesState);
@@ -421,19 +409,9 @@ class Judge extends Containers {
 
   /** `judge` of what the call writes to, or null when it writes no file. */
   verdict(call) {
-    try {
-      this.spend(1);
-      const target = this.writeTarget(call);
-      return target ? this.judge(target) : null;
-    } catch (error) {
-      if (!(error instanceof WorkLimitReached)) throw error;
-      // Past the limit, only a call that goes by a write's name is reported as
-      // unjudged. Finding the name is not counted work.
-      this.uncounted = true;
-      const written = TARGET_ARGUMENT.has(fsName(this.callees.calledName(call.expression)));
-      this.uncounted = false;
-      return written ? 'unresolved' : null;
-    }
+    this.spend(1);
+    const target = this.writeTarget(call);
+    return target ? this.judge(target) : null;
   }
 }
 
@@ -459,11 +437,20 @@ function findInTree(source, sourceFile) {
   const judge = new Judge(sourceFile);
   const lineAt = lineNumbers(source);
   const found = [];
-  walk(sourceFile, (node) => {
-    if (!ts.isCallExpression(node)) return;
-    const kind = judge.verdict(node);
-    if (kind) found.push({ line: lineAt(node.getStart(sourceFile)), kind });
-  });
+  let call;
+  const report = (kind) => found.push({ line: lineAt(call.getStart(sourceFile)), kind });
+  try {
+    walk(sourceFile, (node) => {
+      if (!ts.isCallExpression(node)) return;
+      call = node;
+      const kind = judge.verdict(node);
+      if (kind) report(kind);
+    });
+  } catch (error) {
+    if (!(error instanceof WorkLimitReached)) throw error;
+    // The rest of the file is not judged, so the file is reported where it stopped.
+    report('unresolved');
+  }
   return found;
 }
 

@@ -16,6 +16,9 @@ const TARGET_ARGUMENT = new Map([
 // A relative import is a module of the project, so its functions are not `fs` calls.
 const isProjectModule = (module) => /^\.\.?(?:\/|$)/.test(module ?? '');
 const PATH_MODULES = new Set(['path', 'node:path']);
+const FS_MODULES = new Set(['fs', 'node:fs', 'fs/promises', 'node:fs/promises', 'fs-extra', 'graceful-fs']);
+// `fs` calls that give back content or other names, not the path they were given.
+const FS_READS = new Set(['read', 'readFile', 'readdir', 'readlink']);
 /** What `pathRef` gives for the `path` module itself. */
 const PATH_MODULE = Symbol('path module');
 
@@ -52,6 +55,7 @@ class Callees {
     this.functions = new Map();
     this.fsNames = new Map();
     this.pathRefs = new Map();
+    this.fsRefs = new Map();
   }
 
   /** The functions of this file that the binding can name. */
@@ -67,7 +71,46 @@ class Callees {
     return functions;
   }
 
+  /** Whether the binding can also hold something that is no function of this file. */
+  canBeOther(binding) {
+    this.spend(binding.records.length);
+    const isLocal = ({ term }) => term.type === 'expression' && isFunctionValue(unwrap(term.node));
+    return Boolean(binding.initial) || !binding.records.every(isLocal);
+  }
+
   // ── fs ──
+
+  /** A read of `fs`, whose result is content or other names, not the path it was given. */
+  isFsRead(callee) {
+    if (!FS_READS.has(fsName(this.calledName(callee)))) return false;
+    const member = memberOf(unwrap(callee));
+    return this.isFs(member ? member.object : callee);
+  }
+
+  /** `fs`, `deps.fs`, `fs.promises`, or a name that holds one of them or came from one. */
+  isFs(expression) {
+    const node = unwrap(expression);
+    if (FS_MODULES.has(moduleOf(node))) return true;
+    const member = memberOf(node);
+    if (member) {
+      if (member.key === 'fs') return true;
+      return (member.key === 'promises' || member.key === 'default') && this.isFs(member.object);
+    }
+    if (!ts.isIdentifier(node)) return false;
+    const binding = this.bindings.resolve(node);
+    if (!this.fsRefs.has(binding)) {
+      this.fsRefs.set(binding, false);
+      this.fsRefs.set(binding, this.bindingIsFs(binding, node.text));
+    }
+    return this.fsRefs.get(binding);
+  }
+
+  bindingIsFs(binding, name) {
+    this.spend(1 + binding.records.length);
+    if (binding.module) return FS_MODULES.has(binding.module);
+    if (binding.records.length === 0) return name === 'fs';
+    return binding.records.some(({ term }) => [...sourcesOf(term)].some(({ node }) => node && this.isFs(node)));
+  }
 
   memberName(node) {
     const member = memberOf(node);
@@ -81,9 +124,11 @@ class Callees {
     if (memberOf(target)) return this.memberName(target);
     if (!ts.isIdentifier(target)) return null;
     const binding = this.bindings.resolve(target);
-    if (this.localFunctions(binding).length > 0) return null;
     if (!this.fsNames.has(binding)) this.fsNames.set(binding, this.aliasedName(binding));
     const found = this.fsNames.get(binding);
+    // A write if any function it can be is one; a function of this file is not.
+    if (isWriteName(found)) return found;
+    if (this.localFunctions(binding).length > 0) return null;
     return found === undefined ? target.text : found;
   }
 
@@ -102,10 +147,9 @@ class Callees {
     while (pending.length > 0) {
       const binding = pending.pop();
       this.spend(1);
-      if (isProjectModule(binding.module)) continue;
       if (this.fsNames.has(binding) && isWriteName(this.fsNames.get(binding))) return this.fsNames.get(binding);
       const original = binding.importedAs ?? binding.destructuredFrom;
-      if (isWriteName(original)) return original;
+      if (isWriteName(original) && !isProjectModule(binding.module)) return original;
       const found = this.nameAmong(binding, follow);
       if (found) return found;
     }
@@ -117,8 +161,12 @@ class Callees {
     const terms = binding.records.map((record) => record.term);
     if (binding.initial) terms.push(binding.initial.term);
     this.spend(terms.length);
+    // What is taken from a module of the project is not `fs`, whatever its key.
+    const fromProject = (node) => isProjectModule(moduleOf(memberOf(unwrap(node))?.object ?? node));
     for (const term of terms) {
+      if (term.base?.node && fromProject(term.base.node)) continue;
       for (const { node, key } of sourcesOf(term)) {
+        if (node && fromProject(node)) continue;
         if (isWriteName(key)) return key;
         for (const value of node ? branchesOf(node) : []) {
           const inner = unwrap(value);
@@ -177,7 +225,8 @@ class Callees {
         if (ref !== null) return ref;
       }
     }
-    return name === 'path' ? PATH_MODULE : null;
+    // A `path` that is assigned something else is not the module by its name.
+    return name === 'path' && binding.records.length === 0 ? PATH_MODULE : null;
   }
 }
 
