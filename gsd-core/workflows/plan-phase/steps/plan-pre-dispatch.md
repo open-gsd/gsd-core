@@ -40,10 +40,17 @@ For each remaining active entry where `kind == "step"` (exactly one of `ref.skil
 - **`ref.agent`** → print `◆ Spawning ${ref.agent}... (runs in a subagent — no output until it returns; expected, not a freeze)`, then `Agent(prompt=filled_hook_fragment, subagent_type=ref.agent, model="{researcher_model}")` with the hook's `fragment.inline` as the prompt body, phase fields filled. Omit `model=` when `researcher_model` is `"inherit"` or empty (#2517).
 - **`ref.command`** → validate it IN-CONTEXT before any shell use: the value must match `^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*$`. Check it yourself — never by pasting it into a shell command to be tested there. A value that fails is a malformed manifest: record a warning naming the `capId`, skip it, continue. Only a value that passed is run:
 
-  ```bash
-  # shellcheck disable=SC2086 # the validated command is a family and subcommand: splitting it into two words is intended
-  gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --raw
-  ```
+  Wherever the snippet shows `$ARGUMENTS`, write the parent command's original argument string there (#4772).
+
+```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+# shellcheck disable=SC2086 # the validated command is a family and subcommand: splitting it into two words is intended
+gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}
+```
 
 Wait for each result before the next hook. A step is advisory: on error record a warning naming the `capId` and continue, unless `onError == "halt"` — then surface the error and stop the plan-phase workflow.
 

@@ -28,7 +28,7 @@ If all requirements covered and no dropped features:
 ```
 ✓ Requirements coverage: {N}/{N} REQ-IDs covered by plans
 ```
-→ Proceed to step 14.
+→ Proceed to step 13a.
 
 If gaps found:
 ```
