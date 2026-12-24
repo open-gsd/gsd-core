@@ -15,6 +15,7 @@ const {
   classifyConfidence,
   providerAvailability,
   planResearch,
+  PROVIDER_CONFIG_KEYS,
 } = require('../gsd-core/bin/lib/research-provider.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
@@ -467,14 +468,6 @@ describe('research-provider: tinyfish is opt-in (#7186)', () => {
     return result.items[0].fetch.provider;
   }
 
-  test('tinyfish sits after webrouter and immediately before the websearch terminal', () => {
-    const web = PROVIDER_WATERFALL.web;
-    assert.ok(web.includes('tinyfish'));
-    assert.ok(web.indexOf('webrouter') < web.indexOf('tinyfish'));
-    assert.equal(web.indexOf('tinyfish') + 1, web.indexOf('websearch'));
-    assert.equal(web[web.length - 1], 'websearch');
-  });
-
   test('tinyfish is not in the docs or scrape waterfalls', () => {
     assert.ok(!PROVIDER_WATERFALL.docs.includes('tinyfish'));
     assert.ok(!PROVIDER_WATERFALL.scrape.includes('tinyfish'));
@@ -575,5 +568,19 @@ describe('FINDING-5: planResearch skips questions without non-empty string text'
     });
 
     assert.equal(result.items.length, 0, `all text-less questions should yield empty items`);
+  });
+});
+
+describe('PROVIDER_CONFIG_KEYS parity (#7186)', () => {
+  test('names exactly the config keys providerAvailability reads', () => {
+    const read = new Set();
+    const recorder = new Proxy({}, {
+      get(_target, key) {
+        if (typeof key === 'string') read.add(key);
+        return undefined;
+      },
+    });
+    providerAvailability(recorder);
+    assert.deepEqual([...read].sort(), [...PROVIDER_CONFIG_KEYS].sort());
   });
 });

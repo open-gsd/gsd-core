@@ -113,7 +113,6 @@ Construct a JSON file at a temp path (e.g. `/tmp/research-plan-input.json`):
 ```json
 {
   "ecosystem": "<npm|pypi|crates|...>",
-  "config": { "exa_search": true/false, "brave_search": true/false, "firecrawl": true/false, "tavily_search": true/false },
   "questions": [
     { "text": "How does X work?", "kind": "docs", "library": "x", "version": "1.2.3" },
     { "text": "Best practices for Y?", "kind": "web" }
@@ -121,7 +120,7 @@ Construct a JSON file at a temp path (e.g. `/tmp/research-plan-input.json`):
 }
 ```
 
-`config` comes from the init context (availability flags). `kind` is `"docs"` for library/API questions, `"web"` for ecosystem/community questions, `"scrape"` when you have a specific URL to extract.
+`research-plan` reads the provider flags from the project config, so leave `config` out. `kind` is `"docs"` for library/API questions, `"web"` for ecosystem/community questions, `"scrape"` when you have a specific URL to extract.
 
 ### Step B — Obtain the fetch plan
 
