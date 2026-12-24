@@ -1141,15 +1141,15 @@ function backtickBody(text, inDq) {
   return inDq ? text.replace(/\\([\\`$"])/g, '$1') : text.replace(/\\([\\`$])/g, '$1');
 }
 
-// Queues a backtick span's body for scanning. The shells drop its line continuations before they strip the backslashes, so
-// where that order gives another text (#7444: a `\\\<newline>` before `\\$(`), that text is queued too. The first one
-// stays: zsh runs some reads that only it shows.
+// Queues a backtick span's body for scanning. The shells drop its line continuations, those in single quotes too, before
+// they strip the backslashes, so a body holding one is queued a second time read in that order (#7444: a `\\\<newline>`
+// before `\\$(`, or `cat '.e\<newline>nv'`). The first text stays: zsh runs some reads that only it shows.
 function pushBacktickBody(nested, raw, inDq) {
   const body = backtickBody(raw, inDq);
   nested.push(body);
   if (!raw.includes('\\\n')) return;
   const joined = backtickBody(joinContinuations(raw), inDq);
-  if (joined !== joinContinuations(body)) nested.push(joined);
+  if (joined !== body) nested.push(joined);
 }
 
 function ansiCBraceClose(str, i, shell, nested, inDq) {
