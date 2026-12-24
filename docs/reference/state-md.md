@@ -104,7 +104,7 @@ paused_at: null
 <!-- STATE-MD-SCHEMA:END:cardinality -->
 
 > **Known limitation — multi-repo workspaces.** In a workspace configured with
-> [`planning.sub_repos`](../CONFIGURATION.md#planning), the freshness hint reports *unknown*
+> [`planning.sub_repos`](../CONFIGURATION.md#planning-settings), the freshness hint reports *unknown*
 > rather than a commit age, and `state_head` is omitted. The outer workspace can own both
 > `.planning/` and its own git repo while every code commit lands in a nested child repo, so the
 > outer `HEAD` would not advance when the code does — measuring against it would report
