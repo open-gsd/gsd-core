@@ -7,13 +7,12 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { runHook: runHookSeam, requireExited } = require('./process-seam.cjs');
 const { toLegacyResult } = require('./git-fixture.cjs');
 const { createFixture } = require('../fixtures/index.cjs');
 const { isolatedEnv } = require('./isolated-env.cjs');
-const { cleanup } = require('../helpers.cjs');
+const { cleanup, createTempDir } = require('../helpers.cjs');
 
 const HOOK_PATH = path.join(__dirname, '..', '..', 'hooks', 'gsd-agent-isolation-guard.js');
 
@@ -23,13 +22,18 @@ const HOOK_PATH = path.join(__dirname, '..', '..', 'hooks', 'gsd-agent-isolation
  * `runtime` key (or the 'claude' default). The runner's sandbox GSD_HOME stays unless `extraEnv` names one (#5017).
  */
 function runHook(payload, cwd, extraEnv = {}) {
-  const home = os.homedir();
-  const env = isolatedEnv({ home, override: { GSD_TEST_MODE: '1', GSD_HOME: process.env.GSD_HOME || home, ...extraEnv } });
-  const r = runHookSeam(HOOK_PATH, [], {
-    input: typeof payload === 'string' ? payload : JSON.stringify(payload),
-    cwd,
-    env,
-  });
+  const home = createTempDir('gsd-hook-home-');
+  let r;
+  try {
+    const env = isolatedEnv({ home, override: { GSD_TEST_MODE: '1', GSD_HOME: process.env.GSD_HOME || home, ...extraEnv } });
+    r = runHookSeam(HOOK_PATH, [], {
+      input: typeof payload === 'string' ? payload : JSON.stringify(payload),
+      cwd,
+      env,
+    });
+  } finally {
+    cleanup(home);
+  }
   return toLegacyResult(requireExited(r, 'guard hook'));
 }
 
