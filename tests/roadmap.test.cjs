@@ -8744,6 +8744,80 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       }
     }
 
+    // Taking an example away must not turn some other table into the phase table. A phase table has `Phase` as its
+    // first column, or `Milestone` and then `Phase`.
+    const requirements = (status) => ['| Requirement | Phase | Status |', '|---|---|---|', `| REQ-1 | 3 | ${status} |`, ''];
+    const EXAMPLE_TABLES = [
+      ['Version and Status', fenced(['| Version | Status |', '|---|---|', '| v1.0 | Shipped |'])],
+      ['Phase and Status', fenced(statusOnly('| 3. P3 | Example |'))],
+      ['Plans', plansExample],
+    ];
+    for (const command of ['roadmap update-plan-progress 3', 'phase complete 3']) {
+      for (const status of ['Pending', '-', 'Planned']) {
+        for (const [where, head] of [['under Progress', ['## Progress', '']], ['with no Progress section', []]]) {
+          for (const [name, example] of EXAMPLE_TABLES) {
+            test(`${command} and roadmap_record take no requirements table, fenced ${name}, ${where}, status ${status}`, () => {
+              const block = [...example, ...requirements(status)].join('\n');
+              const roadmap = build(['### Phase 3: P3', '**Goal**: g', '', ...head, block]);
+              assert.deepEqual(analyze({ roadmap }, { completeFirst: true }).roadmap_record ?? {}, {});
+              assert.ok(write(roadmap, command).includes(block));
+            });
+          }
+        }
+      }
+
+      test(`${command} completes a Phase and Status table below a fenced Plans example, with no Progress section`, () => {
+        const roadmap = build(['### Phase 3: P3', '**Goal**: g', '', ...plansExample, ...statusOnly('| 3. P3 | Planned |')]);
+        assert.match(write(roadmap, command), /\| 3\. P3 \| Complete *\|/);
+        assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: true });
+      });
+
+      test(`${command} leaves roadmap_record to the checklist beside a requirements table and an example`, () => {
+        const roadmap = build(['- [x] **Phase 3: P3**', '', '### Phase 3: P3', '**Goal**: g', '', ...plansExample, ...requirements('Pending')]);
+        write(roadmap, command);
+        assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: true });
+      });
+    }
+
+    // The entry, the tick and the plan count go where `roadmap analyze` reads them, not into an example above or below.
+    const bullet = '- [ ] **Phase 3: P3**';
+    const detail = ['### Phase 3: P3', '**Goal**: g', '**Plans:** 0 plans', ''];
+    const around = (name, example, real) => [
+      [`${name} above`, build([...example, ...real])],
+      [`${name} below`, build([...real, ...example])],
+    ];
+    function runKeeping(roadmap, example, command) {
+      writeProject(tmpDir, { roadmap }, { completeFirst: true });
+      const out = run(command);
+      const after = fs.readFileSync(roadmapFile(), 'utf-8');
+      assert.ok(after.includes(example.join('\n')), after);
+      return { out, after };
+    }
+
+    for (const [name, roadmap] of [
+      ['an example above', build([...fenced([bullet]), bullet, '', ...detail])],
+      ['an example below', build([bullet, '', ...fenced([bullet]), ...detail])],
+    ]) {
+      test(`update-plan-progress ticks the entry outside ${name}`, () => {
+        runKeeping(roadmap, fenced([bullet]), 'roadmap update-plan-progress 3');
+        assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: true });
+      });
+
+      for (const [command, id] of [[['phase', 'add', 'New'], '4'], [['phase', 'add-batch', '--descriptions', '["New"]'], '4'], [['phase', 'insert', '3', 'New'], '3.1']]) {
+        test(`phase ${command[1]} records its entry outside ${name}`, () => {
+          runKeeping(roadmap, fenced([bullet]), command);
+          assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: false, [id]: false });
+        });
+      }
+    }
+
+    for (const [name, roadmap] of around('an example section', fenced(detail), [bullet, '', ...detail])) {
+      test(`update-plan-progress puts the plan count into the section outside ${name}`, () => {
+        const { after } = runKeeping(roadmap, fenced(detail), 'roadmap update-plan-progress 3');
+        assert.match(after, /\*\*Plans:\*\* 1\/1 plans complete/);
+      });
+    }
+
     test('phase add keeps a phase name that looks like a placeholder, and the example', () => {
       const header = ['| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|'];
       // The `---` makes `phase add` put its heading above the Progress section, so the slice does not hold the new name yet.
