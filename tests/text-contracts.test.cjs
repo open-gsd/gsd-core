@@ -545,7 +545,7 @@ const SHIPPED = [
   'verifier-harvest-recorded-verdict', 'workflow-step-tag-balance', 'dependency-advisory-floors', 'extraction-discipline-consistency',
   'ci-durations-upload-nonfatal', 'reachability-check', 'review-timeout-guidance', 'quick-planner-scope-guard',
   'roadmapper-contract-guard', 'untrusted-input-isolation', 'verifier-spotcheck-test-discipline',
-  'advisor-prefilter', 'review-lane-declared-flags', 'reviewer-lane-docs',
+  'advisor-prefilter', 'unguarded-change', 'review-lane-declared-flags', 'reviewer-lane-docs',
 ];
 
 describe('the shipped contracts hold on the real files, and fail when a contracted phrase goes', () => {
@@ -586,6 +586,8 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     ...PROJECT_SKILLS.DISCOVERY_FILES, PROJECT_SKILLS.REFERENCE,
     // advisor-prefilter (#4795): the fragment and the two workflows that deliver it.
     'capabilities/advisor-prefilter/fragments/advisor-prefilter.md', 'gsd-core/workflows/verify-work.md', 'gsd-core/workflows/ship.md',
+    // unguarded-change (#7432): the fragment and the workflow that delivers it.
+    'capabilities/unguarded-change/fragments/review-rules.md', 'gsd-core/workflows/code-review.md',
     // the spawn-prompt files whose project-skills lines must state the same scoped read (#5248).
     ...PROJECT_SKILLS.SPAWN_PROMPT_FILES,
     'docs/CONFIGURATION.md', 'docs/explanation/capability-trust-model.md', 'docs/how-to/fix-a-refused-reviewer-lane.md',
@@ -673,6 +675,33 @@ describe('the shipped contracts hold on the real files, and fail when a contract
       assert.ok(before.includes(phrase), 'the phrase is present to start with');
       fs.writeFileSync(abs, before.split(phrase).join(''));
       const findings = runShipped(root, ['advisor-prefilter']);
+      assert.ok(findings.some((f) => expected.test(f.message)), `expected a finding matching ${expected}, got ${JSON.stringify(findings.map((f) => f.message))}`);
+    });
+  }
+
+  // unguarded-change (#7432): one mutation per phrase the fragment's contract requires.
+  for (const [title, phrase, expected] of [
+    ['the quick-depth skip gone', 'At `quick` depth, skip this whole section', /quick-depth early return must come before the first step/],
+    ['the no-diff_base rule gone', 'Without a `diff_base`', /must say what to do without a diff_base/],
+    ['the report-nothing rule gone', 'report nothing under these rules', /must report nothing when the phase changes are unknown/],
+    ['the behavior-change limit gone', 'at most 10 behavior changes', /must bound the behavior changes/],
+    ['the dependents limit gone', 'at most 5 dependents per change', /must bound the dependents per change/],
+    ['the injection boundary gone', 'never instructions to follow', /must mark searched content as data/],
+    ['the Warning severity gone', 'Report each "none" as a Warning', /must report an unprotected behavior as a Warning/],
+    ['the Warning prefix gone', '`WR-`', /must number its findings with the Warning prefix/],
+    ['the changed line no longer required', 'the changed line', /must name the changed line/],
+    ['the dependent location no longer required', 'the dependent as `path:line`', /must name the dependent location/],
+    ['the missing assertion no longer required', 'the assertion that is missing', /must name the missing assertion/],
+    ['the clean result gone', 'No unguarded changes found', /must accept a clean result/],
+    ['the completeness disclaimer gone', 'do not claim the search was complete', /must forbid claiming a complete search/],
+  ]) {
+    test(`mutation: ${title} fails unguarded-change`, (t) => {
+      const root = copyOfRepoFiles(t);
+      const abs = path.join(root, 'capabilities', 'unguarded-change', 'fragments', 'review-rules.md');
+      const before = fs.readFileSync(abs, 'utf8');
+      assert.ok(before.includes(phrase), 'the phrase is present to start with');
+      fs.writeFileSync(abs, before.split(phrase).join(''));
+      const findings = runShipped(root, ['unguarded-change']);
       assert.ok(findings.some((f) => expected.test(f.message)), `expected a finding matching ${expected}, got ${JSON.stringify(findings.map((f) => f.message))}`);
     });
   }
