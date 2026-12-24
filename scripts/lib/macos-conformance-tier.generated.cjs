@@ -325,6 +325,7 @@ module.exports = {
   "tests/state-document.test.cjs",
   "tests/state-io.test.cjs",
   "tests/state-transition.test.cjs",
+  "tests/state-write-path-drift-guard.test.cjs",
   "tests/state.platform.test.cjs",
   "tests/state.test.cjs",
   "tests/sub-repos-evaluation-scope-5867.test.cjs",

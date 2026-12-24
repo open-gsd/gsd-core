@@ -1,5 +1,7 @@
 'use strict';
 
+// docs-guard-exempt: names its ADR contract in comments only; the reads it spells are fixture source text.
+
 /**
  * Tests for the STATE.md write-path anti-divergence drift guard
  * (epic #3408, issue #3468, ADR-3408 Decision 5; SHRUNK per ADR-3473 §8.6,
@@ -1015,7 +1017,10 @@ describe('G10: properties over generated programs', () => {
       fc.tuple(flag, name, value).map(([c, v, e]) => [`${c} && (${v} = ${e});`]),
       fc.tuple(flag, tie('block')).map(([c, a]) => [`if (${c}) {`, ...a, '}']),
       fc.tuple(flag, tie('block'), tie('block')).map(([c, a, b]) => [`if (${c}) {`, ...a, '} else {', ...b, '}']),
-      fc.tuple(name, value, tie('block')).map(([v, e, a]) => ['{', `let ${v} = ${e};`, ...a, '}']),
+      // `let x = x` throws before it assigns, so such a block is not generated.
+      fc.tuple(name, value, tie('block'))
+        .filter(([v, e]) => !e.includes(v))
+        .map(([v, e, a]) => ['{', `let ${v} = ${e};`, ...a, '}']),
       tie('block').map((a) => ['for (let k = 0; k < 2; k++) {', ...a, '}']),
       tie('block').map((a) => ['(() => {', ...a, '})();']),
       fc.tuple(flag, tie('block'), tie('block'), tie('block')).map(([c, a, b, d]) => ['try {', ...a, `if (${c}) throw 0;`, ...b, '} catch {', ...d, '}']),

@@ -144,6 +144,7 @@
 
 const path = require('node:path');
 const { scanTree, sanitizeForReport } = require('./lib/drift-scan.cjs');
+const { findRawWrites, canBeStatePath } = require('./lib/raw-state-write.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -159,9 +160,11 @@ const REASON = Object.freeze({
   // with a variable field-name argument whose content argument was not run
   // through `stripFrontmatter` first — see `findUnstrippedContentWrites`.
   UNSTRIPPED_CONTENT_WRITE: 'unstripped_content_write',
-  // Axis 2 (§8.6, retained): a raw `fs.writeFileSync(` call targeting the
-  // state path — see `findRawStateWrites`.
+  // Axis 2 (§8.6, retained): a raw `fs` write targeting the state path, and
+  // the two ways a write cannot be judged — see `findRawStateWrites`.
   RAW_STATE_WRITE: 'raw_state_write',
+  RAW_STATE_WRITE_UNPARSED: 'raw_state_write_unparsed',
+  RAW_STATE_WRITE_UNRESOLVED: 'raw_state_write_unresolved',
   // ADR-4629 §8.1 (epic #4629, C1): a residual `readModifyWriteStateMd(path,
   // (content) => …)` call whose transform is an inline anonymous arrow/function
   // — the opaque shape §8.1 replaces with a declared StateWriteIntent. Recognized
@@ -560,95 +563,39 @@ function findUnstrippedContentWrites(rel, text) {
   return out;
 }
 
-// AXIS 2 (§8.6, retained): `fs.writeFileSync(<targetArg>, ...)`, capturing
-// the target-path argument up to the next comma. The type system (ADR-3473
-// §8.6's `StateTransaction` constructors) closes the `writeStateMd`/
-// `syncStateFrontmatter`/`applyPostSyncPreservation` bypass shape this guard
-// used to scan for by function name; it cannot close a call site that skips
-// those functions ENTIRELY and reaches for Node's raw `fs` module directly —
-// that residual risk is what this axis stays alive to catch.
-const RAW_WRITE_CALL_START_RE = /\bfs\.writeFileSync\s*\(/g;
+// AXIS 2 (§8.6, retained; syntax-tree pass, #5279). The type system (ADR-3473
+// §8.6's `StateTransaction` constructors) cannot close a call site that skips
+// the seam functions entirely and reaches for Node's `fs` module; the analysis
+// of which calls do that lives in `./lib/raw-state-write.cjs`.
+const RAW_WRITE_REASONS = Object.freeze({
+  state: REASON.RAW_STATE_WRITE,
+  unparsed: REASON.RAW_STATE_WRITE_UNPARSED,
+  unresolved: REASON.RAW_STATE_WRITE_UNRESOLVED,
+});
 
-/**
- * Capture `fs.writeFileSync`'s first-argument text starting at `startIdx`
- * (the offset right after its opening `(`), stopping at the first TOP-LEVEL
- * comma or the call's own closing paren — bracket/paren/brace depth and
- * string-literal spans are tracked so a nested call in the target expression
- * (e.g. `path.join(cwd, 'STATE.md')`) does not stop the scan at ITS internal
- * comma. A naive `[^,]+` capture (the guard's prior encoding) stopped at
- * `path.join(cwd` for exactly that shape, silently missing every
- * `fs.writeFileSync(path.join(cwd, 'STATE.md'), …)` call in the wild
- * (found via `tests/state-write-path-drift-guard.test.cjs` F1: "guard:
- * fs.writeFileSync against a STATE.md literal is reported").
- */
-function captureFirstArg(line, startIdx) {
-  let depth = 0;
-  let inStr = null;
-  let i = startIdx;
-  for (; i < line.length; i++) {
-    const c = line[i];
-    if (inStr) {
-      if (c === '\\') { i++; continue; }
-      if (c === inStr) inStr = null;
-      continue;
-    }
-    if (c === '\'' || c === '"' || c === '`') { inStr = c; continue; }
-    if (c === '(' || c === '[' || c === '{') { depth++; continue; }
-    if (c === ')' || c === ']' || c === '}') {
-      if (depth === 0) break; // the call's own closing paren — no comma found
-      depth--;
-      continue;
-    }
-    if (c === ',' && depth === 0) break;
-  }
-  return line.slice(startIdx, i);
-}
-
-// True when the captured target-path expression plausibly names the STATE.md
-// path: either the canonical `statePath` identifier this codebase uses at
-// every real write site (see `src/state.cts`'s `writeStateMd`,
-// `readModifyWriteStateMd`, `cmdStateMilestoneSwitch`), or a literal/template
-// segment containing `STATE.md` outright.
+/** Whether the value of the expression `arg` can be the STATE.md path. */
 function targetsStatePath(arg) {
-  return /\bstatePath\b/.test(arg) || /STATE\.md/.test(arg);
+  return canBeStatePath(arg);
 }
 
 /**
- * AXIS 2: every `fs.writeFileSync(` call in `text` whose target argument
- * names the state path is a raw write that bypasses BOTH the write seam
- * (`writeStateMd` / `syncAndPreserveStateMd`) and the OS Shell Projection
- * seam (`platformWriteSync`, `src/shell-command-projection.cts`) — no
- * legitimate call site in this codebase writes STATE.md this way today
- * (every real writer goes through `platformWriteSync`, whose OWN internal
- * `fs.writeFileSync` calls take a generic `filePath`/`tmpPath` argument, not
- * `statePath`, and are therefore never matched by `targetsStatePath` above).
- * Unratcheted, unexempted: any occurrence is a violation.
+ * AXIS 2: every `fs` call in `text` whose target can be STATE.md is a raw write
+ * that bypasses BOTH the write seam (`writeStateMd` / `syncAndPreserveStateMd`)
+ * and the OS Shell Projection seam (`platformWriteSync`,
+ * `src/shell-command-projection.cts`). A file that cannot be parsed or judged
+ * is reported too. Unratcheted, unexempted: any occurrence is a violation.
  */
 function findRawStateWrites(rel, text) {
   const rawLines = text.split('\n');
-  const stripped = stripComments(text);
-  const out = [];
-  for (let i = 0; i < stripped.length; i++) {
-    const line = stripped[i];
-    if (!line.trim()) continue;
-    RAW_WRITE_CALL_START_RE.lastIndex = 0;
-    let m;
-    while ((m = RAW_WRITE_CALL_START_RE.exec(line)) !== null) {
-      const argStart = m.index + m[0].length;
-      const targetArg = captureFirstArg(line, argStart).trim();
-      if (!targetsStatePath(targetArg)) continue;
-      // `file`/`source` sanitized for the same fork-PR reason as every other
-      // finding in this guard.
-      out.push({
-        reason: REASON.RAW_STATE_WRITE,
-        axis: 'raw-write',
-        file: sanitizeForReport(rel),
-        line: i + 1,
-        source: sanitizeForReport(rawLines[i].trim()),
-      });
-    }
-  }
-  return out;
+  // `file`/`source` sanitized for the same fork-PR reason as every other
+  // finding in this guard.
+  return findRawWrites(text).map(({ line, kind }) => ({
+    reason: RAW_WRITE_REASONS[kind],
+    axis: 'raw-write',
+    file: sanitizeForReport(rel),
+    line,
+    source: sanitizeForReport((rawLines[line - 1] || '').trim()),
+  }));
 }
 
 // ADR-4629 §8.1 (epic #4629, C1) — OPAQUE-TRANSFORM RECOGNITION.
@@ -679,8 +626,7 @@ const ANON_TRANSFORM_RE =
  * Capture the top-level, comma-separated argument list of a call, starting at
  * `startIdx` (the index just AFTER the opening `(`) — across newlines and
  * string-aware, tracking `()[]{}` depth. Returns the raw arg strings, or null if
- * the parens never balance (a truncated arg list is never flagged). Generalizes
- * `captureFirstArg`'s depth/inStr bookkeeping to every argument.
+ * the parens never balance (a truncated arg list is never flagged).
  */
 function captureCallArgList(text, startIdx) {
   let depth = 0;
