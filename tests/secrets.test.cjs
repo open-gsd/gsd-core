@@ -192,6 +192,7 @@ describe('isSecretKey — a path through a key field (#7417)', () => {
 
 describe('config-save-defaults and the key fields (#7417)', () => {
   const { cleanup, createTempDir, runGsdTools } = require('./helpers.cjs');
+  const { isolatedEnv } = require('./helpers/isolated-env.cjs');
   const { DETECTED_SEARCH_INTEGRATIONS } = require('../gsd-core/bin/lib/config.cjs');
 
   /** A scratch home holding `store` as its defaults.json, and a save run against it. */
@@ -201,7 +202,8 @@ describe('config-save-defaults and the key fields (#7417)', () => {
     const file = path.join(home, '.gsd', 'defaults.json');
     fs.mkdirSync(path.dirname(file));
     fs.writeFileSync(file, store);
-    const save = (arg) => runGsdTools(['config-save-defaults', arg], home, { HOME: home, USERPROFILE: home, GSD_HOME: home });
+    const env = isolatedEnv({ home, override: { GSD_HOME: home } });
+    const save = (arg) => runGsdTools(['config-save-defaults', arg], home, env);
     return { save, read: () => fs.readFileSync(file, 'utf-8') };
   }
 
