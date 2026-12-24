@@ -495,9 +495,9 @@ fi
 # one iteration there.
 PICK_FAILED=
 for HASH in $(printf '%s' "$INCLUDED_COMMITS"); do
-  # A modify/delete conflict on a filtered path is EXPECTED and resolved below. A pick that
-  # fails with no unmerged path and nothing staged (rerere stages its resolution) is a failure and halts below.
-  git cherry-pick --no-commit "$HASH" || [ -n "$(git -c diff.relative=false diff --name-only --diff-filter=U)" ] || ! git -c diff.relative=false diff --cached --quiet || PICK_FAILED=1
+  # Exit 1 is a conflict: a filtered path is resolved below, rerere may have resolved the rest, and an
+  # unmerged path halts below. Any other non-zero exit is a failed pick and halts below.
+  git cherry-pick --no-commit "$HASH" || [ $? -eq 1 ] || PICK_FAILED=1
 
   # One path per LINE, not per space (#4605) — a discovered `<milestone>-phases/`
   # directory can contain a space, so `for P in $(printf ...)` would word-split it

@@ -404,7 +404,8 @@ describe('#5469 pr-branch published marker (real git): failures', { skip: skipUn
     noRefs(dir);
   });
 
-  test('a conflict that git rerere resolves and stages publishes the resolution', () => {
+  // A resolution that keeps the target side stages nothing; one that merges both stages a change.
+  for (const [what, resolved] of [['resolves and stages', 'both'], ['resolves to the target side of', 'theirs']]) test(`a conflict that git rerere ${what} publishes the resolution`, () => {
     const dir = repo();
     git(dir, 'config', 'rerere.enabled', 'true');
     git(dir, 'config', 'rerere.autoupdate', 'true');
@@ -415,12 +416,13 @@ describe('#5469 pr-branch published marker (real git): failures', { skip: skipUn
     commitAll(dir, 'chore: theirs');
     git(dir, 'checkout', '-q', '-b', 'record');
     assert.throws(() => git(dir, 'cherry-pick', 'feature'));
-    write(dir, 'code.txt', 'both\n');
-    commitAll(dir, 'feat: resolved');
+    write(dir, 'code.txt', `${resolved}\n`);
+    git(dir, 'add', 'code.txt');
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'feat: resolved');
     git(dir, 'checkout', '-q', 'feature');
     const r = publish(dir);
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(git(dir, 'show', 'feature-pr:code.txt'), 'both');
+    assert.equal(git(dir, 'show', 'feature-pr:code.txt'), resolved);
   });
 
   test('a failed pick-list lookup stops the run with exit 1 and changes no ref', () => {
