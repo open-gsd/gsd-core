@@ -128,7 +128,7 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, listAllPhaseDirs, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
+const { phaseDirectoryOptions, listAllPhaseDirs, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, lookupPhaseInDir, lookupPhaseInMilestone } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateTransitionMod = require('./state-transition.cjs');
 // #3873 (ADR-3473 §8.8): FRONTMATTER_KEY_TO_BODY_LABEL below is now a
@@ -1261,30 +1261,41 @@ function unsummarizedPlansForPositionPhase(
   positionPhase: string,
 ): { dir: string; outstanding: string[]; planCount: number; summaryCount: number } | null {
   const phasesDir = planningPaths(ctx).phases;
-  // #3185 (ADR-3180 Decision 1): "which phase directories exist" is owned by
-  // listMilestonePhaseDirs — no hand-rolled readdirSync here. The owner
-  // handles an absent phasesDir as a real empty and refuses sentinels.
-  //
-  // Two passes, narrowest first: the CURRENT-MILESTONE window (so an archived
-  // milestone's stale `01-*` directory cannot shadow the live one), then —
-  // only when the window cannot answer (no bounded ROADMAP, or the position
-  // phase is simply not in it) — an unscoped read, which the owner documents
-  // as a real answer. This is a lookup of ONE phase token STATE.md names, not
-  // a milestone enumeration, so the unscoped retry is in-contract.
+  // The current-milestone window comes first so an archived milestone's stale
+  // `01-*` directory cannot shadow the live one (#3185).
   const convention = resolvePhaseIdConvention(ctx);
   const lookup = resolvePhaseDirectoryLookup(ctx, positionPhase);
-  const windowed = listMilestonePhaseDirs(phasesDir, { ctx, phaseIdConvention: convention });
-  const candidateDirs = windowed.scope === SCOPE.COMPLETE ? windowed.value : [];
-  // Canonical phase-token → directory matching (phase-id owner, #2562): both
-  // sides of the comparison derived by the same function, never a local regex.
+  const dir = lookupPhaseInMilestone(ctx, phasesDir, lookup, {
+    directoryContext: phaseDirectoryOptions(ctx),
+    phaseIdConvention: convention,
+  });
+  return dir === null ? null : scanOutstanding(phasesDir, dir);
+}
+
+/**
+ * The phase id `## Current Position` names; the milestone-lock checks compare the claim against it.
+ * `executingOnly` (#6996): null unless the `Phase:` line carries the `— EXECUTING` marker, which
+ * begin-phase writes and advance-plan keeps. Phase completion rewrites the line without it, except when
+ * a `**Current Phase:**` field takes that write: the line then keeps the marker of a finished phase. So the
+ * marker is stale (null) when that field exists and names another phase. Under custom naming an id is returned
+ * as it is spelled (`pay-01`), not the digits the prose parser would pick out of an unlisted spelling.
+ */
+function readPositionPhase(ctx: ProjectContext, content: string, executingOnly = false): string | null {
+  const body = stripFrontmatter(content);
+  const scope = matchCurrentPositionSection(body) ?? body;
+  const line = stateExtractField(scope, 'Phase');
+  if (executingOnly && !stateTransitionMod.hasExecutingMarker(line ?? '')) return null;
   const directoryContext = phaseDirectoryOptions(ctx);
-  const { matches } = matchPhaseDirsForLookup(candidateDirs, lookup, undefined, directoryContext);
-  if (matches.length > 0) return scanOutstanding(phasesDir, matches[0]);
-  const unscoped = listMilestonePhaseDirs(phasesDir);
-  if (unscoped.scope !== SCOPE.COMPLETE) return null;
-  const retry = matchPhaseDirsForLookup(unscoped.value, lookup, undefined, directoryContext);
-  if (retry.matches.length === 0) return null;
-  return scanOutstanding(phasesDir, retry.matches[0]);
+  const idOf = (value: string | null): string | null => {
+    const { phase } = parseProsePhaseField(value, resolvePhaseIdConvention(ctx), directoryContext);
+    if (!executingOnly || phase === null) return phase;
+    const token = String(value).trim().replace(/^Phase[ \t]+/i, '').split(/[ \t:]/, 1)[0];
+    return phaseIdMod.customPhaseQuery(token, directoryContext) ? token : phase;
+  };
+  const id = idOf(line);
+  if (!executingOnly || id === null) return id;
+  const current = idOf(stateExtractField(body, 'Current Phase'));
+  return current !== null && phaseIdMod.comparePhaseNum(current, id, directoryContext) !== 0 ? null : id;
 }
 
 function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
@@ -1329,9 +1340,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     // claim: a mismatch means another session moved the single-slot position
     // away from the claimed phase (the #3311 flip) and must be surfaced, not
     // silently absorbed.
-    const body = stripFrontmatter(content);
-    const positionScope = matchCurrentPositionSection(body) ?? body;
-    const positionPhase = parseProsePhaseField(stateExtractField(positionScope, 'Phase'), resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)).phase;
+    const positionPhase = readPositionPhase(ctx, content);
     // #4093: a Current Position section with ZERO labeled fields has no
     // `Phase:` line either; frontmatter `current_phase` is the documented
     // survivor of body drift (the reporter's document still carried it, and
@@ -1344,7 +1353,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     }
     positionPhaseRef.value = positionPhase ?? fmPhase;
     if (positionPhase !== null) {
-      milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase);
+      milestoneConflict = milestoneLockMod.checkMilestonePosition(ctx, positionPhase, undefined, phaseDirectoryOptions(ctx));
       if (milestoneConflict) {
         milestoneLockMod.warnMilestoneConflict(milestoneConflict, 'state.advance-plan');
       }
@@ -3565,6 +3574,30 @@ function isMilestoneExplicitlyNull(existingFm: Record<string, unknown>): boolean
 }
 
 /**
+ * The current phase the body names, as the frontmatter regeneration reads it.
+ * `state sync` asks the same reader which phase it is about to write (#7205).
+ */
+function bodyCurrentPhase(bodyContent: string, ctx: ProjectContext | undefined): { phase: string | null; name: string | null } {
+  // #2956: scope `Phase` extraction to ## Current Position (mirrors the read
+  // path in cmdStateSnapshot and the Stopped At / Paused At ## Session scoping
+  // in buildStateFrontmatter). Phase canonically lives in ## Current Position
+  // (templates/state.md); without the scope, a historical Phase: / **Phase:**
+  // line in an archive section overwrites current_phase, and the next read
+  // surfaces it. Fall back to full-body search when no ## Current Position
+  // section exists.
+  const currentPositionScope = matchCurrentPositionSection(bodyContent) ?? bodyContent;
+  const prosePhase = parseProsePhaseField(
+    stateExtractField(currentPositionScope, 'Phase'),
+    ctx?.projectRoot ? resolvePhaseIdConvention(ctx) : null,
+    ctx ? phaseDirectoryOptions(ctx) : undefined,
+  );
+  return {
+    phase: stateExtractField(bodyContent, 'Current Phase') ?? prosePhase.phase,
+    name: stateExtractField(bodyContent, 'Current Phase Name') ?? prosePhase.name,
+  };
+}
+
+/**
  * Extract machine-readable fields from STATE.md markdown body and build
  * a YAML frontmatter object. Allows hooks and scripts to read state
  * reliably via `state json` instead of fragile regex parsing.
@@ -3587,20 +3620,7 @@ function buildStateFrontmatter(
   milestoneExplicitlyNull?: boolean,
 ): Record<string, unknown> {
   const cwd = ctx?.projectRoot;
-  // #2956: scope `Phase` extraction to ## Current Position (mirrors the read
-  // path in cmdStateSnapshot and the Stopped At / Paused At ## Session scoping
-  // below). Phase canonically lives in ## Current Position (templates/state.md);
-  // without the scope, a historical Phase: / **Phase:** line in an archive
-  // section overwrites current_phase here, and the next read surfaces it. Fall
-  // back to full-body search when no ## Current Position section exists.
-  const currentPositionScope = matchCurrentPositionSection(bodyContent) ?? bodyContent;
-  const prosePhase = parseProsePhaseField(
-    stateExtractField(currentPositionScope, 'Phase'),
-    cwd ? resolvePhaseIdConvention(ctx) : null,
-    ctx ? phaseDirectoryOptions(ctx) : undefined,
-  );
-  const currentPhase = stateExtractField(bodyContent, 'Current Phase') ?? prosePhase.phase;
-  const currentPhaseName = stateExtractField(bodyContent, 'Current Phase Name') ?? prosePhase.name;
+  const { phase: currentPhase, name: currentPhaseName } = bodyCurrentPhase(bodyContent, ctx);
   const currentPlan = stateExtractField(bodyContent, 'Current Plan');
   const totalPhasesRaw = stateExtractField(bodyContent, 'Total Phases');
   const totalPlansRaw = stateExtractField(bodyContent, 'Total Plans in Phase');
@@ -3885,7 +3905,7 @@ function buildStateFrontmatter(
             // reads a `Milestone`-column table from the whole ROADMAP (milestoneProgressSource).
             const floorMilestone = assertedMilestoneVersion ?? storedMilestone;
             const roadmapCompletedPhases = roadmapRaw !== null && roadmapScope !== null && safeToUseRoadmapCount && !diskCountsWithheld
-              ? deriveProgressFromRoadmap(milestoneProgressSource(roadmapRaw, roadmapScope, floorMilestone), floorMilestone).completedPhases
+              ? deriveProgressFromRoadmap(milestoneProgressSource(roadmapRaw, roadmapScope, floorMilestone), floorMilestone, phaseConvention).completedPhases
               : null;
             const flooredCompletedPhases = roadmapCompletedPhases !== null
               ? Math.max(diskCompletedPhases, roadmapCompletedPhases)
@@ -6520,7 +6540,7 @@ function cmdStateBeginPhase(ctx: ProjectContext, phaseNumber: string | number | 
     } catch (err) {
       return refusePlansNoLine(err);
     }
-    milestoneConflict = milestoneLockMod.claimMilestonePhase(ctx, String(phaseNumber));
+    milestoneConflict = milestoneLockMod.claimMilestonePhase(ctx, String(phaseNumber), undefined, phaseDirectoryOptions(ctx));
     if (milestoneConflict) {
       milestoneLockMod.warnMilestoneConflict(milestoneConflict, `state.begin-phase ${phaseNumber}`);
     }
@@ -7233,8 +7253,9 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
   const validateConvention = resolvePhaseIdConvention(ctx);
   let phaseDirPath: string;
   try {
-    const entries = fs.readdirSync(phasesDir, { withFileTypes: true });
-    const phaseDir = entries.find(entry => entry.isDirectory() && phaseKeyFromDir(entry.name, validateConvention, directoryContext) === selectedPhaseKey);
+    const { matches, readError } = lookupPhaseInDir(phasesDir, { key: selectedPhaseKey, convention: validateConvention }, { directoryContext });
+    if (readError) throw readError;
+    const phaseDir = matches[0];
     if (!phaseDir) {
       warnings.push(stateDiagnostic(
         'S004',
@@ -7245,7 +7266,7 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
       emit({ valid: false, warnings, scope });
       return;
     }
-    phaseDirPath = path.join(phasesDir, phaseDir.name);
+    phaseDirPath = path.join(phasesDir, phaseDir);
   } catch {
     warnings.push(stateDiagnostic(
       'S004',
@@ -7309,12 +7330,12 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
         for (const vf of verificationFiles) {
           try {
             const vContent = fs.readFileSync(path.join(phaseDirPath, vf), 'utf-8');
-            if (/status:\s*passed/i.test(vContent) && /executing/i.test(status)) {
+            if (/status:\s*passed/i.test(vContent) && /executing|^planned$/i.test(status)) {
               warnings.push(stateDiagnostic(
                 'S006',
                 SEVERITY.WARNING,
                 `Status drift: STATE.md says "${status}" but ${vf} shows verification passed — phase may be complete`,
-                'Run state complete-phase (or otherwise advance STATE.md status past "executing")',
+                `Run state complete-phase (or otherwise advance STATE.md status past "${status}")`,
               ));
             }
           } catch { /* best-effort (#2245 audit): cmdStateValidate is a diagnostic
@@ -7324,8 +7345,8 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
              * N-1 files were consulted fine. */ }
         }
 
-        // Check if all plans have summaries but status still says executing
-        if (diskPlans > 0 && diskSummaries >= diskPlans && /executing/i.test(status)) {
+        // Check if all plans have summaries but status still says executing or planned
+        if (diskPlans > 0 && diskSummaries >= diskPlans && /executing|^planned$/i.test(status)) {
           // Only warn if no verification exists (if verification passed, the above warning covers it)
           if (verificationFiles.length === 0) {
             // S007 stays WARNING (not INFO): closely related to S006 (both
@@ -7336,7 +7357,7 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
               'S007',
               SEVERITY.WARNING,
               `All ${diskPlans} plans have summaries but status is still "${status}" — phase may be ready for verification`,
-              'Run phase verification, then advance STATE.md status past "executing"',
+              `Run phase verification, then advance STATE.md status past "${status}"`,
             ));
           }
         }
@@ -7522,10 +7543,30 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   let _highestIncompletePhaseNum: string | null = null;
   let highestIncompletePhaseplanCount = 0;
   let _highestIncompletePhaseSummaryCount = 0;
+  // #7205: Total Plans in Phase belongs to the phase this sync writes to `current_phase`
+  // (the body's, else the stored one), in the folders `find-phase` would name for it.
+  const namedPhase = bodyCurrentPhase(stripFrontmatter(content), ctx).phase
+    || stateFieldValue(existingSyncFm, '', 'current_phase', null).value;
+  // Raw first: a custom id can hold `_`, which the emphasis strip would remove.
+  const currentPhase = parsePhaseFromProse(namedPhase, syncConvention, directoryContext).phase
+    ?? parsePhaseFromProse((namedPhase ?? '').replace(/[*_`~]/g, ''), syncConvention, directoryContext).phase;
+  const dirsNamed = (id: string): string[] => lookupPhaseInDir(
+    phasesDir,
+    resolvePhaseDirectoryLookup(ctx, id, undefined, directoryContext),
+    { directoryContext: phaseLocatorMod.phaseDirectoryContextForRoot(directoryContext, phasesDir), candidates: entries },
+  ).matches;
+  let currentMatches = currentPhase === null ? [] : dirsNamed(currentPhase);
+  // Extra zero padding (`010.1` for folder `10.1-x`): retry with the canonical key.
+  if (currentPhase !== null && currentMatches.length === 0) {
+    currentMatches = dirsNamed(phaseKeyFromToken(currentPhase, directoryContext));
+  }
+  const currentDirs = new Set(currentMatches);
+  const currentCounts: Array<{ plans: number; open: boolean }> = [];
 
   for (const dir of entries) {
     const dirPath = path.join(phasesDir, dir);
     const { planCount: plans, summaryCount: summaries } = scanPhasePlans(dirPath);
+    if (plans > 0 && currentDirs.has(dir)) currentCounts.push({ plans, open: summaries < plans });
     totalDiskPlans += plans;
     totalDiskSummaries += summaries;
     // ADR-3180 §7.4 (#3186, #2957 disk-strict): route through the single
@@ -7645,9 +7686,13 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
     }
   }
 
+  // One folder answers for the phase: its only incomplete one, else the first (the #3355 rule).
+  const openCounts = currentCounts.filter(c => c.open);
+  const currentPhasePlanCount = (openCounts.length === 1 ? openCounts[0] : currentCounts[0])?.plans;
+
   const syncResult = transitionCore(
     modified,
-    { kind: 'sync', totalPlansInPhase: highestIncompletePhase ? highestIncompletePhaseplanCount : null, percent },
+    { kind: 'sync', totalPlansInPhase: currentPhasePlanCount ?? (highestIncompletePhase ? highestIncompletePhaseplanCount : null), percent },
     { clock: realClock },
   );
   modified = syncResult.content;
@@ -9337,6 +9382,7 @@ export = {
   // FIELD_CLASSIFICATION, exposed so a parity test can pin that every
   // `preserve-when-unchanged` row has a label here.
   _FRONTMATTER_KEY_TO_BODY_LABEL: FRONTMATTER_KEY_TO_BODY_LABEL,
+  readPositionPhase,
   // Test seam (ADR-3473 §8.7, #3872): the transaction diff and its pure
   // building blocks, exposed so the ~15 boundary/hostile/property rows in
   // the test matrix (dotted-path resolution, prototype-pollution safety,

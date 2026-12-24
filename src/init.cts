@@ -1867,6 +1867,10 @@ function cmdInitIngestDocs(ctx: ProjectContext, raw: boolean): void {
     roadmap_path: toPosixPath(path.join(planningDir(ctx), 'ROADMAP.md')),
     state_path: toPosixPath(path.join(planningDir(ctx), 'STATE.md')),
     intel_dir: toPosixPath(path.join(planningDir(ctx), 'intel')),
+    // #6696: same field, same construction as cmdInitMapCodebase and the
+    // onboard projection, so the ingest-mode gsd-roadmapper spawn reads the
+    // codebase-map directory from INIT instead of deriving it from intel_dir.
+    codebase_dir: toPosixPath(path.join(planningDir(ctx), 'codebase')),
     conflicts_path: toPosixPath(path.join(planningDir(ctx), 'INGEST-CONFLICTS.md')),
     commit_docs: flagOrFalse(config, 'commit_docs'),
   };

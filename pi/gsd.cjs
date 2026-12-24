@@ -538,6 +538,7 @@ const PI_HOOK_DISPOSITIONS = Object.freeze({
   'gsd-resume-hook.js': [{ claude: 'SessionStart', status: 'unsupported', reason: 'rides on the Claude Code SessionStart(clear) event and the host sessions file; autopause is a Claude-only capability' }],
   'gsd-config-reload.js': [{ claude: 'FileChanged', status: 'unsupported', reason: 'Pi 1.3.0 has no file-change event for extensions' }],
   'gsd-node-runner.sh': [{ claude: null, status: 'internal', reason: 'portable node resolver for managed Claude hook commands; Pi runs hooks through its own bridge' }],
+  'gsd-antigravity-adapter.js': [{ claude: null, status: 'not-applicable', reason: 'Antigravity-specific hook' }],
   'gsd-cursor-post-tool.js': [{ claude: null, status: 'not-applicable', reason: 'Cursor-specific hook' }],
   'gsd-cursor-pre-tool.js': [{ claude: null, status: 'not-applicable', reason: 'Cursor-specific hook' }],
   'gsd-cursor-session-start.js': [{ claude: null, status: 'not-applicable', reason: 'Cursor-specific hook' }],

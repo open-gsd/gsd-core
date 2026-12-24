@@ -11,7 +11,8 @@
  * library and the self-heal cannot build one without `typescript`. This
  * script builds ONE commit, parented on the named release ref (--source), which
  * must be the checked-out HEAD, whose tree is that ref's tree plus every
- * untracked compiled `.cjs` under `gsd-core/bin/lib`, then force-updates
+ * untracked compiled `.cjs` under `gsd-core/bin/lib`, with referenced text
+ * embedded in agents/*.md (#6921), then force-updates
  * `refs/heads/<branch>` on the remote to it. It runs from release.yml
  * `finalize` after `npm run build:lib`; next/main never receive the compiled
  * files.
@@ -136,6 +137,30 @@ function isValidSource(source) {
   return typeof source === 'string' && source.length > 0 && !source.startsWith('-');
 }
 
+// #6921: the plugin channel ships agents/ as they are, so the reference text the
+// installer embeds is embedded here too, in the temporary index only.
+function embedPluginAgents(root, source, env) {
+  const listed = runGit(root, ['ls-files', '-z', '--', 'agents'], { env });
+  if (!listed.ok) return listed;
+  for (const rel of listed.stdout.split('\0').filter((p) => /^agents\/[^/]+\.md$/.test(p))) {
+    const blob = runGit(root, ['cat-file', 'blob', `${source}:${rel}`]);
+    if (!blob.ok) return blob;
+    let text;
+    try {
+      const { embedAgentReferences } = require('../gsd-core/bin/lib/install-profiles.cjs');
+      text = embedAgentReferences(blob.stdout, rel, path.join(root, 'gsd-core'));
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+    if (text === blob.stdout) continue;
+    const written = runGit(root, ['hash-object', '-w', '--stdin'], { input: text });
+    if (!written.ok) return written;
+    const staged = runGit(root, ['update-index', '--cacheinfo', `100644,${written.stdout.trim()},${rel}`], { env });
+    if (!staged.ok) return staged;
+  }
+  return { ok: true };
+}
+
 function buildPluginRefCommit({ root, source: sourceRef }) {
   if (!isValidSource(sourceRef)) {
     return { ok: false, error: `invalid source: ${JSON.stringify(sourceRef)}` };
@@ -171,12 +196,14 @@ function buildPluginRefCommit({ root, source: sourceRef }) {
       });
       if (!added.ok) return added;
     }
+    const embedded = embedPluginAgents(root, source, env);
+    if (!embedded.ok) return embedded;
     const tree = runGit(root, ['write-tree'], { env });
     if (!tree.ok) return tree;
     // Parented on the source commit, not an orphan: an orphan makes every path
     // new, including .github/workflows/*, and GitHub refuses a GITHUB_TOKEN push
     // that creates or updates workflow files. Parented on the already-pushed
-    // release commit, the pushed delta only adds the compiled lib.
+    // release commit, the pushed delta holds the compiled lib and agents only.
     const commit = runGit(root, ['commit-tree', tree.stdout.trim(), '-p', source, '-m', `plugin: prebuilt tree of ${source}`], {
       env: withIdentity(root, env),
     });

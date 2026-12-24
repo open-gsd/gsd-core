@@ -18,7 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, cleanup, parseFrontmatter, TOOLS_PATH, TEST_ENV_BASE } = require('./helpers.cjs');
 const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { skipUnless, skipIfNoShell, findExecutable } = require('./helpers/bash-probe.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 
@@ -56,17 +56,8 @@ describe('planPathPattern builds a literal pattern from a file name (#7047)', ()
 });
 
 // zsh is absent on the ubuntu and windows CI images. skipUnless('zsh') throws
-// there; probe through the seam and skip the test instead.
-function skipIfNoZsh(t) {
-  const probe = runHook('-c', ['command -v zsh >/dev/null'], {
-    interpreter: 'bash',
-  });
-  if (probe.outcome !== OUTCOME.EXITED || probe.exitCode !== 0) {
-    t.skip('zsh is not installed');
-    return true;
-  }
-  return false;
-}
+// there; skipIfNoShell (tests/helpers/bash-probe.cjs, the one owner of the rule) skips the test instead.
+const skipIfNoZsh = (t) => skipIfNoShell(t, 'zsh');
 
 function makePhaseDir(parentDir) {
   const dir = path.join(parentDir, '.planning', 'phases', '05-05-feature');
@@ -2402,7 +2393,8 @@ describe('gsd-executor.md requirements ready-ids gate (#4944)', () => {
     }
 
     return runHook('-c', [fullScript], {
-      interpreter: shell,
+      // zsh is spawned by the path skipIfNoZsh probed (fixed dirs), not by a PATH lookup.
+      interpreter: shell === 'zsh' ? (findExecutable('zsh') || shell) : shell,
       cwd,
       env: baseEnv,
     });
