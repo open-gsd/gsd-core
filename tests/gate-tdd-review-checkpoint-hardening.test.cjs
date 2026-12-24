@@ -497,7 +497,7 @@ describe('#5354 tdd review checkpoint after a squash', () => {
 
   test('the ship.md example table reads with no unread cell', () => {
     const doc = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'ship.md'), 'utf8');
-    const example = /```markdown\r?\n(## TDD Audit[\s\S]*?)```/.exec(doc)[1];
+    const example = doc.split('```markdown').map((b) => b.split('```')[0].trim()).find((b) => b.startsWith('## TDD Audit'));
     const read = auditEntries(example, [{ planId: 'example', anchored: /^[a-z]+:/ }]);
     assert.deepEqual([read.unreadCells, read.unreadSections], [0, 0]);
   });
