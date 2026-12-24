@@ -885,7 +885,7 @@ the same as a key set to an empty array.
 `--raw` prints the value as plain text for shell use. It is a display format, not JSON: an array
 prints its items joined by commas and an object prints `[object Object]`, so read structured
 values without `--raw`. Under `--raw`, a `--default` value prints exactly as typed (`007` stays
-`007`). Secret keys (`brave_search`, `firecrawl`, `exa_search`) print masked in both modes, and an
+`007`). Secret keys (`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`, `jina`, `serply_search`, `keenable_search`) print masked in both modes, and an
 unset one prints `(unset)`.
 
 `config-new-project` takes the chosen settings as one JSON object, nested by section
@@ -2784,7 +2784,7 @@ Slugs are validated against `[a-zA-Z0-9_-]+`; empty or path-containing slugs are
 
 ## Secret Handling
 
-API keys configured via `/gsd-settings` (`brave_search`, `firecrawl`, `exa_search`) are written plaintext to `.planning/config.json` but are masked (`****<last-4>`) in every `config-set` / `config-get` output, confirmation table, and interactive prompt. See `gsd-core/bin/lib/secrets.cjs` for the masking implementation. The `config.json` file itself is the security boundary — protect it with filesystem permissions and keep it out of git (`.planning/` is gitignored by default).
+API keys configured via `/gsd-settings` (`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`, `jina`, `serply_search`, `keenable_search`) are written plaintext to `.planning/config.json` but are masked (`****<last-4>`) in every `config-set` / `config-get` output, confirmation table, and interactive prompt. See `gsd-core/bin/lib/secrets.cjs` for the masking implementation. The `config.json` file itself is the security boundary — protect it with filesystem permissions and keep it out of git (`.planning/` is gitignored by default).
 
 ---
 

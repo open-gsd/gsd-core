@@ -24,7 +24,7 @@ log the plaintext value. The workflow follows these rules:
   tables, or any log line.** It is not written to any file under `.planning/`
   other than `config.json` itself.
 - **`config-set` output is masked** for keys in the secret set
-  (`brave_search`, `firecrawl`, `exa_search`) — see
+  (the search API keys) — see
   `gsd-core/bin/lib/secrets.cjs`.
 - **Agent-type and CLI slug validation.** `agent_skills.<agent-type>` slug
   inputs are checked against `^[a-zA-Z0-9_-]+$` before any write; inputs
