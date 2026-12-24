@@ -2789,6 +2789,8 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'set -u',
       'TARGET=main',
       'PR_BRANCH=pr',
+      // #7151: the workflow has the agent carry detect_state's root into verify.
+      'PROJECT_ROOT=$PWD',
       'FORBIDDEN_RE="^\\.planning/(phases|quick|research|threads|todos|debug|seeds|codebase|ui-reviews)/"',
       'STRUCTURAL_RE="^\\.planning/(STATE|ROADMAP|MILESTONES|PROJECT|REQUIREMENTS)\\.md$|^\\.planning/milestones/"',
       verifyBash,
@@ -2830,6 +2832,8 @@ describe('#3679 — pr-branch pre-existing planning content + verify deletion ga
       'set -u',
       'TARGET=main',
       'PR_BRANCH=pr',
+      // #7151: the workflow has the agent carry detect_state's root into verify.
+      'PROJECT_ROOT=$PWD',
       'FORBIDDEN_RE="^\\.planning/(phases|quick|research|threads|todos|debug|seeds|codebase|ui-reviews)/"',
       'STRUCTURAL_RE="^\\.planning/(STATE|ROADMAP|MILESTONES|PROJECT|REQUIREMENTS)\\.md$|^\\.planning/milestones/"',
       verifyBash,
