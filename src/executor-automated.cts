@@ -52,6 +52,53 @@ function unreadable(why: string): never {
   throw new Refused(`cannot be read as shell: ${why}`);
 }
 
+/** The one-letter escapes of `$'…'` and a `printf` format; `echo` and `%b` leave the last three as written. */
+const ESCAPES: Record<string, string> = {
+  n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?',
+};
+/** `control` is the letter of `\cx`, which only `$'…'` has; there `\c\\` is one character. */
+const escapeRe = (control: string): RegExp => new RegExp(
+  String.raw`\\(?:x\{([0-9A-Fa-f]*)\}?|x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|(0?)([0-7]{1,3})|${control}(\\\\|[\s\S])|([\s\S]))`, 'g');
+const ANSI_ESCAPE_RE = escapeRe('c');
+const PRINT_ESCAPE_RE = escapeRe('(?!)');
+
+/**
+ * `text` with its backslash escapes decoded as bash does, as bytes, so `\xc3\xa9` is one character. `ansi` is `$'…'`, where
+ * `\cx` is a control character and `\x{2f}` an escape; `format` is printf's; `echo` and `operand` (printf's `%b`) take three octal digits after a
+ * leading `0`, which `echo` requires, and have no escaped quotes. `sh` is the `echo` of `dash`, which needs no `0` and has no `\x`, `\u`, `\U` or `\E`.
+ * An escape the shell does not know keeps its backslash.
+ */
+function unescaped(text: string, kind: 'ansi' | 'format' | 'operand' | 'echo' | 'sh'): string {
+  const printing = kind === 'operand' || kind === 'echo' || kind === 'sh';
+  const bytes = Buffer.from(text, 'utf8').toString('latin1').replace(kind === 'ansi' ? ANSI_ESCAPE_RE : PRINT_ESCAPE_RE, (
+    whole: string, braced?: string, hex?: string, u4?: string, u8?: string, zero?: string, octal?: string, control?: string, other?: string,
+  ) => {
+    if (braced !== undefined && kind !== 'ansi') return whole;
+    if (kind === 'sh' && ((hex ?? u4 ?? u8) !== undefined || other === 'E')) return whole;
+    if (braced !== undefined || hex !== undefined) return String.fromCharCode(parseInt((braced ?? hex) || '0', 16) & 0xff);
+    const point = u4 ?? u8;
+    if (point !== undefined) {
+      const code = parseInt(point, 16);
+      return code > 0x10ffff ? '' : Buffer.from(String.fromCodePoint(code), 'utf8').toString('latin1');
+    }
+    if (octal !== undefined) {
+      if (kind === 'echo' && zero !== '0' && octal[0] !== '0') return whole;
+      const digits = `${zero ?? ''}${octal}`;
+      const length = printing && zero === '0' ? 4 : 3;
+      return String.fromCharCode(parseInt(digits.slice(0, length), 8) & 0xff) + digits.slice(length);
+    }
+    if (control !== undefined) return control === '?' ? '\x7f' : String.fromCharCode(control.charCodeAt(0) & 0x1f);
+    return printing && /['"?]/.test(other ?? '') ? whole : ESCAPES[other ?? ''] ?? whole;
+  });
+  return Buffer.from(bytes, 'latin1').toString('utf8');
+}
+
+/** The part of `text` that `echo` or `%b` prints: a `\c` ends the output. */
+function untilStop(text: string): string {
+  for (const m of text.matchAll(/\\([\s\S])/g)) if (m[1] === 'c') return text.slice(0, m.index);
+  return text;
+}
+
 // ─── Reading: shell text to commands ────────────────────────────────────────────────────────────
 
 interface Simple {
@@ -397,20 +444,18 @@ class ShellReader {
     return '$';
   }
 
-  /** `$'…'`: a backslash escapes the next character. */
+  /** `$'…'`, its escapes decoded; bash ends the text at a NUL. */
   private ansi(): string {
-    let out = '';
     this.pos += 2;
+    const start = this.pos;
     for (;;) {
       const c = this.text[this.pos];
       if (c === undefined) return unreadable("a $' is not closed");
-      this.pos += 1;
-      if (c === "'") return out;
-      if (c === '\\') {
-        out += this.text[this.pos] ?? '';
-        this.pos += 1;
-      } else out += c;
+      if (c === "'") break;
+      this.pos += c === '\\' ? 2 : 1;
     }
+    this.pos += 1;
+    return unescaped(this.text.slice(start, this.pos - 1), 'ansi').split('\0')[0];
   }
 
   private parameter(subs: List[], quoted: boolean): void {
@@ -604,20 +649,45 @@ function printed(command: Command | undefined): string[] {
   const [name, ...rest] = command.words;
   if (name === 'cat') return command.input;
   if (name !== 'echo' && name !== 'printf') return [];
-  const from = rest.findIndex((w) => !/^-[neE]+$|^--$/.test(w));
-  if (from === -1) return [];
+  // `printf` ends its options at a `--`; `echo` has none, and prints it.
+  const from = name === 'printf' ? Number(rest[0] === '--') : rest.findIndex((w) => !/^-[neE]+$/.test(w));
+  if (from === -1 || from >= rest.length) return [];
   const words = rest.slice(from);
-  return [(name === 'echo' ? words.join(' ') : formatted(words[0], words.slice(1))).split('\\n').join('\n')];
+  const texts: string[] = [];
+  if (name === 'printf') texts.push(formatted(words[0], words.slice(1)));
+  else {
+    // `bash` decodes the escapes with `-e` alone, `zsh` without `-E`, and `dash`, a common `sh`, always and fewer of them. Each text is judged.
+    const flag = /[eE](?=[^eE]*$)/.exec(rest.slice(0, from).join(''))?.[0];
+    const line = words.join(' ');
+    if (flag !== 'e') texts.push(line);
+    if (flag !== 'E') texts.push(unescaped(untilStop(line), 'echo'));
+    texts.push(unescaped(untilStop(line), 'sh'));
+  }
+  // A shell drops the NULs in what it reads.
+  return [...new Set(texts.map((t) => t.replaceAll('\0', '')))];
 }
 
 /** `printf`: the format, used again until its operands run out. */
 function formatted(format: string, operands: string[]): string {
-  const pieces = format.split(/(%%|%[-+ #0-9.]*[A-Za-z])/);
+  const pieces = format.split(/(%%|%[-+ #0-9.*]*[hjlLtz]*[A-Za-z])/).map((piece, i) => (i % 2 === 0 ? unescaped(piece, 'format') : piece));
   let out = '';
   let at = 0;
   do {
     const before = at;
-    for (const [i, piece] of pieces.entries()) out += i % 2 === 0 ? piece : piece === '%%' ? '%' : operands[at++] ?? '';
+    for (const [i, piece] of pieces.entries()) {
+      if (i % 2 === 0) out += piece;
+      else if (piece === '%%') out += '%';
+      else {
+        at += piece.split('*').length - 1; // each `*` takes its width from an operand
+        const operand = operands[at++] ?? '';
+        if (!piece.endsWith('b')) out += operand;
+        else {
+          const shown = untilStop(operand);
+          out += unescaped(shown, 'operand');
+          if (shown !== operand) return out;
+        }
+      }
+    }
     if (at === before) break;
     if (out.length > READ_MAX_CHARS) unreadable(`printf writes over ${READ_MAX_CHARS} characters`);
   } while (at < operands.length);

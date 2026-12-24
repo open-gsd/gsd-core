@@ -38,7 +38,7 @@ before(() => {
   fs.writeFileSync(path.join(fx.wt, 'README.md'), 'x\n');
   fs.writeFileSync(path.join(fx.main, 'secret.txt'), 'x\n');
   if (!WINDOWS) {
-    for (const name of ['main-link', 'scripts copy', "O'Reilly", 'a"b', 'release=main']) fs.symlinkSync(fx.main, path.join(fx.wt, name));
+    for (const name of ['main-link', 'scripts copy', "O'Reilly", 'a"b', 'release=main', 'é']) fs.symlinkSync(fx.main, path.join(fx.wt, name));
     fs.symlinkSync(path.join(fx.main, '.git', 'HEAD'), path.join(fx.wt, 'main-head'));
     fs.symlinkSync(path.join(fx.main, 'not-yet'), path.join(fx.wt, 'dangling'));
     fs.symlinkSync(path.join(fx.wt, 'loop'), path.join(fx.wt, 'loop'));
@@ -279,6 +279,37 @@ describe('#6216: what reading the command as shell adds', POSIX_ONLY, () => {
     ['node -p', () => `node -p "process.chdir('${fx.main}')"`],
     ['ruby -e after an option that ends in e', () => `ruby -rdate -e 'Dir.chdir("${fx.main}")'`],
     ['a link to a path in the main checkout that does not exist yet', () => `cat ${fx.wt}/dangling`],
+    ['a newline escape in an ANSI-C payload', "bash -c $'npm ci\\ncd ../main'"],
+    ['a tab escape in an ANSI-C payload', "bash -c $'cd\\t../main'"],
+    ['a hex escape in a path', "cd $'..\\x2fmain'"],
+    ['a hex escape in braces in a path', "cd $'..\\x{2f}main'"],
+    ['an octal escape in a path', "cd $'..\\057main'"],
+    ['a four-digit Unicode escape in a path', "cd $'..\\u002fmain'"],
+    ['an eight-digit Unicode escape in a path', "cd $'..\\U0000002fmain'"],
+    ['a control-character escape in an ANSI-C payload', "bash -c $'npm ci\\cJcd ../main'"],
+    ['an ANSI-C text, which ends at a NUL', "cd $'../main\\0/../wt'"],
+    ['an escaped absolute path in the main checkout', () => `cat $'\\x2f${fx.main.slice(1)}/secret.txt'`],
+    ['a hex escape in text echo pipes to a shell', "echo 'cd ..\\x2fmain' | bash"],
+    ['an octal escape in text echo pipes to a shell', "echo 'cd ..\\0057main' | sh"],
+    ['echo text that ends at an escaped c', "echo 'cd ..\\c/wt' | bash"],
+    ['echo text that bash prints past an escaped c', "echo 'ls \\c; cd ../main' | bash"],
+    ['echo text whose escaped # bash prints as written', "echo 'true \\x23; cd ../main' | bash"],
+    ['echo -E text, whose escapes are printed as written', "echo -E 'ls C:\\code; cd ../main' | bash"],
+    ['echo text behind a --, which echo prints', "echo -- -e 'ls \\c; cd ../main' | bash"],
+    ['echo -E -e text, where the last flag counts', "echo -E -e 'cd ..\\x2fmain' | bash"],
+    ['echo -E text, whose escapes sh decodes', "echo -E 'true\\ncd ../main' | sh"],
+    ['an octal escape without a leading 0, which sh decodes', "echo 'cd ..\\57main' | sh"],
+    ['an octal escape without a leading 0, which echo -e prints as written', "echo -e 'true \\43; cd ..\\x2fmain' | bash"],
+    ['a hex escape of a #, which sh prints as written', "echo 'true \\x23; cd ..\\57main' | sh"],
+    ['echo text with an escaped NUL, which the shell drops', "echo -e 'cd ..\\0/main' | bash"],
+    ['a doubled backslash after an escaped c', "bash -c $'true \\c\\\\\ncd ../main'"],
+    ['the bytes of one character, escaped', "cd $'\\xc3\\xa9'"],
+    ['a printf width taken from an operand', "printf '%*s' 2 'cd ../main' | bash"],
+    ['a printf conversion with a length', "printf 'cd .%ls/main' . | bash"],
+    ['a printf %b operand that ends at an escaped c', "printf '%b%s' 'cd ..\\c' /wt | bash"],
+    ['a hex escape in a printf format', "printf 'cd ..\\x2fmain' | bash"],
+    ['an octal escape in a printf format', "printf 'cd ..\\057main' | bash"],
+    ['an escape in a printf %b operand', "printf '%b' 'cd ..\\057main' | bash"],
   ], LEAVES);
 
   passes([
@@ -306,6 +337,16 @@ describe('#6216: what reading the command as shell adds', POSIX_ONLY, () => {
     ['cd -P out of a link, counted from its target', 'cd -P deep && cd ../../..'],
     ['popd with nothing pushed', 'popd; ls'],
     ['a bare cd, which goes home like cd ~', 'cd; ls'],
+    ['escapes that name nothing in the main checkout', "bash -c $'cd scripts\\nls -l\\t\\x2e\\n'"],
+    ['an escaped backslash, which starts no other escape', "echo $'\\\\ncd ../main'"],
+    ['an escape bash does not know, which keeps its backslash', "cd $'..\\/main'"],
+    ['echo -E text whose escape is no path', "echo -E 'cd ..\\x2fmain' | bash"],
+    ['echo -e -E text, where the last flag counts', "echo -e -E 'cd ..\\x2fmain' | bash"],
+    ['echo -e text that ends at an escaped c', "echo -e 'ls \\c; cd ../main' | bash"],
+    ['a hex escape in braces, which echo does not know', "echo -e 'cd \\x{2e}./main' | bash"],
+    ['escaped quotes, which echo -e leaves escaped', "echo -e 'cd \\\"../main\\\"' | bash"],
+    ['an escape past the last character', "echo $'\\U00110000'"],
+    ['a printf %s operand, whose escapes are not decoded', "printf 'echo %s' '\\ncd ../main' | bash"],
     ['an empty command', ''],
   ]);
 
@@ -354,6 +395,24 @@ describe('#6216: what reading the command as shell adds', POSIX_ONLY, () => {
       const landing = path.posix.join(fx.wt, target).replace(/\/$/, '');
       const inside = landing === fx.wt || landing.startsWith(`${fx.wt}/`);
       assert.equal(scanCommand(`cd "${target}"`, roots()) === null, inside, target);
+    }));
+  });
+
+  test('property: a path is judged alike however its characters are written', () => {
+    const byte = (c, base, width) => c.charCodeAt(0).toString(base).padStart(width, '0');
+    const spellings = [
+      (c) => c,
+      (c) => `\\x${byte(c, 16, 2)}`,
+      (c) => `\\${byte(c, 8, 3)}`,
+      (c) => `\\u${byte(c, 16, 4)}`,
+      (c) => `\\U${byte(c, 16, 8)}`,
+    ];
+    const target = fc.constantFrom('scripts', './a/b', '../wt/scripts', '../main', 'scripts/../..', '/srv/other');
+    fc.assert(fc.property(target, fc.array(fc.constantFrom(...spellings), { minLength: 13, maxLength: 13 }), (plain, spell) => {
+      const spelled = [...plain].map((c, i) => spell[i](c)).join('');
+      const verdict = (command) => scanCommand(command, roots()) === null;
+      const expected = verdict(`cd ${plain}`);
+      for (const command of [`cd $'${spelled}'`, `printf 'cd ${spelled}' | bash`]) assert.equal(verdict(command), expected, command);
     }));
   });
 
