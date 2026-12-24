@@ -107,7 +107,7 @@ and measured-`updated[]` already catch them.
   bucket question recurring for body/section writes. It is **decided in Phase 3 and recorded as an amendment
   here** — not resolved silently in a PR.
 
-**§8.5 Completion-ratio composition — *Required — Phase N***
+**§8.5 Completion-ratio composition — *Enforced (Amendment 2)***
 - **Question.** How do plan-level and phase-level completion compose into one reported milestone percentage?
 - **Owner.** The composition entry point — `computeProgressPercent` (`src/state-document.cts`) — under
   ADR-3180 §7.6's owner. §7.6 rules 1–4 remain in force and are not restated; this adds the composition §7.6
@@ -132,6 +132,14 @@ and measured-`updated[]` already catch them.
   `computeProgressPercent(11, 11, 1, 3, 'complete') === 33` — phase 1's plans all complete, phases 2–3
   declared with no plan files (#4210 case C, the direct test of (a)). Reads 33 today; MUST still read 33
   after any composition change.
+- **Composition (Amendment 2).** `percent = round(100 × (completed_phases + openCredit) / total_phases)`,
+  capped at 99 while `completed_phases < total_phases`. `openCredit` is the sum of
+  `min(1, summaries / plans)` over the phases the disk scan did not find complete (0 for a phase with no
+  plans). Completions counted beyond those on disk drop the largest open fractions first, and `openCredit`
+  never exceeds `total_phases − completed_phases`. Without scan evidence the open phases earn 0. With no
+  phase data the percent is the plan fraction; with neither it is null, as it is for a scope that is not
+  COMPLETE. Every path that writes the percent passes the same scan evidence to `computeProgressPercent`;
+  the evidence is never written to STATE.md.
 
 **§8.6 Declared subject and expected prior — *Required — Phase 2b* (Amendment 1)**
 - **Question.** Which phase or milestone is a write *about*, and what did the caller believe was on disk
@@ -181,7 +189,7 @@ inflates the "N found by the guard" census, so it is **excluded**.
 | Composition not re-assembled | `syncAndPreserveStateMd` | `findCompositionBypasses` (terminal, #3871) | `src/**` | Enforced |
 | Completion-ratio re-derivation | ADR-3180 §7.6 kernel/discriminator | `lint-completion-ratio-drift.cjs` (**inherited**; §7.6 rules 1–2) | `src/**` | Enforced |
 | Bounded mutation (declared scope) | verifying executor | positive-control test (drives it red) | n/a (test) | Required — Phase 2 |
-| §8.5 composition (a)/(b)/(c) | `computeProgressPercent` | literal-output tests (pinned control above) | n/a (test) | Required — Phase N |
+| §8.5 composition (a)/(b)/(c) | `computeProgressPercent` | literal-output tests (pinned control above) | n/a (test) | Enforced |
 
 ## Migration order (guard/type first; phased; blast radius CRITICAL)
 
@@ -260,6 +268,11 @@ the caller's snapshot is the expected prior within the declared scope. No new fi
 because every `StateWriteIntent` already carries the caller's `snapshot` and `bodyDeltas`, which the executor
 previously ignored by re-snapshotting under the lock. Phase 2b lands between C2 (the verifying executor) and
 C3+ (caller migration), so no residual caller migrates twice.
+
+**Amendment 2 (#7455) — §8.5 composition formula.** The rule's three properties are unchanged. The
+composition that satisfies them replaces `min(planFraction, phaseFraction)`: every declared phase counts
+equally and an open phase earns credit for each finished plan. A reported percentage can therefore differ
+from the earlier value for a milestone with an open phase.
 
 ## Citation notes (symbol anchors, for the child issues)
 
