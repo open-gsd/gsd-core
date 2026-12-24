@@ -5562,9 +5562,9 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
     });
   }
 
-  // JSON.parse can quote part of its input in its message, so a newline or an
-  // escape character there must not reach the terminal as one.
-  describe('a JSON parse message is escaped', () => {
+  // JSON.parse can quote part of its input in its message. That input can hold an
+  // API key (#7417) or an escape character, so the refusal must not quote it.
+  describe('a JSON parse message is not quoted', () => {
     const HOSTILE = '{"mode":\n\u001b[31mx';
     for (const [label, seed, args] of [
       ['config-save-defaults, the settings argument', BEFORE, ['config-save-defaults', HOSTILE]],
@@ -5578,7 +5578,7 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
           const result = runGsdTools([...flags, ...args], gsdHome, env);
           assert.strictEqual(result.success, false);
           const message = flags.length > 0 ? JSON.parse(result.error).message : result.error;
-          assert.ok(!message.includes('\n') && !message.includes('\u001b'), JSON.stringify(message));
+          assert.ok(!message.includes('\n') && !message.includes('\u001b') && !message.includes('[31mx'), JSON.stringify(message));
           assert.strictEqual(readText(), seed);
         }
       });
