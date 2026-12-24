@@ -6,6 +6,8 @@
  */
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: CommonJS require, as in every router
+import io = require('./io.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: CommonJS require, as in every router
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: CommonJS require, as in every router
 import commandArgProjection = require('./command-arg-projection.cjs');
@@ -14,6 +16,7 @@ import cliSurface = require('./cli-surface.cjs');
 
 const { parseNamedArgsOrExit } = commandArgProjection;
 const { specFor } = cliSurface;
+const { ERROR_REASON } = io;
 const { routeCjsCommandFamily } = cjsCommandRouterAdapter;
 
 interface SlurmAdapter {
@@ -30,6 +33,8 @@ interface RouteExternalJobCommandOptions {
 function routeExternalJobCommand({ args, cwd, error }: RouteExternalJobCommandOptions): void {
   const run = (sub: string) => (): void => {
     const flags = parseNamedArgsOrExit(args, specFor(`external-job.${sub}`), error);
+    // The spec cannot require tokens after `--`, so the missing scheduler command is refused here.
+    if (sub === 'submit' && (flags['--'] as string[]).length === 0) error('submit requires an sbatch command after --', ERROR_REASON.USAGE);
     // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: loaded only for a known subcommand
     const adapter = require('../../../scripts/slurm-adapter.cjs') as SlurmAdapter;
     try {
@@ -46,6 +51,7 @@ function routeExternalJobCommand({ args, cwd, error }: RouteExternalJobCommandOp
     handlers: { poll: run('poll'), show: run('show'), submit: run('submit') },
     unknownMessage: (_sub: string, available: string[]) => `Usage: external-job <${available.join('|')}> ...`,
     error,
+    cwd,
   });
 }
 
