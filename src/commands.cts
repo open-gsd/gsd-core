@@ -2510,11 +2510,11 @@ function cmdCommit(ctx: ProjectContext, message: string | undefined, files: stri
       explicitFiles &&
       // Any publish path (`.planning[/<project>][/workstreams/<ws>]/state.json`), whichever scope the env selects.
       // Both sides are canonical (git resolves the path the same way): an absolute spelling through a symlink or a Windows 8.3 name stays inside the project.
-      isStateJsonPublishPath(ctx, path.relative(canonicalPath(ctx.projectRoot), canonicalPath(fullPath, false))) &&
+      [isStateJsonPublishPath, isStateJsonRuleFile].some((is) => is(ctx, path.relative(canonicalPath(ctx.projectRoot), canonicalPath(fullPath, false)))) &&
       execGit(['check-ignore', '-q', '--', file], { cwd, timeout: GIT_PROBE_TIMEOUT_MS }).exitCode === 0
     ) {
-      // #5505: the derived state.json, untracked and ignored, cannot stage; like a missing
-      // file it is skipped and recorded, not a failure. Any other ignored path still fails
+      // #5505: the derived state.json or its rule file, untracked and ignored, cannot stage; like a
+      // missing file it is skipped and recorded, not a failure. Any other ignored path still fails
       // (naming it is a user error), and check-ignore exits 0 only for UNTRACKED paths.
       // It is asked before `git add`: on Windows `git add state.json/` exits 0 without staging
       // anything, and the path would then reach the commit pathspec.
