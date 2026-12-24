@@ -8982,6 +8982,43 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       }));
     });
 
+    // Stray fence lines that an example kept apart do not pair up once it is taken out. A single one is left as it is.
+    for (const fence of ['```', '~~~']) {
+      const stray = [fence, ''];
+      const example = [`${fence}markdown`, 'example', fence, ''];
+      const section = ['### Phase 3: P3', '**Goal**: g', '', '- [ ] 03-01-PLAN.md', ''];
+      for (const [name, lines, ticked] of [
+        [`two stray ${fence} lines`, [stray, example, section, stray], true],
+        [`four stray ${fence} lines`, [stray, example, section, stray, example, stray, example, stray], true],
+        [`one stray ${fence} line before an example`, [stray, example, section], false],
+        [`one stray ${fence} line after an example`, [example, section, stray], true],
+      ]) {
+        test(`update-plan-progress ${ticked ? 'ticks' : 'leaves'} the plan row with ${name}`, () => {
+          const roadmap = build(lines.flat());
+          const { after } = outcome(roadmap, 'roadmap update-plan-progress 3');
+          assert.equal(after, ticked ? roadmap.replace('- [ ] 03-01', '- [x] 03-01') : roadmap);
+        });
+      }
+    }
+
+    // A missing row is appended, or reported, in the same cases beside an example as without one.
+    for (const [name, header, row] of [
+      ['no Status column', '| Phase | Plans Complete |', '| 2. P2 | 0/1 |'],
+      ['a Status column', '| Phase | Plans Complete | Status |', '| 2. P2 | 0/1 | Planned |'],
+    ]) {
+      test(`phase complete treats the missing row of a Plans table with ${name} the same beside a fenced example`, () => {
+        const complete = (...blocks) => {
+          writeProject(tmpDir, { roadmap: phaseDoc(true, false, ...blocks) }, { completeFirst: true });
+          const warnings = run('phase complete 3').warnings ?? [];
+          return { warnings, after: fs.readFileSync(roadmapFile(), 'utf-8') };
+        };
+        const plain = complete(table(header, row));
+        const beside = complete(plansExample, table(header, row));
+        assert.equal(beside.after.replace(`${plansExample.join('\n')}\n`, ''), plain.after);
+        assert.deepEqual(beside.warnings, plain.warnings);
+      });
+    }
+
     const planEntry = ['- [ ] **Phase 3: P3**', '  - [ ] 03-01-PLAN.md'];
     const planDetail = ['### Phase 3: P3', '**Goal**: g', '**Plans:** 1 plan', ''];
     for (const [name, rows] of [['with a row of its own', ['Plans:', '- [ ] 03-01-PLAN.md', '']], ['with no row of its own', []]]) {
