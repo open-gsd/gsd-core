@@ -1392,6 +1392,20 @@ describe('#6943: the regression gate covers a prior phase completed without a re
     });
   }
 
+  for (const shell of SHELLS) {
+    test(`${shell}: a listing of phases/ that breaks off stops the discovery fence`, (t) => {
+      if (noZsh(t, shell)) return;
+      const { root, phaseDir } = twoPhases(t, ON);
+      writeReport(phaseDir, 'status: passed');
+      const listing = (exit) => (fence) => `find() { command find "$@"; return ${exit}; }\n${fence}`;
+      const res = runDiscovery(shell, root, listing(1));
+      assert.equal(res.outcome, OUTCOME.EXITED);
+      assert.notEqual(res.exitCode, 0);
+      assert.equal(splitLines(res.stdout).includes('MARK'), false, 'nothing after the listing runs');
+      assert.deepEqual(discovered(root, shell, listing(0)), ['01-alpha/01-alpha-VERIFICATION.md'], 'control: the same listing, complete');
+    });
+  }
+
   test('a prior phase directory that cannot be listed stops the discovery fence', (t) => {
     const { root, phaseDir } = twoPhases(t, ON);
     if (process.platform === 'win32' || process.getuid() === 0) {
