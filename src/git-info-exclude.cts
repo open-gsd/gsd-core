@@ -158,7 +158,7 @@ export function ignoreInTree(dir: string, filename: string, subpath = ''): boole
 /**
  * What `<dir>/.gitignore` says about the file, without writing: 'present' (our rule is there), 'negated' (the
  * user's `!` line names it), 'absent' (the rule may be written) or 'unsafe' (the file or its directory is a
- * symlink or not a regular file, or is over the size cap: never touched). `existing` is the text read. The
+ * symlink or not a regular file, or is over the size cap, or git cannot answer the negation probe: never touched). `existing` is the text read. The
  * migration asks before it untracks, so a copy it cannot ignore is never taken out of the index.
  */
 export function inspectIgnoreRule(dir: string, filename: string, subpath = ''): { state: 'present' | 'negated' | 'absent' | 'unsafe'; line: string; existing: string } {
