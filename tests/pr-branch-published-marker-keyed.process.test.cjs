@@ -272,9 +272,9 @@ describe('#5469 pr-branch published marker (real git): keyed', { skip: skipUnles
 
   test('shq keeps an empty string as one empty argument (control)', () => {
     const [fn] = extractDeclarationLines(readWorkflowText(), 'shq() {', ['shq() {']);
-    const r = runSh(`${fn}\neval "set -- $(shq '')"; printf '%s' "$#"`);
+    const r = runSh(`${fn}\neval "set -- $(shq '')"; printf '{"args":%s}' "$#"`);
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout, '1');
+    assert.deepEqual(JSON.parse(r.stdout), { args: 1 });
   });
 
   test('a gh shell function is never queried: it cannot be bounded, so the merge is not proven', () => {

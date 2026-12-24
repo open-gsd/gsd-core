@@ -404,6 +404,25 @@ describe('#5469 pr-branch published marker (real git): failures', { skip: skipUn
     noRefs(dir);
   });
 
+  test('a conflict that git rerere resolves and stages publishes the resolution', () => {
+    const dir = repo();
+    git(dir, 'config', 'rerere.enabled', 'true');
+    git(dir, 'config', 'rerere.autoupdate', 'true');
+    write(dir, 'code.txt', 'mine\n');
+    commitAll(dir, 'feat: mine');
+    git(dir, 'checkout', '-q', 'main');
+    write(dir, 'code.txt', 'theirs\n');
+    commitAll(dir, 'chore: theirs');
+    git(dir, 'checkout', '-q', '-b', 'record');
+    assert.throws(() => git(dir, 'cherry-pick', 'feature'));
+    write(dir, 'code.txt', 'both\n');
+    commitAll(dir, 'feat: resolved');
+    git(dir, 'checkout', '-q', 'feature');
+    const r = publish(dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(git(dir, 'show', 'feature-pr:code.txt'), 'both');
+  });
+
   test('a failed pick-list lookup stops the run with exit 1 and changes no ref', () => {
     const dir = repo();
     commitRound(dir, 1);

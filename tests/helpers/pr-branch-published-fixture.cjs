@@ -16,9 +16,10 @@ const { toLegacyResult } = require('./git-fixture.cjs');
 const { requireExited } = require('./process-seam.cjs');
 const { createFixture } = require('../fixtures/index.cjs');
 const { splitLines } = require('../../gsd-core/bin/lib/text-lines.cjs');
-const { gitChildEnv, gitIn, refOf } = require('./pr-branch-filter.cjs');
-
 const {
+  gitChildEnv,
+  gitIn,
+  refOf,
   readWorkflowText,
   readPublishedStateText,
   extractPickLoop,

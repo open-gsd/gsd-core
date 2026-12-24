@@ -167,7 +167,7 @@ shq() { case "$1" in ''|*[!A-Za-z0-9._/@%+=:,-]*) printf "'%s'" "$(printf %s "$1
 # Lookups get 10s; walks get 60s, over 10x the worst durations in docs/research/data/2026-12-15-pr-branch-timeout-evidence.tsv.
 _to() { gsd_run run-with-timeout "${TO:-10}" -- "$@"; }
 # ahead GIT-ARGS... — bounded git over the commits of $TIP that no $BASE sha and not the target holds.
-ahead() { set -- "$@" "$TIP" --not; for _h in $(printf '%s' "$BASE"); do set -- "$@" "$_h"; done; _to git "$@" "$TARGET_SHA"; }
+ahead() { local _h; set -- "$@" "$TIP" --not; for _h in $(printf '%s' "$BASE"); do set -- "$@" "$_h"; done; _to git "$@" "$TARGET_SHA"; }
 # rel — repo-top paths made relative to the project (the cwd is the project root, or the checkout top for a root outside it):
 # inside paths lose the prefix, so they match ^\.planning/ like the filter paths; outside paths get ../ and never match it.
 rel() { P=$(git rev-parse --show-prefix 2>/dev/null) awk 'BEGIN{p=ENVIRON["P"]} p!=""{$0=index($0,p)==1?substr($0,length(p)+1):"../" $0}1'; }
@@ -496,8 +496,8 @@ fi
 PICK_FAILED=
 for HASH in $(printf '%s' "$INCLUDED_COMMITS"); do
   # A modify/delete conflict on a filtered path is EXPECTED and resolved below. A pick that
-  # fails with no unmerged path is a failure and halts below.
-  git cherry-pick --no-commit "$HASH" || [ -n "$(git -c diff.relative=false diff --name-only --diff-filter=U)" ] || PICK_FAILED=1
+  # fails with no unmerged path and nothing staged (rerere stages its resolution) is a failure and halts below.
+  git cherry-pick --no-commit "$HASH" || [ -n "$(git -c diff.relative=false diff --name-only --diff-filter=U)" ] || ! git -c diff.relative=false diff --cached --quiet || PICK_FAILED=1
 
   # One path per LINE, not per space (#4605) — a discovered `<milestone>-phases/`
   # directory can contain a space, so `for P in $(printf ...)` would word-split it

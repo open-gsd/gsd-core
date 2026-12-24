@@ -9,7 +9,7 @@ const { gitOrThrow: rawGitOrThrow } = require('./helpers/git-fixture.cjs');
 const { createTempDir, cleanup, runGsdTools, delay } = require('./helpers.cjs');
 const { STAGED_HOOK_SCRIPT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { normalizeEol, splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const lib = (name) => require(path.join(ROOT, 'gsd-core', 'bin', 'lib', `${name}.cjs`));
@@ -256,13 +256,14 @@ describe('git location env scrub (#5548)', () => {
     });
 
     test('pr-branch.md resolves the branch name after the unset line: a leaked GIT_DIR does not name another repository', () => {
-      const md = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'pr-branch.md'), 'utf8').split('\r').join('');
+      const md = normalizeEol(fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'pr-branch.md'), 'utf8'));
       // The first bash block of detect_state, without its gsd-tools loader line.
       const block = splitLines(md.slice(md.indexOf('```bash\n') + 8, md.indexOf('\n```', md.indexOf('```bash\n')))).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
-      const r = runHook('-c', [`gsd_run() { echo main; }\n${block}\nprintf %s "$CURRENT_BRANCH"`], {
+      const r = runHook('-c', [`gsd_run() { echo main; }\n${block}\nprintf '{"branch":"%s"}' "$CURRENT_BRANCH"`], {
         interpreter: 'bash', cwd: repo('here-branch'), env: { ...process.env, ...leak(otherRepo()) },
       });
-      assert.equal(r.stdout, 'here-branch', r.stderr);
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.deepEqual(JSON.parse(r.stdout), { branch: 'here-branch' });
     });
 
     test('pr-branch.md unset line clears every location var', () => {

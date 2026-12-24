@@ -34,8 +34,9 @@ describe('#5469 pr-branch published marker (real git): merge-proof', { skip: ski
     commitRound(dir, 1);
     assert.equal(publish(dir).status, 0);
     squashMerge(dir);
-    const r = runSh(`TARGET=main TARGET_SHA=main PR_BRANCH=feature-pr PR_BASE=main\ngsd_run() { shift 3; "$@"; }\ngh() { return 1; }\n${prMergedFns()}\ntrap 'echo kept' EXIT\npr_merged feature-pr; echo "rc=$?"`, dir);
-    assert.deepEqual(splitLines(r.stdout).filter(Boolean), ['rc=0', 'kept']);
+    const r = runSh(`TARGET=main TARGET_SHA=main PR_BRANCH=feature-pr PR_BASE=main\ngsd_run() { shift 3; "$@"; }\ngh() { return 1; }\n${prMergedFns()}\ntrap 'printf "\\"trap\\":\\"kept\\"}" ' EXIT\npr_merged feature-pr; printf '{"rc":%s,' "$?"`, dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), { rc: 0, trap: 'kept' });
   });
 
   // A failed merge lookup says nothing about the merge: dropping the pending build on it would replay published rounds.

@@ -1,14 +1,7 @@
 'use strict';
 
 /**
- * Parsing seam for `/gsd-pr-branch`'s shipped shell, shared by
- * `tests/pr-branch-planning-filter.test.cjs`, `tests/git-base-branch.test.cjs`,
- * `tests/pr-branch-published-marker-*.test.cjs` and
- * `tests/pr-branch-matcher.property.process.test.cjs`. Besides the planning-path
- * filter it exports `extractDeclarationLines` (one-line declarations) and
- * `extractFunction` (a multi-line function) so tests run the shipped text, and
- * `runBashFile`, which runs a shipped recipe from a file. It also
- * exports `LOCALE_STRICT_TR`, the locale-strict `tr` stand-in for tests.
+ * Parsing seam for `/gsd-pr-branch`'s shipped shell, shared by its tests.
  *
  * The workflow (`gsd-core/workflows/pr-branch.md`) is the single source of
  * truth for which `.planning/` subdirectories are "transient" (excluded from
