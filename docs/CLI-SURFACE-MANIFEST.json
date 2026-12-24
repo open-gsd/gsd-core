@@ -238,6 +238,7 @@
         "phase": "value",
         "plan": "value-or-bare",
         "prompt": "value",
+        "prompt-file": "value-or-bare",
         "renew-held": "value"
       },
       "required": [],
@@ -402,7 +403,8 @@
         "json": "boolean",
         "phase": "value-or-bare",
         "plan": "value-or-bare",
-        "prompt": "value"
+        "prompt": "value",
+        "prompt-file": "value-or-bare"
       },
       "required": [],
       "workstreamScoped": false

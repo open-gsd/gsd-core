@@ -1832,21 +1832,24 @@ describe('migrated exemptions behave identically (#3882 rows E1/E2)', () => {
     const initExempt = driftGuard.FUNCTION_SCOPED_EXEMPTIONS.get(path.join('src', 'init.cts'));
     assert.ok(!initExempt || !initExempt.has('cmdInitMilestoneOp'),
       'cmdInitMilestoneOp must no longer carry an exemption — its diskPhaseDirs lookup no longer hand-rolls a readdirSync');
-    // #3348: cmdVerifySchemaDrift's own inline phasesDir readdirSync/matchPhaseDirs
-    // block was lifted into the shared resolvePhaseDirByToken helper (also used by
-    // the new cmdVerifyContextDrift) — same "call site no longer hand-rolls a
-    // readdirSync" shape as the roadmap/init migrations above, so the exemption
-    // moved with the call site rather than living at both names.
-    // #5219 (ADR-5057 §4 arm C): both drift checks and the helper moved into gate modules; the helper
-    // lives in gate-phase-context.cts beside resolvePhaseDir, and the exemption moved with it.
+    // #3348, #5219: the drift gates resolve through resolvePhaseDirByToken in
+    // gate-phase-context.cts. #7254: that helper and the other single-phase
+    // lookups ask the phase locator, so none of them lists a directory.
     const verifyExempt = driftGuard.FUNCTION_SCOPED_EXEMPTIONS.get(path.join('src', 'verify.cts'));
     assert.ok(!verifyExempt || !verifyExempt.has('cmdVerifySchemaDrift'),
       'cmdVerifySchemaDrift must no longer carry an exemption — its phasesDir readdirSync now lives in resolvePhaseDirByToken');
     assert.ok(!verifyExempt || !verifyExempt.has('resolvePhaseDirByToken'),
       'resolvePhaseDirByToken left verify.cts, so its exemption must not stay behind');
-    const schemaGateExempt = driftGuard.FUNCTION_SCOPED_EXEMPTIONS.get(path.join('src', 'gate-phase-context.cts'));
-    assert.ok(schemaGateExempt && schemaGateExempt.has('resolvePhaseDirByToken'),
-      'resolvePhaseDirByToken must carry the function-scoped exemption — it is the new owner of the extracted readdirSync');
+    for (const [file, fn] of [
+      ['gate-phase-context.cts', 'resolvePhaseDirByToken'],
+      ['phase.cts', 'cmdPhasesList'],
+      ['phase.cts', 'locatePlanIndexPhaseDir'],
+      ['state.cts', 'cmdStateValidate'],
+      ['smart-entry.cts', 'detectVerifyFailed'],
+    ]) {
+      const exempt = driftGuard.FUNCTION_SCOPED_EXEMPTIONS.get(path.join('src', file));
+      assert.ok(!exempt || !exempt.has(fn), `${fn} asks the phase locator, so its exemption must be gone`);
+    }
   });
 });
 
