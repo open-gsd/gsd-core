@@ -39,6 +39,36 @@ export function toFiniteNumber(value: unknown): number | null {
 export interface OpenPhases {
   completedOnDisk: number;
   openFractions: readonly number[];
+  /** Phases the ROADMAP marks complete that have no folder. */
+  completedWithoutFolder?: number;
+  /** Phases the ROADMAP marks complete while their folder is still open. */
+  completedInRoadmapWithOpenFolder?: number;
+  /** How many phase folders the scan saw; 0 or absent: none. */
+  phaseFolders?: number;
+}
+
+/**
+ * Sort the scanned folders and the ROADMAP's completed phases into evidence, one
+ * phase at a time. Both sides name a phase by the same key. A ROADMAP-complete
+ * phase gives no fraction: it is already counted as a completed phase.
+ */
+export function collectOpenPhases(
+  folders: readonly { key: string; complete: boolean; fraction: number }[],
+  roadmapCompleteKeys: Iterable<string>
+): OpenPhases {
+  const roadmap = new Set(roadmapCompleteKeys);
+  const open = folders.filter((f) => !f.complete);
+  const scanned = new Set(folders.map((f) => f.key));
+  const completeOnDisk = new Set(folders.filter((f) => f.complete).map((f) => f.key));
+  return {
+    completedOnDisk: folders.length - open.length,
+    openFractions: open.filter((f) => !roadmap.has(f.key)).map((f) => f.fraction),
+    completedWithoutFolder: [...roadmap].filter((key) => !scanned.has(key)).length,
+    completedInRoadmapWithOpenFolder: new Set(
+      open.filter((f) => roadmap.has(f.key) && !completeOnDisk.has(f.key)).map((f) => f.key)
+    ).size,
+    phaseFolders: folders.length,
+  };
 }
 
 interface ProgressRecord {
@@ -1234,14 +1264,18 @@ export function computeProgressPercent(
 }
 
 /**
- * The credit the open phases add to `completedPhases`. A counted completion the
- * scan did not see (ratchet, ROADMAP floor) could be any open phase, so the
- * largest fractions are dropped: that never overstates the result.
+ * The credit the open phases add to `completedPhases`. A counted completion that
+ * neither the folders nor the ROADMAP account for (a ratcheted or hand-raised
+ * counter) could be any open phase, so the largest fractions are dropped: that
+ * never overstates the result.
  */
 function openCredit(completedPhases: number, totalPhases: number, openPhases: OpenPhases | undefined): number {
   if (!openPhases) return 0;
   const fractions = openPhases.openFractions.map((f) => Math.min(1, Math.max(0, f))).sort((a, b) => a - b);
-  const counted = fractions.length - Math.max(0, completedPhases - openPhases.completedOnDisk);
+  const accounted = openPhases.completedOnDisk
+    + (openPhases.completedWithoutFolder ?? 0)
+    + (openPhases.completedInRoadmapWithOpenFolder ?? 0);
+  const counted = fractions.length - Math.max(0, completedPhases - accounted);
   const credit = fractions.slice(0, Math.max(0, counted)).reduce((sum, f) => sum + f, 0);
   return Math.min(credit, Math.max(0, totalPhases - completedPhases));
 }

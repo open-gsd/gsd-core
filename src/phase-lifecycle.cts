@@ -36,6 +36,37 @@ export interface RoadmapProgress {
   totalPlans: number | null;
 }
 
+type ProgressRows = ReturnType<typeof locateRoadmapProgress>['rows'];
+
+/**
+ * The phase rows of a Progress table slice, each with its parsed id. Sentinel
+ * phases 0 and 999.x are excluded through the canonical predicate (#3185). The
+ * cell grammar is the Progress owner's (#6643), so a `Phase 3: C` row counts like
+ * `3. C`, read under the project's `phase_id_convention`.
+ */
+function phaseRows(rows: ProgressRows, convention?: string | null): { row: ProgressRows[number]; id: string }[] {
+  return rows.flatMap((row) => {
+    const parsed = parseProgressPhaseCell(row['Phase'] ?? '', { convention, leadingInteger: true });
+    return parsed !== null && !isSentinelPhaseId(parsed.id) ? [{ row, id: parsed.id }] : [];
+  });
+}
+
+/**
+ * The ids of the phase rows marked complete, read through the Phase Status
+ * Module's owner (#5060). A sentinel row never contributes.
+ */
+function completeIds(rows: ProgressRows, convention?: string | null): string[] {
+  return phaseRows(rows, convention)
+    .filter(({ row }) => parseRoadmapStatusCell(row['Status']) === WIRE_STATUS.COMPLETE)
+    .map(({ id }) => id);
+}
+
+/** #7455: the phases `deriveProgressFromRoadmap` counts as completed, by id. */
+export function completedRoadmapPhaseIds(roadmapContent: string, milestoneFilter?: string | null, convention?: string | null): string[] {
+  const { table, rows } = locateRoadmapProgress(roadmapContent, { milestone: milestoneFilter });
+  return table ? completeIds(rows, convention) : [];
+}
+
 /**
  * Derive completed_phases, total_phases, and total_plans from ROADMAP content.
  * Root cause fix for issue #4 — see gen-phase-lifecycle.mjs for full documentation.
@@ -68,23 +99,10 @@ export function deriveProgressFromRoadmap(roadmapContent: string, milestoneFilte
   const { table, rows: scopedRows } = locateRoadmapProgress(roadmapContent, { milestone: milestoneFilter });
 
   if (table) {
-
-    // Data rows only (exclude sentinel phases 0 and 999.x).
-    // #3185: canonical sentinel predicate (SENTINEL_RANGES [0,999]) — this was a local 999-only literal that admitted Phase 0.
-    const dataRows = scopedRows.filter((r) => {
-      // #6643: the Progress owner's cell grammar, so a `Phase 3: C` row counts like `3. C`.
-      // `convention`: the project's `phase_id_convention`, the same one the state contract reads the cell under.
-      const parsed = parseProgressPhaseCell(r['Phase'] ?? '', { convention, leadingInteger: true });
-      return parsed !== null && !isSentinelPhaseId(parsed.id);
-    });
-
+    const dataRows = phaseRows(scopedRows, convention);
     totalPhases = dataRows.length > 0 ? dataRows.length : null;
 
-    // #5060: routed through the Phase Status Module's `parseRoadmapStatusCell`
-    // owner (rather than a local `/^complete$/i` regex) and counted over
-    // `dataRows` (not `allRows`) — a sentinel row's Status cell must never
-    // contribute to `completedPhases`.
-    const completed = dataRows.filter((r) => parseRoadmapStatusCell(r['Status']) === WIRE_STATUS.COMPLETE).length;
+    const completed = completeIds(scopedRows, convention).length;
     completedPhases = completed > 0 ? completed : null;
 
     let totalPlansSum = 0;
