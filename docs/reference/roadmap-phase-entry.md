@@ -44,6 +44,8 @@ A ROADMAP.md that parsed before still parses: the accepted set only grew, apart 
 
 ## What is not a phase-list entry
 
+A line inside a fenced code block is an example: `roadmap analyze` reads no entry, phase heading or checkbox from it, and takes no phase table from a closed fence.
+
 Other checkbox lines keep their own patterns because they are not phase entries: requirement rows (`- [x] **REQ-1**`), plan rows (`- [ ] 01-01-PLAN.md`), and the generic checkbox bullets of the markdown sectionizer. The phase-number declaration scan in `src/phase-id.cts` (`buildPhaseDeclarationScans`) is also deliberately wider than an entry: any text inside the box, numbered-list rows and bracket-id bullets count, because over-counting a declared number is harmless and reusing one is not.
 
 ## Where the pattern lives

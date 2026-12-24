@@ -207,6 +207,26 @@ export function stripFencedCode(content: string): StripFencedResult {
   return { text: kept.join('\n'), unterminatedFence: openFence !== null };
 }
 
+// ─── blankFencedCode (#7265) ──────────────────────────────────────────────────
+
+/**
+ * A copy of `content` of the same length in which every line of a fenced block,
+ * delimiter lines included, is spaces; `\r` and `\n` stay. A reader that scans
+ * the copy gets offsets that are valid in the original. It hides the lines
+ * `stripFencedCode` removes: an unclosed fence hides everything to the end.
+ * With `closedOnly`, an unclosed fence hides nothing.
+ */
+export function blankFencedCode(content: string, { closedOnly = false }: { closedOnly?: boolean } = {}): string {
+  if (typeof content !== 'string') return '';
+  const lines = content.split('\n');
+  for (const block of scanFencedBlocks(lines)) {
+    if (closedOnly && block.closeLineIdx === -1) continue;
+    const end = block.closeLineIdx === -1 ? lines.length - 1 : block.closeLineIdx;
+    for (let i = block.openLineIdx; i <= end; i++) lines[i] = lines[i].replace(/[^\r]/g, ' ');
+  }
+  return lines.join('\n');
+}
+
 // ─── stripInlineCode ──────────────────────────────────────────────────────────
 
 /**

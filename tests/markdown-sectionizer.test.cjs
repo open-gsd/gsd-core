@@ -2234,3 +2234,37 @@ describe('maskFences / editOutsideFences (#5460)', () => {
   });
 });
 
+// #7265: the same-length counterpart of stripFencedCode.
+describe('blankFencedCode', () => {
+  const { blankFencedCode } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+  const line = fc.oneof(
+    fc.constantFrom('```', '~~~', '````', '```js', '``` a`b', '  ```', '    ```', '# Heading', '- [ ] x', ''),
+    fc.string({ maxLength: 12 }).filter((l) => !l.includes('\n') && !l.includes('\r')),
+  );
+
+  test('property: same length and line breaks, hiding exactly the lines stripFencedCode removes', () => {
+    fc.assert(fc.property(fc.array(line, { maxLength: 14 }), fc.boolean(), (lines, crlf) => {
+      // A marker makes every line that is not a delimiter non-blank and unique.
+      const marked = lines.map((l, i) => (/^ {0,3}(```|~~~)/.test(l) ? l : `${l} #${i}`));
+      const content = marked.join(crlf ? '\r\n' : '\n');
+      const blanked = blankFencedCode(content);
+      assert.equal(blanked.length, content.length);
+      assert.deepEqual(blanked.match(/[\r\n]/g), content.match(/[\r\n]/g));
+      const before = content.split('\n');
+      const after = blanked.split('\n');
+      for (const [i, l] of after.entries()) assert.ok(l === before[i] || /^ *\r?$/.test(l), `line ${i} is kept or blank`);
+      const shown = after.filter((l, i) => l === before[i]);
+      assert.equal(shown.join('\n'), stripFencedCode(content).text);
+    }));
+  });
+
+  test('closedOnly leaves a fence that is never closed visible', () => {
+    const content = ['a', '```', 'b', '```', '```', 'c'].join('\n');
+    assert.equal(blankFencedCode(content, { closedOnly: true }), ['a', '   ', ' ', '   ', '```', 'c'].join('\n'));
+    assert.equal(blankFencedCode(content), ['a', '   ', ' ', '   ', '   ', ' '].join('\n'));
+  });
+
+  test('a non-string input gives an empty string', () => {
+    assert.equal(blankFencedCode(undefined), '');
+  });
+});

@@ -35,11 +35,11 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CHECKLIST_NUMERIC_ID_SRC, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, blankFencesAndComments, getMilestoneInfo } = roadmapParserModule;
+const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CHECKLIST_NUMERIC_ID_SRC, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, zeroPadKey, blankFencesAndComments, getMilestoneInfo } = roadmapParserModule;
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
-import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet } from './markdown-sectionizer.cjs';
+import { tokenizeHeadings, iterateBullets, stripFencedCode, blankFencedCode, updateBullet } from './markdown-sectionizer.cjs';
 import { findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
 import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe, milestoneRowMatch } from './roadmap-progress.cjs';
@@ -510,7 +510,23 @@ function collectAnalyzePhases(
   // built `phases`; returning them together also keeps fallback rescans atomic.
   const detailKeys = new Set<string>();
   let statusError: PhaseStatusError;
-  while ((match = phasePattern.exec(content)) !== null) {
+  // #7265: a fenced example declares nothing. Headings, section ends and
+  // checkboxes are matched on a same-length copy, so offsets fit `content`.
+  const visible = blankFencedCode(content);
+  const nextPhaseHeading = new RegExp(`\\n {0,3}#{2,4}\\s+${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, convention)}[A-Za-z]?\\d[\\d.-]*`, 'i');
+  const sectionFrom = (text: string, start: number): string => {
+    const next = text.slice(start).match(nextPhaseHeading);
+    return text.slice(start, next ? start + next.index! : text.length);
+  };
+  const modeOf = (section: string): string | null => {
+    const m = section.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i);
+    return m ? m[1].trim().toLowerCase() : null;
+  };
+  const dependsOf = (section: string): string | null => {
+    const m = section.match(/\*\*Depends on(?::\*\*|\*\*:)\s*([^\n]+)/i);
+    return m ? m[1].trim() : null;
+  };
+  while ((match = phasePattern.exec(visible)) !== null) {
     const bracketId = G ? match[1] : undefined;
     const phaseNum = match[1 + G];
     if (isSentinelPhase(phaseNum, bracketId)) continue;
@@ -519,7 +535,6 @@ function collectAnalyzePhases(
 
     // Extract goal from the section
     const sectionStart = match.index;
-    const restOfContent = content.slice(sectionStart);
     // #3691: `\d` → `\d[\d.]*` so decimal phase headings (e.g. `### Phase 02.3:`) are
     // recognised as section boundaries. #3036: `[A-Za-z]?\d` so non-numeric-leading ids
     // (e.g. B7) are also recognised.
@@ -529,17 +544,14 @@ function collectAnalyzePhases(
     // heading was invisible to this boundary lookup, letting the PRIOR phase's
     // goal/mode/depends_on extraction bleed across the section boundary into
     // the next phase's own body.
-    const nextHeader = restOfContent.match(new RegExp(`\\n {0,3}#{2,4}\\s+${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, convention)}[A-Za-z]?\\d[\\d.-]*`, 'i'));
-    const sectionEnd = nextHeader ? sectionStart + nextHeader.index! : content.length;
-    const section = content.slice(sectionStart, sectionEnd);
-
-    const goal = roadmapParserModule.extractPhaseFieldMultiline(section, 'Goal');
-
-    const modeMatch = section.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i);
-    const mode = modeMatch ? modeMatch[1].trim().toLowerCase() : null;
-
-    const dependsMatch = section.match(/\*\*Depends on(?::\*\*|\*\*:)\s*([^\n]+)/i);
-    const depends_on = dependsMatch ? dependsMatch[1].trim() : null;
+    // #7265: each field is read from the raw section first. Only a field that
+    // section does not give is read past a fenced example, from the blanked one.
+    const section = sectionFrom(content, sectionStart);
+    const visibleSection = sectionFrom(visible, sectionStart);
+    const goal = roadmapParserModule.extractPhaseFieldMultiline(section, 'Goal')
+      ?? roadmapParserModule.extractPhaseFieldMultiline(visibleSection, 'Goal');
+    const mode = modeOf(section) ?? modeOf(visibleSection);
+    const depends_on = dependsOf(section) ?? dependsOf(visibleSection);
 
     // Check completion on disk
     const lookup = resolvePhaseDirectoryLookup(ctx, phaseNum, undefined, directoryContext);
@@ -628,7 +640,7 @@ function collectAnalyzePhases(
     // reports incomplete; this is the deliberate Tier-2 break (ADR-3180 §7.4
     // Decision 3).
     const checkboxPattern = phaseEntryRegExp(`${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention)}${phaseMarkdownRegexSource(phaseNum, directoryContext)}${OPTIONAL_PHASE_TAG_SOURCE}[:\\s]`, 'im', { state: 'captured' });
-    const checkboxMatch = content.match(checkboxPattern);
+    const checkboxMatch = visible.match(checkboxPattern);
     const roadmapComplete = checkboxMatch ? isBoxCharChecked(checkboxMatch[1]) : false;
 
     const headingPhase: AnalyzePhase = {
@@ -653,9 +665,8 @@ function collectAnalyzePhases(
   // #3577: markdown-table row declarations join the enumeration — same
   // enrichment contract as headings (disk counts when the directory exists),
   // zero-pad-tolerant duplicate guard so an id declared in BOTH a heading and
-  // a table counts once.
-  const stripPadA = (s: string) => s.replace(/^0+(?=.)/, '');
-  const seen = new Set(phases.map((ph) => stripPadA(ph.number)));
+  // a table counts once, as does an id the table lists twice (#7265).
+  const seen = new Set(phases.map((ph) => zeroPadKey(ph.number)));
   for (const tr of collectTablePhaseRows(content)) {
     // #6785: a Progress-table row for a `0`, `00` or `0.N` sentinel phase is
     // excluded exactly as a sentinel heading or bullet is (999 and 999.x rows
@@ -667,7 +678,8 @@ function collectAnalyzePhases(
     // #3577 table declarations were part of the pre-existing detail set.
     // Preserve that behavior while heading occurrences gain bracket identity.
     detailKeys.add(occurrenceKey(tr.id));
-    if (seen.has(stripPadA(tr.id))) continue;
+    if (seen.has(zeroPadKey(tr.id))) continue;
+    seen.add(zeroPadKey(tr.id));
     const tableLookup = resolvePhaseDirectoryLookup(ctx, tr.id, undefined, directoryContext);
     const dirMatchA = matchPhaseDirsForLookup(phaseDirNames, tableLookup, undefined, directoryContext).matches[0];
     let tPlanCount = 0;
@@ -831,7 +843,9 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   const checklistOccurrences: Array<{ token: string; bracketId?: string; checked: boolean }> = [];
   const seenChecklistKeys = new Set<string>();
   let checklistMatch: RegExpExecArray | null;
-  while ((checklistMatch = checklistPattern.exec(effectiveContent)) !== null) {
+  // #7265: a fenced checklist example is not an entry.
+  const visibleContent = blankFencedCode(effectiveContent);
+  while ((checklistMatch = checklistPattern.exec(visibleContent)) !== null) {
     const token = checklistMatch[1 + G];
     const bracketId = G ? checklistMatch[1] : undefined;
     const key = occurrenceKey(token, bracketId);
@@ -1000,7 +1014,7 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   // phase_naming: custom ids (`- [ ] **Phase AUTH: …**`, as phase add writes them) are records too.
   const isCustomId = (t: string): boolean => customIds && !/^[A-Za-z]?\d/.test(t);
   if (customIds) {
-    for (const m of effectiveContent.matchAll(new RegExp(checklistEntrySrc(convention, false, true), 'gim'))) {
+    for (const m of visibleContent.matchAll(new RegExp(checklistEntrySrc(convention, false, true), 'gim'))) {
       if (isCustomId(m[1])) fold(m[1], isPhaseEntryChecked(m[0]));
     }
   }
@@ -1010,7 +1024,7 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   editProgressTableSlice(archivedForRecord.visible, (scoped) => {
     // Same table the writer picks (findPhaseTableHeader); a slice without a Plans column keeps the whole-slice Phase + Status scan.
     const planned = findPhaseTableHeader(scoped);
-    const header = planned !== -1 ? planned : scoped.search(/^[ \t]*(?=.*\|[ \t]*Phase[ \t]*\|)(?=.*\|[ \t]*Status[ \t]*\|)\|.*$/m);
+    const header = planned !== -1 ? planned : blankFencedCode(scoped).search(/^[ \t]*(?=.*\|[ \t]*Phase[ \t]*\|)(?=.*\|[ \t]*Status[ \t]*\|)\|.*$/m);
     if (header === -1) return scoped;
     const table = parseMarkdownTable(scoped.slice(header));
     // A phase table whose Phase/Status headers are not recognised (other case or wording) is unknown: null, so ship stops.
@@ -1218,9 +1232,10 @@ function insideOpenDetails(text: string, idx: number): boolean {
  * name `Phase` and `Plans Complete` (or `Plans`), compared case-insensitively. The one
  * predicate `editFromPhaseTable` (writer) and `roadmap analyze`'s `roadmap_record` (reader)
  * both pick the table by, so they never disagree on which table is the phase table. -1: none.
+ * #7265: a row inside a closed fence is an example; a fence never closed hides nothing here.
  */
 function findPhaseTableHeader(text: string): number {
-  for (const m of text.matchAll(/^[ \t]*\|.*$/gm)) {
+  for (const m of blankFencedCode(text, { closedOnly: true }).matchAll(/^[ \t]*\|.*$/gm)) {
     const cells = m[0].split('|').map((c) => c.trim().toLowerCase());
     if (cells.includes('phase') && (cells.includes('plans complete') || cells.includes('plans'))) return m.index;
   }
