@@ -6020,6 +6020,22 @@ describe('#7266: stored percent survives a derivation that withheld one', () => 
     }
   }
 
+  test('a whole-block restore of a withheld percent says it kept one', () => {
+    const result = preserve({ resync: false }, derived);
+    assert.strictEqual(result.postFm.progress.percent, 61);
+    assert.strictEqual(result.percentKept, true);
+  });
+
+  test('a whole-block restore over a derivation that did not withhold keeps nothing', () => {
+    const result = preserve({ resync: false, percentWithheld: false }, derived);
+    assert.strictEqual(result.postFm.progress.percent, 61);
+    assert.strictEqual(result.percentKept, false);
+  });
+
+  test('a whole-block restore over a derived percent keeps nothing', () => {
+    assert.strictEqual(preserve({ resync: false }, { ...derived, percent: 70 }).percentKept, false);
+  });
+
   // A write that named a progress field other than Progress: the derived block stands, plus the stored percent.
   const namedOtherField = { resync: true, explicitProgressField: true };
 

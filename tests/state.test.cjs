@@ -25190,4 +25190,57 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     run(cwd, RECORD_SESSION);
     assert.strictEqual(progressOf(cwd).percent, 100);
   });
+
+  // Writes that name no progress field restore the whole stored block.
+  const BODY_ONLY_WRITERS = [
+    ['state update', ['state', 'update', 'Status', 'Executing']],
+    ['state patch', ['state', 'patch', '--Status', 'Executing']],
+  ];
+
+  for (const [name, args] of BODY_ONLY_WRITERS) {
+    test(`${name} of a body field leaves the body line on an incomplete scope`, (t) => {
+      const cwd = seed(t, { percent: 50, body: ['Progress: blocked on vendor'] });
+      run(cwd, args);
+      assert.strictEqual(progressOf(cwd).percent, 50);
+      assert.strictEqual(progressLineOf(cwd), 'Progress: blocked on vendor');
+    });
+
+    test(`${name} of a body field still reconciles the body line on a complete scope`, (t) => {
+      const cwd = seed(t, {
+        percent: 50,
+        counters: [1, 0, 1, 0],
+        body: ['Progress: blocked on vendor'],
+        roadmap: ['# Roadmap', '', '## v1.0', '', '### Phase 12: Topic', ''].join('\n'),
+      });
+      run(cwd, args);
+      assert.ok(progressLineOf(cwd).endsWith(' 50%'), progressLineOf(cwd));
+    });
+  }
+
+  const LIFECYCLE_WRITERS = [
+    ['phase complete', ['phase', 'complete', '12']],
+    ['milestone complete', ['milestone', 'complete', 'v1.0', '--confirm']],
+  ];
+
+  function runFinishedPhase(t, args, counters) {
+    const cwd = seed(t, { counters });
+    const phaseDir = path.join(cwd, '.planning', 'phases', '12-topic');
+    fs.writeFileSync(path.join(phaseDir, '12-01-SUMMARY.md'), '# Summary\n');
+    fs.writeFileSync(path.join(phaseDir, '12-VERIFICATION.md'), '---\nstatus: passed\n---\n# Verification\n');
+    const output = run(cwd, args);
+    return { cwd, fields: output.preservation_warnings.map((warning) => warning.field) };
+  }
+
+  for (const [name, args] of LIFECYCLE_WRITERS) {
+    test(`${name} does not report progress when the kept percent is the only difference`, (t) => {
+      const { cwd, fields } = runFinishedPhase(t, args, [1, 1, 1, 1]);
+      assert.strictEqual(progressOf(cwd).percent, 61);
+      assert.ok(!fields.includes('progress'), JSON.stringify(fields));
+    });
+
+    test(`${name} still reports progress when a counter differs`, (t) => {
+      const { fields } = runFinishedPhase(t, args, [18, 11, 150, 150]);
+      assert.ok(fields.includes('progress'), JSON.stringify(fields));
+    });
+  }
 });
