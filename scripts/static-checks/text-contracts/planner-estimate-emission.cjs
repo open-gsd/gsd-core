@@ -12,7 +12,8 @@
 // Confidence values come from the template's `# low | med | high` comment (the test took any low/med/high word, so
 // it could never see a value the parser rejects). The test accepted `calibration factor`, `derived` and `split` or
 // `never a blocker` alone; the files carry `estimate-calibration`, `sample count`, `re-slic` and
-// `WARNING, never a blocker`, which are asked for.
+// `WARNING, never a blocker`, which are asked for. Every shipped `actuals:` block names the estimate's scope and
+// carries its marker (#7268).
 
 const path = require('node:path');
 
@@ -59,6 +60,60 @@ const onTemplate = (check) => (text) => {
   const template = plannerFrontmatterTemplate(text);
   return template === null ? 'the PLAN.md frontmatter template is not in the planner' : check(template);
 };
+
+// Every shipped text with an `actuals:` block. The actuals cover the same three parts as the estimate (#7268), and the
+// block carries the marker without which `estimate-calibrate` leaves the sample out. A summary template with no block
+// fails: plans filled from it never give a sample.
+const ACTUALS_TEXTS = [
+  'agents/gsd-executor.md',
+  'pi/package-agents/gsd-executor.md',
+  'gsd-core/templates/summary.md',
+  'gsd-core/templates/summary.compact.md',
+  'gsd-core/templates/summary-minimal.md',
+  'gsd-core/templates/summary-standard.md',
+  'gsd-core/templates/summary-complex.md',
+  'docs/reference/planning-artifacts.md',
+  'docs/adr/2629-phase-effort-estimation-calibration.md',
+];
+const ACTUALS_PARTS = [
+  ['the diff', /\bdiff\b/],
+  ['the files each task read', /files each task read/],
+  ['the verification output', /verification output/],
+];
+
+// Each `actuals:` line with the indented lines under it.
+function actualsBlocks(text) {
+  const blocks = [];
+  let block = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trimEnd() === 'actuals:') {
+      block = [];
+      blocks.push(block);
+    } else if (block !== null && /^\s/.test(line)) {
+      block.push(line);
+    } else {
+      block = null;
+    }
+  }
+  return blocks;
+}
+
+function actualsScope(text) {
+  const { ACTUALS_BASIS_TOUCHED } = require(ESTIMATION_LIB);
+  const blocks = actualsBlocks(text);
+  if (blocks.length === 0) return 'no actuals: block';
+  for (const block of blocks) {
+    const marked = block.some((line) => {
+      const found = /^\s{1,20}basis:\s{1,20}(\S{1,40})/.exec(line);
+      return found !== null && found[1] === ACTUALS_BASIS_TOUCHED;
+    });
+    if (!marked) return 'the block does not carry the scope marker the parser accepts';
+    const body = block.join('\n');
+    const missing = ACTUALS_PARTS.filter(([, pattern]) => !pattern.test(body)).map(([part]) => part);
+    if (missing.length > 0) return `the block does not name ${missing.join(', ')}`;
+  }
+  return true;
+}
 
 module.exports = {
   id: 'planner-estimate-emission',
@@ -122,5 +177,9 @@ module.exports = {
       if (!row) return 'CONFIGURATION.md does not document the key';
       return row.includes(String(shipped)) || `the row does not carry the shipped ${shipped}`;
     }, 'the documented smart_zone_tokens default must be the shipped one');
+
+    for (const rel of ACTUALS_TEXTS) {
+      ctx.doc(rel).satisfies(actualsScope, 'the actuals must cover what the estimate covers');
+    }
   },
 };
