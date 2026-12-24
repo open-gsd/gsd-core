@@ -16402,6 +16402,7 @@ module.exports = {
     buildKimiAgentArtifacts,
     convertClaudeToOpencodeFrontmatter,
     collectInstalledClaudeLeaks,
+    rewriteInstalledIncludes,
     convertClaudeToKiloFrontmatter,
     configureOpencodePermissions,
     neutralizeAgentReferences,
