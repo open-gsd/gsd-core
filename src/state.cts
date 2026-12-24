@@ -495,9 +495,10 @@ function shouldResyncStateProgress(fields: Iterable<string>): boolean {
 
 // Cache disk scan results from buildStateFrontmatter per process (#1967).
 // Avoids re-reading N+1 directories on every state write when the phase structure
-// hasn't changed within the same gsd-tools invocation. The key names every
-// argument the cached value depends on (#7266): a call that passes other stored
-// values gets its own entry, never another caller's withhold decision.
+// hasn't changed within the same gsd-tools invocation. The key holds the phases
+// directory, the phase-id convention and the milestone values (#7266: the stored
+// milestone, an explicit null, the asserted version), not the four stored
+// counters: a call with another milestone never reads this withhold decision.
 const _diskScanCache = new Map<string, {
   // #3354: null is the milestoned-but-unbounded WITHHOLD sentinel — the scan
   // refused to substitute the on-disk dir count for a rejected whole-document
@@ -5313,11 +5314,12 @@ function applyPostSyncPreservation(
   const persistedPercent = toFiniteNumber(
     preservation.postFm['progress'] && (preservation.postFm['progress'] as Record<string, unknown>)['percent'],
   );
-  // #7266: a kept percent is the stored one, and without a disk scan nothing was measured, so the
-  // body line stays as written. A percent from the caller's intent still reaches it.
-  const intentProgress = authoritativeFm?.['progress'] as Record<string, unknown> | undefined;
-  const unmeasured = options.unscanned === true && toFiniteNumber(intentProgress?.['percent']) === null;
-  if (persistedPercent !== null && !preservation.percentKept && !unmeasured) {
+  // #7266: a kept percent is the stored one, so the body line stays as written. So it does when no
+  // disk scan ran and the persisted percent is numerically the original document's stored one. Any
+  // other persisted percent reaches the line.
+  const storedProgress = preFmSnapshot?.['progress'] as Record<string, unknown> | undefined;
+  const carriedOver = options.unscanned === true && persistedPercent === toFiniteNumber(storedProgress?.['percent']);
+  if (persistedPercent !== null && !preservation.percentKept && !carriedOver) {
     const reconciled = stateReplaceProgressPercent(finalContent, persistedPercent);
     if (reconciled !== null) finalContent = reconciled;
   }
@@ -8799,14 +8801,17 @@ function cmdStateCompletePhase(ctx: ProjectContext, raw: boolean, overridePhase?
  * from carries a `status` outside the closed set — and returns having done
  * nothing else. It runs `buildStateFrontmatter` itself (the SAME disk scan,
  * milestone scoping and dedupe every write performs), so a caller that writes
- * OTHER files before STATE.md (`phase complete`, `phase remove`, `quick
+ * OTHER files before STATE.md (`phase complete`, `milestone complete`, `quick
  * archive`, `validate health --repair`) refuses for exactly the phases the
  * STATE.md write would refuse for — the set cannot drift from a second copy.
  */
 function assertVerificationReportsReadable(bodyContent: string, ctx: ProjectContext): void {
   requireProjectContext(ctx, 'assertVerificationReportsReadable');
   // The stored values the write will pass (#7266), so this scans the same set and warns once.
-  const existingFm = extractFrontmatter(bodyContent) as Record<string, unknown>;
+  const existingFm = extractFrontmatter(
+    bodyContent,
+    ctx.projectRoot ? planningPaths(ctx).state : undefined,
+  ) as Record<string, unknown>;
   buildStateFrontmatter(
     stripFrontmatter(bodyContent),
     ctx,

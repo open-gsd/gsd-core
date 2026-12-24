@@ -1399,10 +1399,13 @@ carried over unchanged. Maintainer decision (2026-12-22, #7266):
   does not rewrite the body `Progress:` line, and it is not reported as a preservation over a
   disagreeing derivation.
 - **No phases directory.** Without `.planning/phases/` no disk scan runs and the scope is left as it
-  was. A write other than `state sync` does not rewrite the body `Progress:` line there, unless the
-  percentage comes from the writing command's own intent.
-- **Withheld counters are the same for every caller.** The per-invocation disk-scan cache is keyed on
-  the stored values the caller passes, so the pre-write report check of `phase complete` and
-  `milestone complete` cannot hand the write an unwithheld count.
+  was. A write there leaves the body `Progress:` line as written when the percentage it persists is
+  numerically equal to the one the original document stored; any other persisted percentage is
+  written to the line. `state sync` writes nothing there.
+- **The two lifecycle commands get the same withheld counters as their report check.** The
+  per-invocation disk-scan cache is keyed on the phases directory, the phase-id convention and the
+  milestone values the caller passes, not on the four stored counters. The pre-write report check of
+  `phase complete` and `milestone complete` passes the same milestone values as the write, so it
+  cannot hand the write an unwithheld count.
 - **Never computed.** No percentage is derived from a non-`COMPLETE` scope. Rule 4 is otherwise
   unchanged, and the read surfaces (`state json` and the others of Amendment 7) still omit it.
