@@ -318,7 +318,7 @@ model only when set to `"deny"`. Its baseline is recomputed at every
 dispatch, for every workstream an `init --ws` of the same session recorded
 (names only, the newest eight, only where the workstream's planning
 directory exists) and for the one `GSD_WORKSTREAM` or the session's
-pointer selects; a model that matches any of them passes. The check allows
+pointer selects; a model that matches any of them passes. For `gsd-executor` the models of the two TDD gate keys pass too. The check allows
 where it cannot establish the workstream `init` used: a session whose
 carry file cannot be read (a link, a non-regular, unreadable or oversized
 file), holds no readable entry, or holds a future-dated entry or one
