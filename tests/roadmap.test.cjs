@@ -8529,6 +8529,88 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       assert.equal(out.phases[0].depends_on, 'Phase 2');
     });
 
+    // A field is read from original text only: the view decides where to read, never what a label is followed by.
+    const phase3 = (body) => ['# Roadmap', '', '## v1.1 Now', '', '### Phase 3: A', ...body, ''].join('\n');
+    const plainFence = (...lines) => ['```', ...lines, '```'];
+    const emptyLabel = (label, next) => [label, ...plainFence('ship it'), next];
+    const LABEL_THEN_FENCE = [
+      // The `\s*` of a label must not cross a blanked block to the next field's line. An empty Mode or Depends on
+      // label takes the fence line, as it does with no view at all.
+      { name: 'an empty Goal label', body: emptyLabel('**Goal**:', '**Depends on**: Phase 2'), fields: [null, null, 'Phase 2'] },
+      { name: 'an empty Mode label', body: emptyLabel('**Mode:**', '**Depends on**: Phase 2'), fields: [null, '```', 'Phase 2'] },
+      { name: 'an empty Depends on label', body: emptyLabel('**Depends on**:', '**Goal**: g'), fields: ['g', null, '```'] },
+      {
+        name: 'an empty Goal label after a fenced example heading',
+        body: [...plainFence('### Phase 9: Example'), ...emptyLabel('**Goal**:', '**Depends on**: Phase 2')],
+        fields: [null, null, 'Phase 2'],
+      },
+      {
+        name: 'the goal after two fenced example headings',
+        body: [...plainFence('### Phase 8: E'), 'text', ...plainFence('### Phase 9: E'), '**Goal**: real', '**Depends on**: Phase 2'],
+        fields: ['real', null, 'Phase 2'],
+      },
+    ];
+    for (const { name, body, fields } of LABEL_THEN_FENCE) {
+      for (const eol of ['\n', '\r\n']) {
+        test(`fields of a section with ${name} (${eol === '\n' ? 'LF' : 'CRLF'})`, () => {
+          const [phase, ...others] = analyze({ roadmap: phase3(body).replace(/\n/g, eol) }).phases;
+          assert.equal(others.length, 0);
+          assert.deepEqual([phase.goal, phase.mode, phase.depends_on], fields);
+        });
+      }
+    }
+
+    test('property: with no fenced phase heading, the fields are those of the section read alone', () => {
+      const fc = require('./helpers/fast-check-setup.cjs');
+      const line = fc.constantFrom('**Goal**:', '**Goal**: g', '**Mode:**', '**Mode:** mvp', '**Depends on**:', '**Depends on**: Phase 2', '```', '```sh', '~~~', '  ```', '- ```', 'ship it', '');
+      const firstLine = (section, label) => section.match(new RegExp(`\\*\\*${label}(?::\\*\\*|\\*\\*:)\\s*([^\\n]+)`, 'i'))?.[1].trim() ?? null;
+      fc.assert(fc.property(fc.array(line, { maxLength: 10 }), (body) => {
+        const section = ['### Phase 3: A', ...body, ''].join('\n');
+        const [phase] = analyze({ roadmap: phase3(body) }).phases;
+        assert.deepEqual(
+          [phase.goal, phase.mode, phase.depends_on],
+          [extractPhaseFieldMultiline(section, 'Goal'), firstLine(section, 'Mode')?.toLowerCase() ?? null, firstLine(section, 'Depends on')],
+        );
+      }), { numRuns: 30 });
+    });
+
+    // The reader and the writers of the phase table start at the same table. A table with no Plans column is one with
+    // a Phase and a Status cell.
+    const statusOnly = (row) => ['| Phase | Status |', '|---|---|', row, ''];
+    const realTable = ['| Phase | Status | Completed |', '|---|---|---|', '| 3. P3 | Planned | - |', ''];
+    const underProgress = (ticked, ...tables) => build([
+      ...(ticked ? ['- [x] **Phase 3: P3**', ''] : []), '### Phase 3: P3', '**Goal**: g', '', '## Progress', '', ...tables.flat(),
+    ]);
+    const fencedBlock = (text) => text.slice(text.indexOf('```markdown'), text.lastIndexOf('```'));
+    function write(roadmap, command) {
+      writeProject(tmpDir, { roadmap }, { completeFirst: true });
+      run(command);
+      const after = fs.readFileSync(roadmapFile(), 'utf-8');
+      assert.equal(fencedBlock(after), fencedBlock(roadmap));
+      return after;
+    }
+    const COMPLETED = /\| 3\. P3 \|[^\n]*\| \d{4}-\d{2}-\d{2} *\|/;
+
+    for (const command of ['roadmap update-plan-progress 3', 'phase complete 3']) {
+      test(`${command} writes the real table below a fenced one, neither with a Plans column`, () => {
+        const roadmap = underProgress(false, fenced(statusOnly('| 3. P3 | Example |')), realTable);
+        assert.match(write(roadmap, command), COMPLETED);
+        assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: true });
+      });
+    }
+
+    test('update-plan-progress writes the real row when the fenced row names another phase', () => {
+      const roadmap = underProgress(true, fenced(statusOnly('| 9. Ex | Complete |')), realTable);
+      assert.match(write(roadmap, 'roadmap update-plan-progress 3'), COMPLETED);
+      assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: true });
+    });
+
+    test('update-plan-progress writes nothing into the only phase table when it is in a fence', () => {
+      const versions = ['| Version | Status |', '|---|---|', '| v1.0 | Shipped |', ''];
+      const example = fenced(['| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', '| 3. P3 | 0/1 | Planned | - |']);
+      write(underProgress(false, versions, example), 'roadmap update-plan-progress 3');
+    });
+
     test('a goal inside a fence of a real section, with no fenced phase syntax, is still reported', () => {
       const out = analyze({ roadmap: build(['### Phase 3: P3', '', ...fenced(['**Goal**: fenced']), '']) });
       assert.equal(out.phases[0].goal, 'fenced');
@@ -8596,6 +8678,13 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         });
       }
     }
+
+    // By CommonMark the fence of the first line ends with its list item, so the third line opens a block and the
+    // heading below it is code. `analyze` reads it that way.
+    test('a heading inside the block opened after an unindented list-line fence is not a phase', () => {
+      const roadmap = phase3(['**Goal**: g', '', '- ```sh', 'npm test', '```', '### Phase 4: Beta', '```', 'ls', '```']);
+      assert.deepEqual(analyze({ roadmap }).phases.map((p) => p.number), ['3']);
+    });
 
     test('every phase is listed under the bracket convention with a list-line fence', () => {
       const out = analyze({
