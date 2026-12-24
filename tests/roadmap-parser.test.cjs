@@ -2848,6 +2848,9 @@ Last activity: TBD
   }
 
   test('planned-phase updates per-phase body fields but leaves milestone progress.* untouched', () => {
+    // #7455: a scan that counts no plan files keeps the stored total, so give the
+    // scan one plan to measure for the downward correction below.
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'phases', '02-builder', '02-01-PLAN.md'), '# Plan\n');
     const result = runGsdTools(['state', 'planned-phase', '--phase', '2', '--plans', '3'], tmpDir);
     assert.equal(result.success, true, result.error || result.output);
 

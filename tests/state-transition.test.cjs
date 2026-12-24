@@ -4498,8 +4498,8 @@ describe('ADR-3473 §8.6 matrix rows 13-17 (+10/11 pinned): the measured-vs-unme
     assert.strictEqual(r.mutated, true, 'a measured scan (total_phases:"1") must not wholesale-restore the curated block — the #4129 ratchet merge runs');
     assert.deepStrictEqual(
       r.postFm.progress,
-      { total_phases: '1', total_plans: '0', completed_phases: 5, completed_plans: 32 },
-      'measured: totals take the derived value (#2440 both directions); completed counters keep curated ("0" < 5/#2969 up-only); derived carried no percent so none is invented',
+      { total_phases: '1', total_plans: 32, completed_phases: 5, completed_plans: 32 },
+      'measured: totals take the derived value (#2440 both directions), except a plan total of 0 (#7455); completed counters keep curated ("0" < 5/#2969 up-only); derived carried no percent so none is invented',
     );
   });
 
@@ -4536,7 +4536,8 @@ describe('ADR-3473 §8.6 matrix rows 13-17 (+10/11 pinned): the measured-vs-unme
   test('oneNonZeroTotalCountsAsMeasuredEitherDirection', () => {
     const r1 = restoreWithDerivedTotals({ total_phases: 1, total_plans: 0, completed_phases: 0, completed_plans: 0 });
     assert.strictEqual(r1.mutated, true, 'total_phases:1, total_plans:0 must count as measured (#4129 ratchet merge ran, not a curated restore)');
-    assert.deepStrictEqual(r1.postFm.progress, { total_phases: 1, total_plans: 0, completed_phases: 5, completed_plans: 32 });
+    // #7455: the derived plan total of 0 does not replace the stored 32.
+    assert.deepStrictEqual(r1.postFm.progress, { total_phases: 1, total_plans: 32, completed_phases: 5, completed_plans: 32 });
 
     const r2 = restoreWithDerivedTotals({ total_phases: 0, total_plans: 1, completed_phases: 0, completed_plans: 0 });
     assert.strictEqual(r2.mutated, true, 'total_phases:0, total_plans:1 must count as measured (the mirror) — only both-zero is unmeasured');
