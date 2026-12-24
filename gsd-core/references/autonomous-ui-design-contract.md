@@ -28,10 +28,10 @@ A non-zero `GATE_RC` is a command failure, including `69` (`UNAVAILABLE`: the ga
 **Otherwise (frontend phase + no UI-SPEC):** For each active step hook (the `kind == "step"` set from above, in array order):
 
 ```
-Skill(skill="gsd-${ref.skill}", args="${PHASE_NUM}")
+Skill(skill="gsd-${ref.skill}", args="${PHASE_NUM}${GSD_WS:+ ${GSD_WS}}")
 ```
 
-(Prepend `gsd-` to `ref.skill` — so `ui-phase` → `gsd-ui-phase`. Bare `${PHASE_NUM}` args — autonomous style, same pattern as the verify:post dispatch.) Entries where `kind == "gate"` are silently ignored — autonomous is always pipeline mode, there is no blocking gate here.
+(Prepend `gsd-` to `ref.skill` — so `ui-phase` → `gsd-ui-phase`. `${PHASE_NUM}` plus any `--ws` as args — autonomous style, same pattern as the verify:post dispatch.) Entries where `kind == "gate"` are silently ignored — autonomous is always pipeline mode, there is no blocking gate here.
 
 After all step hooks return, re-read:
 

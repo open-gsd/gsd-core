@@ -178,7 +178,8 @@ node gsd-tools.cjs state sessions [--session ID] [--role TEXT] [--role-id SLUG]
 # Phase start — update STATE.md Status/Last activity for a new phase. When some of the phase's plans
 # already have summaries (a gap-closure re-entry), Current Plan and `Plan: N of M` start at the first
 # plan still to run instead of 1, and a **Current focus:** value that wraps onto further lines is
-# replaced whole.
+# replaced whole. --plans, here and on planned-phase, takes one whole number (0 or more) once;
+# anything else is a usage error that writes nothing.
 node gsd-tools.cjs state begin-phase --phase N --name SLUG --plans COUNT
 
 # Agent-discoverable blocker signalling (used by discuss-phase / UI flows)
@@ -271,16 +272,61 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # roadmap_entry says which ("checklist" | "progress_table" | "none")
 # (#6506) beside a checklist entry they also add the phase's Progress table row and its execution-order
 # entry; `progress_table` and `execution_order` each report "updated" or "not updated" (a milestone-grouped
-# table, no table, an order line that is not a plain id list)
+# table that cannot name the milestone (see `phase complete` below), no Progress table names the current milestone or can be taken for the shared one, no table,
+# an order line that is not a plain id list); the new row is indented like the row
+# above it, and padded to the cell widths when the table is column-aligned
 
 # Remove phase, renumber subsequent
 # (bracket convention: also reports roadmap_lines_rewritten and
 # references_left_untouched, see below)
+# (#6643) A directory rename that would collide refuses the removal before anything is deleted.
+# Under milestone-prefixed ids, removing `3-01` renumbers nothing.
+# The removed phase's row is deleted, but not another milestone's row with the same number. When two rows match and the
+# removed phase's row cannot be told apart, no Progress row is deleted or renumbered, and a warning says so
+# (plan references such as `04-01` inside a row are still updated).
+# Otherwise every row after the removed phase is renumbered with the headings, keeping its spelling, except the rows of
+# another milestone that has its own row for the removed number. Word-prefixed (`Phase 4: D`), letter-suffixed (`4A`),
+# multi-segment (`4.1.2`), `4) Name` and `4-name` cells are not renumbered.
 node gsd-tools.cjs phase remove <phase> [--force]
 
 # Mark phase complete, update state + roadmap
 # Also emits advisory `warnings[]` when a phase SUMMARY references a file that
 # is not on disk — see "Phase SUMMARY artifact check" below.
+# (#6643) A phase with no Progress table row gets one. This covers an insert from before #6506 and a hand-edited ROADMAP.md.
+# The row goes in phase order, in the table's own id spelling. Phase id order follows the project's convention:
+# `3-02` sits between `3-01` and `4-01` under milestone-prefixed; `3` sits before `3A`; `2` sits before `2FA`.
+# The name comes from the phase's checklist entry. Without one it comes from the `### Phase N:` heading (tags such as
+# `(INSERTED)` removed), else from the directory slug.
+# The row holds the plan count (under `Plans Complete`, or `Plans` when there is no `Plans Complete`), `Complete` and
+# today's date. In a column-aligned table it is padded to the cell widths, and a long name widens its column.
+# A row is added only to a table under a Progress heading, or to a table with `Phase`, a plans column and `Status`.
+# `progress_table` is "updated" then.
+#
+# Milestones. In a table with a `Milestone` column, the current milestone comes from the ROADMAP.md section, else from
+# `milestone:` in STATE.md. The new row names it. A row of the phase that names a different version is not matched or written.
+# A version is `v`, digits and dots, and any suffix (`v3.0`, `v4.1b`, `v8.0-A`, `v1.0-rc.1.2`). It may be linked, bold,
+# backticked or beside a name. A number without `v` counts only as the whole cell (`3.0`). HTML tags and link urls are not read.
+# A range (`v3.0-v5.0`, `v3-4`, `v3.0 - 4.0`) covers the milestones at and between its ends.
+# `v4` equals `v4.0` only when neither has a suffix. `v1.0-2024.1` and `v1.0-2024.2` are different milestones.
+# Every other cell counts as the phase's row: empty, `-`, `Core`, `M4`, `4.5 weeks`, `12.5%`, `3.0 Core`, or the current
+# number with a suffix on one side only. When one row names the current milestone and another names none, the first wins.
+# When the current milestone is unknown and two rows match, neither is written and `warnings[]` says so.
+# A phase belongs to the current milestone only through its own checklist entry or heading there, not a prose mention.
+# A row outside every milestone section is updated only when the table has a `Milestone` column and exactly one row of
+# the phase names the current milestone. Otherwise it is left as written.
+# A new row copies a neighbour's milestone spelling only when the progress percent reads it as the current milestone.
+#
+# Reporting. `progress_table` is "not updated", with a warning, when a row was left unwritten and does not already record
+# the completion, when a current-milestone row is too short for every cell, when no Progress table names the current
+# milestone or can be taken for the shared one, or when the table cannot take a row
+# (no plans column, milestone-grouped without a usable current milestone, `Phase` not first, or malformed).
+# `progress_table` is absent when there is nothing to report.
+#
+# Cells. The writers (`phase complete`, `roadmap update-plan-progress`) write a row spelled `N`, `N.` or `N:`, each with an
+# optional name. They do not write `Phase N`, `Phase N.` or `Phase N:` (#4247/#4947).
+# The readers count those, and also read a leading number: `3) C`, `3-setup` and `3-01. C` are phase `3`.
+# A digit-led custom id such as `2FA` is read as itself when `phase_naming` is `custom` or a `Phase 2FA` heading declares it.
+# `phase complete` adds no second row beside a row the readers count. It reports that row instead.
 node gsd-tools.cjs phase complete <phase>
 
 # Evaluate HUMAN-UAT results for a phase (markdown-aware; ignores false-positive contexts)
@@ -656,7 +702,8 @@ node gsd-tools.cjs roadmap update-plan-progress <N>
 ```
 
 When the phase has no writable ROADMAP entry — no matching Progress-table row,
-no `### Phase N` detail section, and no checklist bullet this command can update
+no `### Phase N` detail section (`### [CK.01] NN:` under the bracket
+convention), and no checklist bullet this command can update
 (the checklist-only form) — the command declines with `updated: false` and a
 `missing_phase_details` reason instead of claiming success, and leaves
 `ROADMAP.md` byte-identical.
@@ -1463,9 +1510,20 @@ give different answers:
   root, the phase directories under it resolve outside the root:
   `phase-plan-index` reads such a directory and reports its plans, with their
   `halted` and `blocked_by`; `planning inspect` reports the phase `unreadable`
-  with no plan rows and a `halted_count` of `0` (`phase_scope_degraded`). A
-  phase directory that is itself a symlink is not a difference: both commands
-  skip it when they list phase directories.
+  with no plan rows, `complete: false`, `plan_count` and `summary_count` of
+  `0` and a `halted_count` of `0` (`phase_scope_degraded`), and leaves it out
+  of the `progress` numerators and totals, so the percentages are withheld
+  rather than read from the outside directory. A phase directory that is itself
+  a symlink, to any target (a directory, a file, a dangling or looping link),
+  differs the same way: `phase-plan-index` skips it (`Phase not found`), as do `progress` (the
+  phase is absent from its list and percent) and `roadmap analyze` (disk
+  status `no_directory`); `planning inspect` lists it as a degraded row
+  (`unreadable`, `complete: false`, counts `0`, percentages withheld) when the
+  roadmap declares it, and in `orphan_phase_dirs` (with an `orphan_phase_dir`
+  diagnostic) when it falls outside the current milestone window, exactly as a
+  real directory outside the window is. A sentinel-named link such as
+  `999-icebox` goes to `orphan_phase_dirs` whether or not the roadmap declares
+  it, as a real sentinel directory does.
 - **A `depends_on` token that resolves to a plan whose id is empty** (a bare
   `PLAN.md`, named by `depends_on: [""]`). `phase-plan-index` leaves that edge
   out of its wave order but keeps it in the halt propagation it runs in that
@@ -1958,10 +2016,10 @@ gsd-tools dispatch-capacity [--json]
 gsd-tools dispatch-should-flatten [--json]
 
 # Isolation to use for an executor dispatch; records the decision (see below)
-gsd-tools dispatch-isolation [--phase <n>] [--plan <id>] [--force-isolation <mode>] [--renew-held <ms>] [--cwd-target <path>] [--prompt <text>] [--json]
+gsd-tools dispatch-isolation [--phase <n>] [--plan <id>] [--force-isolation <mode>] [--renew-held <ms>] [--cwd-target <path>] [--prompt <text> | --prompt-file <path>] [--json]
 
 # The same resolution without recording it
-gsd-tools inspect-dispatch-isolation [--cwd-target <path>] [--prompt <text>] [--json]
+gsd-tools inspect-dispatch-isolation [--cwd-target <path>] [--prompt <text> | --prompt-file <path>] [--json]
 
 # Record an isolation decision directly
 gsd-tools record-dispatch-isolation --isolation <mode> [--harness-flag <flag>] [--phase <n>] [--plan <id>] [--executor-type <agent>] [--json]
@@ -1983,11 +2041,12 @@ The current runtime is resolved in this order: `GSD_RUNTIME`, `runtime` in the c
 | `--phase <n>`, `--plan <id>` | Identifiers recorded with the decision. |
 | `--force-isolation <mode>` | Override the resolved mode with context the resolver cannot see (for example a per-plan submodule check). A value outside the closed mode list is ignored. `none` clears the harness flag and `exec`. |
 | `--renew-held <ms>` | With `--force-isolation none`, marks the write as a dispatch following a held degrade and carries that decision's own `decidedAt`. |
-| `--cwd-target <path>` | The worktree path the orchestrator will run in. `exec` (the resolved `{ command, args, cwd }`) is returned only for `orchestrator-worktree`, and only when this is given. |
+| `--cwd-target <path>` | The worktree path the orchestrator will run in. `exec` (the resolved `{ command, args, cwd }`, plus `stdinFile` when the host reads the prompt from stdin) is returned only for `orchestrator-worktree`, and only when this is given. |
 | `--prompt <text>` | Prompt bound into `exec` when `--cwd-target` is given. |
+| `--prompt-file <path>` | The same prompt, read from a file; not with `--prompt`. A missing, unreadable or empty file is a usage error. For a host that reads the prompt from stdin (codex), `exec.args` ends in `-` and `exec.stdinFile` names the file to redirect in. Other hosts get the prompt in `exec.args`; on Linux, over 131071 bytes, `exec` is `null` and stderr says why. |
 | `--json` | Print the object above instead of the bare mode. |
 
-**`inspect-dispatch-isolation`** resolves the same answer without writing the sentinel, for diagnostics such as `/gsd-health` and `/gsd-settings`. It accepts `--cwd-target`, `--prompt` and `--json`; `--force-isolation`, `--phase` and `--plan` are recording-only and are refused with a usage error.
+**`inspect-dispatch-isolation`** resolves the same answer without writing the sentinel, for diagnostics such as `/gsd-health` and `/gsd-settings`. It accepts `--cwd-target`, `--prompt`, `--prompt-file` and `--json`; `--force-isolation`, `--phase` and `--plan` are recording-only and are refused with a usage error.
 
 **`record-dispatch-isolation`** writes the same sentinel from the caller's own decision and prints `{ recorded, path }`; `path` is `.gsd/dispatch-isolation-sentinel.json`. `--isolation` is required and must be one of the three modes. `--harness-flag` takes the flag in `--harness-flag=<flag>` form when the flag itself starts with `--` (for example `--harness-flag=--worktree`). A GSD role other than the executor passed as `--executor-type` is refused with a warning and recorded as no executor type. The CLI surface registry also declares a boolean `--worktree`; the handler does not read it.
 

@@ -92,6 +92,13 @@ const DATA_LOG_FILES = new Set([
   'tests/ci-timeout-budget-history.jsonl',
 ]);
 
+// What classify() calls product code (plus tsconfig*.json); docs/branch-protection.md lists the same.
+const PRODUCT_PREFIXES = [
+  'bin/', 'src/', 'gsd-core/', 'agents/', 'commands/', 'hooks/', 'skills/', 'tests/', 'scripts/',
+  'eslint-rules/', '.github/rulesets/',
+];
+const PRODUCT_FILES = ['package.json', 'package-lock.json'];
+
 const RULES = [
   {
     name: 'workflow automation',
@@ -596,10 +603,9 @@ function classify(files, reachabilityDeps = {}) {
     // rule fired in `reasons` but classify()'s codeChanged gate zeroed out every
     // targeted test because 'skills/' was absent from this list).
     if (
-      ['bin/', 'src/', 'gsd-core/', 'agents/', 'commands/', 'hooks/', 'skills/', 'tests/', 'scripts/', 'eslint-rules/'].some(p => file.startsWith(p)) ||
-      file === 'package.json' || file === 'package-lock.json' ||
-      (file.startsWith('tsconfig') && file.endsWith('.json')) ||
-      file.startsWith('.github/rulesets/')
+      PRODUCT_PREFIXES.some(p => file.startsWith(p)) ||
+      PRODUCT_FILES.includes(file) ||
+      (file.startsWith('tsconfig') && file.endsWith('.json'))
     ) {
       productOrPipelineChanged = true;
     }
@@ -763,6 +769,9 @@ module.exports = {
   missingRuleTestFiles,
   PROTECTED_WORKFLOWS,
   missingProtectedWorkflows,
+  DATA_LOG_FILES,
+  PRODUCT_PREFIXES,
+  PRODUCT_FILES,
   classify,
   reachesConformanceTierOrSeam,
 };
