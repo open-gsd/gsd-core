@@ -1174,8 +1174,6 @@ function readStateSectionEntries<T>(
   let section: HeadingToken | null = null;
   let other: HeadingToken | null = null;
   let outer: HeadingToken | null = null;
-  // Under a subheading of `outer` that is no decisions or blockers heading.
-  let carried = false;
   let item: { indent: number; parts: string[]; gap: boolean; placeholder: boolean } | null = null;
   let table: string[] = [];
   let inTable = false;
@@ -1208,12 +1206,6 @@ function readStateSectionEntries<T>(
     }
   };
 
-  // A level-2 decisions section with nothing of its own, but lists or tables under its subheadings.
-  const closeSilent = (): void => {
-    if (silent && !silent.own && silent.below) unreadable ??= silent.heading.text;
-    silent = null;
-  };
-
   visible.forEach((line, index) => {
     const text = line.trim();
     const heading = headings.get(index + 1);
@@ -1221,35 +1213,28 @@ function readStateSectionEntries<T>(
       flush();
       inTable = false;
       if (outer && heading.level <= outer.level) outer = null;
-      if (silent && heading.level <= silent.heading.level) closeSilent();
       if (section && (endsStateEntrySection(section.level, heading.level) || isReadEntryHeading(otherKind, heading))) section = null;
       if (other && (endsStateEntrySection(other.level, heading.level) || isReadEntryHeading(kind, heading))) other = null;
       if (!section && isReadEntryHeading(kind, heading)) section = heading;
       if (!other && isReadEntryHeading(otherKind, heading)) other = heading;
       if (outer) under = true;
-      // Blockers headings take their subheadings in at level 2; `Decisions Made` at any level.
-      else if (kind === 'decisions' ? /^Decisions Made$/i.test(heading.text) : heading.level === 2 && ENTRY_HEADING_RE.blockers.test(heading.text)) {
+      // Level-2 `Blockers` takes its subheadings in; so does `Decisions Made`, at any level.
+      else if (kind === 'decisions' ? /^Decisions Made$/i.test(heading.text) : heading.level === 2 && /^Blockers$/i.test(heading.text)) {
         outer = heading;
         under = false;
         hadTable = false;
       }
-      if (kind === 'decisions' && heading.level === 2 && section === heading) silent = { heading, own: false, below: false };
-      carried = !section && !other && outer !== null;
       return;
     }
+    // Under a subheading of `outer` that is no decisions or blockers heading.
+    const carried = !section && !other && outer !== null;
     const pipe = text.startsWith('|');
-    const rule = /^([-*_])(?:[ \t]*\1){2,}$/.test(text);
     if (pipe && !inTable) {
       // Under a subheading, `Decisions Made` reads a table only as the section's first.
-      skipTable = kind === 'decisions' && hadTable && under && outer !== null && (carried || section === outer);
+      skipTable = kind === 'decisions' && hadTable && under && (carried || section === outer);
       hadTable = true;
     }
     inTable = pipe;
-    if (silent && text && !rule) {
-      const listed = /^(?:[-*+]|\d+[.)])\s+/.exec(text);
-      if (section === silent.heading) silent.own = true;
-      else if (!section && !other && (pipe || (listed && !isEntryPlaceholder(text.slice(listed[0].length))))) silent.below = true;
-    }
     // Carried content never counts as unreadable: `section` is null there.
     if (!section && !carried) return;
     if (pipe) {
@@ -1264,7 +1249,8 @@ function readStateSectionEntries<T>(
       if (item !== null) item.gap = true;
       return;
     }
-    if (rule) {
+    // A thematic break, or what is left of a comment that closes after a heading.
+    if (text === '-->' || /^([-*_])(?:[ \t]*\1){2,}$/.test(text)) {
       flush();
       return;
     }
@@ -1292,7 +1278,6 @@ function readStateSectionEntries<T>(
     }
   });
   flush();
-  closeSilent();
 
   return { entries, unreadable: entries.length === 0 ? unreadable : null };
 }
