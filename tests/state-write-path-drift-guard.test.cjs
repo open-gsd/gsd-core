@@ -1229,3 +1229,27 @@ lineRows('H7: a target only read by a later line keeps its value', [
   'const { a = \\u{0000061}in / f(1 / 2, p) } = o;',
   'const { a = \u00a0typeof /,/, c = 1 / p } = o;',
 ].map((row) => [row, lf('function w(dir, o, c) {', " const p = path.join(dir, 'STATE.md');", ` ${row}`, ` ${call('p')}`, '}'), [4]]));
+
+lineRows('H8: only a relative import is a project function', [
+  ['a write name from a package', lf("import { writeFileSync } from 'graceful-fs';", 'writeFileSync(statePath, c);'), [2]],
+  ['a write name required from a package', lf("const { rename } = require('fs-extra');", 'rename(tmp, statePath);'), [2]],
+  ['a write name from a sibling module', lf("import { truncate } from './format.cjs';", 'log(truncate(statePath, 40));'), []],
+  ['a write name from a parent directory', lf("const { link } = require('../markdown.cjs');", "link('State', statePath);"), []],
+]);
+
+lineRows('H9: a function of the file is something else only when its returns are known', [
+  ['an unknown return', lf("const join = (a, b) => a + '/' + b;", call("join(d, 'STATE.md')")), [2]],
+  ['one unknown return of two', lf("function pick(p) { if (p) return 'notes.md'; return look(); }", call('pick(statePath)')), [2]],
+  ['a known suffix', lf("function beside(x) { return x + '.bak'; }", call('beside(statePath)')), []],
+  ['a known name, inside an unknown call', lf("function beside() { return 'notes.md'; }", call('safe(beside(statePath))')), []],
+]);
+
+lineRows('H10: `..` cancels the segment before it', [
+  ["path.join(statePath, 'x', '..')", [1]],
+  ["path.join(statePath, 'a', 'b', '..', '..')", [1]],
+  ["path.join(statePath, 'a/b', '../..')", [1]],
+  ["path.join(d, 'STATE.md/x', '..')", [1]],
+  ["path.join(dir, 'STATE.md', '..')", []],
+  ["path.join(statePath, '..')", []],
+  ["path.join(d, 'STATE.md', 'x', '..', '..')", []],
+].map(([target, expected]) => [target, call(target), expected]));

@@ -33,12 +33,13 @@ const {
   STATE_TARGET_RE,
   namesState,
   isOpen,
-  isEmptyText,
   unique,
   oneOrMore,
   concatOne,
   trimSeparators,
   joined,
+  joinStep,
+  joinEnd,
   basename,
   kept,
 } = require('./raw-state-values.cjs');
@@ -312,14 +313,23 @@ class Judge extends Containers {
 
   joinStrings(args) {
     const found = [];
-    for (let i = args.length - 1; i >= 0; i--) {
+    // The ways the arguments read so far leave the end still open.
+    let open = [{ skip: 0, gone: false }];
+    for (let i = args.length - 1; i >= 0 && open.length > 0; i--) {
       if (ts.isSpreadElement(args[i])) return [...found, UNKNOWN];
       const values = oneOrMore(this.stringsOf(args[i]));
-      for (const value of values) if (!isEmptyText(value)) found.push(joined(value));
-      // An argument that can be empty leaves the one before it at the end.
-      if (!values.some(isEmptyText)) return found;
+      const next = new Map();
+      this.spend(open.length * values.length);
+      for (const from of open) {
+        for (const value of values) {
+          const { found: end, state } = joinStep(from, value);
+          if (end) found.push(end);
+          else next.set(`${state.skip}:${state.gone}`, state);
+        }
+      }
+      open = [...next.values()];
     }
-    return found.length > 0 ? found : [text('.')];
+    return [...found, ...open.map(joinEnd)];
   }
 
   /** The terms of everything a call of a function in this file can return. */
@@ -352,11 +362,19 @@ class Judge extends Containers {
     return args[index];
   }
 
+  /** A function of this file whose every returned value is known, and not STATE.md. */
+  returnsElsewhere(call) {
+    const { expression: callee } = call;
+    if (!ts.isIdentifier(callee) || this.callees.localFunctions(this.bindings.resolve(callee)).length === 0) return false;
+    const values = this.stringsOf(call);
+    return values.length > 0 && !values.some((value) => value.lost || isOpen(value) || namesState(value));
+  }
+
   /** A call, or a member of it, whose result is not the path written in it. */
   knownOtherwise(node) {
     if (!ts.isCallExpression(node)) return false;
     const { expression: callee } = node;
-    if (ts.isIdentifier(callee) && this.callees.localFunctions(this.bindings.resolve(callee)).length > 0) return true;
+    if (this.returnsElsewhere(node)) return true;
     const member = memberOf(callee);
     if (member && member.key === 'parse' && member.object.getText() === 'JSON') return true;
     if (FS_READS.has(fsName(this.callees.calledName(callee)))) return true;

@@ -67,6 +67,41 @@ function basename(value) {
   return segment === trimmed.end ? trimmed : text(segment);
 }
 
+/** What `..` leaves when it takes away STATE.md or a name that is not known. */
+const DIRECTORY = text('/..', false);
+
+/**
+ * One value of a `join` argument, read from the right. `skip` segments are still
+ * to be cancelled by a `..` seen further right; `gone` says one of those already
+ * cancelled was STATE.md. Returns `{ found }`, the end of the joined path, or
+ * `{ state }` to go on with the argument before.
+ */
+function joinStep({ skip, gone }, value) {
+  if (value.lost) return { found: value };
+  if (isEmptyText(value)) return { state: { skip, gone } };
+  const segments = value.end.split(/[\\/]/).filter((segment) => segment !== '' && segment !== '.');
+  let left = segments.length;
+  let pending = skip;
+  let cancelled = gone;
+  while (left > 0 && (pending > 0 || segments[left - 1] === '..')) {
+    left -= 1;
+    if (segments[left] === '..') pending += 1;
+    else {
+      pending -= 1;
+      cancelled ||= STATE_TARGET_RE.test(segments[left]);
+    }
+  }
+  if (left > 0) {
+    if (cancelled) return { found: DIRECTORY };
+    return { found: joined(left === segments.length ? value : text(segments.slice(0, left).join('/'), value.whole)) };
+  }
+  if (value.whole) return { state: { skip: pending, gone: cancelled } };
+  return { found: pending > 0 || cancelled ? DIRECTORY : UNKNOWN };
+}
+
+/** The end when no argument is left of the ones read. */
+const joinEnd = ({ skip, gone }) => (skip > 0 || gone ? DIRECTORY : text('.'));
+
 /** Only what can still decide the end `/STATE.md`. */
 function shortened(value) {
   if (value.lost) return value;
@@ -99,6 +134,8 @@ module.exports = {
   concatOne,
   trimSeparators,
   joined,
+  joinStep,
+  joinEnd,
   basename,
   kept,
 };

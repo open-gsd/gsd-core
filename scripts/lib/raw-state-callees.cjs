@@ -13,7 +13,8 @@ const TARGET_ARGUMENT = new Map([
   ['writeFile', 0], ['appendFile', 0], ['truncate', 0], ['createWriteStream', 0], ['open', 0],
   ['rename', 1], ['copyFile', 1], ['cp', 1], ['link', 1], ['symlink', 1],
 ]);
-const FS_MODULES = new Set(['fs', 'node:fs', 'fs/promises', 'node:fs/promises']);
+// A relative import is a module of the project, so its functions are not `fs` calls.
+const isProjectModule = (module) => /^\.\.?(?:\/|$)/.test(module ?? '');
 const PATH_MODULES = new Set(['path', 'node:path']);
 /** What `pathRef` gives for the `path` module itself. */
 const PATH_MODULE = Symbol('path module');
@@ -89,7 +90,7 @@ class Callees {
   /**
    * The write name an assignment chain leads to, else the name the binding was
    * imported or destructured under, else undefined. Null for a name that comes
-   * from a module other than `fs`. A loop, so that a long chain stays readable.
+   * from a module of the project. A loop, so that a long chain stays readable.
    */
   aliasedName(start) {
     const pending = [start];
@@ -101,14 +102,14 @@ class Callees {
     while (pending.length > 0) {
       const binding = pending.pop();
       this.spend(1);
-      if (binding.module && !FS_MODULES.has(binding.module)) continue;
+      if (isProjectModule(binding.module)) continue;
       if (this.fsNames.has(binding) && isWriteName(this.fsNames.get(binding))) return this.fsNames.get(binding);
       const original = binding.importedAs ?? binding.destructuredFrom;
       if (isWriteName(original)) return original;
       const found = this.nameAmong(binding, follow);
       if (found) return found;
     }
-    if (start.module && !FS_MODULES.has(start.module)) return null;
+    if (isProjectModule(start.module)) return null;
     return start.importedAs ?? start.destructuredFrom ?? undefined;
   }
 
