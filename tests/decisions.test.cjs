@@ -189,7 +189,7 @@ describe('extractDecisions — typed outcome (#1364 + #1365)', () => {
 
   test('returns outcome:could-not-parse when <decisions> block present but yields 0 decisions', () => {
     // A <decisions> block with no parseable bullets is decision-shaped
-    const md = '<decisions>\n\nJust prose, no D-NN bullets\n\n</decisions>\n';
+    const md = '<decisions>\n\n- D-NN bullets go here\n\n</decisions>\n';
     const result = extractDecisions(md);
     assert.strictEqual(result.outcome, 'could-not-parse');
     assert.deepStrictEqual(result.decisions, []);
@@ -205,10 +205,19 @@ describe('extractDecisions — typed outcome (#1364 + #1365)', () => {
 
   test('returns outcome:could-not-parse when /decisions?/i heading present but 0 decisions extracted', () => {
     // Header present but no actual D-NN bullets under it
-    const md = '## Locked decisions\n\nNo D-NN bullets here, just prose.\n';
+    const md = '## Locked decisions\n\n- D-NN bullets go here.\n';
     const result = extractDecisions(md);
     assert.strictEqual(result.outcome, 'could-not-parse');
     assert.deepStrictEqual(result.decisions, []);
+  });
+
+  test('returns outcome:none-present when D-NN is only mentioned mid-sentence (#6993)', () => {
+    for (const md of [
+      '<decisions>\n\nJust prose, no D-NN bullets\n\n</decisions>\n',
+      '## Locked decisions\n\nNo D-NN bullets here, just prose.\n',
+    ]) {
+      assert.deepStrictEqual(extractDecisions(md), { decisions: [], outcome: 'none-present' }, md);
+    }
   });
 
   test('returns outcome:none-present for generic prose with no decision signals', () => {
@@ -446,7 +455,7 @@ describe('check.decision-coverage-plan — fail-loud on could-not-parse (#1365)'
       '',
       '<decisions>',
       '',
-      'See the ADR for architecture choices. No D-NN bullets here.',
+      '- D-NN: see the ADR for architecture choices.',
       '',
       '</decisions>',
     ].join('\n'));
@@ -463,6 +472,24 @@ describe('check.decision-coverage-plan — fail-loud on could-not-parse (#1365)'
       msg.includes('format') || msg.includes('mismatch') || msg.includes('could not parse') || msg.includes('parse'),
       `Message must mention format mismatch or parsing issue. Got: "${parsed.message}"`
     );
+  });
+
+  test('<decisions> block mentioning D-NN mid-sentence → passed and skipped (#6993)', () => {
+    writeContextFile(phaseDir, [
+      '# Phase 1',
+      '',
+      '<decisions>',
+      '',
+      'See the ADR for architecture choices. No D-NN bullets here.',
+      '',
+      '</decisions>',
+    ].join('\n'));
+    writePlanFile(phaseDir, '01', '# Plan\n## Objective\nImplement feature.\n');
+
+    const result = runDecisionCoveragePlan(phaseDir, path.join(phaseDir, 'CONTEXT.md'), tmpDir);
+    const parsed = JSON.parse(result.output || '');
+    assert.strictEqual(parsed.passed, true, result.output);
+    assert.strictEqual(parsed.skipped, true, result.output);
   });
 
   test('CONTEXT.md with \\bD- token in prose but no parseable decisions → passed:false', () => {
@@ -648,12 +675,12 @@ describe('FIX A: tighten could-not-parse — empty scaffolds must not block (#13
       `All-discretion block with no D- bullets must be none-present. Got: ${result.outcome}`);
   });
 
-  test('<decisions> block with D- token in prose (not bullet) → still could-not-parse', () => {
-    // A D- token that is NOT in a parseable bullet format still signals format mismatch
+  test('<decisions> block with D- token cited mid-sentence → none-present (#6993)', () => {
+    // A citation in running prose is not a decision entry
     const md = '<decisions>\nSee D-01 for the decision.\n</decisions>';
     const result = extractDecisions(md);
-    assert.strictEqual(result.outcome, 'could-not-parse',
-      `D-token in block prose must be could-not-parse. Got: ${result.outcome}`);
+    assert.strictEqual(result.outcome, 'none-present',
+      `a cited id must not block. Got: ${result.outcome}`);
   });
 });
 
@@ -979,7 +1006,7 @@ describe('FIX D: gap-checker surfaces decision could-not-parse even when require
     const reqPath = path.join(planningDir, 'REQUIREMENTS.md');
     fs.writeFileSync(reqPath, '- [ ] **REQ-01** Some requirement\n');
 
-    const ctxMd = '<decisions>\nSome prose about decisions but no D-NN bullets.\n</decisions>\n';
+    const ctxMd = '<decisions>\n- D-NN bullets go here.\n</decisions>\n';
     fs.writeFileSync(path.join(phaseDir, 'CONTEXT.md'), ctxMd);
     fs.writeFileSync(path.join(phaseDir, '01-PLAN.md'), '# Plan\nREQ-01 is covered here.\n');
 
@@ -996,7 +1023,7 @@ describe('FIX D: gap-checker surfaces decision could-not-parse even when require
 
   test('no REQUIREMENTS.md + unparseable CONTEXT.md → gap report includes format-mismatch signal', () => {
     // Pre-existing behavior (items.length === 0 path) must still work
-    const ctxMd = '<decisions>\nSome prose about decisions but no D-NN bullets.\n</decisions>\n';
+    const ctxMd = '<decisions>\n- D-NN bullets go here.\n</decisions>\n';
     fs.writeFileSync(path.join(phaseDir, 'CONTEXT.md'), ctxMd);
     fs.writeFileSync(path.join(phaseDir, '01-PLAN.md'), '# Plan\nSome plan.\n');
 
@@ -3512,4 +3539,384 @@ describe('#4906 Phase 3 (#4958, #4793): a second plain-prose colon in a decision
     assert.ok(result.unreadableIds.includes('D-03'),
       `unreadableIds must carry D-03, got: ${JSON.stringify(result.unreadableIds)}`);
   });
+});
+
+// ─── #6710: a decision-shaped line no grammar reads is reported, never dropped ───
+
+describe('#6710: decision-shaped lines the grammars cannot read are reported by id', () => {
+  const two = ['- **D-01:** use JWT tokens', '- **D-02:** use Postgres'];
+  const block = (lines, eol = '\n') => ['<decisions>', ...lines, '</decisions>', ''].join(eol);
+  const after = (...lines) => extractDecisions(block([...two, ...lines]));
+  const unread = [
+    '- **⚑ D-03:** flag it',
+    '- D-03: flag it',
+    '* **D-03:** flag it',
+    '1. **D-03:** flag it',
+    '#### D-03: flag it',
+    '### D-03: flag it',
+    '**D-03:** flag it',
+    '__D-03__: flag it',
+    '1) D-03: flag it',
+    '+ **D-03:** flag it',
+    '- D-03 [deferred] — flag it',
+    '- (D-03): flag it',
+    '- ~D-03: flag it',
+    '**D-03 — Title** body',
+    '**D-03 – Title** body',
+    '- D-03: x <!-- note -->',
+    '#### D-03 flag it',
+    '- D-03 (draft): x',
+    '**D-03 [security]:** x',
+    '- D-03 - use X',
+    '- D-03 -- use X',
+    '- [ ] **D-03:** x',
+    '- [x] D-03: x',
+  ];
+
+  test('a `D-03, D-04:` list names every unread id, and only the unread ones', () => {
+    for (const [line, ids] of [
+      ['- D-03, D-04: x', ['D-03', 'D-04']],
+      ['- D-01, D-04: x', ['D-04']],
+    ]) {
+      const r = after(line);
+      assert.strictEqual(r.outcome, 'could-not-parse', line);
+      assert.deepStrictEqual(r.unreadableIds, ids, line);
+    }
+  });
+
+  // Literal texts are what the parser built before #6710: recording a line's ids never changes them.
+  for (const [line, text] of [
+    ['* **D-01** see above', 'a tail'],
+    ['- D-01: covered above', 'a tail'],
+    ['    #### D-01 rationale', 'a #### D-01 rationale tail'],
+    ['**D-01:** x', 'a tail'],
+  ]) {
+    test(`${JSON.stringify(line)} before an indented tail leaves the decision text unchanged`, () => {
+      const r = extractDecisions(block(['- **D-01:** a', line, '  tail']));
+      assert.strictEqual(r.outcome, 'parsed');
+      assert.deepStrictEqual(r.decisions.map((d) => d.text), [text]);
+    });
+  }
+
+  test('`- **D-03, D-04:** x` reads D-03 and reports D-04', () => {
+    const r = extractDecisions(block(['- **D-03, D-04:** x', '  tail']));
+    assert.strictEqual(r.outcome, 'could-not-parse');
+    assert.deepStrictEqual(r.unreadableIds, ['D-04']);
+    assert.deepStrictEqual(r.decisions.map((d) => [d.id, d.text]), [['D-03', 'x tail']]);
+  });
+
+  test('a line inside a multi-line HTML comment is not reported', () => {
+    const r = after('<!--', '- D-03: x', '### D-04: y', '**D-05:** z', '-->');
+    assert.strictEqual(r.outcome, 'parsed');
+    assert.strictEqual(r.decisions.length, 2);
+  });
+
+  for (const lines of [
+    ['<!--', '- D-03: x'],
+    ['the `<!--` opener', '- D-03: x', '-->'],
+    ['<!-- a -->', '- D-03: x', '<!-- b -->'],
+  ]) {
+    test(`a line outside a closed comment is still reported: ${JSON.stringify(lines)}`, () => {
+      assert.deepStrictEqual(after(...lines).unreadableIds, ['D-03']);
+    });
+  }
+
+  for (const [line, ids] of [
+    ['- D-03 / D-04: x', ['D-03', 'D-04']],
+    ['- D-03 & D-04: x', ['D-03', 'D-04']],
+    ['- D-03; D-04: x', ['D-03', 'D-04']],
+    ['- D-03 – D-04: x', ['D-03', 'D-04']],
+    ['- D-03 and D-04: x', ['D-03', 'D-04']],
+    ['- D-03, and D-04: x', ['D-03', 'D-04']],
+    ['- **D-03 / D-04:** x', ['D-04']],
+    ['### D-03-D-04: Storage', ['D-03', 'D-04']],
+    ['- **D-03-D-04:** x', ['D-03', 'D-04']],
+  ]) {
+    test(`id list ${JSON.stringify(line)} reports ${ids.join(', ')}`, () => {
+      const r = after(line);
+      assert.strictEqual(r.outcome, 'could-not-parse');
+      assert.deepStrictEqual(r.unreadableIds, ids);
+    });
+  }
+
+  const read = extractDecisions(block(two)).decisions;
+  for (const lines of [
+    ['- D-01 — superseded by D-02.'],
+    ['- D-01: covered above'],
+    ['- D-01, D-02: carried forward'],
+    ['**D-01, D-02:** both apply'],
+    ['- `D-01`: the storage decision'],
+    ['1. **D-01** first, then D-02'],
+    ['1. D-01: build the table'],
+    ['* **D-02** see above'],
+    ['#### D-01 rationale'],
+    ['### D-01 and D-02: storage'],
+    ["### Claude's Discretion", '- D-01: x'],
+  ]) {
+    test(`an already read id is a reference: ${JSON.stringify(lines)}`, () => {
+      const r = after(...lines);
+      assert.strictEqual(r.outcome, 'parsed');
+      assert.deepStrictEqual(r.decisions, read);
+    });
+  }
+
+  test('an already read id is a reference when the line comes before the declaration', () => {
+    const r = extractDecisions(block(['- D-02: see below', ...two]));
+    assert.strictEqual(r.outcome, 'parsed');
+    assert.deepStrictEqual(r.decisions, read);
+  });
+
+  for (const line of unread) {
+    for (const eol of ['\n', '\r\n']) {
+      test(`${JSON.stringify(line)} (${JSON.stringify(eol)}) → could-not-parse naming D-03`, () => {
+        const r = extractDecisions(block([...two, line], eol));
+        assert.strictEqual(r.outcome, 'could-not-parse');
+        assert.deepStrictEqual(r.unreadableIds, ['D-03']);
+        assert.deepStrictEqual(r.decisions.map((d) => d.id), ['D-01', 'D-02']);
+      });
+    }
+  }
+
+  test('the check command fails each of the five shapes and names D-03', () => {
+    const tmpDir = createTempProject('gsd-6710-');
+    try {
+      const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-init');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      writePlanFile(phaseDir, '01', '# Plan\n\n## Must Haves\n\n- D-01: tokens\n- D-02: storage\n');
+      for (const line of unread.slice(0, 5)) {
+        writeContextFile(phaseDir, block([...two, line]));
+        const result = runDecisionCoveragePlan(phaseDir, path.join(phaseDir, 'CONTEXT.md'), tmpDir);
+        const parsed = JSON.parse(result.output || '');
+        assert.strictEqual(parsed.passed, false, line);
+        assert.strictEqual(parsed.reason, 'could-not-parse', line);
+        assert.deepStrictEqual(parsed.unreadable, ['D-03'], line);
+      }
+    } finally {
+      cleanup(tmpDir);
+    }
+  });
+
+  for (const line of [
+    '- D-02 is related to caching.',
+    '- D-Bus: the transport',
+    'Deferred-until later',
+    '**D-02** supersedes it.',
+    '- **Scope:** the API',
+    '- see D-02: notes',
+    '  * **D-02** see above',
+    '  D-02: a wrapped mention',
+    '- D-02 (see D-01) is about caching.',
+    '* **D-Bus** transport',
+    '* **D-pad** navigation',
+    '| D-03 | use X |',
+    '- ~~D-03: x~~',
+    '- ~~D-03~~: x',
+    '- ~~**D-03:** x~~ (superseded by D-02)',
+    '<!-- - D-03: x -->',
+    '**D-03** — see above',
+  ]) {
+    test(`prose ${JSON.stringify(line)} stays clean`, () => {
+      const r = after(line);
+      assert.strictEqual(r.outcome, 'parsed');
+      assert.strictEqual(r.decisions.length, 2);
+    });
+  }
+
+  test('Discretion: a well-formed bullet stays non-trackable, an unreadable shape is reported', () => {
+    const ok = after("### Claude's Discretion", '- **D-03:** pick a library');
+    assert.strictEqual(ok.outcome, 'parsed');
+    assert.strictEqual(ok.decisions[2].trackable, false);
+    const bad = after("### Claude's Discretion", '- D-03: pick a library');
+    assert.strictEqual(bad.outcome, 'could-not-parse');
+    assert.deepStrictEqual(bad.unreadableIds, ['D-03']);
+  });
+
+  for (const line of [
+    '- **D-03:** x',
+    '- **D-03 [informational]:** x',
+    '- **D-03 — title** x',
+    '- **D-03 – title** x',
+    '- **D-03: Title.** x',
+    '- **D4-03:** x',
+    '- **D-INFRA-03:** x',
+    '- **D-03: a title\n  that wraps.** x',
+  ]) {
+    test(`well-formed ${JSON.stringify(line)} still parses`, () => {
+      const r = after(line);
+      assert.strictEqual(r.outcome, 'parsed');
+      assert.strictEqual(r.decisions.length, 3);
+    });
+  }
+
+  const emphasis = [['', ''], ['**', '**'], ['__', '__'], ['⚑ ', ''], ['**⚑ ', '**'], ['(', ')'], ['`', '`']];
+  const shapesOf = (...ids) => fc.record({
+    marker: fc.constantFrom('- ', '* ', '+ ', '1. ', '7) ', '- [ ] ', '- [x] ', '### ', '#### ', ''),
+    pair: fc.constantFrom(...emphasis),
+    id: fc.constantFrom(...ids),
+    term: fc.constantFrom(':', ' —', ' –', ' -', ' --'),
+  }).filter(({ marker, pair, term }) => marker !== '' || (/^(\*\*|__)/.test(pair[0]) && term === ':'));
+
+  test('property: the same shapes with an already read id stay parsed', () => {
+    fc.assert(fc.property(shapesOf('D-01'), ({ marker, pair: [open, close], id, term }) => {
+      const line = `${marker}${open}${id}${close}${term} text`;
+      // `- **D…` was reported before #6710 and still is, read id or not.
+      const expected = marker === '- ' && open === '**' ? 'could-not-parse' : 'parsed';
+      assert.strictEqual(after(line).outcome, expected, line);
+    }));
+  });
+
+  test('property: marker x lead-in x id x terminator is parsed or reported by id', () => {
+    fc.assert(fc.property(shapesOf('D-03', 'D4-03', 'D-INFRA-03'), ({ marker, pair: [open, close], id, term }) => {
+      const line = `${marker}${open}${id}${close}${term} text`;
+      const r = after(line);
+      const seen = [...r.decisions.map((d) => d.id), ...(r.unreadableIds || [])];
+      assert.ok(seen.includes(id), `${JSON.stringify(line)} vanished: ${JSON.stringify(r)}`);
+    }));
+  });
+
+  // No wall-clock assert (repo rule): a quadratic recognizer turns these into CI
+  // timeouts; what is asserted is the correct outcome at 40k characters.
+  for (const [name, line] of [
+    ['star run', '- ' + '*'.repeat(40000)],
+    ['space run', '- ' + ' '.repeat(40000) + 'x'],
+    ['glyph run', '- ' + '⚑'.repeat(40000)],
+    ['segment run', '- D-' + 'a-'.repeat(20000)],
+    ['underscore run', '- D-03' + '_'.repeat(40000) + 'x'],
+    ['tag run', '- D-03' + ' [a]'.repeat(10000)],
+    ['spaced tail', '- D-03' + ' '.repeat(40000) + 'x'],
+    ['open paren run', '- D-03' + '('.repeat(40000)],
+    ['paren tag run', '- D-03' + ' (a)'.repeat(10000)],
+    ['id list run', '- D-03' + ', D-04'.repeat(6667)],
+    ['checkbox space run', '- ' + ' '.repeat(40000) + '[x'],
+    ['hyphen run', '- D-03 ' + '-'.repeat(40000)],
+    ['comment opener run', '- ' + '<!--'.repeat(10000)],
+    ['and run', '- D-03' + ' and D-04'.repeat(4445)],
+    ['range run', '- D-01' + '-D-01'.repeat(8000)],
+  ]) {
+    test(`hostile 40k line (${name}) is prose`, () => {
+      const r = after(line);
+      assert.strictEqual(r.outcome, 'parsed');
+      assert.strictEqual(r.decisions.length, 2);
+    });
+  }
+
+  test('a block of 5,000 candidate lines names each unread id once', () => {
+    const r = after(...Array.from({ length: 5000 }, (_, i) => `- D-${i + 1}: x`));
+    assert.strictEqual(r.outcome, 'could-not-parse');
+    // `D-1` is not `D-01`: all 5,000 ids are unread.
+    assert.strictEqual(r.unreadableIds.length, 5000);
+  });
+});
+
+// ─── #6993: an id cited in prose is not an unreadable decision ───────────────
+
+describe('#6993: only an id in the lead position is evidence of an unreadable decision', () => {
+  const block = (...lines) => ['<decisions>', ...lines, '</decisions>', ''].join('\n');
+  const plain = (citation) => block(
+    '## Implementation Decisions',
+    '',
+    '### Session storage',
+    `- Store sessions in Postgres${citation} — **Reversibility:** costly — schema migration`,
+    '- Session lifetime of 30 days',
+    '',
+    '### Decided autonomously',
+    '- [Session storage] Q: "Which hashing lib?" → Selected: "argon2" — swapping is a one-file change',
+    '',
+    "### Claude's Discretion",
+    'Naming of internal helpers.',
+  );
+
+  let tmpDir;
+  afterEach(() => { if (tmpDir) { cleanup(tmpDir); tmpDir = null; } });
+
+  for (const [name, citation] of [
+    ['D-G-03', ', as required by spec decision D-G-03'],
+    ['D-01', ', consistent with D-01 from phase 2'],
+    ['code span', ', as required by spec decision `D-G-03`'],
+    ['mid-sentence bold', ', as required by spec decision **D-G-03**'],
+  ]) {
+    test(`gate passes and skips a block citing ${name} in prose`, () => {
+      tmpDir = createTempProject('gsd-6993-');
+      const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-auth');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      writeContextFile(phaseDir, plain(citation));
+      writePlanFile(phaseDir, '01', '# Plan 01\nImplement login.\n');
+      const result = runDecisionCoveragePlan(phaseDir, path.join(phaseDir, 'CONTEXT.md'), tmpDir);
+      const parsed = JSON.parse(result.output || '');
+      assert.strictEqual(parsed.passed, true, result.output);
+      assert.strictEqual(parsed.skipped, true, result.output);
+      assert.strictEqual(parsed.reason, 'no trackable decisions', result.output);
+    });
+  }
+
+  test('a heading section citing an id in prose is none-present', () => {
+    const md = '## Decisions\n\n- Store sessions in Postgres, as required by D-G-03\n';
+    assert.strictEqual(extractDecisions(md).outcome, 'none-present');
+  });
+
+  for (const line of [
+    'D-01 use Postgres', '- D-01 use Postgres', '* D-01 use Postgres', '1. D-01 use Postgres',
+    '2) D-01 use Postgres', '- [ ] D-01 use Postgres', '- [x] D-01 use Postgres', '  - D-G-03 use Postgres',
+    '- `D-G-03` use Postgres', '- [D-G-03] use Postgres', '- (D-G-03) use Postgres', '- *D-G-03* use Postgres',
+    '- __D4-G-03__ use Postgres', '> D-01 use Postgres', '- ⚑ D-G-03 use Postgres', '- **D4x-01:** use Postgres',
+    '- **DEC-01:** use Postgres', '### D-G-03 Storage', '| D-G-03 | Postgres |', '| Storage | D-G-03 |',
+  ]) {
+    test(`a line leading with an unreadable id stays could-not-parse: ${line}`, () => {
+      assert.strictEqual(extractDecisions(block(line)).outcome, 'could-not-parse');
+    });
+  }
+
+  test('a real decision is still tracked beside a citation', () => {
+    const r = extractDecisions(block('- **D-01:** Use Postgres', '- Keep it, as required by D-G-03'));
+    assert.strictEqual(r.outcome, 'parsed');
+    assert.deepStrictEqual(r.decisions.map((d) => [d.id, d.trackable]), [['D-01', true]]);
+  });
+
+  test('property: a citation after the first word of a plain bullet never changes the result', () => {
+    const words = fc.stringMatching(/^[a-z]{1,8}( [a-z]{1,8}){0,3}$/);
+    fc.assert(fc.property(words, words, fc.constantFrom('D-01', 'D-G-03', 'D4-02'), (head, tail, id) => {
+      const without = extractDecisions(block(`- ${head} ${tail}`));
+      assert.deepStrictEqual(extractDecisions(block(`- ${head} ${id} ${tail}`)), without);
+    }));
+  });
+
+  for (const line of [
+    '- **Decision D-01:** Use Postgres', '- [LOCKED] **D-01:** Use Postgres', '- **Storage (D-01):** Use Postgres',
+    '#### Decision D-01: Use Postgres', '1. __Decision D-01__ Use Postgres', '1. [x] D-01 use Postgres',
+    '- 1. D-01 use Postgres', 'a) D-01 use Postgres', '- [x] a) D-01 use Postgres',
+  ]) {
+    test(`a labelled or ordered id stays could-not-parse: ${line}`, () => {
+      assert.deepStrictEqual(extractDecisions(block(line)), { decisions: [], outcome: 'could-not-parse' });
+    });
+  }
+
+  for (const line of [
+    '- Use Postgres (per D-01)', '- Storage: see **D-01**', '- **Storage** follows D-01', '- __Storage__ (D-01)',
+  ]) {
+    test(`an id outside the opening bold run stays a citation: ${line}`, () => {
+      assert.strictEqual(extractDecisions(block(line)).outcome, 'none-present');
+    });
+  }
+
+  test('known limit: a citation wrapped so that it starts a line counts as leading', () => {
+    const md = block('- Store sessions in Postgres, as required by', '  D-G-03 from phase 2');
+    assert.strictEqual(extractDecisions(md).outcome, 'could-not-parse');
+  });
+
+  // Large inputs on each repeated run of the two evidence patterns; only the outcome is asserted.
+  for (const [name, text] of [
+    ['U+2028 run', '\u2028'.repeat(40000) + 'x'],
+    ['U+2029 run', '\u2029'.repeat(40000) + 'x'],
+    ['bullet marker run', '- '.repeat(20000) + 'x'],
+    ['unclosed bold run', '- **' + 'x '.repeat(20000)],
+    ['space run', ' '.repeat(40000) + 'x'],
+    ['blank lines', '\n'.repeat(40000) + 'x'],
+    ['pipe run', '|'.repeat(40000) + 'x'],
+    ['checkbox run', '- ' + '[ ] '.repeat(10000) + 'x'],
+    ['glyph run', '⚑'.repeat(40000)],
+  ]) {
+    test(`hostile 40k block (${name}) is none-present`, () => {
+      assert.strictEqual(extractDecisions(block(text)).outcome, 'none-present');
+    });
+  }
 });

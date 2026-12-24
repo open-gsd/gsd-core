@@ -111,7 +111,8 @@ paused_at: null
 |---|---|
 | `discussing` | `discussing` |
 | `planning` | `planning`, `ready to plan`, `planning complete`, 또는 `planning phase N` |
-| `executing` | `executing`, `in progress`, `ready to execute`, 또는 `executing phase N` |
+| `planned` | `planned` 또는 `ready to execute` |
+| `executing` | `executing`, `in progress`, 또는 `executing phase N` |
 | `verifying` | `verifying`, `phase complete — ready for verification`, 또는 `verifying phase N` |
 | `completed` | `completed`, `complete`, `done`, `phase complete`, `phase N complete`, `all phases complete`, `milestone complete`, `<version> milestone complete`, `awaiting next milestone`, 또는 `complete ✓` |
 | `paused` | `paused`, `stopped`, 또는 `paused_at`이 있는 경우 |

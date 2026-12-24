@@ -132,9 +132,14 @@
 //
 // Known gap (#6116): an arithmetic opener or `<<` put together from quoted parts of a
 // `bash -c` argument gets no second, shift-reading scan.
-// Documented gaps (none are statically resolvable by a hook, and Claude
+// Documented gaps (none are followed by this hook, and Claude
 // Code's own 2.1.259 Bash-side enforcement does not resolve them either):
-//   `$VAR` indirection (`bash -c "$TEST_CMD"`, `cat "$F"`, and a `${VAR}`
+//   `$VAR` indirection (`cat "$F"`; only a literal the same command assigns is
+//   read, in a file operand or input redirect, #6650). A script held in a variable
+//   is not read, also when the same command assigns it (`bash -c "$TEST_CMD"`,
+//   `C="cat .env"; bash -c "$C"`, `trap "$C" EXIT`, `watch "$C"`, `ssh h "$C"`).
+//   Nor is a reference inside the script of `ssh`, `trap` or `env -S` (`ssh h "cat $x"`, `env -S "cat $x"`).
+//   A custom `IFS` is not applied. A value that is a glob is not expanded. Also a gap: a `${VAR}`
 //   inside an `env -S` string that is set, `Z=claude env -S '${Z} …'`,
 //   `P=.env env -S 'cat ${P}'`: the string is read with each `${VAR}` kept as
 //   written and with it empty, as env expands an unset name), shell globs
@@ -771,6 +776,52 @@ function namesSecretOperand(tok) {
   const named = (w) => namesSecret(w, wordBackslashIsSeparator(w));
   if (!/\s/.test(tok)) return named(tok);
   return named(tok) || tok.split(/\s+/).some((w) => w.includes('\\') && named(w));
+}
+
+// #7173: a leading `/…/`, `s/…/` or `print if /…/` in a sed or `perl -e` script is a regex, not a path. It is set
+// aside only when the whole command is that one sed or perl command (LONE_SCRIPT_COMMAND_RE): no separator, pipe,
+// assignment or group, no redirect but `2>/dev/null`, `>&N`, `<&N` and `>&-`, no `$` or backtick outside single
+// quotes, no braces. Each run of characters is matched whole (the lookahead), so a long command cannot backtrack.
+const LONE_SCRIPT_COMMAND_RE = /^\s*(?:[\w.-]*\/)*(?:sed|perl)(?:[ \t]+(?:2>[ \t]*\/dev\/null|[0-9]?[<>]&[0-9-]|(?:'[^']*'|"[^"\\$`]*(?:\\.[^"\\$`]*)*"|\\.|[^\s'"\\$`;&|<>(){}#]+(?![^\s'"\\$`;&|<>(){}#]))+))*\s*$/;
+const SCRIPT_PATTERN_RE = /^(s|print if )?\/(?:\\.|[^\\/\n'"`$@{};&|<>])*\//;
+const SUBSTITUTE_REST_RE = /^[\w-]*\/[gimpsxIM0-9]*$/; // a one-word replacement; flags without `e` or `w`
+function withoutScriptPattern(base, text) {
+  if (!/\s/.test(text)) return text;
+  const match = SCRIPT_PATTERN_RE.exec(text);
+  if (match === null) return text;
+  const [pattern, lead] = match;
+  const rest = text.slice(pattern.length);
+  const closed = lead === 's' ? SUBSTITUTE_REST_RE.test(rest) : rest === '' || (!lead && base === 'sed' && /^[dp]$/.test(rest));
+  return closed ? `${lead || ''}//${rest}` : text;
+}
+// A file operand perl's two-argument `open` does not take as a plain name: it trims blanks and reads a leading
+// `+<`, `<`, `>` or `|` or a trailing `|` as a mode.
+const PERL_OPEN_RE = /^[\s+<>|]|\|\s*$/;
+
+// The switches that neither add script text nor run code; the second of each pair takes the script after it.
+const SED_SWITCHES = [/^-(?:[nrEszu]+|i[A-Za-z0-9._]*)$/, /^-[nrEszu]*e$/];
+const PERL_SWITCHES = [/^-(?:[nplw0as]+|[nplw0as]*i[A-Za-z0-9._]*|I[A-Za-z0-9._/-]+)$/, /^-[nplw0as]*[eE]$/];
+// The index of the one script of a sed or perl command whose switches are all listed, else -1.
+function scriptIndex(base, operands) {
+  if (base !== 'sed' && base !== 'perl') return -1;
+  const [plain, takesScript] = base === 'sed' ? SED_SWITCHES : PERL_SWITCHES;
+  // The script is the first word that is not a switch, or BSD sed's `-i ''`.
+  const k = operands.findIndex(({ text }, i) => !text.startsWith('-')
+    && !(base === 'sed' && text === '' && i > 0 && operands[i - 1].text === '-i'));
+  let scripts = 0;
+  for (let i = 0; i < operands.length; i++) {
+    const { text } = operands[i];
+    if (i === k) continue;
+    if (!text.startsWith('-')) {
+      if (base === 'perl' && PERL_OPEN_RE.test(text)) return -1;
+    } else if (takesScript.test(text)) {
+      if (i !== k - 1) return -1;
+      scripts++;
+    } else if (!plain.test(text)) {
+      return -1;
+    }
+  }
+  return base === 'sed' || scripts === 1 ? k : -1; // without -e, perl takes the word for a file
 }
 
 // ---------------------------------------------------------------------------
@@ -3228,6 +3279,9 @@ function tokenize(str, reading) {
   let leadUnquoted = false;
   let globUnquoted = false;
   let braceUnquoted = false;
+  // #6650: whether the word holds a `$` the shell expands, unquoted or in double quotes.
+  let dollarBare = false;
+  let dollarDq = false;
   let seg = 0;
   let heredocs = [];
   let orphanQueue = [];
@@ -3315,7 +3369,7 @@ function tokenize(str, reading) {
       // #6282's marks for a word as written. The words a group makes are the shell's own, so they keep only the
       // glob and substitution marks: the scan of the word as written ran first, with the brace marks.
       const brace = braceUnquoted && (buf.includes(',') || buf.includes('..'));
-      const marks = { leadUnquoted, globUnquoted: globUnquoted || brace, braced: brace, substituted };
+      const marks = { leadUnquoted, globUnquoted: globUnquoted || brace, braced: brace, substituted, dollarBare, dollarDq };
       const prev = tokens[tokens.length - 1];
       if (words === undefined) {
         tokens.push({ kind: 'word', text, quoted, seg, ...marks });
@@ -3328,7 +3382,7 @@ function tokenize(str, reading) {
         // A redirect's target stays one word; the scan judges its alternatives where it judges the target.
         tokens.push({ kind: 'word', text, quoted, seg, ...marks, braceAlts: words.map((w) => w.text) });
       } else {
-        for (const w of words) tokens.push({ kind: 'word', text: w.text, quoted: w.quoted, seg, leadUnquoted, globUnquoted, substituted });
+        for (const w of words) tokens.push({ kind: 'word', text: w.text, quoted: w.quoted, seg, leadUnquoted, globUnquoted, substituted, dollarBare, dollarDq });
       }
       if (furtherReading) noteCommandPosition();
     }
@@ -3339,7 +3393,7 @@ function tokenize(str, reading) {
     braceSplit = false;
     braceDepth = 0;
     rawEdits.length = 0;
-    leadUnquoted = globUnquoted = braceUnquoted = false;
+    leadUnquoted = globUnquoted = braceUnquoted = dollarBare = dollarDq = false;
   };
   // The word in `buf`, just pushed, moves the further reading's command position.
   const noteCommandPosition = () => {
@@ -3468,6 +3522,7 @@ function tokenize(str, reading) {
     const ch = str[i];
     if (hasWord) wordEnd = i;
     else wordStart = i;
+    if (ch === '$' && str[i + 1] !== "'" && str[i + 1] !== '"') dollarBare = true;
 
     // A run of `$` under any reading but the plain one: dollar-quoting (none
     // under dash's), tested before the plain quote branches (see the
@@ -3555,6 +3610,7 @@ function tokenize(str, reading) {
       if (quoted === 'none') quoted = 'double';
       i++;
       while (i < str.length && str[i] !== '"') {
+        if (str[i] === '$' && str[i + 1] !== '"') dollarDq = true;
         const el = dqElement(str, i, reading, expectTag !== null, nested, true);
         buf += el.text;
         i = el.next;
@@ -4300,6 +4356,121 @@ function textOutsideParams(text) {
   }
 }
 
+// #6650: the literals the command being scanned assigns to each name. Order is ignored, so each stays a candidate, also after a reassignment or `unset`.
+let assignedLiterals = new Map();
+const ASSIGNING_BUILTINS = new Set(['export', 'declare', 'local', 'readonly']);
+const ASSIGNED_REF_RE = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g;
+const BARE_NAME_RE = /^[A-Za-z_]\w*$/;
+const ASSIGNED_LITERAL_RE = /^([A-Za-z_]\w*)=([^$`]+)$/;
+const NO_PATTERNS = new Set();
+
+// `inherited` plus the literals of each segment made only of assignment words (so not `x=.env cat $x`).
+// It reads the words segmentHeads found and copies none: a command can hold a segment every few characters.
+function withAssignedLiterals(inherited, heads) {
+  let literals = inherited; // copied, and the copy charged to the scan budget, only when this text assigns
+  for (let s = 0; s < heads.length; s++) {
+    if (heads[s] === null) continue;
+    const { words } = heads[s];
+    let k = 0;
+    while (k < words.length && RESERVED_BEFORE_COMMAND.has(words[k].text)) k++;
+    const declares = k < words.length && ASSIGNING_BUILTINS.has(words[k].text);
+    if (declares) do k++; while (k < words.length && words[k].text.startsWith('-'));
+    // `export y x=.env`: a bare name declares without assigning, and the other words still assign.
+    let j = k;
+    while (j < words.length && (ASSIGNMENT_PREFIX_RE.test(words[j].text) || (declares && BARE_NAME_RE.test(words[j].text)))) j++;
+    if (j < words.length) continue;
+    for (j = k; j < words.length; j++) {
+      const w = words[j];
+      const m = ASSIGNED_LITERAL_RE.exec(w.text);
+      if (m === null || w.substituted) continue;
+      if (literals === inherited) {
+        chargeScan([...inherited.values()].reduce((n, values) => n + values.size, 0));
+        literals = new Map([...inherited].map(([name, values]) => [name, new Set(values)]));
+      }
+      if (!literals.has(m[1])) literals.set(m[1], new Set());
+      literals.get(m[1]).add(m[2]);
+    }
+  }
+  return literals;
+}
+
+// How the word being judged holds its references: `split` into fields, kept `whole` (quoted), or `none` of them expand.
+let assignedRefs = 'split';
+const wordRefs = (w) => (w.dollarBare !== false ? 'split' : w.dollarDq ? 'whole' : 'none');
+const ASSIGNED_PIECE_RE = /(\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*))/;
+const assignedSummaries = new WeakMap();
+
+// What valuesMayShift needs from a value set, found once: every word asks, so reading the values each time was
+// quadratic. A set is never added to after withAssignedLiterals returns it (that copies first), so it stays true.
+const shiftSummaries = new WeakMap();
+
+// Whether a value of a name in `w` could make it an option or, unquoted, more than one word (a blank, or a glob
+// character): not a search pattern then.
+function valuesMayShift(w) {
+  if (assignedLiterals.size === 0 || !w.text.includes('$')) return false;
+  return [...w.text.matchAll(ASSIGNED_REF_RE)].some((m) => {
+    const values = assignedLiterals.get(m[1] || m[2]);
+    if (values === undefined) return false;
+    let summary = shiftSummaries.get(values);
+    if (summary === undefined) {
+      const all = [...values];
+      chargeScan(all.reduce((n, v) => n + v.length + 1, 0));
+      summary = { option: all.some((v) => v.startsWith('-')), words: all.some((v) => /[\s*?[]/.test(v)) };
+      shiftSummaries.set(values, summary);
+    }
+    return summary.option || (w.dollarBare !== false && summary.words);
+  });
+}
+
+// Whether `.env` or `.secrets` can be spelled from `text` and the values of its names (quotes and `\` left out, a `{`
+// counted as able to). A word that cannot is not enumerated, so the bounds fail closed only on one that can.
+function maySpellSecret(text) {
+  const lit = (s) => BRACE_SUMMARY.lit(s.includes('{') ? BRACE_SECRET_NAMES[0] : s.replace(/[\\"']/g, ''));
+  const parts = text.split(ASSIGNED_PIECE_RE).map((piece, i) => {
+    if (i % 2 === 0) return lit(piece);
+    const values = assignedLiterals.get(piece.replace(/[${}]/g, ''));
+    if (values === undefined) return lit('$');
+    if (!assignedSummaries.has(values)) assignedSummaries.set(values, BRACE_SUMMARY.any([lit('$'), ...[...values].map(lit)]));
+    return assignedSummaries.get(values);
+  });
+  return ((parts.reduce(BRACE_SUMMARY.join).ends[0] >> BRACE_MATCH) & 1) === 1;
+}
+
+// The first reading of `text`, with each assigned `$name`/`${name}` as one of its literals (or as written, when it has
+// several), that names a secret by `check`. Past the candidate bounds the word fails closed.
+function assignedMatch(text, check) {
+  if (assignedRefs === 'none' || assignedLiterals.size === 0 || !text.includes('$')) return null;
+  const names = [...new Set([...text.matchAll(ASSIGNED_REF_RE)].map((m) => m[1] || m[2]))].filter((n) => assignedLiterals.has(n));
+  if (names.length === 0 || !maySpellSecret(text)) return null;
+  let variants = [text];
+  for (const name of names) {
+    const values = assignedLiterals.get(name);
+    // A name assigned one value takes it: no second candidate as written, so such names never multiply.
+    if (values.size > 1 && variants.length * (values.size + 1) > MAX_PARAM_VARIANTS) return text;
+    const next = values.size > 1 ? [...variants] : [];
+    let chars = 0;
+    for (const variant of variants) {
+      const refs = [...variant.matchAll(ASSIGNED_REF_RE)].filter((m) => (m[1] || m[2]) === name).length;
+      for (const value of values) {
+        chars += variant.length + refs * value.length;
+        if (chars > MAX_PARAM_VARIANT_CHARS) return text;
+        next.push(variant.replace(ASSIGNED_REF_RE, (ref, braced, bare) => ((braced || bare) === name ? value : ref)));
+      }
+    }
+    chargeScan(chars);
+    variants = next;
+  }
+  // An unquoted value holding a blank is several words, never the one word: only its fields are judged.
+  const split = assignedRefs === 'split' && !/\s/.test(text);
+  for (const variant of variants) {
+    if (variant === text) continue;
+    const fields = split ? variant.split(/\s+/) : [variant];
+    const found = fields.find((field) => field !== '' && check(field, assignedRefs === 'whole'));
+    if (found !== undefined) return found;
+  }
+  return null;
+}
+
 // The first variant of a word holding `${…}` (paramVariants) that names a secret by `check`, or one of its fields.
 // A default can hold another expansion (`${x:-${y:-.env}}`): the variants are expanded again until none holds one. Past
 // a bound, or for an expansion that never balances, the word cannot be read exhaustively and fails closed: the name can be
@@ -4307,6 +4478,8 @@ function textOutsideParams(text) {
 // for a word with a default operator in it: one with only operator-free expansions has no variant to read, and a word past
 // the bound that does is a scan the command's budget cannot cover (`command-too-complex`), not a read of a named secret.
 function paramVariantsMatch(text, check) {
+  const assigned = assignedMatch(text, check);
+  if (assigned !== null) return assigned;
   if (!text.includes('${')) return null;
   if (text.length > MAX_PARAM_TEXT) {
     if (!holdsParamDefault(text)) return null;
@@ -4811,10 +4984,9 @@ function curlAtValueOpensSecret(v) {
 // operand is. curl 8.23's `--option=value` is read the same way after the `--name=`
 // (`--form=k=@f`), and as the whole word. The cost is a fail-safe denial where a
 // word is read another way than its option gives it (`-d k=@.env`, a URL's `user@`
-// part, `--form-string f=@.env`, `--data-urlencode n=@.env`), pinned in tests. A
-// value the shell builds when it runs the line, from a variable, a command
-// substitution or a glob (`curl -d @$f`, `curl -T .e*`), is judged as written, as
-// every operand is (Documented gaps); a `${…}` default is expanded (curlWordOpensSecret).
+// part, `--form-string f=@.env`, `--data-urlencode n=@.env`), pinned in tests. A name
+// assigned a literal here (`f=.env; curl -d @$f`) and a `${…}` default are expanded;
+// what else the shell builds (`curl -T .e*`) is judged as written (Documented gaps).
 function curlValueNamesSecret(text) {
   const option = CURL_LONG_OPTION_RE.exec(text);
   return curlWordNamesSecret(text) || (option !== null && curlWordNamesSecret(text.slice(option[0].length)));
@@ -4828,7 +5000,7 @@ function curlValueNamesSecret(text) {
 function curlExpansionMatches(text, check) {
   if (check(text)) return true;
   chargeReader(((text.split('${').length - 1) * text.length) >> 4);
-  const variant = paramVariantsMatch(text, (v) => { chargeReader(v.length); return check(v); });
+  const variant = paramVariantsMatch(text, (v, quoted) => { chargeReader(v.length); return check(v, quoted); });
   if (variant === null) return false;
   if (variant === text) curlOpened = text;
   return true;
@@ -4850,9 +5022,10 @@ function curlWordOpensSecret(text) {
   const word = holdWordBlanks(text, held);
   const heldRe = new RegExp(`[${held.join('')}]`, 'g');
   const restore = (v) => v.replace(heldRe, (c) => ' \t\n'[held.indexOf(c)]);
-  const opened = curlExpansionMatches(word, (v) => {
+  // `quoted`: `v` holds an assigned value in a quoted word, whose blanks cut no field (#6650).
+  const opened = curlExpansionMatches(word, (v, quoted) => {
     const value = restore(v);
-    return curlValueNamesSecret(value) || curlAttachedCertNamesSecret(value) || curlFieldsOpenSecret(v, restore);
+    return curlValueNamesSecret(value) || curlAttachedCertNamesSecret(value) || (!quoted && curlFieldsOpenSecret(v, restore));
   });
   if (opened && curlOpened === word) curlOpened = text;
   return opened;
@@ -5881,7 +6054,8 @@ function expansionMayShift(operands, exempt) {
   for (const k of exempt) if (k > last) last = k;
   const leads = (w) => (LEAD_EXPANSION_RE.test(w.text) && !(w.text.startsWith('~/') && !homeMaySet))
     || (w.text.startsWith('{') && w.globUnquoted);
-  return operands.some((w, k) => (w.leadUnquoted && leads(w)) || (k <= last && w.globUnquoted && !ATTACHED_OPTION_RE.test(w.text)));
+  return operands.some((w, k) => (w.leadUnquoted && leads(w))
+    || (k <= last && (valuesMayShift(w) || (w.globUnquoted && !ATTACHED_OPTION_RE.test(w.text)))));
 }
 
 // #5884: grep-family, ripgrep and jq command lines. Their pattern or program
@@ -7156,6 +7330,7 @@ function scanCommand(command, depth, reading) {
   const inherited = noSearchCarveOut;
   const inheritedStdin = xargsStdinFrom;
   const inheritedHome = homeMaySet;
+  const inheritedLiterals = assignedLiterals;
   // Tested with `\<newline>` removed, as the shell reads a body: `"$\<newline>@"` is `"$@"`.
   const joined = command.includes('\\\n') ? command.replace(/\\\n/g, '') : command;
   const plain = joined.replace(/["'\\]/g, '');
@@ -7170,6 +7345,8 @@ function scanCommand(command, depth, reading) {
     noSearchCarveOut = inherited;
     xargsStdinFrom = inheritedStdin;
     homeMaySet = inheritedHome;
+    assignedLiterals = inheritedLiterals;
+    assignedRefs = 'split';
   }
 }
 
@@ -7383,8 +7560,10 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     }
   }
 
+  const lone = depth === 0 && LONE_SCRIPT_COMMAND_RE.test(command);
   heredocBodiesBySegMap.set(bySeg, heredocsBySeg);
   const heads = segmentHeads(bySeg, maxSeg);
+  assignedLiterals = withAssignedLiterals(assignedLiterals, heads);
   const rereads = rereadsText(heads);
   // A file that source or `.` runs is text the guard does not see, which may set a parsing variable with no `$` in
   // the command (`. ./x.sh; grep .env y`, #6408 Minor 1); so may one an eval's text sources, and the eval body's own
@@ -7432,6 +7611,8 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     const hit = findSecretRead(sub, depth + 1);
     if (hit) return hit;
   }
+  // #6650: with such a variable or an alias set, an assigned name in a search tool's pattern slot may name a file.
+  const setsParsing = assignedLiterals.size > 0 && setsParsingWords(heads, bySeg, maxSeg, rereads ? joined : null);
   for (let s = 0; s <= maxSeg; s++) {
     const segTokens = bySeg.get(s);
     if (!segTokens) continue;
@@ -7451,6 +7632,7 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
         const target = segTokens[k + 1];
         if (target && target.kind === 'word') {
           k++;
+          assignedRefs = wordRefs(target);
           if (t.text.endsWith('<<<')) hereStrings.push(target.text); // stdin data for a shell
           // Input redirects are reads regardless of the command's exemption.
           else if (t.read && (namesSecretOperand(target.text) || paramVariantsMatch(target.text, namesSecretOperand) !== null)) return secretRead(target.text);
@@ -7458,6 +7640,7 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
             const alt = target.braceAlts.find(namesSecretVariant);
             if (alt !== undefined) return secretRead(alt);
           }
+          assignedRefs = 'split';
         }
         continue;
       }
@@ -7572,12 +7755,23 @@ function scanSegments(command, depth, reading, unseenAt, joined) {
     if (NON_READING_COMMANDS.has(base)) continue;
 
     const nameOnly = nameOnlyOperandIndices(base, operands);
+    const script = lone ? scriptIndex(base, operands) : -1;
+    // #6650: an assigned `$x` withdraws the carve-out above, but its value in the pattern slot is still a pattern.
+    // Asked only when the command assigns a name: nothing else reads it, and every segment would build a set.
+    let patterns = NO_PATTERNS;
+    if (assignedLiterals.size > 0 && !setsParsing && SEARCH_TOOLS.has(base) && sepAfter.get(s) !== '(') {
+      const found = searchOperandIndices(SEARCH_TOOLS.get(base), operands);
+      if (!expansionMayShift(operands, found)) patterns = found;
+    }
     for (let k = 0; k < operands.length; k++) {
       if (nameOnly.has(k)) continue;
-      const named = operandSecretMatch(operands[k].text);
+      assignedRefs = patterns.has(k) ? 'none' : wordRefs(operands[k]);
+      const word = k === script ? withoutScriptPattern(base, operands[k].text) : operands[k].text;
+      const named = operandSecretMatch(word);
       if (named !== null) return secretRead(named[0] !== '@' && curlOperandOpensSecret(base, operands, k) ? curlOpened : named);
       if (curlOperandOpensSecret(base, operands, k)) return secretRead(curlOpened);
     }
+    assignedRefs = 'split';
   }
   // No secret read found; a `$'…'` word with no value to check, or a word past the brace budget that is not
   // in place (braceWordInPlace), still denies.

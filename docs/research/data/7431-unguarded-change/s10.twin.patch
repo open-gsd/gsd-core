@@ -1,0 +1,43 @@
+diff --git a/tests/worker/test_toggle_dependents.py b/tests/worker/test_toggle_dependents.py
+new file mode 100644
+index 0000000..6b3535b
+--- /dev/null
++++ b/tests/worker/test_toggle_dependents.py
+@@ -0,0 +1,37 @@
++"""Tests for sync toggles that other settings rely on."""
++
++from unittest.mock import MagicMock
++
++import pytest
++
++
++@pytest.fixture
++def worker(mock_queue, mock_dlq, mock_config, tmp_path):
++    from worker.processor import SyncWorker
++
++    mock_config.plex_connect_timeout = 10.0
++    mock_config.plex_read_timeout = 30.0
++    mock_config.preserve_plex_edits = False
++    mock_config.strict_matching = False
++    mock_config.dlq_retention_days = 30
++    return SyncWorker(
++        queue=mock_queue, dlq=mock_dlq, config=mock_config, data_dir=str(tmp_path)
++    )
++
++
++@pytest.fixture
++def plex_item():
++    item = MagicMock()
++    item.actors = []
++    item.genres = []
++    item.collections = []
++    return item
++
++
++def test_collection_syncs_when_studio_toggle_is_off(worker, plex_item):
++    worker.config.sync_studio = False
++    worker.config.sync_collection = True
++
++    worker._update_metadata(plex_item, {'studio': 'Test Studio'})
++
++    plex_item.edit.assert_called_once_with(**{'collection[0].tag.tag': 'Test Studio'})

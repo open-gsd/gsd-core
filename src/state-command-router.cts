@@ -75,12 +75,22 @@ interface RouteStateCommandOptions {
 
 function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateCommandOptions): void {
   const parsePlans = (plans: string | null | undefined): number | null => {
-    const parsedPlans = plans == null ? null : Number.parseInt(plans, 10);
-    if (plans != null && (plans.trim().startsWith('-') || Number.isNaN(parsedPlans))) {
-      error('Invalid --plans value. Expected a non-negative integer.');
+    if (plans == null) return null;
+    // A digit string above Number.MAX_SAFE_INTEGER would be stored as a different number.
+    const count = /^\d+$/.test(plans) ? Number(plans) : NaN;
+    if (!Number.isSafeInteger(count)) {
+      error('Invalid --plans value. Expected a non-negative integer.', ERROR_REASON.USAGE);
       return null;
     }
-    return parsedPlans;
+    return count;
+  };
+  // #7011: the two phase verbs refuse a repeated or valueless --plans; other verbs' parsing is unchanged.
+  const phaseSpec = {
+    valueFlags: ['phase', 'name', 'plans'],
+    singleFlags: ['plans'],
+    nonEmptyFlags: ['plans'],
+    missingValueMessage: 'Invalid {flag} value. Expected a non-negative integer.',
+    positionals: 2,
   };
 
   routeHubCommandFamily({
@@ -214,7 +224,7 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         state.cmdStateSessions(ctx, { session: strArg(a, 'session'), role: strArg(a, 'role'), role_id: strArg(a, 'role-id') }, raw);
       },
       'begin-phase': () => {
-        const a = parseNamedArgsOrExit(args, { valueFlags: ['phase', 'name', 'plans'], positionals: 2 }, error);
+        const a = parseNamedArgsOrExit(args, phaseSpec, error);
         state.cmdStateBeginPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
       },
       'signal-waiting': () => {
@@ -223,7 +233,7 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
       },
       'signal-resume': () => state.cmdSignalResume(ctx, raw),
       'planned-phase': () => {
-        const a = parseNamedArgsOrExit(args, { valueFlags: ['phase', 'name', 'plans'], positionals: 2 }, error);
+        const a = parseNamedArgsOrExit(args, phaseSpec, error);
         // #3395: --name was parsed here but never forwarded (the StateModule
         // signature had no channel for it), so the argument was silently
         // dropped. It now persists into the Current Position `Phase:` line and
