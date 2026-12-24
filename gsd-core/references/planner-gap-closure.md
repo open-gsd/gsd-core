@@ -62,3 +62,15 @@ gap_closure: true     # Flag for tracking
 ```
 
 **9. Number threat IDs after the phase's existing registers** (#4683): when `security_enforcement` is on, read the `<threat_model>` blocks of the phase's existing PLAN files and continue after their highest `T-{phase}-NN` — do not renumber from `T-{phase}-01`. Every ID already names a specific threat in an earlier plan; reusing it makes `SECURITY.md` rows and `VALIDATION.md`'s Threat Ref column ambiguous. `T-{phase}-SC` is reserved and every plan keeps it. Each register row needs its own ID, including a cross-reference applying a threat from another plan: allocate a new ID and point to the original. Phase planning rescans for claims across distinct live PLAN files before committing and returns collisions as revision blockers. Check repeated rows inside the current plan while editing. The execute-phase gate remains the backstop.
+
+## Success Criteria
+
+Planning complete when:
+- [ ] VERIFICATION.md or UAT.md loaded and gaps parsed
+- [ ] Existing SUMMARYs read for context
+- [ ] Gaps clustered into focused plans
+- [ ] Plan numbers sequential after existing
+- [ ] PLAN file(s) exist with gap_closure: true
+- [ ] Each plan: tasks derived from gap.missing items
+- [ ] PLAN file(s) committed to git
+- [ ] User knows to run `/gsd:execute-phase {X}` next

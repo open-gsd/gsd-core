@@ -63,7 +63,7 @@ ROADMAPPER_MODEL=$(gsd_run query resolve-model gsd-roadmapper --raw)
 
 Parse `project_exists`, `planning_exists`, `has_git`, `git_worktree_root`, `in_nested_subdir`, `project_path` from INIT.
 
-**Absolute path fields (#2376):** INIT also carries `requirements_path`, `roadmap_path`, `state_path`, `intel_dir`, and `conflicts_path` — all anchored on `project_root`, not the orchestrator's own cwd. Use these (not bare `.planning/...` literals) whenever building `<required_reading>`/output paths for a spawned subagent, since that subagent's own cwd may differ from the orchestrator's.
+**Absolute path fields (#2376):** INIT also carries `requirements_path`, `roadmap_path`, `state_path`, `intel_dir`, `codebase_dir` and `conflicts_path` — all anchored on `project_root`, not the orchestrator's own cwd. Use these (not bare `.planning/...` literals) whenever building `<required_reading>`/output paths for a spawned subagent, since that subagent's own cwd may differ from the orchestrator's.
 
 **Auto-detect MODE** if not set:
 - `planning_exists: true` → `MODE=merge`
@@ -320,7 +320,9 @@ Agent({
     Mode: new-project-from-ingest
     Intel: {intel_dir}/SYNTHESIS.md (entry point)
     Per-type intel: {intel_dir}/decisions.md, {intel_dir}/requirements.md, {intel_dir}/constraints.md, {intel_dir}/context.md
+    Conflicts: {conflicts_path} (INGEST-CONFLICTS.md, competing variants stay variants)
     User-supplied fields: {collected in previous step}
+    Codebase maps: {codebase_dir}
 
     Produce:
     - {project_path}
@@ -328,7 +330,12 @@ Agent({
     - {roadmap_path}
     - {state_path}
 
-    Treat ADR-locked decisions as locked in PROJECT.md <decisions> blocks.
+    Treat ADR-locked decisions as locked: one row each in the PROJECT.md Key Decisions table, with `🔒 Locked (ADR)` in the Outcome column.
+
+    <required_reading>
+    - ~/.claude/gsd-core/templates/project.md
+    - ~/.claude/gsd-core/templates/requirements.md
+    </required_reading>
   "
 })
 ```

@@ -648,7 +648,7 @@ Milestone completion is successful when:
 - [ ] MILESTONES.md entry created with stats and accomplishments
 - [ ] PROJECT.md full evolution review completed (flat mode only; skipped under `--ws`)
 - [ ] All shipped requirements moved to Validated in PROJECT.md (flat mode only; skipped under `--ws`)
-- [ ] Key Decisions updated with outcomes
+- [ ] Key Decisions updated with outcomes (a `🔒 Locked (ADR)` outcome is left unchanged)
 - [ ] ROADMAP.md Backlog section extracted before rewrite, re-appended after (skipped if absent)
 - [ ] ROADMAP.md reorganized with milestone grouping (overwritten in place, not deleted)
 - [ ] Roadmap archive created (milestones/v[X.Y]-ROADMAP.md)

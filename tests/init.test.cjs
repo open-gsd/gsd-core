@@ -3298,6 +3298,49 @@ describe('#2376 — init.* path fields resolve when process cwd differs from --c
     assert.ok(fs.existsSync(output.codebase_dir), `codebase_dir must resolve to the real directory: "${output.codebase_dir}"`);
   });
 
+  test('#6696: init ingest-docs codebase_dir equals the map-codebase and onboard codebase_dir for the same project', () => {
+    const codebaseDir = path.join(projectDir, '.planning', 'codebase');
+    fs.mkdirSync(codebaseDir, { recursive: true });
+    fs.writeFileSync(path.join(codebaseDir, 'STACK.md'), '# Stack');
+
+    const initOf = (workflow) => {
+      const result = runGsdTools(['init', workflow, '--cwd', projectDir], decoyDir);
+      assert.ok(result.success, `init ${workflow} failed: ${result.error}`);
+      return JSON.parse(result.output);
+    };
+    const ingest = initOf('ingest-docs');
+    assert.ok('codebase_dir' in ingest, 'cmdInitIngestDocs must emit codebase_dir (#6696)');
+    assert.ok(path.isAbsolute(ingest.codebase_dir), `codebase_dir must be absolute, got: "${ingest.codebase_dir}"`);
+    assert.ok(fs.existsSync(ingest.codebase_dir), `codebase_dir must resolve to the real directory: "${ingest.codebase_dir}"`);
+    assert.strictEqual(ingest.codebase_dir, initOf('map-codebase').codebase_dir, 'ingest-docs and map-codebase codebase_dir must agree');
+    assert.strictEqual(ingest.codebase_dir, initOf('onboard').codebase_dir, 'ingest-docs and onboard codebase_dir must agree');
+  });
+
+  for (const via of ['--ws flag', 'GSD_WORKSTREAM env']) {
+    test(`#6696: under a workstream (${via}) ingest-docs, map-codebase and onboard report the workstream codebase dir`, () => {
+      const wsCodebase = path.join(projectDir, '.planning', 'workstreams', 'alpha', 'codebase');
+      fs.mkdirSync(wsCodebase, { recursive: true });
+      fs.writeFileSync(path.join(wsCodebase, 'STACK.md'), '# Stack');
+      // No root-level .planning/codebase: a root-pinned field reports exists=false.
+      const initOf = (workflow) => {
+        const args = ['init', workflow, '--cwd', projectDir];
+        if (via === '--ws flag') args.push('--ws', 'alpha');
+        const result = runGsdTools(args, decoyDir, via === '--ws flag' ? {} : { GSD_WORKSTREAM: 'alpha' });
+        assert.ok(result.success, `init ${workflow} failed: ${result.error}`);
+        return JSON.parse(result.output);
+      };
+      const expected = wsCodebase.split(path.sep).join('/');
+      const ingest = initOf('ingest-docs');
+      const mapped = initOf('map-codebase');
+      const onboard = initOf('onboard');
+      assert.strictEqual(ingest.codebase_dir, expected, 'ingest-docs codebase_dir must be the workstream codebase dir');
+      assert.strictEqual(mapped.codebase_dir, expected, 'map-codebase codebase_dir must be the workstream codebase dir');
+      assert.strictEqual(onboard.codebase_dir, expected, 'onboard codebase_dir must be the workstream codebase dir');
+      assert.strictEqual(onboard.codebase_dir_exists, true, 'onboard codebase_dir_exists must see the workstream codebase dir');
+      assert.strictEqual(mapped.codebase_dir_exists, true, 'map-codebase codebase_dir_exists must see the workstream codebase dir');
+    });
+  }
+
   // allow-test-rule: source-text-is-the-product (see #2376)
   test('gsd-core/workflows/verify-work.md plan_gap_closure step references {state_path}/{roadmap_path}, not bare .planning literals', () => {
     const wfPath = path.join(__dirname, '..', 'gsd-core', 'workflows', 'verify-work.md');
