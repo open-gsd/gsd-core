@@ -3280,7 +3280,7 @@ describe('#7130 a planned phase is not reported as executing', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
-  const { STATUS_EXACT_TOKENS, STATUS_ANCHORED_PATTERNS, normalizeStateStatus } = require('../gsd-core/bin/lib/state-document.cjs');
+  const { STATUS_EXACT_TOKENS, STATUS_ANCHORED_PATTERNS, normalizeStateStatus, stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
   const { STATUS_LIFECYCLE_ENUM } = require('../gsd-core/bin/lib/state-md-schema.cjs');
   const { classify } = require('../gsd-core/bin/lib/smart-entry.cjs');
   const { parseStateMd, formatGsdState, formatGsdStateCompact } = require('../hooks/gsd-statusline.js');
@@ -3317,12 +3317,16 @@ describe('#7130 a planned phase is not reported as executing', () => {
     assert.strictEqual(field('completed_plans'), '0');
   });
 
-  test('re-planning a begun phase at plan `2/3` turns a bare Ready into In progress', () => {
-    write('STATE.md', stateDoc('planned', 'Ready\n**Total Plans in Phase:** 3')
-      .replace('— PLANNING\nPlan: Not started', '— EXECUTING\nPlan: 2/3'));
-    planBeta();
-    assert.match(state(), /^Status: In progress$/m);
-  });
+  // `2/3` has no space after the digits; `1/3` is the limit of the begun-work test.
+  for (const [plan, status] of [['1/3', 'Ready to execute'], ['2/3', 'In progress']]) {
+    test(`re-planning at plan \`${plan}\` turns a bare Ready into ${status}`, () => {
+      write('STATE.md', stateDoc('planned', 'Ready\n**Total Plans in Phase:** 3')
+        .replace('— PLANNING\nPlan: Not started', `— EXECUTING\nPlan: ${plan}`));
+      planBeta();
+      const body = state().replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
+      assert.strictEqual(stateExtractField(body, 'Status'), status);
+    });
+  }
 
   test('begin-phase after planned-phase reads executing', () => {
     planBeta();
