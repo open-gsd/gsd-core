@@ -462,14 +462,15 @@ describe('phase dispatch contract static check', () => {
     const root = fixture(t, {
       'gsd-core/references/loop-hook-dispatch.md': 'in-context against `^x$`\n| Envelope | a | b |\n| --- | --- | --- |\n| `AMBIGUOUS` | a | b |\n',
       'gsd-core/workflows/plan-phase.md': '## 12.5\n',
-      'capabilities/x/capability.json': JSON.stringify({ steps: [{ ref: { skill: 'good' } }, { ref: { skill: 'bad' } }] }),
+      'capabilities/x/capability.json': JSON.stringify({ steps: [{ ref: { skill: 'good' } }, { ref: { skill: 'mempalace-capture' } }] }),
       'commands/gsd/good.md': command('[phase]'),
-      'commands/gsd/bad.md': command('[CONTEXT.md]'),
+      // /gsd:mempalace-capture's hint on next, which named no phase (#4030 review F4)
+      'commands/gsd/mempalace-capture.md': command('[CONTEXT.md|PLAN.md|SUMMARY.md]'),
     });
     assert.deepStrictEqual(codes(contract.run({ root })), [
       ['gsd-core/references/loop-hook-dispatch.md', 'table'],
       ['gsd-core/references/loop-hook-dispatch.md', 'token'],
-      ['commands/gsd/bad.md', 'hint'],
+      ['commands/gsd/mempalace-capture.md', 'hint'],
       ['gsd-core/workflows/plan-phase.md', 'bounce'],
     ]);
   });
