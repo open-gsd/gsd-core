@@ -22,7 +22,7 @@ const { output, error } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoader = require('./config-loader.cjs');
 const { loadConfig } = configLoader;
-import { platformReadSync as safeReadFile, platformWriteSync, platformEnsureDir, normalizeContent, markdownWritePrior } from './shell-command-projection.cjs';
+import { platformReadSync as safeReadFile, platformWriteSync, platformEnsureDir, normalizeContent, markdownWritePrior, isSpecialWriteTarget } from './shell-command-projection.cjs';
 import { getGlobalSkillDir, getGlobalConfigDir } from './runtime-homes.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveRuntimeNameFromCandidates, getProjectInstructionFile } from './runtime-name-policy.cjs';
@@ -1201,7 +1201,10 @@ function cmdGenerateClaudeProfile(ctx: ProjectContext, options: CmdGenerateClaud
   // Only a path the user typed after --output may be a device or pipe (/dev/stdout); the
   // global and config-derived targets keep refusing special files (#5759).
   const userChosenTarget = !options.global && Boolean(options.output);
-  let existingContent = safeReadFile(targetPath);
+  // A special target is never read (#7129): a FIFO or /dev/stdout would block or fail.
+  const special = isSpecialWriteTarget(targetPath);
+  if (special && !userChosenTarget) error(`ENXIO: ${targetPath} is not a regular file — refusing`);
+  let existingContent = special ? null : safeReadFile(targetPath);
   if (existingContent !== null) {
     const startMarker = '<!-- GSD:profile-start -->';
     const endMarker = '<!-- GSD:profile-end -->';
@@ -1326,7 +1329,10 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
     return buildSection(name, gen.source, `${heading}\n\n${gen.content}`);
   }
 
-  let existingContent = safeReadFile(outputPath);
+  // A special target is never read, before or after the write (#7129).
+  const special = isSpecialWriteTarget(outputPath);
+  if (special && !options.output) error(`ENXIO: ${outputPath} is not a regular file — refusing`);
+  let existingContent = special ? null : safeReadFile(outputPath);
   let action: string;
 
   if (existingContent === null) {
@@ -1415,7 +1421,7 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
     platformWriteSync(outputPath, fileContent, { allowSpecialTarget: Boolean(options.output) });
   }
 
-  const finalContent = safeReadFile(outputPath);
+  const finalContent = special ? existingContent : safeReadFile(outputPath);
   let profileStatus: string;
   if (finalContent && finalContent.indexOf('<!-- GSD:profile-start') !== -1) {
     if (action === 'created' || existingContent.indexOf('<!-- GSD:profile-start') === -1) {

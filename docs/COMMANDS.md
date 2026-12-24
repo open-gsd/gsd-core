@@ -391,7 +391,7 @@ For browser-backed UAT, use a configured browser MCP server. The current Open GS
 
 #### SUMMARY `coverage:` block
 
-A SUMMARY.md may carry an optional `coverage:` frontmatter block — a list of per-deliverable entries that joins requirements → tests → verification status:
+A phase SUMMARY that lists deliverables carries a `coverage:` frontmatter block (a quick task needs none) — a list of per-deliverable entries that joins requirements → tests → verification status:
 
 | Field | Description |
 |-------|-------------|
@@ -409,6 +409,8 @@ A deliverable is auto-passed **only** when `human_judgment: false`, its `verific
 ```bash
 node gsd-tools.cjs uat classify-coverage --summary .planning/phases/01-foundation/01-01-SUMMARY.md
 ```
+
+The JSON result also carries `missing_block`. It is `true` when the SUMMARY has no `coverage:` block and `## Accomplishments` lists at least one item outside code and comments.
 
 The SUMMARY path is required: `--summary <path>`, or `--file <path>` as an alias. When both are given `--summary` wins. The path must be inside the project root.
 

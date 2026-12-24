@@ -2000,6 +2000,43 @@ function descriptorAliasFd(resolvedTarget: string): number | null {
   return m !== null && Number(m[1]) <= 2 ? Number(m[1]) : null;
 }
 
+/** What `allowSpecialTarget` writes in place: a device, a pipe or an own stdio alias. */
+function isInPlaceTarget(st: fs.Stats, resolvedTarget: string): boolean {
+  return st.isCharacterDevice() || st.isFIFO() || descriptorAliasFd(resolvedTarget) !== null;
+}
+
+/**
+ * The physical parent directory of a raw (un-normalised) path, with a /proc/<own pid> prefix
+ * folded to /proc/self so the alias patterns see one spelling. `fs.realpathSync` (JS) would
+ * collapse `..` lexically first; the native form hands the whole string to realpath(3).
+ * `unresolved` supplies the answer when realpath fails (or throws).
+ */
+function foldedParentDir<T extends string | null>(
+  rawPath: string,
+  unresolved: (err: NodeJS.ErrnoException) => T,
+): string | T {
+  let real: string;
+  try {
+    real = fs.realpathSync.native(path.dirname(rawPath));
+  } catch (err) {
+    const fallback = unresolved(err as NodeJS.ErrnoException);
+    if (typeof fallback !== 'string') return fallback;
+    real = fallback;
+  }
+  return real.replace(/^\/proc\/(\d+)\/(?=fd$|task\/)/, (m, pid) => (Number(pid) === process.pid ? '/proc/self/' : m));
+}
+
+/**
+ * True when `filePath` names a device, FIFO, socket or stdio alias: it has no prior content to
+ * read (#7129). False for a directory and for a path that cannot be stat'ed.
+ */
+export function isSpecialWriteTarget(filePath: string): boolean {
+  let st: fs.Stats;
+  try { st = fs.statSync(filePath); } catch { return false; }
+  const dir = foldedParentDir(filePath, () => path.dirname(filePath)); // unresolvable: the write refuses it
+  return st.isBlockDevice() || st.isSocket() || isInPlaceTarget(st, path.join(dir, path.basename(filePath)));
+}
+
 /** A path component that is absent (ENOENT) or is not a directory (ENOTDIR). */
 function isMissing(err: unknown): boolean {
   const code = (err as NodeJS.ErrnoException).code;
@@ -2100,21 +2137,10 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
       { code: 'ENXIO' },
     );
   };
-  // The parent directory of a raw (un-normalised) path, resolved physically by the OS, or null
-  // when a component is absent (ENOENT/ENOTDIR); any other failure refuses with ENXIO.
-  // `fs.realpathSync` (JS) would collapse `..` lexically first;
-  // the native form hands the whole string to realpath(3). A /proc/<own pid> prefix is folded to
-  // /proc/self so the alias patterns see one spelling.
-  const physicalDir = (rawPath: string): string | null => {
-    let real: string;
-    try {
-      real = fs.realpathSync.native(path.dirname(rawPath));
-    } catch (err) {
-      if (isMissing(err)) return null;
-      return refuseUnresolved((err as NodeJS.ErrnoException).code);
-    }
-    return real.replace(/^\/proc\/(\d+)\/(?=fd$|task\/)/, (m, pid) => (Number(pid) === process.pid ? '/proc/self/' : m));
-  };
+  // The physical parent directory (see foldedParentDir), or null when a component is absent
+  // (ENOENT/ENOTDIR); any other failure refuses with ENXIO.
+  const physicalDir = (rawPath: string): string | null =>
+    foldedParentDir(rawPath, (err) => (isMissing(err) ? null : refuseUnresolved(err.code)));
   // A path may reach an alias through a DIRECTORY symlink (/tmp/d -> /dev/fd, then /tmp/d/7), or
   // through `..` after one (/tmp/b -> /dev/fd, then /tmp/b/../fd/7): classify a path by its
   // physical parent directory.
@@ -2238,7 +2264,7 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
     if (special !== null && (special.isBlockDevice() || (special.isSocket() && !isDescriptorAlias))) {
       throw Object.assign(new Error(`ENXIO: cannot write ${filePath}: block devices and sockets are never written`), { code: 'ENXIO' });
     }
-    if (special !== null && (special.isCharacterDevice() || special.isFIFO() || isDescriptorAlias)) {
+    if (special !== null && isInPlaceTarget(special, resolvedTarget)) {
       const aliasFd = descriptorAliasFd(resolvedTarget);
       if (aliasFd !== null) {
         writeSpecialTargetWithBackoff(filePath, Buffer.from(normalized, encoding), opts.specialTargetWait, aliasFd);

@@ -1983,6 +1983,7 @@ const KNOWN_HOST_BEHAVIORS = new Set([
   'contentRewriteProfile',
   'defaultHomeIncludeRoot',
   'doneBannerStyle',
+  'embedsAgentReferences',
   'flatCommandDir',
   'frontmatterDialect',
   'globalDirResolver',

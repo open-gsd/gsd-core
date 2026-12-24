@@ -75,6 +75,43 @@ describe('#5583: the update_project_state fences read --ws the same way as the o
   });
 });
 
+describe('#6964: the insert-phase handoff names the workstream', () => {
+  const PATCH_WITHOUT_WS = '{"Current Phase":"{decimal_phase}","Next recommended run":"/gsd:plan-phase {decimal_phase}"}';
+  const patchArgv = (args) => verbArgv('update_project_state', 'state.patch', args);
+  const nextRun = (json) => JSON.parse(json)['Next recommended run'];
+
+  // The completion step's command line with GSD_WS filled in by bash. The model prints this line, no shell does, so
+  // these rows pin the text of the line only.
+  function printedCommand(gsdWs) {
+    const line = splitLines(stepFence('completion')).find((l) => l.startsWith('`/gsd:plan-phase '));
+    assert.ok(line, 'the completion text prints a plan-phase command');
+    const res = runHook('-c', [`printf '%s' "${line.slice(1, -1)}"`], { interpreter: 'bash', env: { ...process.env, GSD_WS: gsdWs } });
+    assert.equal(res.exitCode, 0, res.stderr);
+    return res.stdout;
+  }
+
+  test('with --ws B the recorded next run carries --ws B and the state call still gets --ws=B', () => {
+    for (const ws of ['--ws B', '--ws=B', '--ws "B"']) {
+      const [flag, json] = patchArgv(`--insert 5 ${ws} x`);
+      assert.equal(flag, '--ws=B', ws);
+      assert.equal(nextRun(json), '/gsd:plan-phase {decimal_phase} --ws B', ws);
+    }
+  });
+
+  test('the text of the Next Up line, with GSD_WS filled in, carries --ws B (not what a model prints)', () => {
+    assert.equal(printedCommand('--ws B'), '/gsd:plan-phase {decimal_phase} --ws B');
+  });
+
+  test('without --ws the recorded value is unchanged and the text of the Next Up line adds no name', () => {
+    assert.deepEqual(patchArgv('--insert 5 x'), [PATCH_WITHOUT_WS]);
+    assert.equal(printedCommand('').trimEnd(), '/gsd:plan-phase {decimal_phase}');
+  });
+
+  test('a name with dots, dashes and underscores keeps the patch valid JSON', () => {
+    assert.equal(nextRun(patchArgv('--insert 5 --ws a.b-c_1 x')[1]), '/gsd:plan-phase {decimal_phase} --ws a.b-c_1');
+  });
+});
+
 describe('#5961: insert-phase init_context passes the typed after-phase to init.phase-op', () => {
   test('an integer after-phase reaches init.phase-op, not an empty string', () => {
     assert.deepEqual(phaseOpArgv('--insert 72 Fix critical auth bug'), ['72']);

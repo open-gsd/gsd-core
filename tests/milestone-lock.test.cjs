@@ -585,6 +585,309 @@ describe('#3311 guard: phase.complete does not lose a concurrent STATE.md write'
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// #6996 — phase.complete warns when Current Position names another phase
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('#6996 milestone lock: phase.complete position check', () => {
+  let tmpDir;
+  const at = (session, offsetMs) => ({ ...session, GSD_TEST_MODE: '1', GSD_NOW_MS: String(T0 + offsetMs) });
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+    writePhaseCompleteFixture(tmpDir);
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  function begin(phase, env, plans = '1') {
+    const result = runGsdTools(['state', 'begin-phase', '--phase', phase, '--name', 'x', '--plans', plans], tmpDir, env);
+    assert.ok(result.success, `begin-phase ${phase} failed: ${result.error}`);
+  }
+
+  const readState = () => fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
+  const editState = (from, to) => fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), readState().replace(from, to));
+
+  function writePosition(phase, marker = ' — EXECUTING') {
+    editState(/^Phase: .*$/m, `Phase: ${phase} of 3 (x)${marker}`);
+  }
+
+  // Without a `**Current Phase:**` field the completion rewrites the `Phase:` line itself; with it, the
+  // field takes the write and the line keeps `— EXECUTING`. The warning fires on both shapes.
+  const dropCurrentPhaseField = () => editState(/^\*\*Current Phase(?: Name)?:\*\* .*\n/gm, '');
+
+  function addPhase3() {
+    const planningDir = path.join(tmpDir, '.planning');
+    const roadmapPath = path.join(planningDir, 'ROADMAP.md');
+    fs.writeFileSync(roadmapPath, fs.readFileSync(roadmapPath, 'utf-8')
+      .replace('- [ ] Phase 2: API\n', '- [ ] Phase 2: API\n- [ ] Phase 3: UI\n')
+      .replace('## Progress', '### Phase 3: UI\n**Goal:** Build UI\n**Plans:** 1 plans\n\n## Progress')
+      .replace('| 02. API | 0/1 | Not started | - |\n', '| 02. API | 0/1 | Not started | - |\n| 03. UI | 0/1 | Not started | - |\n'));
+    const dir = path.join(planningDir, 'phases', '03-ui');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '03-01-PLAN.md'), '# Plan\n');
+    fs.writeFileSync(path.join(dir, '03-01-SUMMARY.md'), '# Summary\n');
+    fs.writeFileSync(path.join(dir, '03-VERIFICATION.md'), '---\nstatus: passed\n---\n');
+  }
+
+  function writeCustomPhaseProject() {
+    const planningDir = path.join(tmpDir, '.planning');
+    const ids = ['AUTH-01', 'PAY-01'];
+    cleanup(path.join(planningDir, 'phases'));
+    fs.writeFileSync(path.join(planningDir, 'config.json'), JSON.stringify({ phase_naming: 'custom' }));
+    fs.writeFileSync(path.join(planningDir, 'ROADMAP.md'),
+      `# Roadmap\n\n${ids.map((id) => `- [ ] Phase ${id}: P\n`).join('')}\n${ids.map((id) => `### Phase ${id}: P\n**Goal:** g\n**Plans:** 1 plans\n\n`).join('')}`);
+    for (const id of ids) {
+      const dir = path.join(planningDir, 'phases', `${id}-p`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${id}-01-PLAN.md`), '# Plan\n');
+      fs.writeFileSync(path.join(dir, `${id}-01-SUMMARY.md`), '# Summary\n');
+      fs.writeFileSync(path.join(dir, `${id}-VERIFICATION.md`), '---\nstatus: passed\n---\n');
+    }
+  }
+
+  function writeClaim(phase, updatedAt) {
+    fs.writeFileSync(milestoneLockPath(tmpDir), JSON.stringify({
+      phase, session: 'gsd-session-key-session-a', pid: 4242, updated_at: updatedAt,
+    }));
+  }
+
+  function complete(phase, env) {
+    const result = runToolsWithStderr(['phase', 'complete', phase], tmpDir, env);
+    assert.strictEqual(result.exitCode, 0, `phase complete failed: ${result.stderr}`);
+    const out = JSON.parse(result.stdout);
+    const warnings = (out.warnings || []).filter((w) => /milestone|overwrites the STATE\.md position/i.test(w));
+    return { out, warnings, stderr: result.stderr || '' };
+  }
+
+  function assertQuiet({ out, warnings, stderr }) {
+    assert.strictEqual(out.milestone_conflict, null);
+    assert.deepStrictEqual(warnings, []);
+    assert.doesNotMatch(stderr, /milestone lock|overwrites the STATE\.md position/);
+  }
+
+  function assertMovedOff(r, position, completed) {
+    assert.ok(r.out.milestone_conflict, 'milestone_conflict must be non-null');
+    assert.strictEqual(r.out.milestone_conflict.phase, position);
+    assert.strictEqual(r.out.milestone_conflict.locked_phase, completed);
+    assert.deepStrictEqual(r.warnings, [
+      `phase complete ${completed} overwrites the STATE.md position while phase ${position} still shows ` +
+        `as executing, so run begin-phase for phase ${position} again if it is still in progress`,
+    ]);
+    assert.ok(r.stderr.includes(`WARNING: ${r.warnings[0]}.`), r.stderr);
+  }
+
+  // Both STATE.md shapes: without the field, and with the fixture's `**Current Phase:**` field.
+  const SHAPES = [
+    ['without a Current Phase field', dropCurrentPhaseField],
+    ['with a Current Phase field', () => assert.match(readState(), /^\*\*Current Phase:\*\* /m)],
+  ];
+
+  for (const [shape, applyShape] of SHAPES) {
+    test(`row 1: a second session moved Current Position — the first session completing its phase warns (${shape})`, () => {
+      applyShape();
+      begin('1', at(SESSION_A, 0));
+      begin('3', at(SESSION_B, 1000));
+      assert.match(readState(), /^Phase: 3 \(x\) — EXECUTING$/m);
+
+      assertMovedOff(complete('1', at(SESSION_A, 2000)), '3', '1');
+    });
+  }
+
+  test('row 2: one session beginning and completing a phase gets no warning', () => {
+    begin('1', at(SESSION_A, 0));
+    assertQuiet(complete('1', at(SESSION_A, 1000)));
+  });
+
+  test('row 3: a stale claim does not warn', () => {
+    begin('1', at(SESSION_A, 0));
+    begin('3', at(SESSION_B, 1000));
+    assertQuiet(complete('1', at(SESSION_A, WEEK_LATER - T0)));
+  });
+
+  test('row 4: no claim at all does not warn', () => {
+    dropCurrentPhaseField();
+    writePosition('3');
+    assertQuiet(complete('1', at(SESSION_A, 0)));
+  });
+
+  test('row 5: a position elsewhere that does not show as executing gets no warning', () => {
+    dropCurrentPhaseField();
+    writeClaim('1', T0);
+    writePosition('2', '');
+    assertQuiet(complete('1', at(SESSION_A, 1000)));
+  });
+
+  test('row 6: a zero-padded position is the same phase as the unpadded argument', () => {
+    writeClaim('1', T0);
+    writePosition('01');
+    assertQuiet(complete('1', at(SESSION_A, 1000)));
+  });
+
+  test('row 6: a zero-padded argument is the same phase as the unpadded position', () => {
+    writeClaim('1', T0);
+    writePosition('1');
+    assertQuiet(complete('01', at(SESSION_A, 1000)));
+  });
+
+  test('row 7: completing a phase another session does not claim warns once, naming the holder', () => {
+    begin('3', at(SESSION_A, 0));
+    const r = complete('1', at(SESSION_B, 1000));
+    assert.strictEqual(r.out.milestone_conflict.locked_phase, '3');
+    assert.strictEqual(r.warnings.length, 1);
+    assert.match(r.warnings[0], /holds the milestone claim for phase 3/);
+  });
+
+  test('row 8: one session completing phases out of order gets no warning', () => {
+    addPhase3();
+    dropCurrentPhaseField();
+    begin('2', at(SESSION_A, 0));
+    complete('3', at(SESSION_A, 1000));
+    assert.match(readState(), /^Phase: 0?1\b/m);
+    assertQuiet(complete('2', at(SESSION_A, 2000)));
+  });
+
+  for (const [shape, applyShape] of SHAPES) {
+    test(`row 9: the warning survives an advance-plan step of the second session (${shape})`, () => {
+      applyShape();
+      begin('1', at(SESSION_A, 0));
+      begin('3', at(SESSION_B, 1000), '2');
+      const advance = runGsdTools(['state', 'advance-plan'], tmpDir, at(SESSION_B, 2000));
+      assert.ok(advance.success, `advance-plan failed: ${advance.error}`);
+      assert.strictEqual(JSON.parse(advance.output).advanced, true);
+
+      assertMovedOff(complete('1', at(SESSION_A, 3000)), '3', '1');
+    });
+  }
+
+  for (const [shape, drop] of [['without a Current Phase field', true], ['with a Current Phase field', false]]) {
+    test(`row 10: custom ids that differ only by prefix are different phases (${shape})`, () => {
+      writeCustomPhaseProject();
+      if (drop) dropCurrentPhaseField();
+      begin('AUTH-01', at(SESSION_A, 0));
+      begin('PAY-01', at(SESSION_B, 1000));
+
+      assertMovedOff(complete('AUTH-01', at(SESSION_A, 2000)), 'PAY-01', 'AUTH-01');
+    });
+  }
+
+  for (const [shape, applyShape] of SHAPES) {
+    test(`row 11: a phase the second session already completed is not warned about (${shape})`, () => {
+      addPhase3();
+      applyShape();
+      begin('1', at(SESSION_A, 0));
+      begin('3', at(SESSION_B, 1000));
+      complete('3', at(SESSION_B, 2000));
+
+      assertQuiet(complete('1', at(SESSION_A, 3000)));
+    });
+  }
+
+  test('row 12: a project-code claim and the bare position are one phase', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ project_code: 'CK' }));
+    begin('CK-02', at(SESSION_A, 0), '2');
+    const advance = runGsdTools(['state', 'advance-plan'], tmpDir, at(SESSION_A, 1000));
+    assert.ok(advance.success, `advance-plan failed: ${advance.error}`);
+    assert.doesNotMatch(advance.output, /"locked_phase"/);
+
+    assertQuiet(complete('1', at(SESSION_A, 2000)));
+  });
+
+  test('row 13: a custom id begun in another case is not read as a numbered phase', () => {
+    writeCustomPhaseProject();
+    dropCurrentPhaseField();
+    begin('pay-01', at(SESSION_A, 0));
+
+    assertQuiet(complete('AUTH-01', at(SESSION_A, 1000)));
+  });
+
+  // Accepted, not covered: completing the last outstanding phase leaves the `**Current Phase:**` field
+  // and the marker both naming it. Every phase is complete by then, so a warning about it needs a
+  // re-completion under a live claim for another phase.
+  for (const [shape, applyShape] of SHAPES) {
+    test(`row 14: a completed phase begun again is executing and is warned about (${shape})`, () => {
+      addPhase3();
+      applyShape();
+      begin('3', at(SESSION_A, 0));
+      complete('3', at(SESSION_A, 1000));
+      begin('1', at(SESSION_A, 2000));
+      begin('3', at(SESSION_B, 3000));
+
+      assertMovedOff(complete('1', at(SESSION_A, 4000)), '3', '1');
+    });
+  }
+
+  test('row 15: a headless project-code claim is released by the bare number', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ project_code: 'CK' }));
+    const headless = (offsetMs) => at({}, offsetMs);
+    begin('CK-01', headless(0));
+
+    assertQuiet(complete('1', headless(1000)));
+    assert.strictEqual(fs.existsSync(milestoneLockPath(tmpDir)), false);
+
+    const next = runGsdTools(['state', 'begin-phase', '--phase', '2', '--name', 'x', '--plans', '1'], tmpDir, headless(2000));
+    assert.ok(next.success, `begin-phase 2 failed: ${next.error}`);
+    assert.strictEqual(JSON.parse(next.output).milestone_conflict, null);
+  });
+
+  test('row 16: ids no ROADMAP heading lists keep their prefix — a second one conflicts', () => {
+    begin('AUTH-01', at(SESSION_A, 0));
+    const second = runGsdTools(['state', 'begin-phase', '--phase', 'PAY-01', '--name', 'x', '--plans', '1'], tmpDir, at(SESSION_B, 1000));
+    assert.ok(second.success, `begin-phase PAY-01 failed: ${second.error}`);
+
+    assert.strictEqual(JSON.parse(second.output).milestone_conflict.locked_phase, 'AUTH-01');
+    assert.strictEqual(readClaim(tmpDir).phase, 'AUTH-01');
+  });
+
+  test('row 16: completing a numbered phase leaves the claim on an unlisted id', () => {
+    writeClaim('AUTH-01', T0);
+    complete('1', at(SESSION_A, 1000));
+
+    assert.strictEqual(readClaim(tmpDir).phase, 'AUTH-01');
+  });
+
+  test('row 17: surrounding spaces do not make a second phase', () => {
+    begin('1', at(SESSION_A, 0));
+    const second = runGsdTools(['state', 'begin-phase', '--phase', ' 1', '--name', 'x', '--plans', '1'], tmpDir, at(SESSION_B, 1000));
+    assert.ok(second.success, `begin-phase " 1" failed: ${second.error}`);
+
+    assert.strictEqual(JSON.parse(second.output).milestone_conflict, null);
+  });
+
+  test('row 18: which two spellings are one phase', () => {
+    const lock = require('../gsd-core/bin/lib/milestone-lock.cjs');
+    const context = (projectCode, phaseNaming) => ({ projectCode, phaseNaming, roadmap: '', knownIds: [] });
+    const plain = context(null);
+    const coded = context('CK');
+    const custom = context(null, 'custom');
+    const rows = [
+      ['CK-01', '01', coded, true],
+      ['CK-01', '1', coded, true],
+      ['2.5', '02.5', plain, true],
+      ['12a', '12A', plain, true],
+      ['2-01', '2-1', plain, true],
+      [' 1', '1 ', plain, true],
+      ['pay-01', 'PAY-01', custom, true],
+      ['AUTH-01', 'PAY-01', plain, false],
+      ['AUTH-01', 'PAY-01', custom, false],
+      ['AUTH-01', '1', plain, false],
+      ['AUTH-01', '1', coded, false],
+      ['2.1', '2.10', plain, false],
+      ['2A', '2', plain, false],
+    ];
+    for (const [claimed, completed, directoryContext, same] of rows) {
+      writeClaim(claimed, T0);
+      assert.strictEqual(
+        lock.releaseMilestonePhase(stubProjectContext(tmpDir), completed, directoryContext),
+        same,
+        `claim ${JSON.stringify(claimed)}, completing ${JSON.stringify(completed)}`,
+      );
+    }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // G2 — targeted-field-replace guard (triage brief regression test 3)
 // ─────────────────────────────────────────────────────────────────────────────
 

@@ -8493,9 +8493,10 @@ describe('#3719: real global Claude install — agents/*.md @-refs must resolve 
       tildeLines.length > 0,
       `expected at least one @~/ line in gsd-planner.md (proves the file is not empty/absent), got: ${JSON.stringify(splitLines(planner).filter((l) => l.startsWith('@')))}`,
     );
+    // Reference includes are embedded in Claude agents (#6921); a workflow include is still emitted as a line.
     assert.ok(
-      tildeLines.some((l) => l.includes('mandatory-initial-read.md')),
-      `expected the mandatory-initial-read.md @-include specifically to survive on tilde, got: ${JSON.stringify(tildeLines)}`,
+      tildeLines.some((l) => l.includes('workflows/execute-plan.md')),
+      `expected the workflows/execute-plan.md @-include specifically to survive on tilde, got: ${JSON.stringify(tildeLines)}`,
     );
   });
 

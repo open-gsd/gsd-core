@@ -116,7 +116,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_ARGS=$(printf '%s' "$GSD_ARGS" | sed -E 's/(^|[[:space:]])--ws=/\1--ws /g' | tr '\t' ' ')
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
-gsd_run query state.patch ${GSD_WS:+--ws=${GSD_WS##* }} '{"Current Phase":"{decimal_phase}","Next recommended run":"/gsd:plan-phase {decimal_phase}"}'
+gsd_run query state.patch ${GSD_WS:+--ws=${GSD_WS##* }} '{"Current Phase":"{decimal_phase}","Next recommended run":"/gsd:plan-phase {decimal_phase}'"${GSD_WS:+ $GSD_WS}"'"}'
 ```
 
 (Adjust field names to whatever pointers STATE.md exposes — the handler
@@ -189,7 +189,7 @@ Project state updated: .planning/STATE.md
 
 `/clear` then:
 
-`/gsd:plan-phase {decimal_phase}`
+`/gsd:plan-phase {decimal_phase} ${GSD_WS}`
 
 ---
 

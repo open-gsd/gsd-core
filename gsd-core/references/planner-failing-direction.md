@@ -1,6 +1,6 @@
 # Stated Failing Direction (#3172)
 
-> Reference file for the gsd-planner agent. Loaded on-demand via `@` reference from the
+> Reference file for the gsd-planner agent. Referenced by an `@` line from the
 > `<failing_direction_contract>` block of the planner spawn prompt in
 > `gsd-core/workflows/plan-phase.md` — NOT from `agents/gsd-planner.md`, which is frozen
 > under a 49152-LF-char cap, so planner-side rules are projected onto its spawn contract

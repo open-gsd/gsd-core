@@ -217,8 +217,10 @@ test('spot-check: nativePlugin source is per-runtime, read from the descriptor',
 test('spot-check: agents identity, Copilot rename, Codex toml, and Kimi subagent derivation', () => {
   assert.deepEqual(
     attributeEmittedPath('agents/gsd-planner.md', 'claude').sources,
-    ['agents/gsd-planner.md'],
+    // #6921: the references a Claude agent names are embedded in it.
+    ['agents/gsd-planner.md', 'gsd-core/references/'],
   );
+  assert.deepEqual(attributeEmittedPath('agents/gsd-planner.md', 'codex').sources, ['agents/gsd-planner.md']);
   // Copilot renames to <name>.agent.md — attributing that as identity resolved to
   // a file that does not exist (real bug found by the source-existence gate).
   assert.deepEqual(
@@ -356,8 +358,11 @@ test('agents-toml-derived declares AGENT_TRANSFORM_SRCS as transforms', () => {
 test('agents-verbatim is reclassified to derived with the same transforms, sources unchanged', () => {
   const got = attributeEmittedPath('agents/gsd-planner.md', 'claude');
   assert.equal(got.kind, 'derived', 'no runtime emits a byte-identical copy — see #2757 design doc');
-  assert.deepEqual(got.sources, ['agents/gsd-planner.md'], 'sources must be unchanged by the reclassification');
-  assert.deepEqual(got.transforms, AGENT_TRANSFORM_SRCS);
+  assert.deepEqual(got.sources, ['agents/gsd-planner.md', 'gsd-core/references/'], 'the agent file plus, on Claude, the embedded references (#6921)');
+  assert.deepEqual(got.transforms, [...AGENT_TRANSFORM_SRCS, 'src/install-profiles.cts']);
+  const local = attributeEmittedPath('agents/gsd-planner.md', 'claude-local');
+  assert.deepEqual([local.sources, local.transforms], [got.sources, got.transforms]);
+  assert.deepEqual(attributeEmittedPath('agents/gsd-planner.md', 'codex').transforms, AGENT_TRANSFORM_SRCS);
 });
 
 test('#4482 runtime-note-filtered command and skill surfaces declare their converter transform', () => {
