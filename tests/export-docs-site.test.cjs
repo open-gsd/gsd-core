@@ -39,6 +39,40 @@ const body = (markdown, options) => bodyOf(convert(markdown, options).content);
 const same = (markdown) => assert.equal(body(markdown), `${markdown}\n`);
 const reasons = (violations) => violations.map((v) => v.reason);
 
+/**
+ * Tags left open, as MDX counts them in a page without code: a block tag alone
+ * on its line pairs inside its quote or list, any other tag inside its paragraph.
+ */
+function unbalanced(page) {
+  const found = [];
+  const blocks = new Map();
+  let inline = [];
+  const step = (stack, [, closing, name, selfClosing]) => {
+    if (selfClosing) return;
+    if (!closing) stack.push(name);
+    else if (stack.pop() !== name) found.push(`</${name}>`);
+  };
+  const endParagraph = () => {
+    found.push(...inline.map((name) => `<${name}>`));
+    inline = [];
+  };
+  for (const line of page.split('\n')) {
+    const prefix = /^(?:> ?|[ \t]|[-*+] )*/.exec(line)[0];
+    const rest = line.slice(prefix.length);
+    const alone = /^<(\/?)(div)\b[^<>]*?(\/?)>$/.exec(rest);
+    if (alone) {
+      endParagraph();
+      // A list marker and the indent of its item are the same container.
+      const key = prefix.replace(/[-*+] /g, '  ');
+      if (!blocks.has(key)) blocks.set(key, []);
+      step(blocks.get(key), alone);
+    } else if (!rest.trim()) endParagraph();
+    else for (const tag of rest.matchAll(/<(\/?)([a-z]+)\b[^<>]*?(\/?)>/g)) step(inline, tag);
+  }
+  endParagraph();
+  return [...found, ...[...blocks.values()].flat().map((name) => `<${name}>`)];
+}
+
 /** planExport over an in-memory tree. `repo` lists the other files and folders of the repository. */
 function plan(pages, { index = '', config = {}, repo = {}, ...options } = {}) {
   return planExport({
@@ -144,8 +178,12 @@ describe('the shipped docs', () => {
     const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
     const declared = Object.values(registry.capabilities).map((c) => c.reviewer?.modelConfigKey).filter(Boolean);
     const page = fs.readFileSync(path.join(site, 'core', 'reference', 'configuration.mdx'), 'utf8');
-    const rows = page.split(/\r?\n/).filter((line) => /^\| `review\.models\.[^`<]+` \|/.test(line));
-    assert.deepEqual([...new Set(rows.map((line) => line.split('`')[1]))].sort(), [...declared].sort());
+    // The page lists the keys in more than one table: each must be complete on its own.
+    const tables = page.split(/(?:\r?\n(?!\|))+/).map((block) => block.split(/\r?\n/)
+      .filter((line) => /^\| `review\.models\.[^`<]+` \|/.test(line))).filter((table) => table.length > 0);
+    assert.ok(tables.length > 1, `tables found: ${tables.length}`);
+    for (const table of tables) assert.deepEqual(table.map((line) => line.split('`')[1]).sort(), [...declared].sort());
+    const rows = tables.flat();
     const examples = rows.flatMap((line) => [...line.matchAll(/e\.g\. `"([^"]*)"`/g)].map((m) => m[1]));
     assert.ok(examples.length > 0);
     assert.deepEqual(examples.filter((value) => /\s/.test(value)), []);
@@ -163,6 +201,8 @@ describe('the shipped docs', () => {
     const routes = new Set(candidates().filter((p) => !Object.hasOwn(config.exclude, p)).map(routeOf));
 
     assert.equal(Object.keys(config.redirects).length, 19);
+    // The old code review guide told readers how to run a review: the command reference does.
+    assert.equal(config.redirects['/core/guides/code-review'], 'COMMANDS.md');
     for (const [source, docPath] of Object.entries(config.redirects)) {
       assert.match(source, /^\/core\/[a-z0-9/-]+$/);
       assert.ok(!routes.has(source.slice(1)), `${source} is an exported page`);
@@ -200,8 +240,8 @@ describe('page head', () => {
 describe('MDX safety', () => {
   test('angle brackets', () => {
     assert.equal(
-      body('a <5 b <phase> c </content> d<br>e <https://x.test/a> <details>\n<summary>s</summary>\n</details>'),
-      'a &lt;5 b &lt;phase> c &lt;/content> d<br />e [https://x.test/a](https://x.test/a) <details>\n<summary>s</summary>\n</details>\n',
+      body('a <5 b <phase> c </content> d<br>e <https://x.test/a>'),
+      'a &lt;5 b &lt;phase> c &lt;/content> d<br />e [https://x.test/a](https://x.test/a)\n',
     );
     assert.equal(body('a <b> b'), 'a &lt;b> b\n');
   });
@@ -234,9 +274,11 @@ describe('MDX safety', () => {
       '> quote\n>\n> ```\n> {a} <b>\n> ```',
       '~~~ a`b\n{a}\n~~~',
       '`{a}` and ``<b> ` {c}`` and ```<d>```',
-      '`{a}\n<b>` end',
+      // A fence at column 0 right after a list item is outside the item.
+      '1. Run:\n```bash\necho {x} <y>\n```',
+      '- a\n```\n{a}\n```',
+      '* a\n~~~\n<b> {a}\n~~~',
     ]) same(markdown);
-    assert.equal(body('`` {a}'), '`` \\{a\\}\n');
   });
 
   test('conversion properties', () => {
@@ -248,11 +290,19 @@ describe('MDX safety', () => {
     fc.assert(fc.property(fc.array(pieces, { maxLength: 40 }), (parts) => {
       assert.equal(typeof convertPage(parts.join(''), { docPath: 'how-to/p.md' }).content, 'string');
     }));
-    const prose = fc.array(fc.constantFrom('a', ' ', '{', '}', '<', '>', '!', '-', '/', 'p', 'br'), { maxLength: 30 });
+    const prose = fc.array(
+      fc.constantFrom('a', ' ', '\n', '\n\n', '{', '}', '<', '>', '!', '-', '/', 'p', 'br', '<b>', '</b>', '<div>', '</div>', '> ', '- '),
+      { maxLength: 30 },
+    );
     fc.assert(fc.property(prose, (parts) => {
-      const out = body(`w${parts.join('')}`);
+      const result = convert(`w${parts.join('')}`);
+      // A page with a violation is not written.
+      fc.pre(result.violations.length === 0);
+      // Heading ids are the one thing the export itself writes in braces.
+      const out = bodyOf(result.content).replace(/^(.*## .*) \{#[^{}]*\}$/gm, '$1');
       assert.doesNotMatch(out.replace(/\\[{}]/g, ''), /[{}]/);
-      assert.doesNotMatch(out.replace(/<\/?(?:a|br|p)(?![\w-])[^<>]*>/g, ''), /</);
+      assert.doesNotMatch(out.replace(/<\/?(?:a|b|br|div|p)(?![\w-])[^<>]*>/g, ''), /</);
+      assert.deepEqual(unbalanced(out), [], out);
     }));
   });
 
@@ -306,7 +356,7 @@ describe('links', () => {
   test('links', () => {
     for (const [from, to] of [
       ['[b](b.md)', '[b](/core/how-to/b)'],
-      ['[r](../reference/r.md "The {R}")', '[r](/core/reference/r "The {R}")'],
+      ['[r](../reference/r.md "The {R}")', '[r](/core/reference/r "The \\{R\\}")'],
       ['[b](b.md#part-two)', '[b](/core/how-to/b#part-two)'],
       ['[s](#here)', '[s](#here)'],
       ['[h](hidden.md)', `[h](${BLOB}docs/how-to/hidden.md)`],
@@ -345,6 +395,102 @@ describe('links', () => {
     const allowed = exportTo(repo, '--allow-broken-links');
     assert.equal(allowed.exitCode, 0, allowed.stderr);
     assert.equal(bodyOf(snapshot(repo.site)['core/how-to/a.mdx']), 'f [g](/core/how-to/b) s\n');
+  });
+});
+
+describe('one reading for GitHub and MDX', () => {
+  /** Name, Markdown below the title, the written body (null: not written), violations. */
+  const ROWS = [
+    ['a block tag sharing its line', '<details><summary>S</summary>\n\nbody\n\n</details>', '<details>\n\n<summary>S</summary>\n\nbody\n\n</details>', []],
+    ['an inline tag across paragraphs', '<b>a\n\nb</b>', '&lt;b>a\n\nb&lt;/b>', []],
+    ['a block tag in mid-line', 'text <details>', 'text &lt;details>', []],
+    ['a tag crossing emphasis', '*<b>a*</b>', '*&lt;b>a*&lt;/b>', []],
+    ['a fence after a list item', '1. Run:\n```bash\necho {x} <y>\n```\nThen {z}.', '1. Run:\n```bash\necho {x} <y>\n```\nThen \\{z\\}.', []],
+    ['setext headings, a rule and a table', 'Sub `x`\n---\n\nbody\n\n---\n\n| a |\n|---|\n| b |', '## Sub `x` {#sub-x}\n\nbody\n\n---\n\n| a |\n|---|\n| b |', []],
+    ['braces in a bare address', 'See https://x.test/a_{b} now.', 'See https://x.test/a_%7Bb%7D now.', []],
+    ['a space in an address', '[a](<b c.md>)', '[a](b%20c.md)', []],
+    ['braces in an address', '[x](https://a.example/{y})', '[x](https://a.example/%7By%7D)', []],
+    ['a definition with no title as its tail', '[x]: https://a.example {alert(1)}', '[x]\\: https://a.example \\{alert(1)\\}', []],
+    ['a title', '[x](https://a.example "t {y} <z")', '[x](https://a.example "t \\{y\\} &lt;z")', []],
+    ['a code span over two lines', '`x\n{y}` end', '`x {y}` end', []],
+    ['a comment between backticks', '`{a}`<!-- c -->` y', '`{a}`&#96; y', []],
+    ['a pipe inside a span in a table', '| a | b |\n|---|---|\n| `x | {a} y` |', '| a | b |\n|---|---|\n| &#96;x | \\{a\\} y&#96; |', []],
+    ['a setext underline ending a span', 'a `x\n---\n{b}` c', '## a &#96;x {#a-x}\n\\{b\\}&#96; c', []],
+    ['a thematic break ending a span', 'a `x\n***\n{b}` c', 'a &#96;x\n***\n\\{b\\}&#96; c', []],
+    ['a list from 2 after a paragraph', 'text\n2. a {b}', 'text\n2. a \\{b\\}', []],
+    ['a closing marker a laxer reader would see', '~~~\n      ~~~\n{a}\n~~~', '~~~~\n      ~~~\n{a}\n~~~~', []],
+    ['a lone carriage return', '`a\r---\r{b}` c', '## &#96;a {#a}\n\\{b\\}&#96; c', []],
+    ['a line separator', 'a\u2028b', null, ['line_separator']],
+    ['a javascript link', '[x](javascript:alert(1))', 'x', ['unsafe_url']],
+    ['an encoded scheme', '[x](java&#115;cript:alert(1))', 'x', ['unsafe_url']],
+    ['a javascript href', '<a href="javascript:alert(1)">y</a>', '<a>y</a>', ['unsafe_url']],
+    ['attributes that run or cover', '<img src="https://a.test/x.png" onerror="z" style="a">', '<img src="https://a.test/x.png" />', ['unsafe_attribute', 'unsafe_attribute']],
+    ['a protocol-relative address', '[h](//a.test/x)', '[h](//a.test/x)', []],
+    ['a comment between a bracket and a parenthesis', '[a]<!-- c -->(javascript:x)', '[a]\\(javascript:x)', []],
+    ['a long line', `a ${'b'.repeat(20001)}`, null, ['text_too_long']],
+    ['a long paragraph', `${'b '.repeat(6000)}\n${'b '.repeat(6000)}`, null, ['text_too_long']],
+    // Found by fuzzing the output against the MDX parser.
+    ['a backtick after a bare address', 'https://x.test/`\n</p>', 'https://x.test/&#96;\n\n&lt;/p>', []],
+    ['an unclosed fence inside an item', '- \n    ~~~\n  <https://a.test/`\n</p>', '-\n    ~~~\n  <https://a.test/`\n    ~~~\n\n&lt;/p>', []],
+    ['a footnote holding a block tag', '[^1]: <summary>\n[x]\n10) </summary>', '[^1]: <summary> [x] 10) </summary>', []],
+    ['a footnote line inside a paragraph', '~~<em>\n    [^1]: </em>', '~~<em>\n\\[^1]: </em>', []],
+    ['nested markers under a paragraph', 'text\n- - a </p>', 'text\n\n- - a &lt;/p>', []],
+    ['a number after a definition', '[x]: https://a.test\n2. {a}', '[x]: https://a.test\n2\\. \\{a\\}', []],
+    ['tags closing on a lazy line', '- <b>\n</b>', '- <b> </b>', []],
+  ];
+
+  for (const [name, markdown, expected, violations] of ROWS) {
+    test(name, () => {
+      const result = convert(markdown);
+      assert.deepEqual(reasons(result.violations), violations);
+      if (expected !== null) assert.equal(bodyOf(result.content), `${expected}\n`);
+    });
+  }
+
+  test('a setext H1 is the title', () => {
+    const result = convertPage('Setext *title*\n===\n\ntext\n', { docPath: 'how-to/p.md' });
+    assert.equal(result.title, 'Setext title');
+    assert.equal(bodyOf(result.content), 'text\n');
+    assert.deepEqual(result.anchors, ['setext-title']);
+    assert.deepEqual(reasons(convert('Again\n===').violations), ['title_duplicate']);
+  });
+
+  test('only anchors outside code count', () => {
+    const result = convert('```\n<a id="zz"></a>\n```\n\n`<a id="yy">` <a id="ok"></a>');
+    assert.deepEqual(result.anchors.sort(), ['ok', 't']);
+  });
+
+  test('a module keyword left first by a dropped link', () => {
+    assert.equal(body('[](x)export const a = 1', { resolveLink: () => null }), '&#101;xport const a = 1\n');
+  });
+
+  test('a link to a page title is a link to the page', () => {
+    const result = plan({ 'how-to/a.md': '# Alpha\n\n[self](#alpha) [b](b.md#beta)\n', 'how-to/b.md': '# Beta\n' });
+    assert.deepEqual(result.violations, []);
+    assert.equal(pageBody(result, 'core/how-to/a'), '[self](/core/how-to/a) [b](/core/how-to/b)\n');
+  });
+
+  test('dead reference links become text', () => {
+    const result = plan({ 'how-to/a.md': '# A\n\n[x][1] [1][] [1] [y](nope.md)\n\n[1]: nope.md\n' }, { allowBrokenLinks: true });
+    assert.equal(pageBody(result, 'core/how-to/a'), 'x 1 1 y\n');
+  });
+
+  test('a page path with other characters is refused', () => {
+    assert.deepEqual(reasons(plan({ 'how-to/a {b}.md': '# A\n' }).violations), ['unsafe_path']);
+  });
+
+  test('a long index line is refused', () => {
+    assert.deepEqual(reasons(plan({}, { index: `- [a](${'b'.repeat(20001)}\n` }).violations), ['text_too_long']);
+  });
+
+  test('two pages for one address', () => {
+    const result = plan({ 'how-to/a.md': '# A\n' }, { config: { handWritten: ['core/how-to/a'] } });
+    assert.deepEqual(reasons(result.violations), ['route_collision']);
+  });
+
+  test('links to unexported files follow --ref', () => {
+    const result = plan({ 'how-to/a.md': '# A\n\n[r](../../README.md)\n' }, { repo: { 'README.md': 'file' }, ref: 'v1.2.3' });
+    assert.equal(pageBody(result, 'core/how-to/a'), '[r](https://github.com/open-gsd/gsd-core/blob/v1.2.3/README.md)\n');
   });
 });
 
@@ -406,6 +552,25 @@ describe('the command', () => {
     const written = exportTo(repo);
     assert.equal(written.exitCode, 1, written.stderr);
     assert.deepEqual(Object.keys(snapshot(repo.site)), ['docs.json']);
+  });
+
+  test('a symlinked docs folder or target folder', (t) => {
+    const repo = tempRepo(t, { 'how-to/a.md': '# A\n' });
+    const linkedDocs = path.join(path.dirname(repo.docs), 'linked');
+    const elsewhere = tempDir(t, 'gsd-export-elsewhere-');
+    try {
+      fs.symlinkSync(repo.docs, linkedDocs, 'dir');
+      fs.symlinkSync(elsewhere, path.join(repo.site, 'core'), 'dir');
+    } catch (error) {
+      t.skip(`symlinks cannot be made here: ${error.code}`);
+      return;
+    }
+
+    assert.equal(run(['--docs', linkedDocs, '--out', repo.site]).exitCode, 64);
+    const written = exportTo(repo);
+    assert.equal(written.exitCode, 1, written.stderr);
+    assert.match(written.stderr, /target_not_generated/);
+    assert.deepEqual(fs.readdirSync(elsewhere), []);
   });
 
   test('re-export', (t) => {
