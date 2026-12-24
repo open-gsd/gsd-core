@@ -32,7 +32,7 @@ function closePreflight(text) {
   return lines.slice(pre, review).some((l) => l.includes('would_refuse')) || 'the preflight must read would_refuse';
 }
 
-// Every command line that closes or audits a milestone must name the same workstream; prose mentions do not match.
+// Every command line that closes a milestone must name the same workstream; prose mentions do not match.
 const WS_TOKEN = '${GSD_WS:+--ws=${GSD_WS##* }}';
 const SCOPED_CALL = /^\s{0,12}(?:[A-Z_]{1,30}=\$\(|if ! )?gsd_run query milestone[. ]complete\b/;
 const SCOPED_CALL_COUNTS = {
@@ -73,6 +73,12 @@ function auditReport(md) {
   const unfenced = collectSection(md, (h) => h.text === 'Open Work', { stripFences: true }).body;
   const exposed = ['gate_message', 'details'].filter((f) => unfenced.includes(`{${f}}`));
   if (exposed.length > 0) return `${exposed.join(', ')} sit outside a code fence in the Open Work section`;
+  // The passed and tech_debt outputs still list an unchecked gate (not_check_predicate) as a warning.
+  const silent = ['**If passed:**', '**If tech_debt'].filter((start) => {
+    const output = md.slice(md.indexOf(start)).split(/\r?\n---/)[0];
+    return !md.includes(start) || !['`{cap_id}`', '`not_check_predicate`'].every((token) => output.includes(token));
+  });
+  if (silent.length > 0) return `the ${silent.join(' and ')} output must warn of each not_check_predicate gate`;
   return successCriteria(md).some((l) => ['ship:pre', 'gaps_found', 'not_check_predicate'].every((token) => codeSpans(l).includes(token))) || 'a success criterion must tie the ship:pre listing to gaps_found and exempt not_check_predicate';
 }
 
