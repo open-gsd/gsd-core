@@ -1256,13 +1256,28 @@ export function hiddenLineStarts(text: string): Set<number> {
 /**
  * #7265: the view that `roadmap analyze` and the phase-table writers (`roadmap update-plan-progress`,
  * `phase complete`) read. A copy of `content` of the same length in which the lines of each
- * example (see `exampleCloser`), and every other fence delimiter run, are spaces; `\r` and `\n` stay, so an offset
- * in the view is an offset in `content`. No delimiter is left, so the heading reader hides nothing on the view.
- * Only the run of a stray delimiter is blanked, so a `-->` or `<!--` beside it stays.
+ * example (see `exampleCloser`) are spaces and every other fence delimiter run is the letter `x`; `\r` and `\n` stay,
+ * so an offset in the view is an offset in `content`. No delimiter is left, so the heading reader hides nothing on
+ * the view. Only the run of a stray delimiter is replaced, so a `-->` or `<!--` beside it stays, and not by spaces,
+ * so the text after it does not become a heading, a list entry or a table row.
  */
 export function blankFencedCode(content: string): string {
-  if (typeof content !== 'string') return '';
+  return typeof content === 'string' ? scanExamples(content).view : '';
+}
+
+/** The character range of each example in `content`, in order: from the opener's line to the end of the closer's. */
+export function exampleRanges(content: string): { start: number; end: number }[] {
   const lines = content.split('\n');
+  const starts: number[] = [];
+  lines.reduce((at, line) => { starts.push(at); return at + line.length + 1; }, 0);
+  // The closer's line break (`\r\n` or `\n`) is not part of the range.
+  return scanExamples(content).examples.map(([first, last]) => ({ start: starts[first], end: starts[last] + lines[last].replace(/\r$/, '').length }));
+}
+
+/** The one scan for examples: the view, and the first and last line of each example. */
+function scanExamples(content: string): { view: string; examples: [number, number][] } {
+  const lines = content.split('\n');
+  const examples: [number, number][] = [];
   const blank = (text: string): string => text.replace(/[^\r]/g, ' ');
   const lastCommentEnd = lines.reduce((last, line, i) => (line.includes('-->') ? i : last), -1);
   const fences: FenceLine[] = lines.flatMap((text, line) => {
@@ -1289,14 +1304,15 @@ export function blankFencedCode(content: string): string {
     }
     if (close === -1) {
       inComment = scanCommentLine(lines[i], inComment).inComment && i < lastCommentEnd;
-      if (fence !== null) lines[i] = lines[i].replace(/`{3,}|~{3,}/, blank);
+      if (fence !== null) lines[i] = lines[i].replace(/`{3,}|~{3,}/, (run) => 'x'.repeat(run.length));
       continue;
     }
+    examples.push([i, close]);
     // Comment markers inside an example mean nothing, so `inComment` stands.
     for (; i < close; i++) lines[i] = blank(lines[i]);
     lines[close] = blank(lines[close]);
   }
-  return lines.join('\n');
+  return { view: lines.join('\n'), examples };
 }
 
 /**
