@@ -2162,7 +2162,7 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     assert.deepStrictEqual([...variants.keys()], [CANONICAL_PARSE]);
     assert.ok([...variants.values()][0].length >= 30, 'the canonical parse must be used across the workflow corpus');
     const indentedCopy = path.join('gsd-core', 'workflows', 'complete-milestone', 'detail', 'elaboration.md');
-    assert.ok([...variants.values()][0].includes(indentedCopy), 'the copy inside an indented fence must be counted');
+    assert.strictEqual([...variants.values()][0].filter((f) => f === indentedCopy).length, 2, 'the copy inside an indented fence must be counted');
   });
 
   // Linux/Windows benches may have no zsh, and a Windows `bash` can resolve to a
