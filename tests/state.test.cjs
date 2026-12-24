@@ -25284,15 +25284,38 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
   describe('HTML comments are not content', () => {
     test('as a whole bullet and inside one', () => {
       const content = doc('## Blockers', '', '- <!-- add blockers here -->', '- real <!-- a note -->', '<!--', '- hidden', '-->');
+      assert.deepStrictEqual(read(content), expected([], ['real <!-- a note -->']));
+    });
+
+    test('a comment mark inside a line is text, even with a comment further down', () => {
+      const content = doc(
+        '## Blockers', '', '- parser dies on <!-- in input', '- API is down', '',
+        '## Notes', '', '<!-- keep short -->',
+      );
+      assert.deepStrictEqual(read(content), expected([], ['parser dies on <!-- in input', 'API is down']));
+    });
+
+    test('a comment in a table cell is the cell', () => {
+      const content = doc('## Decisions Made', '', '| Phase | Decision | Rationale |', '|---|---|---|', '| 1 | A | <!-- tbd --> |');
+      assert.deepStrictEqual(read(content), expected([d('1', 'A', '<!-- tbd -->')], []));
+    });
+
+    test('a comment block starts at the beginning of a line and ends with the line that closes it', () => {
+      const content = doc('## Blockers', '', '  <!-- note', '- hidden', '- also hidden --> tail', '- real');
       assert.deepStrictEqual(read(content), expected([], ['real']));
+    });
+
+    test('a comment mark is text when a heading comes before the closing mark', () => {
+      const content = doc('## Blockers', '', '<!--', '## Concerns', '', '- real', '-->');
+      assert.deepStrictEqual(read(content).blockers, ['real -->']);
+    });
+
+    test('a NUL byte in an entry stays', () => {
+      assert.deepStrictEqual(read(doc('## Blockers', '', '- a\u0000b')), expected([], ['a\u0000b']));
     });
 
     test('a fence opened inside a comment hides the headings after it, as it does from the writers', () => {
       assert.deepStrictEqual(read(doc('<!--', '```', '-->', '', '## Blockers', '', '- real')), expected([], []));
-    });
-
-    test('a comment inside an entry leaves no padding behind', () => {
-      assert.deepStrictEqual(read(doc('## Blockers', '', '- real <!-- note --> one')), expected([], ['real  one']));
     });
 
     test('a comment marker inside a code fence opens no comment', () => {
@@ -25337,10 +25360,18 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
     }
   });
 
-  test('a placeholder bullet takes no continuation', () => {
-    for (const next of ['see #12', '  see #12']) {
-      assert.deepStrictEqual(read(doc('## Blockers', '', '- None', next)), expected([], [], true), next);
-    }
+  test('only a numbered item that starts at 1 ends a bullet', () => {
+    const content = doc('## Blockers', '', '- Vendor key expires in', '  2027. Renew it first', '- b', '2. c');
+    assert.deepStrictEqual(read(content), expected([], ['Vendor key expires in 2027. Renew it first', 'b 2. c']));
+  });
+
+  test('a placeholder bullet goes on only over an indented line', () => {
+    assert.deepStrictEqual(read(doc('## Blockers', '', '- None', 'see #12')), expected([], [], true));
+    assert.deepStrictEqual(
+      read(doc('## Blockers', '', '- Nothing', '  works on staging since Tuesday')),
+      expected([], ['Nothing works on staging since Tuesday']),
+    );
+    assert.deepStrictEqual(read(doc('## Blockers', '', '- None', '  - API is down')), expected([], ['API is down']));
   });
 
   describe('what older documents hold under subheadings stays readable', () => {
@@ -25362,6 +25393,29 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
       }
     });
 
+    test('a subheading table counts only when the section has had no table', () => {
+      const table = (a) => ['| Phase | Decision | Rationale |', '|---|---|---|', `| 1 | ${a} | B |`, ''];
+      for (const sub of ['### Quick Tasks Completed', '#### Metrics']) {
+        const content = doc('## Decisions Made', '', ...table('A'), sub, '', ...table('task'));
+        assert.deepStrictEqual(read(content), expected([d('1', 'A', 'B')], []), sub);
+      }
+    });
+
+    test('level-2 Concerns and Blockers/Concerns take their subheadings in too', () => {
+      for (const heading of ['## Concerns', '## Blockers/Concerns']) {
+        const content = doc(heading, '', '### Critical', '', '- API is down');
+        assert.deepStrictEqual(read(content), expected([], ['API is down']), heading);
+      }
+    });
+
+    test('a level-2 decisions section with entries only under subheadings raises S010', () => {
+      for (const heading of ['## Decisions', '## Decisions Made', '## Accumulated Decisions']) {
+        assert.deepStrictEqual(read(doc(heading, '', '### Phase 1', '', '- Use X')), expected([], [], true), heading);
+      }
+      const own = doc('## Decisions', '', 'None yet.', '', '### Quick Tasks Completed', '', '| A | B |', '|---|---|', '| 1 | 2 |');
+      assert.deepStrictEqual(read(own), expected([], []));
+    });
+
     test('other content under such a subheading raises no S010', () => {
       for (const heading of ['## Blockers', '## Decisions Made']) {
         const content = doc(heading, '', 'None yet.', '', '### Notes', '', 'prose', '', '| A | B |', '|---|---|', '| 1 | 2 |');
@@ -25370,7 +25424,7 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
     });
 
     test('every other heading ends at the next subheading of level 3', () => {
-      for (const heading of ['### Blockers', '## Concerns', '## Blockers/Concerns']) {
+      for (const heading of ['### Blockers', '### Concerns', '### Blockers/Concerns']) {
         assert.deepStrictEqual(read(doc(heading, '', '- a', '', '### Other', '', '- b')), expected([], ['a']), heading);
       }
     });
