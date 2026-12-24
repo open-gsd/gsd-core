@@ -310,6 +310,51 @@
       ]
     },
     {
+      "verb": "external-job.poll",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "job": "value",
+        "plan": "value"
+      },
+      "required": [
+        "job"
+      ],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "external-job.show",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "job": "value"
+      },
+      "required": [
+        "job"
+      ],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "external-job.submit",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "expected": "value",
+        "phase": "value",
+        "plan": "value",
+        "resume": "value",
+        "verify": "value"
+      },
+      "required": [
+        "expected",
+        "phase",
+        "plan",
+        "verify"
+      ],
+      "workstreamScoped": false,
+      "passthroughAfter": "--"
+    },
+    {
       "verb": "find-phase",
       "aliases": [],
       "positionals": "rest",

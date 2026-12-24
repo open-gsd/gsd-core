@@ -117,7 +117,7 @@ function findPlanningDir(start) {
   throw new ExitError(1, 'could not locate a .planning directory (walked up 10 levels)');
 }
 
-function cmdSubmit(flags) {
+function cmdSubmit(flags, cwd) {
   const plan = flags.plan;
   const phase = flags.phase;
   const sbatchCmd = flags['--'];
@@ -131,7 +131,7 @@ function cmdSubmit(flags) {
   if (!verify) throw new ExitError(1, 'submit requires --verify (the command that verifies job output)');
 
   // Resolve settings from config/env before any subprocess (env > config > default).
-  const planningDir = findPlanningDir();
+  const planningDir = findPlanningDir(cwd);
   const settings = resolveExternalJobSettings({
     cwd: path.dirname(planningDir),
     env: process.env,
@@ -172,10 +172,10 @@ function cmdSubmit(flags) {
   process.stdout.write('state: external_job_waiting (SUMMARY deferred)\n');
 }
 
-function cmdPoll(flags) {
+function cmdPoll(flags, cwd) {
   const jobId = flags.job;
   if (!jobId) throw new ExitError(1, 'poll requires --job <job_id>\n' + usage());
-  const planningDir = findPlanningDir();
+  const planningDir = findPlanningDir(cwd);
   const settings = resolveExternalJobSettings({
     cwd: path.dirname(planningDir),
     env: process.env,
@@ -236,10 +236,10 @@ function formatShowReport(manifest) {
   return lines.join('\n') + '\n';
 }
 
-function cmdShow(flags) {
+function cmdShow(flags, cwd) {
   const jobId = flags.job;
   if (!jobId) throw new ExitError(1, 'show requires --job <job_id>\n' + usage());
-  const planningDir = findPlanningDir();
+  const planningDir = findPlanningDir(cwd);
   const manifestFile = m.manifestPath(planningDir, jobId);
   if (!fs.existsSync(manifestFile)) {
     throw new ExitError(1, 'no manifest for job ' + jobId + ' at ' + manifestFile);
@@ -248,12 +248,13 @@ function cmdShow(flags) {
   process.stdout.write(formatShowReport(manifest));
 }
 
-function main() {
-  const [, , sub, ...rest] = process.argv;
+// `gsd-tools external-job` calls this with its own argv and project directory (#7282).
+function main(argv = process.argv.slice(2), cwd = process.cwd()) {
+  const [sub, ...rest] = argv;
   const flags = parseFlags(rest);
-  if (sub === 'submit') cmdSubmit(flags);
-  else if (sub === 'poll') cmdPoll(flags);
-  else if (sub === 'show') cmdShow(flags);
+  if (sub === 'submit') cmdSubmit(flags, cwd);
+  else if (sub === 'poll') cmdPoll(flags, cwd);
+  else if (sub === 'show') cmdShow(flags, cwd);
   else throw new ExitError(1, usage());
   return 0;
 }
@@ -263,6 +264,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  main,
   parseFlags,
   findPlanningDir,
   resolveExternalJobSettings,
