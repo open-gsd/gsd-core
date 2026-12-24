@@ -3317,8 +3317,8 @@ describe('#7130 a planned phase is not reported as executing', () => {
     assert.strictEqual(field('completed_plans'), '0');
   });
 
-  test('re-planning a phase at plan `2/3` records In progress', () => {
-    write('STATE.md', stateDoc('planned', 'Ready to execute\n**Total Plans in Phase:** 3')
+  test('re-planning a begun phase at plan `2/3` turns a bare Ready into In progress', () => {
+    write('STATE.md', stateDoc('planned', 'Ready\n**Total Plans in Phase:** 3')
       .replace('— PLANNING\nPlan: Not started', '— EXECUTING\nPlan: 2/3'));
     planBeta();
     assert.match(state(), /^Status: In progress$/m);
