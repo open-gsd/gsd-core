@@ -453,16 +453,29 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
   });
 });
 
-describe('phase dispatch contract static check: ref.skill argument hints', () => {
-  const { scanSkillHints } = require('../scripts/static-checks/phase-dispatch-contract.cjs');
+describe('phase dispatch contract static check', () => {
+  const contract = require('../scripts/static-checks/phase-dispatch-contract.cjs');
   const command = (hint) => `---\nargument-hint: "${hint}"\n---\n`;
 
-  test('a ref.skill command whose argument-hint names no phase is a finding', (t) => {
+  // A dropped code, a changed token check, a hint without the phase and a lost step pointer.
+  test('each scan reports its seeded violation', (t) => {
     const root = fixture(t, {
+      'gsd-core/references/loop-hook-dispatch.md': 'in-context against `^x$`\n| Envelope | a | b |\n| --- | --- | --- |\n| `AMBIGUOUS` | a | b |\n',
+      'gsd-core/workflows/plan-phase.md': '## 12.5\n',
       'capabilities/x/capability.json': JSON.stringify({ steps: [{ ref: { skill: 'good' } }, { ref: { skill: 'bad' } }] }),
       'commands/gsd/good.md': command('[phase]'),
       'commands/gsd/bad.md': command('[CONTEXT.md]'),
     });
-    assert.deepStrictEqual(codes(scanSkillHints(root)), [['commands/gsd/bad.md', 'hint']]);
+    assert.deepStrictEqual(codes(contract.run({ root })), [
+      ['gsd-core/references/loop-hook-dispatch.md', 'table'],
+      ['gsd-core/references/loop-hook-dispatch.md', 'token'],
+      ['commands/gsd/bad.md', 'hint'],
+      ['gsd-core/workflows/plan-phase.md', 'bounce'],
+    ]);
+  });
+
+  test('a capability set with no ref.skill step is a finding', (t) => {
+    const root = fixture(t, { 'capabilities/x/capability.json': '{}' });
+    assert.deepStrictEqual(codes(contract.scanSkillHints(root)), [['capabilities', 'hint']]);
   });
 });

@@ -80,6 +80,10 @@ const probeArgv = (phase) => ['phase', 'probe', ...(phase ? ['--phase', phase] :
 // The host keeps its own phase for a drop that comes from project state, not from the caller's input.
 const HOST_PHASE_DROPS = ['UNRESOLVED', 'ARCHIVED', 'AMBIGUOUS', 'CONFIG_FAULT'];
 const NO_PHASE_DROPS = ['ESCAPES_ROOT', 'DIR_MISMATCH', 'PHASE_DIR_ALONE', 'INVALID_TOKEN'];
+test('[phaseDrop] every PHASE_DROP code has a HANDLERS row', () => {
+  const { PHASE_DROP } = require('../gsd-core/bin/lib/loop-resolver.cjs');
+  assert.deepStrictEqual([...HOST_PHASE_DROPS, ...NO_PHASE_DROPS].sort(), Object.keys(PHASE_DROP).sort());
+});
 // [name, envelope, host PHASE_NUMBER, phase the handler gets]
 const HANDLERS = [
   ...HOST_PHASE_DROPS.map((code) => [`${code} gives the host phase`, { phaseDrop: code }, '07', '07']),

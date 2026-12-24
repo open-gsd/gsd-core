@@ -7,6 +7,8 @@
  *   2. token  — its in-context token check equals PHASE_TOKEN_RE.
  *   3. hints  — every first-party ref.skill step's command takes a phase (the dispatch passes one).
  *   4. bounce — plan-phase.md step 12.5 names its step file.
+ * Not generated: the table and token sentence are prose the agent reads, with templates and
+ * reasons no resolver export holds.
  */
 
 const fs = require('node:fs');
@@ -58,6 +60,7 @@ function scanSkillHints(root) {
   const skills = new Set(fs.readdirSync(caps, { withFileTypes: true }).filter((e) => e.isDirectory())
     .flatMap((e) => JSON.parse(read(root, `capabilities/${e.name}/capability.json`)).steps || [])
     .map((step) => step.ref.skill).filter(Boolean));
+  if (skills.size === 0) return [finding('capabilities', 'hint', 'no ref.skill step found: the hint scan checked nothing')];
   return [...skills].map((skill) => `commands/gsd/${skill}.md`)
     .filter((rel) => !/\bphase\b/.test(String(extractFrontmatter(read(root, rel))['argument-hint'])))
     .map((rel) => finding(rel, 'hint', 'a ref.skill step is dispatched with the phase, but argument-hint names no phase'));
