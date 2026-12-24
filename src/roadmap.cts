@@ -1357,8 +1357,8 @@ function phaseStatusHeader(text: string): number {
  * - No example names a phase table column: the slice is treated as one without a fence. The writers start at the
  *   Plans header, else at the start of the slice; the reader takes the Plans table, else `status` of phaseTableStarts.
  * - Else the first header line outside HTML comments names the table: of the first shape (a Plans column), else of
- *   phaseStatusHeader; null: no such line. It counts by its cells alone. A header that stands in a code fence or has
- *   no delimiter row is `readOnly`: nothing is written and the record is unknown. Else the table is written to its
+ *   phaseStatusHeader; null: no such line. It counts by its cells alone. A header that stands in a closed code fence
+ *   (`hiddenLineStarts`) or has no delimiter row is `readOnly`: nothing is written and the record is unknown. Else the table is written to its
  *   last row. `around` says what surrounds it: for the first shape `text` from its header on, as without an example;
  *   for the other the whole `text`.
  */
@@ -1376,9 +1376,7 @@ function phaseTableFor(slice: string): { text: string; restore: (edited: string)
   const { plans } = phaseTableStarts(shown);
   const from = plans !== -1 ? plans : phaseStatusHeader(shown);
   if (from === -1) return null;
-  const line = text.slice(0, from).split('\n').length - 1;
-  const fenced = scanFencedBlocks(text.split('\n'))
-    .some(({ openLineIdx, closeLineIdx }) => line >= openLineIdx && (closeLineIdx === -1 || line <= closeLineIdx));
+  const fenced = hiddenLineStarts(text).has(from);
   const readOnly = fenced || !hasDelimiterRow(shown, from);
   const around = readOnly ? undefined : plans !== -1 ? text.slice(from) : text;
   return { text, restore, header: from, from, to: tableEnd(shown, from), around, readOnly };
