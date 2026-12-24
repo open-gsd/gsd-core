@@ -73,6 +73,7 @@ Before returning PLANNING COMPLETE:
 Task(
   prompt=filled_template,
   subagent_type="gsd-planner",
+  model="{planner_model}",  # omit when "inherit" or empty
   description="Plan Phase {phase}"
 )
 ```
@@ -82,6 +83,7 @@ Task(
 Task(
   prompt=filled_template,  # with mode: gap_closure
   subagent_type="gsd-planner",
+  model="{planner_model}",  # omit when "inherit" or empty
   description="Plan gaps for Phase {phase}"
 )
 ```
