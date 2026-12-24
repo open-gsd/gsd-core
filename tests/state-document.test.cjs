@@ -3586,7 +3586,7 @@ describe('STATE.md entry readers, in process (#7457)', () => {
         D(d('1', 'a', 'r'), d('1', 'b', 'r')),
       ],
       [
-        'a deeper subheading of Decisions Made stays in the section',
+        'Decisions Made: the first table of a section wins, a later one below a deeper subheading is skipped',
         ['## Decisions Made', ...tableOf('a'), '#### Sub', ...tableOf('b')],
         D(d('1', 'a', 'r')),
       ],
@@ -3620,7 +3620,9 @@ describe('STATE.md entry readers, in process (#7457)', () => {
       one('a label that never closes', '[Phase 1:', d('', '[Phase 1:')),
       one('a dash without space before it', 'a— b', d('', 'a— b')),
       one('a dash without space after it', 'a —b', d('', 'a —b')),
-      one('a dash at the end', 'a —', d('', 'a')),
+      one('a dash at the end', 'a —', d('', 'a —')),
+      one('a dash with only spaces after it', 'a —   ', d('', 'a —')),
+      one('a dash right after the label', '[Phase 1]: — why', d('1', '— why')),
       one('a colon first', ': a', d('', ': a')),
       one('a colon after a first word', 'db: locked', d('', 'db: locked')),
     ]);
@@ -3690,31 +3692,34 @@ describe('STATE.md entry readers, in process (#7457)', () => {
     ]);
   });
 
-  test('property: entries come back in order, whatever prose and fences stand around them, LF or CRLF', () => {
+  test('property: entries come back in order, whatever prose and fences stand around and between them, LF or CRLF', () => {
     const word = fcShared.stringMatching(/^[a-z]{1,8}$/).map((w) => `w${w}`);
     const words = fcShared.array(word, { minLength: 1, maxLength: 4 }).map((w) => w.join(' '));
     const decision = fcShared.record({
-      phase: fcShared.stringMatching(/^[1-9][0-9]?$/),
+      // An empty phase is a decision written without a label.
+      phase: fcShared.option(fcShared.stringMatching(/^[1-9][0-9]?$/), { nil: '' }),
       summary: words,
       rationale: fcShared.option(words, { nil: '' }),
     }).map((x) => ({ ...x }));
-    const around = fcShared.array(
-      fcShared.constantFrom('', 'Some prose.', '```\n- fenced\n```', '~~~\n## Blockers\n- fenced\n~~~', '<!--\n- hidden\n-->'),
-      { maxLength: 4 },
-    );
+    const noise = fcShared.constantFrom('', 'Some prose.', '```\n- fenced\n```', '~~~\n## Blockers\n- fenced\n~~~', '<!--\n- hidden\n-->');
+    const around = fcShared.array(noise, { maxLength: 4 });
+    // What stands before each entry but the first: unindented, after a blank line, so never part of an entry.
+    const between = fcShared.array(noise, { minLength: 5, maxLength: 5 });
+    const apart = (entryLines, gaps) => entryLines.flatMap((line, i) => (i === 0 ? [line] : ['', gaps[i], '', line]));
     fcShared.assert(
       fcShared.property(
         fcShared.array(decision, { maxLength: 5 }),
         fcShared.array(words, { maxLength: 5 }),
         around,
         around,
-        (decisions, blockers, before, after) => {
+        between,
+        (decisions, blockers, before, after, gaps) => {
           const body = [
             '## Notes', '- not an entry', ...before,
             '## Decisions', '',
-            ...decisions.map((x) => `- [Phase ${x.phase}]: ${x.summary}${x.rationale && ` — ${x.rationale}`}`),
+            ...apart(decisions.map((x) => `- ${x.phase && `[Phase ${x.phase}]: `}${x.summary}${x.rationale && ` — ${x.rationale}`}`), gaps),
             '## Blockers', '',
-            ...blockers.map((x) => `- ${x}`),
+            ...apart(blockers.map((x) => `- ${x}`), gaps),
             '', '## Later', ...after, '- not an entry',
           ].join('\n');
           for (const text of [body, body.replace(/\n/g, '\r\n')]) {

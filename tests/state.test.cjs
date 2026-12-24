@@ -25012,6 +25012,14 @@ describe('#7457 snapshot and validate read the shipped STATE.md', () => {
     assert.strictEqual(findWarning(validate(), 'S010'), undefined);
   });
 
+  test('a summary that ends in a dash comes back whole from add-decision', () => {
+    seed(readShippedStateTemplateBody([]));
+    ok(['state', 'add-decision', '--phase', '3', '--summary', 'a —']);
+    ok(['state', 'add-decision', '--phase', '4', '--summary', 'b —   ']);
+
+    assert.deepStrictEqual(snapshot().decisions, [d('3', 'a —'), d('4', 'b —')]);
+  });
+
   test('the untouched template has no entries and no S010', () => {
     const template = readShippedStateTemplateBody([]);
     for (const heading of ['### Decisions', '### Blockers/Concerns']) {
