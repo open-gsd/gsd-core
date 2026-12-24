@@ -2817,7 +2817,7 @@ function phaseWorkHasBegun(body: string, phase: string | number): boolean {
   const token = normalizeStateStatus(status, null);
   if (token === 'executing' || token === 'verifying') return true;
   const plan = stateExtractField(section, 'Plan') ?? stateExtractField(section, 'Current Plan') ?? '';
-  return /—\s*EXECUTING\b/i.test(line) && (readPlanValue(plan)?.n ?? 0) > 1;
+  return /—\s*EXECUTING\b/i.test(line) && parseInt(plan, 10) > 1;
 }
 
 /**
