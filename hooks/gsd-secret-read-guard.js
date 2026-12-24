@@ -1141,9 +1141,9 @@ function backtickBody(text, inDq) {
   return inDq ? text.replace(/\\([\\`$"])/g, '$1') : text.replace(/\\([\\`$])/g, '$1');
 }
 
-// Queues a backtick span's body for scanning, and once more as the shells run it when that is another text: they drop its
-// line continuations before the backslashes (#7444: `\\<newline>` or `\\\<newline>` before a `\\$(`). The first text
-// stays, for zsh runs some reads only it shows.
+// Queues a backtick span's body for scanning. The shells drop its line continuations before they strip the backslashes, so
+// where that order gives another text (#7444: a `\\\<newline>` before `\\$(`), that text is queued too. The first one
+// stays: zsh runs some reads that only it shows.
 function pushBacktickBody(nested, raw, inDq) {
   const body = backtickBody(raw, inDq);
   nested.push(body);
@@ -2837,7 +2837,7 @@ function collectSubstitutions(body, nested, reading) {
       pushBacktickBody(nested, raw);
       // dash reads the span as inside double quotes (`\"` loses its backslash), bash and zsh do not: both texts are scanned,
       // so a read hidden behind `\"` is seen under any shell (#6433)
-      if (raw.includes('\\"')) pushBacktickBody(nested, raw, true);
+      if (backtickBody(raw, true) !== backtickBody(raw)) pushBacktickBody(nested, raw, true);
       i = e + 1;
       continue;
     }
@@ -3838,7 +3838,7 @@ function tokenize(str, reading) {
       pushBacktickBody(nested, raw);
       // The plain reading ends a double-quoted word at a quote nested in a `${…}`, so a backtick the shell reads inside
       // double quotes lands here: its `\"` loses the backslash there, so both texts are scanned (#6433).
-      if (raw.includes('\\"')) pushBacktickBody(nested, raw, true);
+      if (backtickBody(raw, true) !== backtickBody(raw)) pushBacktickBody(nested, raw, true);
       if (expectTag && heredocTagsAsWords) buf += str.slice(i, e + 1); // #5513: the tag is taken literally
       i = e + 1;
       continue;
