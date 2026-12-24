@@ -111,11 +111,13 @@ function isRenderContextSweepLine(sign, body, addedBodies, removedBodies) {
 // it instead of holding its own copies. That is a shared constant, not quick-batch phase work. Carved out as the exact
 // lines on that one file; any OTHER line of it still counts as quick-batch work.
 const QUICK_ID_OWNER_REMOVED_6533 = new Set([
+  '// ─── Quick-id grammar (replicated from cmdInitQuick, unchanged) ───────────────',
   'const QUICK_ID_RE = /^\\d{6}-[0-9a-z]{3}$/;',
   'const m = /^(\\d{6}-[0-9a-z]{3})(?:-|$)/.exec(name);',
   'if (m) usedIds.add(m[1]);',
 ]);
 const QUICK_ID_OWNER_ADDED_6533 = new Set([
+  '// ─── Quick-id grammar (QUICK_ID_RE is owned by planning-workspace) ────────────',
   'const { QUICK_ID_RE } = planningWorkspace;',
   'const QUICK_ID_LENGTH = 10;',
   'const id = name.slice(0, QUICK_ID_LENGTH);',
