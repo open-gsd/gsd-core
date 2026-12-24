@@ -33,8 +33,11 @@ interface RouteExternalJobCommandOptions {
 function routeExternalJobCommand({ args, cwd, error }: RouteExternalJobCommandOptions): void {
   const run = (sub: string) => (): void => {
     const flags = parseNamedArgsOrExit(args, specFor(`external-job.${sub}`), error);
-    // The spec cannot require tokens after `--`, so the missing scheduler command is refused here.
-    if (sub === 'submit' && (flags['--'] as string[]).length === 0) error('submit requires an sbatch command after --', ERROR_REASON.USAGE);
+    // The spec cannot require tokens after `--` or a non-empty list, so both are refused here.
+    if (sub === 'submit') {
+      if ((flags['--'] as string[]).length === 0) error('submit requires an sbatch command after --', ERROR_REASON.USAGE);
+      if (!/[^,\s]/.test(flags.expected as string)) error('submit requires --expected (comma-separated artifact paths)', ERROR_REASON.USAGE);
+    }
     // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7282: loaded only for a known subcommand
     const adapter = require('../../../scripts/slurm-adapter.cjs') as SlurmAdapter;
     try {
