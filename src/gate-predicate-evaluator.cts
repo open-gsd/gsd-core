@@ -29,6 +29,7 @@
 import path from 'node:path';
 import { capCodeUnits } from './code-unit-cap.cjs';
 import { firstUnprovenMarker } from './token-scanner.cjs';
+import { escapeRegex } from './pattern.cjs';
 
 // ─── Public constants ─────────────────────────────────────────────────────────
 
@@ -45,7 +46,8 @@ const COMMAND_MAX_LENGTH = 4096;
 const EVALUATOR_KINDS = Object.freeze(['command-exit-zero', 'artifact-frontmatter-equals']);
 
 /** The names of the three phase-context environment values: the placeholders a gate command may expand. */
-const PHASE_ENV_NAMES = Object.freeze(['GSD_GATE_PHASE_NUMBER', 'GSD_GATE_PHASE_DIR', 'GSD_GATE_PHASE_REQ_IDS']);
+const PHASE_ENV_KEYS = Object.freeze({ GSD_GATE_PHASE_NUMBER: 'phaseNumber', GSD_GATE_PHASE_DIR: 'phaseDir', GSD_GATE_PHASE_REQ_IDS: 'phaseReqIds' } as const);
+const PHASE_ENV_NAMES = Object.freeze(Object.keys(PHASE_ENV_KEYS));
 
 /** `reason` of a thrown phase-value refusal. */
 const PHASE_REFUSAL_REASON = Object.freeze({ UNPROVABLE_PLACEHOLDER: 'unprovable-placeholder', OPTION_LIKE_VALUE: 'option-like-phase-value' });
@@ -162,14 +164,10 @@ function evaluateCommandExitZero(
   // Only the capability-authored command is shell code. Context reaches the child
   // as environment data; even shell metacharacters in a value cannot rewrite it.
   assertEveryPlaceholderDoubleQuoted(command);
-  const env = {
-    GSD_GATE_PHASE_NUMBER: ctx.phaseNumber ?? '',
-    GSD_GATE_PHASE_DIR: ctx.phaseDir ?? '',
-    GSD_GATE_PHASE_REQ_IDS: ctx.phaseReqIds ?? '',
-  };
+  const env = Object.fromEntries(Object.entries(PHASE_ENV_KEYS).map(([name, key]) => [name, ctx[key] ?? '']));
   // Quoted, a value is one word, but a leading "-" makes the command read it as an option (`find "-delete"`).
   for (const [name, value] of Object.entries(env)) {
-    if (value.startsWith('-') && new RegExp(`\\$\\{?${name}\\b`).test(command)) {
+    if (value.startsWith('-') && new RegExp(`\\$\\{?${escapeRegex(name)}\\b`).test(command)) {
       throw Object.assign(new Error(`$${name} starts with "-", so the gate command would read it as an option`), { reason: PHASE_REFUSAL_REASON.OPTION_LIKE_VALUE, placeholder: name });
     }
   }
