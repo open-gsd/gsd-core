@@ -1770,11 +1770,12 @@ const TIME_FOLLOWS = new Set([
 const PLAIN_RESERVED = new Set(['!', 'if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'do', 'done', 'for', 'select', 'function', 'coproc']);
 
 // Deciding whether `((` opens an arithmetic command reads ahead over text the
-// scan then reads again. This caps the total, and no read-ahead starts inside
-// another, so neither a run of `((` nor a nest of them can make one command
-// quadratic; where it does not read ahead, `((` is read as two subshells.
-// scanByGrammar refills it before each scan, so no scan reads `((` with
-// what an earlier one left: one hook run makes several.
+// scan then reads again. This limits how much is read ahead, and no read-ahead
+// starts inside another; where it does not read ahead, `((` is read as two subshells.
+// It does not cap a command's total: scanByGrammar refills it before each of its
+// scans, and scanEachWay and findDebuggerCliSpawn set it back after each reading a
+// `${…}` word called for (probeBudgetLent). The reader budget caps the total: the
+// read-ahead's steps are charged to it like any other (spanStep).
 let probeBudget = MAX_COMMAND_LENGTH;
 
 // Iterations of the span readers' loops, summed over the process: the work
@@ -7306,7 +7307,8 @@ function readingTrigger(command) {
   return paramWordNeedsReading(joined) || (joined !== command && /\$(?:\\\n)+\{/.test(command)) ? 'word' : null;
 }
 
-// #6115: restores probeBudget after readings triggered for this path.
+// #6115: the probeBudget the caller sets back after each reading a `${…}` word called for, or null where the
+// readings share what is left of it, as they did before #6115.
 function probeBudgetLent(trigger) {
   return trigger === 'word' ? probeBudget : null;
 }
