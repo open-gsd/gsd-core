@@ -7344,7 +7344,7 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
               'S006',
               SEVERITY.WARNING,
               `Status drift: STATE.md says "${status}" but the phase's verification reads ${VERIFICATION_STATUS.SKIPPED} (workflow.verifier: false) — phase may be complete`,
-              'Run state complete-phase (or otherwise advance STATE.md status past "executing")',
+              `Run state complete-phase (or otherwise advance STATE.md status past "${status}")`,
             ));
           } else if (verificationFiles.length === 0) {
             // S007 stays WARNING (not INFO): closely related to S006 (both
