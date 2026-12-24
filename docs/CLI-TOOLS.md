@@ -932,6 +932,18 @@ node gsd-tools.cjs capability set code-review --gate workflow.code_review=false
 
 ---
 
+## External job commands
+
+```bash
+node gsd-tools.cjs external-job submit --plan <id> --phase <n> --expected <p1,p2> --verify <cmd> [--resume <cmd>] -- sbatch --parsable ...
+node gsd-tools.cjs external-job poll --job <job_id>
+node gsd-tools.cjs external-job show --job <job_id>
+```
+
+`external-job` runs the scheduler adapter of the `external-job` capability. See [Run long compute as an async external job](how-to/async-external-jobs.md) and [Long-running operations](reference/long-running-operations.md).
+
+---
+
 ## Teams Status
 
 ### `query teams-status`

@@ -4395,6 +4395,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
+  // #7282: installed projects reach the scheduler adapter here, not by a project-relative path.
+  function routeExternalJob({ args, cwd, error }) {
+    const sub = args[1];
+    if (sub !== 'submit' && sub !== 'poll' && sub !== 'show') {
+      error('Usage: external-job <submit|poll|show> ...', sub === undefined ? ERROR_REASON.USAGE : ERROR_REASON.SDK_UNKNOWN_COMMAND);
+      return;
+    }
+    parseNamedArgsOrExit(args, specFor(`external-job.${sub}`), error);
+    require('../../scripts/slurm-adapter.cjs').main(args.slice(1), cwd);
+  }
+
   function routeWindows({ args, cwd, raw, error, ctx }) {
     // windows status | append | waive | fixed  (issue #1950)
     // All subcommands emit JSON; `--raw` is accepted for forward-compat with
@@ -5669,6 +5680,7 @@ const HOST_COMMAND_ROUTERS = {
     'user-story': routeUserStory,
     'drift-guard': routeDriftGuard,
     'windows': routeWindows,
+    'external-job': routeExternalJob,
     'skills-root': routeSkillsRoot,
 };
 
@@ -6003,7 +6015,7 @@ const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <fiel
   'The config-ensure-section, config-set-model-profile and migrate-config commands reject --pick and --default.\n' +
   'Commands: agent, agent-skills, assumption-delta, audit-open, audit-uat, check, check-commit, commit, commit-docs-guard, commit-to-subrepo, pr-subrepo, project-context, ' +
   'config-ensure-section, config-get, config-new-project, config-path, config-set, migrate-config, normalize-test-command, resolve-package-manager, ' +
-  'context-predicates, current-timestamp, detect-custom-files, docs-init, drift-guard, effort, extract-messages, find-phase, ' +
+  'context-predicates, current-timestamp, detect-custom-files, docs-init, drift-guard, effort, external-job, extract-messages, find-phase, ' +
   'from-gsd2, frontmatter, gap-analysis, generate-claude-md, generate-claude-profile, ' +
   'generate-dev-preferences, generate-slug, graphify, history-digest, ingest-docs, init, intel, lane-evidence-clear, lane-evidence-persist, lane-evidence-read, ' +
   'capability, classify-confidence, git, learnings, list-seeds, list-todos, loop, milestone, package-legitimacy, phase, phase-plan-index, phases, planning, profile-questionnaire, ' +

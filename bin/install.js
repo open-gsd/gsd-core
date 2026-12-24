@@ -475,6 +475,9 @@ const GSD_CHANGESET_FILES = [
   'github-release-notes.cjs', 'lint.cjs', 'new.cjs',
   'README.md', // documentation only — not user-authored
 ];
+// Top-level scripts/ files that gsd-tools requires: the capability generators (#1920)
+// and the external-job scheduler adapter (#7282).
+const GSD_SCRIPTS_TOP_FILES = ['gen-capability-registry.cjs', 'gen-loop-host-contract.cjs', 'slurm-adapter.cjs'];
 const GSD_SCRIPTS_LIB_FILES = ['cli-exit.cjs', 'allowlist-ratchet.cjs', 'drift-scan.cjs', 'alias-drift-families.cjs', 'exit-code-registry.cjs', 'ndjson-reporter.cjs', 'ci-job-timing.cjs', 'shellcheck-fetch.cjs', 'npm-version-check-diagnosis.cjs', 'platform-conformance-tier.generated.cjs', 'suite-detection.cjs', 'macos-conformance-tier.generated.cjs', 'vendor-bundle.cjs', 'registration-ledger-preload.cjs'];
 
 // #4544 — the Codex hook payload the install stages into <targetDir>/hooks/.
@@ -10093,7 +10096,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
   try { fs.unlinkSync(fixSlashUninstallPath); } catch (_) { /* best-effort */ }
 
   // Remove the capability registry generator scripts (#1920) — before the scripts/ rmdir
-  for (const gen of ['gen-capability-registry.cjs', 'gen-loop-host-contract.cjs']) {
+  for (const gen of GSD_SCRIPTS_TOP_FILES) {
     try { fs.unlinkSync(path.join(targetDir, 'scripts', gen)); } catch (_) { /* best-effort */ }
   }
 
@@ -11196,7 +11199,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
 
   // Track the capability registry generator scripts (#1920) — top-level scripts/ files
   // not covered by the changeset/lib loops.
-  for (const gen of ['gen-capability-registry.cjs', 'gen-loop-host-contract.cjs']) {
+  for (const gen of GSD_SCRIPTS_TOP_FILES) {
     const genInstallPath = path.join(configDir, 'scripts', gen);
     if (fs.existsSync(genInstallPath)) {
       manifest.files['scripts/' + gen] = fileHash(genInstallPath);
@@ -12502,7 +12505,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // gsd-core/CHANGELOG.md is sourced from the repo root (not src/gsd-core)
     // and gsd-core/.gsd-runtime is generated at install time — neither appears
     // in the directory walks, so record them explicitly.
-    for (const standalone of ['gsd-core/CHANGELOG.md', 'gsd-core/.gsd-runtime', 'scripts/fix-slash-commands.cjs', 'scripts/gen-capability-registry.cjs', 'scripts/gen-loop-host-contract.cjs']) {
+    for (const standalone of ['gsd-core/CHANGELOG.md', 'gsd-core/.gsd-runtime', 'scripts/fix-slash-commands.cjs', ...GSD_SCRIPTS_TOP_FILES.map((file) => `scripts/${file}`)]) {
       if (codexPreInstallManagedFiles.has(standalone)) continue;
       const resolved = resolveInstallRelativePath(targetDir, standalone);
       if (!resolved) continue;
@@ -13730,7 +13733,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   {
     const capGenDestDir = path.join(targetDir, 'scripts');
     fs.mkdirSync(capGenDestDir, { recursive: true });
-    for (const gen of ['gen-capability-registry.cjs', 'gen-loop-host-contract.cjs']) {
+    for (const gen of GSD_SCRIPTS_TOP_FILES) {
       const genSrc = path.join(src, 'scripts', gen);
       const genDest = path.join(capGenDestDir, gen);
       if (!fs.existsSync(genSrc)) {

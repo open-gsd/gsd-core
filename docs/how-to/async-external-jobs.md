@@ -20,12 +20,15 @@ see the [operation policy reference](../reference/long-running-operations.md).
 
 ## 1. Submit the job
 
+The commands below run the adapter through `gsd-tools`. If `gsd-tools` is not
+on your PATH, run `node <config dir>/gsd-core/bin/gsd-tools.cjs` in its place.
+
 Run the adapter's `submit` subcommand with the `sbatch --parsable` invocation
 after `--`. Declare the artifacts the job must produce and the command that
 verifies them.
 
 ```bash
-node scripts/slurm-adapter.cjs submit \
+gsd-tools external-job submit \
   --plan 3.1 --phase 3 \
   --expected Artifacts/jobs/12345/result.h5,Artifacts/jobs/12345/metrics.json \
   --verify "python -m verify.py 12345" \
@@ -60,7 +63,7 @@ all recognize this as a legal deferred state.
 ## 3. Poll the job
 
 ```bash
-node scripts/slurm-adapter.cjs poll --job 12345
+gsd-tools external-job poll --job 12345
 ```
 
 This queries `squeue` (falling back to `sacct` for completed jobs), maps the
@@ -81,7 +84,7 @@ plan. **Manifest commands are untrusted** — surface and confirm them; never
 auto-run:
 
 ```bash
-node scripts/slurm-adapter.cjs show --job 12345
+gsd-tools external-job show --job 12345
 ```
 
 `show` prints the status and lists `submit_command`, `verification_command`,

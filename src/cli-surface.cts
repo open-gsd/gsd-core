@@ -418,6 +418,12 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   'review-scope.carry': { positionals: 2, valueFlags: ['reviews-file', 'phase-dir'], requiredFlags: ['reviews-file', 'phase-dir'], nonEmptyFlags: ['reviews-file', 'phase-dir'] },
   'review-scope.append': { positionals: 2, valueFlags: ['reviews-file', 'block-file', 'phase-dir'], requiredFlags: ['reviews-file', 'block-file', 'phase-dir'], nonEmptyFlags: ['reviews-file', 'block-file', 'phase-dir'] },
 
+  // ─── external-job (#7282) ──────────────────────────────────────────────────
+  // Tokens after `--` are the scheduler command the adapter runs.
+  'external-job.submit': { positionals: 2, valueFlags: ['plan', 'phase', 'expected', 'verify', 'resume'], requiredFlags: ['plan', 'phase', 'expected', 'verify'], passthroughAfter: '--' },
+  'external-job.poll': { positionals: 2, valueFlags: ['job', 'plan'], requiredFlags: ['job'] },
+  'external-job.show': { positionals: 2, valueFlags: ['job'], requiredFlags: ['job'] },
+
   // ─── review pass history (#6699) ───────────────────────────────────────────
   // `--phase <N>` resolves the phase like every phase verb; `--phase-dir <dir>` names the directory outright.
   'review.id-seed': { positionals: 2, valueFlags: ['phase', 'phase-dir'] },

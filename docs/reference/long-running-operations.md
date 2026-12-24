@@ -129,4 +129,4 @@ to the registry default rather than producing `NaN` (no guessing).
 - **Contract:** [`planning-artifacts.md`](./planning-artifacts.md) — the manifest stability contract.
 - **Capability manifest:** [`../../capabilities/external-job/capability.json`](../../capabilities/external-job/capability.json).
 - **Pure module:** `src/external-job.cts` → `gsd-core/bin/lib/external-job.cjs`.
-- **Operator CLI:** `scripts/slurm-adapter.cjs`.
+- **Operator CLI:** `gsd-tools external-job <submit|poll|show>` (runs `scripts/slurm-adapter.cjs`).

@@ -112,3 +112,38 @@ describe('delivery to the executor prompt (#7143): runs the shipped line and the
     assert.equal(r.stdout, 'EXECUTOR_CONTRIBUTIONS=\n');
   });
 });
+
+// #7282: the command inside the delivered guidance must run from a consumer project.
+describe('the external-job guidance command (#7282): runs the fragment line under real bash', { skip: process.platform === 'win32' ? 'POSIX sbatch stub' : skipUnless('bash', 'node') }, () => {
+  const fence = fs.readFileSync(path.join(__dirname, '..', 'capabilities', 'external-job', 'fragments', 'execute-wave-pre.md'), 'utf8')
+    .split('```bash')[1].split('```')[0];
+  const project = (t) => {
+    const cwd = tmpDir(t, 'ext-job-cmd-');
+    fs.mkdirSync(path.join(cwd, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, 'sbatch'), '#!/bin/sh\necho 4242\n', { mode: 0o755 });
+    return cwd;
+  };
+  const run = (cwd, command) => requireExited(runHook('-c', [
+    `gsd_run() { "${process.execPath}" "${TOOLS_PATH}" "$@"; }\nPATH="$PWD:$PATH"\n${command}`,
+  ], { interpreter: 'bash', cwd, env: isolatedEnv({ home: cwd }) }), 'external-job command');
+
+  test('submits and writes the manifest', (t) => {
+    const cwd = project(t);
+    const command = fence.replaceAll('<plan_id>', '3.1').replaceAll('<phase>', '3')
+      .replaceAll('<artifact_path>', 'out.h5').replaceAll('<verification_command>', 'test -s out.h5');
+    const r = run(cwd, command);
+    assert.equal(r.exitCode, 0, r.stderr);
+    const manifest = JSON.parse(fs.readFileSync(path.join(cwd, '.planning', 'async-jobs', '4242.json'), 'utf8'));
+    assert.deepEqual(manifest.expected_artifacts, ['out.h5']);
+    assert.equal(manifest.verification_command, 'test -s out.h5');
+    assert.ok(manifest.submit_command.endsWith('--output=Artifacts/jobs/%j/out.log ./run.sh'), manifest.submit_command);
+  });
+
+  test('refuses an unknown subcommand and a submit with a missing part', (t) => {
+    const cwd = project(t);
+    for (const args of ['bogus', 'submit --plan 3.1 --phase 3', 'submit --plan 3.1 --phase 3 --verify true -- sbatch', 'submit --plan 3.1 --phase 3 --expected a -- sbatch', 'poll', 'show']) {
+      assert.equal(run(cwd, `gsd_run external-job ${args}`).exitCode, 1, args);
+    }
+    assert.equal(fs.existsSync(path.join(cwd, '.planning', 'async-jobs')), false);
+  });
+});
