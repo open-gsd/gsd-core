@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
-const { sliceCurrentPositionSection } = require('../gsd-core/bin/lib/state-transition.cjs');
+const { sliceCurrentPositionSection, transitionCore } = require('../gsd-core/bin/lib/state-transition.cjs');
 const { stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
@@ -210,29 +210,32 @@ describe('state prune (#1970)', () => {
 
     test('#7325: prunes the rows state record-metric writes by the same cutoff', () => {
       writeStateMd(tmpDir, perPlanState(['| Phase 1 P01 | 5min | 2 tasks | 3 files |']));
-      for (const [phase, plan] of [['06', '02'], ['6.1', '1'], ['7', '01'], ['9', '01']]) {
+      // Phase 9, keep-recent 3: the cutoff is 6.
+      const archived = [['5', '01'], ['06', '02'], ['6A', '01'], ['6.1', '1'], ['06-02', '02'], ['06-api', '03']];
+      const kept = [['7', '01'], ['07-01', '01'], ['9', '01']];
+      for (const [phase, plan] of [...archived, ...kept]) {
         const recorded = runGsdTools(['state', 'record-metric', '--phase', phase, '--plan', plan, '--duration', '5min'], tmpDir);
         assert.ok(recorded.success, `Command failed: ${recorded.error}`);
       }
 
-      // Phase 9, keep-recent 3: the cutoff is 6.
+      const before = readStateMd(tmpDir);
       const dryRun = runGsdTools('state prune --keep-recent 3 --dry-run', tmpDir);
       assert.ok(dryRun.success, `Command failed: ${dryRun.error}`);
-      assert.deepStrictEqual(JSON.parse(dryRun.output).sections, [{ section: 'Performance Metrics', entries_would_archive: 3 }]);
-      assert.ok(readStateMd(tmpDir).includes('| Phase 1 P01 |'), 'a dry run changes nothing');
+      assert.deepStrictEqual(JSON.parse(dryRun.output).sections, [{ section: 'Performance Metrics', entries_would_archive: 7 }]);
+      assert.strictEqual(readStateMd(tmpDir), before, 'a dry run changes nothing');
       assert.strictEqual(archiveExists(tmpDir), false);
 
       const result = runGsdTools('state prune --keep-recent 3', tmpDir);
       assert.ok(result.success, `Command failed: ${result.error}`);
-      assert.strictEqual(JSON.parse(result.output).total_archived, 3);
+      assert.strictEqual(JSON.parse(result.output).total_archived, 7);
 
       const state = readStateMd(tmpDir);
       const archive = readArchive(tmpDir);
-      for (const label of ['Phase 1 P01', 'Phase 06 P02', 'Phase 6.1 P1']) {
+      for (const label of ['Phase 1 P01', ...archived.map(([phase, plan]) => `Phase ${phase} P${plan}`)]) {
         assert.ok(!state.includes(`| ${label} |`), `${label} leaves STATE.md`);
         assert.ok(archive.includes(`| ${label} |`), `${label} is archived`);
       }
-      for (const label of ['Phase 7 P01', 'Phase 9 P01']) {
+      for (const label of kept.map(([phase, plan]) => `Phase ${phase} P${plan}`)) {
         assert.ok(state.includes(`| ${label} |`), `${label} stays`);
         assert.ok(!archive.includes(`| ${label} |`), `${label} is not archived`);
       }
@@ -244,7 +247,6 @@ describe('state prune (#1970)', () => {
       const other = [
         '| Phase 1 | 5min | no plan | 3 files |',
         '| Phase 1 Planning | 5min | a word, not a plan id | 3 files |',
-        '| Phase 1-02 P01 | 5min | milestone 1, phase 2 | 3 files |',
         '| Phases 1 P01 | 5min | 2 tasks | 3 files |',
         '| Total | Phase 1 P01 | 2 tasks | 3 files |',
         'Phase 1 P01 was slow.',
@@ -258,6 +260,18 @@ describe('state prune (#1970)', () => {
       const state = readStateMd(tmpDir);
       for (const row of other) assert.ok(state.includes(row), `stays: ${row}`);
       assert.ok(!state.includes('| Phase 2 P01 |'));
+    });
+
+    test('property (#7325): a per-plan row is archived exactly when its leading number is at or below the cutoff', () => {
+      const suffix = fc.string({ unit: fc.constantFrom('A', 'b', '0', '7', '.', '-', '_'), maxLength: 8 })
+        .filter(text => !/^\d/.test(text)); // a digit would belong to the leading number
+      fc.assert(fc.property(fc.nat(40), fc.nat(2), suffix, fc.nat(99), suffix, fc.nat(40), (number, zeros, rest, plan, planRest, cutoff) => {
+        const row = `| Phase ${'0'.repeat(zeros)}${number}${rest} P${plan}${planRest} | 5min | 2 tasks | 3 files |`;
+        const { content, data } = transitionCore(perPlanState([row]), { kind: 'prune', cutoff }, {});
+        const old = number <= cutoff;
+        assert.strictEqual(content.includes(row), !old);
+        assert.deepStrictEqual(data.archivedSections.flatMap(section => section.lines), old ? [row] : []);
+      }));
     });
 
     test('--dry-run reports metrics rows that would be pruned', () => {
