@@ -539,7 +539,7 @@ function shippedFence(file, pattern) {
 
 // Runs shipped shell text against the real CLI. `jq` is the pinned stand-in:
 // the Tester Image ships none.
-function runShipped(projectDir, phaseDir, body, { gsdRun = '"$GSD_NODE" "$GSD_TOOLS" "$@"' } = {}) {
+function runShipped(projectDir, phaseDir, body, { gsdRun = '"$GSD_NODE" "$GSD_TOOLS" "$@"', exitCode = 0 } = {}) {
   const { runHook, requireExited } = require('./helpers/process-seam.cjs');
   const script = `gsd_run() { ${gsdRun}; }\njq() { "$GSD_NODE" "$GSD_JQ" "$@"; }\n${body}`;
   const res = requireExited(runHook('-c', [script], {
@@ -551,9 +551,10 @@ function runShipped(projectDir, phaseDir, body, { gsdRun = '"$GSD_NODE" "$GSD_TO
       GSD_TOOLS: path.join(ROOT_5118, 'gsd-core', 'bin', 'gsd-tools.cjs'),
       GSD_JQ: path.join(__dirname, 'helpers', 'jq-subset-stub.cjs'),
       PHASE_DIR: phaseDir,
+      PHASE_NUMBER: '01',
     },
   }), 'shipped fence');
-  assert.strictEqual(res.exitCode, 0, `the fence must exit 0: ${res.stderr}`);
+  assert.strictEqual(res.exitCode, exitCode, `the fence must exit ${exitCode}: ${res.stderr}`);
   return res;
 }
 
@@ -642,22 +643,32 @@ describe('#7233: a gaps_found verdict takes back the Nyquist compliance mark', (
 
   test('nothing to take back', posixOnly, (t) => {
     const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
-    for (const content of [
+    const content = '---\nstatus: validated\nnyquist_compliant: false\n---\n\n# Validation\n';
+    fs.writeFileSync(validationPath, content);
+
+    const res = runComplianceBlock(projectDir, phaseDir);
+
+    assert.doesNotMatch(res.stderr, NOT_FALSE);
+    assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), content);
+  });
+
+  test('a file without the key reads not compliant', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
+    fs.writeFileSync(validationPath, '---\nstatus: validated\n---\n\n# Validation\n');
+
+    const res = runComplianceBlock(projectDir, phaseDir);
+
+    assert.doesNotMatch(res.stderr, NOT_FALSE);
+    assert.strictEqual(
+      fs.readFileSync(validationPath, 'utf-8'),
       '---\nstatus: validated\nnyquist_compliant: false\n---\n\n# Validation\n',
-      '---\nstatus: validated\n---\n\n# Validation\n',
-    ]) {
-      fs.writeFileSync(validationPath, content);
-
-      runComplianceBlock(projectDir, phaseDir);
-
-      assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), content);
-    }
+    );
   });
 
   test('every spelling that reads as true is taken back', posixOnly, (t) => {
     const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
     for (const line of ['True', 'TRUE', 'yes', 'on', '"true"', "'true'", 'true\r'].map((v) => `nyquist_compliant: ${v}`)
-      .concat('nyquist_compliant : true')) {
+      .concat('nyquist_compliant : true', '"nyquist_compliant": true')) {
       fs.writeFileSync(validationPath, `---\nstatus: validated\n${line}\n---\n`);
 
       const res = runComplianceBlock(projectDir, phaseDir);
@@ -666,7 +677,37 @@ describe('#7233: a gaps_found verdict takes back the Nyquist compliance mark', (
     }
   });
 
-  const STILL_CLAIMS = /ERROR: .*01-VALIDATION\.md still claims nyquist_compliant/;
+  test('an indented mapping is reported and left alone', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
+    const indented = '---\n  nyquist_compliant: true\n  status: validated\n---\n';
+    fs.writeFileSync(validationPath, indented);
+
+    const res = runComplianceBlock(projectDir, phaseDir);
+
+    assert.match(res.stderr, NOT_FALSE);
+    assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), indented);
+  });
+
+  test('a claim in the body is not the mark', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
+    const content = '---\nstatus: validated\nnyquist_compliant: false\n---\n\nnyquist_compliant: true\n';
+    fs.writeFileSync(validationPath, content);
+
+    const res = runComplianceBlock(projectDir, phaseDir);
+
+    assert.doesNotMatch(res.stderr, NOT_FALSE);
+    assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), content);
+  });
+
+  test('a PHASE_DIR that does not exist is an error and creates nothing', posixOnly, (t) => {
+    const { projectDir, phaseDir } = buildFingerprintedPhase(t);
+    const missing = `${phaseDir}-missing`;
+
+    const res = runComplianceBlock(projectDir, missing, { exitCode: 1 });
+
+    assert.match(res.stderr, /ERROR: PHASE_DIR is not a directory/);
+    assert.strictEqual(fs.existsSync(missing), false);
+  });
 
   test('a failing gsd_run is reported and the file is left alone', posixOnly, (t) => {
     const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
@@ -710,6 +751,7 @@ describe('#7233: the shared step commits the corrected VALIDATION.md on gaps_fou
 
     assert.strictEqual(git(projectDir, 'rev-list', '--count', `${head}..HEAD`), '1', res.stderr);
     assert.strictEqual(git(projectDir, 'show', '--name-only', '--format=', 'HEAD'), '.planning/phases/01-foo/01-VALIDATION.md');
+    assert.strictEqual(git(projectDir, 'log', '-1', '--format=%s'), 'docs(phase-01): record VALIDATION.md after gaps found');
     assert.doesNotMatch(res.stderr, WARNING);
   });
 
