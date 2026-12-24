@@ -174,14 +174,17 @@ describe('search API key fields (#7417)', () => {
 });
 
 describe('isSecretKey — a path through a key field (#7417)', () => {
-  test('any segment that names a key field masks the path', () => {
-    for (const keyPath of ['jina.0', 'brave_search.value', 'exa_search.a.0.b', 'agent_skills.ref_search']) {
+  test('a path whose first segment is a key field is masked', () => {
+    for (const keyPath of ['jina.0', 'brave_search.value', 'exa_search.a.0.b']) {
       assert.equal(isSecretKey(keyPath), true, keyPath);
     }
   });
 
-  test('a path with no such segment stays readable', () => {
-    for (const keyPath of ['workflow.auto_advance', 'brave_search_extra.value', 'search.my_jina', 'webrouter_search.0']) {
+  test('a key field name further down the path is a normal name', () => {
+    for (const keyPath of [
+      'workflow.auto_advance', 'agent_skills.jina', 'review.reviewer_instances.perplexity.model',
+      'brave_search_extra.value', 'search.my_jina', 'webrouter_search.0',
+    ]) {
       assert.equal(isSecretKey(keyPath), false, keyPath);
     }
   });

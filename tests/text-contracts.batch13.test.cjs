@@ -336,12 +336,14 @@ describe('config-printout-masked (#7417)', () => {
   const WORKFLOWS = ['settings', 'settings-advanced', 'complete-milestone', 'transition']
     .map((name) => `gsd-core/workflows/${name}.md`);
   const COMMANDS = ['graphify', 'mempalace-capture', 'mempalace-recall'].map((name) => `commands/gsd/${name}.md`);
+  const FRAGMENTS = ['recall-discuss', 'capture-problems'].map((name) => `capabilities/mempalace/fragments/${name}.md`);
+  const FORENSICS = 'gsd-core/workflows/forensics.md';
 
   // The shipped files, with one of them edited, in a temporary root; the edit must change the text.
   function findingsFor(t, rel, edit) {
     const root = createTempDir('gsd-7417-contract-');
     t.after(() => cleanup(root));
-    for (const file of [...WORKFLOWS, ...COMMANDS]) {
+    for (const file of [...WORKFLOWS, ...COMMANDS, ...FRAGMENTS, FORENSICS]) {
       const abs = path.join(root, ...file.split('/'));
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       let text = fs.readFileSync(path.join(ROOT, ...file.split('/')), 'utf8');
@@ -372,6 +374,13 @@ describe('config-printout-masked (#7417)', () => {
       [rel, 'config-get --all is gone', dropAll],
       [rel, 'the config is opened with the Read tool', addLine('1. Read `{planning_root}/config.json` with the Read tool.')],
     ]),
+    ...FRAGMENTS.flatMap((rel) => [
+      [rel, 'config-get mempalace is gone', (text) => text.split('gsd_run query config-get mempalace').join('the setting')],
+      [rel, 'the config file is read', addLine('**Gate first.** Read `.planning/config.json`.')],
+    ]),
+    [FORENSICS, 'config-get --all is gone', dropAll],
+    [FORENSICS, 'the config file is listed as a file to read', addLine('- `{planning_root}/config.json` — workflow configuration')],
+    [FORENSICS, 'the key removal rule covers less than the report', (text) => text.split('from the whole report').join('from git diff output')],
   ];
 
   for (const [rel, label, edit] of MUTATIONS) {

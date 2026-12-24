@@ -1024,15 +1024,57 @@ describe('#7417 a key path through a search key field is masked', () => {
     assert.strictEqual(run(['config-get', 'project_code', '--raw']), 'ALPHA-project');
   });
 
-  test('config-set masks the new and previous value', (t) => {
+  test('a key field name further down the path stays readable', (t) => {
     const run = project(t);
-    const next = 'FAKE-nested-key-9999';
-    run(['config-set', 'agent_skills.jina', secret]);
-    const dry = JSON.parse(run(['config-set', 'agent_skills.jina', next, '--dry-run']));
-    assert.deepStrictEqual([dry.value, dry.previousValue, dry.masked], ['****9999', '****8888', true]);
-    const set = JSON.parse(run(['config-set', 'agent_skills.jina', next]));
-    assert.deepStrictEqual([set.value, set.previousValue, set.masked], ['****9999', '****8888', true]);
-    const unset = JSON.parse(run(['config-set', 'agent_skills.jina', 'null']));
-    assert.strictEqual(unset.previousValue, '****9999');
+    const model = 'review.reviewer_instances.perplexity.model';
+    run(['config-set', model, 'sonar-pro']);
+    assert.strictEqual(run(['config-get', model, '--raw']), 'sonar-pro');
+    assert.strictEqual(JSON.parse(run(['config-get', '--all'])).review.reviewer_instances.perplexity.model, 'sonar-pro');
+    run(['config-set', 'agent_skills.jina', 'skills/alpha']);
+    assert.strictEqual(run(['config-get', 'agent_skills.jina', '--raw']), 'skills/alpha');
+    const set = JSON.parse(run(['config-set', 'agent_skills.jina', 'skills/beta']));
+    assert.deepStrictEqual([set.value, set.previousValue, set.masked], ['skills/beta', 'skills/alpha', undefined]);
   });
+});
+
+// ─── #7417: a large config, and the search fields of init ───────────────────
+
+describe('#7417 config-get --all prints a large config itself', () => {
+  // The serialized size output() measures: it moves to an @file: path above 50000.
+  for (const size of [49999, 50000, 50001]) {
+    test(`${size} characters of JSON`, (t) => {
+      const tmp = createTempProject();
+      t.after(() => cleanup(tmp));
+      const empty = JSON.stringify({ project_code: '' }, null, 2).length;
+      const config = { project_code: 'x'.repeat(size - empty) };
+      assert.strictEqual(JSON.stringify(config, null, 2).length, size);
+      fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), JSON.stringify(config));
+      const r = runGsdTools(['config-get', '--all'], tmp, homeSandboxEnv(tmp));
+      assert.ok(r.success, r.error);
+      assert.ok(!r.output.startsWith('@file:'), r.output.slice(0, 80));
+      assert.deepStrictEqual(JSON.parse(r.output), config);
+    });
+  }
+});
+
+describe('#7417 init phase-op masks every kind of stored search key', () => {
+  for (const [label, stored, shown] of [
+    ['a number', 12345678901, '****8901'],
+    ['an array', ['FAKE-init-key-3333'], '****'],
+    ['a boolean', true, true],
+  ]) {
+    test(label, (t) => {
+      const tmp = createTempProject();
+      t.after(() => cleanup(tmp));
+      const fields = ['brave_search', 'firecrawl', 'exa_search'];
+      fs.writeFileSync(
+        path.join(tmp, '.planning', 'config.json'),
+        JSON.stringify(Object.fromEntries(fields.map((field) => [field, stored]))),
+      );
+      const r = runGsdTools(['init', 'phase-op', '1'], tmp, homeSandboxEnv(tmp));
+      assert.ok(r.success, r.error);
+      const result = JSON.parse(r.output);
+      assert.deepStrictEqual(fields.map((field) => result[field]), fields.map(() => shown));
+    });
+  }
 });
