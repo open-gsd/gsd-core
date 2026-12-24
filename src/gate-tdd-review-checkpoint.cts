@@ -197,7 +197,7 @@ function unreadableReview(phase: string, tddPlans: number, unreadable: Unreadabl
 
 /**
  * The recorded evidence of one plan (#5354): `green` when the table lists any `feat` or `fix`, and the plans (itself or a
- * dependent, #4867) whose GREEN the table lists after it: in the RED's row or a later one. `early` means a RED and
+ * dependent, #4867) whose GREEN the table lists in the row of the plan's `test(...)` or a later row. `early` means a RED and
  * a GREEN are recorded but no GREEN follows the RED.
  */
 function recordedEvidence(planId: string, recorded: readonly RecordedCommit[]): { green: boolean; refactor: boolean; early: boolean; greenBy: string[] } {
