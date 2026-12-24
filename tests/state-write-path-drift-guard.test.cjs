@@ -1297,6 +1297,10 @@ describe('H14: the work limit', () => {
     assert.ok(found.length === 0 || (found.length === 1 && found[0] === REASON.RAW_STATE_WRITE_UNRESOLVED), String(found));
   });
 
+  test('a chain of 3000 method calls is read', () => {
+    assert.deepStrictEqual(reasons(`x${'.b()'.repeat(3000)};`), []);
+  });
+
   test('3000 declarations with 3000 writes are judged', () => {
     const lines = Array.from({ length: 3000 }, (_, i) => `const p${i} = path.join(d, 'f${i}'); fs.writeFileSync(p${i}, c);`);
     assert.deepStrictEqual(reasons(lf(...lines)), []);
@@ -1337,9 +1341,12 @@ lineRows('H16: a write function, however it is bound', [
   ['an assignment to a wrapped name', lf("let p = 'x';", '(p as any) = statePath;', call('p')), [3]],
   ['an assignment to a name in parentheses', lf("let p = 'x';", '(p) = statePath;', call('p')), [3]],
   ['an array named path', lf('const path = [d];', call("path.join(d, 'STATE.md')")), [2]],
+  ['path bound to a name with no value here', lf('const path = someGlobal;', call("path.join(d, 'STATE.md')")), [2]],
+  ['path bound to undefined', lf('let path = undefined;', call("path.join(d, 'STATE.md')")), [2]],
   ['an unknown part behind a known directory', call("'/repo/' + f(statePath)"), [1]],
   ['an unknown part behind an unknown one', call('root + f(statePath)'), [1]],
   ['an unknown part glued to a name', call("'x' + f(statePath)"), []],
+  ['a child added to a partly known STATE.md and taken back', call("path.join(`${pre}STATE.md`, 'a', '..')"), [1]],
 ]);
 
 describe('H17: joined paths against path.posix', () => {
