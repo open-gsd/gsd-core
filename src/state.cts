@@ -682,12 +682,13 @@ const STOP_H2_PLUS = (lv: number): boolean => lv >= 2;
 const STOP_H2_H3 = (lv: number): boolean => lv === 2 || lv === 3;
 const STOP_H2_ONLY = (lv: number): boolean => lv === 2;
 
-/** Masks provider flags that hold an API key; booleans stay readable. */
+/** Masks provider flags that may hold an API key; booleans stay readable. */
 function maskProviderKeys(config: Record<string, unknown>): Record<string, unknown> {
   const masked = { ...config };
   for (const key of PROVIDER_CONFIG_KEYS) {
     const value = masked[key];
-    if (typeof value === 'string' && value !== '') masked[key] = maskSecret(value);
+    if (value === undefined || value === null || value === '' || typeof value === 'boolean') continue;
+    masked[key] = maskSecret(typeof value === 'string' ? value : JSON.stringify(value));
   }
   return masked;
 }
