@@ -8602,11 +8602,17 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
 
     const versionsTable = ['| Version | Status |', '|---|---|', '| v1.0 | Shipped |', ''];
     for (const command of ['roadmap update-plan-progress 3', 'phase complete 3']) {
-      test(`${command} writes the Phase and Status table below a versions table, with no fence`, () => {
+      // A roadmap without a fenced example is written as before: with no Plans column the Status column is taken from
+      // the first table that has one.
+      test(`${command} leaves the Status of a Phase and Status table below a versions table, with no fence`, () => {
         const after = write(underProgress(false, versionsTable, realTable), command);
         assert.ok(after.includes(versionsTable.join('\n')));
-        assert.match(after, COMPLETED);
-        assert.deepEqual(run('roadmap analyze').roadmap_record, { 3: true });
+        assert.match(after, /\| 3\. P3 \| Planned \|/);
+      });
+
+      test(`${command} leaves a requirements table below a versions table under Progress, with no fence`, () => {
+        const tables = [versionsTable, ['| Requirement | Phase | Status |', '|---|---|---|', '| REQ-1 | 3 | Pending |', '']].flat();
+        assert.ok(write(underProgress(false, tables), command).includes(tables.join('\n')));
       });
 
       // Controls: a header spelled otherwise is not the phase table, and a Plans table is found below another table.
@@ -8646,6 +8652,21 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
 
     const plansExample = fenced(['| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', '| 3. P3 | 0/1 | Planned | - |']);
     for (const command of ['roadmap update-plan-progress 3', 'phase complete 3']) {
+      // With no Progress section, a roadmap whose only Plans table is an example has no table to write.
+      for (const status of ['Pending', '-']) {
+        const requirements = ['| Requirement | Phase | Status |', '|---|---|---|', `| REQ-1 | 3 | ${status} |`, ''];
+        for (const [where, tables] of [
+          ['alone', [plansExample]],
+          ['below a requirements table', [requirements, plansExample]],
+          ['above a requirements table', [plansExample, requirements]],
+        ]) {
+          test(`${command} writes no table for a fenced Plans example ${where}, status ${status}`, () => {
+            const block = tables.flat().join('\n');
+            assert.ok(write(build(['### Phase 3: P3', '**Goal**: g', '', block]), command).includes(block));
+          });
+        }
+      }
+
       // With no Progress section the writers scan the whole slice, so a requirements table is not taken for the phase table.
       for (const status of ['Pending', '-']) {
         test(`${command} leaves the tables of a roadmap without a Progress section, status ${status}`, () => {
@@ -8722,6 +8743,45 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         }
       }
     }
+
+    test('phase add keeps a phase name that looks like a placeholder, and the example', () => {
+      const header = ['| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|'];
+      // The `---` makes `phase add` put its heading above the Progress section, so the slice does not hold the new name yet.
+      const roadmap = build([
+        '- [ ] **Phase 3: P3**', '', '### Phase 3: P3', '**Goal**: g', '', '---', '', '## Progress', '',
+        ...plansExample, ...header, '| 3. P3 | 0/1 | Planned | - |', '',
+      ]);
+      writeProject(tmpDir, { roadmap }, { completeFirst: true });
+      run('phase add gsdexample-0-end');
+      const after = fs.readFileSync(roadmapFile(), 'utf-8');
+      assert.ok(after.includes(plansExample.join('\n')));
+      assert.match(after, /\| 4\. gsdexample-0-end \|/);
+    });
+
+    test('property: a text without a fence is edited from the Plans header, else from the start of the slice', () => {
+      const fc = require('./helpers/fast-check-setup.cjs');
+      const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
+      const { editRoadmapProgress } = require('../gsd-core/bin/lib/roadmap-progress.cjs');
+      const line = fc.constantFrom(
+        '## Progress', '## Other', 'text', '', '| Phase | Plans Complete | Status | Completed |', '| Phase | Plans |', '| phase | plans complete |',
+        '| Phase | Status |', '| Phase | Completed |', '| Version | Status |', '| Requirement | Phase | Status |', '|---|---|', '| 3. P3 | Planned |',
+      );
+      const isPlansHeader = (l) => {
+        const cells = l.split('|').map((c) => c.trim().toLowerCase());
+        return /^[ \t]*\|/.test(l) && cells.includes('phase') && (cells.includes('plans complete') || cells.includes('plans'));
+      };
+      const edit = (scoped) => `<edited>${scoped}</edited>`;
+      fc.assert(fc.property(fc.array(line, { maxLength: 10 }), fc.boolean(), (lines, crlf) => {
+        const content = lines.join(crlf ? '\r\n' : '\n');
+        const expected = editRoadmapProgress(content, (section) => {
+          const all = section.split('\n');
+          const header = all.findIndex(isPlansHeader);
+          const at = header === -1 ? 0 : all.slice(0, header).reduce((n, l) => n + l.length + 1, 0);
+          return section.slice(0, at) + edit(section.slice(at));
+        });
+        assert.equal(editProgressTableSlice(content, edit), expected);
+      }));
+    });
 
     test('property: a write through the Progress slice leaves every fenced example byte-identical', () => {
       const fc = require('./helpers/fast-check-setup.cjs');
