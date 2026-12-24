@@ -496,6 +496,8 @@ const DOCS_GUARD_TESTS = {
   // is absent from the generated inventory manifest.
   'tests/verify-lifecycle-writes-e2e.test.cjs': ['docs/INVENTORY-MANIFEST.json'],
   'tests/workflow-fragments.test.cjs': ['docs/reference/workflow-fragments.md'],
+  // #7449: converts every exported page and the README index, and resolves every link between them.
+  'tests/export-docs-site.test.cjs': ['*'],
 };
 
 /**
