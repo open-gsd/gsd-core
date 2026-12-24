@@ -1431,7 +1431,7 @@ describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md',
       ...span(WORKFLOW_REL, 'REVIEW_PATH="${PHASE_DIR}', 'FIX_REPORT_PATH='),
       ...span(WORKFLOW_REL, '# Backup previous REVIEW.md', 'fi'),
     ]);
-    if (dropBackup) fs.rmSync(path.join(dir, '01-REVIEW.iter1.md'));
+    if (dropBackup) fs.unlinkSync(path.join(dir, '01-REVIEW.iter1.md'));
     if (stubReview !== null) fs.writeFileSync(review, stubReview);
     run([
       `PHASE_DIR="${dir}"; PADDED_PHASE=01; ITERATION=1; REVIEW_PATH="${review}"; FIXER=false`,
