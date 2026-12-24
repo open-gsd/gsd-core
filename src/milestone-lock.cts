@@ -34,8 +34,9 @@
  *   equal to the caller's never conflicts (one orchestrating session may
  *   re-target its own claim). A null session key never counts as "same" as
  *   anything, so headless parallel phases are still detected. The one
- *   exception is advance-plan (checkMilestonePosition), which reports ANY
- *   live claim/position phase mismatch regardless of session — a session's
+ *   exception is checkMilestonePosition (advance-plan, and phase.complete
+ *   when another phase still shows as executing), which reports ANY live
+ *   claim/position phase mismatch regardless of session — a session's
  *   own legitimate re-targeting goes through begin-phase, which keeps the
  *   claim in sync, so a same-session mismatch is just as anomalous.
  * - On conflict the existing claim is LEFT INTACT (not stolen): as long as two
@@ -53,6 +54,9 @@ import { requireProjectContext, type ProjectContext } from './project-context.cj
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- active-workstream-store.cjs is an export= CommonJS module
 import activeWorkstreamStore = require('./active-workstream-store.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6996: phase-id.cjs is an export= CommonJS module
+import phaseIdMod = require('./phase-id.cjs');
+const { comparePhaseNum, isCustomPhaseId, stripConfiguredProjectCodePrefix } = phaseIdMod;
 
 export const MILESTONE_LOCK_FILENAME = 'milestone.lock';
 
@@ -87,15 +91,17 @@ function milestoneLockPath(ctx: ProjectContext): string {
   return path.join(planningWorkspace.planningDir(ctx), MILESTONE_LOCK_FILENAME);
 }
 
+type DirectoryContext = Parameters<typeof comparePhaseNum>[2];
+
 /**
- * Normalize a phase token for claim comparison: trim, and collapse an integer
- * spelling to its canonical form so "01", "1" and " 1 " compare equal while
- * decimals ("2.5") compare by their trimmed text.
+ * Every claim comparison. Numbered phases compare as numbers, and only the configured project_code is a
+ * display prefix (`CK-01`, `01` and `1` are one phase). Any other id is a name, compared whole and in any
+ * case: comparePhaseNum drops every `LETTERS-` prefix, which would make `AUTH-01` and `PAY-01` one phase.
  */
-function normalizePhaseToken(value: string): string {
-  const trimmed = String(value).trim();
-  if (/^\d+$/.test(trimmed)) return String(parseInt(trimmed, 10));
-  return trimmed;
+function samePhase(a: string, b: string, directoryContext: DirectoryContext): boolean {
+  const [x, y] = [a, b].map((id) => stripConfiguredProjectCodePrefix(id.trim(), directoryContext?.projectCode));
+  if (isCustomPhaseId(x) || isCustomPhaseId(y)) return x.toLowerCase() === y.toLowerCase();
+  return comparePhaseNum(x, y, directoryContext) === 0;
 }
 
 function sameSession(a: string | null, b: string | null): boolean {
@@ -193,7 +199,12 @@ export function warnMilestoneConflict(conflict: MilestoneConflict, action: strin
  * live claim for a DIFFERENT phase is held by a DIFFERENT session; otherwise
  * takes/refreshes the claim and returns null.
  */
-export function claimMilestonePhase(ctx: ProjectContext, phase: string, nowMs?: number): MilestoneConflict | null {
+export function claimMilestonePhase(
+  ctx: ProjectContext,
+  phase: string,
+  nowMs?: number,
+  directoryContext?: DirectoryContext,
+): MilestoneConflict | null {
   requireProjectContext(ctx, 'claimMilestonePhase');
   const now = nowMs ?? realClock.now();
   const session = currentSessionKey();
@@ -201,7 +212,7 @@ export function claimMilestonePhase(ctx: ProjectContext, phase: string, nowMs?: 
   if (
     existing !== null &&
     isClaimLive(existing, now) &&
-    normalizePhaseToken(existing.phase) !== normalizePhaseToken(phase) &&
+    !samePhase(existing.phase, phase, directoryContext) &&
     !sameSession(existing.session, session)
   ) {
     return toConflict(existing, phase, session);
@@ -211,26 +222,29 @@ export function claimMilestonePhase(ctx: ProjectContext, phase: string, nowMs?: 
 }
 
 /**
- * advance-plan entry point: `positionPhase` is the phase STATE.md's Current
- * Position currently names.
+ * advance-plan and phase.complete entry point: `positionPhase` is the phase
+ * STATE.md's Current Position currently names.
  *
  * A live claim naming a DIFFERENT phase means the position was moved away from
  * the claimed phase without a matching begin-phase — the #3311 flip — and is
  * returned as a conflict REGARDLESS of session: this session's own legitimate
  * re-targeting goes through begin-phase, which keeps the claim in sync, so a
  * same-session mismatch is exactly as anomalous as a cross-session one. A live
- * claim matching the position phase is heartbeat-refreshed (this session is
- * actively working that phase, so the claim stays live). No claim is ever
- * created here: advance-plan has no phase argument of its own, so it can only
- * corroborate or contradict an existing claim, not originate one.
+ * claim matching the position phase is heartbeat-refreshed. No claim is ever
+ * created here: it can only corroborate or contradict one.
  */
-export function checkMilestonePosition(ctx: ProjectContext, positionPhase: string, nowMs?: number): MilestoneConflict | null {
+export function checkMilestonePosition(
+  ctx: ProjectContext,
+  positionPhase: string,
+  nowMs?: number,
+  directoryContext?: DirectoryContext,
+): MilestoneConflict | null {
   requireProjectContext(ctx, 'checkMilestonePosition');
   const now = nowMs ?? realClock.now();
   const existing = readClaim(ctx);
   if (existing === null || !isClaimLive(existing, now)) return null;
   const session = currentSessionKey();
-  if (normalizePhaseToken(existing.phase) === normalizePhaseToken(positionPhase)) {
+  if (samePhase(existing.phase, positionPhase, directoryContext)) {
     // Heartbeat — keep the claim's liveness anchored to actual activity.
     writeClaim(ctx, { phase: existing.phase, session: existing.session, pid: process.pid, updated_at: now });
     return null;
@@ -239,16 +253,22 @@ export function checkMilestonePosition(ctx: ProjectContext, positionPhase: strin
 }
 
 /**
- * phase.complete entry point (read-only check): a live claim for a DIFFERENT
- * phase held by a DIFFERENT session is a conflict. phase.complete never claims
- * — it ends work on a phase rather than starting it.
+ * phase.complete entry point: a live claim for a DIFFERENT phase held by a
+ * DIFFERENT session is a conflict. This check writes nothing; phase.complete's
+ * later checkMilestonePosition call refreshes a claim that matches the position.
+ * phase.complete never claims — it ends work on a phase rather than starting it.
  */
-export function checkMilestoneConflictForPhase(ctx: ProjectContext, phase: string, nowMs?: number): MilestoneConflict | null {
+export function checkMilestoneConflictForPhase(
+  ctx: ProjectContext,
+  phase: string,
+  nowMs?: number,
+  directoryContext?: DirectoryContext,
+): MilestoneConflict | null {
   requireProjectContext(ctx, 'checkMilestoneConflictForPhase');
   const now = nowMs ?? realClock.now();
   const existing = readClaim(ctx);
   if (existing === null || !isClaimLive(existing, now)) return null;
-  if (normalizePhaseToken(existing.phase) === normalizePhaseToken(phase)) return null;
+  if (samePhase(existing.phase, phase, directoryContext)) return null;
   const session = currentSessionKey();
   if (!sameSession(existing.session, session)) {
     return toConflict(existing, phase, session);
@@ -262,11 +282,11 @@ export function checkMilestoneConflictForPhase(ctx: ProjectContext, phase: strin
  * not be blocked by the dead session's own claim). Returns whether a matching
  * claim was removed.
  */
-export function releaseMilestonePhase(ctx: ProjectContext, phase: string): boolean {
+export function releaseMilestonePhase(ctx: ProjectContext, phase: string, directoryContext?: DirectoryContext): boolean {
   requireProjectContext(ctx, 'releaseMilestonePhase');
   const existing = readClaim(ctx);
   if (existing === null) return false;
-  if (normalizePhaseToken(existing.phase) !== normalizePhaseToken(phase)) return false;
+  if (!samePhase(existing.phase, phase, directoryContext)) return false;
   try {
     fs.unlinkSync(milestoneLockPath(ctx));
     return true;
