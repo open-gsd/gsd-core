@@ -4,7 +4,7 @@ This gate has two parts that run at **different times**. **Part 1** (this part) 
 
 `SUBMODULE_PATHS` is computed once in the `initialize` step (parsed from `.gitmodules`).
 
-`PLAN_FILES` is the whitespace-separated list of paths the plan declared it will touch, extracted from the `phase-plan-index` JSON loaded in `discover_and_group_plans`:
+`PLAN_FILES` is the whitespace-separated list of paths the plan declared it will touch, extracted from the `phase-plan-index` JSON the run last read (step 1 of `discover_and_group_plans`, or a wave-boundary refresh):
 
 ```bash
 # plan_json is the JSON object for this plan from PLAN_INDEX.plans[]

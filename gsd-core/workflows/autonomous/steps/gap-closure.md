@@ -6,12 +6,14 @@ One gap-closure attempt:
 Skill(skill="gsd-plan-phase", args="${PHASE_NUM} --gaps${GSD_WS:+ ${GSD_WS}}")
 ```
 
-Re-run `init phase-op ${PHASE_NUM}`; if `has_plans` is false, handle_blocker: "Gap closure planning for phase ${PHASE_NUM} did not produce plans." If it printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans.
+Re-run `init phase-op ${PHASE_NUM}`; if `has_plans` is false, handle_blocker: "Gap closure planning for phase ${PHASE_NUM} did not produce plans." If it printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans. If it went on to run execute-phase and that run stopped as described below, go to handle_blocker with its report and the re-execute step below as the failed step.
 
 Re-execute:
 ```
 Skill(skill="gsd-execute-phase", args="${PHASE_NUM} --no-transition${GSD_WS:+ ${GSD_WS}}")
 ```
+
+If its report is headed `Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors, go to handle_blocker with that report: the run verified nothing, so the status below would be an earlier run's.
 
 Re-read verification status:
 ```bash

@@ -20,5 +20,5 @@ printf '%s\n' "$GSD_WS"
 
 Launch: `Skill(skill="gsd-plan-phase", args="${PHASE} --auto${GSD_WS:+ ${GSD_WS}}")`
 
-Handle return: PHASE COMPLETE / PLANNING COMPLETE / PLANNING STOPPED / INCONCLUSIVE / GAPS FOUND
+Handle return: PHASE COMPLETE / PLANNING COMPLETE / PLANNING STOPPED / INCONCLUSIVE / GAPS FOUND / EXECUTION STOPPED
 (identical handling to discuss-phase.md auto_advance step)

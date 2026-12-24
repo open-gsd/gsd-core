@@ -14,18 +14,23 @@ const { cleanup } = require('./helpers.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const EXECUTE_PHASE = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase.md');
+const CLOSE_TODOS_STEP = path.join(__dirname, '..', 'gsd-core', 'workflows', 'execute-phase', 'steps', 'close-phase-todos.md');
 
-// Extract the close_phase_todos step body so assertions never match unrelated
-// steps elsewhere in the workflow (same isolation pattern as the #2415 test).
+// execute-phase.md keeps the close_phase_todos step and points it at the step file that
+// holds its bash (moved there to keep the host under its ADR-857 ceiling). Assert the
+// pointer, then return the step file, so assertions never match unrelated steps.
 function readClosePhaseTodosStep() {
   const content = fs.readFileSync(EXECUTE_PHASE, 'utf8');
   const stepStart = content.indexOf('<step name="close_phase_todos">');
   assert.ok(stepStart > -1, 'close_phase_todos step must exist in execute-phase.md');
   const stepEnd = content.indexOf('</step>', stepStart);
   assert.ok(stepEnd > stepStart, 'close_phase_todos step must be properly closed');
-  return content.slice(stepStart, stepEnd);
+  assert.match(content.slice(stepStart, stepEnd), /read and execute `execute-phase\/steps\/close-phase-todos\.md`/,
+    'close_phase_todos must read the step file that carries its bash');
+  return fs.readFileSync(CLOSE_TODOS_STEP, 'utf8');
 }
 
 // Strip bash `#` comment lines so doc prose mentioning a name doesn't satisfy a
@@ -129,6 +134,31 @@ describe('#2576: close_phase_todos normalizes padded vs unpadded resolves_phase 
     throwIfFailed(result, `bash ${script} ${input}`);
     return result.stdout;
   }
+
+  // The step's fenced block is a shell of its own, so nothing an earlier block set reaches it (#5966).
+  test('the block sets its own phase number, and closes the matching todo whatever PHASE_NUMBER it inherits', (t) => {
+    const step = readClosePhaseTodosStep();
+    const open = step.indexOf('```bash\n') + '```bash\n'.length;
+    // The launcher line defines the real gsd_run; the test supplies one that records the commit it is asked for.
+    const block = splitLines(step.slice(open, step.indexOf('\n```', open)))
+      .filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n').split('{phase_number}').join('05');
+    const { PHASE_NUMBER: _inherited, ...unset } = process.env;
+    for (const [label, env] of [['unset', unset], ['another phase\'s', { ...unset, PHASE_NUMBER: '7' }]]) {
+      const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5966-'));
+      t.after(() => cleanup(proj));
+      const todos = path.join(proj, '.planning', 'todos');
+      fs.mkdirSync(path.join(todos, 'pending'), { recursive: true });
+      for (const phase of ['5', '7']) fs.writeFileSync(path.join(todos, 'pending', `phase-${phase}.md`), `---\nresolves_phase: ${phase}\n---\n`);
+      const script = path.join(proj, 'close.sh');
+      fs.writeFileSync(script, `gsd_run() { printf '%s\\n' "$3" > commit.txt; }\n${block}\n`);
+      const result = runHook(script, [], { interpreter: 'bash', cwd: proj, env });
+      throwIfFailed(result, `close-phase-todos block, PHASE_NUMBER ${label}`);
+      assert.deepEqual(fs.readdirSync(path.join(todos, 'completed')), ['phase-5.md'], `${label}: phase 05's todo is closed`);
+      assert.deepEqual(fs.readdirSync(path.join(todos, 'pending')), ['phase-7.md'], `${label}: another phase's todo stays pending`);
+      assert.equal(fs.readFileSync(path.join(proj, 'commit.txt'), 'utf8'), 'docs(phase-05): close 1 resolved todo(s)\n', label);
+      assert.match(result.stdout, /Closed 1 todo\(s\) for Phase 05:/, label);
+    }
+  });
 
   // The headline #2576 case: single-digit phase, padded vs unpadded.
   test('acceptance: "05" and "5" both normalize to "5" (the reported bug)', (t) => {
