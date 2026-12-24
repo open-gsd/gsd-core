@@ -24984,7 +24984,7 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
   // counters are taken from their stored values.
   function seed(t, {
     milestone = 'v1.0', percent = 61, counters = [18, 11, 150, 150], roadmap = null,
-    body = ['Progress: 61%'], plan = true,
+    body = ['Progress: 61%'], plan = true, phases = true,
   } = {}) {
     const cwd = createTempProject('gsd-7266-');
     t.after(() => cleanup(cwd));
@@ -25001,6 +25001,7 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     const phaseDir = path.join(cwd, '.planning', 'phases', '12-topic');
     fs.mkdirSync(plan ? phaseDir : path.dirname(phaseDir), { recursive: true });
     if (plan) fs.writeFileSync(path.join(phaseDir, '12-01-PLAN.md'), '# Plan\n');
+    if (!phases) cleanup(path.dirname(phaseDir));
     if (roadmap !== null) fs.writeFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), roadmap);
     return cwd;
   }
@@ -25222,8 +25223,8 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     ['milestone complete', ['milestone', 'complete', 'v1.0', '--confirm']],
   ];
 
-  function runFinishedPhase(t, args, counters) {
-    const cwd = seed(t, { counters });
+  function runFinishedPhase(t, args, counters, options = {}) {
+    const cwd = seed(t, { counters, ...options });
     const phaseDir = path.join(cwd, '.planning', 'phases', '12-topic');
     fs.writeFileSync(path.join(phaseDir, '12-01-SUMMARY.md'), '# Summary\n');
     fs.writeFileSync(path.join(phaseDir, '12-VERIFICATION.md'), '---\nstatus: passed\n---\n# Verification\n');
@@ -25238,9 +25239,50 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
       assert.ok(!fields.includes('progress'), JSON.stringify(fields));
     });
 
+    // No ROADMAP.md: the counters are withheld from disk, whichever caller scanned first.
+    test(`${name} keeps the stored counters and percent where the disk counts are withheld`, (t) => {
+      const { cwd, fields } = runFinishedPhase(t, args, [18, 11, 150, 150]);
+      assert.deepStrictEqual(progressOf(cwd), STORED);
+      assert.ok(!fields.includes('progress'), JSON.stringify(fields));
+    });
+  }
+
+  // A TRUNCATED scope takes the counters from disk, so a stored block really can disagree.
+  const TRUNCATED_LIFECYCLE_WRITERS = [
+    ['phase complete', ['phase', 'complete', '12'], {}],
+    ['milestone complete', ['milestone', 'complete', 'v1.0', '--confirm', '--force'], {
+      milestone: 'v2.0', roadmap: TRUNCATED_ROADMAP,
+    }],
+  ];
+
+  for (const [name, args, options] of TRUNCATED_LIFECYCLE_WRITERS) {
     test(`${name} still reports progress when a counter differs`, (t) => {
-      const { fields } = runFinishedPhase(t, args, [18, 11, 150, 150]);
+      const { fields } = runFinishedPhase(t, args, [18, 11, 150, 150], { ...truncated, ...options });
       assert.ok(fields.includes('progress'), JSON.stringify(fields));
     });
   }
+
+  // Without a phases directory nothing is scanned, so nothing was measured.
+  const UNSCANNED = { percent: 50, phases: false, body: ['Progress: blocked on vendor'] };
+
+  for (const [name, args] of [...BODY_ONLY_WRITERS, ['state record-session', RECORD_SESSION]]) {
+    test(`${name} leaves the body line when there is no phases directory`, (t) => {
+      const cwd = seed(t, UNSCANNED);
+      run(cwd, args);
+      assert.strictEqual(progressOf(cwd).percent, 50);
+      assert.strictEqual(progressLineOf(cwd), 'Progress: blocked on vendor');
+    });
+  }
+
+  test('a preserved block that holds only a percent is not reported as a disagreement', (t) => {
+    const cwd = seed(t);
+    const statePath = path.join(cwd, '.planning', 'STATE.md');
+    const original = ['---', 'status: planning', 'progress:', '  percent: 50', '---', '', '# Project State', ''].join('\n');
+    const synced = ['---', 'status: planning', '---', '', '# Project State', ''].join('\n');
+    const divergedFields = [];
+    require('../gsd-core/bin/lib/state.cjs').applyPostSyncPreservation(original, synced, synced, statePath, {
+      resync: true, percentWithheld: true, divergedFields,
+    });
+    assert.ok(!divergedFields.includes('progress'), JSON.stringify(divergedFields));
+  });
 });
