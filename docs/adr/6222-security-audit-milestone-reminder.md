@@ -5,11 +5,11 @@
 - **Issue:** [#6222](https://github.com/open-gsd/gsd-core/issues/6222) (first-slice tracker: [#7196](https://github.com/open-gsd/gsd-core/issues/7196))
 - **Supersedes:** no ADR.
 - **Related:** [ADR-4139](4139-compact-content-seam.md) (the step lives in `complete-milestone.md`'s eager spine; the +535 proxy-token growth is acknowledged via the `Emitted-Drift-Ack-Growth` trailer per ADR-3942 and the regenerated compact-content benchmark baseline).
-- **Owner rulings (2026-11-16, 2026-12-06, 2026-12-21):**
+- **Owner rulings (2026-11-16, 2026-12-06, 2026-12-21, 2026-12-23):**
   - Ship the `workflow.security_audit_phase` key and the `/gsd-complete-milestone` reminder first, as the entire scope of the first slice.
   - The audit stays tool-agnostic: report "no audit tooling available" instead of fabricating results.
   - Roadmapper injection of a "Security Audit" roadmap phase is deferred until the reminder proves insufficient.
-  - The deferred criteria stay tracked on #6222; the closing keyword is `Refs #6222` so the issue survives the slice's merge.
+  - The deferred criteria stay tracked on #6222: the closing reference is `Closes #7196` (the first-slice tracker), while `Refs #6222` carries no closing keyword so #6222 stays open after the slice merges.
 
 ## Context
 
@@ -39,7 +39,7 @@ The key read keeps the sibling `|| echo "false"` fallback, so a broken `gsd-tool
 
 - With the key `false` (default) or absent, nothing changes — zero behavior change for every existing project.
 - With the key on, the close gains one advisory banner; the close proceeds either way.
-- The step adds 535 proxy tokens to `complete-milestone.md`'s eager spine (15027 → 15562 off / 9952 → 10487 on; ADR-4139 boundary; baseline regenerated).
+- The step adds 535 proxy tokens to `complete-milestone.md`'s eager spine (15040 → 15575 off / 9965 → 10500 on; ADR-4139 boundary; baseline regenerated).
 - Audit evidence is the executing model's judgment; the reminder is advisory by design (see Decision 3).
 - Deferred until the reminder proves insufficient: the `/gsd-new-project` / `/gsd-new-milestone` question and the roadmapper-injected final "Security Audit" phase (tracked on #6222, per the owner ruling).
 
