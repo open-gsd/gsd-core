@@ -8982,24 +8982,63 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       }));
     });
 
-    // Stray fence lines that an example kept apart do not pair up once it is taken out. A single one is left as it is.
-    for (const fence of ['```', '~~~']) {
-      const stray = [fence, ''];
-      const example = [`${fence}markdown`, 'example', fence, ''];
-      const section = ['### Phase 3: P3', '**Goal**: g', '', '- [ ] 03-01-PLAN.md', ''];
-      for (const [name, lines, ticked] of [
-        [`two stray ${fence} lines`, [stray, example, section, stray], true],
-        [`four stray ${fence} lines`, [stray, example, section, stray, example, stray, example, stray], true],
-        [`one stray ${fence} line before an example`, [stray, example, section], false],
-        [`one stray ${fence} line after an example`, [example, section, stray], true],
+    // Taking an example out does not change how the other fences pair: each expectation is what origin/next writes.
+    const stray = (fence) => [fence, ''];
+    const shown = (fence) => [`${fence}markdown`, 'example', fence, ''];
+    const realSection = ['### Phase 3: P3', '**Goal**: g', '', '- [ ] 03-01-PLAN.md', ''];
+    const copy = ['  ```text', '### Phase 3: P3', '- [ ] 03-01-PLAN.md', '```', ''];
+    const [s, t, e, f] = [stray('```'), stray('~~~'), shown('```'), shown('~~~')];
+    for (const command of ['roadmap update-plan-progress 3', 'phase complete 3']) {
+      for (const [name, parts, eols = ['\n']] of [
+        ['one stray fence before an example', [s, e, realSection], ['\n', '\r\n']],
+        ['one stray fence after an example', [e, realSection, s]],
+        ['two stray fences', [s, e, realSection, s]],
+        ['four stray fences', [s, e, realSection, s, e, s, e, s]],
+        ['backtick and then tilde strays', [s, e, realSection, t, f]],
+        ['tilde and then backtick strays', [t, f, realSection, s]],
+        ['a stray fence and an indented block around a copy of the section', [s, e, copy, realSection]],
       ]) {
-        test(`update-plan-progress ${ticked ? 'ticks' : 'leaves'} the plan row with ${name}`, () => {
-          const roadmap = build(lines.flat());
-          const { after } = outcome(roadmap, 'roadmap update-plan-progress 3');
-          assert.equal(after, ticked ? roadmap.replace('- [ ] 03-01', '- [x] 03-01') : roadmap);
-        });
+        for (const eol of eols) {
+          test(`${command} ticks the plan row of the phase section with ${name} (${eol === '\n' ? 'LF' : 'CRLF'})`, () => {
+            const roadmap = build(parts.flat()).replace(/\n/g, eol);
+            const { after } = outcome(roadmap, command);
+            assert.deepEqual(
+              splitLines(after).filter((line) => line.endsWith('03-01-PLAN.md')),
+              parts.includes(copy) ? ['- [ ] 03-01-PLAN.md', '- [x] 03-01-PLAN.md'] : ['- [x] 03-01-PLAN.md'],
+            );
+          });
+        }
       }
     }
+
+    test('property: taking the examples out leaves the other fenced blocks as they pair in the original', () => {
+      const fc = require('./helpers/fast-check-setup.cjs');
+      const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
+      const { exampleRanges } = require('../gsd-core/bin/lib/markdown-table.cjs');
+      const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+      // One stray character per document: a stray of the other one inside a block that loses an end would open a block.
+      const piece = fc.constantFrom('stray', '```', '~~~', 'text', 'section');
+      fc.assert(fc.property(fc.array(piece, { maxLength: 8 }), fc.constantFrom('```', '~~~'), fc.boolean(), (pieces, fence, crlf) => {
+        const eol = crlf ? '\r\n' : '\n';
+        // Trailing spaces make each stray line findable; it stays a bare fence.
+        const content = pieces.flatMap((p, i) => {
+          if (p === 'stray') return [`${fence}${' '.repeat(i + 1)}`];
+          if (p === 'section') return realSection;
+          return p === 'text' ? [p] : shown(p);
+        }).join(eol);
+        let scoped = content;
+        editProgressTableSlice(content, (text) => { scoped = text; return text; });
+        const blocksOf = (text, keep) => {
+          const lines = text.split('\n');
+          const starts = lines.map((_, i) => lines.slice(0, i).reduce((n, line) => n + line.length + 1, 0));
+          return scanFencedBlocks(lines).filter((b) => keep(starts[b.openLineIdx], starts[b.closeLineIdx]))
+            .map((b) => [lines[b.openLineIdx], b.closeLineIdx === -1 ? null : lines[b.closeLineIdx]]);
+        };
+        const inExample = (at) => exampleRanges(content).some(({ start, end }) => at >= start && at < end);
+        const outside = (open, close) => !inExample(open) && (close === undefined || !inExample(close));
+        assert.deepEqual(blocksOf(scoped, () => true), blocksOf(content, outside), content);
+      }));
+    });
 
     // A missing row is appended, or reported, in the same cases beside an example as without one.
     for (const [name, header, row] of [
