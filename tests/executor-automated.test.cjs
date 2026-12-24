@@ -466,13 +466,22 @@ describe('#6216: what reading the command as shell adds', POSIX_ONLY, () => {
     assert.match(String(piped(limit + 1)), /: printf writes over 33554432 characters/, 'one above the limit');
   });
 
-  test('a long command is judged in bounded time', () => {
-    const started = process.hrtime.bigint();
-    for (const unit of ['a ', '"a" ', "'/", '((', '$((', '`a` ', 'x=/a:', 'env ', '-C', 'a|', '\\']) {
-      scanCommand(unit.repeat(5000), roots());
-    }
-    assert.ok(Number(process.hrtime.bigint() - started) / 1e6 < 20000, 'eleven commands of 5000 repeats each');
-  });
+  passes([
+    ['a long run of words', 'a '.repeat(5000)],
+    ['a long run of quoted words', '"a" '.repeat(5000)],
+    ['a long run of quotes', "'/".repeat(5000)],
+    ['a long run of backticks', '`a` '.repeat(5000)],
+    ['a long run of assignments', 'x=/a:'.repeat(5000)],
+    ['a long run of launchers', 'env '.repeat(5000)],
+    ['a long run of short options', '-C'.repeat(5000)],
+    ['a long pipeline', 'a|'.repeat(5000)],
+    ['a long run of escapes', '\\'.repeat(5000)],
+  ]);
+
+  halts([
+    ['a long run of open groups', '(('.repeat(5000)],
+    ['a long run of open arithmetic', '$(('.repeat(5000)],
+  ], /^cannot be read as shell: nested more than 64 deep/);
 });
 
 describe('#4785: the boundary section’s interpreter lists say what the guard does', POSIX_ONLY, () => {
