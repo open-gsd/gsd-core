@@ -60,16 +60,25 @@
  *   undetected by the call-shape check alone). Scoped to the identifier
  *   `field` only; see `FIELD_VAR_EQ_LITERAL_RE`'s own comment for why.
  *
- *   AXIS 2 — RAW STATE WRITE (§8.6, RETAINED). A direct `fs.writeFileSync(`
- *   call whose target argument is the state path (`statePath`, or a literal
- *   containing `STATE.md`) is a write that skips BOTH the write seam
- *   (`writeStateMd`/`syncAndPreserveStateMd`) AND the OS Shell Projection
- *   seam (`platformWriteSync`, `src/shell-command-projection.cts`) entirely.
- *   No constructor or type can make this unrepresentable — Node's `fs`
- *   module is always one `import` away — so this axis stays a plain
- *   string-match scan, unratcheted: any occurrence is a violation, because no
- *   legitimate call site in this codebase writes STATE.md this way (every
- *   real writer goes through `platformWriteSync`).
+ *   AXIS 2 — RAW STATE WRITE (§8.6, RETAINED; syntax tree since #5279). An
+ *   `fs` call that writes a file whose target can be STATE.md is a write that
+ *   skips BOTH the write seam (`writeStateMd`/`syncAndPreserveStateMd`) AND
+ *   the OS Shell Projection seam (`platformWriteSync`,
+ *   `src/shell-command-projection.cts`) entirely. No constructor or type can
+ *   make this unrepresentable — Node's `fs` module is always one `import`
+ *   away — so this axis stays unratcheted: any occurrence is a violation.
+ *
+ *   `./lib/raw-state-write.cjs` reads each file with the TypeScript parser (no
+ *   type checker). Calls are matched by method name, however they are spelled
+ *   or aliased; the target is followed through the variables, containers,
+ *   `path` helpers and functions of that file. A file that cannot be parsed, or
+ *   that exhausts the work limit, is a finding of its own, never a pass.
+ *
+ *   NOT FOLLOWED: a value passed into a function or read from another file,
+ *   class fields, callback parameters, `fn.call/apply/bind`, `Reflect`, a write
+ *   function stored under another property name, and string methods such as
+ *   `join`/`concat`/`replace` on the target. The test-time check of #5120 is
+ *   the backstop for the writes a test runs.
  *
  *   AXIS 3 — FRONTMATTER-SHAPED WRITE (§8.3(b), closed Phase 2 / #3469).
  *   `findUnstrippedContentWrites` below flags a `stateReplaceField(` call
@@ -109,7 +118,7 @@
  * identity test's result (the consumer-output assertion Decision 5's gaming
  * table names as the actual defense).
  *
- * String literals are matched, never parsed as an AST — deliberately, per
+ * Axes 1, 3, 4 and 5 match text, never an AST — deliberately, per
  * `scripts/lint-state-field-drift.cjs`'s own precedent: over-reporting
  * (flagging a comment or a string that merely looks like a call) is safe;
  * under-reporting (missing a real bypass) is the failure this guard exists

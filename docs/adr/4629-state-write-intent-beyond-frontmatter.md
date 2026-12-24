@@ -65,8 +65,10 @@ same helper.
 **5. Enforcement by construction — no re-introduced ratchet; the scan surface is declared.** A seeded
 `local/no-adhoc-state-write` allowlist is rejected (Alternatives). Enforcement rides the type system
 (`writeStateMd` requiring a `StateTransaction`) plus the existing terminal Axis-2 guard
-(`findRawStateWrites` / `targetsStatePath` / `RAW_WRITE_CALL_START_RE`, `scripts/lint-state-write-path-drift.cjs`),
-extended. Its scan surface is declared (§ Scan surface).
+(`findRawStateWrites` / `targetsStatePath`, `scripts/lint-state-write-path-drift.cjs`),
+extended. Its scan surface is declared (§ Scan surface). Axis 2 reads the syntax tree (#5279,
+`scripts/lib/raw-state-write.cjs`): what it cannot parse or judge is reported, and what it does not follow
+(values passed between functions or files among them) is listed in the guard's header.
 
 **6. The completion-ratio composition + the write-side aggregates get an owner — scoped, not wholesale.**
 `progress.*` is NOT claimed wholesale: ADR-3180 §7.6 already owns the rounding kernel and scope discriminator,
@@ -177,7 +179,7 @@ inflates the "N found by the guard" census, so it is **excluded**.
 
 | Concern | Owner | Guard | Scan surface | Status |
 |---|---|---|---|---|
-| No raw STATE.md write outside the seam | `writeStateMd` requires `StateTransaction` (type) | `findRawStateWrites` (Axis 2, terminal), `targetsStatePath`, `RAW_WRITE_CALL_START_RE` in `scripts/lint-state-write-path-drift.cjs` | authored (above) | Enforced (extended here) |
+| No raw STATE.md write outside the seam | `writeStateMd` requires `StateTransaction` (type) | `findRawStateWrites` (Axis 2, terminal), `targetsStatePath` in `scripts/lint-state-write-path-drift.cjs`; analysis in `scripts/lib/raw-state-write.cjs` | authored (above) | Enforced (extended here) |
 | Composition not re-assembled | `syncAndPreserveStateMd` | `findCompositionBypasses` (terminal, #3871) | `src/**` | Enforced |
 | Completion-ratio re-derivation | ADR-3180 §7.6 kernel/discriminator | `lint-completion-ratio-drift.cjs` (**inherited**; §7.6 rules 1–2) | `src/**` | Enforced |
 | Bounded mutation (declared scope) | verifying executor | positive-control test (drives it red) | n/a (test) | Required — Phase 2 |
