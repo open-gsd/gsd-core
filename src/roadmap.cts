@@ -1422,11 +1422,12 @@ const THEMATIC_BREAK_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t\r]*$/;
  * newline); `missingPlanFiles` may be empty (then only the stub is dropped); `listedPlans` are the ids of the
  * phase's PLAN files, superseded ones included, with the regex `planRowPattern` builds for each, so a row is "real" by
  * the same test that decided which plans were missing: a `-` checkbox row naming one of this phase's plans, never a
- * fenced line, a `*` bullet, a checkbox nested under a row, or an unrelated checkbox (`- [ ] 2026-11-21 release`). Each missing row goes before the
- * first existing row whose id sorts after it, else after the last row (and that row's fenced or indented detail
- * lines); a loose list (blank lines between rows of one wave) keeps its blank-line separators, and rows are written in
- * the list's own line ending (`cr`). The list ends at a heading, a thematic break, a fence that never closes or a prose
- * line (one that only starts with "Wave N" included), not at a Wave label line, a one-line HTML comment or an indented detail line.
+ * fenced line, a `*` bullet, a checkbox nested under a row, or an unrelated checkbox (`- [ ] 2026-11-21 release`).
+ * Each missing row goes before the first existing row whose id sorts after it, else after the last row (and that row's
+ * fenced or indented detail lines), and takes that row's indentation. A loose list (blank lines between rows of one
+ * wave) keeps its blank-line separators, and `cr` is the carriage return of a CRLF text, so the text stays uniform
+ * until the write. The list ends at a heading, a thematic break, a fence that never closes or a prose line (one that
+ * only starts with "Wave N" included), not at a Wave label line, a one-line HTML comment or an indented detail line.
  * A list with no real row (only the stub, or unrelated checkboxes) takes the rows at the stub's position, else
  * directly under the anchor, in plan-id order.
  */
@@ -1453,17 +1454,19 @@ function mergePlanRows(
     break;
   }
   const stubs = new Set<number>();
+  const leadOf = (line: string): string => /^[ \t]*/.exec(line)![0];
   const named: Array<{ index: number; id: string; indent: number }> = [];
   for (let i = 1; i < regionEnd; i++) {
     if (fenced.has(i)) continue;
     if (coreUtils.isPlanListStubRow(lines[i])) { stubs.add(i); continue; }
     // The longest id wins: the row pattern of `12-01` also matches a `12-01-setup` row.
     const plan = listedPlans.filter((p) => p.row.test(lines[i])).sort((a, b) => b.id.length - a.id.length)[0];
-    if (plan) named.push({ index: i, id: plan.id, indent: lines[i].search(/\S/) });
+    if (plan) named.push({ index: i, id: plan.id, indent: leadOf(lines[i]).replace(/\t/g, '    ').length });
   }
-  // A checkbox indented deeper than the list's rows is a detail of the row above it (a sub-task, or a code sample).
+  // A checkbox two or more columns deeper than the list's rows is a detail of the row above it (a sub-task, or a code
+  // sample); one column deeper is still a row of the same list, as Markdown reads it.
   const rowIndent = Math.min(...named.map((r) => r.indent));
-  const real = named.filter((r) => r.indent === rowIndent);
+  const real = named.filter((r) => r.indent < rowIndent + 2);
   const incoming = missingPlanFiles
     .map((file) => ({ id: file.replace(/-PLAN\.md$/i, ''), file }))
     .sort((a, b) => comparePlanIds(a.id, b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -1473,7 +1476,8 @@ function mergePlanRows(
     const between = k > 0 ? lines.slice(rowLines[k - 1] + 1, index).filter((_, j) => !fenced.has(rowLines[k - 1] + 1 + j)) : [];
     return between.some((l) => l.trim() === '') && !between.some((l) => PLAN_LIST_WAVE_HEADER_RE.test(l));
   });
-  const rowLine = (file: string): string => `- [ ] ${file}${cr}`;
+  // `at` is the row the new one goes next to: it takes that row's indentation, so it joins the same list.
+  const rowLine = (file: string, at?: { index: number }): string => `${at ? leadOf(lines[at.index]) : ''}- [ ] ${file}${cr}`;
   const before = new Map<number, string[]>();
   const after: string[] = [];
   let afterIndex = 0;
@@ -1488,8 +1492,8 @@ function mergePlanRows(
     }
     for (const r of incoming) {
       const next = real.find((e) => comparePlanIds(e.id, r.id) > 0);
-      if (next) before.set(next.index, [...(before.get(next.index) ?? []), rowLine(r.file)]);
-      else after.push(rowLine(r.file));
+      if (next) before.set(next.index, [...(before.get(next.index) ?? []), rowLine(r.file, next)]);
+      else after.push(rowLine(r.file, real[real.length - 1]));
     }
   }
   const dropStubs = real.length > 0 || incoming.length > 0;
@@ -2656,5 +2660,4 @@ export = {
   insideOpenDetails,
   checklistEntrySrc,
   labelBracketPhases,
-  comparePlanIds,
 };

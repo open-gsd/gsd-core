@@ -6640,8 +6640,9 @@ describe('#6171: missing plan rows are merged into the Plans: list in plan order
       const out = run(['Plans:', spelling], ['12-01', '12-02', '12-03']);
       const at = out.split('\n');
       const i = at.indexOf(spelling);
-      assert.equal(at[i - 1], '- [ ] 12-01-PLAN.md', `12-01 must sit above ${JSON.stringify(spelling)}\n${out}`);
-      assert.equal(at[i + 1], '- [ ] 12-03-PLAN.md', `12-03 must sit below ${JSON.stringify(spelling)}\n${out}`);
+      const lead = spelling.slice(0, spelling.indexOf('-'));
+      assert.equal(at[i - 1], `${lead}- [ ] 12-01-PLAN.md`, `12-01 must sit above ${JSON.stringify(spelling)}\n${out}`);
+      assert.equal(at[i + 1], `${lead}- [ ] 12-03-PLAN.md`, `12-03 must sit below ${JSON.stringify(spelling)}\n${out}`);
     }
   });
 
@@ -6809,6 +6810,30 @@ describe('#6171: missing plan rows are merged into the Plans: list in plan order
     });
   }
 
+  // A new row at another indentation would change what the next run reads as the list, so two runs are checked.
+  for (const { name, lead } of [{ name: 'two spaces', lead: '  ' }, { name: 'four spaces', lead: '    ' }, { name: 'a tab', lead: '\t' }]) {
+    test(`an indented list keeps its indentation and order over two runs: ${name}`, () => {
+      const rows = (...ids) => ids.map((id) => `${lead}- [ ] ${id}-PLAN.md`);
+      const first = run(['Plans:', ...rows('12-01', '12-03', '12-05')], ['12-01', '12-02', '12-03', '12-05', '12-06']);
+      assert.ok(first.includes(`Plans:\n${rows('12-01', '12-02', '12-03', '12-05', '12-06').join('\n')}\n`), JSON.stringify(first));
+      const second = run([], ['12-01', '12-02', '12-03', '12-04', '12-05', '12-06'], { roadmap: first });
+      assert.ok(second.includes(`Plans:\n${rows('12-01', '12-02', '12-03', '12-04', '12-05', '12-06').join('\n')}\n`), JSON.stringify(second));
+    });
+  }
+
+  test('a row one space deeper than the first is a row of the same list', () => {
+    const out = run(['Plans:', '- [ ] 12-01-PLAN.md', ' - [ ] 12-03-PLAN.md'], ['12-01', '12-02', '12-03']);
+    assert.ok(out.includes('- [ ] 12-01-PLAN.md\n - [ ] 12-02-PLAN.md\n - [ ] 12-03-PLAN.md\n'), out);
+  });
+
+  for (const line of ['  # set up', '  ---']) {
+    test(`\`${line.trim()}\` inside a closed fence does not end the list`, () => {
+      const list = ['- [ ] 12-01-PLAN.md', '  ```sh', line, '  npm ci', '  ```'];
+      const out = run(['Plans:', ...list, '- [ ] 12-03-PLAN.md'], ['12-01', '12-02', '12-03']);
+      assert.ok(out.includes([...list, '- [ ] 12-02-PLAN.md', '- [ ] 12-03-PLAN.md', ''].join('\n')), out);
+    });
+  }
+
   test('a row is read as the longest plan id it names', () => {
     const out = run(['Plans:', '- [ ] 12-01-PLAN.md', '- [ ] 12-01-b-PLAN.md'], ['12-01', '12-01-a', '12-01-b']);
     assert.deepEqual(rowIds(out), ['12-01', '12-01-a', '12-01-b'], out);
@@ -6919,7 +6944,7 @@ describe('#6171: missing plan rows are merged into the Plans: list in plan order
   });
 
   // Property, through the verb: whatever subset of ids already has rows, the written list is the natural order of all ids.
-  test('property: the merged list is in natural plan order for any present/missing split of any ids', () => {
+  test('property: the merged list is in natural plan order for any split of any ids over two runs, at any indentation', () => {
     const fc = require('./helpers/fast-check-setup.cjs');
     const letterRank = (l) => (l === '' ? 0 : l.charCodeAt(0));
     const key = ({ n, letter, subs }) => [n, letterRank(letter), ...subs];
@@ -6935,12 +6960,21 @@ describe('#6171: missing plan rows are merged into the Plans: list in plan order
       subs: fc.array(fc.integer({ min: 1, max: 12 }), { maxLength: 2 }),
     });
     const scenario = fc.uniqueArray(planId, { minLength: 2, maxLength: 7, selector: (p) => JSON.stringify(key(p)) })
-      .chain((ids) => fc.tuple(fc.constant(ids), fc.array(fc.boolean(), { minLength: ids.length, maxLength: ids.length })));
-    fc.assert(fc.property(scenario, ([ids, present]) => {
+      .chain((ids) => fc.tuple(
+        fc.constant(ids),
+        // Per id: its row is there from the start, its plan file is there in the first run, or only in the second.
+        fc.array(fc.constantFrom('row', 'first', 'second'), { minLength: ids.length, maxLength: ids.length }),
+        fc.constantFrom('', '  ', '\t'),
+      ));
+    fc.assert(fc.property(scenario, ([ids, since, lead]) => {
       const sorted = [...ids].sort(compare);
-      const listed = sorted.filter((_, i) => present[i]);
-      const out = run(['Plans:', ...listed.map((p) => `- [ ] ${render(p)}-PLAN.md`)], sorted.map(render));
-      assert.deepEqual(rowIds(out), sorted.map(render), out);
+      const rows = (wanted) => sorted.filter((_, i) => wanted.includes(since[i])).map(render);
+      const listed = (text) => [...text.matchAll(/^[ \t]*- \[ \] (\S+)-PLAN\.md$/gm)].map((m) => m[1]);
+      const firstIds = rows(['row', 'first']);
+      const first = run(['Plans:', ...rows(['row']).map((id) => `${lead}- [ ] ${id}-PLAN.md`)], firstIds);
+      assert.deepEqual(listed(first), firstIds, first);
+      const second = run([], sorted.map(render), { roadmap: first });
+      assert.deepEqual(listed(second), sorted.map(render), second);
     }), { numRuns: 25 });
   });
 
