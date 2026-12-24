@@ -51,7 +51,38 @@ const reasons = (violations) => violations.map((v) => v.reason);
 const nodesOf = (node) => [node, ...(node.children ?? []).flatMap(nodesOf)];
 
 /** A written body as the site reads it. The heading ids are the site's own syntax. */
-const parsedBySite = (out) => nodesOf(site.parse(out.replace(/^([ \t>-]*#{1,6} .*?) \{#[^{}\n]*\}$/gm, '$1')));
+const parsedBySite = (out) => nodesOf(site.parse(out.replace(/^(#{1,6} .*?) \{#[^{}\n]*\}$/gm, '$1')));
+
+/** The other form the site may parse: a heading with an id as an element around a line of its text. */
+const rewrittenBySite = (out) => nodesOf(site.parse(out.replace(/^(#{1,6}) (.*) \{#([^{}\n]*)\}$/gm,
+  (_, marks, text, id) => `<h${marks.length} id="${id}">\n${text}\n</h${marks.length}>`)));
+
+/**
+ * The words, code and number of links of a page, from its source or as written.
+ * Left out: comments, the alert markers, and the tags of elements.
+ */
+function contentOf(tree) {
+  const words = [];
+  const code = [];
+  let links = 0;
+  const textOf = (node) => {
+    if (node.type === 'text') return node.value.replace(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/, '');
+    if (node.type === 'inlineCode') return node.value;
+    if (node.type === 'html') {
+      return node.value.replace(/<!--[\s\S]*?-->/g, ' ')
+        .replace(/<\/?(a|b|br|code|details|div|em|hr|i|img|input|kbd|li|ol|p|picture|source|span|strong|sub|summary|sup|table|tbody|td|th|thead|tr|ul|wbr)(?![\w-])[^>]*>/gi, ' ');
+    }
+    const inner = (node.children ?? []).map(textOf).join(node.type === 'paragraph' || node.type === 'heading' || node.type === 'tableCell' ? '' : ' ');
+    return node.type.startsWith('mdxJsx') || node.type === 'break' ? ` ${inner} ` : inner;
+  };
+  for (const node of nodesOf(tree)) {
+    if (node.type === 'code') code.push(node.value);
+    if (node.type === 'inlineCode') code.push(node.value.replace(/\n/g, ' '));
+    if (['link', 'image', 'linkReference', 'imageReference'].includes(node.type)) links++;
+  }
+  words.push(...(textOf(tree).match(/[\p{L}\p{N}]+/gu) ?? []));
+  return { words, code, links };
+}
 
 /** What could run on the site, in a written body. */
 const liveNodes = (out) => parsedBySite(out)
@@ -169,6 +200,17 @@ describe('the shipped docs', () => {
     assert.deepEqual(menu[0].pages, ['core/introduction', 'core/quickstart', 'core/user-guide']);
     const redirects = JSON.parse(fs.readFileSync(path.join(site, 'core', 'redirects.json'), 'utf8'));
     assert.equal(redirects.length, Object.keys(config.redirects).length);
+
+    // No page loses or gains text, code or a link on the way.
+    for (const docPath of candidates().filter((p) => !Object.hasOwn(config.exclude, p))) {
+      const source = github.parse(fs.readFileSync(path.join(DOCS, docPath), 'utf8'));
+      // The H1 is the page's title, not a part of its body.
+      const title = source.children.findIndex((node) => node.type === 'heading' && node.depth === 1);
+      source.children.splice(title, 1);
+      const written = bodyOf(fs.readFileSync(path.join(site, `${routeOf(docPath)}.mdx`), 'utf8'))
+        .replace(/^(#{1,6} .*?) \{#[^{}\n]*\}$/gm, '$1');
+      assert.deepEqual(contentOf(unified().use(remarkParse).use(remarkMdx).use(remarkGfm).use(remarkMath).parse(written)), contentOf(source), docPath);
+    }
 
     const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
     const declared = Object.values(registry.capabilities).map((c) => c.reviewer?.modelConfigKey).filter(Boolean);
@@ -363,6 +405,63 @@ describe('headings', () => {
   });
 });
 
+describe('headings on the site', () => {
+  test('a generated heading holds nothing live in either form', () => {
+    const start = fc.constantFrom('import ', 'export ', '<a>', '<', '{', '`', '1. ', '12) ', '- ', '> ', '## ', '~~~', '');
+    const piece = fc.constantFrom('a', ' ', 'const a = 1', 'x from "y"', '{', '}', '<', '>', '`', '*', '_', '[', '](', ')', '#', '{#b}', '\\', '|', '!');
+    fc.assert(fc.property(start, fc.array(piece, { maxLength: 8 }), fc.integer({ min: 2, max: 6 }), (first, rest, depth) => {
+      const markdown = `${'#'.repeat(depth)} ${first}${rest.join('')}`;
+      const result = convert(markdown);
+      // A page with a violation is not written.
+      fc.pre(result.violations.length === 0);
+      const out = bodyOf(result.content);
+      for (const nodes of [parsedBySite(out), rewrittenBySite(out)]) {
+        assert.deepEqual(nodes.filter((node) => /Expression$|^mdxjsEsm$|^math$|^inlineMath$/.test(node.type)), [], out);
+      }
+    }));
+  });
+
+  test('a heading in a container has no id and no link can name it', () => {
+    for (const markdown of ['> ## In', '- ## In', '1. ## In', '<div>\n\n## In\n\n</div>', '> [!NOTE]\n> ## In', 'a[^1]\n\n[^1]:\n    ## In']) {
+      const result = convert(markdown);
+      assert.deepEqual(result.violations, [], markdown);
+      assert.ok(!bodyOf(result.content).includes('{#'), result.content);
+      assert.deepEqual(result.anchors, ['t'], markdown);
+    }
+    const linked = plan({ 'how-to/a.md': '# A\n\n> ## In\n\n[x](#in)\n' });
+    assert.deepEqual(reasons(linked.violations), ['link_anchor_missing']);
+  });
+});
+
+describe('the limits', () => {
+  const long = '*a_ '.repeat(100);
+  const lines = (first) => `${first}\n${Array(30).fill(long).join('\n')}`;
+
+  test('only real table rows and fences are read line by line', () => {
+    for (const markdown of [
+      Array(30).fill(`|${long}`).join('\n'),
+      lines('text\n2. ~~~'),
+      lines('text\n```a`b'),
+      // A fence with an info string does not close a fence.
+      `\`\`\`\n\`\`\`js\n${Array(30).fill(`|${long}`).join('\n')}\n\`\`\``,
+    ]) assert.deepEqual([...new Set(reasons(convert(markdown).violations))], ['text_too_long'], markdown.slice(0, 80));
+
+    const table = `| a | b |\n|---|---|\n${Array(30).fill(`| ${long} | x |`).join('\n')}`;
+    assert.deepEqual(convert(table).violations, []);
+  });
+
+  test('deep nesting is refused', () => {
+    assert.deepEqual(reasons(convert(`${'- '.repeat(31)}a`).violations), ['text_too_long']);
+    assert.deepEqual(reasons(convert(`${'> '.repeat(31)}a`).violations), ['text_too_long']);
+    assert.deepEqual(convert(`${'> '.repeat(30)}a`).violations, []);
+  });
+
+  test('an index description has the limits of a page', () => {
+    const result = plan({ 'how-to/a.md': '# A\n' }, { index: `- [A](how-to/a.md) — ${'> '.repeat(9000)}x\n` });
+    assert.deepEqual(reasons(result.violations), ['text_too_long']);
+  });
+});
+
 describe('links', () => {
   const PAGES = {
     'how-to/a.md': '# A\n\n## Here\n\nLINKS\n',
@@ -470,6 +569,14 @@ describe('one reading for GitHub and MDX', () => {
     ['nested markers under a paragraph', 'text\n- - a </p>', 'text\n\n- - a \\</p>', []],
     // A bare address found by the parser has no position of its own.
     ['an address inside quotes and brackets', 'f("https://e.test/"+c)', 'f("[https://e.test/"+c](https://e.test/%22+c))', []],
+    // The site puts a heading's text on a line of its own.
+    ['a module keyword starting a heading', '## export const a = 1', '## &#x65;xport const a = 1 {#export-const-a--1}', []],
+    ['an import keyword starting a heading', '## import your settings', '## &#x69;mport your settings {#import-your-settings}', []],
+    ['a heading in a quote', '> ## In', '> ## In', []],
+    ['a fence starting a list item', '- ```js\n  a\n  ```', '-\n  ```js\n  a\n  ```', []],
+    ['an id of other characters', '<a id="a b">x</a>', '<a>x</a>', []],
+    ['an id the site uses itself', '<a id="__NEXT_DATA__">x</a>', '<a>x</a>', ['unsafe_attribute']],
+    ['a footnote label the page already uses', 'a[^<x>] b[^note-1]\n\n[^<x>]: c\n\n[^note-1]: d', 'a[^note-2] b[^note-1]\n\n[^note-2]: c\n\n[^note-1]: d', []],
   ];
 
   for (const [name, markdown, expected, violations] of ROWS) {

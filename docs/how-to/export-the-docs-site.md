@@ -35,7 +35,7 @@ Each line names the file, the line number when there is one, and the kind:
 | Kind | What it means | What to do |
 |------|---------------|------------|
 | `link_target_missing` | A relative link names a file that does not exist | Fix the path |
-| `link_anchor_missing` | A link names a heading that does not exist | Point it at the current heading, or drop the anchor |
+| `link_anchor_missing` | A link names a heading that does not exist, or one inside a quote, list, footnote or HTML element, which gets no anchor on the site | Point it at a heading that stands on its own, or drop the anchor |
 | `fence_unclosed` | A code fence is never closed | Close it |
 | `title_missing` | The page has no `# ` heading | Add one |
 | `title_duplicate` | The page has two `# ` headings | Make the second a `## ` heading |
@@ -44,10 +44,10 @@ Each line names the file, the line number when there is one, and the kind:
 | `route_collision` | Two pages would get the same address | Rename one |
 | `target_not_generated` | The site has a hand-made file where a page would be written, or a symlinked folder on the way to it | Move or delete the file or link in the site repository |
 | `unsafe_url` | A link or `href`/`src` uses a scheme other than `http`, `https` or `mailto` | Use one of those, or a relative path |
-| `unsafe_attribute` | An HTML tag carries an attribute that is not on the safe list, such as `style` or `onclick` | Remove the attribute |
+| `unsafe_attribute` | An HTML tag carries an attribute that is not on the safe list, such as `style` or `onclick`, or an `id` or `name` that starts with `__` | Remove or rename the attribute |
 | `unsafe_path` | A file or folder name of a page holds characters other than letters, digits, `.`, `_` and `-` | Rename it |
 | `line_separator` | A line holds a U+2028 or U+2029 character | Delete the character |
-| `text_too_long` | A page is longer than 400,000 characters, a line or paragraph longer than 20,000, or one of them holds more than 2,000 brackets, markers, addresses or repeated blanks | Split it |
+| `text_too_long` | A page is longer than 400,000 characters; a line is longer than 20,000, or opens more than 30 quote and list markers; or a block is longer than 20,000 characters or holds more than 2,000 brackets, `*`, `_`, `~`, `<`, `!`, addresses or quote and list markers. A block is the text between two blank lines, so a list or an HTML table without blank lines, and a long code block, count as one. Markdown table rows do not add up. One line holds at most 2,000 repeated blanks. The same limits hold for a description in `docs/README.md` | Add blank lines, or split it |
 | `unsafe_output` | The written page would not show as plain content: it would not parse, or it holds code, math or an element or attribute that is not allowed. The line is in the written page | Simplify the Markdown at that place; report it, because an ordinary page never causes this |
 
 ## Leave a page out

@@ -10,7 +10,7 @@
  *
  * It never writes to docs/. In a site checkout it owns `core/navigation.json`,
  * `core/redirects.json` and the `.mdx` files under `core/` that carry the
- * generated marker. One page is converted by `lib/docs-site-page.cjs`, which
+ * generated marker. One page is converted by `export-docs-site-page.cjs`, which
  * needs the development dependencies: run `npm ci --ignore-scripts` first.
  *
  * Exit: 0 done, 1 violations (nothing written), 64 usage (ADR-3889).
@@ -20,7 +20,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { runMain, ExitError } = require('./lib/cli-exit.cjs');
-const { MAX_TEXT, REASON, convertPage, headingSlug, plainText } = require('./lib/docs-site-page.cjs');
+const { MAX_TEXT, REASON, convertPage, headingSlug, plainText } = require('./export-docs-site-page.cjs');
 
 /** `--allow-broken-links` tolerates these: docs released before this check carry some. */
 const LINK_REASONS = Object.freeze([REASON.LINK_TARGET_MISSING, REASON.LINK_ANCHOR_MISSING]);
@@ -74,7 +74,9 @@ function readIndex(index, violations) {
     const docPath = path.posix.normalize(match.target);
     if (entries.has(docPath)) return;
     const description = /^\s*(?:—|–|-|:)\s+(.*)$/.exec(match.rest);
-    entries.set(docPath, { order: entries.size, description: description ? plainText(description[1]) : undefined });
+    const text = description ? plainText(description[1]) : undefined;
+    if (text === null) violations.push({ reason: REASON.TEXT_TOO_LONG, file: 'docs/README.md', line: i + 1 });
+    entries.set(docPath, { order: entries.size, description: text ?? undefined });
   });
   return entries;
 }

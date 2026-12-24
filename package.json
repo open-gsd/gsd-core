@@ -38,7 +38,7 @@
     "!scripts/lint-gate-positive-control.cjs",
     "!scripts/export-docs-site.cjs",
     "!scripts/export-docs-site.config.json",
-    "!scripts/lib/docs-site-page.cjs",
+    "!scripts/export-docs-site-page.cjs",
     "pi",
     "vscode"
   ],
@@ -113,6 +113,7 @@
     "unified": "^11.0.5"
   },
   "overrides": {
+    "katex": "0.18.2",
     "qs": ">=6.15.2",
     "body-parser": ">=2.3.0",
     "@hono/node-server": ">=2.0.5",

@@ -51,6 +51,13 @@ const MAX_TEXT = 20000;
 const MAX_MARKS = 2000;
 /** The longest page read. The longest page of the docs is below 330,000. */
 const MAX_PAGE = 400000;
+/** Quote and list markers on one line. Every level makes each line below it dearer to parse. */
+const MAX_DEPTH = 30;
+/** What an `id` or `name` may hold. */
+const ID_RE = /^[\p{L}\p{N}_.:-]+$/u;
+const HEADING_ID_RE = /^(?:(?![\uFE00-\uFE0F])[\p{L}\p{M}\p{N}_-])+$/u;
+/** Ends a heading line the writer gave an id. The source holds no NUL: it is replaced on reading. */
+const WRITTEN_ID = '\0';
 
 /* ------------------------------------------------------------------ */
 /* Readers and the writer                                              */
@@ -66,12 +73,16 @@ function writeHeading(node, _, state, info) {
   const tracker = state.createTracker(info);
   const marks = '#'.repeat(node.depth);
   tracker.move(`${marks} `);
-  let text = state.containerPhrasing(node, { before: '# ', after: '\n', ...tracker.current() }).replace(/\r?\n/g, ' ');
+  // The site puts the text of a heading with an id on a line of its own, so it is escaped as the start of one.
+  let text = state.containerPhrasing(node, { before: '\n', after: '\n', ...tracker.current() }).replace(/\r?\n/g, ' ');
   subexit();
   exit();
   // A last `#` would be read as the closing sequence.
   if (text.endsWith('#') && !text.endsWith('\\#')) text = `${text.slice(0, -1)}\\#`;
-  return [marks, text, node.id ? `{#${node.id}}` : ''].filter(Boolean).join(' ');
+  // The site would take a `{#x}` of the text for the heading's id.
+  if (!node.id && /\{\s*#[^}]*\}$/.test(text)) text = `${text.slice(0, -1)}&#x7D;`;
+  // A heading with no text takes no id: the site would read `{#x}` alone as code.
+  return [marks, text, node.id && text ? `{#${node.id}}${WRITTEN_ID}` : ''].filter(Boolean).join(' ');
 }
 
 const writer = unified()
@@ -87,10 +98,14 @@ const writer = unified()
     listItemIndent: 'one',
     resourceLink: true,
     handlers: { heading: writeHeading },
+    // The empty node that `ownLine` puts before code takes no blank line.
+    join: [(left) => (left.type === 'html' && !left.value ? 0 : undefined)],
     // MDX reads a line that starts like this as module code.
     unsafe: [
       { atBreak: true, character: 'i', after: 'mport(?![\\w$])' },
       { atBreak: true, character: 'e', after: 'xport(?![\\w$])' },
+      // The site's tools take `{/*` for the start of a comment, after a backslash too.
+      { character: '*', before: '\\{\\/' },
     ],
   });
 
@@ -183,8 +198,18 @@ const keepUnknownTags = (value) => {
 
 const oneLine = (text) => text.replace(/\s*\n\s*/g, ' ').trim();
 
-/** Markdown as plain text, for a description. */
-const plainText = (markdown) => oneLine(textOf(github.parse(markdown), keepUnknownTags));
+/** Markdown as plain text, for a description. Null when a page's limits refuse it. */
+function plainText(markdown) {
+  const refused = [];
+  const source = readable(markdown, refused);
+  if (refused.length) return null;
+  try {
+    return oneLine(textOf(github.parse(source), keepUnknownTags));
+  } catch {
+    // Deep nesting overflows the stack.
+    return null;
+  }
+}
 
 /** GitHub's anchor for the text of a heading. `seen` numbers repeats. */
 function slugOf(text, seen) {
@@ -237,15 +262,26 @@ function unclosedAtEnd(node, source) {
 function survey(tree, source, page) {
   const seen = new Map();
   const footnotes = new Map();
+  const plain = (label) => /^[A-Za-z0-9_-]{1,100}$/.test(label);
+  // A new label must not be one the page uses.
+  const taken = new Set();
+  walk(tree, (node) => {
+    if (node.type.startsWith('footnote') && plain(node.label)) taken.add(node.identifier);
+  });
+  let number = 0;
+  const newLabel = () => {
+    do number++; while (taken.has(`note-${number}`));
+    return `note-${number}`;
+  };
   walk(tree, (node, parent) => {
     if (node.type === 'heading') {
       node.id = slugOf(textOf(node, () => ''), seen);
-      if (node.id) page.anchors.add(node.id);
       if (node.depth !== 1 || parent !== tree) return;
       node.hidden = true;
       if (page.title === null) {
         page.title = oneLine(textOf(node, keepUnknownTags));
         page.titleId = node.id;
+        if (node.id) page.anchors.add(node.id);
       } else page.violations.push({ reason: REASON.TITLE_DUPLICATE, line: node.position.start.line });
     } else if (node.type === 'code') {
       if (unclosedAtEnd(node, source)) page.violations.push({ reason: REASON.FENCE_UNCLOSED, line: node.position.start.line });
@@ -253,10 +289,7 @@ function survey(tree, source, page) {
       if (!page.definitions.has(node.identifier)) page.definitions.set(node.identifier, node);
     } else if (node.type === 'footnoteDefinition' || node.type === 'footnoteReference') {
       // A label is written as it is, so it holds plain characters only.
-      if (!footnotes.has(node.identifier)) {
-        const plain = /^[A-Za-z0-9_-]{1,100}$/.test(node.label);
-        footnotes.set(node.identifier, plain ? node.label : `note.${footnotes.size + 1}`.replace('.', '-'));
-      }
+      if (!footnotes.has(node.identifier)) footnotes.set(node.identifier, plain(node.label) ? node.label : newLabel());
       node.label = footnotes.get(node.identifier);
       node.identifier = node.label.toLowerCase();
     } else if (node.type === 'imageReference') page.imageDefinitions.add(node.identifier);
@@ -295,7 +328,15 @@ function element(item, type, children, page, inTable) {
       page.violations.push({ reason: REASON.UNSAFE_ATTRIBUTE, line, target: name });
       continue;
     }
-    if (tag.name === 'a' && (name === 'id' || name === 'name') && value !== null) page.anchors.add(value);
+    if ((name === 'id' || name === 'name') && value !== null) {
+      // The site's own scripts look things up by names like `__NEXT_DATA__`.
+      if (value.startsWith('__')) {
+        page.violations.push({ reason: REASON.UNSAFE_ATTRIBUTE, line, target: `${name}=${value}` });
+        continue;
+      }
+      if (!ID_RE.test(value)) continue;
+      if (tag.name === 'a') page.anchors.add(value);
+    }
     attributes.push({ type: 'mdxJsxAttribute', name, value });
   }
   return { type, name: tag.name, attributes, children, line };
@@ -362,6 +403,26 @@ function alert(node) {
   return CALLOUTS[found[1].toUpperCase()];
 }
 
+/**
+ * The site does not see a fence that opens on the line of a list or footnote
+ * marker, and would take its closing line for an opening one.
+ */
+function ownLine(node) {
+  if (node.children[0]?.type === 'code') node.children.unshift({ type: 'html', value: '' });
+}
+
+/**
+ * The site reads an id only of a heading that stands in no quote, list,
+ * footnote or element. Other headings get none, and no link can name them.
+ */
+function placeIds(tree, page) {
+  walk(tree, (node, parent) => {
+    if (node.type !== 'heading') return;
+    if (parent === tree && node.children.length && HEADING_ID_RE.test(node.id) && !node.id.startsWith('__')) page.anchors.add(node.id);
+    else node.id = '';
+  });
+}
+
 /** HTML, alerts, references and hidden headings. Links are resolved afterwards, when all anchors are known. */
 function rewrite(node, page, inTable = false) {
   if (node.type === 'linkReference' || node.type === 'imageReference') {
@@ -383,6 +444,7 @@ function rewrite(node, page, inTable = false) {
     else items.push({ node: rewrite(child, page, inTable || node.type === 'table') });
   }
   node.children = elements(items, FLOW_PARENTS.has(node.type), page, inTable);
+  if (node.type === 'listItem' || node.type === 'footnoteDefinition') ownLine(node);
   // In a tight list, an element would run into the paragraph above it.
   if (node.type === 'listItem' && node.children.some((child) => child.type === 'mdxJsxFlowElement')) node.spread = true;
   return callout ? { type: 'mdxJsxFlowElement', name: callout, attributes: [], children: node.children } : node;
@@ -464,14 +526,47 @@ function relink(node, page, hasElement = false, above = 1) {
 /* The proof                                                           */
 /* ------------------------------------------------------------------ */
 
-/** A heading id at the end of a heading line: the site reads it, the MDX parser does not. */
-const HEADING_ID_RE = /^([ \t]*(?:(?:>|[-*+]|\d{1,9}[.)]|\[\^[\w-]+\]:)[ \t]*)*#{1,6}(?: .*?)?) (?<!\\)\{#[\p{L}\p{M}\p{N}\p{Pc}-]*\}$/gmu;
+/**
+ * A written page in the two forms the site may parse: without the heading ids,
+ * and with each such heading as the site's tools rewrite it, before they parse,
+ * into `<h2 id>`, its text and `</h2>`. `unread` is the line of a heading those
+ * tools would pass over, because they count it as code or as a comment.
+ */
+function siteForms(written) {
+  const bare = [];
+  const tagged = [];
+  let unread = null;
+  let fence = null;
+  let comment = false;
+  written.split('\n').forEach((line, i) => {
+    const heading = line.endsWith(WRITTEN_ID) ? /^(#{1,6}) (.*) \{#([^{}]*)\}\0$/.exec(line) : null;
+    if (heading) {
+      const [, marks, text, id] = heading;
+      if (fence || comment) unread ??= i + 1;
+      bare.push(`${marks} ${text}`);
+      tagged.push(`<h${marks.length} id="${id}">`, text, `</h${marks.length}>`);
+      return;
+    }
+    bare.push(line);
+    tagged.push(line);
+    const run = /^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (run && run[1].startsWith(fence) && !run[2].trim()) fence = null;
+    } else if (run && !comment) [, fence] = run;
+    else {
+      // What stands in a code span or in quotes opens no comment.
+      const visible = line.replace(/(`+).*?\1|=\s*'[^'\n]*'|"[^"\n]*"/g, ' ');
+      for (const [mark] of visible.matchAll(/\{\/\*|\*\//g)) comment = mark === '{/*';
+    }
+  });
+  return { bare: bare.join('\n'), tagged: tagged.join('\n'), unread };
+}
 
-/** Why the site would not show `page` as plain content, or null. */
-function unsafeOutput(body, comment) {
+/** Why the site would not show `body` as plain content, or null. */
+function unsafeContent(body, comment) {
   let tree;
   try {
-    tree = site.parse(body.replace(HEADING_ID_RE, '$1'));
+    tree = site.parse(body);
   } catch (error) {
     return { line: error.line, target: String(error.reason ?? error.message) };
   }
@@ -485,7 +580,7 @@ function unsafeOutput(body, comment) {
       if (node.value !== comment) refuse(node, 'expression');
     } else if (node.type === 'math' || node.type === 'inlineMath') refuse(node, 'math');
     else if (node.type === 'mdxJsxFlowElement' || node.type === 'mdxJsxTextElement') {
-      if (!ELEMENTS.has(node.name)) refuse(node, `element ${node.name}`);
+      if (!ELEMENTS.has(node.name) && !/^h[1-6]$/.test(node.name)) refuse(node, `element ${node.name}`);
       for (const { type, name, value } of node.attributes) {
         const text = value === null || typeof value === 'string';
         if (type !== 'mdxJsxAttribute' || !SAFE_ATTRIBUTES.has(name) || !text) refuse(node, `attribute ${name}`);
@@ -500,9 +595,32 @@ function unsafeOutput(body, comment) {
 /* One page                                                            */
 /* ------------------------------------------------------------------ */
 
+/** A line that separates the cells of a table's first row from the rest. */
+const DELIMITER_RE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const cells = (line) => line.trim().replace(/\\[\\|]/g, '').replace(/^\||\|$/g, '').split('|').length;
+
+/**
+ * Which lines are rows of a table: a run that starts with `|` after a blank
+ * line and has a delimiter row, with as many cells, in second place.
+ */
+function tableRows(lines) {
+  const rows = new Set();
+  const row = (line) => /^[ \t]*\|/.test(line ?? '');
+  for (let i = 0; i < lines.length; i++) {
+    const header = lines[i];
+    const second = lines[i + 1];
+    if (!row(header) || (i > 0 && !/^[ \t]*$/.test(lines[i - 1]))) continue;
+    if (header.length > MAX_TEXT || !row(second) || second.length > MAX_TEXT) continue;
+    if (!DELIMITER_RE.test(second) || cells(header) !== cells(second)) continue;
+    for (; row(lines[i]); i++) rows.add(i);
+  }
+  return rows;
+}
+
 /**
  * Lines the parser would be slow on are taken out before it runs, each with a
- * violation: a long line, a long paragraph, or a paragraph full of markers.
+ * violation: a long line, deep nesting, or a block that is long or full of
+ * markers. A block is what stands between blank lines; table rows do not add up.
  */
 function readable(source, violations) {
   if (source.length > MAX_PAGE) {
@@ -510,27 +628,26 @@ function readable(source, violations) {
     return '';
   }
   const lines = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\0/g, '\uFFFD').split('\n');
+  const rows = tableRows(lines);
   let length = 0;
   let marks = 0;
-  let fence = null;
   return lines.map((text, i) => {
     const line = i + 1;
     if (/[\u2028\u2029]/.test(text)) violations.push({ reason: REASON.LINE_SEPARATOR, line });
-    const run = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})/.exec(text)?.[1];
-    // Code and table rows are read line by line: only their own length counts.
-    if (fence === null && run) fence = run;
-    else if (fence !== null && run?.startsWith(fence)) fence = null;
-    if (fence !== null || run || !text.trim() || text.startsWith('|')) {
+    if (/^[ \t]*$/.test(text) || rows.has(i)) {
       length = 0;
       marks = 0;
     }
-    if (fence === null) {
+    const own = text.match(/[[\]*_~<!]|:\/\/|www\./g)?.length ?? 0;
+    if (!rows.has(i)) {
       length += text.length;
-      marks += text.match(/[[\]*_~<!]|:\/\/|www\.|^[ \t]*(?:>[ \t]*)+/g)?.length ?? 0;
+      marks += own;
     }
     // Long runs of blanks are slow too.
     const blanks = text.length - text.replace(/[ \t]+/g, ' ').length;
-    if (text.length <= MAX_TEXT && length <= MAX_TEXT && marks <= MAX_MARKS && blanks <= MAX_MARKS) return text;
+    const depth = /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)))*/.exec(text.slice(0, MAX_TEXT))[0].match(/>|[-*+]|[.)]/g)?.length ?? 0;
+    marks += depth;
+    if (text.length <= MAX_TEXT && length <= MAX_TEXT && marks <= MAX_MARKS && own <= MAX_MARKS && blanks <= MAX_MARKS && depth <= MAX_DEPTH) return text;
     violations.push({ reason: REASON.TEXT_TOO_LONG, line });
     length = 0;
     marks = 0;
@@ -542,6 +659,7 @@ function writeBody(source, page) {
   const tree = github.parse(source);
   survey(tree, source, page);
   rewrite(tree, page);
+  placeIds(tree, page);
   // A definition is judged once, used or not.
   for (const [identifier, definition] of page.definitions) {
     definition.written = address(page, definition.url, definition.position.start.line, page.imageDefinitions.has(identifier));
@@ -565,8 +683,13 @@ function convertPage(input, { docPath, resolveLink = (link) => link.target, desc
   let body = '';
   try {
     body = writeBody(source, page);
-    const unsafe = prove ? unsafeOutput(body ? `${marker}\n\n${body}\n` : `${marker}\n`, comment) : null;
-    if (unsafe) page.violations.push({ reason: REASON.UNSAFE_OUTPUT, ...unsafe });
+    const forms = siteForms(body ? `${marker}\n\n${body}\n` : `${marker}\n`);
+    body = body.replaceAll(WRITTEN_ID, '');
+    if (prove) {
+      let unsafe = forms.unread === null ? null : { line: forms.unread, target: 'heading the site would not read' };
+      unsafe ??= unsafeContent(forms.bare, comment) ?? (forms.tagged === forms.bare ? null : unsafeContent(forms.tagged, comment));
+      if (unsafe) page.violations.push({ reason: REASON.UNSAFE_OUTPUT, ...unsafe });
+    }
   } catch (error) {
     // Deep nesting overflows the stack: refuse the page, do not stop the export.
     page.violations.push({ reason: REASON.UNSAFE_OUTPUT, target: String(error.message) });
