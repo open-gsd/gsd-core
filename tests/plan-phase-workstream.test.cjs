@@ -375,7 +375,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
   });
 
   test('a phase id is never read as shell text', () => {
-    const fromPlaceholder = unbound().filter((f) => /PHASE_NUMBER|\{phase_number\}/.test(f.source));
+    const fromPlaceholder = unbound().filter((f) => f.source.includes('{phase_number}'));
     assert.equal(fromPlaceholder.length, 9);
     const id = 'X$(touch pwned)';
     for (const fence of fromPlaceholder) {
