@@ -236,7 +236,7 @@ node gsd-tools.cjs state prune --keep-recent-quick N [--keep-recent K] [--dry-ru
   table order (the order rows are appended), and moves the older rows, unchanged, into the archive under a copy of the
   table's header and delimiter, so they still render as a table. Rows without a task directory (`/gsd-fast`) are moved
   like any other. `0` archives every row. It works on the table `quick-tasks-append` writes to (the first Quick Tasks
-  section with a recognized schema); other suffixed Quick Tasks sections, such as an older `(v1.0)` table, are left
+  section with a recognized schema; a table in fenced code or an HTML comment is an example, never that table); other suffixed Quick Tasks sections, such as an older `(v1.0)` table, are left
   alone. A `/gsd-quick` task whose row moved still counts as recorded: `/gsd-quick resume` looks in the archive as
   well. Only a missing file counts as "no row" there: when STATE.md or the archive exists but cannot be read,
   `init quick --resume` exits 1 with the file name and the error code. `quick-tasks-append` checks only STATE.md, so running it by hand for that task adds a row again. It needs no

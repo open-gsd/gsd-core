@@ -139,7 +139,7 @@ export function isDelimiterRow(cells: string[]): boolean {
  * writer that locates a table (the Quick Tasks writers `appendQuickTaskRow`, `resetQuickTaskRows`,
  * `migrateQuickTasksTable` and `pruneQuickTaskRows`, the cell and row editors, phase.cts's row lookup) finds the
  * header with it too, so a one-pipe prose line before the table (`| note`, a lone `|`) is prose to all of them
- * (review of #6561). Data rows are a different test: any line starting with `|` continues the table, so a one-pipe
+ * (review of #6561). The Quick Tasks readers and writers ask it of the lines that are not hidden (`visibleLines`). Data rows are a different test: any line starting with `|` continues the table, so a one-pipe
  * line after the header is a ragged row, not the end of the table.
  */
 export function isTableHeaderLine(line: string): boolean {
@@ -742,9 +742,22 @@ const isQuickTasksHeading = (h: HeadingToken): boolean =>
   /^quick tasks completed\b/i.test(h.text.trim());
 
 /**
+ * #6389: the lines of `sectionText`, with `''` for each line in fenced code or an HTML comment. A table there is an
+ * example, so the Quick Tasks table is the first one in these lines; line numbers are those of `sectionText`.
+ */
+function visibleLines(sectionText: string): string[] {
+  const lines = sectionText.split(/\r?\n/);
+  const fenced: boolean[] = lines.map(() => false);
+  for (const f of scanFencedBlocks(lines)) fenced.fill(true, f.openLineIdx, f.closeLineIdx === -1 ? undefined : f.closeLineIdx + 1);
+  const commented = htmlCommentLineFlags(splitLinesWithOffsets(sectionText), fenced);
+  return lines.map((line, i) => (fenced[i] || commented[i] ? '' : line));
+}
+
+/**
  * #3860: among ALL heading-matching sections, pick the first whose body is a
  * table with a recognized Quick Tasks schema — a legacy/unparseable table
- * first in document order no longer shadows a usable one further down. When
+ * first in document order no longer shadows a usable one further down, and
+ * neither does an example table (`visibleLines`, #6389). When
  * NO section is usable, return the FIRST match so the caller's downstream
  * error describes the real problem (unparseable/legacy table) instead of a
  * false QUICK_TASKS_SECTION_ABSENT.
@@ -774,7 +787,7 @@ function selectQuickTasksSection(stateContent: string): Section | null {
   for (const cand of candidates) {
     const bounded = boundedOf(cand);
     if (!bounded) continue;
-    const parsed = parseMarkdownTable(bounded.body);
+    const parsed = parseMarkdownTable(visibleLines(bounded.body).join('\n'));
     if (parsed.ok && matchTableSchema(parsed.value.columns)?.id === 'QuickTasks') return bounded;
   }
   return firstBounded;
@@ -796,25 +809,24 @@ interface SplitTable extends MarkdownTable {
 /**
  * #6389: `parseMarkdownTable`, plus the rows a gap cuts off from the table: the ONE answer to "which rows does this
  * Quick Tasks table hold", asked by every reader (`hasQuickTaskRow`, `hasLegacyQuickTaskRow`) and by the append, the
- * migration and the prune. `parseMarkdownTable` stops at the first line that does not start with `|`, so a hand-made
+ * migration and the prune. The table is the first one outside fenced code and HTML comments (`visibleLines`).
+ * `parseMarkdownTable` stops at the first line that does not start with `|`, so a hand-made
  * blank line hides every row below it. A later run of pipe lines belongs to the table when it is outside fenced code
  * and HTML comments, has no delimiter row of its own (that is another table) and holds a line of the header's width (a
  * `|` note does not); its lines of that width are rows. Rows below another table of the same width are that table's.
  */
 export function parseSplitTable(sectionText: string): Result<SplitTable> {
-  const parsed = parseMarkdownTable(sectionText);
+  const visible = visibleLines(sectionText);
+  const parsed = parseMarkdownTable(visible.join('\n'));
   if (!parsed.ok) return parsed;
   const width = parsed.value.columns.length;
   const lines = sectionText.split(/\r?\n/);
-  const headerIdx = lines.findIndex(isTableHeaderLine);
+  const headerIdx = visible.findIndex(isTableHeaderLine);
   const tableEnd = headerIdx + 1 + parsed.value.rows.length;
   const rowLines = parsed.value.rows.map((_, k) => headerIdx + 2 + k);
   let lastLine = tableEnd;
 
-  const hidden: boolean[] = lines.map(() => false);
-  for (const f of scanFencedBlocks(lines)) hidden.fill(true, f.openLineIdx, f.closeLineIdx === -1 ? undefined : f.closeLineIdx + 1);
-  htmlCommentLineFlags(splitLinesWithOffsets(sectionText), hidden).forEach((inComment, i) => { if (inComment) hidden[i] = true; });
-  const isPipeLine = (i: number): boolean => !hidden[i] && lines[i].trim().startsWith('|');
+  const isPipeLine = (i: number): boolean => visible[i].trim().startsWith('|');
 
   for (let i = tableEnd + 1; i < lines.length; i++) {
     if (!isPipeLine(i)) continue;
@@ -1115,7 +1127,7 @@ export function migrateQuickTasksTable(
  * `archiveQuickTaskDirectories` / `cmdMilestoneComplete` wiring).
  *
  * Mirrors `appendQuickTaskRow`'s exact contract (same `selectQuickTasksSection` ->
- * `parseMarkdownTable` -> `matchTableSchema` pipeline, same fail-loud posture,
+ * `parseMarkdownTable` of the `visibleLines` -> `matchTableSchema` pipeline, same fail-loud posture,
  * same EOL-detect-before-split handling) rather than inventing a second one:
  *   - no "Quick Tasks Completed" heading -> `{ok:false, reason:
  *     QUICK_TASKS_SECTION_ABSENT}` (no-op; a STATE.md without the section has
@@ -1144,7 +1156,8 @@ export function resetQuickTaskRows(
     return { ok: false, reason: QUICK_TASKS_SECTION_ABSENT };
   }
 
-  const parsed = parseMarkdownTable(section.body);
+  const visible = visibleLines(section.body);
+  const parsed = parseMarkdownTable(visible.join('\n'));
   if (!parsed.ok) {
     return { ok: false, reason: `quick-tasks table: ${parsed.reason}` };
   }
@@ -1166,13 +1179,13 @@ export function resetQuickTaskRows(
   const eol = /\r\n/.test(section.body) ? '\r\n' : '\n';
   const lines = section.body.split(/\r?\n/);
 
-  // The header parseMarkdownTable took (same predicate, same `section.body`), so it
+  // The header parseMarkdownTable took (same predicate, same visible lines), so it
   // is always found and is followed by the delimiter row.
-  const headerIdx = lines.findIndex(isTableHeaderLine);
+  const headerIdx = visible.findIndex(isTableHeaderLine);
 
   let lastTableLineIdx = headerIdx + 1; // delimiter row, when there are zero data rows
   for (let i = headerIdx + 2; i < lines.length; i++) {
-    if (!lines[i].trim().startsWith('|')) break;
+    if (!visible[i].trim().startsWith('|')) break;
     lastTableLineIdx = i;
   }
 
