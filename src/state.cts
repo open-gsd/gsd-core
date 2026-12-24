@@ -3577,6 +3577,30 @@ function isMilestoneExplicitlyNull(existingFm: Record<string, unknown>): boolean
 }
 
 /**
+ * The current phase the body names, as the frontmatter regeneration reads it.
+ * `state sync` asks the same reader which phase it is about to write (#7205).
+ */
+function bodyCurrentPhase(bodyContent: string, ctx: ProjectContext | undefined): { phase: string | null; name: string | null } {
+  // #2956: scope `Phase` extraction to ## Current Position (mirrors the read
+  // path in cmdStateSnapshot and the Stopped At / Paused At ## Session scoping
+  // in buildStateFrontmatter). Phase canonically lives in ## Current Position
+  // (templates/state.md); without the scope, a historical Phase: / **Phase:**
+  // line in an archive section overwrites current_phase, and the next read
+  // surfaces it. Fall back to full-body search when no ## Current Position
+  // section exists.
+  const currentPositionScope = matchCurrentPositionSection(bodyContent) ?? bodyContent;
+  const prosePhase = parseProsePhaseField(
+    stateExtractField(currentPositionScope, 'Phase'),
+    ctx?.projectRoot ? resolvePhaseIdConvention(ctx) : null,
+    ctx ? phaseDirectoryOptions(ctx) : undefined,
+  );
+  return {
+    phase: stateExtractField(bodyContent, 'Current Phase') ?? prosePhase.phase,
+    name: stateExtractField(bodyContent, 'Current Phase Name') ?? prosePhase.name,
+  };
+}
+
+/**
  * Extract machine-readable fields from STATE.md markdown body and build
  * a YAML frontmatter object. Allows hooks and scripts to read state
  * reliably via `state json` instead of fragile regex parsing.
@@ -3599,20 +3623,7 @@ function buildStateFrontmatter(
   milestoneExplicitlyNull?: boolean,
 ): Record<string, unknown> {
   const cwd = ctx?.projectRoot;
-  // #2956: scope `Phase` extraction to ## Current Position (mirrors the read
-  // path in cmdStateSnapshot and the Stopped At / Paused At ## Session scoping
-  // below). Phase canonically lives in ## Current Position (templates/state.md);
-  // without the scope, a historical Phase: / **Phase:** line in an archive
-  // section overwrites current_phase here, and the next read surfaces it. Fall
-  // back to full-body search when no ## Current Position section exists.
-  const currentPositionScope = matchCurrentPositionSection(bodyContent) ?? bodyContent;
-  const prosePhase = parseProsePhaseField(
-    stateExtractField(currentPositionScope, 'Phase'),
-    cwd ? resolvePhaseIdConvention(ctx) : null,
-    ctx ? phaseDirectoryOptions(ctx) : undefined,
-  );
-  const currentPhase = stateExtractField(bodyContent, 'Current Phase') ?? prosePhase.phase;
-  const currentPhaseName = stateExtractField(bodyContent, 'Current Phase Name') ?? prosePhase.name;
+  const { phase: currentPhase, name: currentPhaseName } = bodyCurrentPhase(bodyContent, ctx);
   const currentPlan = stateExtractField(bodyContent, 'Current Plan');
   const totalPhasesRaw = stateExtractField(bodyContent, 'Total Phases');
   const totalPlansRaw = stateExtractField(bodyContent, 'Total Plans in Phase');
@@ -7534,10 +7545,31 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
   let _highestIncompletePhaseNum: string | null = null;
   let highestIncompletePhaseplanCount = 0;
   let _highestIncompletePhaseSummaryCount = 0;
+  // #7205: Total Plans in Phase belongs to the phase this sync writes to `current_phase`
+  // (the body's, else the stored one), in the folders `find-phase` would name for it.
+  const namedPhase = bodyCurrentPhase(stripFrontmatter(content), ctx).phase
+    || stateFieldValue(existingSyncFm, '', 'current_phase', null).value;
+  // Raw first: a custom id can hold `_`, which the emphasis strip would remove.
+  const currentPhase = parsePhaseFromProse(namedPhase, syncConvention, directoryContext).phase
+    ?? parsePhaseFromProse((namedPhase ?? '').replace(/[*_`~]/g, ''), syncConvention, directoryContext).phase;
+  const dirsNamed = (id: string): string[] => matchPhaseDirsForLookup(
+    entries,
+    resolvePhaseDirectoryLookup(ctx, id, undefined, directoryContext),
+    undefined,
+    phaseLocatorMod.phaseDirectoryContextForRoot(directoryContext, phasesDir),
+  ).matches;
+  let currentMatches = currentPhase === null ? [] : dirsNamed(currentPhase);
+  // Extra zero padding (`010.1` for folder `10.1-x`): retry with the canonical key.
+  if (currentPhase !== null && currentMatches.length === 0) {
+    currentMatches = dirsNamed(phaseKeyFromToken(currentPhase, directoryContext));
+  }
+  const currentDirs = new Set(currentMatches);
+  const currentCounts: Array<{ plans: number; open: boolean }> = [];
 
   for (const dir of entries) {
     const dirPath = path.join(phasesDir, dir);
     const { planCount: plans, summaryCount: summaries } = scanPhasePlans(dirPath);
+    if (plans > 0 && currentDirs.has(dir)) currentCounts.push({ plans, open: summaries < plans });
     totalDiskPlans += plans;
     totalDiskSummaries += summaries;
     // ADR-3180 §7.4 (#3186, #2957 disk-strict): route through the single
@@ -7657,9 +7689,13 @@ function cmdStateSync(ctx: ProjectContext, options: StateSyncOptions | undefined
     }
   }
 
+  // One folder answers for the phase: its only incomplete one, else the first (the #3355 rule).
+  const openCounts = currentCounts.filter(c => c.open);
+  const currentPhasePlanCount = (openCounts.length === 1 ? openCounts[0] : currentCounts[0])?.plans;
+
   const syncResult = transitionCore(
     modified,
-    { kind: 'sync', totalPlansInPhase: highestIncompletePhase ? highestIncompletePhaseplanCount : null, percent },
+    { kind: 'sync', totalPlansInPhase: currentPhasePlanCount ?? (highestIncompletePhase ? highestIncompletePhaseplanCount : null), percent },
     { clock: realClock },
   );
   modified = syncResult.content;

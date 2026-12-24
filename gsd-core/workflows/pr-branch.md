@@ -15,6 +15,9 @@ cherry-picked history. Two modes, selected by the `planning.pr_strict` config ke
   executor worktrees still find their PLAN.md, while the public PR carries nothing from
   `.planning/`.
 
+The filter covers the project's own `.planning/`: the one of the directory the command runs
+for. A `.planning/` directory of another project in the same repository counts as ordinary files.
+
 Uses git cherry-pick with path filtering to rebuild a clean history.
 </purpose>
 
@@ -413,8 +416,13 @@ INCLUDED_COMMITS=$(for H in $(printf '%s' "$REVS"); do picked "$H" && echo "$H";
 For each commit, check what it touches:
 
 ```bash
-# For each commit hash
-FILES=$(git diff-tree --root -z --no-commit-id --name-only -r $HASH | LC_ALL=C tr '\0' '\n' | rel)
+# For each commit hash. Carry `$PROJECT_ROOT` from detect_state: `.planning/` paths are read
+# relative to it (#7151), and a path outside the project is non-planning.
+if [ -z "${PROJECT_ROOT:-}" ] || ! cd "$PROJECT_ROOT"; then
+  echo "PROJECT_ROOT is not set or cannot be entered: on the feature branch (${CURRENT_BRANCH:-the one being filtered}), not the PR branch, run the detect_state block that resolves it, then repeat from analyze_commits with that value." >&2
+  exit 1
+fi
+FILES=$(set -o pipefail; git diff-tree --root -z --no-commit-id --name-only -r "$HASH" | LC_ALL=C tr '\0' '\n' | rel) || { echo "git could not read the commit '$HASH': see the error above." >&2; exit 1; }
 NON_PLANNING=$(grep -Ecv '^(\.planning/|$)' <<<"$FILES" || true)
 STRUCTURAL=$(grep -Ec "$STRUCTURAL_RE" <<<"$FILES" || true)
 PLANNING_COUNT=$(grep -c "^\.planning/" <<<"$FILES" || true)
@@ -511,42 +519,16 @@ for HASH in $(printf '%s' "$INCLUDED_COMMITS"); do
 $FILTER_PATHS
 FILTER_PATHS_EOF
 
-  # #4606: a conflict on a "third bucket" path (`.planning/` — not `$FORBIDDEN_RE`
-  # transient, not `$STRUCTURAL_RE` structural — the same bucket `verify`'s
-  # `$OTHER` reports) is not a real conflict either, and needs its own
-  # resolution distinct from the filter loop above. Such a path is never
-  # per-commit replayed by classification — a commit touching ONLY a
-  # third-bucket path is EXCLUDEd — so when a LATER included commit (structural
-  # or code + that same path) reuses it, the diff's context can predate
-  # whatever the PR branch actually has, and cherry-pick reports a genuine
-  # content conflict on a path this command was never asked to filter.
-  # `git checkout --theirs` resolves it correctly by construction: in a
-  # cherry-pick's 3-way merge, "theirs" IS $HASH's own content for that path —
-  # exactly the chained final value the path is owed, the same guarantee
-  # `create_pr_branch` already gives structural files. A path $HASH deletes has
-  # no "theirs" blob to check out, so fall back to accepting the deletion (the
-  # `verify` step's `$PLANNING_DELETIONS` gate independently catches this if
-  # `$TARGET` ever legitimately tracked that path).
-  #
-  # The deleted-by-$HASH case is checked explicitly with `git cat-file -e`
-  # rather than inferred from `checkout --theirs` failing, so an unrelated
-  # checkout failure (I/O, permissions, a stale index lock) can't be
-  # misread as a deletion and silently `git rm`-ed — it falls through to the
-  # unmerged-path halt below instead.
-  #
-  # The `git add` below restages a path already committed to $CURRENT_BRANCH's
-  # own history onto the disposable $PR_BRANCH; not a commit_docs bypass
-  # (#1783/#3585), which guards against staging .planning/ content that was
-  # never committed at all.
-  #
-  # The unmerged list is snapshotted, then read one path PER LINE. `for P in
-  # $(git diff --name-only --diff-filter=U)` would split it on IFS instead: a
-  # third-bucket path containing a space (`.planning/My Notes.md`) becomes the
-  # fragments `.planning/My` and `Notes.md`, neither of which names the real
-  # conflicted file, so nothing is resolved and the run aborts with exactly the
-  # #4606 failure this block exists to prevent. Same word-split class as #4109.
-  # Snapshot-then-iterate (rather than piping) both keeps the list stable while
-  # the body restages paths and keeps the body in THIS shell, not a subshell.
+  # #4606: a conflict on a third-bucket path (`.planning/`, neither `$FORBIDDEN_RE` nor
+  # `$STRUCTURAL_RE`: what `verify` reports as `$OTHER`) is not a real conflict. A commit
+  # touching only such paths is excluded, so a later included commit's diff context can
+  # predate what the PR branch has. `--theirs` is $HASH's own content, the value the path
+  # is owed. A path $HASH deletes has no "theirs" blob: accept the deletion, detected with
+  # `git cat-file -e`, so another checkout failure is not misread as one and falls to the
+  # halt below. The `git add` restages content already committed on $CURRENT_BRANCH, so it
+  # is not a commit_docs bypass (#1783/#3585). The list is read one path per line, never
+  # split on IFS (a path may hold a space, #4109), and snapshotted so it stays stable and
+  # the body runs in this shell.
   UNMERGED_PATHS=$(git -c diff.relative=false diff -z --name-only --diff-filter=U | LC_ALL=C tr '\0' '\n' | rel)
   while IFS= read -r P; do
     [ -n "$P" ] || continue
@@ -556,6 +538,7 @@ FILTER_PATHS_EOF
     esac
     if echo "$P" | grep -Eq "$FORBIDDEN_RE"; then continue; fi
     if echo "$P" | grep -Eq "$STRUCTURAL_RE"; then continue; fi
+    # `./`: without it `<rev>:<path>` is read from the top of the repository.
     if git cat-file -e "$HASH:./$P" 2>/dev/null; then
       git checkout --theirs -- "$P" && git add -- "$P" # gsd-scan-ignore: #4606 -- see block comment above
     else
@@ -606,8 +589,17 @@ Assert against the **active mode's** contract — `$FORBIDDEN_RE`, the same decl
 contradict default mode, which is specified to preserve structural files: a correct run
 would report itself as failed on every phase that touched STATE.md, which is every phase.
 
+Carry `$PROJECT_ROOT` from `detect_state`, `$FORBIDDEN_RE` from the mode projections and
+`$STRUCTURAL_RE` from the canonical declarations into this block.
+
 ```bash
-# Fail closed: empty lists pass both gates.
+# Fail closed (#7151): empty lists pass both gates, so a missing root, ref or read must stop.
+if [ -z "${PROJECT_ROOT:-}" ] || ! cd "$PROJECT_ROOT"; then
+  echo "PROJECT_ROOT is not set or cannot be entered: run the detect_state block that resolves it on ${CURRENT_BRANCH:-the feature branch}, then repeat verify with that value." >&2
+  exit 1
+fi
+ref_ok() { git rev-parse -q --verify "$1^{commit}" >/dev/null || { printf '%s\n' "git cannot read the ref '$(printf %s "${1#refs/heads/}" | LC_ALL=C tr -c '[:print:]' '?')': check TARGET and PR_BRANCH, then repeat verify." >&2; exit 1; }; }
+ref_ok "$TARGET_SHA"; ref_ok "refs/heads/$PR_BRANCH"
 { DIFF_PATHS=$(set -o pipefail; TO=60 _to git -c diff.relative=false diff -z --name-only "$TARGET_SHA"..refs/heads/"$PR_BRANCH" | LC_ALL=C tr '\0' '\n' | rel) &&
   DELETED=$(set -o pipefail; TO=60 _to git -c diff.relative=false diff -z --name-only --no-renames --diff-filter=D "$TARGET_SHA"..refs/heads/"$PR_BRANCH" | LC_ALL=C tr '\0' '\n' | rel); } ||
   { git branch -qD "$PR_BRANCH" && D=deleted || D="not deleted; run git branch -D $(shq "$PR_BRANCH") first"; printf '%s\n' "Cannot read $_P ($D); re-run." >&2; exit 1; }
@@ -664,7 +656,8 @@ Next steps:
 Or use /gsd:ship to create the PR automatically.
 ```
 
-When `$OTHER` is non-empty (default mode only — strict forbids all of it), append:
+When `$OTHER` is non-empty (default mode only — strict forbids all of it), append the following
+(its paths are relative to `$PROJECT_ROOT`):
 ```
 ℹ️  These .planning/ paths are neither transient nor structural, so default mode keeps them:
 {OTHER}
@@ -679,7 +672,7 @@ When `$OTHER` is non-empty (default mode only — strict forbids all of it), app
 - [ ] PR branch created from target
 - [ ] Planning-only commits excluded
 - [ ] Zero paths matching the active mode's `$FORBIDDEN_RE` in the PR branch diff —
-      strict: no `.planning/` path at all; default: none from `$TRANSIENT_DIRS`
+      strict: nothing under the project's own `.planning/`; default: none from `$TRANSIENT_DIRS`
 - [ ] No `.planning/` path the target branch already tracked was deleted
 - [ ] Every included commit landed — none dropped by a failed cherry-pick
 - [ ] Commit messages preserved from original
