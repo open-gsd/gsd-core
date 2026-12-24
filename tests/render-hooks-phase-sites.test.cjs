@@ -460,7 +460,9 @@ describe('phase dispatch contract static check', () => {
   // A dropped code, a changed token check, a hint without the phase and a lost step pointer.
   test('each scan reports its seeded violation', (t) => {
     const root = fixture(t, {
-      'gsd-core/references/loop-hook-dispatch.md': 'in-context against `^x$`\n| Envelope | a | b |\n| --- | --- | --- |\n| `AMBIGUOUS` | a | b |\n',
+      // Fixture provenance (CONTRIBUTING.md): loop-hook-dispatch.md at 862f0d914, written without this check,
+      // copied byte for byte. It has no phase-argument table and no token sentence.
+      'gsd-core/references/loop-hook-dispatch.md': fs.readFileSync(path.join(__dirname, 'fixtures', 'render-hooks-phase-sites', 'loop-hook-dispatch.base.md'), 'utf8'),
       'gsd-core/workflows/plan-phase.md': '## 12.5\n',
       'capabilities/x/capability.json': JSON.stringify({ steps: [{ ref: { skill: 'good' } }, { ref: { skill: 'mempalace-capture' } }] }),
       'commands/gsd/good.md': command('[phase]'),
