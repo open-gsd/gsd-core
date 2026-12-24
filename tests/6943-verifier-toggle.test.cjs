@@ -23,7 +23,7 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { gsdRunPrelude } = require('./helpers/gsd-run-prelude.cjs');
-const { skipUnless } = require('./helpers/bash-probe.cjs');
+const { skipUnless, skipIfNoShell, platformSkip } = require('./helpers/bash-probe.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 // The check-then-use races below need a seam between the check and the use, so they call the owner in process.
@@ -213,6 +213,29 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     }
   });
 
+  test('a halted plan has a route of its own: no command, the halted summaries by name, the same next action in the manager', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    fs.writeFileSync(path.join(phaseDir, '01-02-PLAN.md'), '---\nphase: 01\nplan: 02\n---\n\n# Plan\n');
+    summary(phaseDir, '01-02-SUMMARY.md', 'status: halted');
+    const r = status(root, phaseDir);
+    assert.deepEqual([r.status, r.route, r.next_command, r.halted_summaries], ['missing', '', '', ['01-02-SUMMARY.md']]);
+    const ordinary = project(t, OFF);
+    const missing = status(ordinary.root, ordinary.phaseDir);
+    assert.equal(missing.route, 'execute-phase', 'control: without a halted plan the gates are what is left to run');
+    assert.equal('halted_summaries' in missing, false);
+    assert.notEqual(r.next_action, missing.next_action);
+    for (const marked of ['false', 'true']) {
+      const decided = allSummarized(root, phaseDir, marked);
+      assert.deepEqual([decided.decision, decided.next_action], ['present-route', r.next_action], `marked ${marked}: execute-phase does not rerun the gates`);
+    }
+    const action = json(runGsdTools(['init', 'manager'], root), 'init manager').recommended_actions.find((a) => a.action === 'verify');
+    assert.deepEqual([action.command, action.next_action], ['', r.next_action]);
+
+    fs.writeFileSync(path.join(root, '.planning', 'config.json'), JSON.stringify(ON));
+    const on = status(root, phaseDir);
+    assert.deepEqual([on.status, on.route, 'halted_summaries' in on], ['missing', 'execute-phase', false], 'with the verifier on, execute-phase verifies the halted phase');
+  });
+
   test('one halted plan among finished ones is enough, in the phase directory or in plans/', (t) => {
     const flat = project(t, OFF);
     fs.writeFileSync(path.join(flat.phaseDir, '01-02-PLAN.md'), '---\nphase: 01\nplan: 02\n---\n\n# Plan\n');
@@ -229,9 +252,9 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
   test('a record whose digest matches does not make a phase with a halted plan skipped', (t) => {
     const { root, phaseDir } = project(t, OFF);
     const sha = (text) => crypto.createHash('sha256').update(text, 'utf-8').digest('hex');
-    /** The digest `record-gates` writes: every plan and summary, by name and content. */
+    /** The digest `record-gates` writes: every plan and summary, by its name after the phase number and its content. */
     const digest = () => `sha256:${sha(['01-01-PLAN.md', '01-01-SUMMARY.md']
-      .map((name) => `${name}\n${sha(fs.readFileSync(path.join(phaseDir, name), 'utf8'))}\n`).join(''))}`;
+      .map((name) => `${name.slice('01'.length)}\n${sha(fs.readFileSync(path.join(phaseDir, name), 'utf8'))}\n`).join(''))}`;
     const writeRecord = () => fs.writeFileSync(path.join(phaseDir, 'GATES.json'), JSON.stringify({ plan_set_digest: digest() }));
     assert.equal(recordGates(root, phaseDir).plan_set_digest, digest(), 'control: the test builds the digest the command writes');
     writeRecord();
@@ -571,7 +594,10 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
 
   // Only an O_NOFOLLOW open closes this window; without it (Windows) the lstat before the open is the only link
   // check, the limit ADR-3180 Amendment 11 states.
-  const NO_NOFOLLOW = { skip: (process.platform === 'win32' || fs.constants.O_NOFOLLOW === undefined) && 'no O_NOFOLLOW here: the documented limit (ADR-3180 Amendment 11)' };
+  const NO_NOFOLLOW = {
+    skip: (process.platform === 'win32' || fs.constants.O_NOFOLLOW === undefined)
+      && platformSkip('no O_NOFOLLOW here: the documented limit (ADR-3180 Amendment 11)'),
+  };
 
   test('verification status: a record swapped for a link after its check is not read (Codex on #7070)', NO_NOFOLLOW, (t) => {
     const { root, phaseDir } = project(t, OFF);
@@ -726,7 +752,7 @@ describe('#6943: platformReadBytesSync refuses a file past maxBytes', () => {
     assert.equal(platformReadBytesSync(path.join(path.dirname(at), 'absent'), { maxBytes: 16 }), null);
   });
 
-  test('a file whose content outgrows its fstat size is refused by the bounded read', { skip: !fs.existsSync('/proc/self/status') && 'no procfs here' }, () => {
+  test('a file whose content outgrows its fstat size is refused by the bounded read', { skip: !fs.existsSync('/proc/self/status') && platformSkip('no procfs here') }, () => {
     // procfs reports size 0 for a file with content: the fstat check passes and only the bounded read can refuse it.
     assert.equal(fs.statSync('/proc/self/status').size, 0, 'precondition: procfs reports size 0');
     assert.throws(() => platformReadBytesSync('/proc/self/status', { maxBytes: 16 }), { code: 'EFBIG' });
@@ -744,8 +770,8 @@ describe('#6943: planSetDigest is keyed on names and LF-folded contents', () => 
   const HEAD = '---\nphase: 01\n---\n';
   const fold = (text) => text.replace(/\r\n/g, '\n');
   /** A phase directory holding `files` (name → body), each file the fixed frontmatter plus its body. */
-  function phaseDirOf(t, files) {
-    const dir = path.join(createTempDir('gsd-6943-digest-'), '01-alpha');
+  function phaseDirOf(t, files, dirName = '01-alpha') {
+    const dir = path.join(createTempDir('gsd-6943-digest-'), dirName);
     t.after(() => cleanup(path.dirname(dir)));
     fs.mkdirSync(dir);
     for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), HEAD + body);
@@ -773,6 +799,16 @@ describe('#6943: planSetDigest is keyed on names and LF-folded contents', () => 
     assert.equal(verification.planSetDigest(crlfDir), lf, 'CRLF is read as LF');
     assert.notEqual(verification.planSetDigest(phaseDirOf(t, { ...files, '01-01-SUMMARY.md': '# Summary\n\nredone\n' })), lf);
     assert.notEqual(verification.planSetDigest(phaseDirOf(t, { ...files, '01-01-SUMMARY.md': '# Summary\r\rdone\r' })), lf, 'a lone CR is content');
+  });
+
+  test('the phase\'s own number is not part of a name; any other number is', (t) => {
+    const digestOf = (dirName, ...names) => verification.planSetDigest(phaseDirOf(t, Object.fromEntries(names.map((n) => [n, n.includes('PLAN') ? 'p' : 's'])), dirName));
+    const base = digestOf('02-beta', '02-01-PLAN.md', '02-01-SUMMARY.md');
+    for (const [dirName, token] of [['01-beta', '01'], ['2-beta', '02'], ['02-beta', '2'], ['06.3-beta', '06.3'], ['02A-beta', '02A'], ['CK.02-03-beta', 'CK.02-03'], ['CK.02-03-beta', '03'], ['CK.02-01.02-beta', '01.02']]) {
+      assert.equal(digestOf(dirName, `${token}-01-PLAN.md`, `${token}-01-SUMMARY.md`), base, `${dirName}: ${token}-01`);
+    }
+    assert.notEqual(digestOf('02-beta', '02-02-PLAN.md', '02-02-SUMMARY.md'), base, 'another plan number');
+    assert.notEqual(digestOf('02-beta', '03-01-PLAN.md', '03-01-SUMMARY.md'), base, 'files of another phase');
   });
 
   // Small bodies over a small alphabet, so equal and unequal pairs both occur often.
@@ -807,6 +843,42 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
     assert.equal(row.phase_complete, true);
     assert.equal(row.verification_passed, false);
   });
+
+  /** `phase remove` of an earlier phase renames the recorded phase's directory and files; `to` is where it lands. */
+  for (const [label, config, ids, removed, from, to] of [
+    ['integer', {}, ['Phase 1', 'Phase 2'], '1', ['02-two', '02'], ['01-two', '01']],
+    ['unpadded file', {}, ['Phase 1', 'Phase 2'], '1', ['02-two', '2'], ['01-two', '01']],
+    ['decimal after an integer', {}, ['Phase 1', 'Phase 2', 'Phase 2.1'], '1', ['02.1-two', '02.1'], ['01.1-two', '01.1']],
+    ['decimal', {}, ['Phase 1', 'Phase 1.1', 'Phase 1.2'], '1.1', ['01.2-two', '01.2'], ['01.1-two', '01.1']],
+    ['bracket', { project_code: 'CK', phase_id_convention: 'bracket' }, ['[CK.02] 01', '[CK.02] 02'], '01', ['CK.02-02-two', '02'], ['CK.02-01-two', '01']],
+    ['bracket sub-phase', { project_code: 'CK', phase_id_convention: 'bracket' }, ['[CK.02] 01', '[CK.02] 01.01', '[CK.02] 01.02'], '01.01', ['CK.02-01.02-two', '01.02'], ['CK.02-01.01-two', '01.01']],
+  ]) {
+    test(`phase remove keeps a recorded later phase skipped: ${label}`, (t) => {
+      const root = createTempProject('gsd-6943-remove-');
+      t.after(() => cleanup(root));
+      const planning = path.join(root, '.planning');
+      fs.writeFileSync(path.join(planning, 'config.json'), JSON.stringify({ ...OFF, ...config }));
+      const heading = config.project_code ? ['## [CK.02] v2.0 — Current', ''] : ['## Phases', ''];
+      fs.writeFileSync(path.join(planning, 'ROADMAP.md'), ['# Roadmap', '', ...heading,
+        ...ids.map((id) => `- [ ] ${id}: Two`), '', ...ids.flatMap((id) => [`### ${id}: Two`, '**Goal:** ship', ''])].join('\n'));
+      fs.writeFileSync(path.join(planning, 'STATE.md'), '---\nmilestone: v2.0\n---\n\n# State\n\n**Status:** Planning\n');
+      const [dirName, token] = from;
+      const phaseDir = path.join(planning, 'phases', dirName);
+      fs.mkdirSync(phaseDir, { recursive: true });
+      for (const kind of ['PLAN', 'SUMMARY']) fs.writeFileSync(path.join(phaseDir, `${token}-01-${kind}.md`), `# ${kind}\n`);
+      assert.equal(recordGates(root, phaseDir).recorded, true);
+      assert.equal(status(root, phaseDir).status, 'skipped', 'precondition');
+      json(runGsdTools(['phase', 'remove', removed], root), 'phase remove');
+      const moved = path.join(planning, 'phases', to[0]);
+      assert.deepEqual(fs.readdirSync(moved).sort(), [`${to[1]}-01-PLAN.md`, `${to[1]}-01-SUMMARY.md`, 'GATES.json'], 'precondition: directory and files were renumbered');
+      assert.equal(status(root, moved).status, 'skipped');
+      assert.equal(fs.readdirSync(path.join(planning, 'phases')).length, 1);
+      if (label === 'integer') {
+        assert.equal(phase1Analysis(root).disk_status, 'complete');
+        assert.equal(json(runGsdTools(['init', 'manager'], root), 'init manager').recommended_actions.find((a) => a.phase === '1'), undefined);
+      }
+    });
+  }
 
   test('the same phase with the verifier on stays incomplete', (t) => {
     const { root } = project(t, ON);
@@ -969,12 +1041,14 @@ describe('#6943: completion consumers accept skipped (ADR-3180 Amendment 11)', (
   test('state validate: the remedy for a skipped phase names the status STATE.md holds, planned or executing', (t) => {
     const { root, phaseDir } = project(t, OFF);
     recordGates(root, phaseDir);
-    const remedy = () => json(runGsdTools(['state', 'validate'], root), 'state validate').warnings.find((w) => w.code === 'S006').remedy;
+    const remedy = () => json(runGsdTools(['state', 'validate'], root), 'state validate').warnings.find((w) => w.code === 'S006').remedy.args.command;
     const executing = remedy();
+    assert.ok(executing.includes('"executing"') && !executing.includes('"planned"'), executing);
     const file = path.join(root, '.planning', 'STATE.md');
     const planned = fs.readFileSync(file, 'utf8').replace('status: executing', 'status: planned').replace('Status: Executing Phase 1', 'Status: Planned');
     fs.writeFileSync(file, planned);
-    assert.notDeepEqual(remedy(), executing);
+    const forPlanned = remedy();
+    assert.ok(forPlanned.includes('"planned"') && !forPlanned.includes('"executing"'), forPlanned);
   });
 
   test('phase complete accepts a skipped phase and marks it complete', (t) => {
@@ -1244,12 +1318,9 @@ function runFence(shell, root, script) {
   });
 }
 
-/** zsh is the macOS default shell; its rows skip where it is not installed. */
-const zshMissing = () => {
-  const probe = runHook('-f', ['-c', 'exit 0'], { interpreter: 'zsh' });
-  return !(probe.outcome === OUTCOME.EXITED && probe.exitCode === 0) && 'zsh is not installed';
-};
-const SHELLS = [['bash', false], ['zsh', zshMissing()]];
+/** bash is required (each describe gates on it); zsh, the macOS default shell, is optional: a row calls `noZsh` first. */
+const SHELLS = ['bash', 'zsh'];
+const noZsh = (t, shell) => shell === 'zsh' && skipIfNoShell(t, 'zsh');
 
 const posix = (p) => p.split(path.sep).join('/');
 
@@ -1269,19 +1340,25 @@ describe('#6943: the regression gate covers a prior phase completed without a re
   const admitted = (root) => json(runGsdTools(['init', 'execute-phase', '2'], root), 'init execute-phase')
     .section_manifest.included.includes('regression-gate');
 
-  /** What the gate's discovery fence lists for phase 2, relative to phases/. */
-  function discovered(root, shell = 'bash', asReceived = (fence) => fence) {
+  /** The gate's discovery fence, run for phase 2; it prints what it found after a MARK line. */
+  function runDiscovery(shell, root, asReceived = (fence) => fence) {
     const fence = shippedFence(['execute-phase', 'steps', 'regression-gate.md'], 'PRIOR_VERIFICATIONS=')
       .split('\n').map((l) => (l === '$ARGUMENTS' ? '2' : l)).join('\n').replaceAll('{phase_number}', '2');
-    const res = runFence(shell, root, `${asReceived(fence)}\nprintf '%s\\n' MARK "$PRIOR_VERIFICATIONS"`);
+    return runFence(shell, root, `${asReceived(fence)}\nprintf '%s\\n' MARK "$PRIOR_VERIFICATIONS"`);
+  }
+
+  /** What the discovery fence lists, relative to phases/. */
+  function discovered(root, shell = 'bash', asReceived = undefined) {
+    const res = runDiscovery(shell, root, asReceived);
     assertSeamExit(assert, res, 0, `${shell}: the discovery fence must succeed`);
     const out = splitLines(res.stdout);
     return out.slice(out.indexOf('MARK') + 1).filter(Boolean)
       .map((p) => p.slice(p.lastIndexOf('/phases/') + '/phases/'.length)).sort();
   }
 
-  for (const [shell, skip] of SHELLS) {
-    test(`${shell}: a prior phase that reads skipped is admitted and listed`, { skip }, (t) => {
+  for (const shell of SHELLS) {
+    test(`${shell}: a prior phase that reads skipped is admitted and listed`, (t) => {
+      if (noZsh(t, shell)) return;
       const { root, phaseDir } = twoPhases(t, OFF);
       assert.equal(recordGates(root, phaseDir).recorded, true);
       assert.equal(status(root, phaseDir).status, 'skipped');
@@ -1295,6 +1372,37 @@ describe('#6943: the regression gate covers a prior phase completed without a re
     const { root, phaseDir } = twoPhases(t, ON);
     writeReport(phaseDir, 'status: passed');
     assert.deepEqual(discovered(root, 'bash', (fence) => fence.replaceAll('\\\\', '\\')), ['01-alpha/01-alpha-VERIFICATION.md']);
+  });
+
+  for (const shell of SHELLS) {
+    test(`${shell}: a report lookup that fails stops the discovery fence instead of dropping the phase`, (t) => {
+      if (noZsh(t, shell)) return;
+      const { root, phaseDir } = twoPhases(t, ON);
+      writeReport(phaseDir, 'status: passed');
+      const third = path.join(path.dirname(phaseDir), '03-gamma'); // looked up after the failing one, without a failure
+      fs.mkdirSync(third);
+      const failing = 'gsd_run() { case "$*" in *resolve-file*01-alpha*) return 7 ;; *) gsd_real "$@" ;; esac; }';
+      const res = runDiscovery(shell, root, (fence) => `${gsdRunPrelude().replace('gsd_run()', 'gsd_real()')}${failing}\n${fence}`);
+      assert.equal(res.outcome, OUTCOME.EXITED);
+      assert.notEqual(res.exitCode, 0);
+      assert.equal(splitLines(res.stdout).includes('MARK'), false, 'nothing after the lookup runs');
+      assert.notEqual(res.stderr, '', 'the reader is told');
+      assert.deepEqual(discovered(root, shell, (fence) => `${gsdRunPrelude().replace('gsd_run()', 'gsd_real()')}${failing.replace('return 7', 'gsd_real "$@"')}\n${fence}`),
+        ['01-alpha/01-alpha-VERIFICATION.md'], 'control: the same wrapper without the failure');
+    });
+  }
+
+  test('a prior phase directory that cannot be listed stops the discovery fence', (t) => {
+    const { root, phaseDir } = twoPhases(t, ON);
+    if (process.platform === 'win32' || process.getuid() === 0) {
+      t.skip('needs a directory whose listing its owner is refused');
+      return;
+    }
+    fs.chmodSync(phaseDir, 0o300);
+    const res = runDiscovery('bash', root);
+    fs.chmodSync(phaseDir, 0o700); // before the project's cleanup, which has to list it
+    assert.equal(res.outcome, OUTCOME.EXITED);
+    assert.notEqual(res.exitCode, 0);
   });
 
   test('turning the verifier back on keeps the skipped phase in the regression set', (t) => {
@@ -1402,13 +1510,14 @@ describe('#6943: the phase evidence is committed whichever file the phase has', 
   const committed = (root) => splitLines(gitOrThrow(['show', '--name-only', '--format=', 'HEAD'], { cwd: root })).filter(Boolean).sort();
   const dirty = (root) => splitLines(gitOrThrow(['status', '--porcelain', '-uall'], { cwd: root })).filter(Boolean);
 
-  for (const [shell, skip] of SHELLS) {
+  for (const shell of SHELLS) {
     for (const [label, config, files, evidence] of [
       ['a skipped phase (GATES.json, no report)', OFF, { gates: true }, ['GATES.json']],
       ['a verified phase (a report, no GATES.json)', ON, { report: true }, ['01-alpha-VERIFICATION.md']],
       ['neither file', ON, {}, []],
     ]) {
-      test(`${shell}: the completion commit carries ${label} and skips nothing`, { skip }, (t) => {
+      test(`${shell}: the completion commit carries ${label} and skips nothing`, (t) => {
+        if (noZsh(t, shell)) return;
         const { root, planning, phaseDir } = repository(t, config, files);
         const tracking = ['ROADMAP.md', 'STATE.md', 'REQUIREMENTS.md'];
         for (const name of tracking) fs.writeFileSync(path.join(planning, name), '# after\n');
@@ -1430,7 +1539,8 @@ describe('#6943: the phase evidence is committed whichever file the phase has', 
       });
     }
 
-    test(`${shell}: the shared verify step commits the record it writes, so verify-work leaves none behind`, { skip }, (t) => {
+    test(`${shell}: the shared verify step commits the record it writes, so verify-work leaves none behind`, (t) => {
+      if (noZsh(t, shell)) return;
       const { root, phaseDir } = repository(t, OFF);
       const fence = shippedFence(['execute-phase', 'steps', 'verify-phase-goal.md'], 'verification.record-gates');
       const vars = `PHASE_DIR='${posix(phaseDir)}'; PHASE_NUMBER=01\n`;
@@ -1459,8 +1569,10 @@ describe('#6943: the consumer workflows carry the owner\'s answer', () => {
   // follows; no runtime surface executes them.
   const workflow = (...rel) => fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', ...rel), 'utf8').replace(/\r\n/g, '\n');
 
-  for (const [shell, skip] of SHELLS) {
-    test(`${shell}: verify-work's completion block, run in its own shell, has the owner's next action to show`, { skip: skip || skipUnless('bash', 'jq', 'node') }, (t) => {
+  const COMPLETION_TOOLS = skipUnless('bash', 'jq', 'node');
+  for (const shell of SHELLS) {
+    test(`${shell}: verify-work's completion block, run in its own shell, has the owner's next action to show`, { skip: COMPLETION_TOOLS }, (t) => {
+      if (noZsh(t, shell)) return;
       const { root, phaseDir } = project(t, OFF);
       fs.writeFileSync(path.join(phaseDir, '01-UAT.md'), PASSING_UAT);
       writeReport(phaseDir, 'status: passed');
@@ -1481,6 +1593,15 @@ describe('#6943: the consumer workflows carry the owner\'s answer', () => {
     assert.notEqual(blockers, -1, 'the blocked report lists the blockers');
     const shown = text.indexOf('$NEXT_ACTION', blockers);
     assert.ok(shown !== -1 && shown < text.indexOf('**Auto-transition: mark phase complete', blockers), 'the blocked report prints it');
+  });
+
+  test('the manager\'s milestone banner names the phases that read skipped and calls nothing verified', () => {
+    const text = workflow('manager.md');
+    const section = text.slice(text.indexOf('If `all_complete` is true:'), text.indexOf('**Text mode (`workflow.text_mode: true`', text.indexOf('If `all_complete` is true:')));
+    const banner = section.split('```')[1];
+    assert.ok(banner.includes('MILESTONE COMPLETE') && !banner.includes('verified'), banner);
+    const rule = section.split('\n').find((line) => line.includes('`verification_status`') && line.includes('`skipped`'));
+    assert.ok(rule && rule.includes('Verification skipped (workflow.verifier: false)'), section);
   });
 
   test('the manager shows the next action of a verify action that has no command', () => {
