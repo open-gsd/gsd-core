@@ -1,0 +1,13 @@
+diff --git a/plex/matcher.py b/plex/matcher.py
+index 20ee540..02722f4 100644
+--- a/plex/matcher.py
++++ b/plex/matcher.py
+@@ -239,7 +239,7 @@ def find_plex_items_with_confidence(
+             except Exception as e:
+                 # Item not found at cached key - cache is stale
+                 log_debug(f"Cached key stale, invalidating: {e}")
+-                match_cache.invalidate(library_name, stash_path)
++                pass
+ 
+     # Derive title variants from filename
+     title_search = path.stem
