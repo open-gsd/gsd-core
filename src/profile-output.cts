@@ -296,7 +296,7 @@ const LEGACY_FALLBACKS: Record<string, string> = {
 // Directories where project skills may live (checked in order)
 const SKILL_SEARCH_DIRS = ['.claude/skills', '.agents/skills', '.cursor/skills', '.github/skills', '.codex/skills'];
 
-// #7219: `markerNotice: false` gives the body earlier versions wrote; `--auto` still treats it as unedited.
+// #7219: `markerNotice: false` gives the body written just before the notice was added; `--auto` still treats it as unedited.
 function buildClaudeMdWorkflowEnforcement(runtime: unknown, markerNotice = true): string {
   const notice = ['', 'The text between the `GSD:` start and end marker comments in this file is generated and gets replaced, so project text goes outside them.'];
   return [
@@ -1402,7 +1402,7 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
             ? [expectedBody]
             : [expectedBody, `${heading}\n\n${fallbackText}`];
           if (LEGACY_FALLBACKS[name]) references.push(`${heading}\n\n${LEGACY_FALLBACKS[name]}`);
-          // #7219: the workflow body as written before it said where project text goes.
+          // #7219: the workflow body written just before the marker notice was added; older bodies still read as edited.
           if (name === 'workflow') references.push(`${heading}\n\n${buildClaudeMdWorkflowEnforcement(resolveRuntime(cwd), false)}`);
           const disposition = classifyAutoSection(
             fileContent, existingContent, outputPath, name, references, `<!-- GSD:${name}-start source:${gen.source} -->`, writePrior,

@@ -11,7 +11,7 @@ const PLACEMENT = [
   'With no markers, add it at the end of the file.',
 ].join(' ');
 
-const CRITERION = '- [ ] Project CLAUDE.md has the auto-load routing line outside every `GSD:` marker pair';
+const CRITERION = '- [ ] Project CLAUDE.md has the auto-load routing line, a newly added one outside every `GSD:` marker pair';
 
 module.exports = {
   id: 'wrap-up-routing-line',
@@ -21,7 +21,7 @@ module.exports = {
       const doc = ctx.doc(`${WORKFLOWS}/${name}`);
       doc.step('update_claude_md')
         .has(PLACEMENT, 'update_claude_md must keep the routing line outside the generated GSD sections and add it only once');
-      doc.has(CRITERION, 'the success criteria must require the routing line outside every GSD marker pair');
+      doc.has(CRITERION, 'the success criteria must require a newly added routing line outside every GSD marker pair');
     }
   },
 };

@@ -276,7 +276,7 @@ The sketch-findings skill will auto-load when building the UI.
 - [ ] Winning theme.css copied into skill sources
 - [ ] Reference files contain design decisions, CSS patterns, HTML structures, anti-patterns
 - [ ] `.planning/sketches/WRAP-UP-SUMMARY.md` written for project history
-- [ ] Project CLAUDE.md has the auto-load routing line outside every `GSD:` marker pair
+- [ ] Project CLAUDE.md has the auto-load routing line, a newly added one outside every `GSD:` marker pair
 - [ ] Summary presented
 - [ ] Next-step options presented (including frontier sketch exploration via `/gsd:sketch`)
 </success_criteria>

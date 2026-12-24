@@ -314,7 +314,7 @@ After the summary, present next-step options:
 - [ ] Requirements in each reference file and in SKILL.md are scoped to the idea key(s) actually represented among the wrapped spikes — never blended with an unrelated idea's requirements
 - [ ] `.planning/spikes/CONVENTIONS.md` created or updated with recurring stack/structure/pattern choices
 - [ ] `.planning/spikes/WRAP-UP-SUMMARY.md` written for project history
-- [ ] Project CLAUDE.md has the auto-load routing line outside every `GSD:` marker pair
+- [ ] Project CLAUDE.md has the auto-load routing line, a newly added one outside every `GSD:` marker pair
 - [ ] Summary presented
 - [ ] Next-step options presented (including frontier spike exploration via `/gsd:spike`)
 </success_criteria>

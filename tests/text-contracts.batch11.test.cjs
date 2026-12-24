@@ -1457,7 +1457,7 @@ describe('wrap-up routing line goes outside the generated sections (#7219)', () 
   for (const rel of FILES) {
     for (const [label, phrase] of [
       ['the step no longer names the place', 'add the line after the last end marker, '],
-      ['the success criterion no longer names the place', 'outside every `GSD:` marker pair'],
+      ['the success criterion no longer names the place', 'a newly added one outside every `GSD:` marker pair'],
     ]) {
       test(`${rel}: ${label}`, (t) => {
         const root = copy(t);
