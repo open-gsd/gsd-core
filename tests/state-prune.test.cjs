@@ -1977,12 +1977,13 @@ describe('#6389: state prune --keep-recent-quick', () => {
       return Object.fromEntries(Object.entries(extractFrontmatter(fs.readFileSync(statePath, 'utf-8'), statePath).progress).map(([k, v]) => [k, Number(v)]));
     };
 
-    for (const [label, phase, args] of [
+    for (const [label, phase, args, decisions] of [
       ['a quick-only prune', 8, ['--keep-recent-quick', '2']],
       ['a combined prune whose phase part is skipped', 2, ['--keep-recent', '3', '--keep-recent-quick', '2']],
+      ['a combined prune whose phase part finds nothing old enough', 9, ['--keep-recent', '3', '--keep-recent-quick', '2'], [D7]],
     ]) {
       test(`${label} leaves curated progress counters alone`, () => {
-        seedCurated({ phase });
+        seedCurated({ phase, ...(decisions ? { decisions } : {}) });
         const result = cli(...args);
         assert.strictEqual(result.exitCode, 0, result.error);
         assert.deepStrictEqual(tableIds(), ids(4, 5), 'the prune ran');
@@ -1999,6 +2000,17 @@ describe('#6389: state prune --keep-recent-quick', () => {
       seedCurated({ phase: 8 });
       assert.strictEqual(cli('--keep-recent', '3', '--keep-recent-quick', '2').exitCode, 0);
       assert.deepStrictEqual(progress(), phaseOnly);
+    });
+
+    test('a retry that completes an interrupted run whose phase part moved nothing leaves the counters alone', () => {
+      seedCurated({ phase: 9, decisions: [D7] });
+      const before = fs.readFileSync(statePath);
+      assert.strictEqual(cli('--keep-recent', '3', '--keep-recent-quick', '2').exitCode, 0);
+      fs.writeFileSync(statePath, before);
+      const retry = cli('--keep-recent', '3', '--keep-recent-quick', '4');
+      assert.strictEqual(retry.exitCode, 0, retry.error);
+      assert.strictEqual(JSON.parse(retry.output).keep_recent_quick, 2, 'the interrupted run was completed');
+      assert.deepStrictEqual(progress(), PROGRESS);
     });
 
     // The retry's own phase part would be skipped (8 - 10 < 0), but it completes the interrupted run at cutoff 5.

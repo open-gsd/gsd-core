@@ -274,6 +274,18 @@ describe('#6530 init.quick --resume keeps the task\'s quick id and slug', () => 
     assert.deepEqual(open.resume, NO_FILES);
   });
 
+  test('state_row is false when only a later section holds a pipe row naming the task', () => {
+    const dir = '261201-abc-fix-login';
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'quick', dir), { recursive: true });
+    const row = `| 261201-abc | fix login | 2026-12-01 | x | ${directoryCell('link', dir)} |`;
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    const table = quickTasksTable([['1', '-']], { heading: '### Quick Tasks Completed' });
+    fs.writeFileSync(statePath, `# STATE\n\n${table}\n## Notes\n\nTo re-check next week:\n\n${row}\n`);
+    assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'])).resume.state_row, false);
+    fs.writeFileSync(statePath, `# STATE\n\n${table}\n${row}\n\n## Notes\n`);
+    assert.equal(okJson(initQuick(tmpDir, ['--resume', 'fix-login'])).resume.state_row, true, 'the same row below a gap in the table counts');
+  });
+
   test('a legacy directory\'s state_row looks up the STATE.md row keyed by its date prefix and naming its directory', () => {
     const doneDir = makeTask(tmpDir, '20250101-fix-login', { 'PLAN.md': '# plan\n' });
     // Same day, so the same date prefix: only the Directory cell tells the two rows apart.

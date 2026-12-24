@@ -2424,7 +2424,7 @@ describe('pruneQuickTaskRows (#6389)', () => {
 // above the real one. Every writer that locates the table takes the first header that is not hidden.
 describe('an example table above the Quick Tasks table (#6389)', () => {
   const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
-  const { pruneQuickTaskRows } = require('../gsd-core/bin/lib/markdown-table.cjs');
+  const { pruneQuickTaskRows, quickTaskRows, QUICK_TASKS_SECTION_ABSENT } = require('../gsd-core/bin/lib/markdown-table.cjs');
   const fs = require('node:fs');
   const path = require('node:path');
 
@@ -2549,6 +2549,57 @@ describe('an example table above the Quick Tasks table (#6389)', () => {
       });
     }
   }
+
+  // #7006 review: a commented-out copy of the whole section, heading included, is no Quick Tasks section.
+  const COPY = ['### Quick Tasks Completed', '', ...example];
+  const REAL = '### Quick Tasks Completed';
+  /** A document with the copy above the real section, directly below its heading, or below its table. */
+  const withCopy = {
+    'above the real section': (table) => ['# STATE', '', '<!--', ...COPY, '-->', '', REAL, '', ...table, ...END],
+    'with a deeper heading in it, above the real section': (table) => ['# STATE', '', '<!--', ...COPY, '', '## Old', '-->', '', REAL, '', ...table, ...END],
+    'between the real heading and its table': (table) => ['# STATE', '', REAL, '', '<!--', ...COPY, '-->', '', ...table, ...END],
+    'below the real table': (table) => ['# STATE', '', REAL, '', ...table, '', '<!--', ...COPY, '-->', ...END],
+  };
+  for (const [where, lines] of Object.entries(withCopy)) {
+    for (const eol of ['\n', '\r\n']) {
+      test(`a commented-out section ${where} (${eol === '\n' ? 'LF' : 'CRLF'}): the writers and the reader use the real one`, () => {
+        const state = (table) => lines(table).join(eol);
+        const row = '| 8 | x | d | c | — |';
+        const appended = appendQuickTaskRow(state([HEADER, DELIM, old(7)]), { description: 'x', date: 'd', commit: 'c' });
+        assert.equal(appended.ok, true, appended.reason);
+        assert.equal(appended.value.content, state([HEADER, DELIM, old(7), row]));
+
+        const pruned = pruneQuickTaskRows(state([HEADER, DELIM, old(1), old(2), old(3)]), 1);
+        assert.equal(pruned.ok, true, pruned.reason);
+        assert.equal(pruned.value.content, state([HEADER, DELIM, old(3)]));
+        assert.deepEqual(pruned.value.archived.map((l) => l.trimEnd()), [old(1), old(2)]);
+
+        assert.deepEqual(resetQuickTaskRows(state([HEADER, DELIM, old(1), old(2)])),
+          { ok: true, value: { content: state([HEADER, DELIM]), cleared: 2, variant: 'no-status' } });
+
+        const migrated = migrateQuickTasksTable(state([...LEGACY, '| 2026-04-17 | 260417-abc | bootstrap | roles/x |']));
+        assert.equal(migrated.ok, true, migrated.reason);
+        assert.equal(migrated.value.rows, 1);
+
+        assert.deepEqual(quickTaskRows(state([HEADER, DELIM, old(1), '', old(2)])).map((r) => r['#']), ['1', '2']);
+      });
+    }
+  }
+
+  test('with only a commented-out section there is no section: nothing is written into the comment', () => {
+    const state = ['# STATE', '', '<!--', ...COPY, '-->', ''].join('\n');
+    for (const result of [appendQuickTaskRow(state, { description: 'x', date: 'd', commit: 'c' }), pruneQuickTaskRows(state, 0), resetQuickTaskRows(state)]) {
+      assert.deepEqual(result, { ok: false, reason: QUICK_TASKS_SECTION_ABSENT });
+    }
+    assert.deepEqual(quickTaskRows(state), []);
+  });
+
+  test('a stray <!-- above the heading hides no section (control)', () => {
+    const state = (table) => ['# STATE', '', '<!-- notes', '', REAL, '', ...table, ...END].join('\n');
+    const pruned = pruneQuickTaskRows(state([HEADER, DELIM, old(1), old(2)]), 1);
+    assert.equal(pruned.ok, true, pruned.reason);
+    assert.equal(pruned.value.content, state([HEADER, DELIM, old(2)]));
+  });
 
   for (const [label, above] of HIDDEN.slice(0, 3)) {
     test(`CLI: quick-tasks-append and state prune work on the real table below an example ${label}`, (t) => {

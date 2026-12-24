@@ -1125,6 +1125,14 @@ describe('quick-batch: hasQuickTaskRow idempotency primitive', () => {
     }
   });
 
+  test('a pipe row in a later section is no row of the table (#6389)', () => {
+    const state = ['# STATE', '', '### Quick Tasks Completed', '', '| # | Description | Date | Commit | Directory |', '|---|---|---|---|---|',
+      '| 1 | a | 2026-12-01 | x | - |', '', '## Notes', '', 'To re-check next week:', '',
+      '| 261201-abc | fix login | 2026-12-01 | x | [261201-abc-fix-login](./quick/261201-abc-fix-login/) |', ''].join('\n');
+    assert.equal(hasQuickTaskRow(state, '261201-abc'), false);
+    assert.equal(hasQuickTaskRow(state, '1'), true);
+  });
+
   test('returns false when no Quick Tasks Completed section exists', () => {
     assert.equal(hasQuickTaskRow('# STATE\n\nnothing here\n', '260101-abc'), false);
   });
