@@ -331,7 +331,7 @@ The commands of the `init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `va
 
 | Code | When emitted |
 |------|-------------|
-| `estimate_phases_unreadable` | `estimate-calibrate` when `.planning/phases/`, `.planning/milestones/` or one of its archived phase directories exists but could not be read (EACCES/EIO) — refused rather than silently rebuilding calibration from a phantom empty sample set, and the saved calibration is left unchanged (#3882, #7208, ADR-3473 §8.5) |
+| `estimate_phases_unreadable` | `estimate-calibrate` when phase history exists but could not be read (EACCES/EIO): `.planning/phases/`, `.planning/milestones/` or an archive in it, a phase directory, or the PLAN or SUMMARY of a pair — refused rather than silently rebuilding calibration from a phantom empty or partial sample set, and the saved calibration is left unchanged (#3882, #7208, ADR-3473 §8.5) |
 
 ### Graphify errors
 

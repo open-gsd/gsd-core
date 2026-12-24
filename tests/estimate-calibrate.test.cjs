@@ -22,6 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { createTempProject, cleanup, runGsdTools, captureFdSync } = require('./helpers.cjs');
+const { mockListing } = require('./helpers/listing-mock.cjs');
 const est = require('../gsd-core/bin/lib/phase-estimation.cjs');
 const estimateCli = require('../gsd-core/bin/lib/estimate-cli.cjs');
 // io.cjs owns error()/ERROR_REASON/JSON-error-mode — driven directly here so
@@ -771,44 +772,91 @@ describe('unreadable phases directory refuses calibration (#3882, ADR-3473 §8.5
     assert.equal(out.applied, true);
   });
 
-  // #7208: archived phases are part of the history the rebuild reads, so an
-  // archive root that exists but cannot be read is the same non-answer as an
-  // unreadable phases directory. The previous document must survive untouched.
-  for (const unreadable of ['milestones', 'milestones/v1.0-phases', 'milestones/ws-auth-20261201/phases']) {
-    test(`H4 (#7208): an unreadable ${unreadable} refuses and leaves the previous calibration byte-identical`, (t) => {
+  /**
+   * Make `target` fail as mode 000 does: it cannot be opened, nothing below it can be reached, and `existsSync` answers
+   * false for what is below. With `listable`, `target` itself can still be listed (read but not search permission).
+   */
+  function denyAccess(t, target, { listable = false } = {}) {
+    for (const method of ['readdirSync', 'readFileSync', 'statSync', 'lstatSync', 'existsSync']) {
+      const real = fs[method];
+      const opens = method === 'readdirSync' || method === 'readFileSync';
+      t.mock.method(fs, method, (p, ...rest) => {
+        const denied = String(p).startsWith(target + path.sep) || (p === target && opens && !listable);
+        if (!denied) return real(p, ...rest);
+        if (method === 'existsSync') return false;
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      });
+    }
+  }
+
+  // #7208: archived phases are part of the history the rebuild reads, so history that exists but cannot be read, at any
+  // level, is the same non-answer as an unreadable phases directory. The previous document must survive untouched.
+  const FLAT = 'milestones/v1.0-phases';
+  const WS = 'milestones/ws-auth-2026-12-01';
+  for (const { denied, listable = false, pairIn = FLAT, named = denied } of [
+    { denied: 'milestones' },
+    { denied: 'milestones', listable: true, named: FLAT },
+    { denied: FLAT },
+    { denied: WS, pairIn: `${WS}/phases`, named: 'milestones' },
+    { denied: `${WS}/phases`, pairIn: `${WS}/phases` },
+    { denied: `${WS}/milestones`, pairIn: `${WS}/${FLAT}`, named: 'milestones' },
+    { denied: `${FLAT}/01-a` },
+    { denied: `${FLAT}/01-a/01-01-PLAN.md` },
+    { denied: `${FLAT}/01-a/01-01-SUMMARY.md` },
+    { denied: 'phases/01-a', pairIn: 'phases' },
+  ]) {
+    test(`H4 (#7208): ${listable ? 'a listable but unsearchable' : 'an unreadable'} ${denied} refuses and leaves the previous calibration byte-identical`, (t) => {
       const tmpDir = createTempProject();
       t.after(() => cleanup(tmpDir));
-      writePair(tmpDir, 'phases', '03-c', { estTokens: 100, actTokens: 200 });
-      writePair(tmpDir, 'milestones/v1.0-phases', '01-a', { estTokens: 100, actTokens: 200 });
-      writePair(tmpDir, 'milestones/ws-auth-20261201/phases', '02-b', { estTokens: 100, actTokens: 200 });
+      const inPlanning = (rel) => path.join(tmpDir, '.planning', ...rel.split('/'));
+      writePair(tmpDir, pairIn, '01-a', { estTokens: 100, actTokens: 200 });
+      writePair(tmpDir, 'phases', '02-b', { estTokens: 100, actTokens: 200 });
       const before = runGsdTools('query estimate-calibrate', tmpDir);
       assert.ok(before.success, `the readable rebuild must succeed: ${before.error}`);
-      const docPath = path.join(tmpDir, '.planning', 'estimation-calibration.json');
+      assert.equal(JSON.parse(before.output).sample_count, 2);
+      const docPath = inPlanning('estimation-calibration.json');
       const previous = fs.readFileSync(docPath);
 
-      const unreadableDir = path.join(tmpDir, '.planning', ...unreadable.split('/'));
-      const originalReaddirSync = fs.readdirSync;
-      fs.readdirSync = (...args) => {
-        if (args[0] === unreadableDir) {
-          const err = new Error('EACCES: permission denied, scandir');
-          err.code = 'EACCES';
-          throw err;
-        }
-        return originalReaddirSync.apply(fs, args);
-      };
-      let result;
-      try {
-        result = runCalibrateExpectError(tmpDir);
-      } finally {
-        fs.readdirSync = originalReaddirSync;
-      }
+      denyAccess(t, inPlanning(denied), { listable });
+      const result = runCalibrateExpectError(tmpDir);
 
       assert.equal(result.status, 1);
       assert.equal(result.reason, io.ERROR_REASON.ESTIMATE_PHASES_UNREADABLE);
       assert.deepEqual(fs.readFileSync(docPath), previous,
         'a refused rebuild must leave the previous calibration document byte-identical');
+      assert.throws(() => estimateCli.collectCalibrationSamples(resolveProjectContext(tmpDir)),
+        { name: 'PhasesUnreadableError', unreadablePath: inPlanning(named) });
     });
   }
+
+  test('H5 (#7208): history that is not there is not a failure', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    const milestones = path.join(tmpDir, '.planning', 'milestones');
+    writePair(tmpDir, FLAT, '01-a', { estTokens: 100, actTokens: 200 });
+    // A phase with no plan yet, and a workstream that was completed without phases or milestones of its own.
+    fs.mkdirSync(path.join(milestones, 'v1.0-phases', '02-empty'));
+    fs.mkdirSync(path.join(milestones, 'ws-auth-2026-12-01'));
+
+    const r = runGsdTools('query estimate-calibrate', tmpDir);
+    assert.ok(r.success, `absent history must not refuse the rebuild: ${r.error}`);
+    assert.equal(JSON.parse(r.output).sample_count, 1);
+  });
+
+  test('H6 (#7208): a phase directory removed after it was listed is skipped', (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    const removed = writePair(tmpDir, 'phases', '01-a', { estTokens: 100, actTokens: 200 });
+    writePair(tmpDir, 'phases', '02-b', { estTokens: 300, actTokens: 600 });
+
+    mockListing(t, path.dirname(removed), (list) => {
+      const entries = list();
+      cleanup(removed);
+      return entries;
+    });
+    assert.deepEqual(estimateCli.collectCalibrationSamples(resolveProjectContext(tmpDir)),
+      [{ estimateTokens: 300, actualTokens: 600 }]);
+  });
 });
 
 // ─── archived phases keep their samples (#7208) ────────────────────────────
