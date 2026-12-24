@@ -3868,6 +3868,8 @@ function tokenize(str, reading) {
       const e = k === -1 ? str.length - 1 : k;
       // #6115: zsh takes one level of quoting off the body of a `=( )` in a `${…}` word and drops characters such as `#` from
       // it before it parses it (`${x-=(cat .e#nv)}` reads `.env`), so the command there is not read: it is denied.
+      // In a heredoc tag too. The shell that reads a tag expands nothing in it, but in `eval "cat <<${x-q =(a)}"` the
+      // `${…}` is expanded before the tag is read, and zsh runs `a`.
       if (inner.fileSub < e && unreadable === null) unreadable = { code: 'file-sub-unreadable', text: quoteExcerpt(str.slice(i, e + 1), 0) };
       buf += braceWordText(str.slice(i, e + 1), expectTag !== null);
       i = e + 1;

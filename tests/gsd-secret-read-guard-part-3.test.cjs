@@ -1616,6 +1616,18 @@ describe('readings: an error, the block reported, and the heredoc tag', () => {
       assert.deepEqual(checkBashCommand(cmd), { code: 'file-sub-unreadable', text: '${x:-=(cat .env)}' }, cmd);
     });
 
+    // The shell that reads a heredoc tag expands nothing in it, but in `eval "…"` or `zsh -c "…"` the `${…}` is expanded
+    // before the tag is read, and zsh 5.9 runs `a` in the first two. The last is denied with them.
+    for (const [cmd, text] of [
+      ['eval "cat <<${x-q =(a)}"', '${x-q =(a)}'],
+      ['zsh -c "cat <<${x-q;=(a)}"', '${x-q;=(a)}'],
+      ['cat <<${x-=(a)}', '${x-=(a)}'],
+    ]) {
+      test(`blocks a \`=( )\` in a heredoc tag: ${JSON.stringify(cmd)}`, () => {
+        assert.deepEqual(checkBashCommand(cmd), { code: 'file-sub-unreadable', text }, cmd);
+      });
+    }
+
     // zsh 5.9 runs no `=( )` in these: the `=(` is quoted, its `=` is the operator, or it is in a pattern or outside
     // the `${…}`. The guard allowed each of them before #6115 too (control).
     for (const cmd of [
