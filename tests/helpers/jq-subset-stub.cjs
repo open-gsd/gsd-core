@@ -64,6 +64,8 @@ const FILTERS = new Map([
   ],
   // #5221: roadmap.update-plan-progress completion step (executor, execute-plan, execute-phase).
   ['.reason//""', (d) => alt(get(d, 'reason'), '')],
+  // #7233: the verify-phase-goal status-read fence.
+  ...['status', 'route', 'next_action', 'next_command'].map((key) => [`.${key}`, (d) => get(d, key)]),
 ]);
 
 /** A jq runtime error ("Cannot iterate over null"): jq prints it to stderr and exits 5. */

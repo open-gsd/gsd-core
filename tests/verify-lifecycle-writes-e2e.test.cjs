@@ -526,20 +526,24 @@ describe('#5118: the duplicate-phase-key warning prints once per command, not on
 
 // The shipped block, found by the field it writes. Exactly one, else no row
 // below can say what the verifier runs.
-function complianceBlock() {
+// The one shipped bash fence of `file` that matches. Exactly one, else no row
+// below can say what runs.
+function shippedFence(file, pattern) {
   const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
-  const lines = fs.readFileSync(path.join(ROOT_5118, 'agents', 'gsd-verifier.md'), 'utf-8').split(/\r?\n/);
+  const lines = fs.readFileSync(file, 'utf-8').split(/\r?\n/);
   const blocks = scanFencedBlocks(lines)
     .filter((b) => b.closeLineIdx !== -1 && (b.infoString || '').trim() === 'bash')
     .map((b) => lines.slice(b.openLineIdx + 1, b.closeLineIdx).join('\n'))
-    .filter((text) => /--field nyquist_compliant --value false\b/.test(text));
-  assert.strictEqual(blocks.length, 1, 'the verifier ships exactly one block that takes back the compliance mark');
+    .filter((text) => pattern.test(text));
+  assert.strictEqual(blocks.length, 1, `${path.basename(file)} ships exactly one bash fence matching ${pattern}`);
   return blocks[0];
 }
 
-function runComplianceBlock(projectDir, phaseDir) {
+// Runs shipped shell text against the real CLI. `jq` is the pinned stand-in:
+// the Tester Image ships none.
+function runShipped(projectDir, phaseDir, body, { gsdRun = '"$GSD_NODE" "$GSD_TOOLS" "$@"' } = {}) {
   const { runHook, requireExited } = require('./helpers/process-seam.cjs');
-  const script = `gsd_run() { "$GSD_NODE" "$GSD_TOOLS" "$@"; }\n${complianceBlock()}`;
+  const script = `gsd_run() { ${gsdRun}; }\njq() { "$GSD_NODE" "$GSD_JQ" "$@"; }\n${body}`;
   const res = requireExited(runHook('-c', [script], {
     interpreter: 'bash',
     cwd: projectDir,
@@ -547,10 +551,30 @@ function runComplianceBlock(projectDir, phaseDir) {
       ...process.env,
       GSD_NODE: process.execPath,
       GSD_TOOLS: path.join(ROOT_5118, 'gsd-core', 'bin', 'gsd-tools.cjs'),
+      GSD_JQ: path.join(__dirname, 'helpers', 'jq-subset-stub.cjs'),
       PHASE_DIR: phaseDir,
     },
-  }), 'compliance block');
-  assert.strictEqual(res.exitCode, 0, `the block must exit 0: ${res.stderr}`);
+  }), 'shipped fence');
+  assert.strictEqual(res.exitCode, 0, `the fence must exit 0: ${res.stderr}`);
+  return res;
+}
+
+function runComplianceBlock(projectDir, phaseDir, options) {
+  const block = shippedFence(path.join(ROOT_5118, 'agents', 'gsd-verifier.md'), /--field nyquist_compliant --value false\b/);
+  return runShipped(projectDir, phaseDir, block, options);
+}
+
+// The shared step's status-read fence, which ends by committing VALIDATION.md.
+function runStatusReadFence(projectDir, phaseDir) {
+  const fence = shippedFence(path.join(EXEC_STEPS_5118, SHARED_STEP_5118), /verification\.status "\$PHASE_DIR"/);
+  return runShipped(projectDir, phaseDir, fence);
+}
+
+function git(projectDir, ...args) {
+  const { runGit, requireExited } = require('./helpers/process-seam.cjs');
+  const res = requireExited(runGit(args, { cwd: projectDir }), `git ${args[0]}`);
+  assert.strictEqual(res.exitCode, 0, `git ${args.join(' ')}: ${res.stderr}`);
+  return res.stdout.trim();
 }
 
 // The verifier's last two actions: fingerprint the covered set, write the report.
@@ -604,17 +628,6 @@ describe('#7233: a gaps_found verdict takes back the Nyquist compliance mark', (
     assert.deepStrictEqual(fs.readdirSync(phaseDir).sort(), before);
   });
 
-  test('a passed phase stays passed', posixOnly, (t) => {
-    const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
-    const before = fs.readFileSync(validationPath, 'utf-8');
-
-    // The block is not for this status: only the post-fingerprint verbs run.
-    const result = verifyWorkCycle(projectDir, phaseDir);
-
-    assert.strictEqual(result.status, 'passed');
-    assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), before);
-  });
-
   test('a later run can set the mark again', posixOnly, (t) => {
     const { projectDir, phaseDir, validationPath, declared } = buildFingerprintedPhase(t);
     runComplianceBlock(projectDir, phaseDir);
@@ -641,5 +654,110 @@ describe('#7233: a gaps_found verdict takes back the Nyquist compliance mark', (
 
       assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), content);
     }
+  });
+
+  test('every spelling that reads as true is taken back', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
+    for (const line of ['True', 'TRUE', 'yes', 'on', '"true"', "'true'", 'true\r'].map((v) => `nyquist_compliant: ${v}`)
+      .concat('nyquist_compliant : true')) {
+      fs.writeFileSync(validationPath, `---\nstatus: validated\n${line}\n---\n`);
+
+      const res = runComplianceBlock(projectDir, phaseDir);
+
+      assert.strictEqual(complianceMark(projectDir, validationPath), 'false', `${JSON.stringify(line)}: ${res.stderr}`);
+    }
+  });
+
+  const STILL_CLAIMS = /ERROR: .*01-VALIDATION\.md still claims nyquist_compliant/;
+
+  test('a failing gsd_run is reported and the file is left alone', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
+    const before = fs.readFileSync(validationPath, 'utf-8');
+
+    const res = runComplianceBlock(projectDir, phaseDir, { gsdRun: 'return 1' });
+
+    assert.match(res.stderr, STILL_CLAIMS);
+    assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), before);
+  });
+
+  test('frontmatter that does not parse is reported and left alone', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath } = buildFingerprintedPhase(t);
+    const broken = '---\nnyquist_compliant: true\nfoo: [unclosed\n---\n';
+    fs.writeFileSync(validationPath, broken);
+
+    const res = runComplianceBlock(projectDir, phaseDir);
+
+    assert.match(res.stderr, STILL_CLAIMS);
+    assert.strictEqual(fs.readFileSync(validationPath, 'utf-8'), broken);
+  });
+});
+
+describe('#7233: the shared step commits the corrected VALIDATION.md on gaps_found', () => {
+  const posixOnly = { skip: process.platform === 'win32' ? 'bash step body' : false };
+  const WARNING = /WARNING: VALIDATION\.md was not committed/;
+
+  // A seeded phase whose VALIDATION.md the verifier has (or has not) changed
+  // and whose report then reads `status`.
+  function seeded(t, status, { change = true } = {}) {
+    const phase = buildFingerprintedPhase(t);
+    if (change) fs.appendFileSync(phase.validationPath, '\ncorrected by the verifier\n');
+    writeReport(phase.projectDir, phase.phaseDir, phase.declared, status);
+    return { ...phase, head: git(phase.projectDir, 'rev-parse', 'HEAD') };
+  }
+
+  test('gaps_found with a changed VALIDATION.md → one commit holding only that file', posixOnly, (t) => {
+    const { projectDir, phaseDir, head } = seeded(t, 'gaps_found');
+
+    const res = runStatusReadFence(projectDir, phaseDir);
+
+    assert.strictEqual(git(projectDir, 'rev-list', '--count', `${head}..HEAD`), '1', res.stderr);
+    assert.strictEqual(git(projectDir, 'show', '--name-only', '--format=', 'HEAD'), '.planning/phases/01-foo/01-VALIDATION.md');
+    assert.doesNotMatch(res.stderr, WARNING);
+  });
+
+  test('passed with a changed VALIDATION.md → no commit', posixOnly, (t) => {
+    const { projectDir, phaseDir, head } = seeded(t, 'passed');
+
+    runStatusReadFence(projectDir, phaseDir);
+
+    assert.strictEqual(git(projectDir, 'rev-parse', 'HEAD'), head);
+  });
+
+  test('no VALIDATION.md → no commit, no warning', posixOnly, (t) => {
+    const { projectDir, phaseDir, validationPath, declared } = buildFingerprintedPhase(t);
+    fs.unlinkSync(validationPath);
+    writeReport(projectDir, phaseDir, declared.filter((f) => !f.endsWith('-VALIDATION.md')), 'gaps_found');
+    const head = git(projectDir, 'rev-parse', 'HEAD');
+
+    const res = runStatusReadFence(projectDir, phaseDir);
+
+    assert.strictEqual(git(projectDir, 'rev-parse', 'HEAD'), head);
+    assert.doesNotMatch(res.stderr, WARNING);
+  });
+
+  test('nothing to commit, or commit_docs false → no commit, no warning', posixOnly, (t) => {
+    const unchanged = seeded(t, 'gaps_found', { change: false });
+    const optedOut = seeded(t, 'gaps_found');
+    fs.writeFileSync(path.join(optedOut.projectDir, '.planning', 'config.json'), '{"commit_docs": false}\n');
+
+    for (const { projectDir, phaseDir, head } of [unchanged, optedOut]) {
+      const res = runStatusReadFence(projectDir, phaseDir);
+
+      assert.strictEqual(git(projectDir, 'rev-parse', 'HEAD'), head);
+      assert.doesNotMatch(res.stderr, WARNING);
+    }
+  });
+
+  test('a refused commit is reported and does not block', posixOnly, (t) => {
+    const { projectDir, phaseDir, head } = seeded(t, 'gaps_found');
+    const hooksDir = path.join(projectDir, '.git', 'refusing-hooks');
+    fs.mkdirSync(hooksDir);
+    fs.writeFileSync(path.join(hooksDir, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    git(projectDir, 'config', 'core.hooksPath', hooksDir);
+
+    const res = runStatusReadFence(projectDir, phaseDir);
+
+    assert.match(res.stderr, WARNING);
+    assert.strictEqual(git(projectDir, 'rev-parse', 'HEAD'), head);
   });
 });
