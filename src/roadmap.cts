@@ -1038,6 +1038,7 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
     // #7265: the same table the writers write (phaseTableFor).
     const choice = phaseTableFor(section);
     if (choice === null || choice.header === -1) return section;
+    if (choice.readOnly === true) { tableUnreadable = true; return section; }
     const table = parseMarkdownTable(choice.text.slice(choice.header, choice.to));
     // A phase table whose Phase/Status headers are not recognised (other case or wording) is unknown: null, so ship stops.
     if (!table.ok || !table.value.columns.includes('Phase') || !table.value.columns.includes('Status')) { tableUnreadable = true; return section; }
@@ -1322,35 +1323,32 @@ function withoutExamples(scoped: string, laid: string = scoped): { text: string;
   return { text, shown, restore: (edited) => edited.replace(markers, (_marker, i: string) => examples[Number(i)]) };
 }
 
-/** The end of the last row of the table whose header line starts at `from`. */
+/** The end of the table whose header line starts at `from`: after the line break of its last row, where it has one. */
 function tableEnd(text: string, from: number): number {
-  const rows = /[ \t]*\|.*(?:\r?\n[ \t]*\|.*)*/y;
+  const rows = /[ \t]*\|.*(?:\r?\n[ \t]*\|.*)*(?:\r?\n)?/y;
   rows.lastIndex = from;
   return from + (rows.exec(text)?.[0].length ?? 0);
 }
 
+/** Whether the line below the one that starts at `from` is a delimiter row. */
+function hasDelimiterRow(text: string, from: number): boolean {
+  const below = /[^\n]*\n([ \t]*\|.*)/y;
+  below.lastIndex = from;
+  const row = below.exec(text)?.[1];
+  return row !== undefined && isDelimiterRow(splitTableRow(row.trim()));
+}
+
 /**
- * The first table whose first column is `Phase` (or `Milestone`, then `Phase`), with a delimiter row and a `Status`
- * column, all spelled so: the offsets of its header and of the end of its last row. Without one, the first such header
- * that has no delimiter row below it, as `readOnly`: the table is there and cannot be read. Else null.
+ * The offset of the first line whose cells make it a header of the second shape: the first column is `Phase` (or
+ * `Milestone`, then `Phase`) and a column is `Status`, spelled so. -1: none.
  */
-function phaseStatusTableRange(text: string): { from: number; to: number; readOnly: boolean } | null {
-  // A cell stands between two pipes.
-  const cellsOf = (line: string): string[] => line.trim().split('|').slice(1, -1).map((c) => c.trim());
-  const rows = [...text.matchAll(/^[ \t]*\|.*$/gm)];
-  const follows = (i: number): boolean => i + 1 < rows.length && /^\r?\n$/.test(text.slice(rows[i].index + rows[i][0].length, rows[i + 1].index));
-  const named = rows.map((row) => {
-    const cells = cellsOf(row[0]);
-    return cells[cells[0] === 'Milestone' ? 1 : 0] === 'Phase' && cells.includes('Status');
-  });
-  const delimited = (i: number): boolean => follows(i) && isDelimiterRow(splitTableRow(rows[i + 1][0].trim()));
-  let header = named.findIndex((is, i) => is && delimited(i));
-  const readOnly = header === -1;
-  // A header line is the first line of its table.
-  if (readOnly) header = named.findIndex((is, i) => is && !(i > 0 && follows(i - 1)));
-  if (header === -1) return null;
-  const from = rows[header].index;
-  return { from, to: tableEnd(text, from), readOnly };
+function phaseStatusHeader(text: string): number {
+  for (const m of text.matchAll(/^[ \t]*\|.*$/gm)) {
+    // A cell stands between two pipes.
+    const cells = m[0].trim().split('|').slice(1, -1).map((c) => c.trim());
+    if (cells[cells[0] === 'Milestone' ? 1 : 0] === 'Phase' && cells.includes('Status')) return m.index;
+  }
+  return -1;
 }
 
 /**
@@ -1358,9 +1356,11 @@ function phaseStatusTableRange(text: string): { from: number; to: number; readOn
  * fenced examples; the writers edit `text` from `from` to `to`, the reader takes the table at `header` (-1: none).
  * - No example names a phase table column: the slice is treated as one without a fence. The writers start at the
  *   Plans header, else at the start of the slice; the reader takes the Plans table, else `status` of phaseTableStarts.
- * - Else one table that is not in an HTML comment: the first with a Plans column, else that of phaseStatusTableRange.
- *   It is written from its header to its last row, unless `readOnly`. null: none. `around` says what surrounds the
- *   table: for the Plans choice `text` from its header on, as without an example; for the other the whole `text`.
+ * - Else the first header line outside HTML comments names the table: of the first shape (a Plans column), else of
+ *   phaseStatusHeader; null: no such line. It counts by its cells alone. A header that stands in a code fence or has
+ *   no delimiter row is `readOnly`: nothing is written and the record is unknown. Else the table is written to its
+ *   last row. `around` says what surrounds it: for the first shape `text` from its header on, as without an example;
+ *   for the other the whole `text`.
  */
 function phaseTableFor(slice: string): { text: string; restore: (edited: string) => string; header: number; from: number; to: number; around?: string; readOnly?: boolean } | null {
   if (!exampleRanges(slice).some(({ start, end }) => namesPhaseColumn(slice.slice(start, end)))) {
@@ -1374,8 +1374,14 @@ function phaseTableFor(slice: string): { text: string; restore: (edited: string)
   const visible = view.replace(/[^\n]+/g, (line: string, at: number) => (hidden.has(at) ? line.replace(/[^\r]/g, ' ') : line));
   const { text, shown, restore } = withoutExamples(slice, visible);
   const { plans } = phaseTableStarts(shown);
-  const table = plans !== -1 ? { from: plans, to: tableEnd(shown, plans), readOnly: false } : phaseStatusTableRange(shown);
-  return table === null ? null : { text, restore, header: table.from, ...table, around: plans !== -1 ? text.slice(plans) : text };
+  const from = plans !== -1 ? plans : phaseStatusHeader(shown);
+  if (from === -1) return null;
+  const line = text.slice(0, from).split('\n').length - 1;
+  const fenced = scanFencedBlocks(text.split('\n'))
+    .some(({ openLineIdx, closeLineIdx }) => line >= openLineIdx && (closeLineIdx === -1 || line <= closeLineIdx));
+  const readOnly = fenced || !hasDelimiterRow(shown, from);
+  const around = readOnly ? undefined : plans !== -1 ? text.slice(from) : text;
+  return { text, restore, header: from, from, to: tableEnd(shown, from), around, readOnly };
 }
 
 /** `around`: passed to `edit` when `scoped` is one table only, so it can still tell what surrounds it. */
