@@ -1301,6 +1301,16 @@ describe('H14: the work limit', () => {
     assert.deepStrictEqual(reasons(`x${'.b()'.repeat(3000)};`), []);
   });
 
+  // However deep the members go, the set of things one can be stays small.
+  const members = '.a'.repeat(1000);
+  for (const [name, text] of [
+    ['1000 member levels', call(`x${members}.f()`)],
+    ['1000 member levels of a literal', call(`({})${members}.f()`)],
+    ['a destructuring 200 levels deep', lf(`const ${'{ a: '.repeat(200)}w${' }'.repeat(200)} = q;`, 'w(statePath, c);')],
+  ]) {
+    test(`${name} gives a verdict`, () => assert.deepStrictEqual(reasons(text), []));
+  }
+
   test('3000 declarations with 3000 writes are judged', () => {
     const lines = Array.from({ length: 3000 }, (_, i) => `const p${i} = path.join(d, 'f${i}'); fs.writeFileSync(p${i}, c);`);
     assert.deepStrictEqual(reasons(lf(...lines)), []);
@@ -1322,14 +1332,26 @@ const BINDINGS = [
   ['a member of an injected object', ['const np = deps.path;', 'const nfs = deps.fs.promises;'], 'np', 'nfs'],
   ['named imports of a relative path', ["import { path, fs } from './deps.cjs';"]],
   ['a helper taken off the module', ["const fs = require('fs');", "const { join: j } = require('path').posix;"], 'path', 'fs', 'j'],
+  ['a local object that holds both', ["import * as fs from 'node:fs';", "import * as path from 'node:path';", 'const deps = { fs, path };'], 'deps.path', 'deps.fs'],
+  ['a parameter default', ["function f({ path: np = require('path'), fs: nfs = require('fs') } = {}) {"], 'np', 'nfs', 'np.join', ['}']],
+  ['path/posix and fs', ["import * as path from 'node:path/posix';", "import * as fs from 'node:fs';"]],
+  ['path/win32 under another name', ["const np = require('path/win32');", "const nfs = require('fs');"], 'np', 'nfs'],
 ];
 
-lineRows('H15: what a name can be, however it is bound', BINDINGS.flatMap(([name, head, p = 'path', f = 'fs', join = `${p}.join`]) => [
-  [`${name}: STATE.md is reported`, lf(...head, `const p = ${join}(d, 'STATE.md');`, `${f}.writeFileSync(p, c);`), [head.length + 2]],
-  [`${name}: a temp name is clear`, lf(...head, `const t = ${join}(d, 'STATE.md') + '.tmp';`, `${f}.writeFileSync(t, c);`), []],
-  [`${name}: content read from it is clear`, lf(...head, `${f}.writeFileSync(${f}.readFileSync(statePath, 'utf8').trim(), c);`), []],
-  [`${name}: beside it is clear`, lf(...head, `${f}.writeFileSync(${join}(${p}.dirname(statePath), 'ROADMAP.md'), c);`), []],
-]));
+lineRows('H15: what a name can be, however it is bound', BINDINGS.flatMap(([name, head, p = 'path', f = 'fs', join = `${p}.join`, tail = []]) => [
+  [`${name}: STATE.md is reported`, lf(...head, `const p = ${join}(d, 'STATE.md');`, `${f}.writeFileSync(p, c);`, ...tail), [head.length + 2]],
+  [`${name}: a temp name is clear`, lf(...head, `const t = ${join}(d, 'STATE.md') + '.tmp';`, `${f}.writeFileSync(t, c);`, ...tail), []],
+  [`${name}: content read from it is clear`, lf(...head, `${f}.writeFileSync(${f}.readFileSync(statePath, 'utf8').trim(), c);`, ...tail), []],
+  [`${name}: beside it is clear`, lf(...head, `${f}.writeFileSync(${join}(${p}.dirname(statePath), 'ROADMAP.md'), c);`, ...tail), []],
+]).concat(
+  [['asked alone', [], []], ['the module asked before', ['md();'], []], ['the module asked after', [], ['md();']]].map(
+    ([name, before, after]) => [
+      `a function of a project module, ${name}`,
+      lf("import md = require('./md.cjs');", 'const { link } = md;', ...before, "link('State', statePath);", ...after),
+      [],
+    ],
+  ),
+));
 
 lineRows('H16: a write function, however it is bound', [
   ['a choice used directly', call('x').replace('fs.writeFileSync(x', '(deps.write ?? fs.writeFileSync)(statePath'), [1]],
@@ -1341,8 +1363,17 @@ lineRows('H16: a write function, however it is bound', [
   ['an assignment to a wrapped name', lf("let p = 'x';", '(p as any) = statePath;', call('p')), [3]],
   ['an assignment to a name in parentheses', lf("let p = 'x';", '(p) = statePath;', call('p')), [3]],
   ['an array named path', lf('const path = [d];', call("path.join(d, 'STATE.md')")), [2]],
-  ['path bound to a name with no value here', lf('const path = someGlobal;', call("path.join(d, 'STATE.md')")), [2]],
-  ['path bound to undefined', lf('let path = undefined;', call("path.join(d, 'STATE.md')")), [2]],
+  ['path bound to a name with no value here', lf('const path = someGlobal;', "const p = path.join(d, 'STATE.md');", call('p')), [3]],
+  ['path bound to undefined', lf('let path = undefined;', "const p = path.join(d, 'STATE.md');", call('p')), [3]],
+  ['a literal, then a function that returns its argument', lf('function g(p) { return p; }', "let f = () => 'x';", 'f = g;', call('f(statePath)')), [4]],
+  ['a literal, then a choice of two functions', lf("let f = () => 'x';", "f = c ? (p) => p : () => 'y';", call('f(statePath)')), [3]],
+  ['a function reached through another name', lf("const g = () => 'x';", 'const f = g;', call('f(statePath)')), []],
+  ['two names bound only to each other', lf('let writeFileSync = w; let w = writeFileSync;', 'writeFileSync(statePath, c);'), [2]],
+  ['dirname or an injected function', lf('const get = opts.locate ?? path.dirname;', call('get(statePath)')), [2]],
+  ['a read or an unknown function', lf('const g = c ? fs.readFileSync : pickPath;', call('g(statePath)')), [2]],
+  ['a join or an injected function', lf('const j = helpers.pick ?? path.join;', call("j(statePath, 'x')")), [2]],
+  ['dirname of an injected or required path', lf("const p = deps.path ?? require('path');", call('p.dirname(statePath)')), []],
+  ['an unknown part cancelled after a known one', call("path.join(d, `${name}STATE.md`, 'x', '..', '..')"), [1]],
   ['an unknown part behind a known directory', call("'/repo/' + f(statePath)"), [1]],
   ['an unknown part behind an unknown one', call('root + f(statePath)'), [1]],
   ['an unknown part glued to a name', call("'x' + f(statePath)"), []],
@@ -1370,4 +1401,64 @@ describe('H17: joined paths against path.posix', () => {
     }
     assert.deepStrictEqual(found.slice(0, 5), []);
   });
+
+  // A report for a join that cannot name STATE.md is allowed only where a `..`
+  // cancels a part nobody knows, or a STATE.md part.
+  test('a join is reported wrongly only where `..` cancels an unknown or a STATE.md part', () => {
+    const parts = ["'STATE.md'", "'x'", "'..'", "'a/..'", "'STATE.md/x'", "'../STATE.md'", 'name', 'statePath'];
+    const joins = [];
+    const build = (list) => {
+      if (list.length > 0) joins.push(list);
+      if (list.length < 4) for (const part of parts) build([...list, part]);
+    };
+    build([]);
+    const cancels = (list) => {
+      const stack = ['unknown']; // `d`
+      for (const part of list) {
+        const segments = part === 'name' ? ['unknown'] : part === 'statePath' ? ['STATE.md'] : part.slice(1, -1).split('/');
+        for (const segment of segments) {
+          if (segment !== '..') stack.push(segment);
+          else if ([undefined, 'unknown', 'STATE.md'].includes(stack.pop())) return true;
+        }
+      }
+      return false;
+    };
+    const target = (list) => `path.join(${['d', ...list].join(', ')})`;
+    const canBeState = (list) => ['foo', 'STATE.md'].some((name) => {
+      const real = new Function('path', 'd', 'name', 'statePath', `return ${target(list)}`)(path.posix, '/r/q', name, '/r/p/STATE.md');
+      return path.posix.basename(real) === 'STATE.md';
+    });
+    const found = [];
+    for (let at = 0; at < joins.length; at += 500) {
+      const some = joins.slice(at, at + 500);
+      const lines = new Set(flagged(lf(...some.map((list) => call(target(list))))));
+      found.push(...some.filter((list, i) => lines.has(i + 1) && !canBeState(list) && !cancels(list)).map(target));
+    }
+    assert.deepStrictEqual(found.slice(0, 5), []);
+  });
+});
+
+describe('H18: a verdict does not depend on what was asked before it', () => {
+  const heads = [
+    ["import md = require('./md.cjs');", 'const { link } = md;'],
+    ["import * as md from './md.cjs';", 'const m = md;', 'const { link } = m;'],
+    ["const rq = require;", "const { link } = rq('./md.cjs');"],
+    ['let a = link; let link = a;'],
+    ['let a = b; let b = a;', 'const link = a.writeFileSync;'],
+    ["const deps = { link: require('fs').linkSync };", 'const link = deps.link;'],
+    ['const o = { link: o.link };', 'const { link } = o;'],
+    ["let link = () => 'x';", 'link = link || other;'],
+    ['let link = q;', 'link = link.path; link = link.join;'],
+  ];
+  for (const head of heads) {
+    test(head.join(' '), () => {
+      const names = [...new Set(head.join(' ').match(/\b(?:md|m|rq|a|b|o|deps|link)\b(?=\s*=|\s*})/g) ?? [])];
+      const asks = names.map((name) => `${name}();`).join(' ');
+      const at = (before, after) => {
+        const lines = [...head, before, "link('State', statePath);", after];
+        return flagged(lf(...lines)).includes(head.length + 2);
+      };
+      assert.deepStrictEqual([at(asks, ''), at('', asks)], [at('', ''), at('', '')]);
+    });
+  }
 });
