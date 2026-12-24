@@ -25249,15 +25249,13 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
 
   // A TRUNCATED scope takes the counters from disk, so a stored block really can disagree.
   const TRUNCATED_LIFECYCLE_WRITERS = [
-    ['phase complete', ['phase', 'complete', '12'], {}],
-    ['milestone complete', ['milestone', 'complete', 'v1.0', '--confirm', '--force'], {
-      milestone: 'v2.0', roadmap: TRUNCATED_ROADMAP,
-    }],
+    ['phase complete', ['phase', 'complete', '12']],
+    ['milestone complete', ['milestone', 'complete', 'v1.0', '--confirm', '--force']],
   ];
 
-  for (const [name, args, options] of TRUNCATED_LIFECYCLE_WRITERS) {
+  for (const [name, args] of TRUNCATED_LIFECYCLE_WRITERS) {
     test(`${name} still reports progress when a counter differs`, (t) => {
-      const { fields } = runFinishedPhase(t, args, [18, 11, 150, 150], { ...truncated, ...options });
+      const { fields } = runFinishedPhase(t, args, [18, 11, 150, 150], truncated);
       assert.ok(fields.includes('progress'), JSON.stringify(fields));
     });
   }
@@ -25273,6 +25271,13 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
       assert.strictEqual(progressLineOf(cwd), 'Progress: blocked on vendor');
     });
   }
+
+  test('a new percent computed without a phases directory reaches the body line', (t) => {
+    const cwd = seed(t, { phases: false, body: ['**Total Plans in Phase:** 5', 'Progress: 61%'] });
+    run(cwd, RECORD_SESSION);
+    const line = progressLineOf(cwd);
+    assert.ok(line.endsWith(` ${progressOf(cwd).percent}%`), line);
+  });
 
   test('a preserved block that holds only a percent is not reported as a disagreement', (t) => {
     const cwd = seed(t);
