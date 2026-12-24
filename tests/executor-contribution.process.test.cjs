@@ -164,6 +164,12 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
     assert.equal(fs.existsSync(path.join(cwd, '.planning', 'async-jobs')), false);
   });
 
+  test('the refusal for a submit without a command names only the command', (t) => {
+    const r = run(project(t), 'gsd_run external-job submit --json-errors --plan 3.1 --phase 3 --expected a --verify true');
+    const { message } = JSON.parse(r.stderr);
+    assert.match(message, /sbatch command after --$/);
+  });
+
   test('refuses a hostile flag value before any job is submitted', (t) => {
     const cwd = project(t);
     const tail = '--expected a --verify true -- sbatch';
