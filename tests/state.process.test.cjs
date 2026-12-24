@@ -190,6 +190,20 @@ describe('state_head readers leave .planning/config.json alone (#7407)', () => {
       });
     }
 
+    // Bracket phase ids add a second config load: smart-entry looks up the
+    // current phase's directory, and that lookup reads project_code. Without a
+    // phase directory it returns before the lookup.
+    test(`smart-entry leaves the config byte-identical with bracket phase ids and ${label}`, (t) => {
+      const bracketConfig = `${JSON.stringify(
+        { phase_id_convention: 'bracket', project_code: 'AB', ...JSON.parse(config) }, null, 2)}\n`;
+      const { dir, readConfig } = project(t, bracketConfig);
+      const phaseDir = path.join(dir, '.planning', 'phases', 'AB.01-01-a');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '# Plan\n');
+      run(['smart-entry'], dir);
+      assert.strictEqual(readConfig(), bracketConfig);
+    });
+
     // Control: the same config IS rewritten by a command whose own load saves
     // it, so the cases above cannot pass on a config with nothing to normalize.
     test(`init progress still normalizes the config on disk with ${label}`, (t) => {
