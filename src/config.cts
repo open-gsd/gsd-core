@@ -26,6 +26,9 @@ import { platformWriteSync, platformEnsureDir, retryRenameSync, openExclusiveTem
 import { resolveGsdHome } from './runtime-homes.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5681 installer-migrations.cts is an `export =` module, which only `import x = require` can name
 import installerMigrations = require('./installer-migrations.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7417: config-file-read exports through `export =`
+import configFileRead = require('./config-file-read.cjs');
+const { jsonErrorMessage } = configFileRead;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, resolveEnvWorkstream, withPlanningLock } = planningWorkspace;
@@ -801,7 +804,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     try {
       parsedChoices = JSON.parse(choicesJson);
     } catch (err) {
-      error('Invalid JSON for config-new-project: ' + formatDiagnosticToken((err as Error).message));
+      error('Invalid JSON for config-new-project: ' + jsonErrorMessage(err, 'argument'));
     }
     // #5268: an array or a string parses as JSON and was then spread into the
     // config as index keys.
@@ -1387,7 +1390,7 @@ function loadConfigJson(ctx: ProjectContext): Record<string, unknown> {
       config = JSON.parse(raw) as Record<string, unknown>;
     }
   } catch (err) {
-    error('Failed to read config.json: ' + (err as Error).message, ERROR_REASON.CONFIG_PARSE_FAILED);
+    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
   }
   return config;
 }
@@ -1992,7 +1995,7 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
   if (!keyPath) {
-    error('Usage: config-get <key.path> [--default <value>]');
+    error('Usage: config-get <key.path> [--default <value>] | config-get --all');
   }
 
   // After the error() guard, keyPath is narrowed to string.
@@ -2072,7 +2075,7 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
     // CONFIG_NO_FILE) with a nonsense message, plus a duplicate stderr write.
     if (err instanceof ExitError) throw err;
     if ((err as Error).message.startsWith('No config.json')) throw err;
-    error('Failed to read config.json: ' + (err as Error).message, ERROR_REASON.CONFIG_PARSE_FAILED);
+    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
   }
 
   // Traverse dot-notation path (e.g., "workflow.auto_advance")
@@ -2105,6 +2108,39 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
   // #6029: the present-key arm uses the same projection as every other arm
   // (planner resolver and secret masking included).
   emitConfigValue(kp, current, raw);
+}
+
+/** The project config file `config-path` names: the workstream's when one is active. */
+function resolvedConfigPath(ctx: ProjectContext, workstreamContext: WorkstreamContext | null): string {
+  return workstreamContext && workstreamContext.configPath
+    ? workstreamContext.configPath
+    : planningWorkspace.projectConfigPath(ctx);
+}
+
+/**
+ * #7417: `config-get --all` prints the stored config with every search API key masked, so a
+ * workflow never has to print the file itself. No defaults and no root inheritance are applied.
+ */
+function cmdConfigGetAll(ctx: ProjectContext, raw: boolean, workstreamContext: WorkstreamContext | null = null): void {
+  requireProjectContext(ctx, 'cmdConfigGetAll');
+  const configPath = resolvedConfigPath(ctx, workstreamContext);
+
+  let config: unknown;
+  try {
+    const rawConfig = configLoader.readConfigFileBounded(configPath);
+    if (rawConfig === null) {
+      error('No config.json found at ' + configPath, ERROR_REASON.CONFIG_NO_FILE);
+    }
+    config = JSON.parse(rawConfig!);
+  } catch (err) {
+    if (err instanceof ExitError) throw err;
+    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
+  }
+  // A bare string or array has no key names to mask by, so it is never printed.
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+    error('Failed to read config.json: the file does not hold a JSON object', ERROR_REASON.CONFIG_PARSE_FAILED);
+  }
+  output(maskConfigSecrets(config as Record<string, unknown>), raw);
 }
 
 /**
@@ -2228,9 +2264,7 @@ function cmdConfigPath(ctx: ProjectContext, _raw: boolean, workstreamContext: Wo
   requireProjectContext(ctx, 'cmdConfigPath');
   // Always emit as plain text — a file path is used via shell substitution,
   // never consumed as JSON. Passing raw=true forces plain-text output.
-  const configPath = workstreamContext && workstreamContext.configPath
-    ? workstreamContext.configPath
-    : planningWorkspace.projectConfigPath(ctx);
+  const configPath = resolvedConfigPath(ctx, workstreamContext);
   output(configPath, true, configPath);
 }
 
@@ -2306,6 +2340,7 @@ export = {
   cmdConfigEnsureSection,
   cmdConfigSet,
   cmdConfigGet,
+  cmdConfigGetAll,
   parseConfigArgValue,
   encodeConfigValue,
   cmdConfigSetModelProfile,

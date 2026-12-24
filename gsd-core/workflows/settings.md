@@ -36,7 +36,7 @@ Store `$GSD_CONFIG_PATH` — all subsequent reads and writes use this path, not 
 
 <step name="read_current">
 ```bash
-cat "$GSD_CONFIG_PATH"
+gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Parse current values (default to `true` if not present):
@@ -559,7 +559,7 @@ Merge new settings into existing config.json:
 
 `model_profile` is written on Q1 "Adaptive (Recommended)" (→ adaptive) or Q1 "Inherit" (→ inherit) immediately; for Q1 "Standard tier…", `model_profile` is written from Q2's answer. If Q1 = "Standard tier…" but Q2 is cancelled, leave the existing `model_profile` value unchanged — do not write any new value.
 
-Write updated config to `$GSD_CONFIG_PATH` (the workstream-aware path resolved in `ensure_and_load_config`). Never hardcode `.planning/config.json` — workstream installs route to `.planning/workstreams/<slug>/config.json`.
+Write each value with `config-set` (or the capability writer) into `$GSD_CONFIG_PATH`; never write the file as a whole: keys print masked. Never hardcode `.planning/config.json` — workstream installs route to `.planning/workstreams/<slug>/config.json`.
 </step>
 
 <step name="save_as_defaults">
@@ -579,7 +579,7 @@ AskUserQuestion([
 ])
 ```
 
-If "Yes": `config-save-defaults` merges into `${GSD_HOME:-$HOME}/.gsd/defaults.json`; never write it. Fill `<current>` as JSON from the answer, else `read_current`'s value or listed default. With neither, drop the line and any comma before `}`, but save `quick_branch_template` as `null`, which deletes it; no other `null`. `use_worktrees` comes only from its answer: drop it if unanswered, "Leave unchanged", or `INSPECTED_ISOLATION` is `none`.
+If "Yes": `config-save-defaults` merges into `${GSD_HOME:-$HOME}/.gsd/defaults.json`; never write it; never send API key fields. Fill `<current>` as JSON from the answer, else `read_current`'s value or listed default. With neither, drop the line and any comma before `}`, but save `quick_branch_template` as `null`, which deletes it; no other `null`. `use_worktrees` comes only from its answer: drop it if unanswered, "Leave unchanged", or `INSPECTED_ISOLATION` is `none`.
 
 ```bash
 DEFAULTS_JSON=$(cat <<'JSON'

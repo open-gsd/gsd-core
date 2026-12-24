@@ -29,6 +29,9 @@ type MaskableValue = string | number | boolean | null | undefined;
 export function maskSecret(value: MaskableValue): string {
   if (value === null || value === undefined || value === '')
     return '(unset)';
+  // #7417: String() of an array or object would keep the tail of a key held inside it.
+  if (typeof value === 'object')
+    return '****';
   const s = String(value);
   if (s.length < 8)
     return '****';

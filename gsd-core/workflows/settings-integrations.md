@@ -70,7 +70,8 @@ Read the current config and compute a masked view for display. For each
 integration field, compute one of:
 
 - `(unset)` — field is null / missing
-- `****<last-4>` — secret field that is populated (plaintext never shown)
+- `****` or `****<last-4>` — a key is stored (plaintext never shown): Leave / Replace / Clear
+- `true` / `false` on a secret field — a switch, no key stored: show it as is, offer Skip / Set as for unset
 - `<value>` — non-secret routing/skill string, shown as-is
 
 ```bash
@@ -80,8 +81,8 @@ EXA=$(gsd_run query config-get exa_search --raw --default null)
 SEARCH_GITIGNORED=$(gsd_run query config-get search_gitignored --raw --default false)
 ```
 
-For each secret key (`brave_search`, `firecrawl`, `exa_search`) the displayed
-value is `****<last-4>` when set, never the raw string. Never echo the
+For each secret key (`brave_search`, `firecrawl`, `exa_search`) show what
+`config-get` printed, as listed above; never the raw string. Never echo the
 plaintext to stdout, stderr, or any log.
 </step>
 
@@ -307,7 +308,7 @@ output under any circumstance.**
 Search Integrations
 | Field              | Value             |
 |--------------------|-------------------|
-| brave_search       | ****<last-4>      |  (or "(unset)")
+| brave_search       | ****<last-4>      |  (or "(unset)"; "true"/"false" for a switch)
 | firecrawl          | ****<last-4>      |
 | exa_search         | ****<last-4>      |
 | search_gitignored  | true | false      |

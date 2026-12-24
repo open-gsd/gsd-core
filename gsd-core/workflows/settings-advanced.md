@@ -41,7 +41,7 @@ All subsequent reads and writes go through `$GSD_CONFIG_PATH`. Never hardcode
 
 <step name="read_current">
 ```bash
-cat "$GSD_CONFIG_PATH"
+gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 Parse the following current values. If a key is absent, fall back to the documented default
@@ -94,9 +94,8 @@ Model Policy:
 - `model_policy.medium` (default: `null` — model ID for the medium-cost tier; used by generic provider path)
 - `model_policy.low` (default: `null` — model ID for the low-cost tier; used by generic provider path)
 
-Each field's **current value is pre-selected** in the prompt rendering below. When the
-current value is absent from the config, render the documented default as the pre-selected
-option so the user sees what the effective value is.
+Each field's **current value is pre-selected** below. When it is absent from the config,
+pre-select the documented default so the user sees the effective value.
 </step>
 
 <step name="present_settings">
