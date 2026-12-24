@@ -196,6 +196,7 @@ function verdicts(lists, strict, prefix = '') {
   const files = Object.fromEntries(lists.map((l, i) => [`${i}.txt`, l.map((p) => `${p}\0`).join('')]));
   return splitLines(runBash('gsd-prpicked-', files, [
     `PR_STRICT=${strict}`,
+    'PROJECT_ROOT=$PWD',
     `STRUCTURAL_RE='${structuralRe}'`,
     // the shipped path split must run under LC_ALL=C or this `tr` fails and picked picks the commit.
     LOCALE_STRICT_TR,

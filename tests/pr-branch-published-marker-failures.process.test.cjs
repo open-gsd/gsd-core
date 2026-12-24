@@ -260,6 +260,7 @@ describe('#5469 pr-branch published marker (real git): failures', { skip: skipUn
     const counts = runSh([
       '_to() { "$@"; }',
       ...extractDeclarationLines(readWorkflowText(), PRECONDITIONS_MARKER, ['rel() {']),
+      'PROJECT_ROOT=$PWD',
       `HASH=${root}`,
       extractBashBlockContaining(readWorkflowText(), 'NON_PLANNING=$('),
       `printf '{"nonPlanning":%s}' "$NON_PLANNING"`,
