@@ -7,9 +7,9 @@
  * from the prior hand-written .cjs; only types are added.
  */
 
-import { splitTableRow } from './markdown-table.cjs';
+import { splitTableRow, parseMarkdownTable } from './markdown-table.cjs';
 import { clampPercentFromFraction } from './phase-lifecycle.cjs';
-import { collectSection, withSection, scanFencedBlocks } from './markdown-sectionizer.cjs';
+import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { parsePlanningDoc, FIELD_LINE_BREAK_RE } from './planning-document.cjs';
@@ -1067,6 +1067,136 @@ export function isSessionHeading(h: HeadingToken): boolean {
 }
 export function isSessionContinuityHeading(h: HeadingToken): boolean {
   return h.level === 2 && h.text.trim().toLowerCase() === 'session continuity';
+}
+
+export type StateEntryKind = 'decisions' | 'blockers';
+
+const ENTRY_HEADING_RE: Record<StateEntryKind, RegExp> = {
+  decisions: /^(?:Decisions|Decisions Made|Accumulated.*Decisions)$/i,
+  blockers: /^(?:Blockers|Blockers\/Concerns|Concerns)$/i,
+};
+
+/** The headings that hold decisions or blockers, for readers and writers alike. */
+export function isStateEntryHeading(kind: StateEntryKind, h: HeadingToken): boolean {
+  return (h.level === 2 || h.level === 3) && ENTRY_HEADING_RE[kind].test(h.text);
+}
+
+export interface StateDecision {
+  phase: string;
+  summary: string;
+  rationale: string;
+}
+
+export interface StateSectionEntries<T> {
+  /** In document order, over every section of the kind. */
+  entries: T[];
+  /** When nothing was read: the heading of the first section with content that is not a placeholder. */
+  unreadable: string | null;
+}
+
+/** Sentences that `templates/state.md` and the GSD-2 importer put in these sections. */
+const ENTRY_SECTION_SENTENCES: ReadonlySet<string> = new Set([
+  'Decisions are logged in PROJECT.md Key Decisions table.',
+  'Recent decisions affecting current work:',
+  'Migrated from GSD-2. Review PROJECT.md for key decisions.',
+]);
+
+function isEntryPlaceholder(text: string): boolean {
+  if (/^(?:none(?: yet)?|no decisions yet)\.?$/i.test(text) || ENTRY_SECTION_SENTENCES.has(text)) return true;
+  // A template instruction is only [bracketed] slots; a numbered (or `?`) phase label marks a written entry.
+  if (/^\[Phase [\d?]/i.test(text)) return false;
+  return text.startsWith('[') && !/[\p{L}\p{N}]/u.test(text.replace(/\[[^\]]*\]/g, ''));
+}
+
+function readStateSectionEntries<T>(
+  body: string,
+  kind: StateEntryKind,
+  fromItem: (text: string) => T,
+  fromRow: (cells: string[]) => T | null,
+): StateSectionEntries<T> {
+  // Fenced lines and HTML comments are blanked: neither is content.
+  const visible = maskFencedLines(body).replace(/^[ \t]*<!--[\s\S]*?-->/gm, (comment) => comment.replace(/[^\n]/g, ' '));
+  const headings = new Map(tokenizeHeadings(visible).map((h) => [h.line, h]));
+  const otherKind: StateEntryKind = kind === 'decisions' ? 'blockers' : 'decisions';
+  const entries: T[] = [];
+  let unreadable: string | null = null;
+  let section: HeadingToken | null = null;
+  let item: { indent: number; parts: string[] } | null = null;
+  let table: string[] = [];
+
+  const stray = (): void => { unreadable ??= section?.text ?? null; };
+  const flush = (): void => {
+    if (item !== null) {
+      const text = item.parts.map((part) => part.trim()).filter(Boolean).join(' ');
+      if (text && !isEntryPlaceholder(text)) entries.push(fromItem(text));
+      item = null;
+    }
+    if (table.length > 0) {
+      const parsed = parseMarkdownTable(table.join('\n'));
+      if (!parsed.ok) stray();
+      else {
+        for (const row of parsed.value.rows) {
+          const cells = parsed.value.columns.map((c) => (row[c] ?? '').trim()).filter(Boolean);
+          const entry = fromRow(cells);
+          if (entry !== null) entries.push(entry);
+          else if (cells.some((c) => !/^(?:-|—|\*\(none\)\*)$/.test(c) && !isEntryPlaceholder(c))) stray();
+        }
+      }
+      table = [];
+    }
+  };
+
+  visible.split('\n').forEach((rawLine, index) => {
+    const line = rawLine.replace(/\r$/, '');
+    const text = line.trim();
+    const heading = headings.get(index + 1);
+    if (heading) {
+      flush();
+      if (section && (heading.level <= section.level || isStateEntryHeading(otherKind, heading))) section = null;
+      if (!section && isStateEntryHeading(kind, heading)) section = heading;
+      return;
+    }
+    if (!section) return;
+    if (text.startsWith('|')) {
+      if (item !== null) flush();
+      table.push(text);
+      return;
+    }
+    if (table.length > 0) flush();
+    const bullet = /^([ \t]*)[-*+](?:[ \t]+(.*))?$/.exec(line);
+    if (!text || /^([-*_])(?:[ \t]*\1){2,}$/.test(text)) {
+      flush();
+    } else if (bullet && !(item && bullet[1].length > item.indent)) {
+      flush();
+      item = { indent: bullet[1].length, parts: [bullet[2] ?? ''] };
+    } else if (item && /^[ \t]/.test(line)) {
+      item.parts.push(bullet ? bullet[2] ?? '' : text);
+    } else {
+      flush();
+      if (!isEntryPlaceholder(text)) stray();
+    }
+  });
+  flush();
+
+  return { entries, unreadable: entries.length === 0 ? unreadable : null };
+}
+
+/** `- [Phase N]: summary — rationale` bullets (label and rationale optional) and three-column table rows. */
+export function readStateDecisions(body: string): StateSectionEntries<StateDecision> {
+  return readStateSectionEntries<StateDecision>(body, 'decisions', (text) => {
+    const label = /^\[Phase\s+([^\]]*)\]\s*:\s*/i.exec(text);
+    const rest = label ? text.slice(label[0].length) : text;
+    const dash = /\s—(?:\s|$)/.exec(rest);
+    return {
+      phase: label ? label[1].trim() : '',
+      summary: (dash ? rest.slice(0, dash.index) : rest).trim(),
+      rationale: dash ? rest.slice(dash.index + dash[0].length).trim() : '',
+    };
+  }, (cells) => (cells.length >= 3 ? { phase: cells[0], summary: cells[1], rationale: cells[2] } : null));
+}
+
+export function readStateBlockers(body: string): StateSectionEntries<string> {
+  return readStateSectionEntries<string>(body, 'blockers', (text) => text, () => null);
 }
 
 /**
