@@ -1025,6 +1025,12 @@ describe('G10: properties over generated programs', () => {
       tie('block').map((a) => ['(() => {', ...a, '})();']),
       fc.tuple(flag, tie('block'), tie('block'), tie('block')).map(([c, a, b, d]) => ['try {', ...a, `if (${c}) throw 0;`, ...b, '} catch {', ...d, '}']),
       fc.tuple(flag, tie('block'), tie('block')).map(([c, a, b]) => [`switch (${c}) {`, 'case true:', ...a, 'case false:', ...b, '}']),
+      // Loop heads, the right side of a logical assignment, a destructuring default, an optional call.
+      fc.tuple(name, value, name, value, tie('block'))
+        .map(([v, first, w, next, a]) => [`for (let k = ((${v} = ${first}), 0); k < 2; k++, ${w} = ${next}) {`, ...a, '}']),
+      fc.tuple(flag, name, value).map(([c, v, e]) => [`{ let q = ${c}; q ||= (${v} = ${e}); }`]),
+      fc.tuple(flag, name, value).map(([c, v, e]) => [`{ const { a = (${v} = ${e}) } = { a: ${c} ? 1 : undefined }; }`]),
+      fc.tuple(flag, name, value).map(([c, v, e]) => [`(${c} ? String : undefined)?.(${v} = ${e});`]),
     ),
   }));
   const program = fc.tuple(value.filter((e) => !/\bv\d/.test(e)), block, block).map(([initial, a, b]) => {
@@ -1072,3 +1078,154 @@ describe('G10: properties over generated programs', () => {
     );
   });
 });
+
+// ─── H: a target that is unknown on some path (#5279 review) ───────────────
+// The line scanner this axis replaced reported any argument naming the state
+// path. A target the guard cannot follow is still reported when the call as
+// written names it.
+
+const call = (target) => `fs.writeFileSync(${target}, c);`;
+const reasons = (text) => findRawStateWrites(OTHER_FILE, text).map((f) => f.reason);
+
+lineRows('H1: unknown, and the call names the state path: reported', [
+  "safeJoin(d, 'STATE.md')",
+  'toPosixPath(statePath)',
+  'fs.realpathSync(statePath)',
+  'path.toNamespacedPath(statePath)',
+  "path.format({ dir: d, base: 'STATE.md' })",
+  "new URL('STATE.md', base)",
+  'Buffer.from(statePath)',
+  "[d, 'STATE.md'].join('/')",
+  "d.concat('/STATE.md')",
+  'statePath.slice(0)',
+  "statePath.replace(/x/, 'y')",
+  'String.raw`${d}/STATE.md`',
+  'statePath + suffix',
+  "path.join(...[d, 'STATE.md'])",
+  "path.join(d, 'STATE.md', '.')",
+  "path.basename(statePath, '.bak')",
+  "(() => path.join(d, 'STATE.md'))()",
+].map((target) => [target, call(target), [1]]));
+
+lineRows('H2: known to be something else, or nothing names the state path: clear', [
+  ...[
+    "statePath + '.bak'",
+    "statePath + '.tmp'",
+    "statePath + '.lock'",
+    "path.join(d, 'STATE.md.bak')",
+    'path.join(path.dirname(statePath), name)',
+    'path.dirname(statePath) + name',
+    "fs.readFileSync(statePath, 'utf8').trim()",
+    'JSON.parse(fs.readFileSync(statePath)).out',
+    "path.join(statePath, '..')",
+    'safeJoin(d, name)',
+  ].map((target) => [target, call(target), []]),
+  ['a function of this file that was followed', lf("function beside(p) { return 'notes.md'; }", call('beside(statePath)')), []],
+  ['an unknown function reached through a variable', lf("const p = readTarget(path.join(dir, 'STATE.md'));", call('p')), []],
+]);
+
+lineRows('H3: a read-only open is not a write', [
+  ...[
+    'constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOCTTY ?? 0)',
+    'fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOCTTY ?? 0) | (fs.constants.O_NOFOLLOW ?? 0)',
+    'fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0)',
+    'O_RDONLY | O_NOFOLLOW',
+    '0 | constants.O_CLOEXEC',
+    "c ? 'r' : 'rs'",
+  ].map((flags) => [flags, `fs.openSync(statePath, ${flags});`, []]),
+  ['flags held in a const', lf('const flags = fs.constants.O_RDONLY | fs.constants.O_NONBLOCK;', 'fs.openSync(statePath, flags);'), []],
+  ...[
+    'fs.constants.O_RDONLY | fs.constants.O_CREAT',
+    'fs.constants.O_NONBLOCK',
+    "c ? 'r' : mode",
+  ].map((flags) => [flags, `fs.openSync(statePath, ${flags});`, [1]]),
+  ['a parameter default', "function f(statePath, mode = 'r') { return fs.openSync(statePath, mode); }", [1]],
+  ['a destructured parameter default', "function f(statePath, { flags = 'r' }) { fs.openSync(statePath, flags); }", [1]],
+  ['one assignment is unknown', "function f(statePath, mode) { let flags = 'r'; if (mode) flags = mode; fs.openSync(statePath, flags); }", [1]],
+]);
+
+describe('H4: many possible values', () => {
+  const list = (names) => `const A = [${names.map((n) => `'${n}'`).join(',')}];`;
+  const count = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+  const each = 'for (const n of A) fs.writeFileSync(path.join(d, n), c);';
+
+  lineRows('names, extensions and grown strings', [
+    ['65 literal names', lf(list(count(65, (i) => `f${i}.md`)), each), []],
+    ['9 names by 8 extensions', lf(list(count(9, (i) => `a${i}`)), `const B = [${count(8, (i) => `'.x${i}'`)}];`, 'for (const n of A) for (const e of B) fs.writeFileSync(path.join(d, n + e), c);'), []],
+  ]);
+
+  test('STATE.md behind 65 names is a state write', () => {
+    const text = lf(list([...count(65, (i) => `f${i}`), 'STATE.md']), each);
+    assert.deepStrictEqual(reasons(text), [REASON.RAW_STATE_WRITE]);
+  });
+
+  test('a chain of 40 conditional suffixes is a state write', () => {
+    const text = lf('let p = statePath;', ...count(40, (k) => `if (c) p = p + '${k}';`), call('p'), call("'x.txt'"));
+    assert.deepStrictEqual(verdicts(text), [[42, REASON.RAW_STATE_WRITE]]);
+  });
+
+  test('too many values that could still name STATE.md are unresolved, for that write only', () => {
+    const names = count(70, (i) => i.toString(2).padStart(7, '0').replace(/0/g, 'S').replace(/1/g, 'T'));
+    assert.deepStrictEqual(verdicts(lf(list(names), each, call("'x.txt'"))), [[2, REASON.RAW_STATE_WRITE_UNRESOLVED]]);
+  });
+});
+
+lineRows('H5: names that are not fs, and path helpers under other names', [
+  ['truncate imported from another module', lf("import { truncate } from './format.cjs';", 'log(truncate(statePath, 40));'), []],
+  ['link required from another module', lf("const { link } = require('./markdown.cjs');", "link('State', statePath);"), []],
+  ['default import with a write name', lf("import rename from './rename.cjs';", 'rename(x, statePath);'), []],
+  ['a name from an unknown source', lf('const { truncate } = deps;', 'truncate(statePath, 0);'), [2]],
+  ['import from node:fs/promises', lf("import { truncate } from 'node:fs/promises';", 'truncate(statePath, 0);'), [2]],
+  ...[
+    ['import = require', "import p = require('node:path');", 'p.join'],
+    ['destructured require', "const { join: j } = require('path');", 'j'],
+    ['const of path.join', 'const j = path.join;', 'j'],
+    ['a path member of a dependency object', '', 'deps.path.join'],
+    ['named posix import', "import { posix } from 'node:path';", 'posix.join'],
+    ['aliased named import', "import { join as j } from 'path';", 'j'],
+    ['dynamic import', "const p = await import('node:path');", 'p.join'],
+  ].map(([name, head, join]) => [name, lf(head, call(`${join}(d, 'STATE.md')`)), [2]]),
+  ...[
+    ['realpath', 'fs.realpathSync(statePath)'],
+    ['toNamespacedPath', 'path.toNamespacedPath(statePath)'],
+    ['path.format', "path.format({ dir: d, base: 'STATE.md' })"],
+  ].map(([name, value]) => [`${name} through a variable`, lf(`const p = ${value};`, call('p')), [2]]),
+  ['path.format of another file', lf("const p = path.format({ dir: d, base: 'a.md' });", call('p')), []],
+  ['a trailing slash', call("path.resolve(d, 'STATE.md/')"), [1]],
+  ['an empty last segment on one branch', call("path.join(d, 'STATE.md', c ? 'x' : '')"), [1]],
+  ['an index behind a spread', lf("const a = [...x, 'STATE.md'];", call('path.join(d, a[2])')), [2]],
+  ['a rest element', lf("const [a, ...rest] = ['x', 'STATE.md'];", call('path.join(d, rest[0])')), [2]],
+  ['destructuring assignment from fs', lf('let w; ({ writeFileSync: w } = fs);', 'w(statePath, c);'), [2]],
+  ['a conditional alias', lf('const w = c ? fs.writeFileSync : g;', 'w(statePath, c);'), [2]],
+  ['a computed member known in the file', lf("const k = 'writeFileSync';", 'fs[k](statePath, c);'), [2]],
+  ['a chain of 5000 aliases', lf('const w0 = fs.writeFileSync;', ...Array.from({ length: 5000 }, (_, i) => `const w${i + 1} = w${i};`), 'w5000(statePath, c);'), [5002]],
+]);
+
+lineRows('H6: assignments that need not run, loop heads and long chains', [
+  ...[
+    ['an optional call', 'log?.(p = dir);'],
+    ['the right side of ||=', 'q ||= (p = dir);'],
+    ['a destructuring default', 'const { a = (p = dir) } = o;'],
+    ['a parameter default', 'function f(a = (p = dir)) {} f(1);'],
+    ['a computed class member name', 'class A { [p = dir]() {} }'],
+    ['a static block', 'class A { static { if (c) p = dir; } }'],
+  ].map(([name, between]) => [name, inWriter('  let p = statePath;', `  ${between}`, `  ${call('p')}`), [4]]),
+  ['a static block assigns STATE.md', inWriter('  let p = dir;', '  class A { static { p = statePath; } }', `  ${call('p')}`), [4]],
+  ['for incrementor', `for (let p = 'x'; c; p = statePath) ${call('p')}`, [1]],
+  ['for initializer, body reassigns', `let p; for (p = 'x'; c; ) { ${call('p')} p = statePath; }`, [1]],
+  ['for-of expression, body reassigns', `let p; for (const q of (p = 'x', xs)) { ${call('p')} p = statePath; }`, [1]],
+  ['declared head, body reassigns', `for (let p = 'x', i = 0; i < 2; i++) { ${call('p')} p = statePath; }`, [1]],
+  ['4000 literals are judged', call(Array(4000).fill("'a'").join(' + ')), []],
+  ['4000 literals ending in STATE.md', call(`${Array(4000).fill("'a'").join(' + ')} + '/STATE.md'`), [1]],
+]);
+
+// The "not rebound" shapes of the last fixture comment on #5279.
+lineRows('H7: a target only read by a later line keeps its value', [
+  'const { a = p } = o;',
+  'const [a = /p=;/.source] = o;',
+  "const [a = 'p=1'] = o;",
+  'const { a }: { a: typeof p } = o;',
+  'const { a = `${`, p, `}` } = o;',
+  'const { a = \\u{0000061}in / f(1 / 2, p) } = o;',
+  'const { a = \u00a0typeof /,/, c = 1 / p } = o;',
+].map((row) => [row, lf('function w(dir, o, c) {', " const p = path.join(dir, 'STATE.md');", ` ${row}`, ` ${call('p')}`, '}'), [4]]));
