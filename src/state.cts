@@ -25,6 +25,10 @@ const { publishStateContract } = stateContract;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderMod = require('./config-loader.cjs');
 const { loadConfig } = configLoaderMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7186 mirrors the config-loader import above
+import researchProviderMod = require('./research-provider.cjs');
+const { PROVIDER_CONFIG_KEYS } = researchProviderMod;
+import { maskSecret } from './secrets.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
 const {
@@ -678,9 +682,20 @@ const STOP_H2_PLUS = (lv: number): boolean => lv >= 2;
 const STOP_H2_H3 = (lv: number): boolean => lv === 2 || lv === 3;
 const STOP_H2_ONLY = (lv: number): boolean => lv === 2;
 
+/** Masks provider flags that hold an API key; booleans stay readable. */
+function maskProviderKeys(config: Record<string, unknown>): Record<string, unknown> {
+  const masked = { ...config };
+  for (const key of PROVIDER_CONFIG_KEYS) {
+    const value = masked[key];
+    if (typeof value === 'string' && value !== '') masked[key] = maskSecret(value);
+  }
+  return masked;
+}
+
 function cmdStateLoad(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateLoad');
-  const config = loadConfig(ctx);
+  // state load output can land in agent transcripts.
+  const config = maskProviderKeys(loadConfig(ctx));
   const paths = planningPaths(ctx);
   const planDir = paths.planning;
 
