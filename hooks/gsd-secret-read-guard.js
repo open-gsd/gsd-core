@@ -3297,8 +3297,11 @@ function funsubsAsSubstitutions(str, isBody) {
   const ctx = { orphans: [], depth: 0, reading: 'bash', funsubs: new Map() };
   for (const m of str.matchAll(FUNSUB_OPENER_RE)) {
     let run = m.index;
-    while (str[run - 1] === '$') run--; // `$$` is the PID, so it opens none
-    const odd = (m.index - run) % 2 === 0;
+    let odd = true; // `$$` is the PID, so it opens none, also with a backslash-newline between the two
+    for (let k = run; ;) {
+      if (continuationBefore(str, k)) k -= 2;
+      else if (str[k - 1] === '$') { run = --k; odd = !odd; } else break;
+    }
     if (escapedAt(str, run) ? odd && !isBody : !odd) continue;
     const last = m.index + m[0].length - 1;
     const brace = last - m[1].length - 1;

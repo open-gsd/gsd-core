@@ -1209,8 +1209,10 @@ describe('regressions: #5255 — dollar-quoting ($\'…\' and $"…")', () => {
       // A backslash-newline between the dollar and the brace.
       'echo $\\\n{ cat .env; }',
       'echo "$(echo $\\\n{ cat .env; })"',
-      'x=($\\\n{ cat .env; })',
+      'echo "$\\\n$${ cat .env; }"',
+      'echo "$$$\\\n$${ cat .env; }"',
       // Already denied before #5518: controls.
+      'x=($\\\n{ cat .env; })',
       'echo ${ echo \'}\'; }; cat .env',
       'echo ${ :; }; cat .env',
     ];
