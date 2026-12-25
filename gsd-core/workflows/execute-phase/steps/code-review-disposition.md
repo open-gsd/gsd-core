@@ -867,8 +867,8 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   // THE FIX REPORTS THIS RUN MAY RECONCILE AGAINST. --auto overwrites REVIEW-FIX.md each iteration
   // and the re-review drops what was fixed, so an iteration-1 fix is in NEITHER final artifact.
   // Read the backups too, newest first.
-  // #7304: a backup decides only a finding the current review no longer lists. The review was written after
-  // the backup, so a finding it lists is decided by the current fix report alone, else it stays open.
+  // #7304: a backup decides only a finding the current review no longer lists. A re-review follows each backup,
+  // so of the fix reports only the current one decides a listed finding; row() then keeps an earlier ledger decision.
   const FIX_FINAL = process.env.FIX_REPORT_FILE;
   const fixStem = path.basename(FIX_FINAL).slice(0, -3);        // '<NN>-REVIEW-FIX'
   const iterMarker = fixStem + '.iter';

@@ -53,7 +53,7 @@ Every pass of the loop replaces `REVIEW-FIX.md` and the re-review stops reportin
 it is fixed, so a finding closed in iteration 1 appears in neither final artifact. The gate
 therefore also reads the per-iteration backups the loop writes (`<NN>-REVIEW-FIX.iterN.md`), newest
 first, so the most recent statement about an ID wins. A backup decides only findings the current
-review no longer lists, because that review was written after the backup's report (#7304). The
+review no longer lists, because the loop reviews again after each backup's report (#7304). The
 backups are removed after the ledger has read them on a converged run, not before. Without this a fully successful multi-iteration run recorded its early fixes
 as `open (not in the current review)` — indistinguishable from a finding that vanished for an
 unrelated reason, which is the one distinction this ledger exists to make. A finding a fix report
