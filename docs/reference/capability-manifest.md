@@ -42,7 +42,7 @@ Feature capabilities declare owned artefacts, lifecycle hooks, a federated confi
 
 | Sub-field | Type | Description |
 |---|---|---|
-| `skills` | string[] | Owned skill stems. Exactly one capability may own each stem across the entire merged registry (first-party ∪ overlay). A third-party skill is staged only if its stem is one directory name: no `/`, `\`, `<`, `>`, `:`, `"`, `\|`, `?`, `*` or control character, no `~` followed by a digit, and not `.`, `..` or a spelling of `dev-preferences`. |
+| `skills` | string[] | Owned skill stems. Exactly one capability may own each stem across the entire merged registry (first-party ∪ overlay). A third-party skill is staged only if its stem is one directory name: no `/`, `\`, `<`, `>`, `:`, `"`, `\|`, `?`, `*`, control character or format character (such as a zero-width one), no `~` followed by a digit, and not `.`, `..` or a spelling of `dev-preferences`. |
 | `agents` | string[] | Owned agent stems. Same uniqueness constraint as skills. |
 
 The `skills` stems declared here are disclosed by name as **instruction surfaces** in the pre-install consent summary ([ADR-2363](../adr/2363-capability-instruction-surface-trust.md)). Bodies are installed verbatim and are not content-scanned — see [the capability trust model](../explanation/capability-trust-model.md).

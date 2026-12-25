@@ -658,11 +658,12 @@ function transformRouterBodyToNested(converted: string): string {
  * Reject anything but a single, ordinary path segment. #7472: also refuse, on
  * every platform so one capability behaves the same everywhere, a name Windows
  * could resolve to another directory: a character no Windows directory name
- * holds (`x::$INDEX_ALLOCATION` opens x) or a short-name shape (`GSD-DE~1`).
+ * holds (`x::$INDEX_ALLOCATION` opens x), a short-name shape (`GSD-DE~1`), or a
+ * format character (some filesystems ignore zero-width ones in names).
  */
 function isSafeCapabilitySkillStem(stem: string): boolean {
   if (typeof stem !== 'string' || stem.length === 0) return false;
-  if (/[<>:"|?*\p{Cc}]|~\d/u.test(stem)) return false;
+  if (/[<>:"|?*\p{Cc}\p{Cf}]|~\d/u.test(stem)) return false;
   if (stem === '.' || stem === '..') return false;
   if (stem.includes('/') || stem.includes('\\')) return false;
   if (path.isAbsolute(stem)) return false;
@@ -769,7 +770,13 @@ function warnMarkedUserSkillDir(skillDir: string): void {
   }
   // The content is third-party text: a link is not followed, and what is printed
   // has no control or format characters and a bounded length.
-  const content = isFile ? capabilityLedger.readSkillFile(marker) : null;
+  let content: string | null = null;
+  try {
+    if (isFile) content = capabilityLedger.readSkillFile(marker);
+  } catch {
+    // Unreadable (EACCES, EPERM, EIO): this only warns, and it runs between a
+    // prune and its copy, so it must not throw. The id is printed as unknown.
+  }
   const capId = (content ?? '').trim().replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?').slice(0, 80);
   console.warn(
     `  [gsd] Preserved ${skillDir} — it is yours, but it carries the capability-skill marker (capability: ${capId || 'unknown'}). A capability may have written its SKILL.md: check that file.`,

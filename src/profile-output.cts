@@ -1077,8 +1077,14 @@ function cmdGenerateDevPreferences(ctx: ProjectContext, options: CmdGenerateDevP
   // marker an older install left there no longer describes it. rmSync removes a
   // linked marker as a link; its target is not touched.
   const skillDirOfOutput = path.dirname(outputPath);
-  if (installProfiles.isUserOwnedSkillDir(path.basename(skillDirOfOutput))) {
-    fs.rmSync(path.join(skillDirOfOutput, installProfiles.CAPABILITY_SKILL_MARKER), { force: true });
+  if (path.basename(outputPath) === 'SKILL.md' && installProfiles.isUserOwnedSkillDir(path.basename(skillDirOfOutput))) {
+    const marker = path.join(skillDirOfOutput, installProfiles.CAPABILITY_SKILL_MARKER);
+    try {
+      fs.rmSync(marker, { force: true });
+    } catch (err) {
+      // Best effort: the preferences are already written.
+      process.stderr.write(`[gsd] Warning: could not remove ${marker} (${(err as NodeJS.ErrnoException).code})\n`);
+    }
   }
 
   const result = {
