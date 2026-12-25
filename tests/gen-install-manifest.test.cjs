@@ -1,0 +1,388 @@
+'use strict';
+
+/**
+ * gen-install-manifest.cjs (#6052): the manifest is current, two files that cannot both be
+ * installed fail, one component registered twice fails. The generator is loaded inside each
+ * test so that each promise fails on its own.
+ */
+
+const { describe, test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const fc = require('./helpers/fast-check-setup.cjs');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
+const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+
+const ROOT = path.resolve(__dirname, '..');
+const SCRIPT = path.join(ROOT, 'scripts', 'gen-install-manifest.cjs');
+const COMMITTED = path.join(ROOT, 'docs', 'INSTALL-MANIFEST.json');
+const FIXTURES = path.join(__dirname, 'fixtures', 'install-manifest');
+
+const generator = () => require(SCRIPT);
+const committed = () => JSON.parse(fs.readFileSync(COMMITTED, 'utf8'));
+const kinds = (problems) => problems.map((p) => p.kind);
+
+function runGen(args, options = {}) {
+  // One run plans every install there is, so it takes the install class budget.
+  const r = runNode([SCRIPT, ...args], { cwd: ROOT, timeoutMs: INSTALL_TIMEOUT_MS, ...options });
+  // A timeout, kill or spawn failure is not an exit: `code` is then the seam's summary, which equals no number.
+  return { code: r.outcome === OUTCOME.EXITED ? r.exitCode : r.summary, stdout: r.stdout, stderr: r.stderr };
+}
+
+function withTmp(t) {
+  const dir = createTempDir('gsd-install-manifest-');
+  t.after(() => cleanup(dir));
+  return dir;
+}
+
+function writeTree(dir, files) {
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content, 'utf8');
+  }
+  return dir;
+}
+
+/** The problems of a fixture plugin, beside the committed manifest, which is current. */
+function pluginProblems(pluginManifestPath) {
+  return generator().checkReport({ pluginManifestPath }).problems;
+}
+
+function tmpPlugin(t, manifest, files = {}) {
+  const dir = writeTree(withTmp(t), files);
+  writeTree(dir, { '.claude-plugin/plugin.json': typeof manifest === 'string' ? manifest : JSON.stringify(manifest) });
+  return path.join(dir, '.claude-plugin', 'plugin.json');
+}
+
+const copy = (over) => ({
+  cell: 'claude/global/full', dest: '<CONFIG_DIR>/x/a.md', mode: 'copy', transform: 'none', source: 'a', ...over,
+});
+const reader = (contents) => ({ readSource: (source) => contents[source] });
+
+describe('the committed manifest', () => {
+  test('--check passes and reports ok', () => {
+    const r = runGen(['--check', '--json']);
+    assert.equal(r.code, 0, `stdout=${r.stdout} stderr=${r.stderr}`);
+    assert.deepEqual(JSON.parse(r.stdout), { ok: true, problems: [] });
+  });
+
+  test('holds a cell for every installable runtime, scope, profile and prefix mode', () => {
+    const { runtimes } = require('../gsd-core/bin/lib/capability-registry.cjs');
+    const ids = Object.keys(runtimes).filter((id) => runtimes[id].runtime.configHome.kind !== 'none');
+    const manifest = committed();
+    assert.deepEqual(
+      Object.keys(manifest.cells).sort(),
+      ids.flatMap((id) => [`${id}/global`, `${id}/local`]).sort(),
+    );
+    for (const [key, cell] of Object.entries(manifest.cells)) {
+      assert.deepEqual(
+        Object.keys(cell.includePrefix),
+        key.endsWith('/global') ? ['home-relative'] : ['absolute', 'project-relative'],
+        key,
+      );
+    }
+    assert.equal(manifest.cells['kimi/local'].installs, false);
+    const written = new Set(manifest.groups.flatMap((group) => group.cells));
+    for (const [key, cell] of Object.entries(manifest.cells)) {
+      for (const profile of ['core', 'standard', 'full']) {
+        assert.equal(written.has(`${key}/${profile}`), cell.installs, `${key}/${profile}`);
+      }
+    }
+  });
+
+  test('states the include prefix of each mode, over one file set', () => {
+    const { expandCell } = generator();
+    const manifest = committed();
+    const at = (runtime, scope, prefixMode) => expandCell(manifest, { runtime, scope, profile: 'full', prefixMode });
+    assert.equal(at('claude', 'global', 'home-relative').includePrefix, '$HOME/<CONFIG_DIR>/');
+    assert.equal(at('opencode', 'global', 'home-relative').includePrefix, '<HOME>/<CONFIG_DIR>/');
+    assert.equal(at('claude', 'local', 'absolute').includePrefix, '<PROJECT_ROOT>/<CONFIG_DIR>/');
+    assert.equal(at('claude', 'local', 'project-relative').includePrefix, '<CONFIG_DIR>/');
+    assert.equal(at('cline', 'local', 'absolute').includePrefix, '<PROJECT_ROOT>/');
+    assert.equal(at('cline', 'local', 'absolute').configDir, '<PROJECT_ROOT>');
+    assert.deepEqual(at('claude', 'local', 'absolute').paths, at('claude', 'local', 'project-relative').paths);
+  });
+
+  test('holds no machine path and no backslash', () => {
+    const paths = committed().groups.flatMap((group) => group.paths);
+    for (const p of paths) {
+      assert.match(p, /^<(CONFIG_DIR|HOME|PROJECT_ROOT)>\//);
+      assert.equal(p.includes('\\'), false, p);
+    }
+    const text = fs.readFileSync(COMMITTED, 'utf8');
+    for (const machine of [ROOT, require('node:os').homedir(), require('node:os').tmpdir()]) {
+      assert.equal(text.includes(machine.split('\\').join('/')), false, machine);
+    }
+  });
+
+  test('does not depend on the user store, GSD_* variables, HOME or the working directory', (t) => {
+    const dir = writeTree(withTmp(t), {
+      'store/capabilities/fake/skills/gsd-fake/SKILL.md': '---\nname: gsd-fake\n---\n',
+    });
+    const out = path.join(dir, 'm.json');
+    const env = { ...process.env, GSD_HOME: path.join(dir, 'store'), GSD_RELATIVE_INCLUDES: '1', HOME: dir, USERPROFILE: dir };
+    const r = runGen(['--write', '--manifest-path', out], { cwd: dir, env });
+    assert.equal(r.code, 0, `stdout=${r.stdout} stderr=${r.stderr}`);
+    assert.equal(fs.readFileSync(out, 'utf8'), fs.readFileSync(COMMITTED, 'utf8'));
+  });
+});
+
+describe('path collisions', () => {
+  const pair = () => JSON.parse(fs.readFileSync(path.join(FIXTURES, 'colliding-pair.json'), 'utf8'));
+  const readSource = (source) => fs.readFileSync(path.join(FIXTURES, source));
+
+  test('the colliding pair names the destination and both sources', () => {
+    const problems = generator().findConflicts(pair(), { readSource });
+    assert.deepEqual(kinds(problems), ['path_collision']);
+    assert.equal(problems[0].subject, '<CONFIG_DIR>/agents/gsd-pair.md');
+    assert.deepEqual(problems[0].files, ['pair-first.md', 'pair-second.md']);
+  });
+
+  test('a conflict writes nothing', (t) => {
+    const out = path.join(withTmp(t), 'm.json');
+    fs.writeFileSync(out, 'old\n');
+    const { findConflicts, writeManifest } = generator();
+    const report = writeManifest(out, { manifest: {}, problems: findConflicts(pair(), { readSource }) });
+    assert.equal(report.ok, false);
+    assert.equal(fs.readFileSync(out, 'utf8'), 'old\n');
+  });
+
+  test('equal bytes under one transform are one file', () => {
+    const problems = generator().findConflicts([copy(), copy({ source: 'b' })], reader({ a: 'x', b: 'x' }));
+    assert.deepEqual(problems, []);
+  });
+
+  test('another transform, or an entry that is not a copy, collides', () => {
+    const { findConflicts } = generator();
+    const same = reader({ a: 'x', b: 'x' });
+    assert.deepEqual(kinds(findConflicts([copy(), copy({ source: 'b', transform: 'other' })], same)), ['path_collision']);
+    assert.deepEqual(kinds(findConflicts([copy(), copy({ source: 'b', mode: 'generate' })], same)), ['path_collision']);
+  });
+
+  test('destinations that differ only in case or Unicode form collide', () => {
+    const { findConflicts } = generator();
+    const same = reader({ a: 'x' });
+    for (const [first, second] of [['<CONFIG_DIR>/A.md', '<CONFIG_DIR>/a.md'], ['<CONFIG_DIR>/\u00e9.md', '<CONFIG_DIR>/e\u0301.md']]) {
+      assert.deepEqual(kinds(findConflicts([copy({ dest: first }), copy({ dest: second })], same)), ['path_collision'], first);
+    }
+  });
+
+  test('one destination in two cells is no collision', () => {
+    const problems = generator().findConflicts(
+      [copy(), copy({ cell: 'claude/local/full', source: 'b' })], reader({ a: 'x', b: 'y' }),
+    );
+    assert.deepEqual(problems, []);
+  });
+
+  test('a conflict in many cells is reported once, with the first cell and the count', () => {
+    const entries = ['qwen/global/full', 'claude/global/full'].flatMap((cell) => [copy({ cell }), copy({ cell, source: 'b' })]);
+    const problems = generator().findConflicts(entries, reader({ a: 'x', b: 'y' }));
+    assert.equal(problems.length, 1);
+    assert.equal(problems[0].cells, 2);
+    assert.equal(problems[0].cell, 'claude/global/full');
+  });
+});
+
+describe('one component, one registration', () => {
+  test('--check and --write fail on a command and a skill over one workflow', (t) => {
+    const plugin = path.join(FIXTURES, 'plugin-double', '.claude-plugin', 'plugin.json');
+    const check = runGen(['--check', '--json', '--plugin-manifest', plugin]);
+    assert.equal(check.code, 1, `stderr=${check.stderr}`);
+    const { problems } = JSON.parse(check.stdout);
+    assert.deepEqual(kinds(problems), ['duplicate_registration']);
+    assert.deepEqual(problems[0].files, ['commands: commands/gsd/thing.md', 'skills: skills/gsd-thing/SKILL.md']);
+
+    const out = path.join(withTmp(t), 'm.json');
+    assert.equal(runGen(['--write', '--manifest-path', out, '--plugin-manifest', plugin]).code, 1);
+    assert.equal(fs.existsSync(out), false);
+  });
+
+  test('an absent component key means the default directory is scanned', () => {
+    const problems = pluginProblems(path.join(FIXTURES, 'plugin-default-commands', '.claude-plugin', 'plugin.json'));
+    assert.deepEqual(kinds(problems), ['duplicate_registration']);
+  });
+
+  test('skills adds to the default skills/ directory', (t) => {
+    const skill = '---\nname: gsd-thing\n---\n';
+    const plugin = tmpPlugin(t, { commands: [], skills: './more/' }, {
+      'skills/gsd-thing/SKILL.md': skill, 'more/gsd-thing/SKILL.md': skill,
+    });
+    assert.deepEqual(kinds(pluginProblems(plugin)), ['duplicate_registration']);
+  });
+
+  test('an empty array is no surface; a string, an array and ./ are read', (t) => {
+    const files = { 'commands/gsd/thing.md': 'x\n', 'skills/gsd-thing/SKILL.md': '---\nname: gsd-thing\n---\n' };
+    assert.deepEqual(pluginProblems(tmpPlugin(t, { commands: [], skills: './skills/' }, files)), []);
+    for (const commands of ['./other/', ['./other/'], ['./other/unrelated.md']]) {
+      const plugin = tmpPlugin(t, { commands, skills: ['./skills/'] }, { ...files, 'other/unrelated.md': 'x\n' });
+      assert.deepEqual(pluginProblems(plugin), [], JSON.stringify(commands));
+    }
+  });
+
+  test('a declared path that is missing or leaves the package is invalid', (t) => {
+    for (const declared of ['./nowhere/', '../x', './../x', ROOT]) {
+      const plugin = tmpPlugin(t, { commands: [declared], skills: [] });
+      assert.deepEqual(kinds(pluginProblems(plugin)), ['invalid_component'], declared);
+    }
+  });
+
+  test('agents takes files, not a directory', (t) => {
+    const plugin = tmpPlugin(t, { agents: ['./agents/'] }, { 'agents/a.md': 'x\n' });
+    assert.deepEqual(kinds(pluginProblems(plugin)), ['invalid_component']);
+  });
+
+  test('a plugin manifest that is not a JSON object is reported, without a stack trace', (t) => {
+    for (const text of ['{', '[]', 'null']) {
+      const r = runGen(['--check', '--json', '--plugin-manifest', tmpPlugin(t, text)]);
+      assert.equal(r.code, 1, `${text}: ${r.stderr}`);
+      assert.deepEqual(kinds(JSON.parse(r.stdout).problems), ['invalid_component'], text);
+      assert.doesNotMatch(r.stderr, /\n\s+at /);
+    }
+  });
+
+  const agent = (dest, content, cell = 'claude/global/full') => ({ cell, dest, mode: 'copy', transform: 'none', source: content });
+  const duplicates = (entries) => generator().findDuplicateComponents(entries, { readSource: (content) => content });
+
+  test('two agent files with one frontmatter name in one directory are a duplicate', () => {
+    const problems = duplicates([
+      agent('<CONFIG_DIR>/agents/a.md', '---\nname: gsd-x\n---\n'),
+      agent('<CONFIG_DIR>/agents/b.md', '---\r\nname: "gsd-x"\r\n---\r\n'),
+    ]);
+    assert.deepEqual(kinds(problems), ['duplicate_registration']);
+    assert.equal(problems[0].subject, 'gsd-x');
+  });
+
+  test('a compact rendering beside its canonical file counts on Claude only (#4782)', () => {
+    const body = '---\nname: gsd-x\n---\n';
+    const pair = (cell, ext) => [
+      agent(`<CONFIG_DIR>/agents/gsd-x${ext}`, body, cell),
+      agent(`<CONFIG_DIR>/agents/gsd-x.compact${ext}`, body, cell),
+    ];
+    assert.deepEqual(kinds(duplicates(pair('claude/local/full', '.md'))), ['duplicate_registration']);
+    assert.deepEqual(duplicates(pair('codex/global/full', '.md')), []);
+    assert.deepEqual(duplicates(pair('copilot/global/full', '.agent.md')), []);
+  });
+
+  test('a file without a name is known by its file name; two directories do not clash', () => {
+    assert.deepEqual(duplicates([
+      agent('<CONFIG_DIR>/agents/a.md', 'no frontmatter\n'),
+      agent('<CONFIG_DIR>/agents/b.md', 'no frontmatter\n'),
+      agent('<HOME>/other/agents/a.md', 'no frontmatter\n'),
+    ]), []);
+  });
+});
+
+describe('a manifest file that is not current', () => {
+  const check = (t, text) => {
+    const file = path.join(withTmp(t), 'm.json');
+    if (text !== undefined) fs.writeFileSync(file, text);
+    return generator().checkReport({ manifestPath: file });
+  };
+
+  test('missing and not JSON', (t) => {
+    assert.deepEqual(kinds(check(t).problems), ['missing']);
+    assert.deepEqual(kinds(check(t, '{').problems), ['invalid-json']);
+  });
+
+  test('stale names each differing path with one of its cells', (t) => {
+    const { serialize } = generator();
+    const manifest = committed();
+    const removed = manifest.groups[0].paths.shift();
+    manifest.groups[0].paths.push('<CONFIG_DIR>/zz-added.md');
+    const report = check(t, serialize(manifest));
+    assert.equal(report.ok, false);
+    const [stale] = report.problems;
+    assert.equal(stale.kind, 'stale');
+    assert.deepEqual(stale.paths.map((p) => p.path).sort(), ['<CONFIG_DIR>/zz-added.md', removed].sort());
+    for (const { cell } of stale.paths) assert.match(cell, /^[a-z-]+\/(global|local)\/(core|standard|full)/);
+  });
+
+  test('names at most 10 paths, then counts', (t) => {
+    const { serialize } = generator();
+    for (const extra of [10, 11]) {
+      const manifest = committed();
+      for (let i = 0; i < extra; i++) manifest.groups[0].paths.push(`<CONFIG_DIR>/zz-${i}.md`);
+      const [stale] = check(t, serialize(manifest)).problems;
+      assert.equal(stale.total, extra);
+      assert.equal(stale.paths.length, 10);
+    }
+  });
+});
+
+describe('command line', () => {
+  for (const args of [['--nope'], ['--write', '--check'], ['--manifest-path'], ['--plugin-manifest'], ['--plugin-manifest', '--check']]) {
+    test(`${args.join(' ')} exits 2`, () => {
+      assert.equal(runGen(args).code, 2);
+    });
+  }
+});
+
+describe('preconditions', () => {
+  test('a library that is not compiled, or older than its source, is named', (t) => {
+    const root = writeTree(withTmp(t), { 'src/a.cts': 'export const a = 1;\n' });
+    const { libraryProblem } = generator();
+    assert.ok(libraryProblem(root, new Set()).includes('a.cjs'));
+    writeTree(root, { 'gsd-core/bin/lib/a.cjs': 'stale\n' });
+    fs.utimesSync(path.join(root, 'gsd-core', 'bin', 'lib', 'a.cjs'), new Date(0), new Date(0));
+    assert.ok(libraryProblem(root, new Set()).includes('older'));
+  });
+
+  test('a compiled file that is neither tracked nor compiled from a source is named', (t) => {
+    const root = writeTree(withTmp(t), { 'gsd-core/bin/lib/leftover.cjs': '\n' });
+    const { libraryProblem } = generator();
+    assert.ok(libraryProblem(root, new Set()).includes('gsd-core/bin/lib/leftover.cjs'));
+    assert.equal(libraryProblem(root, new Set(['gsd-core/bin/lib/leftover.cjs'])), null);
+  });
+
+  test('a file in hooks/dist that the build does not produce is named', (t) => {
+    const { HOOKS_TO_COPY } = require('../scripts/build-hooks.js');
+    const root = writeTree(withTmp(t), { [`hooks/dist/${HOOKS_TO_COPY[0]}`]: '\n' });
+    const { hooksDistProblem } = generator();
+    assert.equal(hooksDistProblem(root), null);
+    writeTree(root, { 'hooks/dist/leftover.js': '\n' });
+    assert.ok(hooksDistProblem(root).includes('hooks/dist/leftover.js'));
+  });
+});
+
+describe('expandCell', () => {
+  test('refuses a cell the manifest does not hold', () => {
+    const { expandCell } = generator();
+    const cell = { runtime: 'claude', scope: 'global', profile: 'full', prefixMode: 'home-relative' };
+    for (const over of [{ runtime: 'nope' }, { profile: 'nope' }, { prefixMode: 'absolute' }]) {
+      assert.throws(() => expandCell(committed(), { ...cell, ...over }), /no cell/, JSON.stringify(over));
+    }
+  });
+
+  test('returns what was grouped, for any cells and paths', () => {
+    const { toManifest, expandCell } = generator();
+    const paths = fc.dictionary(
+      fc.constantFrom('<CONFIG_DIR>/a', '<CONFIG_DIR>/b', '<HOME>/c', '<PROJECT_ROOT>/d'),
+      fc.constantFrom(null, 'one', 'two'),
+    );
+    const meta = { configDir: '<HOME>/<CONFIG_DIR>', installs: true, includePrefix: { m: 'p' } };
+    fc.assert(fc.property(fc.tuple(paths, paths, paths), (perProfile) => {
+      const profiles = ['core', 'standard', 'full'];
+      const entries = profiles.flatMap((profile, i) => Object.entries(perProfile[i])
+        .map(([dest, condition]) => ({ cell: `r/global/${profile}`, dest, ...(condition === null ? {} : { condition }) })));
+      const manifest = toManifest({ 'r/global': meta }, entries);
+      profiles.forEach((profile, i) => {
+        const got = expandCell(manifest, { runtime: 'r', scope: 'global', profile, prefixMode: 'm' });
+        assert.deepEqual(Object.fromEntries(got.paths), { ...perProfile[i] });
+      });
+    }));
+  });
+});
+
+describe('wiring', () => {
+  test('lint:generated-sync checks the manifest and regen:derived writes it after the build', () => {
+    const { scripts } = require('../package.json');
+    const parts = (name) => scripts[name].split('&&').map((part) => part.trim());
+    assert.ok(parts('lint:generated-sync').includes('node scripts/gen-install-manifest.cjs --check'));
+    const regen = parts('regen:derived');
+    const write = regen.findIndex((part) => /gen-install-manifest\.cjs --write|gen:install-manifest/.test(part));
+    assert.ok(write > regen.indexOf('npm run build'), scripts['regen:derived']);
+  });
+});
