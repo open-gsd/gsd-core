@@ -277,7 +277,6 @@ test('tools/call gsd_write_state: a refused STATE.md names it inside .planning, 
   const cases = [
     { file: path.join(nested, 'STATE.md'), expected: /ENXIO: cannot write \.planning\/workstreams\/a\/STATE\.md: / },
     { file: path.join(dir, '.planning', 'missing', 'STATE.md'), expected: /ENOENT: / },
-    { file: `${path.join(dir, '.planning', 'STATE.md')}${path.sep}`, expected: /EISDIR: cannot write \.planning\/STATE\.md: / },
   ];
   for (const { file, expected } of cases) {
     const res = stateCall('gsd_write_state', { path: file, content: 'x' }, dir);
@@ -285,6 +284,16 @@ test('tools/call gsd_write_state: a refused STATE.md names it inside .planning, 
     assert.match(res.content[0].text, expected);
     assert.ok(!res.content[0].text.includes(dir) && !res.content[0].text.includes(realDir), res.content[0].text);
   }
+});
+
+// #5120: the tool resolves `path` against cwd, which drops a trailing separator, so this names STATE.md.
+test('tools/call gsd_write_state: a STATE.md path ending in a separator writes STATE.md itself, through the seam (#5120)', (t) => {
+  const { dir } = makeStateFixture(t);
+  const file = path.join(dir, '.planning', 'STATE.md');
+  const res = stateCall('gsd_write_state', { path: `${file}${path.sep}`, content: 'x' }, dir);
+  assert.strictEqual(res.isError, undefined, res.content[0].text);
+  assert.strictEqual(fs.readFileSync(file, 'utf-8'), 'x\n', 'the seam ends the file in one newline');
+  assert.strictEqual(fs.existsSync(`${file}.lock`), false, 'the lock is released');
 });
 
 test('tools/call gsd_invoke_command: dispatches to the command hub (point 1); unknown family returns a hub error, not a crash', () => {

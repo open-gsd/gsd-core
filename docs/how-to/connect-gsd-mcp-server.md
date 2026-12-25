@@ -201,9 +201,8 @@ refused with a tool error and nothing is written, neither through it nor over
 it. A symlink that leaves `.planning/` or points at nothing is refused by the
 path confinement before that check. These errors name the file from
 `.planning/`, never by an absolute path. A
-`STATE.md` path whose directory is missing or is not a directory, or that
-ends in a path separator, returns a tool error at once, before any lock
-wait. The name match is case-sensitive: on a case-insensitive file system a
+`STATE.md` path whose directory is missing or is not a directory returns a
+tool error at once, before any lock wait. The name match is case-sensitive: on a case-insensitive file system a
 `path` ending in `state.md` is written without the lock and the seam, so name
 it `STATE.md`. A `path` that is a link to a `STATE.md` is written the same
 way as the `STATE.md` it points at. Every other `path` is written exactly as
