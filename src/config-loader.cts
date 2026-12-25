@@ -30,7 +30,7 @@ import path from 'node:path';
 import { execGit, platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configFileReadMod = require('./config-file-read.cjs');
-const { CONFIG_MAX_BYTES, readConfigFileBounded, printablePath } = configFileReadMod;
+const { CONFIG_MAX_BYTES, readConfigFileBounded, printablePath, jsonErrorMessage } = configFileReadMod;
 // #4717: runtime-identity fill — env rung + per-install marker rung.
 import { readInstallRuntimeMarker } from './runtime-slash.cjs';
 import { resolveGsdHome } from './runtime-homes.cjs';
@@ -753,7 +753,7 @@ function readConfigFilesQuiet(
       configError = { path: file, message: 'configuration must be a JSON object' };
       return null;
     } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') configError = { path: file, message: (cause as Error).message };
+      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') configError = { path: file, message: jsonErrorMessage(cause, 'file') };
       return null;
     }
   };

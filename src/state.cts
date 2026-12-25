@@ -54,6 +54,7 @@ import { platformWriteSync, platformReadSync, platformEnsureDir, retryRenameSync
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, planningPaths, planningRoot, resolvePhaseIdConvention } = planningWorkspace;
 import { realClock } from './clock.cjs';
+import { maskConfigSecrets } from './secrets.cjs';
 // #6796: leaf module; it imports nothing from state.cts, so there is no cycle.
 import {
   roleIdFromFlags,
@@ -717,7 +718,8 @@ function cmdStateLoad(ctx: ProjectContext, raw: boolean): void {
   const stateExists = stateRaw.length > 0;
 
   const result = {
-    config,
+    // The loader's values are what the integrations use; only the printed copy is masked.
+    config: maskConfigSecrets(config),
     state_raw: stateRaw,
     state_exists: stateExists,
     roadmap_exists: roadmapExists,

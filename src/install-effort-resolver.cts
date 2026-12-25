@@ -39,7 +39,7 @@ import planningWorkspace = require('./planning-workspace.cjs');
 const { _deepMergeConfig, globalDefaultsPath } = configLoader;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { unboundedConfigFileReason, printablePath, readConfigFileBounded } = configFileReadMod;
+const { unboundedConfigFileReason, printablePath, readConfigFileBounded, jsonErrorMessage } = configFileReadMod;
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- install-fs-adapter.cjs is an export= CommonJS module
 import installFsAdapter = require('./install-fs-adapter.cjs');
@@ -92,7 +92,7 @@ function _readGsdConfigFile(absPath: string, label: string): Record<string, unkn
   try {
     return JSON.parse(raw) as Record<string, unknown>;
   } catch (err) {
-    process.stderr.write(`gsd: warning — invalid JSON in ${label} (${printablePath(absPath)}): ${printablePath((err as Error).message)}\n`);
+    process.stderr.write(`gsd: warning — invalid JSON in ${label} (${printablePath(absPath)}): ${jsonErrorMessage(err, 'file')}\n`);
     return null;
   }
 }
