@@ -154,6 +154,7 @@ import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from 
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
 import { transitionCore, isStatePastPhase } from './state-transition.cjs';
+import { countsToWrite } from './state-document.cjs';
 import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts, blankFencedCode } from './markdown-table.cjs';
 import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken } from './markdown-sectionizer.cjs';
 import { PathAcceptance, tryWithinRoot } from './security.cjs';
@@ -7433,7 +7434,10 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     // releases the lock).
     const preflightStatePath = path.join(planningDir(ctx), 'STATE.md');
     if (fs.existsSync(preflightStatePath)) {
-      assertVerificationReportsReadable(fs.readFileSync(preflightStatePath, 'utf-8'), ctx);
+      // #7455: a folder that cannot be listed leaves the counts as stored; name it, once.
+      for (const dir of assertVerificationReportsReadable(fs.readFileSync(preflightStatePath, 'utf-8'), ctx)) {
+        warnings.push(`phase folder ${dir} cannot be listed: the progress counts are kept as stored`);
+      }
     }
 
     const runPhaseCompleteTransaction = () => {
@@ -8620,6 +8624,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         const postCompletionProgressSource = roadmapContent !== null
           ? milestoneProgressSource(roadmapContent, extractCurrentMilestone(roadmapContent, ctx), storedMilestone)
           : null;
+        // #7455: the completing phase passed verification, so the disk already counts it.
+        const onRecord = stateMod.phasesOnRecord(originalStateContent, ctx);
         const completeResult = stateAlreadyPast ? { content: stateContent } : transitionCore(
           stateContent,
           {
@@ -8641,6 +8647,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             // twin below (postCompletionProgressSource): both read the same text.
             roadmapProvider: () => postCompletionProgressSource,
             phaseIdConvention: resolvePhaseIdConvention(ctx),
+            phasesOnRecord: onRecord,
             sourcePath: statePath,
           },
         );
@@ -8687,18 +8694,15 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         const postCompletionRoadmapProgress = postCompletionProgressSource !== null
           ? deriveProgressFromRoadmapForIntent(postCompletionProgressSource, storedMilestone, resolvePhaseIdConvention(ctx))
           : null;
-        const authoritativeProgress: Record<string, number> | undefined =
-          postCompletionRoadmapProgress && postCompletionRoadmapProgress.completedPhases !== null
-            ? postCompletionRoadmapProgress.totalPhases !== null && postCompletionRoadmapProgress.totalPhases > 0
-              ? {
-                  completed_phases: postCompletionRoadmapProgress.completedPhases,
-                  percent: clampPercentForIntent(
-                    postCompletionRoadmapProgress.completedPhases,
-                    postCompletionRoadmapProgress.totalPhases,
-                  ),
-                }
-              : { completed_phases: postCompletionRoadmapProgress.completedPhases }
-            : undefined;
+        // #7455: the phases on record, the same counts the body gets.
+        const counted = postCompletionRoadmapProgress === null || postCompletionRoadmapProgress.completedPhases === null
+          ? null
+          : countsToWrite(postCompletionRoadmapProgress.completedPhases, postCompletionRoadmapProgress.totalPhases, onRecord);
+        const authoritativeProgress: Record<string, number> | undefined = counted
+          ? counted.total !== null && counted.total > 0
+            ? { completed_phases: counted.completed, percent: clampPercentForIntent(counted.completed, counted.total) }
+            : { completed_phases: counted.completed }
+          : undefined;
         const authoritativeFm: Record<string, unknown> | undefined = authoritativeProgress
           ? {
               ...(nextPhaseDisplayName
