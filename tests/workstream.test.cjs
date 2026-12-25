@@ -840,6 +840,61 @@ describe('workstream STATE.md moves and writes hold the STATE.md lock (#5120)', 
     }
   });
 
+  // #5120: a rename back would replace a file another writer created at the old path meanwhile.
+  test('migrateToWorkstreams rollback leaves a file another writer created at the old path, and names the entry (#5120)', (t) => {
+    const tmpDir = createFixture();
+    try {
+      const planning = seedFlat(tmpDir);
+      const roadmap = path.join(planning, 'ROADMAP.md');
+      const realRename = fs.renameSync;
+      t.mock.method(fs, 'renameSync', (from, to, ...rest) => {
+        if (String(from) === path.join(planning, 'REQUIREMENTS.md')) {
+          fs.writeFileSync(roadmap, 'other writer\n');
+          throw eio('injected EIO');
+        }
+        return realRename.call(fs, from, to, ...rest);
+      });
+      assert.throws(
+        () => migrateToWorkstreams(stubProjectContext(tmpDir), 'main'),
+        /NOT rolled back: ROADMAP\.md left in \.planning\/workstreams\/main/,
+      );
+      assert.equal(fs.readFileSync(roadmap, 'utf-8'), 'other writer\n');
+      assert.equal(fs.readFileSync(path.join(planning, 'workstreams', 'main', 'ROADMAP.md'), 'utf-8'), '# Roadmap\n');
+      assert.equal(fs.readFileSync(path.join(planning, 'STATE.md'), 'utf-8'), '# State\noriginal\n');
+    } finally {
+      cleanup(tmpDir);
+    }
+  });
+
+  test('cmdWorkstreamComplete rollback leaves a file another writer created at the old path, and names the entry (#5120)', (t) => {
+    const tmpDir = createFixture();
+    const pointerDir = getSessionPointerDir(tmpDir);
+    try {
+      const wsDir = seedLockedWorkstream(tmpDir, 'alpha');
+      fs.writeFileSync(path.join(wsDir, 'A.md'), 'mine\n');
+      fs.writeFileSync(path.join(wsDir, 'zz.md'), 'last\n');
+      const realRename = fs.renameSync;
+      t.mock.method(fs, 'renameSync', (from, to, ...rest) => {
+        if (String(from) === path.join(wsDir, 'zz.md')) {
+          fs.writeFileSync(path.join(wsDir, 'A.md'), 'other writer\n');
+          throw eio('injected EIO');
+        }
+        return realRename.call(fs, from, to, ...rest);
+      });
+      const out = JSON.parse(captureFdSync(1, () => cmdWorkstreamComplete(stubProjectContext(tmpDir), 'alpha', {}, false)));
+      assert.equal(out.completed, false);
+      const left = /NOT rolled back: A\.md left in (\S+)/.exec(out.message);
+      assert.ok(left, out.message);
+      const archive = path.join(tmpDir, left[1].replace(/;$/, ''));
+      assert.equal(fs.readFileSync(path.join(wsDir, 'A.md'), 'utf-8'), 'other writer\n');
+      assert.equal(fs.readFileSync(path.join(archive, 'A.md'), 'utf-8'), 'mine\n');
+      assert.equal(fs.readFileSync(path.join(wsDir, 'STATE.md'), 'utf-8'), '# State\nworkstream\n');
+    } finally {
+      cleanup(pointerDir);
+      cleanup(tmpDir);
+    }
+  });
+
   test('cmdWorkstreamComplete rolls STATE.md back under both locks when a later move fails (#5120)', (t) => {
     const tmpDir = createFixture();
     const pointerDir = getSessionPointerDir(tmpDir);

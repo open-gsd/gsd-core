@@ -263,6 +263,38 @@ describe('roadmap upgrade rollback (#1542)', () => {
     });
   }
 
+  test('a file another writer created at a renamed file\'s old path is not renamed over, and the entry is named (#5120)', (t) => {
+    const dir = makeGitignoredPlanningProject();
+    t.after(() => cleanup(dir));
+    const planning = path.join(dir, '.planning');
+    const plan = renamedAndRewrittenPlan(dir);
+    const newDir = path.join(planning, 'phases', '1-01-foo');
+    const taken = path.join(newDir, '01-01-PLAN.md');
+    const realOpen = fs.openSync;
+    const realStat = fs.statSync;
+    let created = false;
+    // Armed on the failing config.json step: after the forward renames, before the rollback.
+    const arm = (file) => {
+      if (!created && String(file) === path.join(planning, 'config.json') && fs.existsSync(newDir)) {
+        created = true;
+        fs.writeFileSync(taken, 'other writer\n');
+      }
+    };
+    mock.method(fs, 'openSync', function (file, ...rest) { arm(file); return realOpen.call(this, file, ...rest); });
+    mock.method(fs, 'statSync', function (file, ...rest) { arm(file); return realStat.call(this, file, ...rest); });
+    t.after(() => mock.restoreAll());
+
+    assert.throws(
+      () => applyMigration(stubProjectContext(dir), plan, { dryRun: false }),
+      (err) => err.message.endsWith('. Renames NOT reversed: phases/01-foo/1-01-01-PLAN.md'),
+    );
+    mock.restoreAll();
+    assert.equal(created, true, 'precondition: the old path was taken before the rollback');
+    const oldDir = path.join(planning, 'phases', '01-foo');
+    assert.equal(fs.readFileSync(path.join(oldDir, '01-01-PLAN.md'), 'utf8'), 'other writer\n');
+    assert.equal(fs.readFileSync(path.join(oldDir, '1-01-01-PLAN.md'), 'utf8'), 'rewritten\n');
+  });
+
   test('a rewritten plan file under a renamed directory gone from both paths is reported removed, not as not moved back (#5120)', (t) => {
     const dir = makeGitignoredPlanningProject();
     t.after(() => cleanup(dir));

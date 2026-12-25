@@ -248,3 +248,32 @@ describe('#5120 frontmatter set/merge refuse a STATE.md that is not a regular fi
     });
   }
 });
+
+// #5120: a lock path that is no regular file is never opened: reading a FIFO would block past the
+// lock budget, and with it the MCP server.
+describe('#5120 a STATE.md.lock that is no regular file reaches the lock budget and fails', () => {
+  const { cleanup } = require('./helpers.cjs');
+  const { runHook, runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
+  // A fake clock drives the 30-second budget; a child process, so a blocking read cannot hang the file.
+  const ACQUIRE = `const { acquireStateLock } = require(${JSON.stringify(path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'state.cjs'))});
+const { makeFakeClock } = require(${JSON.stringify(path.join(__dirname, 'helpers', 'clock.cjs'))});
+try { acquireStateLock(process.argv[1], makeFakeClock(Date.now())); process.stdout.write('acquired'); }
+catch (err) { process.stdout.write(err.lockBudgetExceeded === true ? 'budget' : String(err.code)); }`;
+
+  for (const [kind, make] of [
+    ['FIFO', (lock) => assertSeamExit(assert, runHook(lock, [], { interpreter: 'mkfifo' }), 0, 'mkfifo')],
+    ['directory', (lock) => fs.mkdirSync(lock)],
+  ]) {
+    test(`a ${kind} at the lock path is neither read nor stolen`, (t) => {
+      if (kind === 'FIFO' && process.platform === 'win32') { t.skip('no FIFOs on Windows'); return; }
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5120-lockkind-'));
+      t.after(() => cleanup(dir));
+      const state = path.join(dir, 'STATE.md');
+      make(`${state}.lock`);
+      const result = runNode(['-e', ACQUIRE, state], { cwd: dir });
+      assert.equal(result.stdout, 'budget', result.stderr);
+      const st = fs.lstatSync(`${state}.lock`);
+      assert.ok(kind === 'FIFO' ? st.isFIFO() : st.isDirectory(), `the ${kind} is left in place`);
+    });
+  }
+});

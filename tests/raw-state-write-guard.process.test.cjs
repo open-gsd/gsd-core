@@ -77,8 +77,8 @@ module.exports = async (target) => {
     const entries = runGuarded(dir, main);
     assert.deepEqual(
       entries.map((e) => e.fn),
-      // fs.promises.cp, awaited here, is recorded once, as the fs.promises.copyFile it calls.
-      ['writeFileSync', 'writeFileSync', 'appendFileSync', 'renameSync', 'copyFileSync', 'cpSync', 'promises.writeFile', 'promises.copyFile', 'writeFile', 'writeFileSync'],
+      // fs.promises.cp is recorded once: the copyFile it makes onto the same destination is not a second entry.
+      ['writeFileSync', 'writeFileSync', 'appendFileSync', 'renameSync', 'copyFileSync', 'cpSync', 'promises.writeFile', 'promises.cp', 'writeFile', 'writeFileSync'],
     );
     assert.ok(entries.every((e) => e.violation === true && e.lockHeld === false), JSON.stringify(entries));
     assert.ok(entries.every((e) => path.basename(e.callerFile) === 'writer.cjs'), 'attributed to the product frame, not the preload or node:fs');
@@ -184,6 +184,66 @@ module.exports = (target) => { platformWriteSync(target); };
       [['renameSync', true, false, true, 'unlocked']],
       JSON.stringify(entries),
     );
+  });
+
+  test('one fs.promises.cp onto STATE.md is one entry, also when chained with .then and not awaited (#5120)', (t) => {
+    const dir = createTempDir('rswg-pcp-');
+    t.after(() => cleanup(dir));
+    const target = path.join(dir, '.planning', 'STATE.md');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src.md'), 'copied');
+    writeModule(dir, 'gsd-core/bin/lib/writer.cjs', `'use strict';
+const fs = require('node:fs');
+module.exports = (src, target) => new Promise((res, rej) => { fs.promises.cp(src, target).then(res, rej); });
+`);
+    const main = writeModule(dir, 'tests/main.cjs', `require(${JSON.stringify(path.join(dir, 'gsd-core/bin/lib/writer.cjs'))})(${JSON.stringify(path.join(dir, 'src.md'))}, ${JSON.stringify(target)});`);
+    const entries = runGuarded(dir, main);
+    assert.deepEqual(entries.map((e) => [e.fn, e.violation]), [['promises.cp', true]], JSON.stringify(entries));
+  });
+
+  test('a test that stubs fs.writeFileSync to fail cannot make a record disappear (#5120)', (t) => {
+    const dir = createTempDir('rswg-stubbed-');
+    t.after(() => cleanup(dir));
+    const target = path.join(dir, 'STATE.md');
+    writeModule(dir, 'gsd-core/bin/lib/writer.cjs', `'use strict';
+const fs = require('node:fs');
+module.exports = (from, to) => { fs.renameSync(from, to); };
+`);
+    const main = writeModule(dir, 'tests/main.cjs', `'use strict';
+const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(`${target}.tmp`)}, 'x');
+fs.writeFileSync = () => { throw Object.assign(new Error('ENOSPC: injected'), { code: 'ENOSPC' }); };
+require(${JSON.stringify(path.join(dir, 'gsd-core/bin/lib/writer.cjs'))})(${JSON.stringify(`${target}.tmp`)}, ${JSON.stringify(target)});
+`);
+    const read = runGuardedLedger(dir, main);
+    assert.deepEqual(read.entries.map((e) => [e.fn, e.violation]), [['renameSync', true]], JSON.stringify(read));
+    assert.equal(read.lost, undefined);
+  });
+
+  test('a ledger that cannot be appended to leaves <ledger>.lost, and the run fails (#5120)', (t) => {
+    const dir = createTempDir('rswg-noappend-');
+    t.after(() => cleanup(dir));
+    const ledger = path.join(dir, 'ledger.ndjson');
+    fs.writeFileSync(ledger, '');
+    // Loaded before the guard, so the openSync the guard takes at install refuses the ledger.
+    const stub = writeModule(dir, 'stub.cjs', `'use strict';
+const fs = require('node:fs');
+const open = fs.openSync;
+fs.openSync = function (file, ...rest) {
+  if (String(file) === ${JSON.stringify(ledger)}) throw Object.assign(new Error('EROFS: injected'), { code: 'EROFS' });
+  return open.call(this, file, ...rest);
+};
+`);
+    const main = writeModule(dir, 'tests/main.cjs', `'use strict';`);
+    const env = isolatedEnv({
+      home: dir,
+      override: { GSD_STATE_WRITE_LEDGER: ledger, NODE_OPTIONS: nodeOptionsWithRequire(nodeOptionsWithRequire(undefined, GUARD_PATH), stub) },
+    });
+    const r = runNode([main], { cwd: dir, env });
+    assert.equal(r.exitCode, 0, `the observed process is not disturbed: ${r.stderr}`);
+    const read = readStateWriteLedger(ledger);
+    assert.equal(read.lost, true, JSON.stringify(read));
+    assert.equal(formatStateWriteReport(read).failed, true);
   });
 
   test('a rename of a STATE.md onto a STATE.md is a relocation: it passes only with the lock on both ends (#5120)', (t) => {
@@ -438,15 +498,15 @@ module.exports = async (target) => {
 `);
       const main = writeModule(dir, 'tests/main.cjs', `require(${JSON.stringify(path.join(dir, 'gsd-core/bin/lib/writer.cjs'))})(${JSON.stringify(target)});`);
       const entries = runGuarded(dir, main);
-      assert.deepEqual(entries.map((e) => [e.fn, e.violation]), [['promises.writeFile', true], ['promises.copyFile', true]], JSON.stringify(entries));
+      assert.deepEqual(entries.map((e) => [e.fn, e.violation]), [['promises.writeFile', true], ['promises.cp', true]], JSON.stringify(entries));
     });
   }
 
   test('known limit, pinned as it stands: an ES module import of fs/promises is not a reach that wraps the promise API (#5120)', (t) => {
     const dir = createTempDir('rswg-esm-');
     t.after(() => cleanup(dir));
-    // 1. Test code runs a cp through the import first; a later product fs.promises.cp onto STATE.md
-    //    copies through the unwrapped copyFile node's cp module took when it loaded.
+    // 1. Test code runs a cp through the import first. A later product fs.promises.cp onto STATE.md
+    //    is still recorded: fs.promises.cp is wrapped itself, whatever copyFile node's cp module took.
     const cpDir = path.join(dir, 'cp');
     const cpTarget = path.join(cpDir, '.planning', 'STATE.md');
     fs.mkdirSync(path.dirname(cpTarget), { recursive: true });
@@ -465,8 +525,8 @@ const path = require('node:path');
   await require(${JSON.stringify(path.join(cpDir, 'gsd-core/bin/lib/writer.cjs'))})(src, ${JSON.stringify(cpTarget)});
 })().catch((e) => { console.error(e); process.exitCode = 1; });
 `);
-    assert.deepEqual(runGuarded(cpDir, cpMain), []);
-    assert.equal(fs.readFileSync(cpTarget, 'utf8'), 'copied', 'the unseen cp landed');
+    assert.deepEqual(runGuarded(cpDir, cpMain).map((e) => [e.fn, e.destination]), [['promises.cp', cpTarget]]);
+    assert.equal(fs.readFileSync(cpTarget, 'utf8'), 'copied', 'the recorded cp landed');
     // 2. A named binding taken from the import before any reach stays unwrapped after a later
     //    fs.promises read; the module's default object, read after that, is the wrapped one.
     const namedDir = path.join(dir, 'named');
@@ -555,17 +615,6 @@ module.exports = async (root) => {
   const handle = await fs.promises.open(target, 'w');
   try { await handle.writeFile('by handle'); } finally { await handle.close(); }
 };`,
-      },
-      {
-        name: 'fs.promises.cp onto STATE.md chained with .then, not awaited',
-        file: '.planning/STATE.md', bytes: 'by promises.cp',
-        body: `const fs = require('node:fs'); const path = require('node:path');
-module.exports = (root) => new Promise((resolve, reject) => {
-  const target = path.join(root, '.planning', 'STATE.md');
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(path.join(root, 'src.md'), 'by promises.cp');
-  fs.promises.cp(path.join(root, 'src.md'), target).then(resolve, reject);
-});`,
       },
       {
         // node writes through a URL-like object; the guard reads only a URL instance.

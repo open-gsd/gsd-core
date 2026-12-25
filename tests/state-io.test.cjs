@@ -246,7 +246,7 @@ test('filesystem stateIO: every other destination is written byte-for-byte with 
   const io = createStateIO({ io: 'filesystem' }, { root: dir });
   const crlf = '# Title\r\nline\r\n\r\n\r\n- a\r\ntext\r\n\r\n\r\n';
   // `state.md` is a different file from STATE.md only on a case-sensitive filesystem; the
-  // match is case-sensitive by design (tests/state-io.platform.test.cjs, src/state-io.cts).
+  // match is case-sensitive by design (src/state-io.cts; the case-sensitive symlink rows below).
   for (const name of ['PROJECT.md', 'config.json', 'STATE.md.bak', 'state.md', 'ROADMAP.md']) {
     const file = path.join(dir, name);
     io.write(file, crlf);
@@ -328,6 +328,50 @@ test('filesystem stateIO: a STATE.md path outside the root, or a link leaving it
     (err) => err.code === 'ENXIO' && err.message.startsWith('ENXIO: cannot write .planning/STATE.md: ')
       && !err.message.includes(dir) && !err.message.includes(realDir),
   );
+});
+
+// #5120: the wait for a held lock can be long, so confinement and the parent directory are
+// checked again under the lock. The swap runs at the lock open, so no timing is involved.
+test('filesystem stateIO: a STATE.md directory swapped before the lock is held gets no write (#5120)', (t) => {
+  const cases = [
+    // 'junction' needs no privilege on Windows; POSIX ignores the type.
+    { label: 'replaced by a link out of the root', swap: (ws, outside) => fs.symlinkSync(outside, ws, 'junction') },
+    { label: 'replaced by another directory', swap: (ws) => fs.mkdirSync(ws) },
+  ];
+  for (const { label, swap } of cases) {
+    const dir = fs.realpathSync(createTempDir('state-io-5120-swap-'));
+    t.after(() => cleanup(dir));
+    const root = path.join(dir, '.planning');
+    const ws = path.join(root, 'workstreams', 'a');
+    const outside = path.join(dir, 'outside');
+    fs.mkdirSync(ws, { recursive: true });
+    fs.mkdirSync(outside);
+    const file = path.join(ws, 'STATE.md');
+    fs.writeFileSync(file, '# before\n');
+    const realOpen = fs.openSync;
+    let swapped = false;
+    mock.method(fs, 'openSync', function (target, ...rest) {
+      if (!swapped && String(target) === `${file}.lock`) {
+        swapped = true;
+        fs.renameSync(ws, `${ws}.old`);
+        swap(ws, outside);
+      }
+      return realOpen.call(this, target, ...rest);
+    });
+    t.after(() => mock.restoreAll());
+
+    assert.throws(
+      () => createStateIO({ io: 'filesystem' }, { root }).write(file, '# after\n'),
+      (err) => err.code === 'ESTALE' && !err.message.includes(dir),
+      label,
+    );
+    mock.restoreAll();
+    assert.equal(swapped, true, `${label}: the directory was swapped`);
+    assert.equal(fs.existsSync(path.join(outside, 'STATE.md')), false, `${label}: nothing appears outside the root`);
+    assert.equal(fs.existsSync(path.join(ws, 'STATE.md')), false, `${label}: nothing is written at the swapped path`);
+    assert.equal(fs.readFileSync(path.join(`${ws}.old`, 'STATE.md'), 'utf8'), '# before\n', label);
+    assert.equal(fs.existsSync(`${file}.lock`), false, `${label}: the lock is released`);
+  }
 });
 
 // ─── #5120: platform-sensitive STATE.md rows ─────────────────────────────────

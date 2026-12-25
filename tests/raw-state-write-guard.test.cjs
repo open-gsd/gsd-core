@@ -142,6 +142,33 @@ describe('formatStateWriteReport (ADR-3408 Decision 5: the zero is never reporte
     assert.equal(r.lines[0], 'run-tests: raw STATE.md write check: ledger unreadable, so the check did not run');
   });
 
+  test('a `<ledger>.lost` file means a record could not be appended: the reader says so and the run fails (#5120)', (t) => {
+    const dir = createTempDir('rswg-lost-');
+    t.after(() => cleanup(dir));
+    const file = path.join(dir, 'l.ndjson');
+    fs.writeFileSync(file, ndjson(sentinel()));
+    assert.equal(readStateWriteLedger(file).lost, undefined);
+    fs.writeFileSync(`${file}.lost`, '');
+    const read = readStateWriteLedger(file);
+    assert.equal(read.lost, true);
+    const r = formatStateWriteReport(read);
+    assert.equal(r.failed, true);
+    assert.equal(r.lines[1], 'run-tests: raw STATE.md write check: records were lost (the ledger could not be appended to), so the counts above are not evidence');
+  });
+
+  test('a `<ledger>.lost` file that cannot be ruled out counts as lost records (#5120)', (t) => {
+    const dir = createTempDir('rswg-lost-eacces-');
+    t.after(() => cleanup(dir));
+    const file = path.join(dir, 'l.ndjson');
+    fs.writeFileSync(file, ndjson(sentinel()));
+    const realLstat = fs.lstatSync;
+    t.mock.method(fs, 'lstatSync', function (target, ...rest) {
+      if (String(target) === `${file}.lost`) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return realLstat.call(this, target, ...rest);
+    });
+    assert.equal(readStateWriteLedger(file).lost, true);
+  });
+
   test('a torn ledger line fails the run: it can be a violation a killed process cut off (#5120)', (t) => {
     const dir = createTempDir('rswg-ledger-');
     t.after(() => cleanup(dir));
