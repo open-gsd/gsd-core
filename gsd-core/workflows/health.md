@@ -175,7 +175,7 @@ Errors: N | Warnings: N | Info: N
 ```
 ## Info
 
-- [I001] 02-implementation/02-01-PLAN.md has no SUMMARY.md
+- [I001] Phase 02-implementation has 1 plan(s) without a completion record (no SUMMARY.md, or status: blocked)
   Note: May be in progress
 ```
 
@@ -253,7 +253,7 @@ Report final status.
 | W031 | warning | STATE.md is more than 3x its 100-line target | No |
 | W032 | warning | The gsd-core Claude Code plugin is enabled but no statusline feeds the context monitor, so context warnings are inactive | No |
 | W033 | warning | A project skill has no frontmatter description or a SKILL.md over 500 lines, so project-skills discovery reads it in full | No |
-| I001 | info | Plan without SUMMARY (may be in progress) | No |
+| I001 | info | Plan without a completion record: no SUMMARY, or `status: blocked` (may be in progress) | No |
 | I010 | info | Resolved CWD reported alongside the E010 home-directory guard | No |
 
 Note: this table is **generated** — do not hand-edit it. It is produced by `node scripts/gen-health-docs.cjs --write` from `src/health-diagnostic.cts`'s `RULES` table (31 rules as of #3309, each carrying a static `description`/`repairable` on its `Rule` entry — see `src/health-diagnostic-types.cts`) plus the 3 pre-checks that stay outside the rule table by design (`E001`, `E010`, `I010` — safety rails in `cmdValidateHealth`, `src/verify.cts`, never `.planning/` findings). `scripts/lint-health-diagnostic-rule-table.cjs` already enforces the 1:1 code invariant this table depends on (no duplicate codes; severity is always a `Rule` property, never set per emit call) — before assigning a new code, add a `Rule` entry under `src/health-diagnostic-rules/` (its `code` is simply the next free number the lint guard has not yet seen) and run `node scripts/gen-health-docs.cjs --write` to regenerate this table; `npm run lint:generated-sync` fails if it drifts. `W025` (the `workflow.use_worktrees`/`dispatch.isolation` check, #2486) is a workflow-layer diagnostic emitted directly by this file's own `run_health_check` step, not by `cmdValidateHealth` — it stays documented in that step, not in this generated table.
