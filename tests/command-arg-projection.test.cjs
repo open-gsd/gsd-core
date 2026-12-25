@@ -1234,3 +1234,141 @@ describe('parseNamedArgs singleFlags (#6978)', () => {
     );
   });
 });
+
+// #6088: `positionals: N` with `interleavedPositionals: true` is the most words (verb tokens included)
+// that may stand anywhere among the flags, and every flag-shaped token is checked, slots included.
+describe('#6088 interleavedPositionals', () => {
+  const projection = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+  const spec = {
+    valueFlags: ['phase'], eqFlags: ['phase'], booleanFlags: ['tdd'], positionals: 3, interleavedPositionals: true,
+  };
+  const rejected = (argv, arg, reason) => {
+    const result = parseNamedArgs(argv, spec);
+    assert.strictEqual(result.ok, false, JSON.stringify(argv));
+    assert.strictEqual(result.kind, 'InvalidArgs', JSON.stringify(argv));
+    assert.strictEqual(result.arg, arg, JSON.stringify(argv));
+    assert.strictEqual(result.exitReason, 'usage', JSON.stringify(argv));
+    assert.ok(result.reason.includes(reason), `${JSON.stringify(argv)}: ${result.reason}`);
+  };
+
+  test('up to N words are accepted around a flag; word N+1 is rejected wherever the flag stands', () => {
+    for (const argv of [['init', 'verb', '--tdd'], ['--tdd', 'init', 'verb', '3'], ['init', '--tdd', 'verb', '3'], ['init', 'verb', '3', '--tdd']]) {
+      assert.deepStrictEqual(parseNamedArgs(argv, spec), { ok: true, data: { phase: null, tdd: true } }, JSON.stringify(argv));
+    }
+    for (const argv of [['--tdd', 'init', 'verb', '3', 'w'], ['init', '--tdd', 'verb', '3', 'w'], ['init', 'verb', '3', 'w', '--tdd']]) {
+      rejected(argv, 'w', 'unexpected positional argument');
+    }
+  });
+
+  test('the value of a value flag is not counted as a word, in either form', () => {
+    for (const argv of [['--phase', '3', 'init', 'verb', 'x'], ['init', 'verb', 'x', '--phase=3']]) {
+      assert.deepStrictEqual(parseNamedArgs(argv, spec), { ok: true, data: { phase: '3', tdd: false } }, JSON.stringify(argv));
+    }
+    rejected(['--phase', '3', 'init', 'verb', 'x', 'y'], 'y', 'unexpected positional argument');
+  });
+
+  test('an unknown flag in a word slot is rejected naming it', () => {
+    for (const argv of [['--zz', 'init', 'verb'], ['init', '--zz', '3'], ['init', 'verb', '--zz']]) {
+      rejected(argv, '--zz', 'unknown flag');
+    }
+  });
+
+  test("interleavedPositionals with 'rest', with freePositionals, or other than true is a TypeError naming it", () => {
+    for (const bad of [
+      { positionals: 'rest', interleavedPositionals: true },
+      { positionals: 2, freePositionals: true, interleavedPositionals: true },
+      { positionals: 2, interleavedPositionals: false },
+      { positionals: 2, interleavedPositionals: 1 },
+      { positionals: 2, interleavedPositionals: 'yes' },
+    ]) {
+      assert.throws(
+        () => parseNamedArgs([], bad),
+        (err) => err instanceof TypeError && err.message.includes('interleavedPositionals'),
+        JSON.stringify(bad),
+      );
+    }
+  });
+
+  test('positionalWords returns the words from `from`, skipping flags and their values', () => {
+    assert.strictEqual(typeof projection.positionalWords, 'function', 'positionalWords is not exported');
+    const argv = ['init', 'verb', '--phase', '3', 'a', '--tdd', 'b', '--phase=4', '-1'];
+    assert.deepStrictEqual(projection.positionalWords(argv, spec), ['verb', 'a', 'b', '-1']);
+    assert.deepStrictEqual(projection.positionalWords(argv, spec, 2), ['a', 'b', '-1']);
+    assert.deepStrictEqual(projection.positionalWords(['x', '--wave', '2', '3'], { optionalValueFlags: ['wave'] }, 0), ['x', '3']);
+  });
+
+  test('fc: any interleaving of at most N words and declared flags parses the same; N+1 words are rejected', () => {
+    assert.strictEqual(typeof projection.positionalWords, 'function', 'positionalWords is not exported');
+    const flags = { valueFlags: ['a', 'b'], eqFlags: ['a'], booleanFlags: ['c'] };
+    const value = fc.stringMatching(/^[a-z0-9]{1,6}$/);
+    const unit = fc.oneof(
+      value.map((v) => ['--a', v]),
+      value.map((v) => [`--a=${v}`]),
+      value.map((v) => ['--b', v]),
+      fc.constant(['--c']),
+    );
+    const word = fc.stringMatching(/^[a-z0-9][a-z0-9-]{0,6}$/);
+    const interleaved = fc.tuple(fc.array(unit, { maxLength: 4 }), fc.array(word, { maxLength: 5 }))
+      .chain(([units, words]) => fc
+        .shuffledSubarray([...units.map(() => 'flag'), ...words.map(() => 'word')], { minLength: units.length + words.length })
+        .map((order) => {
+          const u = [...units];
+          const w = [...words];
+          return { units, words, argv: order.flatMap((kind) => (kind === 'flag' ? u.shift() : [w.shift()])) };
+        }));
+    fc.assert(
+      fc.property(interleaved, fc.integer({ min: 0, max: 2 }), ({ units, words, argv }, spare) => {
+        const full = { ...flags, positionals: words.length + spare, interleavedPositionals: true };
+        const flagsOnly = parseNamedArgs(units.flat(), { ...flags, positionals: 0 });
+        assert.deepStrictEqual(parseNamedArgs(argv, full), flagsOnly, JSON.stringify(argv));
+        assert.deepStrictEqual(projection.positionalWords(argv, full, 0), words, JSON.stringify(argv));
+        if (words.length > 0) {
+          const short = parseNamedArgs(argv, { ...full, positionals: words.length - 1 });
+          assert.strictEqual(short.ok, false, JSON.stringify(argv));
+          assert.strictEqual(short.arg, words[words.length - 1], JSON.stringify(argv));
+        }
+      }),
+    );
+  });
+});
+
+// #6088: the phase of an init, phase or state verb, named by a word or by --phase.
+describe('#6088 phaseArg', () => {
+  const projection = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+  const spec = {
+    valueFlags: ['phase'], eqFlags: ['phase'], repeatableFlags: ['phase'], booleanFlags: ['tdd'],
+    optionalValueFlags: ['wave'], positionals: 3, interleavedPositionals: true,
+  };
+  const phaseArg = (...tail) => {
+    assert.strictEqual(typeof projection.phaseArg, 'function', 'phaseArg is not exported');
+    return projection.phaseArg(['init', 'verb', ...tail], spec);
+  };
+
+  test('no phase is null; flags and their values are not the phase', () => {
+    assert.deepStrictEqual(phaseArg(), { ok: true, phase: null });
+    assert.deepStrictEqual(phaseArg('--tdd', '--wave', '2'), { ok: true, phase: null });
+  });
+
+  test('a word or --phase names the phase, wherever it stands', () => {
+    for (const tail of [['3'], ['--tdd', '3'], ['--wave', '2', '3'], ['--phase', '3'], ['--phase=3']]) {
+      assert.deepStrictEqual(phaseArg(...tail), { ok: true, phase: '3' }, JSON.stringify(tail));
+    }
+  });
+
+  test('the same phase twice is accepted, and the last --phase wins', () => {
+    for (const tail of [['3', '--phase', '3'], ['--phase=3', '3'], ['3', '3'], ['--phase', '1', '--phase', '3'], ['--phase=1', '--phase=3']]) {
+      assert.deepStrictEqual(phaseArg(...tail), { ok: true, phase: '3' }, JSON.stringify(tail));
+    }
+  });
+
+  test('two different phases are InvalidArgs with reason usage', () => {
+    for (const tail of [['3', '--phase', '4'], ['--phase=4', '3'], ['3', '4']]) {
+      const result = phaseArg(...tail);
+      assert.strictEqual(result.ok, false, JSON.stringify(tail));
+      assert.strictEqual(result.kind, 'InvalidArgs', JSON.stringify(tail));
+      assert.strictEqual(result.exitReason, 'usage', JSON.stringify(tail));
+      assert.strictEqual(typeof result.arg, 'string', JSON.stringify(tail));
+      assert.ok(result.reason.length > 0, JSON.stringify(tail));
+    }
+  });
+});

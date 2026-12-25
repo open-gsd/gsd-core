@@ -28,7 +28,7 @@ const { buildManifest } = require('../scripts/gen-cli-surface-manifest.cjs');
 const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 
-const UNDECLARED_BASELINE = 138; // set by the P1a implementation commit to the P1a count, lowered by each later sub-PR (#6088-#6090)
+const UNDECLARED_BASELINE = 41; // set by the P1a implementation commit to the P1a count, lowered by each later sub-PR (#6088-#6090)
 const SENTINEL = '--zz-undeclared-6051';
 const USAGE = ERROR_REASON.USAGE; // src/io.cts:401 -> 'usage'
 
@@ -226,6 +226,208 @@ describe('manifest agrees with real dispatch', () => {
       assert.deepEqual(problems, [], problems.join('\n'));
     });
   }
+});
+
+// ─── #6088: the ten core command families ──────────────────────────────────
+
+// Every verb of init, state, phase, phases, roadmap, verify, validate, verification, milestone and
+// audit, CJS-only ones included, with a call as shipped callers write it. Listed by hand so that a verb
+// left out of the registry fails instead of dropping out of the generated cases above. `null` marks a
+// verb that keeps free text (an unknown flag is part of it), so it takes no undeclared-flag case.
+const CORE_VERBS = {
+  'audit-open': ['audit-open'],
+  'audit-open.acknowledge': ['audit-open', 'acknowledge', '--category', 'uat_gaps', '--milestone', 'v1.0'],
+  'audit-uat': ['audit-uat'],
+  'init.autonomous': ['init', 'autonomous'],
+  'init.code-review': ['init', 'code-review', '1'],
+  'init.complete-milestone': ['init', 'complete-milestone'],
+  'init.debug': ['init', 'debug'],
+  'init.discuss-phase-assumptions': ['init', 'discuss-phase-assumptions', '1'],
+  'init.docs-update': ['init', 'docs-update'],
+  'init.execute-phase': ['init', 'execute-phase', '1'],
+  'init.ingest-docs': ['init', 'ingest-docs'],
+  'init.list-workspaces': ['init', 'list-workspaces'],
+  'init.manager': ['init', 'manager'],
+  'init.map-codebase': ['init', 'map-codebase'],
+  'init.milestone-op': ['init', 'milestone-op'],
+  'init.new-milestone': ['init', 'new-milestone'],
+  'init.new-project': ['init', 'new-project'],
+  'init.new-workspace': ['init', 'new-workspace'],
+  'init.onboard': ['init', 'onboard'],
+  'init.phase-op': ['init', 'phase-op', '1'],
+  'init.plan-phase': ['init', 'plan-phase', '1'],
+  'init.progress': ['init', 'progress'],
+  'init.quick': null,
+  'init.quick-batch': ['init', 'quick-batch'],
+  'init.remove-workspace': ['init', 'remove-workspace', 'w'],
+  'init.resume': ['init', 'resume'],
+  'init.review': ['init', 'review', '1'],
+  'init.todos': ['init', 'todos'],
+  'init.transition': ['init', 'transition'],
+  'init.update': ['init', 'update'],
+  'init.verify-work': ['init', 'verify-work', '1'],
+  'milestone.archive-quick': ['milestone', 'archive-quick', 'v1.0'],
+  'milestone.complete': ['milestone', 'complete', 'v1.0'],
+  'milestone.next-step': ['milestone', 'next-step'],
+  'milestone.release-tags': ['milestone', 'release-tags', '--map', 'map.json'],
+  'phase.add': ['phase', 'add', 'x'],
+  'phase.add-batch': ['phase', 'add-batch', 'x'],
+  'phase.complete': ['phase', 'complete', '1'],
+  'phase.insert': ['phase', 'insert', '1', 'x'],
+  'phase.list-plans': ['phase', 'list-plans', '1'],
+  'phase.mvp-mode': ['phase', 'mvp-mode', '1'],
+  'phase.next-decimal': ['phase', 'next-decimal', '1'],
+  'phase.remove': ['phase', 'remove', '1'],
+  'phase.tdd-applicable': ['phase', 'tdd-applicable', 'x'],
+  'phase.uat-passed': ['phase', 'uat-passed', '1'],
+  'phases.clear': ['phases', 'clear', '--confirm'],
+  'phases.list': ['phases', 'list'],
+  'roadmap.analyze': ['roadmap', 'analyze'],
+  'roadmap.annotate-dependencies': ['roadmap', 'annotate-dependencies', '1'],
+  'roadmap.get-phase': ['roadmap', 'get-phase', '1'],
+  'roadmap.milestone-scope': ['roadmap', 'milestone-scope'],
+  'roadmap.update-plan-progress': ['roadmap', 'update-plan-progress', '1'],
+  'roadmap.upgrade': ['roadmap', 'upgrade'],
+  'roadmap.validate': ['roadmap', 'validate'],
+  'state.add-blocker': ['state', 'add-blocker', '--text', 't'],
+  'state.add-decision': ['state', 'add-decision', '--summary', 's'],
+  'state.add-roadmap-evolution': ['state', 'add-roadmap-evolution', '--phase', '1', '--action', 'inserted'],
+  'state.advance-plan': ['state', 'advance-plan'],
+  'state.begin-phase': ['state', 'begin-phase', '--phase', '1'],
+  'state.complete-phase': ['state', 'complete-phase', '1'],
+  'state.get': ['state', 'get', 'Status'],
+  'state.json': ['state', 'json'],
+  'state.load': ['state', 'load'],
+  'state.milestone-switch': ['state', 'milestone-switch', '--milestone', 'v1.1'],
+  'state.patch': null,
+  'state.planned-phase': ['state', 'planned-phase', '--phase', '1'],
+  'state.prune': ['state', 'prune'],
+  'state.rebuild': ['state', 'rebuild'],
+  'state.record-metric': ['state', 'record-metric', '--phase', '1'],
+  'state.record-session': ['state', 'record-session'],
+  'state.resolve-blocker': ['state', 'resolve-blocker', '--text', 't'],
+  'state.session-resume': ['state', 'session-resume'],
+  'state.sessions': ['state', 'sessions'],
+  'state.signal-resume': ['state', 'signal-resume'],
+  'state.signal-waiting': ['state', 'signal-waiting'],
+  'state.sync': ['state', 'sync'],
+  'state.update': ['state', 'update', 'Status', 'v'],
+  'state.update-progress': ['state', 'update-progress'],
+  'state.validate': ['state', 'validate'],
+  'validate.agents': ['validate', 'agents'],
+  'validate.consistency': ['validate', 'consistency'],
+  'validate.context': ['validate', 'context', '--tokens-used', '1', '--context-window', '10'],
+  'validate.health': ['validate', 'health'],
+  'verification.all-summarized': ['verification', 'all-summarized', 'd', '--filter-active'],
+  'verification.append-audit': ['verification', 'append-audit', 'f.md', '--heading', 'H', '--rows', '{}'],
+  'verification.fingerprint': ['verification', 'fingerprint', 'd', 'f'],
+  'verification.resolve-file': ['verification', 'resolve-file', 'd'],
+  'verification.status': ['verification', 'status', 'd'],
+  'verify.artifacts': ['verify', 'artifacts', 'f.md'],
+  'verify.codebase-drift': ['verify', 'codebase-drift'],
+  'verify.commits': ['verify', 'commits', 'deadbeef'],
+  'verify.context-drift': ['verify', 'context-drift', '1'],
+  'verify.key-links': ['verify', 'key-links', 'f.md'],
+  'verify.phase-completeness': ['verify', 'phase-completeness', '1'],
+  'verify.plan-structure': ['verify', 'plan-structure', 'f.md'],
+  'verify.references': ['verify', 'references', 'f.md'],
+  'verify.schema-drift': ['verify', 'schema-drift', '1'],
+};
+const CORE_FAMILY = /^(audit-open|audit-uat|init|milestone|phase|phases|roadmap|state|validate|verification|verify)(\.|$)/;
+// A host key whose router switches on a subcommand; its sub-verbs are what the registry declares.
+const CORE_HEADS = ['init', 'milestone', 'phase', 'phases', 'roadmap', 'state', 'validate', 'verification', 'verify'];
+const CORE_REFUSED = ['phase.scaffold', 'phases.archive'];
+
+describe('#6088 core command families are declared', () => {
+  test('every dispatchable verb of the families is in the hand-written list', () => {
+    const unlisted = verbUniverse().filter((v) => CORE_FAMILY.test(v) && !CORE_HEADS.includes(v)
+      && !CORE_REFUSED.includes(v) && !Object.prototype.hasOwnProperty.call(CORE_VERBS, v));
+    assert.deepEqual(unlisted, []);
+  });
+
+  test('every listed verb is declared in CLI_SURFACE', () => {
+    const missing = Object.keys(CORE_VERBS).filter((v) => !Object.prototype.hasOwnProperty.call(CLI_SURFACE, v));
+    assert.deepEqual(missing, [], `not declared: ${missing.join(', ')}`);
+  });
+
+  test('no verb or family head of these families is left undeclared, and the baseline is the count left', () => {
+    assert.deepEqual(UNDECLARED_VERBS.filter((v) => CORE_FAMILY.test(v)), []);
+    assert.equal(UNDECLARED_VERBS.length, UNDECLARED_BASELINE);
+  });
+});
+
+describe('#6088 an undeclared flag on a core verb is a usage rejection naming it', () => {
+  const projects = [];
+  after(() => {
+    for (const dir of projects) cleanup(dir);
+  });
+
+  for (const [verb, argv] of Object.entries(CORE_VERBS).filter(([, call]) => call !== null)) {
+    test(verb, () => {
+      // Today several of these calls still run the verb, so each gets its own project.
+      const dir = createTempProject();
+      projects.push(dir);
+      const got = makeObserver(dir)([...argv, SENTINEL]);
+      assert.deepEqual({ usage: got.usage, names: got.names }, { usage: true, names: SENTINEL }, `${verb}: ${got.message}`);
+    });
+  }
+});
+
+describe('#6088 a flag a core verb cannot work without is declared required', () => {
+  let dir;
+  before(() => {
+    dir = createTempProject();
+  });
+  after(() => {
+    if (dir) cleanup(dir);
+  });
+
+  const REQUIRED = [
+    { verb: 'audit-open.acknowledge', flags: { category: 'uat_gaps', milestone: 'v1.0' } },
+    { verb: 'milestone.release-tags', flags: { map: 'map.json' } },
+    { verb: 'validate.context', flags: { 'tokens-used': '1', 'context-window': '10' } },
+    { verb: 'verification.append-audit', words: ['f.md'], flags: { heading: 'H', rows: '{}' } },
+  ];
+
+  for (const { verb, words = [], flags } of REQUIRED) {
+    for (const flag of Object.keys(flags)) {
+      test(`${verb} without --${flag}`, () => {
+        const argv = [...verb.split('.'), ...words];
+        for (const [other, value] of Object.entries(flags)) if (other !== flag) argv.push(`--${other}`, value);
+        assert.ok(CLI_SURFACE[verb]?.requiredFlags?.includes(flag), `${verb} does not declare --${flag} required`);
+        const got = makeObserver(dir)(argv);
+        assert.equal(got.usage, true, got.message);
+        assert.ok(got.message.includes(`missing required flag --${flag} <value>`), got.message);
+      });
+    }
+  }
+});
+
+describe('#6088 verbs a router refuses on purpose', () => {
+  // Read inside each test: the export does not exist before the migration.
+  const refused = () => require('../gsd-core/bin/lib/cli-surface.cjs').REFUSED_VERBS;
+
+  test('REFUSED_VERBS lists them, sorted and frozen', () => {
+    assert.deepEqual(refused(), CORE_REFUSED);
+    assert.ok(Object.isFrozen(refused()));
+  });
+
+  test('each is refused by real dispatch as an unknown subcommand, and is in neither verbUniverse() nor UNDECLARED_VERBS', () => {
+    const list = refused();
+    assert.ok(Array.isArray(list) && list.length > 0, 'REFUSED_VERBS is not exported');
+    const dir = createTempProject();
+    try {
+      for (const verb of list) {
+        const r = runTools(['--json-errors', ...verb.split('.')], dir);
+        assert.equal(r.exitCode, 1, verb);
+        assert.equal(lastJsonLine(r.stderr)?.reason, ERROR_REASON.SDK_UNKNOWN_COMMAND, `${verb}: ${r.stderr}`);
+        assert.equal(verbUniverse().includes(verb), false, `${verb} is in verbUniverse()`);
+        assert.equal(UNDECLARED_VERBS.includes(verb), false, `${verb} is in UNDECLARED_VERBS`);
+      }
+    } finally {
+      cleanup(dir);
+    }
+  });
 });
 
 // ─── T-G1..T-G5: registry contract ─────────────────────────────────────────

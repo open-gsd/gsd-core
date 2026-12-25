@@ -655,6 +655,44 @@ suite('global flags before and after these verbs are stripped', [
   lock('--cwd before the phase word', ['init', 'execute-phase', '--cwd', '$ROOT', '3'], ok({ json: { phase_number: '03' } })),
 ]);
 
+// ─── rows 3-7: what the migration changes ──────────────────────────────────
+
+// These cases fail until the families read their flags from the registry.
+const refusedAs = (message) => ({ exit: 1, reason: 'usage', message, after: UNTOUCHED });
+const unknownFlag = refusedAs('unknown flag "--zz"');
+const strayWord = refusedAs('unexpected positional argument "zzword"');
+
+suite('#6088 an undeclared flag in an owned word slot', [
+  ['init', 'phase-op', '--zz'],
+  ['init', 'todos', '--zz'],
+  ['verify', 'references', '--zz'],
+  ['roadmap', 'get-phase', '--zz'],
+  ['state', 'get', '--zz'],
+].map((argv) => lock(argv.join(' '), argv, unknownFlag)));
+
+suite('#6088 a stray word past the owned ones', [
+  ['roadmap', 'analyze', 'zzword'],
+  ['validate', 'agents', 'zzword'],
+  ['state', 'load', 'zzword'],
+  ['init', 'resume', 'zzword'],
+].map((argv) => lock(argv.join(' '), argv, strayWord)));
+
+suite('#6088 a writing verb refuses ignored input and writes nothing', [
+  lock('phase insert with a bare --json', ['phase', 'insert', '3', 'text', '--json'], refusedAs('phase insert does not support --json')),
+  lock('phase add-batch with --zz', ['phase', 'add-batch', 'one', '--zz'], refusedAs('--zz')),
+  lock('phase add-batch with a word beside --descriptions', ['phase', 'add-batch', '--descriptions', '["one"]', 'zzword'], refusedAs('zzword')),
+  lock('phases clear --confirm --zz', ['phases', 'clear', '--confirm', '--zz'], refusedAs('--zz')),
+]);
+
+suite('#6088 two different phases in one call', [
+  ['phase', 'complete', '3', '4'],
+  ['phase', 'complete', '3', '--phase', '4'],
+  ['state', 'complete-phase', '3', '--phase', '4'],
+].map((argv) => lock(argv.join(' '), argv, { exit: 1, reason: 'usage', after: UNTOUCHED })));
+
+suite('#6088 init execute-phase reads the phase after a flag', [['--tdd', '3'], ['--wave', '2', '3']].map((form) =>
+  lock(`init execute-phase ${form.join(' ')}`, ['init', 'execute-phase', ...form], ok({ json: { phase_number: '03', plan_count: 1 } }))));
+
 // ─── row 28: shipped call forms ────────────────────────────────────────────
 
 // One argv per verb and per flag that shipped workflows, agents, commands, docs and tests pass
