@@ -137,6 +137,14 @@ export interface EvaluationScope {
   rangeBase: string | null;
 }
 
+/**
+ * The sentence a phase-scoped gate adds to a finding made without the phase's commits (#7317): its
+ * verdict stands, but what only a commit could show was not seen.
+ */
+export function unreadCommitsNote(reason: string): string {
+  return `The phase's commits could not be read (${reason}), so evidence in them was not seen.`;
+}
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 /** Paths that are never part of a code-review or UI scope (planning artifacts, lockfiles). */
