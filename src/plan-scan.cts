@@ -326,6 +326,21 @@ function unlistablePlansAdvice(phaseDir: string): string {
     + '(removing it drops any plans it was meant to hold). Then retry.';
 }
 
+/**
+ * #7521: whether `file`, a `/`-separated path inside a phase folder at any depth, is named as a summary,
+ * for a guard that must not delete a record of finished work. `plans` are the scan's `allPlanFiles`. A
+ * name shaped like a plan (in the root and `plans/`, one the scan lists; deeper, one either plan
+ * predicate takes) is a summary only when it carries a `-SUMMARY` token in capitals or ends in one in
+ * any case, so a plan whose slug says "summary" stays a plan.
+ */
+function isNamedAsSummary(file: string, plans: ReadonlySet<string>): boolean {
+  const name = file.slice(file.lastIndexOf('/') + 1);
+  if (!/SUMMARY.*\.md$/is.test(name)) return false;
+  if (/-SUMMARY(?![A-Za-z])/.test(name) || /-summary\.md$/i.test(name)) return true;
+  const beyondScan = file.includes('/') && !/^plans\/[^/]*$/.test(file);
+  return !(plans.has(file) || (beyondScan && (isRootPlanFile(name) || isNestedPlanFile(name))));
+}
+
 // CJS callers do: const scanPhasePlans = require('./plan-scan.cjs')
 // and also destructure named exports — support both call styles.
 // Using export = with extra properties attached.
@@ -340,4 +355,5 @@ export = Object.assign(scanPhasePlans, {
   isRootSummaryFile,
   isNestedSummaryFile,
   isCanonicalPlanFile,
+  isNamedAsSummary,
 });
