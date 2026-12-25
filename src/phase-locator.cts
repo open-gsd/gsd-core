@@ -401,13 +401,13 @@ function compareArchiveVersionDesc(aName: string, bName: string): number {
 
 const FLAT_ARCHIVE_DIR_RE = /^v\d.*-phases$/;
 
-function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null): ArchiveVersionDir[] {
+function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null, scopeDir?: string): ArchiveVersionDir[] {
   const cwd = ctx.projectRoot;
-  // #3804: enumerate BOTH archive shapes under ONE scope's milestones tree.
-  // planningDir picks the scope and GSD_PROJECT applies to every choice.
-  // #7419: `wsOverride` reaches it unchanged, because it tells the two empty
-  // values apart: undefined is the environment's workstream (the #2855 scoping
-  // findPhaseInternal and getArchivedPhaseDirs rely on), null is the root.
+  // #3804: enumerate BOTH archive shapes under the CURRENT SCOPE's milestones
+  // tree (planningDir — GSD_WORKSTREAM/GSD_PROJECT-aware, exactly the
+  // #2855 scoping findPhaseInternal and getArchivedPhaseDirs rely on). A null
+  // `wsOverride` is the environment's workstream too (#5186). Only the audit
+  // walk names another folder, in `scopeDir` (#7419).
   //   flat:               <scope>/milestones/vX.Y-phases/<phase-dir>/
   //   workstream archive: <scope>/milestones/ws-<slug>-<date>/phases/<phase-dir>/
   // Pre-#3804 only the flat shape matched, so workstream-archived milestones
@@ -422,7 +422,7 @@ function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
   // enumeration (getAllArchivedPhaseDirs) calls this helper once per tree
   // (root + each workstream) rather than widening this scope — the #2855
   // no-leak contract for findPhaseInternal/getArchivedPhaseDirs is preserved.
-  const milestonesDir = path.join(planningDir(ctx, wsOverride), 'milestones');
+  const milestonesDir = path.join(scopeDir ?? planningDir(ctx, wsOverride ?? undefined), 'milestones');
   const out: ArchiveVersionDir[] = [];
   const seen = new Set<string>();
   const pushVersion = (version: string, archivePath: string, layout: ArchiveVersionDir['layout']): void => {
@@ -1275,8 +1275,13 @@ function listAllPhaseDirs(
   return { value, scope: SCOPE.COMPLETE };
 }
 
-/** The archived phase directories of ONE scope; `wsOverride` as in `planningDir` (undefined: the active workstream, null: the root). */
-function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null, everyVersion = false): ArchivedPhaseDir[] {
+/**
+ * The archived phase directories of ONE scope. An empty `wsOverride` (undefined
+ * or null) is the environment's workstream (#5186). The audit walk passes the
+ * scope's planning folder as `auditScopeDir`, which then decides the scope, the
+ * root included, and lists every version (#7419).
+ */
+function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null, auditScopeDir?: string): ArchivedPhaseDir[] {
   requireProjectContext(ctx, 'getArchivedPhaseDirs');
   const cwd = ctx.projectRoot;
   // #2855: same workstream-scoped resolution as findPhaseInternal above, via
@@ -1285,10 +1290,10 @@ function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null, e
   // archive either.
   const results: ArchivedPhaseDir[] = [];
 
-  for (const { version, archivePath, layout } of listArchiveVersionDirs(ctx, wsOverride)) {
+  for (const { version, archivePath, layout } of listArchiveVersionDirs(ctx, wsOverride, auditScopeDir)) {
     // #7253 widened the flat grammar for resolution; `phases list` keeps the numeric
     // versions it always listed, and the audit walk takes every one (#7419).
-    if (!everyVersion && layout === 'flat' && !/^v[\d.]+$/.test(version)) continue;
+    if (auditScopeDir === undefined && layout === 'flat' && !/^v[\d.]+$/.test(version)) continue;
     const dirs = readSubdirectories(archivePath, true);
 
     for (const dir of dirs) {
@@ -1333,17 +1338,20 @@ function getAllArchivedPhaseDirs(
       onUnreadable(err);
     }
   };
+  // `wsOverride` null is the root here: `planningDir` reads it so, and the two
+  // helpers below are given the folder itself.
   const collect = (labelPrefix: string, wsOverride: string | null): void => attempt(() => {
-    const milestonesDir = path.join(planningDir(ctx, wsOverride), 'milestones');
+    const scopeDir = planningDir(ctx, wsOverride);
+    const milestonesDir = path.join(scopeDir, 'milestones');
     if (!isRealFolder(ctx, milestonesDir)) return;
     // The listings below leave links out; these calls name them.
     reportLinks(ctx, milestonesDir, (name) => FLAT_ARCHIVE_DIR_RE.test(name) || /^ws-/.test(name));
-    for (const { archivePath } of listArchiveVersionDirs(ctx, wsOverride)) {
+    for (const { archivePath } of listArchiveVersionDirs(ctx, wsOverride, scopeDir)) {
       attempt(() => {
         if (isRealFolder(ctx, archivePath)) reportLinks(ctx, archivePath, () => true);
       });
     }
-    for (const archived of getArchivedPhaseDirs(ctx, wsOverride, true)) {
+    for (const archived of getArchivedPhaseDirs(ctx, wsOverride, scopeDir)) {
       // A real `ws-*` folder can still hold a linked `phases/`.
       attempt(() => {
         if (isRealFolder(ctx, path.dirname(archived.fullPath))) out.push({ ...archived, milestone: `${labelPrefix}${archived.milestone}` });
