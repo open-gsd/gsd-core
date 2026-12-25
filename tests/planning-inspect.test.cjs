@@ -247,7 +247,7 @@ function stripCwd(payload, cwd) {
 }
 
 const EXPECTED_TOP_LEVEL_KEYS = [
-  'active', 'diagnostics', 'generated_from', 'milestone', 'orphan_phase_dirs',
+  'active', 'diagnostics', 'generated_from', 'incomplete_plans', 'milestone', 'orphan_phase_dirs',
   'phases', 'progress', 'requirements', 'schema_version',
 ].sort();
 

@@ -222,7 +222,7 @@ You MUST write exactly one JSON object matching this schema — no extra fields,
 </terminal_output_schema_restatement>
 
 <step name="write_output">
-Write to exactly the `OUTPUT_FILE` path you were given. The orchestrator chose that name so parallel classifiers never collide on sibling `README.md` files; never derive, compute or alter a file name yourself.
+Write to exactly the `OUTPUT_FILE` path you were given. The orchestrator chose that name so parallel classifiers never collide on sibling `README.md` files; never derive, compute or alter a file name yourself. If OUTPUT_FILE exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 JSON schema:
 
@@ -267,7 +267,7 @@ Classified: {filename} → {TYPE} ({confidence}){, LOCKED if true}
 Do NOT:
 - Read the doc's transitive references — only classify what you were assigned
 - Invent classification types beyond the five defined
-- Output anything other than the one-line confirmation to the orchestrator
+- Output anything other than the one-line confirmation to the orchestrator (except a refused or failed Write: return its error)
 - Downgrade confidence silently — when unsure, output `UNKNOWN` with signals in `notes`
 - Classify a `Proposed` or `Draft` ADR as `locked: true` — only `Accepted` counts as locked
 - Use markdown tables or prose in your JSON output — stick to the schema

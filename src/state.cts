@@ -109,10 +109,6 @@ function phaseDisplayFor(ctx: ProjectContext, phaseNumber: string | number): str
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import scanPhasePlans = require('./plan-scan.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-import coreUtilsMod = require('./core-utils.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
 const { isPhaseComplete, VerificationStatusError } = verificationMod;
 // #4129: the single owner of "count the ROADMAP's milestone Complete rows"
@@ -1361,24 +1357,42 @@ function stateReplaceFieldWithFallback(content: string, primary: string, fallbac
  * repair values are computed from the SAME set `outstanding` was, and can
  * never disagree with a count-based decision either.
  */
-function scanOutstanding(phasesDir: string, dir: string): { dir: string; outstanding: string[]; planCount: number; summaryCount: number } | null {
+type PhaseDiskAnswer = {
+  dir: string; positions: string[]; outstanding: string[]; blocked: string[]; planCount: number; summaryCount: number;
+};
+
+/**
+ * The list a STATE.md `Plan: N of M` counts: the phase's live plans in file-name order, N being a
+ * position in it and not a number out of a file name. `firstPlanToRun` writes N from it and
+ * advance-plan reads N back.
+ */
+function positionPlans(livePlanFiles: readonly string[]): string[] {
+  return [...livePlanFiles].sort();
+}
+
+function scanOutstanding(phasesDir: string, dir: string, onUnlistable?: (dir: string) => void): PhaseDiskAnswer | null {
   const phaseDirPath = path.join(phasesDir, dir);
   const scan = scanPhasePlans(phaseDirPath);
-  if (scan.scope !== SCOPE.COMPLETE) return null;
-  // Blocked summaries (#3345) are filtered with the same shared predicate
-  // scanPhasePlans uses for its own count, so the named outstanding list can
-  // never disagree with a count-based decision.
-  const countableSummaries = scan.summaryFiles.filter(
-    (f) => !planDependencyGraphMod.isSummaryFileBlocked(path.join(phaseDirPath, f)),
+  if (scan.scope !== SCOPE.COMPLETE) {
+    onUnlistable?.(dir);
+    return null;
+  }
+  // Blocked summaries (#3345) are left out by the same rule scanPhasePlans counts
+  // with, so the named outstanding list can never disagree with a count-based decision.
+  const { completionSummaries, incompletePlans: outstanding, blockedPlans: blocked } = scanPhasePlans.planCompletion(
+    phaseDirPath, scan.planFiles, scan.summaryFiles,
   );
-  const outstanding = coreUtilsMod.findUnsummarizedPlans(scan.planFiles, countableSummaries);
-  return { dir, outstanding, planCount: scan.planFiles.length, summaryCount: countableSummaries.length };
+  return {
+    dir, positions: positionPlans(scan.planFiles), outstanding, blocked,
+    planCount: scan.planFiles.length, summaryCount: completionSummaries.length,
+  };
 }
 
 function unsummarizedPlansForPositionPhase(
   ctx: ProjectContext,
   positionPhase: string,
-): { dir: string; outstanding: string[]; planCount: number; summaryCount: number } | null {
+  onUnlistable?: (dir: string) => void,
+): PhaseDiskAnswer | null {
   const phasesDir = planningPaths(ctx).phases;
   // The current-milestone window comes first so an archived milestone's stale
   // `01-*` directory cannot shadow the live one (#3185).
@@ -1388,7 +1402,7 @@ function unsummarizedPlansForPositionPhase(
     directoryContext: phaseDirectoryOptions(ctx),
     phaseIdConvention: convention,
   });
-  return dir === null ? null : scanOutstanding(phasesDir, dir);
+  return dir === null ? null : scanOutstanding(phasesDir, dir, onUnlistable);
 }
 
 /**
@@ -1447,7 +1461,11 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   // named here so the post-lock output path can report it without re-deriving.
   // Holder (not a bare let) so TypeScript's closure-unaware narrowing cannot
   // collapse the post-lock read to `never` — the callback assigns it.
-  const outstandingRef: { value: { dir: string; outstanding: string[]; planCount: number; summaryCount: number } | null } = { value: null };
+  const outstandingRef: { value: PhaseDiskAnswer | null } = { value: null };
+  // #7392: set when the plan the position names ended with a blocked SUMMARY, so the position stays.
+  const blockedRef: { value: { dir: string; plans: string[] } | null } = { value: null };
+  // #7392: set when the phase-complete branch meets a plan directory that cannot be listed.
+  const unlistableRef: { value: string | null } = { value: null };
   // #4093: the position phase token the callback resolved (Current Position
   // `Phase:` line first, frontmatter `current_phase` as fallback), carried out
   // so the generic parse-failure decline can derive recovery facts from disk
@@ -1489,15 +1507,33 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     // concurrent callers (the disk answer is re-read under the STATE.md lock
     // each call; the counter stays display-only). `null` (disk answer
     // unavailable) fails open to the counter-derived decision, so every
-    // world this seam cannot see keeps today's behavior.
+    // world this seam cannot see keeps today's behavior. A directory that
+    // cannot be listed declines instead: it may hold open plans (#7392).
     if (
       result.data?.['advanced'] === false
       && result.data?.['reason'] === 'last_plan'
       && positionPhase !== null
     ) {
-      const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase);
+      const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase, (dir) => { unlistableRef.value = dir; });
+      if (unlistableRef.value !== null) {
+        resultData = result.data;
+        precomputedUpdated = [];
+        return content;
+      }
       if (diskAnswer !== null && diskAnswer.outstanding.length > 0) {
         outstandingRef.value = diskAnswer;
+        resultData = result.data;
+        precomputedUpdated = [];
+        return content;
+      }
+    }
+    // #7392: a plan that ran and ended `status: blocked` has no completion record, so the position does
+    // not move past it. A plan with no SUMMARY at all advances as before (wave-parallel execution).
+    if (result.data?.['advanced'] === true && positionPhase !== null) {
+      const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase);
+      const current = diskAnswer?.positions[Number(result.data['previous_plan']) - 1];
+      if (diskAnswer && current !== undefined && diskAnswer.blocked.includes(current)) {
+        blockedRef.value = { dir: diskAnswer.dir, plans: [current] };
         resultData = result.data;
         precomputedUpdated = [];
         return content;
@@ -1507,6 +1543,39 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     precomputedUpdated = result.updated;
     return result.content;
   }, ctx, { divergedFields, preWriteState });
+
+  // #7392: the folder a refusal names is the one this command read; a workstream has its own `phases/`.
+  const shownPhaseDir = (dir: string): string =>
+    path.relative(ctx.projectRoot, path.join(planningPaths(ctx).phases, dir)).split(path.sep).join('/');
+
+  const unlistableDir = unlistableRef.value;
+  if (unlistableDir !== null) {
+    declineNoOp(
+      raw,
+      'advanced',
+      'plan_scan_incomplete',
+      `state advance-plan skipped — phase-complete declined: ${scanPhasePlans.unlistablePlansAdvice(shownPhaseDir(unlistableDir))} STATE.md was left unchanged.`,
+      { advanced: false, phase_dir: unlistableDir, milestone_conflict: milestoneConflict },
+    );
+    return;
+  }
+
+  const planBlocked = blockedRef.value;
+  if (planBlocked !== null) {
+    declineNoOp(
+      raw,
+      'advanced',
+      'plan_blocked',
+      `state advance-plan skipped — the current plan ended blocked: ${planBlocked.plans.map(scanPhasePlans.printableName).join(', ')} in ${scanPhasePlans.printableName(shownPhaseDir(planBlocked.dir))} has a SUMMARY with status: blocked. STATE.md was left unchanged; run the plan again, or retire it with \`status: superseded\` frontmatter.`,
+      {
+        advanced: false,
+        phase_dir: planBlocked.dir,
+        outstanding_plans: planBlocked.plans,
+        milestone_conflict: milestoneConflict,
+      },
+    );
+    return;
+  }
 
   // #4067 decline path: plans remain unexecuted on disk. Shaped like the
   // existing `last_plan` decline (advanced:false + machine-readable reason,
@@ -1519,7 +1588,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
       raw,
       'advanced',
       'plans_outstanding',
-      `state advance-plan skipped — phase-complete declined: ${plansOutstanding.outstanding.length} plan(s) in .planning/phases/${plansOutstanding.dir} have no SUMMARY.md (${plansOutstanding.outstanding.join(', ')}). STATE.md was left unchanged; re-run once every plan has executed and written its summary.`,
+      `state advance-plan skipped — phase-complete declined: ${plansOutstanding.outstanding.length} plan(s) in ${scanPhasePlans.printableName(shownPhaseDir(plansOutstanding.dir))} have no completion record (no SUMMARY.md, or one with status: blocked) (${plansOutstanding.outstanding.map(scanPhasePlans.printableName).join(', ')}). STATE.md was left unchanged; re-run once every plan has executed and written its summary, or retire a dropped plan with \`status: superseded\` frontmatter.`,
       {
         advanced: false,
         phase_dir: plansOutstanding.dir,
@@ -7690,18 +7759,18 @@ function cmdStateJson(ctx: ProjectContext, raw: boolean): void {
 }
 
 /**
- * 1-based position of the first plan with no summary, when SOME of the phase's plans already have
- * one (a gap-closure re-entry: plans 1..17 are done and 18 and 19 are the gap plans, #4945).
- * `null` when no plan is summarized yet, when every plan is, or when the phase directory cannot be
- * found: the phase then starts at plan 1, exactly as before. Plans and summaries are paired by the
- * phase locator's own rule, so this agrees with `init` and `phase-plan-index`.
+ * 1-based position of the first incomplete plan (no SUMMARY, or a `status: blocked` one), when SOME
+ * of the phase's plans are complete (a gap-closure re-entry: plans 1..17 are done and 18 and 19 are
+ * the gap plans, #4945). `null` when no plan is complete yet, when every plan is, or when the phase
+ * directory cannot be found: the phase then starts at plan 1, exactly as before. The list is the
+ * phase locator's own, so this agrees with `init` and `phase-plan-index`.
  */
 function firstPlanToRun(ctx: ProjectContext, phaseNumber: string | number): number | null {
   const located = phaseLocatorMod.findPhaseInternal(ctx, String(phaseNumber), undefined, phaseDirectoryOptions(ctx));
   if (!located || !located.found) return null;
   const { plans, incomplete_plans: incomplete } = located;
   if (incomplete.length === 0 || incomplete.length === plans.length) return null;
-  const index = plans.indexOf(incomplete[0]);
+  const index = positionPlans(plans).indexOf(positionPlans(incomplete)[0]);
   return index === -1 ? null : index + 1;
 }
 

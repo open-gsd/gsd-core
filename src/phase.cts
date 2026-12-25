@@ -42,7 +42,6 @@ import coreUtilsMod = require('./core-utils.cjs');
 // drift and no parity test needed to police one.
 const {
   toPosixPath, generateSlugInternal, readSubdirectories, extractCanonicalPlanId,
-  findUnsummarizedPlans,
 } = coreUtilsMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
@@ -176,7 +175,7 @@ import verifyMod = require('./verify.cjs');
 const { readVerificationStatus, VERIFICATION_STATUS, findVerificationStatusError } = verificationMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-dependency-graph.cjs is an export= CommonJS module
 import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
-const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted, isSummaryFileBlocked } = planDependencyGraphMod;
+const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted } = planDependencyGraphMod;
 
 // #612: `resolvePhaseIdConvention` selects the write-time milestone-scope
 // guard's terminator vocabulary (see assertDescriptionPreservesMilestoneScope).
@@ -235,7 +234,7 @@ function describeNonCanonicalPlans(dirFiles: string[], matchedFiles: string[]): 
   return (
     `Found ${offenders.length} plan-shaped file(s) in this phase that don't match the canonical ` +
     `naming convention "{padded_phase}-{NN}-PLAN.md" (or bare "PLAN.md") and were skipped: ` +
-    offenders.map((f) => `"${f}"`).join(', ') +
+    offenders.map((f) => `"${planScanMod.printableName(f)}"`).join(', ') +
     `. Rename to the canonical form (e.g. "01-01-PLAN.md") so the executor can detect them. ` +
     `See agents/gsd-planner.md write_phase_prompt step for the full contract.`
   );
@@ -1117,7 +1116,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     output(
       {
         phase: normalized,
-        error: `Phase ${normalized} is ambiguous: ${ambiguousMatches.length} directories match (${ambiguousMatches.map((m) => `"${m}"`).join(', ')}).`,
+        error: `Phase ${normalized} is ambiguous: ${ambiguousMatches.length} directories match (${ambiguousMatches.map((m) => `"${planScanMod.printableName(m)}"`).join(', ')}).`,
         ambiguous_matches: ambiguousMatches,
         plans: [], waves: {}, incomplete: [], runnable: [], ready_plans: [], has_checkpoints: false,
       },
@@ -1173,19 +1172,22 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   // extractCanonicalPlanId, which only ever handled the root-canonical
   // `-PLAN.md`/`-SUMMARY.md` naming form.
   //
-  // #3345: the summary list is filtered through the SAME shared predicate
-  // scanPhasePlans filters its countable set with
-  // (plan-dependency-graph.cjs's isSummaryFileBlocked), so a SUMMARY declaring
+  // #3345/#7392: planCompletion owns the rule, so a SUMMARY declaring
   // `status: blocked` reads as NO completion record here — has_summary false,
   // the plan lands in `incomplete` — exactly matching the count side. Fail-open
   // on a SUMMARY with no status key / unreadable file (filename fallback);
   // `status: halted` stays summarized (#2830 designed stop). summaryFileByPlanId
   // below still indexes EVERY summary on disk because the halted lookup is a
   // file resolution for reading status, not a completion pairing.
-  const countableSummaryFiles = summaryFiles.filter(
-    (f) => !isSummaryFileBlocked(path.join(phaseDir, f)),
-  );
-  const unsummarizedPlanFiles = new Set(findUnsummarizedPlans(planFiles, countableSummaryFiles));
+  //
+  // Paired over every live plan, the set `phase complete` gates on, so `completion` also sees a loosely
+  // named plan (a bare `PLAN.md` beside no canonical one) that this index does not schedule.
+  const { incompletePlans } = planScanMod.planCompletion(phaseDir, phaseScan.planFiles, summaryFiles);
+  const unsummarizedPlanFiles = new Set(incompletePlans);
+  // Left out when the nested `plans/` directory cannot be listed: the plan set is not known.
+  const completion = phaseScan.scope !== SCOPE.COMPLETE
+    ? undefined
+    : phaseScan.planFiles.length === 0 ? 'no_plans' : incompletePlans.length > 0 ? 'incomplete' : 'complete';
   // #2830: reverse lookup from a completed plan's id (exact or canonical) to
   // the actual summary filename, so a plan's own SUMMARY frontmatter can be
   // read for its `status`. Shared builder (also used by phase-locator.cts's
@@ -1246,7 +1248,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     const existing = seenLower.get(lower);
     if (existing !== undefined) {
       error(
-        `depends_on index collision in phase ${normalized}: plan IDs '${existing}' and '${p.id}' are identical when case-folded. Rename one file to avoid ambiguous dependency resolution.`,
+        `depends_on index collision in phase ${normalized}: plan IDs '${planScanMod.printableName(existing)}' and '${planScanMod.printableName(p.id)}' are identical when case-folded. Rename one file to avoid ambiguous dependency resolution.`,
       );
       return;
     }
@@ -1268,12 +1270,17 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
 
   const { level, visited, order, unresolved } = computeDependencyLevels(rawPlans, planMap, canonicalToId, shortFormToId);
 
+  // #7392: with no live plan open the order of the plans no longer matters, so a cycle in a finished
+  // phase is reported as a warning. `phase complete` accepts such a phase, and `next` passes it.
+  let cycleWarning: string | null = null;
   if (visited < rawPlans.length) {
     const cycleNodes = rawPlans.filter((p) => !level.has(p.id)).map((p) => p.id);
-    error(
-      `depends_on cycle detected in phase ${normalized} — cycle involves: ${cycleNodes.join(', ')}`,
-    );
-    return;
+    const cycle = `depends_on cycle detected in phase ${normalized} — cycle involves: ${cycleNodes.map(planScanMod.printableName).join(', ')}`;
+    if (completion !== 'complete') {
+      error(cycle);
+      return;
+    }
+    cycleWarning = cycle;
   }
 
   // #2830: single shared halt-propagation pass, reusing the SAME id
@@ -1328,7 +1335,8 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     if (!rawPlan.autonomous) {
       hasCheckpoints = true;
     }
-    const blockedByIds = blockedBy.get(rawPlan.id) ?? [];
+    // #7392: a cycle reported as a warning halts nothing, so it blocks no plan.
+    const blockedByIds = cycleWarning === null ? blockedBy.get(rawPlan.id) ?? [] : [];
     // #4628: readiness fails closed — every resolved dependency must have
     // completion evidence (has_summary), and a depends_on edge that never
     // resolved (#3427 — a dropped edge) carries no evidence to check. A
@@ -1435,8 +1443,10 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     runnable,
     ready_plans: readyPlans,
     has_checkpoints: hasCheckpoints,
+    ...(completion === undefined ? {} : { completion, open_plans: incompletePlans.map(planScanMod.printableName) }),
   };
-  if (planNamingWarning) result['warning'] = planNamingWarning;
+  const warning = [planNamingWarning, cycleWarning].filter(Boolean).join(' ');
+  if (warning) result['warning'] = warning;
   if (warnings.length > 0) result['warnings'] = warnings;
 
   output(result, raw);
@@ -7140,9 +7150,6 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   const planCount: number = phaseInfo['plans']
     ? (phaseInfo['plans'] as string[]).length
     : 0;
-  const summaryCount: number = phaseInfo['summaries']
-    ? (phaseInfo['summaries'] as string[]).length
-    : 0;
   let requirementsUpdated = false;
   // #3685: mirror requirementsUpdated's diff-tracking contract at the
   // writes.push({filePath, before, after}) sites below, rather than
@@ -7204,8 +7211,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   // silently dropped — had no completion record (a confirmed production incident
   // closed a phase with 6/30 plans unexecuted, including its entire final UI
   // scope, with every tool-reported signal green). Now refuse completion when any
-  // plan lacks a matching *-SUMMARY.md, UNLESS that plan is explicitly retired
-  // via machine-readable `status: superseded` frontmatter (the #2349 marker).
+  // plan lacks a completion record (no *-SUMMARY.md, or one with `status: blocked`,
+  // #7392), UNLESS that plan is explicitly retired via machine-readable `status: superseded` frontmatter (the #2349 marker).
   //
   // scanPhasePlans is the superseded-AWARE counter (it drops status: superseded
   // plans from planFiles before returning), so a deliberately-retired plan never
@@ -7213,11 +7220,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   // Goodhart hole (delete a SUMMARY to raise the %) without regressing the
   // legitimate lock/recovery pattern (retire a plan instead of executing it).
   // This is evaluated BEFORE the verification-gate transaction below so a
-  // plan-coverage refusal fails fast without mutating ROADMAP/STATE. The count
-  // path (cmdPhaseComplete's own planCount/summaryCount above) is NOT superseded-
-  // aware (it comes from findPhaseInternal/phase-locator.cts); that is fine for
-  // DISPLAY (the X/Y cell) but must not be the gate — the gate needs the
-  // superseded-adjusted set so retired plans don't re-block the very phases the
+  // plan-coverage refusal fails fast without mutating ROADMAP/STATE. The gate reads
+  // the superseded-adjusted set, so a retired plan does not block the phase the
   // marker exists to unblock. Matches roadmap.cts's already-correct-but-unenforced
   // `summaryCount >= planCount` predicate, now enforced at the completion seam.
   const coverageScan = scanPhasePlans(phaseFullDir);
@@ -7237,22 +7241,34 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     fs.readdirSync(phaseFullDir);
   } catch (readErr) {
     error(
-      `Phase ${phaseNum} cannot be completed: its plan directory is unreadable (${phaseInfo['directory'] as string}: ${(readErr as NodeJS.ErrnoException).code || (readErr as Error).message}), so plan coverage cannot be verified. Restore read access and retry — a coverage gate that passes when it cannot read the plans is no gate at all (#2648).`,
+      `Phase ${phaseNum} cannot be completed: its plan directory is unreadable (${planScanMod.printableName(phaseInfo['directory'] as string)}: ${(readErr as NodeJS.ErrnoException).code || (readErr as Error).message}), so plan coverage cannot be verified. Restore read access and retry — a coverage gate that passes when it cannot read the plans is no gate at all (#2648).`,
       ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
     );
   }
-  const unsummarizedPlans = findUnsummarizedPlans(
+  // #7392: the root listed, but the scan could not list the nested `plans/`: the plan set is not known.
+  if (coverageScan.scope !== SCOPE.COMPLETE) {
+    error(
+      `Phase ${phaseNum} cannot be completed, plan coverage cannot be verified. ${planScanMod.unlistablePlansAdvice(phaseInfo['directory'] as string)} A coverage gate that passes when it cannot read the plans is no gate at all (#2648).`,
+      ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
+    );
+  }
+  const { incompletePlans: unsummarizedPlans, blockedPlans } = planScanMod.planCompletion(
+    phaseFullDir,
     coverageScan.planFiles,
     coverageScan.summaryFiles,
   );
   if (unsummarizedPlans.length > 0) {
-    // Sanitize plan filenames before interpolation: they come raw from
-    // readdirSync and could carry C0 control chars / DEL (a committable filename
-    // could spoof the terminal in plain-error mode). Strip them so the message is
-    // safe to print regardless of --json-errors. Path traversal sequences are not
-    // a code-execution vector here (printed only, never reopened from the message).
-    const sanitize = (name: string): string => name.replace(/[\u0000-\u001f\u007f]/g, '?');
-    const listed = unsummarizedPlans.slice(0, 20).map(sanitize).join(', ');
+    // Plan filenames are printed through `printableName`, so the message is safe
+    // regardless of --json-errors. Path traversal sequences are not a
+    // code-execution vector here (printed only, never reopened from the message).
+    const blocked = new Set(blockedPlans);
+    const listed = unsummarizedPlans
+      .slice(0, 20)
+      .map((plan) => `${planScanMod.printableName(plan)}${blocked.has(plan) ? ' (status: blocked)' : ''}`)
+      .join(', ');
+    const rerunNote = blocked.size > 0
+      ? ' Run a blocked plan again.'
+      : '';
     const more = unsummarizedPlans.length > 20 ? ` (and ${unsummarizedPlans.length - 20} more)` : '';
     // Audit surface (#2648 review M1): name how many plans were excluded as
     // superseded so a reviewer can see WHICH work was declared retired, not just
@@ -7266,13 +7282,17 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
       ? ` ${supersededCount} plan(s) excluded as status: superseded (retired).`
       : '';
     error(
-      `Phase ${phaseNum} cannot be completed: ${unsummarizedPlans.length} plan(s) have no completion record (*-SUMMARY.md): ${listed}${more}.` +
+      `Phase ${phaseNum} cannot be completed: ${unsummarizedPlans.length} plan(s) have no completion record (no *-SUMMARY.md, or one with \`status: blocked\`): ${listed}${more}.` +
         supersededNote +
+        rerunNote +
         ` Execute the plans and write their summaries, or retire a plan with machine-readable \`status: superseded\` frontmatter (#2349) if it was deliberately dropped — a retired plan is excluded from this gate. ` +
         `Completing a phase with unexecuted plans is what lost an entire promised deliverable silently (#2648).`,
       ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
     );
   }
+  // #7392: `N/M plans complete` counts the live plans that have a completion record, not SUMMARY files (a
+  // retired plan's SUMMARY stays on disk). The gate above leaves no live plan without one.
+  const summaryCount: number = planCount - unsummarizedPlans.length;
 
   try {
     const phaseFiles = fs.readdirSync(phaseFullDir);

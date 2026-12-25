@@ -140,6 +140,9 @@ node gsd-tools.cjs state advance-plan
 # to pure narrative prose), declines with reason "plan_position_unreadable" plus
 # the disk-derived counts and the exact labeled lines to re-insert; STATE.md is
 # left byte-identical.
+# It does not move past the plan the position names when that plan's SUMMARY says
+# `status: blocked`: `advanced: false`, reason "plan_blocked", exit 0, STATE.md
+# unchanged. Run the plan again, or retire it with `status: superseded`.
 
 # Record execution metrics
 node gsd-tools.cjs state record-metric --phase N --plan M --duration Xmin [--tasks N] [--files N]
@@ -358,6 +361,10 @@ node gsd-tools.cjs phase remove <phase> [--force]
 # The readers count those, and also read a leading number: `3) C`, `3-setup` and `3-01. C` are phase `3`.
 # A digit-led custom id such as `2FA` is read as itself when `phase_naming` is `custom` or a `Phase 2FA` heading declares it.
 # `phase complete` adds no second row beside a row the readers count. It reports that row instead.
+#
+# Plan coverage. The command refuses, and writes nothing, while a plan has no completion record: no SUMMARY, or one
+# with `status: blocked` (a `halted` SUMMARY is a record). Run the plan again, or retire it with `status: superseded`
+# in its PLAN frontmatter.
 node gsd-tools.cjs phase complete <phase>
 
 # Evaluate HUMAN-UAT results for a phase (markdown-aware; ignores false-positive contexts)
@@ -520,7 +527,7 @@ tokens after the phase are ignored, with or without the flag, as before.
 | Field | Set | Answers |
 |---|---|---|
 | `plan_count` | live — `status: superseded` plans excluded | "how much outstanding work is left in this phase?" (same set as `plans[]`) |
-| `summary_count` | live | same, for `summaries[]` |
+| `summary_count` | SUMMARY files on disk | "how many SUMMARY files are in this phase?" (same set as `summaries[]`) |
 | `plan_count_all` | physical — every canonically-named plan file on disk, superseded included | "what has the planner actually written to disk?" |
 
 Naming mirrors `roadmap analyze`'s existing `plan_count`/`summary_count`, and the
@@ -534,6 +541,37 @@ untouched.
 
 When the phase can't be resolved, all three fields are `null`, not `0` — a
 fabricated `0` would read identically to a genuinely empty phase.
+
+`summaries[]` and `summary_count` are files on disk, not completion records: a
+`status: blocked` SUMMARY is listed, and so may one left by a retired plan. To ask
+whether a phase's plans are done, read `phase-plan-index`'s `completion`.
+
+### `phase-plan-index`: `completion` and `open_plans`
+
+`completion` is what `phase complete` would say about the phase's plans, taken from
+the same plan set (every live plan, including names this index does not schedule,
+such as a bare `PLAN.md` beside none that are canonical):
+
+| `completion` | Meaning |
+|--------------|---------|
+| `complete` | every live plan has a completion record (a SUMMARY that is not `status: blocked`) |
+| `incomplete` | at least one has none; `open_plans` lists their file names |
+| `no_plans` | the phase has no live plan: none at all, or all `status: superseded` |
+
+Both fields are absent from an `error` payload, and when the nested `plans/`
+directory cannot be listed. Read an absent or other value as unknown. `incomplete`
+(plan ids, scheduled plans only) keeps its meaning. A `depends_on` cycle is an
+error while a plan is open; in a phase that is `complete` it is reported in
+`warning`, every `blocked_by` is `[]` and the command exits 0.
+
+A nested `plans/` directory that cannot be listed (a `plans` link that leads
+nowhere included) records no completion: `phase complete` refuses, and
+`roadmap update-plan-progress`, `state advance-plan` on the last plan and
+`requirements ready-ids` leave everything as it was, with the reason
+`plan_scan_incomplete`, and say how to repair the folder: restore read access, or
+repair or remove a `plans` that is a broken link or not a directory (removing it
+drops any plans it was meant to hold). `roadmap update-plan-progress` exits `69`
+for it; `state advance-plan` and `requirements ready-ids` exit `0`.
 
 ### Phase SUMMARY artifact check
 
@@ -758,6 +796,11 @@ convention), and no checklist bullet this command can update
 (the checklist-only form) — the command declines with `updated: false` and a
 `missing_phase_details` reason instead of claiming success, and leaves
 `ROADMAP.md` byte-identical.
+
+When the phase's plan directory cannot be listed, `update-plan-progress` could not
+look: it exits `69` (`UNAVAILABLE`, [exit statuses](#gate-verb-exit-statuses-5170))
+with `updated: false` and `reason: "plan_scan_incomplete"` on stdout, and writes
+nothing. A caller that stops on a failed query stops here too.
 
 ### Checkbox conflicts (`roadmap analyze`)
 
@@ -1334,7 +1377,8 @@ node gsd-tools.cjs verify-summary <path> [--check-count N]
 # Check PLAN.md structure + tasks
 node gsd-tools.cjs verify plan-structure <file>
 
-# Check all plans have summaries
+# Check every plan has a completion record: no SUMMARY, or one with `status: blocked`, reads incomplete.
+# `incomplete_plans` names both; `summary_count` counts SUMMARY files, blocked ones included.
 node gsd-tools.cjs verify phase-completeness <phase>
 
 # Check @-refs + paths resolve
@@ -1384,6 +1428,8 @@ The exit status of a gate verb is a function of its verdict (`gateExitOutcome`, 
 |---|---|---|---|
 | Status | `phase uat-passed`, `verify artifacts`, `verify plan-structure`, `verify phase-completeness`, `verify references`, `verify commits`, `verify key-links` | stdout JSON and `$?` (`valid` / `complete` / `all_valid` / `all_passed` / `all_verified` / `passed`) | `1` negative verdict, `66` empty scope, `69` could not look |
 | Payload | every `check <verb>`, `verify schema-drift`, `verify codebase-drift`, `verify context-drift`, `check prohibition-enforcement` | stdout JSON, `.block` | only `69` (or an `error()`): the gate dispatch routes a non-zero status by `onError`, so a blocking verdict stays `0` |
+
+One verb outside the gate set uses the same status: `roadmap update-plan-progress` exits `69` when the phase's plan directory cannot be listed (`reason: "plan_scan_incomplete"` on stdout, nothing written).
 
 `phase uat-passed` exits `0` when `passed` is `true` and `1` when it is `false` with the JSON on stdout; a phase it cannot read is `error()` (exit `1`, stdout empty), so the two are told apart by whether stdout is empty. `verify commits` outside a git work tree answers `{"error":"Not a git repository"}` with `69`. `verify schema-drift` reads `files_modified` through the Frontmatter Module, so a YAML block sequence and CRLF line endings yield their files (#4562). `verify plan-structure` flags a `! grep -q 'LIT' f` negative gate whose literal also appears in the same task `<action>`, as it does for the positive form (#4541). To handle every status from a script see [Handle gate verb exit statuses](how-to/handle-gate-verb-exit-statuses.md).
 
@@ -1549,6 +1595,7 @@ signal absence, because omission is itself something callers come to depend on.
 | `active` | `phase`, `plan`, and `status` — three distinct STATE.md facts, each scoped separately |
 | `phases[]` | Per phase: completion, verification (`status`, `next_action`, and the additive `route` — see [`verification status`](#verification-status-the-verification-verdict-5118)), roadmap acceptance, UAT, `plan_count`, `summary_count`, the additive `halted_count`, plan and task rows |
 | `orphan_phase_dirs[]` | Directories under `phases/` that the current milestone window does not declare |
+| `incomplete_plans` | Plans with no completion record (no SUMMARY, or one with `status: blocked`; superseded plans left out; a `halted` SUMMARY counts as a record) over every directory under `phases/`, not only this milestone's: `files` (absolute PLAN paths), `unread_dirs` (linked or unreadable directories, not checked), and `report`, the same as `Incomplete: <path>` / `Not checked: <path>` lines |
 | `requirements[]` | Requirement rows with mapped-phase traceability |
 | `progress` | `accepted_phases`, `completed_plans` and the additive `halted_plans`, as independent fractions |
 | `diagnostics[]` | Coded reasons for every non-answer above |
@@ -1643,7 +1690,8 @@ give different answers:
 - **A PLAN with lone-CR (`\r`) line endings.** `planning inspect` normalizes
   line endings before it reads a document (#3707); `phase-plan-index` does not,
   so the two can read a different `depends_on` from the same file.
-- **A `depends_on` cycle.** `phase-plan-index` refuses the phase. `planning
+- **A `depends_on` cycle.** `phase-plan-index` refuses the phase while a plan is
+  open. `planning
   inspect` still answers: a non-halted plan in or behind the cycle gets a
   non-empty `blocked_by` naming its own direct `depends_on` plans among the
   phase's live, canonically named plans, sorted, completed ones included (a
