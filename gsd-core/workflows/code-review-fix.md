@@ -283,9 +283,8 @@ Only runs if AUTO_MODE is true. If AUTO_MODE is false, skip this step entirely.
 First read and execute `gsd-core/workflows/code-review/steps/reviewer-rules.md`: it sets
 `REVIEWER_CONTRIBUTIONS`, which every re-review prompt below ends with when it is not empty (#6915).
 
-The loop is not one shell command: it stops with exit code 70 at each `echo "DISPATCH …"` line.
-Make that `Agent()` call (under the fence), then run the lines after the stop, keeping the `if`,
-`while` and `break` conditions.
+The loop is not one shell command: it exits 70 at each `DISPATCH` line. Make that `Agent()` call
+(under the fence), then run the lines after it, keeping the `if`, `while` and `break` conditions.
 
 ORCHESTRATOR RULE — CODEX RUNTIME: after either `Agent()` call, stop working on this task until the
 subagent returns its result: read no more files, edit no code, run no related tests.
@@ -320,6 +319,7 @@ if [ "$AUTO_MODE" = "true" ]; then
     echo "No findings in fix scope (${FIX_SCOPE}) — skipping the re-review loop. Out-of-scope findings remain in ${REVIEW_PATH}."
   fi
 
+  # shellcheck disable=SC2317 # DISPATCH exits on purpose
   while [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -lt $MAX_ITERATIONS ]; do
     ITERATION=$((ITERATION + 1))
     
@@ -329,7 +329,6 @@ if [ "$AUTO_MODE" = "true" ]; then
     echo "═══════════════════════════════════════════════════════"
     echo ""
     
-    # Re-review using same depth and file scope as original review
     echo "Re-reviewing phase ${PHASE_ARG} at ${REVIEW_DEPTH} depth..."
     
     # Backup previous REVIEW.md and REVIEW-FIX.md before overwriting
@@ -361,7 +360,7 @@ if [ "$AUTO_MODE" = "true" ]; then
     printf '%s' "$LANE_EVIDENCE"
     EXTERNAL_EVIDENCE_BLOCK=""
     [ -n "$LANE_EVIDENCE" ] && EXTERNAL_EVIDENCE_BLOCK="$LANE_EVIDENCE"$'\n\n'
-    echo "DISPATCH gsd-code-reviewer: make that Agent() call, then run the lines below this one." >&2; exit 70
+    echo "DISPATCH gsd-code-reviewer" >&2; exit 70
     
     # Check new REVIEW.md status
     NEW_STATUS=$(REVIEW_PATH="${REVIEW_PATH}" node -e "
@@ -389,7 +388,7 @@ if [ "$AUTO_MODE" = "true" ]; then
     CARRIED_PATH=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format carried --carried-out "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md") || { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
     echo "carried_findings_path: ${CARRIED_PATH:-none}"
     # {CARRIED_PATH}: as in spawn_fixer (none: drop both lines)
-    echo "DISPATCH gsd-code-fixer: make that Agent() call, then run the lines below this one." >&2; exit 70
+    echo "DISPATCH gsd-code-fixer" >&2; exit 70
     [ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
     
     # Check if fixer succeeded

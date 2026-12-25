@@ -243,7 +243,7 @@ const DOCS_GUARD_EXEMPT_DOCS_PATHS = {
   'security-prompt-injection.security.test.cjs': ['docs/notes.md'],
   // #7473: fixture file names in a scratch tree; no shipped docs file is read.
   'shipped-find-replacements.test.cjs': [
-    'docs/PRD-a.md', 'docs/adr/0001-x.md', 'docs/guide.md', 'docs/prd/p.md', 'docs/private',
+    'docs/PRD-a.md', 'docs/adr/0001-x.md', 'docs/adr/a.md', 'docs/guide.md', 'docs/prd/p.md', 'docs/private',
     'docs/private/ADR-2.md', 'docs/rfc/r', 'docs/spec/s.md',
   ],
   'shipped-reference-cites.test.cjs': [],

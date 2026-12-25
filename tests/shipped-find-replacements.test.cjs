@@ -109,7 +109,7 @@ const ROWS = [
     old: 'find src -name "*.css" -o -name "*.scss" 2>/dev/null | head -10',
   },
   {
-    id: 'probes', files: ['agents/gsd-verifier.md'], from: '# Conventional project probes', to: '| sort',
+    id: 'probes', files: ['agents/gsd-verifier.md'], from: '# Project probes', to: '| sort',
     old: "find scripts -path '*/tests/probe-*.sh' -type f 2>/dev/null | sort",
   },
   phaseRow('smart-discuss-context', ['gsd-core/references/autonomous-smart-discuss.md'], `find ${PHASES} -name "*-CONTEXT.md" 2>/dev/null`, { fence: '-CONTEXT.md' }),
@@ -371,7 +371,7 @@ describe('#7473: shipped snippets list, without find, what their find call liste
     test(`${shell}: an ignored probe is listed`, (t) => {
       const dir = repoTree(t, ['scripts/local/tests/probe-x.sh', 'scripts/node_modules/dep/tests/probe-y.sh']);
       fs.writeFileSync(path.join(dir, '.gitignore'), 'scripts/local/\n');
-      const body = snippet('agents/gsd-verifier.md', { from: '# Conventional project probes', to: '| sort' });
+      const body = snippet('agents/gsd-verifier.md', { from: '# Project probes', to: '| sort' });
       assert.deepEqual(runAll(shell, dir, [['probes', body]], true).out.get('probes'), ['scripts/local/tests/probe-x.sh']);
     });
 
