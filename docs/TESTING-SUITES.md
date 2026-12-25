@@ -287,6 +287,9 @@ Missing evidence fails the run, as a violation does:
 Limits:
 
 - It sees only code paths the suite executes.
+- A record that cannot be written is reported through `<ledger>.lost`, which the
+  process creates at the loss or, failing that, when it exits. A process that
+  cannot create it until it ends, or is killed first, is not reported.
 - What it records: a call to one of the wrapped `fs` functions, made in a
   process where the check installed, at the outermost wrapped call, whose
   destination argument is a string, a Buffer or a `URL` instance with the

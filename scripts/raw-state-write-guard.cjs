@@ -334,9 +334,22 @@ function install(ledger) {
   let ledgerWarned = false;
 
   // A lost record leaves `<ledger>.lost`, which fails the run; never thrown into the code under
-  // observation, and said once.
+  // observation, and said once. Creating it needs a descriptor, as the ledger does, so a process at
+  // its descriptor limit tries once more when it exits (#5120).
+  const mark = () => {
+    try {
+      closeSync(openSync(`${ledger}.lost`, 'a'));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let markAtExit = false;
   const lose = (what, err) => {
-    try { closeSync(openSync(`${ledger}.lost`, 'a')); } catch { /* an unreadable ledger fails the run too */ }
+    if (!mark() && !markAtExit) {
+      markAtExit = true;
+      process.once('exit', mark);
+    }
     if (ledgerWarned) return;
     ledgerWarned = true;
     try { process.stderr.write(`raw-state-write-guard: could not record ${what} (${err && err.message}); the run's check is incomplete\n`); } catch { /* nothing left to do */ }
