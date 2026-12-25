@@ -300,12 +300,14 @@ function isAuditItemAcknowledged(
 }
 
 /**
- * A frontmatter `status:` as text. A bare `status:` line parses to `{}`, not a
- * string; reading one as a string threw, which reduced a whole scan category to
- * one `scan_error`. A non-string or empty status gives `fallback`.
+ * A frontmatter field as text. A bare line parses to `{}`, not a string. Reading
+ * one as a string threw, which reduced a whole scan category to one `scan_error`;
+ * a map with its own `toString` key threw where the report printed it. A
+ * non-string or empty value gives `fallback`.
  */
-function statusText(fm: Record<string, unknown>, fallback: string): string {
-  return typeof fm.status === 'string' && fm.status ? fm.status : fallback;
+function fmText(fm: Record<string, unknown>, field: string, fallback: string): string {
+  const value = fm[field];
+  return typeof value === 'string' && value ? value : fallback;
 }
 
 /**
@@ -317,7 +319,7 @@ function statusText(fm: Record<string, unknown>, fallback: string): string {
  * instead of a second hand-derivation that could silently drift from it.
  */
 function deriveThreadStatus(fm: Record<string, unknown>, content: string): string {
-  let status = statusText(fm, '').toLowerCase().trim();
+  let status = fmText(fm, 'status', '').toLowerCase().trim();
   if (!status) {
     const bodyStatusMatch = content.match(/##\s*Status:\s*(OPEN|IN PROGRESS|IN_PROGRESS)/i);
     if (bodyStatusMatch) {
@@ -333,7 +335,7 @@ function deriveThreadStatus(fm: Record<string, unknown>, content: string): strin
  */
 function deriveSeedStatus(fm: Record<string, unknown>): string {
   // #4647: a non-string status is a missing status, read as `dormant` like `cmdListSeeds` reads it.
-  return (statusText(fm, '').trim() || 'dormant').toLowerCase();
+  return (fmText(fm, 'status', '').trim() || 'dormant').toLowerCase();
 }
 
 /**
@@ -505,7 +507,7 @@ function scanDebugSessions(debugPath: string): ScanOutcome<DebugSessionItem> {
     const content = normalizeLineEndings(rawContent);
 
     const fm = extractFrontmatter(content, safeFilePath);
-    const status = statusText(fm, 'unknown').toLowerCase();
+    const status = fmText(fm, 'status', 'unknown').toLowerCase();
     if (status === 'resolved' || status === 'complete') continue;
 
     if (isAuditItemAcknowledged(fm, { snapshotKey: 'status', currentValue: status })) {
@@ -653,7 +655,7 @@ function scanQuickTasks(planDir: string): ScanOutcome<QuickTaskItem> {
       } else {
         const content = normalizeLineEndings(rawContent);
         fm = extractFrontmatter(content, safeSum);
-        status = statusText(fm, 'unknown').toLowerCase();
+        status = fmText(fm, 'status', 'unknown').toLowerCase();
       }
     }
 
@@ -748,7 +750,7 @@ function scanThreads(planDir: string): ScanOutcome<ThreadItem> {
     }
 
     // Extract title from # Thread: heading or frontmatter title
-    let title = sanitizeForDisplay(fm.title || '');
+    let title = sanitizeForDisplay(fmText(fm, 'title', ''));
     if (!title) {
       const headingMatch = content.match(/^#\s*Thread:\s*(.+)$/m);
       if (headingMatch) {
@@ -852,8 +854,8 @@ function scanTodos(todosBase: string): ScanOutcome<TodoItem> {
 
     results.push({
       filename: sanitizeLabel(entry.name),
-      priority: sanitizeForDisplay(fm.priority || ''),
-      area: sanitizeForDisplay(fm.area || ''),
+      priority: sanitizeForDisplay(fmText(fm, 'priority', '')),
+      area: sanitizeForDisplay(fmText(fm, 'area', '')),
       summary,
     });
   }
@@ -1109,8 +1111,8 @@ function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapIt
       const content = normalizeLineEndings(rawContent);
 
       const fm = extractFrontmatter(content, safeFilePath);
-      const status = statusText(fm, 'unknown').toLowerCase();
-      const result = ((fm.result as string) || '').toLowerCase();
+      const status = fmText(fm, 'status', 'unknown').toLowerCase();
+      const result = fmText(fm, 'result', '').toLowerCase();
 
       // Also accept `result: all_pass` as a fallback when status is absent
       // — covers UATs that omit `status:`.
@@ -1812,7 +1814,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       // pending scenarios added under the same status — snapshot the
       // composite `deriveUatGapSnapshotValue` instead (see its doc comment).
       snapshotKey = 'gap_snapshot';
-      currentValue = deriveUatGapSnapshotValue(statusText(fm, 'unknown').toLowerCase(), normalizedContent);
+      currentValue = deriveUatGapSnapshotValue(fmText(fm, 'status', 'unknown').toLowerCase(), normalizedContent);
     } else if (category === 'verification_gaps') {
       snapshotKey = 'status';
       // The scan's own reader: a status it refuses can never match a marker, so
@@ -1851,7 +1853,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     safeFilePath = requireSafePath(path.join(planDir, 'debug', `${slug as string}.md`), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
     if (!fs.existsSync(safeFilePath)) ioError(`file not found: debug/${slug as string}.md`);
     const content = fs.readFileSync(safeFilePath, 'utf-8');
-    currentValue = statusText(extractFrontmatter(content, safeFilePath), 'unknown').toLowerCase();
+    currentValue = fmText(extractFrontmatter(content, safeFilePath), 'status', 'unknown').toLowerCase();
   } else if (category === 'threads') {
     if (!slug) ioError('--slug is required for --category threads');
     safeFilePath = requireSafePath(path.join(planDir, 'threads', `${slug as string}.md`), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
@@ -1920,7 +1922,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     if (resolvedSummaryPath) {
       safeFilePath = requireSafePath(resolvedSummaryPath, planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
       const content = fs.readFileSync(safeFilePath, 'utf-8');
-      currentValue = statusText(extractFrontmatter(content, safeFilePath), 'unknown').toLowerCase();
+      currentValue = fmText(extractFrontmatter(content, safeFilePath), 'status', 'unknown').toLowerCase();
     } else {
       // No SUMMARY.md at all — the audit's own observed status is 'missing'.
       // There is nowhere to carry the marker, so create the canonical
