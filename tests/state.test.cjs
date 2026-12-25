@@ -29682,6 +29682,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
   // one and whose frontmatter has no old key: the keys a command must leave.
   // #7459: a second key the value says nothing about stays stored there too.
   const SILENT = new Set(['2', 'later', '', '1', '1 — COMPLETE', '2026-02-02', 'shipped it', '2026-01-01']);
+  // Of those, the ones that name the stored phase or date.
+  const STAYS = new Set(['1', '1 — COMPLETE', '2026-01-01']);
   // Lines without a name or a description, beside the frontmatter's own.
   const BARE = { Phase: ['1', '1 — COMPLETE'], 'Last Activity': ['2026-01-01'] };
   const befores = (field) => [FED[field][0], ...(BARE[field] ?? [])];
@@ -29713,7 +29715,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const project = project7459(t, { state });
     const result = cli7459(project, args);
     if (result.exitCode !== 0) return { refused: true, got: project.read(), want: state };
-    const dropped = SILENT.has(value) ? keys.slice(0, 1) : keys;
+    // Where the own key stays at its stored value too, neither is dropped.
+    const dropped = SILENT.has(value) ? keys.slice(0, STAYS.has(value) ? 0 : 1) : keys;
     const unkeyed = dropped.reduce((text, key) => text.replace(new RegExp(`^${key}: .*\n`, 'm'), ''), file('plain', []));
     const plain = project7459(t, { state: unkeyed });
     cli7459(plain, args);
@@ -29788,8 +29791,49 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     }
   }
 
+  // #7459: a healed own key takes the second key an ordinary change of it
+  // leaves: a phase name goes, a description stays beside a date.
+  const healed = (field, line, key, value) => (spelling) => stored(key, value)(second(field, line)(spelling));
+  for (const [name, field, make, line, want] of [
+    ['a wrong phase number', 'Phase', healed('Phase', '1', 'current_phase', '7'), '1',
+      { current_phase: '1', current_phase_name: undefined }],
+    ['a wrong date before a bare date', 'Last activity', healed('Last activity', '2026-01-01', 'last_activity', '2025-05-05'),
+      '2026-01-01', { last_activity: '2026-01-01', last_activity_desc: 'did a thing' }],
+    ['a wrong date before prose', 'Last activity', healed('Last activity', 'shipped it', 'last_activity', '2025-05-05'),
+      'shipped it', { last_activity: 'shipped it', last_activity_desc: 'did a thing' }],
+  ]) {
+    for (const spelling of Object.keys(LABELS)) {
+      for (const command of ['update', 'patch']) {
+        test(`#7459 row 9d: ${command} heals ${name} on \`${LABELS[spelling](field)}\`, and the repeat changes nothing`, (t) => {
+          const args = command === 'update' ? ['update', field, line] : ['patch', `--${field}`, line];
+          const { after, project } = run7459(t, args, { state: make(spelling) });
+          const fm = fmOf7459(after);
+          assert.deepStrictEqual(Object.fromEntries(Object.keys(want).map((k) => [k, fm[k] === undefined ? undefined : String(fm[k])])), want);
+          assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  // #7459: two lines of one patch decide each key together.
+  const paired = (spelling) => settled7459(BODY7459.flatMap((l) => (l.startsWith('Phase:')
+    ? [`${LABELS[spelling]('Phase')} 1 of 2 (One)`, `${LABELS[spelling]('Current Phase Name')} One`] : [l])));
+  for (const [value, want] of [['2', undefined], ['2 of 2 (Two)', 'Two'], ['1', 'One'], ['1 of 2 (One)', 'One']]) {
+    for (const spelling of Object.keys(LABELS)) {
+      for (const flags of [['--Phase', value, '--Current Phase Name', ''], ['--Current Phase Name', '', '--Phase', value]]) {
+        test(`#7459 row 9d: patch ${flags[0]} first, \`Phase\` \`${value}\` and an empty name on \`${LABELS[spelling]('Phase')}\` -> name ${want}, twice`, (t) => {
+          const { after, project } = run7459(t, ['patch', ...flags], { state: paired(spelling) });
+          assert.strictEqual(fmOf7459(after).current_phase_name, want);
+          assert.strictEqual(cli7459(project, ['state', 'patch', ...flags]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
   for (const [name, first, field, line, key, want] of [
-    ['complete-phase', ['complete-phase', '--phase', '1'], 'Phase', /^Phase: (.*)$/m, 'current_phase_name', 'One'],
+    ['complete-phase',['complete-phase', '--phase', '1'], 'Phase', /^Phase: (.*)$/m, 'current_phase_name', 'One'],
     ['sync', ['sync'], 'Last activity', /^Last activity: (.*)$/m, 'last_activity_desc', 'did a thing'],
   ]) {
     test(`#7459 row 9d: \`state ${name}\`, then its \`${field}\` line written again -> \`${key}\` stays, nothing changes`, (t) => {
