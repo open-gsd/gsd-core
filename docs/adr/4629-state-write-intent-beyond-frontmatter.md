@@ -413,14 +413,16 @@ from the earlier value for a milestone with an open phase.
 - **Unreadable additions.** An entry that lands inside a code fence that is never closed is refused as
   `required_assertion_missed`: no reader would see it.
 - **Entries are not fields.** The sync reads some frontmatter keys, `progress` included, from a body line wherever
-  it stands, and a field write replaces the first line it finds. When either would take a line that the write added
-  to a declared section, that label is outside the scope and the write is refused. The place of the line decides,
-  not its value: an empty value, or the same value as before, makes no difference. Excepted are a key that is
-  declared, and a session field in the session section. So an entry text with a `**Status:** Completed` line cannot
-  change the project's status, now or at the next field write. An added line that neither would take, such as one
-  below the real line in the same form, is written. A line that stood in the file before never makes a write out of
-  scope, except a code fence that is never closed, so an entry that holds one can be removed, and an entry can be added beside it. A `Progress` line that only
-  the sync redrew, in a part of the file that the operation left alone, is the sync's change.
+  it stands. Other commands read or write further labels the same way, such as `Plan` for `advance-plan`. When a
+  reader or writer would take a line that the write added to a declared section, that label is outside the scope and
+  the write is refused. The place of the line decides, not its value: an empty value, or the same value as before,
+  makes no difference. `STATE_BODY_LABELS` lists these labels; a command that takes a new label from the whole body
+  adds it there. Excepted are a key that is declared, and a session field in the session section. So an entry text
+  with a `**Status:** Completed` line cannot change the project's status, now or at the next field write. An added
+  line that no reader or writer would take, such as one below the real line in the same form, is written. A line that
+  stood in the file before never makes a write out of scope, except a code fence that is never closed. So an entry
+  that holds one can be removed, and an entry can be added beside it. A `Progress` line that only the sync redrew, in
+  a part of the file that the operation left alone, is the sync's change.
 - **Empty pointers.** A pointer line without a value names nothing, whether or not a space follows it, so trimming
   that space is not a pointer move.
 
