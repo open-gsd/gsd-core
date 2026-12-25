@@ -183,9 +183,7 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
         init.cmdInitQuickBatch(ctx, raw, {
           research: flags['research'],
           validate: flags['validate'],
-          // #6532: `--resume <batch_id>`; the parser keeps the first, so init refuses a repeat.
-          resume: flags['resume'],
-          resumeRepeated: args.filter((tok) => tok === '--resume').length > 1,
+          resume: flags['resume'], // #6532: `--resume <batch_id>`
         });
       },
       // A verb that takes no flag is still read, so a flag or stray word is refused (ADR-3473 §8.4).

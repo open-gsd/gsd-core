@@ -810,6 +810,9 @@
       "workstreamScoped": false,
       "nonEmpty": [
         "resume"
+      ],
+      "single": [
+        "resume"
       ]
     },
     {

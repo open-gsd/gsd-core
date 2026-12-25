@@ -1879,9 +1879,6 @@ function cmdInitQuickBatch(
   // flags); a new batch, or one without stored modes, uses the flags.
   const flagModes = quickBatchMod.QUICK_BATCH_MODES.filter((mode) => options[mode] === true);
   let modes = flagModes;
-  if (options['resumeRepeated'] === true) {
-    error('--resume may be given only once', ERROR_REASON.USAGE);
-  }
   if (typeof options['resume'] === 'string') {
     const resolved = quickBatchMod.resolveBatchModes(ctx, options['resume'], flagModes);
     if (resolved.ok) {
