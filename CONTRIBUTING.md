@@ -1327,6 +1327,12 @@ diffs are readable). Run it after a change to any of those, before committing:
 npm run regen:derived
 ```
 
+Adding, renaming or removing a shipped file also changes `docs/INSTALL-MANIFEST.json`
+(`npm run gen:install-manifest`, after `npm run build`; ADR-4909 D3). A conflict it reports
+(two files for one destination, or one name registered twice) is fixed in the tree, not
+regenerated away. A new agent that is not a `.compact.md` rendering is also added to
+`agents` in `.claude-plugin/plugin.json`.
+
 Optional local pre-commit hook entry (Git-native):
 
 `.githooks/pre-commit` is **committed** — you do not write it, you only point git at
