@@ -122,6 +122,34 @@ describe('#7472 createInstallPlan', () => {
     assert.deepEqual(scratch(), []);
   });
 
+  test('a throw inside artifact-kinds leaves no scratch directory', (t) => {
+    const { planSection } = load();
+    const scratch = privateTmp(t);
+    const installProfiles = require('../gsd-core/bin/lib/install-profiles.cjs');
+    // The combined family stages its command source after the scratch directory exists.
+    t.mock.method(installProfiles, 'stageSkillsForProfile', () => { throw new Error('staging failed'); });
+    const cleanupDirs = [];
+    assert.throws(() => planSection('artifact-kinds', symbolicCtx('opencode', 'global'), cleanupDirs), /staging failed/);
+    assert.deepEqual(cleanupDirs, []);
+    assert.deepEqual(scratch(), []);
+  });
+
+  test('a scratch directory that cannot be removed neither hides the planning error nor keeps the others', (t) => {
+    const { createInstallPlan } = load();
+    privateTmp(t);
+    const realRm = fs.rmSync;
+    const asked = [];
+    t.mock.method(fs, 'rmSync', (dir, options) => {
+      asked.push(dir);
+      if (asked.length === 1) throw new Error('EBUSY');
+      return realRm(dir, options);
+    });
+    const ctx = { ...symbolicCtx('kimi', 'global'), hooksHomeDir: undefined };
+    assert.throws(() => createInstallPlan(ctx), /needs hooksHomeDir/);
+    assert.ok(asked.length > 1, 'one directory only');
+    assert.deepEqual(asked.slice(1).filter((dir) => fs.existsSync(dir)), []);
+  });
+
   test('a second plan of one context names staged sources that exist', (t) => {
     const { createInstallPlan, planSection } = load();
     const scratch = privateTmp(t);

@@ -37,15 +37,18 @@ const UNPLANNED = [
   /\.tmp[-.]\d+([-.][0-9a-f]+)?$/, // temp files of atomic writes
   /[\\/]gsd-install-state\.json$/, // the installer migrations journal
   /[\\/]gsd-install-migration\.lock$/, // and its lock, removed before the install ends
+  /[\\/]gsd-migration-(journal|backups)[\\/]/, // and what they record and keep
 ];
 
 before(() => {
   throwIfFailed(runNode([BUILD_SCRIPT]),`node ${BUILD_SCRIPT}`);
 });
 
-function installRecorded(t, { runtime, scope, profile = 'full' }) {
+/** `seed(root)` puts files on the target before the install. */
+function installRecorded(t, { runtime, scope, profile = 'full', seed }) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `gsd-7472-${runtime}-`)));
   t.after(() => cleanup(root));
+  if (seed) seed(root);
   const log = path.join(root, 'writes.json');
   const { configDir } = runMinimalInstall({
     runtime,
@@ -93,6 +96,31 @@ describe('#7472 a real install against its plan', () => {
       for (const w of writes) if (!first.has(w.path)) first.set(w.path, w);
       const outside = [...first.values()].filter((w) => copyDests.has(w.path) && !w.applied).map((w) => `${w.op} ${w.path}`);
       assert.deepEqual(outside, [], 'copied outside applyPlannedFiles');
+    });
+  }
+
+  // The migration refuses to write through a linked SKILL.md, so the installer puts the
+  // legacy file back after wiping its directory (#2875).
+  for (const [runtime, home, skill] of [
+    ['claude', '.claude', 'skills/gsd-dev-preferences'],
+    ['qwen', '.qwen', 'skills/gsd-dev-preferences'],
+    ['hermes', '.hermes', 'skills/gsd/dev-preferences'],
+  ]) {
+    test(`${runtime}: the legacy file a refused migration puts back is planned`, { skip: process.platform === 'win32' && 'needs file symlinks' }, (t) => {
+      const seed = (root) => {
+        const legacy = path.join(root, home, 'commands', 'gsd', 'dev-preferences.md');
+        const link = path.join(root, home, skill, 'SKILL.md');
+        fs.mkdirSync(path.dirname(legacy), { recursive: true });
+        fs.writeFileSync(legacy, 'mine\n');
+        fs.mkdirSync(path.dirname(link), { recursive: true });
+        fs.writeFileSync(path.join(root, 'outside.md'), 'theirs\n');
+        fs.symlinkSync(path.join(root, 'outside.md'), link);
+      };
+      const { configDir, files, writes } = installRecorded(t, { runtime, scope: 'global', seed });
+      const legacy = path.join(configDir, 'commands', 'gsd', 'dev-preferences.md');
+      assert.ok(writes.some((w) => w.path === legacy), 'the restore was not recorded');
+      const planned = new Set(files.map((f) => path.resolve(f.dest)));
+      assert.deepEqual([...new Set(writes.map((w) => w.path).filter((p) => !planned.has(p)))], [], 'written but not planned');
     });
   }
 });
