@@ -63,7 +63,7 @@ const {
   resolveExecutableBinary,
 } = shellCmdProjection as {
   isManagedHookBasename: (scriptPath: string, opts?: { surface?: string }) => boolean;
-  isManagedHookCommand: (cmd: string | null | undefined, opts?: { surface?: string; includeLegacyAliases?: boolean; configDir?: string }) => boolean;
+  isManagedHookCommand: (cmd: string | null | undefined, opts?: { surface?: string; includeLegacyAliases?: boolean; configDir?: string; args?: unknown[] }) => boolean;
   projectLegacySettingsHookCommand: (opts: { runnerToken: string; scriptPath: string; scriptToken: string; runtime: string; platform: string }) => string | null;
   projectManagedHookCommand: (opts: { absoluteRunner: string; scriptPath: string; runtime: string; platform: string; hookShell?: string }) => string | null;
   projectPortableHookBaseDir: (opts: { configDir: string; homeDir: string }) => string;
@@ -3643,12 +3643,28 @@ function resolveRowCommand(row: SettingsJsonHookRow, opts: ApplySettingsJsonHook
   return row.command.build === 'sh' ? opts.localShellCmd(row.file) : opts.localCmd(row.file);
 }
 
+/**
+ * Give GSD's hook the row's matcher. #7329: a group that also holds hooks that are not GSD's keeps its matcher and
+ * them; GSD's hook moves to a group of its own. Returns whether anything changed.
+ */
+function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string | undefined): boolean {
+  const isGsd = (h: HookEntry) => isManagedHookCommand(h.command, { surface: 'settings-json', args: h.args });
+  if (entry.hooks.every(isGsd)) {
+    entry.matcher = matcher;
+    return true;
+  }
+  const mine = entry.hooks.filter((h: HookEntry) => isGsd(h) && referencesHook(h as Record<string, unknown>, stem));
+  if (mine.length === 0) return false;
+  entry.hooks = entry.hooks.filter((h: HookEntry) => !mine.includes(h));
+  entries.push({ matcher, hooks: mine });
+  return true;
+}
+
 function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], existing: any): void {
   const present = row.onPresent;
   if (!present) return;
   if (present.kind === 'repair-matcher') {
-    if (existing.matcher !== row.matcher) {
-      existing.matcher = row.matcher;
+    if (existing.matcher !== row.matcher && setGsdMatcher(entries, existing, hookStem(row.file), row.matcher)) {
       console.log(`  ${green}✓${reset} ${present.message}`);
     }
     return;
@@ -3659,16 +3675,13 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], existing
   for (const entry of entries) {
     if (!groupReferencesHook(entry, stem)) continue;
     let migrated = false;
-    if (!entry.matcher) {
-      entry.matcher = row.matcher;
-      migrated = true;
-    }
     for (const h of entry.hooks) {
       if (referencesHook(h as Record<string, unknown>, stem) && !h.timeout) {
         h.timeout = timeout;
         migrated = true;
       }
     }
+    if (!entry.matcher && setGsdMatcher(entries, entry, stem, row.matcher)) migrated = true;
     if (migrated) console.log(`  ${green}✓${reset} ${present.message}`);
   }
 }
