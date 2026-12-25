@@ -183,6 +183,7 @@ module.exports = {
   "tests/init-manager.test.cjs",
   "tests/insert-phase-init-context.test.cjs",
   "tests/insert-phase-note-literal.test.cjs",
+  "tests/install-file-plan.test.cjs",
   "tests/install-manifest-record.process.test.cjs",
   "tests/install-minimal-hooks.test.cjs",
   "tests/install-nested-layout.test.cjs",
