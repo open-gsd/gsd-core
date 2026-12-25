@@ -442,18 +442,22 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   line by line, first with the change's own result, where only the lines of its fields may differ, then with
   the text to be saved, where only the sync's own changes may be added. Anything else is out of scope (§8.3).
 - **`Progress` is best-effort.** Where phases are measured, the sync draws the measured percent over a given one. The
-  command then says so and names the measured percent. Where the reader takes another line than the writer did,
-  nothing would recount the written one, so there it is required.
+  command then says so and names the measured percent. On a line that the readers do not read, such as
+  `**Progress**: 50%`, nothing would be recounted, so there it is required.
 - **Read-then-write commands work under the lock.** `refresh-progress-line` and `clear-paused-status` test their
   conditions and count the disk on the locked text, with the scan cache cleared. They need no prior.
 - **`target: 'frontmatter'`.** The paused repair changes the `status` key while the body `Status` line stays, so an
   assertion can name the key alone. A refused or failed repair never ends the resume; it is the `reason` in its output.
 - **The subject** (§8.6) of these four writes is the stored milestone. The list of pointer targets is unchanged. A field
   write that names `Plan` declares the pointer by that, because the `Plan` line is one of the pointer's values.
-- **The reader takes `**Field**: value`.** The writer already took that label, with the colon outside the bold, so a write
-  reported success while the frontmatter kept the old value. It is read only where no other form of the field
-  stands. Refusing the write was rejected: #6922 supports such lines. When both forms stand in one section, or the
-  written line stands outside Current Position, and the two readings differ, the write is refused.
+- **A label the readers do not read.** The writer takes `**Field**: value`, with the colon outside the bold, and the
+  readers do not, so a write reported success while the frontmatter kept the old value. The readers stay as they are:
+  ADR-3180 §7.7 rejects widening `stateExtractField`, and a wider reader took the lines of archive sections. The line
+  keeps its spelling (#6922). Instead `state update` and `state patch` set the keys of the line they wrote, with the
+  value the sync derives from that line in its readable spelling. When another line gives the field's own key a
+  value, that is allowed only if the written line stands in Current Position and the other under another heading;
+  the next `state sync` then takes the other line again, as before. Otherwise the write is refused. `**Progress**:`
+  is always refused, because the sync counts and draws that field itself.
 - **Closed fences hide fields.** The frontmatter readers take no field from a line in a closed code fence, as the field
   writers already did.
 - **A placeholder is not a name.** `getMilestoneInfo` gives `name: null` for a ROADMAP heading that only holds the

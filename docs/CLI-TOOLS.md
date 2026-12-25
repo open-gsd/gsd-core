@@ -212,8 +212,8 @@ node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 
 **Field commands: what they check and report (#7459).** `state update`, `state patch` and `state update-progress` read the file again before they save it, and report from what it holds.
 
-- A field STATE.md does not have is not written: `updated: false` or `failed` with a reason, exit code 0. A field that is there but whose new value would not be found by the readers afterwards is refused: the reason is on stderr, the exit code is 1 and STATE.md is unchanged. Examples are a field below a code fence that is never closed, and a `**Status**: x` line beside a `Status: y` line in the same section: the command would write the first and the frontmatter would read the second.
-- A label with the colon outside the bold (`**Status**: x`) is read like `**Status:** x` where the file has no other line for that field.
+- A field STATE.md does not have is not written: `updated: false` or `failed` with a reason, exit code 0. A field that is there but whose new value would not be found by the readers afterwards is refused: the reason is on stderr, the exit code is 1 and STATE.md is unchanged. Examples are a field below a code fence that is never closed, a `**Status**: x` line beside a `Status: y` line in the same section, and a `**Progress**: x` line.
+- A label with the colon outside the bold (`**Status**: x`) is not read by the other commands. `state update` and `state patch` write such a line and set the frontmatter key themselves. When a line of the same field also stands under another heading, such as an archive, `state sync` takes that one again.
 - `Progress` is counted from the phases on disk. When a given percent differs from the measured one, the field is reported as not updated, and the reason names the measured percent. A percent equal to it is reported as updated.
 - A line in a closed code fence is an example: the frontmatter and `state update-progress` never take a field from it.
 - `preserved` names a body field when STATE.md has that line, otherwise the frontmatter key (`current_phase_name`).
