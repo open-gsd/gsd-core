@@ -1128,7 +1128,7 @@ const PLANNERS: Partial<Record<SectionId, Planner>> = {
   scripts: (ctx) => Object.values(planScripts(ctx)).flat(),
 
   payload: (ctx) => [
-    ...planSpecTree(path.join(ctx.packageRoot, 'gsd-core'), path.join(ctx.configDir, 'gsd-core'), 'payload', ctx).files,
+    ...planSpecTree(path.join(ctx.packageRoot, 'gsd-core'), path.join(ctx.configDir, 'gsd-core'), 'payload', { runtime: ctx.runtime }).files,
     ...planPreservedUserFiles(ctx.configDir),
   ],
 

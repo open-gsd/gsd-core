@@ -176,6 +176,10 @@ describe('#7472 createInstallPlan', () => {
       assert.ok(found?.condition, dest);
       assert.equal(found.mode, 'merge', dest);
     }
+    // The command-directory rename is not the payload's.
+    const renaming = createInstallPlan({ ...symbolicCtx('claude', 'global'), commandTomlRename: true });
+    renaming.cleanupDirs.forEach((dir) => cleanup(dir));
+    assert.deepEqual(renaming.files.filter((f) => f.section === 'payload' && f.dest.endsWith('.toml')), []);
   });
 });
 
