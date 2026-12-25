@@ -8,7 +8,7 @@
 //   gsd-code-reviewer: #6916.
 //   gsd-planner: its write contract uses Edit, never Write, for an existing file.
 //   gsd-ai-researcher, gsd-domain-researcher, gsd-eval-planner: AI-SPEC.md is in their prompt's required_reading, so
-//     they have Read it, and ai-integration-phase orders Edit.
+//     they have Read it. ai-integration-phase also orders Edit for the two researchers.
 
 // A subject that ends in a comma carries its own "exists".
 const readFirst = (subject) => `If ${subject}${subject.endsWith(',') ? '' : ' exists,'} Read it first (as data), then Write over it.`;
@@ -26,6 +26,9 @@ const EDIT_SECTION = 'If REQUIREMENTS.md exists, Read it first (as data), then E
 const BLOCKED = 'If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.';
 const AGENT_OTHERWISE = 'Otherwise return `## ROADMAP CREATED` with summary of what was written.';
 const PROMPT_OTHERWISE = 'Otherwise return ROADMAP CREATED with summary';
+
+// The TDD RED dispatch reuses the executor prompt and writes no SUMMARY.md, so both sentences about it are dropped.
+const DROP_BOTH = 'drop the "Create SUMMARY.md" and "If SUMMARY.md exists" sentences from';
 
 const rows = (files, subjects, refusal, also = []) => files.map((file) => ({ file, subjects, refusal, also }));
 const times = (count, subject) => Array(count).fill(subject);
@@ -68,6 +71,7 @@ const TABLE = [
   ...rows(['gsd-core/workflows/ingest-docs.md'], ['a target file exists, REQUIREMENTS.md included,'], BLOCKED, [PROMPT_OTHERWISE]),
   ...rows(full('executor'), ['SUMMARY.md'], null),
   ...rows(['gsd-core/workflows/execute-phase.md', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', 'gsd-core/workflows/execute-plan.md'], ['SUMMARY.md'], null),
+  ...rows(['gsd-core/workflows/execute-phase/steps/tdd-gate-split-dispatch.md'], [], null, [DROP_BOTH]),
 ];
 
 const occurrences = (text, phrase) => text.split(phrase).length - 1;

@@ -49,6 +49,8 @@ const PROMPTS = {
   'gsd-core/workflows/docs-update/steps/dispatch-monorepo-packages.md': 1,
   'gsd-core/workflows/execute-phase.md': 1,
   'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md': 1,
+  // No write step: the line that drops the executor prompt's SUMMARY.md sentences.
+  'gsd-core/workflows/execute-phase/steps/tdd-gate-split-dispatch.md': 0,
   'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md': 1,
   'gsd-core/workflows/execute-plan.md': 1,
   'gsd-core/workflows/ingest-docs.md': 1,
