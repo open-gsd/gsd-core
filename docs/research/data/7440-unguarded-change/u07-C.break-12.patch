@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/analysis/engine.py b/src/unifi_scanner/analysis/engine.py
+index c7aaa23..e39ca8d 100644
+--- a/src/unifi_scanner/analysis/engine.py
++++ b/src/unifi_scanner/analysis/engine.py
+@@ -204,7 +204,7 @@ class AnalysisEngine:
+ 
+         # Channel information
+         context["channel_from"] = raw.get("channel_from", "Unknown")
+-        context["channel_to"] = raw.get("channel_to", raw.get("channel", "Unknown"))
++        context["channel_to"] = raw.get("channel_to", "Unknown")
+ 
+         # AP roaming fields
+         context["ap_from"] = raw.get("ap_from", "Unknown")

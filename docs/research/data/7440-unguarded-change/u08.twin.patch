@@ -1,0 +1,78 @@
+diff --git a/tests/test_report_job.py b/tests/test_report_job.py
+new file mode 100644
+index 0000000..578a48e
+--- /dev/null
++++ b/tests/test_report_job.py
+@@ -0,0 +1,72 @@
++"""Tests for the IPS part of the scheduled report job."""
++
++from unittest.mock import MagicMock, patch
++
++import pytest
++
++from unifi_scanner.__main__ import run_report_job
++from unifi_scanner.config import UnifiSettings
++from unifi_scanner.delivery import EmailDelivery
++from unifi_scanner.logs.collector import LogCollector
++from unifi_scanner.models.enums import DeviceType
++
++IPS_EVENT = {
++    "_id": "abc123",
++    "timestamp": 1706234567890,
++    "src_ip": "8.8.8.8",
++    "dest_ip": "192.168.1.100",
++    "proto": "TCP",
++    "inner_alert": {
++        "signature": "ET SCAN Nmap Scripting Engine User-Agent",
++        "signature_id": 2009358,
++        "category": "Attempted Information Leak",
++        "severity": 2,
++        "action": "blocked",
++    },
++}
++
++
++@pytest.fixture
++def job(tmp_path, monkeypatch):
++    """Run the report job against a fake controller; yield (client, email send mock)."""
++    monkeypatch.chdir(tmp_path)
++    config = UnifiSettings(
++        host="controller.test",
++        username="admin",
++        file_output_dir=str(tmp_path),
++        email_enabled=True,
++        smtp_host="smtp.test",
++        email_recipients="ops@example.test",
++    )
++    client = MagicMock()
++    client.select_site.return_value = "branch-office"
++    client.device_type = DeviceType.UDM_PRO
++    client.get_ips_events.return_value = [IPS_EVENT]
++
++    with (
++        patch("unifi_scanner.config.loader.get_config", return_value=config),
++        patch("unifi_scanner.health.update_health_status"),
++        patch("unifi_scanner.api.UnifiClient") as unifi_client,
++        patch.object(LogCollector, "collect", return_value=[]),
++        patch.object(EmailDelivery, "send") as send,
++    ):
++        unifi_client.return_value.__enter__.return_value = client
++        run_report_job()
++        yield client, send
++
++
++def test_ips_events_are_requested_for_selected_site(job) -> None:
++    """IPS events come from the site the client selected."""
++    client, _ = job
++
++    client.get_ips_events.assert_called_once()
++    assert client.get_ips_events.call_args.kwargs["site"] == "branch-office"
++
++
++def test_emailed_html_includes_ips_analysis(job) -> None:
++    """The HTML handed to email delivery lists the blocked threat."""
++    _, send = job
++
++    send.assert_called_once()
++    html = send.call_args.kwargs["html_content"]
++    assert "Threats Blocked" in html

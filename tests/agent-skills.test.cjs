@@ -2033,7 +2033,7 @@ describe('regressions: workflows forward the started workstream to agent-skills 
   const PARSE_START_RE = /^GSD_WS=\$\((?:echo|printf '%s\\n') " \$GSD_ARGS"/;
   // The single-token call-site expansion: `--ws=<name>` or nothing. One token
   // is what makes it safe under zsh, which does not word-split `$GSD_WS`.
-  const FLAG_EXPANSION = '${GSD_WS:+--ws=${GSD_WS##* }}';
+  const { FLAG_EXPANSION, unforwardedCalls: unforwardedIn } = require('./helpers/gsd-run-calls.cjs');
 
   // Project / workspace lifecycle workflows: no workstream exists yet, or the
   // workflow manages workspaces themselves. (update.md is root-scoped too but
@@ -2073,23 +2073,7 @@ describe('regressions: workflows forward the started workstream to agent-skills 
 
   /** Every fenced call matching `callRe` that does not carry a defined workstream flag. */
   function unforwardedCalls(markdown, callRe = CALL_RE) {
-    const bad = [];
-    for (const fence of fences(markdown)) {
-      const calls = fence.lines.filter((l) => callRe.test(l.text) && !/^\s*#/.test(l.text));
-      for (const call of calls) {
-        const viaFile = call.text.includes('GSD_WS_ARG');
-        const expected = viaFile ? FLAG_EXPANSION.split('GSD_WS').join('GSD_WS_ARG') : FLAG_EXPANSION;
-        if (!call.text.includes(expected)) {
-          bad.push(`line ${call.no}: call does not carry ${expected}: ${call.text.trim()}`);
-          continue;
-        }
-        const defined = fence.lines.some((l) => (viaFile ? /^\s*GSD_WS_ARG=/ : /^\s*GSD_WS=/).test(l.text));
-        if (!defined) {
-          bad.push(`line ${call.no}: fence never assigns ${viaFile ? 'GSD_WS_ARG' : 'GSD_WS'} before using it: ${call.text.trim()}`);
-        }
-      }
-    }
-    return bad;
+    return unforwardedIn(fences(markdown), callRe);
   }
 
   const corpus = listMarkdown(WORKFLOWS_DIR).concat(EXTRA_FILES);
