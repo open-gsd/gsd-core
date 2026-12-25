@@ -284,7 +284,7 @@ text (unstable).
 | `usage` | Top-level no-args invocation (usage text) |
 | `usage` | A declared command given a flag it does not take, a positional word it does not take, a required flag missing, a flag without the value it needs, or a `single` flag twice (see [the rejection table](CLI-TOOLS.md#command-flags-and-the-cli-surface-manifest)) |
 | `usage` | `init` phase verbs, `state` and `phase` commands given two different phases in one call; `init todos` given two different areas |
-| `usage` | A `phase` subcommand given a flag it does not take (`phase <verb> does not support --x`, `phase insert … --json` included), and `init` phase verbs given `--phase` without a value |
+| `usage` | A `phase` subcommand given a flag it does not take (`phase <verb> does not support --x`, `--json` on `phase insert` included), and `init` phase verbs given `--phase` without a value |
 
 The commands of the `init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `validate`, `verification`, `milestone` and `audit` families are declared since #6088: an undeclared flag or a stray word there is refused instead of ignored, and `phase <verb> does not support --x` and a missing `init … --phase` value report `usage` where they reported `unknown`. A message that the handler itself raises after parsing, such as `phase number required (positional or --phase N)`, keeps the reason it had.
 

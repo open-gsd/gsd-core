@@ -691,12 +691,28 @@ function refusal(argv) {
   return result.ok ? null : result.reason;
 }
 
+/** The flags of `argv` that its verb does not declare. A verb whose words are free (`rest`) takes any. */
+function unknownFlags(argv) {
+  const dotted = `${argv[0]}.${argv[1]}`;
+  const spec = CLI_SURFACE[Object.hasOwn(CLI_SURFACE, dotted) ? dotted : argv[0]];
+  if (spec.positionals === 'rest') return [];
+  const declared = ['valueFlags', 'booleanFlags', 'optionalValueFlags', 'listFlags', 'multiwordFlags', 'ignoredFlags']
+    .flatMap((kind) => spec[kind] ?? []);
+  return argv.filter((t) => t.startsWith('--') && !declared.includes(t.slice(2).split('=')[0]));
+}
+
 describe('#6088 shipped calls of the declared families', () => {
   const { calls, unresolved } = shippedVerbCalls(path.join(__dirname, '..'));
 
   test(`the scan finds at least ${SHIPPED_CALL_FLOOR} calls`, () => {
-    const written = calls.filter((c) => !c.variant).length;
+    const written = calls.filter((c) => !c.variant && !c.mention).length;
     assert.ok(written >= SHIPPED_CALL_FLOOR, `found ${written}`);
+  });
+
+  test('every flag the docs name on a verb without the binary is one the verb takes', () => {
+    const mentions = calls.filter((c) => c.mention);
+    assert.ok(mentions.some((c) => c.argv.join(' ') === 'roadmap analyze --json'), 'the scan lost the mentions');
+    assert.deepEqual(mentions.flatMap((c) => unknownFlags(c.argv).map((flag) => `${c.file}:${c.line} ${flag}`)), []);
   });
 
   test('every flag bundle has a literal value to check', () => {
@@ -705,7 +721,7 @@ describe('#6088 shipped calls of the declared families', () => {
 
   test('none is refused by the declared spec, with each optional flag left off or written out', () => {
     const refused = calls
-      .filter((c) => !NAMED_NOT_CALLED.includes(c.argv.join(' ')))
+      .filter((c) => !c.mention && !NAMED_NOT_CALLED.includes(c.argv.join(' ')))
       .map((c) => ({ at: `${c.file}:${c.line}`, argv: c.argv.join(' '), why: refusal(c.argv) }))
       .filter((c) => c.why !== null);
     assert.deepEqual(refused, []);

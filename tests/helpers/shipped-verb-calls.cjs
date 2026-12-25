@@ -10,7 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { tokenize, bareCommandName } = require('./shipped-command-scan.cjs');
-const { GLOBAL_FLAGS } = require('../../gsd-core/bin/lib/cli-surface.cjs');
+const { CLI_SURFACE, GLOBAL_FLAGS } = require('../../gsd-core/bin/lib/cli-surface.cjs');
 
 const ROOTS = ['gsd-core', 'agents', 'commands', 'skills', 'capabilities', 'docs'];
 // Records of what was decided or found, not instructions to run.
@@ -229,6 +229,18 @@ function callsInLine(line) {
 const callsIn = (source) => commandLines(source).flatMap(callsInLine);
 
 /**
+ * `roadmap analyze --json` in the docs names a call without the binary: a declared
+ * verb followed by at least one flag. Only its flags are a claim about the CLI, since
+ * such a mention leaves the arguments out.
+ */
+function mentionsIn(line) {
+  const argv = routerArgv(argvAfter(line, tokenize(line), -1));
+  const declared = Object.hasOwn(CLI_SURFACE, `${argv[0]}.${argv[1]}`) || (argv[0]?.startsWith('audit-') && Object.hasOwn(CLI_SURFACE, argv[0]));
+  if (!FAMILIES.has(argv[0]) || !declared || !argv.some((token) => token.startsWith('--'))) return [];
+  return [{ argv, source: line.trim() }];
+}
+
+/**
  * The line once per literal value of each bundle variable in it, and the names of the
  * variables whose values cannot all be known. It reads the line argvAfter reads, so
  * no bundle argvAfter drops can go unseen.
@@ -265,7 +277,10 @@ function shippedVerbCalls(root) {
     for (const segment of segments(document)) {
       const add = (found, variant) => calls.push(...found.map((c) => ({ file, line: segment.line, ...c, variant })));
       const lines = commandLines(segment.text);
-      if (!lines.some((line) => callsInLine(line).length > 0)) continue;
+      if (!lines.some((line) => callsInLine(line).length > 0)) {
+        if (file.startsWith('docs/')) calls.push(...lines.flatMap(mentionsIn).map((c) => ({ file, line: segment.line, ...c, variant: false, mention: true })));
+        continue;
+      }
       for (const line of lines) {
         const base = callsInLine(line);
         if (base.length === 0) continue;
