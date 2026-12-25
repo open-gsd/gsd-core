@@ -90,6 +90,9 @@ function listing(cwd) {
   return `Unclaimed handoffs in .planning/: ${shown}${more}. Run /gsd:resume-work to pick one up.`;
 }
 
+const elsewhere = (project) => 'The current directory is not this session\'s project, to which the handoff\'s paths and git ' +
+  `state are relative; before acting on them run this command as it is, alone, and stop if it fails: ${shared.cdCommand(project)}`;
+
 const hookOutput = (text) => ({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text } });
 
 /**
@@ -115,7 +118,7 @@ function judgePending(record, host, sessionId, nowMs, config) {
     && Number.isFinite(created)
     && created <= nowMs;
   if (!wellFormed) return { verdict: 'malformed' };
-  const sameProcess = record.host_pid === host.pid && Math.abs(record.host_started_at - host.startedAt) <= shared.HOST_START_SKEW_MS;
+  const sameProcess = record.host_pid === host.pid && shared.sameHostStart(record.host_started_at, host);
   const sessionAgrees = host.sessionId === null || host.sessionId === undefined || host.sessionId === sessionId || host.sessionId === record.old_session_id;
   if (!sameProcess || !sessionAgrees) return { verdict: 'foreign' };
   if (record.old_session_id === sessionId) return { verdict: 'self' };
@@ -349,10 +352,11 @@ function decide(input, deps = productionDeps()) {
   const allowed = { outcome: 'allow', output: null };
   try {
     if (!isObject(input)) return allowed;
-    const cwd = typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : process.cwd();
+    const here = typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : process.cwd();
     const env = deps.env || {};
     const home = deps.home || os.homedir();
-    const config = shared.autopauseConfig({ cwd, env, home });
+    // Everything below acts on the session's project, which is not `here` once the session has left it (#7314).
+    const { root: cwd, moved, config } = shared.sessionProject({ cwd: here, env, home });
     if (config.enabled !== true) return allowed;
     if (typeof input.agent_id === 'string' && input.agent_id !== '') return allowed;
     const sessionId = input.session_id;
@@ -362,9 +366,11 @@ function decide(input, deps = productionDeps()) {
     const nowMs = deps.now();
     const dir = shared.statePaths(cwd).dir;
     const host = deps.host === undefined ? shared.hostProcess({ env, home }) : deps.host;
+    // A session outside its project is told first where the paths below belong.
+    const say = (text) => ({ outcome: 'allow', output: hookOutput(moved ? `${elsewhere(cwd)}\n${text}` : text) });
     const unaddressed = () => {
       const line = listing(cwd);
-      return line === null ? allowed : { outcome: 'allow', output: hookOutput(line) };
+      return line === null ? allowed : say(line);
     };
     if (host === null) return unaddressed();
 
@@ -376,7 +382,7 @@ function decide(input, deps = productionDeps()) {
     if (!shared.claimPending(dir, host.pid)) return unaddressed();
 
     const result = resume({ cwd, dir, host, sessionId, nowMs, config, deps, env, role: judged.role, names: judged.names, pending });
-    return { outcome: 'allow', output: hookOutput(result.text) };
+    return say(result.text);
   } catch {
     return allowed;
   }

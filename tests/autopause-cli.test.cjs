@@ -131,14 +131,14 @@ describe('arm', () => {
     assert.equal(out.armed, true);
     assert.equal(out.mode, 'request-now');
     const body = JSON.parse(fs.readFileSync(path.join(w.stateDir, 'request.4242.json'), 'utf8'));
-    assert.deepEqual(body, { mode: 'request-now', at: new Date(NOW).toISOString() });
+    assert.deepEqual(body, { mode: 'request-now', at: new Date(NOW).toISOString(), host_started_at: HOST.startedAt });
   });
 
   test('the record is the shape readRequest accepts', () => {
     const shared = require('../hooks/lib/autopause-shared.js');
     const w = world();
     w.go('arm', 'keep-session');
-    assert.deepEqual(shared.readRequest(w.stateDir, 4242), { mode: 'keep-session', at: new Date(NOW).toISOString() });
+    assert.deepEqual(shared.readRequest(w.stateDir, 4242), { mode: 'keep-session', at: new Date(NOW).toISOString(), host_started_at: HOST.startedAt });
   });
 
   test('C5 a second arm replaces the first and leaves no temp file', () => {

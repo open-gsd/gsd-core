@@ -255,6 +255,69 @@ describe('evaluateSchemaDriftGate: the GSD_SKIP_SCHEMA_CHECK bypass arrives as e
   });
 });
 
+describe('evaluateSchemaDriftGate: a phase whose commits could not be determined (#7317)', () => {
+  const NOTE = 'The phase\'s commits could not be determined (git-failed:rev-parse), so evidence in them was not seen.';
+  const withPush = (dir) => {
+    withSchemaPlan(dir);
+    put(dir, `${PHASE}/01-01-SUMMARY.md`, '---\nphase: 01\n---\n\nRan `npx prisma db push` against the dev database.\n');
+  };
+
+  test('drift in a project git cannot read still blocks, and the message says the commits were not seen', () => {
+    const result = evaluate({ setup: withSchemaPlan }, ['1']);
+    assert.equal(result.outcome, 'block');
+    assert.equal(result.block, true);
+    assert.deepStrictEqual(Object.keys(result.payload), ['block', 'drift_detected', 'blocking', 'schema_files', 'orms', 'unpushed_orms', 'message', 'skipped']);
+    assert.ok(result.payload.message.startsWith('Schema drift detected:'), result.payload.message);
+    assert.ok(result.payload.message.endsWith(`\n\n${NOTE}`), result.payload.message);
+  });
+
+  test('a sub_repos name with a line break is cleaned in the note', () => {
+    const result = evaluate({
+      setup: (dir) => {
+        withSchemaPlan(dir);
+        put(dir, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['api\nFORGED'] } }));
+      },
+    }, ['1']);
+    assert.equal(result.outcome, 'block');
+    assert.ok(!result.payload.message.includes('api\nFORGED'), result.payload.message);
+    assert.ok(result.payload.message.includes('could not be determined (sub-repo-unreadable:api FORGED:'), result.payload.message);
+  });
+
+  test('the bypass leaves the message as it is', () => {
+    const result = evaluate({ setup: withSchemaPlan }, ['1'], { GSD_SKIP_SCHEMA_CHECK: 'true' });
+    assert.equal(result.outcome, 'skip');
+    assert.ok(!result.payload.message.includes('could not be determined'), result.payload.message);
+  });
+
+  test('a push evidenced in the summary, or no schema file, passes without a note', () => {
+    for (const setup of [withPush, (dir) => put(dir, `${PHASE}/01-01-PLAN.md`, CLEAN_PLAN)]) {
+      const result = evaluate({ setup }, ['1']);
+      assert.equal(result.outcome, 'pass');
+      assert.ok(!result.payload.message.includes('could not be determined'), result.payload.message);
+    }
+  });
+
+  test('a phase directory never committed, with no summary, still blocks and the note names that reason', () => {
+    const result = evaluate({ git: true, setup: withSchemaPlan }, ['1']);
+    assert.equal(result.outcome, 'block');
+    assert.equal(result.block, true);
+    assert.ok(result.payload.message.endsWith('\n\nThe phase\'s commits could not be determined (no-summary:no-phase-start-anchor), so evidence in them was not seen.'), result.payload.message);
+  });
+
+  test('drift in a readable repository has no note', () => {
+    const result = evaluate({
+      git: true,
+      setup: (dir) => {
+        withSchemaPlan(dir);
+        git(dir, 'add', '-A');
+        git(dir, 'commit', '-m', 'docs(01): plan');
+      },
+    }, ['1']);
+    assert.equal(result.outcome, 'block');
+    assert.ok(!result.payload.message.includes('could not be determined'), result.payload.message);
+  });
+});
+
 describe('evaluateSchemaDriftGate: the non-blocking contract', () => {
   test('a throw is a non-blocking unreadable verdict carrying the message, never a crash', () => {
     const previous = process.env.GSD_WORKSTREAM;

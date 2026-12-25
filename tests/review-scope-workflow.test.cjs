@@ -736,11 +736,11 @@ describe('#4863 phase paths and review arguments are passed to the shell as data
   test('every typed-text heredoc of review.md and its steps opens in the one quoted form the install stamps', () => {
     const text = readWorkflowCombined(REVIEW_WORKFLOW);
     const openers = text.split(/\r?\n/).filter((l) => /<<[-~]?\s*["']?GSD_ARGS_END\b/.test(l));
-    assert.strictEqual(openers.length, 2, 'the argument parse and the plan selection each capture the typed text once');
+    assert.strictEqual(openers.length, 3, 'the argument parse, the plan selection and the review:pre hooks block (its own shell, so it parses --ws itself, #7292) each capture the typed text once');
     for (const l of openers) assert.ok(l.includes("<<'GSD_ARGS_END'"), l);
     const stamped = stampArgsTerminator(text, NONCE);
     assert.ok(!/^GSD_ARGS_END\r?$/m.test(stamped), 'no closing line keeps the shipped terminator');
-    assert.strictEqual(stamped.split(`GSD_ARGS_END_${NONCE}`).length - 1, 4, 'two openers and two closing lines are stamped');
+    assert.strictEqual(stamped.split(`GSD_ARGS_END_${NONCE}`).length - 1, 6, 'three openers and three closing lines are stamped');
   });
 });
 
