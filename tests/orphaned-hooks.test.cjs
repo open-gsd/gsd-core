@@ -983,6 +983,20 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     });
   }
 
+  test('of identical GSD calls without a matcher one stays; calls with other timeouts both stay', { skip: process.platform === 'win32' }, (t) => {
+    const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7329-'));
+    t.after(() => cleanup(targetDir));
+    const call = { ...command('node /x/hooks/gsd-check-update.js'), timeout: FIXTURE_HOOK_TIMEOUT_SECONDS };
+    const longer = { ...call, timeout: FIXTURE_HOOK_TIMEOUT_SECONDS + 1 };
+    const reordered = { timeout: call.timeout, command: call.command, type: call.type };
+    const settings = { hooks: { SessionStart: [{ hooks: [{ ...call }] }, { hooks: [reordered, { ...longer }] }] } };
+
+    registerGlobal(targetDir, settings, { platform: 'linux' });
+
+    const groups = settings.hooks.SessionStart.filter((g) => g.hooks.some((h) => h.command === call.command));
+    assert.deepStrictEqual(groups, [{ hooks: [call] }, { hooks: [longer] }]);
+  });
+
   const commandsNaming = (settings, file) => allCommands(settings).filter((c) => c.includes(file));
 
   test('a home directory with an apostrophe: the portable spelling is the same guard', { skip: process.platform === 'win32' }, (t) => {
