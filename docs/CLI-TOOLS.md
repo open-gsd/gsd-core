@@ -469,8 +469,9 @@ Order of a `phase remove` (every convention):
    something has changed, the command stops and names where the folder is.
 3. The renamed folder is deleted. If that fails, the phase is still removed: the
    command exits 0, warns on stderr, and adds
-   `directory_left_behind: { path, code }` to the JSON. Delete that folder by
-   hand before committing `.planning/`.
+   `directory_left_behind: { path, code }` to the JSON. The folder is added to
+   the repository's local `info/exclude`, so it is not committed with
+   `.planning/`; delete it by hand.
 
 Known limits of bracket `phase remove`, which it neither rewrites nor refuses:
 

@@ -28,6 +28,7 @@ const { output, error, ERROR_REASON, formatDiagnosticToken } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateContract = require('./state-contract.cjs');
 const { publishStateContract } = stateContract;
+import { excludeFromGit } from './git-info-exclude.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoaderMod = require('./config-loader.cjs');
 const { loadConfig } = configLoaderMod;
@@ -6453,6 +6454,8 @@ function cmdPhaseRemove(
       fs.rmSync(setAside, { recursive: true, force: true });
     } catch (err) {
       leftBehind = { path: toPosixPath(path.relative(ctx.projectRoot, setAside)), code: codeOf(err) };
+      // A command that commits all of `.planning/` must not bring the removed phase back into git.
+      excludeFromGit(path.dirname(setAside), path.basename(setAside));
       process.stderr.write(
         `Warning: phase ${targetPhase} is removed, but ${quotedName(leftBehind.path)} could not be deleted `
         + `(${leftBehind.code}). Delete it by hand.\n`,
