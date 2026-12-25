@@ -373,6 +373,31 @@ describe('MDX safety', () => {
     }
   });
 
+  test('a page that holds an MDX tag is refused', () => {
+    // #7482: the site rewrites such a page in a second way, whatever the tag stands in.
+    const violation = (line) => [{
+      reason: 'unsafe_output', target: 'an MDX tag, for which the site has a second rewrite', ...(line && { line }), file: 'docs/how-to/p.md',
+    }];
+    for (const markdown of [
+      'a\n\nthe \\<MDX> tag', 'a\n\nthe `<MDX>` tag', 'a\n\n`</MDX>`', 'a\n\n`<MDX a="b">`', 'a\n\n`<MDXProvider>`', '```\na\n<MDX>\n```',
+    ]) assert.deepEqual(convert(markdown).violations, violation(5), markdown);
+    assert.deepEqual(convert('a\r\n\r\n`<MDX>`').violations, violation(5));
+    assert.deepEqual(convert('<!-- note -->\n\n`<MDX>`').violations, violation(5));
+    // No line where the first match in the source may not be the one that is written.
+    for (const markdown of ['the &lt;MDX> tag', '<!-- <MDX> -->\n\nthe `<MDX>` tag']) {
+      assert.deepEqual(convert(markdown).violations, violation(), markdown);
+    }
+
+    const page = (markdown, options) => convertPage(markdown, { docPath: 'how-to/p.md', ...options }).violations;
+    assert.deepEqual(page('# The `<MDX>` tag\n'), violation(1));
+    assert.deepEqual(page('# T\n', { description: 'the <MDX> tag' }), violation());
+    assert.deepEqual(page('# T\n\n`<MDX>`\n', { prove: false }), []);
+
+    for (const markdown of ['MDX and .mdx files', '`<mdx>`', '`< MDX>`', '`<!MDX>`', '<!-- <MDX> -->']) {
+      assert.deepEqual(convert(markdown).violations, [], markdown);
+    }
+  });
+
   test('alerts', () => {
     for (const [kind, tag] of [['NOTE', 'Note'], ['TIP', 'Tip'], ['IMPORTANT', 'Info'], ['WARNING', 'Warning'], ['CAUTION', 'Danger']]) {
       assert.equal(body(`> [!${kind}]\n> Read {this}.`), `<${tag}>\n  Read \\{this}.\n</${tag}>\n`);

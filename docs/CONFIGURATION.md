@@ -1238,7 +1238,7 @@ plans and shipped code (issue #2492).
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `workflow.context_coverage_gate` | boolean | `true` | Toggle for both decision-coverage gates. When `false`, both the plan-phase translation gate and the verify-phase validation gate skip silently. Only the nested key under `workflow` is read, exactly as `config-get workflow.context_coverage_gate` answers; a top-level `context_coverage_gate` is ignored (the config loader warns about it) and the gates stay enabled. The gates read the active workstream's `config.json` when `GSD_WORKSTREAM` is set. |
+| `workflow.context_coverage_gate` | boolean | `true` | Toggle for both decision-coverage gates. When `false`, both the plan-phase translation gate and the verify-phase validation gate skip silently, and so does the [write-time format check](explanation/decision-coverage-gates.md#the-write-time-format-check) that discuss-phase runs. Only the nested key under `workflow` is read, exactly as `config-get workflow.context_coverage_gate` answers; a top-level `context_coverage_gate` is ignored (the config loader warns about it) and the gates stay enabled. The gates read the active workstream's `config.json` when `GSD_WORKSTREAM` is set. |
 
 Both gates, the deliberate blocking asymmetry, the decision-writing contract and the opt-out tags are discussed in [Decision coverage gates explained](explanation/decision-coverage-gates.md). The plan gate also runs standalone:
 
