@@ -4164,14 +4164,17 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             if (releaseMap !== null && releaseMap.trim() === '') {
               error('--release-map requires a file path (a JSON array of release-map entries)');
             }
-            milestone.cmdMilestoneComplete(ctx, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
+            // The version is the first word wherever the flags stand, so `--dry-run v1.0` reads too.
+            const version = positionalWords(args, specFor('milestone.complete'), 2)[0];
+            milestone.cmdMilestoneComplete(ctx, version, { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
           } else if (subcommand === 'archive-quick') {
             // #2142 escalation: narrow archival-only entry point (does NOT
             // touch ROADMAP/REQUIREMENTS/MILESTONES.md, runs no completion
             // guards) — safe to call against an already-completed milestone,
             // unlike `milestone complete --archive-quick`.
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.archive-quick'), error);
-            milestone.cmdQuickArchive(ctx, args[2], { dryRun: parsed['dry-run'] }, raw);
+            const version = positionalWords(args, specFor('milestone.archive-quick'), 2)[0];
+            milestone.cmdQuickArchive(ctx, version, { dryRun: parsed['dry-run'] }, raw);
           } else if (subcommand === 'next-step') {
             // #6724: the one milestone-end routing rule (audit | gap-closure | close).
             parseNamedArgsOrExit(args, specFor('milestone.next-step'), error);

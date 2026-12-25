@@ -45,7 +45,7 @@ const { flags, words } = readVerbArgs(args, 'roadmap.get-phase', error);
 
 `words` holds the positional words after the family and subcommand. Pass a fourth argument when the command starts earlier or later (the default is `2`). For a command that takes its phase as a word or as `--phase`, use `phaseArg(args, specFor(verb))`, which refuses two different phases.
 
-Then read the value from `flags` (`flags['dry-run']`, `flags.name`). Do not read `args` for a flag. The ESLint rule `local/named-args-spec-from-registry` rejects `args.indexOf('--x')`, `args.includes('--x')`, `tok === '--x'` and inline specs in `gsd-tools.cjs`.
+Then read the value from `flags` (`flags['dry-run']`, `flags.name`). Do not read `args` for a flag. The ESLint rule `local/named-args-spec-from-registry` rejects `args.indexOf('--x')`, `args.includes('--x')`, `tok === '--x'` and inline specs in `gsd-tools.cjs` and in the `src/*.cts` routers and handlers that `eslint.config.mjs` lists for the rule.
 
 ## 3. Regenerate the manifest
 

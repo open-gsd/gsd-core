@@ -18,7 +18,7 @@ import io = require('./io.cjs');
 const { ERROR_REASON, formatDiagnosticToken } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6088: phase-id.cjs is an export= CommonJS module
 import phaseId = require('./phase-id.cjs');
-const { bracketQualifiedKey, comparePhaseNum, stripProjectCodePrefix } = phaseId;
+const { phaseIdentityKey } = phaseId;
 
 // Structurally identical to io.cts's own (unexported) ErrorReasonValue type —
 // both are computed from the SAME ERROR_REASON object, so the two never
@@ -640,7 +640,7 @@ function unknownFlag(tok: string, sets: FlagSets, spec: NamedArgSpec): NamedArgs
   const template = spec.unknownFlagMessage;
   const reason =
     template !== undefined
-      ? template.split('{flag}').join(tok)
+      ? template.split('{flag}').join(formatDiagnosticToken(tok).slice(1, -1))
       : sets.accepted.length > 0
       ? `unknown flag ${formatDiagnosticToken(tok)}; accepted: ${sets.accepted.join(', ')}`
       : `unknown flag ${formatDiagnosticToken(tok)}; this command accepts no flags`;
@@ -700,9 +700,8 @@ function splitPassthrough(args: string[], spec: NamedArgSpec): { head: string[];
 
 // Single predicate reused for both extraction (a value beginning with a
 // single `-` is a value, not a flag) and validation (negative space N5).
-// Exported for init-command-router's #3865 --phase alias normalization,
-// which needs the same flag-shape test before deciding whether args[2] is a
-// phase positional or a flag token.
+// Exported for gsd-tools.cjs, whose routers ask whether an argv slot holds a
+// word or a flag.
 export function isFlagToken(tok: string): boolean {
   return tok.startsWith('--');
 }
@@ -710,25 +709,36 @@ export function isFlagToken(tok: string): boolean {
 // ─── Words ────────────────────────────────────────────────────────────────────
 
 /**
- * Positional words from `args[from..]`: every non-flag token that is not the
- * value of a declared value flag. The walk mirrors the seam's own advance (a
- * value flag takes the next token unless that is flag-shaped; an eq-form token
- * takes none), so a word is never mistaken for a flag value or the reverse.
+ * Positional words from `args[from..]`: every non-flag token that no declared
+ * flag takes. The walk mirrors the seam's own advance (a value flag takes the
+ * next token unless that is flag-shaped; an eq-form token takes none; a
+ * multiword flag takes every word up to the next flag; after a list flag the
+ * words belong to its list), so a word is never mistaken for a flag value or
+ * the reverse.
  */
 export function positionalWords(args: string[], spec: Partial<NamedArgSpec>, from = 1): string[] {
   const valued = new Set([...(spec.valueFlags ?? []), ...(spec.optionalValueFlags ?? [])]);
   const eq = new Set(spec.eqFlags ?? []);
+  const multiword = new Set(spec.multiwordFlags ?? []);
+  const list = new Set(spec.listFlags ?? []);
   const words: string[] = [];
+  let inList = false;
   for (let i = from; i < args.length; i++) {
     const tok = args[i];
     if (!isFlagToken(tok)) {
-      words.push(tok);
+      if (!inList) words.push(tok);
       continue;
     }
     const eqAt = tok.indexOf('=');
     if (eqAt > 2 && eq.has(tok.slice(2, eqAt))) continue;
+    const name = tok.slice(2);
+    if (list.has(name)) inList = true;
+    if (multiword.has(name)) {
+      while (args[i + 1] !== undefined && !isFlagToken(args[i + 1])) i += 1;
+      continue;
+    }
     const next = args[i + 1];
-    if (valued.has(tok.slice(2)) && next !== undefined && !isFlagToken(next)) i += 1;
+    if (valued.has(name) && next !== undefined && !isFlagToken(next)) i += 1;
   }
   return words;
 }
@@ -738,19 +748,14 @@ export type PhaseArgResult =
   | { ok: false; kind: 'InvalidArgs'; arg: string; reason: string; exitReason: ErrorReasonValue };
 
 /**
- * Whether two ids name one phase: `3` and `03` do, two project codes do not.
- * The grammar is phase-id's; its comparison drops project-code prefixes, so two
- * ids that both carry one must also carry the same one.
+ * Whether two ids name one phase: the same text, or two spellings of one id that
+ * phase-id's grammars match in full (`3` and `03`, `CK-01` and `CK-1`). Anything
+ * else is two ids: a refusal costs a retry, a wrong match writes the wrong phase.
  */
 function samePhaseId(a: string, b: string): boolean {
-  const keyA = bracketQualifiedKey(a, 'bracket');
-  const keyB = bracketQualifiedKey(b, 'bracket');
-  if (keyA !== null || keyB !== null) return keyA === keyB;
-  const codeOf = (id: string): string => id.slice(0, id.length - stripProjectCodePrefix(id).length).toUpperCase();
-  const codeA = codeOf(a);
-  const codeB = codeOf(b);
-  if (codeA !== '' && codeB !== '' && codeA !== codeB) return false;
-  return comparePhaseNum(a, b) === 0;
+  if (a === b) return true;
+  const key = phaseIdentityKey(a);
+  return key !== null && key === phaseIdentityKey(b);
 }
 
 /** How the word-or-`--phase` values of one call are compared, and what a refusal calls them. */
@@ -772,7 +777,12 @@ export function phaseArg(args: string[], spec: NamedArgSpec, from = 2, compare: 
   const occurrences = indexOccurrences(args, new Set(spec.eqFlags ?? []));
   const extracted = extractValueFlag(args, spec, 'phase', occurrences.get('phase') ?? []);
   const flagged = Array.isArray(extracted) ? (extracted[extracted.length - 1] ?? null) : extracted;
-  const named = [...positionalWords(args, spec, from), ...(flagged === null ? [] : [flagged])];
+  const words = positionalWords(args, spec, from);
+  // An empty value beside a phase word is a flag left unfilled, not a second phase.
+  if (flagged === '' && words.length > 0) {
+    return { ok: false, kind: 'InvalidArgs', arg: '--phase', reason: '--phase requires a value', exitReason: ERROR_REASON.USAGE };
+  }
+  const named = [...words, ...(flagged === null ? [] : [flagged])];
   for (let i = 0; i < named.length; i++) {
     const other = named.slice(i + 1).find((value) => !compare.same(named[i], value));
     if (other !== undefined) {

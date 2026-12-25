@@ -55,13 +55,13 @@
     {
       "verb": "audit-open",
       "aliases": [],
-      "positionals": 0,
+      "positionals": 2,
       "flags": {
         "json": "boolean"
       },
       "required": [],
       "workstreamScoped": false,
-      "freePositionals": true
+      "interleavedPositionals": true
     },
     {
       "verb": "audit-open.acknowledge",
@@ -91,11 +91,11 @@
     {
       "verb": "audit-uat",
       "aliases": [],
-      "positionals": 0,
+      "positionals": 2,
       "flags": {},
       "required": [],
       "workstreamScoped": false,
-      "freePositionals": true
+      "interleavedPositionals": true
     },
     {
       "verb": "check-commit",
@@ -1159,6 +1159,9 @@
       "freePositionals": true,
       "nonEmpty": [
         "descriptions"
+      ],
+      "single": [
+        "descriptions"
       ]
     },
     {
@@ -1300,6 +1303,9 @@
       "required": [],
       "workstreamScoped": false,
       "nonEmpty": [
+        "archive-version"
+      ],
+      "single": [
         "archive-version"
       ]
     },
@@ -1837,7 +1843,7 @@
       "aliases": [
         "roadmap update-plan-progress"
       ],
-      "positionals": 3,
+      "positionals": 5,
       "flags": {},
       "required": [],
       "workstreamScoped": false,

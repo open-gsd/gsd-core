@@ -1682,6 +1682,26 @@ function bracketQualifiedKey(s: string, convention?: string | null): string | nu
   return `${foldBracketId(m[1])}.${milestone}-${phase.join('.')}`;
 }
 
+/** A whole numeric id: an optional project code, `-`-joined numbers, one suffix letter, `.`-joined sub-numbers. */
+const FULL_NUMERIC_ID_RE = /^(?:([A-Z][A-Z0-9_]*)-)?(\d+(?:-\d+)*)([A-Z]?)((?:\.\d+)*)$/i;
+
+/**
+ * The identity of an id that one of the two grammars matches in full, bracket or
+ * numeric: two ids with one key name one phase. Project codes and suffix letters
+ * compare without case and leading zeros do not count; a code on one id only
+ * keeps the keys apart. Null for anything else (a custom id, or a prefix match
+ * with text left over), which is equal only to its own text.
+ */
+function phaseIdentityKey(id: string): string | null {
+  const bracket = id.match(BRACKET_QUALIFIED_KEY_RE);
+  if (bracket && bracket[0].length === id.length) return bracketQualifiedKey(id, 'bracket');
+  const m = id.match(FULL_NUMERIC_ID_RE);
+  if (!m) return null;
+  // Zeros are dropped as text: parseInt would give long digit runs one value.
+  const bare = (digits: string): string => digits.replace(/\d+/g, (n) => n.replace(/^0+(?=\d)/, ''));
+  return `${(m[1] ?? '').toUpperCase()}:${bare(m[2])}${m[3].toUpperCase()}${bare(m[4])}`;
+}
+
 /**
  * Check if a directory name's phase token matches the normalized phase exactly.
  *
@@ -2464,6 +2484,7 @@ const phaseIdExports = {
   buildPhaseDeclarationScans,
   foldBracketId,
   bracketQualifiedKey,
+  phaseIdentityKey,
   stripProjectCodePrefix,
   normalizePhaseName,
   getMilestoneFromPhaseId,

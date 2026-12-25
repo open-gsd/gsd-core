@@ -2454,6 +2454,12 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
   const config = loadConfig(ctx);
   const convention = resolvePhaseIdConvention(ctx);
   const naming = phaseDirectoryOptions(ctx, undefined, '');
+  // #5186: `--id` is the single add's custom-phase flag, so among the descriptions it is a
+  // mistyped command, not a title. Refused before anything is written.
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6088: a check on the description values, not a flag read from argv
+  if (descriptions.includes('--id') && convention !== 'bracket') {
+    error(phaseLocatorMod.customPhaseNamingUsage(ctx, naming) ?? '--id is not supported by phase add-batch', naming.phaseNaming === 'custom' ? ERROR_REASON.USAGE : naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
+  }
   const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) {
     error('ROADMAP.md not found');

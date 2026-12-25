@@ -589,6 +589,7 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
     positionals: 0,
     freePositionals: true,
     valueFlags: ['descriptions'],
+    singleFlags: ['descriptions'],
     nonEmptyFlags: ['descriptions'],
     missingValueMessage: '{flag} must be a JSON array',
     unknownFlagMessage: 'phase add-batch does not support {flag}',
@@ -621,6 +622,7 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
     positionals: 2,
     booleanFlags: ['confirm', 'force'],
     valueFlags: ['archive-version'],
+    singleFlags: ['archive-version'],
     nonEmptyFlags: ['archive-version'],
     blankIsMissingFlags: ['archive-version'],
     missingValueMessage: '{flag} requires a value (a milestone version token, e.g. v1.0)',
@@ -630,7 +632,8 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   'roadmap.get-phase': WORD_SLOT,
   'roadmap.analyze': { positionals: 2 },
   'roadmap.milestone-scope': { positionals: 2 },
-  'roadmap.update-plan-progress': WORD_SLOT,
+  // execute-phase.md passes the phase, the plan id and `complete`; only the phase is read.
+  'roadmap.update-plan-progress': { positionals: 5, interleavedPositionals: true },
   'roadmap.annotate-dependencies': WORD_SLOT,
   'roadmap.validate': { positionals: 2 },
   // A --convention without a usable value is refused, never read as the default.
@@ -705,9 +708,9 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   // milestone (complete, archive-quick and next-step are declared above)
   'milestone.release-tags': { positionals: 2, valueFlags: ['map'], requiredFlags: ['map'], booleanFlags: DRY_RUN },
 
-  // audit: words stay free, so the hub still names an unknown subcommand.
-  'audit-uat': { positionals: 0, freePositionals: true },
-  'audit-open': { positionals: 0, freePositionals: true, booleanFlags: JSON_FLAG },
+  // audit: the one word is the subcommand, so the hub still names an unknown one; a second is stray.
+  'audit-uat': { positionals: 2, interleavedPositionals: true },
+  'audit-open': { positionals: 2, interleavedPositionals: true, booleanFlags: JSON_FLAG },
   'audit-open.acknowledge': {
     positionals: 2,
     interleavedPositionals: true,
