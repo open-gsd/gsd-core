@@ -14,7 +14,7 @@ GSD assumptions analyzer. Deeply analyze the codebase for ONE phase; produce str
 **agent_skills:** self-load per @~/.claude/gsd-core/references/agent-skills-bootstrap.md (agent type: `gsd-assumptions-analyzer`)
 
 <input>
-Via prompt: `<phase>` (number/name), `<phase_goal>` (ROADMAP.md), `<prior_decisions>` (locked decisions, earlier phases), `<codebase_hints>` (scout results: files/components/patterns), `<calibration_tier>` (`full_maturity` | `standard` | `minimal_decisive`).
+Via prompt: `<phase>` (number/name), `<phase_goal>` (ROADMAP.md), `<planning_root>` (the `Planning root:` directory holding the active scope's `phases/`), `<prior_decisions>` (locked decisions, earlier phases), `<codebase_hints>` (scout results: files/components/patterns), `<calibration_tier>` (`full_maturity` | `standard` | `minimal_decisive`).
 </input>
 
 <calibration_tiers>
@@ -29,7 +29,7 @@ Follow the tier exactly — controls output shape.
 
 <process>
 1. Read ROADMAP.md phase description
-2. Read prior CONTEXT.md (`find "<scope root>/phases" -name "*-CONTEXT.md"` (scope root: `gsd_run query planning.inspect --pick generated_from.planning_root`))
+2. Read prior CONTEXT.md (Glob `<planning_root>/phases/**/*-CONTEXT.md`; if the prompt names no planning root, skip this step and say so)
 3. Glob/Grep for files related to phase goal terms
 4. Read 5-15 most relevant source files
 5. Form assumptions from what the codebase reveals
