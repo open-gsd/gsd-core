@@ -5,8 +5,8 @@
 
 /**
  * #7387: detection cases for the `inline-run-end` text contract, and the shell block of the step file run in bash.
- * The contract runs against a copy of the three files it reads, untouched and then with one pinned sentence removed
- * per case; every case must be exactly one finding on that file.
+ * The contract runs against a copy of the files it reads, with one pinned sentence removed per case; every case must
+ * be exactly one finding on that file.
  */
 
 const { test, describe } = require('node:test');
@@ -31,7 +31,8 @@ const AUTO_ADVANCE = 'gsd-core/workflows/plan-phase/steps/auto-advance-check.md'
 const MANAGER = 'gsd-core/workflows/manager.md';
 const NEXT = 'gsd-core/workflows/next.md';
 const DISPATCH = 'gsd-core/workflows/discuss-phase-assumptions/steps/auto-advance-dispatch.md';
-const FILES = [HOST, ELABORATION, STEP, AUTONOMOUS, GAP_CLOSURE, CHAIN, AUTO_ADVANCE, MANAGER, NEXT, DISPATCH];
+const CONVERGENCE = 'gsd-core/workflows/plan-review-convergence.md';
+const FILES = [HOST, ELABORATION, STEP, AUTONOMOUS, GAP_CLOSURE, CHAIN, AUTO_ADVANCE, MANAGER, NEXT, DISPATCH, CONVERGENCE];
 const STOPPED_BRANCH = '**EXECUTION STOPPED** (the report is headed `Execution Stopped`';
 
 /** A tree holding this contract and the files it reads, with `edit` applied to `target`. */
@@ -77,10 +78,24 @@ describe('inline-run-end contract (#7387)', () => {
     [STEP, 'Do NOT run `verify_phase_goal`'],
     [STEP, 'do NOT mark the phase complete in ROADMAP or STATE'],
     [STEP, '## Phase {X}: {Name} Execution Stopped'],
-    [STEP, '/gsd:execute-phase {phase} {interactive_flag} {gaps_flag} ${GSD_WS}'],
+    [STEP, '/gsd:execute-phase {phase} {interactive_flag} {gaps_flag} {wave_flag} {cross_ai_flag} ${GSD_WS}'],
+    [STEP, '`--cross-ai` or `--no-cross-ai`'],
+    [STEP, 'with `--gaps-only`, only one with `gap_closure: true`'],
+    [STEP, 'with `--wave N`, only one whose `wave` is N'],
+    [STEP, 'first name their ids in one line'],
+    [STEP, 'is left too, though it has a SUMMARY'],
+    [STEP, 'halted at a designed stop'],
+    [STEP, 'A block that fails ends the run'],
+    [STEP, 'with the error as the reason'],
+    [HOST, '**abort** (inline run: then read `execute-phase/steps/inline-run-end.md`)'],
+    [ELABORATION, `In an inline run, ${POINTER} at once.`],
     [STEP, 'go on to `aggregate_results`'],
     [HOST, 'inline path per plan, then `execute-phase/steps/inline-run-end.md`'],
-    [AUTONOMOUS, 'stopped before verification (`Execution Stopped`, stuck or waiting): go to handle_blocker'],
+    [AUTONOMOUS, 'stopped before verification (`Execution Stopped`, stuck or waiting), here or after 3b or 3c: go to handle_blocker'],
+    [AUTONOMOUS, "Same for 3a's execute-phase stop."],
+    [AUTONOMOUS, "3a's execute-phase stop rule applies"],
+    [CONVERGENCE, 'display that report and exit this workflow; no review or replan'],
+    [CONVERGENCE, 'display that report and exit this workflow; never go back to step 5a'],
     [GAP_CLOSURE, 'If its report is headed `Execution Stopped`'],
     [CHAIN, STOPPED_BRANCH],
     [AUTO_ADVANCE, STOPPED_BRANCH],
@@ -125,21 +140,47 @@ describe('inline-run-end: the shell block reads the index again (#7387)', { skip
     });
   }
 
-  const incompleteOf = (stdout) => stdout.split('\n')
+  const rowsOf = (stdout) => stdout.split('\n')
     .filter((line) => line.startsWith('{'))
-    .map((line) => JSON.parse(line).id);
+    .map((line) => JSON.parse(line));
+  const incompleteOf = (stdout) => rowsOf(stdout).map((row) => row.id);
+  // The last line tells a complete list from a cut one.
+  const assertListEnded = (stdout) => assert.equal(stdout.trimEnd().split('\n').at(-1), 'END OF INCOMPLETE PLANS');
 
   test('without --ws it reads the root index and lists the incomplete plans only', () => {
     const r = runBlock({ stdout: INDEX });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stderr, /\[query\]\[phase-plan-index\]\[01\]/);
     assert.deepEqual(incompleteOf(r.stdout), ['02']);
+    assertListEnded(r.stdout);
+  });
+
+  test('with every plan complete it prints the last line alone', () => {
+    const r = runBlock({ stdout: JSON.stringify({ plans: [{ id: '01', has_summary: true }, { id: '02', has_summary: true }] }) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(rowsOf(r.stdout), []);
+    assertListEnded(r.stdout);
+  });
+
+  test('each row carries what decides whether the plan counts and why it is left', () => {
+    const rows = [
+      { id: '02', wave: 1, ready: true, halted: true, blocked_by: [], unresolved_dependencies: [], gap_closure: false },
+      { id: '03', wave: 2, ready: false, halted: false, blocked_by: ['02'], unresolved_dependencies: ['02'], gap_closure: true },
+      // No gap_closure key stays no key: the step stops on it under --gaps-only instead of reading it as false.
+      { id: '04', wave: 3, ready: false, halted: false, blocked_by: [], unresolved_dependencies: ['03'] },
+    ];
+    const plans = [{ id: '01', wave: 1, has_summary: true }, ...rows.map((row) => ({ ...row, has_summary: false, objective: 'x' }))];
+    const r = runBlock({ args: '01 --interactive --wave 2 --gaps-only', stdout: JSON.stringify({ plans }) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(rowsOf(r.stdout), rows);
+    assertListEnded(r.stdout);
   });
 
   test('with --ws it reads the workstream index', () => {
     const r = runBlock({ args: '01 --interactive --ws alpha', stdout: INDEX });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stderr, /\[query\]\[phase-plan-index\]\[--ws=alpha\]\[01\]/);
+    assertListEnded(r.stdout);
   });
 
   test('an @file: answer is read in full', (t) => {
@@ -151,6 +192,7 @@ describe('inline-run-end: the shell block reads the index again (#7387)', { skip
     const r = runBlock({ stdout: `@file:${file}` });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(incompleteOf(r.stdout), plans.map((p) => p.id));
+    assertListEnded(r.stdout);
   });
 
   for (const [name, answer] of [

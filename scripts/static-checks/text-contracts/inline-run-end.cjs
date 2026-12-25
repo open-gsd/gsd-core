@@ -2,7 +2,8 @@
 
 // An inline execute-phase run (`--interactive`, or Copilot's sequential path) that leaves plans of the phase
 // incomplete names them, skips verification and leaves the phase open (#7387). One step file owns the rule;
-// check_interactive_mode in the spine and § 1 of the elaboration point to it, for the end of the loop and for a stop.
+// check_interactive_mode in the spine and § 1 of the elaboration point to it, for the end of the loop and for a stop,
+// and the cross-AI delegation points to it for an abort.
 
 const HOST = 'gsd-core/workflows/execute-phase.md';
 const ELABORATION = 'gsd-core/workflows/execute-phase/detail/elaboration.md';
@@ -11,13 +12,21 @@ const POINTER = 'read `execute-phase/steps/inline-run-end.md`';
 const OLD_SPINE = 'After all plans, proceed to verification as normal';
 const OLD_ELABORATION = 'After all plans: proceed to verification';
 const COPILOT = 'inline path per plan, then `execute-phase/steps/inline-run-end.md`';
+const SPINE_ABORT = '**abort** (inline run: then read `execute-phase/steps/inline-run-end.md`)';
+const ELABORATION_ABORT = `In an inline run, ${POINTER} at once.`;
 
 // The workflows that start execute-phase: each must stop on a run that verified nothing, or it would act on an
-// earlier run's verification report.
+// earlier run's verification report, or plan and execute once more.
 const WORKFLOWS = 'gsd-core/workflows';
 const STOPPED_BRANCH = '**EXECUTION STOPPED** (the report is headed `Execution Stopped`';
 const CALLERS = [
-  [`${WORKFLOWS}/autonomous.md`, 'stopped before verification (`Execution Stopped`, stuck or waiting): go to handle_blocker'],
+  // autonomous.md reads the stop wherever control returns: after discuss (3a), after plan (3b) and after 3c.
+  [`${WORKFLOWS}/autonomous.md`, 'stopped before verification (`Execution Stopped`, stuck or waiting), here or after 3b or 3c: go to handle_blocker'],
+  [`${WORKFLOWS}/autonomous.md`, "Same for 3a's execute-phase stop."],
+  [`${WORKFLOWS}/autonomous.md`, "3a's execute-phase stop rule applies"],
+  // The convergence loop starts plan-phase, whose chain can go on to execute-phase.
+  [`${WORKFLOWS}/plan-review-convergence.md`, 'display that report and exit this workflow; no review or replan'],
+  [`${WORKFLOWS}/plan-review-convergence.md`, 'display that report and exit this workflow; never go back to step 5a'],
   [`${WORKFLOWS}/autonomous/steps/gap-closure.md`, 'If its report is headed `Execution Stopped`'],
   [`${WORKFLOWS}/discuss-phase/modes/chain.md`, STOPPED_BRANCH],
   [`${WORKFLOWS}/plan-phase/steps/auto-advance-check.md`, STOPPED_BRANCH],
@@ -40,6 +49,9 @@ module.exports = {
       ctx.doc(rel).has(sentence, 'a workflow that starts execute-phase must stop on a run that verified nothing');
     }
 
+    ctx.doc(HOST).has(SPINE_ABORT, 'a cross-AI abort must hand an inline run to the step file');
+    ctx.doc(ELABORATION).slice('## § 2').has(ELABORATION_ABORT, 'a cross-AI abort must hand an inline run to the step file');
+
     const section = ctx.doc(ELABORATION).slice('## § 1', '## § 2');
     section
       .has(`3. After the last plan, ${POINTER}`, 'step 3 must hand the end of the loop to the step file')
@@ -59,7 +71,15 @@ module.exports = {
       .has('Do NOT run `verify_phase_goal`', 'a stopped run must not verify the phase')
       .has('do NOT mark the phase complete in ROADMAP or STATE', 'a stopped run must leave the phase open')
       .has('## Phase {X}: {Name} Execution Stopped', 'the report must carry the Execution Stopped heading')
-      .has('/gsd:execute-phase {phase} {interactive_flag} {gaps_flag} ${GSD_WS}', 'the report must end with the command to continue')
+      .has('/gsd:execute-phase {phase} {interactive_flag} {gaps_flag} {wave_flag} {cross_ai_flag} ${GSD_WS}', 'the report must end with the command to continue')
+      .has('`--cross-ai` or `--no-cross-ai`', 'the command to continue must keep the cross-AI flag of the run')
+      .has('with `--gaps-only`, only one with `gap_closure: true`', 'a gap run must count gap plans only')
+      .has('with `--wave N`, only one whose `wave` is N', 'a wave run must count the plans of its wave only')
+      .has('first name their ids in one line', 'a run that goes on past incomplete plans must name them')
+      .has('is left too, though it has a SUMMARY', 'a failed plan must count as left')
+      .has('halted at a designed stop', 'a halted plan must be named with its reason')
+      .has('A block that fails ends the run', 'a failed read must end the run')
+      .has('with the error as the reason', 'a failed read must be reported under the Execution Stopped heading')
       .has('go on to `aggregate_results`', 'a run with nothing left must go on to aggregate_results and verification');
   },
 };
