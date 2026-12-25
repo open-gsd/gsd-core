@@ -368,3 +368,25 @@ describe('applyStateWriteIntent — a FIFO at STATE.md', () => {
     );
   });
 });
+
+describe('#7458: the section commands on a STATE.md that is a device', () => {
+  const { runGsdToolsCaptured, createTempProject, cleanup } = require('./helpers.cjs');
+  const commands = [
+    ['add-blocker', '--text', 't'],
+    ['add-decision', '--summary', 's'],
+    ['add-roadmap-evolution', '--note', 'n'],
+    ['resolve-blocker', '--text', 't'],
+    ['record-metric', '--phase', '2', '--plan', '1', '--duration', '5min'],
+    ['record-session', '--stopped-at', 'x'],
+  ];
+  for (const args of commands) {
+    test(`${args[0]} on a link to /dev/zero exits 1 at once`, { skip: process.platform === 'win32' ? 'POSIX-only: /dev/zero' : false }, (t) => {
+      const dir = createTempProject('gsd-7458-device-');
+      t.after(() => cleanup(dir));
+      fs.symlinkSync('/dev/zero', path.join(dir, '.planning', 'STATE.md'));
+      const result = runGsdToolsCaptured(['state', ...args], dir);
+      assert.strictEqual(result.exitCode, 1, result.stderr);
+      assert.match(result.stderr, /ENXIO/);
+    });
+  }
+});
