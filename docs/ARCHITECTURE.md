@@ -535,6 +535,10 @@ The installer (`bin/install.js`, ~10,700 lines) handles:
 8. **Manifest tracking** — Writes `gsd-file-manifest.json` for clean uninstall. The manifest also records which `runtime` and which `scope` (`global`/`local`) wrote it, under a `manifestVersion` schema field, so a reader can answer "which surfaces are installed, at which scopes" without inferring it from the directory the file sits in ([ADR 2866](adr/2866-install-surface-resolution.md), #2872). Manifests written before that carry no such fields and are read without error — no reinstall is required. See [Installer Migrations → File Manifest](installer-migrations.md#file-manifest)
 9. **Uninstall mode** — `--uninstall` removes all GSD files, hooks, and settings
 
+`install-file-plan.cjs` lists the files an install writes, section by section (`createInstallPlan`),
+and applies the copy entries (`applyPlannedFiles`). The installer calls the same planners where it
+writes each section. Planning reads the package source only, never the install target.
+
 `installRuntimeArtifacts` (`install-engine.cjs`) returns the executed plan it ran — per kind, per
 scope, including on the combined OpenCode/Kilo family path, which previously early-returned `void` —
 rather than being observable only by re-reading disk afterward. Its destination-writing IO (copies,
