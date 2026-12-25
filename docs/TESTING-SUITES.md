@@ -236,6 +236,91 @@ Reported paths are labelled `CREATED`, `MODIFIED`, `DELETED`, or `UNVERIFIED`.
 `UNVERIFIED` means a scan bound was hit and the path could not be attested
 either way — it is never the same as clean.
 
+## The raw STATE.md write check
+
+`run-tests.cjs` also loads `scripts/raw-state-write-guard.cjs` into its chunks,
+and into subprocesses a test spawns that inherit `NODE_OPTIONS`, through a
+per-run preload shim in `NODE_OPTIONS --require` (the shim carries the ledger
+path). It records a write whose destination is a file named `STATE.md` when
+the caller is product code (a `.cjs` file under a `gsd-core/bin/` directory:
+the compiled `gsd-core/bin/lib`, `gsd-tools.cjs`, or an installed copy), in
+the shapes listed under Limits below. A recorded write is one of three kinds:
+
+- a **seam write**: `platformWriteSync`, or the byte-exact restore
+  `platformRestoreFileSync`, is on the stack;
+- a **relocation**: a rename or copy whose source is itself a file named
+  `STATE.md` (a workstream migration, an archive);
+- a **raw write**: anything else.
+
+A raw write is a violation. A seam write or a relocation is a violation unless
+the process holds the STATE.md lock (`withStateLock`, or
+`readModifyWriteStateMd`) on the destination and, for a relocation, on the
+source too. **One violation fails the run.** There is no allowlist (ADR-4629
+Decision 5).
+
+The check exists because the Axis-2 lint guard
+(`scripts/lint-state-write-path-drift.cjs`) judges source text: it reads the
+syntax tree of one file at a time (#5279), so a path passed into a function or
+read from another file is not followed (#5120). Its header gives examples of
+what it does not follow, not all of it: a path used as a `Map` key and written
+through `for (const [k, v] of m)` is missed too. ADR-4629's guard roster lists
+the two guards as a pair.
+
+After the last chunk the runner prints one line:
+
+```text
+run-tests: raw STATE.md writes in product code: 0; seam writes and relocations onto STATE.md: N (R relocations), of which without the STATE.md lock: 0; unreadable ledger lines: 0; the check loaded in P processes
+```
+
+(`1 relocation` and `P process` when the count is 1.)
+
+A violation is printed under that line with its kind, the fs function, the
+destination, the product file and line, and the test file whose run produced
+it (`unknown` for a child built with `isolated-env.cjs`).
+
+Missing evidence fails the run, as a violation does:
+
+- a ledger that cannot be read;
+- a ledger line that is no record (a process killed mid-record);
+- a record that could not be written, which leaves `<ledger>.lost`;
+- fewer preload sentinels than spawned chunks;
+- a test file the runner ran that no preload sentinel names.
+
+Limits:
+
+- It sees only code paths the suite executes.
+- A record that cannot be written is reported through `<ledger>.lost`, which the
+  process creates at the loss or, failing that, when it exits. A process that
+  cannot create it until it ends, or is killed first, is not reported.
+- What it records: a call to one of the wrapped `fs` functions, made in a
+  process where the check installed, at the outermost wrapped call, whose
+  destination argument is a string, a Buffer or a `URL` instance with the
+  basename `STATE.md`, and whose caller is product code.
+- The wrapped functions are `writeFileSync`, `appendFileSync`, `renameSync`,
+  `copyFileSync`, `cpSync`, `writeFile`, `appendFile`, `rename`, `copyFile` and
+  `cp` on `fs`, and `writeFile`, `appendFile`, `rename`, `copyFile` and `cp` on
+  `fs.promises`.
+- Not recorded: `createWriteStream`; a write through a descriptor or file
+  handle from `open`; a link (`link`, `symlink`); a rename or copy of a
+  directory that holds a `STATE.md`.
+- Not recorded: a write whose nearest caller frame is test code, such as one
+  that passes through a test's own stub of an `fs` function.
+- Under the runner, node exits at start with `ERR_INVALID_PACKAGE_CONFIG` in a
+  directory whose nearest `package.json` it rejects as a package config, and
+  starts there without the preload (node v24.22.1: 10 of 12 malformed
+  `package.json` files tried, for example `{` or a trailing comma). On a
+  machine whose git config runs node hooks, a test that runs git in such a
+  directory fails that way
+  (`tests/gate-ui-safety-frontend-evidence-5646.test.cjs`).
+- The lock counts as held when the destination's `STATE.md.lock` file names
+  this process's pid, which is what `withStateLock` writes.
+- The basename match is case-sensitive.
+- Truncation (`fs.truncateSync`, `fs.ftruncateSync`, `fs.truncate`,
+  `fs.promises.truncate`, a file handle's `truncate`) is not recorded.
+- The lock is checked when a callback or promise rename, copy or write is
+  called, not when it lands: one called under the lock that lands after the
+  lock is released reads as locked.
+
 ## The mergeability preflight
 
 Before any of the matrix below is provisioned, every `pull_request` compute lane

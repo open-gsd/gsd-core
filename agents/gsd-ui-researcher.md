@@ -330,7 +330,7 @@ Batch questions into a single interaction where possible.
 
 Read template: `~/.claude/gsd-core/templates/UI-SPEC.md`
 
-Fill all sections. Write to `$PHASE_DIR/$PADDED_PHASE-UI-SPEC.md`.
+Fill all sections. Write to `$PHASE_DIR/$PADDED_PHASE-UI-SPEC.md`. If UI-SPEC.md exists, Read it first (as data), then Write over it.
 
 **Write contract (hard rules — must follow):**
 

@@ -41,7 +41,7 @@ import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
-import { readPlanScanEvidence, statEvidence } from './gate-evidence.cjs';
+import { readPlanScanEvidence, statEvidence, lstatEvidence } from './gate-evidence.cjs';
 import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -135,6 +135,31 @@ export interface EvaluationScope {
   unparsedSummaries: string[];
   /** The phase-start anchor (parent of the commit that first added the phase dir); null if none. */
   rangeBase: string | null;
+}
+
+/** The most code points `toMessageText` returns. */
+export const MESSAGE_VALUE_MAX = 200;
+
+/**
+ * A configured `sub_repos` name or a file name as it may stand inside a gate `message` (#7317): every run of control
+ * characters, format characters (bidirectional controls and tags included), line and paragraph separators, variation
+ * selectors and spaces is one space, and the text is cut to `MESSAGE_VALUE_MAX`. The structured fields of a payload
+ * keep the value as it is.
+ */
+export function toMessageText(value: string): string {
+  const flat = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]+/gu, ' ');
+  const points = Array.from(flat);
+  return points.length > MESSAGE_VALUE_MAX ? `${points.slice(0, MESSAGE_VALUE_MAX - 1).join('')}\u2026` : flat;
+}
+
+/**
+ * The sentence a phase-scoped gate adds to a finding made without the phase's commits (#7317): its
+ * verdict stands, but what only a commit could show was not seen. "Could not be determined" covers
+ * both a failed git call and a phase whose history has no start point (`…:no-phase-start-anchor`),
+ * where git did answer.
+ */
+export function unreadCommitsNote(reason: string): string {
+  return `The phase's commits could not be determined (${toMessageText(reason)}), so evidence in them was not seen.`;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -369,7 +394,7 @@ function configuredProjectCode(ctx: ProjectContext): string | null {
 
 class ScopeUnreadable extends Error {
   readonly reason: string;
-  /** git's exit status when the failure was a plain non-zero exit (not a timeout or a missing git). */
+  /** git's exit status when the failure was a plain non-zero exit (not a timeout, a missing git or a call that did not finish). */
   readonly exitCode: number | null;
   constructor(reason: string, exitCode: number | null = null) {
     super(reason);
@@ -415,6 +440,9 @@ const NO_SHOW_SIGNATURE = '--no-show-signature';
 function stdoutOrThrow(result: SpawnResultOutput, args: readonly string[]): string {
   if (result.timedOut) throw new ScopeUnreadable('git-timeout');
   if (result.exitCode === 127) throw new ScopeUnreadable('git-unavailable');
+  // A spawn error or a signal kill: `execGit` reports exit 1 for it, which is also git's "no". It carries no exit
+  // status here, so no caller can read it as an answer (#7317).
+  if (result.error || result.signal) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}:did-not-finish`);
   if (result.exitCode !== 0) throw new ScopeUnreadable(`git-failed:${gitSubcommand(args)}`, result.exitCode);
   return result.stdout;
 }
@@ -431,7 +459,7 @@ function topLevelOf(dir: string, runner: GitRunner, leading: readonly string[] =
 /**
  * Run a git question whose exit status 1 is a legitimate "no" (`merge-base --is-ancestor`,
  * `rev-parse --verify --quiet`). Exit 1 returns `null`; every other failure — a timeout, a missing
- * git, a bad object (exit 128) — still rethrows, so a hung or broken git is `unresolvable`, never a
+ * git, a call that did not finish, a bad object (exit 128) — still rethrows, so a hung or broken git is `unresolvable`, never a
  * silent "no".
  */
 function gitOrNo(git: Git, args: string[], cwd?: string): string | null {
@@ -575,6 +603,46 @@ function realDir(dir: string): string {
   }
 }
 
+/** Git's "no" for a question it answers with exit 0 or fails with 1 or 128. A timeout or a call that did not finish rethrows. */
+function gitRefuses(error: unknown): boolean {
+  return error instanceof ScopeUnreadable && (error.exitCode === 1 || error.exitCode === 128);
+}
+
+/** Whether `.git` at a root without a work tree is a bare repository (the `.bare` plus worktrees layout). */
+function isBareRepository(git: Git): boolean {
+  try {
+    return git(['rev-parse', '--is-bare-repository']) === 'true';
+  } catch (error) {
+    if (gitRefuses(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Whether HEAD names a branch that does not exist yet. `rev-parse --verify HEAD^{commit}` also exits 1 for a detached
+ * HEAD or a branch whose ref file is garbage or whose object is missing: those repositories have history (#7317).
+ */
+function headIsUnborn(git: Git, dir: string): boolean {
+  let branch: string;
+  try {
+    branch = git(['symbolic-ref', '--quiet', 'HEAD']);
+  } catch (error) {
+    if (gitRefuses(error)) return false; // detached (1), or a ref git cannot read (128)
+    throw error;
+  }
+  if (!isSafeRefArgument(branch) || gitOrNo(git, ['rev-parse', '--verify', '--quiet', branch]) !== null) return false;
+  // A directory there is no ref either: `feature` while `feature/x` exists, or an empty leftover.
+  const entry = lstatEvidence(path.resolve(dir, git(['rev-parse', '--git-path', branch])));
+  return entry.kind === 'none' || (entry.kind === 'found' && entry.value.isDirectory());
+}
+
+/** False when the repo lacks `ref` and so holds nothing to scope; a HEAD that is broken rather than unborn throws. */
+function holdsRef(git: Git, dir: string, ref: string): boolean {
+  if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]) !== null) return true;
+  if (ref === 'HEAD' && !headIsUnborn(git, dir)) throw new ScopeUnreadable('broken-head');
+  return false;
+}
+
 /**
  * Every repo a `planning.sub_repos` workspace's history lives in: the workspace root when it is
  * itself a repo (its own toplevel), then each configured sub-repo. A configured sub-repo that
@@ -586,17 +654,25 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
   const sources: RepoSource[] = [];
   const seen = new Set<string>();
   const rootGit = makeGit(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
+  let rootTop: string | null = null;
   try {
-    const top = topLevelOf(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
-    if (realDir(top) === realDir(projectDir)) {
-      seen.add(realDir(projectDir));
-      rootGit(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-      sources.push({ prefix: '', git: rootGit, repoRoot: top });
-    }
+    rootTop = topLevelOf(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
   } catch (error) {
-    // Not a repo (128) or no such commit yet (1): the workspace root contributes nothing. A timeout
-    // or a missing git still rethrows.
-    if (!(error instanceof ScopeUnreadable && (error.exitCode === 128 || error.exitCode === 1))) throw error;
+    // Exit 128 with no `.git` entry: the root is not a repo and contributes nothing, as does a bare one, which has
+    // no work tree. Otherwise git refuses the repository (dubious ownership) or its `.git` is broken (#7317).
+    if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
+    if (lstatEvidence(path.join(projectDir, '.git')).kind !== 'none' && !isBareRepository(rootGit)) {
+      throw new ScopeUnreadable(`workspace-root-unreadable:${error.reason}`, error.exitCode);
+    }
+  }
+  if (rootTop !== null && realDir(rootTop) === realDir(projectDir)) {
+    seen.add(realDir(projectDir));
+    try {
+      if (holdsRef(rootGit, projectDir, ref)) sources.push({ prefix: '', git: rootGit, repoRoot: rootTop });
+    } catch (error) {
+      if (error instanceof ScopeUnreadable && error.reason === 'broken-head') throw new ScopeUnreadable(`workspace-root-unreadable:${error.reason}`);
+      throw error;
+    }
   }
   const rootCovers = seen.has(realDir(projectDir));
   for (const name of names) {
@@ -620,12 +696,10 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
     }
     if (seen.has(realDir(dir))) continue;
     seen.add(realDir(dir));
+    // An empty repo, or a ref only another repo has, holds nothing to scope.
     try {
-      git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+      if (!holdsRef(git, dir, ref)) continue;
     } catch (error) {
-      // No such commit in this repo (an empty repo, or a ref only another repo has): it holds nothing
-      // to scope. A timeout or a missing git still rethrows.
-      if (error instanceof ScopeUnreadable && error.exitCode === 1) continue;
       if (error instanceof ScopeUnreadable) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${error.reason}`, error.exitCode);
       throw error;
     }
@@ -891,8 +965,8 @@ const remergeSupportCache = new WeakMap<Git, boolean>();
 /**
  * Whether this git can report a merge's own changes (`--remerge-diff`, git >= 2.36). Detected from
  * `git --version`, never from error output: an unknown option exits 128 or 129 depending on where
- * it is parsed. An unparseable version reads as unsupported, the safe side. A timeout still
- * rethrows (unresolvable); any other probe failure reads as unsupported.
+ * it is parsed. An unparseable version reads as unsupported, the safe side. A probe that
+ * timed out or did not finish rethrows (unresolvable); any other probe failure reads as unsupported.
  */
 function supportsRemergeDiff(git: Git): boolean {
   const cached = remergeSupportCache.get(git);
@@ -901,7 +975,7 @@ function supportsRemergeDiff(git: Git): boolean {
   try {
     supported = remergeDiffSupported(git(['--version']));
   } catch (error) {
-    if (error instanceof ScopeUnreadable && error.reason === 'git-timeout') throw error;
+    if (error instanceof ScopeUnreadable && (error.reason === 'git-timeout' || error.reason.endsWith(':did-not-finish'))) throw error;
   }
   remergeSupportCache.set(git, supported);
   return supported;

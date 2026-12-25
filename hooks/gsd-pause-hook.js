@@ -96,9 +96,44 @@ function productionDeps() {
   };
 }
 
-function blockReason(used, threshold) {
+/** `project` is null unless the session stands outside it (#7314). The command ends the text, so it is copied whole. */
+function blockReason(used, threshold, project) {
+  const where = project === null ? '' : ' This session\'s project is not the current directory, and autopause looks for the ' +
+    'handoff in the project. Before the pause, run the next command as it is, alone; when it fails, stop and write no handoff: ' +
+    shared.cdCommand(project);
   return `Context is ${used}% used (autopause threshold ${threshold}%). Run /gsd:pause-work now, unattended: measure the ` +
-    'state and write the handoff without asking questions, then stop. The session is cleared and resumed from that handoff automatically.';
+    'state and write the handoff without asking questions, then stop. The session is cleared and resumed from that handoff automatically.' +
+    where;
+}
+
+/**
+ * A request this host process armed in `dir`, a directory that is not the session's project (#7314): the arm step runs
+ * in the shell's directory, which does not know the project. That directory may be a foreign repository with planted
+ * files, so the record counts only when it names this process's start time, was armed between then and now, and can be
+ * spent: one that cannot be renamed would be acted on at every stop. The rename is tried and undone.
+ */
+function requestElsewhere(dir, host, nowMs) {
+  if (!shared.stateDirIsPlain(dir)) return null;
+  const request = shared.readRequest(dir, host.pid);
+  if (request === null || !shared.sameHostStart(request.host_started_at, host)) return null;
+  const armedAt = shared.requestTime(request);
+  if (!(armedAt >= host.startedAt && armedAt <= nowMs)) return null;
+  if (!shared.consumeRequest(dir, host.pid)) return null;
+  shared.restoreRequest(dir, host.pid);
+  return request;
+}
+
+/**
+ * The one of two records that holds: the one armed later, as in one directory, where a later record replaces the earlier.
+ * A record without a readable `at` is the older one. With the same time, keep-session holds: it does less.
+ */
+function laterRequest(first, second) {
+  const time = (request) => {
+    const at = shared.requestTime(request);
+    return Number.isNaN(at) ? -Infinity : at;
+  };
+  if (time(first) !== time(second)) return time(first) > time(second) ? first : second;
+  return second.mode === 'keep-session' ? second : first;
 }
 
 /**
@@ -108,10 +143,11 @@ function blockReason(used, threshold) {
 function decide(input, deps = productionDeps()) {
   const allowed = { outcome: 'allow', output: null };
   if (!isObject(input)) return allowed;
-  const cwd = typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : process.cwd();
+  const here = typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : process.cwd();
   const env = deps.env || {};
   const home = deps.home || os.homedir();
-  const config = shared.autopauseConfig({ cwd, env, home });
+  // Everything below acts on the session's project, which is not `here` once the session has left it (#7314).
+  const { root: cwd, moved, config } = shared.sessionProject({ cwd: here, env, home });
   if (config.enabled !== true) return allowed;
   if (typeof input.agent_id === 'string' && input.agent_id !== '') return allowed;
   const sessionId = input.session_id;
@@ -120,16 +156,29 @@ function decide(input, deps = productionDeps()) {
   const nowMs = deps.now();
   const dir = shared.statePaths(cwd).dir;
   const host = shared.resolveHost(deps.host, { env, home });
-  const request = host === null ? null : shared.readRequest(dir, host.pid);
+  // The project's record first; from outside the project also the one armed where the session stands.
+  const armedIn = [];
+  if (host !== null) {
+    const own = shared.readRequest(dir, host.pid);
+    if (own !== null) armedIn.push({ dir, request: own });
+    if (moved) {
+      const hereDir = shared.statePaths(here).dir;
+      const other = requestElsewhere(hereDir, host, nowMs);
+      if (other !== null) armedIn.push({ dir: hereDir, request: other });
+    }
+  }
+  // The later of two records holds, and acting on it spends every record found.
+  const request = armedIn.length === 0 ? null : armedIn.map((found) => found.request).reduce(laterRequest);
+  const spendRequest = () => { for (const found of armedIn) shared.consumeRequest(found.dir, host.pid); };
 
   // --- clear stage -----------------------------------------------------------------------------------------
   if (host !== null && request !== null && request.mode === 'keep-session' && config.clear_command === null) {
     // Nothing to keep the session out of: the record is spent at the first stop, so it cannot suppress a clear that is
     // configured later.
-    shared.consumeRequest(dir, host.pid);
+    spendRequest();
   } else if (host !== null && config.clear_command !== null) {
     if (request !== null && request.mode === 'keep-session') {
-      shared.consumeRequest(dir, host.pid);
+      spendRequest();
       return allowed;
     }
     const role = sessionRole(cwd, sessionId);
@@ -168,7 +217,7 @@ function decide(input, deps = productionDeps()) {
             }, cwd);
           } catch { /* a command that cannot start is the project's to fix; the session is never held for it */ }
           // A request-now that led here is spent: left armed, it would ask the resumed session of this process to pause again.
-          if (request !== null) shared.consumeRequest(dir, host.pid);
+          if (request !== null) spendRequest();
         }
         return allowed;
       }
@@ -199,8 +248,8 @@ function decide(input, deps = productionDeps()) {
 
   try { fs.unlinkSync(requestedFile); } catch { /* none to replace */ }
   shared.writeExclusive(requestedFile, { at: nowMs, used_pct: used });
-  if (armed) shared.consumeRequest(dir, host.pid);
-  return { outcome: 'block', output: { decision: 'block', reason: blockReason(used, config.threshold_used_pct) } };
+  if (armed) spendRequest();
+  return { outcome: 'block', output: { decision: 'block', reason: blockReason(used, config.threshold_used_pct, moved ? cwd : null) } };
 }
 
 /**

@@ -142,6 +142,9 @@ const { planningDir } = planningWorkspaceMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderMod = require('./config-loader.cjs');
 const { CONFIG_DEFAULTS } = configLoaderMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7417: config-file-read exports through `export =`
+import configFileReadMod = require('./config-file-read.cjs');
+const { jsonErrorMessage } = configFileReadMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
 const { getMilestoneInfo } = roadmapParserMod;
@@ -418,7 +421,12 @@ function runRepairAction(
       if (configRaw === null) {
         throw Object.assign(new Error(`ENOENT: no such file or directory, open '${configPath}'`), { code: 'ENOENT' });
       }
-      const configParsed = JSON.parse(configRaw) as Record<string, unknown>;
+      let configParsed: Record<string, unknown>;
+      try {
+        configParsed = JSON.parse(configRaw) as Record<string, unknown>;
+      } catch (err) {
+        return { success: false, error: jsonErrorMessage(err, 'file') };
+      }
       if (!configParsed['workflow']) configParsed['workflow'] = {};
       const wf = configParsed['workflow'] as Record<string, unknown>;
       if (wf[key] === undefined) {

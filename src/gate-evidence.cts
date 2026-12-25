@@ -111,6 +111,15 @@ export function statEvidence(targetPath: string): Evidence<fs.Stats> {
   }
 }
 
+/** `statEvidence` for the entry itself: a symlink is found whether or not its target exists. Never throws. */
+export function lstatEvidence(targetPath: string): Evidence<fs.Stats> {
+  try {
+    return evidenceFound(fs.lstatSync(targetPath));
+  } catch (err) {
+    return classifyFailure<fs.Stats>(err, targetPath);
+  }
+}
+
 /**
  * The canonical plan set of a phase directory that is known to exist, as evidence (#5170). Only the
  * scan's `SCOPE.COMPLETE` is a real answer: `TRUNCATED` (an existing nested `plans/` that could not be

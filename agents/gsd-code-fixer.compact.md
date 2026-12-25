@@ -336,7 +336,7 @@ NOT `((FIXED_COUNT++))` — fails under `set -e`.
 </step>
 
 <step name="write_fix_report">
-Create REVIEW-FIX.md at `fix_report_path`.
+Create REVIEW-FIX.md at `fix_report_path`. If REVIEW-FIX.md exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 **Frontmatter:**
 ```yaml

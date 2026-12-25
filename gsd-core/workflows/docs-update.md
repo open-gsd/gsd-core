@@ -422,7 +422,7 @@ project_context: {INIT JSON}
 
 {AGENT_SKILLS}
 
-Write the doc file directly. Return confirmation only — do not return doc content."
+Write the doc file directly. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only — do not return doc content."
 )
 ```
 
@@ -444,7 +444,7 @@ project_context: {INIT JSON}
 
 {AGENT_SKILLS}
 
-Write the doc file directly. Return confirmation only — do not return doc content."
+Write the doc file directly. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only — do not return doc content."
 )
 ```
 
@@ -467,7 +467,7 @@ note: Apply VERIFY markers to any infrastructure claim not discoverable from the
 
 {AGENT_SKILLS}
 
-Write the doc file directly. Return confirmation only — do not return doc content."
+Write the doc file directly. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only — do not return doc content."
 )
 ```
 
@@ -551,7 +551,7 @@ wave_1_outputs:
 
 {AGENT_SKILLS}
 
-Write the doc file directly. Return confirmation only — do not return doc content."
+Write the doc file directly. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only — do not return doc content."
 )
 ```
 
@@ -577,7 +577,7 @@ wave_1_outputs:
 
 {AGENT_SKILLS}
 
-Write the doc file directly. Return confirmation only — do not return doc content."
+Write the doc file directly. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only — do not return doc content."
 )
 ```
 
@@ -603,7 +603,7 @@ wave_1_outputs:
 
 {AGENT_SKILLS}
 
-Write the doc file directly. Return confirmation only — do not return doc content."
+Write the doc file directly. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only — do not return doc content."
 )
 ```
 
@@ -629,7 +629,7 @@ wave_1_outputs:
 
 {AGENT_SKILLS}
 
-Write the doc file directly. Return confirmation only — do not return doc content."
+Write the doc file directly. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only — do not return doc content."
 )
 ```
 
@@ -656,7 +656,7 @@ wave_1_outputs:
 
 {AGENT_SKILLS}
 
-Write the doc file directly. Return confirmation only — do not return doc content."
+Write the doc file directly. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only — do not return doc content."
 )
 ```
 
@@ -682,7 +682,7 @@ wave_1_outputs:
 
 {AGENT_SKILLS}
 
-Write the doc file directly. Return confirmation only — do not return doc content."
+Write the doc file directly. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only — do not return doc content."
 )
 ```
 

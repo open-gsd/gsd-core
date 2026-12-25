@@ -139,7 +139,7 @@ If `INTERACTIVE` is set, display: `Mode: Interactive (discuss inline, plan+execu
 If `section_manifest` is `null` or `"converge-banner"` is in its `included` list: read and execute `gsd-core/workflows/autonomous/steps/converge-banner.md`. Otherwise skip — do not read the file.
 <!-- /gsd:section -->
 
-**Agent skills (delegated agents self-load):** Plan/execute/review run as flat `Skill()` invocations, so this workflow resolves no `agent_skills`; each consumer agent (`gsd-planner`, `gsd-executor`, `gsd-plan-checker`, `gsd-verifier`, …) self-loads its configured scoped `config.json` `agent_skills` per `@~/.claude/gsd-core/references/agent-skills-bootstrap.md`. See open-gsd/gsd-core#1866.
+**Agent skills:** this workflow resolves no `agent_skills`; each consumer agent loads its own per `@~/.claude/gsd-core/references/agent-skills-bootstrap.md` (open-gsd/gsd-core#1866).
 
 </step>
 
@@ -332,7 +332,7 @@ GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9.
 PHASE_STATE=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM})
 ```
 
-If discuss printed `DISCUSS STOPPED`, go to handle_blocker with that line. Check `has_context`. If false → go to handle_blocker: "Discuss for phase ${PHASE_NUM} did not produce CONTEXT.md." If discuss printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), go to handle_blocker with that line instead of executing its plans.
+If discuss printed `DISCUSS STOPPED`, go to handle_blocker with that line. Check `has_context`. If false → go to handle_blocker: "Discuss for phase ${PHASE_NUM} did not produce CONTEXT.md." If discuss printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), go to handle_blocker with that line instead of executing its plans. If an execute-phase run stopped before verification (`Execution Stopped`, stuck or waiting), here or after 3b or 3c: go to handle_blocker with that report, with 3c as the failed step; no rerun, 3c.5 or 3d.
 
 **3a.5. UI Design Contract (Frontend Phases)**
 
@@ -392,11 +392,13 @@ If `PLAN_STRATEGY=local`, run the regular planner:
 Skill(skill="gsd-plan-phase", args="${PHASE_NUM}${GSD_WS:+ ${GSD_WS}}")
 ```
 
-Verify plan produced output — re-run `init phase-op` and check `has_plans`. If false → go to handle_blocker: "Plan phase ${PHASE_NUM} did not produce any plans." If plan-phase or its convergence run printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans.
+Verify plan produced output — re-run `init phase-op` and check `has_plans`. If false → go to handle_blocker: "Plan phase ${PHASE_NUM} did not produce any plans." If plan-phase or its convergence run printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans. If plan-phase's chain ran execute-phase and that stopped before verification (`Execution Stopped`, stuck or waiting), go to handle_blocker with that report; do not go on to 3c.
 
 **3c. Execute**
 
-**If `INTERACTIVE` is set:** Wait for the plan agent to complete (if not already) and verify plans exist; if it printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans. Same rule as the plan dispatch above (#1708): run **inline** unless `dispatch-should-flatten` returns `false`. Resolve first:
+When execute-phase returns here, apply 3a's execute-phase stop rule: if it stopped before verification (`Execution Stopped`, stuck or waiting), go to handle_blocker with that report; no 3c.5 or 3d.
+
+**If `INTERACTIVE` is set:** Wait for the plan agent to complete (if not already) and verify plans exist; if it printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans. If its chain ran execute-phase and that stopped before verification (`Execution Stopped`, stuck or waiting), go to handle_blocker with that report; do not execute. Same rule as the plan dispatch above (#1708): run **inline** unless `dispatch-should-flatten` returns `false`. Resolve first:
 
 ```bash
 FLATTEN=$(gsd_run query dispatch-should-flatten --raw 2>/dev/null || echo "true")
@@ -432,6 +434,11 @@ Auto-invoke code review and fix chain. Autonomous mode chains both review and fi
 
 **Capability dispatch:**
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 EXECUTE_POST_HOOKS_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 
@@ -503,13 +510,9 @@ Ask how to proceed: `Run gap closure` / `Continue without fixing` / `Stop autono
 
 On **"Run gap closure"**: read and execute `gsd-core/workflows/autonomous/steps/gap-closure.md`.
 
-On **"Continue without fixing"**: record an explicit deferred state and stop autonomous mode:
+On **"Continue without fixing"**: record an explicit deferred state in the same `## Deferred Verification` table as above, with this row, and stop autonomous mode:
 
 ```markdown
-## Deferred Verification
-
-| Phase | State | Resume |
-|-------|-------|--------|
 | ${PHASE_NUM} | verification_deferred_gaps | /gsd:plan-phase ${PHASE_NUM} --gaps |
 ```
 
@@ -524,6 +527,11 @@ On **"Stop autonomous mode"**: Go to handle_blocker with "User stopped — gaps 
 Resolve the active post-verification hooks and the UI-SPEC gate:
 
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 UI_SPEC_FILE=$(ls "${PHASE_DIR}"/*-UI-SPEC.md 2>/dev/null | head -1)
 HOOKS_JSON=$(gsd_run loop render-hooks verify:post ${GSD_WS:+--ws=${GSD_WS##* }} --after-fingerprint "${PHASE_DIR}" --raw)
 ```
@@ -539,8 +547,6 @@ For each entry in `activeHooks` in array order where `kind == "step"` and `ref.s
 Skill(skill="gsd-${ref.skill}", args="${PHASE_NUM}${GSD_WS:+ ${GSD_WS}}")
 ```
 
-(i.e. prepend `gsd-` to `ref.skill` — so `ui-review` → `gsd-ui-review`.)
-
 Display the review result summary and score from UI-REVIEW.md if produced. Continue to iterate step regardless of result — hooks at this point are advisory, not blocking.
 
 </step>
@@ -548,8 +554,6 @@ Display the review result summary and score from UI-REVIEW.md if produced. Conti
 <step name="smart_discuss">
 
 ## Smart Discuss
-
-> Full instructions are in `gsd-core/references/autonomous-smart-discuss.md`. Read that file now and follow it exactly.
 
 Smart discuss is an autonomous-optimized variant of `gsd-discuss-phase`. It auto-decides reversible technical questions (logged), asks the rest (preference questions neutrally), and writes CONTEXT.md and DISCUSSION-LOG.md.
 
@@ -578,7 +582,7 @@ Read and execute: `$HOME/.claude/gsd-core/references/autonomous-smart-discuss.md
 
 Proceed to lifecycle step (partial completion skips audit/complete/cleanup). Exit cleanly.
 
-**Otherwise:** After each phase, re-read manager projection, then read STATE.md fresh (same fence — a single `gsd_run query init.manager` fetch backs both the JSON re-filter below and the raw re-read, no double-fetch):
+**Otherwise:** After each phase, re-read manager projection, then read STATE.md fresh:
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -657,48 +661,7 @@ AUDIT_FILE="${PLANNING_ROOT}/v${milestone_version}-MILESTONE-AUDIT.md"
 AUDIT_STATUS=$(grep "^status:" "${AUDIT_FILE}" 2>/dev/null | head -1 | cut -d: -f2 | tr -d ' ')
 ```
 
-**If AUDIT_STATUS is empty** (no audit file or no status field):
-
-Go to handle_blocker: "Audit did not produce results — audit file missing or malformed."
-
-**If `passed`:**
-
-Display:
-```
-Audit ✅ passed — proceeding to complete milestone
-```
-
-Proceed to 5b (no user pause — per CTRL-01).
-
-**If `gaps_found`:**
-
-Read the gaps summary from the audit file. Display:
-```
-⚠ Audit: Gaps Found
-```
-
-Ask user via AskUserQuestion:
-- **question:** "Milestone audit found gaps. How to proceed?"
-- **options:** "Continue anyway — accept gaps" / "Stop — fix gaps manually"
-
-On **"Continue anyway"**: Display `Audit ⏭ Gaps accepted — proceeding to complete milestone` and proceed to 5b.
-
-On **"Stop"**: Go to handle_blocker with "User stopped — audit gaps remain. Run /gsd:audit-milestone to review, then /gsd:complete-milestone when ready."
-
-**If `tech_debt`:**
-
-Read the tech debt summary from the audit file. Display:
-```
-⚠ Audit: Tech Debt Identified
-```
-
-Show the summary, then ask user via AskUserQuestion:
-- **question:** "Milestone audit found tech debt. How to proceed?"
-- **options:** "Continue with tech debt" / "Stop — address debt first"
-
-On **"Continue with tech debt"**: Display `Audit ⏭ Tech debt acknowledged — proceeding to complete milestone` and proceed to 5b.
-
-On **"Stop"**: Go to handle_blocker with "User stopped — tech debt to address. Run /gsd:audit-milestone to review details."
+Route on it: read and execute `gsd-core/workflows/autonomous/steps/audit-routing.md`.
 
 **5b. Complete Milestone**
 
@@ -731,19 +694,7 @@ Skill(skill="gsd-cleanup", args="${GSD_WS}")
 
 Cleanup shows its own dry-run and asks for approval internally — an acceptable pause per CTRL-01 (an explicit decision about file deletion).
 
-**5d. Final Completion**
-
-Display final completion banner:
-
-```
-### GSD ► AUTONOMOUS ▸ COMPLETE 🎉
-
- Milestone: {milestone_version} — {milestone_name}
- Status: Complete ✅
- Lifecycle: audit ✅ → complete ✅ → cleanup ✅
-
- Ship it! 🚀
-```
+**5d. Final Completion:** read and execute `gsd-core/workflows/autonomous/steps/final-completion.md`.
 
 </step>
 

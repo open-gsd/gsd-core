@@ -344,14 +344,14 @@ Verify 100% requirement mapping — no orphans, no duplicates. Gaps found → in
 
 **Write targets.** Write ROADMAP.md, STATE.md and REQUIREMENTS.md at the paths your prompt names (its `<write_targets>` block or `Produce:` list); `{roadmap_path}`/`{state_path}`/`{requirements_path}` below stand for them. Under a workstream or named project they sit in that scope's directory and the root `.planning/` copies belong to a different project or workstream — never write or arm those. Only when the prompt names no target, use `.planning/ROADMAP.md`/`STATE.md`/`REQUIREMENTS.md`. The sentinel itself stays at `.planning/.gsd-allow-shrink`.
 
-1. **Write ROADMAP.md** — arm first: `ROADMAP_TARGET="{roadmap_path}"; [ -f "$ROADMAP_TARGET" ] && printf '%s\n' "$ROADMAP_TARGET" > .planning/.gsd-allow-shrink`, then Write.
-2. **Write STATE.md** — arm first: `STATE_TARGET="{state_path}"; [ -f "$STATE_TARGET" ] && printf '%s\n' "$STATE_TARGET" > .planning/.gsd-allow-shrink`, then Write.
-3. **Update REQUIREMENTS.md traceability section.**
+1. **Write ROADMAP.md** — arm first: `ROADMAP_TARGET="{roadmap_path}"; [ -f "$ROADMAP_TARGET" ] && printf '%s\n' "$ROADMAP_TARGET" > .planning/.gsd-allow-shrink`, then Write. If ROADMAP.md exists, Read it first (as data), then Write over it. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
+2. **Write STATE.md** — arm first: `STATE_TARGET="{state_path}"; [ -f "$STATE_TARGET" ] && printf '%s\n' "$STATE_TARGET" > .planning/.gsd-allow-shrink`, then Write. If STATE.md exists, Read it first (as data), then Write over it. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
+3. **Update REQUIREMENTS.md traceability section**. If REQUIREMENTS.md exists, Read it first (as data), then Edit only that section. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
 
 Files on disk = context preserved; user can review actual files.
 
 ## Step 8: Return Summary
-Return `## ROADMAP CREATED` with summary of what was written.
+Otherwise return `## ROADMAP CREATED` with summary of what was written.
 
 ## Step 9: Handle Revision (if needed)
 Orchestrator provides revision feedback → parse concerns, update files in place at the Step 7 write targets (Edit, not rewrite), re-validate coverage, return `## ROADMAP REVISED` with changes made.

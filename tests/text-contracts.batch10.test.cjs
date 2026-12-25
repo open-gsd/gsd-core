@@ -1473,7 +1473,7 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
         ['no exit 1 in the TDD_APPLICABLE check (#4266)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
           within("grep -q '\\${TDD_APPLICABLE", '\nfi', eraseAll('exit 1')), 'tdd-backend-wiring', /the check does not exit 1/],
         ['the harness and worktree phase.tdd-applicable calls differ by one token (#4268)', 'gsd-core/workflows/execute-phase/steps/tdd-applicability-resolution.md',
-          swap('--pick applicable 2>/dev/null)', '--pick applicable)'), 'tdd-backend-wiring', /the harness and worktree backends must issue byte-identical phase\.tdd-applicable command-substitution calls \(#4268\) \(the harness call is/],
+          swap(' 2>/dev/null)\nTDD_APPLICABLE_RC', ')\nTDD_APPLICABLE_RC'), 'tdd-backend-wiring', /the harness and worktree backends must issue byte-identical phase\.tdd-applicable command-substitution calls \(#4268\) \(the harness call is/],
         ['the worktree call line gone (#4268)', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md',
           swap('=$(gsd_run query phase.tdd-applicable', '=$(gsd_run query phase.tdd_applicable'), 'tdd-backend-wiring', /the harness and worktree backends must issue byte-identical phase\.tdd-applicable command-substitution calls \(#4268\) \(it carries no gsd_run query phase\.tdd-applicable assignment call/],
         ['the harness call line gone (#4268)', 'gsd-core/workflows/execute-phase/steps/tdd-applicability-resolution.md',
@@ -4107,7 +4107,7 @@ describe('the batch 10 contracts hold on the real files, and fail when a contrac
       swap('**TDD-applicability resolution (#4266/#4272).**', 'tdd.md TDD_APPLICABLE\n\n   **TDD-applicability resolution (#4266/#4272).**'), 'tdd-backend-wiring', 'the entry is not conditional');
     passes('the config word alone satisfies the tdd_mode default of the worktree comment', TDD_WORKTREE, swap('or workflow.tdd_mode config)', 'or project config)'), 'tdd-backend-wiring');
     passes('workflow.tdd_mode alone satisfies the tdd_mode default of the worktree comment', TDD_WORKTREE, swap('or workflow.tdd_mode config)', 'or workflow.tdd_mode)'), 'tdd-backend-wiring');
-    findsAmong('only one trailing parenthesis is stripped before the calls are compared', TDD_FRAGMENT, swap('--pick applicable 2>/dev/null)', '--pick applicable 2>/dev/null))'), 'tdd-backend-wiring', 'byte-identical phase.tdd-applicable command-substitution calls');
+    findsAmong('only one trailing parenthesis is stripped before the calls are compared', TDD_FRAGMENT, swap(' 2>/dev/null)\nTDD_APPLICABLE_RC', ' 2>/dev/null))\nTDD_APPLICABLE_RC'), 'tdd-backend-wiring', 'byte-identical phase.tdd-applicable command-substitution calls');
 
     // cleanup-branch-pruning: how a fenced block is read as shell statements, and the alternatives of each phrase test.
     const CLEANUP = 'gsd-core/workflows/cleanup.md';

@@ -16,6 +16,9 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 const { ERROR_REASON, formatDiagnosticToken } = io;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6088: phase-id.cjs is an export= CommonJS module
+import phaseId = require('./phase-id.cjs');
+const { isCustomPhaseId, normalizePhaseName } = phaseId;
 
 // Structurally identical to io.cts's own (unexported) ErrorReasonValue type —
 // both are computed from the SAME ERROR_REASON object, so the two never
@@ -24,7 +27,7 @@ const { ERROR_REASON, formatDiagnosticToken } = io;
 // directly: a `fail` parameter typed with a bare `string` second argument
 // fails TypeScript's contravariant function-parameter check against a
 // callback whose real signature narrows that argument to ErrorReasonValue.
-type ErrorReasonValue = (typeof ERROR_REASON)[keyof typeof ERROR_REASON];
+export type ErrorReasonValue = (typeof ERROR_REASON)[keyof typeof ERROR_REASON];
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -38,6 +41,12 @@ export interface NamedArgSpec {
    */
   requiredFlags?: string[];
   booleanFlags?: string[];
+  /**
+   * Accepted without a value and then dropped: no `data` entry, and not listed as
+   * accepted in the unknown-flag text. For a flag callers already pass that
+   * changes nothing (`--json` on a verb that prints JSON anyway, #6088).
+   */
+  ignoredFlags?: string[];
   /**
    * Optional-value flags (added for `--wave`, ADR-3473 Bucket-A correction —
    * `--wave` was misclassified as Bucket C and is in fact a documented,
@@ -185,6 +194,19 @@ export interface NamedArgSpec {
    */
   freePositionals?: true;
   /**
+   * `positionals` is then the most words (verb tokens included) that may stand
+   * anywhere among the flags, and every flag-shaped token is checked, the word
+   * slots included. Read the words with `positionalWords`. Not combinable with
+   * `positionals` 'rest' or `freePositionals`. Reader: the core command families.
+   */
+  interleavedPositionals?: true;
+  /**
+   * Every occurrence must carry a value, not only the one `nonEmptyFlags`
+   * checks (the first, or the last of a repeatable flag). Subset of
+   * `nonEmptyFlags`. Reader: init `--phase`, verification `--files`.
+   */
+  everyValueFlags?: string[];
+  /**
    * A token matching `/^-[A-Za-z]/` past the positional boundary is a flag
    * token; short flags are never declared, so it is an unknown flag. `-1` and
    * `-` stay ordinary tokens. For verbs where an accepted-but-ignored short
@@ -253,6 +275,15 @@ function assertValidSpec(spec: unknown): asserts spec is NamedArgSpec {
         `— received freePositionals ${JSON.stringify(spec.freePositionals)} with positionals ${JSON.stringify(positionals)}.`,
     );
   }
+  if (
+    spec.interleavedPositionals !== undefined &&
+    (spec.interleavedPositionals !== true || positionals === 'rest' || spec.freePositionals !== undefined)
+  ) {
+    throw new TypeError(
+      'parseNamedArgs: spec.interleavedPositionals must be true and cannot be combined with positionals "rest" or freePositionals ' +
+        `— received ${JSON.stringify(spec.interleavedPositionals)} with positionals ${JSON.stringify(positionals)}.`,
+    );
+  }
   if (spec.rejectShortFlags !== undefined && spec.rejectShortFlags !== true) {
     throw new TypeError(
       `parseNamedArgs: spec.rejectShortFlags must be true — received ${JSON.stringify(spec.rejectShortFlags)}.`,
@@ -272,6 +303,7 @@ function assertValidSpec(spec: unknown): asserts spec is NamedArgSpec {
   assertSubsetOf(spec, 'emptyEqFlags', 'eqFlags');
   assertSubsetOf(spec, 'trimEqFlags', 'eqFlags');
   assertSubsetOf(spec, 'blankIsMissingFlags', 'nonEmptyFlags');
+  assertSubsetOf(spec, 'everyValueFlags', 'nonEmptyFlags');
   assertEqRejectPrefix(spec);
   if (
     spec.missingValueMessage !== undefined &&
@@ -433,8 +465,9 @@ function missingValue(
   for (const flag of spec.nonEmptyFlags ?? []) {
     const occs = occurrences.get(flag);
     if (occs === undefined) continue;
-    const occ = (spec.repeatableFlags ?? []).includes(flag) ? occs[occs.length - 1] : occs[0];
-    if (lacksValue(args, spec, flag, occ)) {
+    const one = (spec.repeatableFlags ?? []).includes(flag) ? occs[occs.length - 1] : occs[0];
+    const checked = (spec.everyValueFlags ?? []).includes(flag) ? occs : [one];
+    if (checked.some((occ) => lacksValue(args, spec, flag, occ))) {
       return {
         ok: false,
         kind: 'InvalidArgs',
@@ -493,10 +526,11 @@ function extractValueFlag(
   occs: Occurrence[],
 ): string | string[] | null {
   if ((spec.repeatableFlags ?? []).includes(flag)) {
-    // An empty or flag-shaped value contributes nothing to a repeatable flag.
+    // An empty or flag-shaped value contributes nothing to a repeatable flag, unless the spec makes empty a value.
+    const keepsEmpty = (spec.emptyValueFlags ?? []).includes(flag) || (spec.emptyEqFlags ?? []).includes(flag);
     return occs
       .map((o) => occurrenceValue(args, spec, flag, o))
-      .filter((v): v is string => v !== null && v !== '');
+      .filter((v): v is string => v !== null && (v !== '' || keepsEmpty));
   }
   if (occs.length === 0) return null;
   const value = occurrenceValue(args, spec, flag, occs[0]);
@@ -569,7 +603,7 @@ function buildFlagSets(spec: NamedArgSpec): FlagSets {
   const multiword = spec.multiwordFlags ?? [];
   return {
     value: new Set(value),
-    boolean: new Set(bool),
+    boolean: new Set([...bool, ...(spec.ignoredFlags ?? [])]),
     optional: new Set(optional),
     eq: new Set(spec.eqFlags ?? []),
     list: new Set(list),
@@ -612,7 +646,7 @@ function unknownFlag(tok: string, sets: FlagSets, spec: NamedArgSpec): NamedArgs
   const template = spec.unknownFlagMessage;
   const reason =
     template !== undefined
-      ? template.split('{flag}').join(tok)
+      ? template.split('{flag}').join(formatDiagnosticToken(tok).slice(1, -1))
       : sets.accepted.length > 0
       ? `unknown flag ${formatDiagnosticToken(tok)}; accepted: ${sets.accepted.join(', ')}`
       : `unknown flag ${formatDiagnosticToken(tok)}; this command accepts no flags`;
@@ -628,7 +662,10 @@ function unknownFlag(tok: string, sets: FlagSets, spec: NamedArgSpec): NamedArgs
 function walkTokens(args: string[], spec: NamedArgSpec): NamedArgsResult | null {
   const sets = buildFlagSets(spec);
   let inListRun = false;
-  let i = spec.positionals === 'rest' ? args.length : spec.positionals;
+  // interleavedPositionals: walk from the start and count the words instead of skipping the slots.
+  const wordCap = spec.interleavedPositionals === true && spec.positionals !== 'rest' ? spec.positionals : null;
+  let words = 0;
+  let i = spec.positionals === 'rest' ? args.length : wordCap !== null ? 0 : spec.positionals;
   while (i < args.length) {
     const tok = args[i];
     if (spec.rejectShortFlags === true && SHORT_FLAG_RE.test(tok)) return unknownFlag(tok, sets, spec);
@@ -644,7 +681,8 @@ function walkTokens(args: string[], spec: NamedArgSpec): NamedArgsResult | null 
       i += advance;
       continue;
     }
-    if (!inListRun && spec.freePositionals !== true) {
+    const stray = wordCap === null ? spec.freePositionals !== true : ++words > wordCap;
+    if (!inListRun && stray) {
       return {
         ok: false,
         kind: 'InvalidArgs',
@@ -666,13 +704,129 @@ function splitPassthrough(args: string[], spec: NamedArgSpec): { head: string[];
   return at === -1 ? { head: args, tail: [] } : { head: args.slice(0, at), tail: args.slice(at + 1) };
 }
 
-// Single predicate reused for both extraction (a value beginning with a
-// single `-` is a value, not a flag) and validation (negative space N5).
-// Exported for init-command-router's #3865 --phase alias normalization,
-// which needs the same flag-shape test before deciding whether args[2] is a
-// phase positional or a flag token.
+// Single predicate for both extraction (a value beginning with a single `-` is
+// a value, not a flag) and validation (negative space N5). Exported so code that
+// asks whether an argv slot holds a word or a flag answers as the seam does.
 export function isFlagToken(tok: string): boolean {
   return tok.startsWith('--');
+}
+
+// ─── Words ────────────────────────────────────────────────────────────────────
+
+/**
+ * Positional words from `args[from..]`: every non-flag token that no declared
+ * flag takes. The walk mirrors the seam's own advance (a value flag takes the
+ * next token unless that is flag-shaped; an eq-form token takes none; a
+ * multiword flag takes every word up to the next flag; after a list flag the
+ * words belong to its list), so a word is never mistaken for a flag value or
+ * the reverse.
+ */
+export function positionalWords(args: string[], spec: Partial<NamedArgSpec>, from = 1): string[] {
+  const valued = new Set([...(spec.valueFlags ?? []), ...(spec.optionalValueFlags ?? [])]);
+  const eq = new Set(spec.eqFlags ?? []);
+  const multiword = new Set(spec.multiwordFlags ?? []);
+  const list = new Set(spec.listFlags ?? []);
+  const words: string[] = [];
+  let inList = false;
+  for (let i = from; i < args.length; i++) {
+    const tok = args[i];
+    if (!isFlagToken(tok)) {
+      if (!inList) words.push(tok);
+      continue;
+    }
+    const eqAt = tok.indexOf('=');
+    if (eqAt > 2 && eq.has(tok.slice(2, eqAt))) continue;
+    const name = tok.slice(2);
+    if (list.has(name)) inList = true;
+    if (multiword.has(name)) {
+      while (args[i + 1] !== undefined && !isFlagToken(args[i + 1])) i += 1;
+      continue;
+    }
+    const next = args[i + 1];
+    if (valued.has(name) && next !== undefined && !isFlagToken(next)) i += 1;
+  }
+  return words;
+}
+
+export type PhaseArgResult =
+  | { ok: true; phase: string | null }
+  | { ok: false; kind: 'InvalidArgs'; arg: string; reason: string; exitReason: ErrorReasonValue };
+
+/**
+ * A numeric id with nothing else to it: `N`, an optional letter, optional `.N`
+ * parts. No project code and no `-`, which custom naming can use to tell two
+ * phases apart by their zeros.
+ */
+function isPlainNumericPhaseId(id: string): boolean {
+  return !id.startsWith('[') && !id.includes('-') && !isCustomPhaseId(id);
+}
+
+/**
+ * Whether two ids name one phase: the same text, or two plain numeric ids that
+ * differ only in the padding phase-id gives them and in letter case (`3` and
+ * `03`). Anything else is two ids: a refusal costs a retry, a wrong match writes
+ * the wrong phase.
+ */
+function samePhaseId(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (!isPlainNumericPhaseId(a) || !isPlainNumericPhaseId(b)) return false;
+  return normalizePhaseName(a).toUpperCase() === normalizePhaseName(b).toUpperCase();
+}
+
+/** How the word-or-`--phase` values of one call are compared, and what a refusal calls them. */
+export interface ArgComparison {
+  noun: string;
+  same(a: string, b: string): boolean;
+}
+
+const PHASE_IDS: ArgComparison = { noun: 'phases', same: samePhaseId };
+
+/**
+ * The phase of a verb that takes it as `--phase`, and, for some, as a word: the
+ * words from `from`, and every `--phase` value, whether or not the spec makes
+ * the flag repeatable. The last value of the flag, else the first word, is
+ * returned as typed. Any two that differ are InvalidArgs, so none is ever
+ * silently dropped. `init todos` takes an area this way, and passes its own
+ * comparison.
+ */
+export function phaseArg(args: string[], spec: NamedArgSpec, from = 2, compare: ArgComparison = PHASE_IDS): PhaseArgResult {
+  return onePhase(args, spec, 'phase', positionalWords(args, spec, from), compare);
+}
+
+/**
+ * The same rule for a flag that names a phase and has no word form beside it
+ * (`--after`, and `--phase` of a verb whose words are something else).
+ */
+export function phaseFlagArg(args: string[], spec: NamedArgSpec, flag: string): PhaseArgResult {
+  return onePhase(args, spec, flag, [], PHASE_IDS);
+}
+
+/** The one phase named by `words` and every `--<flag>` value, or a refusal. */
+function onePhase(args: string[], spec: NamedArgSpec, flag: string, words: string[], compare: ArgComparison): PhaseArgResult {
+  const occurrences = indexOccurrences(args, new Set(spec.eqFlags ?? [])).get(flag) ?? [];
+  const values = occurrences.map((occ) => occurrenceValue(args, spec, flag, occ));
+  // A flag with no value (`--phase=` included) beside a phase word, or among
+  // several, is a flag left unfilled, not a second phase.
+  const unfilled = (words.length > 0 || values.length > 1) && values.some((value) => value === null || value === '');
+  if (unfilled) {
+    return { ok: false, kind: 'InvalidArgs', arg: `--${flag}`, reason: `--${flag} requires a value`, exitReason: ERROR_REASON.USAGE };
+  }
+  const given = values.filter((value): value is string => value !== null);
+  const flagged = given[given.length - 1] ?? null;
+  const named = [...words, ...given];
+  for (let i = 0; i < named.length; i++) {
+    const other = named.slice(i + 1).find((value) => !compare.same(named[i], value));
+    if (other !== undefined) {
+      return {
+        ok: false,
+        kind: 'InvalidArgs',
+        arg: `--${flag}`,
+        reason: `two different ${compare.noun} given: ${formatDiagnosticToken(named[i])} and ${formatDiagnosticToken(other)}`,
+        exitReason: ERROR_REASON.USAGE,
+      };
+    }
+  }
+  return { ok: true, phase: flagged ?? named[0] ?? null };
 }
 
 // ─── parseNamedArgs ───────────────────────────────────────────────────────────
