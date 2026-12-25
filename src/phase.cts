@@ -42,7 +42,6 @@ import coreUtilsMod = require('./core-utils.cjs');
 // drift and no parity test needed to police one.
 const {
   toPosixPath, generateSlugInternal, readSubdirectories, extractCanonicalPlanId,
-  findUnsummarizedPlans,
 } = coreUtilsMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
@@ -154,14 +153,15 @@ import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from 
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
 import { transitionCore, isStatePastPhase } from './state-transition.cjs';
-import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts } from './markdown-table.cjs';
+import { countsToWrite } from './state-document.cjs';
+import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts, blankFencedCode } from './markdown-table.cjs';
 import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken } from './markdown-sectionizer.cjs';
 import { PathAcceptance, tryWithinRoot } from './security.cjs';
 // #5060: the Phase Status Module owns the ROADMAP Status-cell token vocabulary.
 import { PHASE_STATUS, WIRE_STATUS, parseRoadmapStatusCell, rewriteRoadmapStatusCell, toRoadmapStatusCell, phaseStatus } from './phase-status.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- roadmap.cjs is an export= CommonJS module
 import roadmapMod = require('./roadmap.cjs');
-const { buildPhaseHeadingRegex, findPhaseTableHeader, editProgressTableSlice, foldPhaseId, insideOpenDetails, checklistEntrySrc } = roadmapMod;
+const { buildPhaseHeadingRegex, findPhaseTableHeader, phaseTableFor, editProgressTableSlice, foldPhaseId, insideOpenDetails, checklistEntrySrc } = roadmapMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- uat-predicate.cjs is an export= CommonJS module
 import uatPredicate = require('./uat-predicate.cjs');
 const { evaluateUatPassed } = uatPredicate;
@@ -175,7 +175,7 @@ import verifyMod = require('./verify.cjs');
 const { readVerificationStatus, VERIFICATION_STATUS, findVerificationStatusError } = verificationMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-dependency-graph.cjs is an export= CommonJS module
 import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
-const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted, isSummaryFileBlocked } = planDependencyGraphMod;
+const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted } = planDependencyGraphMod;
 
 // #612: `resolvePhaseIdConvention` selects the write-time milestone-scope
 // guard's terminator vocabulary (see assertDescriptionPreservesMilestoneScope).
@@ -234,7 +234,7 @@ function describeNonCanonicalPlans(dirFiles: string[], matchedFiles: string[]): 
   return (
     `Found ${offenders.length} plan-shaped file(s) in this phase that don't match the canonical ` +
     `naming convention "{padded_phase}-{NN}-PLAN.md" (or bare "PLAN.md") and were skipped: ` +
-    offenders.map((f) => `"${f}"`).join(', ') +
+    offenders.map((f) => `"${planScanMod.printableName(f)}"`).join(', ') +
     `. Rename to the canonical form (e.g. "01-01-PLAN.md") so the executor can detect them. ` +
     `See agents/gsd-planner.md write_phase_prompt step for the full contract.`
   );
@@ -524,14 +524,13 @@ function getRoadmapModeForPhase(ctx: ProjectContext, phaseNum: string): string |
   return null;
 }
 
-function cmdPhaseMvpMode(ctx: ProjectContext, args: string[], raw: boolean): void {
+function cmdPhaseMvpMode(ctx: ProjectContext, phaseNum: string | undefined, cliFlagPresent: boolean, raw: boolean): void {
   requireProjectContext(ctx, 'cmdPhaseMvpMode');
-  const phaseNum = args[0];
   if (!phaseNum) {
     error('Usage: phase.mvp-mode <phase-number> [--cli-flag]', ERROR_REASON.USAGE);
+    return;
   }
 
-  const cliFlagPresent = args.includes('--cli-flag');
   const roadmapMode = getRoadmapModeForPhase(ctx, phaseNum);
   const config = loadConfig(ctx);
   const configMvpMode = Boolean(config.mvp_mode);
@@ -570,12 +569,12 @@ function cmdPhaseMvpMode(ctx: ProjectContext, args: string[], raw: boolean): voi
  * the project-wide `workflow.tdd_mode` config default. Mirrors
  * `cmdPhaseMvpMode`'s precedence-cascade shape immediately above.
  */
-function cmdPhaseTddApplicable(ctx: ProjectContext, args: string[], raw: boolean): void {
+function cmdPhaseTddApplicable(ctx: ProjectContext, planPath: string | undefined, cliFlagPresent: boolean, raw: boolean): void {
   requireProjectContext(ctx, 'cmdPhaseTddApplicable');
   const cwd = ctx.projectRoot;
-  const planPath = args[0];
   if (!planPath) {
     error('Usage: phase.tdd-applicable <plan-file> [--cli-flag]', ERROR_REASON.USAGE);
+    return;
   }
 
   const resolvedPath = path.isAbsolute(planPath) ? planPath : path.join(cwd, planPath);
@@ -583,7 +582,6 @@ function cmdPhaseTddApplicable(ctx: ProjectContext, args: string[], raw: boolean
     error(`Plan file not found: ${planPath}`, ERROR_REASON.PHASE_NOT_FOUND);
   }
 
-  const cliFlagPresent = args.includes('--cli-flag');
   const content = fs.readFileSync(resolvedPath, 'utf-8');
   const doc = parsePlanDocument(content, resolvedPath);
   const planType = doc.type;
@@ -1118,7 +1116,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     output(
       {
         phase: normalized,
-        error: `Phase ${normalized} is ambiguous: ${ambiguousMatches.length} directories match (${ambiguousMatches.map((m) => `"${m}"`).join(', ')}).`,
+        error: `Phase ${normalized} is ambiguous: ${ambiguousMatches.length} directories match (${ambiguousMatches.map((m) => `"${planScanMod.printableName(m)}"`).join(', ')}).`,
         ambiguous_matches: ambiguousMatches,
         plans: [], waves: {}, incomplete: [], runnable: [], ready_plans: [], has_checkpoints: false,
       },
@@ -1155,7 +1153,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   // warning). Restores the pre-#3183, tested behavior: only canonical
   // root/nested filenames are ever counted or scheduled by this command.
   const phaseScan = scanPhasePlans(phaseDir);
-  const planFiles = phaseScan.planFiles.filter(isCanonicalPlanFile).sort();
+  const planFiles = scheduledPlanFiles(phaseScan);
   const summaryFiles = phaseScan.summaryFiles;
   // describeNonCanonicalPlans is a NAMING-CONVENTION diagnostic, unrelated to
   // supersession — compare against allPlanFiles (every plan-shaped file the
@@ -1174,19 +1172,22 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   // extractCanonicalPlanId, which only ever handled the root-canonical
   // `-PLAN.md`/`-SUMMARY.md` naming form.
   //
-  // #3345: the summary list is filtered through the SAME shared predicate
-  // scanPhasePlans filters its countable set with
-  // (plan-dependency-graph.cjs's isSummaryFileBlocked), so a SUMMARY declaring
+  // #3345/#7392: planCompletion owns the rule, so a SUMMARY declaring
   // `status: blocked` reads as NO completion record here — has_summary false,
   // the plan lands in `incomplete` — exactly matching the count side. Fail-open
   // on a SUMMARY with no status key / unreadable file (filename fallback);
   // `status: halted` stays summarized (#2830 designed stop). summaryFileByPlanId
   // below still indexes EVERY summary on disk because the halted lookup is a
   // file resolution for reading status, not a completion pairing.
-  const countableSummaryFiles = summaryFiles.filter(
-    (f) => !isSummaryFileBlocked(path.join(phaseDir, f)),
-  );
-  const unsummarizedPlanFiles = new Set(findUnsummarizedPlans(planFiles, countableSummaryFiles));
+  //
+  // Paired over every live plan, the set `phase complete` gates on, so `completion` also sees a loosely
+  // named plan (a bare `PLAN.md` beside no canonical one) that this index does not schedule.
+  const { incompletePlans } = planScanMod.planCompletion(phaseDir, phaseScan.planFiles, summaryFiles);
+  const unsummarizedPlanFiles = new Set(incompletePlans);
+  // Left out when the nested `plans/` directory cannot be listed: the plan set is not known.
+  const completion = phaseScan.scope !== SCOPE.COMPLETE
+    ? undefined
+    : phaseScan.planFiles.length === 0 ? 'no_plans' : incompletePlans.length > 0 ? 'incomplete' : 'complete';
   // #2830: reverse lookup from a completed plan's id (exact or canonical) to
   // the actual summary filename, so a plan's own SUMMARY frontmatter can be
   // read for its `status`. Shared builder (also used by phase-locator.cts's
@@ -1247,7 +1248,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     const existing = seenLower.get(lower);
     if (existing !== undefined) {
       error(
-        `depends_on index collision in phase ${normalized}: plan IDs '${existing}' and '${p.id}' are identical when case-folded. Rename one file to avoid ambiguous dependency resolution.`,
+        `depends_on index collision in phase ${normalized}: plan IDs '${planScanMod.printableName(existing)}' and '${planScanMod.printableName(p.id)}' are identical when case-folded. Rename one file to avoid ambiguous dependency resolution.`,
       );
       return;
     }
@@ -1269,12 +1270,17 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
 
   const { level, visited, order, unresolved } = computeDependencyLevels(rawPlans, planMap, canonicalToId, shortFormToId);
 
+  // #7392: with no live plan open the order of the plans no longer matters, so a cycle in a finished
+  // phase is reported as a warning. `phase complete` accepts such a phase, and `next` passes it.
+  let cycleWarning: string | null = null;
   if (visited < rawPlans.length) {
     const cycleNodes = rawPlans.filter((p) => !level.has(p.id)).map((p) => p.id);
-    error(
-      `depends_on cycle detected in phase ${normalized} — cycle involves: ${cycleNodes.join(', ')}`,
-    );
-    return;
+    const cycle = `depends_on cycle detected in phase ${normalized} — cycle involves: ${cycleNodes.map(planScanMod.printableName).join(', ')}`;
+    if (completion !== 'complete') {
+      error(cycle);
+      return;
+    }
+    cycleWarning = cycle;
   }
 
   // #2830: single shared halt-propagation pass, reusing the SAME id
@@ -1329,7 +1335,8 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     if (!rawPlan.autonomous) {
       hasCheckpoints = true;
     }
-    const blockedByIds = blockedBy.get(rawPlan.id) ?? [];
+    // #7392: a cycle reported as a warning halts nothing, so it blocks no plan.
+    const blockedByIds = cycleWarning === null ? blockedBy.get(rawPlan.id) ?? [] : [];
     // #4628: readiness fails closed — every resolved dependency must have
     // completion evidence (has_summary), and a depends_on edge that never
     // resolved (#3427 — a dropped edge) carries no evidence to check. A
@@ -1436,8 +1443,10 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     runnable,
     ready_plans: readyPlans,
     has_checkpoints: hasCheckpoints,
+    ...(completion === undefined ? {} : { completion, open_plans: incompletePlans.map(planScanMod.printableName) }),
   };
-  if (planNamingWarning) result['warning'] = planNamingWarning;
+  const warning = [planNamingWarning, cycleWarning].filter(Boolean).join(' ');
+  if (warning) result['warning'] = warning;
   if (warnings.length > 0) result['warnings'] = warnings;
 
   output(result, raw);
@@ -1699,7 +1708,10 @@ function currentMilestoneName(raw: string, ctx: ProjectContext): string | null {
 
 /** #6643: with no Progress section a writer takes the first phase table of `text`; one inside an HTML comment or a closed code fence is never written. */
 function writesHiddenTable(text: string): boolean {
-  return findProgressSection(text) === null && hiddenLineStarts(text).has(findPhaseTableHeader(text));
+  // #7265: without a Progress section the writers are handed `text` whole, so their own choice is asked: beside an
+  // example it binds only a table outside comments. Else the header is looked for on the view, not in an example.
+  if (findProgressSection(text) !== null || phaseTableFor(text)?.around !== undefined) return false;
+  return hiddenLineStarts(text).has(findPhaseTableHeader(blankFencedCode(text)));
 }
 
 function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, description: string): { content: string; progress: ProgressWrite; order: ProgressWrite } {
@@ -1767,7 +1779,9 @@ function recordNewPhaseEntry(raw: string, ctx: ProjectContext, id: string | numb
   try { custom = loadConfig(ctx).phase_naming === 'custom'; } catch { /* unreadable config: numeric ids only */ }
   const entrySrc = checklistEntrySrc(resolvePhaseIdConvention(ctx), false, custom);
   const entryRe = new RegExp(`^[ \\t]*${entrySrc}[^\\r\\n]*`, 'gim');
-  const bullets = [...scope.matchAll(entryRe)].filter((m) => !insideOpenDetails(scope, m.index));
+  // #7265: found on the view (same offsets), so an entry in a fenced example is not the checklist.
+  const visible = blankFencedCode(raw).slice(start, start + scope.length);
+  const bullets = [...visible.matchAll(entryRe)].filter((m) => !insideOpenDetails(scope, m.index));
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   // A bracket writer records its entry in the bracket spelling it used for the heading (`[CK.02] 02`).
   const entry = `- [ ] **${label ?? `Phase ${id}`}: ${description}**`;
@@ -2441,6 +2455,18 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
   publishStateContract(ctx);
 }
 
+/**
+ * #5186: `--id` is the single add's custom-phase flag, so in a batch it is a mistyped command,
+ * not a title. Refused by the naming policy before anything is written; a bracket project takes
+ * no custom id, so this returns and the flag is judged like any other.
+ */
+function refusePhaseAddBatchId(ctx: ProjectContext): void {
+  requireProjectContext(ctx, 'refusePhaseAddBatchId');
+  if (resolvePhaseIdConvention(ctx) === 'bracket') return;
+  const naming = phaseDirectoryOptions(ctx, undefined, '');
+  error(phaseLocatorMod.customPhaseNamingUsage(ctx, naming) ?? '--id is not supported by phase add-batch', naming.phaseNaming === 'custom' ? ERROR_REASON.USAGE : naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
+}
+
 function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdPhaseAddBatch');
   const cwd = ctx.projectRoot;
@@ -2456,9 +2482,8 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
   const config = loadConfig(ctx);
   const convention = resolvePhaseIdConvention(ctx);
   const naming = phaseDirectoryOptions(ctx, undefined, '');
-  if (descriptions.includes('--id') && convention !== 'bracket') {
-    error(phaseLocatorMod.customPhaseNamingUsage(ctx, naming) ?? '--id is not supported by phase add-batch', naming.phaseNaming === 'custom' ? ERROR_REASON.USAGE : naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
-  }
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6088: a check on the description values, not a flag read from argv
+  if (descriptions.includes('--id')) refusePhaseAddBatchId(ctx);
   const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) {
     error('ROADMAP.md not found');
@@ -7125,9 +7150,6 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   const planCount: number = phaseInfo['plans']
     ? (phaseInfo['plans'] as string[]).length
     : 0;
-  const summaryCount: number = phaseInfo['summaries']
-    ? (phaseInfo['summaries'] as string[]).length
-    : 0;
   let requirementsUpdated = false;
   // #3685: mirror requirementsUpdated's diff-tracking contract at the
   // writes.push({filePath, before, after}) sites below, rather than
@@ -7189,8 +7211,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   // silently dropped — had no completion record (a confirmed production incident
   // closed a phase with 6/30 plans unexecuted, including its entire final UI
   // scope, with every tool-reported signal green). Now refuse completion when any
-  // plan lacks a matching *-SUMMARY.md, UNLESS that plan is explicitly retired
-  // via machine-readable `status: superseded` frontmatter (the #2349 marker).
+  // plan lacks a completion record (no *-SUMMARY.md, or one with `status: blocked`,
+  // #7392), UNLESS that plan is explicitly retired via machine-readable `status: superseded` frontmatter (the #2349 marker).
   //
   // scanPhasePlans is the superseded-AWARE counter (it drops status: superseded
   // plans from planFiles before returning), so a deliberately-retired plan never
@@ -7198,11 +7220,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   // Goodhart hole (delete a SUMMARY to raise the %) without regressing the
   // legitimate lock/recovery pattern (retire a plan instead of executing it).
   // This is evaluated BEFORE the verification-gate transaction below so a
-  // plan-coverage refusal fails fast without mutating ROADMAP/STATE. The count
-  // path (cmdPhaseComplete's own planCount/summaryCount above) is NOT superseded-
-  // aware (it comes from findPhaseInternal/phase-locator.cts); that is fine for
-  // DISPLAY (the X/Y cell) but must not be the gate — the gate needs the
-  // superseded-adjusted set so retired plans don't re-block the very phases the
+  // plan-coverage refusal fails fast without mutating ROADMAP/STATE. The gate reads
+  // the superseded-adjusted set, so a retired plan does not block the phase the
   // marker exists to unblock. Matches roadmap.cts's already-correct-but-unenforced
   // `summaryCount >= planCount` predicate, now enforced at the completion seam.
   const coverageScan = scanPhasePlans(phaseFullDir);
@@ -7222,22 +7241,34 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     fs.readdirSync(phaseFullDir);
   } catch (readErr) {
     error(
-      `Phase ${phaseNum} cannot be completed: its plan directory is unreadable (${phaseInfo['directory'] as string}: ${(readErr as NodeJS.ErrnoException).code || (readErr as Error).message}), so plan coverage cannot be verified. Restore read access and retry — a coverage gate that passes when it cannot read the plans is no gate at all (#2648).`,
+      `Phase ${phaseNum} cannot be completed: its plan directory is unreadable (${planScanMod.printableName(phaseInfo['directory'] as string)}: ${(readErr as NodeJS.ErrnoException).code || (readErr as Error).message}), so plan coverage cannot be verified. Restore read access and retry — a coverage gate that passes when it cannot read the plans is no gate at all (#2648).`,
       ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
     );
   }
-  const unsummarizedPlans = findUnsummarizedPlans(
+  // #7392: the root listed, but the scan could not list the nested `plans/`: the plan set is not known.
+  if (coverageScan.scope !== SCOPE.COMPLETE) {
+    error(
+      `Phase ${phaseNum} cannot be completed, plan coverage cannot be verified. ${planScanMod.unlistablePlansAdvice(phaseInfo['directory'] as string)} A coverage gate that passes when it cannot read the plans is no gate at all (#2648).`,
+      ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
+    );
+  }
+  const { incompletePlans: unsummarizedPlans, blockedPlans } = planScanMod.planCompletion(
+    phaseFullDir,
     coverageScan.planFiles,
     coverageScan.summaryFiles,
   );
   if (unsummarizedPlans.length > 0) {
-    // Sanitize plan filenames before interpolation: they come raw from
-    // readdirSync and could carry C0 control chars / DEL (a committable filename
-    // could spoof the terminal in plain-error mode). Strip them so the message is
-    // safe to print regardless of --json-errors. Path traversal sequences are not
-    // a code-execution vector here (printed only, never reopened from the message).
-    const sanitize = (name: string): string => name.replace(/[\u0000-\u001f\u007f]/g, '?');
-    const listed = unsummarizedPlans.slice(0, 20).map(sanitize).join(', ');
+    // Plan filenames are printed through `printableName`, so the message is safe
+    // regardless of --json-errors. Path traversal sequences are not a
+    // code-execution vector here (printed only, never reopened from the message).
+    const blocked = new Set(blockedPlans);
+    const listed = unsummarizedPlans
+      .slice(0, 20)
+      .map((plan) => `${planScanMod.printableName(plan)}${blocked.has(plan) ? ' (status: blocked)' : ''}`)
+      .join(', ');
+    const rerunNote = blocked.size > 0
+      ? ' Run a blocked plan again.'
+      : '';
     const more = unsummarizedPlans.length > 20 ? ` (and ${unsummarizedPlans.length - 20} more)` : '';
     // Audit surface (#2648 review M1): name how many plans were excluded as
     // superseded so a reviewer can see WHICH work was declared retired, not just
@@ -7251,13 +7282,17 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
       ? ` ${supersededCount} plan(s) excluded as status: superseded (retired).`
       : '';
     error(
-      `Phase ${phaseNum} cannot be completed: ${unsummarizedPlans.length} plan(s) have no completion record (*-SUMMARY.md): ${listed}${more}.` +
+      `Phase ${phaseNum} cannot be completed: ${unsummarizedPlans.length} plan(s) have no completion record (no *-SUMMARY.md, or one with \`status: blocked\`): ${listed}${more}.` +
         supersededNote +
+        rerunNote +
         ` Execute the plans and write their summaries, or retire a plan with machine-readable \`status: superseded\` frontmatter (#2349) if it was deliberately dropped — a retired plan is excluded from this gate. ` +
         `Completing a phase with unexecuted plans is what lost an entire promised deliverable silently (#2648).`,
       ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
     );
   }
+  // #7392: `N/M plans complete` counts the live plans that have a completion record, not SUMMARY files (a
+  // retired plan's SUMMARY stays on disk). The gate above leaves no live plan without one.
+  const summaryCount: number = planCount - unsummarizedPlans.length;
 
   try {
     const phaseFiles = fs.readdirSync(phaseFullDir);
@@ -7428,7 +7463,10 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     // releases the lock).
     const preflightStatePath = path.join(planningDir(ctx), 'STATE.md');
     if (fs.existsSync(preflightStatePath)) {
-      assertVerificationReportsReadable(fs.readFileSync(preflightStatePath, 'utf-8'), ctx);
+      // #7455: a folder that cannot be listed leaves the counts as stored; name it, once.
+      for (const dir of assertVerificationReportsReadable(fs.readFileSync(preflightStatePath, 'utf-8'), ctx)) {
+        warnings.push(`phase folder ${dir} cannot be listed: the progress counts are kept as stored`);
+      }
     }
 
     const runPhaseCompleteTransaction = () => {
@@ -7665,11 +7703,11 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // #6643: a phase with no row of its own (inserted before #6506, hand-added) gets one appended to the Progress table
         // in `text`, instead of the cell updates finding nothing and the table never counting it; `slice` holds the phase's
         // entry and heading, which name it. Returns `text` unchanged when a row exists or none can be written.
-        const appendMissingRow = (text: string, slice: string): string => {
+        const appendMissingRow = (text: string, slice: string, around: string = text): string => {
           // A table outside a Progress section is the Progress table only with its columns: `Phase`, `Plans` and `Status`.
           const headerAt = findPhaseTableHeader(text);
           const columns = headerAt === -1 ? [] : splitTableRow(text.slice(headerAt).split('\n', 1)[0].trim()).map((c) => c.trim());
-          if (findProgressSection(text) === null && !columns.some((c) => c.toLowerCase() === 'status')) return text;
+          if (findProgressSection(around) === null && !columns.some((c) => c.toLowerCase() === 'status')) return text;
           // The probe is a no-op update of the Phase cell, so a ragged row that rowMatch finds is never duplicated.
           const rowProbe = updateTableCell(text, rowMatch, 'Phase', (current) => current);
           // A row the READERS count as this phase (`3-01. C` under the default convention, via `leadingInteger`) that the
@@ -7768,8 +7806,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // #6643: a table outside every milestone section (where `phase add`/`insert` write) takes the missing row, or has
         // the phase's one row updated when that row names the current milestone; any other existing row is reported
         // unless it already records the completion.
-        const writeOutsideRow = (scoped: string, windowText: string): string => {
-          const appended = appendMissingRow(scoped, windowText);
+        const writeOutsideRow = (scoped: string, windowText: string, around?: string): string => {
+          const appended = appendMissingRow(scoped, windowText, around);
           if (appended !== scoped) return appended;
           const phaseRow = phaseRowIn(scoped);
           const found: Record<string, string>[] = [];
@@ -7807,8 +7845,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           // (`editProgressTableSlice` -> `editRoadmapProgress`), the same one `roadmap update-plan-progress` uses.
           windowHasProgress ||= findProgressSection(slice) !== null;
           if (!writesHiddenTable(s)) {
-            s = editProgressTableSlice(s, (scoped) => {
-              const appended = appendMissingRow(scoped, slice);
+            s = editProgressTableSlice(s, (scoped, around) => {
+              const appended = appendMissingRow(scoped, slice, around);
               // The appended row already carries the count, status and date; rewriting it would collapse a column-aligned
               // row to ` n/m `.
               return appended !== scoped ? appended : updateProgressRow(scoped);
@@ -7849,7 +7887,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             progressRowForeign = true;
           } else if (findProgressSection(archived.visible, { active: archived.activeRange }) !== null) {
             const windowText = extractCurrentMilestone(roadmapContent, ctx);
-            const edited = editProgressTableSlice(archived.visible, (scoped) => writeOutsideRow(scoped, windowText), target ?? archived.activeRange);
+            const edited = editProgressTableSlice(archived.visible, (scoped, around) => writeOutsideRow(scoped, windowText, around), target ?? archived.activeRange);
             const restored = archived.ambiguous ? null : archived.restore(edited);
             if (restored !== null) {
               roadmapContent = restored;
@@ -8615,6 +8653,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         const postCompletionProgressSource = roadmapContent !== null
           ? milestoneProgressSource(roadmapContent, extractCurrentMilestone(roadmapContent, ctx), storedMilestone)
           : null;
+        // #7455: the completing phase passed verification, so the disk already counts it.
+        const onRecord = stateMod.phasesOnRecord(originalStateContent, ctx);
         const completeResult = stateAlreadyPast ? { content: stateContent } : transitionCore(
           stateContent,
           {
@@ -8636,6 +8676,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             // twin below (postCompletionProgressSource): both read the same text.
             roadmapProvider: () => postCompletionProgressSource,
             phaseIdConvention: resolvePhaseIdConvention(ctx),
+            phasesOnRecord: onRecord,
             sourcePath: statePath,
           },
         );
@@ -8682,18 +8723,15 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         const postCompletionRoadmapProgress = postCompletionProgressSource !== null
           ? deriveProgressFromRoadmapForIntent(postCompletionProgressSource, storedMilestone, resolvePhaseIdConvention(ctx))
           : null;
-        const authoritativeProgress: Record<string, number> | undefined =
-          postCompletionRoadmapProgress && postCompletionRoadmapProgress.completedPhases !== null
-            ? postCompletionRoadmapProgress.totalPhases !== null && postCompletionRoadmapProgress.totalPhases > 0
-              ? {
-                  completed_phases: postCompletionRoadmapProgress.completedPhases,
-                  percent: clampPercentForIntent(
-                    postCompletionRoadmapProgress.completedPhases,
-                    postCompletionRoadmapProgress.totalPhases,
-                  ),
-                }
-              : { completed_phases: postCompletionRoadmapProgress.completedPhases }
-            : undefined;
+        // #7455: the phases on record, the same counts the body gets.
+        const counted = postCompletionRoadmapProgress === null || postCompletionRoadmapProgress.completedPhases === null
+          ? null
+          : countsToWrite(postCompletionRoadmapProgress.completedPhases, postCompletionRoadmapProgress.totalPhases, onRecord);
+        const authoritativeProgress: Record<string, number> | undefined = counted
+          ? counted.total !== null && counted.total > 0
+            ? { completed_phases: counted.completed, percent: clampPercentForIntent(counted.completed, counted.total) }
+            : { completed_phases: counted.completed }
+          : undefined;
         const authoritativeFm: Record<string, unknown> | undefined = authoritativeProgress
           ? {
               ...(nextPhaseDisplayName
@@ -8897,7 +8935,7 @@ function cmdPhaseUatPassed(
 // paths without re-discovering the phase directory themselves.
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-scan.cjs is an export= CommonJS module
 import planScanMod = require('./plan-scan.cjs');
-const { scanPhasePlans, isCanonicalPlanFile } = planScanMod;
+const { scanPhasePlans, isCanonicalPlanFile, scheduledPlanFiles } = planScanMod;
 
 function cmdPhaseListPlans(ctx: ProjectContext, phaseNum: string | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdPhaseListPlans');
@@ -8940,6 +8978,7 @@ export = {
   resolvePlanExecutorRuntime,
   cmdPhaseAdd,
   cmdPhaseAddBatch,
+  refusePhaseAddBatchId,
   cmdPhaseMvpMode,
   cmdPhaseTddApplicable,
   cmdPhaseInsert,

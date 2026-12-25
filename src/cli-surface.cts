@@ -30,6 +30,10 @@ export interface VerbSpec extends NamedArgSpec {
   rejectedGlobalFlags?: readonly string[];
   /** Flags belong to a third party the owner does not control (overlay path). */
   thirdParty?: boolean;
+  /** Repeatable flags whose handler reads the last value. For the manifest; the parser ignores it. */
+  lastWinsFlags?: readonly string[];
+  /** Repeatable flags whose handler refuses a second occurrence. For the manifest; the parser ignores it. */
+  refusedIfRepeatedFlags?: readonly string[];
 }
 
 export interface GlobalFlags {
@@ -65,8 +69,95 @@ export const GLOBAL_FLAGS: GlobalFlags = deepFreeze({
 const DRY_RUN = ['dry-run'];
 const JSON_FLAG = ['json'];
 const RUN_LANE_COMMON = ['run-dir', 'repo-root', 'selected'];
+// One word after the verb tokens (`roadmap get-phase <n>`).
+const WORD_SLOT: VerbSpec = { positionals: 3, interleavedPositionals: true };
+// `state begin-phase` / `planned-phase` refuse a repeated or valueless --plans (#7011).
+const STATE_PHASE_START: VerbSpec = {
+  positionals: 2,
+  valueFlags: ['phase', 'name', 'plans'],
+  singleFlags: ['plans'],
+  nonEmptyFlags: ['plans'],
+  missingValueMessage: 'Invalid {flag} value. Expected a non-negative integer.',
+};
 
-export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
+/** An `init` verb that takes its phase as a word or as `--phase` (#3865). */
+function initPhaseVerb(more: Partial<VerbSpec>): VerbSpec {
+  return {
+    positionals: 3,
+    interleavedPositionals: true,
+    ...more,
+    valueFlags: ['phase', ...(more.valueFlags ?? [])],
+    eqFlags: ['phase'],
+    repeatableFlags: ['phase'],
+    // `phaseArg` refuses a second value that names a different phase.
+    refusedIfRepeatedFlags: ['phase'],
+    nonEmptyFlags: ['phase'],
+    everyValueFlags: ['phase'],
+    emptyValueFlags: ['phase'],
+    missingValueMessage: '{flag} requires a value: use --phase <N> (or the positional form <N>)',
+  };
+}
+
+/** `phase complete` / `list-plans` (#2201). Two words are allowed so two phases are named as such. */
+function phaseNumberVerb(sub: string): VerbSpec {
+  return {
+    positionals: 4,
+    interleavedPositionals: true,
+    valueFlags: ['phase'],
+    eqFlags: ['phase'],
+    repeatableFlags: ['phase'],
+    refusedIfRepeatedFlags: ['phase'],
+    nonEmptyFlags: ['phase'],
+    everyValueFlags: ['phase'],
+    emptyEqFlags: ['phase'],
+    missingValueMessage: '{flag} requires a value',
+    unknownFlagMessage: `phase ${sub} does not support {flag}`,
+  };
+}
+
+/** A verb of two tokens that takes no word of its own (#6089). */
+function noWord(more: Partial<VerbSpec>): VerbSpec {
+  return { positionals: 2, interleavedPositionals: true, ...more };
+}
+
+/** A `check` gate: up to two words, for the generic gate dispatch (#6089). */
+function gateVerb(more: Partial<VerbSpec> = {}): VerbSpec {
+  return { positionals: 4, interleavedPositionals: true, ...more };
+}
+
+/** Value flags read as "the last one wins": a bare occurrence is dropped, an empty value is kept. */
+function lastWins(flags: string[]): Partial<VerbSpec> {
+  return { valueFlags: flags, repeatableFlags: flags, emptyValueFlags: flags, lastWinsFlags: flags };
+}
+
+/** Optional value flags: one given without a value is refused, an empty one (`"$UNSET"`) is a value (#6089). */
+function valueIfGiven(flags: string[]): Partial<VerbSpec> {
+  return { nonEmptyFlags: flags, emptyValueFlags: flags };
+}
+
+/** A `refactor` sub-verb: every occurrence of each flag surfaces, in both forms. */
+function refactorVerb(flags: string[]): VerbSpec {
+  return noWord({
+    lastWinsFlags: flags.filter((f) => f !== 'phase'),
+    refusedIfRepeatedFlags: ['phase'],
+    valueFlags: flags,
+    eqFlags: flags,
+    repeatableFlags: flags,
+    bareEmptyFlags: flags,
+    emptyValueFlags: flags,
+    emptyEqFlags: flags,
+  });
+}
+
+const EMIT_OPTIONAL_FLAGS = ['phase-dir', 'budget', 'executor-model'];
+const EMIT_FLAGS = ['waves', 'run-id', ...EMIT_OPTIONAL_FLAGS];
+// Of several flags without a value, the first in this order is named; `--since` leads `--plan`
+// so that `--since --plan` is refused for --since.
+const SCOPE_VALUE_FLAGS = [
+  'phase', 'phase-dir', 'since', 'ref', 'plan', 'quick', 'pathspec', 'committed-since', 'max-commits',
+];
+
+const DECLARED_VERBS: Record<string, VerbSpec> = {
   // ─── resolve / config ──────────────────────────────────────────────────────
   // #6213: `--fallback-agent` resolves a hinted agent with no model_overrides entry and no catalog tier as that agent.
   // A flag without a value (last token, flag-shaped next token, or an empty value) is `Missing value`, never ignored.
@@ -100,6 +191,8 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   },
   // The settings JSON is the one positional (#5681); a second one is refused.
   'config-save-defaults': { positionals: 2 },
+  // #7417: only `--all` is read here; the key and any other token stay as config-get always took them.
+  'config-get': { positionals: 'rest', booleanFlags: ['all'] },
   'config-path': { positionals: 1 },
   'config-ensure-section': { positionals: 1, rejectShortFlags: true, unknownFlagMessage: 'Unknown flag for config-ensure-section: {flag}', rejectedGlobalFlags: ['pick', 'default'] },
   'config-set-model-profile': { positionals: 2, rejectShortFlags: true, unknownFlagMessage: 'Unknown flag for config-set-model-profile: {flag}', rejectedGlobalFlags: ['pick', 'default'] },
@@ -218,11 +311,13 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   // `scan --terms a,b <phase>` exits sdk_unknown_command from the handler's phase check today; free words keep that reason.
   // `--json` is passed by the shipped plan-pre probe (capabilities/assumption-delta/fragments/plan-pre.md); the output is JSON either way.
   'assumption-delta.scan': { positionals: 2, freePositionals: true, valueFlags: ['terms'], booleanFlags: JSON_FLAG },
-  'milestone.archive-quick': { positionals: 3, booleanFlags: DRY_RUN },
+  // `interleavedPositionals`: a flag is checked in the version's slot too, so `complete --zz` is an unknown flag (#6088).
+  'milestone.archive-quick': { positionals: 3, interleavedPositionals: true, booleanFlags: DRY_RUN },
   // #6724: `milestone next-step <version>` routes the milestone-end step (audit | gap-closure | close); `--ws` is a global flag.
-  'milestone.next-step': { positionals: 3, workstreamScoped: true },
+  'milestone.next-step': { positionals: 3, interleavedPositionals: true, workstreamScoped: true },
   'milestone.complete': {
     positionals: 3,
+    interleavedPositionals: true,
     // `--archive-phases` is the documented default spelled out; nothing reads it, callers pass it (milestone tests).
     booleanFlags: ['archive-phases', 'archive-quick', 'confirm', 'dry-run', 'force', 'no-archive-phases'],
     // A bare --release-map reads as '' (not null) so the handler can refuse it with today's exit reason.
@@ -300,6 +395,7 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
     positionals: 1,
     valueFlags: ['config-dir'],
     repeatableFlags: ['config-dir'],
+    lastWinsFlags: ['config-dir'],
     nonEmptyFlags: ['config-dir'],
     requiredFlags: ['config-dir'],
     booleanFlags: ['apply'],
@@ -435,7 +531,445 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
     booleanFlags: ['keep-handoff'],
   },
   'state.sessions': { positionals: 2, valueFlags: ['session', 'role', 'role-id'] },
-});
+
+  // ─── core command families (#6088) ─────────────────────────────────
+  // A verb that owns word slots sets interleavedPositionals, so a flag is checked wherever it stands.
+
+  // init: the phase verbs take the phase as a word or as --phase (`phaseArg`).
+  'init.execute-phase': initPhaseVerb({ booleanFlags: ['validate', 'tdd'], optionalValueFlags: ['wave'] }),
+  'init.plan-phase': initPhaseVerb({
+    valueFlags: ['granularity', 'prd', 'ingest', 'research-phase'],
+    booleanFlags: ['validate', 'tdd', 'reviews', 'chunked', 'skip-prior-verify-commands'],
+  }),
+  'init.verify-work': initPhaseVerb({}),
+  'init.phase-op': initPhaseVerb({}),
+  'init.code-review': initPhaseVerb({ booleanFlags: ['fix'] }),
+  'init.review': initPhaseVerb({}),
+  'init.discuss-phase-assumptions': initPhaseVerb({ booleanFlags: ['auto'] }),
+  'init.todos': initPhaseVerb({}),
+  'init.new-project': { positionals: 2, booleanFlags: ['auto'] },
+  'init.new-milestone': { positionals: 2, booleanFlags: ['reset-phase-numbers'] },
+  'init.onboard': { positionals: 2, booleanFlags: ['fast', 'text'] },
+  // Everything after `init quick` is a free-text description (#3180), so no token there is an unknown flag.
+  'init.quick': {
+    positionals: 'rest',
+    valueFlags: ['resume'],
+    eqFlags: ['resume'],
+    nonEmptyFlags: ['resume'],
+    blankIsMissingFlags: ['resume'],
+    booleanFlags: ['discuss', 'research', 'validate', 'full'],
+  },
+  'init.quick-batch': { positionals: 2, booleanFlags: ['research', 'validate'] },
+  'init.ingest-docs': { positionals: 2 },
+  'init.resume': { positionals: 2 },
+  'init.milestone-op': { positionals: 2 },
+  'init.map-codebase': { positionals: 2 },
+  'init.progress': { positionals: 2, booleanFlags: ['forensic'] },
+  'init.manager': { positionals: 2 },
+  'init.complete-milestone': { positionals: 2 },
+  'init.autonomous': { positionals: 2, booleanFlags: ['converge', 'cross-ai'] },
+  'init.docs-update': { positionals: 2 },
+  'init.update': { positionals: 2, booleanFlags: ['next', 'rc'] },
+  'init.transition': { positionals: 2 },
+  'init.debug': { positionals: 2, booleanFlags: ['diagnose'] },
+  'init.new-workspace': { positionals: 2 },
+  'init.list-workspaces': { positionals: 2 },
+  'init.remove-workspace': WORD_SLOT,
+
+  // state
+  'state.load': { positionals: 2 },
+  'state.json': { positionals: 2 },
+  'state.get': WORD_SLOT,
+  // Not interleaved: the value slot may look like a flag.
+  'state.update': { positionals: 4 },
+  // Any field name is a flag here.
+  'state.patch': { positionals: 'rest' },
+  'state.advance-plan': { positionals: 2 },
+  'state.record-metric': { positionals: 2, valueFlags: ['phase', 'plan', 'duration', 'tasks', 'files'] },
+  'state.update-progress': { positionals: 2 },
+  'state.add-decision': { positionals: 2, valueFlags: ['phase', 'summary', 'summary-file', 'rationale', 'rationale-file'] },
+  'state.add-blocker': { positionals: 2, valueFlags: ['text', 'text-file'] },
+  'state.add-roadmap-evolution': {
+    positionals: 2,
+    valueFlags: ['phase', 'action', 'after', 'note', 'note-file'],
+    booleanFlags: ['urgent'],
+  },
+  'state.resolve-blocker': { positionals: 2, valueFlags: ['text'] },
+  'state.record-session': { positionals: 2, valueFlags: ['stopped-at', 'resume-file', 'session', 'role', 'role-id'] },
+  'state.begin-phase': STATE_PHASE_START,
+  'state.planned-phase': STATE_PHASE_START,
+  'state.signal-waiting': { positionals: 2, valueFlags: ['type', 'question', 'options', 'phase'] },
+  'state.signal-resume': { positionals: 2 },
+  'state.validate': { positionals: 2, booleanFlags: ['strict'] },
+  'state.sync': { positionals: 2, booleanFlags: ['verify'] },
+  // Repeatable so the router can refuse a second --keep-recent in its own words (#6542).
+  'state.prune': {
+    positionals: 2,
+    valueFlags: ['keep-recent'],
+    repeatableFlags: ['keep-recent'],
+    refusedIfRepeatedFlags: ['keep-recent'],
+    nonEmptyFlags: ['keep-recent'],
+    everyValueFlags: ['keep-recent'],
+    booleanFlags: DRY_RUN,
+  },
+  'state.rebuild': { positionals: 2, booleanFlags: ['dry-run', 'verbose'] },
+  // `complete-phase <N>` and `--phase <N>` (`phaseArg`); two words are allowed so two phases are named as such.
+  'state.complete-phase': {
+    positionals: 4,
+    interleavedPositionals: true,
+    valueFlags: ['phase'],
+    eqFlags: ['phase'],
+    nonEmptyFlags: ['phase'],
+    missingValueMessage: '{flag} requires a value',
+  },
+  'state.milestone-switch': { positionals: 2, valueFlags: ['milestone', 'name'] },
+
+  // phase
+  'phase.mvp-mode': { positionals: 3, interleavedPositionals: true, booleanFlags: ['cli-flag'] },
+  'phase.tdd-applicable': { positionals: 3, interleavedPositionals: true, booleanFlags: ['cli-flag'] },
+  'phase.next-decimal': WORD_SLOT,
+  // The description is any number of words.
+  'phase.add': {
+    positionals: 0,
+    freePositionals: true,
+    valueFlags: ['id'],
+    repeatableFlags: ['id'],
+    lastWinsFlags: ['id'],
+    nonEmptyFlags: ['id'],
+    everyValueFlags: ['id'],
+    missingValueMessage: '{flag} requires a value',
+    unknownFlagMessage: 'phase add does not support {flag}',
+  },
+  'phase.add-batch': {
+    positionals: 0,
+    freePositionals: true,
+    valueFlags: ['descriptions'],
+    singleFlags: ['descriptions'],
+    nonEmptyFlags: ['descriptions'],
+    missingValueMessage: '{flag} must be a JSON array',
+    unknownFlagMessage: 'phase add-batch does not support {flag}',
+  },
+  'phase.insert': {
+    positionals: 0,
+    freePositionals: true,
+    booleanFlags: ['sibling'],
+    unknownFlagMessage: 'phase insert does not support {flag}',
+  },
+  // The router refuses zero or two phase numbers in its own words.
+  'phase.remove': {
+    positionals: 0,
+    freePositionals: true,
+    booleanFlags: ['force'],
+    unknownFlagMessage: 'phase remove does not support {flag}',
+  },
+  'phase.complete': phaseNumberVerb('complete'),
+  'phase.list-plans': phaseNumberVerb('list-plans'),
+  'phase.uat-passed': {
+    positionals: 3,
+    interleavedPositionals: true,
+    booleanFlags: ['require-verification', 'uat-only'],
+    unknownFlagMessage: 'phase uat-passed does not support {flag}',
+  },
+
+  // phases
+  // A filter needs a value: a bare one would list everything. A literal empty one still does, as
+  // a caller may pass an unset shell variable that way.
+  'phases.list': {
+    positionals: 2,
+    valueFlags: ['type', 'phase'],
+    eqFlags: ['type', 'phase'],
+    nonEmptyFlags: ['type', 'phase'],
+    emptyValueFlags: ['type', 'phase'],
+    emptyEqFlags: ['type', 'phase'],
+    booleanFlags: ['include-archived'],
+    missingValueMessage: '{flag} requires a value',
+  },
+  'phases.clear': {
+    positionals: 2,
+    booleanFlags: ['confirm', 'force'],
+    valueFlags: ['archive-version'],
+    singleFlags: ['archive-version'],
+    nonEmptyFlags: ['archive-version'],
+    blankIsMissingFlags: ['archive-version'],
+    missingValueMessage: '{flag} requires a value (a milestone version token, e.g. v1.0)',
+  },
+
+  // roadmap
+  'roadmap.get-phase': WORD_SLOT,
+  'roadmap.analyze': { positionals: 2 },
+  'roadmap.milestone-scope': { positionals: 2 },
+  // execute-phase.md passes the phase, the plan id and `complete`; only the phase is read.
+  'roadmap.update-plan-progress': { positionals: 5, interleavedPositionals: true },
+  'roadmap.annotate-dependencies': WORD_SLOT,
+  'roadmap.validate': { positionals: 2 },
+  // A --convention without a usable value is refused, never read as the default.
+  'roadmap.upgrade': {
+    positionals: 2,
+    booleanFlags: ['apply'],
+    valueFlags: ['convention'],
+    eqFlags: ['convention'],
+    nonEmptyFlags: ['convention'],
+    missingValueMessage: 'Only {flag} milestone-prefixed or bracket is supported',
+  },
+
+  // verify
+  'verify.plan-structure': { positionals: 3, interleavedPositionals: true, booleanFlags: ['replay'] },
+  'verify.phase-completeness': WORD_SLOT,
+  'verify.references': WORD_SLOT,
+  'verify.commits': { positionals: 0, freePositionals: true },
+  'verify.artifacts': WORD_SLOT,
+  'verify.key-links': WORD_SLOT,
+  'verify.schema-drift': { positionals: 3, interleavedPositionals: true, booleanFlags: ['skip'] },
+  'verify.codebase-drift': { positionals: 2 },
+  'verify.context-drift': WORD_SLOT,
+
+  // validate
+  'validate.consistency': { positionals: 2 },
+  'validate.health': { positionals: 2, booleanFlags: ['repair', 'backfill'] },
+  'validate.agents': { positionals: 2 },
+  'validate.context': {
+    positionals: 2,
+    valueFlags: ['tokens-used', 'context-window'],
+    requiredFlags: ['tokens-used', 'context-window'],
+    booleanFlags: JSON_FLAG,
+  },
+
+  // verification
+  'verification.status': WORD_SLOT,
+  'verification.resolve-file': WORD_SLOT,
+  // An empty value is a value: `jq` prints nothing for an unknown phase, which reads as not marked.
+  'verification.all-summarized': {
+    positionals: 3,
+    interleavedPositionals: true,
+    booleanFlags: ['filter-active'],
+    valueFlags: ['plan-index', 'phase-marked'],
+    repeatableFlags: ['plan-index', 'phase-marked'],
+    lastWinsFlags: ['plan-index', 'phase-marked'],
+    nonEmptyFlags: ['plan-index', 'phase-marked'],
+    everyValueFlags: ['plan-index', 'phase-marked'],
+    emptyValueFlags: ['plan-index', 'phase-marked'],
+    missingValueMessage: '{flag} needs a value',
+  },
+  // The phase directory, then covered files as words or comma-separated --files values (#4623).
+  'verification.fingerprint': {
+    positionals: 0,
+    freePositionals: true,
+    valueFlags: ['files'],
+    eqFlags: ['files'],
+    repeatableFlags: ['files'],
+    nonEmptyFlags: ['files'],
+    everyValueFlags: ['files'],
+    emptyValueFlags: ['files'],
+    emptyEqFlags: ['files'],
+    missingValueMessage: '{flag} requires a value for verification.fingerprint (a path, or a comma-separated list)',
+    unknownFlagMessage:
+      'unknown flag {flag} for verification.fingerprint (covered files are bare positionals or --files <a[,b]>, repeatable)',
+  },
+  'verification.append-audit': {
+    positionals: 3,
+    interleavedPositionals: true,
+    valueFlags: ['heading', 'rows', 'date'],
+    requiredFlags: ['heading', 'rows'],
+  },
+
+  // milestone (complete, archive-quick and next-step are declared above)
+  'milestone.release-tags': { positionals: 2, valueFlags: ['map'], requiredFlags: ['map'], booleanFlags: DRY_RUN },
+
+  // audit: the one word is the subcommand, so the hub still names an unknown one; a second is stray.
+  'audit-uat': { positionals: 2, interleavedPositionals: true },
+  'audit-open': { positionals: 2, interleavedPositionals: true, booleanFlags: JSON_FLAG },
+  'audit-open.acknowledge': {
+    positionals: 2,
+    interleavedPositionals: true,
+    booleanFlags: JSON_FLAG,
+    valueFlags: [
+      'category', 'milestone', 'at',
+      'phase', 'file', 'archived-milestone',
+      'slug', 'seed-id', 'dir', 'filename', 'text',
+    ],
+    requiredFlags: ['category', 'milestone'],
+  },
+
+  // ─── orchestration and gate families (#6089) ───────────────────────────────
+
+  // quick-batch: no verb takes a word. The handlers own what is required.
+  'quick-batch.create': noWord({
+    valueFlags: ['file', 'base-revision', 'options'],
+    ...valueIfGiven(['base-revision', 'options']),
+  }),
+  // A bare or flag-shaped --head-revision surfaces as '', so the handler still sees that it was given;
+  // a --updates without a value is refused in the handler's own words.
+  'quick-batch.update': noWord({
+    valueFlags: ['batch', 'head-revision', 'updates'],
+    bareEmptyFlags: ['head-revision'],
+    nonEmptyFlags: ['updates'],
+    emptyValueFlags: ['updates'],
+    missingValueMessage: '{flag} requires a JSON value',
+  }),
+  'quick-batch.resume': noWord({
+    valueFlags: ['batch', 'current-base-revision'],
+    ...valueIfGiven(['current-base-revision']),
+  }),
+  'quick-batch.complete': noWord({
+    valueFlags: ['batch', 'quick-id', 'description', 'date', 'commit', 'directory'],
+    verbatimFlags: ['description'],
+    ...valueIfGiven(['directory']),
+  }),
+  'quick-batch.effective-concurrency': noWord({
+    valueFlags: ['jobs', 'task-count', 'capacity', 'isolation'],
+    booleanFlags: ['mutating'],
+    ...valueIfGiven(['isolation']),
+  }),
+  'quick-batch.merge-eligible': noWord({ valueFlags: ['wave-order', 'ready'] }),
+  'quick-batch.spawn-plan': noWord({
+    valueFlags: ['eligible', 'capacity', 'in-flight', 'refused'],
+    ...valueIfGiven(['refused']),
+  }),
+  'quick-batch.filter-executed': noWord({ valueFlags: ['eligible', 'executed'] }),
+  'quick-batch.verification-routing': noWord({ valueFlags: ['status'] }),
+  'quick-batch.merge-routing': noWord({
+    valueFlags: ['kind', 'detail'],
+    verbatimFlags: ['detail'],
+    ...valueIfGiven(['detail']),
+  }),
+  'quick-batch.cleanup-entry': noWord({
+    valueFlags: ['agent-id', 'worktree-path', 'branch', 'expected-base', 'allowed-bases', 'plan-content'],
+    verbatimFlags: ['plan-content'],
+    ...valueIfGiven(['agent-id', 'allowed-bases']),
+  }),
+  // The words after `--` are the user's own text, as are the words of --text.
+  'quick-batch.parse-args': noWord({
+    booleanFlags: ['stdin'],
+    valueFlags: ['text'],
+    verbatimFlags: ['text'],
+    ...valueIfGiven(['text']),
+    passthroughAfter: '--',
+  }),
+
+  // claude-orchestration. --agent-sdk-version is accepted and unused.
+  'claude-orchestration.detect-backend': noWord({
+    valueFlags: ['runtime', 'agent-sdk-version'],
+    booleanFlags: ['no-nested-dispatch'],
+    ...valueIfGiven(['runtime', 'agent-sdk-version']),
+  }),
+  'claude-orchestration.emit-workflow': noWord({ valueFlags: EMIT_FLAGS, ...valueIfGiven(EMIT_OPTIONAL_FLAGS) }),
+  'claude-orchestration.resolve-wave-dispatch': noWord({
+    valueFlags: ['runtime', 'agent-sdk-version', ...EMIT_FLAGS],
+    booleanFlags: ['no-nested-dispatch'],
+    ...valueIfGiven(['runtime', 'agent-sdk-version', ...EMIT_OPTIONAL_FLAGS]),
+  }),
+
+  // refactor. Every occurrence surfaces, a bare or flag-shaped one as '', so the router can
+  // refuse a second --phase and take the last --since and --reason.
+  // `evaluate --since` is optional: every occurrence needs a value, and `--since=` stays one.
+  'refactor.evaluate': { ...refactorVerb(['phase', 'since']), bareEmptyFlags: ['phase'], nonEmptyFlags: ['since'], everyValueFlags: ['since'] },
+  'refactor.status': refactorVerb(['phase']),
+  'refactor.accept': refactorVerb(['phase']),
+  'refactor.decline': refactorVerb(['phase', 'reason']),
+
+  // graphify. `query` takes one word, the term; `build` takes `snapshot`, which the handler checks.
+  'graphify.query': { positionals: 3, interleavedPositionals: true, valueFlags: ['budget'], bareEmptyFlags: ['budget'] },
+  'graphify.status': noWord({}),
+  'graphify.diff': noWord({}),
+  'graphify.build': { positionals: 3, interleavedPositionals: true },
+
+  // check. The generic dispatch `check <gate> <phase> <req-ids>` passes two words to any gate a hook
+  // can name, so a gate takes up to two, whatever it reads. evaluation-scope and predicate take none.
+  'check.api-coverage-verify-pre': gateVerb(),
+  'check.auto-mode': gateVerb(),
+  'check.decision-coverage-plan': gateVerb(lastWins(['context'])),
+  'check.decision-coverage-verify': gateVerb(),
+  'check.decision-format': gateVerb(lastWins(['context'])),
+  'check.evaluation-scope': noWord({
+    valueFlags: SCOPE_VALUE_FLAGS,
+    booleanFlags: ['milestone-bound', 'include-body', 'include-files', 'commits-only', 'all-branches'],
+    repeatableFlags: ['pathspec'],
+    nonEmptyFlags: SCOPE_VALUE_FLAGS,
+    everyValueFlags: SCOPE_VALUE_FLAGS,
+    emptyValueFlags: SCOPE_VALUE_FLAGS,
+    missingValueMessage: '{flag} requires a value',
+    unknownFlagMessage: 'unknown argument: {flag}',
+  }),
+  'check.gap-analysis-plan-post': gateVerb(),
+  'check.predicate': noWord(lastWins(['predicate', 'phase-dir', 'phase-number', 'phase-req-ids'])),
+  'check.prohibition-enforcement': gateVerb({ valueFlags: ['json'], ...valueIfGiven(['json']) }),
+  'check.tdd-red-evidence': gateVerb(),
+  'check.tdd-review-checkpoint': gateVerb(),
+  'check.ui-plan-gate': gateVerb(),
+  'check.ui-safety-gate': gateVerb(),
+  'check.verify-codebase-drift': gateVerb(),
+  'check.verify-command-paths': gateVerb(lastWins(['dir'])),
+  'check.verify-context-drift': gateVerb(),
+  'check.verify-failure-directions': gateVerb(),
+  'check.verify-schema-drift': gateVerb(),
+};
+
+// The verbs that ignored a trailing `--json` before they declared their flags, their output being
+// JSON anyway (ADR-4909 D1.3). A `--json` in a word slot was read there (`roadmap
+// annotate-dependencies --json 3` and `roadmap update-plan-progress --json 3` took it as the phase
+// and failed); it is dropped now, so those work on phase 3.
+// The list is closed: a new verb takes `--json` only if it declares it.
+// `state patch` is not on it: it reads bare pairs, so a `--json` is one of its fields or values.
+for (const verb of [
+  'init.complete-milestone', 'init.docs-update', 'init.ingest-docs', 'init.list-workspaces', 'init.manager',
+  'init.map-codebase', 'init.milestone-op', 'init.new-workspace', 'init.resume', 'init.todos', 'init.transition',
+  'phase.mvp-mode', 'phase.next-decimal', 'phase.tdd-applicable', 'phases.clear', 'phases.list',
+  'roadmap.analyze', 'roadmap.annotate-dependencies', 'roadmap.get-phase', 'roadmap.milestone-scope',
+  'roadmap.update-plan-progress', 'roadmap.upgrade', 'roadmap.validate',
+  'state.advance-plan', 'state.json', 'state.load', 'state.signal-resume', 'state.update-progress',
+  'validate.agents', 'validate.consistency', 'validate.health', 'verification.resolve-file', 'verification.status',
+  'verify.artifacts', 'verify.codebase-drift', 'verify.context-drift', 'verify.key-links', 'verify.phase-completeness',
+  'verify.plan-structure', 'verify.references', 'verify.schema-drift',
+  // #6089: every verb of the five families but `check evaluation-scope` (strict before) and
+  // `check prohibition-enforcement` (a real flag).
+  'claude-orchestration.detect-backend', 'claude-orchestration.emit-workflow',
+  'claude-orchestration.resolve-wave-dispatch',
+  'graphify.build', 'graphify.diff', 'graphify.query', 'graphify.status',
+  'quick-batch.cleanup-entry', 'quick-batch.complete', 'quick-batch.create', 'quick-batch.effective-concurrency',
+  'quick-batch.filter-executed', 'quick-batch.merge-eligible', 'quick-batch.merge-routing', 'quick-batch.parse-args',
+  'quick-batch.resume', 'quick-batch.spawn-plan', 'quick-batch.update', 'quick-batch.verification-routing',
+  'refactor.accept', 'refactor.decline', 'refactor.evaluate', 'refactor.status',
+  'check.api-coverage-verify-pre', 'check.auto-mode', 'check.decision-coverage-plan',
+  'check.decision-coverage-verify', 'check.decision-format', 'check.gap-analysis-plan-post', 'check.predicate',
+  'check.tdd-red-evidence', 'check.tdd-review-checkpoint', 'check.ui-plan-gate', 'check.ui-safety-gate',
+  'check.verify-codebase-drift', 'check.verify-command-paths', 'check.verify-context-drift',
+  'check.verify-failure-directions', 'check.verify-schema-drift',
+]) {
+  DECLARED_VERBS[verb] = { ...DECLARED_VERBS[verb], ignoredFlags: JSON_FLAG };
+}
+
+export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze(DECLARED_VERBS);
+
+/**
+ * `args` without the flags its verb accepts and ignores, dropped after the subcommand (`args[1]`)
+ * unless it sits in the value slot of a `valueFlags` member (repeatable ones included); elsewhere the
+ * token stays, for the verb to read or refuse. A dropped token in a word slot moves the later words up.
+ * The token after a `verbatimFlags` member is its value and opens no value slot of its own, and the
+ * words from a bare `--` on are the user's own.
+ * The value-slot check does not cover `listFlags`, `multiwordFlags` or `optionalValueFlags`: no
+ * verb on the list has one, and a later verb with one must extend it.
+ */
+export function withoutIgnoredFlags(args: string[]): string[] {
+  // `check` reads a dotted gate name as the hyphenated one.
+  const sub = args[0] === 'check' ? String(args[1]).replaceAll('.', '-') : args[1];
+  const verb = `${args[0]}.${sub}`;
+  const spec = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb] : undefined;
+  if (spec?.ignoredFlags === undefined) return args;
+  const { ignoredFlags, valueFlags = [], verbatimFlags = [] } = spec;
+  const named = (token: string, flags: readonly string[]) => token.startsWith('--') && flags.includes(token.slice(2));
+  const kept = args.slice(0, 2);
+  let inValueSlot = false;
+  for (let i = 2; i < args.length; i++) {
+    const token = args[i];
+    if (token === '--') return [...kept, ...args.slice(i)];
+    if (!inValueSlot && named(token, ignoredFlags)) continue;
+    kept.push(token);
+    const takesAny = named(token, verbatimFlags) && i + 1 < args.length;
+    if (takesAny) kept.push(args[++i]);
+    inValueSlot = !takesAny && named(token, valueFlags);
+  }
+  return kept;
+}
 
 /**
  * Every dispatchable verb whose flags are still parsed outside this registry
@@ -446,14 +980,7 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
 export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
   'agent',
   'agent.classify-failure',
-  'audit-open',
-  'audit-uat',
   'capability',
-  'check',
-  'check.decision-coverage-plan',
-  'check.decision-coverage-verify',
-  'claude-orchestration',
-  'config-get',
   'docs-init',
   'estimate-calibrate',
   'estimate-calibration',
@@ -468,118 +995,26 @@ export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
   'generate-dev-preferences',
   'generate-slug',
   'git',
-  'graphify',
-  'init',
-  'init.autonomous',
-  'init.code-review',
-  'init.complete-milestone',
-  'init.debug',
-  'init.discuss-phase-assumptions',
-  'init.docs-update',
-  'init.execute-phase',
-  'init.ingest-docs',
-  'init.list-workspaces',
-  'init.manager',
-  'init.map-codebase',
-  'init.milestone-op',
-  'init.new-milestone',
-  'init.new-project',
-  'init.new-workspace',
-  'init.onboard',
-  'init.phase-op',
-  'init.plan-phase',
-  'init.progress',
-  'init.quick',
-  'init.quick-batch',
-  'init.remove-workspace',
-  'init.resume',
-  'init.review',
-  'init.todos',
-  'init.transition',
-  'init.update',
-  'init.verify-work',
   'intel',
-  'milestone.release-tags',
-  'phase',
-  'phase.add',
-  'phase.add-batch',
-  'phase.complete',
-  'phase.insert',
-  'phase.list-plans',
-  'phase.mvp-mode',
-  'phase.next-decimal',
-  'phase.remove',
-  'phase.scaffold',
-  'phase.uat-passed',
-  'phases',
-  'phases.archive',
-  'phases.clear',
-  'phases.list',
   'planning',
   'profile-questionnaire',
   'profile-sample',
-  'quick-batch',
-  'refactor',
   'requirements',
   'requirements.mark-complete',
   'requirements.ready-ids',
   'requirements.revert-phase',
-  'roadmap',
-  'roadmap.analyze',
-  'roadmap.annotate-dependencies',
-  'roadmap.get-phase',
-  'roadmap.milestone-scope',
-  'roadmap.update-plan-progress',
-  'roadmap.upgrade',
-  'roadmap.validate',
   'scan-sessions',
   'skill-manifest',
   'smart-entry',
-  'state',
-  'state.add-blocker',
-  'state.add-decision',
-  'state.add-roadmap-evolution',
-  'state.advance-plan',
-  'state.begin-phase',
-  'state.get',
-  'state.json',
-  'state.load',
-  'state.milestone-switch',
-  'state.patch',
-  'state.planned-phase',
-  'state.prune',
-  'state.rebuild',
-  'state.record-metric',
-  'state.record-session',
-  'state.resolve-blocker',
-  'state.signal-resume',
-  'state.signal-waiting',
-  'state.sync',
-  'state.update',
-  'state.update-progress',
-  'state.validate',
   'task',
   'task.is-behavior-adding',
-  'validate',
-  'validate.agents',
-  'validate.consistency',
-  'validate.context',
-  'validate.health',
-  'verification',
-  'verify',
-  'verify.artifacts',
-  'verify.codebase-drift',
-  'verify.commits',
-  'verify.context-drift',
-  'verify.key-links',
-  'verify.phase-completeness',
-  'verify.plan-structure',
-  'verify.references',
-  'verify.schema-drift',
   'windows',
   'worktree',
   'write-profile',
 ] as string[]);
+
+/** Canonicals a router refuses on purpose: not dispatchable, so in neither `verbUniverse()` nor the lists above. */
+export const REFUSED_VERBS: readonly string[] = deepFreeze(['phase.scaffold', 'phases.archive'] as string[]);
 
 export function specFor(verb: string): VerbSpec {
   const spec = Object.prototype.hasOwnProperty.call(CLI_SURFACE, verb) ? CLI_SURFACE[verb] : undefined;
@@ -620,5 +1055,20 @@ export function verbUniverse(): string[] {
       if (typeof entry.canonical === 'string') universe.add(entry.canonical);
     }
   }
-  return [...universe].sort();
+  return [...universe].filter((verb) => !REFUSED_VERBS.includes(verb)).sort();
+}
+
+/**
+ * A declared verb's flags and its positional words from `args[from..]` (`from`
+ * 2 skips the family and subcommand tokens). A rejected call goes to `fail`.
+ */
+export function readVerbArgs(
+  args: string[],
+  verb: string,
+  fail: Parameters<typeof projection.parseNamedArgsOrExit>[2],
+  from = 2,
+): { flags: projection.ParsedNamedArgs; words: string[] } {
+  const spec = specFor(verb);
+  const flags = projection.parseNamedArgsOrExit(args, spec, fail);
+  return { flags, words: projection.positionalWords(args, spec, from) };
 }

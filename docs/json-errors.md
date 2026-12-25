@@ -99,7 +99,7 @@ Some verbs return a companion result alongside the key, which is the shape that 
 clearest:
 
 ```console
-$ gsd-tools roadmap get-phase --phase 1      # no ROADMAP.md
+$ gsd-tools roadmap get-phase 1              # no ROADMAP.md
 {
   "found": false,
   "error": "ROADMAP.md not found"
@@ -149,7 +149,7 @@ fi
    the JSON object rather than bare text — but eleven sites do pass one and behave differently.
    Do not infer either behavior from `--raw` alone; check the verb.
 3. **Not every degraded result is an absent artifact.** A missing required argument is reported the
-   same way — `gsd-tools state add-blocker` with no `--text` returns `{"error":"text required"}` and
+   same way — `gsd-tools state resolve-blocker` with no `--text` returns `{"error":"text required"}` and
    exits 0. So is unusable input: `gsd-tools state advance-plan` against a STATE.md it cannot parse
    returns an `{"error": …}` naming the plan-position shapes it accepts (the list is derived from
    `STATE_FIELD_SCHEMA.current_plan.acceptedShapes`, so do not quote it verbatim), also exit
@@ -282,6 +282,13 @@ text (unstable).
 | `usage` | `--pick` flag used without a following value |
 | `usage` | Version flag (`--version`, `-v`) which gsd-tools never accepts |
 | `usage` | Top-level no-args invocation (usage text) |
+| `usage` | A declared command given a flag it does not take, a positional word it does not take, a required flag missing, a flag without the value it needs, or a `single` flag twice (see [the rejection table](CLI-TOOLS.md#command-flags-and-the-cli-surface-manifest)) |
+| `usage` | `init` phase verbs, `state` and `phase` commands given two different phases in one call; `init todos` given two different areas |
+| `usage` | A `phase` subcommand given a flag it does not take (`phase <verb> does not support --x`, `--json` on `phase insert` included), and `init` phase verbs given `--phase` without a value |
+
+The commands of the `init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `validate`, `verification`, `milestone` and `audit` families are declared since #6088: an undeclared flag or a stray word there is refused instead of ignored, and `phase <verb> does not support --x` and a missing `init … --phase` value report `usage` where they reported `unknown`. A message that the handler itself raises after parsing, such as `phase number required (positional or --phase N)`, keeps the reason it had.
+
+The `quick-batch`, `claude-orchestration`, `refactor`, `graphify` and `check` families are declared since #6089 and refuse an undeclared flag or a stray word with `usage`. A handler's own message keeps its reason, such as `refactor_usage` or `emit-workflow requires --waves <path>` (`unknown`).
 
 ### `--pick <field>` errors (ADR-3473 §8.4, #3884)
 

@@ -213,6 +213,12 @@ echo "Applying fixes from ${REVIEW_PATH}..."
 echo "Fix scope: ${FIX_SCOPE}"
 CARRIED_PATH=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --format carried --carried-out "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md") || { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
 echo "carried_findings_path: ${CARRIED_PATH:-none}"
+# #7304: an older report must not prove this pass.
+PREV="${FIX_REPORT_PATH%.md}.previous.md"
+if [ -f "$FIX_REPORT_PATH" ] && { [ -d "$PREV" ] || ! mv -f "$FIX_REPORT_PATH" "$PREV"; }; then
+  echo "Error: cannot move the earlier REVIEW-FIX.md aside; no fix was attempted. Run the Agent-failure removal fence, then exit." >&2
+  { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
+fi
 ```
 
 Use Agent() to spawn agent (`{CARRIED_PATH}` = the echoed path; `none`: drop its two lines):
@@ -248,6 +254,9 @@ ${AGENT_SKILLS_FIXER}")
 ```bash
 [ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
 ```
+```bash
+if [ -f "$FIX_REPORT_PATH" ]; then rm -f "${FIX_REPORT_PATH%.md}.previous.md"; fi
+```
 
 > **ORCHESTRATOR RULE — CODEX RUNTIME**: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result. This prevents duplicate work, conflicting edits, and wasted context. Only resume when the subagent result is available.
 
@@ -274,6 +283,8 @@ Some fix commits may already exist in git history — check git log for fix(${PA
 You can retry with /gsd:code-review ${PHASE_ARG} --fix.
 ```
 
+With no report, run the first `present_results` fence: it restores an earlier run's report.
+
 Exit workflow (skip auto loop).
 </step>
 
@@ -293,24 +304,16 @@ if [ "$AUTO_MODE" = "true" ]; then
   # #3190: `cleanup_iteration_backups` owns backup removal (keep/remove from the final REVIEW.md status).
 
   # #4100: out-of-scope-only findings never reach `clean`; only REVIEW-FIX.md `findings_in_scope` 0
-  # proves zero scope; a missing report or unusable value keeps the old behaviour.
-  _gsd_fix_scope_empty() {
-    [ -f "$1" ] || return 1
-    _gsd_n=$(FIX_REPORT_PATH="$1" node -e "
-      const fs = require('fs');
-      try {
-        const content = fs.readFileSync(process.env.FIX_REPORT_PATH, 'utf-8');
-        const m = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
-        const v = m && m[1].match(/^findings_in_scope:[ \t]*([0-9]+)[ \t]*$/m);
-        process.stdout.write(v ? String(Number(v[1])) : '');
-      } catch (e) {}
-    " 2>/dev/null || true)
-    [ "$_gsd_n" = "0" ]
-  }
+  # proves zero scope; an unusable value keeps looping, a missing report stops below.
+  # Written out at both places: no shell function survives Agent().
   NO_SCOPE_LEFT=false
-  if _gsd_fix_scope_empty "${FIX_REPORT_PATH}"; then
+  if awk '{sub(/\r$/,"")} NR==1{if(!/^---$/)exit;next} /^---/{c=1;exit} !n&&/^findings_in_scope:[ \t]*[0-9]+[ \t]*$/{n=1;z=/:[ \t]*0+[ \t]*$/} END{exit !(c&&z)}' 2>/dev/null <"${FIX_REPORT_PATH}"; then
     NO_SCOPE_LEFT=true
     echo "No findings in fix scope (${FIX_SCOPE}) — skipping the re-review loop. Out-of-scope findings remain in ${REVIEW_PATH}."
+  fi
+  if [ ! -f "${FIX_REPORT_PATH}" ]; then
+    NO_SCOPE_LEFT=true # no report: nothing to loop on
+    echo "Warning: Iteration 1 fixer failed to produce fix report. Stopping auto-loop."
   fi
 
   while [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -lt $MAX_ITERATIONS ]; do
@@ -396,6 +399,14 @@ ${REVIEWER_CONTRIBUTIONS}}")
     CARRIED_PATH=$(gsd_run query review.open-findings --phase-dir "$PHASE_DIR" --scope "$FIX_SCOPE" --fix-report "$FIX_REPORT_PATH" --format carried --carried-out "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md") || { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
     echo "carried_findings_path: ${CARRIED_PATH:-none}"
     # {CARRIED_PATH}: as in spawn_fixer (none: drop both lines)
+    # #7304: move the report, so a missing one below means this pass wrote none.
+    ITER_COPY="${FIX_REPORT_PATH%.md}.iter${ITERATION}.md"
+    if [ -d "$ITER_COPY" ] || ! mv -f "${FIX_REPORT_PATH}" "$ITER_COPY"; then
+      echo "Error: cannot move REVIEW-FIX.md aside. Stopping."
+      [ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
+      gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+      exit 1
+    fi
     Agent(subagent_type="gsd-code-fixer", model="{FIXER_MODEL}", prompt="
 <required_reading>
 ${REVIEW_PATH}
@@ -412,7 +423,7 @@ fix_report_path: ${FIX_REPORT_PATH}
 iteration: ${ITERATION}
 </config>
 
-Read REVIEW.md findings, apply fixes, commit each atomically, write REVIEW-FIX.md (overwrite previous). Do NOT commit REVIEW-FIX.md.
+Read REVIEW.md findings, apply fixes, commit each atomically, write REVIEW-FIX.md. Do NOT commit REVIEW-FIX.md.
 ${AGENT_SKILLS_FIXER}")
     # ORCHESTRATOR RULE — CODEX RUNTIME: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result before proceeding.
     [ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
@@ -422,7 +433,7 @@ ${AGENT_SKILLS_FIXER}")
       echo "Warning: Iteration ${ITERATION} fixer failed to produce fix report. Stopping auto-loop."
       break
     fi
-    if _gsd_fix_scope_empty "${FIX_REPORT_PATH}"; then
+    if awk '{sub(/\r$/,"")} NR==1{if(!/^---$/)exit;next} /^---/{c=1;exit} !n&&/^findings_in_scope:[ \t]*[0-9]+[ \t]*$/{n=1;z=/:[ \t]*0+[ \t]*$/} END{exit !(c&&z)}' 2>/dev/null <"${FIX_REPORT_PATH}"; then
       NO_SCOPE_LEFT=true
       echo ""
       echo "✓ No in-scope findings remain after iteration ${ITERATION} (scope: ${FIX_SCOPE}). Out-of-scope findings remain in ${REVIEW_PATH}."
@@ -445,27 +456,20 @@ ${AGENT_SKILLS_FIXER}")
       :
     else
       echo ""
-      echo "⚠ Reached maximum iterations (${MAX_ITERATIONS}). Remaining issues documented in REVIEW-FIX.md."
+      echo "⚠ Reached maximum iterations (${MAX_ITERATIONS}).$([ -f "${FIX_REPORT_PATH}" ] && echo ' Remaining issues documented in REVIEW-FIX.md.')"
     fi
   fi
 fi
 ```
 
-Key design decisions for --auto (addresses ALL review HIGH concerns):
-1. **Re-review scope**: Uses REVIEW_FILES_ARRAY from original REVIEW.md frontmatter, falling back to full phase scope. Scope is NOT lost between iterations. Uses portable while-read loop (bash 3.2+ compatible, handles spaces in paths).
-2. **Artifact semantics**: REVIEW.md is overwritten by each re-review (latest review state). REVIEW-FIX.md is overwritten by each fixer iteration (latest fix state with iteration count). There is ONE final version of each artifact, not per-iteration copies.
-   Backup files (.iterN.md) preserve history for post-mortem analysis if iterations degrade. On
-   successful convergence (#3190) the backups are spent scratch and removed; on degradation (hit
-   MAX_ITERATIONS / fixer failure) they are retained. With `commit_docs` on, both changes are
-   committed (#5506). The removal happens in `cleanup_iteration_backups`, after `record_disposition`
-   has read them — the only surviving record of what an earlier iteration fixed.
-3. **Commit timing**: Fix commits happen per-finding inside the agent. REVIEW-FIX.md is NOT
-   committed until step 7 (after ALL iterations complete): one docs commit for the fix report, not
-   one per iteration (plus a separate one for the backups). In --auto the fix-report commit also
-   stages the converged REVIEW.md alongside REVIEW-FIX.md (#3190), so the two committed artifacts
-   agree — the initial code-review commit held iteration-1 REVIEW.md content. In --auto, REVIEW.md
-   is also committed when the fix report is invalid or missing (#5527); the malformed report is
-   never staged.
+Key design decisions for --auto:
+1. **Re-review scope**: REVIEW_FILES_ARRAY from the original REVIEW.md frontmatter, else the full phase (bash 3.2+ while-read loop, handles spaces in paths).
+2. **Artifacts**: one final REVIEW.md and REVIEW-FIX.md. Each pass moves the previous fix report to its `.iterN.md` backup, so a report at `FIX_REPORT_PATH` is the last pass's own.
+   `cleanup_iteration_backups` removes the backups on convergence (#3190) and keeps them otherwise,
+   after `record_disposition` has read them. With `commit_docs` on, both changes are committed (#5506).
+3. **Commit timing**: the fixer commits per finding; REVIEW-FIX.md is committed once, in
+   `commit_fix_report`, after all iterations. In --auto that commit also stages REVIEW.md (#3190),
+   even when the fix report is invalid or missing (#5527); a malformed report is never staged.
 </step>
 
 <step name="commit_fix_report">
@@ -518,13 +522,20 @@ if [ "$COMMIT_DOCS" = "true" ]; then
   if [ "$AUTO_MODE" = "true" ] && [ -f "${REVIEW_PATH}" ]; then
     COMMIT_FILES+=("${REVIEW_PATH}")
   fi
+  # #7304: commit a tracked report's removal by the loop, unless present_results restores it.
+  REMOVED=()
+  if [ "$AUTO_MODE" = "true" ] && [ ! -f "${FIX_REPORT_PATH}" ] && [ ! -f "${FIX_REPORT_PATH%.md}.previous.md" ] &&
+    git ls-files --error-unmatch -- "${FIX_REPORT_PATH}" >/dev/null 2>&1; then
+    REMOVED=(--files-removed "${FIX_REPORT_PATH}")
+  fi
   if [ "${#COMMIT_FILES[@]}" -gt 0 ]; then
-    gsd_run query commit "$COMMIT_MSG" --files "${COMMIT_FILES[@]}"
+    gsd_run query commit "$COMMIT_MSG" --files "${COMMIT_FILES[@]}" ${REMOVED[@]+"${REMOVED[@]}"}
+  elif [ "${#REMOVED[@]}" -gt 0 ]; then
+    gsd_run query commit "$COMMIT_MSG" --files-removed "${FIX_REPORT_PATH}"
   fi
 fi
 ```
 
-This commit happens ONCE at the end of the workflow, after all iterations (if --auto) complete. Not per-iteration.
 </step>
 
 <step name="record_disposition">
@@ -532,20 +543,13 @@ This commit happens ONCE at the end of the workflow, after all iterations (if --
 `gsd-core/workflows/execute-phase/steps/code-review-disposition.md`. It consumes `PHASE_DIR` and
 `PHASE_NUMBER` and derives everything else, and it is advisory throughout: it never blocks.
 
-This is the step's second and final call site, and without it REQ-REVIEW-10 is unreachable in every
-shipped path. `execute-phase.md`'s `code_review_gate` runs the same step immediately after review,
-where `<NN>-REVIEW-FIX.md` cannot yet exist, so every row it writes is `open` by construction. Rows
-turn `fixed` / `skipped` only once a fix report is on disk, which is here. `code-review.md` has no
-such point: it delegates through `code-review/steps/dispatch-fix.md`, which exits after invoking this
-workflow. Placing it here also covers a direct invocation of this workflow.
+This is the step's final call site, and without it REQ-REVIEW-10 is unreachable:
+`code_review_gate` runs the same step right after review, where no fix report exists yet, so every
+row it writes is `open`. `code-review.md` delegates through `code-review/steps/dispatch-fix.md`,
+which exits after invoking this workflow, so this call also covers it and a direct invocation.
 
-Placed AFTER `commit_fix_report` deliberately: the fix report must be on disk and committed before
-the ledger claims anything about it, and the step's own reconciliation reads
-`${PHASE_DIR}/${PADDED_PHASE}-REVIEW-FIX.md` directly.
-
-Safe to run twice. The step is idempotent — a re-render that changes nothing reports `unchanged` and
-rewrites no file — so a phase that reaches the gate and then a fix run ends with one ledger reflecting
-both, not two competing ones.
+It runs AFTER `commit_fix_report`, so the report is on disk before the ledger claims anything about
+it. It is idempotent: a re-render that changes nothing reports `unchanged` and writes no file.
 </step>
 
 <step name="cleanup_iteration_backups">
@@ -558,10 +562,7 @@ clean. For the same reason a converged run commits the removal of backups that a
 run committed. The timing of the removal changed, and it was load-bearing. This workflow keeps ONE
 final version of `REVIEW.md` and `REVIEW-FIX.md` rather than per-iteration copies, so the
 backups are the only surviving record of what an earlier iteration fixed — and the re-review drops a
-finding once it is fixed, so the final review does not carry it either. Deleting them inside the loop
-meant the disposition ledger reached a converged `--auto` run with every early fix already erased, and
-recorded those findings as `open (not in the current review)`: indistinguishable from never triaged,
-which is the one distinction #3829 exists to make.
+finding once it is fixed, so the final review does not carry it either.
 
 Convergence is re-derived here rather than carried. Shell state does not survive the loop's fence, so
 a flag set there would be gone by this step — and once nothing in the loop consumed it, keeping it
@@ -593,9 +594,8 @@ if [ "$AUTO_MODE" = "true" ]; then
     case "$_n" in ''|*[!0-9]*) ;; *) BACKUP_FILES+=("$_f") ;; esac
   done
   [ "$NG_WAS_SET" = true ] || shopt -u nullglob 2>/dev/null || unsetopt NULL_GLOB 2>/dev/null || :
-  # #5506: with COMMIT_DOCS=true each change this step makes to tracked files is committed, so the
-  # tree stays clean: a degraded run commits the backups it retains, and a converged run commits
-  # the removal of backups an earlier degraded run committed. Untracked backups are only deleted.
+  # #5506: with COMMIT_DOCS=true the retained backups, and the removal of committed ones, are
+  # committed so the tree stays clean. Untracked backups are only deleted.
   COMMIT_BACKUPS=()
   # Anything but a proven-clean final review RETAINS the backups. An unreadable or unparseable
   # review is not evidence of convergence, and retaining costs a few scratch files where deleting
@@ -625,9 +625,8 @@ if [ "$AUTO_MODE" = "true" ]; then
   fi
   # The guard is load-bearing: `query commit` given no path commits all of .planning/.
   if [ "${#COMMIT_BACKUPS[@]}" -gt 0 ]; then
-    # --raw prints the hash, or "committed", "nothing", "skipped" or "failed".
-    # A commit_docs policy skip exits 0 with "skipped": judge by output, not exit code.
-    # A removal declares the deleted paths with --files-removed; a retain stages them with --files.
+    # --raw prints the hash, "committed", "nothing", "skipped" or "failed"; a policy skip exits 0,
+    # so judge by output. A removal uses --files-removed, a retain --files.
     if [ "$FINAL_STATUS" = "clean" ]; then
       BACKUP_COMMIT=$(gsd_run query commit \
         "docs(${PADDED_PHASE}): ${BACKUP_ACTION} code review iteration backups" \
@@ -651,10 +650,8 @@ if [ "$AUTO_MODE" = "true" ]; then
 fi
 ```
 
-**#5019 lane-evidence removal** — the lane evidence is spent once the loop ends, converged or not.
-Every exit after `REVIEW_PATH` is computed removes the evidence through this verb: the early exits
-above call it where they exit, this fence covers the end of the loop (AUTO_MODE or not; with no
-state it is a no-op).
+**#5019 lane-evidence removal:** the evidence is spent once the loop ends, converged or not. The
+early exits above remove it where they exit; this fence covers the end of the run (no state: a no-op).
 
 ```bash
 gsd_run lane-evidence-clear "$REVIEW_PATH" || true
@@ -678,6 +675,18 @@ if [ ! -f "${FIX_REPORT_PATH}" ]; then
   echo "The fixer agent may have failed before completing."
   echo "Check git log for any fix(${PADDED_PHASE}) commits."
   echo ""
+  PREV="${FIX_REPORT_PATH%.md}.previous.md"
+  if [ -f "$PREV" ] && mv -f "$PREV" "$FIX_REPORT_PATH"; then
+    echo "${FIX_REPORT_PATH} is from an earlier run."
+    echo ""
+  else
+    LAST=""
+    for _n in 3 2; do
+      _f="${FIX_REPORT_PATH%.md}.iter${_n}.md"
+      if [ -f "$_f" ] && { [ -z "$LAST" ] || [ "$_f" -nt "$LAST" ]; }; then LAST=$_f; fi
+    done
+    [ -z "$LAST" ] || printf 'Latest saved report (may be from an earlier run): %s\n\n' "$LAST"
+  fi
   echo "Retry: /gsd:code-review ${PHASE_ARG} --fix"
   echo ""
   echo "═══════════════════════════════════════════════════════════════"
@@ -774,7 +783,7 @@ echo "════════════════════════�
 </process>
 
 <platform_notes>
-**Windows:** This workflow uses bash features (arrays, variable expansion, while loops). On Windows, it requires Git Bash or WSL. Native PowerShell is not supported. The CI matrix (Ubuntu/macOS/Windows) runs under Git Bash on Windows runners, which provides bash compatibility.
+**Windows:** needs Git Bash or WSL (bash arrays and loops); native PowerShell is not supported.
 </platform_notes>
 
 <success_criteria>

@@ -182,7 +182,7 @@ describe('refactor-trigger router: continues analyzing after one unreadable touc
 
     const outputs = [];
     routeRefactorTriggerCommand({
-      args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
+      args: ['refactor', 'evaluate', '--phase', '1'],
       ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row54b'),
@@ -327,7 +327,7 @@ describe('refactor-trigger: touched-file discovery (git adapter)', () => {
 
     const outputs = [];
     routeRefactorTriggerCommand({
-      args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
+      args: ['refactor', 'evaluate', '--phase', '1'],
       ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row62'),
@@ -548,7 +548,7 @@ describe('refactor-trigger: disposition + ledger', () => {
 
     const evalOutputs = [];
     routeRefactorTriggerCommand({
-      args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
+      args: ['refactor', 'evaluate', '--phase', '1'],
       ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row75(evaluate)'),
@@ -571,7 +571,7 @@ describe('refactor-trigger: disposition + ledger', () => {
 
     const declineOutputs = [];
     routeRefactorTriggerCommand({
-      args: ['refactor', 'decline', '--phase', '1', '--reason', 'not now', '--raw'],
+      args: ['refactor', 'decline', '--phase', '1', '--reason', 'not now'],
       ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row75(decline)'),
@@ -817,7 +817,7 @@ describe('refactor-trigger: strict mode -> broken-windows ledger', () => {
 
     const outputs = [];
     routeRefactorTriggerCommand({
-      args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
+      args: ['refactor', 'evaluate', '--phase', '1'],
       ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('row86'),
@@ -896,7 +896,7 @@ describe('refactor-trigger: strict-mode enforcement-gap warning', () => {
 
     const outputs = [];
     routeRefactorTriggerCommand({
-      args: ['refactor', 'evaluate', '--phase', '1', '--raw'],
+      args: ['refactor', 'evaluate', '--phase', '1'],
       ctx: resolveProjectContext(dir),
       raw: true,
       error: noThrowError('swe-3'),

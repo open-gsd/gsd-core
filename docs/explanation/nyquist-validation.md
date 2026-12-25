@@ -35,6 +35,8 @@ For phases executed before Nyquist validation existed, or for existing codebases
 
 The auditor never modifies implementation code — only test files and VALIDATION.md. If a test reveals an implementation bug, it's flagged as an escalation for you to address.
 
+When phase verification then ends in `gaps_found`, the verifier sets `nyquist_compliant: false` in `{phase}-VALIDATION.md`, so a phase with open gaps does not keep claiming compliance.
+
 ## Related
 
 - [`/gsd-validate-phase`](../COMMANDS.md#gsd-validate-phase)

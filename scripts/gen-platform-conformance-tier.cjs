@@ -452,6 +452,12 @@ const ALWAYS_REAL_OS = new Map([
     'Asserts that runtime home resolution stays inside the sandbox home while hostile ambient config ' +
       'keys leak into the child; the home resolves through USERPROFILE on Windows.',
   ],
+  // #7307: its git and node spawns moved onto the process seam, which left no spawn token in the file.
+  [
+    'tests/commit-files-pathspec.test.cjs',
+    'Drives real git staging, pathspec and sequencer behavior on real paths (--files values that start ' +
+      'with a dash, assume-unchanged entries, sub-repos), where Windows git and path semantics differ.',
+  ],
 ]);
 
 /**
@@ -473,7 +479,7 @@ const ALWAYS_REAL_OS = new Map([
  * so a CRLF signal pulls in Windows-relevant files already covered by the
  * general tier, not a macOS-narrowing one.
  */
-const CANONICAL_TMPDIR_HELPERS = ['canonicalizePath', 'createCanonicalTempDir', 'runGateWithStatFailure'];
+const CANONICAL_TMPDIR_HELPERS = ['canonicalizePath', 'createCanonicalTempDir', 'runGateWithStatFailure', 'makeLockProject'];
 const canonicalTmpdirCall = new RegExp(String.raw`\b(?:${CANONICAL_TMPDIR_HELPERS.join('|')})\s*\(`);
 
 const MACOS_CATEGORIES = [
@@ -486,7 +492,8 @@ const MACOS_CATEGORIES = [
   { name: 'realpath', test: (content) => /\brealpath(Sync)?\b/.test(content) },
   // #5798: tests/helpers.cjs wraps that normalization in canonicalizePath / createCanonicalTempDir,
   // and tests/helpers/fs-failure.cjs's runGateWithStatFailure canonicalizes the phase directory it
-  // mocks. A test that calls any of them needs the real macOS tmpdir symlink without naming realpath.
+  // mocks; tests/helpers/router-locks.cjs's makeLockProject copies into a canonical scratch directory
+  // (#6089). A test that calls any of them needs the real macOS tmpdir symlink without naming realpath.
   {
     name: 'canonical-tmpdir',
     test: (content) => canonicalTmpdirCall.test(content),
