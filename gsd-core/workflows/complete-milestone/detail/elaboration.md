@@ -37,15 +37,9 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      ACCEPTED="${ACCEPTED}{\"category\":\"$1\",\"item\":$2}
 "
    }
-   # ack_item <category> <item JSON> <label for the failure log> <flags...>
-   ack_item() {
-     local category="$1" item="$2" label="$3"
-     shift 3
-     if gsd_run query audit-open acknowledge --category "$category" --milestone "$MILESTONE_VERSION" "$@"; then
-       record_ack "$category" "$item"
-     else
-       record_ack_failure "$label"
-     fi
+   # record_call <exit status> <category> <item JSON> <label for the failure log>
+   record_call() {
+     if [ "$1" -eq 0 ]; then record_ack "$2" "$3"; else record_ack_failure "$4"; fi
    }
 
    # debug_sessions / threads (--slug)
@@ -58,7 +52,8 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
        [ -z "$item" ] && continue
        slug=$(printf '%s' "$item" | jq -r '.slug')
        [ -z "$slug" ] && continue
-       ack_item "$cat" "$item" "$cat slug=$slug" --slug "$slug"
+       rc=0; gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --slug "$slug" || rc=$?
+       record_call "$rc" "$cat" "$item" "$cat slug=$slug"
      done < <(printf '%s' "$AUDIT_JSON" | jq -c --arg cat "$cat" '.items[$cat][] | select(.scan_error | not)')
    done
 
@@ -67,7 +62,8 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      [ -z "$item" ] && continue
      seed_id=$(printf '%s' "$item" | jq -r '.seed_id')
      [ -z "$seed_id" ] && continue
-     ack_item seeds "$item" "seeds seed_id=$seed_id" --seed-id "$seed_id"
+     rc=0; gsd_run query audit-open acknowledge --category seeds --milestone "$MILESTONE_VERSION" --seed-id "$seed_id" || rc=$?
+     record_call "$rc" seeds "$item" "seeds seed_id=$seed_id"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.seeds[] | select(.scan_error | not)')
 
    # todos (--filename) — the scanner caps its list to 5 entries per scan
@@ -76,7 +72,8 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      [ -z "$item" ] && continue
      filename=$(printf '%s' "$item" | jq -r '.filename')
      [ -z "$filename" ] && continue
-     ack_item todos "$item" "todos filename=$filename" --filename "$filename"
+     rc=0; gsd_run query audit-open acknowledge --category todos --milestone "$MILESTONE_VERSION" --filename "$filename" || rc=$?
+     record_call "$rc" todos "$item" "todos filename=$filename"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.todos[] | select((.scan_error or ._remainder_count) | not)')
 
    # quick_tasks (--dir) — the scanner's `slug` strips a leading
@@ -86,7 +83,8 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      [ -z "$item" ] && continue
      dir=$(printf '%s' "$item" | jq -r 'if .date != "" then "\(.date)-\(.slug)" else .slug end')
      [ -z "$dir" ] && continue
-     ack_item quick_tasks "$item" "quick_tasks dir=$dir" --dir "$dir"
+     rc=0; gsd_run query audit-open acknowledge --category quick_tasks --milestone "$MILESTONE_VERSION" --dir "$dir" || rc=$?
+     record_call "$rc" quick_tasks "$item" "quick_tasks dir=$dir"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.quick_tasks[] | select(.scan_error | not)')
 
    # uat_gaps / verification_gaps / context_questions — phase-scoped
@@ -97,9 +95,13 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
        phase=$(printf '%s' "$item" | jq -r '.phase')
        file=$(printf '%s' "$item" | jq -r '.file')
        archived=$(printf '%s' "$item" | jq -r '.archived_milestone // empty')
-       flags=(--phase "$phase" --file "$file")
-       [ -n "$archived" ] && flags+=(--archived-milestone "$archived")
-       ack_item "$cat" "$item" "$cat phase=$phase file=$file${archived:+ archived-milestone=$archived}" "${flags[@]}"
+       rc=0
+       if [ -n "$archived" ]; then
+         gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --archived-milestone "$archived" || rc=$?
+       else
+         gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" || rc=$?
+       fi
+       record_call "$rc" "$cat" "$item" "$cat phase=$phase file=$file${archived:+ archived-milestone=$archived}"
      done < <(printf '%s' "$AUDIT_JSON" | jq -c --arg cat "$cat" '.items[$cat][] | select(.scan_error | not)')
    done
 
@@ -111,9 +113,13 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      file=$(printf '%s' "$item" | jq -r '.file')
      text=$(printf '%s' "$item" | jq -r '.text')
      archived=$(printf '%s' "$item" | jq -r '.archived_milestone // empty')
-     flags=(--phase "$phase" --file "$file" --text "$text")
-     [ -n "$archived" ] && flags+=(--archived-milestone "$archived")
-     ack_item deferred_items "$item" "deferred_items phase=$phase file=$file${archived:+ archived-milestone=$archived}" "${flags[@]}"
+     rc=0
+     if [ -n "$archived" ]; then
+       gsd_run query audit-open acknowledge --category deferred_items --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --text "$text" --archived-milestone "$archived" || rc=$?
+     else
+       gsd_run query audit-open acknowledge --category deferred_items --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --text "$text" || rc=$?
+     fi
+     record_call "$rc" deferred_items "$item" "deferred_items phase=$phase file=$file${archived:+ archived-milestone=$archived}"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.deferred_items[] | select(.scan_error | not)')
 
    # One finished STATE.md row per accepted call, in the order of the calls.
