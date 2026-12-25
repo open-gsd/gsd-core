@@ -28336,12 +28336,12 @@ describe('#7458 C: a label is claimed by the position of its line', () => {
     ['Total Phases', 'progress.total_phases'], ['Total Plans in Phase', 'progress.total_plans'],
     ['Progress', 'progress.percent'],
   ];
-  const refused = (t, before, args, key) => {
+  const refused = (t, before, args, key, region = 'frontmatter') => {
     const project = project7458(t, before);
     cleanup(path.join(project.dir, '.planning', 'phases'));
     const result = cli7458(project, args);
     assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
-    assert.ok(result.stderr.includes(`frontmatter "${key}"`), result.stderr);
+    assert.ok(result.stderr.includes(`${region} "${key}"`), result.stderr);
     assert.strictEqual(project.read(), before);
   };
 
@@ -28472,7 +28472,7 @@ describe('#7458 C: a label is claimed by the position of its line', () => {
   ]) {
     test(`C: an added line "${added}", which a command reads or writes anywhere -> refused, ${name}`, (t) => {
       const body = name === 'Plan' ? plan : ['## Blockers', '', '- a'];
-      refused(t, settled7458(...body), addArgs7458.blocker(`a\n${added}`), name);
+      refused(t, settled7458(...body), addArgs7458.blocker(`a\n${added}`), name, 'body field');
     });
   }
 
@@ -28538,7 +28538,8 @@ describe('#7458 C: a label is claimed by the position of its line', () => {
     const labels = ['Current Phase', 'Current Phase Name', 'Phase', 'Current Plan', 'Total Phases', 'Total Plans in Phase',
       'Status', 'Progress', 'Last Activity', 'Last Activity Description', 'Stopped At', 'Paused At', 'Plan',
       'Completed Phases', 'State Head'];
-    const forms = [(l, v) => `**${l}:** ${v}`, (l, v) => `${l}: ${v}`, (l, v) => `| ${l} | ${v} |`, (l, v) => `**${l}**: ${v}`];
+    const forms = [(l, v) => `**${l}:** ${v}`, (l, v) => `${l}: ${v}`, (l, v) => `| ${l} | ${v} |`, (l, v) => `**${l}**: ${v}`,
+      (l, v) => `see **${l}:** ${v}`, (l, v) => `see ${l}: ${v}`];
     const project = project7458(t, null);
     const position = ['## Current Position', '', 'Phase: 2 of 5 (Api)', 'Status: In progress', 'Progress: [░░░░░░░░░░] 0%', ''];
     const keys = (text) => text.replace(/\r\n/g, '\n').split('\n---\n')[0].replace(/^last_updated.*$/m, '');
@@ -28549,25 +28550,91 @@ describe('#7458 C: a label is claimed by the position of its line', () => {
     fc.assert(fc.property(
       fc.boolean(), fc.boolean(), fc.constantFrom(null, 'open', ''), fc.constantFrom(...labels), fc.constantFrom(...forms),
       fc.constantFrom('9', '12%', 'see below:', ':', '', 'None', 'task 2'), fc.constantFrom('\n', '\r', '\u2028'),
-      fc.boolean(), fc.boolean(),
-      (withPosition, withSession, older, label, form, value, separator, inFence, crlf) => {
+      fc.boolean(), fc.boolean(), fc.boolean(),
+      (withPosition, withSession, older, label, form, value, separator, inFence, crlf, bare) => {
         const text = settled7458(...(withPosition ? position : []), '## Blockers', '', '- a',
           ...(older === null ? [] : [`  **${label}:** ${older}`]), '',
           ...(withSession ? ['## Session', '', 'Stopped At: x', 'Paused At: None'] : []));
         const before = crlf ? text.replace(/\n/g, '\r\n') : text;
-        const line = form(label, value);
-        const added = write(before, `zz one${separator}${inFence ? `\`\`\`yaml\n${line}\n\`\`\`` : line}`);
+        // With and without the blank an empty value leaves after the colon.
+        const line = bare ? form(label, value).trimEnd() : form(label, value);
+        const added = write(before,`zz one${separator}${inFence ? `\`\`\`yaml\n${line}\n\`\`\`` : line}`);
         if (added.exitCode !== 0) {
           assert.strictEqual(added.after, before);
           return;
         }
-        assert.strictEqual(keys(added.after), keys(write(before, 'zz one\nplain words').after));
-        fs.writeFileSync(project.statePath, added.after);
-        cli7458(project, ['update', label, 'XQX']);
-        const entry = (body) => body.slice(body.indexOf('- zz one')).split(/\r\n|\r|\n|\u2028/).slice(0, inFence ? 4 : 2);
-        assert.deepStrictEqual(entry(project.read()), entry(added.after));
+        const plain = write(before, 'zz one\nplain words').after;
+        assert.strictEqual(keys(added.after), keys(plain));
+        const read = (content) => {
+          fs.writeFileSync(project.statePath, content);
+          return [runGsdToolsCaptured(['init', 'progress'], project.dir, env7458),
+            runGsdToolsCaptured(['stats', 'json'], project.dir, env7458)]
+            .map((run) => JSON.parse(run.stdout)).map((out) => [out.paused_at, out.last_activity]);
+        };
+        assert.deepStrictEqual(read(added.after), read(plain));
+        // The whole entry: it ends at the next section.
+        const entry = (body) => body.slice(body.indexOf('- zz one')).replace(/\r\n/g, '\n').split('\n## ')[0].trimEnd();
+        for (const command of [['update', label, 'XQX'], ['record-session', '--stopped-at', 'new stop']]) {
+          fs.writeFileSync(project.statePath, added.after);
+          cli7458(project, command);
+          assert.deepStrictEqual(entry(project.read()), entry(added.after));
+        }
       },
     ), { seed: 7458, numRuns: 150 });
+  });
+
+  const readersOf = (t, content) => {
+    const project = project7458(t, content);
+    const run = (args) => JSON.parse(runGsdToolsCaptured(args, project.dir, env7458).stdout);
+    return { paused: run(['init', 'progress']).paused_at, activity: run(['stats', 'json']).last_activity };
+  };
+  const session = ['', '## Session', '', 'Stopped At: x'];
+
+  for (const [name, body, paused] of [
+    ['a mention in the middle of a line', ['## Blockers', '', '- **Paused At:** task 2', 'see **Paused At:** task 3'], null],
+    ['a mention above the real plain line', ['## Notes', 'see **Paused At:** task 2', ...session, 'Paused At: real'], 'real'],
+    ['an empty line above prose', [...session, '**Paused At:**', 'prose below'], null],
+    ['a line in a fence', ['```', '**Paused At:** example', '```'], null],
+    ['a real bold line in the session section', [...session, '**Paused At:** Phase 2'], 'Phase 2'],
+    ['a real bold line without a session section', ['**Paused At:** Phase 2'], 'Phase 2'],
+  ]) {
+    test(`C: init progress reads Paused At as the sync does: ${name}`, (t) => {
+      assert.strictEqual(readersOf(t, settled7458(...body)).paused, paused);
+    });
+  }
+
+  for (const [name, body, activity] of [
+    ['a mention in the middle of a line', ['## Blockers', '', '- see **Last Activity:** 2026-01-01'], null],
+    ['an empty line above prose', ['**Last Activity:**', 'prose below'], null],
+    ['a real bold line', ['**Last Activity:** 2026-01-01'], '2026-01-01'],
+    ['a real plain line with a description', ['Last activity: 2026-01-01 — done'], '2026-01-01 — done'],
+  ]) {
+    test(`C: stats reads the body Last Activity line as the sync does: ${name}`, (t) => {
+      assert.strictEqual(readersOf(t, settled7458(...body)).activity, activity);
+    });
+  }
+
+  const slips = addArgs7458.blocker('a\nMilestone: v2 slips a week');
+  test('C: a plain milestone line under a frontmatter milestone, which no reader takes -> written', (t) => {
+    ok7458(t, fm7458('milestone: v1.0') + lines7458('# Project State', '', '## Blockers', '', '- a'), slips);
+  });
+
+  test('C: a plain milestone line with no frontmatter milestone -> refused, body field milestone', (t) => {
+    refused(t, settled7458('## Blockers', '', '- a'), slips, 'milestone', 'body field');
+  });
+
+  for (const line of ['**Stopped At:**', 'Stopped at:', '| Stopped At | |']) {
+    test(`C: an empty "${line}" with no session section, which record-session would fill -> refused, stopped_at`, (t) => {
+      refused(t, settled7458('## Blockers', '', '- a'), addArgs7458.blocker(`a\n${line}`), 'stopped_at');
+    });
+  }
+
+  // The one gained key `updated` names: callers have it from `state patch` and the section commands alike.
+  test('C: `updated` lists a gsd_state_version the file gains', (t) => {
+    const before = fm7458().replace('gsd_state_version: "1.0"\n', '') + lines7458('# Project State', '', '## Blockers', '', '- a');
+    const { json, after } = ok7458(t, before, addArgs7458.blocker('n'));
+    assert.ok(after.includes('gsd_state_version'), after);
+    assert.deepStrictEqual(json.updated, ['Blockers', 'gsd_state_version']);
   });
 
   test('P2 (property): a removal keeps every visible line outside a matching entry and shows no hidden one', () => {
