@@ -44,7 +44,8 @@ const SEEDED_AT_MS = Date.parse('2026-01-01T00:00:00Z');
  * install, next to an earlier one, the re-install, before the first finalize,
  * the exit after `failures`, the later --codex. So do the Kilo finalize (only
  * OpenCode reached the write) and the stored runtime that stays, and the blank
- * defaults.json.
+ * defaults.json. No test of a defaults.json that needs a repair or cannot be
+ * read passes there: each asks for the copy or the message.
  */
 
 const setMtime = (file, ms) => fs.utimesSync(file, new Date(ms), new Date(ms));
@@ -323,63 +324,99 @@ describe('taking a defaults.json claim back (#7312)', () => {
 
 const TRAILING_COMMA = '{"model_overrides": {"gsd-executor": "openai/gpt-5"},}\n';
 
-describe('a defaults.json that is not a JSON object is left alone (#7312)', () => {
-  for (const [label, content] of [['a trailing comma', TRAILING_COMMA], ['a JSON array', '["opencode"]\n']]) {
-    const seed = (t) => {
-      const home = tmpHome(t);
-      fs.mkdirSync(path.join(home, '.gsd'), { recursive: true });
-      fs.writeFileSync(defaultsFile(home), content);
-      return home;
-    };
-    const assertLeftAlone = (home, result) => {
-      assert.ok(result.stdout.includes(`${defaultsFile(home)} is not a valid JSON object`), result.stdout);
-      assert.equal(fs.readFileSync(defaultsFile(home), 'utf8'), content);
-      assert.equal(fs.existsSync(provenanceFile(home)), false);
-    };
+const count = (text, part) => text.split(part).length - 1;
+const NOT_AN_OBJECT = 'was not a valid JSON object';
+const FRESH = { resolve_model_ids: 'omit', runtime: 'opencode' };
+const copyFile = (home, suffix = '') => `${defaultsFile(home)}.bak${suffix}`;
 
-    test(`${label}: a successful install warns and keeps the bytes`, (t) => {
-      const home = seed(t);
-      const result = runInstaller(home, ['--opencode', '--global']);
+function seedDefaultsFile(t, content) {
+  const home = tmpHome(t);
+  fs.mkdirSync(path.join(home, '.gsd'), { recursive: true });
+  fs.writeFileSync(defaultsFile(home), content);
+  return home;
+}
+
+describe('a defaults.json that is not a JSON object is copied and written fresh (#7312)', () => {
+  for (const [label, content] of [['a trailing comma', TRAILING_COMMA], ['a JSON array', '["opencode"]\n'], ['null', 'null']]) {
+    test(`${label}: a fresh file, a copy byte for byte with the same mode, one message`, (t) => {
+      const home = seedDefaultsFile(t, content);
+      fs.chmodSync(defaultsFile(home), 0o600);
+      const result = runInstaller(home, ['--opencode', '--kilo', '--global']);
       assert.equal(result.exitCode, 0, result.stderr);
-      assertLeftAlone(home, result);
-    });
-
-    test(`${label}: a failed install warns and keeps the bytes`, (t) => {
-      const home = seed(t);
-      blockAgentsDir(home, '.config', 'opencode');
-      const result = runInstaller(home, ['--opencode', '--global']);
-      assert.notEqual(result.exitCode, 0);
-      assertLeftAlone(home, result);
+      assert.deepEqual(readJson(defaultsFile(home)), FRESH);
+      assert.equal(fs.readFileSync(copyFile(home), 'utf8'), content);
+      if (process.platform !== 'win32') assert.equal(fs.statSync(copyFile(home)).mode & 0o777, 0o600);
+      assert.equal(count(result.stdout, NOT_AN_OBJECT), 1, result.stdout);
+      assert.ok(result.stdout.includes(copyFile(home)), `the message names the copy: ${result.stdout}`);
     });
   }
 
-  test('a defaults.json that cannot be read is left alone with a warning', (t) => {
-    const home = tmpHome(t);
-    fs.mkdirSync(defaultsFile(home), { recursive: true }); // EISDIR, also for root
-    const result = runInstaller(home, ['--opencode', '--global']);
-    assert.equal(result.exitCode, 0, result.stderr);
-    assert.ok(result.stdout.includes(`${defaultsFile(home)} could not be read (EISDIR)`), result.stdout);
+  test('a second broken file gets its own copy and leaves the first one', (t) => {
+    const home = seedDefaultsFile(t, TRAILING_COMMA);
+    assertInstalls(home, ['--opencode', '--global']);
+    fs.writeFileSync(defaultsFile(home), '[]\n');
+    assertInstalls(home, ['--opencode', '--global']);
+    assert.equal(fs.readFileSync(copyFile(home), 'utf8'), TRAILING_COMMA);
+    assert.equal(fs.readFileSync(copyFile(home, '.1'), 'utf8'), '[]\n');
+  });
+
+  test('a copy that cannot be made leaves the file as it is, with one warning', (t) => {
+    const home = seedDefaultsFile(t, TRAILING_COMMA);
+    const { openSync } = fs;
+    t.mock.method(fs, 'openSync', (file, ...rest) => {
+      if (String(file).startsWith(copyFile(home))) throw Object.assign(new Error('no space left'), { code: 'ENOSPC' });
+      return openSync.call(fs, file, ...rest);
+    });
+    const log = t.mock.method(console, 'log', () => {});
+    assert.equal(writeDefaultsIn(home, 'opencode'), null);
+    assert.equal(writeDefaultsIn(home, 'codex'), null);
+    const printed = log.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+    log.mock.restore();
+    assert.equal(count(printed, 'could not be copied (ENOSPC)'), 1, printed);
+    assert.equal(fs.readFileSync(defaultsFile(home), 'utf8'), TRAILING_COMMA);
     assert.equal(fs.existsSync(provenanceFile(home)), false);
   });
 
-  test('a Codex install over a trailing comma prints each warning of the config readers once', (t) => {
-    const home = tmpHome(t);
-    fs.mkdirSync(path.join(home, '.gsd'), { recursive: true });
-    fs.writeFileSync(defaultsFile(home), TRAILING_COMMA);
-    const result = runInstaller(home, ['--opencode', '--kilo', '--codex', '--global']);
-    assert.equal(result.exitCode, 0, result.stderr);
-    const count = (text, part) => text.split(part).length - 1;
-    assert.equal(count(result.stderr, 'invalid JSON in global defaults'), 1, result.stderr);
-    assert.equal(count(result.stderr, 'invalid JSON in ~/.gsd/defaults.json'), 1, result.stderr);
-    assert.equal(count(result.stdout, 'is not a valid JSON object'), 1, result.stdout);
+  test('a failed install after a repair takes its keys back and keeps the copy', (t) => {
+    const home = seedDefaultsFile(t, TRAILING_COMMA);
+    blockAgentsDir(home, '.config', 'opencode');
+    const result = runInstaller(home, ['--opencode', '--global']);
+    assert.notEqual(result.exitCode, 0);
+    assert.ok(result.stdout.includes(copyFile(home)), result.stdout);
+    assert.equal(fs.readFileSync(copyFile(home), 'utf8'), TRAILING_COMMA);
+    assert.equal(fs.existsSync(defaultsFile(home)), false);
+    assert.equal(fs.existsSync(provenanceFile(home)), false);
   });
 
-  test('a blank defaults.json is written like a missing one', (t) => {
-    const home = tmpHome(t);
-    fs.mkdirSync(path.join(home, '.gsd'), { recursive: true });
-    fs.writeFileSync(defaultsFile(home), ' \n');
+  test('a Codex install over a trailing comma repairs it before any config reader sees it', (t) => {
+    const home = seedDefaultsFile(t, TRAILING_COMMA);
+    const result = runInstaller(home, ['--opencode', '--kilo', '--codex', '--global']);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(count(result.stderr, 'invalid JSON'), 0, result.stderr);
+    assert.equal(count(result.stdout, NOT_AN_OBJECT), 1, result.stdout);
+  });
+
+  for (const [label, code, seed] of [
+    ['a directory', 'EISDIR', (file) => fs.mkdirSync(file)], // also for root
+    ['a file over 1 MiB', 'EFBIG', (file) => fs.writeFileSync(file, ' '.repeat(1024 * 1024 + 1))],
+  ]) {
+    test(`${label} in place of defaults.json is left alone with a warning and no copy`, (t) => {
+      const home = tmpHome(t);
+      fs.mkdirSync(path.join(home, '.gsd'), { recursive: true });
+      seed(defaultsFile(home));
+      const result = runInstaller(home, ['--opencode', '--global']);
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.ok(result.stdout.includes(`${defaultsFile(home)} could not be read (${code})`), result.stdout);
+      assert.equal(fs.existsSync(copyFile(home)), false);
+      assert.equal(fs.existsSync(provenanceFile(home)), false);
+    });
+  }
+
+  test('a blank defaults.json is written like a missing one, with no copy', (t) => {
+    const home = seedDefaultsFile(t, ' \n');
     assertInstalls(home, ['--opencode', '--global']);
-    assert.deepEqual(readJson(defaultsFile(home)), { resolve_model_ids: 'omit', runtime: 'opencode' });
+    assert.deepEqual(readJson(defaultsFile(home)), FRESH);
+    assert.equal(fs.existsSync(copyFile(home)), false);
   });
 });
 
