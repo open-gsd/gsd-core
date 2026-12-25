@@ -31,8 +31,11 @@ const io = require('../gsd-core/bin/lib/io.cjs');
 const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 
-/** Write a phase dir containing a PLAN with an estimate and a SUMMARY with actuals. */
-function writePhase(tmpDir, phaseDir, { estTokens, actTokens, tasks = 3, commits = 4 }) {
+/**
+ * Write a phase dir containing a PLAN with an estimate and a SUMMARY with actuals.
+ * `basis: null` writes actuals without the scope marker (#7268).
+ */
+function writePhase(tmpDir, phaseDir, { estTokens, actTokens, tasks = 3, commits = 4, basis = 'touched' }) {
   const dir = path.join(tmpDir, '.planning', 'phases', phaseDir);
   fs.mkdirSync(dir, { recursive: true });
   if (estTokens !== null) {
@@ -60,6 +63,7 @@ function writePhase(tmpDir, phaseDir, { estTokens, actTokens, tasks = 3, commits
       `  tokens: ${actTokens}`,
       `  tasks: ${tasks}`,
       `  commits: ${commits}`,
+      ...(basis === null ? [] : [`  basis: ${basis}`]),
       '---',
       '## What shipped',
       '',
@@ -271,13 +275,107 @@ describe('calibration converges instead of oscillating', () => {
       fs.writeFileSync(path.join(dir, '01-PLAN.md'),
         `---\nphase: ${phase}\nestimate:\n  tokens: 100000\n  raw_tokens: 50000\n  tasks: 3\n  confidence: med\nmust_haves:\n---\nx\n`);
       fs.writeFileSync(path.join(dir, '01-SUMMARY.md'),
-        `---\nphase: ${phase}\nactuals:\n  tokens: 100000\n  tasks: 3\n  commits: 5\n---\nx\n`);
+        `---\nphase: ${phase}\nactuals:\n  tokens: 100000\n  tasks: 3\n  commits: 5\n  basis: touched\n---\nx\n`);
     }
 
     const out = JSON.parse(runGsdTools('query estimate-calibrate', tmpDir).output);
     assert.equal(out.sample_count, 3);
     assert.equal(out.factor, 2,
       'ratio must be actual/raw (2.0), not actual/calibrated (1.0)');
+  });
+});
+
+// ─── only actuals of the estimate's scope are paired (#7268) ───────────────
+
+describe('calibration pairs only actuals that cover what the estimate covers (#7268)', () => {
+  /** Four plans of an accurate project: each estimate is 100000 raw tokens. */
+  const writeProject = (tmpDir, actuals, { basis = 'touched', from = 1 } = {}) => {
+    actuals.forEach((actTokens, i) => {
+      const nn = String(from + i).padStart(2, '0');
+      writePhase(tmpDir, `${nn}-p`, { estTokens: 100000, actTokens, basis });
+    });
+  };
+  const calibrate = (tmpDir) => JSON.parse(runGsdTools('query estimate-calibrate', tmpDir).output);
+  const check = (tmpDir) => JSON.parse(runGsdTools('query estimate-check --tokens 150000', tmpDir).output);
+  const project = (t) => {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    return tmpDir;
+  };
+
+  test('unmarked diff-only actuals do not halve the estimates of an accurate project', (t) => {
+    const tmpDir = project(t);
+    writeProject(tmpDir, [14000, 14000, 14000, 14000], { basis: null });
+
+    const out = calibrate(tmpDir);
+    assert.equal(out.sample_count, 0);
+    assert.equal(out.applied, false);
+    assert.equal(out.factor, 1);
+
+    const verdict = check(tmpDir);
+    assert.equal(verdict.calibrated_tokens, 150000);
+    assert.equal(verdict.over_budget, true);
+  });
+
+  test('accurate marked actuals give a factor near 1', (t) => {
+    const tmpDir = project(t);
+    writeProject(tmpDir, [95000, 100000, 102000, 105000]);
+
+    const out = calibrate(tmpDir);
+    assert.equal(out.sample_count, 4);
+    assert.equal(out.applied, true);
+    assert.equal(out.clamped, false);
+    assert.equal(out.factor, 1.01);
+  });
+
+  test('a stored version 1 calibration file does not reach new estimates without a rebuild', (t) => {
+    const tmpDir = project(t);
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'estimation-calibration.json'),
+      JSON.stringify({ schema_version: 1, samples: Array(6).fill({ estimateTokens: 100000, actualTokens: 14000 }) }),
+    );
+
+    const verdict = check(tmpDir);
+    assert.equal(verdict.calibration_applied, false);
+    assert.equal(verdict.calibration_factor, 1);
+    assert.equal(verdict.over_budget, true);
+
+    const read = JSON.parse(runGsdTools('query estimate-calibration', tmpDir).output);
+    assert.equal(read.applied, false);
+    assert.equal(read.factor, 1);
+    assert.equal(read.sample_count, 0);
+  });
+
+  test('in a mixed project only the marked plans count: inert at two, applied from three', (t) => {
+    const tmpDir = project(t);
+    writeProject(tmpDir, [14000, 14000, 14000, 14000, 14000], { basis: null });
+
+    writeProject(tmpDir, [200000, 200000], { from: 6 });
+    let out = calibrate(tmpDir);
+    assert.equal(out.sample_count, 2);
+    assert.equal(out.applied, false);
+    assert.equal(out.factor, 1);
+
+    writeProject(tmpDir, [200000], { from: 8 });
+    out = calibrate(tmpDir);
+    assert.equal(out.sample_count, 3);
+    assert.equal(out.applied, true);
+    assert.equal(out.factor, 2);
+
+    writeProject(tmpDir, [200000], { from: 9 });
+    out = calibrate(tmpDir);
+    assert.equal(out.sample_count, 4);
+    assert.equal(out.factor, 2);
+  });
+
+  test('only the exact marker value pairs, quoted or with a trailing comment too', (t) => {
+    const tmpDir = project(t);
+    const values = [null, 'diff', '', 'Touched', '1', 'touched', '"touched"', 'touched # names the scope'];
+    values.forEach((basis, i) => writeProject(tmpDir, [100000], { basis, from: i + 1 }));
+
+    const r = runGsdTools('query estimate-calibrate', tmpDir);
+    assert.ok(r.success, `no basis value may make the rebuild fail: ${r.error}`);
+    assert.equal(JSON.parse(r.output).sample_count, 3);
   });
 });
 
@@ -292,7 +390,7 @@ describe('multi-plan phases pair per plan, not per phase', () => {
   // helper only ever wrote `01-PLAN.md`.
 
   /** Write one plan/summary pair inside a phase, using the real `<NN>-<PP>` naming. */
-  const writePlan = (tmpDir, phase, pp, { estTokens, actTokens }) => {
+  const writePlan = (tmpDir, phase, pp, { estTokens, actTokens, basis = 'touched' }) => {
     const dir = path.join(tmpDir, '.planning', 'phases', phase);
     fs.mkdirSync(dir, { recursive: true });
     const nn = phase.slice(0, 2);
@@ -304,7 +402,8 @@ describe('multi-plan phases pair per plan, not per phase', () => {
       fs.writeFileSync(path.join(dir, `${nn}-${pp}-PLAN.md`), `---\nphase: ${phase}\nplan: ${pp}\n---\nx\n`);
     }
     fs.writeFileSync(path.join(dir, `${nn}-${pp}-SUMMARY.md`),
-      `---\nphase: ${phase}\nplan: ${pp}\nactuals:\n  tokens: ${actTokens}\n  tasks: 3\n  commits: 4\n---\nx\n`);
+      `---\nphase: ${phase}\nplan: ${pp}\nactuals:\n  tokens: ${actTokens}\n  tasks: 3\n  commits: 4\n`
+      + `${basis === null ? '' : `  basis: ${basis}\n`}---\nx\n`);
   };
 
   test('never cross-pairs one plan\'s estimate with another plan\'s actuals', (t) => {
@@ -350,7 +449,7 @@ describe('multi-plan phases pair per plan, not per phase', () => {
     fs.writeFileSync(path.join(dir, '06-01-PLAN.md'),
       '---\nphase: 06-partial\nestimate:\n  tokens: 100\n  raw_tokens: 100\n  tasks: 1\n  confidence: low\nmust_haves:\n---\nx\n');
     fs.writeFileSync(path.join(dir, '06-01-SUMMARY.md'),
-      '---\nphase: 06-partial\nactuals:\n  tokens: 200\n  tasks: 1\n  commits: 1\n---\nx\n');
+      '---\nphase: 06-partial\nactuals:\n  tokens: 200\n  tasks: 1\n  commits: 1\n  basis: touched\n---\nx\n');
     fs.writeFileSync(path.join(dir, '06-02-PLAN.md'),
       '---\nphase: 06-partial\nestimate:\n  tokens: 999999\n  raw_tokens: 999999\n  tasks: 1\n  confidence: low\nmust_haves:\n---\nx\n');
 
