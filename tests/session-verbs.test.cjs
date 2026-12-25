@@ -432,6 +432,15 @@ describe('session verbs', () => {
         assert.doesNotMatch(state(), /risk_level/);
       });
 
+      test('#7459 row 24: a repair that reads back different -> the status the file holds, with a reason', () => {
+        ready();
+        onRepairWrite((content) => `${content}added by another writer\n`);
+        const out = resume(['--session', 's1']);
+        assert.match(state(), /^status: executing$/m);
+        assert.deepEqual([out.status.after, out.status.cleared], ['executing', true]);
+        assert.match(out.status.reason, /written.*differed/);
+      });
+
       test('#7459 row 24c: a repair that succeeds -> cleared:true from the file', () => {
         ready();
         const out = resume(['--session', 's1']);
