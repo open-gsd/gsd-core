@@ -672,7 +672,7 @@ describe('migrate-config — a config.json it cannot use (#7517)', () => {
   const UNUSABLE = [
     ['broken by a trailing comma', '{"depth":"quick",}\n', NOT_JSON],
     ['empty', '', NOT_JSON],
-    ['preceded by a BOM', '\uFEFF{"depth":"quick"}\n', NOT_JSON],
+    ['preceded by a BOM, with no legacy key', '\uFEFF{"model_profile":"quality"}\n', NOT_JSON],
     ['a JSON array', '["a"]\n', NOT_OBJECT],
     ['a JSON string', '"str"\n', NOT_OBJECT],
     ['a JSON number', '7\n', NOT_OBJECT],
@@ -711,6 +711,19 @@ describe('migrate-config — a config.json it cannot use (#7517)', () => {
       }
     }
   }
+
+  test('a legacy key behind a leading BOM is still migrated, and the BOM is dropped', (t) => {
+    const tmpDir = createTempProject('gsd-7517-migrate-');
+    t.after(() => cleanup(tmpDir));
+    const configPath = path.join(tmpDir, '.planning', 'config.json');
+    fs.writeFileSync(configPath, '\uFEFF{"depth":"quick","my_own_key":1}\n');
+
+    const result = runMigrateConfig(tmpDir);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).migrated, true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), { granularity: 'coarse', my_own_key: 1 });
+  });
 
   test('a missing config.json is still reported as nothing to migrate', (t) => {
     const tmpDir = createTempProject('gsd-7517-migrate-');

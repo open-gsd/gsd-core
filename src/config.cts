@@ -2305,9 +2305,10 @@ function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
   // GSD_PROJECT scopes the write; migrateOnDisk itself cannot (see its
   // configPathOverride note).
   const scopedConfigPath = planningWorkspace.projectConfigPath(ctx, ws || undefined);
-  // #7517: migrateOnDisk reports a file it cannot use as nothing to migrate, so refuse it here first.
-  loadConfigJson(ctx, scopedConfigPath);
   const report = migrateOnDisk(ctx, scopedConfigPath);
+  // #7517: migrateOnDisk reports a file it cannot use as nothing to migrate; this read refuses it. Not before the
+  // migration: that one reads past a leading BOM and writes the file without it, which repairs it.
+  if (!report.migrated) loadConfigJson(ctx, scopedConfigPath);
 
   // #3760: deduplicated on (path, reason), so a repeated invocation stays quiet.
   if (report.skipped.length > 0) {

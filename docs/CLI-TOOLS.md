@@ -956,9 +956,8 @@ node gsd-tools.cjs config-get --all
 # Set model profile
 node gsd-tools.cjs config-set-model-profile <profile>
 
-# Migrate legacy config keys to their canonical names
-# Rewrite legacy keys in config.json; a file that cannot be read, does not parse or is
-# not a JSON object fails with config_parse_failed and is left unchanged (a missing one is fine)
+# Migrate legacy config keys to their canonical names. A config.json that cannot be read, does
+# not parse or is not a JSON object fails with config_parse_failed and is left unchanged
 node gsd-tools.cjs migrate-config
 
 # Create config.json for a new project from the chosen settings
