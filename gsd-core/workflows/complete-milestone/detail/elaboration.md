@@ -37,6 +37,29 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      ACCEPTED="${ACCEPTED}{\"category\":\"$1\",\"item\":$2}
 "
    }
+   # ack_item <category> <item JSON> <label for the failure log> <flags...>
+   # The calls of this pass, one `%q` line each: a second item with the same
+   # category and flags cannot be named on its own, so it gets no call.
+   SEEN_CALLS="
+"
+   ack_item() {
+     local category="$1" item="$2" label="$3" call
+     shift 3
+     call=$(printf '%q ' "$category" "$@")
+     if [[ "$SEEN_CALLS" == *"
+$call
+"* ]]; then
+       record_ack_failure "$label has the same identifiers as another open item: only one of them can be named, rename one"
+       return
+     fi
+     SEEN_CALLS="${SEEN_CALLS}${call}
+"
+     if gsd_run query audit-open acknowledge --category "$category" --milestone "$MILESTONE_VERSION" "$@"; then
+       record_ack "$category" "$item"
+     else
+       record_ack_failure "$label"
+     fi
+   }
 
    # debug_sessions / threads (--slug)
    # NOTE: `< <(...)` process substitution, not `... | while`, so the loop
@@ -48,11 +71,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
        [ -z "$item" ] && continue
        slug=$(printf '%s' "$item" | jq -r '.slug')
        [ -z "$slug" ] && continue
-       if gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --slug "$slug"; then
-         record_ack "$cat" "$item"
-       else
-         record_ack_failure "$cat slug=$slug"
-       fi
+       ack_item "$cat" "$item" "$cat slug=$slug" --slug "$slug"
      done < <(printf '%s' "$AUDIT_JSON" | jq -c --arg cat "$cat" '.items[$cat][] | select(.scan_error | not)')
    done
 
@@ -61,11 +80,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      [ -z "$item" ] && continue
      seed_id=$(printf '%s' "$item" | jq -r '.seed_id')
      [ -z "$seed_id" ] && continue
-     if gsd_run query audit-open acknowledge --category seeds --milestone "$MILESTONE_VERSION" --seed-id "$seed_id"; then
-       record_ack seeds "$item"
-     else
-       record_ack_failure "seeds seed_id=$seed_id"
-     fi
+     ack_item seeds "$item" "seeds seed_id=$seed_id" --seed-id "$seed_id"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.seeds[] | select(.scan_error | not)')
 
    # todos (--filename) — the scanner caps its list to 5 entries per scan
@@ -74,11 +89,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      [ -z "$item" ] && continue
      filename=$(printf '%s' "$item" | jq -r '.filename')
      [ -z "$filename" ] && continue
-     if gsd_run query audit-open acknowledge --category todos --milestone "$MILESTONE_VERSION" --filename "$filename"; then
-       record_ack todos "$item"
-     else
-       record_ack_failure "todos filename=$filename"
-     fi
+     ack_item todos "$item" "todos filename=$filename" --filename "$filename"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.todos[] | select((.scan_error or ._remainder_count) | not)')
 
    # quick_tasks (--dir) — the scanner's `slug` strips a leading
@@ -88,11 +99,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      [ -z "$item" ] && continue
      dir=$(printf '%s' "$item" | jq -r 'if .date != "" then "\(.date)-\(.slug)" else .slug end')
      [ -z "$dir" ] && continue
-     if gsd_run query audit-open acknowledge --category quick_tasks --milestone "$MILESTONE_VERSION" --dir "$dir"; then
-       record_ack quick_tasks "$item"
-     else
-       record_ack_failure "quick_tasks dir=$dir"
-     fi
+     ack_item quick_tasks "$item" "quick_tasks dir=$dir" --dir "$dir"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.quick_tasks[] | select(.scan_error | not)')
 
    # uat_gaps / verification_gaps / context_questions — phase-scoped
@@ -103,19 +110,9 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
        phase=$(printf '%s' "$item" | jq -r '.phase')
        file=$(printf '%s' "$item" | jq -r '.file')
        archived=$(printf '%s' "$item" | jq -r '.archived_milestone // empty')
-       if [ -n "$archived" ]; then
-         if gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --archived-milestone "$archived"; then
-           record_ack "$cat" "$item"
-         else
-           record_ack_failure "$cat phase=$phase file=$file archived-milestone=$archived"
-         fi
-       else
-         if gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file"; then
-           record_ack "$cat" "$item"
-         else
-           record_ack_failure "$cat phase=$phase file=$file"
-         fi
-       fi
+       flags=(--phase "$phase" --file "$file")
+       [ -n "$archived" ] && flags+=(--archived-milestone "$archived")
+       ack_item "$cat" "$item" "$cat phase=$phase file=$file${archived:+ archived-milestone=$archived}" "${flags[@]}"
      done < <(printf '%s' "$AUDIT_JSON" | jq -c --arg cat "$cat" '.items[$cat][] | select(.scan_error | not)')
    done
 
@@ -127,28 +124,18 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      file=$(printf '%s' "$item" | jq -r '.file')
      text=$(printf '%s' "$item" | jq -r '.text')
      archived=$(printf '%s' "$item" | jq -r '.archived_milestone // empty')
-     if [ -n "$archived" ]; then
-       if gsd_run query audit-open acknowledge --category deferred_items --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --text "$text" --archived-milestone "$archived"; then
-         record_ack deferred_items "$item"
-       else
-         record_ack_failure "deferred_items phase=$phase file=$file archived-milestone=$archived"
-       fi
-     else
-       if gsd_run query audit-open acknowledge --category deferred_items --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --text "$text"; then
-         record_ack deferred_items "$item"
-       else
-         record_ack_failure "deferred_items phase=$phase file=$file"
-       fi
-     fi
+     flags=(--phase "$phase" --file "$file" --text "$text")
+     [ -n "$archived" ] && flags+=(--archived-milestone "$archived")
+     ack_item deferred_items "$item" "deferred_items phase=$phase file=$file${archived:+ archived-milestone=$archived}" "${flags[@]}"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.deferred_items[] | select(.scan_error | not)')
 
    # One finished STATE.md row per accepted call, in the order of the calls.
    # `cell` escapes as escapeCell (src/markdown-table.cts) does: line breaks
-   # and control characters to spaces, then `\`, then `|`, then trim. The
-   # newline first: the acknowledge output ends without one.
+   # and control characters except TAB to spaces, then `\`, then `|`, then
+   # trim. The newline first: the acknowledge output ends without one.
    printf '\n'
    if ! printf '%s' "$ACCEPTED" | jq -r --arg date "$(date +%F)" --arg milestone "$MILESTONE_VERSION" '
-     def cell: tostring | gsub("\\r?\\n+"; " ") | gsub("[\\p{Cc}\u2028\u2029]"; " ") | gsub("\\\\"; "\\\\") | gsub("\\|"; "\\|") | gsub("^\\s+|\\s+$"; "");
+     def cell: tostring | gsub("\\r?\\n+"; " ") | gsub("(?!\t)[\\p{Cc}\u2028\u2029]"; " ") | split("\\") | join("\\\\") | split("|") | join("\\|") | gsub("^\\s+|\\s+$"; "");
      def row($category; $item; $status): "| \($category) | \($item | cell) | \($status | cell) | \($date) | \($milestone | cell) |";
      .category as $c | .item |
      if $c == "seeds" then row($c; .seed_id; .status)
@@ -169,7 +156,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      exit 1
    fi
    ```
-   `todos` is the only category the scanner caps (5 entries per scan, with a remainder count for the rest). Run the block above again while `gsd_run query audit-open --json` still lists `todos`; every pass prints its rows — keep them all. When any other open item (or a todo already accepted) is still listed although every call was accepted — two seeds with the same id, for example — HALT and name it: only one of them was written.
+   `todos` is the only category the scanner caps (5 entries per scan, with a remainder count for the rest). Run the block again while `gsd_run query audit-open --json` still lists a `todos` item with a `filename`; keep the rows of every pass. In every pass the rows are written to STATE.md (step 3) before the next one.
 3. Write the rows the block printed (the lines beginning `| `) to STATE.md under `## Deferred Items`, also when the block halted, exactly as printed: do not retype, unescape or re-escape them. Append to the existing table (creating the section if absent) rather than overwriting it, preserving rows recorded at earlier milestone closes. The columns:
    ```markdown
    ## Deferred Items
@@ -189,7 +176,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    | deferred_items | {phase}/{file}: {text} | acknowledged | {date} | {milestone} |
    ```
    One row per accepted call in step 2. Never inject raw file content into STATE.md.
-4. Set `closeout_type=override_closeout` and record in the MILESTONES.md entry: `Known verification overrides: {N} newly acknowledged, {M} carried forward from a prior close (see STATE.md Deferred Items)` — `{N}` is the number of rows written to STATE.md for this close (every pass, also those before a halt) and `{M}` is `acknowledged.total` of the FIRST audit of this close, taken before any acknowledge call (items a PRIOR close already suppressed and still are).
+4. Set `closeout_type=override_closeout` and record in the MILESTONES.md entry: `Known verification overrides: {N} newly acknowledged, {M} carried forward from a prior close (see STATE.md Deferred Items)` — `{N}` is the number of rows written to STATE.md for this close, over all passes, also those before a halt, and `{M}` is `acknowledged.total` of the LAST audit minus `{N}`.
 5. Proceed with milestone close.
 
 Acknowledging is verdict-preserving and self-invalidating: it never rewrites the artifact's own `status:` field (except `deferred_items`, whose entry has no other meaning for that field), and the suppression it grants lapses automatically the moment the artifact's observed state changes again — a reopened debug session, an edited UAT gap, a re-triggered seed, etc. resurfaces on its own at the next audit and must be acknowledged again.
