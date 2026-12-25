@@ -16,7 +16,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      echo "ERROR: jq is missing — install it. HALTING before any acknowledge call." >&2
      exit 1
    fi
-   AUDIT_JSON=$(gsd_run query audit-open --json)
+   AUDIT_JSON=$(gsd_run query audit-open --json) || { echo "audit-open failed — see the error above." >&2; exit 1; }
    if [[ "$AUDIT_JSON" == @file:* ]]; then AUDIT_JSON=$(cat "${AUDIT_JSON#@file:}"); fi
    if ! printf '%s' "$AUDIT_JSON" | jq -es 'length == 1 and (.[0].items as $items | all("debug_sessions", "quick_tasks", "threads", "seeds", "todos", "uat_gaps", "verification_gaps", "context_questions", "deferred_items"; $items[.] | type == "array"))' >/dev/null 2>&1; then
      echo "ERROR: the audit failed or is not the expected JSON — HALTING before any acknowledge call." >&2

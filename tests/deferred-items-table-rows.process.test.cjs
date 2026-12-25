@@ -379,7 +379,7 @@ describe('#7420 deferred item rows (real shell and jq processes: the shipped she
       assert.equal(r.status, 1, r.stderr);
       assert.deepEqual(r.acks, []);
       assert.deepEqual(r.rows, []);
-      assert.match(r.stderr, /the audit failed or is not the expected JSON/);
+      assert.match(r.stderr, first === 'exit' ? /audit-open failed/ : /the audit failed or is not the expected JSON/);
     });
   }
 
