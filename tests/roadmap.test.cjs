@@ -9154,9 +9154,26 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         });
       }
 
+      // The two judgements of comments choose different tables, so which table is meant is not certain.
+      for (const [shape, second] of [
+        ['a second table with the phase', table('| Phase | Owner | Status |', '| 3. P3 | a | Planned |')],
+        ['a second table without the phase', table('| Phase | Owner | Status |', '| 2. P2 | a | Complete |')],
+      ]) {
+        for (const [eolName, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+          test(`${name} writes no table and roadmap_record is unknown for a hidden table above ${shape}, ${eolName}`, () => {
+            const blocks = [versionExample, openerBlock, planned, note, second];
+            const out = outcome(phaseDoc(true, true, ...blocks).replace(/\n/g, eol), command);
+            assert.equal(out.record, null);
+            assert.equal(out.recordAfter, null);
+            assert.ok(out.after.includes(blocks.flat().join(eol)), out.after);
+          });
+        }
+      }
+
       for (const [shape, ticked, blocks, untouched] of [
         ['above a block that holds a comment opener', true, [versionExample, planned, openerBlock, note], [versionExample, openerBlock, note]],
         ['below a comment that holds a fence line and a table', false, [versionExample, hiddenTable, planned], [versionExample, hiddenTable]],
+        ['below a commented-out table', false, [versionExample, commented(plansStatus('| 3. P3 | 0/1 | Old |')), planned], [versionExample, commented(plansStatus('| 3. P3 | 0/1 | Old |'))]],
       ]) {
         test(`${name} reads and writes the table ${shape}, beside an example`, () => {
           const out = outcome(phaseDoc(true, ticked, ...blocks), command);
@@ -9191,17 +9208,26 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         const lines = blocks.map(({ plans, kind }, i) => {
           const rows = table(plans ? '| Phase | Plans Complete | Status |' : '| Phase | Status |', plans ? `| 3. P3 | ${i}/9 | Planned |` : `| 3. P3 | Planned ${i} |`, kind !== 'broken');
           if (kind === 'fenced') return ['  ```text', ...rows.slice(0, -1), '```', ''];
-          if (kind === 'opener') return ['  ```text', '<!-- x', '```', ''];
+          if (kind === 'opener') return ['  ```text', '<!-- x', '```', '', ...rows];
           return kind === 'commented' ? commented(rows) : rows;
         });
-        // The model: the first header of the Plans shape outside comments, else the first of the other shape.
-        const seen = blocks.map((b, i) => ({ ...b, i })).filter((b) => b.kind !== 'commented' && b.kind !== 'opener');
-        const first = seen.find((b) => b.plans) ?? seen[0];
-        const chosen = first?.kind === 'complete' ? first.i : -1;
-        // Only hidden headers is unknown too.
-        const unknown = first === undefined ? blocks.some((b) => b.kind === 'commented') : chosen === -1;
+        // The model: an opener block's comment, as the view judges it, runs to the next `-->`; as written it opens
+        // none. A real comment is hidden in both, and so is a fenced table under an opener. The first header of the
+        // Plans shape, else of the other, must be the same by both.
+        let open = false;
+        const judged = blocks.map(({ plans, kind }, i) => {
+          open ||= kind === 'opener';
+          const seen = { plans, kind, i, inView: kind !== 'commented' && !open, asWritten: kind !== 'commented' && !(kind === 'fenced' && open) };
+          if (kind === 'commented') open = false;
+          return seen;
+        });
+        const firstOf = (seen) => seen.find((b) => b.plans) ?? seen[0];
+        const first = firstOf(judged.filter((b) => b.inView));
+        const sure = firstOf(judged.filter((b) => b.asWritten));
+        const chosen = first === sure && first?.kind === 'complete' ? first.i : -1;
+        const unknown = blocks.length > 0 && chosen === -1;
         const roadmap = phaseDoc(true, false, plansExample, ...lines, ['<!-- note -->', '']);
-        assert.deepEqual(analyze({ roadmap }, { completeFirst: true }).roadmap_record ?? null, unknown ? null : first === undefined ? {} : { 3: false });
+        assert.deepEqual(analyze({ roadmap }, { completeFirst: true }).roadmap_record ?? null, unknown ? null : chosen === -1 ? {} : { 3: false });
         const written = editProgressTableSlice(roadmap, (scoped) => scoped.replace(/3\. P3/g, '3. Done'));
         const expected = lines.map((l, i) => (i === chosen ? l.map((line) => line.replace('3. P3', '3. Done')) : l));
         assert.equal(written, phaseDoc(true, false, plansExample, ...expected, ['<!-- note -->', '']), roadmap);
