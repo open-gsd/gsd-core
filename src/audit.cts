@@ -276,8 +276,9 @@ const TERMINAL_UAT_STATUSES = new Set(['complete', 'resolved']);
  * effective state.
  *
  * `snapshotKey` names which sub-field of the marker map carries the snapshot
- * comparison value (`'status'` for every category except CONTEXT files, which
- * use `'question_count'`). `presenceOnly: true` (used only for `todos`, which
+ * comparison value (`'status'` for every category except UAT files, which use
+ * `'gap_snapshot'`, and CONTEXT files, which use `'questions_digest'`).
+ * `presenceOnly: true` (used only for `todos`, which
  * has no natural status field to snapshot) skips the snapshot comparison
  * entirely — marker PRESENCE alone suppresses.
  *
@@ -302,6 +303,39 @@ function isAuditItemAcknowledged(
 }
 
 /**
+ * A frontmatter field as text. A bare line parses to `{}`, not a string, and
+ * reading one as a string threw, which reduced a whole scan category to one
+ * `scan_error`. A non-string or empty value gives `fallback`.
+ */
+function fmText(fm: Record<string, unknown>, field: string, fallback: string): string {
+  const value = fm[field];
+  return typeof value === 'string' && value ? value : fallback;
+}
+
+/** A `status:` that is there but is not text: a list, a map with keys. A bare line (`{}`) is not one. */
+function isUnreadableStatus(fm: Record<string, unknown>): boolean {
+  const value = fm.status;
+  if (value === undefined || value === null || typeof value === 'string') return false;
+  return Array.isArray(value) || typeof value !== 'object' || Object.keys(value).length > 0;
+}
+
+/**
+ * A `status:` as text. An absent one (no line, a bare line, empty) gives
+ * `fallback`; an unreadable one is `unknown`, so the item is not passed over.
+ */
+function readStatus(fm: Record<string, unknown>, fallback: string): string {
+  return isUnreadableStatus(fm) ? 'unknown' : fmText(fm, 'status', fallback);
+}
+
+/**
+ * The status of a debug session, a quick task or a UAT file: one derivation for
+ * the `audit-open` scan, `acknowledge` and `audit-uat`.
+ */
+function deriveArtifactStatus(fm: Record<string, unknown>): string {
+  return readStatus(fm, 'unknown').toLowerCase();
+}
+
+/**
  * Derive a THREAD file's effective status: frontmatter `status:` when
  * present, else the `## Status: OPEN|IN PROGRESS` body fallback — the same
  * two-step derivation `scanThreads` already performed inline. Extracted so
@@ -310,7 +344,7 @@ function isAuditItemAcknowledged(
  * instead of a second hand-derivation that could silently drift from it.
  */
 function deriveThreadStatus(fm: Record<string, unknown>, content: string): string {
-  let status = ((fm.status as string) || '').toLowerCase().trim();
+  let status = readStatus(fm, '').toLowerCase().trim();
   if (!status) {
     const bodyStatusMatch = content.match(/##\s*Status:\s*(OPEN|IN PROGRESS|IN_PROGRESS)/i);
     if (bodyStatusMatch) {
@@ -318,6 +352,15 @@ function deriveThreadStatus(fm: Record<string, unknown>, content: string): strin
     }
   }
   return status;
+}
+
+/**
+ * Derive a SEED file's effective status. One derivation for `scanSeeds` and
+ * `cmdAuditAcknowledge`, so the marker records the value the scanner compares.
+ */
+function deriveSeedStatus(fm: Record<string, unknown>): string {
+  // #4647: a non-string status is a missing status, read as `dormant` like `cmdListSeeds` reads it.
+  return (fmText(fm, 'status', '').trim() || 'dormant').toLowerCase();
 }
 
 /**
@@ -489,7 +532,7 @@ function scanDebugSessions(debugPath: string): ScanOutcome<DebugSessionItem> {
     const content = normalizeLineEndings(rawContent);
 
     const fm = extractFrontmatter(content, safeFilePath);
-    const status = ((fm.status as string) || 'unknown').toLowerCase();
+    const status = deriveArtifactStatus(fm);
     if (status === 'resolved' || status === 'complete') continue;
 
     if (isAuditItemAcknowledged(fm, { snapshotKey: 'status', currentValue: status })) {
@@ -637,7 +680,7 @@ function scanQuickTasks(planDir: string): ScanOutcome<QuickTaskItem> {
       } else {
         const content = normalizeLineEndings(rawContent);
         fm = extractFrontmatter(content, safeSum);
-        status = ((fm.status as string) || 'unknown').toLowerCase();
+        status = deriveArtifactStatus(fm);
       }
     }
 
@@ -680,7 +723,7 @@ function scanQuickTasks(planDir: string): ScanOutcome<QuickTaskItem> {
 
 /**
  * Scan .planning/threads/ for open threads.
- * Open if status in ['open', 'in_progress', 'in progress'] (case-insensitive).
+ * Open if status in ['open', 'in_progress', 'in progress'] (case-insensitive), or when it cannot be read as text.
  */
 function scanThreads(planDir: string): ScanOutcome<ThreadItem> {
   const threadsDir = path.join(planDir, 'threads');
@@ -724,7 +767,7 @@ function scanThreads(planDir: string): ScanOutcome<ThreadItem> {
     const fm = extractFrontmatter(content, safeFilePath);
     const status = deriveThreadStatus(fm, content);
 
-    if (!openStatuses.has(status)) continue;
+    if (!openStatuses.has(status) && !isUnreadableStatus(fm)) continue;
 
     if (isAuditItemAcknowledged(fm, { snapshotKey: 'status', currentValue: status })) {
       acknowledged++;
@@ -904,11 +947,7 @@ function scanSeeds(planDir: string): ScanOutcome<SeedItem> {
     const content = normalizeLineEndings(rawContent);
 
     const fm = extractFrontmatter(content, safeFilePath);
-    // #4647: a bare `status:` line parses to `{}`, not a string. Reading it as one threw, and the throw
-    // degraded the WHOLE seeds category to a single scan_error, hiding every other open seed. A
-    // non-string status is a missing status, read as `dormant` like `cmdListSeeds` reads it.
-    const rawStatus = typeof fm.status === 'string' ? fm.status.trim() : '';
-    const status = (rawStatus || 'dormant').toLowerCase();
+    const status = deriveSeedStatus(fm);
 
     if (!unimplementedStatuses.has(status)) continue;
 
@@ -931,7 +970,7 @@ function scanSeeds(planDir: string): ScanOutcome<SeedItem> {
     const slug = sanitizeLabel(derived.slug);
 
     // #4647: a bare `title:` parses to `{}`; coerce like `status` above so no raw object reaches the JSON.
-    let title = sanitizeForDisplay(typeof fm.title === 'string' ? fm.title : '');
+    let title = sanitizeForDisplay(fmText(fm, 'title', ''));
     if (!title) {
       const headingMatch = content.match(/^#\s*(.+)$/m);
       if (headingMatch) title = sanitizeForDisplay(headingMatch[1].trim().slice(0, 100));
@@ -1097,13 +1136,13 @@ function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapIt
       const content = normalizeLineEndings(rawContent);
 
       const fm = extractFrontmatter(content, safeFilePath);
-      const status = ((fm.status as string) || 'unknown').toLowerCase();
-      const result = ((fm.result as string) || '').toLowerCase();
+      const status = deriveArtifactStatus(fm);
+      const result = fmText(fm, 'result', '').toLowerCase();
 
       // Also accept `result: all_pass` as a fallback when status is absent
       // — covers UATs that omit `status:`.
       if (TERMINAL_UAT_STATUSES.has(status)) continue;
-      if (status === 'unknown' && result === 'all_pass') continue;
+      if (status === 'unknown' && result === 'all_pass' && !isUnreadableStatus(fm)) continue;
 
       // Count open scenarios — computed BEFORE the acknowledged check
       // (WARNING 2) so the snapshot comparison sees it too, not just status.
@@ -1794,10 +1833,12 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       // pending scenarios added under the same status — snapshot the
       // composite `deriveUatGapSnapshotValue` instead (see its doc comment).
       snapshotKey = 'gap_snapshot';
-      currentValue = deriveUatGapSnapshotValue(((fm.status as string) || 'unknown').toLowerCase(), normalizedContent);
+      currentValue = deriveUatGapSnapshotValue(deriveArtifactStatus(fm), normalizedContent);
     } else if (category === 'verification_gaps') {
       snapshotKey = 'status';
-      currentValue = ((fm.status as string) || 'unknown').toLowerCase();
+      // The scan's own reader: a status it refuses can never match a marker, so
+      // it throws here, before the write. A report with none is 'unknown'.
+      currentValue = reportStatusOf(fm, safeFilePath) ?? 'unknown';
     } else {
       // context_questions — WARNING 2: snapshot a content digest of the
       // question set, not just its count (see `deriveOpenQuestionsDigest`'s
@@ -1831,7 +1872,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     safeFilePath = requireSafePath(path.join(planDir, 'debug', `${slug as string}.md`), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
     if (!fs.existsSync(safeFilePath)) ioError(`file not found: debug/${slug as string}.md`);
     const content = fs.readFileSync(safeFilePath, 'utf-8');
-    currentValue = ((extractFrontmatter(content, safeFilePath).status as string) || 'unknown').toLowerCase();
+    currentValue = deriveArtifactStatus(extractFrontmatter(content, safeFilePath));
   } else if (category === 'threads') {
     if (!slug) ioError('--slug is required for --category threads');
     safeFilePath = requireSafePath(path.join(planDir, 'threads', `${slug as string}.md`), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
@@ -1879,7 +1920,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       ioError(`file not found: seeds/${seedId as string}.md`);
     }
     const content = fs.readFileSync(safeFilePath, 'utf-8');
-    currentValue = ((extractFrontmatter(content, safeFilePath).status as string) || 'dormant').toLowerCase();
+    currentValue = deriveSeedStatus(extractFrontmatter(content, safeFilePath));
   } else if (category === 'todos') {
     if (!filename) ioError('--filename is required for --category todos');
     // #4256: todos are root-scoped shared state — derive the todos base and
@@ -1900,7 +1941,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     if (resolvedSummaryPath) {
       safeFilePath = requireSafePath(resolvedSummaryPath, planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
       const content = fs.readFileSync(safeFilePath, 'utf-8');
-      currentValue = ((extractFrontmatter(content, safeFilePath).status as string) || 'unknown').toLowerCase();
+      currentValue = deriveArtifactStatus(extractFrontmatter(content, safeFilePath));
     } else {
       // No SUMMARY.md at all — the audit's own observed status is 'missing'.
       // There is nowhere to carry the marker, so create the canonical
@@ -1941,6 +1982,7 @@ export = {
   // along so the snapshotKeys cannot drift between the two consumers.
   isAuditItemAcknowledged,
   deriveUatGapSnapshotValue,
+  deriveArtifactStatus,
   // #2142: exported so src/milestone.cts's archiveQuickTaskDirectories README
   // index generator shares this ONE discovery rule rather than re-deriving it.
   resolveQuickTaskSummaryFile,
