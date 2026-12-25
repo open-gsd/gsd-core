@@ -6364,14 +6364,18 @@ function main() {
     error(err.message || String(err));
   }
 
-  // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
-  const rawIndex = args.indexOf('--raw');
-  const raw = rawIndex !== -1;
-  if (rawIndex !== -1) args.splice(rawIndex, 1);
+  // Every --raw is global and idempotent. The tail after `--` was split off above, so it is not read.
+  let raw = false;
+  for (let i = args.length - 1; i >= 0; i--) {
+    // eslint-disable-next-line local/named-args-spec-from-registry -- global flags are parsed once in main() and declared in GLOBAL_FLAGS (src/cli-surface.cts)
+    if (args[i] === '--raw') {
+      args.splice(i, 1);
+      raw = true;
+    }
+  }
 
   // Closed mutation verbs do not consume output selectors or config-get defaults.
   // Refuse them before global value extraction can hide an unsupported flag.
-  const closedConfigMutations = Object.keys(CLI_SURFACE).filter((verb) => CLI_SURFACE[verb].rejectedGlobalFlags);
   // eslint-disable-next-line local/named-args-spec-from-registry -- main preserves global flags declared by GLOBAL_FLAGS before extraction; rejection policy comes from CLI_SURFACE (#5286)
   const originalGlobalValueFlags = GLOBAL_FLAGS.valueFlags.filter((flag) => args.includes(`--${flag}`));
   function rejectConfigMutationValueFlags(verb) {
@@ -6439,12 +6443,6 @@ function main() {
   // A global value flag may precede the verb. Its original presence survives
   // extraction so a dash-led value cannot be swallowed before route validation.
   rejectConfigMutationValueFlags(command);
-  if (closedConfigMutations.includes(command)) {
-    // Idempotent global --raw is consumed before the declared migrate-config
-    // router, just as it is for the other two config routers (#5286).
-    // eslint-disable-next-line local/named-args-spec-from-registry -- global raw is declared in GLOBAL_FLAGS and normalized in main, not a verb-local flag (#5286)
-    args = args.filter((arg) => arg !== '--raw');
-  }
 
   if (!command) {
     error(TOP_LEVEL_USAGE);

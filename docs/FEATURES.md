@@ -2607,6 +2607,28 @@ renumbered finding shows under both IDs until the old row is decided; the marker
 A run that changes nothing rewrites nothing, so a re-executed phase does not produce a docs commit
 with no content.
 
+**What is generated and what is kept (#7394).** The gate generates the frontmatter, the title, the table and the three legend lines
+under it, and rewrites them; an edit inside the frontmatter or the legend is replaced. Text in the Source cell of an `open`
+row is replaced by `-` while the current review reports the finding, because `open` records no decision. A bare quoted frontmatter that is the only
+block cannot be told from the real one, and is replaced too. The title is the one with that header below
+it; the frontmatter is the last block above the title that starts with `phase:` and has a `recorded:` or `titles:` line; the
+table is the one under the four-column header `Finding | Severity | Disposition | Source`; and the legend is the first
+"Dispositions: `open` (" line below that header. A line outside a closed code fence wins over a fenced one for each of them. The
+console says which line was used when the file holds more than one frontmatter block, when the one used is fenced, or when a
+second unfenced legend stands below the header; it also says when no block was used because
+none stands above the title. Every other line is yours and is written back byte for byte:
+above the frontmatter, above the title, between the title and the table, between the table and the legend, and after the legend.
+
+Between the title and the legend, a line in the ledger's row shape (finding id, severity, one of the four dispositions, source) is a
+ledger row whatever header stands above it; a table with a header of its own and no such line stays as it is. A code fence keeps its
+lines out of the ledger only when it opens and closes between the title and the table, or between the table and the legend. A row
+below the legend is a note and is not counted. Any row in the ledger's shape that was not read is named on the console when the old
+ledger had no row for its id or gave it another disposition; compare it with the table, because it may be the current one. Ids
+whose table row says something else come first, at most three are named, then "...". Two whole
+ledgers in one file cannot be told apart: the first wins, and the console names each row of the other that differs. A ledger with no
+legend keeps all its text and gets a legend after it. A ledger with mostly CRLF lines is written with CRLF. A ledger that is not
+UTF-8 is left as it is, and the console line says so.
+
 The ledger is read, rebuilt and written whole with no lock, so two overlapping writers could lose an update; no lost update has been reproduced. It is not the Review Dispositions Ledger of reviews-mode planning ([ADR-3806](adr/3806-review-dispositions-ledger.md)).
 
 **Earlier passes stay readable (#6699).** A second `/gsd-code-review` is narrowed to the files changed since the last review and rewrites `<NN>-REVIEW.md`, so before each `/gsd-code-review` pass overwrites it the report is copied to `<NN>-REVIEW.pass-<k>.md` (`gsd-tools query review.archive-pass`; the re-reviews of an `--auto` fix loop keep `<NN>-REVIEW.iter<N>.md` instead). The reviewer is told the highest finding number per prefix already used in the current report, the archives, the `--auto` `.iter<N>.md` backups and the ledger (`id_seed: CR=<n> BL=<n> WR=<n> IN=<n>`, from `review.id-seed`) and numbers on from it, so a second pass never reuses an id the ledger has a decision for. `--fix` also hands the fixer every finding that is still open (a ledger row that is `open`; with no ledger yet, a finding of an earlier pass the current report lacks), in fix scope and missing from the current report, with its full text taken from the pass that raised it, as `<NN>-REVIEW-CARRIED.md` (`review.open-findings`), and this holds when the newest pass came back clean. The fixer fixes them under the same rules and reports them under their own ids; the orchestrator deletes the carried file once the fixer returns. A reviewer pass that left the report unchanged is not archived twice, and `review.check-ids` warns after a pass when its ids do not continue past the earlier ones. The fix step prints "All issues resolved." only when none are left: otherwise it prints `N earlier finding(s) from previous review passes remain open: <ids>`. Neither `.pass-<k>.md` nor `-REVIEW-CARRIED.md` is the current review. A finding that a later pass raises again under a new id is a new finding to the ledger; matching titles across ids is not done.

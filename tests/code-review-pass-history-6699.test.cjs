@@ -580,6 +580,80 @@ describe('#6699 review pass history', () => {
       assert.deepEqual(runLedger().rows.map((r) => r[0]), ['WR-09']);
     });
 
+    // #7394: the shipped script and review-history must agree on which lines of a ledger are ledger data.
+    const LEGEND = 'Dispositions: `open` (recorded, not yet triaged).';
+    const BASE = ledgerText([{ id: 'WR-01', sev: 'warning', d: 'open', title: 'one' }]) + '\n';
+    const LATER = '| WR-02 | warning | open | - |';
+    const EXTRA = '| WR-50 | warning | open | - |';
+    const PARITY = {
+      'a row after the legend': `${BASE}${LATER}\n${LEGEND}\n\n${EXTRA}\nfindings:\n  - id: WR-51\n`,
+      'a fenced row before the legend': `${BASE}${LATER}\n\n\`\`\`\n${EXTRA}\n\`\`\`\n\n${LEGEND}\n`,
+      'a separate table before the legend': `${BASE}${LATER}\n\n| Name | Note |\n|---|---|\n| WR-50 | quoted |\n\n${LEGEND}\n`,
+      'a ledger row under a header of its own': `${BASE}\n| ID | Sev | State | Why |\n|---|---|---|---|\n${LATER}\n\n${LEGEND}\n`,
+      'an unclosed fence above the legend': `${BASE}\`\`\`\n\n${LATER}\n\n${LEGEND}\n\n\`\`\`\n${EXTRA}\n`,
+      'a note above the frontmatter': `---\nnote\n\n${BASE}${LATER}\n\n${LEGEND}\n`,
+      'no legend': `${BASE}text\n\n${LATER}\n`,
+      'CRLF with a note': `${BASE}${LATER}\n\n${LEGEND}\n\n${EXTRA}\n`.replace(/\n/g, '\r\n'),
+    };
+    for (const [name, ledger] of Object.entries(PARITY)) {
+      test(`the script and review-history read the same ledger lines: ${name}`, () => {
+        put('07-REVIEW.md', reviewText([finding('IN-09', 'current')]));
+        put('07-REVIEW-DISPOSITION.md', ledger);
+        assert.deepEqual(open().findings.map((f) => f.id), ['WR-01', 'WR-02']);
+        assert.equal(seed().WR, 2);
+        runLedger();
+        const generated = fs.readFileSync(path.join(phaseDir, '07-REVIEW-DISPOSITION.md'), 'utf8').split(/^open: /m)[0];
+        assert.deepEqual([...generated.matchAll(/^ {2}- id: (\S+)/gm)].map((m) => m[1]), ['IN-09', 'WR-01', 'WR-02']);
+      });
+    }
+
+    // Where a quoted older ledger stands, either may win; the two readers must still pick the same one.
+    const REAL = BASE.replace('| WR-01 | warning | open | - |\n', () => `| WR-01 | warning | open | - |\n${LATER}\n`) + `\n${LEGEND}\n`;
+    const HEAD = '| Finding | Severity | Disposition | Source |\n|---|---|---|---|';
+    const QUOTED_TABLE = `${HEAD}\n${EXTRA}\n\n${LEGEND}`;
+    const fence = (text) => `\`\`\`\n${text}\n\`\`\``;
+    const above = (mark, note) => REAL.replace(mark, () => `${note}\n\n${mark}`);
+    const TITLE = '# Phase 07: Code Review Disposition';
+    const SHAPES = {
+      'an older copy of the ledger above the title': above(TITLE, REAL.slice(REAL.indexOf(TITLE)).replace(LATER, EXTRA)),
+      'a quoted table above the frontmatter': `${QUOTED_TABLE}\n\n${REAL}`,
+      'a fenced quoted table above the frontmatter': `${fence(QUOTED_TABLE)}\n\n${REAL}`,
+      'a quoted table above the title': above(TITLE, QUOTED_TABLE),
+      'a fenced quoted table above the title': above(TITLE, fence(QUOTED_TABLE)),
+      'a quoted table above the table': above('| Finding |', QUOTED_TABLE),
+      'a fenced quoted table above the table': above('| Finding |', fence(QUOTED_TABLE)),
+      'a quoted phase block above the frontmatter': `---\nphase: 07\n---\n\n${REAL}`,
+      'a quoted frontmatter below a ledger without one': `${REAL.slice(REAL.indexOf(TITLE))}\n---\nphase: 07\nrecorded: x\n---\n`,
+      'an empty table and a quoted table below the legend': `${REAL.replace(/^\| WR-.*\n/gm, '')}\n${HEAD}\n${EXTRA}\n`,
+      'a line that starts like the legend': above(LEGEND, 'Dispositions: `open` means nobody looked.'),
+      'a fenced header with rows above the table': above('| Finding |', fence(`${HEAD}\n${EXTRA}`)),
+      'a fenced legend above the legend': above(LEGEND, fence(LEGEND)),
+      'a second legend above the legend': above(LEGEND, LEGEND),
+      'a stray fence on top and a fenced title below the table': `\`\`\`\n\n${above(LEGEND, fence(TITLE))}`,
+      'a quoted frontmatter with a recorded line above the real one': `---\nphase: 07\nfindings:\n  - id: WR-50\nrecorded: x\n---\n\n${REAL}`,
+      'a frontmatter without its recorded line': REAL.replace(/^recorded: .*\n/m, ''),
+      'a title quoted above the frontmatter': `${TITLE}\n\n${REAL}`,
+      'a stray fence on top and a fenced frontmatter between the frontmatter and the title':
+        `\`\`\`\n\n${above(TITLE, fence('---\nphase: 07\nrecorded: x\n---'))}`,
+      'a line with a long run of blanks': above(LEGEND, `a${' '.repeat(100000)}b`),
+    };
+    for (const [name, ledger] of Object.entries(SHAPES)) {
+      test(`the script and review-history keep the same findings open: ${name}`, () => {
+        put('07-REVIEW.md', reviewText([finding('IN-09', 'current')]));
+        put('07-REVIEW-DISPOSITION.md', ledger);
+        const read = open().findings.map((f) => f.id);
+        runLedger();
+        // The script's own answer: the ids it generated, in the block that holds IN-09 (a quoted block can stand above it).
+        const block = fs.readFileSync(path.join(phaseDir, '07-REVIEW-DISPOSITION.md'), 'utf8')
+          .split(/^titles: json$/m).find((part) => /^ {2}- id: IN-09$/m.test(part));
+        assert.ok(block, 'the script wrote a block with IN-09');
+        const generated = [...block.split(/^open: /m)[0].matchAll(/^ {2}- id: (\S+)/gm)].map((m) => m[1]);
+        // IN-09 is in the current review, so review-history never lists it.
+        assert.deepEqual(generated.filter((id) => id !== 'IN-09').sort(), [...read].sort());
+        assert.deepEqual(open().findings.map((f) => f.id).sort(), [...read].sort());
+      });
+    }
+
     test('the --auto backup cleanup glob the workflow ships (<stem>.iter[0-9]*.md) matches no archive and not the carried file', () => {
       const shipped = FIX_FLOW.match(/for _f in "\$\{REVIEW_PATH%\.md\}"(\.iter\[0-9\]\*\.md) /);
       assert.ok(shipped, 'cleanup_iteration_backups must still glob only .iter<digits>.md');

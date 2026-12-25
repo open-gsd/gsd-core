@@ -39,7 +39,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { runGit, OUTCOME } = require('./process-seam.cjs');
+const { runGit, runGitAsync, OUTCOME } = require('./process-seam.cjs');
 const { platformSkip } = require('./bash-probe.cjs');
 
 /**
@@ -137,6 +137,23 @@ function gitOrThrow(args, options = {}) {
   const r = runGit(args, options);
 
   throwIfFailed(r, `gitOrThrow: \`${['git', ...args].join(' ')}\``);
+  return r.stdout;
+}
+
+/**
+ * `gitOrThrow` over `runGitAsync`: no kill bound (#7259), for rows that assert
+ * results and must not fail on a loaded host.
+ *
+ * @param {string[]} args - argv passed to git (never shell-interpreted).
+ * @param {{cwd?:string, env?:object, input?:string}} [options] - forwarded to
+ *   `runGitAsync`, which rejects `timeoutMs`.
+ * @returns {Promise<string>} `stdout` on a clean (exit 0) run.
+ * @throws {Error} Rejects as `throwIfFailed` throws.
+ */
+async function gitOrThrowAsync(args, options = {}) {
+  const r = await runGitAsync(args, options);
+
+  throwIfFailed(r, `gitOrThrowAsync: \`${['git', ...args].join(' ')}\``);
   return r.stdout;
 }
 
@@ -332,6 +349,7 @@ module.exports = {
   interceptGit,
   readExclude,
   isFsLegalName,
+  gitOrThrowAsync,
   throwIfFailed,
   toLegacyResult,
   DEFAULT_GIT_TIMEOUT_MS,

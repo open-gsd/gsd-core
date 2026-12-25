@@ -30,6 +30,10 @@ export interface VerbSpec extends NamedArgSpec {
   rejectedGlobalFlags?: readonly string[];
   /** Flags belong to a third party the owner does not control (overlay path). */
   thirdParty?: boolean;
+  /** Repeatable flags whose handler reads the last value. For the manifest; the parser ignores it. */
+  lastWinsFlags?: readonly string[];
+  /** Repeatable flags whose handler refuses a second occurrence. For the manifest; the parser ignores it. */
+  refusedIfRepeatedFlags?: readonly string[];
 }
 
 export interface GlobalFlags {
@@ -85,6 +89,8 @@ function initPhaseVerb(more: Partial<VerbSpec>): VerbSpec {
     valueFlags: ['phase', ...(more.valueFlags ?? [])],
     eqFlags: ['phase'],
     repeatableFlags: ['phase'],
+    // `phaseArg` refuses a second value that names a different phase.
+    refusedIfRepeatedFlags: ['phase'],
     nonEmptyFlags: ['phase'],
     everyValueFlags: ['phase'],
     emptyValueFlags: ['phase'],
@@ -100,6 +106,7 @@ function phaseNumberVerb(sub: string): VerbSpec {
     valueFlags: ['phase'],
     eqFlags: ['phase'],
     repeatableFlags: ['phase'],
+    refusedIfRepeatedFlags: ['phase'],
     nonEmptyFlags: ['phase'],
     everyValueFlags: ['phase'],
     emptyEqFlags: ['phase'],
@@ -107,6 +114,48 @@ function phaseNumberVerb(sub: string): VerbSpec {
     unknownFlagMessage: `phase ${sub} does not support {flag}`,
   };
 }
+
+/** A verb of two tokens that takes no word of its own (#6089). */
+function noWord(more: Partial<VerbSpec>): VerbSpec {
+  return { positionals: 2, interleavedPositionals: true, ...more };
+}
+
+/** A `check` gate: up to two words, for the generic gate dispatch (#6089). */
+function gateVerb(more: Partial<VerbSpec> = {}): VerbSpec {
+  return { positionals: 4, interleavedPositionals: true, ...more };
+}
+
+/** Value flags read as "the last one wins": a bare occurrence is dropped, an empty value is kept. */
+function lastWins(flags: string[]): Partial<VerbSpec> {
+  return { valueFlags: flags, repeatableFlags: flags, emptyValueFlags: flags, lastWinsFlags: flags };
+}
+
+/** Optional value flags: one given without a value is refused, an empty one (`"$UNSET"`) is a value (#6089). */
+function valueIfGiven(flags: string[]): Partial<VerbSpec> {
+  return { nonEmptyFlags: flags, emptyValueFlags: flags };
+}
+
+/** A `refactor` sub-verb: every occurrence of each flag surfaces, in both forms. */
+function refactorVerb(flags: string[]): VerbSpec {
+  return noWord({
+    lastWinsFlags: flags.filter((f) => f !== 'phase'),
+    refusedIfRepeatedFlags: ['phase'],
+    valueFlags: flags,
+    eqFlags: flags,
+    repeatableFlags: flags,
+    bareEmptyFlags: flags,
+    emptyValueFlags: flags,
+    emptyEqFlags: flags,
+  });
+}
+
+const EMIT_OPTIONAL_FLAGS = ['phase-dir', 'budget', 'executor-model'];
+const EMIT_FLAGS = ['waves', 'run-id', ...EMIT_OPTIONAL_FLAGS];
+// Of several flags without a value, the first in this order is named; `--since` leads `--plan`
+// so that `--since --plan` is refused for --since.
+const SCOPE_VALUE_FLAGS = [
+  'phase', 'phase-dir', 'since', 'ref', 'plan', 'quick', 'pathspec', 'committed-since', 'max-commits',
+];
 
 const DECLARED_VERBS: Record<string, VerbSpec> = {
   // ─── resolve / config ──────────────────────────────────────────────────────
@@ -346,6 +395,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     positionals: 1,
     valueFlags: ['config-dir'],
     repeatableFlags: ['config-dir'],
+    lastWinsFlags: ['config-dir'],
     nonEmptyFlags: ['config-dir'],
     requiredFlags: ['config-dir'],
     booleanFlags: ['apply'],
@@ -557,6 +607,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     positionals: 2,
     valueFlags: ['keep-recent'],
     repeatableFlags: ['keep-recent'],
+    refusedIfRepeatedFlags: ['keep-recent'],
     nonEmptyFlags: ['keep-recent'],
     everyValueFlags: ['keep-recent'],
     booleanFlags: DRY_RUN,
@@ -583,6 +634,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     freePositionals: true,
     valueFlags: ['id'],
     repeatableFlags: ['id'],
+    lastWinsFlags: ['id'],
     nonEmptyFlags: ['id'],
     everyValueFlags: ['id'],
     missingValueMessage: '{flag} requires a value',
@@ -692,6 +744,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     booleanFlags: ['filter-active'],
     valueFlags: ['plan-index', 'phase-marked'],
     repeatableFlags: ['plan-index', 'phase-marked'],
+    lastWinsFlags: ['plan-index', 'phase-marked'],
     nonEmptyFlags: ['plan-index', 'phase-marked'],
     everyValueFlags: ['plan-index', 'phase-marked'],
     emptyValueFlags: ['plan-index', 'phase-marked'],
@@ -736,6 +789,119 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     ],
     requiredFlags: ['category', 'milestone'],
   },
+
+  // ─── orchestration and gate families (#6089) ───────────────────────────────
+
+  // quick-batch: no verb takes a word. The handlers own what is required.
+  'quick-batch.create': noWord({
+    valueFlags: ['file', 'base-revision', 'options'],
+    ...valueIfGiven(['base-revision', 'options']),
+  }),
+  // A bare or flag-shaped --head-revision surfaces as '', so the handler still sees that it was given;
+  // a --updates without a value is refused in the handler's own words.
+  'quick-batch.update': noWord({
+    valueFlags: ['batch', 'head-revision', 'updates'],
+    bareEmptyFlags: ['head-revision'],
+    nonEmptyFlags: ['updates'],
+    emptyValueFlags: ['updates'],
+    missingValueMessage: '{flag} requires a JSON value',
+  }),
+  'quick-batch.resume': noWord({
+    valueFlags: ['batch', 'current-base-revision'],
+    ...valueIfGiven(['current-base-revision']),
+  }),
+  'quick-batch.complete': noWord({
+    valueFlags: ['batch', 'quick-id', 'description', 'date', 'commit', 'directory'],
+    verbatimFlags: ['description'],
+    ...valueIfGiven(['directory']),
+  }),
+  'quick-batch.effective-concurrency': noWord({
+    valueFlags: ['jobs', 'task-count', 'capacity', 'isolation'],
+    booleanFlags: ['mutating'],
+    ...valueIfGiven(['isolation']),
+  }),
+  'quick-batch.merge-eligible': noWord({ valueFlags: ['wave-order', 'ready'] }),
+  'quick-batch.spawn-plan': noWord({
+    valueFlags: ['eligible', 'capacity', 'in-flight', 'refused'],
+    ...valueIfGiven(['refused']),
+  }),
+  'quick-batch.filter-executed': noWord({ valueFlags: ['eligible', 'executed'] }),
+  'quick-batch.verification-routing': noWord({ valueFlags: ['status'] }),
+  'quick-batch.merge-routing': noWord({
+    valueFlags: ['kind', 'detail'],
+    verbatimFlags: ['detail'],
+    ...valueIfGiven(['detail']),
+  }),
+  'quick-batch.cleanup-entry': noWord({
+    valueFlags: ['agent-id', 'worktree-path', 'branch', 'expected-base', 'allowed-bases', 'plan-content'],
+    verbatimFlags: ['plan-content'],
+    ...valueIfGiven(['agent-id', 'allowed-bases']),
+  }),
+  // The words after `--` are the user's own text, as are the words of --text.
+  'quick-batch.parse-args': noWord({
+    booleanFlags: ['stdin'],
+    valueFlags: ['text'],
+    verbatimFlags: ['text'],
+    ...valueIfGiven(['text']),
+    passthroughAfter: '--',
+  }),
+
+  // claude-orchestration. --agent-sdk-version is accepted and unused.
+  'claude-orchestration.detect-backend': noWord({
+    valueFlags: ['runtime', 'agent-sdk-version'],
+    booleanFlags: ['no-nested-dispatch'],
+    ...valueIfGiven(['runtime', 'agent-sdk-version']),
+  }),
+  'claude-orchestration.emit-workflow': noWord({ valueFlags: EMIT_FLAGS, ...valueIfGiven(EMIT_OPTIONAL_FLAGS) }),
+  'claude-orchestration.resolve-wave-dispatch': noWord({
+    valueFlags: ['runtime', 'agent-sdk-version', ...EMIT_FLAGS],
+    booleanFlags: ['no-nested-dispatch'],
+    ...valueIfGiven(['runtime', 'agent-sdk-version', ...EMIT_OPTIONAL_FLAGS]),
+  }),
+
+  // refactor. Every occurrence surfaces, a bare or flag-shaped one as '', so the router can
+  // refuse a second --phase and take the last --since and --reason.
+  // `evaluate --since` is optional: every occurrence needs a value, and `--since=` stays one.
+  'refactor.evaluate': { ...refactorVerb(['phase', 'since']), bareEmptyFlags: ['phase'], nonEmptyFlags: ['since'], everyValueFlags: ['since'] },
+  'refactor.status': refactorVerb(['phase']),
+  'refactor.accept': refactorVerb(['phase']),
+  'refactor.decline': refactorVerb(['phase', 'reason']),
+
+  // graphify. `query` takes one word, the term; `build` takes `snapshot`, which the handler checks.
+  'graphify.query': { positionals: 3, interleavedPositionals: true, valueFlags: ['budget'], bareEmptyFlags: ['budget'] },
+  'graphify.status': noWord({}),
+  'graphify.diff': noWord({}),
+  'graphify.build': { positionals: 3, interleavedPositionals: true },
+
+  // check. The generic dispatch `check <gate> <phase> <req-ids>` passes two words to any gate a hook
+  // can name, so a gate takes up to two, whatever it reads. evaluation-scope and predicate take none.
+  'check.api-coverage-verify-pre': gateVerb(),
+  'check.auto-mode': gateVerb(),
+  'check.decision-coverage-plan': gateVerb(lastWins(['context'])),
+  'check.decision-coverage-verify': gateVerb(),
+  'check.decision-format': gateVerb(lastWins(['context'])),
+  'check.evaluation-scope': noWord({
+    valueFlags: SCOPE_VALUE_FLAGS,
+    booleanFlags: ['milestone-bound', 'include-body', 'include-files', 'commits-only', 'all-branches'],
+    repeatableFlags: ['pathspec'],
+    nonEmptyFlags: SCOPE_VALUE_FLAGS,
+    everyValueFlags: SCOPE_VALUE_FLAGS,
+    emptyValueFlags: SCOPE_VALUE_FLAGS,
+    missingValueMessage: '{flag} requires a value',
+    unknownFlagMessage: 'unknown argument: {flag}',
+  }),
+  'check.gap-analysis-plan-post': gateVerb(),
+  'check.predicate': noWord(lastWins(['predicate', 'phase-dir', 'phase-number', 'phase-req-ids'])),
+  'check.prohibition-enforcement': gateVerb({ valueFlags: ['json'], ...valueIfGiven(['json']) }),
+  'check.tdd-red-evidence': gateVerb(),
+  'check.tdd-review-checkpoint': gateVerb(),
+  'check.ui-plan-gate': gateVerb(),
+  'check.ui-safety-gate': gateVerb(),
+  'check.verify-codebase-drift': gateVerb(),
+  'check.verify-command-paths': gateVerb(lastWins(['dir'])),
+  'check.verify-context-drift': gateVerb(),
+  'check.verify-failure-directions': gateVerb(),
+  'check.verify-schema-drift': gateVerb(),
 };
 
 // The verbs that ignored a trailing `--json` before they declared their flags, their output being
@@ -754,6 +920,20 @@ for (const verb of [
   'validate.agents', 'validate.consistency', 'validate.health', 'verification.resolve-file', 'verification.status',
   'verify.artifacts', 'verify.codebase-drift', 'verify.context-drift', 'verify.key-links', 'verify.phase-completeness',
   'verify.plan-structure', 'verify.references', 'verify.schema-drift',
+  // #6089: every verb of the five families but `check evaluation-scope` (strict before) and
+  // `check prohibition-enforcement` (a real flag).
+  'claude-orchestration.detect-backend', 'claude-orchestration.emit-workflow',
+  'claude-orchestration.resolve-wave-dispatch',
+  'graphify.build', 'graphify.diff', 'graphify.query', 'graphify.status',
+  'quick-batch.cleanup-entry', 'quick-batch.complete', 'quick-batch.create', 'quick-batch.effective-concurrency',
+  'quick-batch.filter-executed', 'quick-batch.merge-eligible', 'quick-batch.merge-routing', 'quick-batch.parse-args',
+  'quick-batch.resume', 'quick-batch.spawn-plan', 'quick-batch.update', 'quick-batch.verification-routing',
+  'refactor.accept', 'refactor.decline', 'refactor.evaluate', 'refactor.status',
+  'check.api-coverage-verify-pre', 'check.auto-mode', 'check.decision-coverage-plan',
+  'check.decision-coverage-verify', 'check.decision-format', 'check.gap-analysis-plan-post', 'check.predicate',
+  'check.tdd-red-evidence', 'check.tdd-review-checkpoint', 'check.ui-plan-gate', 'check.ui-safety-gate',
+  'check.verify-codebase-drift', 'check.verify-command-paths', 'check.verify-context-drift',
+  'check.verify-failure-directions', 'check.verify-schema-drift',
 ]) {
   DECLARED_VERBS[verb] = { ...DECLARED_VERBS[verb], ignoredFlags: JSON_FLAG };
 }
@@ -762,18 +942,33 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze(DECLAR
 
 /**
  * `args` without the flags its verb accepts and ignores, dropped after the subcommand (`args[1]`)
- * unless it sits in the value slot of a `valueFlags` member; elsewhere the token stays, for the
- * verb to read or refuse. A dropped token in a word slot moves the later words up.
+ * unless it sits in the value slot of a `valueFlags` member (repeatable ones included); elsewhere the
+ * token stays, for the verb to read or refuse. A dropped token in a word slot moves the later words up.
+ * The token after a `verbatimFlags` member is its value and opens no value slot of its own, and the
+ * words from a bare `--` on are the user's own.
  * The value-slot check does not cover `listFlags`, `multiwordFlags` or `optionalValueFlags`: no
  * verb on the list has one, and a later verb with one must extend it.
  */
 export function withoutIgnoredFlags(args: string[]): string[] {
-  const verb = `${args[0]}.${args[1]}`;
+  // `check` reads a dotted gate name as the hyphenated one.
+  const sub = args[0] === 'check' ? String(args[1]).replaceAll('.', '-') : args[1];
+  const verb = `${args[0]}.${sub}`;
   const spec = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb] : undefined;
   if (spec?.ignoredFlags === undefined) return args;
-  const { ignoredFlags, valueFlags = [] } = spec;
+  const { ignoredFlags, valueFlags = [], verbatimFlags = [] } = spec;
   const named = (token: string, flags: readonly string[]) => token.startsWith('--') && flags.includes(token.slice(2));
-  return args.filter((token, i) => i < 2 || !named(token, ignoredFlags) || named(args[i - 1], valueFlags));
+  const kept = args.slice(0, 2);
+  let inValueSlot = false;
+  for (let i = 2; i < args.length; i++) {
+    const token = args[i];
+    if (token === '--') return [...kept, ...args.slice(i)];
+    if (!inValueSlot && named(token, ignoredFlags)) continue;
+    kept.push(token);
+    const takesAny = named(token, verbatimFlags) && i + 1 < args.length;
+    if (takesAny) kept.push(args[++i]);
+    inValueSlot = !takesAny && named(token, valueFlags);
+  }
+  return kept;
 }
 
 /**
@@ -786,10 +981,6 @@ export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
   'agent',
   'agent.classify-failure',
   'capability',
-  'check',
-  'check.decision-coverage-plan',
-  'check.decision-coverage-verify',
-  'claude-orchestration',
   'docs-init',
   'estimate-calibrate',
   'estimate-calibration',
@@ -804,13 +995,10 @@ export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
   'generate-dev-preferences',
   'generate-slug',
   'git',
-  'graphify',
   'intel',
   'planning',
   'profile-questionnaire',
   'profile-sample',
-  'quick-batch',
-  'refactor',
   'requirements',
   'requirements.mark-complete',
   'requirements.ready-ids',
