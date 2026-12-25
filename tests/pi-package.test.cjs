@@ -22,6 +22,7 @@ const { createTempDir, cleanup, installSpawnEnv } = require('./helpers.cjs');
 const { homePair } = require('./helpers/isolated-env.cjs');
 const { listPackedFiles } = require('./helpers/pack-file-list.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { foldInstallNonce } = require('./helpers/install-shared.cjs');
 
 const REPO = path.resolve(__dirname, '..');
 const INSTALLER = path.join(REPO, 'bin', 'install.js');
@@ -104,9 +105,8 @@ describe('Pi package: template/installer parity (#5558)', () => {
       // other byte, including regex backslashes in the skill text, is compared as written.
       // The installer stamps its own random heredoc terminator (#5637) and the shipped template
       // keeps the canonical token, so the installer's nonce is folded back before comparing.
-      const expected = fs.readFileSync(path.join(root, 'skills', name, 'SKILL.md'), 'utf8')
-        .split(root).join(root.replace(/\\/g, '/'))
-        .replace(/\b(GSD_(?:QUICK_BATCH_)?ARGS_END)_[0-9a-f]{32}\b/g, '$1');
+      const expected = foldInstallNonce(fs.readFileSync(path.join(root, 'skills', name, 'SKILL.md'), 'utf8')
+        .split(root).join(root.replace(/\\/g, '/')));
       assert.equal(renderSkillTemplate(template, root), expected, `${name} renders to the installer output`);
     }
     return { root, installed };

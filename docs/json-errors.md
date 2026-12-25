@@ -288,6 +288,8 @@ text (unstable).
 
 The commands of the `init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `validate`, `verification`, `milestone` and `audit` families are declared since #6088: an undeclared flag or a stray word there is refused instead of ignored, and `phase <verb> does not support --x` and a missing `init … --phase` value report `usage` where they reported `unknown`. A message that the handler itself raises after parsing, such as `phase number required (positional or --phase N)`, keeps the reason it had.
 
+The `quick-batch`, `claude-orchestration`, `refactor`, `graphify` and `check` families are declared since #6089 and refuse an undeclared flag or a stray word with `usage`. A handler's own message keeps its reason, such as `refactor_usage` or `emit-workflow requires --waves <path>` (`unknown`).
+
 ### `--pick <field>` errors (ADR-3473 §8.4, #3884)
 
 | Code | When emitted |

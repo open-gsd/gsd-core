@@ -19,7 +19,7 @@ Routes to the resume-project workflow which handles:
 - STATE.md loading (or reconstruction if missing)
 - Claiming this session's handoff by atomic rename (`--role <text>` as the last argument resumes that role's pause; a second session finds none)
 - Checkpoint detection (.continue-here files)
-- Incomplete work detection (PLAN without SUMMARY)
+- Incomplete work detection (PLAN without a completion record: no SUMMARY, or `status: blocked`)
 - Status presentation
 - Context-aware next action routing
   </objective>

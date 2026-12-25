@@ -434,7 +434,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 node gsd-tools.cjs graphify build
 
 # 在图谱中搜索某个词
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>"
 
 # 显示图谱新鲜度和统计数据
 node gsd-tools.cjs graphify status
@@ -442,8 +442,8 @@ node gsd-tools.cjs graphify status
 # 显示自上次构建以来的变更
 node gsd-tools.cjs graphify diff
 
-# 写入当前图谱的命名快照
-node gsd-tools.cjs graphify snapshot [name]
+# 写入当前图谱的快照
+node gsd-tools.cjs graphify build snapshot
 ```
 
 用户入口：`/gsd-graphify`（参见[命令参考](COMMANDS.md#gsd-graphify)）。

@@ -400,7 +400,6 @@
     "gap-checker.property.test.cjs": 412,
     "gate-api-coverage-verify-pre-escape.test.cjs": 91,
     "gate-api-coverage-verify-pre.unit.test.cjs": 50,
-    "gate-args.property.test.cjs": 93,
     "gate-codebase-drift.unit.test.cjs": 3197,
     "gate-consumer-exit-awareness.test.cjs": 2614,
     "gate-contained-path-symlinked-planning.test.cjs": 460,

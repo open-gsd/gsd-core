@@ -443,6 +443,17 @@ function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boole
   // filter — a superseded sibling that still declares reqId with no SUMMARY
   // used to block the ID forever (false-block); it is now excluded upstream.
   const phaseScan = scanPhasePlans(phaseDir);
+  // #7392: a sibling in a directory that cannot be listed may declare the same ID, so none is ready.
+  if (phaseScan.scope !== SCOPE.COMPLETE) {
+    const shownDir = path.relative(cwd, phaseDir).split(path.sep).join('/');
+    process.stderr.write(`[gsd-tools] WARNING: requirements ready-ids marked nothing ready — ${planScanMod.unlistablePlansAdvice(shownDir)}\n`);
+    output(
+      { ready: [], blocked: reqIds, total: reqIds.length, reason: 'plan_scan_incomplete' },
+      raw,
+      `0/${reqIds.length} requirement(s) ready to mark complete (the plan directory of this phase could not be listed)`,
+    );
+    return;
+  }
   const siblingPlanFiles = phaseScan.planFiles.filter((f) => f !== currentRelative);
   // #7319: a `blocked` or `halted` SUMMARY does not finish a plan here. Canonical
   // pairing via countMatchedSummaries (root+nested, all three naming forms).

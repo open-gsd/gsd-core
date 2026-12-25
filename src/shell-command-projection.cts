@@ -2130,13 +2130,13 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
     if (m[1] !== undefined && m[1] !== 'self' && m[1] !== 'thread-self' && Number(m[1]) !== process.pid) {
       throw Object.assign(
         new Error(`ENXIO: cannot write ${filePath}: another process's descriptors are never written`),
-        { code: 'ENXIO' },
+        { code: 'ENXIO', path: filePath },
       );
     }
     if (!/^(?:0|[1-9]\d*)$/.test(m[2]) || Number(m[2]) > 2) {
       throw Object.assign(
         new Error(`ENXIO: cannot write ${filePath}: only descriptors 0-2 may be written by alias`),
-        { code: 'ENXIO' },
+        { code: 'ENXIO', path: filePath },
       );
     }
   };
@@ -2149,7 +2149,7 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
   ): never => {
     throw Object.assign(
       new Error(`ENXIO: cannot write ${filePath}: ${what} (${code ?? 'unknown error'}) — refusing`),
-      { code: 'ENXIO' },
+      { code: 'ENXIO', path: filePath },
     );
   };
   // The physical parent directory (see foldedParentDir), or null when a component is absent
@@ -2210,7 +2210,7 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
       // A relative link whose holding directory cannot be resolved cannot be classified: refuse.
       throw Object.assign(
         new Error(`ENXIO: cannot write ${filePath}: a relative link in an unresolvable directory — refusing`),
-        { code: 'ENXIO' },
+        { code: 'ENXIO', path: filePath },
       );
     }
     // physical, never lexical: `..` follows symlinks. A null result here means a component of the
@@ -2246,7 +2246,7 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
   const refuseParentSwap = (): never => {
     throw Object.assign(
       new Error(`ENXIO: cannot write ${filePath}: its directory is not the one the path check approved — refusing`),
-      { code: 'ENXIO' },
+      { code: 'ENXIO', path: filePath },
     );
   };
   // Handed to the direct fallbacks, which re-run it before each open that can create or modify.
@@ -2272,12 +2272,12 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
     const physicalTarget = physicalPath(filePath);
     if (special !== null && physicalTarget === null) {
       // An existing target whose parent cannot be resolved cannot be classified: never guessed lexically.
-      throw Object.assign(new Error(`ENXIO: cannot write ${filePath}: its directory cannot be resolved — refusing`), { code: 'ENXIO' });
+      throw Object.assign(new Error(`ENXIO: cannot write ${filePath}: its directory cannot be resolved — refusing`), { code: 'ENXIO', path: filePath });
     }
     const resolvedTarget = physicalTarget ?? path.resolve(filePath);
     const isDescriptorAlias = descriptorAliasFd(resolvedTarget) !== null;
     if (special !== null && (special.isBlockDevice() || (special.isSocket() && !isDescriptorAlias))) {
-      throw Object.assign(new Error(`ENXIO: cannot write ${filePath}: block devices and sockets are never written`), { code: 'ENXIO' });
+      throw Object.assign(new Error(`ENXIO: cannot write ${filePath}: block devices and sockets are never written`), { code: 'ENXIO', path: filePath });
     }
     if (special !== null && isInPlaceTarget(special, resolvedTarget)) {
       const aliasFd = descriptorAliasFd(resolvedTarget);
