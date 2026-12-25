@@ -419,10 +419,11 @@ describe('tdd-review-checkpoint: a git call that did not finish is never git\'s 
 });
 
 describe('toMessageText: a configured name or file name inside a gate message (#7317)', () => {
-  const UNSAFE = [0x00, 0x09, 0x0a, 0x0d, 0x1b, 0x7f, 0x85, 0x9b, 0x061c, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2066, 0x2069]
+  const UNSAFE = [0x00, 0x09, 0x0a, 0x0d, 0x1b, 0x7f, 0x85, 0x9b, 0x061c, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2066, 0x2069,
+    0x00ad, 0x200b, 0x200d, 0x2060, 0xfe0f, 0xe0041, 0xe0100]
     .map((point) => String.fromCodePoint(point));
 
-  test('[negative] control and bidirectional characters become one space per run', () => {
+  test('[negative] control, format, separator and variation-selector characters become one space per run', () => {
     for (const ch of UNSAFE) assert.equal(toMessageText(`a${ch}${ch} ${ch}b`), 'a b', JSON.stringify(ch));
   });
 

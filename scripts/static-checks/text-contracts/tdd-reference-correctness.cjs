@@ -73,6 +73,8 @@ module.exports = {
       .has('make git answer', 'the Proceed rule must say what to do about a failed commit lookup (#7317)')
       .has('run no repository maintenance and remove no git lock file', 'the agent must not repair the repository itself (#7317)')
       .has('git repack -d', 'the timeout suggestion must be the repack that deletes no unreachable object (#7317)')
+      .has('in each repository of the workspace', 'a timeout that names no repository must say where to repack (#7317)')
+      .has('do not remove it from the config', 'a broken repository must not be dropped from planning.sub_repos (#7317)')
       .lacks('git gc', 'the Proceed rule must not suggest git gc: it can delete unreachable work (#7317)')
       .has('Write or delete no deviation entry for it', 'a failed commit lookup must neither write nor delete a deviation entry (#7317)');
     ctx.doc('agents/gsd-executor.md')
