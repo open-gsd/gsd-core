@@ -137,8 +137,9 @@ describe('#7420 deferred item rows (real shell and jq processes: the shipped she
   afterEach(() => cleanup(dir));
 
   function run(items, {
-    shell = 'bash', fail = '', failCall = '', first = '', sentinel = false, pathValue,
+    shell = 'bash', fail = '', failCall = '', first = '', sentinel = false, pathValue, asWindows = false,
   } = {}) {
+    const shipped = block().replace('v[X.Y]', MILESTONE);
     const auditFile = path.join(dir, 'audit.json');
     const json = JSON.stringify({ items });
     if (sentinel) {
@@ -153,7 +154,12 @@ describe('#7420 deferred item rows (real shell and jq processes: the shipped she
     // `date` is a shell function here, so the rows carry a fixed day.
     const script = [
       `date() { printf '%s\\n' ${DATE}; }`,
-      block().replace('v[X.Y]', MILESTONE),
+      // What Windows does to the block: a native jq.exe ends each line with CR, and Git Bash
+      // started by a native process makes one backslash of a doubled one.
+      ...(asWindows ? [
+        'jq() ( set -o pipefail; command jq "$@" | awk \'{ printf "%s\\r\\n", $0 }\' )',
+        shipped.replaceAll('\\\\', '\\'),
+      ] : [shipped]),
     ].join('\n');
     const env = isolatedEnv({
       home: dir,
@@ -197,6 +203,19 @@ describe('#7420 deferred item rows (real shell and jq processes: the shipped she
       }
     });
   }
+
+  test('halved backslashes and a jq that ends lines with CR leave calls and rows the same', () => {
+    const items = emptyItems();
+    for (const category of CATEGORIES) {
+      items[category].push(...VALUES.map((value) => itemFor(category, value).item));
+    }
+    const plain = run(items);
+    const r = run(items, { asWindows: true });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.acks.length, CATEGORIES.length * VALUES.length);
+    assert.deepEqual(r.acks, plain.acks);
+    assert.deepEqual(r.rows, plain.rows);
+  });
 
   test('values without pipes or backslashes print the row the template shows', () => {
     const items = emptyItems();

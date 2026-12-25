@@ -24,6 +24,9 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    fi
    MILESTONE_VERSION="v[X.Y]"   # already known from ROADMAP.md's active milestone header — the same identifier `milestone.complete` uses in the archive_milestone step
 
+   # `jq -r` without the CR that a native Windows jq.exe puts at each line end.
+   jq_r() ( set -o pipefail; jq -r "$@" | awk '{ sub(/\r$/, "") } 1' )
+
    ACK_FAILURES=0
    ACK_FAILURE_LOG=""
    record_ack_failure() {
@@ -50,7 +53,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    for cat in debug_sessions threads; do
      while IFS= read -r item; do
        [ -z "$item" ] && continue
-       slug=$(printf '%s' "$item" | jq -r '.slug')
+       slug=$(printf '%s' "$item" | jq_r '.slug')
        [ -z "$slug" ] && continue
        rc=0; gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --slug "$slug" || rc=$?
        record_call "$rc" "$cat" "$item" "$cat slug=$slug"
@@ -60,7 +63,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    # seeds (--seed-id)
    while IFS= read -r item; do
      [ -z "$item" ] && continue
-     seed_id=$(printf '%s' "$item" | jq -r '.seed_id')
+     seed_id=$(printf '%s' "$item" | jq_r '.seed_id')
      [ -z "$seed_id" ] && continue
      rc=0; gsd_run query audit-open acknowledge --category seeds --milestone "$MILESTONE_VERSION" --seed-id "$seed_id" || rc=$?
      record_call "$rc" seeds "$item" "seeds seed_id=$seed_id"
@@ -70,7 +73,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    # (remainder items carry `_remainder_count`, no `filename`, and are skipped)
    while IFS= read -r item; do
      [ -z "$item" ] && continue
-     filename=$(printf '%s' "$item" | jq -r '.filename')
+     filename=$(printf '%s' "$item" | jq_r '.filename')
      [ -z "$filename" ] && continue
      rc=0; gsd_run query audit-open acknowledge --category todos --milestone "$MILESTONE_VERSION" --filename "$filename" || rc=$?
      record_call "$rc" todos "$item" "todos filename=$filename"
@@ -81,7 +84,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    # ORIGINAL quick/<dir>/ directory name, so reconstruct it from `date`+`slug`.
    while IFS= read -r item; do
      [ -z "$item" ] && continue
-     dir=$(printf '%s' "$item" | jq -r 'if .date != "" then "\(.date)-\(.slug)" else .slug end')
+     dir=$(printf '%s' "$item" | jq_r 'if .date != "" then "\(.date)-\(.slug)" else .slug end')
      [ -z "$dir" ] && continue
      rc=0; gsd_run query audit-open acknowledge --category quick_tasks --milestone "$MILESTONE_VERSION" --dir "$dir" || rc=$?
      record_call "$rc" quick_tasks "$item" "quick_tasks dir=$dir"
@@ -92,9 +95,9 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    for cat in uat_gaps verification_gaps context_questions; do
      while IFS= read -r item; do
        [ -z "$item" ] && continue
-       phase=$(printf '%s' "$item" | jq -r '.phase')
-       file=$(printf '%s' "$item" | jq -r '.file')
-       archived=$(printf '%s' "$item" | jq -r '.archived_milestone // empty')
+       phase=$(printf '%s' "$item" | jq_r '.phase')
+       file=$(printf '%s' "$item" | jq_r '.file')
+       archived=$(printf '%s' "$item" | jq_r '.archived_milestone // empty')
        rc=0
        if [ -n "$archived" ]; then
          gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --archived-milestone "$archived" || rc=$?
@@ -109,10 +112,10 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    # exact bullet the audit read, which uniquely identifies the entry)
    while IFS= read -r item; do
      [ -z "$item" ] && continue
-     phase=$(printf '%s' "$item" | jq -r '.phase')
-     file=$(printf '%s' "$item" | jq -r '.file')
-     text=$(printf '%s' "$item" | jq -r '.text')
-     archived=$(printf '%s' "$item" | jq -r '.archived_milestone // empty')
+     phase=$(printf '%s' "$item" | jq_r '.phase')
+     file=$(printf '%s' "$item" | jq_r '.file')
+     text=$(printf '%s' "$item" | jq_r '.text')
+     archived=$(printf '%s' "$item" | jq_r '.archived_milestone // empty')
      rc=0
      if [ -n "$archived" ]; then
        gsd_run query audit-open acknowledge --category deferred_items --milestone "$MILESTONE_VERSION" --phase "$phase" --file "$file" --text "$text" --archived-milestone "$archived" || rc=$?
@@ -126,9 +129,10 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    # `cell` escapes as escapeCell (src/markdown-table.cts) does: line breaks
    # and control characters except TAB to spaces, then `\`, then `|`, then
    # trim. The newline first: the acknowledge output ends without one.
+   # `$b` is one backslash: Git Bash started by Node halves a doubled one.
    printf '\n'
-   if ! printf '%s' "$ACCEPTED" | jq -r --arg date "$(date +%F)" --arg milestone "$MILESTONE_VERSION" '
-     def cell: tostring | gsub("\\r?\\n+"; " ") | gsub("(?!\t)[\\p{Cc}\u2028\u2029]"; " ") | split("\\") | join("\\\\") | split("|") | join("\\|") | gsub("^\\s+|\\s+$"; "");
+   if ! ( set -o pipefail; printf '%s' "$ACCEPTED" | jq -r --arg date "$(date +%F)" --arg milestone "$MILESTONE_VERSION" '
+     def cell: ([92] | implode) as $b | tostring | gsub("\r?\n+"; " ") | gsub("(?!\t)[[:cntrl:]\u2028\u2029]"; " ") | split($b) | join($b + $b) | split("|") | join($b + "|") | gsub("^[[:space:]]+|[[:space:]]+$"; "");
      def row($category; $item; $status): "| \($category) | \($item | cell) | \($status | cell) | \($date) | \($milestone | cell) |";
      .category as $c | .item |
      if $c == "seeds" then row($c; .seed_id; .status)
@@ -137,7 +141,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      elif $c == "context_questions" then row($c; "\(.phase)/\(.file)"; "\(.question_count) questions")
      elif $c == "deferred_items" then row($c; "\(.phase)/\(.file): \(.text)"; "acknowledged")
      else row($c; .slug; .status) end
-   '; then
+   ' | tr -d '\r' ); then
      echo "ERROR: the rows could not be printed — HALTING. These calls were accepted and are not listed again:" >&2
      printf '%s\n' "$ACCEPTED" "$ACK_FAILURE_LOG" >&2
      exit 1
