@@ -1,0 +1,5 @@
+---
+type: Changed
+pr: 0
+---
+**`init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `validate`, `verification`, `milestone` and `audit` commands now refuse a flag or a word they do not take** — such input used to be ignored or read as a value; it now exits non-zero with reason `usage`, naming it, before anything is written. A call naming two different phases (or two different `init todos` areas) is refused too, while `3` and `03` count as one phase. `phase insert … --json` no longer puts `--json` into the phase description. `phase <command> does not support --x` and a missing `init … --phase` value now report reason `usage` instead of `unknown`. Messages that changed: `state complete-phase --phase` with no value says it requires a value instead of taking `--phase` as the phase; `phase add-batch --id` says `phase add-batch does not support --id`; a bare `verification append-audit` asks for `--heading`; a `--plan-index` followed by a flag says it needs a value; `audit-open acknowledge` with a flag missing names that flag. (#6088)
