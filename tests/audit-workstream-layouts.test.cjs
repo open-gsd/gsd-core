@@ -796,46 +796,141 @@ describe('#7419: links met by the archive walk', () => {
     assert.match(warnings[0], /gone.*: it is a link/);
   });
 
-  for (const [label, rel] of [
-    ['the active workstream folder', '.planning/workstreams/w'],
-    ['the phases folder of the active workstream', '.planning/workstreams/w/phases'],
-    ['the root phases folder', '.planning/phases'],
+  // An active scope that leaves `.planning` ends all three commands, flat categories included.
+  const FLAT = [
+    ['seeds', ['--seed-id', 'SEED-001'], 'seeds/SEED-001-o.md'],
+    ['threads', ['--slug', 'o'], 'threads/o.md'],
+    ['quick_tasks', ['--dir', 'o'], 'quick/o/SUMMARY.md'],
+  ];
+  const seedScope = (project, scope) => {
+    for (const [, , file] of FLAT) {
+      const full = at(project, `${scope}/${file}`);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, `---\nstatus: ${file.startsWith('threads') ? 'open' : 'dormant'}\n---\n`);
+    }
+  };
+  const replaceWithLink = (t, project, target, rel) => {
+    // createTempProject makes an empty `.planning/phases`.
+    if (rel === '.planning/phases') fs.renameSync(at(project, rel), at(project, 'spare'));
+    return link(t, project, at(project, target), rel);
+  };
+
+  for (const { label, args = [], env = {}, build } of [
+    {
+      label: 'the active workstream folder',
+      args: ['--ws', 'w'],
+      build: (t, project) => {
+        seedPhase(project.tmpDir, { phase: '01', rel: 'elsewhere/phases/01-o' });
+        seedScope(project, 'elsewhere');
+        return replaceWithLink(t, project, 'elsewhere', '.planning/workstreams/w');
+      },
+    },
+    {
+      label: 'the phases folder of the active workstream',
+      args: ['--ws', 'w'],
+      build: (t, project) => {
+        seedPhase(project.tmpDir, { phase: '01', rel: 'elsewhere/01-o' });
+        seedScope(project, '.planning/workstreams/w');
+        return replaceWithLink(t, project, 'elsewhere', '.planning/workstreams/w/phases');
+      },
+    },
+    {
+      label: 'the root phases folder',
+      build: (t, project) => {
+        seedPhase(project.tmpDir, { phase: '01', rel: 'elsewhere/01-o' });
+        seedScope(project, '.planning');
+        return replaceWithLink(t, project, 'elsewhere', '.planning/phases');
+      },
+    },
+    {
+      label: 'the GSD_PROJECT folder',
+      env: { GSD_PROJECT: 'proj' },
+      build: (t, project) => {
+        seedPhase(project.tmpDir, { phase: '01', rel: 'elsewhere/phases/01-o' });
+        seedScope(project, 'elsewhere');
+        return replaceWithLink(t, project, 'elsewhere', '.planning/proj');
+      },
+    },
+    {
+      label: 'a workstream folder whose phases link leads back inside',
+      args: ['--ws', 'w'],
+      build: (t, project) => {
+        seedPhase(project.tmpDir, { phase: '01', rel: 'elsewhere/reports' });
+        seedScope(project, 'elsewhere');
+        for (const name of Object.keys(phaseArtifacts('01', 'x'))) {
+          if (!link(t, project, at(project, `elsewhere/reports/${name}`), `.planning/store/01-o/${name}`)) return false;
+        }
+        return link(t, project, at(project, '.planning/store'), 'elsewhere/phases')
+          && replaceWithLink(t, project, 'elsewhere', '.planning/workstreams/w');
+      },
+    },
   ]) {
-    const args = rel.includes('/w') ? ['--ws', 'w'] : [];
-    const phasesBelow = rel.endsWith('/w') ? 'phases/01-o' : '01-o';
-
-    test(`#7419: ${label} linked outside the planning folder is not read and not written`, (t) => {
+    test(`#7419: ${label} linked outside the planning folder is refused by all three commands`, (t) => {
       const project = newProject(t, 'gsd-7419-activeout-');
-      seedPhase(project.tmpDir, { phase: '01', rel: `elsewhere/${phasesBelow}` });
-      // createTempProject makes an empty `.planning/phases`.
-      if (rel === '.planning/phases') fs.renameSync(at(project, rel), at(project, 'spare'));
-      if (!link(t, project, at(project, 'elsewhere'), rel)) return;
+      if (!build(t, project)) return;
       const before = snapshot(project.tmpDir);
+      const ack = (category, ...flags) => ['audit-open', 'acknowledge', '--category', category, '--milestone', 'v9.0', ...flags];
+      const phaseAck = (category) => ack(category, '--phase', '01', '--file', category === 'deferred_items' ? 'deferred-items.md' : '01-UAT.md',
+        ...(category === 'deferred_items' ? ['--text', 'deferred note reports'] : []));
 
-      const open = captured(project, ['audit-open', '--json', ...args]);
-      assert.equal(open.exitCode, 0, open.stderr);
-      const { items } = JSON.parse(open.stdout);
-      for (const category of CATEGORIES) {
-        assert.deepEqual(items[category].map((i) => i.scan_error), [true], category);
-        const item = { phase: '01', file: category === 'deferred_items' ? 'deferred-items.md' : '01-UAT.md', text: 'deferred note 01-o' };
-        const r = acknowledge(project, category, item, args);
-        assert.ok(!r.success, category);
-        assert.match(r.error, /links outside the planning folder/, category);
-      }
-      const uat = captured(project, ['query', 'audit-uat', ...args]);
-      assert.equal(uat.exitCode, 0, uat.stderr);
-      assert.deepEqual(JSON.parse(uat.stdout).results, []);
-      for (const r of [open, uat]) {
-        // A linked workstream folder is also named by the archive walk, as a link.
-        const warnings = warningsOf(r.stderr);
-        assert.equal(warnings.filter((line) => /links outside the planning folder/.test(line)).length, 1, r.stderr);
-        assert.equal(warnings.length, rel.endsWith('/w') ? 2 : 1, r.stderr);
+      for (const command of [
+        ['audit-open'],
+        ['audit-open', '--json'],
+        ['query', 'audit-uat'],
+        ...CATEGORIES.map(phaseAck),
+        ...FLAT.map(([category, flags]) => ack(category, ...flags)),
+      ]) {
+        const r = runGsdToolsCaptured([...command, ...args], project.tmpDir, isolatedEnv({ home: project.home, override: env }));
+        assert.notEqual(r.exitCode, 0, command.join(' '));
+        assert.match(r.stderr, /links outside the planning folder/, command.join(' '));
+        assert.doesNotMatch(r.stdout, /clear/, command.join(' '));
       }
       assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
     });
   }
 
-  test('#7419: an active workstream linked inside the planning folder is listed and acknowledged', (t) => {
+  for (const [label, rel, args] of [
+    ['the root phases folder', '.planning/phases', []],
+    ['the phases folder of a workstream', '.planning/workstreams/w/phases', ['--ws', 'w']],
+  ]) {
+    test(`#7419: ${label} linked inside the planning folder is listed and acknowledged`, (t) => {
+      const project = newProject(t, 'gsd-7419-phasesin-');
+      seedPhase(project.tmpDir, { phase: '01', rel: '.planning/store/01-o' });
+      if (!replaceWithLink(t, project, '.planning/store', rel)) return;
+
+      const uat = runJson(project, ['query', 'audit-uat', ...args]);
+      assert.deepEqual(uat.results.map((r) => r.type).sort(), ['deferred', 'uat', 'verification']);
+      const { items } = openAudit(project, args);
+      for (const category of CATEGORIES) {
+        assert.deepEqual(items[category].map((i) => i.phase), ['01'], category);
+        const r = acknowledge(project, category, items[category][0], args);
+        assert.ok(r.success, `${category}: ${r.error}`);
+      }
+    });
+
+    test(`#7419: reports linked outside from ${label} linked inside are not read and not written`, (t) => {
+      const project = newProject(t, 'gsd-7419-phasesin-out-');
+      seedPhase(project.tmpDir, { phase: '01', rel: 'elsewhere' });
+      const names = Object.keys(phaseArtifacts('01', 'elsewhere'));
+      for (const name of names) {
+        if (!link(t, project, at(project, `elsewhere/${name}`), `.planning/store/01-o/${name}`)) return;
+      }
+      if (!replaceWithLink(t, project, '.planning/store', rel)) return;
+      const before = snapshot(project.tmpDir);
+
+      assert.deepEqual(runJson(project, ['query', 'audit-uat', ...args]).results, []);
+      const { items } = openAudit(project, args);
+      for (const [index, category] of CATEGORIES.entries()) {
+        assert.deepEqual(items[category], [], category);
+        const r = acknowledge(project, category, { phase: '01', file: names[index], text: 'deferred note elsewhere' }, args);
+        assert.ok(!r.success, category);
+        assert.match(r.error, /links outside/, category);
+      }
+      assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+    });
+  }
+
+  test('#7419 control: an active workstream linked inside the planning folder is listed and acknowledged', (t) => {
     const project = newProject(t, 'gsd-7419-activein-');
     seedPhase(project.tmpDir, { phase: '01', rel: '.planning/store/w/phases/01-o' });
     if (!link(t, project, at(project, '.planning/store/w'), '.planning/workstreams/w')) return;
@@ -881,26 +976,61 @@ describe('#7419: acknowledge writes a seed only when the id names one file', () 
   const ackSeed = (project, seedId) =>
     run(project, ['audit-open', 'acknowledge', '--category', 'seeds', '--seed-id', seedId, '--milestone', 'v9.0']);
 
-  for (const [label, fields] of [
-    ['open', []],
-    ['already acknowledged', ['audit_acknowledged:', '  milestone: v8.0', '  status: dormant']],
+  const ackChanges = (project, seedId) => {
+    const before = snapshot(project.tmpDir);
+    const r = ackSeed(project, seedId);
+    assert.ok(r.success, r.error);
+    return changedFiles(before, snapshot(project.tmpDir));
+  };
+
+  for (const [label, twin] of [
     ['closed', ['status: implemented']],
+    ['already acknowledged', ['status: dormant', 'audit_acknowledged:', '  milestone: v8.0', '  status: dormant']],
   ]) {
-    test(`#7419: two seeds with one id are refused when one is ${label}`, (t) => {
-      const project = newProject(t, 'gsd-7419-seeddup-');
-      writeSeed(project, 'SEED-001-a.md');
+    test(`#7419: a twin that is ${label} does not block the open seed`, (t) => {
+      const project = newProject(t, 'gsd-7419-seedtwin-');
       writeSeed(project, 'SEED-001-b.md');
-      if (fields.length) {
-        const status = fields[0].startsWith('status:') ? fields : ['status: dormant', ...fields];
-        fs.writeFileSync(seedPath(project, 'SEED-001-b.md'), ['---', ...status, '---', ''].join('\n'));
-      }
-      const before = snapshot(project.tmpDir);
-      const r = ackSeed(project, 'SEED-001');
-      assert.ok(!r.success);
-      assert.match(r.error, /SEED-001-a\.md.*SEED-001-b\.md.*another id/);
-      assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+      fs.writeFileSync(seedPath(project, 'SEED-001-a.md'), ['---', ...twin, '---', ''].join('\n'));
+      assert.deepEqual(ackChanges(project, 'SEED-001'), ['.planning/seeds/SEED-001-b.md']);
     });
   }
+
+  test('#7419: a linked seed file does not block the open one', (t) => {
+    const project = newProject(t, 'gsd-7419-seedlink-');
+    writeSeed(project, 'SEED-001-b.md');
+    const outside = path.join(project.tmpDir, 'outside.md');
+    fs.writeFileSync(outside, '---\nid: SEED-001\nstatus: dormant\n---\n');
+    if (!symlinkOrSkip(t, outside, seedPath(project, 'SEED-001-a.md'))) return;
+    assert.deepEqual(ackChanges(project, 'SEED-001'), ['.planning/seeds/SEED-001-b.md']);
+  });
+
+  test('#7419: two open seeds with one id are refused, and each file name still works', (t) => {
+    const project = newProject(t, 'gsd-7419-seeddup-');
+    writeSeed(project, 'SEED-001-a.md');
+    writeSeed(project, 'SEED-001-b.md');
+    const before = snapshot(project.tmpDir);
+    const r = ackSeed(project, 'SEED-001');
+    assert.ok(!r.success);
+    assert.match(r.error, /SEED-001-a\.md.*SEED-001-b\.md.*without \.md/);
+    assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+    assert.deepEqual(ackChanges(project, 'SEED-001-b'), ['.planning/seeds/SEED-001-b.md']);
+  });
+
+  test('#7419: a file name wins over a seed that only shares that id', (t) => {
+    const project = newProject(t, 'gsd-7419-seedstem-');
+    writeSeed(project, 'SEED-001-b.md');
+    writeSeed(project, 'SEED-001.md');
+    assert.deepEqual(ackChanges(project, 'SEED-001'), ['.planning/seeds/SEED-001.md']);
+  });
+
+  test('#7419 control: a seed that is already acknowledged can be acknowledged again', (t) => {
+    const project = newProject(t, 'gsd-7419-seedagain-');
+    writeSeed(project, 'SEED-004-x.md');
+    for (let i = 0; i < 2; i += 1) {
+      const r = ackSeed(project, 'SEED-004');
+      assert.ok(r.success, r.error);
+    }
+  });
 
   test('#7419: seeds whose ids name each other are each acknowledged by the printed value', (t) => {
     const project = newProject(t, 'gsd-7419-seedswap-');
@@ -914,12 +1044,69 @@ describe('#7419: acknowledge writes a seed only when the id names one file', () 
     }
   });
 
-  test('#7419: a single seed is acknowledged by its id or its file stem', (t) => {
+  test('#7419 control: a single seed is acknowledged by its id or its file stem', (t) => {
     for (const seedId of ['SEED-003', 'SEED-003-only']) {
       const project = newProject(t, 'gsd-7419-seedone-');
       writeSeed(project, 'SEED-003-only.md');
       const r = ackSeed(project, seedId);
       assert.ok(r.success, r.error);
     }
+  });
+});
+
+// ─── #7419 — the report says what it did not check ──────────────────────────
+
+describe('#7419: a category that could not be read is not reported as clear', () => {
+  for (const [label, items] of [['empty', []], ['non-empty', ['todos/pending/a.md']]]) {
+    test(`#7419: the ${label} report names the unread category`, (t) => {
+      const project = newProject(t, 'gsd-7419-unread-');
+      // A file where a folder belongs cannot be listed.
+      fs.writeFileSync(path.join(project.tmpDir, '.planning', 'seeds'), 'not a folder\n');
+      for (const rel of items) {
+        const file = path.join(project.tmpDir, '.planning', ...rel.split('/'));
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, 'todo\n');
+      }
+      const r = run(project, ['audit-open']);
+      assert.ok(r.success, r.error);
+      assert.match(r.output, /Not checked: seeds could not be read\./);
+      assert.doesNotMatch(r.output, /All artifact types clear/);
+    });
+  }
+});
+
+// ─── #7419 — no raw control characters in path errors ───────────────────────
+
+describe('#7419: path errors escape control characters', () => {
+  const HOSTILE = '\u001b[31m\nforged';
+  const clean = (text) => {
+    assert.ok(!text.includes('\u001b'), JSON.stringify(text));
+    assert.ok(!text.includes('\nforged'), JSON.stringify(text));
+  };
+  const planning = require('../gsd-core/bin/lib/planning-workspace.cjs');
+
+  test('#7419: a path that leaves the allowed directory', (t) => {
+    const project = newProject(t, 'gsd-7419-esc-');
+    const r = run(project, ['audit-open', 'acknowledge', '--category', 'threads', '--milestone', 'v9.0', '--slug', `../../../x${HOSTILE}`]);
+    assert.ok(!r.success);
+    assert.match(r.error, /Path escapes allowed directory/);
+    clean(r.error);
+  });
+
+  for (const [label, ws, project] of [
+    ['GSD_PROJECT', null, `../a${HOSTILE}`],
+    ['GSD_WORKSTREAM', `../a${HOSTILE}`, null],
+  ]) {
+    test(`#7419: an invalid ${label}`, () => {
+      assert.throws(() => planning.planningDirFrom('/p', ws, project), (error) => {
+        assert.match(error.message, new RegExp(`^${label} contains invalid path characters: `));
+        clean(error.message);
+        return true;
+      });
+    });
+  }
+
+  test('#7419 control: text without control characters is unchanged', () => {
+    assert.throws(() => planning.planningDirFrom('/p', 'a/b', null), { message: 'GSD_WORKSTREAM contains invalid path characters: a/b' });
   });
 });
