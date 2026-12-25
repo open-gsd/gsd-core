@@ -378,6 +378,31 @@ describe('#7472 the capability skill writers leave the user\'s files alone', () 
     });
   }
 
+  test('a surface apply names an entry it cannot stat and still prunes the marked orphan beside it', (t) => {
+    const { home, configDir } = capabilityHome(t, 'plan-cap-skill');
+    const orphan = markedSkill(configDir, 'gsd-orphan-cap-skill', 'orphan-cap');
+    const unreadable = path.join(configDir, 'skills', 'aaa-unreadable');
+    fs.mkdirSync(unreadable);
+    const staged = path.join(home, 'staged');
+    fs.mkdirSync(staged);
+    const { _syncGsdDir } = require('../gsd-core/bin/lib/surface.cjs');
+    const stat = fs.statSync;
+    t.mock.method(fs, 'statSync', (file, options) => {
+      if (file !== unreadable) return stat(file, options);
+      throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    });
+    const written = [];
+    const stderr = t.mock.method(process.stderr, 'write', (chunk) => { written.push(String(chunk)); return true; });
+
+    _syncGsdDir(staged, path.join(configDir, 'skills'), { kind: 'skills', prefix: 'gsd-' }, new Map());
+    stderr.mock.restore();
+
+    assert.equal(fs.existsSync(path.dirname(orphan)), false);
+    const named = written.filter((line) => line.includes(unreadable));
+    assert.equal(named.length, 1, written.join(''));
+    assert.match(named[0], /EACCES/);
+  });
+
   // A mock, not chmod: root in the test container reads a mode-000 file.
   function unreadableMarker(t) {
     const ledger = require('../gsd-core/bin/lib/capability-ledger.cjs');
