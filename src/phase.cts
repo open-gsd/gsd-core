@@ -1155,7 +1155,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   // warning). Restores the pre-#3183, tested behavior: only canonical
   // root/nested filenames are ever counted or scheduled by this command.
   const phaseScan = scanPhasePlans(phaseDir);
-  const planFiles = phaseScan.planFiles.filter(isCanonicalPlanFile).sort();
+  const planFiles = scheduledPlanFiles(phaseScan);
   const summaryFiles = phaseScan.summaryFiles;
   // describeNonCanonicalPlans is a NAMING-CONVENTION diagnostic, unrelated to
   // supersession — compare against allPlanFiles (every plan-shaped file the
@@ -8902,7 +8902,7 @@ function cmdPhaseUatPassed(
 // paths without re-discovering the phase directory themselves.
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-scan.cjs is an export= CommonJS module
 import planScanMod = require('./plan-scan.cjs');
-const { scanPhasePlans, isCanonicalPlanFile } = planScanMod;
+const { scanPhasePlans, isCanonicalPlanFile, scheduledPlanFiles } = planScanMod;
 
 function cmdPhaseListPlans(ctx: ProjectContext, phaseNum: string | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdPhaseListPlans');

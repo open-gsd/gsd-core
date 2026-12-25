@@ -49,7 +49,7 @@ const REFERENCE_LISTED = [
   ['loop-hook-dispatch.md', 'check', 'names the command in prose'],
   ['loop-hook-dispatch.md', 'check ...', 'names the command in prose'],
   ['loop-hook-dispatch.md', 'task resolve-content --plan <path> --task-id <tracker-id> --raw', 'reads the plan at the path it is given'],
-  ['planner-verify-command-validation.md', 'query init.plan-phase <phase_number> --pick prior_verify_commands', '#7291 rewrites this line in its own PR'],
+  ['planner-verify-command-validation.md', 'query init.plan-phase <phase_number> --pick <field>', 'a template; the same sentence adds the workstream option'],
   ['tdd.md', 'check tdd-red-evidence', 'names the command in prose'],
   ['tdd.md', 'check tdd-red-evidence <record.json> --raw', 'reads the evidence record it is given'],
 ];
@@ -604,11 +604,11 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       'find-phase 1',
       'find-phase 1 --pick plan_count',
       'init.plan-phase 1',
-      'init.plan-phase 1 --pick expected_phase_dir',
-      'init.plan-phase 1 --pick phase_dir',
-      'init.plan-phase 1 --pick phase_number',
-      'init.plan-phase 1 --pick phase_req_ids',
-      'init.plan-phase 1 --pick phase_req_ids',
+      'init.plan-phase 1 --skip-prior-verify-commands --pick expected_phase_dir',
+      'init.plan-phase 1 --skip-prior-verify-commands --pick phase_dir',
+      'init.plan-phase 1 --skip-prior-verify-commands --pick phase_number',
+      'init.plan-phase 1 --skip-prior-verify-commands --pick phase_req_ids',
+      'init.plan-phase 1 --skip-prior-verify-commands --pick phase_req_ids',
       'phase.list-plans 1',
       'phase.mvp-mode 1 --pick active',
       'phases.list --type summaries --pick count',
@@ -700,6 +700,15 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
     });
     assert.deepEqual(bad, []);
     assert.deepEqual(REFERENCE_LISTED.filter((entry) => !used.has(entry)), []);
+  });
+
+  // That entry's reason holds only while the sentence with the template says so.
+  test('the listed init.plan-phase template is said to take the workstream option', () => {
+    const [file, command] = REFERENCE_LISTED.find((entry) => entry[0] === 'planner-verify-command-validation.md');
+    const said = splitLines(fs.readFileSync(path.join(WORKFLOWS, '..', 'references', file), 'utf-8'))
+      .filter((line) => line.includes(`\`gsd_run ${command}\``));
+    assert.equal(said.length, 1);
+    assert.ok(said[0].includes(`\`gsd_run ${command}\`, plus its workstream option`), said[0]);
   });
 
   // A prompt fence that holds inner fences needs a longer marker, or its inner closer ends it and every later

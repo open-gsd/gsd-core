@@ -720,8 +720,9 @@ Issue examples (pattern not referenced, shared pattern missing): `plan-checker-e
 Load phase operation context:
 @~/.claude/gsd-core/references/gsd-run-resolver.md
 
+If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
 ```bash
-INIT=$(gsd_run query init.phase-op "${PHASE_ARG}")
+INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_ARG}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -730,20 +731,19 @@ Extract from init JSON: `phase_dir`, `phase_number`, `has_plans`, `plan_count`.
 Orchestrator provides CONTEXT.md content in the verification prompt. If provided, parse for locked decisions, discretion areas, deferred ideas.
 
 ```bash
-# #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
+# #2962: nullglob in both shells (zsh aborts on an unmatched glob).
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
-gsd_run query phase.list-plans "$phase_number"
-# Research and summary artifacts in the phase directory
+gsd_run query phase.list-plans ${GSD_WS:+--ws=${GSD_WS##* }} "$phase_number"
 printf '%s\n' "${phase_dir:-$PHASE_DIR}"/*RESEARCH.md
-gsd_run query roadmap.get-phase "$phase_number"
+gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$phase_number"
 printf '%s\n' "${phase_dir:-$PHASE_DIR}"/*SUMMARY.md
 
 # Smart-zone estimate check (#2631) — advisory, never fails the check.
 for plan in "${phase_dir:-$PHASE_DIR}"/*-PLAN.md; do
-  [ -f "$plan" ] || continue   # unmatched glob leaves the literal pattern — skip it
+  [ -f "$plan" ] || continue
   EST=$(sed -n '/^estimate:/,/^[a-z_]*:/p' "$plan" | grep -o 'tokens: *[0-9]*' | head -1 | grep -o '[0-9]*')
-  [ -n "$EST" ] && gsd_run query estimate-check --tokens "$EST" --calibrated 2>/dev/null || true
+  [ -n "$EST" ] && gsd_run query estimate-check ${GSD_WS:+--ws=${GSD_WS##* }} --tokens "$EST" --calibrated 2>/dev/null || true
 done
 ```
 

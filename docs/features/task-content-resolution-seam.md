@@ -33,6 +33,12 @@ from the tracker at execution time instead of reading it inline out of `PLAN.md`
   the resolved `action`/`verify`/`acceptance_criteria`/`read_first`/`done` text as plan text. A
   declared resolver that fails, times out or returns ambiguous/malformed output blocks the plan
   gate and reports the verify gate unreadable. Plans without `tracker-id` are unchanged.
+- **Verify-command checks read tracker-held commands (#7291).** `check verify-command-paths`,
+  `check verify-failure-directions` and `init plan-phase` scan the resolved `verify` in place of the
+  task's inline block. A failed or missing resolver leaves the read incomplete: the checks exit 69
+  unless a command already blocks. So do a non-blank `verify` without an `<automated>` block and a
+  `tracker-id` task in a code fence that is not an example (never closed, or its `<task>` tags do not
+  balance). Every command of a `tracker-id` task is harvested with `ran: false`. An HTML comment may hide a tracker task only when both its ends lie outside every code fence or inside the same one and its `<task>` tags balance. A tracker task here is one whose `tracker-id` reads `<prefix>:<id>`; any other id leaves a plain task, checked from the plan text.
 - `execute:task` is a new dispatch shape below wave granularity, deliberately **not** one of the
   12 existing loop extension points (`discuss:pre` … `ship:post`) and not routed through
   `gsd_run loop render-hooks <point>` / `activeHooks`. It exists because the existing
