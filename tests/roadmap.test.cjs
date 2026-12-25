@@ -9159,6 +9159,50 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       }
 
       // A header that stands outside the examples but is hidden is unknown, never the checklist's answer.
+      // A fence on a list marker line is a fence in the reading of the file as written.
+      const bare = ['```', 'x', '```', ''];
+      const shBlock = ['```sh', 'npm test', '```', ''];
+      for (const [marker, lead, item, pad] of [
+        ['- ', [], '- ', '  '],
+        ['1. ', [], '1. ', '   '],
+        ['a nested item', ['- a'], '  - ', '    '],
+      ]) {
+        for (const [eolName, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+          test(`${name} takes no table from a fence on a list marker line and writes none, ${marker}, ${eolName}`, () => {
+            const inList = [...lead, `${item}\`\`\`text`, ...plansStatus('| 3. P3 | 1/1 | Complete |').slice(0, 3).map((line) => pad + line), `${pad}\`\`\``, ''];
+            const roadmap = phaseDoc(true, false, exampleNine, inList, realPlans, shBlock).replace(/\n/g, eol);
+            const out = outcome(roadmap, command);
+            assert.deepEqual(rowsOf(out.after), rowsOf(roadmap));
+            assert.equal(out.record, null);
+            assert.equal(out.recordAfter, null);
+          });
+
+          test(`${name} reads and writes the table below a closed fence on a list marker line, ${marker}, ${eolName}`, () => {
+            const inList = [...lead, `${item}\`\`\`sh`, `${pad}npm test`, `${pad}\`\`\``, ''];
+            const roadmap = phaseDoc(true, false, versionExample, inList, realPlans).replace(/\n/g, eol);
+            const out = outcome(roadmap, command);
+            assert.deepEqual(out.record, { 3: false });
+            assert.match(out.after, /^\| (4\. New \||3\. P3 \| 1\/1 )/m);
+          });
+        }
+      }
+
+      test(`${name} writes no table and roadmap_record is unknown beside a fence closed at another indent`, () => {
+        const roadmap = phaseDoc(true, false, ['  ```sh', 'npm test', '```', ''], realPlans, bare);
+        const out = outcome(roadmap, command);
+        assert.deepEqual(rowsOf(out.after), rowsOf(roadmap));
+        assert.equal(out.record, null);
+        assert.equal(out.recordAfter, null);
+      });
+
+      test(`${name} reads and writes the table under ## Progress below an example outside that section`, () => {
+        const roadmap = phaseDoc(false, false, plansExample, ['## Progress', ''], realPlans);
+        const out = outcome(roadmap, command);
+        assert.deepEqual(out.record, { 3: false });
+        assert.match(out.after, /^\| (4\. New \||3\. P3 \| 1\/1 )/m);
+        assert.ok(out.after.includes(plansExample.join('\n')), out.after);
+      });
+
       const openerBlock = ['  ```text', '<!-- x', '```', ''];
       const note = ['<!-- note -->', ''];
       const planned = plansStatus('| 3. P3 | 0/1 | Planned |');
@@ -9324,10 +9368,12 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       const tableOf = ({ plans, done, kind, fence }) => {
         if (kind === 'stray') return [fence, ''];
         if (kind === 'bare') return ['```', 'x', '```', ''];
+        if (kind === 'markedCode') return ['- ```sh', '  npm test', '  ```', ''];
         const status = done ? 'Complete' : 'Planned';
         const rows = table(plans ? '| Phase | Plans Complete | Status |' : '| Phase | Status |', plans ? `| 3. P3 | 0/1 | ${status} |` : `| 3. P3 | ${status} |`, kind !== 'broken');
         const body = rows.slice(0, -1);
         if (kind === 'fenced') return ['  ```text', ...body, '```', ''];
+        if (kind === 'marked') return ['- ```text', ...body.map((line) => `  ${line}`), '  ```', ''];
         if (kind === 'nest') return ['````markdown', '```markdown', ...body, '```', '````', ''];
         if (kind === 'list') return ['- item', '', '    ```', ...body.map((line) => `    ${line}`), '    ```', ''];
         if (kind === 'opener') return ['  ```text', '<!-- x', '```', '', ...rows];
@@ -9346,7 +9392,7 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         return { real, roadmap, record: record && { ...record }, written, realWritten };
       };
       const block = (kind) => fc.record({ plans: fc.boolean(), done: fc.boolean(), kind });
-      const tables = fc.constantFrom('complete', 'broken', 'fenced', 'commented', 'opener', 'bare', 'nest', 'list');
+      const tables = fc.constantFrom('complete', 'broken', 'fenced', 'commented', 'opener', 'bare', 'nest', 'list', 'marked', 'markedCode');
       const ticked = fc.boolean();
       const eol = fc.constantFrom('\n', '\r\n');
       // What the checklist says when there is no table.
