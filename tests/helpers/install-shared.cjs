@@ -28,6 +28,7 @@ const {
   resolveRuntimeArtifactLayout,
 } = require('../../gsd-core/bin/lib/runtime-artifact-layout.cjs');
 const { escapeRegex: escapeRegExp } = require('../../gsd-core/bin/lib/pattern.cjs');
+const { ARGS_TERMINATORS } = require('../../gsd-core/bin/lib/args-terminator.cjs');
 
 const INSTALL_SCRIPT = path.join(__dirname, '..', '..', 'bin', 'install.js');
 const MANIFEST_NAME = 'gsd-file-manifest.json';
@@ -502,11 +503,13 @@ function collectNormalizedEmittedFiles(configDir, root, opts, callerName) {
 
 /**
  * Fold the random typed-text heredoc terminator an install stamps into its
- * files (#5637, `GSD_ARGS_END_<32 hex>` and its quick-batch form) back to the
- * bare token, so two installs of one tree read the same.
+ * files (#5637, `<TERMINATOR>_<32 hex>` for every token of `ARGS_TERMINATORS`)
+ * back to the bare token, so two installs of one tree read the same. Every test
+ * that compares installs folds through here, so a new terminator needs no edit.
+ * `replacement` names what a stamped token folds to; `$1` is the bare token.
  */
-function foldInstallNonce(text) {
-  return text.replace(/\b(GSD_(?:QUICK_BATCH_)?ARGS_END)_[0-9a-f]{32}\b/g, '$1');
+function foldInstallNonce(text, replacement = '$1') {
+  return text.replace(new RegExp(`\\b(${ARGS_TERMINATORS.join('|')})_[0-9a-f]{32}\\b`, 'g'), replacement);
 }
 
 function buildParityManifest(configDir, root, opts = {}) {

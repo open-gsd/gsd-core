@@ -582,6 +582,25 @@ describe('regressions', () => {
       );
     });
 
+    // #7392: a command that declares an outcome and then throws must not leave it to the next one.
+    test('a failed command leaves no declared outcome to the next command in the process', () => {
+      assert.deepStrictEqual(
+        readJsonFromChild([
+          `const c = require(${JSON.stringify(BUILT_CLI_EXIT_PATH)});`,
+          `(async () => {`,
+          `  await c.runMainAsync(() => { c.declareOutcome('UNAVAILABLE'); throw new c.ExitError(1); });`,
+          `  const failed = process.exitCode;`,
+          `  process.exitCode = 0;`,
+          `  await c.runMainAsync(() => {});`,
+          `  const next = process.exitCode;`,
+          `  process.exitCode = 0;`,
+          `  process.stdout.write(JSON.stringify({ failed, next }));`,
+          `})();`,
+        ]),
+        { failed: 1, next: 0 },
+      );
+    });
+
     // ── Matrix rows 16-17: coercion and default, preserved exactly ───────────
     test('setJsonErrorMode keeps its truthiness coercion', () => {
       const seen = readJsonFromChild([

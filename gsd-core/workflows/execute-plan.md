@@ -65,15 +65,9 @@ If `.planning/` missing: error.
 </step>
 
 <step name="identify_plan">
-```bash
-# Use plans/summaries from INIT JSON, or list files
-(ls "{phase_dir}"/*-PLAN.md 2>/dev/null || true) | sort
-(ls "{phase_dir}"/*-SUMMARY.md 2>/dev/null || true) | sort
-```
+Take the first PLAN in INIT `incomplete_plans` (no matching SUMMARY, or one with `status: blocked`). Decimal phases supported (`01.1-hotfix/`).
 
-Find first PLAN without matching SUMMARY. Decimal phases supported (`01.1-hotfix/`).
-
-**Exclude `external_job_waiting` plans from selection.** When choosing the first PLAN that lacks a matching SUMMARY, skip any plan whose `plan_id` matches an async-job manifest in `.planning/async-jobs/` (any status) — that plan is `external_job_waiting` or awaiting reconciliation, never work to (re-)dispatch (re-dispatching would duplicate the external job). Reconcile via the manifest / safe_resume_gate instead.
+**Exclude `external_job_waiting` plans from selection.** When choosing that plan, skip any plan whose `plan_id` matches an async-job manifest in `.planning/async-jobs/` (any status) — that plan is `external_job_waiting` or awaiting reconciliation, never work to (re-)dispatch (re-dispatching would duplicate the external job). Reconcile via the manifest / safe_resume_gate instead.
 
 ```bash
 PHASE=$(echo "$PLAN_PATH" | grep -oE '[0-9]+[A-Z]?(\.[0-9]+)*-[0-9]+')
@@ -489,6 +483,8 @@ gsd_run query state.add-blocker ${GSD_WS:+--ws=${GSD_WS##* }} --text-file "${BLO
 <step name="update_session_continuity">
 Update session info using gsd_run query (or legacy gsd-tools):
 
+Write `Blocked at` for `Completed` when this plan's SUMMARY says `status: blocked`.
+
 ```bash
 gsd_run query state.record-session ${GSD_WS:+--ws=${GSD_WS##* }} \
   --stopped-at "Completed ${PHASE}-${PLAN}-PLAN.md" \
@@ -519,7 +515,7 @@ if [ "$IS_WORKTREE" != "true" ]; then
   PROGRESS=$(gsd_run query roadmap.update-plan-progress ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") && [ -n "$PROGRESS" ] && REASON=$(jq -er '.reason//""' <<<"$PROGRESS") && [ "$REASON" != missing_phase_details ] || { echo "ERROR: ROADMAP update-plan-progress did not complete for ${PHASE}-${PLAN} (missing_phase_details decline, failed query, or jq not installed). STOP: skip this plan's completion steps." >&2; exit 1; }
 fi
 ```
-Counts PLAN vs SUMMARY files on disk. Updates progress table row with correct count and status (`In Progress` or `Complete` with date).
+Counts plans against completion records (a `status: blocked` SUMMARY is none). Updates progress table row with correct count and status (`In Progress` or `Complete` with date).
 </step>
 
 <step name="update_requirements">
@@ -585,14 +581,12 @@ gsd_run query commit "" --files .planning/codebase/*.md --amend
 <step name="offer_next">
 If `USER_SETUP_CREATED=true`: display `⚠️ USER SETUP REQUIRED` with path + env/config tasks at TOP.
 
-Get plan/summary counts for the current phase from the single owner (#3218 — LIVE
-counts, i.e. `status: superseded` plans excluded, matching this route's
-"outstanding work" question):
+Ask which plans of the current phase are still open (LIVE plans only, `status: superseded` excluded). A plan
+that just ended `status: blocked` is one of them:
 
 ```bash
-PHASE_COUNTS=$(gsd_run query find-phase "${PHASE}")
-PLAN_COUNT=$(echo "$PHASE_COUNTS" | jq -r '.plan_count // 0')
-SUMMARY_COUNT=$(echo "$PHASE_COUNTS" | jq -r '.summary_count // 0')
+PHASE_STATE=$(gsd_run query phase-plan-index "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
+echo "$PHASE_STATE"
 ```
 
 Route A (more plans), B (phase done) or C (milestone done) by the table in `~/.claude/gsd-core/references/execute-plan-offer-next.md`; read it and apply the matching action. Route C asks `milestone.next-step` for the milestone-end command.

@@ -16,6 +16,10 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { runNode, requireExited } = require('./helpers/process-seam.cjs');
@@ -500,10 +504,11 @@ describe('decision format check: a large payload is read and the workstream is p
   });
 });
 
-describe('roadmap.update-plan-progress: only a missing_phase_details decline stops the plan\'s completion step (#5221)', { skip: SKIP }, () => {
+describe('roadmap.update-plan-progress: a missing_phase_details decline or a failed query stops the plan\'s completion step (#5221)', { skip: SKIP }, () => {
   const marker = 'PROGRESS=$(gsd_run query roadmap.update-plan-progress';
   for (const [name, file] of [
     ['gsd-executor', 'agents/gsd-executor.md'],
+    ['gsd-executor (pi copy)', 'pi/package-agents/gsd-executor.md'],
     ['execute-plan', EXECUTE_PLAN],
     ['execute-phase wave tracking', EXECUTE_PHASE],
   ]) {
@@ -538,6 +543,13 @@ describe('roadmap.update-plan-progress: only a missing_phase_details decline sto
       assert.ok(!/CONTINUED/.test(r.stdout));
     });
 
+    test(`${name}: exit 69 with a plan_scan_incomplete decline on stdout stops (#7392)`, () => {
+      const r = run('{"updated":false,"plan_count":null,"summary_count":null,"reason":"plan_scan_incomplete"}', 69);
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /ERROR/);
+      assert.ok(!/CONTINUED/.test(r.stdout));
+    });
+
     test(`${name}: output jq cannot parse (garbage or empty, exit 0) stops`, () => {
       for (const out of ['not json', '']) {
         const r = run(out, 0);
@@ -565,5 +577,89 @@ describe('roadmap.update-plan-progress: only a missing_phase_details decline sto
       const [line] = span(file, marker, marker);
       assert.match(line, /missing_phase_details decline, failed query, or jq not installed/);
     }
+  });
+});
+
+describe('#7419: a failed audit-uat is not read as "no findings"', { skip: SKIP }, () => {
+  const AUDITED = '{"results":[]}';
+  const debtLines = () => span('gsd-core/workflows/progress.md', 'DEBT_ERR=$(mktemp', 'rm -f "$DEBT_ERR"');
+
+  test('audit-fix.md stops and says the query failed', () => {
+    const lines = span('gsd-core/workflows/audit-fix.md', 'INIT=$(gsd_run query audit-uat', 'if [[ "$INIT" == @file:*');
+    const probe = 'printf "INIT=[%s]\\n" "$INIT"';
+
+    const failed = runBash(lines, { stdout: '', rc: 1 }, { probe });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /audit-uat failed/);
+    assert.ok(!/^INIT=/m.test(failed.stdout), 'nothing is classified after the halt');
+
+    const ok = runBash(lines, { stdout: AUDITED, rc: 0 }, { probe });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /^INIT=\[\{"results":\[\]\}\]$/m);
+  });
+
+  test('progress.md goes on and says the debt was not checked', () => {
+    const probe = 'echo CONTINUED';
+
+    const failed = runBash(debtLines(), { stdout: '', rc: 1 }, { probe });
+    assert.equal(failed.status, 0, failed.stderr);
+    assert.match(failed.stderr, /Verification debt: not checked/);
+    assert.match(failed.stdout, /^CONTINUED$/m);
+
+    const ok = runBash(debtLines(), { stdout: AUDITED, rc: 0 }, { probe });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.doesNotMatch(ok.stderr, /not checked/);
+  });
+
+  test('progress.md says nothing about debt on a project with no phases folder yet', (t) => {
+    // The real CLI, so the block and the message it looks for cannot drift apart.
+    const bare = createTempDir('gsd-7419-nophases-');
+    t.after(() => cleanup(bare));
+    fs.mkdirSync(path.join(bare, '.planning'));
+
+    for (const jsonErrors of ['0', '1']) {
+      const r = runBash(debtLines(), { stdout: '', rc: 0 }, {
+        preamble: ['cd "$BARE_DIR"', 'gsd_run() { "$STUB_NODE" "$GSD_BIN" "$@"; }'],
+        probe: 'echo CONTINUED',
+        env: isolatedEnv({ home: bare, override: { BARE_DIR: bare, GSD_JSON_ERRORS: jsonErrors, GSD_BIN: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs') } }),
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^CONTINUED$/m);
+      assert.doesNotMatch(r.stderr, /not checked|No phases directory/, `GSD_JSON_ERRORS=${jsonErrors}`);
+    }
+  });
+
+  test('progress.md still says a failure whose text holds the no-phases message', (t) => {
+    const project = createTempDir('gsd-7419-forged-');
+    t.after(() => cleanup(project));
+    const phase = path.join(project, '.planning', 'phases', '01-a');
+    fs.mkdirSync(phase, { recursive: true });
+    fs.writeFileSync(path.join(phase, '01-VERIFICATION.md'),
+      '---\nstatus: |\n  x\n  Error: No phases directory found in planning directory\n---\n');
+
+    for (const jsonErrors of ['0', '1']) {
+      const r = runBash(debtLines(), { stdout: '', rc: 0 }, {
+        preamble: ['cd "$BARE_DIR"', 'gsd_run() { "$STUB_NODE" "$GSD_BIN" "$@"; }'],
+        probe: 'echo CONTINUED',
+        env: isolatedEnv({ home: project, override: { BARE_DIR: project, GSD_JSON_ERRORS: jsonErrors, GSD_BIN: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs') } }),
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stderr, /Verification debt: not checked/, `GSD_JSON_ERRORS=${jsonErrors}: ${r.stderr}`);
+      assert.match(r.stdout, /^CONTINUED$/m);
+    }
+  });
+
+  test('the milestone close stops when audit-open fails', () => {
+    const lines = span('gsd-core/workflows/complete-milestone/detail/elaboration.md',
+      'AUDIT_JSON=$(gsd_run query audit-open --json)', 'if [[ "$AUDIT_JSON" == @file:*');
+
+    const failed = runBash(lines, { stdout: '', rc: 1 }, { probe: 'echo CONTINUED' });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /audit-open failed/);
+    assert.doesNotMatch(failed.stdout, /CONTINUED/);
+
+    const ok = runBash(lines, { stdout: '{}', rc: 0 }, { probe: 'echo CONTINUED' });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /^CONTINUED$/m);
   });
 });
