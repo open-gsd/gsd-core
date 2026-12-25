@@ -1888,8 +1888,12 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     // requireSafePath exactly like every other acknowledge target. The direct
     // `seeds/<seedId>.md` build stays as the final fallback so a genuine
     // miss still reports the same "file not found" error as before.
+    // #7419: every seed file counts, whatever its status. A value the audit
+    // prints for exactly one file names that file; otherwise a value that more
+    // than one file matches is refused.
     const seedsAckDir = path.join(planDir, 'seeds');
-    let ackCandidate: string | null = null;
+    const printed: string[] = [];
+    const matched: string[] = [];
     let ackEntries: string[] = [];
     try {
       ackEntries = fs.readdirSync(seedsAckDir).filter((n) => n.startsWith('SEED-') && n.endsWith('.md'));
@@ -1906,12 +1910,18 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
         fmId = undefined;
       }
       const { seed_id: derivedAckId } = commandsModule.deriveSeedIdentity(stem, fmId);
-      if (derivedAckId === seedId || stem === seedId) {
-        ackCandidate = name;
-        break;
-      }
+      // What scanSeeds prints as `seed_id` for this file.
+      const shown = sanitizeLabel(seedIdMatchRawName(name) ? derivedAckId : stem);
+      if (shown === seedId) printed.push(name);
+      if (shown === seedId || derivedAckId === seedId || stem === seedId) matched.push(name);
     }
-    if (ackCandidate !== null) {
+    const carriers = printed.length > 0 ? printed : matched;
+    if (carriers.length > 1) {
+      const names = carriers.sort().map((name) => formatDiagnosticToken(`seeds/${name}`)).join(', ');
+      ioError(`refusing to acknowledge: more than one seed file has the id ${formatDiagnosticToken(seedId as string)} (${names}); give one of them another id`);
+    }
+    const [ackCandidate] = carriers;
+    if (ackCandidate !== undefined) {
       safeFilePath = requireSafePath(path.join(seedsAckDir, ackCandidate), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
     } else {
       safeFilePath = requireSafePath(path.join(seedsAckDir, `${seedId as string}.md`), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
