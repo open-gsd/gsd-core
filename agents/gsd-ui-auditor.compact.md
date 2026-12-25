@@ -322,7 +322,7 @@ Run `<screenshot_approach>`; record its outcome line.
 ## Step 4: Scan Implemented Files
 
 ```bash
-# Find all frontend files modified in this phase
+# Find all frontend files
 set -- 'src/*.[jt]sx' 'src/*.css' 'src/*.scss'
 git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- "$@" 2>/dev/null
 ```
