@@ -266,7 +266,8 @@ const END = 'end of script';
 /**
  * Runs `bodies` (id to shell text), each in its own subshell, and returns id to its sorted output lines.
  * The script goes in on stdin: as an argument, Git Bash on Windows cut it after 8191 characters.
- * Every body reads `/dev/null`, so none can take script text from that stdin.
+ * `eval "$(cat)"` reads all of it before anything runs. A parse error then ends the `eval`, so the
+ * end marker is missing; `zsh -s` would go on after one and could look like a complete run.
  */
 function runAll(shell, cwd, bodies, refuseFind, env = {}) {
   const script = [
@@ -274,7 +275,7 @@ function runAll(shell, cwd, bodies, refuseFind, env = {}) {
     ...bodies.map(([id, body]) => `printf '\\n@@%s\\n' '${id}'\n(\n${PRELUDE}\n${body}\n) </dev/null`),
     `printf '\\n@@%s\\n' '${END}'\n`,
   ].join('\n');
-  const args = shell === 'zsh' ? ['-f', '-s'] : ['-s'];
+  const args = [...(shell === 'zsh' ? ['-f'] : []), '-c', 'eval "$(cat)"'];
   const result = runShell(shell, args, { cwd, input: script, env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(cwd), ...env } });
   requireExited(result, shell);
   const out = new Map();
