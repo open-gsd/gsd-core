@@ -2342,6 +2342,7 @@ and is not itself part of the same migration.
 An apply refuses a dirty tracked working tree. If a later migration operation
 fails, it reverses completed renames and restores the exact files it changed;
 this rollback also works when `.planning/` is ignored by Git.
+A `.planning/config.json` that cannot be read, does not parse or does not hold a JSON object stops both the dry run and `--apply` before anything changes; a missing one is created by `--apply`.
 
 ```bash
 node gsd-tools.cjs roadmap upgrade --convention milestone-prefixed         # dry-run

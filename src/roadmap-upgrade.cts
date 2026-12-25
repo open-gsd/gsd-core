@@ -13,7 +13,7 @@ import { execGit, retryRenameSync, platformReadBytesSync, platformRestoreFileSyn
 import { phaseEntryPrefixSrc, stripInsertedMarker } from './phase-entry-grammar.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileBounded } = configFileReadMod;
+const { readConfigFileBounded, printablePath, jsonErrorMessage } = configFileReadMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1226,6 +1226,37 @@ function computeBracketCrossRefs(
   return { crossRefEdits, crossRefSkipped };
 }
 
+/**
+ * The one reader of config.json for the migration (#7517). A missing file is `{}`. A file that cannot be read, does
+ * not parse or does not hold a JSON object throws, so the stamp never replaces settings it could not read. #5759: a
+ * FIFO, folder or oversized file is `{}` to a planner (`'absent'`) and refused by the apply (`'refuse'`). A leading
+ * BOM does not parse, as in the config loader.
+ */
+function readMigrationConfig(configPath: string, notRegular: 'absent' | 'refuse'): Record<string, unknown> {
+  const refuse = (why: string): Error => new Error(`config.json cannot be updated: ${why}`);
+  let parsed: unknown;
+  try {
+    // Bounded read (#5759): null is an absent file.
+    const raw = readConfigFileBounded(configPath);
+    if (raw === null) return {};
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENXIO' || code === 'EISDIR' || code === 'EFBIG') {
+      if (notRegular === 'absent') return {};
+      throw refuse(`it is not a regular file within the size limit (${code})`);
+    }
+    // A read error is named by its code, since its message repeats the path unescaped. A parse error has no code and
+    // gets jsonErrorMessage's fixed text (#7417): V8 quotes the source, which in a config.json can be an API key.
+    const why = code ? `the file could not be read (${code})` : jsonErrorMessage(err, 'file');
+    throw refuse(`${printablePath(configPath)}: ${why}`);
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw refuse(`${printablePath(configPath)}: the file does not hold a JSON object`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
 function computeBracketPlan(ctx: ProjectContext): MigrationPlan {
   const pDir = planningDir(ctx);
   const roadmapPath = path.join(pDir, 'ROADMAP.md');
@@ -1240,12 +1271,7 @@ function computeBracketPlan(ctx: ProjectContext): MigrationPlan {
     targetConvention: 'bracket',
   };
 
-  let configData: Record<string, unknown> = {};
-  try {
-    // Bounded read (#5759): a FIFO/device/oversized config is treated like an absent one.
-    const rawConfig = readConfigFileBounded(configPath);
-    if (rawConfig !== null) configData = JSON.parse(rawConfig) as Record<string, unknown>;
-  } catch { /* config may not exist */ }
+  const configData = readMigrationConfig(configPath, 'absent');
 
   const projectCode = typeof configData['project_code'] === 'string' && configData['project_code'].length > 0
     ? configData['project_code']
@@ -2042,12 +2068,7 @@ function computeMigrationPlan(ctx: ProjectContext, options: Record<string, unkno
   const phasesDir = path.join(pDir, 'phases');
 
   // ── Check config for existing convention ─────────────────────────────────
-  let configData: Record<string, unknown> = {};
-  try {
-    // Bounded read (#5759): a FIFO/device/oversized config is treated like an absent one.
-    const rawConfig = readConfigFileBounded(configPath);
-    if (rawConfig !== null) configData = JSON.parse(rawConfig) as Record<string, unknown>;
-  } catch { /* config may not exist */ }
+  const configData = readMigrationConfig(configPath, 'absent');
 
   if (configData['phase_id_convention'] === 'milestone-prefixed') {
     return { alreadyMigrated: true, phases: [], roadmapEdits: [], crossRefEdits: [] };
@@ -2441,6 +2462,10 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
   const phasesDir = path.join(pDir, 'phases');
   const roadmapPath = path.join(pDir, 'ROADMAP.md');
   const configPath = path.join(pDir, 'config.json');
+  // Step 4 stamps config.json only when the plan converted something.
+  const writesConfig = plan.phases.length > 0 || plan.roadmapEdits.length > 0;
+  // #7517: a config.json the stamp cannot keep is refused before the first rename or write.
+  if (writesConfig) readMigrationConfig(configPath, 'refuse');
 
   const renamedDirs: string[] = [];
   const editedFiles: string[] = [];
@@ -2630,21 +2655,9 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
     // is fixed) permanently unreachable. Applies identically to both targets
     // — legacy (milestone-prefixed) plans omit targetConvention and retain
     // the historical default.
-    if (plan.phases.length > 0 || plan.roadmapEdits.length > 0) {
-      let configData: Record<string, unknown> = {};
-      try {
-        // Bounded read (#5759): the stamp below is written to configPath, so a FIFO/device/
-        // oversized config is refused (and rolled back) rather than read or written blindly.
-        const rawConfig = readConfigFileBounded(configPath);
-        if (rawConfig !== null) configData = JSON.parse(rawConfig) as Record<string, unknown>;
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code;
-        if (code === 'ENXIO' || code === 'EISDIR' || code === 'EFBIG') {
-          throw new Error(`config.json cannot be updated: it is not a regular file within the size limit (${code})`);
-        }
-        /* config may not exist yet, or may not parse */
-      }
-
+    if (writesConfig) {
+      // Read again: the file may have changed since the check before the renames (#7517).
+      const configData = readMigrationConfig(configPath, 'refuse');
       configData['phase_id_convention'] = plan.targetConvention ?? 'milestone-prefixed';
       snapshotFile(configPath);
       const configText = JSON.stringify(configData, null, 2) + '\n';
