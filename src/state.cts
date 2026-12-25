@@ -7312,11 +7312,11 @@ function cmdStateJson(ctx: ProjectContext, raw: boolean): void {
 }
 
 /**
- * 1-based position of the first plan with no summary, when SOME of the phase's plans already have
- * one (a gap-closure re-entry: plans 1..17 are done and 18 and 19 are the gap plans, #4945).
- * `null` when no plan is summarized yet, when every plan is, or when the phase directory cannot be
- * found: the phase then starts at plan 1, exactly as before. Plans and summaries are paired by the
- * phase locator's own rule, so this agrees with `init` and `phase-plan-index`.
+ * 1-based position of the first incomplete plan (no SUMMARY, or a `status: blocked` one), when SOME
+ * of the phase's plans are complete (a gap-closure re-entry: plans 1..17 are done and 18 and 19 are
+ * the gap plans, #4945). `null` when no plan is complete yet, when every plan is, or when the phase
+ * directory cannot be found: the phase then starts at plan 1, exactly as before. The list is the
+ * phase locator's own, so this agrees with `init` and `phase-plan-index`.
  */
 function firstPlanToRun(ctx: ProjectContext, phaseNumber: string | number): number | null {
   const located = phaseLocatorMod.findPhaseInternal(ctx, String(phaseNumber), undefined, phaseDirectoryOptions(ctx));

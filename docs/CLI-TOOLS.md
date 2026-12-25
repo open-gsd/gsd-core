@@ -1494,6 +1494,7 @@ signal absence, because omission is itself something callers come to depend on.
 | `active` | `phase`, `plan`, and `status` — three distinct STATE.md facts, each scoped separately |
 | `phases[]` | Per phase: completion, verification (`status`, `next_action`, and the additive `route` — see [`verification status`](#verification-status-the-verification-verdict-5118)), roadmap acceptance, UAT, `plan_count`, `summary_count`, the additive `halted_count`, plan and task rows |
 | `orphan_phase_dirs[]` | Directories under `phases/` that the current milestone window does not declare |
+| `incomplete_plans` | Plans with no completion record (no SUMMARY, or one with `status: blocked`; superseded plans left out; a `halted` SUMMARY counts as a record) over every directory under `phases/`, not only this milestone's: `files` (absolute PLAN paths), `unread_dirs` (linked or unreadable directories, not checked), and `report`, the same as `Incomplete: <path>` / `Not checked: <path>` lines |
 | `requirements[]` | Requirement rows with mapped-phase traceability |
 | `progress` | `accepted_phases`, `completed_plans` and the additive `halted_plans`, as independent fractions |
 | `diagnostics[]` | Coded reasons for every non-answer above |

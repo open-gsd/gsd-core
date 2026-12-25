@@ -162,13 +162,13 @@ for f in .planning/async-jobs/*.json; do
   if [ -e "$f" ]; then echo "$f"; fi
 done 2>/dev/null || true
 
-# Check for plans without summaries (incomplete execution)
-for plan in "${PLANNING_ROOT}"/phases/*/*-PLAN.md; do
-  [ -e "$plan" ] || continue
-  summary="${plan/PLAN/SUMMARY}"
-  # NOTE: a PLAN without SUMMARY that matches a non-terminal async-job manifest is external_job_waiting (handled by the async-job branch), not incomplete work to redo.
-  [ ! -f "$summary" ] && echo "Incomplete: $plan"
-done 2>/dev/null || true
+# Check for plans without summaries (incomplete execution), by the CLI's rule: a `status: blocked` SUMMARY leaves its plan open.
+# NOTE: a PLAN without SUMMARY that matches a non-terminal async-job manifest is external_job_waiting (handled by the async-job branch), not incomplete work to redo.
+if OPEN_PLANS=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick incomplete_plans.report); then
+  if [ -n "$OPEN_PLANS" ]; then printf '%s\n' "$OPEN_PLANS"; fi
+else
+  echo "Incomplete-plan check FAILED: open plans are unknown; do not report that nothing is open."
+fi
 
 # Check for interrupted agents (use has_interrupted_agent and interrupted_agent_id from init)
 if [ "$has_interrupted_agent" = "true" ]; then
@@ -195,10 +195,11 @@ fi
 - Read the file for specific resumption context. With a role, read `.continue-here.latest.<role_id>.md`; read another role's `.continue-here.latest.*.md` only when the user names it
 - Flag: "Found mid-plan checkpoint"
 
-**If PLAN without SUMMARY exists:**
+**If an `Incomplete:` line was printed (no SUMMARY, or `status: blocked`):**
 
 - Execution was started but not completed
 - Flag: "Found incomplete plan execution"
+- A `Not checked:` or `FAILED` line means the list is partial: show it to the user
 
 **If interrupted agent found:**
 
@@ -269,7 +270,7 @@ Based on project state, determine the most logical next action:
 → Fallback: Resume from checkpoint
 → Option: Start fresh on current plan
 
-**If incomplete plan (PLAN without SUMMARY)** — but if its `plan_id` matches a non-terminal async-job manifest, route to the async-job branch above (`external_job_waiting`), do NOT offer to re-run it:
+**If incomplete plan (`Incomplete:` line)** — but if its `plan_id` matches a non-terminal async-job manifest, route to the async-job branch above (`external_job_waiting`), do NOT offer to re-run it:
 → Primary: Complete the incomplete plan
 → Option: Abandon and move on
 

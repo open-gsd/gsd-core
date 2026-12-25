@@ -65,15 +65,9 @@ If `.planning/` missing: error.
 </step>
 
 <step name="identify_plan">
-```bash
-# Use plans/summaries from INIT JSON, or list files
-(ls "{phase_dir}"/*-PLAN.md 2>/dev/null || true) | sort
-(ls "{phase_dir}"/*-SUMMARY.md 2>/dev/null || true) | sort
-```
+Take the first PLAN in INIT `incomplete_plans` (no matching SUMMARY, or one with `status: blocked`). Decimal phases supported (`01.1-hotfix/`).
 
-Find first PLAN without matching SUMMARY. Decimal phases supported (`01.1-hotfix/`).
-
-**Exclude `external_job_waiting` plans from selection.** When choosing the first PLAN that lacks a matching SUMMARY, skip any plan whose `plan_id` matches an async-job manifest in `.planning/async-jobs/` (any status) — that plan is `external_job_waiting` or awaiting reconciliation, never work to (re-)dispatch (re-dispatching would duplicate the external job). Reconcile via the manifest / safe_resume_gate instead.
+**Exclude `external_job_waiting` plans from selection.** When choosing that plan, skip any plan whose `plan_id` matches an async-job manifest in `.planning/async-jobs/` (any status) — that plan is `external_job_waiting` or awaiting reconciliation, never work to (re-)dispatch (re-dispatching would duplicate the external job). Reconcile via the manifest / safe_resume_gate instead.
 
 ```bash
 PHASE=$(echo "$PLAN_PATH" | grep -oE '[0-9]+[A-Z]?(\.[0-9]+)*-[0-9]+')

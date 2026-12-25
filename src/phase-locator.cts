@@ -100,6 +100,10 @@ interface PhaseSearchResult {
   phase_slug: string | null;
   plans: string[];
   summaries: string[];
+  /**
+   * Plan filenames with no completion record: no matching SUMMARY, or one whose `status` is `blocked`
+   * (#7392). A `halted` SUMMARY is a completion record (#2830).
+   */
   incomplete_plans: string[];
   has_research: boolean;
   has_context: boolean;
@@ -121,8 +125,7 @@ interface PhaseSearchResult {
   blocked_by: Record<string, string[]>;
   /**
    * #2830: the runnable-only view — `incomplete_plans` filtered to exclude
-   * anything present as a key in `blocked_by`. `incomplete_plans` itself
-   * keeps its pre-#2830 meaning ("no matching SUMMARY yet") unchanged.
+   * anything present as a key in `blocked_by`.
    * NOTE (#4628): runnable means "not halted-blocked", NOT DAG-ready — a
    * runnable plan whose dependencies lack completion evidence is NOT ready.
    * Consumers dispatch from `ready_plans`.
@@ -130,8 +133,8 @@ interface PhaseSearchResult {
   runnable_plans: string[];
   /**
    * #4628: the DAG-ready view the dispatcher consumes — incomplete plans
-   * whose every resolved dependency has completion evidence (a matching
-   * SUMMARY file) and which are not halted-blocked. Ready-ness is transitive:
+   * whose every resolved dependency has completion evidence (a matching,
+   * non-blocked SUMMARY file) and which are not halted-blocked. Ready-ness is transitive:
    * a ready plan's own dependencies are complete.
    */
   ready_plans: string[];
@@ -692,7 +695,10 @@ function searchPhaseInDir(
     // through the canonical core-utils.findUnsummarizedPlans instead, which
     // shares its `summaryCandidates` matching rule with countMatchedSummaries
     // so the count and this named list can never disagree.
-    const incompletePlans = findUnsummarizedPlans(plans, summaries);
+    // #3345/#7392: a `status: blocked` SUMMARY is a failure record, so its plan stays incomplete, as in
+    // cmdPhasePlanIndex. This one filtered list is also the readiness evidence below.
+    const countableSummaries = summaries.filter((f) => !isSummaryFileBlocked(path.join(phaseDir, f)));
+    const incompletePlans = findUnsummarizedPlans(plans, countableSummaries);
 
     // #2830: reverse lookup from a completed plan's id (exact or canonical) to
     // its actual summary filename. Shared builder (also used by phase.cts's
@@ -718,10 +724,7 @@ function searchPhaseInDir(
     const rawDeps = plans.map((p) => parsePlanDependsOn(phaseDir, p));
     // #4628: completion evidence excludes status:blocked summaries (#3345) —
     // a failure record is not completion, matching cmdPhasePlanIndex's count.
-    const completionEvidence = buildSummaryFileIndex(
-      summaries.filter((f) => !isSummaryFileBlocked(path.join(phaseDir, f))),
-      extractCanonicalPlanId,
-    );
+    const completionEvidence = buildSummaryFileIndex(countableSummaries, extractCanonicalPlanId);
     const haltNodes = plans.map((p, i) => {
       const planId = planIds[i];
       const canonical = extractCanonicalPlanId(p);

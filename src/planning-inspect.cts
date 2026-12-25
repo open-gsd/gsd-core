@@ -111,7 +111,7 @@ const { resolveDependencyId, buildShortFormToId, normalizeDependencyToken } = ph
 // #6746: the phase-locator owner's symlinked-entry enumeration (a phase directory that is a link is named, not read).
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6746 the owner's compiled CommonJS module, imported like the owners above
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { listMilestoneSymlinkedPhaseDirs } = phaseLocatorMod;
+const { listMilestoneSymlinkedPhaseDirs, listAllPhaseDirs } = phaseLocatorMod;
 
 /**
  * The wire schema version. A consumer MUST reject any value other than this
@@ -1015,6 +1015,48 @@ function buildPlanRows(
 }
 
 /**
+ * #7392: every plan with no completion record, by the shared rule (`scanPhasePlans`, then
+ * `isSummaryFileBlocked`), over every directory under `phases/`, not only this milestone's rows,
+ * for `/gsd:resume-work`. A directory that could not be read, or that is a link, is named in
+ * `unread_dirs`, so an empty `files` is never a non-answer on its own. `report` is the same two
+ * lists as lines for a shell (`--pick` would comma-join an array).
+ */
+function buildIncompletePlans(
+  phasesDir: string,
+  planningRoot: string,
+  phasesRootDegraded: boolean,
+): { files: string[]; unread_dirs: string[]; report: string } {
+  const files: string[] = [];
+  const unread: string[] = [];
+  if (phasesRootDegraded) {
+    unread.push(toPosix(phasesDir));
+  } else {
+    const listed = listAllPhaseDirs(phasesDir, { includeSentinels: true });
+    if (listed.scope !== SCOPE.COMPLETE) unread.push(toPosix(phasesDir));
+    for (const dir of listMilestoneSymlinkedPhaseDirs(phasesDir, { includeSentinels: true }).value) {
+      unread.push(toPosix(path.join(phasesDir, dir)));
+    }
+    for (const dir of listed.value) {
+      const phaseDir = path.join(phasesDir, dir);
+      const scan = isPathContained(phaseDir, planningRoot) ? planScan(phaseDir) : null;
+      if (scan === null || scan.scope !== SCOPE.COMPLETE) unread.push(toPosix(phaseDir));
+      if (scan === null) continue;
+      const countable = scan.summaryFiles.filter((f: string) => !isSummaryFileBlocked(path.join(phaseDir, f)));
+      for (const plan of findUnsummarizedPlans(scan.planFiles, countable).sort()) {
+        files.push(toPosix(path.join(phaseDir, plan)));
+      }
+    }
+  }
+  // One line per entry: a control character in a file name never starts a line of its own.
+  const line = (label: string, p: string): string => `${label}: ${p.replace(/\p{Cc}/gu, '?')}`;
+  const report = [
+    ...files.map((p) => line('Incomplete', p)),
+    ...unread.map((p) => line('Not checked', p)),
+  ].join('\n');
+  return { files, unread_dirs: unread, report };
+}
+
+/**
  * #5823: fill `blocked_by` on the phase's live, canonically named plan rows
  * (`phase-plan-index`'s node set) the way `cmdPhasePlanIndex` (`src/phase.cts`)
  * does: the same three-tier depends_on resolution (`resolveDependencyId`) and
@@ -1753,6 +1795,8 @@ function buildPlanningInspectResult(ctx: ProjectContext): {
     },
     phases: phaseRows,
     orphan_phase_dirs: orphans,
+    // #7392 (additive): see `buildIncompletePlans`.
+    incomplete_plans: buildIncompletePlans(paths.phases, paths.planning, phasesRootDegraded),
     requirements: requirements.rows,
     progress: {
       accepted_phases: acceptedPhases,
