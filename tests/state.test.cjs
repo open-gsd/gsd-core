@@ -28364,6 +28364,19 @@ describe('#7458 C: a label is claimed by the position of its line', () => {
     refused(t, settled7458('## Blockers', '', '- a'), addArgs7458.blocker('x\n**Status:**'), 'status');
   });
 
+  // `--after` with a line break gives an entry of two lines, here `**Status:** x: n`.
+  const twoLines = [...addArgs7458.evolution(), '--after', '2\n**Status:** x'];
+  const evolution = ['## Accumulated Context', '', '### Roadmap Evolution', '', '- a'];
+
+  test('C: an added line directly below an identical one, which stays the one read -> written', (t) => {
+    const { after } = ok7458(t, settled7458(...evolution, '**Status:** x: n'), twoLines);
+    assert.strictEqual(after.split('**Status:** x: n').length, 3, after);
+  });
+
+  test('C: an added line above an identical one, which it takes over from -> refused, status', (t) => {
+    refused(t, settled7458(...evolution, '', '## Notes', '**Status:** x: n'), twoLines, 'status');
+  });
+
   test('C: a bold Progress line while Current Position holds a plain one -> refused: the bar would be drawn on it', (t) => {
     const before = fm7458().replace('progress:\n', 'progress:\n  percent: 0\n')
       + lines7458('# Project State', '', '## Current Position', '', 'Progress: [░░░░░░░░░░] 0%', '', '## Blockers', '', '- a');

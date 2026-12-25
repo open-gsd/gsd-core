@@ -53,13 +53,6 @@ export function formatProgressMachineSegment(percent: number): string {
   return `[${renderProgressBar(clamped, 10)}] ${clamped}%`;
 }
 
-// Consumers (a future STATE.md writer that bypasses all three reintroduces the
-// #4213 divergence class): `cmdStateUpdateProgress` and `syncCore`'s progress
-// intent (both in this module) plus the post-sync body reconciliation in
-// `applyPostSyncPreservation` (src/state.cts). `cmdStateSync` never reaches
-// that reconciliation — ADR-3408 §8.3: `state sync` lets the body win, so
-// preservation must NOT run — which is why its correctness comes from
-// `syncCore`'s call here.
 /** The pattern of the line `stateReplaceProgressPercent` redraws in `body`, or null. */
 function progressLinePattern(body: string): RegExp | null {
   const boldProgressPattern = /^([ \t]*\*\*Progress:\*\*[ \t]*)([^\r\n]*)$/im;
@@ -74,6 +67,13 @@ export function stateProgressLineAt(body: string): number | null {
   return pattern ? pattern.exec(body)?.index ?? null : null;
 }
 
+// Consumers (a future STATE.md writer that bypasses all three reintroduces the
+// #4213 divergence class): `cmdStateUpdateProgress` and `syncCore`'s progress
+// intent (both in this module) plus the post-sync body reconciliation in
+// `applyPostSyncPreservation` (src/state.cts). `cmdStateSync` never reaches
+// that reconciliation — ADR-3408 §8.3: `state sync` lets the body win, so
+// preservation must NOT run — which is why its correctness comes from
+// `syncCore`'s call here.
 export function stateReplaceProgressPercent(content: string, percent: number): string | null {
   const body = stripFrontmatter(content);
   // #2177: bold `**Progress:**` takes priority over the plain `^Progress:`

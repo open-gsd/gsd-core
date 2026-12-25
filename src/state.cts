@@ -6817,7 +6817,10 @@ function stateAddedLineSpans(
     const found: Array<{ identity: string; from: number; to: number }> = [];
     let offset = from;
     text.slice(from, to).split(/(\r\n|[\n\r\u2028\u2029])/).forEach((part, i) => {
-      if (i % 2 === 0) found.push({ identity: stateLineIdentity(part), from: offset, to: offset + part.length });
+      const identity = i % 2 === 0 ? stateLineIdentity(part) : '';
+      // A blank line holds no label, and the write's normalizer adds them between
+      // lines that stood together, which would break the unchanged head.
+      if (identity !== '') found.push({ identity, from: offset, to: offset + part.length });
       offset += part.length;
     });
     return found;
