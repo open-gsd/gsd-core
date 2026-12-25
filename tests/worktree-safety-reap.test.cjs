@@ -38,7 +38,6 @@ const { runGit } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const { makeFaultyGit, withFaultyFs } = require('./helpers/faulty-deps.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const {
   reapOrphanWorktrees,
@@ -869,42 +868,38 @@ describe('#3057 reapOrphanWorktrees: liveness and ancestry verdicts', () => {
     assert.strictEqual(row.reason, 'remove_failed');
     assert.ok(fs.existsSync(f.wtDir));
     assert.strictEqual(calledWith(faultyGit, ['worktree', 'unlock']), true, 'unlock precedes remove');
-    assert.strictEqual(row.detail, undefined, 'only a timed-out removal carries a detail');
+    assert.strictEqual(row.detail, undefined, 'only a stalled removal carries a detail');
   });
 
-  // #7318: the reaper's removal has its own budget, and running past it is named. The override rows reuse a shared
-  // test bound as a value that differs from the default.
-  test('passes the removal budget, or the caller\'s override, to git worktree remove', () => {
-    const budget = require('../gsd-core/bin/lib/worktree-safety.cjs').DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS;
-    const override = { removeTimeoutMs: HOOK_FANOUT_TIMEOUT_MS };
-    for (const [name, deps, expected] of [['budgetdefault', {}, budget], ['budgetdep', override, HOOK_FANOUT_TIMEOUT_MS]]) {
-      const f = makeFixture(tmpBase, name);
-      const seen = [];
-      const execGit = (args, opts) => {
-        if (args[0] === 'worktree' && args[1] === 'remove') seen.push(opts.timeout);
-        return realExecGit(args, opts);
-      };
-      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ ...deps, execGit })));
-      assert.strictEqual(row.status, 'reaped');
-      assert.deepStrictEqual(seen, [expected]);
-    }
-    assert.ok(budget > 10_000);
-    assert.notStrictEqual(budget, HOOK_FANOUT_TIMEOUT_MS);
+  // #7318: the reaper's removal has no time limit; it is watched through the folder it removes.
+  test('the removal is watched on the worktree and passes no timeout', () => {
+    const f = makeFixture(tmpBase, 'removewatched');
+    const seen = [];
+    const execGit = (args, opts) => {
+      if (args[0] === 'worktree' && args[1] === 'remove') seen.push({ timeout: opts.timeout, dir: canonicalPath(opts.watch.dir) });
+      return realExecGit(args, opts);
+    };
+    const watched = canonicalPath(f.wtDir);
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit })));
+
+    assert.strictEqual(row.status, 'reaped');
+    assert.deepStrictEqual(seen, [{ timeout: undefined, dir: watched }]);
   });
 
-  test('reports remove_timed_out, with a detail naming the budget, when the removal exceeds it', () => {
-    const f = makeFixture(tmpBase, 'removetimeout');
-    const faultyGit = makeFaultyGit({
-      faults: [{ kind: 'timeout', when: ['worktree', 'remove'] }],
-      passthrough: realExecGit,
-    });
-    const budget = require('../gsd-core/bin/lib/worktree-safety.cjs').DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS;
+  test('reports remove_stalled, with a detail naming the folder and the seconds, when the folder stops changing', () => {
+    const f = makeFixture(tmpBase, 'removestalled');
+    const { REMOVE_STALL_MS } = require('../gsd-core/bin/lib/watched-git.cjs');
+    const execGit = (args, opts) => (args[0] === 'worktree' && args[1] === 'remove'
+      ? { exitCode: 1, stdout: '', stderr: '', signal: 'SIGKILL', error: null, timedOut: false, stalled: true, stillRunning: false }
+      : realExecGit(args, opts));
 
-    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: faultyGit })));
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit })));
 
     assert.strictEqual(row.status, 'skipped');
-    assert.strictEqual(row.reason, 'remove_timed_out');
-    assert.ok(row.detail.includes(`${budget} ms`), row.detail);
+    assert.strictEqual(row.reason, 'remove_stalled');
+    assert.ok(row.detail.includes(`${REMOVE_STALL_MS / 1000} seconds`), row.detail);
+    assert.ok(row.detail.includes(path.basename(f.wtDir)), row.detail);
     assert.ok(fs.existsSync(f.wtDir));
   });
 });
