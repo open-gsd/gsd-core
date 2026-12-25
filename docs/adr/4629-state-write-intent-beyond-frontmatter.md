@@ -457,14 +457,18 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   sync makes of the changed file with those it makes of a copy in which the written line is readable, the only
   source of the field's own key, and without the stored keys of that field. So a key that an earlier write left
   outdated counts as different, also when the line already had the given text. Equal: nothing more to do. Different:
-  the command sets or removes the keys, if no other line gives the own key a different value, or if the written line
-  stands in Current Position and the other one does not; the next `state sync` then takes the other line again, as before. Otherwise the write is refused, for example
-  `Phase` below a `Current Phase` line that keeps another number. `**Progress**:` is always refused, because the
-  sync counts and draws that field itself. A line can feed a second key: `Phase` the phase's name,
-  `Last Activity` its description. When a `Phase` line changes the phase key, the name is what the lines of the changed
-  file say, or it is removed; while the phase stays, a silent or empty line keeps the stored name. `Current Phase` feeds only the number. A silent line leaves
-  the description as the plain spelling of the command does.
-  `Paused At` feeds only `paused_at`: the status stays what the sync makes of the file.
+  the command sets or removes the keys. It refuses only where the file would contradict itself: the written line and
+  a line that wins over it give the own key two values, for example `Phase: 2` below `Current Phase: 1`. Two spellings
+  of one phase id (`01`, `1`) are one value. A written line that gives no value contradicts no line of another label, and
+  the key stays with that line; it does contradict a second line of its own label that still holds a value. A written
+  line in Current Position goes before a line under another heading; the next `state sync` then takes the other line
+  again, as before. `**Progress**:` is always refused, because the sync counts and draws that field itself.
+- **Second keys.** A line can feed a second key: `Phase` the phase's name, `Last Activity` its description. When a
+  `Phase` line changes the phase key, the name is what the lines of the changed file say, or it is removed; while the
+  phase stays, a silent or empty line keeps the stored name. `Current Phase` feeds only the number. A silent
+  `Last Activity` line leaves the description as the plain spelling of the command does. `Paused At` feeds only
+  `paused_at`: the status stays what the sync makes of the file. A line that gave its own key no value before and gives
+  none now, such as `Phase: Blocked` changed to `Phase: Waiting`, changes no key.
 - **Closed fences hide fields.** The frontmatter readers take no field from a line in a closed code fence, as the field
   writers already did.
 - **A placeholder is not a name.** `getMilestoneInfo` gives `name: null` for a ROADMAP heading that only holds the
