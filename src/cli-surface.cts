@@ -129,6 +129,11 @@ function oneWord(more: Partial<VerbSpec>): VerbSpec {
   return { positionals: 1, interleavedPositionals: true, ...more };
 }
 
+/** A `capability` verb of three tokens: its id or spec, or (`trust list`) its second verb word (#6090). */
+function capabilityIdVerb(more: Partial<VerbSpec>): VerbSpec {
+  return { positionals: 3, interleavedPositionals: true, ...more };
+}
+
 /** A `check` gate: up to two words, for the generic gate dispatch (#6089). */
 function gateVerb(more: Partial<VerbSpec> = {}): VerbSpec {
   return { positionals: 4, interleavedPositionals: true, ...more };
@@ -975,6 +980,44 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     ...valueIfGiven(['output']),
     ignoredFlags: JSON_FLAG,
   }),
+
+  // ─── #6090: capability ──────────────────────────────────────────────────────
+  'capability.state': noWord({
+    valueFlags: ['config-dir', 'runtime'],
+    eqFlags: ['runtime'],
+    trimEqFlags: ['runtime'],
+    ...valueIfGiven(['config-dir', 'runtime']),
+  }),
+  // Every --gate occurrence surfaces, a bare one as '', so the router words its refusal itself.
+  'capability.set': capabilityIdVerb({
+    valueFlags: ['config-dir', 'gate', 'runtime', 'scope'],
+    booleanFlags: ['on', 'off', 'enable', 'disable'],
+    repeatableFlags: ['gate'],
+    bareEmptyFlags: ['gate'],
+    emptyValueFlags: ['gate'],
+    nonEmptyFlags: ['config-dir', 'runtime', 'scope'],
+  }),
+  'capability.install': capabilityIdVerb({
+    valueFlags: ['scope', 'shared-file', 'integrity'],
+    booleanFlags: ['yes'],
+    repeatableFlags: ['shared-file'],
+    nonEmptyFlags: ['scope', 'shared-file', 'integrity'],
+    everyValueFlags: ['shared-file'],
+  }),
+  'capability.update': capabilityIdVerb({
+    valueFlags: ['scope', 'shared-file'],
+    booleanFlags: ['all', 'yes'],
+    repeatableFlags: ['shared-file'],
+    nonEmptyFlags: ['scope', 'shared-file'],
+    everyValueFlags: ['shared-file'],
+  }),
+  'capability.remove': capabilityIdVerb({ valueFlags: ['scope'], booleanFlags: ['purge-data'], nonEmptyFlags: ['scope'] }),
+  'capability.list': noWord({ valueFlags: ['scope'], booleanFlags: ['json'], nonEmptyFlags: ['scope'] }),
+  'capability.disable': capabilityIdVerb({ valueFlags: ['config-dir', 'runtime', 'scope'], nonEmptyFlags: ['config-dir', 'runtime', 'scope'] }),
+  'capability.enable': capabilityIdVerb({ valueFlags: ['config-dir', 'runtime', 'scope'], nonEmptyFlags: ['config-dir', 'runtime', 'scope'] }),
+  'capability.outdated': noWord({ valueFlags: ['scope'], booleanFlags: ['json'], nonEmptyFlags: ['scope'] }),
+  'capability.trust.list': capabilityIdVerb({ valueFlags: ['scope'], booleanFlags: ['json'], nonEmptyFlags: ['scope'] }),
+  'capability.trust.revoke': { positionals: 4, interleavedPositionals: true, valueFlags: ['project'], nonEmptyFlags: ['project'] },
 };
 
 // The verbs that ignored a trailing `--json` before they declared their flags, their output being
