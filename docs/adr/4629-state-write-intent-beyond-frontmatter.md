@@ -438,7 +438,9 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   wrote and that the file does not hold afterwards is `required_assertion_missed`, exit 1. An intent without
   the marker still has to state its values.
 - **Its scope.** The frontmatter keys such a write may change are those of its named fields, `progress.*` where a
-  named field asks for a recount, and what the sync makes of the unchanged file (Amendment 5). Any other key is out of scope (§8.3).
+  named field asks for a recount, and what the sync makes of the unchanged file (Amendment 5). The body is compared
+  line by line, first with the change's own result, where only the lines of its fields may differ, then with
+  the text to be saved, where only the sync's own changes may be added. Anything else is out of scope (§8.3).
 - **`Progress` is best-effort.** Where phases are measured, the sync draws the measured percent over a given one. The
   command then says so and names the measured percent.
 - **Read-then-write commands work under the lock.** `refresh-progress-line` and `clear-paused-status` test their
@@ -451,7 +453,8 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
 - **A placeholder is not a name.** `getMilestoneInfo` gives `name: null` for a ROADMAP heading that only holds the
   name's place: the word `milestone`, or a template slot such as `[Name]`, with nothing but brackets, punctuation and
   status words around it. The scope is not lowered: `phases clear` chooses an archive folder by it. A test on
-  "starts with milestone" was rejected, because it discards names such as `milestone-tracking`.
+  "starts with milestone" was rejected, because it discards names such as `milestone-tracking`. A stored
+  placeholder, left by an earlier write, is not kept either.
 
 ## Citation notes (symbol anchors, for the child issues)
 
