@@ -660,6 +660,9 @@ function setUpSuite() {
   }
   writeFiles(env.template, baseFiles());
   git(env.template, 'init', '-q');
+  // A commit starts a detached `git maintenance` run; its lock file vanishes under makeProject's copy.
+  git(env.template, 'config', 'maintenance.auto', 'false');
+  git(env.template, 'config', 'gc.auto', '0');
   git(env.template, 'config', 'user.email', 'locks@example.invalid');
   git(env.template, 'config', 'user.name', 'locks');
   commitAll(env.template, 'base');

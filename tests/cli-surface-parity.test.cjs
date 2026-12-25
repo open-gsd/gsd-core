@@ -646,6 +646,9 @@ function writeJsonFixture(dir) {
   // `roadmap upgrade --apply` wants a committed repository.
   const git = (argv) => gitOrThrow(argv, { cwd: dir });
   git(['init']);
+  // A commit starts a detached `git maintenance` run; its lock file vanishes under the copy of this template.
+  git(['config', 'maintenance.auto', 'false']);
+  git(['config', 'gc.auto', '0']);
   git(['config', 'user.email', 't@t.t']);
   git(['config', 'user.name', 't']);
   git(['config', 'commit.gpgsign', 'false']);
