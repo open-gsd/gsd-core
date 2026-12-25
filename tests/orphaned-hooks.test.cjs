@@ -669,6 +669,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     `cat ${NAMED}`,
     'sha256sum .claude/hooks/gsd-write-guard.js',
     'cat .claude/hooks/gsd-write-guard.js',
+    'team-audit;/usr/bin/node .claude/hooks/gsd-write-guard.js',
   ]) {
     test(`#338 move: \`${text}\` is not rewritten into the guard, shared or local`, (t) => {
       const root = installedTree(t);
@@ -721,9 +722,21 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
       `"C:/Program Files/Git/bin/bash.exe" ${script}`, `& "C:\\Program Files\\Git\\bin\\bash.exe" ${script}`]) {
       assert.strictEqual(reconcile(text), expected, text);
     }
-    for (const word of ['cat', 'sha256sum', 'node', '"/opt/bash/bin/cat"']) {
+    for (const word of ['cat', 'sha256sum', 'node', '"/opt/bash/bin/cat"', 'team-audit;/usr/bin/bash']) {
       assert.strictEqual(reconcile(`${word} ${script}`), `${word} ${script}`);
     }
+  });
+
+  test('a Windows chain that runs a command of its own stays as written', () => {
+    const text = '"$(for n in "$(team-audit)" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && '
+      + '{ [ "${n#/}" != "$n" ] || [ "${n#?:}" != "$n" ]; } && printf \'%s\' "$n" && break; done)" '
+      + '"C:/Users/u/.claude/hooks/gsd-write-guard.js"';
+    const settings = { hooks: { PreToolUse: [{ hooks: [command(text)] }] } };
+
+    hooksSurface.rewriteLegacyManagedNodeHookCommands(settings, hooksSurface.buildNodeRunnerChainToken(),
+      { platform: 'win32', runtime: 'claude' });
+
+    assert.strictEqual(settings.hooks.PreToolUse[0].hooks[0].command, text);
   });
 
   /** The secret read guard as this install registers it: its group, the groups that hold it, another call of it. */
