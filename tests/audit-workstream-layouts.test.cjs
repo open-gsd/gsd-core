@@ -1301,3 +1301,87 @@ describe('#7419: path errors escape control characters', () => {
     assert.throws(() => planning.planningDirFrom('/p', 'a/b', null), { message: 'GSD_WORKSTREAM contains invalid path characters: a/b' });
   });
 });
+
+// ─── #7419 — a folder that cannot be listed is not an empty one ─────────────
+
+describe('#7419: a folder that cannot be listed is not an empty one', () => {
+  const HALVES = [
+    { label: 'the active phases folder', folder: '.planning/phases', phase: '01', flags: [], kept: '02' },
+    { label: 'an archive version folder', folder: '.planning/milestones/v1.0-phases', phase: '02', flags: ['--archived-milestone', 'v1.0'], kept: '01' },
+    { label: 'an archived phase folder', folder: '.planning/milestones/v1.0-phases/02-z', phase: '02', flags: ['--archived-milestone', 'v1.0'], kept: '01' },
+  ];
+
+  /** True when `folder` still opens a file of its own after the chmod (root, Windows). */
+  const stillOpen = (folder, mode) => {
+    fs.chmodSync(folder, mode);
+    try {
+      const [first] = fs.readdirSync(folder);
+      fs.statSync(path.join(folder, first));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  for (const { label, folder, phase, flags, kept } of HALVES) {
+    for (const mode of [0o000, 0o444]) {
+      test(`#7419: ${label} with mode ${mode.toString(8)} is said by all three commands`, (t) => {
+        const project = newProject(t, 'gsd-7419-unlisted-');
+        seedPhase(project.tmpDir, { phase: '01', rel: '.planning/phases/01-a' });
+        seedPhase(project.tmpDir, { phase: '02', rel: '.planning/milestones/v1.0-phases/02-z' });
+        const full = path.join(project.tmpDir, ...folder.split('/'));
+        try {
+          if (stillOpen(full, mode)) {
+            t.skip('this platform or user reads through the mode');
+            return;
+          }
+          const open = openAudit(project);
+          for (const category of CATEGORIES) {
+            assert.ok(open.items[category].some((item) => item.scan_error), `${category}: ${JSON.stringify(open.items[category])}`);
+            assert.ok(open.items[category].some((item) => item.phase === kept), `${category}: ${JSON.stringify(open.items[category])}`);
+          }
+          for (const args of [
+            ['query', 'audit-uat'],
+            ['audit-open', 'acknowledge', '--category', 'uat_gaps', '--milestone', 'v9.0', '--phase', phase, '--file', `${phase}-UAT.md`, ...flags],
+          ]) {
+            const r = run(project, args);
+            assert.ok(!r.success, `${args.join(' ')}: ${r.output}`);
+            assert.match(r.error, /EACCES/, args.join(' '));
+          }
+        } finally {
+          fs.chmodSync(full, 0o700);
+        }
+      });
+    }
+  }
+
+  test('#7419: nothing is printed from a quick folder linked outside', (t) => {
+    const project = newProject(t, 'gsd-7419-quickout-');
+    const inside = path.join(project.tmpDir, 'elsewhere', 'quick', 'outside-name');
+    fs.mkdirSync(inside, { recursive: true });
+    fs.mkdirSync(path.join(project.tmpDir, '.planning'), { recursive: true });
+    if (!symlinkOrSkip(t, path.join(project.tmpDir, 'elsewhere', 'note.md'), path.join(inside, 'SUMMARY.md'))) return;
+    if (!symlinkOrSkip(t, path.dirname(inside), path.join(project.tmpDir, '.planning', 'quick'))) return;
+
+    const r = captured(project, ['audit-open', '--json']);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(warningsOf(r.stderr).length, 1, r.stderr);
+    assert.ok(!r.stderr.includes('outside-name'), r.stderr);
+  });
+
+  test('#7419: a linked README beside the phases and quick tasks is not named', (t) => {
+    const project = newProject(t, 'gsd-7419-readme-');
+    const target = path.join(project.tmpDir, 'note.md');
+    fs.writeFileSync(target, '# note\n');
+    for (const dir of ['phases', 'quick']) {
+      fs.mkdirSync(path.join(project.tmpDir, '.planning', dir), { recursive: true });
+      if (!symlinkOrSkip(t, target, path.join(project.tmpDir, '.planning', dir, 'README.md'))) return;
+    }
+
+    for (const args of [['audit-open', '--json'], ['query', 'audit-uat']]) {
+      const r = captured(project, args);
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.deepEqual(warningsOf(r.stderr), [], args.join(' '));
+    }
+  });
+});

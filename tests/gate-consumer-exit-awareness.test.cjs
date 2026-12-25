@@ -619,6 +619,26 @@ describe('#7419: a failed audit-uat is not read as "no findings"', { skip: SKIP 
     assert.doesNotMatch(r.stderr, /not checked|No phases directory/);
   });
 
+  test('progress.md still says a failure whose text holds the no-phases message', (t) => {
+    const project = createTempDir('gsd-7419-forged-');
+    t.after(() => cleanup(project));
+    const phase = path.join(project, '.planning', 'phases', '01-a');
+    fs.mkdirSync(phase, { recursive: true });
+    fs.writeFileSync(path.join(phase, '01-VERIFICATION.md'),
+      '---\nstatus: |\n  x\n  Error: No phases directory found in planning directory\n---\n');
+
+    for (const jsonErrors of ['0', '1']) {
+      const r = runBash(debtLines(), { stdout: '', rc: 0 }, {
+        preamble: ['cd "$BARE_DIR"', 'gsd_run() { "$STUB_NODE" "$GSD_BIN" "$@"; }'],
+        probe: 'echo CONTINUED',
+        env: isolatedEnv({ home: project, override: { BARE_DIR: project, GSD_JSON_ERRORS: jsonErrors, GSD_BIN: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs') } }),
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stderr, /Verification debt: not checked/, `GSD_JSON_ERRORS=${jsonErrors}: ${r.stderr}`);
+      assert.match(r.stdout, /^CONTINUED$/m);
+    }
+  });
+
   test('the milestone close stops when audit-open fails', () => {
     const lines = span('gsd-core/workflows/complete-milestone/detail/elaboration.md',
       'AUDIT_JSON=$(gsd_run query audit-open --json)', 'if [[ "$AUDIT_JSON" == @file:*');
