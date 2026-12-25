@@ -142,6 +142,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   },
   // The settings JSON is the one positional (#5681); a second one is refused.
   'config-save-defaults': { positionals: 2 },
+  // #7417: only `--all` is read here; the key and any other token stay as config-get always took them.
+  'config-get': { positionals: 'rest', booleanFlags: ['all'] },
   'config-path': { positionals: 1 },
   'config-ensure-section': { positionals: 1, rejectShortFlags: true, unknownFlagMessage: 'Unknown flag for config-ensure-section: {flag}', rejectedGlobalFlags: ['pick', 'default'] },
   'config-set-model-profile': { positionals: 2, rejectShortFlags: true, unknownFlagMessage: 'Unknown flag for config-set-model-profile: {flag}', rejectedGlobalFlags: ['pick', 'default'] },
@@ -788,7 +790,6 @@ export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
   'check.decision-coverage-plan',
   'check.decision-coverage-verify',
   'claude-orchestration',
-  'config-get',
   'docs-init',
   'estimate-calibrate',
   'estimate-calibration',

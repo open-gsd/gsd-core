@@ -1448,6 +1448,12 @@ describe('#2702: workstream config-get inherits from root config', () => {
     assert.equal(runScoped('config-get', 'workflow.verifier', '--raw'), 'true');
   });
 
+  test('reads a root leaf under a partly filled workstream object (#7417)', () => {
+    writeRoot({ mempalace: { enabled: true } });
+    writeWs({ mempalace: { wing: 'alpha-wing' } });
+    assert.equal(runScoped('config-get', 'mempalace.enabled', '--default', 'false', '--raw'), 'true');
+  });
+
   test('workstream config overrides root value for a key it sets', () => {
     writeRoot({ workflow: { use_worktrees: true } });
     writeWs({ workflow: { use_worktrees: false } });

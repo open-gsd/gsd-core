@@ -32,7 +32,7 @@ const { createTempProject, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { shippedVerbCalls } = require('./helpers/shipped-verb-calls.cjs');
 
-const UNDECLARED_BASELINE = 41; // set by the P1a implementation commit to the P1a count, lowered by each later sub-PR (#6088-#6090)
+const UNDECLARED_BASELINE = 40;// set by the P1a implementation commit to the P1a count, lowered by each later sub-PR (#6088-#6090)
 const SENTINEL = '--zz-undeclared-6051';
 const USAGE = ERROR_REASON.USAGE; // src/io.cts:401 -> 'usage'
 

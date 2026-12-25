@@ -24,7 +24,7 @@ log the plaintext value. The workflow follows these rules:
   tables, or any log line.** It is not written to any file under `.planning/`
   other than `config.json` itself.
 - **`config-set` output is masked** for keys in the secret set
-  (`brave_search`, `firecrawl`, `exa_search`) — see
+  (the search API keys) — see
   `gsd-core/bin/lib/secrets.cjs`.
 - **Agent-type and CLI slug validation.** `agent_skills.<agent-type>` slug
   inputs are checked against `^[a-zA-Z0-9_-]+$` before any write; inputs
@@ -48,21 +48,16 @@ Ensure config exists and resolve the active config path (flat vs workstream, #22
 
 ```bash
 _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
-RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" 2>/dev/null || echo "")
-gsd_run query config-ensure-section
+RESPONSE_LANGUAGE=$(gsd_run query config-get response_language --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
+gsd_run query config-ensure-section ${GSD_WS:+--ws=${GSD_WS##* }}
 if [[ -z "${GSD_CONFIG_PATH:-}" ]]; then
-  if [[ -f .planning/active-workstream ]]; then
-    WS=$(tr -d '\n\r' < .planning/active-workstream)
-    GSD_CONFIG_PATH=".planning/workstreams/${WS}/config.json"
-  else
-    GSD_CONFIG_PATH="$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})"
-  fi
+  GSD_CONFIG_PATH="$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})"
 fi
 ```
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
 
-Store `$GSD_CONFIG_PATH`. Every subsequent read/write uses it.
+Store `$GSD_CONFIG_PATH`. Every later config command takes `${GSD_WS:+--ws=${GSD_WS##* }}`, so reads and writes use that one file.
 </step>
 
 <step name="read_current">
@@ -70,18 +65,19 @@ Read the current config and compute a masked view for display. For each
 integration field, compute one of:
 
 - `(unset)` — field is null / missing
-- `****<last-4>` — secret field that is populated (plaintext never shown)
+- `****` or `****<last-4>` — a key is stored (plaintext never shown): Leave / Replace / Clear
+- `true` / `false` on a secret field — a switch, no key stored: show it as is, offer Skip / Set as for unset
 - `<value>` — non-secret routing/skill string, shown as-is
 
 ```bash
-BRAVE=$(gsd_run query config-get brave_search --raw --default null)
-FIRECRAWL=$(gsd_run query config-get firecrawl --raw --default null)
-EXA=$(gsd_run query config-get exa_search --raw --default null)
-SEARCH_GITIGNORED=$(gsd_run query config-get search_gitignored --raw --default false)
+BRAVE=$(gsd_run query config-get brave_search --raw --default null ${GSD_WS:+--ws=${GSD_WS##* }})
+FIRECRAWL=$(gsd_run query config-get firecrawl --raw --default null ${GSD_WS:+--ws=${GSD_WS##* }})
+EXA=$(gsd_run query config-get exa_search --raw --default null ${GSD_WS:+--ws=${GSD_WS##* }})
+SEARCH_GITIGNORED=$(gsd_run query config-get search_gitignored --raw --default false ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
 
-For each secret key (`brave_search`, `firecrawl`, `exa_search`) the displayed
-value is `****<last-4>` when set, never the raw string. Never echo the
+For each secret key (`brave_search`, `firecrawl`, `exa_search`) show what
+`config-get` printed, as listed above; never the raw string. Never echo the
 plaintext to stdout, stderr, or any log.
 </step>
 
@@ -138,16 +134,16 @@ key value. **The answer must not be echoed back** in subsequent question
 descriptions or confirmation text. Write the value via:
 
 ```bash
-gsd_run query config-set brave_search "<value>"     # masked in output
-gsd_run query config-set firecrawl "<value>"        # masked in output
-gsd_run query config-set exa_search "<value>"       # masked in output
-gsd_run query config-set search_gitignored true|false
+gsd_run query config-set brave_search "<value>" ${GSD_WS:+--ws=${GSD_WS##* }}     # masked in output
+gsd_run query config-set firecrawl "<value>" ${GSD_WS:+--ws=${GSD_WS##* }}        # masked in output
+gsd_run query config-set exa_search "<value>" ${GSD_WS:+--ws=${GSD_WS##* }}       # masked in output
+gsd_run query config-set search_gitignored true|false ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 For "Clear", write `null`:
 
 ```bash
-gsd_run query config-set brave_search null
+gsd_run query config-set brave_search null ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 </step>
 
@@ -219,7 +215,7 @@ Leave / Replace / Clear, followed by a text-input prompt for the model id
 string. Write via:
 
 ```bash
-gsd_run query config-set review.models.<cli> "<model id>"
+gsd_run query config-set review.models.<cli> "<model id>" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 After each update, return to the "Review model CLI mapping — what next?" question.
@@ -287,7 +283,7 @@ any entry containing a quote character (`'` or `"` — it cannot be written
 safely through the single-quoted form), and write the JSON array form:
 
 ```bash
-gsd_run query config-set agent_skills.<slug> '["skills/alpha","skills/beta"]'
+gsd_run query config-set agent_skills.<slug> '["skills/alpha","skills/beta"]' ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 A single skill may be written as one bare string or a one-element array —
@@ -307,7 +303,7 @@ output under any circumstance.**
 Search Integrations
 | Field              | Value             |
 |--------------------|-------------------|
-| brave_search       | ****<last-4>      |  (or "(unset)")
+| brave_search       | ****<last-4>      |  (or "(unset)"; "true"/"false" for a switch)
 | firecrawl          | ****<last-4>      |
 | exa_search         | ****<last-4>      |
 | search_gitignored  | true | false      |

@@ -493,7 +493,7 @@ node gsd-tools.cjs config-set review.models.claude   ""   # クリア — セッ
 
 ## シークレット処理
 
-`/gsd-settings` で設定された API キー（`brave_search`、`firecrawl`、`exa_search`）は `.planning/config.json` に平文で書き込まれますが、`config-set` / `config-get` のすべての出力、確認テーブル、インタラクティブプロンプトでは（`****<last-4>` として）マスクされます。マスキングの実装は `gsd-core/bin/lib/secrets.cjs` を参照してください。`config.json` ファイル自体がセキュリティ境界です — ファイルシステムのパーミッションで保護し、git には含めないようにしてください（`.planning/` はデフォルトで gitignore されます）。
+検索 API キー（`brave_search`、`firecrawl`、`exa_search`、`tavily_search`、`ref_search`、`perplexity`、`jina`、`serply_search`、`keenable_search`）は `config-set` で設定します。`/gsd-config --integrations` が尋ねるのは `brave_search`、`firecrawl`、`exa_search` です。これらは `.planning/config.json` に平文で書き込まれますが、`config-set` / `config-get` のすべての出力、確認テーブル、インタラクティブプロンプトでは（`****<last-4>` として）マスクされます。マスキングの実装は `gsd-core/bin/lib/secrets.cjs` を参照してください。`config.json` ファイル自体がセキュリティ境界です — ファイルシステムのパーミッションで保護し、git には含めないようにしてください（`.planning/` はデフォルトで gitignore されます）。
 
 ---
 
