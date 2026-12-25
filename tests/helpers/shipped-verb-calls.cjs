@@ -86,8 +86,15 @@ function closing(text, open, left, right) {
  * any other `${X<operator>…}` is a value.
  */
 function commandLines(source) {
-  // A `<placeholder>` would tokenize as a redirection.
-  const text = source.replace(/<[A-Za-z][A-Za-z0-9 _./|-]*>/g, NEUTRAL);
+  const text = source
+    // `<identifier flags…>` stands for flags named elsewhere, not for a word.
+    .replace(/<[^<>]*\bflags\b[^<>]*>/g, '')
+    // A `<placeholder>` would tokenize as a redirection.
+    .replace(/<[A-Za-z][A-Za-z0-9 _./|,:@…-]*>/g, NEUTRAL)
+    // In a usage form `|` is a choice, not a pipe: one of the values of `--type a|b`
+    // stands for them, and both flags of `(--a | --b)` are checked.
+    .replace(/(--[a-z][\w-]*[ =][\w.-]+)(?:\|[\w.-]+)+/g, '$1')
+    .replace(/(?<!\$)([[(])(\s*-[^[\]()$]*)([\])])/g, (_, open, body, close) => open + body.replace(/\|/g, ' ') + close);
   let line = '';
   const inner = [];
   for (let i = 0; i < text.length; i++) {
@@ -123,7 +130,7 @@ function commandLines(source) {
 function word(line, token) {
   const quoted = /["']/.test(line.slice(token.start, token.end));
   // Synopsis markup: `[--flag <v>]` is an optional flag, `...` repeats, `|` separates alternatives.
-  const value = quoted ? token.value : token.value.replace(/^\[+|\]+$/g, '').replace(/\.\.\.$|…$/g, '');
+  const value = quoted ? token.value : token.value.replace(/^[[(]+|[\])]+$/g, '').replace(/\.\.\.$|…$/g, '');
   return { quoted, value: value === '\u2026' ? '' : value };
 }
 
@@ -141,6 +148,8 @@ function argvAfter(line, tokens, at) {
     if (token.op) break;
     if (token.redir) continue;
     const { quoted, value } = word(line, token);
+    // In a diagram, what follows an arrow says what the call gives back.
+    if (value === '→') break;
     if (bundleName(line, token) !== null) continue;
     if (value !== '' || quoted) argv.push(neutral(value));
   }
@@ -209,8 +218,9 @@ function callsInLine(line) {
   tokens.forEach((token, at) => {
     if (token.op || token.redir || !BINARY_RE.test(bareCommandName(token))) return;
     const argv = routerArgv(argvAfter(line, tokens, at));
-    // `init *` in prose names a family of calls, not a call.
-    if (argv.length === 0 || !FAMILIES.has(argv[0]) || argv[1] === '*') return;
+    if (argv.length === 0 || !FAMILIES.has(argv[0])) return;
+    // In prose, `init`, `init *`, `init <workflow>` and `state update/patch` name a family, not a call.
+    if (!argv[0].startsWith('audit-') && !/^(?:--)?[a-z][a-z-]*$/.test(argv[1] ?? '')) return;
     found.push({ argv, source: line.trim() });
   });
   return found;

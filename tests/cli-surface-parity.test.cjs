@@ -668,10 +668,10 @@ describe('#6088 --json on the verbs of the families', () => {
 // ─── every shipped call of the #6088 families parses ───────────────────────
 
 /**
- * A scan that finds fewer calls than this has gone blind. It sits below the 916 found when it was
+ * A scan that finds fewer calls than this has gone blind. It sits below the 836 found when it was
  * set (shipped files and docs), so that removing a documented call or two does not turn the test red.
  */
-const SHIPPED_CALL_FLOOR = 850;
+const SHIPPED_CALL_FLOOR = 780;
 // `file variable` pairs whose flags the scan cannot know: a flag bundle the document never
 // assigns a literal value. A new pair fails the test, so its flags get checked by hand.
 const UNRESOLVED_BUNDLES = [];
@@ -758,6 +758,22 @@ describe('#6088 the shipped-call scan', () => {
       put('docs/CHANGELOG.md', 'state sync');
       const calls = shippedVerbCalls(root).calls.map((c) => c.argv.join(' ')).sort();
       assert.deepEqual(calls, ['roadmap analyze --json', 'roadmap validate --json']);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test('a usage form passes both of two bracketed flags, and every flag after a choice of values', () => {
+    const lines = ['gsd-tools milestone complete <v> (--confirm | --dry-run) [--force]', 'gsd-tools phases list --type a|b [--phase <N>]', 'gsd-tools phases list [--type a|b] [--include-archived]'];
+    const root = createTempProject();
+    try {
+      fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'docs', 'a.md'), ['```bash', ...lines, '```', ''].join('\n'));
+      assert.deepEqual(shippedVerbCalls(root).calls.map((c) => c.argv.join(' ')), [
+        'milestone complete 3 --confirm --dry-run --force',
+        'phases list --type a --phase 3',
+        'phases list --type a --include-archived',
+      ]);
     } finally {
       cleanup(root);
     }

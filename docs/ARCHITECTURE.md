@@ -359,7 +359,7 @@ Orchestrator (workflow .md)
     │
     ├── Collect result
     │
-    └── Update state: gsd-tools.cjs state update / state patch / state advance-plan
+    └── Update state: gsd-tools.cjs state update/patch/advance-plan
 ```
 
 ### Primary Agent Spawn Categories
