@@ -1361,12 +1361,12 @@ function phaseStatusHeader(text: string): number {
  * fenced examples; the writers edit `text` from `from` to `to`, the reader takes the table at `header` (-1: none).
  * - No example names a phase table column: the slice is treated as one without a fence. The writers start at the
  *   Plans header, else at the start of the slice; the reader takes the Plans table, else `status` of phaseTableStarts.
- * - Else the first header line outside HTML comments names the table: of the first shape (a Plans column), else of
- *   phaseStatusHeader. A header line counts by its cells alone. Only inside comments: `readOnly`.
- *   Also `readOnly`: hiding only the lines both judgements of comments hide chooses another header. None outside the
- *   examples at all: null. A header that stands in a closed code fence
- *   (`hiddenLineStarts`) or has no delimiter row is `readOnly`: nothing is written and the record is unknown. Else the table is written to its
- *   last row. `around` says what surrounds it: for the first shape `text` from its header on, as without an example;
+ * - Else the first header line outside examples and HTML comments names the table: of the first shape (a Plans
+ *   column), else of phaseStatusHeader, by its cells alone. `readOnly` (nothing is written, the record is unknown):
+ *   the file read as written (`hiddenLineStarts` of `slice`, which hides comments and closed code fences) chooses
+ *   another header, the header has no delimiter row, or every header outside the examples stands in a comment. null:
+ *   no header line outside the examples. Else the table is written to its last row.
+ *   `around` says what surrounds it: for the first shape `text` from its header on, as without an example;
  *   for the other the whole `text`.
  */
 function phaseTableFor(slice: string): { text: string; restore: (edited: string) => string; header: number; from: number; to: number; around?: string; readOnly?: boolean } | null {
@@ -1377,7 +1377,7 @@ function phaseTableFor(slice: string): { text: string; restore: (edited: string)
   }
   // The view has no fence left, so the lines hidden in it are those of HTML comments.
   const view = blankFencedCode(slice);
-  // Comments are judged twice, on the view and on `slice` as written (same offsets).
+  // Hidden lines are judged twice, on the view and on `slice` as written (same offsets).
   const inView = hiddenLineStarts(view);
   const asWritten = hiddenLineStarts(slice);
   const without = (hides: (at: number) => boolean): string => view.replace(/[^\n]+/g, (line: string, at: number) => (hides(at) ? line.replace(/[^\r]/g, ' ') : line));
@@ -1392,10 +1392,8 @@ function phaseTableFor(slice: string): { text: string; restore: (edited: string)
     const at = headers(withoutExamples(slice, view).shown).from;
     return at === -1 ? null : { text, restore, header: at, from: at, to: at, readOnly: true };
   }
-  // Hiding only what both judgements hide must choose the same header, else which table is meant is not certain.
-  const unsure = headers(withoutExamples(slice, without((at) => inView.has(at) && asWritten.has(at))).shown).from !== from;
-  const fenced = hiddenLineStarts(text).has(from);
-  const readOnly = unsure || fenced || !hasDelimiterRow(shown, from);
+  // The file read as written (same offsets) must choose the same header; it hides closed code blocks too.
+  const readOnly = headers(withoutExamples(slice, without((at) => asWritten.has(at))).shown).from !== from || !hasDelimiterRow(shown, from);
   const around = readOnly ? undefined : plans !== -1 ? text.slice(from) : text;
   return { text, restore, header: from, from, to: tableEnd(shown, from), around, readOnly };
 }
