@@ -5074,3 +5074,134 @@ describe('#7064 — the fixer copies each finding title, and the ledger reconcil
     assert.deepStrictEqual(byId(second.ledger), { 'WR-04': 'open' });
   });
 });
+
+// #7394: the generated part of the ledger is the frontmatter, the title, the table and the legend.
+// Every other text a person added stays where it is, and nothing after the legend is read.
+describe('#7394 — the ledger refresh keeps the text a person added', () => {
+  const review = (...ids) => ['---', 'phase: 01', 'status: issues_found', '---', '']
+    .concat(ids.map((id) => '### ' + id + ': finding ' + id + '\n')).join('\n');
+  const ONE = review('CR-01');
+  const TWO = review('CR-01', 'WR-01');
+  const HEADER = '| Finding | Severity | Disposition | Source |';
+  const fresh = (reviewText = ONE) => runShippedDisposition({ reviewText }).ledger;
+  const run = (priorText, reviewText = ONE) => runShippedDisposition({ reviewText, priorText });
+  const count = (text, part) => text.split(part).length - 1;
+  const unstamped = (text) => text.replace(/^recorded: .*$/m, 'recorded:');
+  const rowOf = (ledger, id) => ledgerRows(ledger).find((r) => r.id === id);
+  const QUOTED = '| CR-01 | critical | deferred | quoted in a note |';
+  const NOTE = '\n## Operator notes\n\nWe agreed to defer this.\n';
+
+  test('a section after the legend survives a new finding byte for byte', () => {
+    const out = run(fresh() + NOTE, TWO);
+    assert.ok(out.ledger.endsWith(NOTE), out.ledger);
+    assert.ok(rowOf(out.ledger, 'WR-01'), 'the new finding has its row');
+  });
+
+  test('a section after the legend leaves a run with the same findings without a write', () => {
+    const prior = fresh() + NOTE;
+    const out = run(prior);
+    assert.ok(out.wroteNothing, out.stdout);
+    assert.strictEqual(out.ledger, prior);
+  });
+
+  test('two runs with changes keep one title, one table and one legend', () => {
+    const second = run(fresh() + NOTE, TWO).ledger;
+    const third = run(second, review('CR-01', 'WR-01', 'IN-01')).ledger;
+    for (const part of ['# Phase 01: Code Review Disposition', HEADER, 'Dispositions: `open`', 'Re-running the gate keeps', '## Operator notes']) {
+      assert.strictEqual(count(third, part), 1, part);
+    }
+  });
+
+  test('a hand-set disposition and Source cell beside a note are kept', () => {
+    const prior = fresh().replace('| open | - |', '| deferred | see ADR-9 |') + NOTE;
+    const out = run(prior, TWO);
+    assert.strictEqual(rowOf(out.ledger, 'CR-01').disposition, 'deferred');
+    assert.strictEqual(rowOf(out.ledger, 'CR-01').source, 'see ADR-9');
+  });
+
+  test('a row or frontmatter lines quoted in a note are not ledger data', () => {
+    const quoted = [QUOTED, 'findings:', '  - id: CR-01', '    severity: info', '    title: "another finding"', ''].join('\n');
+    for (const note of ['\n' + quoted, '\n```\n' + quoted + '```\n']) {
+      const out = run(fresh() + note, TWO);
+      assert.match(out.ledger, /^\| CR-01 \| critical \| open \| - \|$/m, note);
+      assert.match(out.ledger, /^open: 2$/m);
+      assert.ok(out.ledger.endsWith(note), 'the note is unchanged');
+    }
+  });
+
+  test('text before the title, between title and table and between table and legend stays in place', () => {
+    const prior = fresh()
+      .replace('\n# Phase', '\nbefore the title\n\n# Phase')
+      .replace('\n' + HEADER, '\nbetween title and table\n\n' + HEADER)
+      .replace('\nDispositions:', '\nbetween table and legend\n\nDispositions:');
+    const same = run(prior);
+    assert.ok(same.wroteNothing, same.stdout);
+    const out = run(prior, TWO);
+    assert.ok(out.ledger.includes('---\n\nbefore the title\n\n# Phase 01'), out.ledger);
+    assert.ok(out.ledger.includes('Disposition\n\nbetween title and table\n\n' + HEADER), out.ledger);
+    assert.ok(out.ledger.includes('| open | - |\n\nbetween table and legend\n\nDispositions:'), out.ledger);
+    assert.ok(run(out.ledger, TWO).wroteNothing, 'the second run rewrites nothing');
+  });
+
+  test('text above the frontmatter stays there and the frontmatter is not repeated', () => {
+    const out = run('kept on top\n\n' + fresh(), TWO);
+    assert.ok(out.ledger.startsWith('kept on top\n\n---\nphase: 01\n'), out.ledger);
+    assert.strictEqual(count(out.ledger, '\nfindings:\n'), 1);
+    assert.ok(run(out.ledger, TWO).wroteNothing);
+  });
+
+  test('a separate table and a fenced example between table and legend are not read as rows', () => {
+    const extra = '| Name | Note |\n|---|---|\n' + QUOTED + '\n\n```\n' + QUOTED + '\n```';
+    const out = run(fresh().replace('\nDispositions:', '\n' + extra + '\n\nDispositions:'), TWO);
+    assert.ok(out.ledger.includes('\n\n' + extra + '\n\nDispositions:'), out.ledger);
+    assert.match(out.ledger, /^\| CR-01 \| critical \| open \| - \|$/m);
+    assert.match(out.ledger, /^open: 2$/m);
+  });
+
+  test('a row after a blank line is read, and a malformed row is kept in the table', () => {
+    const prior = fresh().replace('\nDispositions:', '\n| WR-09 | warning | deferred | later |\n| not a finding |\n\nDispositions:');
+    const out = run(prior);
+    assert.strictEqual(rowOf(out.ledger, 'WR-09').disposition, 'deferred');
+    assert.ok(out.ledger.includes('later (not in the current review) |\n| not a finding |\n\nDispositions:'), out.ledger);
+  });
+
+  test('a ledger without a legend loses no text', () => {
+    const base = fresh();
+    const prior = base.slice(0, base.indexOf('Dispositions:')) + 'hand text\n';
+    const out = run(prior, TWO);
+    assert.ok(out.ledger.includes('\nhand text\n\nDispositions:'), out.ledger);
+    assert.strictEqual(count(out.ledger, 'Dispositions: `open`'), 1);
+    assert.ok(run(out.ledger, TWO).wroteNothing);
+  });
+
+  test('a ledger without its last legend line gets it back and keeps the text after it', () => {
+    const base = fresh();
+    const out = run(base.slice(0, base.indexOf('Re-running the gate')) + NOTE);
+    assert.strictEqual(count(out.ledger, 'Re-running the gate keeps'), 1);
+    assert.ok(out.ledger.endsWith(NOTE), out.ledger);
+  });
+
+  test('a CRLF ledger stays CRLF, and a note keeps its bytes', () => {
+    const note = '\r\nnote without a final newline, with trailing spaces   ';
+    const prior = fresh().replace(/\n/g, '\r\n') + note;
+    const same = run(prior);
+    assert.ok(same.wroteNothing, same.stdout);
+    assert.strictEqual(same.ledger, prior);
+    const out = run(prior, TWO);
+    assert.ok(out.ledger.endsWith(note), JSON.stringify(out.ledger.slice(-80)));
+    assert.doesNotMatch(out.ledger, /(^|[^\r])\n/, 'no line ends in a bare LF');
+  });
+
+  test('the legend quoted inside a note is not taken for the generated one', () => {
+    const base = fresh();
+    const note = '\n' + base.slice(base.indexOf('Dispositions:')) + QUOTED + '\n';
+    const out = run(base + note, TWO);
+    assert.ok(out.ledger.endsWith(note), out.ledger);
+    assert.match(out.ledger, /^\| CR-01 \| critical \| open \| - \|$/m);
+  });
+
+  test('a ledger without notes is rendered as a first run renders it', () => {
+    const out = run(fresh(), TWO);
+    assert.strictEqual(unstamped(out.ledger), unstamped(fresh(TWO)));
+  });
+});

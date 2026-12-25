@@ -580,6 +580,30 @@ describe('#6699 review pass history', () => {
       assert.deepEqual(runLedger().rows.map((r) => r[0]), ['WR-09']);
     });
 
+    // #7394: the shipped script and review-history must agree on which lines of a ledger are ledger data.
+    const LEGEND = 'Dispositions: `open` (recorded, not yet triaged).';
+    const BASE = ledgerText([{ id: 'WR-01', sev: 'warning', d: 'open', title: 'one' }]) + '\n';
+    const LATER = '| WR-02 | warning | open | - |';
+    const EXTRA = '| WR-50 | warning | open | - |';
+    const PARITY = {
+      'a row after the legend': `${BASE}${LATER}\n${LEGEND}\n\n${EXTRA}\nfindings:\n  - id: WR-51\n`,
+      'a fenced row before the legend': `${BASE}${LATER}\n\n\`\`\`\n${EXTRA}\n\`\`\`\n\n${LEGEND}\n`,
+      'a separate table before the legend': `${BASE}${LATER}\n\n| Name | Note |\n|---|---|\n${EXTRA}\n\n${LEGEND}\n`,
+      'no legend': `${BASE}text\n\n${LATER}\n`,
+      'CRLF with a note': `${BASE}${LATER}\n\n${LEGEND}\n\n${EXTRA}\n`.replace(/\n/g, '\r\n'),
+    };
+    for (const [name, ledger] of Object.entries(PARITY)) {
+      test(`the script and review-history read the same ledger lines: ${name}`, () => {
+        put('07-REVIEW.md', reviewText([finding('IN-09', 'current')]));
+        put('07-REVIEW-DISPOSITION.md', ledger);
+        assert.deepEqual(open().findings.map((f) => f.id), ['WR-01', 'WR-02']);
+        assert.equal(seed().WR, 2);
+        runLedger();
+        const generated = fs.readFileSync(path.join(phaseDir, '07-REVIEW-DISPOSITION.md'), 'utf8').split(/^open: /m)[0];
+        assert.deepEqual([...generated.matchAll(/^ {2}- id: (\S+)/gm)].map((m) => m[1]), ['IN-09', 'WR-01', 'WR-02']);
+      });
+    }
+
     test('the --auto backup cleanup glob the workflow ships (<stem>.iter[0-9]*.md) matches no archive and not the carried file', () => {
       const shipped = FIX_FLOW.match(/for _f in "\$\{REVIEW_PATH%\.md\}"(\.iter\[0-9\]\*\.md) /);
       assert.ok(shipped, 'cleanup_iteration_backups must still glob only .iter<digits>.md');

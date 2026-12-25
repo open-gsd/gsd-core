@@ -422,4 +422,34 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
       }
     }), RUNS);
   });
+
+  // #7394: whatever a person writes after the legend is theirs. The fragments are the ledger's own
+  // grammar (rows, fences, legend and frontmatter lines), so the tail is the input most likely to be
+  // read back as ledger data or rewritten.
+  const TAIL = fc.array(fc.constantFrom(
+    'a', ' ', '\t', '\n', '\r\n', '|', '#', 'é', '## Operator notes', '---', 'findings:',
+    '  - id: CR-01', '    severity: info', 'titles: json', 'recorded: x', '```', '~~~',
+    '| CR-01 | critical | deferred | quoted |', '| Finding | Severity | Disposition | Source |',
+    '|---|---|', 'Dispositions: `open`', 'Set `deferred` by hand', 'Re-running the gate keeps'
+  ), { maxLength: 30 }).map((a) => a.join(''));
+
+  test('any text after the legend survives any change of findings, byte for byte', () => {
+    fc.assert(fc.property(FINDINGS, TAIL, (findings, tail) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-prop-'));
+      try {
+        fs.writeFileSync(path.join(dir, '01-REVIEW.md'), reviewFor(findings));
+        const first = runOnce(dir, '01');
+        fs.writeFileSync(path.join(dir, '01-REVIEW-DISPOSITION.md'), first.ledger + tail);
+        const same = runOnce(dir, '01');
+        assert.ok(same.unchanged, 'the same findings leave the file alone');
+        assert.strictEqual(same.ledger, first.ledger + tail);
+        fs.writeFileSync(path.join(dir, '01-REVIEW.md'), reviewFor([...findings, { id: 'CR-100', title: 'new' }]));
+        const changed = runOnce(dir, '01');
+        assert.ok(changed.ledger.endsWith(tail), 'the text survives a new finding');
+        assert.match(changed.ledger, new RegExp('^total: ' + (findings.length + 1) + '$', 'm'), 'nothing in the text became a row');
+      } finally {
+        cleanup(dir);
+      }
+    }), RUNS);
+  });
 });
