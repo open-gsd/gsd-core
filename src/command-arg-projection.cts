@@ -16,7 +16,7 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 const { ERROR_REASON, formatDiagnosticToken } = io;
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6088: phase-id.cjs is an export= CommonJS module
 import phaseId = require('./phase-id.cjs');
 const { bracketQualifiedKey, comparePhaseNum, stripProjectCodePrefix } = phaseId;
 
