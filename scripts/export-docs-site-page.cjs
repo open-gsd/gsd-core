@@ -656,6 +656,8 @@ function writeBody(source, page) {
   return writer.stringify(tree).replace(/\n+$/, '');
 }
 
+const MDX_TAG = /<\/?MDX/;
+
 /**
  * One docs page as a site page. Pure: links go to `resolveLink`, which returns
  * the address to write, or null to keep only the link's text. `prove: false`
@@ -685,8 +687,17 @@ function convertPage(input, { docPath, resolveLink = (link) => link.target, desc
 
   const head = [`title: ${JSON.stringify(page.title ?? '')}`];
   if (description) head.push(`description: ${JSON.stringify(description)}`);
+  const content = `---\n${head.join('\n')}\n---\n\n${marker}\n${body ? `\n${body}\n` : ''}`;
+  // The site rewrites a page that holds this tag in a second way, which the proof above does not cover.
+  if (prove && MDX_TAG.test(content)) {
+    const before = source.slice(0, Math.max(0, source.search(MDX_TAG)));
+    // A comment is not written, so a match in one is not the place: better no line than a wrong one.
+    const inComment = before.lastIndexOf('<!--') > before.lastIndexOf('-->');
+    const line = MDX_TAG.test(source) && !inComment ? { line: before.split('\n').length } : {};
+    page.violations.push({ reason: REASON.UNSAFE_OUTPUT, target: 'an MDX tag, for which the site has a second rewrite', ...line });
+  }
   return {
-    content: `---\n${head.join('\n')}\n---\n\n${marker}\n${body ? `\n${body}\n` : ''}`,
+    content,
     title: page.title ?? '',
     titleId: page.titleId,
     anchors: [...page.anchors],
