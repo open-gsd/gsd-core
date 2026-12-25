@@ -1160,17 +1160,21 @@ function stateUnreadLines(
     const marked = lines.map((line, i) => (i === at
       ? stateReplaceField(`\n${line}`, field, STATE_OWNER_MARK)?.slice(1) ?? line : line)).join('\n');
     if (Object.values(readSyncBodyFields(marked)).some((value) => value?.includes(STATE_OWNER_MARK))) continue;
-    const gives = (text: string): boolean => {
+    const gives = (text: string, of: ReadonlyArray<StateLineKey>): boolean => {
       const read = readSyncBodyFields(text);
-      return keys.some(([, sources]) => sources.some((source) => Boolean(source(read, ctx))));
+      return of.some(([, sources]) => sources.some((source) => Boolean(source(read, ctx))));
     };
-    if (gives(without)) {
+    if (gives(without, keys)) {
       const position = stateTransitionMod.sliceCurrentPositionSection(without);
-      if (position === null || position === stateTransitionMod.sliceCurrentPositionSection(body) || gives(position)) {
+      // Whether the written line stands in Current Position.
+      const apart = position !== null && position !== stateTransitionMod.sliceCurrentPositionSection(body);
+      // Only the field's own key, the first, refuses; a second key is what the sync makes of the file.
+      const own = gives(without, keys.slice(0, 1));
+      if (own && (!apart || gives(position, keys.slice(0, 1)))) {
         shadowed.push(field);
         continue;
       }
-      positionOnly = true;
+      positionOnly ||= apart && (own || !gives(position, keys));
     }
     written.add(at);
     set.set(field, keys.map(([key]) => key));

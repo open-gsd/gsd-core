@@ -29618,6 +29618,40 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     }
   }
 
+  // Only the field's own key refuses: a line for its second key leaves the write
+  // to go on, and that key is what the sync makes of the file.
+  const described = () => {
+    const base = BODY7459.filter((l) => !l.startsWith('Last activity:'));
+    return place(base, '**Last Activity**: 2026-01-01 — did a thing', 'Last Activity Description: kept');
+  };
+  for (const [value, line] of [['2026-02-02 — new', '2026-02-02 — new'], ['2026-02-02', '2026-02-02 — did a thing']]) {
+    for (const args of [['update', 'Last Activity', value], ['patch', '--Last Activity', value]]) {
+      test(`#7459 row 9d: ${args[0]} of \`${value}\` beside a \`Last Activity Description:\` line -> written, exit 0`, (t) => {
+        const state = settled7459(described());
+        const { after } = run7459(t, args, { state });
+        assert.strictEqual(bodyOf(after), bodyOf(state).replace('2026-01-01 — did a thing\n', () => `${line}\n`));
+        assert.deepStrictEqual({ ...fmOf7459(after) }, { ...fmOf7459(state), last_activity: '2026-02-02' });
+      });
+    }
+  }
+  for (const [name, field, body] of [
+    ['a `Last activity:` line beside the description', 'Last Activity',
+      () => place(described(), 'Last activity: 2025-01-01 — old')],
+    ['a second spelling of the description itself', 'Last Activity Description',
+      () => place(described(), '**Last Activity Description**: x')],
+  ]) {
+    for (const args of [['update', field, '2026-02-02'], ['patch', `--${field}`, '2026-02-02']]) {
+      test(`#7459 row 9d: ${args[0]} with ${name} in Current Position -> exit 1, nothing written`, (t) => {
+        const state = settled7459(body());
+        const project = project7459(t, { state });
+        const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+        assert.strictEqual(exitCode, 1, stderr);
+        assert.ok(stderr.includes(`did not land: "${field}"`), stderr);
+        assert.strictEqual(project.read(), state);
+      });
+    }
+  }
+
   const ARCHIVE = ['## Archive', '', '**Current Phase**: 9', '**Current Plan**: 7', '**Total Plans in Phase**: 8', ''];
   const body = [...BODY7459, '', '## Decisions', '', 'None yet.', ''];
   for (const command of [['state', 'sync'], ['state', 'json'], ['state', 'validate'], ['state', 'advance-plan'],
