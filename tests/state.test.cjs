@@ -29529,6 +29529,15 @@ describe('#7459 row 9: the line a field is written to', () => {
       assert.match(stderr, /did not land: "Status"/);
       assert.strictEqual(project.read(), before);
     });
+
+    test(`#7459 row 9d: ${args[0]} on a \`**Status**:\` decision entry, the position line plain -> exit 1, nothing written`, (t) => {
+      const before = settled7459([...BODY7459, '', '## Decisions', '', '**Status**: a decision']);
+      const project = project7459(t, { state: before });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Status"/);
+      assert.strictEqual(project.read(), before);
+    });
   }
 });
 

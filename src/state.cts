@@ -1071,11 +1071,27 @@ function isProgressField(field: string): boolean {
 }
 
 /**
+ * What a line of `field` is judged in: `## Current Position` where the line the
+ * writer takes stands there, so a line of that name under another heading (an
+ * archive) is no second spelling of it; else the whole body. A session field
+ * has its own scope.
+ */
+function stateJudgedBody(body: string, field: string): string {
+  const position = stateTransitionMod.isSessionScopedBodyField(field)
+    ? null : stateTransitionMod.sliceCurrentPositionSection(body);
+  if (position === null) return body;
+  const probed = stateReplaceField(maskFences(body).masked, field, '0%');
+  return probed !== null && stateTransitionMod.sliceCurrentPositionSection(probed) !== stateTransitionMod.sliceCurrentPositionSection(maskFences(body).masked)
+    ? position : body;
+}
+
+/**
  * Whether the reader and the writer take the same line for `field`. They do not
  * where `**Field**:` stands beside a form the reader reads first.
  */
 function stateReaderTakesWriterLine(body: string, field: string): boolean {
-  const probed = stateReplaceField(maskFences(body).masked, field, '0%');
+  const judged = stateJudgedBody(body, field);
+  const probed = stateReplaceField(maskFences(judged).masked, field, '0%');
   return probed === null || stateExtractField(maskClosedFences(probed), field) === '0%';
 }
 
@@ -6174,7 +6190,9 @@ function readAssertedTarget(
     const line = writerLine();
     if (line !== null) return line;
   }
-  const read = readStateTarget(fm, body, a.field, isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS, sessionScope);
+  const read = isSectionAssertion(a)
+    ? readStateTarget(fm, body, a.field, new Set([a.field]), sessionScope)
+    : readStateTarget(fm, sessionScope ? stateJudgedBody(body, a.field) : body, a.field, NO_SECTION_TARGETS, sessionScope);
   // #7459: the reader reads no empty line. Where no frontmatter key is derived
   // from the field, the writer's own line decides.
   return read === null && sessionScope && frontmatterKeyForBodyField(a.field) === null ? writerLine() : read;
