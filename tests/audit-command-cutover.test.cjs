@@ -1634,6 +1634,8 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+  const { extractFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
+  const fc = require('./helpers/fast-check-setup.cjs');
 
   function readJson(result) {
     assert.ok(result.success, `command must succeed. stdout: ${result.output}\nstderr: ${result.error}`);
@@ -2517,26 +2519,15 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
       assert.equal(result.success, false, 'missing --phase/--file must be refused');
     });
 
-    // ── mixed-frame fix (security review, #3078-CR follow-up): the writer's
-    // snapshot value and the scanners' recomputed value must share ONE
-    // frame (both normalized) even though the writer's SPLICE stays raw. A
-    // lone-CR artifact discriminates this: normalizing shifts every byte
-    // offset, so if the splice used normalized text it would corrupt the
-    // file, and if the snapshot used raw text it would never match the
-    // scanner's normalized recomputation — acknowledge would silently never
-    // suppress. An LF control proves the round trip isn't accidentally
-    // broken for the common case while fixing the CR case. ──────────────
+    // ── #7418: reader, snapshot and splice share the normalized frontmatter
+    // frame; only the frontmatter block is rewritten and the original body
+    // bytes are appended unchanged. A lone-CR artifact exercises the shared
+    // read/splice path; an LF control proves the common path is not broken. ──
 
-    test('mixed-frame fix: context_questions acknowledge on a lone-CR artifact actually suppresses the item', () => {
-      // A lone-CR CONTEXT.md is the clean discriminator: `deriveOpenQuestions`
-      // splits the `## Open Questions` body on `\n` — raw lone-CR content has
-      // NO `\n` at all, so pre-fix the writer's raw-content digest is
-      // computed over a ZERO-question set (sha256 of ''), which can never
-      // equal what the scanner (reading normalized content) recomputes — the
-      // acknowledge is a silent no-op. This file carries no frontmatter
-      // fence, so it is not entangled with the separate, pre-existing
-      // splice-vs-lone-CR-fence limitation a UAT/VERIFICATION file with an
-      // EXISTING lone-CR frontmatter block would hit.
+    test('#7418: context_questions acknowledge on a lone-CR artifact actually suppresses the item', () => {
+      // A lone-CR CONTEXT.md discriminates the shared normalized read:
+      // raw lone-CR content has no `\n`, so a raw-content digest would hash a
+      // zero-question set and never match the scanner's normalized value.
       const phaseDir = planningPath('phases', '01-alpha');
       fs.mkdirSync(phaseDir, { recursive: true });
       const filePath = path.join(phaseDir, '01-CONTEXT.md');
@@ -2563,7 +2554,7 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
       );
     });
 
-    test('mixed-frame fix control: context_questions acknowledge on an LF artifact still suppresses the item (round trip not broken by the CR fix)', () => {
+    test('#7418 control: context_questions acknowledge on an LF artifact still suppresses the item (round trip not broken by the CR fix)', () => {
       const phaseDir = planningPath('phases', '02-beta');
       fs.mkdirSync(phaseDir, { recursive: true });
       const filePath = path.join(phaseDir, '02-CONTEXT.md');
@@ -2586,7 +2577,211 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
       assert.ok(!fs.readFileSync(filePath, 'utf-8').includes('\r'), 'LF file stays LF — the fix must not introduce CR bytes on the common path');
     });
 
-    test('mixed-frame fix compatibility: a HAND-AUTHORED pre-existing LF acknowledgment marker (never touched by this change\'s writer) is still recognised', () => {
+    const ACK7418_CASES = [
+      {
+        category: 'verification_gaps',
+        rel: 'phases/01-alpha/01-VERIFICATION.md',
+        fmLines: ['phase: 01-alpha', 'status: gaps_found'],
+        bodyLines: ['# Verification Report', 'Body line'],
+        ack: ['--category', 'verification_gaps', '--phase', '01', '--file', '01-VERIFICATION.md'],
+        expectedStatus: 'gaps_found',
+        snapshotKey: 'status',
+        assertOutput: (out) => assert.equal(out.status, 'gaps_found'),
+        mutate: (written) => written.replace(/^status: gaps_found$/m, 'status: human_needed'),
+      },
+      {
+        category: 'uat_gaps',
+        rel: 'phases/01-alpha/01-UAT.md',
+        fmLines: ['phase: 01-alpha', 'status: gaps_found'],
+        bodyLines: ['# UAT Report', '## Scenarios', '1. result: pending'],
+        ack: ['--category', 'uat_gaps', '--phase', '01', '--file', '01-UAT.md'],
+        expectedStatus: 'gaps_found',
+        snapshotKey: 'gap_snapshot',
+        assertOutput: (out) => assert.equal(out.gap_snapshot, 'gaps_found::scenarios=1'),
+        mutate: (written, eol) => written.replace('1. result: pending', '1. result: pending' + eol + '2. result: pending'),
+      },
+      {
+        category: 'context_questions',
+        rel: 'phases/01-alpha/01-CONTEXT.md',
+        fmLines: ['phase: 01-alpha', 'status: open'],
+        bodyLines: ['# Context', '## Open Questions', '- Which backend?', '- What about auth?'],
+        ack: ['--category', 'context_questions', '--phase', '01', '--file', '01-CONTEXT.md'],
+        expectedStatus: 'open',
+        snapshotKey: 'questions_digest',
+        assertOutput: (out) => assert.match(out.questions_digest, /^[0-9a-f]{64}$/),
+        mutate: (written, eol) => written.replace('- What about auth?', '- What about auth?' + eol + '- New blocker?'),
+      },
+      {
+        category: 'debug_sessions',
+        rel: 'debug/investigate.md',
+        fmLines: ['phase: 01-alpha', 'status: investigating', 'updated: "2026-08-15"'],
+        bodyLines: ['# Debug Session', 'Current focus line'],
+        ack: ['--category', 'debug_sessions', '--slug', 'investigate'],
+        expectedStatus: 'investigating',
+        snapshotKey: 'status',
+        assertOutput: (out) => assert.equal(out.status, 'investigating'),
+        mutate: (written) => written.replace(/^status: investigating$/m, 'status: open'),
+      },
+      {
+        category: 'threads',
+        rel: 'threads/test-thread.md',
+        fmLines: ['phase: 01-alpha', 'status: open', 'title: Test thread'],
+        bodyLines: ['# Thread: Test thread', 'Body line'],
+        ack: ['--category', 'threads', '--slug', 'test-thread'],
+        expectedStatus: 'open',
+        snapshotKey: 'status',
+        assertOutput: (out) => assert.equal(out.status, 'open'),
+        mutate: (written) => written.replace(/^status: open$/m, 'status: in_progress'),
+      },
+      {
+        category: 'seeds',
+        rel: 'seeds/SEED-081-region.md',
+        fmLines: ['phase: 01-alpha', 'id: SEED-081', 'status: active', 'title: Seed title'],
+        bodyLines: ['# SEED-081: region becomes', 'Body line'],
+        ack: ['--category', 'seeds', '--seed-id', 'SEED-081'],
+        expectedStatus: 'active',
+        snapshotKey: 'status',
+        assertOutput: (out) => assert.equal(out.status, 'active'),
+        mutate: (written) => written.replace(/^status: active$/m, 'status: triggered'),
+      },
+      {
+        category: 'quick_tasks',
+        rel: 'quick/20260815-quick/20260815-quick-SUMMARY.md',
+        fmLines: ['phase: 01-alpha', 'status: incomplete'],
+        bodyLines: ['# Summary', 'Body line'],
+        ack: ['--category', 'quick_tasks', '--dir', '20260815-quick'],
+        expectedStatus: 'incomplete',
+        snapshotKey: 'status',
+        assertOutput: (out) => assert.equal(out.status, 'incomplete'),
+        mutate: (written) => written.replace(/^status: incomplete$/m, 'status: blocked'),
+      },
+      {
+        category: 'todos',
+        rel: 'todos/pending/t1.md',
+        fmLines: ['phase: 01-alpha', 'priority: low', 'area: misc'],
+        bodyLines: ['todo body'],
+        ack: ['--category', 'todos', '--filename', 't1.md'],
+        expectedStatus: undefined,
+        snapshotKey: null,
+        assertOutput: (out) => assert.equal(out.status, undefined),
+        mutate: null,
+      },
+    ];
+
+    function writeAck7418File(dir, spec, eol) {
+      const filePath = path.join(dir, '.planning', spec.rel);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      const body = eol + spec.bodyLines.join(eol) + eol;
+      const content = ['---', ...spec.fmLines, '---'].join(eol) + body;
+      fs.writeFileSync(filePath, content);
+      return { filePath, body };
+    }
+
+    for (const spec of ACK7418_CASES) {
+      test(`#7418: ${spec.category} acknowledge on a lone-CR file records the real status/snapshot, keeps one frontmatter block and preserves body bytes`, () => {
+        const cr = writeAck7418File(tmpDir, spec, '\r');
+        const before = audit(tmpDir);
+        assert.equal(before.counts[spec.category], 1, 'the lone-CR artifact is open before acknowledge');
+        const result = ack(tmpDir, [...spec.ack, '--milestone', 'v1.0', '--at', '2026-08-15']);
+        assert.ok(result.success, `${spec.category} acknowledge must succeed. stderr: ${result.error}`);
+
+        const out = readJson(result);
+        spec.assertOutput(out);
+        const written = fs.readFileSync(cr.filePath, 'utf-8');
+        assert.ok(written.endsWith(cr.body), `the body bytes must be unchanged; input=${JSON.stringify(cr.body)} output=${JSON.stringify(written)}`);
+
+        const normalized = written.replace(/\r\n?/g, '\n');
+        assert.equal(splitLines(normalized).filter((line) => line.trim() === '---').length, 2, `the file keeps exactly one frontmatter block; got ${JSON.stringify(written)}`);
+        const parsed = extractFrontmatter(normalized);
+        assert.equal(parsed.status, spec.expectedStatus, 'top-level status stays the artifact verdict (or stays absent for todos)');
+        assert.equal(parsed.phase, '01-alpha', 'top-level phase is preserved');
+        assert.ok(parsed.audit_acknowledged && typeof parsed.audit_acknowledged === 'object', 'the marker is in the parsed frontmatter');
+
+        const after = audit(tmpDir);
+        assert.equal(after.counts[spec.category], 0, 'the acknowledged item is no longer open');
+        assert.equal(after.acknowledged[spec.category], 1, 'and it is counted as acknowledged, not dropped');
+
+        // The snapshot must be identical to the LF control, so CR handling
+        // never changes what the marker records.
+        const lfDir = createTempProject('gsd-7418-lf-');
+        try {
+          writeAck7418File(lfDir, spec, '\n');
+          const lfResult = ack(lfDir, [...spec.ack, '--milestone', 'v1.0', '--at', '2026-08-15']);
+          assert.ok(lfResult.success, `${spec.category} LF control acknowledge must succeed. stderr: ${lfResult.error}`);
+          const crOut = JSON.parse(result.output);
+          const lfOut = JSON.parse(lfResult.output);
+          const pickSnapshot = (o) => (spec.snapshotKey ? o[spec.snapshotKey] : { acknowledged: o.acknowledged, category: o.category });
+          assert.deepEqual(pickSnapshot(crOut), pickSnapshot(lfOut), 'the recorded snapshot equals the LF control');
+        } finally {
+          cleanup(lfDir);
+        }
+
+        if (spec.mutate) {
+          fs.writeFileSync(cr.filePath, spec.mutate(written, '\r'));
+          const reopened = audit(tmpDir);
+          assert.equal(reopened.counts[spec.category], 1, 'the item reopens when its status/snapshot changes');
+          assert.equal(reopened.acknowledged[spec.category], 0, 'the stale marker no longer counts as acknowledged');
+        }
+      });
+    }
+
+    test('#7418: an LF report body with two lone CRs keeps both CR bytes (no new line breaks)', () => {
+      const phaseDir = planningPath('phases', '01-alpha');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      const filePath = path.join(phaseDir, '01-VERIFICATION.md');
+      const body = '\n# Report\n\nprogress 10%\rprogress 20%\rDone\n';
+      fs.writeFileSync(filePath, '---\nphase: 01-alpha\nstatus: gaps_found\n---' + body);
+
+      assert.equal(audit(tmpDir).counts.verification_gaps, 1);
+      const result = ack(tmpDir, ['--category', 'verification_gaps', '--phase', '01', '--file', '01-VERIFICATION.md', '--milestone', 'v1.0', '--at', '2026-08-15']);
+      assert.ok(result.success, `acknowledge must succeed. stderr: ${result.error}`);
+
+      const written = fs.readFileSync(filePath, 'utf-8');
+      assert.ok(written.endsWith(body), `the LF body's lone CR bytes must be unchanged; got ${JSON.stringify(written)}`);
+      assert.ok(written.includes('progress 10%\rprogress 20%\rDone'), 'both lone CRs stay inline in the body');
+      assert.equal(splitLines(written).filter((line) => line.trim() === '---').length, 2, 'one frontmatter block');
+      const parsed = extractFrontmatter(written);
+      assert.equal(parsed.status, 'gaps_found');
+      assert.equal(parsed.phase, '01-alpha');
+      const after = audit(tmpDir);
+      assert.equal(after.counts.verification_gaps, 0);
+      assert.equal(after.acknowledged.verification_gaps, 1);
+    });
+
+    test('#7418 property: any mix of LF, CRLF and lone-CR line endings keeps one frontmatter block and the same body bytes', () => {
+      const phaseDir = planningPath('phases', '01-alpha');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      const filePath = path.join(phaseDir, '01-VERIFICATION.md');
+      const eolArb = fc.constantFrom('\n', '\r\n', '\r');
+      const lineArb = fc.constantFrom('alpha', 'beta', 'gamma');
+      fc.assert(
+        fc.property(
+          fc.array(eolArb, { minLength: 6, maxLength: 14 }),
+          fc.array(lineArb, { minLength: 1, maxLength: 4 }),
+          (eols, bodyLines) => {
+            const [fmEol1, fmEol2, fmEol3, bodyLeadEol, ...bodyEols] = eols;
+            let body = bodyLeadEol;
+            for (let i = 0; i < bodyLines.length; i++) {
+              body += bodyLines[i];
+              body += i < bodyLines.length - 1 ? bodyEols[i % bodyEols.length] : bodyEols[bodyEols.length - 1];
+            }
+            const content = '---' + fmEol1 + 'phase: 01-alpha' + fmEol2 + 'status: gaps_found' + fmEol3 + '---' + body;
+            fs.writeFileSync(filePath, content);
+
+            const result = ack(tmpDir, ['--category', 'verification_gaps', '--phase', '01', '--file', '01-VERIFICATION.md', '--milestone', 'v1.0', '--at', '2026-08-15']);
+            assert.ok(result.success, `acknowledge must succeed. stderr: ${result.error}`);
+            const written = fs.readFileSync(filePath, 'utf-8');
+            assert.ok(written.endsWith(body), `body bytes changed; input=${JSON.stringify(body)} output=${JSON.stringify(written)}`);
+            const normalized = written.replace(/\r\n?/g, '\n');
+            assert.equal(splitLines(normalized).filter((line) => line.trim() === '---').length, 2, `exactly one frontmatter block; got ${JSON.stringify(written)}`);
+            assert.equal(extractFrontmatter(normalized).status, 'gaps_found');
+          },
+        ),
+        { numRuns: 25 },
+      );
+    });
+
+    test('#7418 compatibility: a HAND-AUTHORED pre-existing LF acknowledgment marker (never touched by this change\'s writer) is still recognised', () => {
       const phaseDir = planningPath('phases', '03-gamma');
       fs.mkdirSync(phaseDir, { recursive: true });
       const filePath = path.join(phaseDir, '03-UAT.md');
@@ -2603,7 +2798,7 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
       );
 
       const after = audit(tmpDir);
-      assert.equal(after.counts.uat_gaps, 0, 'a pre-existing LF acknowledgment marker must still suppress the item after the mixed-frame fix');
+      assert.equal(after.counts.uat_gaps, 0, 'a pre-existing LF acknowledgment marker must still suppress the item after the #7418 fix');
       assert.equal(after.acknowledged.uat_gaps, 1);
     });
   });
