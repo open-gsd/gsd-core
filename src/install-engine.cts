@@ -31,7 +31,6 @@ import installProfiles = require('./install-profiles.cjs');
 import installerMigrations = require('./installer-migrations.cjs');
 import retiredArtifactCleanup = require('./retired-artifact-cleanup.cjs');
 import { posixNormalize } from './shell-command-projection.cjs';
-import { isPathConfined } from './external-descriptor-trust.cjs';
 import { ensureCommonJsMarker } from './commonjs-marker.cjs';
 import testHomeGuard = require('./real-home-guard.cjs');
 // #2874 (ADR-58 cleanup phase): the injectable fs seam for the
@@ -698,7 +697,7 @@ function _tryResolveUserArtifactStagingRoot(configDir: string): string | null {
  *   own early return for that case).
  */
 function _resolveDevPreferencesSkillTarget(targetDir: string, runtime?: string, scope: string = 'global'): { skillFile: string; installRoot: string; hasHomeOverride: boolean } | null {
-  let skillDir: string;
+  let skillFile: string;
   // #2911: the actual install root the skill dir resolves under — defaults to
   // targetDir, but a skills-kind `home` override (e.g. Codex -> $HOME/.agents)
   // moves it entirely outside targetDir. Every confinement/guard check below
@@ -718,7 +717,6 @@ function _resolveDevPreferencesSkillTarget(targetDir: string, runtime?: string, 
     const layout: any = runtimeArtifactLayout.resolveRuntimeArtifactLayout(runtime, targetDir, scope as any);
     const skillsKindEntry = layout.kinds.find((k: any) => k.kind === 'skills');
     if (!skillsKindEntry) return null; // runtime has no skills layout at this scope (e.g. cline local)
-    const stemName = skillsKindEntry.prefix === '' ? 'dev-preferences' : 'gsd-dev-preferences';
     // #2911: same destination-root defect as _copyStaged/applySurface — honor
     // skillsKindEntry.home as a FALLBACK-preferred override (e.g. Codex skills
     // -> $HOME/.agents) instead of always resolving against targetDir, so a
@@ -726,12 +724,15 @@ function _resolveDevPreferencesSkillTarget(targetDir: string, runtime?: string, 
     // and surface-apply use. Runtimes with no `home` override are unaffected.
     hasHomeOverride = skillsKindEntry.home != null;
     installRoot = runtimeArtifactInstallPlan.resolveRuntimeArtifactInstallRoot(targetDir, skillsKindEntry);
-    skillDir = path.join(runtimeArtifactInstallPlan.assertDestWithinConfigHome(installRoot, skillsKindEntry.destSubpath), stemName);
+    skillFile = installFilePlan.devPreferencesSkillFile(
+      runtimeArtifactInstallPlan.assertDestWithinConfigHome(installRoot, skillsKindEntry.destSubpath),
+      skillsKindEntry.prefix,
+    );
   } else {
     // Legacy fallback for callers that have not yet been updated to pass runtime
-    skillDir = path.join(runtimeArtifactInstallPlan.assertDestWithinConfigHome(targetDir, 'skills'), 'gsd-dev-preferences');
+    skillFile = path.join(runtimeArtifactInstallPlan.assertDestWithinConfigHome(targetDir, 'skills'), 'gsd-dev-preferences', 'SKILL.md');
   }
-  return { skillFile: path.join(skillDir, 'SKILL.md'), installRoot, hasHomeOverride };
+  return { skillFile, installRoot, hasHomeOverride };
 }
 
 /**
@@ -864,7 +865,8 @@ function _copyStaged(stagedDir: string, destDir: string, kind: any, configDir: s
   installFs().mkdirSync(destDir, { recursive: true });
 
   // #7472: the plan names each file (and, for skills and kimi-agents, the whole
-  // directories they are copied with); the confinement above is repeated per entry.
+  // directories they are copied with). Per entry only the lexical confinement is
+  // repeated; the symlink check above stands for the whole destDir.
   const planned = installFilePlan.planStagedKind(stagedDir, destDir, kind, runtime);
   installFilePlan.applyPlannedFiles(planned.files, {
     rootDir: installRoot,
@@ -1843,10 +1845,9 @@ function installOpencodeFamilySkills(
 
   let count = 0;
   const written = new Set<string>();
-  const firstPartyStems = new Set<string>();
-  for (const planned of installFilePlan.planFamilySkills(rawDir, dest, skillsKindEntry)) {
+  const firstParty = installFilePlan.planFamilySkills(rawDir, dest, skillsKindEntry);
+  for (const planned of firstParty) {
     const skillName = path.basename(path.dirname(planned.dest));
-    firstPartyStems.add(skillName.slice(skillsKindEntry.prefix.length));
     installFilePlan.applyPlannedFiles([planned], {
       rootDir: installRoot,
       fs: installFs(),
@@ -1863,17 +1864,10 @@ function installOpencodeFamilySkills(
     count++;
   }
 
-  // #2362: materialize installed THIRD-PARTY capability skills, bound to their
-  // DECLARING capability via the registry's capabilityClusters view — mirrors
-  // install-profiles.cts stageSkillsForRuntimeAsSkills's third-party fill-in
-  // (the actual #2322 seam), reusing its exported security-reviewed helpers
-  // rather than hand-rolling a second scan (DEFECT.GENERATIVE-FIX guard).
-  // First-party always wins on stem collision. The full/'*' sentinel resolves
-  // through capabilityClusterStems (BLOCKER-2 parity: `resolveProfile`
-  // short-circuits `full` to `'*'` before consulting a registry, so a bare
-  // `resolvedProfile.skills !== '*'` gate would silently skip this pass for
-  // the default full install). No registry in scope -> stage NOTHING
-  // third-party (fail closed — never fall back to scanning).
+  // #2362: materialize installed THIRD-PARTY capability skills. The plan names
+  // them (planCapabilitySkills): bound to their DECLARING capability, first-party
+  // wins a stem, the full/'*' profile resolves through capabilityClusterStems
+  // (#2322 BLOCKER-2), and no registry means none (never a scan).
   //
   // Unlike the seam (which stages third-party bodies as-is and relies on a
   // later applySurface rewrite pass), this install path has no such later
@@ -1881,38 +1875,27 @@ function installOpencodeFamilySkills(
   // rewrite as first-party ones for on-disk parity. They do NOT go through
   // `converter`: an installed capability skill is already a complete
   // SKILL.md, not a Claude-command body awaiting frontmatter conversion.
-  if (capabilityRegistry) {
-    const candidateStems: Iterable<string> =
-      resolvedProfile && resolvedProfile.skills === '*'
-        ? installProfiles.capabilityClusterStems(capabilityRegistry)
-        : (resolvedProfile && resolvedProfile.skills) || [];
-    for (const stem of candidateStems) {
-      if (firstPartyStems.has(stem)) continue; // first-party always wins
-      const found = installProfiles.readInstalledCapabilitySkill(stem, capabilityRegistry);
-      if (found === null) continue; // absent/malformed/unowned -> skip gracefully
-      const skillName = `${skillsKindEntry.prefix}${stem}`;
-      if (!isPathConfined(skillName, dest)) continue; // defense-in-depth
-      let content = found.content;
-      content = applyOpencodeFamilyPathPrefix(content, runtime, pathPrefix);
-      content = processAttribution(content, resolveAttribution(runtime));
-      const skillDir = path.join(dest, skillName);
-      // isPathConfined is lexical and cannot see a symlink. mkdirSync({recursive:true})
-      // does NOT throw when skillDir already exists as a symlink to a directory, so a
-      // pre-planted link would redirect the SKILL.md write outside `dest`. Refuse to
-      // write through a link (epic #4636; mirrors retired-artifact-cleanup.cts:77).
-      try {
-        if (installFs().lstatSync(skillDir).isSymbolicLink()) continue;
-      } catch { /* ENOENT: not created yet — the normal case */ }
-      installFs().mkdirSync(skillDir, { recursive: true });
-      installFs().writeFileSync(path.join(skillDir, 'SKILL.md'), content);
-      // #2322 HIGH-3 parity: persist the capability-owned marker so a later
-      // prune pass can identify this directory even once the owning
-      // capability is uninstalled/unsurfaced and no longer appears in any
-      // registry view.
-      installFs().writeFileSync(path.join(skillDir, installProfiles.CAPABILITY_SKILL_MARKER), found.capId + '\n', 'utf8');
-      written.add(skillName);
-      count++;
-    }
+  for (const capability of installFilePlan.planCapabilitySkills(dest, skillsKindEntry, firstParty, resolvedProfile, capabilityRegistry)) {
+    let content = capability.content;
+    content = applyOpencodeFamilyPathPrefix(content, runtime, pathPrefix);
+    content = processAttribution(content, resolveAttribution(runtime));
+    const skillDir = path.dirname(capability.skill.dest);
+    // The plan's `skill-dir-not-a-symlink`: mkdirSync({recursive:true}) does NOT
+    // throw when skillDir already exists as a symlink to a directory, so a
+    // pre-planted link would redirect the SKILL.md write outside `dest`. Refuse to
+    // write through a link (epic #4636; mirrors retired-artifact-cleanup.cts:77).
+    try {
+      if (installFs().lstatSync(skillDir).isSymbolicLink()) continue;
+    } catch { /* ENOENT: not created yet — the normal case */ }
+    installFs().mkdirSync(skillDir, { recursive: true });
+    installFs().writeFileSync(capability.skill.dest, content);
+    // #2322 HIGH-3 parity: persist the capability-owned marker so a later
+    // prune pass can identify this directory even once the owning
+    // capability is uninstalled/unsurfaced and no longer appears in any
+    // registry view.
+    installFs().writeFileSync(capability.marker.dest, capability.capId + '\n', 'utf8');
+    written.add(path.basename(skillDir));
+    count++;
   }
 
   // Restore user-owned dirs after the prune+copy, only where a prune removed
@@ -2061,11 +2044,12 @@ function installAgentsKindStandalone(
  * `resolveAttribution` callback instead of a module-level getCommitAttribution.
  *
  * @param runtime - 'opencode' or 'kilo'
- * @param destDir - destination directory for flattened commands (recurses with the same destDir)
- * @param srcDir - source directory to walk (commands/gsd/, recursing into subdirectories)
+ * @param destDir - destination directory for flattened commands
+ * @param srcDir - source directory to walk (commands/gsd/, subdirectories included)
  * @param pathPrefix - computed config-path prefix for body rewrites
  * @param resolveAttribution - injection: (runtime) => attribution string | undefined
- * @param prefix - filename prefix accumulator (defaults to 'gsd'; grows on recursion)
+ * @param prefix - filename prefix (defaults to 'gsd'; a subdirectory's name is appended)
+ * @param configDir - the root every destination is confined to
  */
 function installOpencodeFamilyCommands(
   runtime: string,
@@ -2074,6 +2058,7 @@ function installOpencodeFamilyCommands(
   pathPrefix: string,
   resolveAttribution: ResolveAttribution = () => undefined,
   prefix: string = 'gsd',
+  configDir: string = destDir,
 ): void {
   if (!installFs().existsSync(srcDir)) return;
 
@@ -2087,37 +2072,31 @@ function installOpencodeFamilyCommands(
   }
 
   const convertCommand = (source: string): string => {
-      let content = applyOpencodeFamilyPathPrefix(source, runtime, pathPrefix);
-      content = processAttribution(content, resolveAttribution(runtime));
-      // #2093: this commands-kind entry's descriptor `converter` field is
-      // intentionally `null` (see capabilities/{kilo,opencode}/capability.json —
-      // the flattened-command writer above applies its own path/attribution
-      // rewrites and has no per-file converter slot to key on), so there is no
-      // descriptor string to dispatch through here. `frontmatterDialect` is the
-      // documented, intentional dispatch key for frontmatter-shape selection —
-      // it is itself descriptor-driven (not a `runtime === 'kilo'` check), so it
-      // already satisfies the fold-to-descriptor requirement. Only the SKILLS
-      // converter site above (installOpencodeFamilySkills) has a real
-      // `converter` string to key on via SKILLS_CONVERTER_REGISTRY.
-      // #5715: the converter runs after the prefix pass; shield the emitted prefix from it.
-      const frontmatterConverter = hostBehaviorsFor(runtime).frontmatterDialect === 'kilo'
-        ? (c: string) => (runtimeArtifactConversion as any).convertClaudeToKiloFrontmatter(c)
-        : (c: string) => (runtimeArtifactConversion as any).convertClaudeToOpencodeFrontmatter(c);
-      return (runtimeArtifactConversion as any)._shieldEmittedPrefix(content, pathPrefix, frontmatterConverter);
+    let content = applyOpencodeFamilyPathPrefix(source, runtime, pathPrefix);
+    content = processAttribution(content, resolveAttribution(runtime));
+    // #2093: this commands-kind entry's descriptor `converter` field is
+    // intentionally `null` (see capabilities/{kilo,opencode}/capability.json —
+    // the flattened-command writer above applies its own path/attribution
+    // rewrites and has no per-file converter slot to key on), so there is no
+    // descriptor string to dispatch through here. `frontmatterDialect` is the
+    // documented, intentional dispatch key for frontmatter-shape selection —
+    // it is itself descriptor-driven (not a `runtime === 'kilo'` check), so it
+    // already satisfies the fold-to-descriptor requirement. Only the SKILLS
+    // converter site above (installOpencodeFamilySkills) has a real
+    // `converter` string to key on via SKILLS_CONVERTER_REGISTRY.
+    // #5715: the converter runs after the prefix pass; shield the emitted prefix from it.
+    const frontmatterConverter = hostBehaviorsFor(runtime).frontmatterDialect === 'kilo'
+      ? (c: string) => (runtimeArtifactConversion as any).convertClaudeToKiloFrontmatter(c)
+      : (c: string) => (runtimeArtifactConversion as any).convertClaudeToOpencodeFrontmatter(c);
+    return (runtimeArtifactConversion as any)._shieldEmittedPrefix(content, pathPrefix, frontmatterConverter);
   };
 
-  // #7472: each command file is a plan entry; a sub-directory recurses with its prefix.
-  for (const entry of installFs().readdirSync(srcDir, { withFileTypes: true })) {
-    const srcPath = path.join(srcDir, entry.name);
-    if (entry.isDirectory()) {
-      installOpencodeFamilyCommands(runtime, destDir, srcPath, pathPrefix, resolveAttribution, `${prefix}-${entry.name}`);
-    } else if (entry.name.endsWith('.md')) {
-      const destName = `${prefix}-${entry.name.replace('.md', '')}.md`;
-      installFilePlan.applyPlannedFiles(
-        [installFilePlan.familyCommandEntry(srcPath, path.join(destDir, destName))],
-        { rootDir: destDir, fs: installFs(), transforms: { command: convertCommand } },
-      );
-    }
+  // #7472: the plan walks the sources and names each command file.
+  for (const planned of installFilePlan.planFamilyCommands(srcDir, destDir, prefix)) {
+    installFilePlan.applyPlannedFiles(
+      [planned],
+      { rootDir: configDir, fs: installFs(), transforms: { command: convertCommand } },
+    );
   }
 }
 
@@ -2154,34 +2133,34 @@ function _installNativePluginIfDeclared(
   const planned = installFilePlan.planNativePlugin(behaviors, configDir, src);
   const copy = { rootDir: configDir, fs: installFs() };
   if (planned.plugin && planned.marker) {
-      installFilePlan.applyPlannedFiles([planned.plugin], copy);
-      // #2544: the staged adapter is a `.js` file, so Node decides its module
-      // type by walking up for the nearest package.json. It used to find the
-      // marker the installer wrote at the config root — the write that
-      // clobbered user-authored files. Pin it from the plugin's own directory
-      // instead, leaving the config root alone. The marker cannot disturb
-      // plugin discovery: OpenCode auto-discovers `plugins/*.{ts,js}` and pi's
-      // isExtensionFile() accepts only `.ts`/`.js` (see installer-migration
-      // 006), so a package.json here is never treated as a plugin. Never
-      // written over a package.json GSD does not own — but when one is already
-      // there, say so: the adapter is CommonJS and will not load under a
-      // foreign `"type": "module"`, and a silent no-op would leave every guard
-      // the adapter spawns dead with no diagnostic (the #2305 failure shape).
-      const markerOutcome = ensureCommonJsMarker(path.dirname(planned.marker.dest));
-      if (markerOutcome === 'preserved-foreign') {
-        console.warn(
-          `  ⚠  ${np.dir}/package.json is not GSD's CommonJS marker — left untouched. `
-          + `If it declares "type": "module", ${np.file} will not load.`,
-        );
-      } else if (markerOutcome === 'failed') {
-        // Best-effort, never fatal: an unwritable plugin dir must not abort the
-        // install. Same warn-and-continue posture as the foreign-marker branch —
-        // the adapter is staged either way, it just may not resolve as CommonJS.
-        console.warn(
-          `  ⚠  Could not write ${np.dir}/package.json (CommonJS marker) — install continued. `
-          + `If the config root declares "type": "module", ${np.file} will not load.`,
-        );
-      }
+    installFilePlan.applyPlannedFiles([planned.plugin], copy);
+    // #2544: the staged adapter is a `.js` file, so Node decides its module
+    // type by walking up for the nearest package.json. It used to find the
+    // marker the installer wrote at the config root — the write that
+    // clobbered user-authored files. Pin it from the plugin's own directory
+    // instead, leaving the config root alone. The marker cannot disturb
+    // plugin discovery: OpenCode auto-discovers `plugins/*.{ts,js}` and pi's
+    // isExtensionFile() accepts only `.ts`/`.js` (see installer-migration
+    // 006), so a package.json here is never treated as a plugin. Never
+    // written over a package.json GSD does not own — but when one is already
+    // there, say so: the adapter is CommonJS and will not load under a
+    // foreign `"type": "module"`, and a silent no-op would leave every guard
+    // the adapter spawns dead with no diagnostic (the #2305 failure shape).
+    const markerOutcome = ensureCommonJsMarker(path.dirname(planned.marker.dest));
+    if (markerOutcome === 'preserved-foreign') {
+      console.warn(
+        `  ⚠  ${np.dir}/package.json is not GSD's CommonJS marker — left untouched. `
+        + `If it declares "type": "module", ${np.file} will not load.`,
+      );
+    } else if (markerOutcome === 'failed') {
+      // Best-effort, never fatal: an unwritable plugin dir must not abort the
+      // install. Same warn-and-continue posture as the foreign-marker branch —
+      // the adapter is staged either way, it just may not resolve as CommonJS.
+      console.warn(
+        `  ⚠  Could not write ${np.dir}/package.json (CommonJS marker) — install continued. `
+        + `If the config root declares "type": "module", ${np.file} will not load.`,
+      );
+    }
   }
   // OpenCode 2.x terminal-client plugin (ADR-5331 Phase 3): a TUI entrypoint kept in its own directory under
   // plugins/. OpenCode 1.x scans plugins/*.js|ts only, so it never loads this directory.
@@ -2334,7 +2313,7 @@ function installOpencodeFamilyArtifacts(
     configDir,
     behaviors.flatCommandDir || 'command',
   );
-  installOpencodeFamilyCommands(runtime, commandDir, rawCommandsDir, pathPrefix, resolveAttribution);
+  installOpencodeFamilyCommands(runtime, commandDir, rawCommandsDir, pathPrefix, resolveAttribution, 'gsd', configDir);
   const skillsWritten = installOpencodeFamilySkills(runtime, configDir, rawCommandsDir, pathPrefix, resolveAttribution, resolvedProfile, capabilityRegistry);
   // #2875 Part 2 Task A: agents kind, reusing the SAME descriptor path the
   // generic layout-driven loop uses (see installAgentsKindStandalone's own

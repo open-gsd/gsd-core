@@ -8,11 +8,12 @@
  * over `INSTALL_SECTIONS`, and the installer calls the same planners at the point
  * where each section is written, so the list and the install cannot disagree.
  *
- * Planning reads the package source only, never the install target: an entry
- * whose writing depends on the target's state names that state in `condition`.
- * The plan never holds content; an entry names its transform and the caller
- * supplies the function. Staged artifact kinds stay planned by
- * `createRuntimeArtifactInstallPlan`.
+ * Planning never reads the install target: an entry whose writing depends on the
+ * target's state names it in `condition`. It reads the package source and two
+ * user-level inputs: the GSD defaults' model overrides (staging OpenCode and Kilo
+ * agents) and, given a capability registry, the installed capability skills.
+ * The plan holds no content; an entry names its transform. Staged artifact kinds
+ * stay planned by `createRuntimeArtifactInstallPlan`.
  */
 
 const _require: NodeRequire = require;
@@ -22,9 +23,13 @@ const os = _require('node:os') as typeof import('node:os');
 const {
   assertDestWithinConfigHome,
   createRuntimeArtifactInstallPlan,
+  isLegacyFlatLocalInstall,
   requiredRuntimeSurfaceSources,
   shouldInstallCombinedFamily,
+  shouldInstallStandaloneAgents,
 } = _require('./runtime-artifact-install-plan.cjs') as {
+  isLegacyFlatLocalInstall: (behaviors: { localInstallStyle?: string }, scope: string) => boolean;
+  shouldInstallStandaloneAgents: (pluginOnlyInstall: boolean, skillsRuntime: boolean) => boolean;
   assertDestWithinConfigHome: (configDir: string, destSubpath: string) => string;
   createRuntimeArtifactInstallPlan: (args: Record<string, unknown>) =>
     | { ok: true; plan: { items: { kind: string; sourceDir: string; destDir: string }[]; cleanupDirs: string[] } }
@@ -40,10 +45,16 @@ const runtimeArtifactLayout = _require('./runtime-artifact-layout.cjs') as {
   composeCommandFilename: (namespacedByDir: boolean, prefix: string, stem: string) => string;
 };
 const installProfiles = _require('./install-profiles.cjs') as {
-  resolveProfile: (opts: Record<string, unknown>) => ResolvedProfile;
+  resolveInstallProfile: (opts: { profileName: string; manifest: unknown; registry?: unknown }) => ResolvedProfile;
   loadSkillsManifest: (commandsDir: string) => unknown;
   stageSkillsForProfile: (commandsDir: string, resolvedProfile: ResolvedProfile) => string;
   stageAgentsForProfile: (agentsDir: string, resolvedProfile: ResolvedProfile) => string;
+  capabilityClusterStems: (registry: unknown) => Set<string>;
+  readInstalledCapabilitySkill: (stem: string, registry: unknown) => { capId: string; content: string } | null;
+  CAPABILITY_SKILL_MARKER: string;
+};
+const { isPathConfined } = _require('./external-descriptor-trust.cjs') as {
+  isPathConfined: (target: string, root: string) => boolean;
 };
 const { installFs } = _require('./install-fs-adapter.cjs') as {
   installFs: () => ApplyFs & { readdirSync(p: string, opts: { withFileTypes: true }): DirEntry[] };
@@ -143,6 +154,7 @@ interface ApplyFs {
   writeFileSync(p: string, data: string): void;
   copyFileSync(src: string, dest: string): void;
   cpSync(src: string, dest: string, opts?: { recursive?: boolean }): void;
+  chmodSync?(p: string, mode: number): void;
 }
 
 interface DirEntry {
@@ -175,7 +187,7 @@ interface ApplyOptions {
   trees?: Tree[];
 }
 
-type Planner = (ctx: PlanContext) => PlannedFile[];
+type Planner = (ctx: PlanContext, cleanupDirs?: string[]) => PlannedFile[];
 
 const SHARED_PAYLOAD_FILES = [
   'model-catalog.json',
@@ -574,43 +586,132 @@ function planNativePlugin(
 /**
  * Whether the install materializes a layout at this scope. Claude local (`legacy-flat`) and
  * a rules-only local install (Cline) do not, even when their layout declares agents (#2875).
+ * The first-party descriptor alone decides: a runtime it does not list, or a registry that
+ * does not load, answers false.
  */
 function isSkillsRuntimeInstall(runtime: string, scope: InstallScope): boolean {
   const behaviors = hostBehaviorsFor(runtime);
-  if (!isGlobalScope(scope) && (behaviors.localInstallStyle === 'legacy-flat' || behaviors.localCommandsViaRules)) {
+  if (isLegacyFlatLocalInstall(behaviors, scope)) return false;
+  if (!isGlobalScope(scope) && behaviors.localCommandsViaRules) return false;
+  let layout: { global?: unknown; local?: unknown } | undefined;
+  try {
+    const registry = _require('./capability-registry.cjs') as {
+      runtimes?: Record<string, { runtime?: { artifactLayout?: { global?: unknown; local?: unknown } } }>;
+    };
+    layout = registry.runtimes?.[runtime]?.runtime?.artifactLayout;
+  } catch {
     return false;
   }
-  try {
-    return runtimeArtifactLayout.resolveRuntimeArtifactLayout(runtime, os.tmpdir(), scope).kinds.length > 0;
-  } catch {
-    return false; // no layout for this runtime
+  if (!layout) return false;
+  const kinds = isGlobalScope(scope) ? layout.global : layout.local;
+  return Array.isArray(kinds) && kinds.length > 0;
+}
+
+/** One installed third-party capability skill: its two entries, and the text the writer puts there. */
+interface CapabilitySkill {
+  capId: string;
+  content: string;
+  skill: PlannedFile;
+  marker: PlannedFile;
+}
+
+/**
+ * The installed capability skills an OpenCode-family install writes beside `firstParty`
+ * (#2362). First-party wins a stem, and without a registry there are none.
+ */
+function planCapabilitySkills(
+  dest: string,
+  kind: ArtifactKind,
+  firstParty: PlannedFile[],
+  resolvedProfile: ResolvedProfile | undefined,
+  capabilityRegistry: unknown,
+): CapabilitySkill[] {
+  if (!capabilityRegistry) return [];
+  const taken = new Set(firstParty.map((file) => path.basename(path.dirname(file.dest)).slice(kind.prefix.length)));
+  const stems: Iterable<string> = resolvedProfile && resolvedProfile.skills === '*'
+    ? installProfiles.capabilityClusterStems(capabilityRegistry)
+    : (resolvedProfile && resolvedProfile.skills) || [];
+  const planned: CapabilitySkill[] = [];
+  for (const stem of stems) {
+    if (taken.has(stem)) continue;
+    const found = installProfiles.readInstalledCapabilitySkill(stem, capabilityRegistry);
+    if (found === null) continue; // absent/malformed/unowned
+    const skillName = `${kind.prefix}${stem}`;
+    if (!isPathConfined(skillName, dest)) continue;
+    const entry = (name: string): PlannedFile => configEntry(
+      'artifact-kinds', path.join(dest, skillName, name), 'generate',
+      { root: kind.home ? 'skills-home' : 'config', condition: 'skill-dir-not-a-symlink' },
+    );
+    planned.push({
+      capId: found.capId,
+      content: found.content,
+      skill: entry('SKILL.md'),
+      marker: entry(installProfiles.CAPABILITY_SKILL_MARKER),
+    });
   }
+  return planned;
 }
 
-interface StagedArtifacts {
-  files: PlannedFile[];
-  cleanupDirs: string[];
+/** The skill file GSD writes the user's dev preferences to, in a skills directory. */
+function devPreferencesSkillFile(skillsDir: string, prefix: string): string {
+  return path.join(skillsDir, prefix === '' ? 'dev-preferences' : 'gsd-dev-preferences', 'SKILL.md');
 }
 
-// One staging per context: `planSection` and `createInstallPlan` name the same staged sources.
-const stagedByContext = new WeakMap<PlanContext, StagedArtifacts>();
+/**
+ * The user's own dev-preferences skill: put back after a prune, and written from a legacy
+ * `commands/gsd/dev-preferences.md` by the runtimes that migrate one (#2973).
+ */
+function planUserSkills(runtime: string, skillsDir: string, kind: ArtifactKind): PlannedFile[] {
+  const dests = new Set([path.join(skillsDir, 'gsd-dev-preferences', 'SKILL.md')]);
+  if (hostBehaviorsFor(runtime).legacyCommandsGsdInstallMigration) {
+    dests.add(devPreferencesSkillFile(skillsDir, kind.prefix));
+  }
+  return [...dests].map((dest) => configEntry(
+    'artifact-kinds', dest, 'merge',
+    { root: kind.home ? 'skills-home' : 'config', condition: 'user-dev-preferences-present' },
+  ));
+}
+
+/** The user's own files under `gsd-core/`, which a reinstall carries over the copy (#2771). */
+function planPreservedUserFiles(configDir: string): PlannedFile[] {
+  // Required here, not at load: install-engine sits above the plan modules.
+  const { USER_OWNED_ARTIFACTS } = _require('./install-engine.cjs') as { USER_OWNED_ARTIFACTS: string[] };
+  return USER_OWNED_ARTIFACTS.map((name) => configEntry(
+    'payload', path.join(configDir, 'gsd-core', name), 'merge', { condition: 'user-file-present' },
+  ));
+}
+
+/** `ctx.resolvedProfile`, or `ctx.profile` resolved as the installer resolves it. */
+function planProfile(ctx: PlanContext): ResolvedProfile {
+  return ctx.resolvedProfile ?? installProfiles.resolveInstallProfile({
+    profileName: ctx.profile ?? 'full',
+    manifest: installProfiles.loadSkillsManifest(path.join(ctx.packageRoot, 'commands', 'gsd')),
+    registry: ctx.capabilityRegistry,
+  });
+}
 
 /**
  * Stage the artifact kinds against a scratch directory, never the target, and list their
- * destinations under `ctx.configDir`. The staged sources live until `cleanupDirs` is removed.
+ * destinations under `ctx.configDir`. Every scratch directory is appended to `cleanupDirs`,
+ * and removed here when this function throws.
  */
-function planArtifactKinds(ctx: PlanContext): StagedArtifacts {
-  const cached = stagedByContext.get(ctx);
-  if (cached) return cached;
+function planArtifactKinds(ctx: PlanContext, cleanupDirs: string[]): PlannedFile[] {
+  const staged: string[] = [];
+  try {
+    const files = stageArtifactKinds(ctx, staged);
+    cleanupDirs.push(...staged);
+    return files;
+  } catch (err) {
+    removeStaging(staged);
+    throw err;
+  }
+}
 
+function stageArtifactKinds(ctx: PlanContext, cleanupDirs: string[]): PlannedFile[] {
   const commandsDir = path.join(ctx.packageRoot, 'commands', 'gsd');
-  const resolvedProfile = ctx.resolvedProfile ?? installProfiles.resolveProfile({
-    modes: [ctx.profile ?? 'full'],
-    manifest: installProfiles.loadSkillsManifest(commandsDir),
-    registry: ctx.capabilityRegistry,
-  });
+  const resolvedProfile = planProfile(ctx);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-plan-'));
-  const cleanupDirs = [scratch];
+  cleanupDirs.push(scratch);
   const behaviors = hostBehaviorsFor(ctx.runtime);
   const homeDir = ctx.homeDir ?? os.homedir();
   const layout = runtimeArtifactLayout.resolveRuntimeArtifactLayout(
@@ -624,6 +725,8 @@ function planArtifactKinds(ctx: PlanContext): StagedArtifacts {
     ? []
     : layout.kinds.filter((kind) => !agentsOnly || kind.kind === 'agents');
 
+
+  // Every directory is recorded before the next step can throw, so the caller can remove them.
   const stage = () => createRuntimeArtifactInstallPlan({
     layout: { ...layout, kinds: wanted },
     resolvedProfile,
@@ -650,15 +753,21 @@ function planArtifactKinds(ctx: PlanContext): StagedArtifacts {
     ? path.join(homeDir, path.relative(os.homedir(), kind.home), path.relative(kind.home, dest))
     : path.join(ctx.configDir, path.relative(scratch, dest));
 
+  const skills = layout.kinds.find((kind) => kind.kind === 'skills');
+  const skillsDest = skills && (combined || skillsRuntime)
+    ? retarget(path.join(skills.home ?? scratch, skills.destSubpath), skills)
+    : undefined;
+
   if (combined) {
     const rawDir = installProfiles.stageSkillsForProfile(commandsDir, resolvedProfile);
     files.push(...planFamilyCommands(rawDir, path.join(ctx.configDir, String(behaviors.flatCommandDir || 'command'))));
-    const skills = layout.kinds.find((kind) => kind.kind === 'skills');
-    if (skills) {
-      const dest = retarget(path.join(skills.home ?? scratch, skills.destSubpath), skills);
-      files.push(...planFamilySkills(rawDir, dest, skills));
+    if (skills && skillsDest !== undefined) {
+      const firstParty = planFamilySkills(rawDir, skillsDest, skills);
+      const thirdParty = planCapabilitySkills(skillsDest, skills, firstParty, resolvedProfile, ctx.capabilityRegistry);
+      files.push(...firstParty, ...thirdParty.flatMap((capability) => [capability.skill, capability.marker]));
     }
   }
+  if (skills && skillsDest !== undefined) files.push(...planUserSkills(ctx.runtime, skillsDest, skills));
 
   for (const item of planned.plan.items) {
     const kind = wanted.find((k) => k.kind === item.kind);
@@ -668,7 +777,7 @@ function planArtifactKinds(ctx: PlanContext): StagedArtifacts {
     }
   }
 
-  if (!skillsRuntime && !behaviors.localCommandsViaRules && !behaviors.pluginOnlyInstall) {
+  if (shouldInstallStandaloneAgents(Boolean(behaviors.pluginOnlyInstall), skillsRuntime) && !behaviors.localCommandsViaRules) {
     const commandsDest = path.join(ctx.configDir, 'commands');
     files.push(...planFlatCommands(installProfiles.stageSkillsForProfile(commandsDir, resolvedProfile), commandsDest));
     // The pre-#1367 layout's dev-preferences moves to the flat name.
@@ -695,9 +804,7 @@ function planArtifactKinds(ctx: PlanContext): StagedArtifacts {
     }
   }
 
-  const result = { files, cleanupDirs };
-  stagedByContext.set(ctx, result);
-  return result;
+  return files;
 }
 
 // Group (e): each destination has one name rule, shared by the plan and by the writer.
@@ -876,13 +983,7 @@ function planCodexHooks(ctx: PlanContext): { scripts: PlannedFile[]; libs: Plann
 
 function planCodex(ctx: PlanContext): PlannedFile[] {
   if (resolveInstallPlan(ctx.runtime).installSurface !== 'codex-toml') return [];
-  const commandsDir = path.join(ctx.packageRoot, 'commands', 'gsd');
-  const resolvedProfile = ctx.resolvedProfile ?? installProfiles.resolveProfile({
-    modes: [ctx.profile ?? 'full'],
-    manifest: installProfiles.loadSkillsManifest(commandsDir),
-    registry: ctx.capabilityRegistry,
-  });
-  const agentsSrc = installProfiles.stageAgentsForProfile(path.join(ctx.packageRoot, 'agents'), resolvedProfile);
+  const agentsSrc = installProfiles.stageAgentsForProfile(path.join(ctx.packageRoot, 'agents'), planProfile(ctx));
   const tomls = codexAgentSourceFiles(agentsSrc).map((file) => {
     const name = codexAgentTomlName(file, fs.readFileSync(path.join(agentsSrc, file), 'utf8'));
     return configEntry('codex', path.join(ctx.configDir, 'agents', `${name}.toml`), 'generate');
@@ -967,12 +1068,12 @@ function planRuntimeConfig(ctx: PlanContext): PlannedFile[] {
   } else {
     files.push(...planSettingsSurface(ctx));
   }
-  // #2834: non-Claude runtimes record themselves in the machine-wide defaults (Codex: see `codex`).
   return files;
 }
 
 /** `.gsd/defaults.json` and its provenance, for runtimes without native model aliases. */
 function planUserDefaults(ctx: PlanContext): PlannedFile[] {
+  // #2834: non-Claude runtimes record themselves in the machine-wide defaults (Codex too).
   if (hostBehaviorsFor(ctx.runtime).nativeModelAliases) return [];
   const home = ctx.gsdHomeDir ?? ctx.homeDir ?? os.homedir();
   return Object.values(planDefaults(path.join(home, '.gsd')));
@@ -989,7 +1090,10 @@ const PLANNERS: Partial<Record<SectionId, Planner>> = {
 
   'profile-marker': (ctx) => [planProfileMarker(ctx.configDir)],
 
-  'artifact-kinds': (ctx) => planArtifactKinds(ctx).files,
+  'artifact-kinds': (ctx, cleanupDirs) => {
+    if (!cleanupDirs) throw new Error('planSection("artifact-kinds") needs a cleanupDirs array for its staged sources');
+    return planArtifactKinds(ctx, cleanupDirs);
+  },
 
   'native-plugin': (ctx) => {
     const behaviors = hostBehaviorsFor(ctx.runtime);
@@ -1007,8 +1111,10 @@ const PLANNERS: Partial<Record<SectionId, Planner>> = {
 
   scripts: (ctx) => Object.values(planScripts(ctx)).flat(),
 
-  payload: (ctx) =>
-    planSpecTree(path.join(ctx.packageRoot, 'gsd-core'), path.join(ctx.configDir, 'gsd-core'), 'payload').files,
+  payload: (ctx) => [
+    ...planSpecTree(path.join(ctx.packageRoot, 'gsd-core'), path.join(ctx.configDir, 'gsd-core'), 'payload').files,
+    ...planPreservedUserFiles(ctx.configDir),
+  ],
 
   'source-marker': (ctx) => {
     const marker: unknown = hostBehaviorsFor(ctx.runtime).sourceMarkerFile;
@@ -1046,16 +1152,32 @@ const PLANNERS: Partial<Record<SectionId, Planner>> = {
   ],
 };
 
-function planSection(id: SectionId, ctx: PlanContext): PlannedFile[] {
+/**
+ * The entries of one section. `artifact-kinds` stages into scratch directories, which it
+ * appends to `cleanupDirs`: its `source` paths live until the caller removes them. A call
+ * that throws has removed them already.
+ */
+function planSection(id: SectionId, ctx: PlanContext, cleanupDirs?: string[]): PlannedFile[] {
   // A deferred local install (Kimi) writes nothing.
   if (hostBehaviorsFor(ctx.runtime).localInstallDeferred && !isGlobalScope(ctx.scope)) return [];
   const planner = PLANNERS[id];
-  return planner ? planner(ctx) : [];
+  return planner ? planner(ctx, cleanupDirs) : [];
 }
 
+function removeStaging(cleanupDirs: string[]): void {
+  for (const dir of cleanupDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+}
+
+/** Every section. The caller removes `cleanupDirs`; when planning throws, they are removed here. */
 function createInstallPlan(ctx: PlanContext): { files: PlannedFile[]; cleanupDirs: string[] } {
-  const files = INSTALL_SECTIONS.flatMap((id) => planSection(id, ctx));
-  return { files, cleanupDirs: stagedByContext.get(ctx)?.cleanupDirs ?? [] };
+  const cleanupDirs: string[] = [];
+  try {
+    const files = INSTALL_SECTIONS.flatMap((id) => planSection(id, ctx, cleanupDirs));
+    return { files, cleanupDirs };
+  } catch (err) {
+    removeStaging(cleanupDirs);
+    throw err;
+  }
 }
 
 function refuseUntrustedSymlink(dest: string, opts: ApplyOptions): void {
@@ -1096,7 +1218,10 @@ function applyPlannedFiles(files: PlannedFile[], opts: ApplyOptions): void {
     if (content === null) io.copyFileSync(file.source, dest);
     else io.writeFileSync(dest, content);
     if (file.executable) {
-      try { fs.chmodSync(dest, 0o755); } catch { /* Windows doesn't support chmod */ }
+      try {
+        if (io.chmodSync) io.chmodSync(dest, 0o755);
+        else fs.chmodSync(dest, 0o755);
+      } catch { /* Windows doesn't support chmod */ }
     }
   }
   for (const tree of opts.trees ?? []) {
@@ -1121,6 +1246,8 @@ export = {
   planFamilyCommands,
   familyCommandEntry,
   planFamilySkills,
+  planCapabilitySkills,
+  devPreferencesSkillFile,
   planFlatCommands,
   planHermesDescription,
   planNativePlugin,

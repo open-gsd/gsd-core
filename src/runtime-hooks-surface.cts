@@ -2368,14 +2368,16 @@ function stageTransitiveHookLibs(opts: {
   destLibDir: string;
   runtimeLabel: string;
   transform?: (content: string) => string;
+  /** The config dir every helper is confined to; without it, the parent of `destLibDir`. */
+  configDir?: string;
 }): string[] {
-  const { destLibDir, transform } = opts;
+  const { destLibDir, transform, configDir = path.dirname(destLibDir) } = opts;
   const staged: string[] = [];
   const { applyPlannedFiles, hookLibEntry } = installFilePlan;
   walkTransitiveHookLibs(opts, (name, source) => {
     fs.mkdirSync(destLibDir, { recursive: true });
     applyPlannedFiles([hookLibEntry('runtime-config', source, path.join(destLibDir, name))], {
-      rootDir: path.dirname(destLibDir),
+      rootDir: configDir,
       transforms: { 'hook-script': (content) => (transform ? transform(content) : content) },
     });
     staged.push(name);
@@ -2551,6 +2553,7 @@ function writeCursorHooksJson(targetDir: string, src: string, opts?: WriteCursor
     destLibDir: path.join(hooksDir, 'lib'),
     runtimeLabel: 'Cursor',
     transform: (content) => content.replace(/gsd:/gi, 'gsd-'),
+    configDir: targetDir,
   });
 
   // #2717: write the CommonJS marker into hooks/ alongside the staged .js
@@ -2900,6 +2903,7 @@ function writeWindsurfHooksJson(targetDir: string, src: string, opts?: WriteWind
     destLibDir: path.join(hooksDir, 'lib'),
     runtimeLabel: 'Windsurf',
     transform: (content) => content.replace(/gsd:/gi, 'gsd-'),
+    configDir: targetDir,
   });
 
   // #2717: write the CommonJS marker into hooks/ alongside the staged .js

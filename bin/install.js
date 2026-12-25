@@ -580,7 +580,7 @@ const {
   writeActiveProfile,
   resolveEffectiveProfile,
   mostRestrictiveProfile,
-  resolveProfile,
+  resolveInstallProfile,
   loadSkillsManifest,
   stageSkillsForProfile,
   stageAgentsForProfile,
@@ -12188,15 +12188,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // is passed so an INSTALLED third-party capability (not just a first-party
   // one) is honored on every profile, `full` included (#2322 blocker 2).
   const _commandsDir = path.join(src, 'commands', 'gsd');
-  // #5503: the empty manifest only keeps core's SKILL set at the eight core skills (no
-  // `requires:` closure). The agents those skills spawn are still derived from the real
-  // manifest, so a core install can run /gsd-plan-phase and friends.
+  // #5503: resolveInstallProfile keeps core's SKILL set at the eight core skills (no
+  // `requires:` closure); the install plan resolves through the same function (#7472).
   const _fullSkillsManifest = loadSkillsManifest(_commandsDir);
-  const _skillsManifest = _isCoreProfileAlias ? new Map() : _fullSkillsManifest;
-  let _resolvedProfile = resolveProfile({
-    modes: [_activeProfileName],
-    manifest: _skillsManifest,
-    agentManifest: _fullSkillsManifest,
+  let _resolvedProfile = resolveInstallProfile({
+    profileName: _activeProfileName,
+    manifest: _fullSkillsManifest,
     registry: _installedCapabilityRegistry,
   });
   // Unified staging function: all profiles use stageSkillsForProfile with the

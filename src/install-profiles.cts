@@ -393,6 +393,24 @@ function resolveProfile({ modes, manifest, _profilesOverride, registry, agentMan
   return { name, skills: unionSkills, agents: unionAgents };
 }
 
+/**
+ * The profile an install stages under `profileName` (the installer and the install plan).
+ * `core`, and its `--minimal` alias, takes no `requires:` closure over its skills; the
+ * agents those skills spawn still come from the full manifest (#5503).
+ */
+function resolveInstallProfile({ profileName, manifest, registry }: {
+  profileName: string;
+  manifest: Map<string, string[]>;
+  registry?: ResolveProfileOpts['registry'];
+}): ResolvedProfile {
+  return resolveProfile({
+    modes: [profileName],
+    manifest: profileName === 'core' ? new Map() : manifest,
+    agentManifest: manifest,
+    registry,
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Staging — skills
 // ---------------------------------------------------------------------------
@@ -1359,12 +1377,7 @@ function agentsStagedByMarker(configDir: string, opts: AgentsStagedByMarkerOpts 
     if (surface.baseProfile === 'full' && !modified) return null;
     return surfaceModule.resolveSurface(configDir, fullManifest, undefined, registry, surface).agents;
   }
-  const resolved = resolveProfile({
-    modes: [marker as string],
-    manifest: marker === 'core' ? new Map() : fullManifest,
-    agentManifest: fullManifest,
-    registry,
-  });
+  const resolved = resolveInstallProfile({ profileName: marker as string, manifest: fullManifest, registry });
   return resolved.skills === '*' ? null : resolved.agents;
 }
 
@@ -1448,6 +1461,7 @@ export = {
   PROFILE_RANK,
   loadSkillsManifest,
   resolveProfile,
+  resolveInstallProfile,
   resolveEffectiveProfile,
   agentsStagedByMarker,
   mostRestrictiveProfile,
