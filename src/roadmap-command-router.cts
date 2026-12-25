@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROADMAP_SUBCOMMANDS } from './command-aliases.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
+import { readVerbArgs } from './cli-surface.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeCjsCommandFamily } = cjsCommandRouterAdapter;
@@ -147,6 +148,8 @@ function checkW021(content: string): W021Warning[] {
 // ─── Router ───────────────────────────────────────────────────────────────────
 
 function routeRoadmapCommand({ roadmap, args, ctx, raw, error }: RouteRoadmapCommandOptions): void {
+  const read = (verb: string) => readVerbArgs(args, verb, error);
+
   routeCjsCommandFamily({
     args,
     subcommands: ROADMAP_SUBCOMMANDS,
@@ -154,14 +157,23 @@ function routeRoadmapCommand({ roadmap, args, ctx, raw, error }: RouteRoadmapCom
     error,
     unknownMessage: (_subcommand: string, available: string[]) => `Unknown roadmap subcommand. Available: ${available.join(', ')}`,
     handlers: {
-      'get-phase': () => roadmap.cmdRoadmapGetPhase(ctx, args[2], raw),
-      analyze: () => roadmap.cmdRoadmapAnalyze(ctx, raw),
+      'get-phase': () => roadmap.cmdRoadmapGetPhase(ctx, read('roadmap.get-phase').words[0], raw),
+      analyze: () => {
+        read('roadmap.analyze');
+        roadmap.cmdRoadmapAnalyze(ctx, raw);
+      },
       // #3262: read-only milestone-window identity probe — the capture/compare
       // signal for the edit-phase workflow's write-time milestone-scope guard.
-      'milestone-scope': () => roadmap.cmdRoadmapMilestoneScope(ctx, raw),
-      'update-plan-progress': () => roadmap.cmdRoadmapUpdatePlanProgress(ctx, args[2], raw),
-      'annotate-dependencies': () => roadmap.cmdRoadmapAnnotateDependencies(ctx, args[2], raw),
+      'milestone-scope': () => {
+        read('roadmap.milestone-scope');
+        roadmap.cmdRoadmapMilestoneScope(ctx, raw);
+      },
+      'update-plan-progress': () =>
+        roadmap.cmdRoadmapUpdatePlanProgress(ctx, read('roadmap.update-plan-progress').words[0], raw),
+      'annotate-dependencies': () =>
+        roadmap.cmdRoadmapAnnotateDependencies(ctx, read('roadmap.annotate-dependencies').words[0], raw),
       'validate': () => {
+        read('roadmap.validate');
         const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
         const warnings: Array<{ code: string; message: string }> = [];
 
@@ -283,21 +295,11 @@ function routeRoadmapCommand({ roadmap, args, ctx, raw, error }: RouteRoadmapCom
         }
       },
       'upgrade': () => {
-        const dryRun = !args.includes('--apply');
-        // Parse `--convention <value>` and `--convention=<value>`. When the flag is
-        // absent entirely, default to the legacy supported convention; when present
-        // with a missing/unsupported value, fall through to the rejection below
-        // (fail-closed — never silently run a migration the user did not request).
-        let convention = 'milestone-prefixed';
-        const conventionFlagIdx = args.findIndex(
-          (a) => a === '--convention' || a.startsWith('--convention='),
-        );
-        if (conventionFlagIdx !== -1) {
-          const token = args[conventionFlagIdx];
-          convention = token.includes('=')
-            ? token.slice(token.indexOf('=') + 1)
-            : (args[conventionFlagIdx + 1] ?? '');
-        }
+        const { flags } = read('roadmap.upgrade');
+        const dryRun = flags['apply'] !== true;
+        // Absent means the legacy supported convention; a missing value is refused by the spec and an
+        // unsupported one here (fail-closed — never silently run a migration the user did not request).
+        const convention = (flags['convention'] as string | null) ?? 'milestone-prefixed';
         if (convention !== 'milestone-prefixed' && convention !== 'bracket') {
           // No-throw hub contract (ADR-0012): a hub-dispatched handler must not call
           // process.exit. Throw instead — the hub converts this to HandlerFailure and

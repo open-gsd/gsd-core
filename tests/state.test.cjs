@@ -10510,17 +10510,29 @@ describe('state add-roadmap-evolution (bug #1140)', () => {
     assert.strictEqual(readState(tmpDir), before, 'flag-shaped value must not be consumed as the note');
   });
 
-  test('duplicate --phase flags do not crash; first value wins', () => {
+  test('two different --phase values are refused and STATE.md is left as it was', () => {
     writeState(tmpDir, STATE_WITH_ACC_CONTEXT);
+    const before = readState(tmpDir);
 
     const result = runGsdTools(
       ['state', 'add-roadmap-evolution', '--phase', '7', '--phase', '9', '--action', 'inserted', '--note', 'dup flags'],
       tmpDir
     );
+    assert.equal(result.success, false, result.output);
+    assert.ok(result.error.includes('two different phases'), result.error);
+    assert.equal(readState(tmpDir), before);
+  });
+
+  test('the same --phase given twice writes the one entry', () => {
+    writeState(tmpDir, STATE_WITH_ACC_CONTEXT);
+
+    const result = runGsdTools(
+      ['state', 'add-roadmap-evolution', '--phase', '7', '--phase', '7', '--action', 'inserted', '--note', 'dup flags'],
+      tmpDir
+    );
     assert.ok(result.success, `Command failed: ${result.error}`);
     const state = readState(tmpDir);
-    assert.ok(state.includes('- Phase 7 inserted: dup flags'), `expected phase 7 entry:\n${state}`);
-    assert.ok(!state.includes('Phase 9'), 'second --phase value must not be used');
+    assert.equal((state.match(/- Phase 7 inserted: dup flags/g) || []).length, 1, state);
   });
 
   test('shell metacharacters in --note are stored literally, never executed', () => {
