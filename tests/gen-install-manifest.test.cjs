@@ -66,6 +66,14 @@ const copy = (over) => ({
 });
 const reader = (contents) => ({ readSource: (source) => contents[source] });
 
+// Parts and token tails, not substrings: a short directory name (/work) is also part of `gsd-core/workflows`.
+function machinePath(s, dirs) {
+  return s.includes('\\')
+    || /(^|[^A-Za-z])[A-Za-z]:/.test(s)
+    || s.split(/[\s"'=(:]+/).some((part) => path.posix.isAbsolute(part))
+    || dirs.some((dir) => `${s}/`.includes(`>${dir}/`));
+}
+
 describe('the committed manifest', () => {
   test('--check passes and reports ok', () => {
     const r = runGen(['--check', '--json']);
@@ -73,8 +81,17 @@ describe('the committed manifest', () => {
     assert.deepEqual(JSON.parse(r.stdout), { ok: true, problems: [] });
   });
 
-  test('--check passes in a checkout that git attributes to another user', () => {
-    const r = runGen(['--check'], { env: { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' } });
+  test('--check passes in a checkout that git attributes to another user', (t) => {
+    const env = { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' };
+    // A git that drops the variable, or trusts every directory, would let this pass without testing anything.
+    try {
+      execFileSync('git', ['ls-files'], { cwd: ROOT, env, stdio: 'ignore', timeout: SEAM_DEFAULT_TIMEOUT_MS });
+      t.skip('plain git accepts the checkout under GIT_TEST_ASSUME_DIFFERENT_OWNER');
+      return;
+    } catch {
+      // Refused, as intended.
+    }
+    const r = runGen(['--check'], { env });
     assert.equal(r.code, 0, `stdout=${r.stdout} stderr=${r.stderr}`);
   });
 
@@ -120,15 +137,17 @@ describe('the committed manifest', () => {
     for (const p of manifest.groups.flatMap((group) => group.paths)) {
       assert.match(p, /^<(CONFIG_DIR|HOME|PROJECT_ROOT)>\//);
     }
-    // Whole path prefixes, not substrings: a short directory name (/work) is also part of `gsd-core/workflows`.
+    for (const s of ['x if /work/a', 'x if C:/Users/u/a', '<CONFIG_DIR>/home/u/a', '<CONFIG_DIR>/C:/Users/u/a', '/work/a', 'C:/a', 'a\\b']) {
+      assert.equal(machinePath(s, ['/home/u']), true, s);
+    }
+    assert.equal(machinePath('<CONFIG_DIR>/gsd-core/workflows/x.md', ['/work']), false);
     const machine = [require('node:os').homedir(), require('node:os').tmpdir()].map((dir) => dir.split('\\').join('/'));
-    const under = (s) => machine.some((dir) => [s, ...s.split(/[\s"'=:(]/)].some((part) => part === dir || part.startsWith(`${dir}/`)));
     const strings = (value) => {
       if (typeof value === 'string') return [value];
       if (value === null || typeof value !== 'object') return [];
       return Object.entries(value).flatMap(([key, inner]) => [key, ...strings(inner)]);
     };
-    assert.deepEqual(strings(manifest).filter((s) => path.posix.isAbsolute(s) || /^[A-Za-z]:/.test(s) || s.includes('\\') || under(s)), []);
+    assert.deepEqual(strings(manifest).filter((s) => machinePath(s, machine)), []);
   });
 
   test('does not depend on HOME, a config-home or GSD_* variable, or the working directory', (t) => {
