@@ -89,6 +89,8 @@ function expectedVerify(honoredIds) {
       ...notHonored.map((id) => `- **${id}** (uncategorized): ${DECISIONS[id]}`),
       '',
       'This is a soft warning - verification status is unchanged.',
+      '',
+      "The phase's commits could not be determined (no-task-commit-rows:no-phase-start-anchor), so evidence in them was not seen.",
     ].join('\n');
   return {
     outcome: notHonored.length === 0 ? 'pass' : 'advisory',
