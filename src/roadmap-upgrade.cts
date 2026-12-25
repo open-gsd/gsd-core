@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execGit, retryRenameSync, platformReadBytesSync, platformRestoreFileSync, toPosixPath } from './shell-command-projection.cjs';
+import { execGit, retryRenameSync, platformReadBytesSync, platformRestoreFileSync, toPosixPath, entryTakenByAnother } from './shell-command-projection.cjs';
 import { phaseEntryPrefixSrc, stripInsertedMarker } from './phase-entry-grammar.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
@@ -2673,7 +2673,8 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
     for (let i = performedRenames.length - 1; i >= 0; i--) {
       const { oldPath, newPath } = performedRenames[i];
       try {
-        if (fs.existsSync(newPath)) retryRenameSync(newPath, oldPath);
+        // #5120: never over another writer's entry at the old path; both then stay and it is named.
+        if (fs.existsSync(newPath) && !entryTakenByAnother(newPath, oldPath)) retryRenameSync(newPath, oldPath);
       } catch { /* checked below */ }
       if (fs.existsSync(oldPath) && !fs.existsSync(newPath)) reversed.push({ oldPath, newPath });
       else leftBehind.push({ at: fs.existsSync(newPath) ? newPath : oldPath, missing: !fs.existsSync(newPath), oldPath, newPath });

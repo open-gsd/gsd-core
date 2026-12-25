@@ -24,7 +24,7 @@ const { toPosixPath, generateSlugInternal } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParser = require('./roadmap-parser.cjs');
 const { getMilestoneInfo } = roadmapParser;
-import { platformWriteSync, platformEnsureDir, retryRenameSync } from './shell-command-projection.cjs';
+import { platformWriteSync, platformEnsureDir, retryRenameSync, entryTakenByAnother } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: an export= CommonJS module (withStateLock)
 import stateMod = require('./state.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -72,6 +72,19 @@ const { withStateLock } = stateMod;
 function withBothStateLocks<T>(dirA: string, dirB: string, fn: () => T): T {
   const [first, second] = [path.join(dirA, 'STATE.md'), path.join(dirB, 'STATE.md')].sort();
   return withStateLock(first, () => withStateLock(second, fn));
+}
+
+/**
+ * Rename one moved entry back. When another writer has created something at the old path meanwhile,
+ * both are left as they are and the entry is named as not returned (#5120).
+ */
+function returnEntry(current: string, oldPath: string, name: string, notReturned: string[]): void {
+  try {
+    if (entryTakenByAnother(current, oldPath)) notReturned.push(name);
+    else retryRenameSync(current, oldPath);
+  } catch {
+    notReturned.push(name);
+  }
 }
 
 /**
@@ -136,7 +149,7 @@ function migrateToWorkstreams(ctx: ProjectContext, workstreamName: string): Migr
       } catch (err) {
         failure = err;
         for (const name of [...filesMoved].reverse()) {
-          try { retryRenameSync(path.join(wsDir, name), path.join(baseDir, name)); } catch { notReturned.push(name); }
+          returnEntry(path.join(wsDir, name), path.join(baseDir, name), name, notReturned);
         }
       }
     });
@@ -390,7 +403,7 @@ function cmdWorkstreamComplete(ctx: ProjectContext, name: string | null | undefi
       } catch (err) {
         failure = err;
         for (const fname of [...filesMoved].reverse()) {
-          try { retryRenameSync(path.join(archivePath, fname), path.join(wsDir, fname)); } catch { notReturned.push(fname); }
+          returnEntry(path.join(archivePath, fname), path.join(wsDir, fname), fname, notReturned);
         }
       }
     });

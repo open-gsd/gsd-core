@@ -1627,6 +1627,18 @@ export function retryRenameSync(fromPath: string, toPath: string): void {
 }
 
 /**
+ * #5120: whether `oldPath` holds an entry other than the one at `current`, so a
+ * rename back would replace another writer's file. The same device and inode is
+ * the same entry (a case-only rename on a case-insensitive disk).
+ */
+export function entryTakenByAnother(current: string, oldPath: string): boolean {
+  const old = fs.lstatSync(oldPath, { bigint: true, throwIfNoEntry: false });
+  if (old === undefined) return false;
+  const moved = fs.lstatSync(current, { bigint: true, throwIfNoEntry: false });
+  return moved === undefined || moved.dev !== old.dev || moved.ino !== old.ino;
+}
+
+/**
  * Largest on-disk Markdown document read back as the `prior` of a scoped write.
  * A larger file is normalized whole (the pre-#5165 behavior) rather than read and
  * diffed on every write.
