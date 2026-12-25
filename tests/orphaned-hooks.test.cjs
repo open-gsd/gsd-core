@@ -965,6 +965,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
       localCmd: () => null,
       localShellCmd: () => null,
     });
+    hooksSurface.projectPowerShellHookShell(settings); // install.js does this before it writes the file
   }
 
   const guardGroupsOf = (settings, file) => settings.hooks.PreToolUse
@@ -993,9 +994,11 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
         const kept = { matcher: installed.matcher, hooks: [present] };
         settings.hooks.PreToolUse = [structuredClone(kept)];
         const { command: written, shell } = installed.hooks[0];
+        // #3981: the installer raises the old budget of a blocking guard, which `present` has, to the current one.
+        const raised = { ...present, timeout: installed.hooks[0].timeout };
         const expected = form.own
-          ? [{ matcher: installed.matcher, hooks: [{ ...present, command: written, ...(shell && { shell }) }] }]
-          : [{ ...kept, hooks: [present, installed.hooks[0]] }];
+          ? [{ matcher: installed.matcher, hooks: [{ ...raised, command: written, ...(shell && { shell }) }] }]
+          : [{ ...kept, hooks: [raised, installed.hooks[0]] }];
 
         for (const round of [1, 2, 3]) {
           registerGlobal(targetDir, settings, { platform: 'win32', runtime });
@@ -1004,6 +1007,23 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
       });
     }
   }
+
+  test('a rewritten call keeps a timeout of its own', { skip: process.platform === 'win32' }, (t) => {
+    const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7329-'));
+    t.after(() => cleanup(targetDir));
+    const settings = {};
+    registerGlobal(targetDir, settings, { platform: 'win32' });
+    const [installed] = guardGroupsOf(settings, COMMIT);
+    const [written] = installed.hooks;
+    const own = { ...written, command: `bash ${written.command}`, timeout: written.timeout + 1 };
+    settings.hooks.PreToolUse = [{ matcher: installed.matcher, hooks: [own] }];
+
+    registerGlobal(targetDir, settings, { platform: 'win32' });
+
+    assert.deepStrictEqual(guardGroupsOf(settings, COMMIT), [
+      { matcher: installed.matcher, hooks: [{ ...own, command: written.command }] },
+    ]);
+  });
 
   for (const platform of ['linux', 'win32']) {
     test(`a config root shared by two homes keeps one guard of each (${platform})`, { skip: process.platform === 'win32' }, (t) => {
