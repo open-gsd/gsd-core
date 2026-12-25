@@ -55,6 +55,7 @@ const {
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { sanitizeForReport } = require('../scripts/lib/drift-scan.cjs');
+const { copyScriptWithDeps } = require('./helpers/copy-script-fixture.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const DRIFT_SCRIPT = path.join(REPO_ROOT, 'scripts', 'lint-unreachable-guard-drift.cjs');
@@ -849,22 +850,14 @@ describe('Property tests', () => {
 // A `--update` spawn of the REAL script would therefore overwrite the
 // repo's own committed baseline, which "No test may mutate the repo's
 // committed baseline file" forbids outright. `buildIsolatedGuard` copies
-// the script AND its `./lib/drift-scan.cjs` dependency into a throwaway
-// root, so the copy's own `__dirname` resolves inside the temp tree and
+// the script AND everything it requires into a throwaway root, so the copy's own `__dirname` resolves inside the temp tree and
 // every one of its filesystem effects (reads AND `--update`'s write) stay
 // fully isolated — this is still the real CLI end-to-end, not a pure-
 // function call, just running from a location that makes isolation
 // possible.
 
 function buildIsolatedGuard(root) {
-  const scriptsDir = path.join(root, 'scripts');
-  fs.mkdirSync(path.join(scriptsDir, 'lib'), { recursive: true });
-  fs.copyFileSync(DRIFT_SCRIPT, path.join(scriptsDir, 'lint-unreachable-guard-drift.cjs'));
-  fs.copyFileSync(
-    path.join(REPO_ROOT, 'scripts', 'lib', 'drift-scan.cjs'),
-    path.join(scriptsDir, 'lib', 'drift-scan.cjs'),
-  );
-  return path.join(scriptsDir, 'lint-unreachable-guard-drift.cjs');
+  return copyScriptWithDeps(REPO_ROOT, root, path.relative(REPO_ROOT, DRIFT_SCRIPT));
 }
 
 describe('Integration — CLI end-to-end', () => {

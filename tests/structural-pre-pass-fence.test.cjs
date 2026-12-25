@@ -78,7 +78,8 @@ describe('#7473 structural pre-pass fences run as written', { skip: process.plat
   });
 
   test('the missing-binary message names the binary only when there is none', () => {
-    const body = fence('if [ -z');
+    // Named by its variable: the launcher fence before it has an `if [ -z` of its own.
+    const body = fence('if [ -z "$FALLOW_BIN" ]');
     for (const [bin, printed] of [['', true], ['/x/fallow', false]]) {
       const result = runHook('-c', [`FALLOW_BIN='${bin}'\n${body}`], { interpreter: 'bash' });
       requireExited(result, 'missing-binary check');

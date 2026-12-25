@@ -162,8 +162,11 @@ const ROWS = [
   {
     id: 'ingest-conventions', files: workflow('ingest-docs'), from: '# ADRs', fence: '# ADRs',
     // ADRs, PRDs, SPECs and generic docs: the union is de-duplicated by the reader, so compare the four lists as they come.
+    // The shipped call named NNNN-*.md with `-regex '.*/[0-9]\{4\}-.*\.md'`. BSD find reads that as four digits;
+    // GNU find's default regex type has no `\{4\}` and matched none. The four digits are what it named, so
+    // the expectation spells them out and means the same with either find.
     old: [
-      "find . -type f \\( -path '*/adr/*' -o -path '*/adrs/*' -o -name 'ADR-*.md' -o -regex '.*/[0-9]\\{4\\}-.*\\.md' \\) 2>/dev/null",
+      "find . -type f \\( -path '*/adr/*' -o -path '*/adrs/*' -o -name 'ADR-*.md' -o -path '*/[0-9][0-9][0-9][0-9]-*.md' \\) 2>/dev/null",
       "find . -type f \\( -path '*/prd/*' -o -path '*/prds/*' -o -name 'PRD-*.md' \\) 2>/dev/null",
       "find . -type f \\( -path '*/spec/*' -o -path '*/specs/*' -o -path '*/rfc/*' -o -path '*/rfcs/*' -o -name 'SPEC-*.md' -o -name 'RFC-*.md' \\) 2>/dev/null",
       "find . -type f -path '*/docs/*' -name '*.md' 2>/dev/null",
