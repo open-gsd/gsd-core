@@ -2686,7 +2686,7 @@ describe('#7392: phase-plan-index completion', () => {
     for (const code of ['0080', '009b', '009f', '200e', '200f', '2028', '2029', '202a', '202e', '2066', '2069']) {
       assert.strictEqual(printableName(`a${String.fromCharCode(parseInt(code, 16))}b`), `a\\u${code}b`);
     }
-    for (const code of ['00ad', '061c', '180e', '2060', '2064', '206a', '206f', 'fff9', 'fffb']) {
+    for (const code of ['00ad', '061c', '180e', '2060', '2064', '206b', '206f', 'fff9', 'fffb']) {
       assert.strictEqual(printableName(`a${String.fromCharCode(parseInt(code, 16))}b`), `a\\u${code}b`);
     }
     for (const code of ['034f', '115f', '1160', '180b', '180f', '3164', 'ffa0']) {
@@ -2697,8 +2697,8 @@ describe('#7392: phase-plan-index completion', () => {
     ]) {
       assert.strictEqual(printableName(`a${String.fromCodePoint(point)}b`), `a${escaped}b`);
     }
-    // The emoji variation selectors and the blank Braille pattern stay.
-    assert.strictEqual(printableName('a\ufe00\ufe0f\u2800b'), 'a\ufe00\ufe0f\u2800b');
+    // The emoji variation selectors, the blank Braille pattern, U+2065 and U+206A stay.
+    assert.strictEqual(printableName('a\ufe00\ufe0f\u2800\u2065\u206ab'), 'a\ufe00\ufe0f\u2800\u2065\u206ab');
     // The tag characters are outside the BMP: both halves of the pair are written.
     assert.strictEqual(printableName('a\u{e0000}\u{e0001}\u{e007f}b'), 'a\\udb40\\udc00\\udb40\\udc01\\udb40\\udc7fb');
     assert.strictEqual(require('../gsd-core/bin/lib/io.cjs').formatDiagnosticToken('a\u{e0001}b'), '"a\\udb40\\udc01b"');
