@@ -1097,6 +1097,12 @@ const STATE_LINE_KEYS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
   ['paused at', ['paused_at']],
 ]);
 
+/** The keys that say more about another one, and which. */
+const STATE_SECOND_KEYS: ReadonlyMap<string, string> = new Map([
+  ['current_phase_name', 'current_phase'],
+  ['last_activity_desc', 'last_activity'],
+]);
+
 /** The labels of the lines the sync reads a key from, where the key is a field's own. */
 const STATE_KEY_LABELS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
   ['current_phase', ['Current Phase', 'Phase']],
@@ -1157,8 +1163,6 @@ type StateUnreadLine = {
    * gives the same, or only one under another heading does.
    */
   readonly allowed: boolean;
-  /** The value the written line by itself gives each key. */
-  readonly says: ReadonlyMap<string, string | null | undefined>;
 };
 
 type StateUnreadLines = {
@@ -1253,8 +1257,10 @@ function stateUnreadLines(
     ? lines.reduce((at, line, i) => (i <= first && /^ {0,3}#{1,6}[ \t]/.test(line) ? i : at), -1) : -1;
   const plain = (text: string): string => text.split('\n')
     .map((line, i) => (written.has(i) ? readableEditedBoldLabel('', line) : line)).join('\n');
+  // An emptied line says nothing, so it answers for no other line either.
   const copy = (text: string): string => plain(text).split('\n')
-    .map((line, i) => (i === heading || blanked.has(i) ? '' : line)).join('\n');
+    .map((line, i) => (i === heading || blanked.has(i) || (written.has(i) && /:(?:\*\*)?[ \t]*$/.test(line)) ? '' : line))
+    .join('\n');
   const postBody = copy(body);
   let alone: ReadonlyMap<string, string | null | undefined> | undefined;
   let read: ReadonlyMap<string, string | null | undefined> | undefined;
@@ -1267,12 +1273,7 @@ function stateUnreadLines(
     return answer === says || (read ??= stateBodyKeys(body, ctx)).get(own) === says;
   };
   return {
-    lines: pending.map((f) => ({
-      field: f.field,
-      keys: f.keys,
-      allowed: allowed(f),
-      says: stateBodyKeys(readableEditedBoldLabel('', lines[f.at]), ctx),
-    })),
+    lines: pending.map((f) => ({ field: f.field, keys: f.keys, allowed: allowed(f) })),
     preBody: copy(preBody),
     postBody,
     plainPre: plain(preBody),
@@ -8150,9 +8151,9 @@ function applyStateWriteIntent(
       const unread = stateUnreadLines(body, stripFrontmatter(transformed), named.map((a) => a.field), fm, ctx);
       const written = new Set(unread.lines.map((line) => line.field));
       // An empty value derives nothing: an own key that the sync then keeps stays.
-      const emptied = new Set(named.filter((a) => String(a.value).trim() === '').map((a) => a.field));
-      const keeps = (line: StateUnreadLine, key: string): boolean => emptied.has(line.field) && key === line.keys[0]
-        && (stateKeyOutlivesLine(key) || stateTransitionMod.getFieldClassification(key)?.preservation === 'derive');
+      const emptied = new Set(unread.lines.filter((line) => named.some((a) => a.field === line.field && String(a.value).trim() === ''))
+        .map((line) => line.keys[0])
+        .filter((key) => stateKeyOutlivesLine(key) || stateTransitionMod.getFieldClassification(key)?.preservation === 'derive'));
       judged = { ...judged, assertions: judged.assertions.map((a) => (written.has(a.field) ? { ...a, line: 'writer' as const, requirement: 'required' as const } : a)) };
       if (unread.lines.length > 0) {
         // The copy holds no old answer: neither the stored keys nor another line's.
@@ -8184,17 +8185,25 @@ function applyStateWriteIntent(
                 head(read) + unread.plainPre, head(transformed) + unread.plainPost, statePath, ctx,
                 { ...sync, divergedFields: [], preWriteState: {} },
               )));
-          for (const line of unread.lines) {
-            // A second key the line gives no value for is the plain spelling's. A
-            // kept empty value leaves the stored key, whatever line answers next.
-            const wanted = (key: string): unknown => {
-              if (key !== line.keys[0] && !line.says.get(key)) return resolveFrontmatterPath(plain(), key);
-              // A `status` that says what its line says is not stale, whatever
+          const status = named.find((a) => a.field.toLowerCase() === 'status')?.value;
+          const wanted = (key: string): unknown => {
+            const said = resolveFrontmatterPath(expected, key);
+            const owner = STATE_SECOND_KEYS.get(key);
+            if (owner === undefined) {
+              // A `status` that says what was written is not stale, whatever
               // `Paused At` would derive.
-              if (key === 'status' && actual[key] === normalizeStateStatus(line.says.get(key), null)) return actual[key];
-              return resolveFrontmatterPath(
-                keeps(line, key) && resolveFrontmatterPath(expected, key) === STATE_FIELD_ABSENT ? fm : expected, key);
-            };
+              if (key === 'status' && actual[key] === normalizeStateStatus(String(status), null)) return actual[key];
+              return said === STATE_FIELD_ABSENT && emptied.has(key) ? resolveFrontmatterPath(fm, key) : said;
+            }
+            // A second key no line names stays while its own key does. Where that
+            // one moves, a phase name goes with its number, and a description is
+            // the plain spelling's.
+            if (said !== STATE_FIELD_ABSENT) return said;
+            const own = unread.lines.some((line) => line.keys.includes(owner)) ? wanted(owner) : resolveFrontmatterPath(actual, owner);
+            if (!stateFieldValuesDiffer(resolveFrontmatterPath(fm, owner), own)) return resolveFrontmatterPath(fm, key);
+            return key === 'current_phase_name' ? STATE_FIELD_ABSENT : resolveFrontmatterPath(plain(), key);
+          };
+          for (const line of unread.lines) {
             const differ = line.keys.filter((key) =>
               // A sentinel the guard never stores over a value is no answer of the line.
               !(stateTransitionMod.getFieldClassification(key)?.guard === 'non-sentinel-unknown' && expected[key] === 'unknown')
