@@ -109,9 +109,26 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      printf '%s\n' "$ACK_FAILURE_LOG" >&2
      exit 1
    fi
+
+   # One finished STATE.md row per acknowledged item. `cell` escapes as
+   # escapeCell (src/markdown-table.cts) does: line breaks to one space,
+   # then `\`, then `|`, then trim. The newline first: the acknowledge output
+   # ends without one, and every row has to start its own line.
+   printf '\n'
+   printf '%s' "$AUDIT_JSON" | jq -r --arg date "$(date +%F)" --arg milestone "$MILESTONE_VERSION" '
+     def cell: tostring | gsub("\\r?\\n+"; " ") | gsub("\\\\"; "\\\\") | gsub("\\|"; "\\|") | sub("^[\t\n\u000b\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+"; "") | sub("[\t\n\u000b\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+$"; "");
+     def row($category; $item; $status): "| \($category) | \($item | cell) | \($status | cell) | \($date) | \($milestone | cell) |";
+     def listed($category): .items[$category][] | select((.scan_error or ._remainder_count) | not);
+     (("debug_sessions", "quick_tasks", "threads") as $c | listed($c) | row($c; .slug; .status)),
+     (listed("seeds") | row("seeds"; .seed_id; .status)),
+     (listed("todos") | row("todos"; .filename; "(presence-only)")),
+     (("uat_gaps", "verification_gaps") as $c | listed($c) | row($c; "\(.phase)/\(.file)"; .status)),
+     (listed("context_questions") | row("context_questions"; "\(.phase)/\(.file)"; "\(.question_count) questions")),
+     (listed("deferred_items") | row("deferred_items"; "\(.phase)/\(.file): \(.text)"; "acknowledged"))
+   '
    ```
-   `todos` is the only category the scanner caps (5 entries per scan, with a remainder count for the rest). Re-run `gsd_run query audit-open --json` (through the same `@file:` handling above) and repeat the `todos` block until it reports no `todos` items — every other category always returns its full open set in one pass.
-3. Re-run `gsd_run query audit-open --json` once more and write the items just acknowledged as new rows to STATE.md under `## Deferred Items` — append to the existing table (creating the section if absent) rather than overwriting it, preserving rows recorded at earlier milestone closes:
+   `todos` is the only category the scanner caps (5 entries per scan, with a remainder count for the rest). Run the block above again until `gsd_run query audit-open --json` reports no `todos` items — every other category always returns its full open set in one pass. A repeated pass prints its rows as well; keep them all.
+3. Write the rows the block printed (the lines beginning `| `) to STATE.md under `## Deferred Items`, exactly as printed: do not retype, unescape or re-escape them. Append to the existing table (creating the section if absent) rather than overwriting it, preserving rows recorded at earlier milestone closes. The columns:
    ```markdown
    ## Deferred Items
 
@@ -129,7 +146,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    | context_questions | {phase}/{file} | {question_count} questions | {date} | {milestone} |
    | deferred_items | {phase}/{file}: {text} | acknowledged | {date} | {milestone} |
    ```
-   One row per item actually acknowledged in step 2 (omit categories with nothing to disclose this close). `{date}` is today's date; `{milestone}` is `MILESTONE_VERSION`. Sanitize all slug/status/text values via `sanitizeForDisplay()` before writing. Never inject raw file content into STATE.md.
+   One row per item acknowledged in step 2. Never inject raw file content into STATE.md.
 4. Set `closeout_type=override_closeout` and record in the MILESTONES.md entry: `Known verification overrides: {N} newly acknowledged, {M} carried forward from a prior close (see STATE.md Deferred Items)` — `{N}` is the count of items acknowledged in step 2 (the pre-acknowledgment audit JSON's `counts.total`) and `{M}` is that same audit JSON's `acknowledged.total` (items a PRIOR close already suppressed and still are).
 5. Proceed with milestone close.
 
