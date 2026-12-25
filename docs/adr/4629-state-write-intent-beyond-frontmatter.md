@@ -353,9 +353,9 @@ Reviews of #7456 added these rules to the same block.
   or a heading, optionally inside a parent) instead of by exact heading text. One function,
   `resolveStateSection`, answers for the operation, the scope check and the report, on the text under the lock
   and again on the text to be written; `updated` names the heading the file has. A list section ends at the next
-  heading of level 1 to 3, for writers and readers alike, which closes the exception that Amendment 2 left for
-  #7458. A section named by its heading, and the session section, end at the next heading of the same or a higher
-  level.
+  heading of level 1 to 3, for the readers and for these commands, which closes the exception that Amendment 2
+  left for them. `state prune` still ends it at level 2 or 3, until it is migrated (#7462). A section named by its
+  heading, and the session section, end at the next heading of the same or a higher level.
 - **Operations without a prior.** `append-entry`, `remove-entries`, `insert-table-row` and `set-session-fields`
   work out their edit from the text under the lock and claim nothing about an earlier read. So rule 4 of §8.6 asks
   no prior of them, and two commands at once both land. A field that such an operation may write says
@@ -367,6 +367,11 @@ Reviews of #7456 added these rules to the same block.
   nothing else is.
 - **Unreadable additions.** An entry that lands inside a code fence that is never closed is refused as
   `required_assertion_missed`: no reader would see it.
+- **Entries are not fields.** The sync reads some frontmatter keys from a body line wherever it stands. When the
+  line that a key is then read from lies in a declared section, the key is outside the scope and the write is
+  refused, unless the key is declared or the section is the session section and the field is one of its own. So
+  an entry text with a `**Status:** Completed` line cannot change the project's status. Removing such a line is
+  allowed.
 - **Empty pointers.** A pointer line without a value names nothing, whether or not a space follows it, so trimming
   that space is not a pointer move.
 
