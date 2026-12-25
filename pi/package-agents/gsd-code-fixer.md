@@ -598,7 +598,7 @@ NOT:
 </step>
 
 <step name="write_fix_report">
-**1. Create REVIEW-FIX.md** at `fix_report_path`.
+**1. Create REVIEW-FIX.md** at `fix_report_path`. If REVIEW-FIX.md exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 **2. YAML frontmatter:**
 ```yaml
