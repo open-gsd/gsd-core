@@ -392,7 +392,7 @@ describe('#7472 the capability skill writers leave the user\'s files alone', () 
 
     const [warning, ...rest] = warnings.filter((w) => w.includes(path.dirname(mine)));
     assert.equal(rest.length, 0);
-    assert.doesNotMatch(warning, /[\u0000-\u001f\u007f-\u009f]/);
+    assert.doesNotMatch(warning, /\p{Cc}/u);
     assert.ok(warning.includes('bad?[2J?cap'), warning);
     assert.ok(!warning.includes('x'.repeat(100)), warning);
   });
