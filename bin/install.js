@@ -1694,10 +1694,10 @@ function writeSettings(settingsPath, settings) {
 }
 
 /**
- * #6648: remove the GSD-managed entries from a settings object's `hooks` (an Antigravity install of an earlier
- * version registered them there, a key Antigravity never loads). Entries and hooks that are not GSD's keep their
- * place and bytes; an event that ends empty is dropped, and so is `hooks` when it ends empty. Returns whether
- * anything was removed.
+ * #6648: remove the GSD-managed commands from a settings object's `hooks` (an Antigravity install of an earlier
+ * version registered them there, a key Antigravity never loads; the #338 migration moves them out of the shared
+ * settings.json). Groups and hooks that are not GSD's keep their place and bytes; a group or event that this empties
+ * is dropped, and so is `hooks` when it ends empty. Returns whether anything was removed.
  */
 function pruneManagedSettingsHooks(settings) {
   const hooks = settings && settings.hooks;
@@ -8877,21 +8877,17 @@ function cleanupOrphanedHooks(settings) {
     for (const eventType of Object.keys(settings.hooks)) {
       const hookEntries = settings.hooks[eventType];
       if (Array.isArray(hookEntries)) {
-        // Filter out entries that contain orphaned hooks
-        const filtered = hookEntries.filter(entry => {
-          if (entry.hooks && Array.isArray(entry.hooks)) {
-            // Check if any hook in this entry matches orphaned patterns
-            const hasOrphaned = entry.hooks.some(h =>
-              h.command && orphanedHookPatterns.some(pattern => h.command.includes(pattern))
-            );
-            if (hasOrphaned) {
-              cleanedHooks = true;
-              return false;  // Remove this entry
-            }
-          }
-          return true;  // Keep this entry
-        });
-        settings.hooks[eventType] = filtered;
+        // Remove the orphaned commands only; a group goes when this leaves it empty (#7329).
+        const kept = [];
+        for (const entry of hookEntries) {
+          if (!entry || !Array.isArray(entry.hooks)) { kept.push(entry); continue; }
+          const remaining = entry.hooks.filter(h => !(h && typeof h.command === 'string'
+            && orphanedHookPatterns.some(pattern => h.command.includes(pattern))));
+          if (remaining.length === entry.hooks.length) { kept.push(entry); continue; }
+          cleanedHooks = true;
+          if (remaining.length > 0) kept.push({ ...entry, hooks: remaining });
+        }
+        settings.hooks[eventType] = kept;
       }
     }
   }
@@ -14594,22 +14590,19 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
           if (!localRaw.hooks) localRaw.hooks = {};
           for (const [eventName, entries] of Object.entries(sharedRaw.hooks || {})) {
             if (!Array.isArray(entries)) continue;
-            const gsdEntries = entries.filter(
-              entry => entry && entry.hooks && Array.isArray(entry.hooks) && entry.hooks.some(
+            for (const entry of entries) {
+              if (!entry || !Array.isArray(entry.hooks)) continue;
+              // #7329: a group can also hold user commands; those stay in the shared file.
+              const gsdHooks = entry.hooks.filter(
                 h => h && typeof h.command === 'string' && isManagedHookCommand(h.command, { surface: 'settings-json' })
-              )
-            );
-            if (gsdEntries.length > 0) {
+              );
+              if (gsdHooks.length === 0) continue;
               if (!localRaw.hooks[eventName]) localRaw.hooks[eventName] = [];
-              // Only merge entries not already present in local
-              for (const entry of gsdEntries) {
-                const alreadyPresent = localRaw.hooks[eventName].some(
-                  le => le && le.hooks && Array.isArray(le.hooks) && le.hooks.some(
-                    lh => lh && entry.hooks.some(eh => eh && eh.command === lh.command)
-                  )
-                );
-                if (!alreadyPresent) localRaw.hooks[eventName].push(entry);
-              }
+              // Only add commands the local file does not already have under this event.
+              const missing = gsdHooks.filter(h => !localRaw.hooks[eventName].some(
+                le => le && Array.isArray(le.hooks) && le.hooks.some(lh => lh && lh.command === h.command)
+              ));
+              if (missing.length > 0) localRaw.hooks[eventName].push({ ...entry, hooks: missing });
             }
           }
         }
@@ -14619,25 +14612,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
         fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
         writeSettings(settingsPath, localRaw);
 
-        // Remove GSD entries from shared settings.json
+        // Remove GSD's commands and statusLine from shared settings.json
         if (hasGsdStatusline) {
           delete sharedRaw.statusLine;
         }
         if (hasGsdHooks) {
-          for (const [eventName, entries] of Object.entries(sharedRaw.hooks || {})) {
-            if (!Array.isArray(entries)) continue;
-            sharedRaw.hooks[eventName] = entries.filter(
-              entry => !(entry && entry.hooks && Array.isArray(entry.hooks) && entry.hooks.some(
-                h => h && typeof h.command === 'string' && isManagedHookCommand(h.command, { surface: 'settings-json' })
-              ))
-            );
-            if (sharedRaw.hooks[eventName].length === 0) {
-              delete sharedRaw.hooks[eventName];
-            }
-          }
-          if (sharedRaw.hooks && Object.keys(sharedRaw.hooks).length === 0) {
-            delete sharedRaw.hooks;
-          }
+          pruneManagedSettingsHooks(sharedRaw);
         }
         writeSettings(sharedSettingsPath, sharedRaw);
         console.log(`  ${green}✓${reset} Migrated GSD hook entries from settings.json to settings.local.json (#338)`);
