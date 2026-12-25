@@ -652,7 +652,8 @@ function commitAll(root, message) {
 const env = { saved: {}, scratch: null, template: null };
 
 function setUpSuite() {
-  env.scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6088-locks-')));
+  // `.native` expands a Windows 8.3 short name (RUNNER~1) to the spelling the CLI prints.
+  env.scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6088-locks-')));
   const home = path.join(env.scratch, 'home');
   env.template = path.join(env.scratch, 'template');
   fs.mkdirSync(home);
