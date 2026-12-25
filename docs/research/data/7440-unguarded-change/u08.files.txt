@@ -1,0 +1,16 @@
+src/unifi_scanner/__main__.py
+src/unifi_scanner/analysis/ips/__init__.py
+src/unifi_scanner/analysis/ips/aggregator.py
+src/unifi_scanner/analysis/ips/analyzer.py
+src/unifi_scanner/analysis/ips/models.py
+src/unifi_scanner/analysis/ips/remediation.py
+src/unifi_scanner/analysis/ips/signature_parser.py
+src/unifi_scanner/reports/generator.py
+src/unifi_scanner/reports/templates/report.html
+src/unifi_scanner/reports/templates/report.txt
+src/unifi_scanner/reports/templates/threat_section.html
+src/unifi_scanner/reports/templates/threat_section.txt
+tests/test_ips_analyzer.py
+tests/test_ips_integration.py
+tests/test_ips_models.py
+tests/test_ips_remediation.py
