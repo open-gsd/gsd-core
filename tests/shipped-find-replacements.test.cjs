@@ -236,7 +236,8 @@ const HOUR = 60 * 60 * 1000;
 function makeTree(dir, files, repo) {
   for (const file of files) {
     fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
-    fs.writeFileSync(path.join(dir, file), `${file}\n`);
+    // A snippet's `node` runs here, and with a `--require` in NODE_OPTIONS it parses the folder's package.json.
+    fs.writeFileSync(path.join(dir, file), path.basename(file) === 'package.json' ? '{}\n' : `${file}\n`);
   }
   fs.writeFileSync(path.join(dir, '.gitignore'), IGNORE);
   if (files === PRESENT) {
