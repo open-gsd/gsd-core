@@ -1974,11 +1974,6 @@ function stateEntryEnd(
   return end;
 }
 
-/** How many code fences of the body are never closed. */
-function unclosedFences(content: string): number {
-  return markdownFencedBlocks(stateBodyOf(content).body.split('\n')).filter((b) => b.closeLineIdx === -1).length;
-}
-
 /**
  * Remove each list entry whose first line holds the text after its bullet, as far
  * as the readers take the entry to run. A bullet in front of the text is dropped.
@@ -2021,8 +2016,10 @@ export function removeStateEntries(
       // A fence that goes with the entry may be all that parts the next line from
       // the entry above; a blank line keeps the two apart.
       if (closingLines.has(end - 1) && (visible[end] ?? '').trim() !== '' && !STATE_ITEM_RE.test(visible[end])) kept.push('');
-    } else kept.push(...lines.slice(i, end));
-    i = end;
+      i = end;
+    }
+    // Line by line: spreading a long entry into one call overflows the stack.
+    while (i < end) kept.push(lines[i++]);
   }
   if (!matched) return stateNothingDone(content, name, 'no_match', { sectionFound: true, matched: false });
 
@@ -2032,19 +2029,18 @@ export function removeStateEntries(
     const child = left.findIndex((line) => /^ {0,3}#{1,6}\s/.test(line));
     const own = child < 0 ? kept : kept.slice(0, child);
     const rest = child < 0 ? [] : kept.slice(child);
-    if (!own.some((line) => isNothingWording(line.trim()) && line.trim() !== '')) {
+    // Behind a fence that is never closed, a `None` would be a line of its code.
+    const open = markdownFencedBlocks(own).some((b) => b.closeLineIdx === -1);
+    if (!open && !own.some((line) => isNothingWording(line.trim()) && line.trim() !== '')) {
       const above = own.join('\n').trimEnd();
       next = `${above ? `${above}\n` : ''}\nNone\n${rest.length > 0 ? `\n${rest.join('\n')}` : ''}`;
     }
   }
-  const result = content.slice(0, from) + next + content.slice(to);
   return {
-    content: result,
+    content: content.slice(0, from) + next + content.slice(to),
     updated: [span.heading],
     skipped: [],
     data: { sectionFound: true, matched: true },
-    // A removal that leaves a fence open hides what follows it from every reader.
-    ...(unclosedFences(result) > unclosedFences(content) ? { unreadable: true } : {}),
   };
 }
 

@@ -1821,9 +1821,13 @@ function refuseStateWrite(command: string, statePath: string, result: StateWrite
     parts.push(`the phase pointer names ${named(result.subjectMismatch.pointer ?? 'nothing')}`);
   }
   // A fence left open hides what follows it from every reader; say where it starts.
-  const open = markdownFencedBlocks(readStateNonBlocking(statePath).split('\n'), { document: true })
-    .find((block) => block.closeLineIdx === -1);
-  if (open) parts.push(`a code fence opened in line ${open.openLineIdx + 1} is never closed`);
+  try {
+    const open = markdownFencedBlocks(readStateNonBlocking(statePath).split('\n'), { document: true })
+      .find((block) => block.closeLineIdx === -1);
+    if (open) parts.push(`a code fence opened in line ${open.openLineIdx + 1} is never closed`);
+  } catch {
+    // best-effort (#7458): a hint only; the refusal's own reasons stand without it.
+  }
   const outcome = result.written
     ? 'STATE.md was written and reads back differently from what was verified.'
     : 'Nothing was written.';
@@ -3427,18 +3431,46 @@ function bodyPhaseLine(body: string): string | null {
 }
 
 /**
+ * Every body line the frontmatter regeneration reads a key from, as it reads it.
+ * The write check asks here too: a key the sync takes from a line that is not
+ * listed would go unjudged.
+ */
+function readSyncBodyFields(body: string) {
+  // #2444 / #2567: the session fields are read from the ## Session section (#1101:
+  // else `## Session Continuity`), so archived prose never overwrites them.
+  const session = sessionFieldScope(body);
+  return {
+    currentPhase: stateExtractField(body, 'Current Phase'),
+    currentPhaseName: stateExtractField(body, 'Current Phase Name'),
+    phaseLine: bodyPhaseLine(body),
+    currentPlan: stateExtractField(body, 'Current Plan'),
+    totalPhases: stateExtractField(body, 'Total Phases'),
+    totalPlans: stateExtractField(body, 'Total Plans in Phase'),
+    status: stateExtractField(body, 'Status'),
+    progress: stateExtractField(body, 'Progress'),
+    lastActivity: stateExtractField(body, 'Last Activity') ?? stateExtractField(body, 'Last activity'),
+    lastActivityDesc: stateExtractField(body, 'Last Activity Description'),
+    stoppedAt: stateExtractField(session, 'Stopped At') || stateExtractField(session, 'Stopped at'),
+    pausedAt: stateExtractField(session, 'Paused At'),
+  };
+}
+
+type StateSyncBodyFields = ReturnType<typeof readSyncBodyFields>;
+
+/**
  * The current phase the body names, as the frontmatter regeneration reads it.
  * `state sync` asks the same reader which phase it is about to write (#7205).
  */
 function bodyCurrentPhase(bodyContent: string, ctx: ProjectContext | undefined): { phase: string | null; name: string | null } {
+  const fields = readSyncBodyFields(bodyContent);
   const prosePhase = parseProsePhaseField(
-    bodyPhaseLine(bodyContent),
+    fields.phaseLine,
     ctx?.projectRoot ? resolvePhaseIdConvention(ctx) : null,
     ctx ? phaseDirectoryOptions(ctx) : undefined,
   );
   return {
-    phase: stateExtractField(bodyContent, 'Current Phase') ?? prosePhase.phase,
-    name: stateExtractField(bodyContent, 'Current Phase Name') ?? prosePhase.name,
+    phase: fields.currentPhase ?? prosePhase.phase,
+    name: fields.currentPhaseName ?? prosePhase.name,
   };
 }
 
@@ -3468,26 +3500,14 @@ function buildStateFrontmatter(
 ): Record<string, unknown> {
   const cwd = ctx?.projectRoot;
   const { phase: currentPhase, name: currentPhaseName } = bodyCurrentPhase(bodyContent, ctx);
-  const currentPlan = stateExtractField(bodyContent, 'Current Plan');
-  const totalPhasesRaw = stateExtractField(bodyContent, 'Total Phases');
-  const totalPlansRaw = stateExtractField(bodyContent, 'Total Plans in Phase');
-  const status = stateExtractField(bodyContent, 'Status');
-  const progressRaw = stateExtractField(bodyContent, 'Progress');
-  const rawLastActivity = stateExtractField(bodyContent, 'Last Activity') ?? stateExtractField(bodyContent, 'Last activity');
-  const proseLastActivity = parseProseLastActivityField(rawLastActivity);
-  const lastActivity = proseLastActivity.date ?? rawLastActivity;
-  const lastActivityDesc = stateExtractField(bodyContent, 'Last Activity Description') ?? proseLastActivity.description;
-  // Bug #2444 / #2567: scope Stopped At AND Paused At extraction to the
-  // ## Session section so historical prose elsewhere in the body (e.g. in a
-  // Session Continuity Archive section) never overwrites the current value.
-  // Fall back to full-body search only when no ## Session section exists.
-  // #1101: prefer the canonical `## Session` block, falling back to the bootstrap
-  // `## Session Continuity` heading. See matchSessionSection for the anchoring.
-  const sessionBodyScope = sessionFieldScope(bodyContent);
-  const stoppedAt = stateExtractField(sessionBodyScope, 'Stopped At') || stateExtractField(sessionBodyScope, 'Stopped at');
-  // #2567: Paused At is a session field — scope it to ## Session too so a
-  // stale "Paused At:" line in an archive section cannot overwrite the value.
-  const pausedAt = stateExtractField(sessionBodyScope, 'Paused At');
+  const fields = readSyncBodyFields(bodyContent);
+  const {
+    currentPlan, status, progress: progressRaw, stoppedAt, pausedAt,
+    totalPhases: totalPhasesRaw, totalPlans: totalPlansRaw,
+  } = fields;
+  const proseLastActivity = parseProseLastActivityField(fields.lastActivity);
+  const lastActivity = proseLastActivity.date ?? fields.lastActivity;
+  const lastActivityDesc = fields.lastActivityDesc ?? proseLastActivity.description;
 
   let milestone: string | null = null;
   let milestoneName: string | null = null;
@@ -6571,49 +6591,98 @@ function stateFieldLine(text: string, field: string): string | null {
   return at < 0 ? null : text.split('\n')[text.slice(0, at).split('\n').length - 1];
 }
 
-/** The body labels the sync reads a frontmatter key from: its body source, and what else feeds it. */
-function stateFeedingLabels(key: string): string[] {
-  const own = [...(stateTransitionMod.getFrontmatterBodySource(key) ?? [])];
-  if (key === 'status') return [...own, 'Paused At'];
-  if (key === 'current_phase' || key === 'current_phase_name') return [...own, 'Phase'];
-  if (key === 'last_activity_desc') return [...own, 'Last Activity', 'Last activity'];
-  return own;
-}
+/** The body reading behind each frontmatter key, in the precedence the sync gives it. */
+const STATE_SYNC_KEY_READINGS: Readonly<Record<string, (f: StateSyncBodyFields) => string | null>> = {
+  current_phase: (f) => f.currentPhase ?? f.phaseLine,
+  current_phase_name: (f) => f.currentPhaseName ?? f.phaseLine,
+  current_plan: (f) => f.currentPlan,
+  status: (f) => f.pausedAt ?? f.status,
+  stopped_at: (f) => f.stoppedAt,
+  paused_at: (f) => f.pausedAt,
+  last_activity: (f) => f.lastActivity,
+  last_activity_desc: (f) => f.lastActivityDesc ?? f.lastActivity,
+  'progress.total_phases': (f) => f.totalPhases,
+  'progress.total_plans': (f) => f.totalPlans,
+  'progress.percent': (f) => f.progress,
+};
 
-/** The keys the sync reads from the session section. */
+/** A written session field is the session section's own, so it is not held against that section. */
 const STATE_SESSION_FRONTMATTER_KEYS: ReadonlySet<string> = new Set(['stopped_at', 'paused_at']);
 
 /**
- * True when the write made a line in one of the declared sections say what `body`
- * gives for `key`: the value is not what `preBody` gave, and the same readers give
- * something else with that section emptied. A session field written to the
- * session section is the write's own.
+ * `body` with every line this write added to a declared section passed through
+ * `change`, or null when it added none. A line that stood in the section before,
+ * counted as often as it stood there, is not an added one.
  */
-function stateFedFromDeclared(
+function stateChangeAddedLines(
   preBody: string,
   body: string,
-  key: string,
   declared: ReadonlyArray<StateSectionTarget>,
-): boolean {
-  const session = STATE_SESSION_FRONTMATTER_KEYS.has(key);
-  const read = (text: string, label: string): string | null => {
-    if (session) return stateExtractField(sessionFieldScope(text), label);
-    return label === 'Phase' ? bodyPhaseLine(text) : stateExtractField(text, label);
-  };
-  // The write drops blanks at a line end, and `**Field:** ` with one left reads
-  // as empty until then: the file gave the value already.
-  const trimmed = preBody.replace(/[ \t]+$/gm, '');
-  return declared.some((target) => {
-    if (session && 'kind' in target && target.kind === 'session') return false;
+  change: (line: string) => string,
+): string | null {
+  // Every break a field reader takes as the end of a line; the odd parts are the breaks.
+  const split = (text: string): string[] => text.split(/(\r\n|[\n\r\u2028\u2029])/);
+  const parts = split(body);
+  const added = new Set<number>();
+  // The write drops blanks at a line end, and the sync draws the bar of a
+  // `Progress:` line; neither makes it another line.
+  const same = (line: string): string => line.replace(/\[[█░]+\] /, '').trimEnd();
+  for (const target of declared) {
     const span = resolveStateSection(body, target);
-    if (span === null) return false;
-    const without = body.slice(0, span.bodyStart) + body.slice(span.end);
-    return stateFeedingLabels(key).some((label) => {
-      const value = read(body, label);
-      return value !== null && value !== read(preBody, label) && value !== read(trimmed, label)
-        && value !== read(without, label);
-    });
-  });
+    if (span === null) continue;
+    const earlier = resolveStateSection(preBody, target);
+    const before = new Map<string, number>();
+    for (const line of earlier === null ? [] : split(preBody.slice(earlier.bodyStart, earlier.end))) {
+      before.set(same(line), (before.get(same(line)) ?? 0) + 1);
+    }
+    let offset = 0;
+    for (let i = 0; i < parts.length; offset += parts[i].length + (parts[i + 1]?.length ?? 0), i += 2) {
+      if (offset < span.bodyStart || offset >= span.end) continue;
+      const left = before.get(same(parts[i])) ?? 0;
+      if (left > 0) before.set(same(parts[i]), left - 1);
+      else added.add(i);
+    }
+  }
+  if (added.size === 0) return null;
+  for (const i of added) parts[i] = change(parts[i]);
+  return parts.join('');
+}
+
+/** A field line with a mark at the end of its value; any other line as it is. */
+function stateMarkValue(line: string): string {
+  if (!/[:|]/.test(line) || /:(\*\*)?[ \t]*$/.test(line)) return line;
+  const text = line.trimEnd();
+  return text.endsWith('|') ? `${text.slice(0, -1).trimEnd()}\u0001 |` : `${text}\u0001`;
+}
+
+/**
+ * The frontmatter keys the sync reads from a line this write added to a declared
+ * section: the reading changes when the values of those lines do. The value need
+ * not differ from the one before, as that line is what a later write would change.
+ */
+function stateKeysFedByWrite(
+  preBody: string,
+  body: string,
+  declared: ReadonlyArray<StateSectionTarget>,
+): Set<string> {
+  const fed = new Set<string>();
+  const written = readSyncBodyFields(body);
+  for (const sessionKeys of [false, true]) {
+    const targets = sessionKeys ? declared.filter((t) => !('kind' in t && t.kind === 'session')) : declared;
+    const marked = stateChangeAddedLines(preBody, body, targets, stateMarkValue);
+    if (marked === null) continue;
+    const changed = readSyncBodyFields(marked);
+    for (const [key, read] of Object.entries(STATE_SYNC_KEY_READINGS)) {
+      if (STATE_SESSION_FRONTMATTER_KEYS.has(key) === sessionKeys && read(written) !== read(changed)) fed.add(key);
+    }
+  }
+  return fed;
+}
+
+/** The number the sync takes from a body line for a `progress.*` key. */
+function stateProgressNumber(key: string, line: string | null): number | null {
+  const found = line === null ? null : (key === 'progress.percent' ? /(\d+)%/ : /^\s*(\d+)/).exec(line);
+  return found === null ? null : parseInt(found[1], 10);
 }
 
 /**
@@ -6734,6 +6803,8 @@ function verifyStateWriteIntent(
   seen: {
     /** What the same sync makes of the unchanged file; asked for only when something is out of scope. */
     readonly unchanged?: () => string;
+    /** What the same sync makes of the file with another body. */
+    readonly withBody?: (body: string) => string;
     readonly declared?: ReadonlyArray<{ readonly lines: ReadonlyArray<string>; readonly by: string }>;
   } = {},
 ): StateWriteIntentVerification {
@@ -6769,6 +6840,8 @@ function verifyStateWriteIntent(
   const outOfScope: StateOutOfScopeRegion[] = [];
   // What each body region outside the scope is compared on, for the second side.
   const strayUnits = new Map<StateOutOfScopeRegion, string>();
+  // Regions an added line feeds: the written entry's doing, whatever the sync alone makes of the file.
+  const fedRegions = new Set<StateOutOfScopeRegion>();
   if (intent.kind !== 'rebuild') {
     if (intent.scope !== 'broad') {
       const declared = (key: string): boolean => {
@@ -6788,26 +6861,48 @@ function verifyStateWriteIntent(
           Object.prototype.hasOwnProperty.call(FIELD_CLASSIFICATION, key)
           && resolveFrontmatterPath(preFm, key) === STATE_FIELD_ABSENT
           && resolveFrontmatterPath(postFm, key) !== STATE_FIELD_ABSENT;
+        const fed = stateKeysFedByWrite(preBody, postBody, declaredSpans);
+        for (const key of fed) {
+          if (declared(key) || resolveFrontmatterPath(postFm, key) === STATE_FIELD_ABSENT) continue;
+          // A progress value may come from the disk or be kept from the frontmatter,
+          // whatever the line says: ask the sync with other digits on the added lines.
+          if (key.startsWith('progress.')) {
+            const other = stateChangeAddedLines(preBody, postBody, declaredSpans,
+              (line) => line.replace(/\d/g, (d) => String((Number(d) + 1) % 10)));
+            if (other === null || seen.withBody === undefined) continue;
+            const probe = extractFrontmatter(seen.withBody(other), statePath) as Record<string, unknown>;
+            if (!stateFieldValuesDiffer(resolveFrontmatterPath(probe, key), resolveFrontmatterPath(postFm, key))) continue;
+          }
+          const region: StateOutOfScopeRegion = { region: 'frontmatter', name: key };
+          fedRegions.add(region);
+          outOfScope.push(region);
+        }
+        const judged = (key: string): boolean => outOfScope.some((r) => r.region === 'frontmatter' && r.name === key);
+        // A removal may leave a line that was there before as the one a progress key is read from.
+        const movedToEarlierLine = (key: string): boolean => {
+          const read = STATE_SYNC_KEY_READINGS[key];
+          if (!key.startsWith('progress.') || read === undefined) return false;
+          const line = read(readSyncBodyFields(postBody));
+          return line !== read(readSyncBodyFields(preBody))
+            && stateProgressNumber(key, line) === resolveFrontmatterPath(postFm, key);
+        };
         // Non-body-sourced keys: `computeChangedFrontmatterFields` skips body-sourced
         // keys entirely when handed no `bodyDeltas`; those are judged just below.
         for (const key of computeChangedFrontmatterFields(preFm, postFm, undefined)) {
-          if (!declared(key) && !schemaMaterialized(key)) outOfScope.push({ region: 'frontmatter', name: key });
+          if (declared(key) || judged(key) || schemaMaterialized(key) || movedToEarlierLine(key)) continue;
+          outOfScope.push({ region: 'frontmatter', name: key });
         }
         const topKeys = new Set([...Object.keys(preFm), ...Object.keys(postFm)]);
         for (const key of topKeys) {
           if (stateTransitionMod.getFrontmatterBodySource(key) === null) continue;
           const before = resolveFrontmatterPath(preFm, key);
           const after = resolveFrontmatterPath(postFm, key);
-          if (!stateFieldValuesDiffer(before, after) || declared(key)) continue;
-          // A value read from inside a declared section is the written entry's doing,
-          // unless the unchanged file gives it too (the second side, below).
-          if (!stateFedFromDeclared(preBody, postBody, key, declaredSpans)) {
-            if (before === STATE_FIELD_ABSENT) continue; // back-fill (the #1264 case), not the caller's action
-            const delta = bodyDeltas ? bodyDeltas[key] : undefined;
-            const bodyMoved = delta !== undefined
-              && stateFieldValuesDiffer(delta.pre ?? STATE_FIELD_ABSENT, delta.post ?? STATE_FIELD_ABSENT);
-            if (bodyMoved) continue;
-          }
+          if (!stateFieldValuesDiffer(before, after) || declared(key) || judged(key)) continue;
+          if (before === STATE_FIELD_ABSENT) continue; // back-fill (the #1264 case), not the caller's action
+          const delta = bodyDeltas ? bodyDeltas[key] : undefined;
+          const bodyMoved = delta !== undefined
+            && stateFieldValuesDiffer(delta.pre ?? STATE_FIELD_ABSENT, delta.post ?? STATE_FIELD_ABSENT);
+          if (bodyMoved) continue;
           outOfScope.push({ region: 'frontmatter', name: key });
         }
       }
@@ -6890,7 +6985,9 @@ function verifyStateWriteIntent(
         if (refreshed === written) return true;
         return refreshed !== undefined && written !== undefined && replays(key, refreshed, written);
       };
-      outOfScope.splice(0, outOfScope.length, ...outOfScope.filter((r) => !syncs(r)));
+      const stray = outOfScope.filter((r) => fedRegions.has(r) || !syncs(r));
+      outOfScope.length = 0;
+      for (const r of stray) outOfScope.push(r);
     }
   }
 
@@ -7141,6 +7238,8 @@ function applyStateWriteIntent(
       });
       verification = readable(verifyStateWriteIntent(intent, pre, candidate, statePath, preWriteState.bodyDeltas, phaseRead, {
         unchanged: () => syncAndPreserveStateMd(pre, pre, statePath, ctx, sync),
+        // `body` is compared as the seam writes it; the frontmatter is the file's own.
+        withBody: (other) => syncAndPreserveStateMd(pre, read.slice(0, read.length - stripFrontmatter(read).length) + other, statePath, ctx, sync),
         declared: applied.declared,
       }));
       normalized = normalizeContent(statePath, candidate, { prior: pre }).content;
