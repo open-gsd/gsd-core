@@ -12,6 +12,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const childProcess = require('node:child_process');
 
 const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
@@ -183,6 +184,176 @@ describe('decision-coverage-verify reads the phase\'s own commit messages', () =
     const own = commit(repo, 'src/a.js', 'feat(03-01): use sqlite for the zebra cache');
     summarize(repo, [own]);
     assert.equal(verify(repo).payload.honored, 1);
+  });
+});
+
+/**
+ * Run `fn` with every git call matched by `fails(args)` answered by the spawn error `code` (`ETIMEDOUT`: the call
+ * ran out of its budget; `ENOENT`: no git), the shape `execGit` reads. No process runs for a failed call and no
+ * clock is waited on. `calls` holds the argv of every git call made.
+ */
+function withGitFault(fails, code, fn) {
+  const real = childProcess.spawnSync;
+  const calls = [];
+  childProcess.spawnSync = function patched(command, args, options) {
+    if (command !== 'git') return real.call(childProcess, command, args, options);
+    calls.push(args);
+    if (!fails(args)) return real.call(childProcess, command, args, options);
+    return { error: Object.assign(new Error(`simulated ${code}`), { code }), status: null, signal: null, stdout: '', stderr: '' };
+  };
+  try {
+    return { result: fn(), calls };
+  } finally {
+    childProcess.spawnSync = real;
+  }
+}
+
+const isLog = (args) => args.includes('log');
+/** The subject lookup of plan `03-0<n>`. */
+const isLogOfPlan = (n) => (args) => isLog(args) && args.some((a) => a.includes(`0*3-0*${n}`));
+const everyCall = () => true;
+
+describe('tdd-review-checkpoint: a failed commit lookup is unreadable, never "no commits" (#7317)', () => {
+  const tddPlan = '---\ntype: tdd\nphase: 3\n---\n# Plan\n';
+  const dependentPlan = '---\ntype: execute\nphase: 3\ndepends_on: [03-01]\n---\n# Plan\n';
+
+  function review(repo, fails = () => false, code = 'ETIMEDOUT') {
+    const ctx = resolveProjectContext(repo.dir);
+    return withGitFault(fails, code, () => evaluateTddReviewCheckpoint({ ctx, args: ['3'] }));
+  }
+
+  function assertUnreadable(verdict, planId, reason, tddPlans = 1) {
+    assert.equal(verdict.outcome, 'unreadable', JSON.stringify(verdict.payload));
+    assert.equal(verdict.block, false);
+    assert.deepEqual(verdict.payload, {
+      block: false,
+      passed: false,
+      tddPlans,
+      violations: 0,
+      table: '',
+      rows: [],
+      unreadable: [{ source: `commits of plan ${planId}`, reason }],
+      message: `TDD review could not read: commits of plan ${planId} (${reason}). Phase 3 was not reviewed.`,
+    });
+  }
+
+  function committedPlan() {
+    const repo = makeRepo({ plans: { '03-01-PLAN.md': tddPlan } });
+    commit(repo, 'tests/a.test.js', 'test(03-01): red');
+    commit(repo, 'src/a.js', 'feat(03-01): green');
+    return repo;
+  }
+
+  test('[regression] a `git log` that times out names the plan and git-timeout, though both commits exist', () => {
+    assertUnreadable(review(committedPlan(), isLog).result, '03-01', 'git-timeout');
+  });
+
+  test('[regression] through the CLI the same lookup exits UNAVAILABLE (69) and prints the unreadable payload', () => {
+    const repo = committedPlan();
+    write(repo.dir, 'slow-git-log.cjs', [
+      "const cp = require('node:child_process');",
+      'const real = cp.spawnSync;',
+      'cp.spawnSync = (command, args, options) => (command === \'git\' && args.includes(\'log\')',
+      "  ? { error: Object.assign(new Error('simulated'), { code: 'ETIMEDOUT' }), status: null, signal: null, stdout: '', stderr: '' }",
+      '  : real(command, args, options));',
+      '',
+    ].join('\n'));
+    const result = runTools(['check', 'tdd.review-checkpoint', '3', '--raw'], repo.dir, { preload: path.join(repo.dir, 'slow-git-log.cjs') });
+    assert.equal(result.exitCode, 69, result.stderr);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.passed, false);
+    assert.equal(payload.violations, 0);
+    assert.deepEqual(payload.unreadable, [{ source: 'commits of plan 03-01', reason: 'git-timeout' }]);
+  });
+
+  test('[negative] a missing git is unreadable with git-unavailable', () => {
+    assertUnreadable(review(committedPlan(), everyCall, 'ENOENT').result, '03-01', 'git-unavailable');
+  });
+
+  test('[negative] a project that is not a git repository is unreadable with git-failed:rev-parse', () => {
+    const repo = committedPlan();
+    cleanup(path.join(repo.dir, '.git'));
+    assertUnreadable(review(repo).result, '03-01', 'git-failed:rev-parse');
+  });
+
+  test('[boundary] a repository without a commit is unreadable with git-failed:rev-parse', () => {
+    const repo = committedPlan();
+    cleanup(path.join(repo.dir, '.git'));
+    repo.git('init', '--initial-branch=main');
+    assertUnreadable(review(repo).result, '03-01', 'git-failed:rev-parse');
+  });
+
+  test('[regression] a failed lookup of the dependent plan consulted for GREEN names that plan', () => {
+    const repo = makeRepo({ plans: { '03-01-PLAN.md': tddPlan, '03-02-PLAN.md': dependentPlan } });
+    commit(repo, 'tests/a.test.js', 'test(03-01): red');
+    commit(repo, 'src/a.js', 'feat(03-02): green');
+    assertUnreadable(review(repo, isLogOfPlan(2)).result, '03-02', 'git-timeout');
+  });
+
+  test('[independence] a plan with its own ordered GREEN passes without looking its dependent up', () => {
+    const repo = committedPlan();
+    write(repo.dir, `${PHASE_DIR}/03-02-PLAN.md`, dependentPlan);
+    const { result, calls } = review(repo, isLogOfPlan(2));
+    assert.equal(result.outcome, 'pass', JSON.stringify(result.payload));
+    assert.equal(calls.filter(isLogOfPlan(2)).length, 0);
+  });
+
+  test('[control] a readable repository with no matching commit is still a blocking FAIL row', () => {
+    const verdict = review(makeRepo({ plans: { '03-01-PLAN.md': tddPlan } })).result;
+    assert.equal(verdict.block, true);
+    assert.equal(verdict.payload.violations, 1);
+    assert.deepEqual(verdict.payload.rows[0].missing, ['RED', 'GREEN']);
+  });
+
+  test('[control] a plan name that no subject can carry (invalid-plan-id) is still "no commits"', () => {
+    const verdict = review(makeRepo({ plans: { '03 01-PLAN.md': tddPlan } })).result;
+    assert.equal(verdict.outcome, 'advisory', JSON.stringify(verdict.payload));
+    assert.deepEqual(verdict.payload.rows[0].missing, ['RED', 'GREEN']);
+  });
+
+  test('[boundary] the first failed lookup ends the review: one source, no further lookup', () => {
+    const repo = makeRepo({ plans: { '03-01-PLAN.md': tddPlan, '03-02-PLAN.md': tddPlan } });
+    const { result, calls } = review(repo, isLog);
+    assertUnreadable(result, '03-01', 'git-timeout', 2);
+    assert.equal(calls.filter(isLog).length, 1);
+  });
+
+  test('[negative] a recorded deviation acceptance does not release a failed lookup', () => {
+    const repo = makeRepo({ plans: { '03-01-PLAN.md': tddPlan } });
+    write(repo.dir, `${PHASE_DIR}/TDD-DEVIATIONS.md`, '---\ndeviations:\n  - plan: "03-01"\n    violation: "missing:RED,GREEN"\n    reason: "accepted"\n    accepted_by: "Test"\n---\n');
+    assertUnreadable(review(repo, isLog).result, '03-01', 'git-timeout');
+  });
+});
+
+describe('decision-coverage-verify says when the phase\'s commits could not be read (#7317)', () => {
+  const NOTE = 'The phase\'s commits could not be read (git-timeout), so evidence in them was not seen.';
+
+  function verify(decision, fails) {
+    const repo = makeRepo();
+    write(repo.dir, `${PHASE_DIR}/03-CONTEXT.md`, `## Decisions\n\n- **D-01:** ${decision}\n`);
+    write(repo.dir, `${PHASE_DIR}/03-01-PLAN.md`, '<objective>Cache zebra rows in sqlite</objective>\n');
+    const ctx = resolveProjectContext(repo.dir);
+    return withGitFault(fails, 'ETIMEDOUT', () => evaluateDecisionCoverageVerify({ ctx, args: [PHASE_DIR, `${PHASE_DIR}/03-CONTEXT.md`] })).result;
+  }
+
+  test('[regression] a decision not found while git times out stays advisory and names the unread commits', () => {
+    const result = verify('Ship a walrus dashboard', everyCall);
+    assert.equal(result.outcome, 'advisory');
+    assert.equal(result.payload.blocking, false);
+    assert.equal(result.payload.not_honored.length, 1);
+    assert.ok(result.payload.message.endsWith(`\n\n${NOTE}`), result.payload.message);
+  });
+
+  test('[control] a decision not found in a readable repository has no note', () => {
+    const result = verify('Ship a walrus dashboard', () => false);
+    assert.equal(result.payload.not_honored.length, 1);
+    assert.ok(!result.payload.message.includes('could not be read'), result.payload.message);
+  });
+
+  test('[control] decisions found elsewhere pass without a note while git times out', () => {
+    const result = verify('Cache zebra rows in sqlite', everyCall);
+    assert.equal(result.outcome, 'pass', JSON.stringify(result.payload));
+    assert.ok(!result.payload.message.includes('could not be read'), result.payload.message);
   });
 });
 

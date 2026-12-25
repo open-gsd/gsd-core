@@ -255,6 +255,50 @@ describe('evaluateSchemaDriftGate: the GSD_SKIP_SCHEMA_CHECK bypass arrives as e
   });
 });
 
+describe('evaluateSchemaDriftGate: a phase whose commits could not be read (#7317)', () => {
+  const NOTE = 'The phase\'s commits could not be read (git-failed:rev-parse), so evidence in them was not seen.';
+  const withPush = (dir) => {
+    withSchemaPlan(dir);
+    put(dir, `${PHASE}/01-01-SUMMARY.md`, '---\nphase: 01\n---\n\nRan `npx prisma db push` against the dev database.\n');
+  };
+
+  test('drift in a project git cannot read still blocks, and the message says the commits were not seen', () => {
+    const result = evaluate({ setup: withSchemaPlan }, ['1']);
+    assert.equal(result.outcome, 'block');
+    assert.equal(result.block, true);
+    assert.deepStrictEqual(Object.keys(result.payload), ['block', 'drift_detected', 'blocking', 'schema_files', 'orms', 'unpushed_orms', 'message', 'skipped']);
+    assert.ok(result.payload.message.startsWith('Schema drift detected:'), result.payload.message);
+    assert.ok(result.payload.message.endsWith(`\n\n${NOTE}`), result.payload.message);
+  });
+
+  test('the bypass leaves the message as it is', () => {
+    const result = evaluate({ setup: withSchemaPlan }, ['1'], { GSD_SKIP_SCHEMA_CHECK: 'true' });
+    assert.equal(result.outcome, 'skip');
+    assert.ok(!result.payload.message.includes('could not be read'), result.payload.message);
+  });
+
+  test('a push evidenced in the summary, or no schema file, passes without a note', () => {
+    for (const setup of [withPush, (dir) => put(dir, `${PHASE}/01-01-PLAN.md`, CLEAN_PLAN)]) {
+      const result = evaluate({ setup }, ['1']);
+      assert.equal(result.outcome, 'pass');
+      assert.ok(!result.payload.message.includes('could not be read'), result.payload.message);
+    }
+  });
+
+  test('drift in a readable repository has no note', () => {
+    const result = evaluate({
+      git: true,
+      setup: (dir) => {
+        withSchemaPlan(dir);
+        git(dir, 'add', '-A');
+        git(dir, 'commit', '-m', 'docs(01): plan');
+      },
+    }, ['1']);
+    assert.equal(result.outcome, 'block');
+    assert.ok(!result.payload.message.includes('could not be read'), result.payload.message);
+  });
+});
+
 describe('evaluateSchemaDriftGate: the non-blocking contract', () => {
   test('a throw is a non-blocking unreadable verdict carrying the message, never a crash', () => {
     const previous = process.env.GSD_WORKSTREAM;
