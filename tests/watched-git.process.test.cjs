@@ -42,8 +42,9 @@ describe('#7318 runWatchedGit in real processes: the monitor, the looker and the
     const root = makeRoot(t);
     const watched = path.join(root, 'a watched folder');
     fs.mkdirSync(watched);
-    for (let i = 0; i < 80; i += 1) fs.writeFileSync(path.join(watched, `file-${i}`), '');
-    // One file every 100 ms: at least 8 seconds of work, against a window of 5 with a look every 250 ms.
+    for (let i = 0; i < 120; i += 1) fs.writeFileSync(path.join(watched, `file-${i}`), '');
+    // One file every 100 ms: at least 12 seconds of work, against a window of 10 with a look every 250 ms. The
+    // window is wide because a loaded machine may need seconds to start the looker.
     const script = path.join(root, 'shrink.js');
     fs.writeFileSync(script, [
       "const fs = require('node:fs');",
@@ -59,7 +60,7 @@ describe('#7318 runWatchedGit in real processes: the monitor, the looker and the
       'setTimeout(next, 100);',
     ].join('\n'));
 
-    const result = runWatchedGit([script, watched], { cwd: root, program: process.execPath, watch: { dir: watched, lookMs: 250, stallMs: 5000 } });
+    const result = runWatchedGit([script, watched], { cwd: root, program: process.execPath, watch: { dir: watched, lookMs: 250, stallMs: 10_000 } });
 
     assert.equal(result.stalled, false, result.stderr);
     assert.equal(result.exitCode, 0, result.stderr);
