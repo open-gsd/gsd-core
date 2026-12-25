@@ -9234,6 +9234,44 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       }), { numRuns: 20 });
     });
 
+    test('property: beside an example, roadmap_record is unknown or what the real table says, and only that table is written', () => {
+      const fc = require('./helpers/fast-check-setup.cjs');
+      const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
+      const note = ['<!-- note -->', ''];
+      const tableOf = ({ plans, done, kind }) => {
+        const status = done ? 'Complete' : 'Planned';
+        const rows = table(plans ? '| Phase | Plans Complete | Status |' : '| Phase | Status |', plans ? `| 3. P3 | 0/1 | ${status} |` : `| 3. P3 | ${status} |`, kind !== 'broken');
+        if (kind === 'fenced') return ['  ```text', ...rows.slice(0, -1), '```', ''];
+        if (kind === 'opener') return ['  ```text', '<!-- x', '```', '', ...rows];
+        return kind === 'commented' ? commented(rows) : rows;
+      };
+      const observe = (blocks) => {
+        const lines = blocks.map(tableOf);
+        // The truth: the first table of the Plans shape, else of the other, that is in no comment and no code block.
+        const inSight = blocks.map((b, i) => ({ ...b, i })).filter((b) => b.kind !== 'commented' && b.kind !== 'fenced');
+        const real = inSight.find((b) => b.plans) ?? inSight[0];
+        const roadmap = phaseDoc(true, false, plansExample, ...lines, note);
+        const record = analyze({ roadmap }, { completeFirst: true }).roadmap_record ?? null;
+        const written = editProgressTableSlice(roadmap, (scoped) => scoped.replace(/3\. P3/g, '3. Done'));
+        const realWritten = real && phaseDoc(true, false, plansExample, ...lines.map((l, i) => (i === real.i ? l.map((line) => line.replace('3. P3', '3. Done')) : l)), note);
+        return { real, roadmap, record: record && { ...record }, written, realWritten };
+      };
+      const block = (kind) => fc.record({ plans: fc.boolean(), done: fc.boolean(), kind });
+
+      fc.assert(fc.property(fc.array(block(fc.constantFrom('complete', 'broken', 'fenced', 'commented', 'opener')), { maxLength: 3 }), (blocks) => {
+        const { real, roadmap, record, written, realWritten } = observe(blocks);
+        if (record !== null) assert.deepEqual(record, real ? { 3: real.done } : {}, roadmap);
+        assert.ok(written === roadmap || written === realWritten, roadmap);
+      }), { numRuns: 100 });
+
+      // Answering unknown everywhere would satisfy the claim above: plain tables are read and written.
+      fc.assert(fc.property(fc.array(block(fc.constant('complete')), { minLength: 1, maxLength: 3 }), (blocks) => {
+        const { real, roadmap, record, written, realWritten } = observe(blocks);
+        assert.deepEqual(record, { 3: real.done }, roadmap);
+        assert.equal(written, realWritten, roadmap);
+      }), { numRuns: 20 });
+    });
+
     const planEntry = ['- [ ] **Phase 3: P3**', '  - [ ] 03-01-PLAN.md'];
     const planDetail = ['### Phase 3: P3', '**Goal**: g', '**Plans:** 1 plan', ''];
     for (const [name, rows] of [['with a row of its own', ['Plans:', '- [ ] 03-01-PLAN.md', '']], ['with no row of its own', []]]) {
