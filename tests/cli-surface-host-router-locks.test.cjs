@@ -1954,3 +1954,52 @@ suite('#6089 row 3: shipped calls of the five families exit as before', SHIPPED_
   const argv = typeof form === 'string' ? form.split(' ') : form;
   return lock(argv.join(' '), argv, { exit }, { files: SHIPPED_FILES, pre: needsProposal(argv) ? EVALUATED : [] });
 }));
+
+// ─── #6089: the behavior the migration changes ─────────────────────────────
+// These cases fail until the five families read their flags from the registry. An unknown flag and
+// a word too many, verb by verb, are in tests/cli-surface-parity.test.cjs.
+
+describe('#6089 rows 7, 11: a user text that names --stdin does not read stdin', () => {
+  before(setUpSuite);
+  after(tearDownSuite);
+
+  for (const [name, argv] of [['--text "--stdin"', ['--text', '--stdin']], ['-- --stdin', ['--', '--stdin']]]) {
+    test(name, () => {
+      const root = makeProject();
+      try {
+        // stdin would parse to jobs 9: a result of "auto" shows it was not read.
+        const r = runNode([TOOLS_PATH, 'quick-batch', 'parse-args', ...argv], { cwd: root, input: '--jobs 9', timeoutMs: GIT_TIMEOUT_MS });
+        assert.equal(r.exitCode, 0, r.summary);
+        assert.deepEqual(JSON.parse(r.stdout), parsed('auto', false, false));
+      } finally {
+        cleanup(root);
+      }
+    });
+  }
+});
+
+suite('#6089 row 15: an ordinary value flag followed by a flag has no value', [
+  qb('create --file --options', ['create', '--file', '--options', '{}'], usageText('Usage: gsd-tools quick-batch create')),
+  qb('resume --batch --current-base-revision', ['resume', '--batch', '--current-base-revision', 'abc'],
+    usageText('Usage: gsd-tools quick-batch resume')),
+]);
+
+suite('#6089 row 26: graphify query reads --budget on either side of the term', [
+  gf('query --budget before the term', ['query', '--budget', '5', 'term'], ok({ json: { term: 'term', budget_met: false } })),
+]);
+
+suite('#6089 row 30: graphify build takes no word but "snapshot"', [
+  gf('build snapshto', ['build', 'snapshto'], usageText('graphify build takes no word but "snapshot"')),
+  gf('build with an empty word builds', ['build', ''], ok()),
+]);
+
+suite('#6089 row 37: verify-command-paths refuses --dir=', [
+  ck('verify-command-paths --dir=x', ['verify-command-paths', `--dir=${GAMMA}`], usageText(`unknown flag "--dir=${GAMMA}"`)),
+]);
+
+suite('#6089 rows 38, 39: evaluation-scope words and a flag-shaped value', [
+  ck('evaluation-scope stray word takes the seam\'s text', ['evaluation-scope', '--phase', '3', 'x'],
+    usageText('check evaluation-scope: unexpected positional argument "x"')),
+  ck('evaluation-scope --since before a flag', ['evaluation-scope', '--plan', '03-01', '--since', '--plan'],
+    usageText('check evaluation-scope: --since requires a value')),
+]);

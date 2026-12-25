@@ -17,6 +17,8 @@ const ROOTS = ['gsd-core', 'agents', 'commands', 'skills', 'capabilities', 'docs
 const NOT_INSTRUCTIONS_RE = /^docs\/(?:adr|research)\/|(?:^|\/)CHANGELOG\.md$/;
 const FAMILIES = new Set([
   'init', 'state', 'phase', 'phases', 'roadmap', 'verify', 'validate', 'verification', 'milestone', 'audit-open', 'audit-uat',
+  // The five orchestration and gate families (#6089).
+  'quick-batch', 'claude-orchestration', 'refactor', 'graphify', 'check',
 ]);
 const BINARY_RE = /^(?:gsd_run|gsd-sdk|(?:.*[/\\])?gsd-tools(?:\.cjs)?|\$\{?GSD_(?:TOOLS|SDK)\}?)$/;
 // A bare unquoted variable named like a bundle of flags expands to flags or to nothing.
