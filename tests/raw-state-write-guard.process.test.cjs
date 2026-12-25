@@ -201,6 +201,58 @@ module.exports = (src, target) => new Promise((res, rej) => { fs.promises.cp(src
     assert.deepEqual(entries.map((e) => [e.fn, e.violation]), [['promises.cp', true]], JSON.stringify(entries));
   });
 
+  test('a product copy onto STATE.md made from the filter of a test\'s fs.promises.cp is recorded (#5120)', (t) => {
+    const dir = createTempDir('rswg-pcp-filter-');
+    t.after(() => cleanup(dir));
+    const target = path.join(dir, '.planning', 'STATE.md');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src.md'), 'copied');
+    fs.writeFileSync(path.join(dir, 'other.md'), 'other');
+    const copier = writeModule(dir, 'gsd-core/bin/lib/copier.cjs', `'use strict';
+const fs = require('node:fs');
+module.exports = (from, to) => fs.promises.copyFile(from, to);
+`);
+    // The filter returns false, so cp itself copies nothing: the product copy is the only write.
+    const main = writeModule(dir, 'tests/main.cjs', `'use strict';
+const fs = require('node:fs');
+const copy = require(${JSON.stringify(copier)});
+fs.promises.cp(${JSON.stringify(path.join(dir, 'src.md'))}, ${JSON.stringify(target)}, {
+  filter: async () => { await copy(${JSON.stringify(path.join(dir, 'other.md'))}, ${JSON.stringify(target)}); return false; },
+});
+`);
+    const entries = runGuarded(dir, main);
+    assert.deepEqual(entries.map((e) => [e.fn, e.violation, path.basename(e.callerFile)]), [['promises.copyFile', true, 'copier.cjs']], JSON.stringify(entries));
+  });
+
+  test('a copy onto STATE.md that a cp filter starts and that runs after the locks are released is a violation (#5120)', (t) => {
+    const dir = createTempDir('rswg-pcp-late-');
+    t.after(() => cleanup(dir));
+    const a = path.join(dir, 'one', 'STATE.md');
+    const b = path.join(dir, 'two', 'STATE.md');
+    fs.mkdirSync(path.dirname(a));
+    fs.mkdirSync(path.dirname(b));
+    fs.writeFileSync(a, 'state');
+    fs.writeFileSync(path.join(dir, 'other.md'), 'other');
+    const mover = writeModule(dir, 'gsd-core/bin/lib/mover.cjs', `'use strict';
+const fs = require('node:fs');
+const lock = (p) => fs.writeFileSync(p + '.lock', String(process.pid));
+const unlock = (p) => fs.unlinkSync(p + '.lock');
+module.exports = async (a, b, other) => {
+  let release;
+  const released = new Promise((resolve) => { release = resolve; });
+  let late;
+  lock(a); lock(b);
+  await fs.promises.cp(a, b, { filter: () => { late = released.then(() => fs.promises.copyFile(other, b)); return true; } });
+  unlock(a); unlock(b);
+  release();
+  await late;
+};
+`);
+    const main = writeModule(dir, 'tests/main.cjs', `require(${JSON.stringify(mover)})(${JSON.stringify(a)}, ${JSON.stringify(b)}, ${JSON.stringify(path.join(dir, 'other.md'))});`);
+    const entries = runGuarded(dir, main);
+    assert.deepEqual(entries.map((e) => [e.fn, e.violation, e.reason]), [['promises.cp', false, null], ['promises.copyFile', true, 'raw']], JSON.stringify(entries));
+  });
+
   test('a test that stubs fs.writeFileSync to fail cannot make a record disappear (#5120)', (t) => {
     const dir = createTempDir('rswg-stubbed-');
     t.after(() => cleanup(dir));
