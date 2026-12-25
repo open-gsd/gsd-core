@@ -17,7 +17,8 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
-import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus } from './state-document.cjs';
+import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent } from './state-document.cjs';
+import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
@@ -90,11 +91,12 @@ export function stateReplaceProgressPercent(content: string, percent: number): s
       ? plainProgressPattern
       : null;
   if (!pattern) return null;
-  const machineSegment = /(?:\[[^\]\r\n]*\][ \t]*)?\d{1,3}%/;
+  // #7455: the whole number goes, sign, range and decimals included (`70-80%`, `80.[bar] 81%`).
   const progress = formatProgressMachineSegment(percent);
-  const updatedBody = body.replace(pattern, (_match: string, prefix: string, value: string) => (
-    `${prefix}${machineSegment.test(value) ? value.replace(machineSegment, progress) : progress}`
-  ));
+  const updatedBody = body.replace(pattern, (_match: string, prefix: string, value: string) => {
+    const found = findProgressPercent(value);
+    return `${prefix}${found ? `${value.slice(0, found.start)}${progress}${value.slice(found.end)}` : progress}`;
+  });
   return content.slice(0, content.length - body.length) + updatedBody;
 }
 
@@ -446,6 +448,10 @@ export type StateTransactionInit = {
    * from the updated body" spec, tests/frontmatter.test.cjs).
    */
   explicitProgressField?: boolean;
+  /** The percent the caller named on the `Progress` field, if it did (#7455). */
+  namedPercent?: number;
+  /** The disk scan's open-phase evidence, for the merged percent (#7455). Never persisted. */
+  openPhases?: OpenPhases;
   /** #7266: true when the write named `Progress` itself, the one refresh that keeps withholding. */
   explicitPercentRefresh?: boolean;
   /** #7266: true when the derivation rendered no percent because its scope is incomplete. */
@@ -459,6 +465,8 @@ export type StateTransaction = {
   readonly deriveProgressKeys: boolean;
   readonly bodyDeltas?: Readonly<Record<string, StateBodyDelta>>;
   readonly explicitProgressField: boolean;
+  readonly namedPercent?: number;
+  readonly openPhases?: OpenPhases;
   readonly explicitPercentRefresh: boolean;
   readonly percentWithheld: boolean;
 };
@@ -513,6 +521,8 @@ function createStateTransaction(kind: StateTransactionKind, init: StateTransacti
     deriveProgressKeys: init.deriveProgressKeys === true,
     bodyDeltas: init.bodyDeltas,
     explicitProgressField: init.explicitProgressField === true,
+    namedPercent: init.namedPercent,
+    openPhases: init.openPhases,
     explicitPercentRefresh: init.explicitPercentRefresh === true,
     percentWithheld: init.percentWithheld === true,
   });
@@ -592,12 +602,90 @@ export type StateFieldAssertion = {
    * target — the same measured-delta test `updated[]` uses.
    */
   readonly value?: string;
+  /** ADR-4629 §8.6: the lines this write adds to the target must carry the subject's label. */
+  readonly labelled?: boolean;
 };
+
+/** ADR-4629 §8.6: whom a write is about. A milestone `ref` of null is a project with no versioned milestone. */
+export type StateWriteSubject =
+  | { readonly kind: 'phase'; readonly ref: string }
+  | { readonly kind: 'milestone'; readonly ref: string | null };
+
+/**
+ * `'enter'`: the write makes the subject the current phase. `'leave'`: the
+ * subject is the current phase before the write, and the pointer may move on.
+ */
+export type StatePointerMove = 'enter' | 'leave';
+
+/** The fields and section that make up the global "current phase" pointer. */
+export const STATE_POINTER_TARGETS: ReadonlyArray<string> = Object.freeze([
+  'Current Position',
+  'Phase',
+  'Current Phase',
+  'Current Phase Name',
+  'Current Plan',
+  'current_phase',
+  'current_phase_name',
+  'current_plan',
+]);
+
+/** The one place that makes a subject's label. Null: a milestone without a version has none. */
+export function stateSubjectLabel(subject: StateWriteSubject): string | null {
+  return subject.kind === 'phase' ? `Phase ${subject.ref}` : subject.ref;
+}
 
 export type StateWriteIntentInit = {
   readonly assertions?: ReadonlyArray<StateFieldAssertion>;
   readonly scope?: StateMutationScope;
+  /** Required for an `open` intent, refused for a `rebuild` one. The caller supplies it. */
+  readonly subject?: StateWriteSubject;
+  readonly pointerMove?: StatePointerMove;
 };
+
+function stateWriteIntentError(code: string, message: string): Error & { code: string } {
+  const err = new Error(`createStateWriteIntent: ${message} (ADR-4629 §8.6).`) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
+/** Validate the subject and pointer move against the transaction kind; return the frozen parts to carry. */
+function stateWriteSubjectParts(
+  kind: StateTransactionKind,
+  init: StateWriteIntentInit,
+): { subject?: StateWriteSubject; pointerMove?: StatePointerMove } {
+  const subject: unknown = init.subject;
+  const pointerMove: unknown = init.pointerMove;
+  if (kind === 'rebuild') {
+    if (subject !== undefined) {
+      throw stateWriteIntentError('STATE_WRITE_INTENT_SUBJECT_INVALID', 'a rebuild intent takes no subject');
+    }
+    if (pointerMove !== undefined) {
+      throw stateWriteIntentError('STATE_WRITE_INTENT_POINTER_MOVE_INVALID', 'a rebuild intent takes no pointerMove');
+    }
+    return {};
+  }
+  if (subject === undefined || subject === null) {
+    throw stateWriteIntentError('STATE_WRITE_INTENT_SUBJECT_REQUIRED', 'an open intent names its subject');
+  }
+  const { kind: subjectKind, ref } = subject as { kind?: unknown; ref?: unknown };
+  const named = typeof ref === 'string' && ref.trim().length > 0;
+  if (!((subjectKind === 'phase' && named) || (subjectKind === 'milestone' && (named || ref === null)))) {
+    throw stateWriteIntentError(
+      'STATE_WRITE_INTENT_SUBJECT_INVALID',
+      `invalid subject ${JSON.stringify(subject)}; expected { kind: 'phase', ref } or { kind: 'milestone', ref }`,
+    );
+  }
+  if (pointerMove !== undefined && ((pointerMove !== 'enter' && pointerMove !== 'leave') || subjectKind !== 'phase')) {
+    throw stateWriteIntentError(
+      'STATE_WRITE_INTENT_POINTER_MOVE_INVALID',
+      `pointerMove ${JSON.stringify(pointerMove)} is not allowed; only 'enter' or 'leave' with a phase subject`,
+    );
+  }
+  return {
+    subject: Object.freeze({ kind: subjectKind, ref }) as StateWriteSubject,
+    ...(pointerMove !== undefined ? { pointerMove } : {}),
+  };
+}
 
 /**
  * ADR-4629 §8.1: a StateTransaction PLUS the declared write intent — the
@@ -608,6 +696,9 @@ export type StateWriteIntentInit = {
 export type StateWriteIntent = StateTransaction & {
   readonly assertions: ReadonlyArray<StateFieldAssertion>;
   readonly scope: StateMutationScope;
+  /** Present on every `open` intent. */
+  readonly subject?: StateWriteSubject;
+  readonly pointerMove?: StatePointerMove;
 };
 
 /**
@@ -671,12 +762,14 @@ export function createStateWriteIntent(
       requirement: a.requirement,
       ...(a.target !== undefined ? { target: a.target } : {}),
       ...(a.value !== undefined ? { value: a.value } : {}),
+      ...(a.labelled !== undefined ? { labelled: a.labelled } : {}),
     })),
   );
   return Object.freeze({
     ...transaction,
     assertions,
     scope: init.scope ?? 'narrow',
+    ...stateWriteSubjectParts(transaction.kind, init),
   });
 }
 
@@ -732,6 +825,8 @@ export type PreservationCtx = {
    * `cmdStateJson`'s direct `applyPreserveWhenUnchanged` call, row 19 of the
    * behavior table) — that read path never reaches `applyPreserveAlways`. */
   explicitProgressField?: boolean;
+  namedPercent?: number;
+  openPhases?: OpenPhases;
   /** #7266: see `StateTransactionInit` for these two; `percentKept` is set by `applyPreserveAlways`. */
   explicitPercentRefresh?: boolean;
   percentWithheld?: boolean;
@@ -876,6 +971,17 @@ function preservedValuesEqual(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * #7455: on a write that names a progress field, a stored completed counter above the total the
+ * derivation just measured counts another scope, so the derived one is taken. It needs the derived
+ * count and a total above 0. Any other write keeps the stored counter, which then gives the percent
+ * no credit (`recomputeMergedProgressPercent`).
+ */
+function exceedsMeasuredTotal(key: string, stored: unknown, derived: Record<string, unknown>): boolean {
+  const total = toFiniteNumber(derived[key === 'completed_plans' ? 'total_plans' : 'total_phases']);
+  return total !== null && total > 0 && toFiniteNumber(derived[key]) !== null && (toFiniteNumber(stored) ?? 0) > total;
+}
+
+/**
  * #4129: the resync-arm progress merge. A resyncing write whose scan MEASURED
  * something no longer wholesale-replaces the curated block — the declared
  * `progress-ratchet` mergeStrategy ("completed_plans/completed_phases only ever
@@ -906,6 +1012,8 @@ function preservedValuesEqual(a: unknown, b: unknown): boolean {
 function mergeResyncProgressRatchet(
   curatedRecord: Record<string, unknown>,
   derivedRecord: Record<string, unknown>,
+  openPhases: OpenPhases | undefined,
+  namesProgressField: boolean,
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...derivedRecord };
   for (const [key, value] of Object.entries(curatedRecord)) {
@@ -914,7 +1022,7 @@ function mergeResyncProgressRatchet(
       const derivedNum = toFiniteNumber(derivedRecord[key]) ?? -Infinity;
       const curatedNum = toFiniteNumber(value) ?? -Infinity;
       // Ratchet up only (strictly greater, #2969); else keep curated.
-      if (derivedNum > curatedNum) continue;
+      if (derivedNum > curatedNum || (namesProgressField && exceedsMeasuredTotal(key, value, derivedRecord))) continue;
       // Numerically EQUAL keeps the derived value VERBATIM. The two sides
       // arrive in different scalar shapes (the re-parsed derived block
       // carries string totals "2" while the curated snapshot carries numbers
@@ -929,7 +1037,7 @@ function mergeResyncProgressRatchet(
       merged[key] = value;
     }
   }
-  recomputeMergedProgressPercent(merged, derivedRecord);
+  recomputeMergedProgressPercent(merged, derivedRecord, curatedRecord, openPhases);
   return merged;
 }
 
@@ -982,18 +1090,33 @@ function keepWithheldPercent(
  * verbatim rule as the counters: assign only when the recomputed value numerically differs, so a
  * string-spelled derived percent ("67") is not churned into a number-spelled 67
  * (phantom-divergence noise, not a change).
+ * Counters with no data to compose from leave the stored percent: the derived one is then only the
+ * body's `Progress` line (#7455).
  */
-function recomputeMergedProgressPercent(merged: Record<string, unknown>, derivedRecord: Record<string, unknown>): void {
+function recomputeMergedProgressPercent(
+  merged: Record<string, unknown>,
+  derivedRecord: Record<string, unknown>,
+  curatedRecord: Record<string, unknown>,
+  openPhases: OpenPhases | undefined,
+): void {
   if (toFiniteNumber(derivedRecord.percent) === null) return;
-  const recomputed = computeProgressPercent(
-    toFiniteNumber(merged.completed_plans),
+  // #7455: a kept counter above the total a scan measured gives no credit; the derived one composes.
+  const credited = (key: string, totalKey: string): number | null => {
+    const count = toFiniteNumber(merged[key]);
+    const derived = toFiniteNumber(derivedRecord[key]);
+    const total = toFiniteNumber(merged[totalKey]);
+    return openPhases !== undefined && derived !== null && total !== null && count !== null && count > total ? derived : count;
+  };
+  const percent = computeProgressPercent(
+    credited('completed_plans', 'total_plans'),
     toFiniteNumber(merged.total_plans),
-    toFiniteNumber(merged.completed_phases),
+    credited('completed_phases', 'total_phases'),
     toFiniteNumber(merged.total_phases),
     planningScopeMod.SCOPE.COMPLETE,
-  );
-  if (recomputed !== null && recomputed !== toFiniteNumber(merged.percent)) {
-    merged.percent = recomputed;
+    openPhases,
+  ) ?? curatedRecord.percent;
+  if (percent !== undefined && toFiniteNumber(percent) !== toFiniteNumber(merged.percent)) {
+    merged.percent = percent;
   }
 }
 
@@ -1006,23 +1129,55 @@ function recomputeMergedProgressPercent(merged: Record<string, unknown>, derived
  * inline" no-op-write / aliasing bugs.
  */
 function applyPreserveAlways(field: string, cls: FieldClassification, ctx: PreservationCtx): void {
+  restoreCuratedProgress(field, cls, ctx);
+  // #7455: a stored percent that is no number (`abc`) is not kept.
+  const restored = ctx.postFm[field] as Record<string, unknown> | undefined;
+  if (restored?.percent !== undefined && !isNumericScalar(restored.percent)) {
+    const block = { ...restored };
+    delete block.percent;
+    ctx.postFm[field] = block;
+    ctx.mutated = true;
+  }
+  // #7455: a stored percent this falls back to is held to 0..100. #7266 keeps a
+  // percent of an incomplete scope exactly as it is.
+  if (ctx.percentKept || ctx.percentWithheld) return;
+  const kept = ctx.postFm[field] as Record<string, unknown> | undefined;
+  const keptPercent = toFiniteNumber(kept?.percent);
+  if (keptPercent !== null && (keptPercent < 0 || keptPercent > 100)) {
+    ctx.postFm[field] = { ...kept, percent: Math.min(100, Math.max(0, keptPercent)) };
+    ctx.mutated = true;
+  }
+  // #7455: a percent the caller named stands when the scan saw no phase folder.
+  if (!ctx.resync || ctx.namedPercent === undefined || (ctx.openPhases?.phaseFolders ?? 0) > 0) return;
+  const current = (ctx.postFm[field] ?? {}) as Record<string, unknown>;
+  if (toFiniteNumber(current.percent) === ctx.namedPercent) return;
+  ctx.postFm[field] = { ...current, percent: ctx.namedPercent };
+  ctx.mutated = true;
+}
+
+function carriesOnlyStoredTotal(derived: unknown, curated: unknown): boolean {
+  if (derived === null || typeof derived !== 'object') return false;
+  const rec = derived as Record<string, unknown>;
+  return ['total_phases', 'completed_phases', 'completed_plans'].every((key) => rec[key] === undefined)
+    && toFiniteNumber(rec.total_plans) === toFiniteNumber((curated as Record<string, unknown>).total_plans);
+}
+
+function restoreCuratedProgress(field: string, cls: FieldClassification, ctx: PreservationCtx): void {
   const curated = ctx.snapshot[field];
   if (!curated) return;
   const derived = ctx.postFm[field];
-  const derivedMeasured = scanMeasuredSomething(cls, derived);
   const curatedMeasured = scanMeasuredSomething(cls, curated);
-  // On a resyncing write the fresh derivation is authoritative in two cases
-  // (#3756 / ADR-3473 §8.6, unchanged): when the caller EXPLICITLY named a
-  // progress-affecting field (`preserve-always`'s contract is "never
-  // overwrite unless the caller explicitly names this field" — `state update
-  // Progress` is exactly that naming, pre-existing #3242 behavior), and when
-  // the derivation measured something the curated block did not (an
-  // unmeasured CURATED block is not worth protecting). The unmeasured-DERIVED
-  // guard also stands: an incidental resync (e.g. `state add-decision`, whose
-  // `resync` defaults true for reasons that have nothing to do with
-  // `progress`) that measured nothing must not drop a real curated block
-  // (#3756's archived-milestone case) — that falls through to the wholesale
-  // restore below.
+  // #4314/#7455: with no scan, a derived block that only carries the stored
+  // plan total forward measured nothing.
+  const onlyCarried = ctx.openPhases === undefined && carriesOnlyStoredTotal(derived, curated);
+  const derivedMeasured = !onlyCarried && scanMeasuredSomething(cls, derived);
+  // On a resyncing write an UNMEASURED curated block is not worth protecting
+  // when the derivation measured something or the caller named a progress
+  // field (#3756 / ADR-3473 §8.6). Naming a field does not override a measured
+  // curated block (#7455): completed counters never fall. An incidental resync
+  // (e.g. `state add-decision`) that measured nothing must not drop a real
+  // curated block (#3756's archived-milestone case) — that falls through to the
+  // wholesale restore below.
   //
   // #4129 narrows the remaining arm. A resyncing write whose scan MEASURED
   // something while the curated block is also real previously wholesale-
@@ -1035,24 +1190,29 @@ function applyPreserveAlways(field: string, cls: FieldClassification, ctx: Prese
   // mergeStrategy, finally enforced on the write path: totals derived both
   // directions (#2440), completed counters up-only (#2969), percent
   // recomputed from the merged counters.
-  if (ctx.resync && (ctx.explicitProgressField || (derivedMeasured && !curatedMeasured))) {
-    // #7266: naming another progress field (`Total Plans in Phase`, `Total Phases`) is not a refresh
-    // of the percent, so the derived block still keeps a withheld one.
-    if (!ctx.explicitPercentRefresh && derived && keepWithheldPercent(ctx, derived as Record<string, unknown>, curated as Record<string, unknown>)) {
-      ctx.mutated = true;
-    }
-    return;
-  }
-
+  // #7266: naming another progress field (`Total Plans in Phase`, `Total Phases`) is not a refresh
+  // of the percent, so a block built from the derivation still keeps a withheld one.
+  const keepWithheld = (block: Record<string, unknown>): void => {
+    if (!ctx.explicitPercentRefresh) keepWithheldPercent(ctx, block, curated as Record<string, unknown>);
+  };
   let next: unknown;
-  if (cls.mergeStrategy === 'progress-ratchet' && ctx.resync && derived && derivedMeasured && curatedMeasured) {
+  if (ctx.resync && !curatedMeasured && (ctx.explicitProgressField || derivedMeasured)) {
+    if (!derived) return;
+    // The derivation stands, except a percent it had no data for.
+    const block = { ...(derived as Record<string, unknown>) };
+    recomputeMergedProgressPercent(block, derived as Record<string, unknown>, curated as Record<string, unknown>, ctx.openPhases);
+    keepWithheld(block);
+    next = block;
+  } else if (cls.mergeStrategy === 'progress-ratchet' && ctx.resync && derived && derivedMeasured && curatedMeasured) {
     // #4129 resync arm — see mergeResyncProgressRatchet's doc. Reached only
     // after the early-out above, so curatedMeasured is guaranteed true here.
     next = mergeResyncProgressRatchet(
       curated as Record<string, unknown>,
       (derived ?? {}) as Record<string, unknown>,
+      ctx.openPhases,
+      ctx.explicitProgressField === true,
     );
-    keepWithheldPercent(ctx, next as Record<string, unknown>, curated as Record<string, unknown>);
+    keepWithheld(next as Record<string, unknown>);
   } else if (cls.mergeStrategy === 'progress-ratchet' && ctx.deriveProgressKeys && derived && derivedMeasured) {
     // #2440: total_plans and total_phases always take the derived (post-sync)
     // value even under !resync. This is used by cmdStatePlannedPhase where
@@ -1060,48 +1220,35 @@ function applyPreserveAlways(field: string, cls: FieldClassification, ctx: Prese
     // writes (state.update/patch without the flag), the wholesale restore
     // below preserves everything as before — the #3242 Bug A protection
     // stays fully in force.
-    const curatedRecord = curated as Record<string, unknown> | null;
+    const curatedRecord = curated as Record<string, unknown>;
     const derivedRecord = (derived ?? {}) as Record<string, unknown>;
     const merged: Record<string, unknown> = { ...derivedRecord };
-    if (curatedRecord) {
-      // #2440: total_plans and total_phases always take the derived value.
-      // #2969: completed_plans and completed_phases take the derived value
-      // when it is GREATER than the curated value (gap-closure plans that
-      // completed after the plan count grew) — ratcheting UP only, never
-      // deriving downward (preserves the #3242 curated-progress protection
-      // for cases unrelated to plan-count growth, e.g. a deleted SUMMARY).
-      // percent is recomputed over the counters actually written (#5619): the
-      // disk-derived percent is only coherent with the DERIVED counters, and a
-      // stale curated percent would be incoherent against the ratcheted-up
-      // completed counts (e.g. 54/54 at 93%).
-      const ratchetUpKeys = new Set(['completed_plans', 'completed_phases']);
-      for (const [key, value] of Object.entries(curatedRecord)) {
-        if (key === 'total_plans' || key === 'total_phases' || key === 'percent') continue;
-        if (ratchetUpKeys.has(key)) {
-          // Frontmatter scalars arrive as STRINGS ("2", not 2): coerce through
-          // `toFiniteNumber`, never a `typeof === 'number'` test (#5619 — that
-          // test made both sides -Infinity and the ratchet unreachable).
-          const derivedNum = toFiniteNumber(derivedRecord[key]) ?? -Infinity;
-          const curatedNum = toFiniteNumber(value) ?? -Infinity;
-          // Take the derived value only when it ratchets up (strictly
-          // greater — #2969's `>` not `>=`); else keep curated, with its
-          // spelling, on a tie too.
-          if (derivedNum > curatedNum) continue;
-          merged[key] = value;
-        } else {
-          merged[key] = value;
-        }
-      }
+    // #2969: completed_plans and completed_phases take the derived value when
+    // it is GREATER than the curated value (gap-closure plans that completed
+    // after the plan count grew), never downward (the #3242 protection).
+    const ratchetUpKeys = new Set(['completed_plans', 'completed_phases']);
+    for (const [key, value] of Object.entries(curatedRecord)) {
+      if (key === 'total_plans' || key === 'total_phases' || key === 'percent') continue;
+      // Frontmatter scalars arrive as STRINGS: coerce through `toFiniteNumber`
+      // (#5619). A tie keeps the curated value and its spelling.
+      if (ratchetUpKeys.has(key)
+        && (toFiniteNumber(derivedRecord[key]) ?? -Infinity) > (toFiniteNumber(value) ?? -Infinity)) continue;
+      merged[key] = value;
     }
-    recomputeMergedProgressPercent(merged, derivedRecord);
-    if (curatedRecord) keepWithheldPercent(ctx, merged, curatedRecord);
+    // percent is recomputed over the counters actually written (#5619).
+    recomputeMergedProgressPercent(merged, derivedRecord, curatedRecord, ctx.openPhases);
+    keepWithheld(merged);
     next = merged;
   } else {
     next = cloneCurated(curated);
     // #7266: the restored block's percent is the stored one too, unless the derivation had its own.
     const restored = (next as Record<string, unknown>).percent;
     const own = (derived as Record<string, unknown> | null | undefined)?.percent;
-    if (ctx.percentWithheld && isNumericScalar(restored) && !isNumericScalar(own)) ctx.percentKept = true;
+    if (ctx.percentWithheld && isNumericScalar(restored) && !isNumericScalar(own)) {
+      // #7266: the refresh that names `Progress` removes it here too.
+      if (ctx.explicitPercentRefresh) delete (next as Record<string, unknown>).percent;
+      else ctx.percentKept = true;
+    }
   }
   if (preservedValuesEqual(ctx.postFm[field], next)) return;
   ctx.postFm[field] = next;
@@ -1188,6 +1335,8 @@ export function applyStatePreservation(input: StatePreservationInput): StatePres
     bodyDeltas: transaction.bodyDeltas,
     mutated: false,
     explicitProgressField: transaction.explicitProgressField === true,
+    namedPercent: transaction.namedPercent,
+    openPhases: transaction.openPhases,
     explicitPercentRefresh: transaction.explicitPercentRefresh === true,
     percentWithheld: transaction.percentWithheld === true,
     percentKept: false,
@@ -1250,6 +1399,11 @@ export type StateTransitionDeps = {
    * same cell grammar the state contract and the writers use. Optional: absent reads the default grammar.
    */
   phaseIdConvention?: string | null;
+  /**
+   * #7455: the phases the disk or the ROADMAP calls complete, for the body
+   * counter `completePhase` writes. Optional: absent counts the ROADMAP alone.
+   */
+  phasesOnRecord?: PhasesOnRecord | null;
   /**
    * Phase-inventory provider for `rebuild` (ADR-1817 §2): re-derives the
    * `## By-Phase Progress` table from canonical disk sources. Optional: when
@@ -1365,6 +1519,45 @@ export type StateTransitionIntent =
 // Phase 7 closed the union for the 10 ADR-1769 intents. ADR-1817 adds `rebuild`
 // as the 11th capstone transition (body-structure derivability contract).
 
+/**
+ * ADR-4629 §8.6: what a transition kind says about the current-phase pointer.
+ * `write`: a pointer write whether or not a value moves; the others are judged by
+ * their declared targets and by what they move. `phase`: the phase it is about.
+ */
+type StateTransitionPointer<K extends StateTransitionIntent['kind']> = {
+  readonly write: boolean;
+  readonly phase: (transition: Extract<StateTransitionIntent, { kind: K }>) => string | number | null;
+};
+
+const namesNoPhase = (): null => null;
+
+/** Typed over every kind, so a new one does not compile unanswered. */
+export const STATE_TRANSITION_POINTER_WRITES: {
+  readonly [K in StateTransitionIntent['kind']]: StateTransitionPointer<K>;
+} = Object.freeze({
+  beginPhase: { write: true, phase: (t) => t.phaseNumber },
+  advancePlan: { write: true, phase: namesNoPhase },
+  completePhase: { write: true, phase: (t) => t.phaseNum },
+  plannedPhase: { write: false, phase: (t) => t.phaseNumber },
+  milestoneSwitch: { write: false, phase: namesNoPhase },
+  milestoneComplete: { write: false, phase: namesNoPhase },
+  patch: { write: false, phase: namesNoPhase },
+  update: { write: false, phase: namesNoPhase },
+  prune: { write: false, phase: namesNoPhase },
+  sync: { write: false, phase: namesNoPhase },
+  rebuild: { write: false, phase: namesNoPhase },
+});
+
+/** The table row read for one transition; a kind the dispatch will refuse says nothing. */
+export function stateTransitionPointer(transition: StateTransitionIntent): { write: boolean; phase: string | null } {
+  if (!Object.prototype.hasOwnProperty.call(STATE_TRANSITION_POINTER_WRITES, transition.kind)) {
+    return { write: false, phase: null };
+  }
+  const row = STATE_TRANSITION_POINTER_WRITES[transition.kind] as StateTransitionPointer<StateTransitionIntent['kind']>;
+  const phase = row.phase(transition);
+  return { write: row.write, phase: phase === null || phase === undefined ? null : String(phase) };
+}
+
 export type StateTransitionResult = {
   content: string;
   updated: string[];
@@ -1447,6 +1640,15 @@ function transitionCoreUnmasked(
       return syncCore(content, intent, deps);
     case 'rebuild':
       return rebuildCore(content, intent, deps);
+    default: {
+      // The cases above are the list of known kinds; the compiler keeps it equal to the union.
+      const unknown: never = intent;
+      const err = new Error(
+        `unknown state transition kind ${JSON.stringify((unknown as { kind?: unknown }).kind)}`,
+      ) as Error & { code: string };
+      err.code = 'STATE_WRITE_INTENT_CHANGE_INVALID';
+      throw err;
+    }
   }
 }
 
@@ -2708,7 +2910,10 @@ function completePhaseCore(
     let derivedTotalPhases: number | null = null;
     const roadmapContent = deps.roadmapProvider ? deps.roadmapProvider() : null;
     if (roadmapContent) {
-      const derived = deriveProgressFromRoadmap(roadmapContent, currentMilestone, deps.phaseIdConvention);
+      const table = deriveProgressFromRoadmap(roadmapContent, currentMilestone, deps.phaseIdConvention);
+      // #7455: a table without a Milestone column also holds shipped rows.
+      const written = table.completedPhases === null ? null : countsToWrite(table.completedPhases, table.totalPhases, deps.phasesOnRecord);
+      const derived = written ? { ...table, completedPhases: written.completed, totalPhases: written.total } : table;
       // #4901: completed counters only ratchet up, like the frontmatter twin
       // (applyAuthoritativeProgressSubkeys, completedOnlyRaise). A derivation
       // that lands BELOW the recorded counter read a narrower scope than the
@@ -2723,6 +2928,17 @@ function completePhaseCore(
         if (derived.totalPhases !== null) derivedTotalPhases = derived.totalPhases;
       }
     }
+    // #7455: a phase the disk calls complete counts too, ROADMAP row or not.
+    ({ completed: newCompleted, total: derivedTotalPhases } = raiseToRecord(newCompleted, derivedTotalPhases, deps.phasesOnRecord));
+    // #7455: a raise never lifts the count above the total; a stored one stays.
+    // The total is the one the body shows (this write does not change that line),
+    // or the record's when it declares more. A shown total the recorded count
+    // already reaches is stale and does not cap; the derived total does.
+    const shownTotal = parseInt(stateExtractField(body, 'Total Phases') ?? '', 10);
+    const writtenTotal = shownTotal > 0 && !(recordedCompleted >= shownTotal)
+      ? Math.max(shownTotal, deps.phasesOnRecord?.total ?? 0)
+      : derivedTotalPhases ?? 0;
+    if (writtenTotal > 0 && newCompleted > writtenTotal) newCompleted = Math.max(recordedCompleted || 0, writtenTotal);
     // #3057 B9: only mark 'Completed Phases' updated when the text actually
     // changed. `stateReplaceField` returns the full (re-)substituted content
     // whenever the field pattern matches, REGARDLESS of whether newCompleted
@@ -2822,7 +3038,7 @@ function plannedPhaseCore(
   }
 
   // #1255: body-field replacements operate on body only.
-  const { existingFm, hasFrontmatter, body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
+  const { existingFm, body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
   let body = initialBody;
 
   // #6509: another phase is executing, so the planning record must not displace it. The executing phase's Phase /
@@ -2905,22 +3121,11 @@ function plannedPhaseCore(
   );
   if (body !== beforePos) updated.push('Current Position');
 
-  // #2400 Bug B: sync progress.total_plans to the frontmatter when a plan count
-  // is given. This writes the explicitly-provided count — it is NOT a re-derivation
-  // from disk (#500 RC1 is about deriving from a half-planned snapshot, not about
-  // refusing to write an explicitly-passed argument).
-  if (intent.planCount !== null && intent.planCount !== undefined && hasFrontmatter) {
-    const fmProgress = (existingFm['progress'] as Record<string, unknown> | undefined) || {};
-    if (fmProgress['total_plans'] !== intent.planCount) {
-      fmProgress['total_plans'] = intent.planCount;
-      existingFm['progress'] = fmProgress;
-      updated.push('progress.total_plans');
-    }
-  }
+  // #4314: `planCount` is one phase's count, so it never goes into the project-wide
+  // `progress.total_plans`; the disk scan owns that key.
 
   // Deliberate (#6168): the rebuilt document is returned even when `updated` is empty, so a re-run
-  // on non-canonical frontmatter still resyncs it. The one direct `existingFm` edit
-  // (`progress.total_plans`) is listed in `updated`.
+  // on non-canonical frontmatter still resyncs it.
   return { content: reassemble(body), updated };
 }
 

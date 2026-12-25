@@ -41,7 +41,7 @@ GSD Core의 다중 에이전트 설계는 그 문제에 대한 직접적인 대�
     ├── 결과 수집
     │
     └── 상태 업데이트
-        gsd-tools.cjs state update / state patch / state advance-plan
+        gsd-tools.cjs state update/patch/advance-plan
 ```
 
 오케스트레이터는 의도적으로 얇다. 도메인에 대해 추론하지 않고, 코드를 작성하지 않으며, 다음 단계로 라우팅하는 것 이상으로 결과를 해석하지 않는다. 그 경계는 각 계층의 책임을 명확하게 유지하고 오케스트레이터의 컨텍스트가 도메인 노이즈를 축적하는 것을 방지한다.

@@ -305,6 +305,10 @@ When a change genuinely has no user-facing documentation impact (infrastructure 
 
 When unsure whether a change is user-facing, **update the docs**.
 
+### The published site
+
+The GSD Core pages on docs.opengsd.net, all but `introduction` and `quickstart`, are exported from `docs/` in this repository, from the latest release. Edit `docs/` here, not those pages in `open-gsd/docs`. A new page needs no registration. A page meant only for contributors goes on the exclude list in `scripts/export-docs-site.config.json`. The sync on the site side is tracked in [#3655](https://github.com/open-gsd/gsd-core/issues/3655) and is not live yet. `npm run lint:ci` fails on the violations the export lists, such as a dead link, an unsafe address or a page that would not parse on the site. See [How to export the docs to the published site](docs/how-to/export-the-docs-site.md).
+
 ### Adding a feature to `docs/FEATURES.md`
 
 **`docs/FEATURES.md` is generated. Do not edit it by hand.** Add one fragment

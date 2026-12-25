@@ -11,7 +11,7 @@ import path from 'node:path';
 import os from 'node:os';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { output, error, ERROR_REASON, formatDiagnosticToken } = io;
+const { output, error, ERROR_REASON, serializeForOutput } = io;
 type ErrorReasonValue = typeof ERROR_REASON[keyof typeof ERROR_REASON];
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitMod = require('./cli-exit.cjs');
@@ -27,6 +27,9 @@ import { ignoreInTree } from './git-info-exclude.cjs';
 import { resolveGsdHome } from './runtime-homes.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5681 installer-migrations.cts is an `export =` module, which only `import x = require` can name
 import installerMigrations = require('./installer-migrations.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7417: config-file-read exports through `export =`
+import configFileRead = require('./config-file-read.cjs');
+const { jsonErrorMessage } = configFileRead;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, resolveEnvWorkstream, withPlanningLock } = planningWorkspace;
@@ -42,7 +45,7 @@ const { resolveConfigValue } = configValueResolver;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configSchema = require('./config-schema.cjs');
 const { VALID_CONFIG_KEYS, DYNAMIC_KEY_PATTERNS, isValidConfigKey, getCapabilityConfigSchema } = configSchema;
-import { isSecretKey, maskIfSecret, maskSecret } from './secrets.cjs';
+import { isSecretKey, maskIfSecret, maskConfigSecrets } from './secrets.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- model-resolver exports through `export =` (#5329)
 import modelResolver = require('./model-resolver.cjs');
 const { hasNativeModelAliases } = modelResolver;
@@ -170,8 +173,8 @@ function encodeConfigValue(kp: string, value: unknown, sourceText?: string): { j
     ? resolvePlannerStallDetectionEnabled(value)
     : value;
   if (isSecretKey(kp)) {
-    const masked = maskSecret(resolved as Parameters<typeof maskSecret>[0]);
-    return { json: masked, text: masked };
+    const masked = maskIfSecret(kp, resolved as Parameters<typeof maskIfSecret>[1]);
+    return { json: masked, text: String(masked) };
   }
   const transformed = resolved !== value;
   const text = sourceText !== undefined && !transformed ? sourceText : String(resolved);
@@ -802,7 +805,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     try {
       parsedChoices = JSON.parse(choicesJson);
     } catch (err) {
-      error('Invalid JSON for config-new-project: ' + formatDiagnosticToken((err as Error).message));
+      error('Invalid JSON for config-new-project: ' + jsonErrorMessage(err, 'argument'));
     }
     // #5268: an array or a string parses as JSON and was then spread into the
     // config as index keys.
@@ -829,11 +832,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
   if (dryRun) {
     // The preview is CLI output, so secret keys are masked exactly as
     // config-set and config-get mask them. See lib/secrets.cjs.
-    const preview: Record<string, unknown> = { ...config };
-    for (const key of Object.keys(preview)) {
-      preview[key] = maskIfSecret(key, preview[key] as Parameters<typeof maskIfSecret>[1]);
-    }
-    output({ dry_run: true, would_create: true, path: '.planning/config.json', config: preview }, raw, 'would create (dry run)');
+    output({ dry_run: true, would_create: true, path: '.planning/config.json', config: maskConfigSecrets(config) }, raw, 'would create (dry run)');
     return;
   }
 
@@ -1018,7 +1017,8 @@ function cmdConfigSaveDefaults(ctx: ProjectContext, settingsJson: string | undef
   try {
     settings = JSON.parse(settingsJson ?? '');
   } catch (err) {
-    error('Invalid JSON for config-save-defaults: ' + formatDiagnosticToken((err as Error).message), ERROR_REASON.USAGE);
+    // #7417: the parse message quotes the argument, which can hold an API key.
+    error('Invalid JSON for config-save-defaults: ' + jsonErrorMessage(err, 'argument'), ERROR_REASON.USAGE);
   }
   if (!isPlainObject(settings)) {
     error('Invalid settings for config-save-defaults: expected a JSON object of config keys.', ERROR_REASON.USAGE);
@@ -1172,8 +1172,9 @@ function updateDefaultsStore(
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
-    } catch (err) {
-      return { message: `Refusing to overwrite ${defaultsPath}: it is not valid JSON (${formatDiagnosticToken((err as Error).message)}). Fix or remove it, then save again.`, reason: invalid };
+    } catch {
+      // #7417: no parse message here, it quotes the store, which can hold an API key.
+      return { message: `Refusing to overwrite ${defaultsPath}: it is not valid JSON. Fix or remove it, then save again.`, reason: invalid };
     }
     if (!isPlainObject(parsed)) {
       return { message: `Refusing to overwrite ${defaultsPath}: it does not hold a JSON object. Fix or remove it, then save again.`, reason: invalid };
@@ -1403,7 +1404,7 @@ function loadConfigJson(ctx: ProjectContext): Record<string, unknown> {
       config = JSON.parse(raw) as Record<string, unknown>;
     }
   } catch (err) {
-    error('Failed to read config.json: ' + (err as Error).message, ERROR_REASON.CONFIG_PARSE_FAILED);
+    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
   }
   return config;
 }
@@ -1611,7 +1612,7 @@ function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: s
       if (isSecretKey(kp)) {
         const maskedPrev = preview.previousValue === undefined
           ? undefined
-          : maskSecret(preview.previousValue as Parameters<typeof maskSecret>[0]);
+          : maskIfSecret(kp, preview.previousValue as Parameters<typeof maskIfSecret>[1]);
         output({ dry_run: true, would_unset: true, key: kp, value: null, previousValue: maskedPrev, masked: true }, raw, `${kp} unset (dry run)`);
         return;
       }
@@ -1622,7 +1623,7 @@ function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: s
     if (isSecretKey(kp)) {
       const maskedPrev = unsetResult.previousValue === undefined
         ? undefined
-        : maskSecret(unsetResult.previousValue as Parameters<typeof maskSecret>[0]);
+        : maskIfSecret(kp, unsetResult.previousValue as Parameters<typeof maskIfSecret>[1]);
       output({ ...unsetResult, value: null, previousValue: maskedPrev, masked: true }, raw, `${kp} unset`);
       return;
     }
@@ -1641,10 +1642,10 @@ function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: s
   if (dryRun) {
     const preview = previewConfigValue(ctx, kp, parsedValue);
     if (isSecretKey(kp)) {
-      const masked = maskSecret(parsedValue as Parameters<typeof maskSecret>[0]);
+      const masked = maskIfSecret(kp, parsedValue as Parameters<typeof maskIfSecret>[1]);
       const maskedPrev = preview.previousValue === undefined
         ? undefined
-        : maskSecret(preview.previousValue as Parameters<typeof maskSecret>[0]);
+        : maskIfSecret(kp, preview.previousValue as Parameters<typeof maskIfSecret>[1]);
       output({ dry_run: true, would_update: true, key: kp, value: masked, previousValue: maskedPrev, masked: true }, raw, `${kp}=${masked} (dry run)`);
       return;
     }
@@ -1658,11 +1659,11 @@ function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: s
   // to config.json (that's where secrets live on disk); the CLI output
   // must never echo it. See lib/secrets.cjs.
   if (isSecretKey(kp)) {
-    // parsedValue is unknown at this point; maskSecret accepts MaskableValue
-    const masked = maskSecret(parsedValue as Parameters<typeof maskSecret>[0]);
+    // parsedValue is unknown at this point; maskIfSecret accepts MaskableValue
+    const masked = maskIfSecret(kp, parsedValue as Parameters<typeof maskIfSecret>[1]);
     const maskedPrev = setConfigValueResult.previousValue === undefined
       ? undefined
-      : maskSecret(setConfigValueResult.previousValue as Parameters<typeof maskSecret>[0]);
+      : maskIfSecret(kp, setConfigValueResult.previousValue as Parameters<typeof maskIfSecret>[1]);
     const maskedResult = {
       ...setConfigValueResult,
       value: masked,
@@ -2008,7 +2009,7 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
   if (!keyPath) {
-    error('Usage: config-get <key.path> [--default <value>]');
+    error('Usage: config-get <key.path> [--default <value>] | config-get --all');
   }
 
   // After the error() guard, keyPath is narrowed to string.
@@ -2088,7 +2089,7 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
     // CONFIG_NO_FILE) with a nonsense message, plus a duplicate stderr write.
     if (err instanceof ExitError) throw err;
     if ((err as Error).message.startsWith('No config.json')) throw err;
-    error('Failed to read config.json: ' + (err as Error).message, ERROR_REASON.CONFIG_PARSE_FAILED);
+    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
   }
 
   // Traverse dot-notation path (e.g., "workflow.auto_advance")
@@ -2121,6 +2122,42 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
   // #6029: the present-key arm uses the same projection as every other arm
   // (planner resolver and secret masking included).
   emitConfigValue(kp, current, raw);
+}
+
+/** The project config file `config-path` names: the workstream's when one is active. */
+function resolvedConfigPath(ctx: ProjectContext, workstreamContext: WorkstreamContext | null): string {
+  return workstreamContext && workstreamContext.configPath
+    ? workstreamContext.configPath
+    : planningWorkspace.projectConfigPath(ctx);
+}
+
+/**
+ * #7417: `config-get --all` prints the stored config with every search API key masked, so a
+ * workflow never has to print the file itself. No defaults and no root inheritance are applied.
+ */
+function cmdConfigGetAll(ctx: ProjectContext, _raw: boolean, workstreamContext: WorkstreamContext | null = null): void {
+  requireProjectContext(ctx, 'cmdConfigGetAll');
+  const configPath = resolvedConfigPath(ctx, workstreamContext);
+
+  let config: unknown;
+  try {
+    const rawConfig = configLoader.readConfigFileBounded(configPath);
+    if (rawConfig === null) {
+      error('No config.json found at ' + configPath, ERROR_REASON.CONFIG_NO_FILE);
+    }
+    config = JSON.parse(rawConfig!);
+  } catch (err) {
+    if (err instanceof ExitError) throw err;
+    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
+  }
+  // A bare string or array has no key names to mask by, so it is never printed.
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+    error('Failed to read config.json: the file does not hold a JSON object', ERROR_REASON.CONFIG_PARSE_FAILED);
+  }
+  const masked = maskConfigSecrets(config as Record<string, unknown>);
+  // Always the JSON itself: a large payload would become an `@file:` path (io.cts), which the
+  // workflows that print this do not follow.
+  output(masked, true, serializeForOutput(masked));
 }
 
 /**
@@ -2244,9 +2281,7 @@ function cmdConfigPath(ctx: ProjectContext, _raw: boolean, workstreamContext: Wo
   requireProjectContext(ctx, 'cmdConfigPath');
   // Always emit as plain text — a file path is used via shell substitution,
   // never consumed as JSON. Passing raw=true forces plain-text output.
-  const configPath = workstreamContext && workstreamContext.configPath
-    ? workstreamContext.configPath
-    : planningWorkspace.projectConfigPath(ctx);
+  const configPath = resolvedConfigPath(ctx, workstreamContext);
   output(configPath, true, configPath);
 }
 
@@ -2322,6 +2357,7 @@ export = {
   cmdConfigEnsureSection,
   cmdConfigSet,
   cmdConfigGet,
+  cmdConfigGetAll,
   parseConfigArgValue,
   encodeConfigValue,
   cmdConfigSetModelProfile,

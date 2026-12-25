@@ -344,7 +344,7 @@ function warnOnCliSkew(ctx) {
 }
 
 const { resolveActiveWorkstream, applyResolvedWorkstreamEnv, peekActiveWorkstream } = require('./lib/active-workstream-store.cjs');
-const { specFor, GLOBAL_FLAGS, CLI_SURFACE } = require('./lib/cli-surface.cjs');
+const { specFor, GLOBAL_FLAGS, CLI_SURFACE, withoutIgnoredFlags } = require('./lib/cli-surface.cjs');
 
 // #5865: every ./lib module below is required on first use instead of here, so
 // a command loads only the modules it runs. The requires above stay eager:
@@ -443,9 +443,9 @@ const routeVerificationCommand = lazyFn('./lib/verification-command-router.cjs',
 const routePlanningCommand = lazyFn('./lib/planning-command-router.cjs', 'routePlanningCommand');
 const verification = lazyModule('./lib/verification.cjs');
 const routeInitCommand = lazyFn('./lib/init-command-router.cjs', 'routeInitCommand');
-// Stale-bake guard (#1688): warns once when model config changed since agents
-// were last baked on static-frontmatter runtimes (codex/opencode). Invoked
-// from case 'init' below.
+// Stale-bake guard (#1688): warns once when a model config file is newer than the
+// baked agent files on static-frontmatter runtimes (codex/opencode/kilo).
+// Invoked from case 'init' below.
 const warnIfStaleBake = lazyFn('./lib/stale-bake-guard.cjs', 'warnIfStaleBake');
 const loopResolver = lazyModule('./lib/loop-resolver.cjs');
 const brokenWindows = lazyModule('./lib/broken-windows.cjs');
@@ -470,31 +470,7 @@ const cmdGitBaseBranch = lazyFn('./lib/git-base-branch.cjs', 'cmdGitBaseBranch')
 const getEffectiveAuthority = lazyFn('./lib/plan-drift-guard.cjs', 'getEffectiveAuthority');
 const classifyDriftSeverity = lazyFn('./lib/plan-drift-guard.cjs', 'classifyDriftSeverity');
 const comparePhaseStatus = lazyFn('./lib/plan-drift-guard.cjs', 'comparePhaseStatus');
-
-/**
- * Free positional words from `args[from..]` for a spec that sets `freePositionals`: every
- * non-flag token that is not the value of a declared value flag. The walk mirrors the seam's
- * own advance (a value flag takes the next token unless that is flag-shaped; an eq-form token
- * takes none), so a word is never mistaken for a flag value or the reverse. Flag names come
- * from the spec, never from literals.
- */
-function positionalWords(args, spec, from = 1) {
-  const valued = new Set([...(spec.valueFlags ?? []), ...(spec.optionalValueFlags ?? [])]);
-  const eq = new Set(spec.eqFlags ?? []);
-  const words = [];
-  for (let i = from; i < args.length; i++) {
-    const tok = args[i];
-    if (!isFlagToken(tok)) {
-      words.push(tok);
-      continue;
-    }
-    const eqAt = tok.indexOf('=');
-    if (eqAt > 2 && eq.has(tok.slice(2, eqAt))) continue;
-    const next = args[i + 1];
-    if (valued.has(tok.slice(2)) && next !== undefined && !isFlagToken(next)) i += 1;
-  }
-  return words;
-}
+const positionalWords = lazyFn('./lib/command-arg-projection.cjs', 'positionalWords');
 
 // ─── Bridge collapsed (Phase 4) ────────────────────────────────────────────────
 // Non-family commands now run through their CJS handlers directly. Keep the
@@ -911,7 +887,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     if (!handled) config.cmdConfigSetModelProfile(ctx, args[1], raw);
   }
 
-  function routeConfigGet({ args, cwd, raw, defaultValue, ctx }) {
+  function routeConfigGet({ args, cwd, raw, defaultValue, workstreamContext, ctx }) {
+    // #7417: `--all` prints the whole config with the search API keys masked. It takes no key and no default.
+    if (parseNamedArgsOrExit(args, specFor('config-get'), error).all) {
+      if (args.length !== 2 || defaultValue !== undefined) {
+        error('Usage: config-get --all (takes no key and no --default)', ERROR_REASON.USAGE);
+      }
+      config.cmdConfigGetAll(ctx, raw, workstreamContext);
+      return;
+    }
     const configGetSdkArgs = defaultValue !== undefined
       ? [args[1], '--default', defaultValue]
       : args.slice(1);
@@ -4188,18 +4172,21 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             if (releaseMap !== null && releaseMap.trim() === '') {
               error('--release-map requires a file path (a JSON array of release-map entries)');
             }
-            milestone.cmdMilestoneComplete(ctx, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
+            // The version is the first word wherever the flags stand, so `--dry-run v1.0` reads too.
+            const version = positionalWords(args, specFor('milestone.complete'), 2)[0];
+            milestone.cmdMilestoneComplete(ctx, version, { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
           } else if (subcommand === 'archive-quick') {
             // #2142 escalation: narrow archival-only entry point (does NOT
             // touch ROADMAP/REQUIREMENTS/MILESTONES.md, runs no completion
             // guards) — safe to call against an already-completed milestone,
             // unlike `milestone complete --archive-quick`.
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.archive-quick'), error);
-            milestone.cmdQuickArchive(ctx, args[2], { dryRun: parsed['dry-run'] }, raw);
+            const version = positionalWords(args, specFor('milestone.archive-quick'), 2)[0];
+            milestone.cmdQuickArchive(ctx, version, { dryRun: parsed['dry-run'] }, raw);
           } else if (subcommand === 'next-step') {
             // #6724: the one milestone-end routing rule (audit | gap-closure | close).
             parseNamedArgsOrExit(args, specFor('milestone.next-step'), error);
-            milestoneNextStep.cmdMilestoneNextStep(ctx, args[2], raw);
+            milestoneNextStep.cmdMilestoneNextStep(ctx, positionalWords(args, specFor('milestone.next-step'), 2)[0], raw);
           } else if (subcommand === 'release-tags') {
             // #5705 (epic #3628 Phase 1): repository-scoped annotated release tags.
             milestoneReleaseTags.cmdMilestoneReleaseTags(ctx, args, raw);
@@ -6484,6 +6471,9 @@ function main() {
       error(`Unknown flag: ${arg}\ngsd-tools does not accept version flags. Run "gsd-tools" with no arguments for usage.`, ERROR_REASON.USAGE);
     }
   }
+
+  // #6088: no handler sees a flag its verb accepts and ignores. The tail after `--` is literal, so it comes later.
+  args = withoutIgnoredFlags(args);
 
   // #4863: the verb's own parser sees `--` and its tail unchanged; no global-flag scan runs after this.
   args.push(...passthrough);

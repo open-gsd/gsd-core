@@ -229,9 +229,9 @@ export class PhasesUnreadableError extends Error {
  * Pair each completed phase's PLAN estimate with its SUMMARY actuals.
  *
  * A phase contributes a sample only when BOTH sides are present and well-formed.
- * A plan with no `estimate` block, a summary with no `actuals`, or a malformed
- * value is skipped rather than guessed — a fabricated sample would silently
- * steer every future estimate.
+ * A plan with no `estimate` block, a summary with no `actuals`, actuals without
+ * `basis: touched` (#7268), or a malformed value is skipped rather than guessed —
+ * a fabricated sample would silently steer every future estimate.
  *
  * #3882 (ADR-3473 §8.2): this used to hand-roll a raw `readdirSync` over the
  * phases directory, treating every directory (including sentinel phases —
@@ -297,6 +297,9 @@ export function collectCalibrationSamples(ctx: ProjectContext): estimation.Calib
       const estimate = estimation.parseEstimate(readBlock(plan, 'estimate'));
       const actuals = estimation.parseActuals(readBlock(summary, 'actuals'));
       if (estimate === null || actuals === null) continue;
+      // #7268: unmarked actuals cover the diff alone, so their ratio to an estimate that also counts
+      // the files read and the verification output pins the factor low.
+      if (actuals.basis !== estimation.ACTUALS_BASIS_TOUCHED) continue;
 
       // Measure against the RAW projection — see PhaseEstimate.rawTokens for why
       // measuring against the calibrated figure makes the loop self-defeating.

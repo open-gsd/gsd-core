@@ -352,6 +352,22 @@ describe('parseActuals', () => {
     assert.equal(est.parseActuals({ tokens: 100, tasks: 1, commits: '3' }), null);
     assert.equal(est.parseActuals({ tokens: 100, tasks: 1 }), null);
   });
+
+  test('keeps basis only for the exact marker value and never rejects the actuals over it (#7268)', () => {
+    assert.equal(est.ACTUALS_BASIS_TOUCHED, 'touched');
+    const parse = (line) => est.parseActuals(est.extractFrontmatterBlock(
+      `---\nactuals:\n  tokens: 100\n  tasks: 1\n  commits: 0\n${line}---\nx\n`, 'actuals',
+    ));
+    const plain = { tokens: 100, tasks: 1, commits: 0 };
+
+    for (const value of ['touched', '"touched"', "'touched'", 'touched # names the scope']) {
+      assert.deepEqual(parse(`  basis: ${value}\n`), { ...plain, basis: 'touched' }, value);
+    }
+    assert.deepEqual(parse(''), plain, 'absent');
+    for (const value of ['diff', '', 'Touched', 'touched-diff', '1', '"1"']) {
+      assert.deepEqual(parse(`  basis: ${value}\n`), plain, JSON.stringify(value));
+    }
+  });
 });
 
 describe('estimate/actuals schema disjointness', () => {
@@ -401,19 +417,20 @@ describe('estimate/actuals round-trip', () => {
         tokens: fc.integer({ min: 1, max: 5000000 }),
         tasks: fc.integer({ min: 1, max: 200 }),
         commits: fc.integer({ min: 0, max: 500 }),
+        marked: fc.boolean(),
       }),
-      (actuals) => {
+      ({ marked, ...fields }) => {
+        const actuals = marked ? { ...fields, basis: 'touched' } : { ...fields };
         const rendered = est.renderActuals(actuals);
+        assert.equal(rendered.split('\n').some((line) => line.startsWith('  basis:')), marked);
         const parsedBack = {};
         for (const line of rendered.split('\n').slice(1)) {
           const m = /^ {2}(\w+): (.+)$/.exec(line);
           assert.ok(m, `unparseable rendered line: ${line}`);
-          parsedBack[m[1]] = Number(m[2]);
+          parsedBack[m[1]] = m[1] === 'basis' ? m[2] : Number(m[2]);
         }
-        // Same null-prototype caveat as the estimate round-trip above.
-        assert.deepEqual(est.parseActuals(parsedBack), {
-          tokens: actuals.tokens, tasks: actuals.tasks, commits: actuals.commits,
-        });
+        // Spread above: fast-check's records have a null prototype and deepEqual compares prototypes.
+        assert.deepEqual(est.parseActuals(parsedBack), actuals);
       },
     ), { numRuns: 300, seed: 19526, verbose: true });
   });
@@ -437,6 +454,16 @@ describe('parseCalibrationDocument', () => {
     ), { numRuns: 200, seed: 19527, verbose: true });
   });
 
+  test('only the current schema version is read: 1 and 3 are refused (#7268)', () => {
+    assert.equal(est.CALIBRATION_SCHEMA_VERSION, 2);
+    const at = (version) => est.parseCalibrationDocument(
+      JSON.stringify({ schema_version: version, samples: [sample(100, 200)] }),
+    );
+    assert.deepEqual(at(1), []);
+    assert.deepEqual(at(2), [sample(100, 200)]);
+    assert.deepEqual(at(3), []);
+  });
+
   test('refuses an unrecognized schema_version outright', () => {
     const future = JSON.stringify({ schema_version: 99, samples: [sample(100, 200)] });
     assert.deepEqual(est.parseCalibrationDocument(future), [],
@@ -449,10 +476,10 @@ describe('parseCalibrationDocument', () => {
   test('degrades to empty on malformed and hostile input', () => {
     const bad = [
       '', '   ', 'not json', '{', '[]', 'null', '"string"', '42',
-      JSON.stringify({ schema_version: 1 }),
-      JSON.stringify({ schema_version: 1, samples: 'nope' }),
-      JSON.stringify({ schema_version: 1, samples: {} }),
-      JSON.stringify({ schema_version: '1', samples: [] }),
+      JSON.stringify({ schema_version: est.CALIBRATION_SCHEMA_VERSION }),
+      JSON.stringify({ schema_version: est.CALIBRATION_SCHEMA_VERSION, samples: 'nope' }),
+      JSON.stringify({ schema_version: est.CALIBRATION_SCHEMA_VERSION, samples: {} }),
+      JSON.stringify({ schema_version: String(est.CALIBRATION_SCHEMA_VERSION), samples: [sample(100, 200)] }),
       null, undefined, 42, {},
     ];
     for (const value of bad) {
@@ -463,7 +490,7 @@ describe('parseCalibrationDocument', () => {
 
   test('drops individually malformed samples but keeps the good ones', () => {
     const raw = JSON.stringify({
-      schema_version: 1,
+      schema_version: est.CALIBRATION_SCHEMA_VERSION,
       samples: [
         sample(100, 200),
         { estimateTokens: 0, actualTokens: 5 },
@@ -478,7 +505,7 @@ describe('parseCalibrationDocument', () => {
 
   test('a prototype-pollution payload cannot reach Object.prototype', () => {
     const raw = JSON.stringify({
-      schema_version: 1,
+      schema_version: est.CALIBRATION_SCHEMA_VERSION,
       samples: [{ estimateTokens: 100, actualTokens: 200, __proto__: { polluted: true } }],
     });
     const parsed = est.parseCalibrationDocument(raw);
