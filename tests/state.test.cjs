@@ -24095,13 +24095,13 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
   describe('the executor and readModifyWriteStateMd agree', () => {
     const CURATED = DOC.replace('status: executing', 'status: executing\nstopped_at: curated');
     const change = (c) => c.replace('Status: In progress', 'Status: Verifying');
-    const both = (t, rmwOptions, txInit, executorOptions) => {
+    const both = (t, rmwOptions, txInit, executorOptions, doc = CURATED) => {
       t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T12:00:00Z') });
-      fs.writeFileSync(statePath, CURATED);
+      fs.writeFileSync(statePath, doc);
       readModifyWriteStateMd(statePath, change, ctx, rmwOptions);
       const viaRmw = read();
-      fs.writeFileSync(statePath, CURATED);
-      const prior = captureStateWritePrior(CURATED, statePath, [need('Status')]);
+      fs.writeFileSync(statePath, doc);
+      const prior = captureStateWritePrior(doc, statePath, [need('Status')]);
       const tx = openStateTransaction({ ...prior, resync: true, ...txInit });
       const intent = createStateWriteIntent(tx, { assertions: [need('Status')], scope: 'broad', subject: PHASE_5 });
       const result = apply(intent, change, executorOptions);
@@ -24116,6 +24116,7 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
         resync: onIntent({ resync: false }),
         deriveProgressKeys: onIntent({ deriveProgressKeys: true }),
         explicitProgressField: onIntent({ explicitProgressField: true }),
+        explicitPercentRefresh: onIntent({ explicitProgressField: true, explicitPercentRefresh: true }),
         authoritativeFm: onExecutor({ authoritativeFm: { current_phase_name: 'Named' } }),
         atomicWrite: onExecutor({ atomicWrite: true }),
         onWriteFailure: onExecutor({ onWriteFailure: () => assert.fail('no failure expected') }),
@@ -24142,6 +24143,28 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
       both(t, { divergedFields: rmw }, {}, { divergedFields: executor });
       assert.ok(rmw.includes('stopped_at'), JSON.stringify(rmw));
       assert.deepStrictEqual(executor, rmw);
+    });
+
+    // #7266: the option acts only on an incomplete scope (no ROADMAP.md, a plan on disk).
+    test('explicitPercentRefresh: byte-identical file, and the withheld percent is not kept', (t) => {
+      const phaseDir = path.join(tmpDir, '.planning', 'phases', '12-topic');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      fs.writeFileSync(path.join(phaseDir, '12-01-PLAN.md'), '# Plan\n');
+      const doc = CURATED.replace('status: executing', [
+        'status: executing', 'progress:', '  total_phases: 18', '  completed_phases: 11',
+        '  total_plans: 150', '  completed_plans: 150', '  percent: 61',
+      ].join('\n'));
+      const percentOf = (text) => frontmatterLib.extractFrontmatter(text, statePath).progress.percent;
+
+      const named = both(t, ...cases().explicitPercentRefresh, doc);
+      assert.strictEqual(named.viaExecutor, named.viaRmw);
+      assert.strictEqual(percentOf(named.viaExecutor), undefined);
+
+      // The control: the same write without the option keeps the stored percent.
+      t.mock.timers.reset();
+      const other = both(t, ...cases().explicitProgressField, doc);
+      assert.strictEqual(other.viaExecutor, other.viaRmw);
+      assert.strictEqual(Number(percentOf(other.viaExecutor)), 61);
     });
   });
 
