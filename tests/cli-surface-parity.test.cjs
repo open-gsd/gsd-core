@@ -34,6 +34,8 @@ const { shippedVerbCalls } = require('./helpers/shipped-verb-calls.cjs');
 
 const SENTINEL = '--zz-undeclared-6051';
 const USAGE = ERROR_REASON.USAGE; // src/io.cts:401 -> 'usage'
+// Verbs whose flag is refused anywhere but directly after the verb (#6090).
+const FIRST_AND_ALONE = { 'task.is-behavior-adding': 'task-content' };
 
 // ─── pure parity logic ─────────────────────────────────────────────────────
 
@@ -73,10 +75,17 @@ function parityProblems(mv, observe) {
       problems.push(`${mv.verb}: undeclared ${SENTINEL} not rejected as usage naming it (got usage=${d1.usage} names=${d1.names})`);
     }
     // T-D2: each declared flag is accepted (the sentinel after it is what gets named).
+    // A verbatim flag takes the next token whatever it looks like, so it gets a value here even when
+    // it may also stand bare: without one it would take the sentinel. A flag that must come first and
+    // alone (`--task-content`) is placed right after the verb, with no filler word.
+    // For `git.base-branch` and `task.is-behavior-adding` this proves that the flag and its value are
+    // read, and that an undeclared flag after them is still refused by name.
     for (const [flag, kind] of Object.entries(mv.flags)) {
       if (mv.required.includes(flag)) continue;
-      const tokens = kind === 'value' ? [`--${flag}`, 'v'] : [`--${flag}`];
-      const d2 = observe([...argv, ...tokens, SENTINEL]);
+      const takesValue = kind === 'value' || (mv.verbatim ?? []).includes(flag);
+      const tokens = takesValue ? [`--${flag}`, 'v'] : [`--${flag}`];
+      const lead = FIRST_AND_ALONE[mv.verb] === flag ? mv.verb.split('.') : argv;
+      const d2 = observe([...lead, ...tokens, SENTINEL]);
       if (!d2.usage || d2.names !== SENTINEL) {
         problems.push(`${mv.verb}: declared --${flag} not accepted (rejection named ${d2.names})`);
       }
@@ -483,6 +492,13 @@ const VERBATIM = {
   'quick-batch.complete': ['description'],
   'quick-batch.merge-routing': ['detail'],
   'quick-batch.parse-args': ['text'],
+  // #6090: values that are the caller's own text, or (`worktree`) take the next token whatever it looks like.
+  'git.base-branch': ['is-protected'],
+  'task.is-behavior-adding': ['task-content'],
+  'worktree.create': ['deletions', 'files'],
+  'worktree.record-agent': ['deletions', 'files'],
+  'worktree.worker-complete': ['note'],
+  'worktree.worker-record': ['executor-runtime', 'log-file'],
 };
 
 describe('#6089 orchestration and gate families are declared', () => {
@@ -1316,9 +1332,6 @@ describe('#6090 a value flag given without its value is refused', () => {
     ['generate-dev-preferences', 'stack', '--json'],
     ['generate-claude-profile', 'output', '--global'],
     ['generate-claude-md', 'output', '--force'],
-    ['worktree.record-agent', 'files', '--deletions'],
-    ['worktree.create', 'deletions', '--files'],
-    ['worktree.worker-record', 'log-file', '--executor-runtime'],
     ['windows.append', 'file', '--line'],
   ]) {
     const argv = [...LAST_VERBS[verb][0], `--${flag}`];

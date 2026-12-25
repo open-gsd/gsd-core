@@ -44,7 +44,7 @@ function filesOf(dir, sub = '') {
 function project(prepare = () => {}) {
   let root;
   let restoreHome;
-  const git = (argv) => String(gitOrThrow(argv, { cwd: root }).stdout ?? '');
+  const git = (argv) => gitOrThrow(argv, { cwd: root });
   const put = (file, text) => {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), text);
@@ -220,4 +220,18 @@ describe('#6090 the worktree verbs that write refuse before they write', () => {
     p.guarded(['worktree', 'worker-record', '--path', a2(), '--pid', '1', '--plan', '01', '--summary-path', 's.md']);
   });
   test('worker-complete', () => p.guarded(['worktree', 'worker-complete', '--path', a2(), '--exit-code', '0']));
+
+  // The optional texts take the next token whatever it looks like, and bare they count as not given.
+  for (const [code, tail] of [['1', ['--note']], ['2', ['--note', '--left behind']]]) {
+    test(`worker-complete ${tail.join(' ')}`, () => {
+      p.changes(['worktree', 'worker-complete', '--path', a2(), '--exit-code', code, ...tail]);
+    });
+  }
+  // A record is refused while one is running, so each row completes what it recorded.
+  for (const tail of [['--log-file'], ['--executor-runtime'], ['--log-file', '--x.log'], ['--executor-runtime', '--x']]) {
+    test(`worker-record ${tail.join(' ')}`, () => {
+      p.changes(['worktree', 'worker-record', '--path', a2(), '--pid', '2', '--plan', '01', '--summary-path', 's.md', ...tail]);
+      p.changes(['worktree', 'worker-complete', '--path', a2(), '--exit-code', '0']);
+    });
+  }
 });
