@@ -383,13 +383,14 @@ function updateSection(fileContent: string, sectionName: string, newContent: str
  * for byte as the write persists it under the marker written now, so the undone re-spacing
  * cannot widen the write's scope. A section is unedited when it matches one of `references`
  * (the body generated now first, then the texts the caller knows an earlier run or version
- * wrote for the section), after trimming and collapsing 3+ newlines, either as written or in its persisted form: the reference replaces the section
- * in the file as read and the whole document is normalized as `platformWriteSync` normalizes
- * it (`prior` from `markdownWritePrior`), line endings aside. With a prior only the reference
- * is re-spaced, so a hand edit still counts, except a blank line the write added and a person
- * removed: the scoped write keeps that junction, so it counts as unedited. Without a prior (a
- * file over 2 MiB) the section on disk is re-spaced too, as the write will do, so a change
- * only to blank lines counts as unedited. Bad markers keep the comparison as written only.
+ * wrote for the section), after trimming and collapsing 3+ newlines, either as written or in
+ * its persisted form: the reference replaces the section in the file as read and the whole
+ * document is normalized as `platformWriteSync` normalizes it (`prior` from
+ * `markdownWritePrior`), line endings aside. With a prior only the reference is re-spaced, so
+ * a hand edit still counts, except a blank line the write added and a person removed: the
+ * scoped write keeps that junction, so it counts as unedited. Without a prior (a file over 2
+ * MiB) the section on disk is re-spaced too, as the write will do, so a change only to blank
+ * lines counts as unedited. Bad markers keep the comparison as written only.
  */
 function classifyAutoSection(
   fileContent: string,
