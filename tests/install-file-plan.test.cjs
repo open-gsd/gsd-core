@@ -51,7 +51,8 @@ describe('#7472 createInstallPlan', () => {
     }
     for (const runtime of RUNTIMES) {
       for (const scope of SCOPES) {
-        const { files } = createInstallPlan(symbolicCtx(runtime, scope));
+        const { files, cleanupDirs } = createInstallPlan(symbolicCtx(runtime, scope));
+        cleanupDirs.forEach((dir) => cleanup(dir));
         const deferred = scope === 'local' && hostBehaviorsFor(runtime).localInstallDeferred === true;
         assert.equal(files.length === 0, deferred, `${runtime}/${scope} plans ${files.length} files`);
         for (const f of files) {
@@ -68,7 +69,7 @@ describe('#7472 createInstallPlan', () => {
       for (const scope of SCOPES) {
         for (const profile of PROFILES) {
           const { files, cleanupDirs } = createInstallPlan(symbolicCtx(runtime, scope, profile));
-          assert.ok(Array.isArray(cleanupDirs));
+          cleanupDirs.forEach((dir) => cleanup(dir));
           for (const f of files) {
             assert.ok(INSTALL_SECTIONS.includes(f.section), `section ${f.section}`);
             assert.ok(['config', 'skills-home', 'hooks-home', 'project', 'user-store'].includes(f.root));
@@ -86,11 +87,129 @@ describe('#7472 createInstallPlan', () => {
     fc.assert(
       fc.property(fc.constantFrom(...RUNTIMES), fc.constantFrom(...SCOPES), fc.constantFrom(...PROFILES), (runtime, scope, profile) => {
         const ctx = symbolicCtx(runtime, scope, profile);
-        assert.deepStrictEqual(INSTALL_SECTIONS.flatMap((id) => planSection(id, ctx)), createInstallPlan(ctx).files);
+        const dirs = [];
+        const bySection = INSTALL_SECTIONS.flatMap((id) => planSection(id, ctx, dirs));
+        const whole = createInstallPlan(ctx);
+        [...dirs, ...whole.cleanupDirs].forEach((dir) => cleanup(dir));
+        // Each call stages its own scratch directory, so a staged source is compared by name.
+        const named = (files) => files.map((f) => (f.source?.startsWith(os.tmpdir()) ? { ...f, source: path.basename(f.source) } : f));
+        assert.deepStrictEqual(named(bySection), named(whole.files));
       }),
       { numRuns: 25 },
     );
   });
+
+  // A temp dir of its own, so directories other processes make are not counted.
+  function privateTmp(t) {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7472-tmp-')));
+    const saved = ['TMPDIR', 'TEMP', 'TMP'].map((name) => [name, process.env[name]]);
+    for (const [name] of saved) process.env[name] = dir;
+    t.after(() => {
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      cleanup(dir);
+    });
+    return () => fs.readdirSync(dir).filter((name) => name.startsWith('gsd-plan-'));
+  }
+
+  test('a plan that throws in a later section removes the scratch directory it staged into', (t) => {
+    const { createInstallPlan } = load();
+    const scratch = privateTmp(t);
+    const ctx = { ...symbolicCtx('kimi', 'global'), hooksHomeDir: undefined };
+    assert.throws(() => createInstallPlan(ctx), /needs hooksHomeDir/);
+    assert.deepEqual(scratch(), []);
+  });
+
+  test('a second plan of one context names staged sources that exist', (t) => {
+    const { createInstallPlan, planSection } = load();
+    const scratch = privateTmp(t);
+    const ctx = symbolicCtx('claude', 'global');
+    createInstallPlan(ctx).cleanupDirs.forEach((dir) => cleanup(dir));
+    const second = createInstallPlan(ctx);
+    const staged = second.files.filter((f) => f.transform === 'staged');
+    assert.ok(staged.length > 0);
+    assert.deepEqual(staged.filter((f) => !fs.existsSync(f.source)), []);
+    second.cleanupDirs.forEach((dir) => cleanup(dir));
+    assert.deepEqual(scratch(), []);
+    assert.throws(() => planSection('artifact-kinds', ctx), /needs a cleanupDirs array/);
+  });
+
+  test('lists the user files a reinstall carries over, under a condition', () => {
+    const { createInstallPlan } = load();
+    const { files, cleanupDirs } = createInstallPlan(symbolicCtx('claude', 'global'));
+    cleanupDirs.forEach((dir) => cleanup(dir));
+    for (const dest of ['gsd-core/USER-PROFILE.md', 'skills/gsd-dev-preferences/SKILL.md']) {
+      const found = files.find((f) => posix(f.dest) === `<CONFIG_DIR>/${dest}`);
+      assert.ok(found?.condition, dest);
+      assert.equal(found.mode, 'merge', dest);
+    }
+  });
+});
+
+describe('#7472 installed capability skills (OpenCode family)', () => {
+  const REGISTRY = { capabilityClusters: { 'plan-cap': ['plan-cap-skill'] } };
+
+  for (const runtime of ['opencode', 'kilo']) {
+    test(`${runtime}: the plan and a real install agree`, (t) => {
+      const { createInstallPlan } = load();
+      const { installRuntimeArtifacts } = require('../gsd-core/bin/lib/install-engine.cjs');
+      const { resolveProfile, loadSkillsManifest, CAPABILITY_SKILL_MARKER } = require('../gsd-core/bin/lib/install-profiles.cjs');
+      const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7472-cap-')));
+      const saved = ['HOME', 'USERPROFILE', 'GSD_HOME'].map((name) => [name, process.env[name]]);
+      for (const [name] of saved) process.env[name] = home;
+      t.after(() => {
+        for (const [name, value] of saved) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+        cleanup(home);
+      });
+      const source = path.join(home, '.gsd', 'capabilities', 'plan-cap', 'skills', 'plan-cap-skill', 'SKILL.md');
+      fs.mkdirSync(path.dirname(source), { recursive: true });
+      fs.writeFileSync(source, '---\nname: plan-cap-skill\ndescription: x\n---\nbody\n');
+      const configDir = path.join(home, `.config-${runtime}`);
+      fs.mkdirSync(configDir);
+      const resolvedProfile = resolveProfile({
+        modes: ['full'],
+        manifest: loadSkillsManifest(path.join(ROOT, 'commands', 'gsd')),
+        registry: REGISTRY,
+      });
+
+      const { files, cleanupDirs } = createInstallPlan({
+        runtime, scope: 'global', configDir, homeDir: home, packageRoot: ROOT, resolvedProfile, capabilityRegistry: REGISTRY,
+      });
+      t.after(() => cleanupDirs.forEach((dir) => cleanup(dir)));
+      installRuntimeArtifacts(runtime, configDir, 'global', resolvedProfile, () => undefined, REGISTRY);
+
+      const skillDir = path.join(configDir, 'skills', 'gsd-plan-cap-skill');
+      const planned = files.map((f) => path.resolve(f.dest)).filter((dest) => path.dirname(dest) === skillDir);
+      assert.deepEqual(planned.sort(), fs.readdirSync(skillDir).map((name) => path.join(skillDir, name)).sort());
+      assert.equal(fs.readFileSync(path.join(skillDir, CAPABILITY_SKILL_MARKER), 'utf8'), 'plan-cap\n');
+      // Without a registry there are none.
+      const bare = createInstallPlan({ runtime, scope: 'global', configDir, homeDir: home, packageRoot: ROOT });
+      bare.cleanupDirs.forEach((dir) => cleanup(dir));
+      assert.equal(bare.files.filter((f) => path.dirname(path.resolve(f.dest)) === skillDir).length, 0);
+    });
+  }
+});
+
+describe('#7472 the dev-preferences skill a migration writes is planned', () => {
+  for (const runtime of ['claude', 'qwen', 'hermes']) {
+    test(runtime, (t) => {
+      const { createInstallPlan } = load();
+      const { migrateLegacyDevPreferencesToSkill } = require('../gsd-core/bin/lib/install-engine.cjs');
+      const configDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7472-prefs-')));
+      t.after(() => cleanup(configDir));
+      const { files, cleanupDirs } = createInstallPlan({ runtime, scope: 'global', configDir, packageRoot: ROOT });
+      cleanupDirs.forEach((dir) => cleanup(dir));
+      assert.equal(migrateLegacyDevPreferencesToSkill(configDir, new Map([['dev-preferences.md', 'mine\n']]), runtime, 'global'), true);
+      const written = fs.readdirSync(configDir, { recursive: true }).map(String).filter((name) => name.endsWith('SKILL.md'));
+      assert.equal(written.length, 1);
+      assert.ok(files.some((f) => path.resolve(f.dest) === path.join(configDir, written[0])), written[0]);
+    });
+  }
 });
 
 describe('#7472 applyPlannedFiles', () => {
@@ -106,6 +225,18 @@ describe('#7472 applyPlannedFiles', () => {
     return { root, outside, source };
   }
   const entry = (source, dest) => ({ section: 'payload', root: 'config', mode: 'copy', source, dest, transform: 'none' });
+
+  test('sets the mode of an executable through the injected filesystem when it can', (t) => {
+    const { applyPlannedFiles } = load();
+    const { root, source } = sandbox(t);
+    const modes = [];
+    const adapter = Object.fromEntries(['existsSync', 'mkdirSync', 'readFileSync', 'writeFileSync', 'copyFileSync', 'cpSync']
+      .map((name) => [name, fs[name]]));
+    adapter.chmodSync = (dest, mode) => modes.push([dest, mode]);
+    const dest = path.join(root, 'run.sh');
+    applyPlannedFiles([{ ...entry(source, dest), executable: true }], { rootDir: root, fs: adapter });
+    assert.deepEqual(modes, [[dest, 0o755]]);
+  });
 
   test('writes a destination inside its root', (t) => {
     const { applyPlannedFiles } = load();

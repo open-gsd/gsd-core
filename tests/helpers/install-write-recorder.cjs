@@ -37,6 +37,17 @@ if (logFile) {
   wrap('copyFileSync', 1);
   wrap('cpSync', 1);
   wrap('renameSync', 1);
+  wrap('symlinkSync', 1);
+  // openSync writes when its flags create, truncate or append; a read is not recorded.
+  const realOpen = fs.openSync;
+  const writeBits = fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_CREAT;
+  fs.openSync = function recorded(...args) {
+    const out = realOpen.apply(this, args);
+    const flags = args[1] ?? 'r';
+    const forWriting = typeof flags === 'number' ? (flags & writeBits) !== 0 : /[wa+]/.test(flags);
+    if (forWriting) record('openSync', args[0]);
+    return out;
+  };
   const realWrite = fs.writeFileSync;
   process.on('exit', () => {
     // The log write itself is not recorded: it uses the list as it stood before.
