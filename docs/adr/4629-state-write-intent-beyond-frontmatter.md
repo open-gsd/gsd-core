@@ -419,7 +419,7 @@ from the earlier value for a milestone with an open phase.
   declared, and a session field in the session section. So an entry text with a `**Status:** Completed` line cannot
   change the project's status, now or at the next field write. An added line that neither would take, such as one
   below the real line in the same form, is written. A line that stood in the file before never makes a write out of
-  scope, so an entry that holds one can be removed, and an entry can be added beside it. A `Progress` line that only
+  scope, except a code fence that is never closed, so an entry that holds one can be removed, and an entry can be added beside it. A `Progress` line that only
   the sync redrew, in a part of the file that the operation left alone, is the sync's change.
 - **Empty pointers.** A pointer line without a value names nothing, whether or not a space follows it, so trimming
   that space is not a pointer move.
