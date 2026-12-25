@@ -631,7 +631,9 @@ function headIsUnborn(git: Git, dir: string): boolean {
     throw error;
   }
   if (!isSafeRefArgument(branch) || gitOrNo(git, ['rev-parse', '--verify', '--quiet', branch]) !== null) return false;
-  return lstatEvidence(path.resolve(dir, git(['rev-parse', '--git-path', branch]))).kind === 'none';
+  // A directory there is no ref either: `feature` while `feature/x` exists, or an empty leftover.
+  const entry = lstatEvidence(path.resolve(dir, git(['rev-parse', '--git-path', branch])));
+  return entry.kind === 'none' || (entry.kind === 'found' && entry.value.isDirectory());
 }
 
 /** False when the repo lacks `ref` and so holds nothing to scope; a HEAD that is broken rather than unborn throws. */
