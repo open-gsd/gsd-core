@@ -8880,15 +8880,15 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
           assert.deepEqual(out.recordAfter, { 3: true });
         });
 
-        for (const [name, tables] of [
-          ['a Phase and Goal table and a requirements table', [table('| Phase | Goal |', '| 3. P3 | g |'), REQ]],
-          ['a phase table inside an HTML comment', [['<!--'], REAL, ['-->', '']]],
+        for (const [name, tables, record] of [
+          ['a Phase and Goal table and a requirements table', [table('| Phase | Goal |', '| 3. P3 | g |'), REQ], {}],
+          ['a phase table inside an HTML comment', [['<!--'], REAL, ['-->', '']], null],
         ]) {
           test(`${command} writes no table for ${name} beside a fenced Plans example, ${section}`, () => {
             const block = [...plansExample, ...tables.flat()];
             const out = outcome(phaseDoc(progress, false, block), command);
             assert.ok(out.after.includes(block.join('\n')), out.after);
-            assert.deepEqual([out.record ?? {}, out.recordAfter ?? {}], [{}, {}]);
+            assert.deepEqual([out.record, out.recordAfter].map((r) => r && { ...r }), [record, record].map((r) => r && { ...r }));
           });
         }
 
@@ -9135,22 +9135,34 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         });
       }
 
-      // A comment opener in a closed code block opens no comment (#6643), so a later `-->` hides nothing.
+      // A header that stands outside the examples but is hidden is unknown, never the checklist's answer.
       const openerBlock = ['  ```text', '<!-- x', '```', ''];
       const note = ['<!-- note -->', ''];
       const planned = plansStatus('| 3. P3 | 0/1 | Planned |');
       const hiddenTable = ['<!--', '```', ...plansStatus('| 3. P3 | 0/1 | Old |'), '-->', ''];
-      for (const [shape, ticked, eol, blocks, untouched] of [
-        ['below a block that holds a comment opener, LF', true, '\n', [versionExample, openerBlock, planned, note], [versionExample, openerBlock, note]],
-        ['below a block that holds a comment opener, CRLF', true, '\r\n', [versionExample, openerBlock, planned, note], [versionExample, openerBlock, note]],
-        ['above a block that holds a comment opener', true, '\n', [versionExample, planned, openerBlock, note], [versionExample, openerBlock, note]],
-        ['below a comment that holds a fence line and a table', false, '\n', [versionExample, hiddenTable, planned], [versionExample, hiddenTable]],
+      const openerAroundExample = ['```', '<!-- x', '```markdown', ...table('| Version | Status |', '| v1.0 | Shipped |').slice(0, 3), '```', ''];
+      for (const [shape, eol, blocks] of [
+        ['below a block that holds a comment opener, LF', '\n', [versionExample, openerBlock, planned, note]],
+        ['below a block that holds a comment opener, CRLF', '\r\n', [versionExample, openerBlock, planned, note]],
+        ['below a comment opener in a block that an example closes', '\n', [openerAroundExample, planned, note]],
+      ]) {
+        test(`${name} writes no table and roadmap_record is unknown for the table ${shape}, beside an example`, () => {
+          const out = outcome(phaseDoc(true, true, ...blocks).replace(/\n/g, eol), command);
+          assert.equal(out.record, null);
+          assert.equal(out.recordAfter, null);
+          assert.ok(out.after.includes(blocks.flat().join(eol)), out.after);
+        });
+      }
+
+      for (const [shape, ticked, blocks, untouched] of [
+        ['above a block that holds a comment opener', true, [versionExample, planned, openerBlock, note], [versionExample, openerBlock, note]],
+        ['below a comment that holds a fence line and a table', false, [versionExample, hiddenTable, planned], [versionExample, hiddenTable]],
       ]) {
         test(`${name} reads and writes the table ${shape}, beside an example`, () => {
-          const out = outcome(phaseDoc(true, ticked, ...blocks).replace(/\n/g, eol), command);
+          const out = outcome(phaseDoc(true, ticked, ...blocks), command);
           assert.deepEqual(out.record, { 3: false });
           assert.match(out.after, /^\| (4\. New \||3\. P3 \| 1\/1 )/m);
-          for (const block of untouched) assert.ok(out.after.includes(block.join(eol)), out.after);
+          for (const block of untouched) assert.ok(out.after.includes(block.join('\n')), out.after);
         });
       }
     }
@@ -9186,7 +9198,8 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         const seen = blocks.map((b, i) => ({ ...b, i })).filter((b) => b.kind !== 'commented' && b.kind !== 'opener');
         const first = seen.find((b) => b.plans) ?? seen[0];
         const chosen = first?.kind === 'complete' ? first.i : -1;
-        const unknown = first !== undefined && chosen === -1;
+        // Only hidden headers is unknown too.
+        const unknown = first === undefined ? blocks.some((b) => b.kind === 'commented') : chosen === -1;
         const roadmap = phaseDoc(true, false, plansExample, ...lines, ['<!-- note -->', '']);
         assert.deepEqual(analyze({ roadmap }, { completeFirst: true }).roadmap_record ?? null, unknown ? null : first === undefined ? {} : { 3: false });
         const written = editProgressTableSlice(roadmap, (scoped) => scoped.replace(/3\. P3/g, '3. Done'));
