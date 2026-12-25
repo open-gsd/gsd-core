@@ -546,15 +546,15 @@ type ErrorReasonValue = typeof ERROR_REASON[keyof typeof ERROR_REASON];
  * overrides (U+202A–U+202E), the bidi isolates (U+2066–U+2069) and the BOM
  * (U+FEFF); (#7392) the soft hyphen (U+00AD), the Arabic letter mark (U+061C),
  * the Mongolian vowel separator (U+180E), the invisible operators and deprecated
- * format characters (U+2060–U+2064, U+206A–U+206F), the interlinear annotation
+ * format characters (U+2060–U+2064, U+206B–U+206F), the interlinear annotation
  * marks (U+FFF9–U+FFFB) and the tag characters (U+E0000–U+E007F); the combining
  * grapheme joiner (U+034F), the Hangul fillers (U+115F–U+1160, U+3164, U+FFA0),
- * the Mongolian variation selectors (U+180B–U+180D, U+180F), U+2065, the musical
+ * the Mongolian variation selectors (U+180B–U+180D, U+180F), the musical
  * format controls (U+1D173–U+1D17A) and the variation selector supplement
  * (U+E0100–U+E01EF). Each is escaped as `\uXXXX` (a pair of them outside the
  * BMP) so the token reads exactly as its code points are, whoever renders it.
  * U+FE00–U+FE0F stay raw because emoji use them, and so does the blank Braille
- * pattern (U+2800).
+ * pattern (U+2800), U+2065 and U+206A, which the #5118 boundary test pins as raw.
  */
 const INVISIBLE_OR_BIDI_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x7f, 0x9f],
@@ -566,7 +566,9 @@ const INVISIBLE_OR_BIDI_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x2028, 0x2029],
   [0x200b, 0x200f],
   [0x202a, 0x202e],
-  [0x2060, 0x206f],
+  [0x2060, 0x2064],
+  [0x2066, 0x2069],
+  [0x206b, 0x206f],
   [0x3164, 0x3164],
   [0xfeff, 0xfeff],
   [0xffa0, 0xffa0],

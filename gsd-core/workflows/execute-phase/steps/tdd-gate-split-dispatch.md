@@ -105,7 +105,7 @@ dispatches are foreground: do not set `run_in_background`, because the second di
    `- [ ] The RED evidence verdict is reported`. The prompt must ask for no `SUMMARY.md`, `STATE.md` or `ROADMAP.md` write.
 3. **Verify the RED dispatch.** After it returns, run the same RED-commit lookup. Halt this plan, start no GREEN
    dispatch and surface the executor's report when any of these holds: the lookup prints nothing; the report carries a
-   RED halt (`INVALID_RED`, or the test passed before any implementation); this dispatch wrote a `SUMMARY.md` for the plan; or
+   RED halt (`INVALID_RED`, or the test passed before any implementation); a `SUMMARY.md` exists that this dispatch wrote; or
    an implementation commit for the plan exists. A halted plan follows the wave's normal failure handling.
 4. **GREEN/REFACTOR dispatch.** Dispatch the same sequential prompt again with `model` set to `TDD_GREEN_MODEL` (same
    omit rule), `gsd-core/references/tdd-gate-dispatch.md` embedded, and the line `TDD_GATE=green-refactor`. Keep the
