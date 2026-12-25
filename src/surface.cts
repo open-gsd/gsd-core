@@ -671,7 +671,8 @@ function pruneSkillDirs(skillsDir: string, retainedNames: Set<string>, prefix: s
 
   for (const entry of fs.readdirSync(skillsDir)) {
     const entryPath = path.join(skillsDir, entry);
-    if (!fs.statSync(entryPath).isDirectory()) continue;
+    // A dangling link has no stat: it is not a directory, and it must not end the prune.
+    if (!fs.statSync(entryPath, { throwIfNoEntry: false })?.isDirectory()) continue;
 
     // The user's own dir is never pruned, whatever marker an older install left
     // in it: generate-dev-preferences rewrites SKILL.md there with the user's text.
