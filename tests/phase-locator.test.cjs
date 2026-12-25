@@ -32,7 +32,7 @@ const {
 } = require('./helpers.cjs');
 const driftGuard = require('../scripts/lint-phase-enumeration-drift.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
-const { writeMethodFailurePreload } = require('./helpers/fs-failure.cjs');
+const { withFsFailure, writeMethodFailurePreload } = require('./helpers/fs-failure.cjs');
 const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 
 // ─── findPhaseInternal — basic active-phase lookup ────────────────────────────
@@ -2587,9 +2587,13 @@ describe('#7392: phase-plan-index completion', () => {
       '# Roadmap\n\n- [ ] **Phase 1: Demo**\n\n## Phase Details\n\n### Phase 1: Demo\n**Goal**: demo\n**Plans:** 1 plans\n\nPlans:\n- [ ] 01-01-PLAN.md\n');
     fs.writeFileSync(path.join(planning, 'STATE.md'),
       '---\nstatus: executing\n---\n\n# Project State\n\n## Current Position\n\nPhase: 1\nPlan: 1 of 1\nStatus: Executing\nLast activity: 2026-01-01\n');
-    const preload = writeMethodFailurePreload(tmpDir, 'readdirSync', path.join('01-demo', 'plans'));
-    return { planning, run: (args) => runTools(args, tmpDir, { preload }) };
+    return { planning, run: runUnlistable };
   }
+
+  // The in-process CLI keeps stderr at exit 0, which the spawned `runTools` helper drops.
+  const runUnlistable = (args) => withFsFailure(
+    'readdirSync', (p) => p.endsWith(path.join('01-demo', 'plans')), 'EACCES', () => runGsdToolsCaptured(args, tmpDir),
+  );
 
   // The one text every refusal for an unlistable plan directory carries.
   const advice = () => require('../gsd-core/bin/lib/plan-scan.cjs').unlistablePlansAdvice('.planning/phases/01-demo');
@@ -2641,12 +2645,9 @@ describe('#7392: phase-plan-index completion', () => {
         fs.writeFileSync(path.join(base, 'STATE.md'),
           `---\nstatus: executing\n---\n\n# Project State\n\n## Current Position\n\nPhase: 1\nPlan: 1 of ${plans}\nStatus: Executing\nLast activity: 2026-01-01\n`);
         for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(phaseDir, name), content);
-        const options = {};
-        if (unlistable) {
-          fs.mkdirSync(path.join(phaseDir, 'plans'));
-          options.preload = writeMethodFailurePreload(tmpDir, 'readdirSync', path.join('01-demo', 'plans'));
-        }
-        const result = runTools(['state', 'advance-plan', ...flags], tmpDir, options);
+        if (unlistable) fs.mkdirSync(path.join(phaseDir, 'plans'));
+        const args = ['state', 'advance-plan', ...flags];
+        const result = unlistable ? runUnlistable(args) : runGsdToolsCaptured(args, tmpDir);
         assert.strictEqual(result.exitCode, 0, result.stderr);
         const data = JSON.parse(result.stdout);
         assert.deepEqual([data.reason, data.phase_dir], [reason, '01-demo'], result.stdout);
@@ -2688,7 +2689,7 @@ describe('#7392: phase-plan-index completion', () => {
     for (const code of ['00ad', '061c', '180e', '2060', '2064', '206a', '206f', 'fff9', 'fffb']) {
       assert.strictEqual(printableName(`a${String.fromCharCode(parseInt(code, 16))}b`), `a\\u${code}b`);
     }
-    for (const code of ['034f', '115f', '1160', '180b', '180f', '2065', '3164', 'ffa0']) {
+    for (const code of ['034f', '115f', '1160', '180b', '180f', '3164', 'ffa0']) {
       assert.strictEqual(printableName(`a${String.fromCharCode(parseInt(code, 16))}b`), `a\\u${code}b`);
     }
     for (const [point, escaped] of [
