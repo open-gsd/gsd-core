@@ -1731,6 +1731,16 @@ function locatePhaseReport(phaseDir: string, fsImpl: FsLike, convention?: string
 }
 
 /**
+ * #7455: whether this phase's own report says `passed`, stale or not.
+ * `readVerificationStatus` answers `stale` for some `gaps_found` and
+ * `human_needed` reports too, so `stale` alone does not say the phase passed.
+ */
+function phaseReportSaysPassed(phaseDir: string, convention?: string | null): boolean {
+  const located = locatePhaseReport(phaseDir, defaultFsImpl, convention);
+  return located.kind === 'status' && located.status === VERIFICATION_STATUS.PASSED;
+}
+
+/**
  * #5118 (ADR-5057 Phase 4, "no write before the error"): the first report
  * among `phaseDirs` whose `status` is outside the closed set, or `null`.
  * Frontmatter-only (the same locator `readVerificationStatus` runs), so a
@@ -3282,6 +3292,7 @@ const verificationModule = {
   findStaleVerificationSummary,
   readVerificationStatus,
   isPhaseComplete,
+  phaseReportSaysPassed,
   cmdVerificationStatus,
   ALL_SUMMARIZED_DECISION,
   decideAllSummarized,

@@ -56,6 +56,7 @@ tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
 tests/close-phase-todos-padded-resolves.test.cjs	baseline (#6551)
 tests/code-review-cicd.test.cjs	baseline (#6551)
 tests/code-review-fix-pipeline-regression.process.test.cjs	#6991: bash, zsh and git fences of the code-review-fix pipeline, moved from the unit file
+tests/code-review-fix-report-7304.process.test.cjs	#7304: joins the tier: every case skips on win32 (the fences are POSIX bash), so the file is admitted for its import and skip path only
 tests/code-review-flags.test.cjs	#6237: joins the tier: it runs the shipped code-review flag-capture block under a real `bash` (execFileSync interpreter), the signal the tier exists for
 tests/code-review-necessity.test.cjs	baseline (#6551)
 tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows need symlink creation (privileged on Windows, so those rows skip without it), its read-only phase directory row is a POSIX chmod case that carries the win32 skip, and the shipped workflow fences run under bash (Git Bash on win32) through the process seam
@@ -317,7 +318,7 @@ tests/reapply-verify-hunks.test.cjs	baseline (#6551)
 tests/release-ancestry.test.cjs	baseline (#6551)
 tests/release-backmerge-invariants.test.cjs	baseline (#6551)
 tests/release-notes-real-os-5922.test.cjs	baseline (#6551)
-tests/render-hooks-workstream-6925.test.cjs	#6925: joins the tier: it runs every workflow `loop render-hooks` call line under a POSIX shell with a stub gsd_run, the `${GSD_WS:+--ws=${GSD_WS##* }}` expansion a real Windows Git Bash lane proves
+tests/render-hooks-workstream-6925.test.cjs	#6925: joins the tier: it runs every shipped shell block that calls `loop render-hooks` under bash with a stub gsd_run, the heredoc and sed parse of --ws and the `${GSD_WS:+--ws=${GSD_WS##* }}` expansion a real Windows Git Bash lane proves
 tests/repo-layout.test.cjs	baseline (#6551)
 tests/require-fs-op-fallback.rule.test.cjs	baseline (#6551)
 tests/require-full-tmpdir-triad.rule.test.cjs	baseline (#6551)

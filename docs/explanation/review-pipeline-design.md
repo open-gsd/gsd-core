@@ -49,11 +49,12 @@ what records what happened to it.
 
 
 **`--auto`'s iterations are reconciled too, and that takes reading more than the final report.**
-The loop overwrites `REVIEW-FIX.md` on every pass and the re-review stops reporting a finding once
+Every pass of the loop replaces `REVIEW-FIX.md` and the re-review stops reporting a finding once
 it is fixed, so a finding closed in iteration 1 appears in neither final artifact. The gate
 therefore also reads the per-iteration backups the loop writes (`<NN>-REVIEW-FIX.iterN.md`), newest
-first, so the most recent statement about an ID wins; the backups are removed after the ledger has
-read them, not before. Without this a fully successful multi-iteration run recorded its early fixes
+first, so the most recent statement about an ID wins. A backup decides only findings the current
+review no longer lists, because the loop reviews again after each backup's report (#7304). The
+backups are removed after the ledger has read them on a converged run, not before. Without this a fully successful multi-iteration run recorded its early fixes
 as `open (not in the current review)` — indistinguishable from a finding that vanished for an
 unrelated reason, which is the one distinction this ledger exists to make. A finding a fix report
 decided but the current review no longer reports gets a row of its own, carrying that decision and

@@ -82,7 +82,6 @@
   "tests/helpers/opencode-real.cjs": 1,
   "tests/helpers/secret-read-guard-harness.cjs": 1,
   "tests/helpers/worktree-subdir-controls.cjs": 1,
-  "tests/hook-activation-probe.test.cjs": 1,
   "tests/hooks-commonjs-marker.test.cjs": 1,
   "tests/hooks-crash-policy.test.cjs": 1,
   "tests/in-tier-sh-pipeline-timing.test.cjs": 1,
