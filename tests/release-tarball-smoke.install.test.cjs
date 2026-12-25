@@ -182,8 +182,8 @@ describe('release-tarball-smoke', () => {
   let fixtureDir;
 
   // before() fills the npm cache, so the repeated installs need no network. Cached registry answers
-  // expire after 300 s; npm then asks again, and a connection that never answers held one install
-  // for the whole 600 s. Offline, npm uses the cache, and a missing entry fails at once.
+  // expire after 300 s; npm then asks again, and a connection that never answers can hold one install
+  // for the whole 600 s. Offline, npm uses the cache, and a missing required package fails at once.
   const repeatInstallEnv = () => ({ ...isolatedNpmEnv(), npm_config_offline: 'true' });
 
   before(async () => {

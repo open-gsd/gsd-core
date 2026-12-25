@@ -183,7 +183,7 @@ describe('eslint.config.mjs applies named-args-spec-from-registry to the routers
     cwd: root,
     overrideConfig: { languageOptions: { parserOptions: { disallowAutomaticSingleRunInference: true } } },
   });
-  const RULE ='local/named-args-spec-from-registry';
+  const RULE = 'local/named-args-spec-from-registry';
   const MIGRATED = [
     ...['check', 'claude-orchestration', 'graphify', 'quick-batch', 'refactor-trigger'].map((f) => `src/${f}-command-router.cts`),
     ...fs.readdirSync(path.join(root, 'src')).filter((f) => /^gate-.*\.cts$/.test(f)).map((f) => `src/${f}`),
