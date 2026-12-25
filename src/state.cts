@@ -659,7 +659,11 @@ type LockBodyStatus =
 function _stateLockBodyStatus(lockPath: string): LockBodyStatus {
   let body: string;
   try {
-    body = fs.readFileSync(lockPath, 'utf-8');
+    // Only a regular file is opened: reading a FIFO with no writer blocks past the lock budget.
+    if (!fs.lstatSync(lockPath).isFile()) return { kind: 'unreadable' };
+    const bytes = platformReadBytesSync(lockPath, { noFollow: true });
+    if (bytes === null) return { kind: 'unreadable' };
+    body = bytes.toString('utf-8');
   } catch {
     return { kind: 'unreadable' };
   }
