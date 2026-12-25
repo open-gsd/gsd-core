@@ -41,7 +41,7 @@ const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestone
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
 import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet, scanFencedBlocks, matchFenceDelimiter } from './markdown-sectionizer.cjs';
-import { blankFencedCode, exampleRanges, hiddenLineStarts, findTableWithColumns, isDelimiterRow, parseMarkdownTable, splitTableRow, updateTableCell } from './markdown-table.cjs';
+import { blankFencedCode, exampleRanges, hiddenLineStarts, readHiddenLines, findTableWithColumns, isDelimiterRow, parseMarkdownTable, splitTableRow, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
 import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe, milestoneRowMatch } from './roadmap-progress.cjs';
 import { platformWriteSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
@@ -1362,11 +1362,11 @@ function phaseStatusHeader(text: string): number {
  * - No example names a phase table column: the slice is treated as one without a fence. The writers start at the
  *   Plans header, else at the start of the slice; the reader takes the Plans table, else `status` of phaseTableStarts.
  * - Else the first header line outside examples and HTML comments names the table: of the first shape (a Plans
- *   column), else of phaseStatusHeader, by its cells alone. One reading of `slice` as written (comments and closed
- *   code fences hidden, going on past an unclosed fence) must choose the same header, "none" included: else, and
- *   when the header has no delimiter row or every header outside the examples stands in a comment, it is `readOnly`
- *   (nothing is written, the record is unknown). null: no header by either reading. Else the table is written to its
- *   last row.
+ *   column), else of phaseStatusHeader, by its cells alone. It is `readOnly` (nothing is written, the record is
+ *   unknown) when `slice` read as written (comments first, then code fences) leaves a fence open, or names another
+ *   header, "none" included; when the header is indented four or more columns or has no delimiter row; and when
+ *   the only headers outside the examples stand in comments. null: no header by either reading and no fence open.
+ *   Else the table is written to its last row.
  *   `around` says what surrounds it: for the first shape `text` from its header on, as without an example;
  *   for the other the whole `text`.
  */
@@ -1384,16 +1384,19 @@ function phaseTableFor(slice: string): { text: string; restore: (edited: string)
     const { plans } = phaseTableStarts(laid);
     return { plans, from: plans !== -1 ? plans : phaseStatusHeader(laid) };
   };
+  const unknown = { text, restore, header: 0, from: 0, to: 0, readOnly: true };
+  // The file read as written (offsets of `slice`). A fence left open there: no table is certain.
+  const asWritten = readHiddenLines(slice);
+  if (asWritten.openFence) return unknown;
   const { plans, from } = headers(shown);
-  // One reading of the file as written (offsets of `slice`), which must choose the same header, "none" included.
-  const written = headers(blankLines(slice, hiddenLineStarts(slice, { pastUnclosedFence: true }))).from;
+  // It must choose the same header, "none" included.
+  const written = headers(blankLines(slice, asWritten.hidden)).from;
   if (from === -1) {
-    // Unknown, never the checklist, when a header is visible as written or stands outside the examples in a comment.
-    const commented = headers(withoutExamples(slice, view).shown).from;
-    const at = Math.max(commented, 0);
-    return written === -1 && commented === -1 ? null : { text, restore, header: at, from: at, to: at, readOnly: true };
+    // Null, so the checklist decides, only without a header outside the examples, in a comment or not.
+    return written === -1 && headers(withoutExamples(slice, view).shown).from === -1 ? null : unknown;
   }
-  const readOnly = written !== restore(text.slice(0, from)).length || !hasDelimiterRow(shown, from);
+  // Four or more columns of indentation make the header code or list content.
+  const readOnly = written !== restore(text.slice(0, from)).length || !/^ {0,3}\|/.test(shown.slice(from)) || !hasDelimiterRow(shown, from);
   const around = readOnly ? undefined : plans !== -1 ? text.slice(from) : text;
   return { text, restore, header: from, from, to: tableEnd(shown, from), around, readOnly };
 }
