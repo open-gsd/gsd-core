@@ -6,11 +6,11 @@
  * which runs git and a looker process (`--look`) that counts the folder's entries. The monitor makes no file
  * system call on that folder, so a hung disk cannot hold it. Over `stallMs`, git is stalled on:
  *   silence: no finished count and no walk passing its furthest point (a dead disk, or no looker);
- *   no progress: no finished count lower than every one before it, decided when a walk finishes.
+ *   no progress: no finished count lower than every count since its looker started, decided when a walk finishes.
  * The looker remembers what it read, so a folder it cannot read for a while does not change its count
- * (`createEntryCounter`). A looker that is started again remembers nothing: its first count replaces the one to
- * get below and never restarts the window. With the window passed it does not end git, and the next count decides;
- * only one such first count is waited out until a looker reports a lower count than it did before.
+ * (`createEntryCounter`). A looker that is started again remembers nothing: its first count, which may be higher
+ * than the old lowest, replaces the one to get below and never restarts the window. With the window passed it does
+ * not end git, and only one such first count is waited out until a looker reports a lower count than it did before.
  * A monitor that started and is lost leaves git with nobody to end it: the result says it may still run.
  */
 
@@ -261,6 +261,33 @@ interface Listing {
 }
 
 /**
+ * One folder's entries. A file system that gives no entry types makes the typed readdir lstat every entry, and it
+ * fails for one that git deletes in between. That says nothing about the folder, so after any failed typed read the
+ * names are read alone (an error there is the folder's own) and lstatted one by one, each with a step. An entry
+ * that is gone is left out; one that cannot be lstatted is counted and walked like a folder.
+ */
+function listFolder(folder: string, step: () => void): Listing {
+  try {
+    const entries = fs.readdirSync(folder, { withFileTypes: true });
+    return { entries: entries.length, folders: entries.filter((e) => e.isDirectory()).map((e) => e.name) };
+  } catch {
+    const listing: Listing = { entries: 0, folders: [] };
+    for (const name of fs.readdirSync(folder)) {
+      step();
+      try {
+        if (fs.lstatSync(path.join(folder, name)).isDirectory()) listing.folders.push(name);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT' || code === 'ENOTDIR') continue;
+        listing.folders.push(name);
+      }
+      listing.entries += 1;
+    }
+    return listing;
+  }
+}
+
+/**
  * Counts the entries under `dir`, again at every call, and remembers each folder's last good listing. A folder
  * that cannot be read (any error but ENOENT and ENOTDIR) counts with that listing and its child folders are still
  * walked, so a failed read never lowers the number. A folder that is gone counts as 0 and is forgotten. A folder
@@ -299,10 +326,9 @@ export function createEntryCounter(dir: string): (onStep?: (steps: number) => vo
       let childrenLate = false;
       try {
         if (fs.lstatSync(folder).isDirectory()) {
-          const entries = fs.readdirSync(folder, { withFileTypes: true });
-          listing = { entries: entries.length, folders: entries.filter((e) => e.isDirectory()).map((e) => e.name) };
+          listing = listFolder(folder, step);
           if (!known && notNew) {
-            found += entries.length;
+            found += listing.entries;
             childrenLate = true;
           }
         }
