@@ -9170,6 +9170,18 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         }
       }
 
+      // The block's closer pairs with a fence line that is never closed, so the real table between them reads as an example.
+      for (const [eolName, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+        test(`${name} writes no table and roadmap_record is unknown for a real table above a fence line that is never closed, ${eolName}`, () => {
+          const textBlock = ['  ```text', ...table('| Phase | Status |', '| 3. P3 | Planned |').slice(0, 3), '```', ''];
+          const blocks = [textBlock, planned, ['```', '']];
+          const out = outcome(phaseDoc(true, false, ...blocks).replace(/\n/g, eol), command);
+          assert.equal(out.record, null);
+          assert.equal(out.recordAfter, null);
+          assert.ok(out.after.includes(blocks.flat().join(eol)), out.after);
+        });
+      }
+
       for (const [shape, ticked, blocks, untouched] of [
         ['above a block that holds a comment opener', true, [versionExample, planned, openerBlock, note], [versionExample, openerBlock, note]],
         ['below a comment that holds a fence line and a table', false, [versionExample, hiddenTable, planned], [versionExample, hiddenTable]],
@@ -9239,6 +9251,8 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
       const note = ['<!-- note -->', ''];
       const tableOf = ({ plans, done, kind }) => {
+        // A fence line that nothing closes on purpose: it hides nothing.
+        if (kind === 'stray') return ['```', ''];
         const status = done ? 'Complete' : 'Planned';
         const rows = table(plans ? '| Phase | Plans Complete | Status |' : '| Phase | Status |', plans ? `| 3. P3 | 0/1 | ${status} |` : `| 3. P3 | ${status} |`, kind !== 'broken');
         if (kind === 'fenced') return ['  ```text', ...rows.slice(0, -1), '```', ''];
@@ -9248,7 +9262,7 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       const observe = (blocks) => {
         const lines = blocks.map(tableOf);
         // The truth: the first table of the Plans shape, else of the other, that is in no comment and no code block.
-        const inSight = blocks.map((b, i) => ({ ...b, i })).filter((b) => b.kind !== 'commented' && b.kind !== 'fenced');
+        const inSight = blocks.map((b, i) => ({ ...b, i })).filter((b) => !['commented', 'fenced', 'stray'].includes(b.kind));
         const real = inSight.find((b) => b.plans) ?? inSight[0];
         const roadmap = phaseDoc(true, false, plansExample, ...lines, note);
         const record = analyze({ roadmap }, { completeFirst: true }).roadmap_record ?? null;
@@ -9258,7 +9272,7 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       };
       const block = (kind) => fc.record({ plans: fc.boolean(), done: fc.boolean(), kind });
 
-      fc.assert(fc.property(fc.array(block(fc.constantFrom('complete', 'broken', 'fenced', 'commented', 'opener')), { maxLength: 3 }), (blocks) => {
+      fc.assert(fc.property(fc.array(block(fc.constantFrom('complete', 'broken', 'fenced', 'commented', 'opener', 'stray')), { maxLength: 4 }), (blocks) => {
         const { real, roadmap, record, written, realWritten } = observe(blocks);
         if (record !== null) assert.deepEqual(record, real ? { 3: real.done } : {}, roadmap);
         assert.ok(written === roadmap || written === realWritten, roadmap);
