@@ -243,6 +243,6 @@ describe('`check evaluation-scope` through the CLI', () => {
     const repo = makeRepo();
     const result = runTools(['check', 'no-such-verb', '--raw'], repo.dir);
     assert.notEqual(result.exitCode, 0);
-    assert.match(result.stderr, /decision-coverage-verify, evaluation-scope, gap-analysis-plan-post/);
+    assert.match(result.stderr, /decision-coverage-verify, decision-format, evaluation-scope, gap-analysis-plan-post/);
   });
 });
