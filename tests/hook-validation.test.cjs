@@ -514,7 +514,7 @@ describe('#338 move: every hook that leaves settings.json is in settings.local.j
   });
 
   test('a guard with a field nested too deeply to serialize moves, and is not taken for its twin', () => {
-    // Far past what JSON.stringify accepts on any Node, so the key cannot be built.
+    // Far past what JSON.stringify accepts with a replacer, which the key uses, so no key is built.
     const deep = JSON.parse(`${'['.repeat(100000)}${']'.repeat(100000)}`);
     const guard = { type: 'command', command: 'node /x/hooks/gsd-write-guard.js', extra: deep };
     const local = {};

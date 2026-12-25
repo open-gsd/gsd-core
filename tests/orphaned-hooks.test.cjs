@@ -394,6 +394,8 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     reinstall(root);
 
     assert.ok(allCommands(readJson(localPath(root))).includes(guard), 'the installed guard must be in settings.local.json');
+    // A fresh install registers the guard anyway; that it left the shared file is what shows the move ran.
+    assert.ok(!allCommands(readJson(sharedPath(root))).includes(guard), 'the guard must have left settings.json');
   });
 
   test('#338 move: a local event value that is not an array is replaced by the moved hooks', (t) => {
@@ -1025,7 +1027,8 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
   test('a field or matcher nested too deeply to serialize does not stop the install', { skip: process.platform === 'win32' }, (t) => {
     const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7329-'));
     t.after(() => cleanup(targetDir));
-    // Far past what JSON.stringify accepts on any Node, so the key cannot be built. Compared by reference only.
+    // Far past what JSON.stringify accepts with a replacer, which the key uses, so no key is built. Compared by
+    // reference only.
     const deep = JSON.parse(nestedArrays(100000));
     const call = { ...command('node /x/hooks/gsd-check-update.js'), extra: deep };
     const settings = { hooks: { SessionStart: [{ hooks: [{ ...call }, { ...call }] }, { matcher: deep, hooks: [{ ...call }] }] } };
