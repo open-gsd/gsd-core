@@ -59,8 +59,10 @@ Which of them count for this run:
   read `execute-phase/steps/partial-wave.md` for its wording only and print
   the `## Wave {WAVE_FILTER} Complete` report of `handle_partial_wave_execution`, next commands included, but
   do not run that file's index read (it has no `--ws`). Do not verify, leave the phase open, and exit.
-- otherwise, go on to `aggregate_results` and verification as usual. Do not read `partial-wave.md`: the list
-  above already answers it.
+  Both commands of that report get the flags this run had (`--interactive`, `--gaps-only`, `--cross-ai`/`--no-cross-ai`);
+  this run's `--wave` goes on neither, and the command with a `--wave` of its own keeps it.
+- otherwise, go on to `aggregate_results` and verification as usual. Do not read `partial-wave.md` then,
+  also when `execute-phase.md` says to read it after `aggregate_results`: the list above already answers it.
 
 **Plans that count are left:** this file ends the run, with `--wave` too, and `partial-wave.md` is not read for
 it. Print the report below instead of the `aggregate_results` one. Keep the words `Execution Stopped` in
