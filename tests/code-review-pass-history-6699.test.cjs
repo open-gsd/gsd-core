@@ -588,7 +588,10 @@ describe('#6699 review pass history', () => {
     const PARITY = {
       'a row after the legend': `${BASE}${LATER}\n${LEGEND}\n\n${EXTRA}\nfindings:\n  - id: WR-51\n`,
       'a fenced row before the legend': `${BASE}${LATER}\n\n\`\`\`\n${EXTRA}\n\`\`\`\n\n${LEGEND}\n`,
-      'a separate table before the legend': `${BASE}${LATER}\n\n| Name | Note |\n|---|---|\n${EXTRA}\n\n${LEGEND}\n`,
+      'a separate table before the legend': `${BASE}${LATER}\n\n| Name | Note |\n|---|---|\n| WR-50 | quoted |\n\n${LEGEND}\n`,
+      'a ledger row under a header of its own': `${BASE}\n| ID | Sev | State | Why |\n|---|---|---|---|\n${LATER}\n\n${LEGEND}\n`,
+      'an unclosed fence above the legend': `${BASE}\`\`\`\n\n${LATER}\n\n${LEGEND}\n\n\`\`\`\n${EXTRA}\n`,
+      'a note above the frontmatter': `---\nnote\n\n${BASE}${LATER}\n\n${LEGEND}\n`,
       'no legend': `${BASE}text\n\n${LATER}\n`,
       'CRLF with a note': `${BASE}${LATER}\n\n${LEGEND}\n\n${EXTRA}\n`.replace(/\n/g, '\r\n'),
     };

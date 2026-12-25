@@ -13,10 +13,8 @@
  * handful of points — id ordering, severity mix, hand-edited source cells with
  * escaped AND bare pipes, carried rows from a review that no longer reports them.
  *
- * Four properties, all over the SHIPPED script (extracted from the step file
- * and executed), never over a model of it. The header said "two" while three
- * were running — the vocabulary property arrived without it, so the count is
- * now stated per property rather than in a lump:
+ * Seven properties, all over the SHIPPED script (extracted from the step file
+ * and executed), never over a model of it:
  *
  *   idempotency — running the gate twice leaves the ledger byte-identical and
  *                 the second run reports `unchanged`.
@@ -32,6 +30,13 @@
  *                 the same finding, so a lossy round-trip does not corrupt a
  *                 title — it DESTROYS a human's recorded triage, silently. The
  *                 property asserts the consequence, not the JSON.
+ *   severity    — a carried row keeps the severity its review section gave it.
+ *   tail        — any text after the legend is written back byte for byte and is
+ *                 never read (#7394).
+ *   places      — notes in every place of a real ledger: no earlier finding
+ *                 leaves the count unnamed, no written line is lost or doubled,
+ *                 the second run writes nothing, and review-history reads the
+ *                 same open ids (#7394).
  *
  * Every arbitrary here is built at module scope, not in a `describe` body —
  * the fast-check v4 trap that cancels a whole block.
@@ -49,6 +54,30 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { cleanup } = require('./helpers.cjs');
+const { computeOpenFindings } = require('../gsd-core/bin/lib/review-history.cjs');
+
+// #7394: whatever a person writes after the legend is theirs. The fragments are the ledger's own
+// grammar (rows, fences, legend and frontmatter lines), so the tail is the input most likely to be
+// read back as ledger data or rewritten.
+const TAIL = fc.array(fc.constantFrom(
+  'a', ' ', '\t', '\n', '\r\n', '|', '#', 'é', '## Operator notes', '---', 'findings:',
+  '  - id: CR-01', '    severity: info', 'titles: json', 'recorded: x', '```', '~~~',
+  '| CR-01 | critical | deferred | quoted |', '| Finding | Severity | Disposition | Source |',
+  '|---|---|', 'Dispositions: `open`', 'Set `deferred` by hand', 'Re-running the gate keeps'
+), { maxLength: 30 }).map((a) => a.join(''));
+
+// A note block for each place of a ledger: above the frontmatter, above the title, above the table,
+// above the legend and below it. `<legend>` stands for the generated legend, quoted.
+// allow-adhoc-markdown: the ledger-row shape a note line is sorted by
+const ROW_LINE =/^\| (?:CR|BL|WR|IN)-\d+ \| \w+ \| \w+ \| [^|]* \|$/;
+const BLOCK = fc.option(fc.constantFrom(
+  'plain note', '```\n| CR-01 | critical | fixed | fenced |\n| BL-07 | critical | open | noted |\n```',
+  '| Finding | Severity | Disposition | Source |\n|---|---|---|---|', '| name | b |\n|---|---|\n| c | d |',
+  '| loose | pipe |', '---', '# Phase 01: Code Review Disposition', '<legend>', '```\nunclosed', '```inline code```',
+  '| CR-01 | critical | deferred | quoted |', '| BL-07 | critical | open | noted |',
+  'findings:\n  - id: CR-01\n    severity: info'
+), { nil: null });
+const PLACED = fc.tuple(BLOCK, BLOCK, BLOCK, BLOCK, BLOCK);
 
 const ROOT = path.join(__dirname, '..');
 const DISPOSITION_STEP_PATH = path.join(
@@ -423,16 +452,6 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
     }), RUNS);
   });
 
-  // #7394: whatever a person writes after the legend is theirs. The fragments are the ledger's own
-  // grammar (rows, fences, legend and frontmatter lines), so the tail is the input most likely to be
-  // read back as ledger data or rewritten.
-  const TAIL = fc.array(fc.constantFrom(
-    'a', ' ', '\t', '\n', '\r\n', '|', '#', 'é', '## Operator notes', '---', 'findings:',
-    '  - id: CR-01', '    severity: info', 'titles: json', 'recorded: x', '```', '~~~',
-    '| CR-01 | critical | deferred | quoted |', '| Finding | Severity | Disposition | Source |',
-    '|---|---|', 'Dispositions: `open`', 'Set `deferred` by hand', 'Re-running the gate keeps'
-  ), { maxLength: 30 }).map((a) => a.join(''));
-
   test('any text after the legend survives any change of findings, byte for byte', () => {
     fc.assert(fc.property(FINDINGS, TAIL, (findings, tail) => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-prop-'));
@@ -447,6 +466,59 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
         const changed = runOnce(dir, '01');
         assert.ok(changed.ledger.endsWith(tail), 'the text survives a new finding');
         assert.match(changed.ledger, new RegExp('^total: ' + (findings.length + 1) + '$', 'm'), 'nothing in the text became a row');
+      } finally {
+        cleanup(dir);
+      }
+    }), RUNS);
+  });
+
+  test('notes in every place of a ledger lose no finding and no line', () => {
+    fc.assert(fc.property(PLACED, fc.boolean(), (placed, crlf) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-places-'));
+      const put = (name, text) => fs.writeFileSync(path.join(dir, name), text);
+      const lf = (text) => text.replace(/\r\n/g, '\n');
+      const lines = (text) => lf(text).replace(/^---\r?\nphase: [\s\S]*?\r?\n---[ \t]*\r?\n/m, '').split('\n');
+      const times = (list, line) => list.filter((l) => l === line).length;
+      try {
+        put('01-REVIEW.md', reviewFor([{ id: 'CR-01', title: 'a' }, { id: 'WR-02', title: 'b' }]));
+        const base = runOnce(dir, '01').ledger;
+        const legendAt = base.indexOf('Dispositions:');
+        const cuts = [0, 0, base.indexOf('# Phase'), base.indexOf('| Finding'), legendAt, base.length];
+        const notes = placed.map((block) => (block === null ? '' : block.replace('<legend>', () => base.slice(legendAt).trimEnd()) + '\n\n'));
+        let doc = '';
+        for (let i = 0; i < 5; i++) doc += base.slice(cuts[i], cuts[i + 1]) + notes[i];
+        const prior = crlf ? doc.replace(/\n/g, '\r\n') : doc;
+
+        put('01-REVIEW.md', reviewFor([]));
+        put('01-REVIEW-DISPOSITION.md', prior);
+        const history = computeOpenFindings(dir, { scope: 'all' });
+        const carried = runOnce(dir, '01');
+        // An open row of the generated frontmatter: its id line, two lines above `disposition: open`.
+        const fm = lf(carried.ledger).split('\n');
+        const openIds = fm.filter((l, i) => l.startsWith('  - id: ') && fm[i + 2] === '    disposition: open').map((l) => l.slice('  - id: '.length));
+        assert.deepStrictEqual(history.findings.map((f) => f.id).sort(), openIds.sort(), 'the two readers agree');
+
+        put('01-REVIEW.md', reviewFor([{ id: 'CR-01', title: 'a' }, { id: 'WR-02', title: 'b' }, { id: 'IN-03', title: 'c' }]));
+        put('01-REVIEW-DISPOSITION.md', prior);
+        const out = runOnce(dir, '01');
+        const table = [...lf(out.ledger).matchAll(/^ {2}- id: (\S+)$/gm)].map((m) => m[1]);
+        for (const id of ['CR-01', 'WR-02', ...[...prior.matchAll(/^\| ((?:CR|BL|WR|IN)-\d+) \|/gm)].map((m) => m[1])]) {
+          assert.ok(table.includes(id) || out.stdout.includes(id), id + ' left the count without a word');
+        }
+        const before = lines(prior), after = lines(out.ledger);
+        notes.forEach((note, place) => {
+          const fenced = note.startsWith('```\n|');
+          for (const line of note.split('\n')) {
+            const row = ROW_LINE.test(line);
+            if (line.trim() === '') continue;
+            // A row outside a fence between the title and the legend is a ledger row and moves into the table.
+            if (row && !fenced && (place === 2 || place === 3)) continue;
+            if (row) assert.ok(times(after, line) >= 1, 'lost: ' + line);
+            else assert.strictEqual(times(after, line), times(before, line), 'lost or doubled: ' + line);
+          }
+        });
+        const again = runOnce(dir, '01');
+        assert.ok(again.unchanged && again.ledger === out.ledger, 'the second run writes nothing');
       } finally {
         cleanup(dir);
       }
