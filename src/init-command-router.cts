@@ -158,7 +158,7 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
           norm.args,
           {
             valueFlags: ['granularity', 'prd', 'ingest', 'research-phase'],
-            booleanFlags: ['validate', 'tdd', 'reviews', 'chunked'],
+            booleanFlags: ['validate', 'tdd', 'reviews', 'chunked', 'skip-prior-verify-commands'],
             positionals: 3,
           },
           error,
@@ -172,6 +172,7 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
           'research-phase': namedArgs['research-phase'],
           reviews: namedArgs['reviews'],
           chunked: namedArgs['chunked'],
+          'skip-prior-verify-commands': namedArgs['skip-prior-verify-commands'],
         });
       },
       'new-project': () => {

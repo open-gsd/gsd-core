@@ -255,7 +255,7 @@ If ROADMAP has phases but no phase directories exist on disk:
 → Next action: `/gsd:discuss-phase <first-phase>`
 
 **Route 2: Phase exists but has no CONTEXT.md or RESEARCH.md → discuss**
-If the current phase directory exists but has neither CONTEXT.md nor RESEARCH.md:
+If the current phase directory exists but has neither CONTEXT.md nor RESEARCH.md, or has a `*-CONTEXT-DRAFT.md` and no CONTEXT.md (an unfinished discussion: this wins over Routes 3 to 5, even with RESEARCH.md or plans on disk):
 → Next action: `/gsd:discuss-phase <current-phase>`
 
 **Route 3: Phase has context but no plans → plan**
@@ -362,6 +362,7 @@ Do not ask for confirmation — the whole point of `/gsd:progress --next` is zer
 - Route 7 returns `gap-closure` (the audit found gaps: show its `next_action` and stop; the user chooses where closure phases go)
 - An error or paused state is detected (a recorded pause, Gate 0, ends the chain at `/gsd:resume-work`)
 - A command in the chain printed `PLANNING STOPPED` (a research question needs a user ruling; `gsd-core/references/revision-loop.md`, Resolve): its plans stay on disk and are not executed, so do not re-invoke
+- Discuss printed `DISCUSS STOPPED` (`gsd-core/references/decision-format-check.md`): its decisions wait for the user in a draft, so do not re-invoke
 
 When stopping due to a blocker, display:
 ```

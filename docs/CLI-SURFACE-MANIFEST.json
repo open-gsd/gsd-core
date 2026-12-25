@@ -133,6 +133,16 @@
       "rejectShortFlags": true
     },
     {
+      "verb": "config-get",
+      "aliases": [],
+      "positionals": "rest",
+      "flags": {
+        "all": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
       "verb": "config-new-project",
       "aliases": [],
       "positionals": 1,
@@ -1446,7 +1456,6 @@
     "check.decision-coverage-plan",
     "check.decision-coverage-verify",
     "claude-orchestration",
-    "config-get",
     "docs-init",
     "estimate-calibrate",
     "estimate-calibration",

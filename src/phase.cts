@@ -154,14 +154,14 @@ import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from 
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
 import { transitionCore, isStatePastPhase } from './state-transition.cjs';
-import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts } from './markdown-table.cjs';
+import { updateTableCell, updateTraceabilityCell, AMBIGUOUS_REQUIREMENT_ROW, leadingRequirementStatus, requirementIdMatches, deleteTableRow, escapeCell, splitTableRow, insertTableRow, hiddenLineStarts, blankFencedCode } from './markdown-table.cjs';
 import { deleteSection, updateBullet, tokenizeHeadings, scanFencedBlocks, type HeadingToken } from './markdown-sectionizer.cjs';
 import { PathAcceptance, tryWithinRoot } from './security.cjs';
 // #5060: the Phase Status Module owns the ROADMAP Status-cell token vocabulary.
 import { PHASE_STATUS, WIRE_STATUS, parseRoadmapStatusCell, rewriteRoadmapStatusCell, toRoadmapStatusCell, phaseStatus } from './phase-status.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- roadmap.cjs is an export= CommonJS module
 import roadmapMod = require('./roadmap.cjs');
-const { buildPhaseHeadingRegex, findPhaseTableHeader, editProgressTableSlice, foldPhaseId, insideOpenDetails, checklistEntrySrc } = roadmapMod;
+const { buildPhaseHeadingRegex, findPhaseTableHeader, phaseTableFor, editProgressTableSlice, foldPhaseId, insideOpenDetails, checklistEntrySrc } = roadmapMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- uat-predicate.cjs is an export= CommonJS module
 import uatPredicate = require('./uat-predicate.cjs');
 const { evaluateUatPassed } = uatPredicate;
@@ -1155,7 +1155,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   // warning). Restores the pre-#3183, tested behavior: only canonical
   // root/nested filenames are ever counted or scheduled by this command.
   const phaseScan = scanPhasePlans(phaseDir);
-  const planFiles = phaseScan.planFiles.filter(isCanonicalPlanFile).sort();
+  const planFiles = scheduledPlanFiles(phaseScan);
   const summaryFiles = phaseScan.summaryFiles;
   // describeNonCanonicalPlans is a NAMING-CONVENTION diagnostic, unrelated to
   // supersession — compare against allPlanFiles (every plan-shaped file the
@@ -1699,7 +1699,10 @@ function currentMilestoneName(raw: string, ctx: ProjectContext): string | null {
 
 /** #6643: with no Progress section a writer takes the first phase table of `text`; one inside an HTML comment or a closed code fence is never written. */
 function writesHiddenTable(text: string): boolean {
-  return findProgressSection(text) === null && hiddenLineStarts(text).has(findPhaseTableHeader(text));
+  // #7265: without a Progress section the writers are handed `text` whole, so their own choice is asked: beside an
+  // example it binds only a table outside comments. Else the header is looked for on the view, not in an example.
+  if (findProgressSection(text) !== null || phaseTableFor(text)?.around !== undefined) return false;
+  return hiddenLineStarts(text).has(findPhaseTableHeader(blankFencedCode(text)));
 }
 
 function recordProgressTableEntry(raw: string, ctx: ProjectContext, id: string, description: string): { content: string; progress: ProgressWrite; order: ProgressWrite } {
@@ -1767,7 +1770,9 @@ function recordNewPhaseEntry(raw: string, ctx: ProjectContext, id: string | numb
   try { custom = loadConfig(ctx).phase_naming === 'custom'; } catch { /* unreadable config: numeric ids only */ }
   const entrySrc = checklistEntrySrc(resolvePhaseIdConvention(ctx), false, custom);
   const entryRe = new RegExp(`^[ \\t]*${entrySrc}[^\\r\\n]*`, 'gim');
-  const bullets = [...scope.matchAll(entryRe)].filter((m) => !insideOpenDetails(scope, m.index));
+  // #7265: found on the view (same offsets), so an entry in a fenced example is not the checklist.
+  const visible = blankFencedCode(raw).slice(start, start + scope.length);
+  const bullets = [...visible.matchAll(entryRe)].filter((m) => !insideOpenDetails(scope, m.index));
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   // A bracket writer records its entry in the bracket spelling it used for the heading (`[CK.02] 02`).
   const entry = `- [ ] **${label ?? `Phase ${id}`}: ${description}**`;
@@ -7665,11 +7670,11 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // #6643: a phase with no row of its own (inserted before #6506, hand-added) gets one appended to the Progress table
         // in `text`, instead of the cell updates finding nothing and the table never counting it; `slice` holds the phase's
         // entry and heading, which name it. Returns `text` unchanged when a row exists or none can be written.
-        const appendMissingRow = (text: string, slice: string): string => {
+        const appendMissingRow = (text: string, slice: string, around: string = text): string => {
           // A table outside a Progress section is the Progress table only with its columns: `Phase`, `Plans` and `Status`.
           const headerAt = findPhaseTableHeader(text);
           const columns = headerAt === -1 ? [] : splitTableRow(text.slice(headerAt).split('\n', 1)[0].trim()).map((c) => c.trim());
-          if (findProgressSection(text) === null && !columns.some((c) => c.toLowerCase() === 'status')) return text;
+          if (findProgressSection(around) === null && !columns.some((c) => c.toLowerCase() === 'status')) return text;
           // The probe is a no-op update of the Phase cell, so a ragged row that rowMatch finds is never duplicated.
           const rowProbe = updateTableCell(text, rowMatch, 'Phase', (current) => current);
           // A row the READERS count as this phase (`3-01. C` under the default convention, via `leadingInteger`) that the
@@ -7768,8 +7773,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
         // #6643: a table outside every milestone section (where `phase add`/`insert` write) takes the missing row, or has
         // the phase's one row updated when that row names the current milestone; any other existing row is reported
         // unless it already records the completion.
-        const writeOutsideRow = (scoped: string, windowText: string): string => {
-          const appended = appendMissingRow(scoped, windowText);
+        const writeOutsideRow = (scoped: string, windowText: string, around?: string): string => {
+          const appended = appendMissingRow(scoped, windowText, around);
           if (appended !== scoped) return appended;
           const phaseRow = phaseRowIn(scoped);
           const found: Record<string, string>[] = [];
@@ -7807,8 +7812,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
           // (`editProgressTableSlice` -> `editRoadmapProgress`), the same one `roadmap update-plan-progress` uses.
           windowHasProgress ||= findProgressSection(slice) !== null;
           if (!writesHiddenTable(s)) {
-            s = editProgressTableSlice(s, (scoped) => {
-              const appended = appendMissingRow(scoped, slice);
+            s = editProgressTableSlice(s, (scoped, around) => {
+              const appended = appendMissingRow(scoped, slice, around);
               // The appended row already carries the count, status and date; rewriting it would collapse a column-aligned
               // row to ` n/m `.
               return appended !== scoped ? appended : updateProgressRow(scoped);
@@ -7849,7 +7854,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
             progressRowForeign = true;
           } else if (findProgressSection(archived.visible, { active: archived.activeRange }) !== null) {
             const windowText = extractCurrentMilestone(roadmapContent, ctx);
-            const edited = editProgressTableSlice(archived.visible, (scoped) => writeOutsideRow(scoped, windowText), target ?? archived.activeRange);
+            const edited = editProgressTableSlice(archived.visible, (scoped, around) => writeOutsideRow(scoped, windowText, around), target ?? archived.activeRange);
             const restored = archived.ambiguous ? null : archived.restore(edited);
             if (restored !== null) {
               roadmapContent = restored;
@@ -8897,7 +8902,7 @@ function cmdPhaseUatPassed(
 // paths without re-discovering the phase directory themselves.
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-scan.cjs is an export= CommonJS module
 import planScanMod = require('./plan-scan.cjs');
-const { scanPhasePlans, isCanonicalPlanFile } = planScanMod;
+const { scanPhasePlans, isCanonicalPlanFile, scheduledPlanFiles } = planScanMod;
 
 function cmdPhaseListPlans(ctx: ProjectContext, phaseNum: string | undefined, raw: boolean): void {
   requireProjectContext(ctx, 'cmdPhaseListPlans');

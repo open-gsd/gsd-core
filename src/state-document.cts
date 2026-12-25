@@ -7,9 +7,9 @@
  * from the prior hand-written .cjs; only types are added.
  */
 
-import { splitTableRow } from './markdown-table.cjs';
+import { splitTableRow, parseMarkdownTable } from './markdown-table.cjs';
 import { clampPercentFromFraction } from './phase-lifecycle.cjs';
-import { collectSection, withSection, scanFencedBlocks } from './markdown-sectionizer.cjs';
+import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { parsePlanningDoc, FIELD_LINE_BREAK_RE } from './planning-document.cjs';
@@ -1067,6 +1067,249 @@ export function isSessionHeading(h: HeadingToken): boolean {
 }
 export function isSessionContinuityHeading(h: HeadingToken): boolean {
   return h.level === 2 && h.text.trim().toLowerCase() === 'session continuity';
+}
+
+export type StateEntryKind = 'decisions' | 'blockers';
+
+const ENTRY_HEADING_RE: Record<StateEntryKind, RegExp> = {
+  decisions: /^(?:Decisions|Decisions Made|Accumulated.*Decisions)$/i,
+  blockers: /^(?:Blockers|Blockers\/Concerns|Concerns)$/i,
+};
+
+/** The headings that hold decisions or blockers, for readers and writers alike. */
+export function isStateEntryHeading(kind: StateEntryKind, h: HeadingToken): boolean {
+  return (h.level === 2 || h.level === 3) && ENTRY_HEADING_RE[kind].test(h.text);
+}
+
+/** Where the readers end such a section: at a level 1-3 heading, or one of its own level or higher. */
+function endsStateEntrySection(sectionLevel: number, headingLevel: number): boolean {
+  return headingLevel <= Math.max(3, sectionLevel);
+}
+
+/** Readers also take `Decisions Made` at any level, as they always have; writers do not. */
+function isReadEntryHeading(kind: StateEntryKind, h: HeadingToken): boolean {
+  return isStateEntryHeading(kind, h) || (kind === 'decisions' && /^Decisions Made$/i.test(h.text));
+}
+
+export interface StateDecision {
+  phase: string;
+  summary: string;
+  rationale: string;
+}
+
+export interface StateSectionEntries<T> {
+  /** In document order, over every section of the kind. */
+  entries: T[];
+  /** When nothing was read: the heading of the first section with content that is not a placeholder. */
+  unreadable: string | null;
+}
+
+/** What `templates/state.md` and the GSD-2 importer put under these headings. */
+const SHIPPED_ENTRY_SECTION_TEXTS: ReadonlySet<string> = new Set([
+  'Decisions are logged in PROJECT.md Key Decisions table.',
+  'Recent decisions affecting current work:',
+  '[Phase X]: [Decision summary]',
+  '[Phase Y]: [Decision summary]',
+  '[Issues that affect future work]',
+  'Migrated from GSD-2. Review PROJECT.md for key decisions.',
+]);
+
+const NOTHING_WORDINGS: ReadonlySet<string> = new Set([
+  'none', 'none yet', 'none active', 'n/a', 'nothing', 'no blockers', 'no blockers yet', 'no decisions', 'no decisions yet',
+]);
+
+/** A "nothing here" wording, with an optional period and `()`, `_` or `*` around it. By index: linear. */
+export function isNothingWording(text: string): boolean {
+  let start = 0;
+  let end = text.length;
+  while (end > start && '()_*.'.includes(text[end - 1])) end--;
+  while (start < end && '()_*'.includes(text[start])) start++;
+  return NOTHING_WORDINGS.has(text.slice(start, end).toLowerCase());
+}
+
+function isEntryPlaceholder(text: string): boolean {
+  if (SHIPPED_ENTRY_SECTION_TEXTS.has(text)) return true;
+  // A text that is one comment and nothing else.
+  if (text.startsWith('<!--') && text.indexOf('-->', 2) === text.length - 3) return true;
+  return isNothingWording(text);
+}
+
+/**
+ * Blanks block comments: a line that starts with `<!--`, through the line that
+ * holds the next `-->`. With a heading before that `-->`, or none at all, the
+ * mark is text, and so is one inside a line. Linear.
+ */
+export function blankBlockComments(lines: string[], headings: ReadonlyMap<number, unknown>): string[] {
+  let close = 0;
+  let heading = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^[ \t]*<!--/.test(lines[i])) continue;
+    let end = i;
+    if (!lines[i].includes('-->', lines[i].indexOf('<!--') + 2)) {
+      close = Math.max(close, i + 1);
+      while (close < lines.length && !lines[close].includes('-->')) close++;
+      end = close;
+    }
+    heading = Math.max(heading, i + 1);
+    while (heading < lines.length && !headings.has(heading + 1)) heading++;
+    if (end >= lines.length || heading <= end) continue;
+    lines.fill('', i, end + 1);
+    i = end;
+  }
+  return lines;
+}
+
+/** The dash between a decision's summary and its rationale. Entry text is trimmed, so a space after it means a rationale follows. */
+const RATIONALE_DASH_RE = /\s—\s/;
+
+function readStateSectionEntries<T>(
+  body: string,
+  kind: StateEntryKind,
+  fromItem: (text: string) => T,
+  fromRow: (cells: string[]) => T | null,
+): StateSectionEntries<T> {
+  // Headings come from the raw text, as in the writers. Fences are masked first, so a comment
+  // mark in one is text; both keep the line numbers.
+  const headings = new Map(tokenizeHeadings(body).map((h) => [h.line, h]));
+  const masked = maskFencedLines(body).split('\n');
+  const lastClose = masked.map((line) => line.includes('-->')).lastIndexOf(true);
+  const visible = blankBlockComments(masked, headings);
+  const otherKind: StateEntryKind = kind === 'decisions' ? 'blockers' : 'decisions';
+  const entries: T[] = [];
+  let unreadable: string | null = null;
+  let section: HeadingToken | null = null;
+  let other: HeadingToken | null = null;
+  let outer: HeadingToken | null = null;
+  let item: { indent: number; parts: string[]; gap: boolean; placeholder: boolean } | null = null;
+  let table: string[] = [];
+  let inTable = false;
+  let skipTable = false;
+  let hadTable = false;
+  // A subheading of `outer` has been passed.
+  let under = false;
+
+  const stray = (): void => { unreadable ??= section?.text ?? null; };
+  const flush = (): void => {
+    if (item !== null) {
+      const text = item.parts.map((part) => part.trim()).filter(Boolean).join(' ');
+      if (text && !isEntryPlaceholder(text)) entries.push(fromItem(text));
+      item = null;
+    }
+    if (table.length > 0) {
+      const parsed = parseMarkdownTable(table.join('\n'));
+      if (!parsed.ok) stray();
+      else {
+        for (const row of parsed.value.rows) {
+          const cells = parsed.value.columns.map((c) => (row[c] ?? '').trim()).filter(Boolean);
+          if (cells.every((c) => c === '-' || c === '—' || isEntryPlaceholder(c))) continue;
+          const entry = fromRow(cells);
+          if (entry !== null) entries.push(entry);
+          else stray();
+        }
+      }
+      table = [];
+    }
+  };
+
+  visible.forEach((line, index) => {
+    const text = line.trim();
+    const heading = headings.get(index + 1);
+    if (heading) {
+      flush();
+      inTable = false;
+      if (outer && heading.level <= outer.level) outer = null;
+      if (section && (endsStateEntrySection(section.level, heading.level) || isReadEntryHeading(otherKind, heading))) section = null;
+      if (other && (endsStateEntrySection(other.level, heading.level) || isReadEntryHeading(kind, heading))) other = null;
+      if (!section && isReadEntryHeading(kind, heading)) section = heading;
+      if (!other && isReadEntryHeading(otherKind, heading)) other = heading;
+      if (outer) under = true;
+      // Level-2 `Blockers` takes its subheadings in; so does `Decisions Made`, at any level.
+      else if (kind === 'decisions' ? /^Decisions Made$/i.test(heading.text) : heading.level === 2 && /^Blockers$/i.test(heading.text)) {
+        outer = heading;
+        under = false;
+        hadTable = false;
+      }
+      return;
+    }
+    // Under a subheading of `outer` that is no decisions or blockers heading.
+    const carried = !section && !other && outer !== null;
+    const pipe = text.startsWith('|');
+    if (pipe && !inTable) {
+      // Under a subheading, `Decisions Made` reads a table only as the section's first.
+      skipTable = kind === 'decisions' && hadTable && under && (carried || section === outer);
+      hadTable = true;
+    }
+    inTable = pipe;
+    // Carried content never counts as unreadable: `section` is null there.
+    if (!section && !carried) return;
+    if (pipe) {
+      if (item !== null) flush();
+      if (!skipTable) table.push(text);
+      return;
+    }
+    if (table.length > 0) flush();
+    if (carried && kind === 'decisions') return;
+    if (!text) {
+      // A blank line: only an indented line can still continue the entry.
+      if (item !== null) item.gap = true;
+      return;
+    }
+    // A thematic break, or a mark of a comment that closes after a heading.
+    if (text === '-->' || (text === '<!--' && index < lastClose) || /^([-*_])(?:[ \t]*\1){2,}$/.test(text)) {
+      flush();
+      return;
+    }
+    // As in CommonMark, only a numbered list that starts at 1 interrupts.
+    if (/^[ \t]*0{0,8}1[.)](?:\s|$)/.test(line)) {
+      flush();
+      stray();
+      return;
+    }
+    // Any whitespace may follow the mark; `[\s\S]` keeps U+2028 and a lone CR in the entry.
+    const bullet = /^([ \t]*)[-*+](?:\s+([\s\S]*))?$/.exec(line);
+    const indented = /^[ \t]/.test(line);
+    if (bullet && !(item && !item.placeholder && bullet[1].length > item.indent)) {
+      flush();
+      const first = bullet[2] ?? '';
+      item = { indent: bullet[1].length, parts: [first], gap: false, placeholder: isEntryPlaceholder(first.trim()) };
+    } else if (item && (item.placeholder ? indented && !item.gap : indented || !item.gap)) {
+      // A placeholder wording that goes on over an indented line is an entry.
+      item.parts.push(bullet ? bullet[2] ?? '' : text);
+      item.gap = false;
+      item.placeholder = false;
+    } else {
+      flush();
+      if (!isEntryPlaceholder(text)) stray();
+    }
+  });
+  flush();
+
+  return { entries, unreadable: entries.length === 0 ? unreadable : null };
+}
+
+/** A leading `[Phase N]:`, found by index: a pattern for it backtracks over long runs. */
+function splitPhaseLabel(text: string): { phase: string; rest: string } {
+  const close = /^\[Phase\s/i.test(text) ? text.indexOf(']') : -1;
+  const after = close === -1 ? '' : text.slice(close + 1).trimStart();
+  if (!after.startsWith(':')) return { phase: '', rest: text };
+  return { phase: text.slice('[Phase'.length, close).trim(), rest: after.slice(1).trimStart() };
+}
+
+/** `- [Phase N]: summary — rationale` bullets (label and rationale optional) and three-column table rows. */
+export function readStateDecisions(body: string): StateSectionEntries<StateDecision> {
+  return readStateSectionEntries<StateDecision>(body, 'decisions', (text) => {
+    const { phase, rest } = splitPhaseLabel(text);
+    const dash = RATIONALE_DASH_RE.exec(rest);
+    return {
+      phase,
+      summary: (dash ? rest.slice(0, dash.index) : rest).trim(),
+      rationale: dash ? rest.slice(dash.index + dash[0].length).trim() : '',
+    };
+  }, (cells) => (cells.length >= 3 ? { phase: cells[0], summary: cells[1], rationale: cells[2] } : null));
+}
+
+export function readStateBlockers(body: string): StateSectionEntries<string> {
+  return readStateSectionEntries<string>(body, 'blockers', (text) => text, () => null);
 }
 
 /**

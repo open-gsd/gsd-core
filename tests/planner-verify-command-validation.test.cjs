@@ -199,7 +199,7 @@ describe('the validation reference (#4586)', () => {
   test('R5 — each checker finding carries its stated severity', () => {
     const { header, rows } = parseTable(sectionOf(read(REFERENCE), /Checker/i));
     assert.deepEqual(header, ['Finding', 'Severity']);
-    assert.equal(rows.length, 6);
+    assert.equal(rows.length, 7);
     const severityOf = (re) => {
       const row = rows.find((r) => re.test(r.Finding));
       assert.ok(row, `a checker row matching ${re}`);
@@ -209,7 +209,8 @@ describe('the validation reference (#4586)', () => {
     assert.ok(severityOf(/read-only re-run of the form/).startsWith('**BLOCKER**'));
     assert.ok(severityOf(/placeholder or empty reason/).startsWith('**BLOCKER**'));
     assert.ok(severityOf(/naming a form from the sanctioned table/).startsWith('**WARNING**'));
-    assert.ok(severityOf(/is not in `prior_verify_commands`/).startsWith('**BLOCKER**'));
+    assert.ok(severityOf(/with `ran: false`; or it is not listed and `prior_verify_commands_read_error` is null/).startsWith('**BLOCKER**'));
+    assert.ok(severityOf(/`prior_verify_commands_read_error` is not null/).startsWith('**WARNING**'));
     assert.ok(severityOf(/^sentinel command/).startsWith('silent'));
   });
 
@@ -258,7 +259,11 @@ describe('the planner is not told an unrun command ran (#7131)', () => {
     const probe = read('gsd-core/references/verify-command-path-resolvability.md');
     assert.ok(probe.includes('prior_verify_commands'));
     assert.doesNotMatch(probe, /proven/);
-    assert.ok(read(REFERENCE).includes('gsd_run query init.plan-phase <phase_number> --pick prior_verify_commands'));
+    const reference = read(REFERENCE);
+    assert.ok(reference.includes('gsd_run query init.plan-phase <phase_number> --pick <field>'));
+    for (const field of ['`prior_verify_commands`', '`prior_verify_commands_read_error`']) {
+      assert.ok(reference.includes(field), `the reference names ${field}`);
+    }
   });
 });
 

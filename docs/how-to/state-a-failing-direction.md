@@ -72,7 +72,7 @@ plan-checker will report it as one.
 |---|---|---|
 | `ok` | `null` | Every runnable command has a stated failing direction |
 | `blocked` | `null` | At least one blocker — fix the rows above |
-| `unresolvable` | populated | Could not look. Check the phase number and the plans' readability |
+| `unresolvable` | populated | Could not look. Check the phase number, the plans' readability and, for a `tracker-id` task, that its resolver is installed and answers (#7291) |
 
 ## Migrate a phase planned before this rule
 
