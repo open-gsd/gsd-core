@@ -15,7 +15,7 @@
  *   - ./invocation-scope.cjs (registerInvocationReset — warn-once state is per invocation, #6332)
  *   - ./config-loader.cjs    (loadConfig)
  *   - ./config-value-resolver.cjs (resolveConfigValue — the `resolve_model_ids` lookup)
- *   - ./project-context.cjs  (requireProjectContext, ProjectContext — every resolver takes the resolved context, #6934)
+ *   - ./project-context.cjs  (requireProjectContext, ProjectContext — the config-reading resolvers take the resolved context, #6934)
  *   - ./configuration.cjs    (CONFIG_DEFAULTS as CANONICAL_CONFIG_DEFAULTS)
  *   - ./model-profiles.cjs   (MODEL_PROFILES, AGENT_TO_PHASE_TYPE, AGENT_DEFAULT_TIERS, VALID_AGENT_TIERS, nextTier)
  *   - ./model-catalog.cjs    (catalog, MODEL_ALIAS_MAP, RUNTIME_PROFILE_MAP, PROVIDER_PRESETS, VALID_TIERS,
@@ -1001,8 +1001,7 @@ function sanitizeProviderEscalation(raw: unknown): string[] {
  *
  * `applicable` is the caller's policy decision (only a quota-exceeded
  * classification should consult this ladder). It is a parameter rather than a
- * class check here so this module keeps depending only on leaf modules, per
- * CONTEXT.md's Model Resolution module contract.
+ * class check here.
  *
  * Attempt 0 — and every non-applicable call — stays on the source model.
  * `exhausted` reports that the ladder is spent so the caller can fail loudly
