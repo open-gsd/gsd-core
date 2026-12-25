@@ -29948,8 +29948,9 @@ describe('#7459 row 22: `Progress` is judged by the measured percent', () => {
       project.summarize(2);
       const { json, exitCode, stderr } = cli7459(project, ['state', ...args]);
       assert.strictEqual(exitCode, 0, stderr);
-      assert.match(json.reason ?? json.reasons.progress, /measured percent is 6[67]%/);
-      assert.match(String(fmOf7459(project.read()).progress.percent), /^6[67]$/);
+      // Two of three plans and no phase of two complete: the sync measures 33, not the stored 12.
+      assert.match(json.reason ?? json.reasons.progress, /measured percent is 33%/);
+      assert.strictEqual(Number(fmOf7459(project.read()).progress.percent), 33);
     });
   }
 });
