@@ -26,6 +26,7 @@ const { runGit, runHook, runNode } = require('./helpers/process-seam.cjs');
 const { runTools, TOOLS_PATH } = require('./helpers/gsd-tools-cli.cjs');
 const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const CASES = [
   {"id":"resolve-granularity bare","argv":["resolve-granularity"],"expect":{"exit":1,"reason":"unknown","shape":"empty"}},
@@ -2129,8 +2130,9 @@ describe('#6089 amendment 4: the graphify command reads the term as data', () =>
 
   test('a term with $(…) reaches gsd-tools as typed and runs nothing', { skip: process.platform === 'win32' }, () => {
     const command = fs.readFileSync(path.join(__dirname, '..', 'commands', 'gsd', 'graphify.md'), 'utf8');
-    const block = command.split('### Step 2a -- Query')[1].split('```bash\n')[1].split('\n```')[0];
-    const script = block.split('\n').filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    const lines = splitLines(command.split('### Step 2a -- Query')[1]);
+    const block = lines.slice(lines.indexOf('```bash') + 1);
+    const script = block.slice(0, block.indexOf('```')).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
     const root = makeProject();
     try {
       const term = 'a "b" $(touch pwned) `touch pwned`';
