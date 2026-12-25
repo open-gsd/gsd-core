@@ -999,7 +999,7 @@ function namedProgressPercent(patches: Record<string, unknown>): number | undefi
   const entry = Object.entries(patches).find(([field]) => field.toLowerCase() === 'progress');
   // The same read as the body replace: `70-80%` names 80 and `80,5%` names 80.5.
   const found = entry ? findProgressPercent(String(entry[1])) : null;
-  return found ? holdStatedPercent(found.percent) : undefined;
+  return (found ? holdStatedPercent(found.percent) : null) ?? undefined;
 }
 
 /**
@@ -4137,7 +4137,7 @@ function buildStateFrontmatter(
   if (progressPercent === null && progressRaw && !percentUnmeasured && diskScope === SCOPE.COMPLETE) {
     const found = findProgressPercent(progressRaw);
     // #7455: a percent the user wrote is held to 0-100.
-    if (found && Number.isFinite(found.percent)) progressPercent = holdStatedPercent(found.percent);
+    if (found) progressPercent = holdStatedPercent(found.percent);
   }
 
   let normalizedStatus = normalizeStateStatus(status, pausedAt);

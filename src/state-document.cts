@@ -134,9 +134,9 @@ export function findProgressPercent(line: string): { start: number; end: number;
   return null;
 }
 
-/** #7455: a percent someone wrote, rounded and held to 0..100. */
-export function holdStatedPercent(percent: number): number {
-  return Math.max(0, clampPercentFromFraction(percent / 100));
+/** #7455: a percent someone wrote, rounded and held to 0..100; null when it is not finite. */
+export function holdStatedPercent(percent: number): number | null {
+  return Number.isFinite(percent) ? Math.max(0, clampPercentFromFraction(percent / 100)) : null;
 }
 
 /**
@@ -146,7 +146,7 @@ export function holdStatedPercent(percent: number): number {
 export function readProgressPercent(value: string | null): number | null {
   if (value === null) return null;
   const percent = findProgressPercent(value)?.percent ?? Number.parseInt(value, 10);
-  return Number.isFinite(percent) ? holdStatedPercent(percent) : null;
+  return holdStatedPercent(percent);
 }
 
 /** #7455: completed and declared phases as the frontmatter scan counts them. */
