@@ -310,6 +310,13 @@ function fmText(fm: Record<string, unknown>, field: string, fallback: string): s
   return typeof value === 'string' && value ? value : fallback;
 }
 
+/** A field the report only prints: a list shows its text entries, joined; else as `fmText`. */
+function fmDisplayText(fm: Record<string, unknown>, field: string): string {
+  const value = fm[field];
+  if (!Array.isArray(value)) return fmText(fm, field, '');
+  return value.filter((entry): entry is string => typeof entry === 'string').join(', ');
+}
+
 /**
  * Derive a THREAD file's effective status: frontmatter `status:` when
  * present, else the `## Status: OPEN|IN PROGRESS` body fallback — the same
@@ -750,7 +757,7 @@ function scanThreads(planDir: string): ScanOutcome<ThreadItem> {
     }
 
     // Extract title from # Thread: heading or frontmatter title
-    let title = sanitizeForDisplay(fmText(fm, 'title', ''));
+    let title = sanitizeForDisplay(fmDisplayText(fm, 'title'));
     if (!title) {
       const headingMatch = content.match(/^#\s*Thread:\s*(.+)$/m);
       if (headingMatch) {
@@ -854,8 +861,8 @@ function scanTodos(todosBase: string): ScanOutcome<TodoItem> {
 
     results.push({
       filename: sanitizeLabel(entry.name),
-      priority: sanitizeForDisplay(fmText(fm, 'priority', '')),
-      area: sanitizeForDisplay(fmText(fm, 'area', '')),
+      priority: sanitizeForDisplay(fmDisplayText(fm, 'priority')),
+      area: sanitizeForDisplay(fmDisplayText(fm, 'area')),
       summary,
     });
   }
