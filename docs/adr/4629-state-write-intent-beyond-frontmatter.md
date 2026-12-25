@@ -456,12 +456,14 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   keeps its spelling (#6922). Instead `state update` and `state patch` compare, for any spelling, the keys the
   sync makes of the changed file with those it makes of a copy in which the written line is readable, the only
   source of the field's own key, and without the stored keys of that field. So a key that an earlier write left
-  outdated counts as different, also when the line already had the given text. Equal: nothing more to do. Different: the command sets or removes the keys, if no
-  other line gives the own key a different value, or if the written line stands in Current Position and the other one does
-  not; the next `state sync` then takes the other line again, as before. Otherwise the write is refused, for example
+  outdated counts as different, also when the line already had the given text. Equal: nothing more to do. Different:
+  the command sets or removes the keys, if no other line gives the own key a different value, or if the written line
+  stands in Current Position and the other one does not; the next `state sync` then takes the other line again, as before. Otherwise the write is refused, for example
   `Phase` below a `Current Phase` line that keeps another number. `**Progress**:` is always refused, because the
-  sync counts and draws that field itself. What the sync derives from more than one line stays its rule: a `Paused At`
-  line makes the status `paused` whatever `Status` says.
+  sync counts and draws that field itself. A line can feed a second key: `Phase` the phase's name,
+  `Last Activity` its description. That key is corrected only where the line gives it a value. Where the line is
+  silent, the key is what the plain spelling of the command leaves, so a name that only the frontmatter holds stays.
+  `Paused At` feeds only `paused_at`: the status stays what the sync makes of the file.
 - **Closed fences hide fields.** The frontmatter readers take no field from a line in a closed code fence, as the field
   writers already did.
 - **A placeholder is not a name.** `getMilestoneInfo` gives `name: null` for a ROADMAP heading that only holds the
