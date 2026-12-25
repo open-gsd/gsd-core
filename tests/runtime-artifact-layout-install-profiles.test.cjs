@@ -1472,6 +1472,7 @@ describe('bug-3659: applySurface prunes ~/.claude/skills/gsd-*/ on cluster disab
       // #7472: refused on every platform, so a capability behaves the same everywhere.
       ...[...'<>:"|?*\u0001\u001f'].map((c) => [`a${c}b`, `a character no Windows directory name holds (${JSON.stringify(c)})`]),
       ['gsd-de~1', 'the shape of a Windows short name'],
+      ['dev-\u200cpreferences', 'a format character, which some filesystems ignore in names'],
     ];
     for (const [stem, label] of unsafe) {
       __issueTest(`rejects: ${label}`, () => {

@@ -361,19 +361,64 @@ describe('#7472 the capability skill writers leave the user\'s files alone', () 
     assert.equal(warnings.filter((w) => w.includes(path.dirname(mine)) && w.includes('plan-cap')).length, 1);
   });
 
-  test('a dangling link among the skills does not stop a surface apply from pruning', { skip: process.platform === 'win32' && 'needs directory symlinks' }, (t) => {
+  for (const [kind, targetName] of [['dangling', 'gone'], ['self-referencing', 'aaa-link']]) {
+    test(`a ${kind} link among the skills does not stop a surface apply from pruning`, { skip: process.platform === 'win32' && 'needs directory symlinks' }, (t) => {
+      const { home, configDir } = capabilityHome(t, 'plan-cap-skill');
+      const orphan = markedSkill(configDir, 'gsd-orphan-cap-skill', 'orphan-cap');
+      const link = path.join(configDir, 'skills', 'aaa-link');
+      fs.symlinkSync(targetName, link);
+      const staged = path.join(home, 'staged');
+      fs.mkdirSync(staged);
+      const { _syncGsdDir } = require('../gsd-core/bin/lib/surface.cjs');
+
+      _syncGsdDir(staged, path.join(configDir, 'skills'), { kind: 'skills', prefix: 'gsd-' }, new Map());
+
+      assert.equal(fs.existsSync(path.dirname(orphan)), false);
+      assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+    });
+  }
+
+  // A mock, not chmod: root in the test container reads a mode-000 file.
+  function unreadableMarker(t) {
+    const ledger = require('../gsd-core/bin/lib/capability-ledger.cjs');
+    const { CAPABILITY_SKILL_MARKER } = require('../gsd-core/bin/lib/install-profiles.cjs');
+    const read = ledger.readSkillFile;
+    t.mock.method(ledger, 'readSkillFile', (file) => {
+      if (path.basename(file) !== CAPABILITY_SKILL_MARKER) return read(file);
+      throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    });
+  }
+
+  for (const runtime of ['opencode', 'claude']) {
+    test(`${runtime}: an unreadable marker does not stop the install between its prune and its copy`, (t) => {
+      const { configDir, install } = capabilityHome(t, 'plan-cap-skill');
+      const mine = markedSkill(configDir, 'gsd-dev-preferences', 'plan-cap');
+      const warnings = capturedWarnings(t);
+      unreadableMarker(t);
+
+      install(runtime);
+
+      for (const name of ['gsd-help', 'gsd-plan-cap-skill']) {
+        assert.equal(fs.existsSync(path.join(configDir, 'skills', name, 'SKILL.md')), true, name);
+      }
+      assert.equal(warnings.filter((w) => w.includes(path.dirname(mine)) && w.includes('capability: unknown')).length, 1);
+    });
+  }
+
+  test('an unreadable marker does not stop a surface apply from pruning', (t) => {
     const { home, configDir } = capabilityHome(t, 'plan-cap-skill');
+    markedSkill(configDir, 'gsd-dev-preferences', 'plan-cap');
     const orphan = markedSkill(configDir, 'gsd-orphan-cap-skill', 'orphan-cap');
-    const dangling = path.join(configDir, 'skills', 'aaa-dangling');
-    fs.symlinkSync(path.join(home, 'gone'), dangling);
     const staged = path.join(home, 'staged');
     fs.mkdirSync(staged);
+    const warnings = capturedWarnings(t);
+    unreadableMarker(t);
     const { _syncGsdDir } = require('../gsd-core/bin/lib/surface.cjs');
 
     _syncGsdDir(staged, path.join(configDir, 'skills'), { kind: 'skills', prefix: 'gsd-' }, new Map());
 
     assert.equal(fs.existsSync(path.dirname(orphan)), false);
-    assert.equal(fs.lstatSync(dangling).isSymbolicLink(), true);
+    assert.equal(warnings.filter((w) => w.includes('capability: unknown')).length, 1);
   });
 
   // hermes reaches it through the cleanup of its old flat skills/ layout.
