@@ -118,7 +118,7 @@
     "qs": ">=6.15.2",
     "body-parser": ">=2.3.0",
     "@hono/node-server": ">=2.0.5",
-    "hono": ">=4.13.5",
+    "hono": ">=4.13.26",
     "@stryker-mutator/core": {
       "minimatch": ">=11.0.1"
     },
