@@ -588,7 +588,9 @@ const {
 } = require(path.join(_gsdLibDir, 'install-profiles.cjs'));
 // ADR-857 phase 4c: load capability registry (optional; missing → falls back to undefined)
 // #5759: bounded config.json reader shared with the runtime (non-blocking open, regular file, 1 MiB cap).
-const { readConfigFileBounded } = require(path.join(_gsdLibDir, 'config-file-read.cjs'));
+const { readConfigFileBounded, CONFIG_MAX_BYTES } = require(path.join(_gsdLibDir, 'config-file-read.cjs'));
+// #7312: the same bounded read without the decode, for a copy that is byte for byte.
+const { readSmallRegularFileBuffer } = require(path.join(_gsdLibDir, 'capability-ledger.cjs'));
 // #6032: the owner names the project config path; the installer's walk-up probe takes it from there.
 const { rootConfigPathFrom: gsdRootConfigPath } = require(path.join(_gsdLibDir, 'planning-workspace.cjs'));
 let _capabilityRegistry;
@@ -7744,7 +7746,8 @@ function revertNonClaudeDefaults(runtime) {
 }
 
 // #7312: one warning per run for a defaults.json that is left alone, not one per runtime.
-// (A repaired file needs no such memory: the next runtime reads a valid one.)
+// (A repaired file is valid for the next runtime. When its fresh write failed, each
+// runtime tries again and prints its own "Could not write" line.)
 const _warnedDefaultsProblems = new Set();
 
 /**
@@ -7786,7 +7789,7 @@ function writeNonClaudeDefaults(runtime) {
     let copyPath = null;
     if (broken) {
       try {
-        copyPath = copyBrokenDefaults(defaultsPath);
+        copyPath = copyBrokenDefaults(defaultsPath, broken);
       } catch (e) {
         problem = `is not a valid JSON object and could not be copied (${e.code || e.message})`;
       }
@@ -7812,11 +7815,16 @@ function writeNonClaudeDefaults(runtime) {
       applied.push(`Set runtime: "${runtime}" in ~/.gsd/defaults.json`);
     }
     if (applied.length > 0) {
-      atomicWriteFileSync(defaultsPath, JSON.stringify(defaults, null, 2) + '\n', 'utf8');
+      try {
+        atomicWriteFileSync(defaultsPath, JSON.stringify(defaults, null, 2) + '\n', 'utf8');
+      } catch (e) {
+        if (copyPath) removeDefaultsCopy(copyPath, defaultsPath); // the original is still there
+        throw e;
+      }
       for (const message of applied) console.log(`  ${green}✓${reset} ${message}`);
     }
     if (copyPath) {
-      console.log(`  ${yellow}⚠${reset} ${defaultsPath} was not a valid JSON object. A copy is at ${copyPath}. Model settings in it are no longer in effect until you move them back.`);
+      console.log(`  ${yellow}⚠${reset} ${defaultsPath} was not a valid JSON object, so its settings were not in effect. A copy is at ${copyPath}; repair it and move the settings back.`);
     }
     recordDefaultsProvenance(gsdDir, runtime, defaults, {
       resolve_model_ids: shouldDefaultToOmit,
@@ -7843,21 +7851,23 @@ function writeNonClaudeDefaults(runtime) {
 
 /**
  * What defaults.json holds: `defaults` ({} for a missing or blank file, and with
- * `broken` for text that is not a JSON object), or `problem` when it cannot be
- * read. The bounded reader also refuses a FIFO and a file over 1 MiB (#5759).
+ * `broken` (the bytes that were judged) for text that is not a JSON object), or
+ * `problem` when it cannot be read. The bounded reader also refuses a FIFO and a
+ * file over 1 MiB (#5759).
  */
 function readDefaultsForWrite(defaultsPath) {
-  let text;
+  let bytes;
   try {
-    text = readConfigFileBounded(defaultsPath);
+    bytes = readSmallRegularFileBuffer(defaultsPath, CONFIG_MAX_BYTES);
   } catch (e) {
     return { problem: `could not be read (${e.code})` };
   }
-  if (text === null || text.trim() === '') return { defaults: {} };
+  const text = bytes === null ? '' : bytes.toString('utf8');
+  if (text.trim() === '') return { defaults: {} };
   let parsed = null;
   try { parsed = JSON.parse(text); } catch { /* broken */ }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { defaults: {}, broken: true };
+    return { defaults: {}, broken: bytes };
   }
   return { defaults: parsed };
 }
@@ -7867,8 +7877,7 @@ function readDefaultsForWrite(defaultsPath) {
  * `.bak`, `.bak.1`, `.bak.2`, … Created exclusively, so an earlier copy stays,
  * and with the mode of the original, as the file can hold keys. Returns the path.
  */
-function copyBrokenDefaults(defaultsPath) {
-  const bytes = fs.readFileSync(defaultsPath);
+function copyBrokenDefaults(defaultsPath, bytes) {
   const mode = fs.statSync(defaultsPath).mode & 0o777;
   for (let n = 0; ; n += 1) {
     const copyPath = n === 0 ? `${defaultsPath}.bak` : `${defaultsPath}.bak.${n}`;
@@ -7884,12 +7893,21 @@ function copyBrokenDefaults(defaultsPath) {
       fs.writeFileSync(fd, bytes);
       fs.fsyncSync(fd);
     } catch (e) {
-      fs.rmSync(copyPath, { force: true }); // a partial copy, made just now
+      removeDefaultsCopy(copyPath, defaultsPath); // a partial copy, made just now
       throw e;
     } finally {
       fs.closeSync(fd);
     }
     return copyPath;
+  }
+}
+
+/** Remove a copy that this run made. Never throws, so the first error stays; a copy that stays is named. */
+function removeDefaultsCopy(copyPath, defaultsPath) {
+  try {
+    fs.rmSync(copyPath, { force: true });
+  } catch (e) {
+    console.log(`  ${yellow}⚠${reset} ${copyPath}, a copy of ${defaultsPath}, could not be removed (${e.code || e.message}).`);
   }
 }
 
