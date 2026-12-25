@@ -1288,7 +1288,7 @@ suite('#6088 the shipped plan-progress call takes the plan id and the status wor
 suite('#6088 one phase named twice is read, not refused', [
   lock('phases list --phase 3 --phase 03', ['phases', 'list', '--phase', '3', '--phase', '03'], ok({ json: { count: 1 } })),
   lock('add-roadmap-evolution --after 1 --after 01',
-    ['state', 'add-roadmap-evolution', '--phase', '3', '--action', 'inserted', '--after', '1', '--after', '01'],
+    ['state', 'add-roadmap-evolution', '--phase', '3', '--action', 'inserted', '--note', 'n', '--after', '1', '--after', '01'],
     ok({ json: { added: true } })),
   lock('audit-open acknowledge --phase 3 --phase 03',
     ['audit-open', 'acknowledge', '--category', 'uat_gaps', '--milestone', 'v1.0', '--phase', '3', '--phase', '03', '--file', 'nope.md'],
