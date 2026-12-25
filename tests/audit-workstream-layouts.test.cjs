@@ -869,3 +869,57 @@ describe('#7419: links met by the archive walk', () => {
     assert.deepEqual(warningsOf(r.stderr), []);
   });
 });
+
+// ─── #7419 — a seed id carried by more than one file ────────────────────────
+
+describe('#7419: acknowledge writes a seed only when the id names one file', () => {
+  const seedPath = (project, name) => path.join(project.tmpDir, '.planning', 'seeds', name);
+  const writeSeed = (project, name, fields = []) => {
+    fs.mkdirSync(path.dirname(seedPath(project, name)), { recursive: true });
+    fs.writeFileSync(seedPath(project, name), ['---', 'status: dormant', ...fields, '---', '', `# ${name}`, ''].join('\n'));
+  };
+  const ackSeed = (project, seedId) =>
+    run(project, ['audit-open', 'acknowledge', '--category', 'seeds', '--seed-id', seedId, '--milestone', 'v9.0']);
+
+  for (const [label, fields] of [
+    ['open', []],
+    ['already acknowledged', ['audit_acknowledged:', '  milestone: v8.0', '  status: dormant']],
+    ['closed', ['status: implemented']],
+  ]) {
+    test(`#7419: two seeds with one id are refused when one is ${label}`, (t) => {
+      const project = newProject(t, 'gsd-7419-seeddup-');
+      writeSeed(project, 'SEED-001-a.md');
+      writeSeed(project, 'SEED-001-b.md');
+      if (fields.length) {
+        const status = fields[0].startsWith('status:') ? fields : ['status: dormant', ...fields];
+        fs.writeFileSync(seedPath(project, 'SEED-001-b.md'), ['---', ...status, '---', ''].join('\n'));
+      }
+      const before = snapshot(project.tmpDir);
+      const r = ackSeed(project, 'SEED-001');
+      assert.ok(!r.success);
+      assert.match(r.error, /SEED-001-a\.md.*SEED-001-b\.md.*another id/);
+      assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+    });
+  }
+
+  test('#7419: seeds whose ids name each other are each acknowledged by the printed value', (t) => {
+    const project = newProject(t, 'gsd-7419-seedswap-');
+    writeSeed(project, 'SEED-001.md', ['id: SEED-002']);
+    writeSeed(project, 'SEED-002.md', ['id: SEED-001']);
+    for (const [seedId, file] of [['SEED-002', 'SEED-001.md'], ['SEED-001', 'SEED-002.md']]) {
+      const before = snapshot(project.tmpDir);
+      const r = ackSeed(project, seedId);
+      assert.ok(r.success, r.error);
+      assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), [`.planning/seeds/${file}`]);
+    }
+  });
+
+  test('#7419: a single seed is acknowledged by its id or its file stem', (t) => {
+    for (const seedId of ['SEED-003', 'SEED-003-only']) {
+      const project = newProject(t, 'gsd-7419-seedone-');
+      writeSeed(project, 'SEED-003-only.md');
+      const r = ackSeed(project, seedId);
+      assert.ok(r.success, r.error);
+    }
+  });
+});
