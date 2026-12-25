@@ -143,11 +143,17 @@ A run that changes nothing rewrites nothing, so a re-executed phase does not pro
 with no content.
 
 **What is generated and what is kept (#7394).** The gate generates the frontmatter, the title, the table and the three legend lines
-under it, and rewrites them; an edit inside the frontmatter or the legend is replaced. Every other line is yours and is written back
-byte for byte, where it was: above the title, between the title and the table, between the table and the legend, and after the legend.
-Nothing after the legend is read, so a row or a frontmatter line quoted in a note decides nothing. Above the legend, a `|` line is
-still a ledger row, also after a blank line, unless it is in a closed code fence or in a separate table with its own header and
-separator line. A ledger with no legend keeps all its text and gets a legend after it. A CRLF ledger is written with CRLF.
+under it, and rewrites them; an edit inside the frontmatter or the legend is replaced. The frontmatter is the block that starts with
+`phase:`, the table is the one under the four-column header `Finding | Severity | Disposition | Source`, and the legend is the first
+one below that header. Every other line is yours and is written back byte for byte: above the frontmatter, above the title, between
+the title and the table, between the table and the legend, and after the legend.
+
+Between the title and the legend, a line in the ledger's row shape (finding id, severity, one of the four dispositions, source) is a
+ledger row whatever header stands above it; a table with a header of its own and no such line stays as it is. A code fence keeps its
+lines out of the ledger only when it opens and closes between the title and the table, or between the table and the legend. A row
+below the legend is a note: it is not counted, and when its id has no row in the table the console line names it. A ledger with no
+legend keeps all its text and gets a legend after it. A ledger with mostly CRLF lines is written with CRLF. A ledger that is not
+UTF-8 is left as it is, and the console line says so.
 
 The ledger is read, rebuilt and written whole with no lock, so two overlapping writers could lose an update; no lost update has been reproduced. It is not the Review Dispositions Ledger of reviews-mode planning ([ADR-3806](../adr/3806-review-dispositions-ledger.md)).
 

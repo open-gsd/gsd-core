@@ -63,14 +63,15 @@ const ID_SOURCE = '(CR|BL|WR|IN)-(\\d+)';
 // `###` only: the disposition ledger's own ID_RE (execute-phase/steps/code-review-disposition.md) takes no other level, so an id the seed counts is an id the ledger keys on.
 const HEADING_ID_RE = new RegExp(`^(###)[ \\t]+${ID_SOURCE}(?:[ \\t]*:[ \\t]*(.*))?[ \\t]*$`);
 // allow-adhoc-markdown: the ledger row is the one this module's id-seed contract pins; it needs the id cell and the disposition cell only
-const LEDGER_ROW_RE = /^\|\s*((?:CR|BL|WR|IN)-\d+)\s*\|\s*([^|]*?)\s*\|\s*([A-Za-z]+)\s*\|\s*(.*?)\s*\|?\s*$/;
+const LEDGER_ROW_RE = /^\|\s*((?:CR|BL|WR|IN)-\d+)\s*\|([^|]*)\|\s*([A-Za-z]+)\s*\|/;
 const LEDGER_FM_ID_RE = new RegExp(`^\\s*-\\s+id:\\s*${ID_SOURCE}\\s*$`);
 const LEDGER_ROW_ID_RE = new RegExp(`^\\|\\s*${ID_SOURCE}\\s*\\|`);
 const LEDGER_TITLE_RE = /^# Phase .*: Code Review Disposition\s*$/;
 const LEDGER_LEGEND_RE = /^Dispositions: `open`/;
-// allow-adhoc-markdown: the two lines that mark a table with its own header, as the shipped ledger script reads them
-const LEDGER_HEADER_RE = /^\s*\|\s*Finding\s*\|\s*Severity\s*\|/;
-const SEPARATOR_RE = /^\s*\|[-:|\s]*-[-:|\s]*$/;
+// allow-adhoc-markdown: the ledger's own header and separator, as the shipped ledger script reads them
+const LEDGER_HEADER_RE = /^\s*\|\s*Finding\s*\|\s*Severity\s*\|\s*Disposition\s*\|\s*Source\s*(\|\s*)?$/;
+/** With a `-` in the line, a table separator. */
+const SEPARATOR_RE = /^\s*\|[-:|\s]*$/;
 const PIPE_RE = /^\s*\|/;
 
 // The padded phase the workflows validate (`^[0-9]+[A-Z]?(\.[0-9]+)*$`): a name must be exactly `<padded>-REVIEW...`, so
@@ -197,40 +198,69 @@ function forEachHeadingId(text: string, visit: (prefix: string, digits: string) 
   });
 }
 
+/** A ledger row whose disposition is one of the four. */
+const isLedgerRow = (line: string): boolean => {
+  const m = LEDGER_ROW_RE.exec(line);
+  return m !== null && LEDGER_DISPOSITIONS.includes(m[3].toLowerCase());
+};
+
 /**
  * The lines of a disposition ledger that hold ledger data, by the rule of execute-phase/steps/code-review-disposition.md
- * (#7394): the generated part ends with the legend, and what follows is a person's text. Rows are the pipe lines before the
- * legend, outside a closed fence and outside a table with its own header. Frontmatter keys are those of the frontmatter the
- * file starts with, and with none, of every line before the legend.
+ * (#7394). The frontmatter is the block that carries `phase:`; the table is under the ledger's four-column header; the
+ * legend is the first one below it. Rows are the lines of the ledger's shape between title and legend, and the table's
+ * other pipe lines; a fence counts only when it opens and closes between title and table, or between table and legend;
+ * a table with a header of its own and no ledger row is a person's text. Keys are the frontmatter's, and without one,
+ * those of the unfenced lines before the legend.
  */
 function ledgerLines(text: string): string[] {
-  const lines = text.replace(/^\uFEFF/, '').split('\n');
-  const fenced = new Set<number>();
-  for (const block of scanFencedBlocks(lines)) {
-    for (let i = block.openLineIdx; i <= block.closeLineIdx; i++) fenced.add(i);
-  }
-  const find = (from: number, re: RegExp): number => lines.findIndex((line, i) => i >= from && !fenced.has(i) && re.test(line));
-  const title = find(0, LEDGER_TITLE_RE);
-  const fence = locateFrontmatterFence(text);
-  let fmEnd = fence?.closed === true ? text.slice(0, fence.closingStart).split('\n').length - 1 : -1;
-  if (title >= 0 && fmEnd > title) fmEnd = -1;
-  const body = Math.max(title, fmEnd) + 1;
-  const legend = find(body, LEDGER_LEGEND_RE);
-  const end = legend < 0 ? lines.length : legend;
-  const header = find(body, LEDGER_HEADER_RE);
-  const foreign = new Set<number>();
-  if (header >= 0 && header < end) {
-    for (let i = 0; i < end; i++) {
-      if (!PIPE_RE.test(lines[i]) || PIPE_RE.test(lines[i - 1] ?? '') || !SEPARATOR_RE.test(lines[i + 1] ?? '')) continue;
-      if (LEDGER_HEADER_RE.test(lines[i]) || fenced.has(i)) continue;
-      for (let j = i; j < end && PIPE_RE.test(lines[j]); j++) foreign.add(j);
+  const lines = text.replace(/^\uFEFF/, '').split('\n').map((line) => line.replace(/\r$/, ''));
+  const find = (from: number, test: (line: string, i: number) => boolean): number =>
+    lines.findIndex((line, i) => i >= from && test(line, i));
+  let top = find(0, (line, i) => /^phase: /.test(lines[i + 1] ?? '') && locateFrontmatterFence(`${line}\n`) !== null);
+  let fmEnd = -1;
+  if (top >= 0) {
+    const block = lines.slice(top).join('\n');
+    const fence = locateFrontmatterFence(block);
+    if (fence?.closed === true && !block.slice(fence.closingStart, fence.closingFenceEnd).startsWith('----')) {
+      fmEnd = top + block.slice(0, fence.closingStart).split('\n').length - 1;
     }
   }
-  return lines.filter((line, i) => {
-    if (fenced.has(i)) return false;
-    if (PIPE_RE.test(line)) return i < end && i > fmEnd && !foreign.has(i);
-    return i < (fmEnd > 0 ? fmEnd : end);
-  });
+  if (fmEnd < 0) top = -1;
+  const separator = (i: number): boolean => SEPARATOR_RE.test(lines[i] ?? '') && lines[i].includes('-');
+  const header = (line: string, i: number): boolean => LEDGER_HEADER_RE.test(line) && separator(i + 1);
+  let title = find(fmEnd + 1, (line) => LEDGER_TITLE_RE.test(line));
+  // A title with the ledger's header only above it is a quoted one.
+  const above = find(fmEnd + 1, header);
+  if (above >= 0 && above < title && find(title, header) < 0) title = -1;
+  const start = (title < 0 ? fmEnd : title) + 1;
+  let table = find(start, (line, i) => header(line, i) && PIPE_RE.test(lines[i + 2] ?? ''));
+  if (table < 0) table = find(start, header);
+  const legend = find(table < 0 ? start : table + 2, (line) => LEDGER_LEGEND_RE.test(line));
+  const end = legend < 0 ? lines.length : legend;
+  const rows = new Set<number>();
+  const fenced = new Set<number>();
+  const place = (from: number, to: number): void => {
+    for (const block of scanFencedBlocks(lines.slice(from, to))) {
+      for (let i = block.openLineIdx; block.closeLineIdx >= 0 && i <= block.closeLineIdx; i++) fenced.add(from + i);
+    }
+    const pipe = (i: number): boolean => i < to && PIPE_RE.test(lines[i]) && !fenced.has(i);
+    for (let i = from, j = from; i < to; i = j + 1) {
+      for (j = i; pipe(j); j++);
+      const own = j - i > 1 && separator(i + 1);
+      if (own && !lines.slice(i, j).some(isLedgerRow)) continue;
+      for (let k = i; k < j; k++) {
+        if (isLedgerRow(lines[k]) || (!(own && k === i) && !separator(k) && !/^\s*\|\s*Finding\s*\|/.test(lines[k]))) rows.add(k);
+      }
+    }
+  };
+  if (table < 0) place(start, end);
+  else {
+    place(start, table);
+    place(table + 2, end);
+  }
+  return lines.filter(
+    (line, i) => rows.has(i) || (!PIPE_RE.test(line) && (top < 0 ? i < end && !fenced.has(i) : i > top && i < fmEnd))
+  );
 }
 
 function scanLedgerIds(text: string, seed: IdSeed): void {
@@ -367,7 +397,7 @@ function parseLedger(text: string): LedgerRow[] {
     const m = LEDGER_ROW_RE.exec(line);
     if (m && LEDGER_DISPOSITIONS.includes(m[3].toLowerCase())) {
       byId.set(m[1], { id: m[1], severity: '', disposition: m[3].toLowerCase(), title: null });
-      if (LEDGER_SEVERITIES.includes(m[2])) cellSev.set(m[1], m[2]);
+      if (LEDGER_SEVERITIES.includes(m[2].trim())) cellSev.set(m[1], m[2].trim());
       continue;
     }
     if (m) continue;
