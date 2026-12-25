@@ -175,14 +175,18 @@ function resolveRoot(root: string): string {
 }
 
 /**
- * Lock, lstat and seam errors carry absolute paths. Replace the root in them,
- * resolved or as configured, with its basename and keep `code`.
+ * Lock, lstat and seam errors carry absolute paths. Replace the root in them with
+ * its basename and keep `code`: as configured, as resolved before the lock wait
+ * (`resolvedBefore`, the spelling the STATE.md path was built from), and as it
+ * resolves now, because a linked root can be retargeted during the wait (#5120).
  */
-function withoutRootPath(err: unknown, root: string): Error {
+function withoutRootPath(err: unknown, root: string, resolvedBefore: string): Error {
   const { message, code } = err as NodeJS.ErrnoException;
   const base = nodePath.basename(root);
   let text = String(message);
-  for (const absolute of [resolveRoot(root), nodePath.resolve(root)]) {
+  // Longest first, so a spelling that contains another is replaced whole.
+  const spellings = [resolvedBefore, resolveRoot(root), nodePath.resolve(root)].sort((a, b) => b.length - a.length);
+  for (const absolute of spellings) {
     text = text.split(absolute).join(base);
   }
   return Object.assign(new Error(text), code === undefined ? {} : { code });
@@ -236,12 +240,13 @@ export function createStateIO(
             statePath = nodePath.join(fs.realpathSync(nodePath.dirname(path)), 'STATE.md');
           } catch { /* the parent cannot be resolved; refused below from `target` */ }
         }
-        const relative = nodePath.relative(resolveRoot(root), statePath).split(nodePath.sep);
+        const resolvedRoot = resolveRoot(root);
+        const relative = nodePath.relative(resolvedRoot, statePath).split(nodePath.sep);
         const name = relative[0] === '..' ? 'STATE.md' : [nodePath.basename(root), ...relative].join('/');
         try {
           writeStateMdThroughSeam(statePath, path, name, content, () => { confine(path); });
         } catch (err) {
-          throw withoutRootPath(err, root);
+          throw withoutRootPath(err, root, resolvedRoot);
         }
       },
     });
