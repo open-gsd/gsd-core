@@ -24174,6 +24174,12 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
       const percentOf = (text) => frontmatterLib.extractFrontmatter(text, statePath).progress.percent;
       assert.strictEqual(percentOf(viaExecutor), undefined);
       assert.strictEqual(Number(percentOf(plain)), 61);
+
+      // The executor without the option keeps the stored percent too: it does not always pass it.
+      const [, rmwOptions, txInit, executorOptions] = cases().explicitProgressField;
+      const control = both(rmwOptions, txInit, executorOptions, STORED);
+      assert.strictEqual(control.viaExecutor, control.viaRmw);
+      assert.strictEqual(Number(percentOf(control.viaExecutor)), 61);
     });
 
     test('divergedFields lists the same fields', (t) => {
