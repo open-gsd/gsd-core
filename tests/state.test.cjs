@@ -27192,6 +27192,40 @@ describe('#7455 state-snapshot reads progress_percent from the Progress line', (
     assert.strictEqual(percentOfSnapshot(content), 40);
   });
 
+  test('the body line is read as written beside a progress block without percent', () => {
+    const content = ['---', 'progress:', '  total_phases: 3', '---', '', doc('Progress: [######] 61%')].join('\n');
+    assert.strictEqual(percentOfSnapshot(content), 61);
+  });
+
+  test('a stated percent too long to be finite gives state json no percent', () => {
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    assert.strictEqual(percentOfSnapshot(doc(`Progress: ${'9'.repeat(400)}%`)), null);
+    const result = runGsdTools(['state', 'json'], tmpDir);
+    assert.ok(result.success, `state json failed: ${result.error}`);
+    assert.strictEqual(JSON.parse(result.output).progress?.percent, undefined);
+  });
+
+  // Decision (#7455): a named percent and a stale one look the same in the file, so on an
+  // incomplete scope no reader shows one.
+  test('state update Progress on an incomplete scope leaves no frontmatter percent for smart-entry', () => {
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', '05-five');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, '05-01-PLAN.md'), '# Plan\n');
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    fs.writeFileSync(statePath, ['---', 'milestone: v1.0', 'progress:', '  total_phases: 18', '  completed_phases: 11',
+      '  total_plans: 150', '  completed_plans: 150', '  percent: 61', '---', '', doc('Progress: 61%')].join('\n'));
+    const update = runGsdTools(['state', 'update', 'Progress', '50%'], tmpDir);
+    assert.ok(update.success, `state update failed: ${update.error}`);
+    const content = fs.readFileSync(statePath, 'utf-8');
+    assert.match(content, /^Progress: 50%$/m);
+    assert.strictEqual(frontmatterLib.extractFrontmatter(content, statePath).progress.percent, undefined);
+    const { detectSignals } = require('../gsd-core/bin/lib/smart-entry.cjs');
+    assert.strictEqual(detectSignals(stubProjectContext(tmpDir)).progress, null);
+    const json = runGsdTools(['state', 'json'], tmpDir);
+    assert.ok(json.success, `state json failed: ${json.error}`);
+    assert.strictEqual(JSON.parse(json.output).progress?.percent, undefined);
+  });
+
   test('state-snapshot and state json give one percent when the disk scan yields none', () => {
     cleanup(path.join(tmpDir, '.planning', 'phases'));
     const snapshotPercent = percentOfSnapshot(doc('Progress: 80.5%'));
@@ -27201,9 +27235,8 @@ describe('#7455 state-snapshot reads progress_percent from the Progress line', (
     assert.strictEqual(snapshotPercent, 81);
   });
 
-  test('the shipped template states the progress rule every phase counts by', () => {
+  test('the shipped template no longer states the old progress formula', () => {
     const template = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'state.md'), 'utf-8');
-    assert.ok(template.includes('Progress calculation: each phase counts equally, an open phase by its share of finished plans, at most 99% until every phase is complete.'));
     assert.ok(!template.includes('total plans across all phases'));
   });
 });

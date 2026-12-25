@@ -1809,6 +1809,14 @@ describe('#7455 smart-entry reads progress from the Progress line', () => {
   });
 
   const body = ['**Status:** executing', 'Phase: 1', 'Progress: [██████░░░░] 61%'];
+  test('a progress block without percent hides an unbarred body line', () => {
+    const stateMd = ['---', 'progress:', '  total_phases: 3', '  completed_phases: 0', '---', '',
+      doc('**Status:** executing', 'Phase: 1', 'Progress: 61%')].join('\n');
+    const result = classifyProject(stubProjectContext(track(makeProject({ state: stateMd, roadmap: true }))));
+    assert.equal(result.signals.progress, null);
+    assert.equal(result.summary, 'Phase 1 of 3 · executing');
+  });
+
   for (const [name, frontmatter, progress, summary] of [
     ['a progress block without percent hides the body line', ['progress:', '  total_phases: 3', '  completed_phases: 0'], null, 'Phase 1 of 3 · executing'],
     ['without a progress block the body line is read', ['total_phases: 3'], 61, 'Phase 1 of 3 · 61% · executing'],
