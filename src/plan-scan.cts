@@ -274,10 +274,19 @@ function scanPhasePlans(phaseDir: string): PhaseScanResult {
   };
 }
 
+/**
+ * The plans execution schedules: the live plan set narrowed to canonical names, sorted. `phase-plan-index`
+ * and the verify-command readers list plans through this, so they cannot disagree (#7291).
+ */
+function scheduledPlanFiles(scan: PhaseScanResult, includeSuperseded = false): string[] {
+  return (includeSuperseded ? scan.allPlanFiles : scan.planFiles).filter(isCanonicalPlanFile).sort();
+}
+
 // CJS callers do: const scanPhasePlans = require('./plan-scan.cjs')
 // and also destructure named exports — support both call styles.
 // Using export = with extra properties attached.
 export = Object.assign(scanPhasePlans, {
+  scheduledPlanFiles,
   scanPhasePlans,
   isRootPlanFile,
   isNestedPlanFile,
