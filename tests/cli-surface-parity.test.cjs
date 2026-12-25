@@ -509,6 +509,61 @@ describe('CLI_SURFACE registry', () => {
   });
 });
 
+// ─── no verb of the #6088 families drops a second phase ────────────────────
+
+// The flags whose value names a phase.
+const PHASE_FLAGS = ['phase', 'after'];
+
+/** Every [verb, flag] of the families whose spec takes a phase flag with a value. */
+function phaseFlagVerbs() {
+  return Object.entries(CLI_SURFACE)
+    .filter(([verb]) => CORE_FAMILY.test(verb))
+    .flatMap(([verb, spec]) => PHASE_FLAGS
+      .filter((flag) => [spec.valueFlags, spec.optionalValueFlags, spec.eqFlags].some((list) => list?.includes(flag)))
+      .map((flag) => ({ verb, flag, spec })));
+}
+
+/** Each file below `dir` with its content. */
+function filesOf(dir) {
+  return fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .sort()
+    .map((file) => [path.relative(dir, file), fs.readFileSync(file, 'utf-8')]);
+}
+
+describe('#6088 two different values of a phase flag are refused', () => {
+  let dir;
+  before(() => { dir = createTempProject(); });
+  after(() => cleanup(dir));
+
+  test('the registry walk reaches the verbs that take such a flag', () => {
+    const walked = phaseFlagVerbs().map((c) => `${c.verb} --${c.flag}`);
+    for (const known of ['audit-open.acknowledge --phase', 'phases.list --phase', 'state.add-roadmap-evolution --after']) {
+      assert.ok(walked.includes(known), `${known} is not walked`);
+    }
+  });
+
+  // Through real dispatch, so a verb that reads the flag past phaseArg turns its row red.
+  for (const { verb, flag, spec } of phaseFlagVerbs()) {
+    const required = (spec.requiredFlags ?? []).filter((f) => f !== flag).flatMap((f) => [`--${f}`, 'v']);
+    const forms = [['the two-token form', [`--${flag}`, '3', `--${flag}`, '4']]];
+    if (spec.eqFlags?.includes(flag)) forms.push(['the eq form', [`--${flag}=3`, `--${flag}=4`]]);
+    for (const [form, values] of forms) {
+      test(`${verb} --${flag}, ${form}`, () => {
+        const start = filesOf(dir);
+        const argv = ['--json-errors', ...verb.split('.'), ...required, ...values];
+        const r = runTools(argv, dir);
+        assert.equal(r.exitCode, 1, `${argv.join(' ')}: ${r.stdout}`);
+        const body = lastJsonLine(r.stderr);
+        assert.equal(body?.reason, USAGE, r.stderr);
+        assert.ok(String(body.message).includes('two different '), r.stderr);
+        assert.deepEqual(filesOf(dir), start, `${argv.join(' ')} wrote`);
+      });
+    }
+  }
+});
+
 // ─── every shipped call of the #6088 families parses ───────────────────────
 
 /**

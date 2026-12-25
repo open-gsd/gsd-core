@@ -1285,21 +1285,10 @@ suite('#6088 the shipped plan-progress call takes the plan id and the status wor
     ok({ json: { updated: true, phase: '3', complete: true }, after: { checked: ['Phase 3'] } })),
 ]);
 
-suite('#6088 two --phase values that differ are refused', [
-  ...[
-    ['phase complete --phase 3 --phase 4', ['phase', 'complete', '--phase', '3', '--phase', '4']],
-    ['phase complete 4 --phase 3 --phase 4', ['phase', 'complete', '4', '--phase', '3', '--phase', '4']],
-    ['phase complete --phase=1 --phase=3', ['phase', 'complete', '--phase=1', '--phase=3']],
-    ['phase list-plans --phase 1 --phase 3', ['phase', 'list-plans', '--phase', '1', '--phase', '3']],
-    ['init execute-phase --phase=1 --phase=3', ['init', 'execute-phase', '--phase=1', '--phase=3']],
-    ['state complete-phase --phase 3 --phase 4', ['state', 'complete-phase', '--phase', '3', '--phase', '4']],
-    ['state begin-phase', ['state', 'begin-phase', '--phase', '3', '--phase', '4']],
-    ['state planned-phase', ['state', 'planned-phase', '--phase', '3', '--phase', '4']],
-    ['state signal-waiting', ['state', 'signal-waiting', '--phase', '3', '--phase', '4']],
-    ['state record-metric', ['state', 'record-metric', '--phase', '3', '--phase', '4', '--plan', '1', '--duration', '1m']],
-    ['state add-decision', ['state', 'add-decision', '--phase', '3', '--phase', '4', '--summary', 's']],
-    ['state add-roadmap-evolution', ['state', 'add-roadmap-evolution', '--phase', '3', '--phase', '4', '--action', 'added']],
-  ].map(([id, argv]) => lock(id, argv, usage('two different phases given'))),
+// Two flag values that differ are walked from the registry in cli-surface-parity.test.cjs.
+suite('#6088 a phase word beside two --phase values that differ is refused', [
+  lock('phase complete 4 --phase 3 --phase 4', ['phase', 'complete', '4', '--phase', '3', '--phase', '4'],
+    usage('two different phases given')),
 ]);
 
 suite('#6088 a stray word after run is refused', [

@@ -1420,6 +1420,7 @@ describe('#6088 phaseArg', () => {
       ['AUTH-3', '3'],
       ['CK-01', '--phase', '1'],
       // Padding that custom naming can tell apart: each pair can name two phases.
+      ['3', '003'],
       ['3.1', '--phase', '3.01'],
       ['AUTH-3', 'AUTH-03'],
       ['3-1A', '3-01A'],
@@ -1431,7 +1432,7 @@ describe('#6088 phaseArg', () => {
     }
   });
 
-  // Small ranges and optional zeros, for the ids the two properties below generate.
+  // Small ranges and optional zeros, for the ids the second property below generates.
   const digits = fc.tuple(fc.constantFrom('', '0'), fc.nat(3)).map(([zero, n]) => `${zero}${n}`);
 
   // The expected answer comes from the parts themselves: phase-id pads the leading
