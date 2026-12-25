@@ -28,7 +28,8 @@ const processSeam = require('./helpers/process-seam.cjs');
 const SKIP = skipUnless('bash', 'node');
 // skipUnless, not have(): under CI the real-jq cross-check must run, never skip (#6677).
 const JQ_SKIP = skipUnless('jq');
-const PLAN_PHASE = 'gsd-core/workflows/plan-phase.md';
+// Step 13 lives in a step file that plan-phase.md loads (#7290).
+const PLAN_PHASE = 'gsd-core/workflows/plan-phase/steps/requirements-coverage-gate.md';
 const STUB = path.join(__dirname, 'helpers', 'jq-subset-stub.cjs');
 const LIST_PLANS = '.plans[]';
 const NORMALIZE = '(arrays|.[]),.|strings|splits("[,[:space:]]+")|select(.!="")';
@@ -81,7 +82,8 @@ const failingVerb = (verb, rc, out = '') =>
  * sized for).
  */
 function runPlanReqs(root, { plans, cwd = root, ws = '', crlf = false, gsdRun = REAL_GSD_RUN, extra = [] }) {
-  const lines = span(PLAN_PHASE, 'PLAN_REQS=$(', 'PLAN_REQS=$(')
+  // From the block's own reading of the phase number to the line itself.
+  const lines = span(PLAN_PHASE, "IFS= read -rd '' PHASE_NUMBER", 'PLAN_REQS=$(')
     .map((l) => l.replaceAll('{phase_number}', '1').replaceAll('{project_root}', root));
   const preamble = [
     `cd ${sq(cwd)}`,

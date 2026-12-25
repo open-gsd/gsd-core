@@ -55,7 +55,8 @@ const COMMAND_PATH = path.join(__dirname, '..', 'commands', 'gsd', 'plan-review-
 const WORKFLOW_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'plan-review-convergence.md');
 const CONFIG_DOC_PATH = path.join(__dirname, '..', 'docs', 'CONFIGURATION.md');
 const PLAN_PHASE_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'plan-phase.md');
-const PLANNER_REVIEWS_PATH = path.join(__dirname, '..', 'gsd-core', 'references', 'planner-reviews.md');
+const RECORD_PLANNING_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'plan-phase', 'steps', 'record-planning.md');
+const PLANNER_REVIEWS_PATH =path.join(__dirname, '..', 'gsd-core', 'references', 'planner-reviews.md');
 const PLAN_CHECKER_PATH = path.join(__dirname, '..', 'agents', 'gsd-plan-checker.md');
 const WORKFLOW_REVIEW_PATH = path.join(__dirname, '..', 'gsd-core', 'workflows', 'review.md');
 
@@ -2853,12 +2854,17 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
   });
 
   test('plan-phase step 13b records the live count it reads, not an unassigned or pre-planning variable', (t) => {
-    const lines = splitWorkflowLines(fs.readFileSync(PLAN_PHASE_PATH, 'utf8'));
-    const head = lines.findIndex((line) => line.startsWith('## 13b. Record Planning Completion in STATE.md'));
+    // plan-phase.md § 13b reads this step file, which holds 13b and 13c: take section 13b only.
+    const all = splitWorkflowLines(fs.readFileSync(RECORD_PLANNING_PATH, 'utf8'));
+    const head = all.findIndex((line) => line.startsWith('## 13b. Record Planning Completion in STATE.md'));
     assert.ok(head >= 0, 'step 13b exists');
-    const open = lines.findIndex((line, i) => i > head && line === '```bash');
+    const next = all.findIndex((line, i) => i > head && line.startsWith('## '));
+    const lines = all.slice(head, next === -1 ? all.length : next);
+    const open = lines.indexOf('```bash');
     const close = lines.findIndex((line, i) => i > open && line === '```');
-    const fence = lines.slice(open + 1, close).join('\n');
+    assert.ok(open > 0 && close > open, 'step 13b carries its bash fence');
+    // Without the CLI bootstrap line, which would replace the gsd_run stub below.
+    const fence = lines.slice(open + 1, close).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
     const project = phaseProject(t, [['08-01-PLAN.md', null], ['08-02-PLAN.md', 'superseded'], ['08-03-PLAN.md', null]]);
     // #6257: the fence assigns its own phase number from the runtime placeholder and reads the curated name from the
     // ROADMAP and the live count from find-phase, so nothing is preset here: an unassigned variable would be an error.

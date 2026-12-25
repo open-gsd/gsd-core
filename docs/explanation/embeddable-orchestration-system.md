@@ -52,7 +52,7 @@ have to bind all six — degradation per point is graceful and explicit (see
 vocabulary — a host declares a value from a documented set for each axis (or
 the `undocumented` sentinel), and the engine negotiates the resulting
 capability set. The full value tables live in the
-[reference](../reference/host-integration-interface.md#the-eight-negotiated-axes);
+[reference](../reference/host-integration-interface.md#the-nine-negotiated-axes);
 what matters conceptually is that these axes describe the *shape* of a host,
 not its identity — a terminal CLI and a VS Code extension are simply
 different points in the same eight-dimensional space, not different kinds of

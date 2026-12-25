@@ -3475,3 +3475,260 @@ describe('#7130 a planned phase is not reported as executing', () => {
     assert.match(JSON.parse(run('smart-entry', '--json')).summary, / · planned$/, 'body-only `Ready to execute`');
   });
 });
+
+describe('STATE.md entry readers, in process (#7457)', () => {
+  const {
+    readStateDecisions,
+    readStateBlockers,
+    isStateEntryHeading,
+  } = require('../gsd-core/bin/lib/state-document.cjs');
+  const fcShared = require('./helpers/fast-check-setup.cjs');
+
+  const d = (phase, summary, rationale = '') => ({ phase, summary, rationale });
+  const found = (entries, unreadable = null) => ({ entries, unreadable });
+  // A row is [label, lines, decisions, blockers]; a reader with no expectation given finds nothing.
+  const check = (lines, decisions = found([]), blockers = found([])) => {
+    const body = lines.join('\n');
+    assert.deepStrictEqual(
+      { decisions: readStateDecisions(body), blockers: readStateBlockers(body) },
+      { decisions, blockers },
+    );
+  };
+  const rows = (table) => {
+    for (const [label, lines, decisions, blockers] of table) {
+      test(label, () => check(lines, decisions, blockers));
+    }
+  };
+  const D = (...entries) => found(entries);
+  const B = D;
+  const stray = (heading) => found([], heading);
+  const head = ['| Phase | Decision | Rationale |', '|---|---|---|'];
+  const tableOf = (name) => [...head, `| 1 | ${name} | r |`];
+
+  test('which headings hold entries: level 2 or 3, the whole text, any case', () => {
+    const names = {
+      decisions: ['Decisions', 'decisions made', 'Accumulated Decisions', 'ACCUMULATED CONTEXT DECISIONS'],
+      blockers: ['Blockers', 'blockers/concerns', 'CONCERNS'],
+    };
+    const near = {
+      decisions: ['Old Decisions', 'Decisions log', 'Old Decisions Made', 'Old Accumulated Decisions', 'Accumulated Decisions log', 'Concerns'],
+      blockers: ['Old Blockers', 'Blockers resolved', 'Old Blockers/Concerns', 'Old Concerns', 'Concerns raised', 'Decisions'],
+    };
+    for (const kind of ['decisions', 'blockers']) {
+      for (const text of names[kind]) {
+        assert.deepStrictEqual(
+          [1, 2, 3, 4].map((level) => isStateEntryHeading(kind, { level, text })),
+          [false, true, true, false],
+          `${kind}: ${text}`,
+        );
+      }
+      for (const text of near[kind]) {
+        assert.strictEqual(isStateEntryHeading(kind, { level: 2, text }), false, `${kind}: ${text}`);
+      }
+    }
+  });
+
+  describe('where a section starts and ends', () => {
+    rows([
+      ['Decisions Made is read at level 1, for decisions only', ['# Decisions Made', '- a'], D(d('', 'a'))],
+      ['Decisions Made is read at level 4', ['#### decisions made', '- a'], D(d('', 'a'))],
+      ['a level 1 heading that only contains Decisions Made', ['# Old Decisions Made', '- a', '# Decisions Made later', '- b']],
+      ['a level 2 section takes in a level 4 subheading', ['## Concerns', '#### More', '- a'], undefined, B('a')],
+      ['a level 2 section ends at level 1', ['## Concerns', '- a', '# Next', '- b'], undefined, B('a')],
+      ['a level 4 section ends at level 4', ['#### Decisions Made', '- a', '#### Next', '- b', ...tableOf('t')], D(d('', 'a'))],
+      ['a level 4 section takes in a level 5 subheading', ['#### Decisions Made', '##### Sub', '- a'], D(d('', 'a'))],
+      ['a deeper heading of the other kind ends a section', ['## Blockers', '- a', '#### Decisions Made', '- b'], D(d('', 'b')), B('a')],
+      ['under a decisions subheading of Blockers, later subheadings are decisions', ['## Blockers', '### Decisions', '#### Sub', '- a'], D(d('', 'a'))],
+      ['a level 3 heading ends that decisions subheading', ['## Blockers', '### Decisions', '### More', '- a'], undefined, B('a')],
+      [
+        'a Decisions Made heading ends a Blockers subheading of its own section',
+        ['## Decisions Made', '### Blockers', '#### Decisions Made', '#### Later', ...tableOf('t')],
+        D(d('1', 't', 'r')),
+      ],
+      ['only the Blockers heading itself takes subheadings in', ['## Old Blockers', '### Sub', '- a', '## Blockers resolved', '### Sub', '- b']],
+      ['only the Decisions Made heading itself takes subheadings in', ['## Old Decisions Made', '### Sub', ...tableOf('a'), '## Decisions Made log', '### Sub', ...tableOf('b')]],
+      ['a heading ends the Blockers section and its subheadings', ['## Blockers', '### Sub', '- a', '## Other', '- b', '### Sub', '- c'], undefined, B('a')],
+    ]);
+  });
+
+  describe('tables', () => {
+    rows([
+      ['two tables of one section', ['## Decisions', ...tableOf('a'), '', ...tableOf('b')], D(d('1', 'a', 'r'), d('1', 'b', 'r'))],
+      ['a bullet, then a table', ['## Decisions', '- a', ...tableOf('t')], D(d('', 'a'), d('1', 't', 'r'))],
+      ['a table ends the bullet above it', ['## Decisions', '- a', ...tableOf('t'), '  more'], D(d('', 'a'), d('1', 't', 'r'))],
+      ['a heading ends a table', ['## Decisions', ...tableOf('a'), '## Concerns', '- b'], D(d('1', 'a', 'r')), B('b')],
+      ['the first three filled cells of a row', ['## Decisions', '| A | B | C | D |', '|---|---|---|---|', '| 1 |  | b | c |', '| 2 | d | e | f |'], D(d('1', 'b', 'c'), d('2', 'd', 'e'))],
+      ['a row with two filled cells', ['## Decisions', ...head, '| 1 | a |'], stray('Decisions')],
+      ['a dash beside text is a row', ['## Decisions', ...head, '| - | a | — |'], D(d('-', 'a', '—'))],
+      ['a table of placeholders', ['## Decisions', ...head, '| - | — | None |'], undefined, undefined],
+      ['a blank line after a table of placeholders', ['## Decisions', ...head, '| - | - | - |', '']],
+      ['a lone pipe line',['## Concerns', '| a |'], undefined, stray('Concerns')],
+      ['a table under Blockers', ['## Blockers', ...tableOf('a')], undefined, stray('Blockers')],
+      [
+        'a table below a Blockers subheading',
+        ['## Blockers', ...head, '| - | - | - |', '#### Sub', ...tableOf('a')],
+        undefined,
+        stray('Blockers'),
+      ],
+      [
+        'Decisions Made: its own table, not the one under a subheading',
+        ['## Decisions Made', ...tableOf('a'), '### Sub', ...tableOf('b')],
+        D(d('1', 'a', 'r')),
+      ],
+      [
+        'Decisions Made: with no table of its own, the first under a subheading, whole',
+        ['## Decisions Made', '### One', ...tableOf('a'), '| 2 | b | r |', '', ...tableOf('c'), '### Two', ...tableOf('e')],
+        D(d('1', 'a', 'r'), d('2', 'b', 'r')),
+      ],
+      [
+        'each Decisions Made section has its own first table',
+        ['## Decisions Made', ...tableOf('a'), '## Decisions Made', '### Sub', ...tableOf('b')],
+        D(d('1', 'a', 'r'), d('1', 'b', 'r')),
+      ],
+      [
+        'Decisions Made: the first table of a section wins, a later one below a deeper subheading is skipped',
+        ['## Decisions Made', ...tableOf('a'), '#### Sub', ...tableOf('b')],
+        D(d('1', 'a', 'r')),
+      ],
+      [
+        'a Decisions heading under Decisions Made is a section of its own',
+        ['## Decisions Made', ...tableOf('a'), '### Decisions', ...tableOf('b')],
+        D(d('1', 'a', 'r'), d('1', 'b', 'r')),
+      ],
+      [
+        'a table that is skipped still ends the bullet above it',
+        ['## Decisions Made', ...tableOf('a'), '#### Sub', '- x', ...tableOf('b'), '  more'],
+        D(d('1', 'a', 'r'), d('', 'x')),
+      ],
+      ['two tables right in a Decisions Made section', ['## Decisions Made', ...tableOf('a'), '', ...tableOf('b')], D(d('1', 'a', 'r'), d('1', 'b', 'r'))],
+      ['a row with an empty cell has two filled ones', ['## Decisions', ...head, '| 1 |  | a |'], stray('Decisions')],
+      ['a line that only ends with a pipe is no table', ['## Concerns', '- run a |'], undefined, B('run a |')],
+      ['a table under a Blockers subheading is not reported', ['## Blockers', '### Sub', ...tableOf('a')]],
+      ['a bullet under a subheading of Decisions Made is no decision', ['## Decisions Made', '### Sub', '- x']],
+      ['a Blockers subheading of Decisions Made holds no decisions', ['## Decisions Made', '### Blockers', ...tableOf('a')], undefined, stray('Blockers')],
+      ['a level 3 Blockers heading takes no subheadings in', ['### Blockers', '#### Decisions Made', '#### Sub', '- a']],
+    ]);
+  });
+
+  describe('labels and the rationale dash', () => {
+    const one = (label, text, entry) => [label, ['## Decisions', `- ${text}`], D(entry)];
+    rows([
+      one('any case, spaces around the number and before the colon', '[phase  7 ] :  a  —  b', d('7', 'a', 'b')),
+      one('a label after other text', 'see [Phase 1]: a', d('', 'see [Phase 1]: a')),
+      one('a longer word than Phase', '[Phases]: a', d('', '[Phases]: a')),
+      one('a label without a colon', '[Phase 1] a', d('', '[Phase 1] a')),
+      one('a label that never closes', '[Phase 1:', d('', '[Phase 1:')),
+      one('a dash without space before it', 'a— b', d('', 'a— b')),
+      one('a dash without space after it', 'a —b', d('', 'a —b')),
+      one('a dash at the end', 'a —', d('', 'a —')),
+      one('a dash with only spaces after it', 'a —   ', d('', 'a —')),
+      one('a dash right after the label', '[Phase 1]: — why', d('1', '— why')),
+      one('a colon first', ': a', d('', ': a')),
+      one('a colon after a first word', 'db: locked', d('', 'db: locked')),
+    ]);
+  });
+
+  describe('which lines belong to an entry', () => {
+    const block = (label, lines, ...entries) => [label, ['## Blockers', ...lines], undefined, B(...entries)];
+    rows([
+      block('indented and unindented lines, joined by one space', ['- a   ', '  b  ', 'c'], 'a b c'),
+      block('an indented line after a blank line, and what follows it', ['- a', '', '  b', 'c'], 'a b c'),
+      block('an unindented line with spaces after a blank line', ['- a', '', 'b c d'], 'a'),
+      block('a deeper bullet joins its parent', ['- a', '  - b'], 'a b'),
+      block('a bullet at the same or a smaller indent does not', ['  - a', '  - b', '- c'], 'a', 'b', 'c'),
+      block('text on the line after an empty mark', ['-', '  a'], 'a'),
+      block('a mark without a space is no bullet', ['- a', '-b'], 'a -b'),
+      block('a dash inside a line is no bullet', ['- a', 'b - c'], 'a b - c'),
+      block('a placeholder bullet with trailing space', ['- a', '- None  ', 'b'], 'a'),
+      block('a placeholder wording that went on is an entry', ['- None', '  but', 'see #1'], 'None but see #1'),
+      ['a placeholder bullet, a blank line, an indented line', ['## Blockers', '- None', '', '  b'], undefined, stray('Blockers')],
+      ['the first unreadable section is named', ['## Concerns', 'a', '## Blockers', 'b'], undefined, stray('Concerns')],
+      block('breaks of each mark end the entry', ['- a', '- - -', '  x', '- b', '***', '- c', '_  _  _', '- e', '----'], 'a', 'b', 'c', 'e'),
+      block('lines that are no break', ['- a', '--', '-*-', 'x ---', '--- x'], 'a -- -*- x --- --- x'),
+      block('a numbered item that starts at 1', ['- a', '  001. x', '- b', '1)'], 'a', 'b'),
+      block('lines that are no numbered item', ['- a', '11. x', 'see 1. y', '1.z'], 'a 11. x see 1. y 1.z'),
+    ]);
+  });
+
+  describe('placeholders', () => {
+    const shipped = [
+      'Decisions are logged in PROJECT.md Key Decisions table.',
+      'Recent decisions affecting current work:',
+      '[Phase X]: [Decision summary]',
+      '[Phase Y]: [Decision summary]',
+      '[Issues that affect future work]',
+      'Migrated from GSD-2. Review PROJECT.md for key decisions.',
+    ];
+    const nothing = [
+      'none', 'None yet', 'none active', 'N/A', 'nothing', 'no blockers', 'no blockers yet', 'no decisions', 'no decisions yet',
+      '(none)', '_none_', '*none*', ')none(', '**None**.',
+    ];
+    for (const text of [...shipped, ...nothing, '<!-- a -->', '<!-->']) {
+      test(`"${text}" as a line and as a bullet`, () => {
+        check(['## Decisions', text, '', `- ${text}`, '## Blockers', text, '', `- ${text}`]);
+      });
+    }
+    for (const text of ['.none', 'none!', 'see -->', '<!-- a --> b <!-- c -->', '<!-- a', 'x [Phase X]: [Decision summary]']) {
+      test(`"${text}" is an entry`, () => {
+        check(['## Blockers', `- ${text}`], undefined, B(text));
+      });
+    }
+  });
+
+  describe('comments', () => {
+    const block = (label, lines, ...entries) => [label, ['## Blockers', ...lines], undefined, B(...entries)];
+    rows([
+      block('a second comment after an entry', ['<!-- x -->', '- a', '  <!--', '- hidden', '-->', '- b'], 'a', 'b'),
+      block('after a comment, later comments are still found', ['<!--', '-->', '- a', '<!--', '- hidden', '-->'], 'a'),
+      block('a one-line comment takes its whole line', ['- a', '<!-- x --> tail'], 'a'),
+      block('the mark inside a line opens nothing', ['- a <!--', '- b', '-->'], 'a <!--', 'b'),
+      block('a heading on the closing line', ['<!--', '- a', '## Other -->'], 'a'),
+      block('an opening mark before a heading, its closing mark after', ['- a', '<!--', '- b', '## Other', '-->'], 'a', 'b'),
+      block('a comment after a line that holds a closing mark', ['- see -->', '<!--', '- hidden', '-->', '- b'], 'see -->', 'b'),
+      block('a comment right under the heading', ['<!--', '- hidden', '-->', '- a'], 'a'),
+      block('an opening mark that never closes is text', ['- a', '<!-- open'], 'a <!-- open'),
+      block('a bare opening mark that never closes is text', ['- a', '<!--', 'b'], 'a <!-- b'),
+      block('an empty nested mark adds nothing', ['- a', '  -'], 'a'),
+    ]);
+  });
+
+  test('property: entries come back in order, whatever prose and fences stand around and between them, LF or CRLF', () => {
+    const word = fcShared.stringMatching(/^[a-z]{1,8}$/).map((w) => `w${w}`);
+    const words = fcShared.array(word, { minLength: 1, maxLength: 4 }).map((w) => w.join(' '));
+    const decision = fcShared.record({
+      // An empty phase is a decision written without a label.
+      phase: fcShared.option(fcShared.stringMatching(/^[1-9][0-9]?$/), { nil: '' }),
+      summary: words,
+      rationale: fcShared.option(words, { nil: '' }),
+    }).map((x) => ({ ...x }));
+    const noise = fcShared.constantFrom('', 'Some prose.', '```\n- fenced\n```', '~~~\n## Blockers\n- fenced\n~~~', '<!--\n- hidden\n-->');
+    const around = fcShared.array(noise, { maxLength: 4 });
+    // What stands before each entry but the first: unindented, after a blank line, so never part of an entry.
+    const between = fcShared.array(noise, { minLength: 5, maxLength: 5 });
+    const apart = (entryLines, gaps) => entryLines.flatMap((line, i) => (i === 0 ? [line] : ['', gaps[i], '', line]));
+    fcShared.assert(
+      fcShared.property(
+        fcShared.array(decision, { maxLength: 5 }),
+        fcShared.array(words, { maxLength: 5 }),
+        around,
+        around,
+        between,
+        (decisions, blockers, before, after, gaps) => {
+          const body = [
+            '## Notes', '- not an entry', ...before,
+            '## Decisions', '',
+            ...apart(decisions.map((x) => `- ${x.phase && `[Phase ${x.phase}]: `}${x.summary}${x.rationale && ` — ${x.rationale}`}`), gaps),
+            '## Blockers', '',
+            ...apart(blockers.map((x) => `- ${x}`), gaps),
+            '', '## Later', ...after, '- not an entry',
+          ].join('\n');
+          for (const text of [body, body.replace(/\n/g, '\r\n')]) {
+            assert.deepStrictEqual(readStateDecisions(text), found(decisions));
+            assert.deepStrictEqual(readStateBlockers(text), found(blockers));
+          }
+        },
+      ),
+      { numRuns: 50 },
+    );
+  });
+});
