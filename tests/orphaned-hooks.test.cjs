@@ -422,7 +422,8 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
 
     reinstall(root);
 
-    assert.strictEqual(countOf(readJson(localPath(root)), audit), 1);
+    assert.strictEqual(countOf(readJson(sharedPath(root)), audit), 1);
+    assert.strictEqual(countOf(readJson(localPath(root)), audit), 0);
   });
 
   test('#338 move: a local command that only names a GSD hook file does not replace the shared guard', (t) => {
