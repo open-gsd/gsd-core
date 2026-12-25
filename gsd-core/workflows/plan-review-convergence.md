@@ -489,7 +489,8 @@ Display:
 If `ON_ESCALATION` is `exit` (#4617), also end the response with the final line below, so an
 unattended caller reads one status line for every outcome that reaches the end of the loop (a
 disabled gate, a missing or malformed CYCLE_SUMMARY, an unreadable REVIEWS.md, or a
-`PLANNING STOPPED` stop or a stopped execute-phase run at step 4 or 5d ends earlier and emits none):
+`PLANNING STOPPED` stop at step 4 or 5d ends earlier and emits none; a stopped
+execute-phase run there does too):
 
 ```text
 CONVERGENCE_STATUS: converged cycles={cycle} current_high=0 current_actionable=0 open_conflicts=0

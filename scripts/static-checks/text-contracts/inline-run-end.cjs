@@ -32,7 +32,7 @@ const CALLERS = [
   [`${WORKFLOWS}/plan-review-convergence.md`, `**If it reports ${STOPPED_ENDS}**`],
   [`${WORKFLOWS}/plan-review-convergence.md`, 'display that report and exit this workflow; no review or replan'],
   [`${WORKFLOWS}/plan-review-convergence.md`, 'display that report and exit this workflow; never go back to step 5a'],
-  [`${WORKFLOWS}/plan-review-convergence.md`, 'or a stopped execute-phase run at step 4 or 5d ends earlier'],
+  [`${WORKFLOWS}/plan-review-convergence.md`, 'execute-phase run there does too'],
   [`${WORKFLOWS}/plan-review-convergence.md`, 'A plan-phase chain that reports a stopped execute-phase run (step 4 or 5d) ends this run'],
   [`${WORKFLOWS}/autonomous/steps/gap-closure.md`, 'If its report is headed `Execution Stopped`'],
   [`${WORKFLOWS}/discuss-phase/modes/chain.md`, STOPPED_BRANCH],

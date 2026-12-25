@@ -105,7 +105,7 @@ describe('inline-run-end contract (#7387)', () => {
     [CONVERGENCE, `**If it reports ${STOPPED_ENDS}**`],
     [CONVERGENCE, 'display that report and exit this workflow; no review or replan'],
     [CONVERGENCE, 'display that report and exit this workflow; never go back to step 5a'],
-    [CONVERGENCE, 'or a stopped execute-phase run at step 4 or 5d ends earlier'],
+    [CONVERGENCE, 'execute-phase run there does too'],
     [CONVERGENCE, 'A plan-phase chain that reports a stopped execute-phase run (step 4 or 5d) ends this run'],
     [GAP_CLOSURE, 'If its report is headed `Execution Stopped`'],
     [CHAIN, STOPPED_BRANCH],
