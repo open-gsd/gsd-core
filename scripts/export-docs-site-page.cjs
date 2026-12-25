@@ -576,6 +576,19 @@ function siteForms(written) {
   return { bare: bare.join('\n'), tagged: tagged.join('\n'), refused };
 }
 
+/**
+ * Whether the site's tools rewrite `line` as a heading with an id. They do so before
+ * they parse, in code as well. In a fenced block that is harmless, unless the
+ * heading's text, on a line of its own, closes the fence (#7503).
+ */
+function rewrittenAsHeading(line, fenced) {
+  const marks = /^\s*#{1,6}\s+/.exec(line);
+  const text = line.trimEnd();
+  if (!marks || !text.endsWith('}')) return false;
+  const id = text.slice(text.lastIndexOf('}', text.length - 2) + 1);
+  return /\{\s*#[^}]/.test(id) && (!fenced || /^(?:```|~~~)/.test(text.slice(marks[0].length)));
+}
+
 /** Why the site would not show `body` as plain content, or null. */
 function unsafeContent(body, comment) {
   let tree;
@@ -588,7 +601,9 @@ function unsafeContent(body, comment) {
   const refuse = (node, what) => {
     found ??= { line: node.position?.start.line, target: what };
   };
+  const fenced = new Set();
   walk(tree, (node) => {
+    if (node.type === 'code') for (let line = node.position.start.line; line <= node.position.end.line; line++) fenced.add(line);
     if (node.type === 'mdxjsEsm') refuse(node, 'import or export');
     else if (node.type === 'mdxFlowExpression' || node.type === 'mdxTextExpression') {
       if (node.value !== comment) refuse(node, 'expression');
@@ -602,7 +617,9 @@ function unsafeContent(body, comment) {
       }
     } else if (typeof node.url === 'string' && unsafeScheme(node.url)) refuse(node, 'address scheme');
   });
-  return found;
+  if (found) return found;
+  const line = body.split('\n').findIndex((text, i) => rewrittenAsHeading(text, fenced.has(i + 1))) + 1;
+  return line ? { line, target: 'line the site would rewrite as a heading' } : null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -688,6 +705,10 @@ function convertPage(input, { docPath, resolveLink = (link) => link.target, desc
   const head = [`title: ${JSON.stringify(page.title ?? '')}`];
   if (description) head.push(`description: ${JSON.stringify(description)}`);
   const content = `---\n${head.join('\n')}\n---\n\n${marker}\n${body ? `\n${body}\n` : ''}`;
+  // `readable` sees the source; a character reference becomes the character only here (#7503).
+  if (prove && /[\r\u2028\u2029]/.test(content) && !page.violations.some((v) => v.reason === REASON.LINE_SEPARATOR)) {
+    page.violations.push({ reason: REASON.LINE_SEPARATOR, target: 'a character reference such as &#x2028;' });
+  }
   // The site rewrites a page that holds this tag in a second way, which the proof above does not cover.
   if (prove && MDX_TAG.test(content)) {
     const before = source.slice(0, Math.max(0, source.search(MDX_TAG)));
