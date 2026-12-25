@@ -15,7 +15,9 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { cleanup } = require('./helpers.cjs');
+const { homePair } = require('./helpers/isolated-env.cjs');
 const { copyRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
 const hooksSurface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 
@@ -579,7 +581,10 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
         reinstall(root);
 
         const after = readJson(localPath(root));
-        assert.strictEqual(scriptCount(after, 'gsd-context-monitor.js'), expected, `after install ${round}`);
+        // PostToolUse only: the monitor is also registered, by design, under three other events.
+        const monitors = groupsOf(after, 'PostToolUse').flatMap((g) => g.hooks)
+          .filter((h) => h.command.includes('gsd-context-monitor.js'));
+        assert.strictEqual(monitors.length, expected, `after install ${round}`);
       }
     });
   }
@@ -811,6 +816,127 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
       assert.deepStrictEqual(readJson(localPath(root)), once);
     });
   }
+
+  // Which present call counts as the working guard. `text` is what this install writes:
+  // `<runner chain> "$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-secret-read-guard.js`. A row that counts stands alone;
+  // another call gets the installed hook beside it; a command that is no call at all gets nothing (the script is only
+  // "named"). `stored` is the command in the file after an install, when the rewriter converges it.
+  const PROJECT = '"$CLAUDE_PROJECT_DIR"';
+  const HOOKS = '.claude/hooks';
+  const GUARD = 'gsd-secret-read-guard.js';
+  const script = `${PROJECT}/${HOOKS}/${GUARD}`;
+  const resolver = (dir) => `bash "${dir}/${HOOKS}/gsd-node-runner.sh" "/usr/bin/node" ${script}`;
+  const runnerOf = (text) => text.slice(0, -script.length);
+  const WORKING = 'counts';
+  const BESIDE = 'a call that does not count';
+  const NO_CALL = 'no call';
+  const CALL_TABLE = [
+    { name: 'the installed command', hook: (text) => command(text), verdict: WORKING },
+    { name: 'the chain with another baked node', hook: (text) => command(text.replace(/(for n in ")[^"]*/, '$1/old/node')), verdict: WORKING },
+    { name: 'bare node', hook: () => command(`node ${script}`), verdict: WORKING, stored: (text) => text },
+    { name: 'an absolute node', hook: () => command(`/usr/local/bin/node ${script}`), verdict: WORKING, stored: (text) => text },
+    { name: 'the resolver beside the script', hook: () => command(resolver('$CLAUDE_PROJECT_DIR')), verdict: WORKING },
+    {
+      name: 'an unquoted `${NAME}/`',
+      hook: () => command(`node \${CLAUDE_PROJECT_DIR}/${HOOKS}/${GUARD}`),
+      verdict: WORKING,
+      stored: (text) => `${runnerOf(text)}\${CLAUDE_PROJECT_DIR}/${HOOKS}/${GUARD}`,
+    },
+    { name: 'the resolver of another directory', hook: () => command(resolver('/old')), verdict: BESIDE },
+    { name: 'bash running the .js', hook: () => command(`bash ${script}`), verdict: BESIDE },
+    {
+      name: 'a variable in single quotes',
+      hook: () => command(`node '$CLAUDE_PROJECT_DIR/${HOOKS}/${GUARD}'`),
+      verdict: BESIDE,
+      stored: (text) => `${runnerOf(text)}'$CLAUDE_PROJECT_DIR/${HOOKS}/${GUARD}'`,
+    },
+    {
+      name: 'args under a runner that is gone',
+      hook: (text, root) => ({ ...command('/gone/node'), args: [path.join(root, HOOKS, GUARD)] }),
+      verdict: BESIDE,
+    },
+    { name: '`$IFS` in the first word', hook: () => command(`cat$IFS./${HOOKS}/${GUARD}`), verdict: NO_CALL },
+    { name: 'brace expansion', hook: () => command(`{cat,./${HOOKS}/${GUARD}}`), verdict: NO_CALL },
+    { name: 'a variable inside the path', hook: () => command(`node ./$X/${HOOKS}/${GUARD}`), verdict: NO_CALL },
+    { name: 'a newline after the runner', hook: () => command(`node\n${script}`), verdict: NO_CALL },
+  ];
+
+  for (const { name, hook, verdict, stored } of CALL_TABLE) {
+    // The commands are POSIX shell; Windows writes PowerShell and has its own cases above.
+    test(`which call guards: ${name} (${verdict})`, { skip: process.platform === 'win32' }, (t) => {
+      const root = installedTree(t);
+      const { groups, installed, full, text } = secretGuard(root);
+      const present = hook(text, fs.realpathSync(root));
+      writeJson(localPath(root), { hooks: { PreToolUse: [{ matcher: full, hooks: [present] }] } });
+      const kept = { matcher: full, hooks: [stored ? { ...present, command: stored(text) } : present] };
+      const expected = verdict === BESIDE ? [kept, installed] : [kept];
+
+      reinstall(root);
+      assert.deepStrictEqual(groups(), expected, 'after one install');
+      reinstall(root);
+      reinstall(root);
+      assert.deepStrictEqual(groups(), expected, 'after three installs');
+    });
+  }
+
+  /** Register into a new config directory, as a global install does, `runs` times over the same settings. */
+  function registerGlobal(targetDir, settings, hookOpts) {
+    fs.mkdirSync(path.join(targetDir, 'hooks'), { recursive: true });
+    for (const file of [...HOOKS_TO_COPY, 'gsd-node-runner.sh']) fs.writeFileSync(path.join(targetDir, 'hooks', file), '');
+    hooksSurface.applySettingsJsonHooks(settings, {
+      runtime: 'claude',
+      isGlobal: true,
+      targetDir,
+      postToolEvent: 'PostToolUse',
+      hookEvents: 'claude',
+      extendedHookEvents: [],
+      hooksSurface: 'settings-json',
+      hookOpts: { runtime: 'claude', execPath: '/n/node', existsSync: () => true, env: {}, ...hookOpts },
+      localCmd: () => null,
+      localShellCmd: () => null,
+    });
+  }
+
+  const commandsNaming = (settings, file) => allCommands(settings).filter((c) => c.includes(file));
+
+  test('a home directory with an apostrophe: the portable spelling is the same guard', { skip: process.platform === 'win32' }, (t) => {
+    const home = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7329-')), "O'Brien");
+    const saved = Object.keys(homePair(home)).map((key) => [key, process.env[key]]);
+    Object.assign(process.env, homePair(home));
+    t.after(() => {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      cleanup(path.dirname(home));
+    });
+    const targetDir = path.join(home, '.claude');
+    const settings = {};
+    registerGlobal(targetDir, settings, { platform: 'linux', portableHooks: false });
+
+    for (const round of [1, 2, 3]) {
+      registerGlobal(targetDir, settings, { platform: 'linux', portableHooks: true });
+      for (const file of [GUARD, 'gsd-workflow-guard.js', 'gsd-validate-commit.sh']) {
+        assert.strictEqual(commandsNaming(settings, file).length, 1, `${file} after install ${round}`);
+      }
+    }
+  });
+
+  test('a Windows `.sh` upgrade leaves one commit hook, not two identical ones', { skip: process.platform === 'win32' }, (t) => {
+    const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7329-'));
+    t.after(() => cleanup(targetDir));
+    const settings = {};
+    registerGlobal(targetDir, settings, { platform: 'win32' });
+    const [installed] = settings.hooks.PreToolUse.filter((g) => g.hooks[0].command.includes('gsd-validate-commit.sh'));
+    const older = { ...installed.hooks[0], command: `bash ${installed.hooks[0].command}` };
+    settings.hooks.PreToolUse = [{ matcher: 'Bash', hooks: [older] }, structuredClone(installed)];
+
+    for (const round of [1, 2, 3]) {
+      registerGlobal(targetDir, settings, { platform: 'win32' });
+      const own = settings.hooks.PreToolUse.filter((g) => g.hooks.some((h) => h.command.includes('gsd-validate-commit.sh')));
+      assert.deepStrictEqual(own, [installed], `after install ${round}`);
+    }
+  });
 
   test('#338 move: a group of GSD commands only leaves settings.json', (t) => {
     const root = installedTree(t);

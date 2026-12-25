@@ -21,7 +21,7 @@ const {
   gsdHookCallFile, buildNodeRunnerChainToken, buildPowerShellHookCommand,
 } = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 const {
-  validateHookFields, mergeSharedGsdHooks, pruneManagedSettingsHooks, cleanupOrphanedHooks,
+  validateHookFields, mergeSharedGsdHooks, pruneManagedSettingsHooks, isSharedGsdHook, cleanupOrphanedHooks,
 } = require('../bin/install.js');
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -478,7 +478,8 @@ describe('#338 move: every hook that leaves settings.json is in settings.local.j
       cleanupOrphanedHooks(shared, { shared: true });
       const cleaned = structuredClone(shared.hooks || {});
       mergeSharedGsdHooks(shared.hooks || {}, local.hooks);
-      pruneManagedSettingsHooks(shared);
+      // The predicate the move prunes with; the default is uninstall's, which also takes commands that only name a script.
+      pruneManagedSettingsHooks(shared, isSharedGsdHook);
       const once = structuredClone(local);
       mergeSharedGsdHooks(cleaned, local.hooks);
 
