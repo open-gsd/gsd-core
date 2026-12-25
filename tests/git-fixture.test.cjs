@@ -143,7 +143,7 @@ describe('git-fixture: E — gitOrThrow', () => {
     // command can finish first, spawnSync then reports a clean EXITED with
     // no error, and gitOrThrow correctly does not throw — see #3148). This
     // drives `gitOrThrow` with a synthetic TIMED_OUT result from the
-    // `runGit` spy installed at module scope (line 30), so it exercises the
+    // `runGit` spy installed at module scope, so it exercises the
     // exact propagation behavior with zero timing dependence. Deterministic
     // coverage of `throwIfFailed`'s TIMED_OUT branch itself already lives in
     // the `throwIfFailed` describe block below (the `for (const outcome of
