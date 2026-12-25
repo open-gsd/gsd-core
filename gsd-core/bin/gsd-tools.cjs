@@ -835,7 +835,6 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       );
       return;
     }
-    parseNamedArgsOrExit(args, specFor('git.base-branch'), error);
     cmdGitBaseBranch(ctx, args.slice(2));
   }
 

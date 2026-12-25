@@ -147,9 +147,9 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     capabilityState.cmdCapabilityState(ctx, resolvedConfigDir, raw, { runtime: stateRuntime });
   } else if (capSubcommand === 'set') {
     // capability set <id> [--on|--off|--enable|--disable] [--gate <key>=<bool>]... [--config-dir <dir>] [--runtime <r>] [--scope <s>]
-    const flags = capFlags('capability.set');
-    const capId = args[2];
-    if (!capId || capId.startsWith('--')) {
+    const { flags, words } = readVerbArgs(args, 'capability.set', error);
+    const capId = words[0];
+    if (!capId) {
       error('Missing capability id for: capability set <id>', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     const resolvedSetConfigDir = flags['config-dir'] ? path.resolve(flags['config-dir']) : null;
@@ -193,9 +193,9 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     );
   } else if (capSubcommand === 'install') {
     // capability install <spec> [--integrity sha512-…] [--scope global|project] [--yes] [--shared-file <rel>]…
-    const flags = capFlags('capability.install');
-    const spec = args[2];
-    if (!spec || spec.startsWith('--')) {
+    const { flags, words } = readVerbArgs(args, 'capability.install', error);
+    const spec = words[0];
+    if (!spec) {
       error('Missing <spec> for: capability install <spec>', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     const { scope, runtimeDir } = capResolveScope(flags.scope);
@@ -267,7 +267,8 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     if (!all && !id) {
       error('capability update requires <id> or --all', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
-    if (all && id) {
+    // An empty word (`"$UNSET"`) beside --all is a word all the same.
+    if (all && words.length > 0) {
       error('capability update: pass either <id> or --all, not both', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     const { scope, runtimeDir } = capResolveScope(flags.scope);
@@ -372,9 +373,9 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     }
   } else if (capSubcommand === 'remove') {
     // capability remove <id> [--purge-data] [--scope global|project]
-    const flags = capFlags('capability.remove');
-    const id = args[2];
-    if (!id || id.startsWith('--')) {
+    const { flags, words } = readVerbArgs(args, 'capability.remove', error);
+    const id = words[0];
+    if (!id) {
       error('Missing <id> for: capability remove <id>', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     const { scope, runtimeDir } = capResolveScope(flags.scope);
@@ -424,7 +425,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         consentRevokeWarning: res.consentRevokeWarning || undefined,
       }, raw);
     } else if (res.status === 'not_installed') {
-      error(`capability "${printableArg(id)}" is not installed in ${scope} scope`,ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error(`capability "${printableArg(id)}" is not installed in ${scope} scope`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     } else {
       error(`capability remove blocked: ${(res.blockReasons || ['unknown reason']).join('; ')}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
     }
@@ -557,9 +558,9 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     output(rows, raw || flags.json);
   } else if (capSubcommand === 'disable' || capSubcommand === 'enable') {
     // capability disable|enable <id> — toggles activation state (same mechanism as: capability set <id> --off|--on).
-    const flags = capFlags(`capability.${capSubcommand}`);
-    const id = args[2];
-    if (!id || id.startsWith('--')) {
+    const { flags, words } = readVerbArgs(args, `capability.${capSubcommand}`, error);
+    const id = words[0];
+    if (!id) {
       error(`Missing <id> for: capability ${capSubcommand} <id>`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     const dCfg = flags['config-dir'];
@@ -633,9 +634,10 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       });
       output(rows, raw || flags.json);
     } else if (trustSub === 'revoke') {
-      const flags = capFlags('capability.trust.revoke');
-      const id = args[3];
-      if (!id || id.startsWith('--')) {
+      // From 3: the words start after `capability trust revoke`.
+      const { flags, words } = readVerbArgs(args, 'capability.trust.revoke', error, 3);
+      const id = words[0];
+      if (!id) {
         error('Missing <id> for: capability trust revoke <id>', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       }
       // --project pins the project root whose consent is revoked; defaults to realpath(cwd).
@@ -659,13 +661,13 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       output({ status: 'revoked', id, projectRoot, scope: 'project' }, raw);
     } else {
       error(
-        `Unknown capability trust subcommand: ${printableArg(String(trustSub))}.Available: list, revoke`,
+        `Unknown capability trust subcommand: ${printableArg(String(trustSub))}. Available: list, revoke`,
         ERROR_REASON ? ERROR_REASON.SDK_UNKNOWN_COMMAND : undefined,
       );
     }
   } else {
     error(
-      `Unknown capability subcommand: ${printableArg(String(capSubcommand))}.Available: install, update, remove, list, outdated, trust, disable, enable, state, set`,
+      `Unknown capability subcommand: ${printableArg(String(capSubcommand))}. Available: install, update, remove, list, outdated, trust, disable, enable, state, set`,
       ERROR_REASON ? ERROR_REASON.SDK_UNKNOWN_COMMAND : undefined,
     );
   }

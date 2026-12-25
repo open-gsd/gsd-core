@@ -143,12 +143,12 @@ function routeResolveContent(
   // checked below, so realpath resolution is neither available nor required.
   const contained = tryWithinRootLexical(plan, projectRoot);
   if (contained === null) {
-    error(`Plan file is outside project scope: ${plan}`, ERROR_REASON.USAGE);
+    error(`Plan file is outside project scope: ${printableArg(plan)}`, ERROR_REASON.USAGE);
     return;
   }
   const resolvedPlanPath = contained;
   if (!fs.existsSync(resolvedPlanPath)) {
-    error(`Plan file not found: ${plan}`, ERROR_REASON.USAGE);
+    error(`Plan file not found: ${printableArg(plan)}`, ERROR_REASON.USAGE);
     return;
   }
 
@@ -156,7 +156,7 @@ function routeResolveContent(
   const parsedPlan = parsePlanDocument(planContent, resolvedPlanPath) as { tasks?: PlanTaskLike[] };
   const task = (parsedPlan.tasks ?? []).find((t) => t.trackerId === taskId);
   if (!task) {
-    error(`No task with tracker-id '${taskId}' found in plan: ${plan}`, ERROR_REASON.USAGE);
+    error(`No task with tracker-id '${printableArg(taskId)}' found in plan: ${printableArg(plan)}`, ERROR_REASON.USAGE);
     return;
   }
 

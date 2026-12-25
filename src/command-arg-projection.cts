@@ -15,7 +15,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { ERROR_REASON, formatDiagnosticToken } = io;
+const { ERROR_REASON, formatDiagnosticToken, printableArg } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6088: phase-id.cjs is an export= CommonJS module
 import phaseId = require('./phase-id.cjs');
 const { isCustomPhaseId, normalizePhaseName } = phaseId;
@@ -700,7 +700,7 @@ function unknownFlag(tok: string, sets: FlagSets, spec: NamedArgSpec): NamedArgs
   const template = spec.unknownFlagMessage;
   const reason =
     template !== undefined
-      ? template.split('{flag}').join(formatDiagnosticToken(tok).slice(1, -1))
+      ? template.split('{flag}').join(printableArg(tok))
       : sets.accepted.length > 0
       ? `unknown flag ${formatDiagnosticToken(tok)}; accepted: ${sets.accepted.join(', ')}`
       : `unknown flag ${formatDiagnosticToken(tok)}; this command accepts no flags`;

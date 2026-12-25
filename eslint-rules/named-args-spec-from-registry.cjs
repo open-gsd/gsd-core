@@ -140,14 +140,28 @@ const rule = {
       if (!node) return null;
       if (node.type === 'MemberExpression' && !node.computed && node.object.type === 'Identifier') {
         let init = constInit(sourceCode.getScope(node), node.object);
-        // Object.freeze({ ... })
-        if (init?.type === 'CallExpression' && calleeName(init.callee) === 'freeze') init = init.arguments[0];
+        init = unwrap(init);
         if (init?.type !== 'ObjectExpression') return null;
         const property = init.properties.find((p) => p.type === 'Property' && !p.computed
           && (p.key.name ?? p.key.value) === node.property.name);
-        return literalString(property?.value);
+        return literalString(unwrap(property?.value));
       }
-      return literalString(constInit(sourceCode.getScope(node), node));
+      return literalString(unwrap(constInit(sourceCode.getScope(node), node))) ?? destructuredString(node);
+    }
+
+    /** `x as const` and `Object.freeze(x)` as `x`. */
+    function unwrap(node) {
+      if (node?.type === 'TSAsExpression') return unwrap(node.expression);
+      return node?.type === 'CallExpression' && calleeName(node.callee) === 'freeze' ? unwrap(node.arguments[0]) : node;
+    }
+
+    /** `const [a, b] = LIST`, with LIST a `const` array: the string at the name's place. */
+    function destructuredString(node) {
+      const def = node.type === 'Identifier' ? findVariable(sourceCode.getScope(node), node.name)?.defs[0] : null;
+      if (def?.type !== 'Variable' || def.parent.kind !== 'const' || def.node.id.type !== 'ArrayPattern') return null;
+      const list = unwrap(constInit(sourceCode.getScope(def.node), def.node.init));
+      const index = def.node.id.elements.findIndex((element) => element?.name === node.name);
+      return list?.type === 'ArrayExpression' ? literalString(list.elements[index]) : null;
     }
 
     function flagBoundTo(node) {

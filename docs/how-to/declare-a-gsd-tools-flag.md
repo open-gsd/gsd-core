@@ -56,7 +56,7 @@ const { flags, words } = readVerbArgs(args, 'roadmap.get-phase', error);
 
 A handler that reports refusals itself calls `readHandlerFlags(args, verb)`, where `args` are the tokens after the verb; it returns `{ flags }` or `{ refusal }`.
 
-Then read the value from `flags` (`flags['dry-run']`, `flags.name`). Do not read `args` for a flag. The ESLint rule `local/named-args-spec-from-registry` rejects `args.indexOf('--x')`, `args.includes('--x')`, `args.includes(name)`, `args.slice(2).includes(name)`, `args.some(a => a === name)`, `tok === '--x'` (also with the flag name held in a `const`, or in a property of a `const` object) and inline specs in `gsd-tools.cjs`, in every `src/**/*.cts` file and in the hand-written capability and profile routers. A read that is not a `gsd-tools` flag, such as another program's command line, carries an `eslint-disable-next-line` comment that names an issue and gives the reason.
+Then read the value from `flags` (`flags['dry-run']`, `flags.name`). Do not read `args` for a flag. The ESLint rule `local/named-args-spec-from-registry` rejects `args.indexOf('--x')`, `args.includes('--x')`, `args.includes(name)`, `args.slice(2).includes(name)`, `args.some(a => a === name)`, `tok === '--x'` (also with the flag name held in a `const`, or in a property of a `const` object, or destructured from a `const` list) and inline specs in `gsd-tools.cjs`, in every `src/**/*.cts` file and in the hand-written capability and profile routers. A read that is not a `gsd-tools` flag, such as another program's command line, carries an `eslint-disable-next-line` comment that names an issue and gives the reason.
 
 ## 3. Regenerate the manifest
 

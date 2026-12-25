@@ -2583,6 +2583,8 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 
 Run each as `node gsd-tools.cjs <verb>` or `node gsd-tools.cjs query <verb>`.
 
+A value flag of these verbs given without its value is refused with `Missing value for --name`, with these exceptions, which answer in the command's own words: a flag the command requires, the flags of `estimate-check`, `eval score`, `gap-analysis` and `worktree base-check`, `capability set --gate`, and `task is-behavior-adding --task-content`.
+
 ### Capability lifecycle
 
 Installing, updating and consenting to capabilities. `<spec>` is a capability source; `--shared-file` may be repeated.
