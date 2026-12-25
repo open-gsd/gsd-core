@@ -17,6 +17,13 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { withNeighbourFileIds } = require('./helpers/neighbour-file-ids.cjs');
+const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
+const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+
+const BASH_SKIP = posixBashSkip();
+const ZSH_SKIP = BASH_SKIP || (process.platform !== 'darwin'
+  ? platformSkip('zsh behavior tests run on the macOS lane')
+  : createSkipUnless()('zsh'));
 
 const ROOT = path.join(__dirname, '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n');
@@ -1842,7 +1849,9 @@ describe('#6699 the workflows and agents use the history', () => {
         const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('echo "DISPATCH gsd-code-reviewer'));
         const [, afterReviewerSpawn] = loop.split(/^\s*echo "DISPATCH gsd-code-reviewer.*$/m);
         const region = step(FIX_FLOW, 'auto_iteration_loop');
-        const call = region.slice(region.indexOf('Agent(subagent_type="gsd-code-reviewer"'));
+        const at = region.indexOf('Agent(subagent_type="gsd-code-reviewer"');
+        assert.ok(at > region.indexOf('echo "DISPATCH gsd-code-reviewer'), 'the reviewer Agent() call is under the loop fence');
+        const call = region.slice(at);
         assert.ok(loop.includes('echo "id_seed: ${ID_SEED}"'));
         assert.equal(/\$\{?ID_SEED\b/.test(call.slice(0, call.indexOf('</config>'))), false, 'the prompt reads no shell variable set before the boundary');
         assert.match(afterReviewerSpawn, /^\s*gsd_run query review\.check-ids --phase-dir "\$PHASE_DIR" --raw \|\| :$/m, 'the re-review gets the same id check as the first review');
@@ -1897,4 +1906,39 @@ describe('#6699 the workflows and agents use the history', () => {
       assert.ok(step(FIX_FLOW, 'spawn_fixer').includes('carried_findings_path'));
     });
   });
+
+  for (const [interpreter, skip] of [['bash', BASH_SKIP], ['zsh', ZSH_SKIP]]) {
+    test(`code-review.md stops before the archive and the reviewer when REVIEW.md is a link (real ${interpreter})`, { skip }, (t) => {
+      const fence = step(REVIEW_FLOW, 'spawn_reviewer').split('```bash\n').map((b) => b.split('\n```')[0])
+        .find((b) => b.includes('review.archive-pass'));
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7473-link-'));
+      t.after(() => cleanup(tmpDir));
+      const phaseDir = path.join(tmpDir, 'phase');
+      fs.mkdirSync(phaseDir);
+      const review = path.join(phaseDir, '07-REVIEW.md');
+      const calls = path.join(tmpDir, 'calls.log');
+      const script = [`gsd_run() { echo "$*" >> "${calls}"; }`, `PHASE_DIR="${phaseDir}"`, 'PADDED_PHASE=07', fence, 'echo "@@PAST@@"'].join('\n');
+      const run = () => runHook('-c', [script], { interpreter });
+      const target = path.join(tmpDir, 'target.md');
+      const gone = path.join(tmpDir, 'gone.md');
+      fs.writeFileSync(target, 'keep\n');
+      for (const to of [target, gone]) {
+        fs.symlinkSync(to, review);
+        const r = run();
+        assert.equal(r.exitCode, 1, r.stdout + r.stderr);
+        assert.ok(r.stdout.includes(`${review} is a link`), r.stdout);
+        assert.ok(!r.stdout.includes('@@PAST@@'));
+        assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split(/\r?\n/), [`lane-evidence-clear ${review}`], 'nothing else ran');
+        fs.unlinkSync(review);
+        fs.unlinkSync(calls);
+      }
+      assert.equal(fs.readFileSync(target, 'utf8'), 'keep\n');
+      assert.ok(!fs.existsSync(gone));
+      fs.writeFileSync(review, 'x\n');
+      const clean = run();
+      assert.equal(clean.exitCode, 0, clean.stderr);
+      assert.ok(clean.stdout.includes('@@PAST@@'), clean.stdout);
+      assert.ok(fs.readFileSync(calls, 'utf8').includes('review.archive-pass'));
+    });
+  }
 });

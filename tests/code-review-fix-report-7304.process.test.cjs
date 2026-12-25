@@ -297,6 +297,42 @@ describe('#7304 — a fix report of an earlier pass is not taken for the current
   });
 
   for (const [interpreter, skip] of [['bash', BASH_SKIP], ['zsh', ZSH_SKIP]]) {
+    test(`a report path that is a link stops the run before anything is written (real ${interpreter}, git, node)`, { skip }, (t) => {
+      const p = phase(t);
+      const src = fs.readFileSync(path.join(WORKFLOWS, 'code-review-fix.md'), 'utf8');
+      const fence = bashFences(stepRegion(src, 'initialize')).find((f) => f.includes('FIX_REPORT_PATH='));
+      const run = () => shell(p, interpreter, [fence, 'echo "@@PAST@@"'], { auto: true });
+      const names = [
+        'REVIEW', 'REVIEW-FIX', 'REVIEW-FIX.previous', 'REVIEW-CARRIED',
+        'REVIEW.iter2', 'REVIEW.iter3', 'REVIEW-FIX.iter2', 'REVIEW-FIX.iter3',
+      ].map((s) => `01-${s}.md`);
+      const file = path.join(p.dir, 'target-file');
+      const directory = path.join(p.dir, 'target-dir');
+      const gone = path.join(p.dir, 'target-gone');
+      fs.writeFileSync(file, 'keep\n');
+      fs.mkdirSync(directory);
+      const cases = [...names.map((name) => [name, file]), ['01-REVIEW-FIX.md', gone], ['01-REVIEW-FIX.previous.md', directory]];
+      for (const [name, target] of cases) {
+        const kept = p.read(name);
+        if (kept !== null) fs.unlinkSync(p.file(name));
+        fs.symlinkSync(target, p.file(name));
+        const r = run();
+        assert.strictEqual(r.exitCode, 1, `${name}: ${r.stdout}${r.stderr}`);
+        assert.ok(r.stdout.includes(name), `the message names ${name}: ${r.stdout}`);
+        assert.ok(!r.stdout.includes('@@PAST@@'), `${name}: nothing after the check runs`);
+        fs.unlinkSync(p.file(name));
+        if (kept !== null) p.write(name, kept);
+      }
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), 'keep\n');
+      assert.deepStrictEqual(fs.readdirSync(directory), []);
+      assert.ok(!fs.existsSync(gone), 'the dangling link target is not created');
+      const clean = run();
+      assert.strictEqual(clean.exitCode, 0, clean.stderr);
+      assert.ok(clean.stdout.includes('@@PAST@@'), clean.stdout);
+    });
+  }
+
+  for (const [interpreter, skip] of [['bash', BASH_SKIP], ['zsh', ZSH_SKIP]]) {
     test(`a tracked report that a later pass does not replace leaves a clean tree (real ${interpreter}, git, node)`, { skip }, (t) => {
       const p = phase(t, { earlier: report('earlier run') });
       fixRun(p, { interpreter, fixer: (pass) => (pass === 1 ? report('pass 1') : null) });
