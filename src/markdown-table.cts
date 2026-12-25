@@ -10,7 +10,7 @@
  * {ok,data|kind}; the two never mix (different modules).
  */
 
-import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks, matchFenceDelimiter } from './markdown-sectionizer.cjs';
+import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks, matchFenceDelimiter, listFenceStart } from './markdown-sectionizer.cjs';
 import type { HeadingToken, Section, FenceDelimiter } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
@@ -1234,8 +1234,11 @@ export function hiddenLineStarts(text: string): Set<number> {
   return readHiddenLines(text).hidden;
 }
 
-/** #7265: `hiddenLineStarts`, and whether the pass ended at a fence line outside comments that no line closes. */
-export function readHiddenLines(text: string): { hidden: Set<number>; openFence: boolean } {
+/**
+ * #7265: `hiddenLineStarts`, and whether the pass ended at a fence line outside comments that no line closes.
+ * `listMarkerOpeners`: a fence may also open after a list marker, as in `scanFencedBlocks`.
+ */
+export function readHiddenLines(text: string, { listMarkerOpeners = false }: { listMarkerOpeners?: boolean } = {}): { hidden: Set<number>; openFence: boolean } {
   const lines = splitLinesWithOffsets(text);
   const hidden = new Set<number>();
   let inComment = false;
@@ -1247,10 +1250,12 @@ export function readHiddenLines(text: string): { hidden: Set<number>; openFence:
       hidden.add(lines[i].start);
       continue;
     }
-    const opener = matchFenceDelimiter(lines[i].line);
+    const width = listMarkerOpeners ? listFenceStart(lines[i].line, null) : 0;
+    const opener = matchFenceDelimiter(lines[i].line.slice(width));
     if (opener === null || !opener.canOpen) continue;
+    const closes = (line: string): boolean => matchFenceDelimiter(line.slice(listFenceStart(line, width)))?.closes(opener) === true;
     let close = i + 1;
-    while (close < lines.length && !matchFenceDelimiter(lines[close].line)?.closes(opener)) close++;
+    while (close < lines.length && !closes(lines[close].line)) close++;
     if (close === lines.length) return { hidden, openFence: true };
     for (; i < close; i++) hidden.add(lines[i].start);
     hidden.add(lines[close].start);

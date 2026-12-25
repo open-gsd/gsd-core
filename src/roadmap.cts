@@ -1363,7 +1363,7 @@ function phaseStatusHeader(text: string): number {
  *   Plans header, else at the start of the slice; the reader takes the Plans table, else `status` of phaseTableStarts.
  * - Else the first header line outside examples and HTML comments names the table: of the first shape (a Plans
  *   column), else of phaseStatusHeader, by its cells alone. It is `readOnly` (nothing is written, the record is
- *   unknown) when `slice` read as written (comments first, then code fences) leaves a fence open, or names another
+ *   unknown) when `slice` read as written (comments first, then code fences, also after a list marker) leaves a fence open, or names another
  *   header, "none" included; when the header is indented four or more columns or has no delimiter row; and when
  *   the only headers outside the examples stand in comments. null: no header by either reading and no fence open.
  *   Else the table is written to its last row.
@@ -1386,7 +1386,7 @@ function phaseTableFor(slice: string): { text: string; restore: (edited: string)
   };
   const unknown = { text, restore, header: 0, from: 0, to: 0, readOnly: true };
   // The file read as written (offsets of `slice`). A fence left open there: no table is certain.
-  const asWritten = readHiddenLines(slice);
+  const asWritten = readHiddenLines(slice, { listMarkerOpeners: true });
   if (asWritten.openFence) return unknown;
   const { plans, from } = headers(shown);
   // It must choose the same header, "none" included.
