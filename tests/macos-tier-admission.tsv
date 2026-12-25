@@ -257,6 +257,7 @@ tests/pr-branch-planning-filter.test.cjs	#7150: joins the tier: runs the pr-bran
 tests/precommit-alias-drift-hook.test.cjs	baseline (#6551)
 tests/prepush-enterprise-email-hook.test.cjs	baseline (#6551)
 tests/process-seam.process.test.cjs	baseline (#6551)
+tests/profile-output.test.cjs	#7472: joins the tier: its linked capability-marker case creates a real symlink, checks that the link is removed and its target kept
 tests/profile-pipeline.test.cjs	baseline (#6551)
 tests/project-context-cli.test.cjs	baseline (#6551)
 tests/project-context.test.cjs	baseline (#6551)

@@ -104,7 +104,7 @@ describe('#7472 a real install against its plan', () => {
   for (const [runtime, home, skill] of [
     ['claude', '.claude', 'skills/gsd-dev-preferences'],
     ['qwen', '.qwen', 'skills/gsd-dev-preferences'],
-    ['hermes', '.hermes', 'skills/gsd/dev-preferences'],
+    ['hermes', '.hermes', 'skills/gsd/gsd-dev-preferences'],
   ]) {
     test(`${runtime}: the legacy file a refused migration puts back is planned`, { skip: process.platform === 'win32' && 'needs file symlinks' }, (t) => {
       const seed = (root) => {

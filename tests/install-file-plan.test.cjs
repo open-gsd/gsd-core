@@ -145,8 +145,10 @@ describe('#7472 createInstallPlan', () => {
       // eslint-disable-next-line local/no-raw-rmsync-in-tests -- #7472: the pass-through of the mocked rmSync, which cleanup() would re-enter; goes with this test
       return realRm(dir, options);
     });
-    const ctx = { ...symbolicCtx('kimi', 'global'), hooksHomeDir: undefined };
-    assert.throws(() => createInstallPlan(ctx), /needs hooksHomeDir/);
+    // Augment's plan keeps two scratch directories; the user defaults are planned after them.
+    const ctx = symbolicCtx('augment', 'global');
+    Object.defineProperty(ctx, 'gsdHomeDir', { get() { throw new Error('a later section failed'); } });
+    assert.throws(() => createInstallPlan(ctx), /a later section failed/);
     assert.ok(asked.length > 1, 'one directory only');
     assert.deepEqual(asked.slice(1).filter((dir) => fs.existsSync(dir)), []);
   });
