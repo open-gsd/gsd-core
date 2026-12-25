@@ -9081,6 +9081,7 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
     for (const [command] of THREE_WRITERS) {
       const name = [command].flat().slice(0, 2).join(' ');
       const tablesOf = (text) => splitLines(text).filter((line) => line.startsWith('|'));
+      const rowsOf = (text) => splitLines(text).filter((line) => /^\s*\|/.test(line));
       for (const [shape, ticked, blocks] of [
         ['a table inside a fence that is no example', false, [versionExample, inText, plansStatus('| 3. P3 | 0/1 | Planned |')]],
         ['a header without a delimiter row above a complete table', false, [versionExample, noDelimiter, ownerTable]],
@@ -9090,7 +9091,9 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       ]) {
         test(`${name} writes no table and roadmap_record is unknown for ${shape} beside an example`, () => {
           const block = blocks.flat();
-          const out = outcome(phaseDoc(true, ticked, block), command);
+          const roadmap = phaseDoc(true, ticked, block);
+          const out = outcome(roadmap, command);
+          assert.deepEqual(rowsOf(out.after), rowsOf(roadmap));
           assert.equal(out.record, null);
           assert.equal(out.recordAfter, null);
           assert.ok(out.after.includes(block.join('\n')), out.after);
@@ -9118,21 +9121,36 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         assert.deepEqual(out.record, { 3: false });
       });
 
-      // A fence line in a comment, or one that is never closed, does not hide the table below it (#6643).
+      // A fence line in a comment is not one, so the table below it is read and written.
+      test(`${name} reads and writes the table below a fence line in an HTML comment beside an example`, () => {
+        const above = [...versionExample, '<!--', '```', '-->', ''];
+        const out = outcome(phaseDoc(true, false, above, plansStatus('| 3. P3 | 0/1 | Planned |')), command);
+        assert.deepEqual(out.record, { 3: false });
+        assert.match(out.after, /^\| (4\. New \||3\. P3 \| 1\/1 )/m);
+        assert.ok(out.after.includes(above.join('\n')), out.after);
+      });
+
+      // Beside an example, a code fence left open makes the table unknown, and so does a table indented as code.
       const tildeExample = ['~~~markdown', ...table('| Version | Status |', '| v1.0 | Shipped |').slice(0, 3), '~~~', ''];
-      for (const [shape, above, below] of [
-        ['a fence line in an HTML comment', [...versionExample, '<!--', '```', '-->', ''], []],
-        ['a fence line that is never closed', [...versionExample, '```', ''], []],
-        ['a fence line that is never closed, above the table and a tilde example', ['```', ''], tildeExample],
+      const realPlans = plansStatus('| 3. P3 | 0/1 | Planned |');
+      const phaseStatus = table('| Phase | Status |', '| 3. P3 | Planned |');
+      for (const [shape, ticked, blocks] of [
+        ['a fence line that is never closed below an example', false, [versionExample, ['```', ''], realPlans]],
+        ['a fence line that is never closed above a tilde example', false, [['```', ''], realPlans, tildeExample]],
+        ['a fence line that is never closed above the table and a block', true, [['```', ''], realPlans, ['```', 'x', '```', '']]],
+        ['a fence left open inside a nest', false, [versionExample, ['```text', '````', '~~~'], phaseStatus.slice(0, 3), ['````', ''], phaseStatus]],
+        ['a table in a fence indented in a list', false, [versionExample, ['- item', '', '    ```', ...phaseStatus.slice(0, 3).map((line) => `    ${line}`), '    ```', ''], phaseStatus]],
       ]) {
-        test(`${name} reads and writes the table below ${shape} beside an example`, () => {
-          const real = plansStatus('| 3. P3 | 0/1 | Planned |');
-          const out = outcome(phaseDoc(true, false, above, real, below), command);
-          assert.deepEqual(out.record, { 3: false });
-          assert.match(out.after, /^\| (4\. New \||3\. P3 \| 1\/1 )/m);
-          assert.ok(out.after.includes(above.join('\n')), out.after);
-          assert.ok(out.after.includes(below.join('\n')), out.after);
-        });
+        for (const [eolName, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+          test(`${name} writes no table and roadmap_record is unknown for ${shape}, ${eolName}`, () => {
+            const roadmap = phaseDoc(true, ticked, ...blocks).replace(/\n/g, eol);
+            const out = outcome(roadmap, command);
+            assert.deepEqual(rowsOf(out.after), rowsOf(roadmap));
+            assert.equal(out.record, null);
+            assert.equal(out.recordAfter, null);
+            assert.ok(out.after.includes(blocks.flat().join(eol)), out.after);
+          });
+        }
       }
 
       // A header that stands outside the examples but is hidden is unknown, never the checklist's answer.
@@ -9147,7 +9165,9 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         ['below a comment opener in a block that an example closes', '\n', [openerAroundExample, planned, note]],
       ]) {
         test(`${name} writes no table and roadmap_record is unknown for the table ${shape}, beside an example`, () => {
-          const out = outcome(phaseDoc(true, true, ...blocks).replace(/\n/g, eol), command);
+          const roadmap = phaseDoc(true, true, ...blocks).replace(/\n/g, eol);
+          const out = outcome(roadmap, command);
+          assert.deepEqual(rowsOf(out.after), rowsOf(roadmap));
           assert.equal(out.record, null);
           assert.equal(out.recordAfter, null);
           assert.ok(out.after.includes(blocks.flat().join(eol)), out.after);
@@ -9162,7 +9182,9 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         for (const [eolName, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
           test(`${name} writes no table and roadmap_record is unknown for a hidden table above ${shape}, ${eolName}`, () => {
             const blocks = [versionExample, openerBlock, planned, note, second];
-            const out = outcome(phaseDoc(true, true, ...blocks).replace(/\n/g, eol), command);
+            const roadmap = phaseDoc(true, true, ...blocks).replace(/\n/g, eol);
+            const out = outcome(roadmap, command);
+            assert.deepEqual(rowsOf(out.after), rowsOf(roadmap));
             assert.equal(out.record, null);
             assert.equal(out.recordAfter, null);
             assert.ok(out.after.includes(blocks.flat().join(eol)), out.after);
@@ -9175,14 +9197,16 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         test(`${name} writes no table and roadmap_record is unknown for a real table above a fence line that is never closed, ${eolName}`, () => {
           const textBlock = ['  ```text', ...table('| Phase | Status |', '| 3. P3 | Planned |').slice(0, 3), '```', ''];
           const blocks = [textBlock, planned, ['```', '']];
-          const out = outcome(phaseDoc(true, false, ...blocks).replace(/\n/g, eol), command);
+          const roadmap = phaseDoc(true, false, ...blocks).replace(/\n/g, eol);
+          const out = outcome(roadmap, command);
+          assert.deepEqual(rowsOf(out.after), rowsOf(roadmap));
           assert.equal(out.record, null);
           assert.equal(out.recordAfter, null);
           assert.ok(out.after.includes(blocks.flat().join(eol)), out.after);
         });
       }
 
-      // The file read as written, going on past a fence line that is never closed, must choose the same header.
+      // A code fence left open anywhere in the slice: no table is certain.
       const loneFence = ['```', ''];
       const tildeBlock = ['  ~~~text', ...planned.slice(0, 3), '~~~', ''];
       const nest = ['````markdown', '```markdown', ...planned.slice(0, 3), '```', '````', ''];
@@ -9194,15 +9218,17 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         ['a fence line that is never closed above a nest and a block with a table', false, [exampleNine, loneFence, nest, inText]],
       ]) {
         test(`${name} writes no table and roadmap_record is unknown for ${shape}`, () => {
-          const out = outcome(phaseDoc(true, ticked, ...blocks), command);
+          const roadmap = phaseDoc(true, ticked, ...blocks);
+          const out = outcome(roadmap, command);
+          assert.deepEqual(rowsOf(out.after), rowsOf(roadmap));
           assert.equal(out.record, null);
           assert.equal(out.recordAfter, null);
           assert.ok(out.after.includes(blocks.flat().join('\n')), out.after);
         });
       }
 
-      // Pins today's answer for the one kind left: Markdown closes the lone `~~~` with the later tilde block, so the table
-      // under the comment opener is code there, and the table above it is taken.
+      // Markdown closes the lone `~~~` with the later tilde block, so no fence is left open: the table under the comment
+      // opener is code there, and the table above it is taken.
       test(`${name} takes the table above a lone tilde fence that a later tilde block closes`, () => {
         const below = [...openerBlock, ...planned, '  ~~~text', 'x', '~~~', '', ...note];
         const out = outcome(phaseDoc(true, false, exampleNine, completeStatus, ['~~~', ''], below), command);
@@ -9210,12 +9236,15 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         assert.ok(out.after.includes(below.join('\n')), out.after);
       });
 
-      test(`${name} reads and writes the table below a commented one and a fence line that is never closed`, () => {
+      test(`${name} writes no table and roadmap_record is unknown below a commented table and a fence line that is never closed`, () => {
         const old = commented(plansStatus('| 3. P3 | 0/1 | Old |'));
-        const out = outcome(phaseDoc(true, false, exampleNine, loneFence, old, planned), command);
-        assert.deepEqual(out.record, { 3: false });
-        assert.match(out.after, /^\| (4\. New \||3\. P3 \| 1\/1 )/m);
-        assert.ok(out.after.includes([...exampleNine, ...loneFence, ...old].join('\n')), out.after);
+        const blocks = [exampleNine, loneFence, old, planned];
+        const roadmap = phaseDoc(true, false, ...blocks);
+        const out = outcome(roadmap, command);
+        assert.deepEqual(rowsOf(out.after), rowsOf(roadmap));
+        assert.equal(out.record, null);
+        assert.equal(out.recordAfter, null);
+        assert.ok(out.after.includes(blocks.flat().join('\n')), out.after);
       });
 
       for (const [shape, ticked, blocks, untouched] of [
@@ -9287,45 +9316,58 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
       const note = ['<!-- note -->', ''];
       const tableOf = ({ plans, done, kind, fence }) => {
-        // A fence line that nothing closes on purpose: it hides nothing.
         if (kind === 'stray') return [fence, ''];
+        if (kind === 'bare') return ['```', 'x', '```', ''];
         const status = done ? 'Complete' : 'Planned';
         const rows = table(plans ? '| Phase | Plans Complete | Status |' : '| Phase | Status |', plans ? `| 3. P3 | 0/1 | ${status} |` : `| 3. P3 | ${status} |`, kind !== 'broken');
-        if (kind === 'fenced') return ['  ```text', ...rows.slice(0, -1), '```', ''];
+        const body = rows.slice(0, -1);
+        if (kind === 'fenced') return ['  ```text', ...body, '```', ''];
+        if (kind === 'nest') return ['````markdown', '```markdown', ...body, '```', '````', ''];
+        if (kind === 'list') return ['- item', '', '    ```', ...body.map((line) => `    ${line}`), '    ```', ''];
         if (kind === 'opener') return ['  ```text', '<!-- x', '```', '', ...rows];
         return kind === 'commented' ? commented(rows) : rows;
       };
-      const observe = (blocks) => {
+      const observe = (blocks, ticked, eol) => {
         const lines = blocks.map(tableOf);
+        const docOf = (all) => phaseDoc(true, ticked, plansExample, ...all, note).replace(/\n/g, eol);
         // The truth: the first table of the Plans shape, else of the other, that is in no comment and no code block.
-        const inSight = blocks.map((b, i) => ({ ...b, i })).filter((b) => !['commented', 'fenced', 'stray'].includes(b.kind));
+        const inSight = blocks.map((b, i) => ({ ...b, i })).filter((b) => ['complete', 'broken', 'opener'].includes(b.kind));
         const real = inSight.find((b) => b.plans) ?? inSight[0];
-        const roadmap = phaseDoc(true, false, plansExample, ...lines, note);
+        const roadmap = docOf(lines);
         const record = analyze({ roadmap }, { completeFirst: true }).roadmap_record ?? null;
         const written = editProgressTableSlice(roadmap, (scoped) => scoped.replace(/3\. P3/g, '3. Done'));
-        const realWritten = real && phaseDoc(true, false, plansExample, ...lines.map((l, i) => (i === real.i ? l.map((line) => line.replace('3. P3', '3. Done')) : l)), note);
+        const realWritten = real && docOf(lines.map((l, i) => (i === real.i ? l.map((line) => line.replace('3. P3', '3. Done')) : l)));
         return { real, roadmap, record: record && { ...record }, written, realWritten };
       };
       const block = (kind) => fc.record({ plans: fc.boolean(), done: fc.boolean(), kind });
-
-      const tables = fc.constantFrom('complete', 'broken', 'fenced', 'commented', 'opener');
-      const claim = (blocks) => {
-        const { real, roadmap, record, written, realWritten } = observe(blocks);
-        if (record !== null) assert.deepEqual(record, real ? { 3: real.done } : {}, roadmap);
-        assert.ok(written === roadmap || written === realWritten, roadmap);
+      const tables = fc.constantFrom('complete', 'broken', 'fenced', 'commented', 'opener', 'bare', 'nest', 'list');
+      const ticked = fc.boolean();
+      const eol = fc.constantFrom('\n', '\r\n');
+      // What the checklist says when there is no table.
+      const answer = (real, isTicked) => {
+        if (real) return { 3: real.done };
+        return isTicked ? { 3: true } : {};
       };
+
       // Every fence closed.
-      fc.assert(fc.property(fc.array(block(tables), { maxLength: 4 }), claim), { numRuns: 100 });
-      // Exactly one fence line that is never closed, anywhere. Two of them around a table are a code block.
-      const lone = fc.record({ kind: fc.constant('stray'), fence: fc.constantFrom('```', '~~~') });
-      fc.assert(fc.property(fc.array(block(tables), { maxLength: 3 }), lone, fc.nat(), (blocks, stray, at) => {
+      fc.assert(fc.property(fc.array(block(tables), { maxLength: 4 }), ticked, eol, (blocks, isTicked, lineEnd) => {
+        const { real, roadmap, record, written, realWritten } = observe(blocks, isTicked, lineEnd);
+        if (record !== null) assert.deepEqual(record, answer(real, isTicked), roadmap);
+        assert.ok(written === roadmap || written === realWritten, roadmap);
+      }), { numRuns: 100 });
+
+      // A fence left open, anywhere: five characters, so no block here closes it.
+      const lone = fc.record({ kind: fc.constant('stray'), fence: fc.constantFrom('`````', '~~~~~') });
+      fc.assert(fc.property(fc.array(block(tables), { maxLength: 3 }), lone, fc.nat(), ticked, eol, (blocks, stray, at, isTicked, lineEnd) => {
         const i = at % (blocks.length + 1);
-        claim([...blocks.slice(0, i), stray, ...blocks.slice(i)]);
+        const { roadmap, record, written } = observe([...blocks.slice(0, i), stray, ...blocks.slice(i)], isTicked, lineEnd);
+        assert.equal(record, null, roadmap);
+        assert.equal(written, roadmap, roadmap);
       }), { numRuns: 100 });
 
       // Answering unknown everywhere would satisfy the claim above: plain tables are read and written.
-      fc.assert(fc.property(fc.array(block(fc.constant('complete')), { minLength: 1, maxLength: 3 }), (blocks) => {
-        const { real, roadmap, record, written, realWritten } = observe(blocks);
+      fc.assert(fc.property(fc.array(block(fc.constant('complete')), { minLength: 1, maxLength: 3 }), ticked, eol, (blocks, isTicked, lineEnd) => {
+        const { real, roadmap, record, written, realWritten } = observe(blocks, isTicked, lineEnd);
         assert.deepEqual(record, { 3: real.done }, roadmap);
         assert.equal(written, realWritten, roadmap);
       }), { numRuns: 20 });
