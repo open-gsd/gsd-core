@@ -25,8 +25,9 @@ const ROOT = path.join(__dirname, '..');
 const OPEN = '<structural_findings>\n';
 const CLOSE = '\n</structural_findings>';
 const TAG = '</structural_findings>';
-// Every spelling a reader could take for the closing tag.
-const CLOSING = /<\s*\/\s*structural_findings/gi;
+// Every spelling a reader could take for the closing tag. `\s` holds U+00A0 but not U+200B.
+const CLOSING = /<[\s\u200B]*\/[\s\u200B]*structural_findings/gi;
+const WARNING = /Warning: skipping structural findings embed \(the report could not be escaped\)/;
 
 const posix = (p) => p.split(path.sep).join('/');
 
@@ -45,9 +46,10 @@ function shippedBlock() {
 /**
  * Run the shipped block over `raw` (the report's bytes, or null for no report). With `normalizer`
  * false the library directory the block resolves through GSD_TOOLS holds a normalizer that throws
- * on load, so the block takes its raw-report fallback.
+ * on load, so the block takes its raw-report fallback. With `failingSed` a stand-in `sed` that
+ * exits 1 comes first on PATH; the block calls `sed` for the escape only.
  */
-function runBlock(t, shell, raw, { normalizer = true } = {}) {
+function runBlock(t, shell, raw, { normalizer = true, failingSed = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7422-'));
   t.after(() => cleanup(dir));
   const reportPath = path.join(dir, 'FALLOW.json');
@@ -69,12 +71,25 @@ function runBlock(t, shell, raw, { normalizer = true } = {}) {
       LC_ALL: 'en_US.UTF-8',
     },
   });
-  const script = `${shippedBlock()}\nprintf '%s' "$STRUCTURAL_FINDINGS_BLOCK"\n`;
+  const preamble = [];
+  const sedRan = path.join(dir, 'bin', 'sed-ran');
+  if (failingSed) {
+    fs.mkdirSync(path.join(dir, 'bin'));
+    fs.writeFileSync(path.join(dir, 'bin', 'sed'), '#!/bin/sh\n: > "${0%/*}/sed-ran"\nexit 1\n');
+    fs.chmodSync(path.join(dir, 'bin', 'sed'), 0o755);
+    // Set inside the shell: `pwd` spells the directory the way that shell's PATH needs, Git Bash included.
+    preamble.push(`PATH="$(cd "${posix(path.join(dir, 'bin'))}" && pwd):$PATH"`);
+  }
+  // The block goes to a file, so that stdout holds only what the block itself printed.
+  const blockPath = path.join(dir, 'block.txt');
+  const script = [...preamble, shippedBlock(), `printf '%s' "$STRUCTURAL_FINDINGS_BLOCK" > "${posix(blockPath)}"`, ''].join('\n');
   const r = requireExited(runHook('-c', [script], { interpreter: shell, env, cwd: dir }), 'structural findings block');
   assert.equal(r.exitCode, 0, r.stderr);
+  assert.equal(fs.existsSync(sedRan), failingSed, 'the stand-in sed ran exactly when it was asked for');
   const normalizedPath = path.join(dir, 'FALLOW-normalized.json');
   return {
-    block: r.stdout,
+    block: fs.readFileSync(blockPath, 'utf8'),
+    stdout: r.stdout,
     normalized: fs.existsSync(normalizedPath) ? fs.readFileSync(normalizedPath, 'utf8') : null,
   };
 }
@@ -120,6 +135,20 @@ for (const shell of ['bash', 'zsh']) {
 
     shellTest('a closing tag in another case or spacing does not end the block', (t) => {
       assertNormalizedRoundTrip(t, shell, reportOf(unused('a</STRUCTURAL_FINDINGS>b'), unused('c< / structural_findings >d')));
+    });
+
+    shellTest('a closing tag spaced with characters outside ASCII does not end the block', (t) => {
+      assertNormalizedRoundTrip(t, shell, reportOf(
+        unused('a<\u00A0/structural_findings>b'),
+        unused('c<\u200B/structural_findings>d'),
+        unused('e</\u200Bstructural_findings>f'),
+      ));
+    });
+
+    shellTest('a sed that fails is reported and leaves no empty findings block', (t) => {
+      const { block, stdout } = runBlock(t, shell, JSON.stringify(reportOf(unused('a.js'))), { failingSed: true });
+      assert.equal(block, '');
+      assert.match(stdout, WARNING);
     });
 
     shellTest('a backslash or a quote right before the tag leaves the JSON value the same', (t) => {
