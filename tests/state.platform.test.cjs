@@ -23,6 +23,8 @@
  * - frontmatter set/merge on a STATE.md that is a symlink or a FIFO, and on state.md
  *   (#5120) — a real symlink, a real FIFO, and a name that is STATE.md only on a
  *   case-insensitive filesystem (symlink-keyword, process-platform, case-sensitivity).
+ * - "fails without blocking" (#7456, a FIFO at STATE.md) — creates a real FIFO
+ *   with `mkfifo` for the verifying executor's read (process-platform).
  */
 
 const { test, describe } = require('node:test');
@@ -276,4 +278,30 @@ catch (err) { process.stdout.write(err.lockBudgetExceeded === true ? 'budget' : 
       assert.ok(kind === 'FIFO' ? st.isFIFO() : st.isDirectory(), `the ${kind} is left in place`);
     });
   }
+});
+
+// ─── #7456 (ADR-4629 §8.6): the verifying executor's read ───────────────────
+
+describe('applyStateWriteIntent — a FIFO at STATE.md', () => {
+  const { afterEach } = require('node:test');
+  const { cleanup, createTempProject } = require('./helpers.cjs');
+  const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
+  const { applyStateWriteIntent } = require('../gsd-core/bin/lib/state.cjs');
+  const { createStateWriteIntent, openStateTransaction } = require('../gsd-core/bin/lib/state-transition.cjs');
+
+  let dir;
+  afterEach(() => cleanup(dir));
+
+  test('fails without blocking', { skip: process.platform === 'win32' ? 'POSIX-only: mkfifo' : false }, () => {
+    dir = createTempProject('gsd-7456-fifo-');
+    const statePath = path.join(dir, '.planning', 'STATE.md');
+    const intent = createStateWriteIntent(openStateTransaction({ snapshot: {} }), {
+      subject: { kind: 'phase', ref: '5' },
+    });
+    assertSeamExit(assert, runHook(statePath, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
+    assert.throws(
+      () => applyStateWriteIntent(statePath, intent, [], resolveProjectContext(dir)),
+      { code: 'ENXIO' },
+    );
+  });
 });

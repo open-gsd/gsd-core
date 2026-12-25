@@ -1118,11 +1118,8 @@ const NOTHING_WORDINGS: ReadonlySet<string> = new Set([
   'none', 'none yet', 'none active', 'n/a', 'nothing', 'no blockers', 'no blockers yet', 'no decisions', 'no decisions yet',
 ]);
 
-function isEntryPlaceholder(text: string): boolean {
-  if (SHIPPED_ENTRY_SECTION_TEXTS.has(text)) return true;
-  // A text that is one comment and nothing else.
-  if (text.startsWith('<!--') && text.indexOf('-->', 2) === text.length - 3) return true;
-  // A "nothing here" wording, with an optional period and `()`, `_` or `*` around it. By index: linear.
+/** A "nothing here" wording, with an optional period and `()`, `_` or `*` around it. By index: linear. */
+export function isNothingWording(text: string): boolean {
   let start = 0;
   let end = text.length;
   while (end > start && '()_*.'.includes(text[end - 1])) end--;
@@ -1130,12 +1127,19 @@ function isEntryPlaceholder(text: string): boolean {
   return NOTHING_WORDINGS.has(text.slice(start, end).toLowerCase());
 }
 
+function isEntryPlaceholder(text: string): boolean {
+  if (SHIPPED_ENTRY_SECTION_TEXTS.has(text)) return true;
+  // A text that is one comment and nothing else.
+  if (text.startsWith('<!--') && text.indexOf('-->', 2) === text.length - 3) return true;
+  return isNothingWording(text);
+}
+
 /**
  * Blanks block comments: a line that starts with `<!--`, through the line that
  * holds the next `-->`. With a heading before that `-->`, or none at all, the
  * mark is text, and so is one inside a line. Linear.
  */
-function blankBlockComments(lines: string[], headings: ReadonlyMap<number, unknown>): string[] {
+export function blankBlockComments(lines: string[], headings: ReadonlyMap<number, unknown>): string[] {
   let close = 0;
   let heading = 0;
   for (let i = 0; i < lines.length; i++) {
