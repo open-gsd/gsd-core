@@ -939,6 +939,13 @@ export const NON_FAMILY_COMMAND_ALIASES: NonFamilyCommandAlias[] = [
     "mutation": true
   },
   {
+    "canonical": "uat.record-result",
+    "aliases": [
+      "uat record-result"
+    ],
+    "mutation": true
+  },
+  {
     "canonical": "uat.render-checkpoint",
     "aliases": [
       "uat render-checkpoint"

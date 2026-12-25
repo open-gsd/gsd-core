@@ -402,6 +402,7 @@ tests/text-contracts.test.cjs	baseline (#6551)
 tests/timeout-evidence-from-ci.test.cjs	baseline (#6551)
 tests/timeout-evidence.test.cjs	baseline (#6551)
 tests/todos-workstream-scope.test.cjs	baseline (#6551)
+tests/uat-complete-session.process.test.cjs	#6390: branches on process.platform for the named-pipe case, which cannot run on win32; its time-zone cases read the child process's TZ there
 tests/uat-complete-session.test.cjs	baseline (#6551)
 tests/ui-auditor-screenshot-block.test.cjs	baseline (#6551)
 tests/ui-interaction-capture.test.cjs	baseline (#6551)

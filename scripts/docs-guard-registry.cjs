@@ -482,6 +482,7 @@ const DOCS_GUARD_TESTS = {
     'docs/how-to/plan-a-phase.md',
     'docs/reference/agents.md',
   ],
+  'tests/uat-complete-session.test.cjs': ['docs/CLI-TOOLS.md'],
   'tests/ui-interaction-capture.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/ui-spec-inventory-provenance.test.cjs': [
     'docs/FEATURES.md',

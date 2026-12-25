@@ -13,10 +13,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { output, error, captureStdoutMaybeSync, resolveAtFileOutput } = io;
+const { output, error, captureStdoutMaybeSync, resolveAtFileOutput, ERROR_REASON, formatDiagnosticToken } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import markdownSectionizer = require('./markdown-sectionizer.cjs');
-const { collectSection, withSection, tokenizeHeadings, stripFencedCode, scanFencedBlocks } = markdownSectionizer;
+const { collectSection, replaceSection, tokenizeHeadings, stripFencedCode, scanFencedBlocks } = markdownSectionizer;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import markdownTable = require('./markdown-table.cjs');
 const { splitTableRow, isDelimiterRow } = markdownTable;
@@ -30,6 +30,8 @@ const { planningDir, planningRoot } = planningWorkspace;
 import frontmatter = require('./frontmatter.cjs');
 const { extractFrontmatter, spliceFrontmatter, frontmatterListEntries, flattenObjectListItem, isFrontmatterWriteRefusal } = frontmatter;
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6390 CJS interop import of the bounded file reader, as in the sibling imports
+import capabilityLedger = require('./capability-ledger.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE, scopeToPhase } = phaseIdMod;
@@ -46,6 +48,12 @@ const { reportStatusOf, isReportContained, VERIFICATION_STATUS } = verificationM
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6390: the predicate's `export =` module owns the deferred-reason prefix and matcher
+import uatPredicateMod = require('./uat-predicate.cjs');
+const { DEFERRED_REASON_PREFIX, DEFERRED_REASON_RE, readUatForGate } = uatPredicateMod;
+import { platformWriteSync } from './shell-command-projection.cjs';
+import { realClock, type Clock } from './clock.cjs';
+import { CLI_SURFACE } from './cli-surface.cjs';
 import { sanitizeForDisplay, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { requirePlanningArtifactPath, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
@@ -490,7 +498,7 @@ function cmdRenderCheckpoint(ctx: ProjectContext, options: { file?: string } = {
 // when `changed` is true (ADR-5057 §3, #4981 UAT self-stale offender C1/C2).
 //
 // #5105 review S7/S8: section edits go through the shared markdown-sectionizer
-// primitives (`withSection`/`collectSection`) rather than a hand-rolled `^## `
+// primitives (`collectSection`/`replaceSection`) rather than a hand-rolled `^## `
 // scanner — a `## ` occurrence inside a fenced code block must not end the
 // section, and `tokenizeHeadings` (which both are built on) is fence-aware.
 // Frontmatter reads/writes are scoped to the `---`…`---` block only, never a
@@ -506,11 +514,12 @@ function cmdRenderCheckpoint(ctx: ProjectContext, options: { file?: string } = {
  * leaving every other line of the document untouched. Mirrors the section
  * boundary convention `parseCurrentTest` reads (a level-2 `## Current Test`
  * heading; the section body runs to the next `## ` heading or EOF) via the
- * shared `withSection` primitive, which is fence-aware (a `## `-looking line
- * inside a fenced code block is not a heading and cannot end the section).
+ * shared `textSection`, which is fence-aware (a `## `-looking line
+ * inside a fenced code block is not a heading and cannot end the section) and
+ * reads an indented `# ` line of the shown `expected: |` as text.
  *
  * A document missing the heading altogether is returned unchanged (bounded
- * no-op, `withSection`'s own contract on a heading miss) — that is a
+ * no-op) — that is a
  * malformed-input case `completeUatSession`'s caller already never produces,
  * and this function fails soft rather than throwing so the pure core stays
  * total.
@@ -519,19 +528,19 @@ function setCurrentTestComplete(content: string): string {
   // `'\n[testing complete]'` (no trailing newline) mirrors the trimmed shape
   // `collectSection` itself produces for an ALREADY-canonical section body —
   // required for idempotence: when the section already reads exactly this,
-  // `withSection`'s own `newBody === section.body` no-op guard must fire, or
+  // the `section.body === body` no-op guard below must fire, or
   // every already-complete document would gain a spurious extra blank line on
   // each pass (a real, if invisible-looking, material byte change). The line
   // break is the document's own (its first line's terminator), so a CRLF
   // document's already-canonical section is recognized as unchanged and a
   // rewritten one never gains a bare-LF line.
   const eol = /^[^\n]*\r\n/.test(content) ? '\r\n' : '\n';
-  return withSection(
-    content,
-    (h) => /^current\s+test$/i.test(h.text) && h.level === 2,
-    () => `${eol}[testing complete]`,
-    { levelBounded: true },
-  );
+  const section = textSection(content, CURRENT_TEST_HEADING);
+  const body = `${eol}[testing complete]`;
+  if (!section || section.body === body) return content;
+  // An empty section with the next heading right below it has no line break to leave between the two.
+  const joined = section.bodyEnd < content.length && !/[\r\n]/.test(content[section.bodyEnd]);
+  return replaceSection(content, section, joined ? body + eol : body);
 }
 
 /**
@@ -648,6 +657,61 @@ interface CompleteUatSessionResult {
   restored?: boolean;
 }
 
+type HeadingPredicate = (h: { text: string; level: number }) => boolean;
+const TESTS_HEADING: HeadingPredicate = (h) => /^tests$/i.test(h.text) && h.level === 2;
+const CURRENT_TEST_HEADING: HeadingPredicate = (h) => /^current\s+test$/i.test(h.text) && h.level === 2;
+
+/**
+ * #6390: `content` with the `#`s overwritten of every indented heading-shaped line that is text (same length, so
+ * offsets hold): a line of a `|`/`>` block value (an `expected: |` text may read `  ## Gaps`), and with `notes` an
+ * indented level-1 `# ` line anywhere. As in YAML, a block's text is indented at least as far as its first line (or
+ * its indentation indicator); a line indented less ends the block, and so does one at column 0.
+ */
+function maskHeadingText(content: string, notes = false): string {
+  let block = 0; // the current block's indentation; 0 outside a block, Infinity until its first line
+  return content.split('\n').map((raw) => {
+    const line = raw.replace(/\r$/, '');
+    if (line.trim() === '') return raw;
+    const indent = line.search(/\S/);
+    if (indent === 0) block = ANY_KEY_SCALAR_HEADER_LINE_RE.test(line) ? Number(/^[^:]*:[ \t]*[|>][+-]?(\d)/.exec(line)?.[1] ?? Infinity) : 0;
+    else if (block === Infinity) block = indent;
+    else if (indent < block) block = 0;
+    const hashes = /^ {1,3}(#{1,6})(?=[ \t]|$)/.exec(line)?.[1];
+    const isText = hashes !== undefined && (block > 0 || (notes && hashes === '#'));
+    return isText ? raw.replace(hashes, 'x'.repeat(hashes.length)) : raw;
+  }).join('\n');
+}
+
+/** #6390: where the section starts: the first such heading that is no line of a block value. */
+function sectionStart(content: string, heading: HeadingPredicate): { offset: number } | undefined {
+  return tokenizeHeadings(maskHeadingText(content)).find(heading);
+}
+
+/** #6390: a level-2 section of entries (`## Gaps`, `## Deferred Follow-Ups`). It ends at the next heading, an indented one included. */
+function entrySection(content: string, heading: HeadingPredicate): ReturnType<typeof collectSection> {
+  const start = sectionStart(content, heading);
+  return start ? collectSection(content, (h) => h.offset === start.offset, { levelBounded: true }) : null;
+}
+
+/**
+ * #6390: a level-2 section whose text may hold indented `# ` lines: `## Tests`, `## Current Test`, `## Summary`. A
+ * line of a block value does not end it. An indented level-1 `# ` line is a note in `## Tests` and `## Summary`; it
+ * ends `## Current Test`, whose text `uat complete-session` replaces whole. The body is the document's own text.
+ */
+function textSection(content: string, heading: HeadingPredicate): ReturnType<typeof collectSection> {
+  const start = sectionStart(content, heading);
+  if (!start) return null;
+  const view = maskHeadingText(content, heading !== CURRENT_TEST_HEADING);
+  const found = collectSection(view, (h) => h.offset === start.offset, { levelBounded: true })!;
+  return { ...found, body: content.slice(found.bodyStart, found.bodyEnd) };
+}
+
+/** #6390: the first `## Tests` section's parse `completeUatSession` decides on, shared with uat.record-result's check. */
+function parseCompletionTests(content: string): ReturnType<typeof parseUatItemsWithStats> {
+  const testsSection = textSection(content, TESTS_HEADING);
+  return parseUatItemsWithStats(testsSection ? testsSection.body : '');
+}
+
 /**
  * #5105 R1 — pure core of `uat.complete-session`.
  *
@@ -711,8 +775,7 @@ function completeUatSession(
   // `uat-predicate.cjs`'s independent one — `uat-predicate.cjs` encodes a
   // DIFFERENT (stricter) passing criterion for a different gate, so re-using
   // its parser without its criterion would still be re-deriving.
-  const testsSection = collectSection(content, (h) => /^tests$/i.test(h.text) && h.level === 2, { levelBounded: true });
-  const { items, headingsSeen } = parseUatItemsWithStats(testsSection ? testsSection.body : '');
+  const { items, headingsSeen, rows } = parseCompletionTests(content);
   const hasBlockingRow = items.some((item) => {
     const result = item.result.toLowerCase();
     if (result === 'pending' || result === 'blocked') return true;
@@ -720,6 +783,19 @@ function completeUatSession(
     return false;
   });
   const status: 'complete' | 'partial' = (headingsSeen > 0 || hasBlockingRow) ? 'partial' : 'complete';
+
+  // Rows below a `## Tests` heading that reads as block text are not counted, and a result that only the Current Test
+  // body holds would be deleted with it: refuse both.
+  if (!sectionStart(content, TESTS_HEADING) && tokenizeHeadings(content).some(TESTS_HEADING)) {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.WRITE_CHECK_FAILED,
+      'the `## Tests` heading is indented under an empty or longer `|`/`>` value and reads as its text; remove the spaces before the heading first');
+  }
+  const kept = new Set(rows.map((r) => `${r.test} ${r.result}`));
+  const lost = parseUatItemsWithStats(textSection(content, CURRENT_TEST_HEADING)?.body ?? '').rows.find((r) => !kept.has(`${r.test} ${r.result}`));
+  if (lost) {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.WRITE_CHECK_FAILED,
+      `the result of test ${lost.test} is in the \`## Current Test\` section, which this command replaces; put a \`## Tests\` heading at the start of a line above that row first`);
+  }
 
   let candidate = setFrontmatterStatus(content, status);
   candidate = setCurrentTestComplete(candidate);
@@ -822,6 +898,10 @@ function cmdUatCompleteSession(
     // An unparseable (or key-unreconcilable) frontmatter block: fail closed —
     // nothing is written and nothing is committed (`spliceFrontmatter` owns
     // the refusal decision; this surfaces it).
+    if (err instanceof UatRecordRefusal) {
+      error(`uat.complete-session: ${uatPathArg} — ${err.message}`, ERROR_REASON.UNKNOWN, { refusal: err.refusal });
+      return;
+    }
     if (!isFrontmatterWriteRefusal(err)) throw err;
     error(`uat.complete-session: ${uatPathArg} — ${err.message}`);
     return;
@@ -838,7 +918,17 @@ function cmdUatCompleteSession(
   }
   fs.writeFileSync(resolvedPath, result.content);
   const message = options.message || `test: complete UAT session (${relPath})`;
+  output({ changed: true, status: result.status, ...commitUatFile(ctx, relPath, message) }, raw);
+}
 
+/**
+ * Commit ONE already-written UAT file through the existing `cmdCommit`
+ * internals (honoring `commit_docs`), reading `cmdCommit`'s own result back via
+ * the shared `captureStdoutMaybeSync` helper instead of assuming success. Shared
+ * by `uat.complete-session` and `uat.record-result --commit` (#6390), so the two
+ * report a commit the same way.
+ */
+function commitUatFile(ctx: ProjectContext, relPath: string, message: string): { committed: boolean; reason?: string } {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const commandsMod = require('./commands.cjs') as {
     cmdCommit(ctx: ProjectContext, message: string | undefined, files: string[] | undefined, raw: boolean, amend: boolean, noVerify: boolean): void;
@@ -846,16 +936,15 @@ function cmdUatCompleteSession(
     commitDocsPolicyFor(ctx: ProjectContext, config: Record<string, unknown>, files: string[] | undefined): { resolved: boolean };
   };
   // The UAT file is already written, so a commit the context refuses (not a git repository, or a file
-  // outside the worktree) is reported in the envelope, never raised: this command's exit code answers
-  // "did the session complete", and `committed:false` + `reason` answers the commit. cmdCommit's own order
+  // outside the worktree) is reported in the envelope, never raised: the command's exit code answers
+  // "was the file written", and `committed:false` + `reason` answers the commit. cmdCommit's own order
   // is kept: a commit_docs skip wins over a refusal, so the refusal is checked only when the policy would
   // commit; otherwise cmdCommit below reports the skip itself.
   const wouldCommit = commandsMod.commitDocsPolicyFor(ctx, loadConfig(ctx), [relPath]).resolved;
   const refusal = wouldCommit ? commandsMod.commitRefusal(ctx, [relPath], undefined) : null;
   if (refusal) {
     process.stderr.write(`${refusal.message}\n`);
-    output({ changed: true, status: result.status, committed: false, reason: refusal.reason }, raw);
-    return;
+    return { committed: false, reason: refusal.reason };
   }
   // `raw: false` — cmdCommit's `raw: true` shape emits only a bare hash/reason
   // STRING (its own `output(result, raw, hash || 'committed')` rawValue arm),
@@ -869,8 +958,6 @@ function cmdUatCompleteSession(
     commandsMod.cmdCommit(ctx, message, [relPath], false, false, false);
   }) as string;
 
-  let committed = false;
-  let reason: string | undefined;
   try {
     // io.cjs's output() redirects a >50KB JSON payload to a tmpfile and emits
     // `@file:<path>` instead (never the case for a commit result in practice,
@@ -879,55 +966,1489 @@ function cmdUatCompleteSession(
     // gsd-tools.cjs uses for its own `@file:` resolution.
     const capturedJson = resolveAtFileOutput(captured);
     const commitResult = JSON.parse(capturedJson) as { committed?: unknown; reason?: unknown };
-    committed = commitResult.committed === true;
-    if (!committed && typeof commitResult.reason === 'string') reason = commitResult.reason;
+    const committed = commitResult.committed === true;
+    if (!committed && typeof commitResult.reason === 'string') return { committed, reason: commitResult.reason };
+    return { committed };
   } catch {
-    reason = 'commit_output_unparseable';
+    return { committed: false, reason: 'commit_output_unparseable' };
+  }
+}
+
+// ─── uat.record-result (#6390) ────────────────────────────────────────────────
+//
+// Writes ONE test's result, replacing the model's hand edit of `*-UAT.md` in
+// verify-work's process_response. The verb owns the row's `result` line and its
+// outcome lines (`reason`, `blocked_by`, `reported`, `severity`), the test's
+// `## Gaps` / `## Deferred Follow-Ups` entry, `## Summary`, `## Current Test`,
+// and the frontmatter `updated` / `status`. Every other byte is preserved.
+
+const RECORD_RESULTS = ['pass', 'skipped', 'blocked', 'issue', 'pending'] as const;
+/**
+ * The verb's flags, from its one declaration in cli-surface.cts. A value flag takes `--flag value` or
+ * `--flag=value` (the = form carries a value that starts with `--`).
+ */
+const { valueFlags: RECORD_VALUE_FLAGS = [], booleanFlags: RECORD_BOOLEAN_FLAGS = [] } = CLI_SURFACE['uat.record-result'];
+type RecordResult = typeof RECORD_RESULTS[number];
+/** verify-work.md, templates/UAT.md and docs/CLI-TOOLS.md list these; a test keeps the lists equal. */
+const BLOCKED_BY_TAGS: readonly string[] = Object.freeze(['server', 'physical-device', 'release-build', 'third-party', 'prior-phase', 'other']);
+const SEVERITIES: readonly string[] = Object.freeze(['blocker', 'major', 'minor', 'cosmetic']);
+const ROW_OWNED_KEYS = new Set(['result', 'reason', 'blocked_by', 'reported', 'severity']);
+const SUMMARY_KEYS = ['total', 'passed', 'issues', 'pending', 'skipped', 'blocked'] as const;
+type UatSummaryCounts = Record<typeof SUMMARY_KEYS[number], number>;
+
+/** Why `uat.record-result` refused; the `refusal` field of its `--json-errors` payload. */
+const UAT_RECORD_REFUSAL = Object.freeze({
+  INVALID_UAT_PATH: 'invalid_uat_path',
+  UAT_FILE_NOT_FOUND: 'uat_file_not_found',
+  INVALID_FLAGS: 'invalid_flags',
+  INVALID_TEST_NUMBER: 'invalid_test_number',
+  MISSING_TESTS_SECTION: 'missing_tests_section',
+  UNKNOWN_TEST: 'unknown_test',
+  DUPLICATE_TEST: 'duplicate_test',
+  DUPLICATE_TESTS_SECTION: 'duplicate_tests_section',
+  MALFORMED_ROW: 'malformed_row',
+  NOT_PENDING: 'not_pending',
+  GAP_NOT_REMOVABLE: 'gap_not_removable',
+  NO_PHASE_NUMBER: 'no_phase_number',
+  FRONTMATTER_UNPARSEABLE: 'frontmatter_unparseable',
+  UNTERMINATED_COMMENT: 'unterminated_comment',
+  MALFORMED_SECTION: 'malformed_section',
+  WRITE_CHECK_FAILED: 'write_check_failed',
+  WRITE_FAILED: 'write_failed',
+});
+type UatRecordRefusalValue = typeof UAT_RECORD_REFUSAL[keyof typeof UAT_RECORD_REFUSAL];
+
+/**
+ * Which case of a refusal code it was; the payload's `cause` field. Set for every `malformed_row` and
+ * `malformed_section`, and for an `invalid_flags` about a flag's value or the `--reason-file`.
+ */
+const UAT_RECORD_CAUSE = Object.freeze({
+  REPEATED_FLAG: 'repeated_flag',
+  MISSING_VALUE: 'missing_value',
+  REASON_FILE_NOT_FOUND: 'reason_file_not_found',
+  REASON_FILE_NOT_REGULAR: 'reason_file_not_regular',
+  REASON_FILE_TOO_LARGE: 'reason_file_too_large',
+  REASON_FILE_UNREADABLE: 'reason_file_unreadable',
+  REASON_FILE_NOT_TEXT: 'reason_file_not_text',
+  REASON_FILE_EMPTY: 'reason_file_empty',
+  COMMENT: 'comment',
+  INDENTED_TEXT: 'indented_text',
+  FENCED_BLOCK: 'fenced_block',
+  DUPLICATE_FIELD: 'duplicate_field',
+  MISSING_RESULT: 'missing_result',
+  READERS_DISAGREE: 'readers_disagree',
+  EXTRA_TEXT: 'extra_text',
+  LINE_SEPARATOR: 'line_separator',
+  NO_MATCHING_ENTRY: 'no_matching_entry',
+  SEVERAL_GAPS: 'several_gaps',
+  UNREADABLE_GAP: 'unreadable_gap',
+  INDENTED_HEADING: 'indented_heading',
+});
+type UatRecordCauseValue = typeof UAT_RECORD_CAUSE[keyof typeof UAT_RECORD_CAUSE];
+
+interface RefusalDetails {
+  cause?: UatRecordCauseValue;
+  /** Tests the readers find outside `## Tests`, when they are the cause. */
+  testsOutside?: number[];
+}
+
+class UatRecordRefusal extends Error {
+  readonly refusal: UatRecordRefusalValue;
+  readonly details: RefusalDetails;
+  constructor(refusal: UatRecordRefusalValue, message: string, details: RefusalDetails = {}) {
+    super(message);
+    this.refusal = refusal;
+    this.details = details;
+  }
+}
+
+/** A `malformed_section` refusal with its cause. */
+function malformedSection(cause: UatRecordCauseValue, message: string): UatRecordRefusal {
+  return new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_SECTION, message, { cause });
+}
+
+interface RecordUatResultInput {
+  test: number;
+  result: string;
+  reason?: string | null;
+  deferred?: boolean;
+  blockedBy?: string | null;
+  severity?: string | null;
+  replace?: boolean;
+  /** The phase number from the UAT filename, for `gap_id`; null when it has none. */
+  phaseNum?: string | null;
+}
+
+interface RecordUatResultOutcome {
+  changed: boolean;
+  content: string;
+  gapId: string | null;
+  summary: UatSummaryCounts;
+  nextTest: { number: number; name: string } | null;
+}
+
+/**
+ * Line terminators every UAT reader splits on (`\n`, `\r`, and the
+ * U+2028/U+2029 separators `uat-predicate.cts` treats as line breaks): a run of
+ * them becomes one space, so user text can never start a line of structure.
+ */
+const TEXT_LINE_BREAKS_RE = /[\r\n\u2028\u2029]+/g;
+
+function escapeCommentDelimiters(text: string): string {
+  return text.replace(/<!--/g, '&lt;!--').replace(/-->/g, '--&gt;');
+}
+
+/**
+ * User text as a one-line YAML double-quoted scalar: `\` and `"` escaped, line breaks flattened,
+ * and the HTML comment delimiters written as entities (`<!--` → `&lt;!--`, `-->` →
+ * `--&gt;`), which Markdown renders the same, so the text can never open or close a comment.
+ */
+function serializeUatText(text: string): string {
+  const flat = escapeCommentDelimiters(text.replace(TEXT_LINE_BREAKS_RE, ' '));
+  return `"${flat.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/** An `expected:` value as the gap's `truth`: a double-quoted scalar stays as written, any other value is serialized. */
+function serializeExpected(value: string): string {
+  if (/^"(?:[^"\\]|\\.)*"$/.test(value)) return escapeCommentDelimiters(value);
+  const sq = value.match(/^'((?:[^']|'')*)'$/);
+  return serializeUatText(sq ? sq[1].replace(/''/g, "'") : value);
+}
+
+/** Validate the flag combination for `--result` (issue #6390's outcome table). Throws INVALID_FLAGS. */
+function validateRecordInput(input: RecordUatResultInput): void {
+  const refuse = (message: string, cause?: UatRecordCauseValue): never => {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.INVALID_FLAGS, message, { cause });
+  };
+  const { result, reason, deferred, blockedBy, severity, replace } = input;
+  if (!(RECORD_RESULTS as readonly string[]).includes(result)) {
+    refuse(`--result must be one of ${RECORD_RESULTS.join(', ')}`);
+  }
+  const present = (v: string | null | undefined): boolean => v !== null && v !== undefined;
+  for (const [flag, value] of [['--reason', reason], ['--blocked-by', blockedBy], ['--severity', severity]] as const) {
+    if (present(value) && value!.trim() === '') refuse(`${flag} needs a non-empty value`, UAT_RECORD_CAUSE.MISSING_VALUE);
+  }
+  const allowed: Record<RecordResult, string[]> = {
+    pass: [],
+    skipped: ['--reason', '--deferred'],
+    blocked: ['--reason', '--blocked-by'],
+    issue: ['--reason', '--severity'],
+    pending: [],
+  };
+  const given = [
+    present(reason) && '--reason', deferred && '--deferred', present(blockedBy) && '--blocked-by', present(severity) && '--severity',
+  ].filter((f): f is string => typeof f === 'string');
+  const extra = given.filter((f) => !allowed[result as RecordResult].includes(f));
+  if (extra.length > 0) refuse(`--result ${result} does not take ${extra.join(', ')}`);
+  if ((result === 'skipped' || result === 'issue') && !present(reason)) refuse(`--result ${result} requires --reason`);
+  if (result === 'pending' && !replace) refuse('--result pending resets a recorded row and requires --replace');
+  if (present(blockedBy) && !BLOCKED_BY_TAGS.includes(blockedBy!)) refuse(`--blocked-by must be one of ${BLOCKED_BY_TAGS.join(', ')}`);
+  if (present(severity) && !SEVERITIES.includes(severity!)) refuse(`--severity must be one of ${SEVERITIES.join(', ')}`);
+  if (result === 'skipped' && !deferred && DEFERRED_REASON_RE.test(serializeUatText(reason!))) {
+    refuse(`a reason starting with "${DEFERRED_REASON_PREFIX}" is a deferral: pass --deferred so its Deferred Follow-Ups entry is written`);
+  }
+}
+
+/** The report an issue's gap holds. */
+function gapReport(input: RecordUatResultInput): GapReport {
+  return { reason: serializeUatText(`User reported: ${input.reason}`), severity: input.severity || 'major' };
+}
+
+/** The row lines the verb owns, in process_response's order, for one outcome. */
+function ownedRowLines(input: RecordUatResultInput): string[] {
+  switch (input.result) {
+    case 'pass': return ['result: pass'];
+    case 'pending': return ['result: [pending]'];
+    case 'skipped': {
+      const text = input.deferred ? `${DEFERRED_REASON_PREFIX} ${input.reason}` : input.reason!;
+      return ['result: skipped', `reason: ${serializeUatText(text)}`];
+    }
+    case 'blocked': {
+      const lines = ['result: blocked', `blocked_by: ${input.blockedBy || 'other'}`];
+      if (input.reason !== null && input.reason !== undefined) lines.push(`reason: ${serializeUatText(input.reason)}`);
+      return lines;
+    }
+    default:
+      return ['result: issue', `reported: ${serializeUatText(input.reason!)}`, `severity: ${input.severity || 'major'}`];
+  }
+}
+
+interface TestRowBlock {
+  number: number;
+  name: string;
+  /** `[start, end)` of the row (heading line to the next heading) in the document. */
+  start: number;
+  end: number;
+}
+
+/**
+ * Every `### N.` row of `## Tests`, found the way `parseFirstPendingTest` finds
+ * them (column-0 level-3 headings, indented fences blanked), each bounded by the
+ * next column-0 heading of level 3 or above.
+ */
+function locateTestRows(content: string): TestRowBlock[] | null {
+  const tests = textSection(content, TESTS_HEADING);
+  if (!tests) return null;
+  const body = tests.body;
+  const headings = tokenizeHeadings(blankIndentedFenceDelimiters(body)).filter((h) => h.level <= 3 && isColumnZeroHeading(body, h));
+  const rows: TestRowBlock[] = [];
+  headings.forEach((h, i) => {
+    const parts = h.level === 3 ? parseTestRowHeadingText(h.text) : null;
+    if (!parts) return;
+    const end = i + 1 < headings.length ? headings[i + 1].offset : body.length;
+    rows.push({ number: parts.number, name: parts.name, start: tests.bodyStart + h.offset, end: tests.bodyStart + end });
+  });
+  return rows;
+}
+
+/** `end` moved past the blank (or, in the masked view, blanked-comment) text that follows it. */
+function pastBlank(text: string, end: number): number {
+  let at = end;
+  while (at < text.length && /\s/.test(text[at])) at += 1;
+  return at;
+}
+
+const ROW_RESULT_TOKEN_RE = /^result:[ \t]*\[?([\w-]+)\]?/i;
+
+/** The token of a `result:` line (lower-cased, `[pending]` → `pending`), or null for any other line. */
+function resultLineToken(line: string): string | null {
+  return line.match(ROW_RESULT_TOKEN_RE)?.[1]?.toLowerCase() ?? null;
+}
+
+// ─── HTML comments: one document-wide view ───────────────────────────────────
+//
+// uat.record-result locates what it writes through one masked view: the HTML comments
+// after the frontmatter, found once over the whole document, with every comment byte blanked to a
+// space (line breaks kept), so offsets are the same as in the document. Rows, owned fields,
+// counts, sections, Current Test and the first pending test are found in that view; writes splice
+// the document at the same offsets. The view only locates: whether the real readers read the
+// input and the written document as the verb does is checked against them (validateRecordDocument,
+// checkRecordCandidate).
+
+interface CommentScan {
+  /** `[start, end)` of each comment, `<!--` through `-->`. */
+  spans: Array<{ start: number; end: number }>;
+  /** Offset of a `<!--` with no `-->` after it, or -1. */
+  unterminatedAt: number;
+}
+
+/** The HTML comments after the frontmatter (paired by the predicate's rule: each `<!--` closes at the next `-->`). */
+function scanHtmlComments(content: string): CommentScan {
+  const spans: CommentScan['spans'] = [];
+  for (let i = frontmatterBlockBounds(content)?.end ?? 0; ;) {
+    const open = content.indexOf('<!--', i);
+    if (open === -1) break;
+    const close = content.indexOf('-->', open + 4);
+    if (close === -1) return { spans, unterminatedAt: open };
+    spans.push({ start: open, end: close + 3 });
+    i = close + 3;
+  }
+  return { spans, unterminatedAt: -1 };
+}
+
+/** `content` with every comment byte blanked to a space; `\r` and `\n` are kept, so offsets and lines match. */
+function maskHtmlComments(content: string, scan: CommentScan = scanHtmlComments(content)): string {
+  let out = '';
+  let at = 0;
+  for (const { start, end } of scan.spans) {
+    out += content.slice(at, start) + content.slice(start, end).replace(/[^\r\n]/g, ' ');
+    at = end;
+  }
+  return out + content.slice(at);
+}
+
+/** Refuse a document with an unterminated `<!--`: anything written after it would land inside the comment. */
+function refuseUnterminatedComment(content: string): void {
+  const at = scanHtmlComments(content).unterminatedAt;
+  if (at === -1) return;
+  const line = content.slice(0, at).split('\n').length;
+  throw new UatRecordRefusal(UAT_RECORD_REFUSAL.UNTERMINATED_COMMENT,
+    `the HTML comment opened on line ${line} is never closed (\`-->\`); close it by hand first`);
+}
+
+const SUMMARY_HEADING: HeadingPredicate = (h) => /^summary$/i.test(h.text) && h.level === 2;
+const TEXT_SECTIONS = new Set<HeadingPredicate>([TESTS_HEADING, CURRENT_TEST_HEADING, SUMMARY_HEADING]);
+
+interface MaskedSection {
+  /** The section in `content`: its body runs to the next heading, with any trailing comment kept whole. */
+  section: NonNullable<ReturnType<typeof collectSection>>;
+  /** The same span of the masked view. */
+  maskedBody: string;
+}
+
+/**
+ * A level-bounded section found in the masked view, so a heading inside a comment is neither a
+ * section nor a boundary. The body is the document's own text over that span (comments intact),
+ * trimmed at its end. A comment that opens on the heading line and runs into the body is refused:
+ * rewriting the body would split it. The sections in TEXT_SECTIONS are bounded as their
+ * readers bound them (textSection); `## Gaps` and `## Deferred Follow-Ups` (entrySection) end at an
+ * indented `# ` line, as they do for `audit-uat` (refuseIndentedHeading).
+ */
+function maskedSection(content: string, heading: HeadingPredicate): MaskedSection | null {
+  const scan = scanHtmlComments(content);
+  const masked = maskHtmlComments(content, scan);
+  const found = TEXT_SECTIONS.has(heading)
+    ? textSection(masked, heading)
+    : entrySection(masked, heading);
+  if (!found) return null;
+  const bodyStart = found.bodyStart;
+  if (scan.spans.some((c) => c.start < bodyStart && bodyStart < c.end)) {
+    throw malformedSection(UAT_RECORD_CAUSE.COMMENT,
+      `the \`## ${found.heading.text.trim()}\` heading opens an HTML comment that runs into its section; fix it by hand first`);
+  }
+  // The masked body was trimmed; extend to the next heading (or the end), then trim the document's text.
+  let rawEnd = Math.min(found.bodyEnd, masked.length);
+  while (rawEnd < masked.length && /\s/.test(masked[rawEnd])) rawEnd += 1;
+  const body = bodyStart >= content.length ? '' : content.slice(bodyStart, rawEnd).trimEnd();
+  return {
+    section: { heading: found.heading, body, bodyStart, bodyEnd: bodyStart + body.length },
+    maskedBody: masked.slice(bodyStart, bodyStart + body.length),
+  };
+}
+
+/** Replace a masked section's body (a no-op when the section is absent or the body is unchanged). */
+function withMaskedSection(
+  content: string,
+  heading: HeadingPredicate,
+  edit: (body: string, maskedBody: string) => string,
+): string {
+  const found = maskedSection(content, heading);
+  if (!found) return content;
+  const body = edit(found.section.body, found.maskedBody);
+  return body === found.section.body ? content : replaceSection(content, found.section, body);
+}
+
+/** The row's result token, read from the masked row, or null. */
+function rowResultToken(maskedBlock: string): string | null {
+  return maskedBlock.split('\n').map(resultLineToken).find((token) => token !== null) ?? null;
+}
+
+interface RowAnalysis {
+  lines: string[];
+  /** Owned key → its line span `[start, end)` within `lines`. */
+  owned: Map<string, { start: number; end: number }>;
+  resultToken: string;
+}
+
+/**
+ * How many of `below` (the masked lines under an owned `key:` line) belong to its `value`: the
+ * directly following indented lines when they are a `|`/`>` block with no line indented less than
+ * its first, or finish a quote that closes at the end of the last one. Otherwise 0: a plain value, an
+ * indentation indicator (`|4`) or text after the closing quote leaves open whose the lines are.
+ */
+function ownedValueLines(value: string, below: string[]): number {
+  const stop = below.findIndex((line) => !/^[ \t]+\S/.test(line));
+  const body = stop === -1 ? below : below.slice(0, stop);
+  if (body.length === 0) return 0;
+  const indent = body[0].match(/^[ \t]+/)![0];
+  const isBlock = /^[ \t]*[|>][+-]?[ \t]*\r?$/.test(value) && body.every((line) => line.startsWith(indent));
+  const isQuoted = /^[ \t]*(?:"(?:[^"\\]|\\[^])*"|'(?:[^']|'')*')[ \t]*\r?$/.test([value, ...body].join('\n'));
+  return isBlock || isQuoted ? body.length : 0;
+}
+
+/**
+ * Split a row block into lines and find the owned fields, in the masked view: each is one column-0
+ * `key:` line, which is how the verb writes it, plus the indented lines directly below it when YAML
+ * fixes where the value ends (ownedValueLines). Other indented text directly below one, or below a
+ * `|`/`>` header or an open quote after blank lines, could be the value's or the tester's and is
+ * refused; other text after a blank line is kept. Owned keys are matched in any case (`RESULT:` is a
+ * `result:` line to both readers). Refuses a row whose `result` line is missing, that declares an
+ * owned key twice (in the masked view, the raw text or with a line's comments removed), or that
+ * holds a column-0 fence (its lines could not be told apart from structure). An owned line with
+ * comment bytes on it is refused: the rewrite would split or drop the comment. Every other comment
+ * is kept byte for byte; whether the real readers still read the row as the verb does is checked
+ * against them (validateRecordDocument).
+ */
+function analyzeRow(block: string, maskedBlock: string, n: number): RowAnalysis {
+  const malformed = (cause: UatRecordCauseValue, why: string): never => {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_ROW, `test ${n} is malformed (${why}); fix the row by hand first`, { cause });
+  };
+  const lines = block.split('\n');
+  const masked = maskedBlock.split('\n');
+  const owned = new Map<string, { start: number; end: number }>();
+  const blank = (line: string): boolean => line.replace(/\r$/, '').trim() === '';
+  const ownedKey = (line: string): string | undefined => {
+    const key = line.match(/^([A-Za-z_][\w-]*):/)?.[1]?.toLowerCase();
+    return key && ROW_OWNED_KEYS.has(key) ? key : undefined;
+  };
+  for (let i = 1; i < masked.length; i += 1) {
+    const line = masked[i].replace(/\r$/, '');
+    if (/^(?:`{3,}|~{3,})/.test(line)) malformed(UAT_RECORD_CAUSE.FENCED_BLOCK, 'a fenced block inside the row, which has to be indented');
+    const key = ownedKey(line);
+    if (!key) continue;
+    const value = line.slice(line.indexOf(':') + 1);
+    const end = i + 1 + ownedValueLines(value, masked.slice(i + 1));
+    for (let j = i; j < end; j += 1) {
+      if (lines[j] !== masked[j]) malformed(UAT_RECORD_CAUSE.COMMENT, `an HTML comment on the \`${key}:\` field, which the verb rewrites`);
+    }
+    let next = end;
+    while (next < masked.length && blank(masked[next])) next += 1;
+    const continues = SCALAR_HEADER_RE.test(value)
+      || (end === i + 1 && /^\s*(?:"(?:[^"\\]|\\.)*|'(?:[^']|'')*)$/.test(value));
+    if (/^[ \t]/.test(masked[next] ?? '') && (next === end || continues)) {
+      malformed(UAT_RECORD_CAUSE.INDENTED_TEXT, `indented text below the \`${key}:\` line, which may be the field's or a note; write the field on one line, or start the note at the first column`);
+    }
+    owned.set(key, { start: i, end });
+    i = end - 1;
+  }
+  // Each owned key is declared once: in the masked view, in the raw text (audit-uat reads comments
+  // as text) and with the line's comments removed (as the gate's comment stripping exposes them).
+  const declared = new Set<string>();
+  for (let i = 1; i < lines.length; i += 1) {
+    const keys = new Set([masked[i], lines[i], lines[i].replace(/^.*?-->|<!--.*?-->/g, '')].map(ownedKey));
+    for (const key of keys) {
+      if (!key) continue;
+      if (declared.has(key)) malformed(UAT_RECORD_CAUSE.DUPLICATE_FIELD, `more than one \`${key}:\` line, in any case, a commented-out one included`);
+      declared.add(key);
+    }
+  }
+  const resultLine = owned.get('result');
+  if (resultLine === undefined) malformed(UAT_RECORD_CAUSE.MISSING_RESULT, 'no `result:` line');
+  const resultToken = resultLineToken(masked[resultLine!.start]);
+  if (!resultToken) malformed(UAT_RECORD_CAUSE.MISSING_RESULT, 'an empty `result:` line');
+  return { lines, owned, resultToken: resultToken! };
+}
+
+/** The row block with its owned spans replaced by `newLines` at the `result:` line. */
+function rewriteRow(row: RowAnalysis, newLines: string[], eol: string): string {
+  const cr = eol === '\r\n' ? '\r' : '';
+  const resultLine = row.owned.get('result')!.start;
+  const owned = new Set([...row.owned.values()].flatMap(({ start, end }) => Array.from({ length: end - start }, (_, i) => start + i)));
+  const out = row.lines.flatMap((line, i) => (i === resultLine ? newLines.map((l) => l + cr) : owned.has(i) ? [] : [line]));
+  // A row that runs to the end of the file stops before its last line's ending, which follows the
+  // block: a last line the verb wrote then takes none of its own.
+  if (row.lines.slice(resultLine + 1).every((_, i) => owned.has(resultLine + 1 + i))) out.push(out.pop()!.replace(/\r$/, ''));
+  return out.join('\n');
+}
+
+/** The document's line ending: that of its first line. */
+function documentEol(content: string): string {
+  return /^[^\n]*\r\n/.test(content) ? '\r\n' : '\n';
+}
+
+/**
+ * Refuse a list section that an indented `# note` line ends early: it reads as a heading, so `audit-uat`
+ * and the verb see no line after it, and an entry added at the section's end would take those lines
+ * over. Only such notes after it are accepted, unless an entry is to be added (`append`).
+ */
+function refuseIndentedHeading(content: string, section: MaskedSection['section'], append: boolean): void {
+  const masked = maskHtmlComments(content);
+  const next = tokenizeHeadings(masked).filter((h) => h.level <= 2 && h.offset >= section.bodyEnd);
+  if (next.length === 0 || isColumnZeroHeading(masked, next[0])) return;
+  const end = next.find((h) => isColumnZeroHeading(masked, h))?.offset ?? masked.length;
+  const below = masked.slice(next[0].offset, end).split('\n').map((line) => line.trim());
+  if (!append && below.every((line) => line === '' || line.startsWith('#'))) return;
+  throw malformedSection(UAT_RECORD_CAUSE.INDENTED_HEADING,
+    `the indented line \`${below[0]}\` in \`## ${section.heading.text.trim()}\` reads as a heading and ends the section there; write it as a field (\`note: …\`), or start the note with \`#\` and no space after it, by hand first`);
+}
+
+interface SectionEntry {
+  start: number;
+  /** The end of the entry's last line: its opener and the lines indented under it, up to a blank line. */
+  end: number;
+  /** Indented text follows after a blank line: the entry's or not, it cannot be told. */
+  ambiguous: boolean;
+  /** The entry's lines, from the masked view. */
+  text: string;
+  /** The entry sits in a code fence. */
+  fenced: boolean;
+  fields: Record<string, string>;
+  /** The `# note` after a field's value, by field; a field without one is absent. */
+  notes: Record<string, string>;
+}
+
+const GAPS_HEADING: HeadingPredicate = (h) => /^gaps$/i.test(h.text) && h.level === 2;
+const DEFERRED_HEADING: HeadingPredicate = (h) => /^deferred follow-ups$/i.test(h.text) && h.level === 2;
+
+/**
+ * The text of a field's line after its key, as its value and the `# note` after it. As in YAML, a `#`
+ * starts a note only at the start or after white space, and never inside quotes (nor in a quote that
+ * this line leaves open).
+ */
+function splitNote(text: string): { value: string; note: string } {
+  if (/^(?:"(?:[^"\\]|\\.)*|'(?:[^']|'')*)$/.test(text)) return { value: text, note: '' };
+  const quoted = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?=\s*(?:#|$))/.exec(text)?.[0].length ?? 0;
+  const at = text.slice(quoted).search(/(?:^|\s)#/);
+  const value = (at === -1 ? text : text.slice(0, quoted + at)).trimEnd();
+  return { value, note: at === -1 ? '' : text.slice(value.length) };
+}
+
+/** `value` without wrapping double quotes. */
+function unquoted(value: string): string {
+  return value.replace(/^"(.*)"$/, '$1');
+}
+
+/** An entry's fields, located as the audit parser locates them (entryFieldLines), with a value's note told apart from it. */
+function readEntryFields(lines: string[], markers?: BulletMarkers, openers?: boolean[]): Pick<SectionEntry, 'fields' | 'notes'> {
+  const fields: Record<string, string> = {};
+  const notes: Record<string, string> = {};
+  entryFieldLines(lines, markers, openers).forEach((field, i) => {
+    if (!field || field.key in fields) return;
+    const { value, note } = splitNote(lines[i].replace(/\r$/, '').slice(field.valueStart));
+    fields[field.key] = unquoted(value);
+    if (note) notes[field.key] = note;
+  });
+  return { fields, notes };
+}
+
+/** The entries of a `## Gaps` / `## Deferred Follow-Ups` section, read with the audit parser from the masked view. */
+function sectionEntries(content: string, heading: HeadingPredicate, deferred: boolean): SectionEntry[] {
+  const found = maskedSection(content, heading);
+  if (!found) return [];
+  refuseIndentedHeading(content, found.section, false);
+  const markers = deferred ? DEFERRED_BULLET_MARKERS : undefined;
+  const fenced = fencedLineSet(found.maskedBody.split('\n'));
+  let [seen, line] = [0, 0];
+  // The splitter's span runs to the next entry, over any text between the two.
+  return splitGapsEntriesWithSpans(found.maskedBody, markers).map((e) => {
+    const lines = found.maskedBody.slice(e.start, e.end).split('\n');
+    const raw = found.section.body.slice(e.start, e.end).split('\n');
+    const indent = lines[0].search(/\S/);
+    const under = (text: string | undefined): boolean => text !== undefined && text.search(/\S/) > indent;
+    line += found.maskedBody.slice(seen, e.start).split('\n').length - 1;
+    seen = e.start;
+    // An indented comment line is the entry's too, so its removal is refused for the comment.
+    let count = 1;
+    while (under(lines[count]) || (lines[count]?.trim() === '' && under(raw[count]))) count += 1;
+    const text = lines.slice(0, count).join('\n').replace(/\r$/, '');
+    return {
+      start: e.start,
+      end: e.start + text.length,
+      ambiguous: under(lines.slice(count).find((below) => below.trim() !== '')),
+      text,
+      fenced: fenced.has(line),
+      ...readEntryFields(e.lines, markers, e.opener),
+    };
+  });
+}
+
+/** An entry field's value, trimmed. */
+function entryValue(fields: Record<string, string>, key: string): string | undefined {
+  return fields[key]?.trim();
+}
+
+function entryTest(fields: Record<string, string>): number | null {
+  const v = entryValue(fields, 'test')?.replace(/[[\]]/g, '');
+  return v && /^\d+$/.test(v) ? parseInt(v, 10) : null;
+}
+
+/** A failed gap still as process_response wrote it: no root cause, `artifacts`/`missing` the empty placeholders. */
+function isUndiagnosedGap(fields: Record<string, string>): boolean {
+  const empty = (key: string): boolean => {
+    const v = entryValue(fields, key);
+    return v === undefined || v === '[]';
+  };
+  return !entryValue(fields, 'root_cause') && empty('artifacts') && empty('missing');
+}
+
+/**
+ * Remove the given entry spans (offsets into the section body) from a section, restoring
+ * `[none yet]` in an emptied `## Gaps`. An entry with comment bytes in it is refused: removing it
+ * would drop or split the comment.
+ */
+function removeSectionEntries(
+  content: string,
+  heading: HeadingPredicate,
+  spans: SectionEntry[],
+  placeholder: boolean,
+): string {
+  if (spans.length === 0) return content;
+  const eol = documentEol(content);
+  return withMaskedSection(content, heading, (body, maskedBody) => {
+    if (spans.some(({ start, end }) => body.slice(start, end) !== maskedBody.slice(start, end))) {
+      throw malformedSection(UAT_RECORD_CAUSE.COMMENT,
+        'the entry to remove has an HTML comment in it; remove the entry by hand first');
+    }
+    if (spans.some((e) => e.ambiguous)) {
+      throw malformedSection(UAT_RECORD_CAUSE.INDENTED_TEXT,
+        'indented text follows the entry to remove after a blank line; start that text at the first column, or move it, by hand first');
+    }
+    let next = body;
+    for (const { start, end } of [...spans].sort((a, b) => b.start - a.start)) {
+      const lineBreak = /^\r?\n/.exec(next.slice(end, end + 2));
+      if (lineBreak) next = next.slice(0, start) + next.slice(end + lineBreak[0].length);
+      else if (start > 0 && next[start - 1] === '\n') next = next.slice(0, next[start - 2] === '\r' ? start - 2 : start - 1) + next.slice(end);
+      else next = next.slice(0, start) + next.slice(end);
+    }
+    if (next.trim() === '') return placeholder ? `${eol}[none yet]` : '';
+    // Only comments left (the template's `<!-- YAML format … -->`): the placeholder follows them.
+    return placeholder && maskHtmlComments(next).trim() === '' ? `${next.trimEnd()}${eol}[none yet]` : next;
+  });
+}
+
+/** What an issue writes to its gap: the `reason` value as serialized, and the severity. */
+interface GapReport {
+  reason: string;
+  severity: string;
+}
+
+/** Whether a gap entry's `key` field reads as in `report`. */
+function readsAs(fields: Record<string, string>, key: keyof GapReport, report: GapReport): boolean {
+  return fields[key] === unquoted(report[key]);
+}
+
+/** Whether a gap entry's fields hold `report`. */
+function carriesReport(fields: Record<string, string>, report: GapReport): boolean {
+  return readsAs(fields, 'reason', report) && readsAs(fields, 'severity', report);
+}
+
+interface FailedGap extends SectionEntry {
+  /** `phase uat-passed` reads the entry as test `n`'s failed gap: not in a code fence, and indented as it expects. */
+  readable: boolean;
+}
+
+/** Test `n`'s failed `## Gaps` entries. */
+function failedGaps(content: string, n: number): FailedGap[] {
+  return sectionEntries(content, GAPS_HEADING, false)
+    .filter((e) => entryTest(e.fields) === n && entryValue(e.fields, 'status')?.toLowerCase() === 'failed')
+    .map((e) => ({
+      ...e,
+      readable: !e.fenced && readUatForGate(`## Gaps\n\n${e.text}\n`).gapEntries.some((g) => g.test === n && g.status === 'failed'),
+    }));
+}
+
+/** Which of a test's failed gaps an issue's report belongs to: of the readable ones the one that holds it, else the first. */
+function gapForReport(failed: FailedGap[], report: GapReport): FailedGap | undefined {
+  const readable = failed.filter((e) => e.readable);
+  return readable.find((e) => carriesReport(e.fields, report)) ?? readable[0];
+}
+
+/**
+ * Write `report` over a gap entry's `reason` and `severity`, each value with the lines that belong to
+ * it (ownedValueLines). A field that already reads so stays, one the entry lacks is added at its end,
+ * and every other line and the `# note` after a value are kept. The line written is the one the audit
+ * parser reads (entryFieldLines). An HTML comment on a rewritten line, or indented text or a list
+ * that could be the value's or a note, is refused.
+ */
+function writeGapReport(content: string, entry: SectionEntry, report: GapReport): string {
+  const eol = documentEol(content);
+  return withMaskedSection(content, GAPS_HEADING, (body, maskedBody) => {
+    if (entry.ambiguous) {
+      throw malformedSection(UAT_RECORD_CAUSE.INDENTED_TEXT,
+        'indented text follows the gap to update after a blank line; start that text at the first column, or move it, by hand first');
+    }
+    const lines = body.slice(entry.start, entry.end).split('\n');
+    const masked = maskedBody.slice(entry.start, entry.end).split('\n');
+    const column = masked[0].match(/^[ \t]*-[ \t]*/)![0].length;
+    // The masked lines relative to the entry's fields: only a line indented below a field starts with a space.
+    const relative = masked.map((line) => (line.slice(0, column).trim() === '' ? line.slice(column) : line.trimStart()));
+    const added: string[] = [];
+    for (const key of ['reason', 'severity'] as const) {
+      if (readsAs(entry.fields, key, report)) continue;
+      const fields = entryFieldLines(masked);
+      const at = fields.findIndex((field) => field?.key === key);
+      if (at === -1) {
+        added.push(`${' '.repeat(column)}${key}: ${report[key]}`);
+        continue;
+      }
+      const end = at + 1 + ownedValueLines(masked[at].slice(fields[at]!.valueStart), relative.slice(at + 1));
+      if (lines.slice(at, end).some((line, i) => line !== masked[at + i])) {
+        throw malformedSection(UAT_RECORD_CAUSE.COMMENT, `the gap to update has an HTML comment on its \`${key}:\` field; move the comment to its own line by hand first`);
+      }
+      if ((at > 0 && /^[ \t]/.test(relative[at])) || /^(?:[ \t]|-\s)/.test(relative.slice(end).find((line) => line.trim() !== '') ?? '')) {
+        throw malformedSection(UAT_RECORD_CAUSE.INDENTED_TEXT,
+          `the gap to update has indented text around its \`${key}:\` field, which may be the field's or a note; write the field on one line by hand first`);
+      }
+      const { valueStart } = fields[at]!;
+      const prefix = masked[at].slice(0, valueStart);
+      const { value, note } = splitNote(masked[at].replace(/\r$/, '').slice(valueStart));
+      // An empty field may have no white space after its colon, or only that before its note.
+      const lead = value === '' || !/\s$/.test(prefix) ? `${prefix.trimEnd()} ` : prefix;
+      const kept = note === '' || /^\s/.test(note) ? note : ` ${note}`;
+      const written = `${lead}${report[key]}${kept}${lines[end - 1].endsWith('\r') ? '\r' : ''}`;
+      for (const view of [lines, masked, relative]) view.splice(at, end - at, view === relative ? written.slice(column) : written);
+    }
+    return body.slice(0, entry.start) + [lines.join('\n'), ...added].join(eol) + body.slice(entry.end);
+  });
+}
+
+/** A section body without its standalone `[none yet]` placeholders (found in the masked view; comments kept). */
+function withoutPlaceholder(body: string, maskedBody: string): string {
+  const masked = maskedBody.split('\n');
+  const fenced = fencedLineSet(masked);
+  return body.split('\n').flatMap((line, i) => {
+    if (fenced.has(i)) return [line];
+    const at = masked[i].search(/\[none yet\]/);
+    if (at === -1 || !/^[ \t]*\[none yet\][ \t]*\r?$/.test(masked[i])) return [line];
+    const rest = line.slice(0, at) + line.slice(at + '[none yet]'.length);
+    return rest.trim() === '' ? [] : [rest];
+  }).join('\n');
+}
+
+/** Append an entry to a section, replacing a `[none yet]` placeholder; create the section at the end when absent. */
+function appendSectionEntry(
+  content: string,
+  heading: HeadingPredicate,
+  title: string,
+  entryLines: string[],
+): string {
+  const eol = documentEol(content);
+  const entry = entryLines.join(eol);
+  const found = maskedSection(content, heading);
+  // No comment is left open at the end (refuseUnterminatedComment), so an appended section is never inside one.
+  if (!found) {
+    const sep = content.endsWith(eol + eol) || content === '' ? '' : content.endsWith(eol) ? eol : eol + eol;
+    return `${content}${sep}## ${title}${eol}${eol}${entry}${eol}`;
+  }
+  refuseIndentedHeading(content, found.section, true);
+  if (found.section.bodyStart > content.length) return `${content}${eol}${eol}${entry}${eol}`;
+  const kept = withoutPlaceholder(found.section.body, found.maskedBody);
+  const body = kept.trim() === '' ? `${eol}${entry}` : `${kept.trimEnd()}${eol}${entry}`;
+  return replaceSection(content, found.section, body);
+}
+
+/** The `### N.` rows, found in the masked view (a heading inside a comment is not a row). */
+function maskedTestRows(content: string): { rows: TestRowBlock[] | null; masked: string } {
+  const masked = maskHtmlComments(content);
+  return { rows: locateTestRows(masked), masked };
+}
+
+/** The six Summary counts over the tests' results. */
+function tallyResults(results: Array<string | null>): UatSummaryCounts {
+  const counts: UatSummaryCounts = { total: results.length, passed: 0, issues: 0, pending: 0, skipped: 0, blocked: 0 };
+  for (const result of results) {
+    if (result === null) continue;
+    if (UAT_PASS_RESULTS.has(result)) counts.passed += 1;
+    else if (result === 'issue') counts.issues += 1;
+    else if (result === 'pending' || result === 'skipped' || result === 'blocked') counts[result] += 1;
+  }
+  return counts;
+}
+
+/** The counts and the first pending test, from the same rows and tokens of the masked view. */
+function readRows(content: string): { summary: UatSummaryCounts; pending: CurrentTest | null } {
+  const { rows, masked } = maskedTestRows(content);
+  const tokens = (rows ?? []).map((row) => rowResultToken(masked.slice(row.start, row.end)));
+  const first = rows?.[tokens.indexOf('pending')];
+  const expected = first && rowExpected(content.slice(first.start, first.end), masked.slice(first.start, first.end));
+  return {
+    summary: tallyResults(tokens),
+    pending: first ? {
+      complete: false,
+      number: first.number,
+      name: sanitizeForDisplay(first.name),
+      ...(expected ? { expected: sanitizeForDisplay(escapeCommentDelimiters(expected)) } : {}),
+    } : null,
+  };
+}
+
+/** A row's `expected:` value, found in the masked row and read from the document, comment delimiters included. */
+function rowExpected(block: string, maskedBlock: string): string | null {
+  const at = maskedBlock.search(/^expected:/m);
+  return at === -1 ? null : extractScalarField(clipBlockAtFirstFence(block.slice(at)), 'expected');
+}
+
+/**
+ * Rewrite the `## Summary` count lines in place (`Total: 3` and `- total: 3` are count lines too;
+ * fenced text, other lines and comments are kept); create the section when absent. A count line
+ * with a comment or other text on it is refused: the rewrite would drop it.
+ */
+function writeSummary(content: string, counts: UatSummaryCounts): string {
+  const eol = documentEol(content);
+  const countLines = SUMMARY_KEYS.map((k) => `${k}: ${counts[k]}`);
+  const found = maskedSection(content, SUMMARY_HEADING);
+  if (!found) return appendSectionEntry(content, SUMMARY_HEADING, 'Summary', countLines);
+  const lines = found.section.body.split('\n');
+  const masked = found.maskedBody.split('\n');
+  const countRe = new RegExp(`^(?:${SUMMARY_KEYS.join('|')}):`);
+  // Another case or a bullet is a count too when a number or placeholder follows (`- Pending: see the notes` is a note).
+  const variantRe = new RegExp(`^(?:[-*+][ \\t]+)?(?:${SUMMARY_KEYS.join('|')}):[ \\t]*(?:\\d|\\[\\w*\\])`, 'i');
+  // What a count may read: a number, a `[N]` placeholder or nothing.
+  const plainRe = /^[^:]*:[ \t]*(?:\d+|\[\w*\])?[ \t]*\r?$/;
+  const fenced = fencedLineSet(masked);
+  let at = -1;
+  const kept: string[] = [];
+  lines.forEach((line, i) => {
+    if (fenced.has(i) || (!countRe.test(masked[i]) && !variantRe.test(masked[i]))) {
+      kept.push(line);
+      return;
+    }
+    if (line !== masked[i]) {
+      throw malformedSection(UAT_RECORD_CAUSE.COMMENT,
+        `the \`## Summary\` line \`${masked[i].trim()}\` has an HTML comment on it; move the comment to its own line first`);
+    }
+    if (!plainRe.test(line)) {
+      throw malformedSection(UAT_RECORD_CAUSE.EXTRA_TEXT,
+        `the \`## Summary\` line \`${line.trim()}\` holds more than a count; leave only a number there and move other text to its own line first`);
+    }
+    if (/^[ \t]+\S/.test(masked[i + 1] ?? '')) {
+      throw malformedSection(UAT_RECORD_CAUSE.INDENTED_TEXT,
+        `the \`## Summary\` line \`${line.trim()}\` has indented text under it, which would lose its count; move that text below the counts, unindented, first`);
+    }
+    if (at === -1) at = kept.length;
+  });
+  if (at === -1) at = kept[0].trim() === '' ? 1 : 0;
+  kept.splice(at, 0, ...countLines);
+  // The collected body is trimmed, so only its last line lacks the CRLF document's `\r`.
+  const body = eol === '\r\n'
+    ? kept.map((l, i) => (i < kept.length - 1 ? l.replace(/\r?$/, '\r') : l.replace(/\r$/, '')))
+    : kept;
+  return replaceSection(content, found.section, body.join('\n'));
+}
+
+/** `test` as `## Current Test` shows it: `uat render-checkpoint` needs a name and an `expected:`, so a test without one says so. */
+function shownTest(test: CurrentTest): { number: number; name: string; expected: string } {
+  return {
+    number: test.number!,
+    name: test.name?.trim() || '(this test has no name)',
+    expected: (test.expected ?? '(this test has no `expected:` line)').split('\n').map((l) => (l.trim() === '' ? '' : l)).join('\n').trim(),
+  };
+}
+
+/**
+ * Point `## Current Test` at `test`. The section's comments are kept byte for byte, in order,
+ * above the fields the verb writes (the template has one, `<!-- OVERWRITE each test … -->`).
+ */
+function writeCurrentTest(content: string, test: CurrentTest): string {
+  const eol = documentEol(content);
+  return withMaskedSection(content, CURRENT_TEST_HEADING, (body) => {
+    // The body holds whole comments only (maskedSection refuses one that runs in from the heading).
+    const comments: string[] = [];
+    for (let i = 0; ;) {
+      const open = body.indexOf('<!--', i);
+      if (open === -1) break;
+      const closeAt = body.indexOf('-->', open + 4);
+      const close = closeAt === -1 ? body.length : closeAt + 3;
+      // A comment that leads the body keeps the whitespace before it.
+      comments.push(comments.length === 0 && body.slice(0, open).trim() === '' ? body.slice(0, close) : body.slice(open, close));
+      i = close;
+    }
+    const shown = shownTest(test);
+    const lines = [
+      `number: ${shown.number}`, `name: ${shown.name}`, 'expected: |',
+      ...shown.expected.split('\n').map((l) => (l === '' ? '' : `  ${l}`)), 'awaiting: user response',
+    ];
+    return `${comments.join(eol)}${comments.length > 0 ? eol : ''}${eol}${lines.join(eol)}`;
+  });
+}
+
+interface ValidatedDocument {
+  target: TestRowBlock;
+  block: string;
+  maskedBlock: string;
+  row: RowAnalysis;
+  /** The input as the real readers read it, reused by the candidate check. */
+  readings: ReaderReadings;
+}
+
+/** A document as the three real readers read it. */
+interface ReaderReadings {
+  /** `phase uat-passed`. */
+  gate: ReturnType<typeof readUatForGate>;
+  /** `audit-uat`, over the whole document. */
+  audit: ReturnType<typeof parseUatItemsWithStats>;
+  /** `uat complete-session`, over the first `## Tests` section. */
+  completion: ReturnType<typeof parseUatItemsWithStats>;
+}
+
+const READERS = [['phase uat-passed', 'gate'], ['audit-uat', 'audit'], ['uat complete-session', 'completion']] as const;
+
+function readAll(text: string): ReaderReadings {
+  return { gate: readUatForGate(text), audit: parseUatItemsWithStats(text), completion: parseCompletionTests(text) };
+}
+
+/** Test `n`'s rows (number, name, result) as one reader reads them. */
+function rowsOf(readings: ReaderReadings, reader: typeof READERS[number][1], n: number): Array<{ name: string; result: string }> {
+  return reader === 'gate' ? readings.gate.items.filter((i) => i.test === n) : readings[reader].rows.filter((r) => r.test === n);
+}
+
+/** Test `n` as one real reader reads it, for a refusal message. */
+function describeReading(reader: string, found: Array<{ name: string; result: string }>): string {
+  if (found.length === 0) return `${reader} finds no such test`;
+  if (found.length > 1) return `${reader} finds ${found.length} of them`;
+  return `${reader} reads "${found[0].name}" with \`result: ${found[0].result}\``;
+}
+
+/** The tests `phase uat-passed` finds that are not rows of `## Tests`: in another section, or after a heading that cuts it short. */
+function testsOutside(rows: TestRowBlock[], gate: ReaderReadings['gate']): number[] {
+  const inside = new Set(rows.map((r) => r.number));
+  return [...new Set(gate.items.map((i) => i.test))].filter((test) => !inside.has(test));
+}
+
+function outsideMessage(tests: number[]): string {
+  return `phase uat-passed also reads test ${tests.join(', ')}, outside the \`## Tests\` section; move those rows into it, or, when another section splits the tests, move that section below them`;
+}
+
+/**
+ * Every check `uat.record-result` makes on the input before it writes. The verb locates rows and
+ * sections in the masked view (comments blanked, offsets kept); it then checks that the
+ * real readers agree with it, instead of mirroring them: `phase uat-passed` (readUatForGate) and
+ * `audit-uat` (parseUatItemsWithStats) must each find test `n` exactly once, with the verb's name
+ * and current result, and so must `uat complete-session` (parseCompletionTests).
+ */
+function validateRecordDocument(content: string, n: number): ValidatedDocument {
+  // The frontmatter is checked before anything is written: an opening fence with no closer, or a
+  // block `spliceFrontmatter` refuses to rewrite, is refused as uat.complete-session refuses it.
+  const fence = locateFrontmatterFence(content);
+  if (fence && !fence.closed) {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.FRONTMATTER_UNPARSEABLE, 'the frontmatter block has no closing `---`');
+  }
+  if (fence) {
+    try {
+      spliceFrontmatter(content, extractFrontmatter(content));
+    } catch (err) {
+      if (!isFrontmatterWriteRefusal(err)) throw err;
+      throw new UatRecordRefusal(UAT_RECORD_REFUSAL.FRONTMATTER_UNPARSEABLE, `the frontmatter cannot be rewritten: ${(err as Error).message}`);
+    }
+  }
+  // A `<!--` that is never closed is refused first: anything written after it would be hidden.
+  refuseUnterminatedComment(content);
+  const masked = maskHtmlComments(content);
+  const testsSections = tokenizeHeadings(blankIndentedFenceDelimiters(masked))
+    .filter((h) => TESTS_HEADING(h) && isColumnZeroHeading(masked, h));
+  if (testsSections.length > 1) {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.DUPLICATE_TESTS_SECTION, 'the UAT file has more than one `## Tests` section');
+  }
+  // A lone CR or a U+2028/U+2029 separator is a line break to some readers and not to
+  // others (`phase uat-passed` normalizes a lone CR to a line break; the verb does not), so a Tests
+  // or Summary section holding one is refused before anything is read from it.
+  for (const [heading, name] of [[TESTS_HEADING, 'Tests'], [SUMMARY_HEADING, 'Summary']] as const) {
+    if (/\r(?!\n)|[\u2028\u2029]/.test(maskedSection(content, heading)?.section.body ?? '')) {
+      throw malformedSection(UAT_RECORD_CAUSE.LINE_SEPARATOR,
+        `the \`## ${name}\` section holds a lone carriage return or a U+2028/U+2029 line separator, which the UAT readers split differently; replace it with a line break by hand first`);
+    }
+  }
+  const rows = locateTestRows(masked);
+  if (!rows) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MISSING_TESTS_SECTION, 'the UAT file has no `## Tests` section');
+  const matches = rows.filter((r) => r.number === n);
+  if (matches.length === 0) {
+    const outside = testsOutside(rows, readUatForGate(content));
+    const listed = outside.includes(n) ? outside : [];
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.UNKNOWN_TEST, listed.length > 0 ? outsideMessage(listed) : `the UAT file has no test ${n}`, { testsOutside: listed });
+  }
+  if (matches.length > 1) throw new UatRecordRefusal(UAT_RECORD_REFUSAL.DUPLICATE_TEST, `the UAT file has more than one test ${n}`);
+  // The row runs to the next heading: past its trailing blank text, a trailing comment included.
+  const target = { ...matches[0], end: pastBlank(masked, matches[0].end) };
+  const block = content.slice(target.start, target.end);
+  const maskedBlock = masked.slice(target.start, target.end);
+  const row = analyzeRow(block, maskedBlock, n);
+  const readings = readAll(content);
+  const found = READERS.map(([name, reader]) => [name, rowsOf(readings, reader, n)] as const);
+  if (found.some(([, rows]) => rows.length !== 1 || rows[0].name !== target.name || rows[0].result !== row.resultToken)) {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.MALFORMED_ROW,
+      `test ${n} is malformed: the verb reads "${target.name}" with \`result: ${row.resultToken}\`; ${found.map(([name, rows]) => describeReading(name, rows)).join(', ')}; fix the row by hand first`,
+      { cause: UAT_RECORD_CAUSE.READERS_DISAGREE });
+  }
+  return { target, block, maskedBlock, row, readings };
+}
+
+/** `text` without its whole trailing blank lines and the last line's break; the last content line keeps its bytes. */
+function withoutTrailingBlankLines(text: string): string {
+  const lines = text.split('\n');
+  while (lines.length > 1 && lines[lines.length - 1].trim() === '') lines.pop();
+  return lines.join('\n').replace(/\r$/, '');
+}
+
+/**
+ * A row (or a gap entry, see unownedGapText) without its owned fields: each `key:` line and, for a
+ * `|`/`>` block or a quote that closes on a later line, that value's lines (apart from
+ * ownedValueLines, whose spans it checks).
+ */
+function unownedText(text: string, keys: Iterable<string>): string {
+  const block = String.raw`[|>][+-]?[ \t]*\r?\n([ \t]+)\S[^\n]*(?:\n\1[ \t]*\S[^\n]*)*`;
+  const fold = String.raw`\r?\n[ \t]+(?=\S)`;
+  const quoted = String.raw`(?:"(?:[^"\\\r\n]|\\.|\\?${fold})*"|'(?:[^'\r\n]|''|${fold})*')[ \t]*\r?$`;
+  const owned = new RegExp(`^(?:${[...keys].join('|')}):[ \\t]*(?:${block}|${quoted}|[^\\n]*)\\n?`, 'gim');
+  return withoutTrailingBlankLines(text.replace(owned, ''));
+}
+
+/** A gap entry without its report (`reason`, `severity`), its fields moved to the first column; the notes on the report's lines stay. */
+function unownedGapText(entry: string): string {
+  const column = entry.match(/^[ \t]*\S[ \t]*/)![0].length;
+  const fields = ' '.repeat(column) + entry.slice(column);
+  const lines = entry.split('\n');
+  const notes = entryFieldLines(lines).flatMap((field, i) =>
+    (field && ['reason', 'severity'].includes(field.key) ? splitNote(lines[i].slice(field.valueStart)).note.trim() || [] : []));
+  return [unownedText(fields.replace(new RegExp(`^[ \\t]{${column}}`, 'gm'), ''), ['reason', 'severity']), ...notes].join('\n');
+}
+
+/** A list section's entries and its other non-blank lines (apart from sectionEntries, whose spans it checks). */
+function listParts(body: string): { entries: string[]; rest: string } {
+  const entries: string[] = [];
+  const rest = body.replace(/\r(?=\n|$)/g, '').replace(/^([ \t]*)(?:[-*+]|\d{1,9}[.)])[ \t][^\n]*(?:\n\1[ \t]+\S[^\n]*)*/gm, (entry) => {
+    entries.push(entry);
+    return '';
+  });
+  return { entries, rest: rest.replace(/\[none yet\]/g, '').split('\n').filter((line) => line.trim() !== '').join('\n') };
+}
+
+/** The items of `a` that `b` lacks, each copy counted. */
+function missingFrom(a: string[], b: string[]): string[] {
+  const left = [...b];
+  return a.filter((item) => {
+    const at = left.indexOf(item);
+    if (at !== -1) left.splice(at, 1);
+    return at === -1;
+  });
+}
+
+/** The non-blank lines of a `## Summary` body that are no count: fenced text included. */
+function summaryNotes(body: string): string {
+  const lines = body.split('\n').map((line) => line.replace(/\r$/, ''));
+  const fenced = fencedLineSet(lines);
+  const count = new RegExp(`^(?:[-*+][ \\t]+)?(?:${SUMMARY_KEYS.join('|')}):[ \\t]*(?:\\d+|\\[\\w*\\])?[ \\t]*$`, 'i');
+  return lines.filter((line, i) => line.trim() !== '' && (fenced.has(i) || !count.test(line))).join('\n');
+}
+
+/** The level-2 sections the verb may add to a document that has none. */
+const CREATED_SECTIONS = ['2 Summary', '2 Gaps', '2 Deferred Follow-Ups'];
+
+/**
+ * The check on the candidate document. The real readers (`phase uat-passed`, `audit-uat`, `uat
+ * complete-session`) parse it once each; `was` is the input as validateRecordDocument read it. The
+ * write goes ahead only when (a) test `n` reads back as recorded, (b) every other test, gap, parse
+ * gap and row reads as in the input, (c) the raw `## Summary` count lines match the gate's items and
+ * `## Current Test` shows the next pending test, (d) no fence or comment is left open and (e) no section was added (beyond the ones the verb
+ * creates), repeated or hidden, and (f) no line of test `n`'s row, of Summary or of the two entry sections that
+ * the verb does not own was lost. No reader returns `reported:` or `severity:`, so the owned fields are
+ * read with audit-uat's field reader from the row the verb located; no reader reads `## Deferred
+ * Follow-Ups`, so its entries are read with audit-uat's entry parser from the raw section. Any
+ * failure refuses the write (`write_check_failed`); the file stays unchanged.
+ */
+function checkRecordCandidate(before: string, after: string, input: RecordUatResultInput, was: ReaderReadings = readAll(before)): void {
+  const fail = (why: string, outside: number[] = []): never => {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.WRITE_CHECK_FAILED,
+      `the document the verb would write does not read back as written (${why}); nothing was written`, { testsOutside: outside });
+  };
+  const n = input.test;
+  const now = readAll(after);
+  const deferred = input.result === 'skipped' && Boolean(input.deferred);
+  const written = new Map(ownedRowLines(input).map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]));
+  // (a) Test n, as recorded: every reader's result, the gate's reason and deferral, audit-uat's item
+  // (unless an issue's gap reads resolved, which audit-uat drops) and an issue's failed gap in both.
+  for (const [name, reader] of READERS) {
+    const found = rowsOf(now, reader, n);
+    if (found.length !== 1 || found[0].result !== input.result) fail(`${describeReading(name, found)} after the write`);
+  }
+  const gate = now.gate.items.find((i) => i.test === n)!;
+  if ((written.has('reason') && gate.reason !== written.get('reason')) || gate.deferred !== deferred) {
+    fail(`phase uat-passed reads test ${n}'s reason as \`${gate.reason}\``);
+  }
+  const item = now.audit.items.find((i) => i.test === n && i.result === input.result);
+  // audit-uat drops an issue whose gap it reads as resolved, so the excuse is its own reading.
+  if (input.result !== 'pass' && !item && !(input.result === 'issue' && resolvedGapTests(after).has(n))) {
+    fail(`audit-uat lists no \`${input.result}\` item for test ${n}`);
+  }
+  if (item && (item.reason !== written.get('reason') || item.blocked_by !== written.get('blocked_by') || (item.category === 'deferred') !== deferred)) {
+    fail(`audit-uat reads test ${n} as ${JSON.stringify({ reason: item.reason, blocked_by: item.blocked_by, category: item.category })}`);
+  }
+  if (input.result === 'issue' && !(now.gate.gapEntries.some((e) => e.test === n && e.status === 'failed') && now.audit.items.some((i) => i.test === n && i.result.toLowerCase() === 'failed'))) {
+    fail(`phase uat-passed and audit-uat do not both read a failed \`## Gaps\` entry for test ${n}`);
+  }
+  const locatedAfter = maskedTestRows(after).rows ?? [];
+  const rowsIn = (text: string, rows: TestRowBlock[] | null): Map<number, string> =>
+    new Map((rows ?? []).map((r) => [r.number, withoutTrailingBlankLines(text.slice(r.start, r.end))]));
+  const [rowsBefore, rowsAfter] = [rowsIn(before, maskedTestRows(before).rows), rowsIn(after, locatedAfter)];
+  const fields = clipBlockAtFirstFence(rowsAfter.get(n) ?? '');
+  for (const key of ROW_OWNED_KEYS) {
+    if (key !== 'result' && extractScalarField(fields, key) !== (written.get(key) ?? null)) fail(`test ${n}'s \`${key}:\` field reads differently`);
+  }
+  const report = input.result === 'issue' ? gapReport(input) : null;
+  const gap = report && gapForReport(failedGaps(after, n), report);
+  if (report && !(gap && carriesReport(gap.fields, report))) {
+    fail(`the failed \`## Gaps\` entry for test ${n} that phase uat-passed reads does not hold the report`);
+  }
+  const followUps = (text: string): Array<Record<string, string>> =>
+    splitGapsEntries(entrySection(text, DEFERRED_HEADING)?.body ?? '', DEFERRED_BULLET_MARKERS)
+      .map((lines) => readEntryFields(lines, DEFERRED_BULLET_MARKERS).fields)
+      .filter((f) => entryTest(f) === n);
+  const [followUpsBefore, followUpsAfter] = [followUps(before), followUps(after)];
+  const wasDeferred = was.gate.items.some((i) => i.test === n && i.deferred);
+  const followUpOk = deferred
+    ? followUpsAfter.some((f) => f.idea === serializeUatText(input.reason!).slice(1, -1) && /^\d{4}-\d{2}-\d{2}$/.test(entryValue(f, 'deferred_at') ?? ''))
+    : followUpsAfter.length === followUpsBefore.length - (wasDeferred && followUpsBefore.length > 0 ? 1 : 0);
+  if (!followUpOk) fail(`test ${n}'s \`## Deferred Follow-Ups\` entries read ${JSON.stringify(followUpsAfter)}`);
+  // (b) Every other test, gap, parse gap and row, unchanged.
+  const others = (v: ReaderReadings): string => JSON.stringify([
+    v.gate.items.filter((i) => i.test !== n), v.gate.gapEntries.filter((e) => e.test !== n),
+    ...[v.audit, v.completion].flatMap((r) => [r.rows.filter((x) => x.test !== n), r.items.filter((i) => i.test !== n), r.headingsSeen, r.shortfallBlocks]),
+  ]);
+  if (others(was) !== others(now)) fail('a reader reads another test, gap or parse gap differently than in the input');
+  for (const [number, bytes] of rowsBefore) {
+    if (number !== n && rowsAfter.get(number) !== bytes) fail(`test ${number}'s row changed`);
+  }
+  // (c) The Summary counts, as the raw text reads them, match the gate's items.
+  const outside = testsOutside(locatedAfter, now.gate);
+  if (outside.length > 0) fail(outsideMessage(outside), outside);
+  const counts = tallyResults(now.gate.items.map((i) => i.result));
+  const summary = textSection(after, SUMMARY_HEADING)?.body ?? '';
+  for (const key of SUMMARY_KEYS) {
+    const values = [...summary.matchAll(new RegExp(`^${key}:[ \\t]*(\\d+)[ \\t]*\\r?$`, 'gm'))].map((m) => Number(m[1]));
+    if (values.length > 1) fail(`the \`## Summary\` section, read from the raw text, has more than one \`${key}:\` line; a fenced or commented-out one counts`);
+    if (values.length !== 1 || values[0] !== counts[key]) fail(`the \`## Summary\` \`${key}:\` line, read from the raw text, does not read ${counts[key]}`);
+  }
+  // `## Current Test`, as `uat render-checkpoint` reads it, shows the next pending test.
+  const { pending } = readRows(after);
+  if (pending && maskedSection(after, CURRENT_TEST_HEADING)) {
+    const expected = shownTest(pending);
+    const { test: shown, problem } = readCurrentTest(normalizeLineEndings(after));
+    if (!shown || shown.complete || shown.number !== expected.number || shown.name !== sanitizeForDisplay(expected.name)
+      || shown.expected !== sanitizeForDisplay(expected.expected)) {
+      fail(`\`## Current Test\` does not show test ${expected.number}, the next pending one${problem ? `: ${problem}` : ''}`);
+    }
+  }
+  // (d) No unterminated fence or comment.
+  if (now.gate.markdown.unterminatedFence || now.gate.markdown.unterminatedComment) fail('an unterminated code fence or HTML comment');
+  // (e) The same sections: the input's column-0 headings, plus at most one of each created section.
+  const headings = (text: string): string[][] => [text, blankIndentedFenceDelimiters(text)]
+    .map((t) => tokenizeHeadings(t).filter((h) => isColumnZeroHeading(text, h)).map((h) => `${h.level} ${h.text.trim()}`));
+  const [a, b] = [headings(before), headings(after)];
+  a.forEach((input0, v) => {
+    const added = b[v].filter((h) => CREATED_SECTIONS.includes(h) && !input0.includes(h));
+    if (new Set(added).size !== added.length || JSON.stringify(b[v].filter((h) => !added.includes(h))) !== JSON.stringify(input0)) {
+      fail('its headings differ from the input\'s: a section was added, repeated or hidden');
+    }
+  });
+  // (f) What the verb does not own around what it rewrote.
+  if (unownedText(rowsBefore.get(n) ?? '', ROW_OWNED_KEYS) !== unownedText(rowsAfter.get(n) ?? '', ROW_OWNED_KEYS)) fail(`text of test ${n}'s row that the verb does not own changed`);
+  const sections = (heading: HeadingPredicate): string[] =>
+    [before, after].map((text) => maskedSection(text, heading)?.section.body ?? '');
+  const [notesBefore, notesAfter] = sections(SUMMARY_HEADING).map(summaryNotes);
+  if (notesBefore !== notesAfter) fail('text of the `## Summary` section that the verb does not own changed');
+  const wasIssue = was.gate.items.some((i) => i.test === n && i.result === 'issue');
+  // An issue removes a gap only to put its new report in the gap's place (or, on `--replace`, when the
+  // test had several); any other result removes the failed gaps of the issue it replaces.
+  const replaceable = wasIssue ? Infinity : 0;
+  const gapsRemovable = input.result !== 'issue' ? replaceable : failedGaps(before, n).length > 0 ? Math.max(1, replaceable) : 0;
+  // A failed gap the gate reads is updated, never replaced by an entry of its own.
+  const updates = input.result === 'issue' && was.gate.gapEntries.some((e) => e.test === n && e.status === 'failed');
+  for (const [heading, title, mayRemove, mayAdd] of [
+    [GAPS_HEADING, 'Gaps', gapsRemovable, input.result === 'issue' ? 1 : 0],
+    [DEFERRED_HEADING, 'Deferred Follow-Ups', wasDeferred ? 1 : 0, deferred ? 1 : 0],
+  ] as const) {
+    const [a, b] = sections(heading).map(listParts);
+    const [removed, added] = [missingFrom(a.entries, b.entries), missingFrom(b.entries, a.entries)];
+    const ofTestN = new RegExp(`\\btest:[\\s*"'[]*${n}\\b`, 'i');
+    if (a.rest !== b.rest || removed.length > mayRemove || added.length > mayAdd || ![...removed, ...added].every((e) => ofTestN.test(e))) {
+      fail(`text of the \`## ${title}\` section that the verb does not own changed`);
+    }
+    if (title === 'Gaps' && updates && !added.every((e) => removed.some((old) => unownedGapText(old) === unownedGapText(e)))) {
+      fail(`test ${n}'s gap differs in more than its report`);
+    }
+  }
+}
+
+/**
+ * #6390 — pure core of `uat.record-result`: the document after recording one
+ * result, or a `UatRecordRefusal`. `changed: false` returns `content` itself
+ * (nothing is written, not even `updated`).
+ */
+function recordUatResult(
+  content: string,
+  input: RecordUatResultInput,
+  options: { clock?: Clock } = {},
+): RecordUatResultOutcome {
+  const clock = options.clock ?? realClock;
+  validateRecordInput(input);
+  const n = input.test;
+  const { target, block, maskedBlock, row, readings } = validateRecordDocument(content, n);
+  const newLines = ownedRowLines(input);
+
+  const oldText = new Map([...row.owned].map(([key, { start, end }]) => [key, row.lines.slice(start, end).join('\n').replace(/\r$/, '')]));
+  const newText = new Map(newLines.map((l) => [l.slice(0, l.indexOf(':')), l] as [string, string]));
+  const rowEqual = oldText.size === newText.size && [...newText].every(([k, v]) => oldText.get(k) === v);
+  if (!rowEqual && row.resultToken !== 'pending' && !input.replace) {
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.NOT_PENDING,
+      `test ${n} already reads \`result: ${row.resultToken}\`; pass --replace to change a recorded result`);
   }
 
-  const envelope: { changed: true; status: 'complete' | 'partial'; committed: boolean; reason?: string } = {
-    changed: true,
-    status: result.status,
-    committed,
+  const followUps = (text: string): SectionEntry[] => sectionEntries(text, DEFERRED_HEADING, true).filter((e) => entryTest(e.fields) === n);
+  const refuseDiagnosed = (gaps: SectionEntry[]): void => {
+    if (gaps.every((e) => isUndiagnosedGap(e.fields))) return;
+    throw new UatRecordRefusal(UAT_RECORD_REFUSAL.GAP_NOT_REMOVABLE,
+      `test ${n}'s gap is already diagnosed; close it through gap closure (\`plan-phase --gaps\`) instead of recording another result over it`);
   };
-  if (reason) envelope.reason = reason;
+  const report = input.result === 'issue' ? gapReport(input) : null;
+  let next = content;
+  if (!rowEqual) {
+    // The row is rewritten first, at offsets taken from `content`; the entries are then found
+    // again in the rewritten text, so a section before `## Tests` cannot shift the row's offsets.
+    const oldReason = oldText.get('reason')?.replace(/^reason:[ \t]*/i, '') ?? '';
+    next = content.slice(0, target.start) + rewriteRow(row, newLines, documentEol(content)) + content.slice(target.end);
+    if (row.resultToken === 'skipped' && DEFERRED_REASON_RE.test(oldReason)) {
+      // The deferral's own entry has its idea; any other could be a follow-up of its own.
+      // It is matched exactly: a looser match could take a follow-up that only resembles it, or
+      // drop the note after its idea.
+      const idea = oldReason.trim().replace(/^(["'])(.*)\1$/, '$2').replace(DEFERRED_REASON_RE, '').replace(/^:? ?/, '');
+      const entries = followUps(next);
+      const own = entries.find((e) => e.fields.idea === idea && !e.notes.idea);
+      if (!own && entries.length > 0) {
+        throw malformedSection(UAT_RECORD_CAUSE.NO_MATCHING_ENTRY,
+          `test ${n} has ${entries.length > 1 ? `${entries.length} entries` : 'an entry'} in \`## Deferred Follow-Ups\`, but none with the deferral's idea; first set \`idea: "${idea}"\` in the entry that is the deferral's or, if none is, add an entry with \`- test: ${n}\` and that idea`);
+      }
+      next = removeSectionEntries(next, DEFERRED_HEADING, own ? [own] : [], false);
+    }
+  }
+  if (row.resultToken === 'issue' && input.replace) {
+    // From issue to issue, the same report included, one gap stays for the report (gapForReport); any
+    // other result removes them all. A diagnosed or resolved gap is never removed.
+    const failed = failedGaps(next, n);
+    const kept = report && gapForReport(failed, report);
+    const removed = failed.filter((e) => e !== kept);
+    refuseDiagnosed(removed);
+    next = removeSectionEntries(next, GAPS_HEADING, removed, true);
+  }
+
+  // The outcome's own entry: written when the test has none (a repeat of the same result is a no-op).
+  let gapId: string | null = null;
+  if (input.result === 'skipped' && input.deferred) {
+    const idea = serializeUatText(input.reason!);
+    const entries = followUps(next);
+    if (!entries.some((e) => e.fields.idea === idea.slice(1, -1))) {
+      next = appendSectionEntry(next, DEFERRED_HEADING, 'Deferred Follow-Ups', [
+        `- test: ${n}`, `  idea: ${idea}`, `  deferred_at: ${clock.localToday()}`,
+      ]);
+    }
+  } else if (report) {
+    // Gap planning reads the gap, not the row, so a failed gap that is still there has to hold this report.
+    const failed = failedGaps(next, n);
+    const own = gapForReport(failed, report);
+    if (own) {
+      gapId = entryValue(own.fields, 'gap_id') || null;
+      if (!carriesReport(own.fields, report)) {
+        const readable = failed.filter((e) => e.readable);
+        refuseDiagnosed(readable);
+        if (readable.length > 1) {
+          const replaceHelps = row.resultToken === 'issue' && failed.every((e) => isUndiagnosedGap(e.fields));
+          throw malformedSection(UAT_RECORD_CAUSE.SEVERAL_GAPS,
+            `test ${n} has ${readable.length} failed gaps and none holds this report; leave the one it belongs to by hand first${replaceHelps ? ', or pass --replace to keep the first' : ''}`);
+        }
+        next = writeGapReport(next, own, report);
+      }
+    } else if (failed.length > 0) {
+      throw malformedSection(UAT_RECORD_CAUSE.UNREADABLE_GAP,
+        `phase uat-passed does not read test ${n}'s failed gap; by hand first, move it out of its code fence, or write it as \`uat.record-result\` does: its \`- \` at the first column, the fields indented by two spaces, nothing after \`status: failed\``);
+    } else {
+      const gaps = sectionEntries(next, GAPS_HEADING, false);
+      const forTest = gaps.filter((e) => entryTest(e.fields) === n);
+      if (!input.phaseNum) {
+        throw new UatRecordRefusal(UAT_RECORD_REFUSAL.NO_PHASE_NUMBER,
+          'the UAT filename carries no phase number for the gap id (expected `{phase}-UAT.md`)');
+      }
+      // A commented-out `gap_id:` is taken too: a reader that does not strip comments must
+      // never see two entries with one id. A reply's text never reserves one.
+      const comments = scanHtmlComments(next).spans.map((c) => next.slice(c.start, c.end)).join('\n');
+      const taken = new Set([
+        ...gaps.map((e) => entryValue(e.fields, 'gap_id')),
+        ...[...comments.matchAll(/gap_id:[ \t]*["']?([\w.-]+)["']?/g)].map((m) => m[1]),
+      ]);
+      const base = `G-${input.phaseNum}-${n}`;
+      const regression = forTest.some((e) => leadingStatusKeyword(entryValue(e.fields, 'status')) === 'resolved');
+      gapId = base;
+      if (regression || taken.has(base)) {
+        let k = 2;
+        while (taken.has(`${base}-r${k}`)) k += 1;
+        gapId = `${base}-r${k}`;
+      }
+      next = appendSectionEntry(next, GAPS_HEADING, 'Gaps', [
+        `- gap_id: ${gapId}`,
+        `  truth: ${serializeExpected(rowExpected(block, maskedBlock) ?? '')}`,
+        '  status: failed',
+        `  reason: ${report.reason}`,
+        `  severity: ${report.severity}`,
+        `  test: ${n}`,
+        '  artifacts: []',
+        '  missing: []',
+      ]);
+    }
+  }
+
+  if (next === content) {
+    const { summary, pending } = readRows(content);
+    return { changed: false, content, gapId, summary, nextTest: pending ? { number: pending.number!, name: pending.name! } : null };
+  }
+
+  const { summary, pending } = readRows(next);
+  next = writeSummary(next, summary);
+  const fm = extractFrontmatter(next) as Record<string, unknown>;
+  if (frontmatterBlockBounds(next) && ['complete', 'partial', 'diagnosed'].includes(String(fm.status))) {
+    try {
+      next = spliceFrontmatter(next, { ...fm, status: 'testing' });
+    } catch (err) {
+      if (!isFrontmatterWriteRefusal(err)) throw err;
+      throw new UatRecordRefusal(UAT_RECORD_REFUSAL.FRONTMATTER_UNPARSEABLE, `the frontmatter cannot be rewritten: ${(err as Error).message}`);
+    }
+  }
+  if (pending) next = writeCurrentTest(next, pending);
+  next = setFrontmatterUpdated(next, clock.nowIso());
+  checkRecordCandidate(content, next, input, readings);
+  return { changed: true, content: next, gapId, summary, nextTest: pending ? { number: pending.number!, name: pending.name! } : null };
+}
+
+/** The phase number a `{phase}-UAT.md` filename carries (`05-UAT.md` → `05`), or null. */
+function phaseNumFromUatFile(filePath: string): string | null {
+  const base = phaseIdMod.stripProjectCodePrefix(path.basename(filePath));
+  const m = base.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})-`, 'i'));
+  return m ? m[1] : null;
+}
+
+/** The most a `--reason-file` may hold: far more than a reply, small enough to read whole. */
+const REASON_FILE_MAX_BYTES = 64 * 1024;
+
+/**
+ * The text of a `--reason-file`: a regular file (a link is followed to its target) of at most
+ * REASON_FILE_MAX_BYTES, read without blocking (a FIFO or device is refused, never opened for a
+ * blocking read), decoded as strict UTF-8 with a leading byte order mark and every trailing line
+ * break dropped. Undecodable bytes, UTF-16 and NULs are refused, as is a file with no text.
+ */
+function readReasonFile(filePath: string, fail: (cause: UatRecordCauseValue, why: string) => never): string {
+  let bytes: Buffer | null;
+  try {
+    bytes = capabilityLedger.readSmallRegularFileBuffer(filePath, REASON_FILE_MAX_BYTES);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'EISDIR' || code === 'ENXIO') return fail(UAT_RECORD_CAUSE.REASON_FILE_NOT_REGULAR, 'is not a regular file');
+    if (code === 'EFBIG') return fail(UAT_RECORD_CAUSE.REASON_FILE_TOO_LARGE, `is larger than ${REASON_FILE_MAX_BYTES} bytes`);
+    return fail(UAT_RECORD_CAUSE.REASON_FILE_UNREADABLE, `cannot be read: ${code ?? (err as Error).message}`);
+  }
+  if (bytes === null) return fail(UAT_RECORD_CAUSE.REASON_FILE_NOT_FOUND, 'was not found');
+  const bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bom ? bytes.subarray(3) : bytes);
+  } catch {
+    return fail(UAT_RECORD_CAUSE.REASON_FILE_NOT_TEXT, 'is not UTF-8 text');
+  }
+  if (text.includes('\0')) return fail(UAT_RECORD_CAUSE.REASON_FILE_NOT_TEXT, 'is not UTF-8 text (it holds a NUL byte)');
+  text = text.replace(/(?:\r?\n)+$/, '');
+  if (text.trim() === '') return fail(UAT_RECORD_CAUSE.REASON_FILE_EMPTY, 'is empty');
+  return text;
+}
+
+/**
+ * CLI handler (#6390): `uat.record-result <uat-path> <N> --result <outcome>
+ * [--reason T] [--deferred] [--blocked-by TAG] [--severity S] [--replace]
+ * [--commit [--message M]]`. A refusal writes nothing; `--commit` commits only
+ * the UAT file (honoring `commit_docs`).
+ */
+function cmdUatRecordResult(
+  ctx: ProjectContext,
+  uatPathArg: string | undefined,
+  testArg: string | undefined,
+  options: {
+    result?: string | null; reason?: string | null; reasonFile?: string | null; deferred?: boolean; blockedBy?: string | null;
+    severity?: string | null; replace?: boolean; commit?: boolean; message?: string | null; argv?: string[];
+  },
+  raw: boolean,
+): void {
+  const usage: UatRecordRefusalValue[] = [UAT_RECORD_REFUSAL.INVALID_UAT_PATH, UAT_RECORD_REFUSAL.INVALID_FLAGS, UAT_RECORD_REFUSAL.INVALID_TEST_NUMBER];
+  const refuse = (refusal: UatRecordRefusalValue, message: string, { cause, testsOutside: outside = [] }: RefusalDetails = {}): never =>
+    error(`uat.record-result: ${message}`, usage.includes(refusal) ? ERROR_REASON.USAGE : ERROR_REASON.UNKNOWN,
+      { refusal, ...(cause ? { cause } : {}), ...(outside.length > 0 ? { tests_outside_section: outside } : {}) });
+  if (!uatPathArg) refuse(UAT_RECORD_REFUSAL.INVALID_UAT_PATH, 'UAT file required: use uat.record-result <uat-path> <N> --result <outcome>');
+  if (!testArg || !/^\d{1,9}$/.test(testArg) || parseInt(testArg, 10) === 0) {
+    refuse(UAT_RECORD_REFUSAL.INVALID_TEST_NUMBER, `the test number must be a positive integer, got ${formatDiagnosticToken(String(testArg))}`);
+  }
+  const flagArgs = (options.argv ?? []).slice(4);
+  const isFlag = (tok: string, f: string): boolean => tok === `--${f}` || (RECORD_VALUE_FLAGS.includes(f) && tok.startsWith(`--${f}=`));
+  const repeated = [...RECORD_VALUE_FLAGS, ...RECORD_BOOLEAN_FLAGS]
+    .filter((f) => flagArgs.filter((a) => isFlag(a, f)).length > 1);
+  if (repeated.length > 0) {
+    refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, `each flag may be given once: ${repeated.map((f) => `--${f}`).join(', ')}`, { cause: UAT_RECORD_CAUSE.REPEATED_FLAG });
+  }
+  // A value flag present without a value is refused, never read as absent: `--reason --commit` must not
+  // record a reasonless row and then commit it (the parser reads the value as null and --commit as a flag).
+  flagArgs.forEach((tok, i) => {
+    for (const f of RECORD_VALUE_FLAGS) {
+      const value = tok === `--${f}` ? flagArgs[i + 1] : tok.startsWith(`--${f}=`) ? tok.slice(f.length + 3) : null;
+      if (value === null) continue;
+      if (value === undefined || value.trim() === '' || (tok === `--${f}` && value.startsWith('--'))) {
+        refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS,
+          `--${f} needs a value; a value that starts with -- needs the = form, e.g. --${f}=<text>`, { cause: UAT_RECORD_CAUSE.MISSING_VALUE });
+      }
+    }
+  });
+  if (options.message !== null && options.message !== undefined && !options.commit) {
+    refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, '--message only applies with --commit');
+  }
+  // --reason-file: the reason is the file's text, so a user's reply reaches the verb as data and never
+  // passes through a shell.
+  let reason = options.reason;
+  if (options.reasonFile !== null && options.reasonFile !== undefined) {
+    if (reason !== null && reason !== undefined) refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, 'give --reason or --reason-file, not both');
+    reason = readReasonFile(path.resolve(ctx.projectRoot, options.reasonFile), (cause, why) =>
+      refuse(UAT_RECORD_REFUSAL.INVALID_FLAGS, `--reason-file ${formatDiagnosticToken(options.reasonFile!)} ${why}`, { cause }));
+  }
+  let resolvedPath: string;
+  let content: string;
+  try {
+    resolvedPath = requirePlanningArtifactPath(ctx, uatPathArg!, 'UAT file', PathAcceptance.AbsoluteInsideRoot).resolved;
+    content = fs.readFileSync(resolvedPath, 'utf-8');
+  } catch (err) {
+    // Outside the project, a directory, or unreadable: the containment check throws a plain Error.
+    return (err as NodeJS.ErrnoException).code === 'ENOENT'
+      ? refuse(UAT_RECORD_REFUSAL.UAT_FILE_NOT_FOUND, `UAT file not found: ${formatDiagnosticToken(uatPathArg!)}`)
+      : refuse(UAT_RECORD_REFUSAL.INVALID_UAT_PATH, `cannot use ${formatDiagnosticToken(uatPathArg!)}: ${(err as Error).message}`);
+  }
+  const n = parseInt(testArg!, 10);
+  const phaseNum = phaseNumFromUatFile(resolvedPath);
+
+  let outcome: RecordUatResultOutcome;
+  try {
+    outcome = recordUatResult(content, {
+      test: n,
+      result: options.result ?? '',
+      reason,
+      deferred: options.deferred === true,
+      blockedBy: options.blockedBy,
+      severity: options.severity,
+      replace: options.replace === true,
+      phaseNum,
+    });
+  } catch (err) {
+    if (!(err instanceof UatRecordRefusal)) throw err;
+    return refuse(err.refusal, err.message, err.details);
+  }
+
+  const envelope: Record<string, unknown> = { test: n, result: options.result, changed: outcome.changed };
+  if (outcome.gapId) envelope.gap_id = outcome.gapId;
+  envelope.summary = outcome.summary;
+  envelope.next_test = outcome.nextTest;
+  if (outcome.changed) {
+    try {
+      // A rename would replace a read-only file; a plain write refuses it.
+      fs.accessSync(resolvedPath, fs.constants.W_OK);
+      platformWriteSync(resolvedPath, outcome.content, { atomic: true, verbatim: true });
+    } catch (err) {
+      return refuse(UAT_RECORD_REFUSAL.WRITE_FAILED, `could not write ${formatDiagnosticToken(uatPathArg!)}: ${(err as Error).message}`);
+    }
+  }
+  if (options.commit) {
+    // Also when nothing was written: the commit of the run that wrote it may have failed.
+    const relPath = toPosixPath(path.relative(ctx.projectRoot, resolvedPath));
+    const message = options.message || `test(${phaseNum ?? relPath}): record UAT test ${n}`;
+    Object.assign(envelope, commitUatFile(ctx, relPath, message));
+  }
   output(envelope, raw);
 }
 
 // ─── parseCurrentTest ─────────────────────────────────────────────────────────
 
-function parseCurrentTest(content: string): CurrentTest {
-  // #3707-CR: this is the render-checkpoint path's own independent ingress
-  // into `tokenizeHeadings` (via the `parseFirstPendingTest` fallback below),
-  // separate from `parseUatItemsWithStats`'s. Normalize here too, ONCE, so a
-  // lone-CR document cannot hide its first pending row from this path either
-  // — see `normalizeLineEndings` for why.
-  content = normalizeLineEndings(content);
+/** What `## Current Test` holds: a test, or why it cannot be read (`unstructured` when it has none of the fields). */
+interface CurrentTestReading {
+  test?: CurrentTest;
+  problem?: string;
+  unstructured?: boolean;
+}
 
+/** Read `## Current Test` of a document with normalized line endings. */
+function readCurrentTest(content: string): CurrentTestReading {
   // Use the seam to locate the ## Current Test section (ADR-1372 T5).
   // HTML-comment stripping within the section body is UAT-specific, so we keep
   // the comment removal caller-side after extracting the body.
-  const currentTestSection = collectSection(
-    content,
-    (h) => /^current\s+test$/i.test(h.text) && h.level === 2,
-    { levelBounded: true },
-  );
-  if (!currentTestSection) {
-    error('UAT file is missing a Current Test section');
-  }
+  const currentTestSection = textSection(content, CURRENT_TEST_HEADING);
+  if (!currentTestSection) return { problem: 'UAT file is missing a Current Test section' };
 
-  // Remove any leading HTML comment block (UAT-specific document structure)
-  const rawBody = currentTestSection!.body.replace(/^<!--[\s\S]*?-->\s*\n?/, '');
-  const section = rawBody.trimEnd();
-  if (!section.trim()) {
-    error('Current Test section is empty');
-  }
-
-  if (/\[testing complete\]/i.test(section)) {
-    return { complete: true };
-  }
+  // Remove the leading HTML comments (UAT-specific document structure; uat.record-result keeps every comment there)
+  const section = currentTestSection.body.replace(/^(?:\s*<!--[\s\S]*?-->)+\s*\n?/, '').trimEnd();
+  if (!section.trim()) return { problem: 'Current Test section is empty' };
 
   const numberMatch = section.match(/^number:\s*(\d+)\s*$/m);
+  // The marker is a line of its own; inside a test's `expected:` it is that test's text.
+  if (/^\[testing complete\]/im.test(section) || (!numberMatch && /\[testing complete\]/i.test(section))) {
+    return { test: { complete: true } };
+  }
+
   const nameMatch = section.match(/^name:\s*(.+)\s*$/m);
   const expectedBlockMatch = section.match(/^expected:\s*\|\n([\s\S]*?)(?=^\w[\w-]*:\s)/m)
     || section.match(/^expected:\s*\|\n([\s\S]+)/m);
@@ -935,13 +2456,9 @@ function parseCurrentTest(content: string): CurrentTest {
 
   if (!numberMatch || !nameMatch || (!expectedBlockMatch && !expectedInlineMatch)) {
     if (!numberMatch && !nameMatch && !expectedBlockMatch && !expectedInlineMatch) {
-      const pendingTest = parseFirstPendingTest(content);
-      if (pendingTest) {
-        return pendingTest;
-      }
-      error('Current Test section is non-structured and no pending UAT test remains to resume');
+      return { problem: 'Current Test section is non-structured and no pending UAT test remains to resume', unstructured: true };
     }
-    error('Current Test section is malformed');
+    return { problem: 'Current Test section is malformed' };
   }
 
   let expected: string;
@@ -956,20 +2473,29 @@ function parseCurrentTest(content: string): CurrentTest {
   }
 
   return {
-    complete: false,
-    number: parseInt(numberMatch![1], 10),
-    name: sanitizeForDisplay(nameMatch![1].trim()),
-    expected: sanitizeForDisplay(expected),
+    test: {
+      complete: false,
+      number: parseInt(numberMatch[1], 10),
+      name: sanitizeForDisplay(nameMatch[1].trim()),
+      expected: sanitizeForDisplay(expected),
+    },
   };
+}
+
+function parseCurrentTest(content: string): CurrentTest {
+  // #3707-CR: this is the render-checkpoint path's own independent ingress
+  // into `tokenizeHeadings` (via the `parseFirstPendingTest` fallback below),
+  // separate from `parseUatItemsWithStats`'s. Normalize here too, ONCE, so a
+  // lone-CR document cannot hide its first pending row from this path either
+  // — see `normalizeLineEndings` for why.
+  content = normalizeLineEndings(content);
+  const { test, problem, unstructured } = readCurrentTest(content);
+  return test ?? (unstructured ? parseFirstPendingTest(content) : null) ?? error(problem!);
 }
 
 function parseFirstPendingTest(content: string): CurrentTest | null {
   // Use the seam to locate the ## Tests section (ADR-1372 T5).
-  const testsSection = collectSection(
-    content,
-    (h) => /^tests$/i.test(h.text) && h.level === 2,
-    { levelBounded: true },
-  );
+  const testsSection = textSection(content, TESTS_HEADING);
   if (!testsSection) {
     return null;
   }
@@ -1012,7 +2538,8 @@ function parseFirstPendingTest(content: string): CurrentTest | null {
       ? sectionBody.slice(current.offset, next.offset)
       : sectionBody.slice(current.offset);
 
-    if (!/^result:\s*\[?pending\]?\s*$/im.test(block)) {
+    // #6390: the same token uat.record-result counts as pending (`result: pending  # waiting` included).
+    if (!block.split('\n').some((line) => resultLineToken(line) === 'pending')) {
       continue;
     }
 
@@ -1078,6 +2605,8 @@ function parseFirstPendingTest(content: string): CurrentTest | null {
  * parse gap). `(?:#[^\r\n]*)?` closes both at the single shared source.
  */
 const SCALAR_HEADER_BODY = String.raw`[ \t]*([|>])(?:[1-9][+-]?|[+-][1-9]?)?[ \t]*(?:#[^\r\n]*)?`;
+/** #6390: a value (the text after its `key:`) that is a block-scalar header. */
+const SCALAR_HEADER_RE = new RegExp(`^${SCALAR_HEADER_BODY}$`);
 
 /**
  * Build the block-scalar HEADER grammar for an arbitrary `key:` — the ONE
@@ -1773,9 +3302,15 @@ function countUnattributedIndentedRows(surface: string): number {
  * accepted-over-report shortfall from the rest of `headingsSeen` (the
  * original design intent above) can still do so.
  */
-function parseUatItemsWithStats(content: string): { items: UatItem[]; headingsSeen: number; shortfallBlocks: number } {
+function parseUatItemsWithStats(content: string): {
+  items: UatItem[]; headingsSeen: number; shortfallBlocks: number;
+  /** #6390: every row this parse attributes a result to, passing ones included (the items leave those out). */
+  rows: Array<{ test: number; name: string; result: string }>;
+} {
   content = normalizeLineEndings(content);
   const items: UatItem[] = [];
+  const rows: Array<{ test: number; name: string; result: string }> = [];
+  let resolvedIssueTests: Set<number> | undefined;
   let headingsSeen = 0;
   let shortfallBlocks = 0;
 
@@ -2032,6 +3567,10 @@ function parseUatItemsWithStats(content: string): { items: UatItem[]; headingsSe
     // single point of normalization for this value — re-lowercasing here was
     // dead work and implied a second, independent normalization that does not
     // exist (#3078 round-5 MINOR).
+    {
+      const parts = parseTestRowHeadingText(current.text)!;
+      rows.push({ test: parts.number, name: parts.name, result });
+    }
     if (UAT_PASS_RESULTS.has(result)) continue;
 
     // #3707 follow-up MINOR: the heading filter above now admits `### 3.`
@@ -2054,7 +3593,9 @@ function parseUatItemsWithStats(content: string): { items: UatItem[]; headingsSe
     // gate — the filesystem-verified "resolved_by names an executed plan"
     // check lives only in the GATE, which is what actually blocks
     // `phase uat-passed`).
-    if (result === 'issue' && isTestIssueResolvedInGaps(content, testNumber)) continue;
+    // #6390: the resolved tests are read once per parse, not once per issue row (quadratic).
+    resolvedIssueTests ??= resolvedGapTests(content);
+    if (result === 'issue' && resolvedIssueTests.has(testNumber)) continue;
 
     // Reuse the existing block-scalar/inline `expected:` grammar rather than
     // re-deriving a second one (#3707 defect 2). #3078 blocker: the block is
@@ -2089,7 +3630,7 @@ function parseUatItemsWithStats(content: string): { items: UatItem[]; headingsSe
   }
 
   items.push(...parseGapsItems(content));
-  return { items, headingsSeen, shortfallBlocks };
+  return { items, headingsSeen, shortfallBlocks, rows };
 }
 
 /**
@@ -2168,11 +3709,7 @@ function leadingStatusKeyword(rawStatus: string | null | undefined): string {
  * fail-safe direction is to surface it rather than silently drop it.
  */
 function parseGapsItems(content: string): UatItem[] {
-  const gapsSection = collectSection(
-    content,
-    (h) => /^gaps$/i.test(h.text) && h.level === 2,
-    { levelBounded: true },
-  );
+  const gapsSection = entrySection(content, GAPS_HEADING);
   if (!gapsSection) return [];
 
   const items: UatItem[] = [];
@@ -2208,12 +3745,12 @@ function parseGapsItems(content: string): UatItem[] {
 }
 
 /**
- * #4983: true when the UAT file's `## Gaps` section records `testNum` as
- * `status: resolved` (case-insensitive). Reuses the same `collectSection` /
- * `splitGapsEntries` / `extractGapEntryFields` seam `parseGapsItems` above
- * already uses to find and read a Gaps entry, so this reader stays in
- * lockstep with that entry's own fence/nesting/quoting hardening rather than
- * re-deriving it.
+ * #4983: the tests the UAT file's `## Gaps` section records as `status: resolved`, read by the
+ * status's leading keyword (`leadingStatusKeyword`, #7046: `resolved 2026-11-27 — abc1234` counts);
+ * #6390 reads them once per parse instead of once per issue row. Reuses the same `collectSection` /
+ * `splitGapsEntries` / `extractGapEntryFields` seam `parseGapsItems` above already uses to find and
+ * read a Gaps entry, so this reader stays in lockstep with that entry's own fence/nesting/quoting
+ * hardening rather than re-deriving it.
  *
  * This is the READ-SIDE / audit view: it trusts the entry's `status:` text
  * exactly the way `parseGapsItems` already trusts it to skip a resolved Gaps
@@ -2222,20 +3759,15 @@ function parseGapsItems(content: string): UatItem[] {
  * GATE that actually blocks `phase uat-passed` (src/uat-predicate.cts's
  * `isTestGapResolved`), not to this informational listing.
  */
-function isTestIssueResolvedInGaps(content: string, testNum: number): boolean {
-  const gapsSection = collectSection(
-    content,
-    (h) => /^gaps$/i.test(h.text) && h.level === 2,
-    { levelBounded: true },
-  );
-  if (!gapsSection) return false;
-
-  return splitGapsEntries(gapsSection.body).some((entryLines) => {
+function resolvedGapTests(content: string): Set<number> {
+  const gapsSection = entrySection(content, GAPS_HEADING);
+  const tests = new Set<number>();
+  for (const entryLines of gapsSection ? splitGapsEntries(gapsSection.body) : []) {
     const fields = extractGapEntryFields(entryLines);
-    if (leadingStatusKeyword(fields.status) !== 'resolved') return false;
-    const entryTest = fields.test;
-    return !!entryTest && /^\d+$/.test(entryTest) && parseInt(entryTest, 10) === testNum;
-  });
+    if (leadingStatusKeyword(fields.status) !== 'resolved') continue;
+    if (fields.test && /^\d+$/.test(fields.test)) tests.add(parseInt(fields.test, 10));
+  }
+  return tests;
 }
 
 /**
@@ -4675,13 +6207,12 @@ function categorizeItem(rawResult: string, reason?: string, blockedBy?: string):
     return 'blocked';
   }
   if (result === 'skipped') {
-    // #4546 — a deliberately deferred follow-up (the verify-work writer's
-    // "Deferred follow-up:" template, #1921) is its own category, checked
-    // BEFORE the keyword families so e.g. "…on the release build next
-    // version" is not misfiled as build_needed. Must agree with
-    // uat-predicate.cts's DEFERRED_REASON_RE (gate/audit agreement,
-    // #3078-CR), pinned by tests/uat-predicate.test.cjs.
-    if (reason && /^["']?deferred follow-up\b/i.test(reason)) return 'deferred';
+    // #4546 — a deliberately deferred follow-up (`uat.record-result
+    // --deferred`, #1921) is its own category, checked BEFORE the keyword
+    // families so e.g. "…on the release build next version" is not misfiled
+    // as build_needed. #6390: the predicate's own matcher, so the gate and
+    // this audit view cannot disagree (tests/uat-complete-session.test.cjs).
+    if (reason && DEFERRED_REASON_RE.test(reason)) return 'deferred';
     if (reason) {
       if (/server|not running|not available/i.test(reason)) return 'server_blocked';
       if (/simulator|physical|device/i.test(reason)) return 'device_needed';
@@ -4704,6 +6235,15 @@ export = {
   cmdRenderCheckpoint,
   completeUatSession,
   cmdUatCompleteSession,
+  // #6390: the pure core (property tests) and the CLI handler of uat.record-result.
+  recordUatResult,
+  // Exported for tests: the pre-write check on the candidate document (#6390).
+  checkRecordCandidate,
+  cmdUatRecordResult,
+  UAT_RECORD_REFUSAL,
+  UAT_RECORD_CAUSE,
+  BLOCKED_BY_TAGS,
+  SEVERITIES,
   parseCurrentTest,
   parseUatItems,
   parseUatItemsWithStats,
