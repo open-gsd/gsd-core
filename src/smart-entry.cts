@@ -59,7 +59,7 @@ import roadmapParser = require('./roadmap-parser.cjs');
 const { extractCurrentMilestone, scanMilestonePhaseIds } = roadmapParser;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import stateDocument = require('./state-document.cjs');
-const { stateFieldValue, normalizeStateStatus, statusKey } = stateDocument;
+const { stateFieldValue, normalizeStateStatus, statusKey, readProgressPercent } = stateDocument;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseId = require('./phase-id.cjs');
 const { comparePhaseNum, extractPhaseToken, customPhaseQuery, customDirectoryOwner, parsePhaseFromProse, stripProjectCodePrefix } = phaseId;
@@ -589,7 +589,7 @@ export function detectSignals(ctx: ProjectContext, now: () => number = Date.now)
     current_phase: phaseTokenFromState(currentPhaseRaw),
     total_phases: parseIntOrNull(totalPhasesRaw),
     status: (statusRaw || '').toLowerCase(),
-    progress: parseIntOrNull(progressRaw),
+    progress: readProgressPercent(progressRaw),
     has_planning: hasPlanning,
     has_roadmap: hasRoadmap,
     git_dirty: git.dirty,

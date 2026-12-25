@@ -134,6 +134,12 @@ export function findProgressPercent(line: string): { start: number; end: number;
   return null;
 }
 
+/** #7455: what a progress value reads as: its percent by the rule above, else a plain number, else null. */
+export function readProgressPercent(value: string | null): number | null {
+  if (!value?.trim()) return null;
+  return findProgressPercent(value)?.percent ?? toFiniteNumber(value);
+}
+
 /** #7455: completed and declared phases as the frontmatter scan counts them. */
 export interface PhasesOnRecord {
   completed: number;

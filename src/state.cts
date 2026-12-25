@@ -213,6 +213,7 @@ type StateTransaction = stateTransitionMod.StateTransaction;
 import {
   collectOpenPhases,
   findProgressPercent,
+  readProgressPercent,
   computeProgressPercent,
   normalizeProgressNumbers,
   normalizeStateStatus,
@@ -3191,8 +3192,7 @@ function cmdStateSnapshot(ctx: ProjectContext, raw: boolean): void {
   // Parse numeric fields
   const totalPhases = totalPhasesRaw ? parseInt(totalPhasesRaw, 10) : null;
   const totalPlansInPhase = totalPlansRaw ? parseInt(totalPlansRaw, 10) : null;
-  // #7455: the writers' rule reads the percent; a value without one may be a plain number.
-  const progressPercent = progressRaw ? findProgressPercent(progressRaw)?.percent ?? toFiniteNumber(progressRaw) : null;
+  const progressPercent = readProgressPercent(progressRaw);
 
   const decisions = readStateDecisions(body).entries;
   const blockers = readStateBlockers(body).entries;
