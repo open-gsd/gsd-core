@@ -2817,21 +2817,20 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
       });
     }
 
-    for (const [label, statusLine, shown] of [
-      ['a bare `status:` line', 'status:', '{}'],
-      ['a status in capitals', 'status: GAPS_FOUND', 'GAPS_FOUND'],
-      ['a status outside the closed set', 'status: done', 'done'],
+    for (const [label, statusLine] of [
+      ['a bare `status:` line', 'status:'],
+      ['a status in capitals', 'status: GAPS_FOUND'],
+      ['a status outside the closed set', 'status: done'],
     ]) {
       test(`#7357: acknowledging a verification report with ${label} is refused and writes nothing`, () => {
         const spec = CATEGORIES.verification_gaps;
         const filePath = writeItem(spec, '01', [statusLine]);
         const before = fs.readFileSync(filePath);
 
-        const result = ack(tmpDir, [...spec.args('01'), '--milestone', 'v1.0']);
+        const result = ack(tmpDir, [...spec.args('01'), '--milestone', 'v1.0', '--json-errors']);
 
         assert.equal(result.success, false, `acknowledge must fail. stdout: ${result.output}`);
-        assert.ok(result.error.includes('01-VERIFICATION.md'), `the message names the file: ${result.error}`);
-        assert.ok(result.error.includes(`has status "${shown}"`), `the message names the value: ${result.error}`);
+        assert.equal(JSON.parse(result.error).reason, 'verification_status_invalid');
         assert.ok(fs.readFileSync(filePath).equals(before), 'the file is unchanged');
       });
     }
@@ -2849,6 +2848,7 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
       'an empty string': () => ['status: ""'],
       'a bare line': () => ['status:'],
       'no line': () => ['title: An item'],
+      'a list': (word) => [`status: [${word}]`],
     };
 
     // Parity between writer and scanner: whenever acknowledge succeeds, the
@@ -2857,7 +2857,7 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
       for (const [form, statusLines] of Object.entries(FORMS)) {
         test(`#7357 parity: ${category} with ${form} never stays open once acknowledged`, () => {
           writeItem(spec, '01', statusLines(spec.word));
-          const refused = category === 'verification_gaps' && (form === 'capitals' || form === 'a bare line');
+          const refused = category === 'verification_gaps' && ['capitals', 'a bare line', 'a list'].includes(form);
           // A report with no status is not a gap, so the scan does not list it.
           const listed = !(category === 'verification_gaps' && (form === 'an empty string' || form === 'no line'));
           if (!refused) assertCounts(category, listed ? 1 : 0, 0, 'before acknowledge');
@@ -2875,6 +2875,36 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
       writeItem(CATEGORIES.uat_gaps, '02', ['status: gaps_found']);
       assert.deepEqual(openIds('uat_gaps'), ['01-UAT.md', '02-UAT.md']);
     });
+
+    // A status that is there but cannot be read reads as `unknown`, not as absent.
+    test('#7357: a thread with a list status and no body heading is listed beside another open item', () => {
+      writePlanning(['threads', '01.md'], ['---', 'status: [open]', '---', '# Thread: idea']);
+      writeItem(CATEGORIES.threads, '02', ['status: open']);
+      assert.deepEqual(openIds('threads'), ['01', '02']);
+    });
+
+    test('#7357: a UAT file with a list status and `result: all_pass` is listed beside another open item', () => {
+      writeItem(CATEGORIES.uat_gaps, '01', ['status: [gaps_found]', 'result: all_pass']);
+      writeItem(CATEGORIES.uat_gaps, '02', ['status: gaps_found']);
+      assert.deepEqual(openIds('uat_gaps'), ['01-UAT.md', '02-UAT.md']);
+    });
+
+    for (const [label, statusLine] of [['a bare `status:` line', 'status:'], ['a list status', 'status: [testing]']]) {
+      test(`#7357: audit-uat reads a UAT file with ${label}, before and after it is acknowledged`, () => {
+        const scenario = (name, line) => writePlanning(['phases', `${name}-phase`, `${name}-UAT.md`],
+          ['---', line, '---', '## Tests', '', '### 1. Boot', 'expected: it boots', 'result: pending']);
+        const auditUat = () => readJson(runGsdTools(['query', 'audit-uat'], tmpDir));
+        const listed = () => auditUat().results.map((entry) => entry.file).sort();
+        scenario('01', statusLine);
+        scenario('02', 'status: testing');
+        assert.deepEqual(listed(), ['01-UAT.md', '02-UAT.md']);
+
+        acknowledge(CATEGORIES.uat_gaps.args('01'));
+
+        assert.deepEqual(listed(), ['02-UAT.md']);
+        assert.equal(auditUat().acknowledged_files, 1);
+      });
+    }
   });
 }
 
