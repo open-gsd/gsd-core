@@ -8887,9 +8887,11 @@ function cleanupOrphanedHooks(settings) {
           cleanedHooks = true;
           if (remaining.length > 0) kept.push({ ...entry, hooks: remaining });
         }
-        settings.hooks[eventType] = kept;
+        if (kept.length === 0 && hookEntries.length > 0) delete settings.hooks[eventType];
+        else settings.hooks[eventType] = kept;
       }
     }
+    if (cleanedHooks && Object.keys(settings.hooks).length === 0) delete settings.hooks;
   }
 
   if (cleanedHooks) {
@@ -14566,7 +14568,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     const sharedSettingsPath = path.join(targetDir, 'settings.json');
     const sharedRaw = readSettings(sharedSettingsPath);
     if (sharedRaw && typeof sharedRaw === 'object') {
-      const hasGsdHooks = sharedRaw.hooks && Object.values(sharedRaw.hooks).some(
+      const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+      // #7329: retired hooks go first; the move below does not know their names.
+      const sharedBefore = JSON.stringify(sharedRaw);
+      cleanupOrphanedHooks(sharedRaw);
+      const cleanedShared = JSON.stringify(sharedRaw) !== sharedBefore;
+      const hasGsdHooks = isPlainObject(sharedRaw.hooks) && Object.values(sharedRaw.hooks).some(
         entries => Array.isArray(entries) && entries.some(
           entry => entry && entry.hooks && Array.isArray(entry.hooks) && entry.hooks.some(
             h => h && typeof h.command === 'string' && isManagedHookCommand(h.command, { surface: 'settings-json' })
@@ -14583,9 +14590,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // relocating them. Leaving both files untouched lets the migration retry
       // once the user repairs the local file.
       const localRaw = needsMigration ? readSettings(settingsPath) : null;
-      if (needsMigration && localRaw === null) {
+      // #7329: hooks added to a local `hooks` value that is not an object would be lost.
+      const badLocalHooks = hasGsdHooks && localRaw && localRaw.hooks && !isPlainObject(localRaw.hooks);
+      if (needsMigration && (localRaw === null || badLocalHooks)) {
         console.log('  ' + yellow + 'i' + reset + '  Skipping #338 migration — ' + settingsFileName +
-          ' could not be parsed. Your existing settings are preserved.');
+          (badLocalHooks ? ' has a `hooks` value that is not an object.' : ' could not be parsed.') +
+          ' Your existing settings are preserved.');
       } else if (needsMigration) {
         // Merge GSD entries into settings.local.json
         if (hasGsdStatusline && !localRaw.statusLine) {
@@ -14602,11 +14612,19 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
                 h => h && typeof h.command === 'string' && isManagedHookCommand(h.command, { surface: 'settings-json' })
               );
               if (gsdHooks.length === 0) continue;
-              if (!localRaw.hooks[eventName]) localRaw.hooks[eventName] = [];
-              // Only add commands the local file does not already have under this event.
-              const missing = gsdHooks.filter(h => !localRaw.hooks[eventName].some(
-                le => le && Array.isArray(le.hooks) && le.hooks.some(lh => lh && lh.command === h.command)
-              ));
+              // An own array, also for an event named `__proto__` or `constructor`.
+              if (!Object.hasOwn(localRaw.hooks, eventName) || !Array.isArray(localRaw.hooks[eventName])) {
+                Object.defineProperty(localRaw.hooks, eventName, { value: [], writable: true, enumerable: true, configurable: true });
+              }
+              // Only add hook scripts the local file does not already have under this event, however it spells them.
+              const present = localRaw.hooks[eventName].flatMap(le => (le && Array.isArray(le.hooks) ? le.hooks : []));
+              const missing = [];
+              for (const h of gsdHooks) {
+                const known = [...present, ...missing].some(other => other && [...INSTALLED_HOOK_FILES].some(
+                  file => referencesHook(h, file) && referencesHook(other, file)
+                ));
+                if (!known) missing.push(h);
+              }
               if (missing.length > 0) localRaw.hooks[eventName].push({ ...entry, hooks: missing });
             }
           }
@@ -14626,6 +14644,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
         }
         writeSettings(sharedSettingsPath, sharedRaw);
         console.log(`  ${green}✓${reset} Migrated GSD hook entries from settings.json to settings.local.json (#338)`);
+      } else if (cleanedShared) {
+        writeSettings(sharedSettingsPath, sharedRaw);
       }
     }
   }

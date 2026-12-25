@@ -3726,7 +3726,8 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
   if (!settings.hooks) {
     settings.hooks = {};
   }
-  if (!settings.hooks.SessionStart) {
+  // #7329: a value that is not an array cannot be searched or appended to; replace it.
+  if (!Array.isArray(settings.hooks.SessionStart)) {
     settings.hooks.SessionStart = [];
   }
 
@@ -3758,7 +3759,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
   for (const row of tables.rows) {
     if ('opts' in row.command && OPTIONAL_COMMAND_KEYS.has(row.command.opts) && opts[row.command.opts] === undefined) continue;
     const key = eventKey(row.event);
-    if (!settings.hooks[key]) {
+    if (!Array.isArray(settings.hooks[key])) {
       settings.hooks[key] = [];
     }
     const entries: any[] = settings.hooks[key];
