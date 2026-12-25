@@ -12,7 +12,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { BUILD_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { RUNTIME_META, BUILD_SCRIPT, runMinimalInstall } = require('./helpers/install-shared.cjs');
 
@@ -29,7 +28,7 @@ const UNPLANNED = [
 ];
 
 before(() => {
-  throwIfFailed(runNode([BUILD_SCRIPT], { timeoutMs: BUILD_TIMEOUT_MS }), `node ${BUILD_SCRIPT}`);
+  throwIfFailed(runNode([BUILD_SCRIPT]),`node ${BUILD_SCRIPT}`);
 });
 
 function installRecorded(t, { runtime, scope }) {

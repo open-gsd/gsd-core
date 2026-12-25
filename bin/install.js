@@ -425,7 +425,21 @@ const GSD_WINDSURF_HOOK_SCRIPTS = hooksSurface.GSD_WINDSURF_HOOK_SCRIPTS;
 // two guards require so their copies cannot drift.
 // invisible-chars.js (#6724) is required by the same two guards — the shared
 // invisible-character definition tests/invisible-char-parity.test.cjs holds to src/security.cts.
-const GSD_HOOK_LIB_FILES = ['git-cmd.js', 'gsd-graphify-rebuild.sh', 'cursor-workspace.js', 'injection-patterns.js', 'invisible-chars.js'];
+// #7472 (ADR-4909 D3): the install plan lists every written file and the copy steps consume it.
+// The hooks/lib allow-list above and the shared-hooks directory name are declared there.
+const {
+  SHARED_PAYLOAD_FILES,
+  GSD_HOOK_LIB_FILES,
+  SHARED_HOOKS_DIR_DEFAULT,
+  resolveSharedHooksDirName,
+  planSpecTree,
+  planHooksBundle,
+  planHooksLib,
+  planCommonJsMarker,
+  planScripts,
+  planSection,
+  applyPlannedFiles,
+} = require(require('path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'install-file-plan.cjs'));
 
 /**
  * Every file GSD stages under `hooks/lib/` (#5335). The install copies `hooks/dist/lib/` wholesale (and the
@@ -446,21 +460,6 @@ function gsdHookLibFiles() {
   }
   return [...names];
 }
-
-/**
- * Directory name GSD stages its shared hook bundle under, inside a runtime's
- * install root. Defaults to 'hooks' — the name every runtime used before #3023.
- *
- * pi (pi.dev) reserves `hooks/` as its own now-deprecated extension location and
- * prints a migration warning on every startup when one exists, so pi overrides
- * this via hostBehaviors.sharedHooksDirName. Following pi's advised remediation
- * (move it into extensions/) would break the adapter's path resolution AND expose
- * GSD's .js helpers to pi's extension auto-discovery, so the bundle is renamed in
- * place instead — same depth, so every `__dirname/..`-relative resolution inside
- * the bundle (e.g. hooks/gsd-context-monitor.js reaching ../gsd-core/bin/) keeps
- * working.
- */
-const SHARED_HOOKS_DIR_DEFAULT = 'hooks';
 
 // #3184 — GSD-managed file enumerations for scripts/changeset/ and scripts/lib/
 // uninstall. The install-side copy of both directories is wholesale ("copy every
@@ -487,53 +486,6 @@ const CODEX_HOOKS_TO_COPY = [
   'gsd-check-update-worker.js',
   'managed-hooks-registry.cjs',
 ];
-
-/**
- * Resolve a runtime's shared-hooks directory name from its descriptor.
- *
- * The value is a single path SEGMENT. This string is joined onto a user's config
- * root and then written to and recursively read, so anything that is not a plain,
- * non-empty, separator-free, non-dot segment is rejected back to the default —
- * a descriptor typo must never let the installer write outside the install root.
- *
- * The "non-dot" part of that contract is enforced beyond the literal '.' / '..'
- * segments: an all-dot (or dot-and-whitespace-only) segment is rejected as a
- * meaningless name, a segment with a trailing dot or space is rejected because
- * Windows silently strips it at directory-creation time (which would split the
- * name the installer creates from the name callers probe for), and a Windows
- * reserved device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, with or without an
- * extension) is rejected because it cannot exist as a directory on Windows at
- * all. These checks are unconditional on every platform: the descriptor is
- * authored once and shipped everywhere, so a value invalid on Windows must be
- * rejected identically on Linux/macOS, or the install and its fixtures disagree
- * cross-platform.
- *
- * @param {string} runtime
- * @returns {string}
- */
-function resolveSharedHooksDirName(runtime) {
-  const raw = hostBehaviorsFor(runtime).sharedHooksDirName;
-  if (typeof raw !== 'string') return SHARED_HOOKS_DIR_DEFAULT;
-  const name = raw.trim();
-  if (name === '') return SHARED_HOOKS_DIR_DEFAULT;
-  if (name === '.' || name === '..') return SHARED_HOOKS_DIR_DEFAULT;
-  // All-dot or dot+whitespace segments ('...', '. .') are not meaningful
-  // directory names and are almost certainly a descriptor typo.
-  if (name.replace(/[.\s]/g, '') === '') return SHARED_HOOKS_DIR_DEFAULT;
-  // Windows silently strips a trailing dot or space at creation time, so the
-  // directory the installer creates would not match the name the adapter
-  // probes for — a split-brain that only reproduces off-Linux.
-  if (/[. ]$/.test(name)) return SHARED_HOOKS_DIR_DEFAULT;
-  // Windows reserved device names cannot exist as directories.
-  if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i.test(name)) return SHARED_HOOKS_DIR_DEFAULT;
-  if (name.includes('/') || name.includes('\\')) return SHARED_HOOKS_DIR_DEFAULT;
-  // Belt-and-braces: reject anything path.basename() would reduce, and any
-  // Windows drive/UNC-flavoured value.
-  if (path.basename(name) !== name) return SHARED_HOOKS_DIR_DEFAULT;
-  if (path.isAbsolute(name)) return SHARED_HOOKS_DIR_DEFAULT;
-  if (name.includes('\0')) return SHARED_HOOKS_DIR_DEFAULT;
-  return name;
-}
 
 // #3897 rung 3 — sandbox_mode derivation, the hold list, and the hold-roster
 // validator now live in `src/codex-agent-toml.cts` (compiled to
@@ -863,13 +815,6 @@ const {
 // getCommitAttribution STAYS here (impure install-time config I/O); it is injected
 // into the engine functions via the resolveAttribution parameter at each call site.
 const installEngine = require(path.join(_gsdLibDir, 'install-engine.cjs'));
-// #7472 (ADR-4909 D3): the install plan lists every written file; the copy steps consume it.
-const {
-  SHARED_PAYLOAD_FILES,
-  planSpecTree,
-  planSection,
-  applyPlannedFiles,
-} = require(path.join(_gsdLibDir, 'install-file-plan.cjs'));
 // #2876: _copyStaged, convertClaudeCommandToOpencodeSkill, and
 // convertClaudeCommandToKiloSkill used to be destructured here too — all
 // three had no install.js internal caller and no export consumer (tests
@@ -12192,36 +12137,6 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   const _installScopeId = isGlobal ? 'global' : 'local';
   const _installScope = _resolveScopeSafe(_installScopeId, runtime);
 
-  // Reusable helper to copy hooks/lib/ (git-cmd.js + gsd-graphify-rebuild.sh).
-  // Defined early so it is visible to both the main and Codex code paths.
-  // `allowlist` (when non-empty) restricts copying to the named top-level entries,
-  // keeping install scope aligned with GSD_HOOK_LIB_FILES (which uninstall/manifest manage).
-  const copyLibDir = (sDir, dDir, allowlist = []) => {
-    const allowed = allowlist.length > 0 ? new Set(allowlist) : null;
-    for (const entry of fs.readdirSync(sDir)) {
-      if (allowed && !allowed.has(entry)) continue;
-      const s = path.join(sDir, entry);
-      const d = path.join(dDir, entry);
-      let st;
-      try { st = fs.lstatSync(s); } catch (_) { continue; }
-      if (st.isSymbolicLink()) continue; // defense-in-depth
-      if (st.isDirectory()) {
-        fs.mkdirSync(d, { recursive: true });
-        copyLibDir(s, d);
-      } else if (entry.endsWith('.sh')) {
-        let content = fs.readFileSync(s, 'utf8');
-        content = content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version);
-        fs.writeFileSync(d, content);
-        try { fs.chmodSync(d, 0o755); } catch (_) { /* Windows */ }
-      } else {
-        fs.copyFileSync(s, d);
-        if (entry.endsWith('.js')) {
-          try { fs.chmodSync(d, 0o755); } catch (_) { /* Windows */ }
-        }
-      }
-    }
-  };
-
   // Get the target directory based on runtime and install type.
   // Descriptor-driven (ADR-1239 / #2090): cline local installs write to the
   // project root (like Claude Code) — .clinerules lives at the root, not inside
@@ -13574,6 +13489,34 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // Returns false when hooks/dist/ exists but failed to verify post-copy (a
   // genuine failure the caller should surface); true otherwise (including
   // when hooks/dist/ is absent from the package — nothing to verify).
+  const stampGsdVersion = (content) => content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version);
+  // The content transforms the planned hook entries name.
+  const hookTransforms = {
+    'version-stamp': stampGsdVersion,
+    'hook-script': (source) => {
+      const configDirReplacement = getConfigDirFromHome(runtime, isGlobal);
+      // A function replacement: `$&` in a config-dir name is not a replacement pattern.
+      let content = source.replace(/'\.claude'/g, () => configDirReplacement);
+      content = content.replace(/\/\.claude\//g, `/${getDirName(runtime)}/`);
+      content = content.replace(/\.claude\//g, `${getDirName(runtime)}/`);
+      // Descriptor-driven (ADR-1239 / #2092): folded from separate
+      // `isQwen` / hermes-hardcoded branches into a single read of
+      // runtime.hostBehaviors.brandingRewrites. This site only
+      // rewrites the two brand-name keys (no `.claude/` here — the
+      // config-dir replace above already handled path fragments).
+      const _b2 = hostBehaviorsFor(runtime).brandingRewrites;
+      if (_b2) {
+        content = content.replace(/CLAUDE\.md/g, _b2['CLAUDE.md']);
+        content = content.replace(/\bClaude Code\b/g, _b2['Claude Code']);
+      }
+      // #376: rewrite gsd: → gsd- for hyphen-namespace runtimes
+      if (shouldNormalizeHyphenNamespaceInAgentBody(runtime)) {
+        content = content.replace(/gsd:(?!\s)/gi, 'gsd-');
+      }
+      return stampGsdVersion(content);
+    },
+  };
+
   function installSharedHooksBundle(destRootDir) {
     // destRootDir already exists for the generic call site (targetDir — created
     // earlier in install() by the skills/agents writes above). It does NOT yet
@@ -13606,68 +13549,13 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       fs.mkdirSync(hooksDest, { recursive: true });
       const hookEntries = fs.readdirSync(hooksSrc);
       if (hookEntries.some((e) => fs.statSync(path.join(hooksSrc, e)).isFile())) stagedHooks = true;
-      const configDirReplacement = getConfigDirFromHome(runtime, isGlobal);
-      for (const entry of hookEntries) {
-        const srcFile = path.join(hooksSrc, entry);
-        if (fs.statSync(srcFile).isFile()) {
-          const destFile = path.join(hooksDest, entry);
-          if (entry.endsWith('.js') || entry.endsWith('.cjs')) {
-            let content = fs.readFileSync(srcFile, 'utf8');
-            // A function replacement: `$&` in a config-dir name is not a replacement pattern.
-            content = content.replace(/'\.claude'/g, () => configDirReplacement);
-            content = content.replace(/\/\.claude\//g, `/${getDirName(runtime)}/`);
-            content = content.replace(/\.claude\//g, `${getDirName(runtime)}/`);
-            // Descriptor-driven (ADR-1239 / #2092): folded from separate
-            // `isQwen` / hermes-hardcoded branches into a single read of
-            // runtime.hostBehaviors.brandingRewrites. This site only
-            // rewrites the two brand-name keys (no `.claude/` here — the
-            // config-dir replace above already handled path fragments).
-            const _b2 = hostBehaviorsFor(runtime).brandingRewrites;
-            if (_b2) {
-              content = content.replace(/CLAUDE\.md/g, _b2['CLAUDE.md']);
-              content = content.replace(/\bClaude Code\b/g, _b2['Claude Code']);
-            }
-            // #376: rewrite gsd: → gsd- for hyphen-namespace runtimes
-            if (shouldNormalizeHyphenNamespaceInAgentBody(runtime)) {
-              content = content.replace(/gsd:(?!\s)/gi, 'gsd-');
-            }
-            content = content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version);
-            fs.writeFileSync(destFile, content);
-            try { fs.chmodSync(destFile, 0o755); } catch (e) { /* Windows */ }
-          } else {
-            // non-.js: .sh hooks need {{GSD_VERSION}} stamped; others are copied as-is
-            if (entry.endsWith('.sh')) {
-              let content = fs.readFileSync(srcFile, 'utf8');
-              content = content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version);
-              fs.writeFileSync(destFile, content);
-              try { fs.chmodSync(destFile, 0o755); } catch (e) { /* Windows doesn't support chmod */ }
-            } else {
-              fs.copyFileSync(srcFile, destFile);
-            }
-          }
-        } else if (fs.statSync(srcFile).isDirectory()) {
-          // #3579: recurse one level into hook subdirs (lib/ etc.). The
-          // graphify auto-update hook's rebuild helper lives at
-          // hooks/dist/lib/gsd-graphify-rebuild.sh and must land at the
-          // mirrored target path so the hook's REBUILD_SCRIPT lookup resolves.
-          const subDest = path.join(hooksDest, entry);
-          fs.mkdirSync(subDest, { recursive: true });
-          const subEntries = fs.readdirSync(srcFile);
-          for (const subEntry of subEntries) {
-            const subSrcFile = path.join(srcFile, subEntry);
-            if (!fs.statSync(subSrcFile).isFile()) continue;
-            const subDestFile = path.join(subDest, subEntry);
-            if (subEntry.endsWith('.sh')) {
-              let content = fs.readFileSync(subSrcFile, 'utf8');
-              content = content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version);
-              fs.writeFileSync(subDestFile, content);
-              try { fs.chmodSync(subDestFile, 0o755); } catch (e) { /* Windows */ }
-            } else {
-              fs.copyFileSync(subSrcFile, subDestFile);
-            }
-          }
-        }
-      }
+      // #7472: the plan lists the bundle. #3579: it recurses one level into hook subdirs
+      // (lib/ etc.), where the graphify auto-update hook's rebuild helper lives.
+      const bundle = planHooksBundle(destRootDir, planCtx);
+      for (const dir of bundle.dirs) fs.mkdirSync(dir, { recursive: true });
+      // No symlink check: today an untrusted symlinked hooks/ is written through
+      // (a known gap, #7472); only the lexical confinement of each entry applies.
+      applyPlannedFiles(bundle.files, { rootDir: destRootDir, transforms: hookTransforms });
       if (verifyInstalled(hooksDest, 'hooks')) {
         console.log(`  ${green}✓${reset} Installed ${sharedHooksDirName} (bundled)`);
         // Warn if expected community .sh hooks are missing (non-fatal)
@@ -13700,7 +13588,10 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     if (fs.existsSync(hooksLibSrc)) {
       const hooksLibDest = path.join(destRootDir, sharedHooksDirName, 'lib');
       fs.mkdirSync(hooksLibDest, { recursive: true });
-      copyLibDir(hooksLibSrc, hooksLibDest, GSD_HOOK_LIB_FILES);
+      const lib = planHooksLib(destRootDir, planCtx);
+      for (const dir of lib.dirs) fs.mkdirSync(dir, { recursive: true });
+      // No symlink check: today an untrusted symlinked hooks/ is written through (#7472).
+      applyPlannedFiles(lib.files, { rootDir: destRootDir, transforms: hookTransforms });
       if (GSD_HOOK_LIB_FILES.some((f) => fs.existsSync(path.join(hooksLibDest, f)))) stagedHooks = true;
       console.log(`  ${green}✓${reset} Installed ${sharedHooksDirName}/lib/ helpers (git-cmd, graphify-rebuild, ...)`);
     }
@@ -13723,7 +13614,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // populate as CommonJS claims an ownership the install did not earn — the
     // two flags answer different questions ("did we intend to fill it" vs "is
     // it actually filled"), and the marker needs both.
-    const hooksMarkerDir = path.join(destRootDir, sharedHooksDirName);
+    const hooksMarkerDir = path.dirname(planCommonJsMarker(destRootDir, planCtx).dest);
     if (stagedHooks && hooksOk) {
       switch (ensureCommonJsMarker(hooksMarkerDir)) {
         case 'written':
@@ -13804,6 +13695,9 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   //
   // All runtimes that use the update workflow need this, so we copy unconditionally
   // (same scope as gsd-core/ itself — every runtime that installs workflows gets it).
+  // #7472: the plan lists the script files. No symlink check on these copies: today an
+  // untrusted symlinked scripts/ is written through (a known gap, #7472).
+  const plannedScripts = planScripts(planCtx);
   const changesetSrc = path.join(src, 'scripts', 'changeset');
   const scriptsLibSrc = path.join(src, 'scripts', 'lib');
   if (!fs.existsSync(changesetSrc)) {
@@ -13816,23 +13710,13 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     fs.mkdirSync(changesetDest, { recursive: true });
     fs.mkdirSync(scriptsLibDest, { recursive: true });
     // Copy scripts/changeset/ — all .cjs and .md files
-    for (const entry of fs.readdirSync(changesetSrc)) {
-      const srcFile = path.join(changesetSrc, entry);
-      if (fs.statSync(srcFile).isFile()) {
-        fs.copyFileSync(srcFile, path.join(changesetDest, entry));
-      }
-    }
+    applyPlannedFiles(plannedScripts.changeset, { rootDir: targetDir });
     // Copy scripts/lib/ — cli-exit.cjs (required by cli.cjs) and any future lib helpers.
     // Hard-fail if missing: without cli-exit.cjs the installed CLI throws MODULE_NOT_FOUND.
     if (!fs.existsSync(scriptsLibSrc)) {
       failures.push('scripts/lib/ (source missing from package — reinstall from npm)');
     } else {
-      for (const entry of fs.readdirSync(scriptsLibSrc)) {
-        const srcFile = path.join(scriptsLibSrc, entry);
-        if (fs.statSync(srcFile).isFile()) {
-          fs.copyFileSync(srcFile, path.join(scriptsLibDest, entry));
-        }
-      }
+      applyPlannedFiles(plannedScripts.lib, { rootDir: targetDir });
       // Verify the critical dep cli-exit.cjs landed
       if (!verifyFileInstalled(path.join(scriptsLibDest, 'cli-exit.cjs'), 'scripts/lib/cli-exit.cjs')) {
         failures.push('scripts/lib/cli-exit.cjs');
@@ -13857,7 +13741,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     if (!fs.existsSync(fixSlashSrc)) {
       failures.push('scripts/fix-slash-commands.cjs (source missing from package — reinstall from npm)');
     } else {
-      fs.copyFileSync(fixSlashSrc, fixSlashDest);
+      applyPlannedFiles(plannedScripts.fixSlash, { rootDir: targetDir });
       if (!verifyFileInstalled(fixSlashDest, 'scripts/fix-slash-commands.cjs')) {
         failures.push('scripts/fix-slash-commands.cjs');
       }
@@ -13881,7 +13765,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       if (!fs.existsSync(genSrc)) {
         failures.push(`scripts/${gen} (source missing from package — reinstall from npm)`);
       } else {
-        fs.copyFileSync(genSrc, genDest);
+        applyPlannedFiles(plannedScripts.generators.filter((f) => f.source === genSrc), { rootDir: targetDir });
         if (!verifyFileInstalled(genDest, `scripts/${gen}`)) {
           failures.push(`scripts/${gen}`);
         }

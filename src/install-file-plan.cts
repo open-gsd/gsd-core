@@ -22,7 +22,10 @@ const { assertDestWithinConfigHome } = _require('./runtime-artifact-install-plan
   assertDestWithinConfigHome: (configDir: string, destSubpath: string) => string;
 };
 
-const { hostBehaviorsFor } = _require('./runtime-name-policy.cjs') as typeof import('./runtime-name-policy.cjs');
+const { hostBehaviorsFor, runtimeFlags } = _require('./runtime-name-policy.cjs') as typeof import('./runtime-name-policy.cjs');
+const { resolveInstallPlan } = _require('./runtime-config-adapter-registry.cjs') as {
+  resolveInstallPlan: (runtime: string) => { hooksSurface?: string };
+};
 
 import { isGlobalScope, type InstallScope } from './install-scope.cjs';
 
@@ -146,7 +149,190 @@ function plannedCopy(section: SectionId, source: string, dest: string): PlannedF
   return [{ section, root: 'config', mode: 'copy', source, dest, transform: 'none' }];
 }
 
+// The hooks/lib/ helpers GSD installs; uninstall and the manifest manage the same list.
+const GSD_HOOK_LIB_FILES = ['git-cmd.js', 'gsd-graphify-rebuild.sh', 'cursor-workspace.js', 'injection-patterns.js', 'invisible-chars.js'];
+
+/**
+ * Directory name GSD stages its shared hook bundle under, inside a runtime's
+ * install root. Defaults to 'hooks' — the name every runtime used before #3023.
+ *
+ * pi (pi.dev) reserves `hooks/` as its own now-deprecated extension location and
+ * prints a migration warning on every startup when one exists, so pi overrides
+ * this via hostBehaviors.sharedHooksDirName. Following pi's advised remediation
+ * (move it into extensions/) would break the adapter's path resolution AND expose
+ * GSD's .js helpers to pi's extension auto-discovery, so the bundle is renamed in
+ * place instead — same depth, so every `__dirname/..`-relative resolution inside
+ * the bundle (e.g. hooks/gsd-context-monitor.js reaching ../gsd-core/bin/) keeps
+ * working.
+ */
+const SHARED_HOOKS_DIR_DEFAULT = 'hooks';
+
+/**
+ * Resolve a runtime's shared-hooks directory name from its descriptor.
+ *
+ * The value is a single path SEGMENT, joined onto a user's config root, written
+ * to and recursively read: anything but a plain, non-empty, separator-free,
+ * non-dot segment falls back to the default, so a descriptor typo never writes
+ * outside the install root. All-dot names, a trailing dot or space (Windows
+ * strips it) and Windows device names are rejected on every platform, so the
+ * install and its fixtures cannot disagree across platforms.
+ */
+function resolveSharedHooksDirName(runtime: string): string {
+  const raw: unknown = hostBehaviorsFor(runtime).sharedHooksDirName;
+  if (typeof raw !== 'string') return SHARED_HOOKS_DIR_DEFAULT;
+  const name = raw.trim();
+  if (name === '') return SHARED_HOOKS_DIR_DEFAULT;
+  if (name === '.' || name === '..') return SHARED_HOOKS_DIR_DEFAULT;
+  // All-dot or dot+whitespace segments ('...', '. .') are not meaningful
+  // directory names and are almost certainly a descriptor typo.
+  if (name.replace(/[.\s]/g, '') === '') return SHARED_HOOKS_DIR_DEFAULT;
+  // Windows silently strips a trailing dot or space at creation time, so the
+  // directory the installer creates would not match the name the adapter
+  // probes for — a split-brain that only reproduces off-Linux.
+  if (/[. ]$/.test(name)) return SHARED_HOOKS_DIR_DEFAULT;
+  // Windows reserved device names cannot exist as directories.
+  if (/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i.test(name)) return SHARED_HOOKS_DIR_DEFAULT;
+  if (name.includes('/') || name.includes('\\')) return SHARED_HOOKS_DIR_DEFAULT;
+  // Belt-and-braces: reject anything path.basename() would reduce, and any
+  // Windows drive/UNC-flavoured value.
+  if (path.basename(name) !== name) return SHARED_HOOKS_DIR_DEFAULT;
+  if (path.isAbsolute(name)) return SHARED_HOOKS_DIR_DEFAULT;
+  if (name.includes('\0')) return SHARED_HOOKS_DIR_DEFAULT;
+  return name;
+}
+
+/** One hook-tree entry: `.sh` is version-stamped and made executable, the rest is verbatim. */
+function hookTreeFile(section: SectionId, root: PlanRoot, source: string, dest: string): PlannedFile {
+  const file: PlannedFile = { section, root, mode: 'copy', source, dest, transform: 'none' };
+  if (source.endsWith('.sh')) return { ...file, transform: 'version-stamp', executable: true };
+  return file;
+}
+
+/** The `hooks/dist/` bundle under `destRootDir`; one level of sub-directories (#3579). */
+function planHooksBundle(destRootDir: string, ctx: PlanContext): { files: PlannedFile[]; dirs: string[] } {
+  const files: PlannedFile[] = [];
+  const dirs: string[] = [];
+  const hooksSrc = path.join(ctx.packageRoot, 'hooks', 'dist');
+  if (!fs.existsSync(hooksSrc)) return { files, dirs };
+  const root: PlanRoot = destRootDir === ctx.configDir ? 'config' : 'hooks-home';
+  const hooksDest = path.join(destRootDir, resolveSharedHooksDirName(ctx.runtime));
+  for (const entry of fs.readdirSync(hooksSrc)) {
+    const source = path.join(hooksSrc, entry);
+    if (fs.statSync(source).isFile()) {
+      const file = hookTreeFile('shared-hooks', root, source, path.join(hooksDest, entry));
+      files.push(entry.endsWith('.js') || entry.endsWith('.cjs')
+        ? { ...file, transform: 'hook-script', executable: true }
+        : file);
+    } else if (fs.statSync(source).isDirectory()) {
+      const subDest = path.join(hooksDest, entry);
+      dirs.push(subDest);
+      for (const subEntry of fs.readdirSync(source)) {
+        const subSource = path.join(source, subEntry);
+        if (!fs.statSync(subSource).isFile()) continue;
+        files.push(hookTreeFile('shared-hooks', root, subSource, path.join(subDest, subEntry)));
+      }
+    }
+  }
+  return { files, dirs };
+}
+
+/** `hooks/lib/` under `destRootDir`. The allowlist restricts the top level only; symlinks are skipped. */
+function planHooksLib(destRootDir: string, ctx: PlanContext): { files: PlannedFile[]; dirs: string[] } {
+  const files: PlannedFile[] = [];
+  const dirs: string[] = [];
+  const libSrc = path.join(ctx.packageRoot, 'hooks', 'lib');
+  if (!fs.existsSync(libSrc)) return { files, dirs };
+  const root: PlanRoot = destRootDir === ctx.configDir ? 'config' : 'hooks-home';
+  const walk = (srcDir: string, destDir: string, allowed: Set<string> | null): void => {
+    for (const entry of fs.readdirSync(srcDir)) {
+      if (allowed && !allowed.has(entry)) continue;
+      const source = path.join(srcDir, entry);
+      const dest = path.join(destDir, entry);
+      let stat;
+      try { stat = fs.lstatSync(source); } catch { continue; }
+      if (stat.isSymbolicLink()) continue; // defense-in-depth
+      if (stat.isDirectory()) {
+        dirs.push(dest);
+        walk(source, dest, null);
+        continue;
+      }
+      const file = hookTreeFile('hooks-lib', root, source, dest);
+      files.push(entry.endsWith('.js') ? { ...file, executable: true } : file);
+    }
+  };
+  walk(libSrc, path.join(destRootDir, resolveSharedHooksDirName(ctx.runtime), 'lib'), new Set(GSD_HOOK_LIB_FILES));
+  return { files, dirs };
+}
+
+/** #2544: the marker that pins the staged hook scripts to CommonJS, inside GSD's own directory. */
+function planCommonJsMarker(destRootDir: string, ctx: PlanContext): PlannedFile {
+  return {
+    section: 'commonjs-marker',
+    root: destRootDir === ctx.configDir ? 'config' : 'hooks-home',
+    mode: 'merge',
+    dest: path.join(destRootDir, resolveSharedHooksDirName(ctx.runtime), 'package.json'),
+    condition: 'hooks-staged-and-marker-not-foreign',
+  };
+}
+
+/** The roots that receive the shared hook bundle: the config dir, and Kimi's own hook root. */
+function sharedHookRoots(ctx: PlanContext): string[] {
+  const roots: string[] = [];
+  // Codex stages its own hook files; the other exclusions are descriptor-driven.
+  if (!runtimeFlags(ctx.runtime).isCodex && hostBehaviorsFor(ctx.runtime).skipSharedHooksInstall !== true) {
+    roots.push(ctx.configDir);
+  }
+  if (isGlobalScope(ctx.scope) && resolveInstallPlan(ctx.runtime).hooksSurface === 'kimi-hooks-toml') {
+    if (ctx.hooksHomeDir === undefined) {
+      throw new Error(`install plan: "${ctx.runtime}" needs hooksHomeDir for its own hook root`);
+    }
+    roots.push(ctx.hooksHomeDir);
+  }
+  return roots;
+}
+
+/** The files of a directory, one level, mirrored under `destDir`. */
+function planFlatDir(section: SectionId, srcDir: string, destDir: string): PlannedFile[] {
+  return fs.readdirSync(srcDir).flatMap((entry) => {
+    const source = path.join(srcDir, entry);
+    return fs.statSync(source).isFile() ? plannedCopy(section, source, path.join(destDir, entry)) : [];
+  });
+}
+
+/** scripts/ the installed runtime requires at load time (#935, #1223, #1920). */
+function planScripts(ctx: PlanContext): {
+  changeset: PlannedFile[];
+  lib: PlannedFile[];
+  fixSlash: PlannedFile[];
+  generators: PlannedFile[];
+} {
+  const scriptsSrc = path.join(ctx.packageRoot, 'scripts');
+  const scriptsDest = path.join(ctx.configDir, 'scripts');
+  const changesetSrc = path.join(scriptsSrc, 'changeset');
+  const libSrc = path.join(scriptsSrc, 'lib');
+  const hasChangeset = fs.existsSync(changesetSrc);
+  const single = (name: string): PlannedFile[] =>
+    plannedCopy('scripts', path.join(scriptsSrc, name), path.join(scriptsDest, name));
+  return {
+    changeset: hasChangeset ? planFlatDir('scripts', changesetSrc, path.join(scriptsDest, 'changeset')) : [],
+    // scripts/lib/ serves the changeset CLI, so it is installed only along with it.
+    lib: hasChangeset && fs.existsSync(libSrc) ? planFlatDir('scripts', libSrc, path.join(scriptsDest, 'lib')) : [],
+    fixSlash: single('fix-slash-commands.cjs'),
+    generators: ['gen-capability-registry.cjs', 'gen-loop-host-contract.cjs'].flatMap(single),
+  };
+}
+
 const PLANNERS: Partial<Record<SectionId, Planner>> = {
+  'shared-hooks': (ctx) => sharedHookRoots(ctx).flatMap((root) => planHooksBundle(root, ctx).files),
+
+  'hooks-lib': (ctx) => sharedHookRoots(ctx).flatMap((root) => planHooksLib(root, ctx).files),
+
+  'commonjs-marker': (ctx) => sharedHookRoots(ctx)
+    .filter((root) => planHooksBundle(root, ctx).files.length > 0 || planHooksLib(root, ctx).files.length > 0)
+    .map((root) => planCommonJsMarker(root, ctx)),
+
+  scripts: (ctx) => Object.values(planScripts(ctx)).flat(),
+
   payload: (ctx) =>
     planSpecTree(path.join(ctx.packageRoot, 'gsd-core'), path.join(ctx.configDir, 'gsd-core'), 'payload').files,
 
@@ -237,4 +423,18 @@ function applyPlannedFiles(files: PlannedFile[], opts: ApplyOptions): void {
   }
 }
 
-export = { INSTALL_SECTIONS, SHARED_PAYLOAD_FILES, planSpecTree, planSection, createInstallPlan, applyPlannedFiles };
+export = {
+  INSTALL_SECTIONS,
+  SHARED_PAYLOAD_FILES,
+  GSD_HOOK_LIB_FILES,
+  SHARED_HOOKS_DIR_DEFAULT,
+  resolveSharedHooksDirName,
+  planSpecTree,
+  planHooksBundle,
+  planHooksLib,
+  planCommonJsMarker,
+  planScripts,
+  planSection,
+  createInstallPlan,
+  applyPlannedFiles,
+};
