@@ -198,6 +198,7 @@ describe('#7473 what is not shell or not scanned (rows 13-15, 23)', () => {
     ['time with an assignment', fenced('time A=1 find .'), 2],
     ['time with an option and an assignment', fenced('time -p A=1 find .'), 2],
     ['a fence with no language beside pseudo code', fenced('Agent(x)\nfind src -name x', ''), 3],
+    ['a fence with no language, a path with a slash', fenced('Agent(x)\nfind src/api | head', ''), 3],
   ];
   for (const [label, text, line] of refused) {
     test(`a refused command is found once in ${label}`, () => {

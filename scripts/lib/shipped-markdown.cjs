@@ -388,7 +388,7 @@ function refusedCallsOfUntagged(fence) {
 // option, for timeout a duration (or a variable holding one) or an option
 // first. A call of any other command fits.
 function argumentsFit({ name, args }) {
-  if (name === 'find') return args.some((arg) => /^[-./~$]/.test(arg));
+  if (name === 'find') return args.some((arg) => /^[-.~$]/.test(arg) || arg.includes('/'));
   if (name === 'timeout' || name === 'gtimeout') return /^(-|\$|\d+(\.\d+)?[smhd]?$)/.test(args[0] ?? '');
   return true;
 }

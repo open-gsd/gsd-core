@@ -1511,7 +1511,8 @@ fence with no language. A command the table has no row for is not reported there
 which does not parse as a whole, because of an unbalanced quote (`echo don't`) or pseudo code
 (`Agent(y)`), is read line by line: only lines that parse are checked, `find` counts only with a path
 or an option among its arguments, and `timeout` only with a duration, a variable or an option first.
-This rule cannot tell prose such as `timeout 5 minutes is too short` or `find the file in ./src` from
+A bare name (`find src`) is not seen in such a fence, because it reads like prose. This rule cannot
+tell prose such as `timeout 5 minutes is too short` or `find the file in ./src` from
 a command; put such prose outside the fence. The reader does not follow a command name built at run
 time, and it does not read a script piped into a shell (`echo '…' | sh`).
 
