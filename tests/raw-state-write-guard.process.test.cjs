@@ -246,6 +246,35 @@ fs.openSync = function (file, ...rest) {
     assert.equal(formatStateWriteReport(read).failed, true);
   });
 
+  test('a <ledger>.lost that cannot be created at the loss is created when the process exits, and the run fails (#5120)', (t) => {
+    const dir = createTempDir('rswg-nomarker-');
+    t.after(() => cleanup(dir));
+    const ledger = path.join(dir, 'ledger.ndjson');
+    fs.writeFileSync(ledger, '');
+    // Loaded before the guard, so its openSync refuses both files and its exit listener runs first.
+    const stub = writeModule(dir, 'stub.cjs', `'use strict';
+const fs = require('node:fs');
+const open = fs.openSync;
+let exiting = false;
+process.on('exit', () => { exiting = true; });
+fs.openSync = function (file, ...rest) {
+  if (!exiting && [${JSON.stringify(ledger)}, ${JSON.stringify(`${ledger}.lost`)}].includes(String(file))) {
+    throw Object.assign(new Error('EMFILE: injected'), { code: 'EMFILE' });
+  }
+  return open.call(this, file, ...rest);
+};
+`);
+    const main = writeModule(dir, 'tests/main.cjs', `'use strict';`);
+    const env = isolatedEnv({
+      home: dir,
+      override: { GSD_STATE_WRITE_LEDGER: ledger, NODE_OPTIONS: nodeOptionsWithRequire(nodeOptionsWithRequire(undefined, GUARD_PATH), stub) },
+    });
+    const r = runNode([main], { cwd: dir, env });
+    assert.equal(r.exitCode, 0, `the observed process is not disturbed: ${r.stderr}`);
+    assert.equal(fs.existsSync(`${ledger}.lost`), true, 'the marker exists after the process ended');
+    assert.equal(formatStateWriteReport(readStateWriteLedger(ledger)).failed, true);
+  });
+
   test('a rename of a STATE.md onto a STATE.md is a relocation: it passes only with the lock on both ends (#5120)', (t) => {
     const dir = createTempDir('rswg-reloc-');
     t.after(() => cleanup(dir));
