@@ -33,7 +33,7 @@ const WRAPPED = Object.freeze({
   copyFile: 1,
   cp: 1,
 });
-const WRAPPED_PROMISES = Object.freeze({ writeFile: 0, appendFile: 0, rename: 1, copyFile: 1 });
+const WRAPPED_PROMISES = Object.freeze({ writeFile: 0, appendFile: 0, rename: 1, copyFile: 1, cp: 1 });
 
 const toPosix = (p) => String(p).replace(/\\/g, '/');
 
@@ -121,15 +121,27 @@ function isWriteEntry(o) {
     && typeof o.seam === 'boolean' && typeof o.relocation === 'boolean' && isStringOrNull(o.testFile) && Number.isInteger(o.pid);
 }
 
+/** Whether `<ledger>.lost` (a record could not be written) exists or cannot be ruled out (#5120). */
+function recordsLost(file) {
+  try {
+    fs.lstatSync(`${file}.lost`);
+    return true;
+  } catch (err) {
+    return err.code !== 'ENOENT';
+  }
+}
+
 /**
- * `{ entries, installs, preloadInstalls, preloadTestFiles, tornLines }` from the ledger (#5170).
+ * `{ entries, installs, preloadInstalls, preloadTestFiles, tornLines }` from the ledger (#5170),
+ * with `lost: true` when a record could not be written (#5120).
  */
 function readStateWriteLedger(file) {
+  const lost = recordsLost(file) ? { lost: true } : {};
   let text;
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch {
-    return { entries: null, installs: 0, preloadInstalls: 0, preloadTestFiles: [], tornLines: 0 };
+    return { entries: null, installs: 0, preloadInstalls: 0, preloadTestFiles: [], tornLines: 0, ...lost };
   }
   const entries = [];
   let installs = 0;
@@ -160,7 +172,7 @@ function readStateWriteLedger(file) {
       entries.push(parsed);
     }
   }
-  return { entries, installs, preloadInstalls, preloadTestFiles: [...preloadTestFiles].sort(), tornLines };
+  return { entries, installs, preloadInstalls, preloadTestFiles: [...preloadTestFiles].sort(), tornLines, ...lost };
 }
 
 /**
@@ -188,7 +200,7 @@ function bounded(value) {
  * printing.
  */
 function formatStateWriteReport(
-  { entries, installs = 0, preloadInstalls = 0, preloadTestFiles = [], tornLines = 0 },
+  { entries, installs = 0, preloadInstalls = 0, preloadTestFiles = [], tornLines = 0, lost = false },
   { chunksRun, testFilesRun, shimPath, nodeOptions } = {},
 ) {
   if (entries === null) {
@@ -239,6 +251,9 @@ function formatStateWriteReport(
         `(a process killed mid-record can cut off a violation), so the counts above are not evidence`,
     );
   }
+  if (lost) {
+    lines.push('run-tests: raw STATE.md write check: records were lost (a record could not be written), so the counts above are not evidence');
+  }
   for (const v of violations) {
     let what = 'raw write';
     let target = v.destination;
@@ -251,7 +266,7 @@ function formatStateWriteReport(
     }
     lines.push(`  ${what}: ${v.fn} ${target} from ${v.callerFile}:${v.callerLine} (test: ${v.testFile || 'unknown'})`);
   }
-  return { failed: violations.length > 0 || neverLoaded || unguarded.length > 0 || tornLines > 0, lines };
+  return { failed: violations.length > 0 || neverLoaded || unguarded.length > 0 || tornLines > 0 || lost, lines };
 }
 
 /**
@@ -314,15 +329,40 @@ function install(ledger) {
   const testFile = process.env[TEST_FILE_ENV]
     || (process.env.NODE_TEST_CONTEXT && process.argv[1] ? path.resolve(process.argv[1]) : undefined);
   if (testFile && !process.env[TEST_FILE_ENV]) process.env[TEST_FILE_ENV] = testFile;
-  const originalAppend = fs.appendFileSync;
+  // #5120: taken here, before any test can stub fs, so a test's stub cannot drop a record.
+  const { openSync, writeSync, closeSync } = fs;
   let ledgerWarned = false;
+
+  // A lost record leaves `<ledger>.lost`, which fails the run; never thrown into the code under
+  // observation, and said once.
+  const lose = (what, err) => {
+    try { closeSync(openSync(`${ledger}.lost`, 'a')); } catch { /* an unreadable ledger fails the run too */ }
+    if (ledgerWarned) return;
+    ledgerWarned = true;
+    try { process.stderr.write(`raw-state-write-guard: could not record ${what} (${err && err.message}); the run's check is incomplete\n`); } catch { /* nothing left to do */ }
+  };
+  const append = (record, what) => {
+    try {
+      const line = Buffer.from(`${JSON.stringify(record)}\n`);
+      const fd = openSync(ledger, 'a');
+      try {
+        if (writeSync(fd, line) !== line.length) throw new Error('short write');
+      } finally {
+        closeSync(fd);
+      }
+    } catch (err) {
+      lose(what, err);
+    }
+  };
 
   const asPath = (p) => (p instanceof URL ? require('url').fileURLToPath(p) : String(p));
   const observe = (fn, rawDestination, rawSource) => {
     try {
       if (rawDestination === undefined || rawDestination === null) return;
       if (typeof rawDestination !== 'string' && !(rawDestination instanceof URL) && !Buffer.isBuffer(rawDestination)) return;
-      const destination = rawDestination instanceof URL ? require('url').fileURLToPath(rawDestination) : String(rawDestination);
+      let destination;
+      // A URL with no file path: the write itself refuses it, so there is nothing to record.
+      try { destination = asPath(rawDestination); } catch { return; }
       if (path.basename(destination) !== 'STATE.md') return;
       const caller = callerFrame();
       const lockHeld = lockHeldByThisProcess(destination);
@@ -335,13 +375,9 @@ function install(ledger) {
         lockHeld, sourceLockHeld, violation: verdict.violation, reason: verdict.reason, seam: verdict.seam,
         relocation: verdict.relocation, testFile: testFile || null, pid: process.pid,
       };
-      originalAppend.call(fs, ledger, `${JSON.stringify(entry)}\n`);
+      append(entry, 'a STATE.md write');
     } catch (err) {
-      // Never throw into the code under observation; say once that the check lost a record.
-      if (!ledgerWarned) {
-        ledgerWarned = true;
-        try { process.stderr.write(`raw-state-write-guard: could not record a STATE.md write (${err && err.message}); the run's check is incomplete\n`); } catch { /* nothing left to do */ }
-      }
+      lose('a STATE.md write', err);
     }
   };
 
@@ -375,6 +411,12 @@ function install(ledger) {
   // so the object wrapped is the one fs.promises returns, even when a require hook installed
   // earlier hands back a stand-in for `fs/promises`.
   let promisesWrapped = false;
+  // fs.promises.cp copies through fs.promises.copyFile; while a cp onto a STATE.md runs, its copy
+  // onto that same destination is the write already recorded, not a second one (#5120).
+  let cpDestinations = null;
+  const resolved = (p) => {
+    try { return path.resolve(asPath(p)); } catch { return null; }
+  };
   const wrapPromises = (promises) => {
     if (promisesWrapped || !promises) return promises;
     promisesWrapped = true;
@@ -382,8 +424,13 @@ function install(ledger) {
       const original = promises[name];
       if (typeof original !== 'function') continue;
       promises[name] = function rawStateWriteGuard(...args) {
+        const running = cpDestinations && cpDestinations.getStore();
+        if (name === 'copyFile' && running && resolved(args[index]) === running) return original.apply(this, args);
         if (depth === 0) observe(`promises.${name}`, args[index], args[0]);
-        return original.apply(this, args);
+        const destination = name === 'cp' ? resolved(args[index]) : null;
+        if (destination === null || path.basename(destination) !== 'STATE.md') return original.apply(this, args);
+        if (cpDestinations === null) cpDestinations = new (require('async_hooks').AsyncLocalStorage)();
+        return cpDestinations.run(destination, () => original.apply(this, args));
       };
     }
     return promises;
@@ -413,21 +460,13 @@ function install(ledger) {
 
   // One install sentinel per process, written after the wrappers are in place. The runner
   // counts these against the chunks it spawned: a chunk whose preload never loaded leaves no
-  // sentinel, and its empty ledger is not evidence of zero violations. Never thrown into the
-  // process being loaded; a lost sentinel shares the one once-flag with a lost record (same
-  // ledger, same cause), so the run hears about the first loss only.
+  // sentinel, and its empty ledger is not evidence of zero violations. A lost sentinel is a
+  // lost record.
   // `preload` is true only when the runner's shim (preloadShimSource) set its marker before
   // requiring this file: a test file that requires the guard directly also installs, but its
   // sentinel must not vouch for a chunk whose preload never loaded (#5120).
   const preload = globalThis[PRELOADED] === true;
-  try {
-    originalAppend.call(fs, ledger, `${JSON.stringify({ installed: true, preload, pid: process.pid, testFile: testFile || null })}\n`);
-  } catch (err) {
-    if (!ledgerWarned) {
-      ledgerWarned = true;
-      try { process.stderr.write(`raw-state-write-guard: could not record the preload install (${err && err.message}); the run's check is incomplete\n`); } catch { /* nothing left to do */ }
-    }
-  }
+  append({ installed: true, preload, pid: process.pid, testFile: testFile || null }, 'the preload install');
 }
 
 // One install per process, even if this file is reached under two paths: a second wrapper would
