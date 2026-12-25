@@ -260,14 +260,22 @@ const PRELUDE = [
   'TASKS_DIR="$PLANNING_ROOT/tasks"', "component='card'", "api_route='api/users'", "form_component='Button'",
 ].join('\n');
 
-/** Runs `bodies` (id to shell text), each in its own subshell, and returns id to its sorted output lines. */
+/** The id `runAll` prints last: without it the shell did not reach the end of its script. */
+const END = 'end of script';
+
+/**
+ * Runs `bodies` (id to shell text), each in its own subshell, and returns id to its sorted output lines.
+ * The script goes in on stdin: as an argument, Git Bash on Windows cut it after 8191 characters.
+ * Every body reads `/dev/null`, so none can take script text from that stdin.
+ */
 function runAll(shell, cwd, bodies, refuseFind, env = {}) {
   const script = [
     refuseFind ? 'find() { echo "find is refused in this shell" >&2; return 126; }' : '',
     ...bodies.map(([id, body]) => `printf '\\n@@%s\\n' '${id}'\n(\n${PRELUDE}\n${body}\n) </dev/null`),
+    `printf '\\n@@%s\\n' '${END}'\n`,
   ].join('\n');
-  const args = shell === 'zsh' ? ['-f', '-c', script] : ['-c', script];
-  const result = runShell(shell, args, { cwd, env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(cwd), ...env } });
+  const args = shell === 'zsh' ? ['-f', '-s'] : ['-s'];
+  const result = runShell(shell, args, { cwd, input: script, env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(cwd), ...env } });
   requireExited(result, shell);
   const out = new Map();
   let id;
@@ -275,6 +283,8 @@ function runAll(shell, cwd, bodies, refuseFind, env = {}) {
     if (line.startsWith('@@')) out.set(id = line.slice(2), []);
     else if (line.trim() && id) out.get(id).push(line.trim().replace(/^\.\//, '').replace(/\/{2,}/g, '/').replace(/^(\d+)\s+(?:\.\/)?/, '$1 '));
   }
+  const missing = [...bodies.map(([id]) => id), END].filter((id) => !out.has(id));
+  assert.ok(missing.length === 0, `${shell}: no output section for ${missing.join(', ')}; exit ${result.exitCode}\n${result.stderr}`);
   for (const lines of out.values()) lines.sort();
   return { out, stderr: result.stderr };
 }
