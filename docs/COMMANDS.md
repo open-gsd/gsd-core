@@ -2584,7 +2584,7 @@ Record state transition after plan-phase completes (Planned/Ready to execute).
 | `--phase N` | Phase number that was planned |
 | `--plans N` | Number of plans generated: one whole number, 0 or more, given once. Any other value, a missing value or a repeated flag is a usage error and nothing is written |
 
-**Prerequisites:** Phase has been planned; with `--plans`, STATE.md has a `Total Plans in Phase:` line, or a `Plan:` or `Current Plan:` line in `## Current Position`, to record the count on (not needed while a different phase is executing)
+**Prerequisites:** Phase has been planned; with `--plans`, STATE.md has a `Total Plans in Phase:` line, or a `Plan:` or `Current Plan:` line in `## Current Position` (anywhere in the body when STATE.md has no such section), to record the count on (not needed while a different phase is executing)
 
 **Produces:** Updated `STATE.md` with post-planning state. When a different phase is executing (its `Phase:` line ends `— EXECUTING`), the executing phase's current phase, name, Phase/Plan/Status lines and Total Plans in Phase stay as they are (#6509): the planned phase is recorded on an `Also planned: Phase 3 (Name) — 2 plans` line in `## Current Position`, and the response carries `current_phase_kept` with the executing phase. Otherwise:
 

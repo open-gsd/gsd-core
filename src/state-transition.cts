@@ -2334,7 +2334,7 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean)
 
 /**
  * `pos` re-rendered for a new total; with no position it starts the template spelling at plan 0.
- * `total` is a safe integer: `plannedPhaseCore` refuses any other count before a write.
+ * `total` is a safe integer: the command router's `parsePlans` refuses any other count.
  */
 function renderPlanTotal(pos: PlanPosition | null, total: number): string {
   if (!pos) return `0 of ${total} in current phase`;
