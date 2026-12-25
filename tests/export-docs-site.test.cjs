@@ -9,8 +9,8 @@ const path = require('node:path');
 
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { runNode, runSeamAsync, requireExited } = require('./helpers/process-seam.cjs');
-const { convertPage, headingSlug, planExport } = require('../scripts/export-docs-site.cjs');
+const { runNode, requireExited } = require('./helpers/process-seam.cjs');
+const { convertPage, headingSlug, planExport, readDocs, statIn } = require('../scripts/export-docs-site.cjs');
 const { unified } = require('unified');
 const remarkParse = require('remark-parse').default;
 const remarkGfm = require('remark-gfm').default;
@@ -148,9 +148,6 @@ function tempRepo(t, docs) {
 
 const run = (args) => requireExited(runNode([SCRIPT, ...args]), 'export-docs-site');
 const exportTo = ({ docs, site }, ...extra) => run(['--docs', docs, '--out', site, ...extra]);
-// #7456: converting every shipped page outlasts runNode's 60 s bound on a loaded host.
-const runShipped = async (args) =>
-  requireExited(await runSeamAsync(process.execPath, [SCRIPT, ...args]), 'export-docs-site');
 
 /** Every file under `dir` as site-relative POSIX path → text. */
 function snapshot(dir) {
@@ -185,24 +182,33 @@ const routeOf = (docPath) => ({
   'USER-GUIDE.md': 'core/user-guide',
 }[docPath] ?? `core/${docPath.slice(0, -'.md'.length)}`);
 
+/**
+ * The plan for all of docs/, made once and in this process: it is seconds of
+ * computing, and a spawn is stopped after a fixed time however busy the machine is (#7486).
+ */
+let shippedPlan;
+const shipped = () => (shippedPlan ??= planExport({
+  ...readDocs(DOCS),
+  config: JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')),
+  stat: statIn(DOCS),
+  ref: 'main',
+  check: true,
+  allowBrokenLinks: false,
+}));
+
 describe('the shipped docs', () => {
-  test('exports the shipped docs as a site', async (t) => {
-    const site = tempDir(t, 'gsd-export-site-');
-    writeTree(site, { 'docs.json': '{}\n' });
+  test('exports the shipped docs as a site', () => {
+    const result = shipped();
 
-    const result = await runShipped(['--docs', DOCS, '--out', site]);
-
-    assert.equal(result.exitCode, 0, result.stderr);
     const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
     const expected = candidates().filter((p) => !Object.hasOwn(config.exclude, p)).map((p) => `${routeOf(p)}.mdx`);
-    const written = Object.keys(snapshot(site)).filter((p) => p.endsWith('.mdx'));
-    assert.deepEqual(written.sort(), expected.sort());
+    const planned = result.files.map((f) => f.path).filter((p) => p.endsWith('.mdx'));
+    assert.deepEqual(planned.sort(), expected.sort());
 
-    const menu = JSON.parse(fs.readFileSync(path.join(site, 'core', 'navigation.json'), 'utf8'));
+    const menu = json(result, 'core/navigation.json');
     assert.deepEqual(menu.map((g) => g.group), ['Get started', 'Tutorials', 'How-to guides', 'Reference', 'Explanation']);
     assert.deepEqual(menu[0].pages, ['core/introduction', 'core/quickstart', 'core/user-guide']);
-    const redirects = JSON.parse(fs.readFileSync(path.join(site, 'core', 'redirects.json'), 'utf8'));
-    assert.equal(redirects.length, Object.keys(config.redirects).length);
+    assert.equal(json(result, 'core/redirects.json').length, Object.keys(config.redirects).length);
 
     // No page loses or gains text, code or a link on the way.
     for (const docPath of candidates().filter((p) => !Object.hasOwn(config.exclude, p))) {
@@ -210,14 +216,14 @@ describe('the shipped docs', () => {
       // The H1 is the page's title, not a part of its body.
       const title = source.children.findIndex((node) => node.type === 'heading' && node.depth === 1);
       source.children.splice(title, 1);
-      const written = bodyOf(fs.readFileSync(path.join(site, `${routeOf(docPath)}.mdx`), 'utf8'))
+      const written = pageBody(result, routeOf(docPath))
         .replace(/^(#{1,6} .*?) \{#[^{}\n]*\}$/gm, '$1');
       assert.deepEqual(contentOf(unified().use(remarkParse).use(remarkMdx).use(remarkGfm).use(remarkMath).parse(written)), contentOf(source), docPath);
     }
 
     const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
     const declared = Object.values(registry.capabilities).map((c) => c.reviewer?.modelConfigKey).filter(Boolean);
-    const page = fs.readFileSync(path.join(site, 'core', 'reference', 'configuration.mdx'), 'utf8');
+    const page = fileOf(result, 'core/reference/configuration.mdx');
     // The page lists the keys in more than one table: each must be complete on its own.
     const tables = page.split(/(?:\r?\n(?!\|))+/).map((block) => block.split(/\r?\n/)
       .filter((line) => /^\| `review\.models\.[^`<]+` \|/.test(line))).filter((table) => table.length > 0);
@@ -229,11 +235,8 @@ describe('the shipped docs', () => {
     assert.deepEqual(examples.filter((value) => /\s/.test(value)), []);
   });
 
-  test('the shipped docs are exportable', async () => {
-    const result = await runShipped(['--check', '--json']);
-
-    assert.deepEqual(JSON.parse(result.stdout).violations, []);
-    assert.equal(result.exitCode, 0, result.stderr);
+  test('the shipped docs are exportable', () => {
+    assert.deepEqual(shipped().violations, []);
   });
 
   test('redirects are sound', () => {
@@ -733,6 +736,24 @@ describe('page shape and configuration', () => {
 });
 
 describe('the command', () => {
+  test('check', (t) => {
+    // A page for each entry of the shipped lists, or the check would call the entry stale.
+    const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+    const listed = new Set(Object.values(config.redirects));
+    const excluded = Object.keys(config.exclude);
+    const repo = tempRepo(t, Object.fromEntries([...listed, ...excluded].map((p) => [p, '# T\n'])));
+
+    const clean = run(['--docs', repo.docs, '--check', '--json']);
+    assert.equal(clean.exitCode, 0, clean.stderr);
+    assert.deepEqual(JSON.parse(clean.stdout), { violations: [], pages: listed.size, excluded: excluded.length });
+
+    writeTree(repo.docs, { 'how-to/zz.md': '# Z\n\n[a](nope.md)\n' });
+    const refused = run(['--docs', repo.docs, '--check']);
+    assert.equal(refused.exitCode, 1, refused.stderr);
+    assert.match(refused.stderr, /^docs\/how-to\/zz\.md:3: \S+ nope\.md$/m);
+    assert.deepEqual(Object.keys(snapshot(repo.site)), ['docs.json']);
+  });
+
   test('symlink', (t) => {
     const repo = tempRepo(t, { 'how-to/a.md': '# A\n' });
     writeTree(path.dirname(repo.docs), { 'secret.md': '# S\n\nSECRET-CONTENT\n' });

@@ -376,7 +376,7 @@ function main() {
   return 0;
 }
 
-// Guarded: the tests require this module for its pure conversion.
+// Guarded: the tests require this module.
 if (require.main === module) runMain(main);
 
-module.exports = { REASON, convertPage, headingSlug, planExport };
+module.exports = { REASON, convertPage, headingSlug, planExport, readDocs, statIn };
