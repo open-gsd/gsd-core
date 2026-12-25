@@ -120,7 +120,7 @@ const { isPhaseComplete, VerificationStatusError } = verificationMod;
 // I/O), so it introduces no cycle on this path.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLifecycleMod = require('./phase-lifecycle.cjs');
-const { completedRoadmapPhaseIds, clampPercentFromFraction } = phaseLifecycleMod;
+const { completedRoadmapPhaseIds } = phaseLifecycleMod;
 import { milestoneProgressSource } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
@@ -999,7 +999,7 @@ function namedProgressPercent(patches: Record<string, unknown>): number | undefi
   const entry = Object.entries(patches).find(([field]) => field.toLowerCase() === 'progress');
   // The same read as the body replace: `70-80%` names 80 and `80,5%` names 80.5.
   const found = entry ? findProgressPercent(String(entry[1])) : null;
-  return found ? Math.max(0, clampPercentFromFraction(found.percent / 100)) : undefined;
+  return found ? holdStatedPercent(found.percent) : undefined;
 }
 
 /**
@@ -4137,7 +4137,7 @@ function buildStateFrontmatter(
   if (progressPercent === null && progressRaw && !percentUnmeasured && diskScope === SCOPE.COMPLETE) {
     const found = findProgressPercent(progressRaw);
     // #7455: a percent the user wrote is held to 0-100.
-    if (found) progressPercent = holdStatedPercent(found.percent);
+    if (found && Number.isFinite(found.percent)) progressPercent = holdStatedPercent(found.percent);
   }
 
   let normalizedStatus = normalizeStateStatus(status, pausedAt);
