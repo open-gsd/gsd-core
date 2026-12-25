@@ -30,6 +30,8 @@ import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import frontmatterModule from './frontmatter.cjs';
 const { rawFrontmatterField } = frontmatterModule;
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- install-profiles is an `export =` module (#6331)
+import installProfiles = require('./install-profiles.cjs');
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1070,6 +1072,14 @@ function cmdGenerateDevPreferences(ctx: ProjectContext, options: CmdGenerateDevP
 
   platformEnsureDir(path.dirname(outputPath));
   platformWriteSync(outputPath, template, { allowSpecialTarget: Boolean(options.output) });
+
+  // #7472: the file in the user's own dir is now the user's text, so a capability
+  // marker an older install left there no longer describes it. rmSync removes a
+  // linked marker as a link; its target is not touched.
+  const skillDirOfOutput = path.dirname(outputPath);
+  if (installProfiles.isUserOwnedSkillDir(path.basename(skillDirOfOutput))) {
+    fs.rmSync(path.join(skillDirOfOutput, installProfiles.CAPABILITY_SKILL_MARKER), { force: true });
+  }
 
   const result = {
     command_path: outputPath,

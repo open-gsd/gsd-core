@@ -747,11 +747,35 @@ const USER_OWNED_SKILL_DIRS: readonly string[] = ['gsd-dev-preferences'];
 
 /**
  * Whether `name` can be one of the user's directories on some filesystem: macOS
- * and Windows fold case, and Windows drops trailing dots and spaces.
+ * and Windows fold case (through upper case, which also takes `ſ` to `s`), and
+ * Windows drops trailing dots and spaces.
  */
 function isUserOwnedSkillDir(name: string): boolean {
-  const folded = name.normalize('NFC').toLowerCase().replace(/[. ]+$/, '');
+  const folded = name.normalize('NFC').toUpperCase().toLowerCase().replace(/[. ]+$/, '');
   return USER_OWNED_SKILL_DIRS.includes(folded);
+}
+
+/**
+ * Name a kept user-owned skill dir that carries the capability-skill marker. The
+ * marker cannot show whose text the dir holds now, and third-party text may stay
+ * in the agent's context (#2322), so the user is asked to look. Does nothing for
+ * a dir without a marker.
+ */
+function warnMarkedUserSkillDir(skillDir: string): void {
+  const marker = path.join(skillDir, CAPABILITY_SKILL_MARKER);
+  let isFile: boolean;
+  try {
+    isFile = fs.lstatSync(marker).isFile();
+  } catch {
+    return; // no marker
+  }
+  // The content is third-party text: a link is not followed, and what is printed
+  // has no control or format characters and a bounded length.
+  const content = isFile ? capabilityLedger.readSkillFile(marker) : null;
+  const capId = (content ?? '').trim().replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?').slice(0, 80);
+  console.warn(
+    `  [gsd] Preserved ${skillDir} — it is yours, but it carries the capability-skill marker (capability: ${capId || 'unknown'}). A capability may have written its SKILL.md: check that file.`,
+  );
 }
 
 /**
@@ -795,7 +819,9 @@ function isUserOwnedSkillDir(name: string): boolean {
  */
 function readInstalledCapabilitySkill(stem: string, registry: CapabilityRegistry | undefined): { capId: string; content: string } | null {
   if (!isSafeCapabilitySkillStem(stem)) return null;
-  // With or without the runtime's `gsd-` prefix (Hermes uses none).
+  // The skill lands in <runtime prefix><stem>: every declared skills layout,
+  // Hermes' nested skills/gsd/ included, uses `gsd-`; a layout with no prefix
+  // would use the bare stem.
   if (isUserOwnedSkillDir(stem) || isUserOwnedSkillDir(`gsd-${stem}`)) return null;
   if (!registry || !registry.capabilityClusters || typeof registry.capabilityClusters !== 'object') return null;
   const capId = _owningCapabilityId(stem, registry.capabilityClusters);
@@ -1505,6 +1531,7 @@ export = {
   CAPABILITY_SKILL_MARKER,
   USER_OWNED_SKILL_DIRS,
   isUserOwnedSkillDir,
+  warnMarkedUserSkillDir,
   // Back-compat / deprecated
   MINIMAL_SKILL_ALLOWLIST,
   isMinimalMode,

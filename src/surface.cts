@@ -627,7 +627,8 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
  *
  * Removes every directory in `skillsDir` that is GSD-owned but NOT listed
  * in `retainedNames`. User-owned dirs (not matching the GSD ownership criteria)
- * are always preserved.
+ * are always preserved. A user-owned dir (isUserOwnedSkillDir) is kept before
+ * any criterion below, and named on stderr when it carries the capability marker.
  *
  * Ownership criteria:
  *   - Non-empty prefix (e.g. 'gsd-'): dir name starts with that prefix AND
@@ -639,10 +640,9 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
  *     that match the prefix but satisfy NEITHER are treated as user-owned and
  *     preserved — this prevents data loss for user-created gsd-* directories.
  *     A warning is written to stderr when such a dir is encountered.
- *   - Empty prefix (Hermes): dir name appears as a canonical skill stem in the
- *     manifest. User dirs not in the manifest are preserved. (Hermes does not
- *     yet stage third-party capability skills, so the marker check does not
- *     apply on this path.)
+ *   - Empty prefix: dir name appears as a canonical skill stem in the
+ *     manifest. User dirs not in the manifest are preserved. (No runtime
+ *     declares an empty prefix today; the marker check does not apply here.)
  *   - Empty prefix without manifest, or manifest not a Map: conservative; no
  *     dirs are removed.
  *
@@ -651,8 +651,8 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
  *
  * @param skillsDir        directory that contains the gsd-STEM sub-dirs
  * @param retainedNames    set of directory names to keep (e.g. 'gsd-help')
- * @param prefix           GSD dir prefix, e.g. 'gsd-' (or '' for Hermes)
- * @param manifest         optional; required for Hermes empty-prefix case
+ * @param prefix           GSD dir prefix, e.g. 'gsd-' (or '')
+ * @param manifest         optional; required for the empty-prefix case
  *                         and for manifest-membership gate in prefixed case.
  *                         Must be a Map; any other type is treated as missing.
  */
@@ -672,6 +672,13 @@ function pruneSkillDirs(skillsDir: string, retainedNames: Set<string>, prefix: s
   for (const entry of fs.readdirSync(skillsDir)) {
     const entryPath = path.join(skillsDir, entry);
     if (!fs.statSync(entryPath).isDirectory()) continue;
+
+    // The user's own dir is never pruned, whatever marker an older install left
+    // in it: generate-dev-preferences rewrites SKILL.md there with the user's text.
+    if (installProfiles.isUserOwnedSkillDir(entry)) {
+      installProfiles.warnMarkedUserSkillDir(entryPath);
+      continue;
+    }
 
     let isGsdOwned: boolean;
     if (prefix !== '') {

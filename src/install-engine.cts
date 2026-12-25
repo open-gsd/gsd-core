@@ -656,10 +656,9 @@ function _tryResolveUserArtifactStagingRoot(configDir: string): string | null {
  * Migrate a legacy dev-preferences.md (saved from commands/gsd/) into the
  * runtime-aware SKILL.md location used by the writer after #2973.
  *
- * For runtimes with a nested skills layout (e.g. Hermes: skills/gsd/<stem>/),
- * the target is <configDir>/skills/gsd/dev-preferences/SKILL.md.
- * For runtimes with a flat skills layout (prefix='gsd-'), the target is
- * <configDir>/skills/gsd-dev-preferences/SKILL.md.
+ * The target is <skills dir>/gsd-dev-preferences/SKILL.md, where the skills dir
+ * is the layout's (Hermes: the nested <configDir>/skills/gsd). A layout with no
+ * prefix would use dev-preferences/; no runtime declares one.
  *
  * Skips silently if no legacy file was preserved, or if a SKILL.md already
  * exists at the new location (don't clobber user-customized skill content
@@ -1054,17 +1053,20 @@ function createSkillDirOwnership(
  * Report each prefix-matching skill dir the prune preserved as not GSD-owned,
  * by path (#5161). The deletion this replaces was silent.
  *
- * A USER_OWNED_SKILL_DIRS entry is never named: GSD special-cases it (the
- * writers restore it and writeManifest records it), so "GSD does not own it,
- * rename it" would be false. It reaches this list whenever no previous
- * manifest records it yet, e.g. the first update after the user generates it.
+ * A user-owned dir (isUserOwnedSkillDir) is never told to be renamed: GSD
+ * special-cases it (the writers restore it and writeManifest records it), so
+ * "GSD does not own it, rename it" would be false. It reaches this list because
+ * no prune removes it, and is named only when it carries the capability marker.
  *
  * The message names no manifest: the legacy-location cleanups decide without
  * one, so "not in the previous install manifest" would be false there.
  */
 function _warnPreservedSkillDirs(skillsDir: string, names: string[]): void {
   for (const name of names) {
-    if (USER_OWNED_SKILL_DIRS.includes(name)) continue;
+    if (isUserOwnedSkillDir(name)) {
+      installProfiles.warnMarkedUserSkillDir(path.join(skillsDir, name));
+      continue;
+    }
     console.warn(
       `  [gsd] Preserved ${path.join(skillsDir, name)} — it matches the gsd- skill prefix but nothing shows GSD owns it here. Rename it if it should not share GSD's prefix.`,
     );
@@ -1199,7 +1201,7 @@ function _runLegacyInstallMigrations(runtime: string, configDir: string, scope: 
         if (!entry.name.startsWith('gsd-')) continue;
         // A symlink is never removed here (as before); name it when unowned.
         if (entry.isSymbolicLink()) {
-          if (!ownsSkillDir(entry.name)) kept.push(entry.name);
+          if (!ownsSkillDir(entry.name) || isUserOwnedSkillDir(entry.name)) kept.push(entry.name);
           continue;
         }
         if (!entry.isDirectory()) continue;
