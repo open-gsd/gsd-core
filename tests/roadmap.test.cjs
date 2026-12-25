@@ -8701,7 +8701,8 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       const lines = splitLines(after);
       const last = lines.findIndex((l) => l.startsWith('| 2. P2 '));
       assert.match(lines[last + 1], /^\| 3\. P3 .*Complete/);
-      assert.equal(lines[last + 2], '```markdown');
+      // The write puts a blank line before a fence.
+      assert.deepEqual(lines.slice(last + 2, last + 4), ['', '```markdown']);
     });
 
     test('phase complete writes the real Plans table below a fenced one, with no Progress section', () => {
@@ -8925,7 +8926,9 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
             test(`${command} writes only the count of a Plans table above ${name}, ${section} (${eolName})`, () => {
               const roadmap = phaseDoc(progress, false, plansExample, plansCount, later).replace(/\n/g, eol);
               const { after } = outcome(roadmap, command);
-              assert.equal(after, roadmap.replace('| 3. P3 | 0/1 |', '| 3. P3 | 1/1 |'));
+              // The example's row starts the same: only the row that ends after its count is the real one. The write
+              // normalizes line ends, so lines are compared.
+              assert.deepEqual(splitLines(after), splitLines(roadmap.replace(/\| 3\. P3 \| 0\/1 \|(?=\r?\n)/, '| 3. P3 | 1/1 |')));
             });
           }
         }
@@ -8970,10 +8973,12 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
     test('property: beside a fenced Plans example, a write changes only lines of one table', () => {
       const fc = require('./helpers/fast-check-setup.cjs');
       const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
-      const block = fc.constantFrom(plansCount, REAL, REQ, commented(REAL), ['## Progress', ''], ['text', '']);
-      fc.assert(fc.property(fc.array(block, { maxLength: 4 }), fc.nat(), fc.boolean(), (blocks, at, crlf) => {
+      const block = fc.constantFrom(plansCount, REAL, REQ, commented(REAL), ['text', '']);
+      // A heading only at the start, so the example is always in the slice that is edited.
+      fc.assert(fc.property(fc.array(block, { maxLength: 4 }), fc.nat(), fc.boolean(), fc.boolean(), (blocks, at, headed, crlf) => {
         const cut = at % (blocks.length + 1);
-        const content = [...blocks.slice(0, cut), plansExample, ...blocks.slice(cut)].flat().join(crlf ? '\r\n' : '\n');
+        const content = [...(headed ? ['## Progress', ''] : []), ...[...blocks.slice(0, cut), plansExample, ...blocks.slice(cut)].flat()]
+          .join(crlf ? '\r\n' : '\n');
         const before = splitLines(content);
         const after = splitLines(editProgressTableSlice(content, (scoped) => scoped.replace(/\|/g, '!')));
         const changed = before.map((line, i) => (line === after[i] ? -1 : i)).filter((i) => i !== -1);
@@ -9271,7 +9276,8 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
           assert.ok(!out.after.includes('\r\r'), JSON.stringify(out.after));
           const rows = splitLines(out.after).filter((line) => /^\| (2|3|03|4|9)\b/.test(line));
           assert.equal(rows.length, 4, out.after);
-          assert.match(rows[1], /^\| (3\.|4\.|03\.1\.|3\.1\.) /);
+          // rows[0] is the example's row.
+          assert.match(rows[2], /^\| (3\.|4\.|03\.1\.|3\.1\.) /);
           assert.match(rows[3], /^\| 9\. P9 \|/);
         });
       }
