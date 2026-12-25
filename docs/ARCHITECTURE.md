@@ -537,7 +537,9 @@ The installer (`bin/install.js`, ~10,700 lines) handles:
 
 `install-file-plan.cjs` lists the files an install writes, section by section (`createInstallPlan`),
 and applies the copy entries (`applyPlannedFiles`). The installer calls the same planners where it
-writes each section. Planning reads the package source only, never the install target.
+writes each section. Planning never reads the install target. It reads the package source, the
+user's GSD defaults (model overrides, when OpenCode and Kilo agents are staged) and, given a
+capability registry, the installed capability skills.
 
 `installRuntimeArtifacts` (`install-engine.cjs`) returns the executed plan it ran — per kind, per
 scope, including on the combined OpenCode/Kilo family path, which previously early-returned `void` —
