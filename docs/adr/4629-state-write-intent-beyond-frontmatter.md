@@ -104,14 +104,15 @@ and measured-`updated[]` already catch them.
   maximal, unbounded case by contract; the typed `StateTransactionKind` names those two and no more.
 - **Failure signal.** A write whose disk delta exceeds its declared scope.
 
-**§8.4 Report bucket for best-effort assertions — *Open question, Required — Phase 3***
-- **Question (undecided; the forcing function).** §8.1 introduces required-vs-best-effort assertions; §8.2
-  states only what happens to *required* ones. A best-effort section assertion that no-ops — does it appear
-  in `failed[]`, or is it silently absent? This is the ADR-3408 §8.4 "not found vs found-then-restored"
-  bucket question recurring for body/section writes. It is **decided in Phase 3 and recorded as an amendment
-  here** — not resolved silently in a PR.
+**§8.4 Report bucket for best-effort assertions — *Enforced* (Amendment 5)**
+- **Question.** §8.2 says what happens to a *required* assertion. A best-effort one that changes nothing:
+  does it appear in `failed[]`, or is it silently absent?
+- **Rule.** Neither. It is listed in `skipped`, as `{ field, reason }`. An operation that leaves something
+  alone gives its own reason (`duplicate`, `no_match`, `no_section`); an assertion without such a row gets
+  `unchanged`. `failed` keeps meaning that something asked for could not be done.
+- **Enforced by.** `tests/state.test.cjs`, the block `#7458 B: skipped, refusals and exit codes`.
 
-**§8.5 Completion-ratio composition — *Required — Phase N***
+**§8.5 Completion-ratio composition — *Enforced (Amendment 4)***
 - **Question.** How do plan-level and phase-level completion compose into one reported milestone percentage?
 - **Owner.** The composition entry point — `computeProgressPercent` (`src/state-document.cts`) — under
   ADR-3180 §7.6's owner. §7.6 rules 1–4 remain in force and are not restated; this adds the composition §7.6
@@ -136,6 +137,34 @@ and measured-`updated[]` already catch them.
   `computeProgressPercent(11, 11, 1, 3, 'complete') === 33` — phase 1's plans all complete, phases 2–3
   declared with no plan files (#4210 case C, the direct test of (a)). Reads 33 today; MUST still read 33
   after any composition change.
+- **Composition (Amendment 4).** `percent = round(100 × (completed + reopened + Σ fractions) / total_phases)`,
+  from what the disk and the ROADMAP show. A phase is complete when either says so, counted once by phase
+  key; where the ROADMAP is not trusted (withheld counts, unusable scope) only the disk counts. A ROADMAP
+  mark counts only for a phase that the text giving the declared total declares, or that has a scanned folder
+  of this milestone; a phase with more than one row naming it is complete only when all of them are. A
+  reopened phase is one not complete whose own report says `passed` and is only stale. Every other scanned
+  phase adds `min(1, summaries / plans)`; a folder with no plan and no `passed` report is no evidence.
+  The stored `completed_phases` gives no credit beside this evidence; with no folder or mark that counts,
+  or withheld counts, the percent is `completed_phases / total_phases`. A finished phase whose folder is
+  gone and that has no ROADMAP mark gives no credit once the disk or the ROADMAP shows anything about
+  another phase. The value is capped at 99 while the stored `completed_phases` is below
+  `total_phases` or a phase with a folder is still open, and is never above 100. The percent then falls only
+  when plans are added to an open phase, a report finds gaps, a ROADMAP mark or folder is taken away, or the
+  milestone gets more phases. `completed_phases` itself is written as before and a reopened phase is not
+  counted there anew, so a file written by an older version may hold more than the percent suggests until
+  `state sync`. With no phase data the percent is the plan fraction; with neither it is null, as it is for a
+  scope that is not COMPLETE. A phase folder that cannot be listed leaves the walk no evidence: the scope is
+  not COMPLETE, so no percent is composed and the stored counts stand. On a write that names a progress
+  field, a stored completed count above the total the walk just measured (a total above 0) belongs to another
+  scope, so the measured count replaces it; any other write keeps it, and it gives the percent no credit. With
+  the phase folders in the milestone's archive the walk measured no plans, so no percent is composed and the
+  stored one stays while the counters are unchanged; where the ROADMAP then declares no phase either, the
+  stored totals and counts stay with it, except on `state sync`. A Progress-table cell is a plan row only when
+  a dash and a digit follow the convention's longest phase id, so under milestone-prefixed ids `1-01` is a
+  phase. `state sync` writes one percent: the rebuild's; on a COMPLETE scope
+  the command's own scan where the rebuild gives none, misses folders under bracket, or had nothing to count;
+  on any other scope none, and it names the reason. Every path that writes the percent passes the same
+  evidence to `computeProgressPercent`; the evidence is never written to STATE.md.
 
 **§8.6 Declared subject and expected prior — *Enforced* (Amendments 1 and 2)**
 - **Question.** Which phase or milestone is a write *about*, and what did the caller believe was on disk
@@ -183,7 +212,8 @@ and measured-`updated[]` already catch them.
   overwritten with success).
 - **Acceptance targets (C3+ migration).** #4763 (both halves), #4901, #4824.
 - **Enforced by.** `tests/state.test.cjs`, the block `#7456 (ADR-4629 §8.6): write intents name their subject
-  and expected prior`. No command builds an intent yet; the rule binds each caller as it is migrated.
+  and expected prior`. The six section commands build an intent (#7458); the rule binds
+  every other caller as it is migrated.
 
 ## Scan surface (declared — ADR-3180 Decision 4(d))
 
@@ -197,10 +227,11 @@ inflates the "N found by the guard" census, so it is **excluded**.
 | Concern | Owner | Guard | Scan surface | Status |
 |---|---|---|---|---|
 | No raw STATE.md write outside the seam | `writeStateMd` requires `StateTransaction` (type) | `findRawStateWrites` (Axis 2, terminal), `targetsStatePath` in `scripts/lint-state-write-path-drift.cjs`; analysis in `scripts/raw-state-write/` | authored (above) | Enforced (extended here) |
+| No raw or unlocked STATE.md write (values, at run time; pairs with the row above, Amendment 3) | the write seam (`platformWriteSync`, `platformRestoreFileSync`) under the STATE.md lock | `classifyStateWrite` in `scripts/raw-state-write-guard.cjs`, loaded into every `npm test` chunk by `scripts/run-tests.cjs` (#5120) | code paths the suite executes | Enforced |
 | Composition not re-assembled | `syncAndPreserveStateMd` | `findCompositionBypasses` (terminal, #3871) | `src/**` | Enforced |
 | Completion-ratio re-derivation | ADR-3180 §7.6 kernel/discriminator | `lint-completion-ratio-drift.cjs` (**inherited**; §7.6 rules 1–2) | `src/**` | Enforced |
 | Bounded mutation (declared scope) | verifying executor | positive-control test (drives it red) | n/a (test) | Required — Phase 2 |
-| §8.5 composition (a)/(b)/(c) | `computeProgressPercent` | literal-output tests (pinned control above) | n/a (test) | Required — Phase N |
+| §8.5 composition (a)/(b)/(c) | `computeProgressPercent` | literal-output tests (pinned control above) | n/a (test) | Enforced |
 
 ## Migration order (guard/type first; phased; blast radius CRITICAL)
 
@@ -332,6 +363,68 @@ Reviews of #7456 added these rules to the same block.
 - **Added fields.** In the scope check, a declared body field that was absent may stand as one new line, with
   all other text of that section as the declared changes leave it (`plannedPhase` recording `Also planned:`,
   #6509).
+
+**Amendment 3 (2026-12-24): a run-time guard pairs with the Axis-2 lint (#5120).** The Axis-2 lint's roster row
+was guarded only by `findRawStateWrites`, which reads the syntax tree of one authored file at a time (#5279): it
+does not follow a value passed into a function or read from another file. Its header gives examples of what it does
+not follow, not all of it: a path used as a `Map` key and written through `for (const [k, v] of m)` is missed too.
+The roster row added beside it (maintainer ruling on #6111, 2026-11-14) checks values instead: during
+`npm test`, a write it records (the shapes `docs/TESTING-SUITES.md` lists) from product code whose destination
+basename is `STATE.md` fails the run unless the write seam makes it or it is a rename or copy from a file named
+STATE.md, and unless the process holds the STATE.md lock (on both ends, for a relocation). The lint judges the
+authored source it scans (the scan surface above), whether or not that code runs; the run-time check sees values
+on the paths the suite executes.
+
+**Amendment 4 (2026-12-24) — §8.5 composition formula (#7455).** The rule's three properties are unchanged. The
+composition that satisfies them replaces `min(planFraction, phaseFraction)`: every declared phase counts
+equally and an open phase earns credit for each finished plan. A reported percentage can therefore differ
+from the earlier value for a milestone with an open phase.
+
+**Amendment 5 (2026-12-25) — §8.4 decided, and the first commands on the executor (#7458).** `add-decision`,
+`add-blocker`, `resolve-blocker`, `add-roadmap-evolution`, `record-metric` and `record-session` write through
+`applyStateWriteIntent`. The rules below are enforced by the `#7458` blocks in `tests/state.test.cjs`.
+
+- **§8.4.** Decided by the maintainer on 2026-12-24: a separate `skipped` list, as §8.4 now says. The output of
+  `record-session` names only what its writer left alone, not a field that the call did not pass; the
+  executor's result lists both.
+- **The sync's own refresh.** Every write also runs the frontmatter sync, which refreshes values the caller never
+  declared: `state_head` after each commit, `last_activity`, `status`, `progress.*`, the first `Progress` line
+  and others. An intent that carries `syncRefresh: 'expected'` is compared with a second side: the file as the
+  same sync leaves it when the caller changes nothing. A frontmatter key or body unit that ends up as it does
+  there is the sync's change. Any other change outside the scope is refused as before (§8.3), and without the
+  flag every change counts. A list of keys was rejected: a key missing from it would turn a working command into
+  a failing one.
+- **Section targets.** An assertion can name its section by what it is (`section`: decisions, blockers, session,
+  or a heading, optionally inside a parent) instead of by exact heading text. One function,
+  `resolveStateSection`, answers for the operation, the scope check and the report, on the text under the lock
+  and again on the text to be written; `updated` names the heading the file has. A list section ends at the next
+  heading of level 1 to 3, for the readers and for these commands, which closes the exception that Amendment 2
+  left for them. `state prune` still ends it at level 2 or 3, until it is migrated (#7462). A section named by its
+  heading, and the session section, end at the next heading of the same or a higher level.
+- **Operations without a prior.** `append-entry`, `remove-entries`, `insert-table-row` and `set-session-fields`
+  work out their edit from the text under the lock and claim nothing about an earlier read. So rule 4 of §8.6 asks
+  no prior of them, and two commands at once both land. A field that such an operation may write says
+  `prior: 'none'`. `set-section` and `set-field` still need a prior.
+- **Labels of a declared entry.** A declared entry is judged by its first line, so a later line of it may name
+  another phase. The subject of a command without `--phase` is the milestone; the label it prints from the phase
+  pointer is not a claim.
+- **Created parents.** When an operation has to add the parent of its section, that heading is in scope, and
+  nothing else is.
+- **Unreadable additions.** An entry that lands inside a code fence that is never closed is refused as
+  `required_assertion_missed`: no reader would see it.
+- **Entries are not fields.** The sync reads some frontmatter keys, `progress` included, from a body line wherever
+  it stands. Other commands read or write further labels the same way, such as `Plan` for `advance-plan`. When a
+  reader or writer would take a line that the write added to a declared section, that label is outside the scope and
+  the write is refused. The place of the line decides, not its value: an empty value, or the same value as before,
+  makes no difference. `STATE_BODY_LABELS` lists these labels; a command that takes a new label from the whole body
+  adds it there. Excepted are a key that is declared, and a session field in the session section. So an entry text
+  with a `**Status:** Completed` line cannot change the project's status, now or at the next field write. An added
+  line that no reader or writer would take, such as one below the real line in the same form, is written. A line that
+  stood in the file before never makes a write out of scope, except a code fence that is never closed. So an entry
+  that holds one can be removed, and an entry can be added beside it. A `Progress` line that only the sync redrew, in
+  a part of the file that the operation left alone, is the sync's change.
+- **Empty pointers.** A pointer line without a value names nothing, whether or not a space follows it, so trimming
+  that space is not a pointer move.
 
 ## Citation notes (symbol anchors, for the child issues)
 

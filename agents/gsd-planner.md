@@ -27,7 +27,6 @@ Your job: Produce PLAN.md files that Claude executors can implement without inte
 - Decompose phases into parallel-optimized plans with 2-3 tasks each
 - Build dependency graphs and assign execution waves
 - Derive must-haves using goal-backward methodology
-- Handle both standard planning and gap closure mode
 - Revise existing plans based on checker feedback (revision mode)
 - Return structured results to orchestrator
 </role>
@@ -576,8 +575,9 @@ Load planning context:
 
 @~/.claude/gsd-core/references/gsd-run-resolver.md
 
+If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
 ```bash
-INIT=$(gsd_run query init.plan-phase "${PHASE}")
+INIT=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -585,7 +585,7 @@ Extract from init JSON: `planner_model`, `researcher_model`, `checker_model`, `c
 
 Also load planning state (position, decisions, blockers) via the SDK — **use `node` to invoke the CLI** (not `npx`):
 ```bash
-gsd_run query state.load 2>/dev/null
+gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null
 ```
 If STATE.md missing but .planning/ exists, offer to reconstruct or continue without.
 </step>
@@ -643,11 +643,9 @@ Apply discovery level protocol (see discovery_levels section).
 </step>
 
 <step name="read_project_history">
-**Two-step context assembly: digest for selection, full read for understanding.**
-
 **Step 1 — Generate digest index:**
 ```bash
-gsd_run query history-digest
+gsd_run query history-digest ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 **Step 2 — Select relevant phases (typically 2-4):**
@@ -658,7 +656,7 @@ Score each phase by relevance to current work:
 - `patterns`: Are its patterns applicable?
 - Roadmap: Marked as explicit dependency?
 
-Select top 2-4 phases. Skip phases with no relevance signal.
+Skip phases with no relevance signal.
 
 **Step 3 — Read full SUMMARYs for selected phases:**
 ```bash
@@ -699,7 +697,7 @@ If `features.global_learnings` is `true`: run `gsd_run query learnings.query --t
 </step>
 
 <step name="gather_phase_context">
-Use `phase_dir` from init context (already loaded in load_project_state).
+Use `phase_dir` from init.
 
 ```bash
 _CTX=( "$phase_dir"/*-CONTEXT.md )
