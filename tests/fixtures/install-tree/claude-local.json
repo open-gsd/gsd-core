@@ -589,6 +589,9 @@
   "scripts/lib/platform-conformance-tier.generated.cjs",
   "scripts/lib/registration-ledger-preload.cjs",
   "scripts/lib/shellcheck-fetch.cjs",
+  "scripts/lib/shipped-command-scan.cjs",
+  "scripts/lib/shipped-markdown.cjs",
+  "scripts/lib/shipped-shell-table.cjs",
   "scripts/lib/suite-detection.cjs",
   "scripts/lib/vendor-bundle.cjs"
 ]
