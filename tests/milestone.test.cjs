@@ -2316,8 +2316,8 @@ describe('requirements ready-ids: a blocked or halted plan holds its shared IDs 
           assert.deepStrictEqual(readyIds(asking, 'SHARED-01'), expectHeld ? held : released);
         },
       ),
-      // Each case starts the CLI, so the run count stays small. The example fails without the fix.
-      { seed: 7319, numRuns: 10, examples: [[[{ declares: true, status: 'halted' }], 'complete']] },
+      // The example fails without the fix.
+      { seed: 7319, numRuns: 50, examples: [[[{ declares: true, status: 'halted' }], 'complete']] },
     );
   });
 });
