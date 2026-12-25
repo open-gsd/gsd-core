@@ -2895,6 +2895,15 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
         assert.deepEqual(audit(tmpDir).items[category].map((item) => item[field]), ['', '']);
       });
     }
+
+    test('#7357: a list in a todo `area:` is shown as its entries joined', () => {
+      writePlanning(['todos', 'pending', 'listed-area.md'], ['---', 'area: [cli, docs]', '---', 'body']);
+
+      assert.equal(audit(tmpDir).items.todos[0].area, 'cli, docs');
+      const report = runGsdTools(['audit-open'], tmpDir);
+      assert.ok(report.success, report.error);
+      assert.ok(report.output.includes('listed-area.md [cli, docs]'), report.output);
+    });
   });
 }
 
