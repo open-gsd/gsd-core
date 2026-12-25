@@ -25,6 +25,7 @@ const UNPLANNED = [
   /[\\/]gsd-pristine[\\/]/, // patch backups
   /[\\/]\.gsd-(staging|rollback)[^\\/]*([\\/]|$)/, // staging and rollback
   /\.tmp-\d+(-\d+)?$/, // temp files of atomic writes
+  /[\\/]gsd-install-state\.json$/, // the installer migrations journal
 ];
 
 before(() => {

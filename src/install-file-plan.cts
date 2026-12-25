@@ -43,6 +43,7 @@ const installProfiles = _require('./install-profiles.cjs') as {
   resolveProfile: (opts: Record<string, unknown>) => ResolvedProfile;
   loadSkillsManifest: (commandsDir: string) => unknown;
   stageSkillsForProfile: (commandsDir: string, resolvedProfile: ResolvedProfile) => string;
+  stageAgentsForProfile: (agentsDir: string, resolvedProfile: ResolvedProfile) => string;
 };
 const { installFs } = _require('./install-fs-adapter.cjs') as {
   installFs: () => ApplyFs & { readdirSync(p: string, opts: { withFileTypes: true }): DirEntry[] };
@@ -50,7 +51,12 @@ const { installFs } = _require('./install-fs-adapter.cjs') as {
 
 const { hostBehaviorsFor, runtimeFlags } = _require('./runtime-name-policy.cjs') as typeof import('./runtime-name-policy.cjs');
 const { resolveInstallPlan } = _require('./runtime-config-adapter-registry.cjs') as {
-  resolveInstallPlan: (runtime: string) => { hooksSurface?: string };
+  resolveInstallPlan: (runtime: string) => {
+    hooksSurface?: string;
+    installSurface?: string;
+    writesSharedSettings?: boolean;
+    finishPermissionWriter?: string | null;
+  };
 };
 
 import { isGlobalScope, type InstallScope } from './install-scope.cjs';
@@ -101,6 +107,8 @@ interface PlanContext {
   homeDir?: string;
   /** A runtime's own hook root outside the config dir (Kimi). */
   hooksHomeDir?: string;
+  /** Where `.gsd/defaults.json` lives (`GSD_HOME`, else `homeDir`). */
+  gsdHomeDir?: string;
   profile?: string;
   /** The runtime renames a command body's `.md` to `.toml` (no runtime does today, #1928). */
   commandTomlRename?: boolean;
@@ -692,7 +700,293 @@ function planArtifactKinds(ctx: PlanContext): StagedArtifacts {
   return result;
 }
 
+// Group (e): each destination has one name rule, shared by the plan and by the writer.
+
+/** A file GSD generates or merges into. */
+function configEntry(
+  section: SectionId,
+  dest: string,
+  mode: 'generate' | 'merge',
+  extra: { root?: PlanRoot; condition?: string; executable?: boolean } = {},
+): PlannedFile {
+  return { section, dest, mode, root: 'config', ...extra };
+}
+
+function planInstallManifest(configDir: string): PlannedFile {
+  return configEntry('install-manifest', path.join(configDir, 'gsd-file-manifest.json'), 'generate');
+}
+
+function planProfileMarker(configDir: string): PlannedFile {
+  return configEntry('profile-marker', path.join(configDir, '.gsd-profile'), 'generate');
+}
+
+/** The machine-wide defaults a non-Claude install records, under `<home>/.gsd/`. */
+function planDefaults(gsdDir: string): { defaults: PlannedFile; provenance: PlannedFile } {
+  const entry = (name: string): PlannedFile => configEntry(
+    'runtime-config', path.join(gsdDir, name), 'merge', { root: 'user-store', condition: 'not-test-mode' },
+  );
+  return { defaults: entry('defaults.json'), provenance: entry('defaults-provenance.json') };
+}
+
+function hooksJsonEntry(section: SectionId, dir: string): PlannedFile {
+  return configEntry(section, path.join(dir, 'hooks.json'), 'merge');
+}
+
+function copilotHookEntry(configDir: string): PlannedFile {
+  const { GSD_COPILOT_HOOK_FILE } = _require('./runtime-hooks-surface.cjs') as { GSD_COPILOT_HOOK_FILE: string };
+  return configEntry('runtime-config', path.join(configDir, 'hooks', GSD_COPILOT_HOOK_FILE), 'generate');
+}
+
+function copilotEntries(configDir: string, projectDir?: string): {
+  instructions: PlannedFile;
+  agentsMd?: PlannedFile;
+  hook: PlannedFile;
+} {
+  const merge = (dest: string, root: PlanRoot): PlannedFile =>
+    configEntry('runtime-config', dest, 'merge', { root, condition: 'instructions-template-present' });
+  return {
+    instructions: merge(path.join(configDir, 'copilot-instructions.md'), 'config'),
+    // #786: a repository-root file, so only a local install writes it.
+    ...(projectDir === undefined ? {} : { agentsMd: merge(path.join(projectDir, 'AGENTS.md'), 'project') }),
+    hook: copilotHookEntry(configDir),
+  };
+}
+
+/** `homeDir` is set for a global install, which also merges `~/.agents/AGENTS.md`. */
+function clineEntries(configDir: string, homeDir?: string): {
+  rules: PlannedFile;
+  hook: PlannedFile;
+  agentsMd?: PlannedFile;
+} {
+  const rulesDir = path.join(configDir, '.clinerules');
+  return {
+    rules: configEntry('runtime-config', path.join(rulesDir, 'gsd.md'), 'generate'),
+    hook: configEntry('runtime-config', path.join(rulesDir, 'hooks', 'PreToolUse'), 'generate', { executable: true }),
+    ...(homeDir === undefined ? {} : {
+      agentsMd: configEntry('runtime-config', path.join(homeDir, '.agents', 'AGENTS.md'), 'merge', {
+        root: 'user-store',
+        condition: 'agents-md-writable',
+      }),
+    }),
+  };
+}
+
+/** Executable hook scripts copied from `srcDir`; a script the package does not ship is left out. */
+function planHookScripts(
+  section: SectionId,
+  destDir: string,
+  srcDir: string,
+  scripts: readonly string[],
+): PlannedFile[] {
+  return scripts.flatMap((name) => {
+    const source = path.join(srcDir, name);
+    if (!fs.existsSync(source)) return [];
+    return [{
+      section, root: 'config' as const, mode: 'copy' as const, source,
+      dest: path.join(destDir, name), transform: 'hook-script' as const, executable: true,
+    }];
+  });
+}
+
+/** One `hooks/lib/` helper that a hand-picked hook bundle requires. */
+function hookLibEntry(section: SectionId, source: string, dest: string): PlannedFile {
+  return { section, root: 'config', mode: 'copy', source, dest, transform: 'hook-script' };
+}
+
+/** The `hooks/lib/` helpers the given hook sources require, transitively. */
+function planRequiredHookLibs(
+  section: SectionId,
+  hooksDest: string,
+  srcHooksDir: string,
+  seeds: PlannedFile[],
+  runtimeLabel: string,
+): PlannedFile[] {
+  const { walkTransitiveHookLibs } = _require('./runtime-hooks-surface.cjs') as {
+    walkTransitiveHookLibs: (
+      opts: { seedSources: string[]; srcLibDir: string; runtimeLabel: string },
+      visit: (name: string, source: string) => void,
+    ) => void;
+  };
+  const files: PlannedFile[] = [];
+  walkTransitiveHookLibs({
+    seedSources: seeds.map((file) => fs.readFileSync(String(file.source), 'utf8')),
+    srcLibDir: path.join(srcHooksDir, 'lib'),
+    runtimeLabel,
+  }, (name, source) => files.push(hookLibEntry(section, source, path.join(hooksDest, 'lib', name))));
+  return files;
+}
+
+/** A hook bus that copies its own scripts and merges `hooks.json` (Cursor, Windsurf). */
+function planScriptHookBus(ctx: PlanContext, scripts: readonly string[], runtimeLabel: string): PlannedFile[] {
+  const srcHooks = path.join(ctx.packageRoot, 'hooks');
+  const hooksDest = path.join(ctx.configDir, 'hooks');
+  const copies = planHookScripts('runtime-config', hooksDest, srcHooks, scripts);
+  const marker: PlannedFile[] = copies.length > 0
+    ? [{ ...planCommonJsMarker(ctx.configDir, ctx), section: 'runtime-config' }]
+    : [];
+  return [
+    ...copies,
+    ...planRequiredHookLibs('runtime-config', hooksDest, srcHooks, copies, runtimeLabel),
+    ...marker,
+    hooksJsonEntry('runtime-config', ctx.configDir),
+  ];
+}
+
+/** #6158: every `gsd-*.md` role source except the `.compact.md` renderings, in a fixed order. */
+function codexAgentSourceFiles(agentsSrc: string): string[] {
+  return fs.readdirSync(agentsSrc)
+    .filter((f) => f.startsWith('gsd-') && f.endsWith('.md') && !f.endsWith('.compact.md'))
+    .sort();
+}
+
+/** The role name Codex knows an agent source by, which names its `.toml`. */
+function codexAgentTomlName(file: string, source: string): string {
+  const conversion = _require('./runtime-artifact-conversion.cjs') as {
+    extractFrontmatterAndBody: (content: string) => { frontmatter: string };
+    extractFrontmatterField: (frontmatter: string, field: string) => string | null;
+    convertClaudeToCodexMarkdown: (content: string) => string;
+  };
+  const { frontmatter } = conversion.extractFrontmatterAndBody(source);
+  // Resolve identity from converted frontmatter, matching the header conversion of the emitted `.toml`.
+  return conversion.extractFrontmatterField(conversion.convertClaudeToCodexMarkdown(frontmatter), 'name')
+    || file.replace(/\.md$/, '');
+}
+
+/** The hook files Codex stages from `hooks/dist/` (#2153). */
+const CODEX_HOOKS_TO_COPY = [
+  'gsd-check-update.js',
+  'gsd-check-update-worker.js',
+  'managed-hooks-registry.cjs',
+];
+
+/** The hook scripts and helpers of a Codex install, in the order it writes them. */
+function planCodexHooks(ctx: PlanContext): { scripts: PlannedFile[]; libs: PlannedFile[] } {
+  const src = path.join(ctx.packageRoot, 'hooks', 'dist');
+  if (!fs.existsSync(src)) return { scripts: [], libs: [] };
+  const dest = path.join(ctx.configDir, 'hooks');
+  const scripts = fs.readdirSync(src)
+    .filter((name) => CODEX_HOOKS_TO_COPY.includes(name) && fs.statSync(path.join(src, name)).isFile())
+    .map((name): PlannedFile => {
+      const file = hookTreeFile('codex', 'config', path.join(src, name), path.join(dest, name));
+      if (name.endsWith('.js')) return { ...file, transform: 'hook-script', executable: true };
+      return { ...file, executable: true };
+    });
+  return { scripts, libs: planRequiredHookLibs('codex', dest, src, scripts, 'Codex') };
+}
+
+function planCodex(ctx: PlanContext): PlannedFile[] {
+  if (resolveInstallPlan(ctx.runtime).installSurface !== 'codex-toml') return [];
+  const commandsDir = path.join(ctx.packageRoot, 'commands', 'gsd');
+  const resolvedProfile = ctx.resolvedProfile ?? installProfiles.resolveProfile({
+    modes: [ctx.profile ?? 'full'],
+    manifest: installProfiles.loadSkillsManifest(commandsDir),
+    registry: ctx.capabilityRegistry,
+  });
+  const agentsSrc = installProfiles.stageAgentsForProfile(path.join(ctx.packageRoot, 'agents'), resolvedProfile);
+  const tomls = codexAgentSourceFiles(agentsSrc).map((file) => {
+    const name = codexAgentTomlName(file, fs.readFileSync(path.join(agentsSrc, file), 'utf8'));
+    return configEntry('codex', path.join(ctx.configDir, 'agents', `${name}.toml`), 'generate');
+  });
+  const hooks = planCodexHooks(ctx);
+  return [
+    ...tomls,
+    configEntry('codex', path.join(ctx.configDir, 'config.toml'), 'merge'),
+    ...hooks.scripts,
+    ...hooks.libs,
+    ...(hooks.scripts.length > 0 ? [{ ...planCommonJsMarker(ctx.configDir, ctx), section: 'codex' as const }] : []),
+    { ...hooksJsonEntry('codex', ctx.configDir), condition: 'codex-hooks-feature-enabled' },
+    // The Windows launcher of the SessionStart hook.
+    configEntry('codex', path.join(ctx.configDir, 'hooks', 'gsd-check-update.cmd'), 'generate', {
+      condition: 'windows-and-codex-hooks-feature-enabled',
+    }),
+  ];
+}
+
+/** `settings.json`-surface runtimes: the settings file of this scope, and Antigravity's hooks.json. */
+function planSettingsSurface(ctx: PlanContext): PlannedFile[] {
+  const plan = resolveInstallPlan(ctx.runtime);
+  const byScope = hostBehaviorsFor(ctx.runtime).settingsFileByScope as Record<string, string> | undefined;
+  const local = !isGlobalScope(ctx.scope) && byScope?.local;
+  const entry = (name: string, condition: string): PlannedFile =>
+    configEntry('runtime-config', path.join(ctx.configDir, name), 'merge', { condition });
+  const files: PlannedFile[] = [];
+  if (plan.writesSharedSettings) {
+    files.push(entry(local || byScope?.global || 'settings.json', 'settings-file-parseable'));
+    // #338: a local install moves GSD's entries out of the shared file.
+    if (local) files.push(entry('settings.json', 'shared-settings-hold-gsd-entries'));
+  }
+  if (plan.hooksSurface === 'antigravity-hooks-json') {
+    const dir = isGlobalScope(ctx.scope) ? path.join(ctx.homeDir ?? os.homedir(), '.gemini', 'config') : ctx.configDir;
+    files.push({ ...hooksJsonEntry('runtime-config', dir), condition: 'antigravity-hook-to-register' });
+  }
+  if (plan.finishPermissionWriter === 'opencode' || plan.finishPermissionWriter === 'kilo') {
+    // The `.jsonc` file is edited instead when the user already has one.
+    files.push(
+      entry(`${plan.finishPermissionWriter}.json`, 'no-jsonc-config'),
+      entry(`${plan.finishPermissionWriter}.jsonc`, 'jsonc-config-present'),
+    );
+  }
+  if (plan.finishPermissionWriter === 'antigravity') {
+    files.push(entry('settings.json', 'settings-file-parseable'), entry('mcp_config.json', 'mcp-config-parseable'));
+  }
+  return files;
+}
+
+function planRuntimeConfig(ctx: PlanContext): PlannedFile[] {
+  const plan = resolveInstallPlan(ctx.runtime);
+  if (plan.installSurface === 'codex-toml') return [];
+  const global = isGlobalScope(ctx.scope);
+  const homeDir = ctx.homeDir ?? os.homedir();
+  const files: PlannedFile[] = [];
+  if (plan.installSurface === 'copilot-instructions') {
+    files.push(...Object.values(copilotEntries(ctx.configDir, global ? undefined : ctx.projectDir ?? process.cwd())));
+  } else if (plan.installSurface === 'cursor-hooks-json') {
+    const bus = _require('./host-integration-adapters/imperative-hook-bus.cjs') as {
+      resolveManagedHookEvents: (events: unknown) => readonly string[];
+      resolveHookScripts: (events: readonly string[]) => readonly string[];
+    };
+    const events = bus.resolveManagedHookEvents(hostBehaviorsFor(ctx.runtime).managedHookEvents);
+    files.push(...planScriptHookBus(ctx, bus.resolveHookScripts(events), 'Cursor'));
+  } else if (plan.installSurface === 'profile-marker-only') {
+    if (plan.hooksSurface === 'kimi-hooks-toml' && global) {
+      if (ctx.hooksHomeDir === undefined) {
+        throw new Error(`install plan: "${ctx.runtime}" needs hooksHomeDir for its own hook root`);
+      }
+      files.push(configEntry('runtime-config', path.join(ctx.hooksHomeDir, 'config.toml'), 'merge', { root: 'hooks-home' }));
+    }
+    if (plan.hooksSurface === 'windsurf-hooks-json') {
+      const { GSD_WINDSURF_HOOK_SCRIPTS } = _require('./runtime-hooks-surface.cjs') as {
+        GSD_WINDSURF_HOOK_SCRIPTS: readonly string[];
+      };
+      files.push(...planScriptHookBus(ctx, GSD_WINDSURF_HOOK_SCRIPTS, 'Windsurf'));
+    }
+  } else if (plan.installSurface === 'cline-rules') {
+    files.push(...Object.values(clineEntries(ctx.configDir, global ? homeDir : undefined)));
+  } else {
+    files.push(...planSettingsSurface(ctx));
+  }
+  // #2834: non-Claude runtimes record themselves in the machine-wide defaults (Codex: see `codex`).
+  return files;
+}
+
+/** `.gsd/defaults.json` and its provenance, for runtimes without native model aliases. */
+function planUserDefaults(ctx: PlanContext): PlannedFile[] {
+  if (hostBehaviorsFor(ctx.runtime).nativeModelAliases) return [];
+  const home = ctx.gsdHomeDir ?? ctx.homeDir ?? os.homedir();
+  return Object.values(planDefaults(path.join(home, '.gsd')));
+}
+
 const PLANNERS: Partial<Record<SectionId, Planner>> = {
+  codex: (ctx) => planCodex(ctx),
+
+  // The defaults are written by every surface that reaches the install's finish step, and by
+  // Codex before it generates agents.
+  'runtime-config': (ctx) => [...planRuntimeConfig(ctx), ...planUserDefaults(ctx)],
+
+  'install-manifest': (ctx) => [planInstallManifest(ctx.configDir)],
+
+  'profile-marker': (ctx) => [planProfileMarker(ctx.configDir)],
+
   'artifact-kinds': (ctx) => planArtifactKinds(ctx).files,
 
   'native-plugin': (ctx) => {
@@ -829,6 +1123,19 @@ export = {
   planHermesDescription,
   planNativePlugin,
   isSkillsRuntimeInstall,
+  planInstallManifest,
+  planProfileMarker,
+  planDefaults,
+  hooksJsonEntry,
+  copilotHookEntry,
+  copilotEntries,
+  clineEntries,
+  planHookScripts,
+  hookLibEntry,
+  CODEX_HOOKS_TO_COPY,
+  codexAgentSourceFiles,
+  codexAgentTomlName,
+  planCodexHooks,
   planSection,
   createInstallPlan,
   applyPlannedFiles,

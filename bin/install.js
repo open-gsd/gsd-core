@@ -442,6 +442,15 @@ const {
   planScripts,
   planSection,
   applyPlannedFiles,
+  // #4544: the Codex hook payload; the rollback's incomplete-capture path names the same list.
+  CODEX_HOOKS_TO_COPY,
+  codexAgentSourceFiles,
+  codexAgentTomlName,
+  planCodexHooks,
+  planInstallManifest,
+  planProfileMarker,
+  planDefaults,
+  copilotEntries,
 } = require(require('path').join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'install-file-plan.cjs'));
 
 /**
@@ -478,17 +487,6 @@ const GSD_CHANGESET_FILES = [
   'README.md', // documentation only — not user-authored
 ];
 const GSD_SCRIPTS_LIB_FILES = ['cli-exit.cjs', 'allowlist-ratchet.cjs', 'drift-scan.cjs', 'alias-drift-families.cjs', 'exit-code-registry.cjs', 'ndjson-reporter.cjs', 'ci-job-timing.cjs', 'shellcheck-fetch.cjs', 'npm-version-check-diagnosis.cjs', 'platform-conformance-tier.generated.cjs', 'suite-detection.cjs', 'macos-conformance-tier.generated.cjs', 'vendor-bundle.cjs', 'registration-ledger-preload.cjs'];
-
-// #4544 — the Codex hook payload the install stages into <targetDir>/hooks/.
-// Hoisted to module scope (the #3184 precedent above) so the rollback's
-// incomplete-capture path can name exactly the files GSD owns without a
-// second copy of the list drifting away from the staging site, which lives
-// inside the Codex config block where the constant used to be declared.
-const CODEX_HOOKS_TO_COPY = [
-  'gsd-check-update.js',
-  'gsd-check-update-worker.js',
-  'managed-hooks-registry.cjs',
-];
 
 // #3897 rung 3 — sandbox_mode derivation, the hold list, and the hold-roster
 // validator now live in `src/codex-agent-toml.cts` (compiled to
@@ -984,27 +982,6 @@ function prepareCodexAgentConfigContent(source, sourcePath, targetDir) {
   // CLAUDE.md neutralization via neutralizeAgentReferences(..., 'AGENTS.md').
   // #5715: the converter runs after the path above was emitted; shield it from the converter.
   return runtimeArtifactConversion._shieldEmittedPrefix(content, codexGsdPath, convertClaudeToCodexMarkdown);
-}
-
-/**
- * #6158 — the Codex role sources in `agentsSrc`: every `gsd-*.md` EXCEPT the
- * `*.compact.md` alternate renderings, sorted so the emit order never depends on
- * the filesystem's directory order. A compact file is not a role: it shares its
- * canonical sibling's frontmatter `name:`, so emitting it writes the same `.toml`
- * twice. A compact file with no canonical sibling is therefore not emitted either
- * (the same rule as tests/helpers/agent-roster.cjs).
- */
-function codexAgentSourceFiles(agentsSrc) {
-  return fs.readdirSync(agentsSrc)
-    .filter(f => f.startsWith('gsd-') && f.endsWith('.md') && !f.endsWith('.compact.md'))
-    .sort();
-}
-
-function codexAgentTomlName(file, source) {
-  const { frontmatter } = extractFrontmatterAndBody(source);
-  // Resolve identity from converted frontmatter, matching the header
-  // conversion in prepareCodexAgentConfigContent.
-  return extractFrontmatterField(convertClaudeToCodexMarkdown(frontmatter), 'name') || file.replace(/\.md$/, '');
 }
 
 /**
@@ -7718,7 +7695,7 @@ function recordDefaultsProvenance(gsdDir, runtime, defaults, setNow) {
       changed = true;
     }
   }
-  if (changed) atomicWriteFileSync(path.join(gsdDir, DEFAULTS_PROVENANCE_NAME), JSON.stringify(prov, null, 2) + '\n', 'utf8');
+  if (changed) atomicWriteFileSync(planDefaults(gsdDir).provenance.dest, JSON.stringify(prov, null, 2) + '\n', 'utf8');
 }
 
 /** @returns {boolean} true when it removed or reverted something */
@@ -7778,7 +7755,7 @@ function revertNonClaudeDefaults(runtime) {
 function writeNonClaudeDefaults(runtime) {
   if (hostBehaviorsFor(runtime).nativeModelAliases || process.env.GSD_TEST_MODE) return;
   const gsdDir = path.join(resolveGsdHome(), '.gsd'); // #5017: GSD_HOME-aware, like the loader
-  const defaultsPath = path.join(gsdDir, 'defaults.json');
+  const defaultsPath = planDefaults(gsdDir).defaults.dest;
   let releaseLock = null;
   try {
     fs.mkdirSync(gsdDir, { recursive: true });
@@ -11244,7 +11221,7 @@ function writeManifest(configDir, runtime = DEFAULT_RUNTIME, options = {}) {
     }
   }
 
-  fs.writeFileSync(path.join(configDir, MANIFEST_NAME), JSON.stringify(manifest, null, 2));
+  fs.writeFileSync(planInstallManifest(configDir).dest, JSON.stringify(manifest, null, 2));
   return manifest;
 }
 
@@ -12240,7 +12217,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   const _codexPreConfigRollbackArmed = _codexAgentRolesEnabled();
   const persistActiveProfileMarker = () => {
     try {
-      writeActiveProfile(targetDir, _activeProfileName);
+      writeActiveProfile(path.dirname(planProfileMarker(targetDir).dest), _activeProfileName);
     } catch {
       // Non-fatal: marker persistence failure doesn't break the install.
     }
@@ -12935,11 +12912,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     try {
       // ADR-1239 Phase B write-confinement: the descriptor-sourced marker filename
       // must resolve under targetDir (parity with the other descriptor-driven writes).
-      const _markerPath = assertDestWithinConfigHome(targetDir, hostBehaviorsFor(runtime).sourceMarkerFile);
+      // #7472: the plan's destination is what is checked and what is written.
+      const _markerPath = assertDestWithinConfigHome(targetDir, marker.dest);
       if (hasExistingSymlinkBetween(path.resolve(targetDir), _markerPath, { allowOptInFollow: isSymlinkedDestOptIn() })) {
         throw new Error(`compatibility marker "${_markerPath}" contains an untrusted symlink`);
       }
-      fs.writeFileSync(marker.dest, gsdSourceCommands + '\n', 'utf8');
+      fs.writeFileSync(_markerPath, gsdSourceCommands + '\n', 'utf8');
     } catch (err) {
       // Non-fatal: install proceeds. But on the Claude-global layout walk-up
       // also fails (no commands/gsd source tree), so a silent write failure
@@ -13854,6 +13832,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // are deliberately untouched, as is CHANGELOG.md.
       // #5954: the first writeManifest above hashed these files BEFORE the two rewrites below changed
       // them, so any rewrite makes that manifest stale; it is re-hashed once both have run.
+      // #7472: these rewrite files the install plan already lists; they are not planned twice.
       const _includesRewritten = rewriteInstalledIncludes({
         rootDir: targetDir, relPaths: manifestFiles, runtime, isGlobal, installRoot: targetDir,
       });
@@ -14136,83 +14115,27 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       const codexHooksDest = path.join(targetDir, 'hooks');
       fs.mkdirSync(codexHooksDest, { recursive: true });
       const configDirReplacement = getConfigDirFromHome(runtime, isGlobal);
-      // #2544: track whether anything was actually staged. hooks/dist existing
-      // is not the same as an allowlisted file landing in it — see the marker
-      // gate below.
-      let codexStagedHooks = false;
-      // The entries THIS invocation actually staged. Seeding the lib scan from
-      // `existsSync` over the destination instead would also pick up a file
-      // left by a PREVIOUS install whose source is no longer staged — e.g. a
-      // name dropped from the allowlist — and derive helpers for a hook that is
-      // no longer shipped (review of #4087).
-      const codexStagedEntries = [];
-      for (const entry of fs.readdirSync(codexHooksSrc)) {
-        if (!CODEX_HOOKS_TO_COPY.includes(entry)) continue;
-        const srcFile = path.join(codexHooksSrc, entry);
-        if (!fs.statSync(srcFile).isFile()) continue;
-        const destFile = path.join(codexHooksDest, entry);
-        if (entry.endsWith('.js')) {
-          let content = fs.readFileSync(srcFile, 'utf8');
-          content = content.replace(/'\.claude'/g, () => configDirReplacement);
-          content = content.replace(/\/\.claude\//g, `/${getDirName(runtime)}/`);
-          content = content.replace(/\.claude\//g, `${getDirName(runtime)}/`);
-          content = content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version);
-          fs.writeFileSync(destFile, content);
-          try { fs.chmodSync(destFile, 0o755); } catch (e) { /* Windows */ }
-        } else if (entry.endsWith('.sh')) {
-          // #2136: any .sh hook reaching this loop must have {{GSD_VERSION}}
-          // stamped so installed scripts carry a concrete version header and
-          // stale-hook detection keeps working across upgrades. The current
-          // CODEX_HOOKS_TO_COPY allowlist excludes .sh files, so this branch
-          // is defensive — it preserves the invariant if the allowlist is
-          // extended later (e.g. to ship gsd-graphify-update.sh for Codex).
-          let content = fs.readFileSync(srcFile, 'utf8');
-          content = content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version);
-          fs.writeFileSync(destFile, content);
-          try { fs.chmodSync(destFile, 0o755); } catch (e) { /* Windows */ }
-        } else {
-          // #2695: raw byte-for-byte copy for allowlisted artifacts that carry
-          // no {{GSD_VERSION}} placeholder and no runtime path token (e.g.
-          // managed-hooks-registry.cjs, whose only `.claude` mention is inside a
-          // doc comment). Version/path transforms would be a no-op at best and a
-          // surprise at worst; the issue requires the registry copied verbatim.
-          fs.copyFileSync(srcFile, destFile);
-          try { fs.chmodSync(destFile, 0o755); } catch (e) { /* Windows */ }
-        }
-        codexStagedHooks = true;
-        codexStagedEntries.push(entry);
-      }
-      // Stage the hooks/lib/ helpers the staged scripts require, transitively
-      // (#4087, #4098). Shares writeCursorHooksJson's walker rather than a
-      // second copy: both reduced bundles hand-pick SCRIPTS, and the identical
-      // MODULE_NOT_FOUND was already fixed once for Cursor in 704859e9c. A flat
-      // list of today's three helpers would re-break the next time a
-      // Codex-bundled hook grows a lib dependency, which is exactly how this
-      // regressed. Gated on codexStagedHooks for the same reason the CommonJS
-      // marker below is: hooks/ is shared space, and staging nothing must not
-      // leave a GSD-owned lib/ behind in a directory GSD created but did not
-      // fill (#2544). Seeded from the copies staged by THIS invocation, so the
-      // scan sees the same bytes Node will load and never derives helpers for a
-      // hook left behind by an earlier install.
-      let codexStagedLibs = [];
-      if (codexStagedHooks) {
-        codexStagedLibs = hooksSurface.stageTransitiveHookLibs({
-          seedSources: codexStagedEntries
-            .map((entry) => fs.readFileSync(path.join(codexHooksDest, entry), 'utf8')),
-          srcLibDir: path.join(codexHooksSrc, 'lib'),
-          destLibDir: path.join(codexHooksDest, 'lib'),
-          runtimeLabel: 'Codex',
-          // Same substitutions the .js branch above applies to hook scripts, so
-          // a helper that ever gains a runtime path or version token is
-          // rewritten identically instead of shipping a Claude-shaped path.
-          // No-ops on today's helpers, which carry neither.
-          transform: (content) => content
-            .replace(/'\.claude'/g, () => configDirReplacement)
-            .replace(/\/\.claude\//g, `/${getDirName(runtime)}/`)
-            .replace(/\.claude\//g, `${getDirName(runtime)}/`)
-            .replace(/\{\{GSD_VERSION\}\}/g, pkg.version),
-        });
-      }
+      // #7472: the plan lists the allowlisted scripts and, transitively, the hooks/lib/ helpers
+      // they require (#4087, #4098). The helpers come from the scripts THIS install stages, never
+      // from a file an earlier install left behind.
+      const codexHooks = planCodexHooks({ runtime, scope: _installScopeId, configDir: targetDir, packageRoot: src });
+      const codexHookTransform = (content) => content
+        .replace(/'\.claude'/g, () => configDirReplacement)
+        .replace(/\/\.claude\//g, `/${getDirName(runtime)}/`)
+        .replace(/\.claude\//g, `${getDirName(runtime)}/`)
+        .replace(/\{\{GSD_VERSION\}\}/g, pkg.version);
+      // #2136: a .sh hook gets its version header stamped. An entry with no transform
+      // (managed-hooks-registry.cjs) is copied byte for byte (#2695).
+      applyPlannedFiles([...codexHooks.scripts, ...codexHooks.libs], {
+        rootDir: targetDir,
+        transforms: {
+          'hook-script': codexHookTransform,
+          'version-stamp': (content) => content.replace(/\{\{GSD_VERSION\}\}/g, pkg.version),
+        },
+      });
+      // #2544: hooks/dist existing is not the same as an allowlisted file landing in it.
+      const codexStagedHooks = codexHooks.scripts.length > 0;
+      const codexStagedLibs = codexHooks.libs.map((file) => path.basename(file.dest));
       console.log(`  ${green}✓${reset} Installed hooks (Codex)`);
       if (codexStagedLibs.length > 0) {
         console.log(`  ${green}✓${reset} Installed hooks/lib/ helpers (${codexStagedLibs.join(', ')})`);
@@ -14403,18 +14326,17 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   if (plan.installSurface === 'copilot-instructions') {
     // Generate copilot-instructions.md
     const templatePath = path.join(targetDir, 'gsd-core', 'templates', 'copilot-instructions.md');
-    const instructionsPath = path.join(targetDir, 'copilot-instructions.md');
+    const copilotPlan = copilotEntries(targetDir, isGlobal ? undefined : process.cwd());
     if (fs.existsSync(templatePath)) {
       const template = fs.readFileSync(templatePath, 'utf8');
-      mergeCopilotInstructions(instructionsPath, template);
+      mergeCopilotInstructions(copilotPlan.instructions.dest, template);
       console.log(`  ${green}✓${reset} Generated copilot-instructions.md`);
       // #786: also emit AGENTS.md, which Copilot CLI reads as primary
       // instructions from the repository root. AGENTS.md is a repo-root concept
       // (no documented user-scope home), so emit it only for local installs;
       // global scope is already covered by ~/.copilot/copilot-instructions.md.
-      if (!isGlobal) {
-        const agentsMdPath = path.join(process.cwd(), 'AGENTS.md');
-        mergeCopilotInstructions(agentsMdPath, template);
+      if (copilotPlan.agentsMd) {
+        mergeCopilotInstructions(copilotPlan.agentsMd.dest, template);
         console.log(`  ${green}✓${reset} Generated AGENTS.md`);
       }
     }
