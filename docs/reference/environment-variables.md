@@ -123,4 +123,5 @@ GSD reads these but does not expect you to set them.
 | `gsd-install-state.json` | runtime config directory | JSON object with `schemaVersion` (1) and `appliedMigrations`, a list of `{ id, appliedAt, journal, checksum }`. |
 | `.gsd-surface.json` | runtime config directory | JSON object with `baseProfile`, `disabledClusters`, `explicitAdds` and `explicitRemoves`, written by `/gsd-surface`. |
 | `defaults.json` | `$GSD_HOME/.gsd/` | User-level config defaults. A non-Claude install sets `runtime` and `resolve_model_ids: "omit"` here. |
+| `defaults.json.bak` (`.bak.1`, `.bak.2`, …) | `$GSD_HOME/.gsd/` | Copy of a `defaults.json` that was not a valid JSON object, kept by a non-Claude install before it wrote a fresh one. GSD does not read or delete it. |
 | `defaults-provenance.json` | `$GSD_HOME/.gsd/` | JSON object with `version` and `keys`; each key an installer set records its `setValue` and the `runtimes` that set it. |
