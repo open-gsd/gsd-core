@@ -835,6 +835,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       );
       return;
     }
+    parseNamedArgsOrExit(args, specFor('git.base-branch'), error);
     cmdGitBaseBranch(ctx, args.slice(2));
   }
 
@@ -4123,6 +4124,10 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
   function routeRequirements({ args, raw, error, ctx }) {
     const subcommand = args[1];
+    // #6090: a flag is refused before any id is written.
+    if (Object.hasOwn(CLI_SURFACE, `requirements.${subcommand}`)) {
+      parseNamedArgsOrExit(args, specFor(`requirements.${subcommand}`), error);
+    }
           if (subcommand === 'mark-complete') {
             milestone.cmdRequirementsMarkComplete(ctx, args.slice(2), raw);
           } else if (subcommand === 'ready-ids') {
@@ -4443,6 +4448,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     const rest = args.slice(2);
     try {
       if (subcommand === 'status') {
+        parseNamedArgsOrExit(args, specFor('windows.status'), (message) => error(message, 'windows_usage'));
         brokenWindows.cmdWindowsStatus(ctx, { raw });
       } else if (subcommand === 'append') {
         brokenWindows.cmdWindowsAppend(ctx, rest, { raw });

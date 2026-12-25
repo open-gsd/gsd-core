@@ -1052,6 +1052,66 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   }),
   // One of the two: the handler checks.
   'worktree.worker-status': noWord({ valueFlags: ['path', 'root'] }),
+
+  // ─── #6090: windows ─────────────────────────────────────────────────────────
+  // Each flag takes `--f v` or `--f=v`; the last occurrence wins.
+  'windows.append': noWord({
+    ...lastWins(['kind', 'phase', 'file', 'line', 'description']),
+    eqFlags: ['kind', 'phase', 'file', 'line', 'description'],
+    emptyEqFlags: ['kind', 'phase', 'file', 'line', 'description'],
+    nonEmptyFlags: ['file', 'line'],
+    handlerRequiredFlags: ['kind', 'phase', 'description'],
+    unknownFlagMessage: 'Unknown flag: {flag}',
+  }),
+  'windows.fixed': { positionals: 3, interleavedPositionals: true, unknownFlagMessage: 'Unknown flag: {flag}' },
+  'windows.status': noWord({ unknownFlagMessage: 'Unknown flag: {flag}' }),
+  'windows.waive': { positionals: 4, interleavedPositionals: true, unknownFlagMessage: 'Unknown flag: {flag}' },
+
+  // ─── #6090: intel ───────────────────────────────────────────────────────────
+  // The term or file of `query`, `patch-meta` and `extract-exports` is text whatever it starts with.
+  'intel.api-surface': noWord({}),
+  'intel.diff': noWord({}),
+  'intel.extract-exports': { positionals: 3 },
+  'intel.patch-meta': { positionals: 3 },
+  'intel.query': { positionals: 3 },
+  'intel.snapshot': noWord({}),
+  'intel.status': noWord({}),
+  'intel.update': noWord({}),
+  'intel.validate': noWord({}),
+
+  // ─── #6090: eval, agent, task, requirements, git, planning ──────────────────
+  'eval.score': noWord({
+    valueFlags: ['covered', 'total', 'infra'],
+    bareEmptyFlags: ['covered', 'total', 'infra'],
+    handlerRequiredFlags: ['covered', 'total', 'infra'],
+  }),
+  // Every word is text to classify, `--` ones included, so there is no `passthroughAfter`.
+  'agent.classify-failure': { positionals: 'rest' },
+  'task.is-behavior-adding': {
+    positionals: 3,
+    interleavedPositionals: true,
+    valueFlags: ['task-content'],
+    // The task's XML is the user's own text.
+    verbatimFlags: ['task-content'],
+  },
+  'task.resolve-content': noWord({
+    ...lastWins(['plan', 'task-id']),
+    handlerRequiredFlags: ['plan', 'task-id'],
+  }),
+  // Any number of requirement ids.
+  'requirements.mark-complete': { positionals: 2, freePositionals: true },
+  'requirements.ready-ids': { positionals: 2, freePositionals: true },
+  'requirements.revert-phase': { positionals: 2, freePositionals: true },
+  // The handler words the refusal of a stray word itself.
+  'git.base-branch': {
+    positionals: 2,
+    freePositionals: true,
+    valueFlags: ['is-protected'],
+    verbatimFlags: ['is-protected'],
+    unknownFlagMessage: 'Unknown flag for git.base-branch: {flag}',
+  },
+  // Declared only: the router already refuses anything after the subcommand, in words of its own.
+  'planning.inspect': noWord({}),
 };
 
 // The verbs that ignored a trailing `--json` before they declared their flags, their output being

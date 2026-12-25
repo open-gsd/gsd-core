@@ -13,6 +13,8 @@ import { isTestFilePath } from './tdd-test-files.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, error, ERROR_REASON } = ioMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is CommonJS, named as the other routers name it
+import cliSurface = require('./cli-surface.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planDocumentMod = require('./plan-document.cjs');
 const { parsePlanDocument } = planDocumentMod;
@@ -108,19 +110,11 @@ function isBehaviorAddingTaskContent(content: string): BehaviorAddingResult {
   };
 }
 
+/** The last occurrence of each flag, as the registry declares them (#6090); `args` is the whole argv. */
 function parseResolveContentArgs(args: string[]): { plan: string | null; taskId: string | null } {
-  let plan: string | null = null;
-  let taskId: string | null = null;
-  for (let i = 2; i < args.length; i++) {
-    if (args[i] === '--plan') {
-      plan = args[i + 1] ?? null;
-      i++;
-    } else if (args[i] === '--task-id') {
-      taskId = args[i + 1] ?? null;
-      i++;
-    }
-  }
-  return { plan, taskId };
+  const { flags } = cliSurface.readVerbArgs(args, 'task.resolve-content', error);
+  const last = (flag: string): string | null => (flags[flag] as string[]).at(-1) ?? null;
+  return { plan: last('plan'), taskId: last('task-id') };
 }
 
 /**
@@ -210,9 +204,18 @@ function routeTaskCommand({ args, ctx, raw }: RouteTaskCommandOptions): void {
     );
   }
 
+  const usage = 'Usage: task.is-behavior-adding <plan-file-path> | --task-content "<xml>"';
+  const { flags, words } = cliSurface.readVerbArgs(args, 'task.is-behavior-adding', error);
+  const taskContent = flags['task-content'] as string | null;
+  // The XML comes first and alone: a flag placed after a path, or a path beside it, would be ignored.
+  // A position check on a flag the seam has already read.
+  if (taskContent !== null && (args[2] !== '--task-content' || words.length > 0)) {
+    error(usage, ERROR_REASON.USAGE);
+  }
+
   let content: string | null = null;
-  if (args[2] === '--task-content') {
-    content = args[3] || null;
+  if (taskContent !== null) {
+    content = taskContent || null;
   } else if (args[2]) {
     const projectRoot = path.resolve(ctx.projectRoot);
     const requestedPath = args[2];
@@ -231,7 +234,7 @@ function routeTaskCommand({ args, ctx, raw }: RouteTaskCommandOptions): void {
   }
 
   if (!content) {
-    error('Usage: task.is-behavior-adding <plan-file-path> | --task-content "<xml>"', ERROR_REASON.USAGE);
+    error(usage, ERROR_REASON.USAGE);
   }
 
   output(isBehaviorAddingTaskContent(content as string), raw, undefined);

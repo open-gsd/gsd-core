@@ -300,7 +300,8 @@ suite('#6090 locks: requirements, task, state patch, workstream set', [
   req('unknown sub-command', ['zzz'], unknownSub('Unknown requirements subcommand. Available: mark-complete, ready-ids, revert-phase')),
   task('is-behavior-adding', ['is-behavior-adding', PLAN], ok({ json: { is_behavior_adding: false } })),
   task('is-behavior-adding without a file', ['is-behavior-adding'], usage('Usage: task.is-behavior-adding <plan-file-path>')),
-  task('is-behavior-adding --task-content', ['is-behavior-adding', 'x.xml', '--task-content', '<task></task>'], usage('Task file not found: x.xml')),
+  // #6090: --task-content beside a path was ignored; it is refused now.
+  task('is-behavior-adding --task-content', ['is-behavior-adding', 'x.xml', '--task-content', '<task></task>'], usage('Usage: task.is-behavior-adding <plan-file-path>')),
   task('resolve-content without flags', ['resolve-content'], usage('Usage: task resolve-content --plan <path> --task-id <tracker-id> --raw')),
   task('resolve-content, --plan and --task-id twice: the last', ['resolve-content', '--plan', 'a', '--plan', PLAN, '--task-id', 't', '--task-id', 'u'],
     usage("No task with tracker-id 'u' found in plan")),
