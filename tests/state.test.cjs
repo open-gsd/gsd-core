@@ -24742,6 +24742,7 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
       ['a wording inside a block comment stays', '<!--\n\nNone\n\n-->', '<!--\n\nNone\n\n-->\n- y\n'],
       // No `-->` follows, so the mark is text for the readers and the wording below it is a placeholder.
       ['a wording below an unclosed comment mark goes', '<!--\n\nNone', '<!--\n- y\n'],
+      ['a list item inside a block comment is no entry', '<!--\n- example\n-->\n\nNone yet.', '<!--\n- example\n-->\n- y\n'],
     ]) {
       test(name, () => {
         fs.writeFileSync(statePath, DOC.replace('None yet.', text));
