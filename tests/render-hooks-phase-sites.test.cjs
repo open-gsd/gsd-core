@@ -317,7 +317,7 @@ describe('render-hooks fence scan (scanSiteFences)', () => {
     const scan = (...fences) => phaseSites.scanHandlerFence(fixture(t, { [H]: fences.map((f) => raw(...f)).join('') })).map((r) => r.code);
     const without = (prefix) => shipped.filter((l) => !l.startsWith(prefix));
     assert.deepStrictEqual(scan(shipped), []);
-    for (const prefix of ['# #4772', 'IFS=', 'GSD_WS=']) assert.deepStrictEqual(scan(without(prefix)), ['HANDLER_FENCE'], prefix);
+    for (const prefix of ['# #4772', 'IFS=', 'GSD_WS=', 'PHASE_NUMBER=']) assert.deepStrictEqual(scan(without(prefix)), ['HANDLER_FENCE'], prefix);
     assert.deepStrictEqual(scan(shipped.map((l) => l.replace(` ${WS}`, ''))), ['HANDLER_FENCE'], 'the call drops --ws');
     assert.deepStrictEqual(scan(without('# #4772').slice(0, -1), shipped), ['HANDLER_FENCE'], 'another capturing fence lacks the note');
     assert.deepStrictEqual(scan(['echo']), ['HANDLER_FENCE'], 'the handler call is gone');

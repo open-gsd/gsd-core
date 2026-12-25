@@ -601,10 +601,11 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
 
   test('a phase id is never read as shell text', () => {
     const fromPlaceholder = unbound().filter((f) => f.source.includes('{phase_number}'));
-    assert.equal(fromPlaceholder.length, 8);
+    assert.equal(fromPlaceholder.length, 9);
     const id = 'X$(touch pwned)';
     for (const fence of fromPlaceholder) {
-      const { calls, pwned } = run(fence.source, '1', { phase: id });
+      // The handler fence: run its no-`context` row, since `context.phase` is token-checked before it is spliced.
+      const { calls, pwned } = run(fence.source.replace('${context.phase}', '${PHASE_NUMBER}'), '1', { phase: id });
       assert.equal(pwned, false, `${fence.rel}: the phase id ran\n${fence.source}`);
       assert.ok(calls.length >= 1, `${fence.rel}: no call ran\n${fence.source}`);
       for (const argv of calls) assert.ok(argv.includes(id), `${fence.rel}: ${argv.join(' ')}`);

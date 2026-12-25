@@ -391,6 +391,8 @@ function scanHandlerFence(root) {
     if (problem !== null) bad(f.from + before + 1, problem);
     if (i === -1) continue;
     handled = true;
+    // The no-`context` rows of the phase table pass ${PHASE_NUMBER}, and each fence is its own shell.
+    if (!own.slice(0, i).includes("PHASE_NUMBER=${PHASE_NUMBER%$'\\n'}")) bad(f.from + i + 1, 'the handler fence lost the PHASE_NUMBER bind');
     if (!own[i].includes(WS_EXPANSION)) bad(f.from + i + 1, `the handler call lost the ${WS_EXPANSION} expansion`);
   }
   if (!handled) bad(0, 'no bash fence runs the ref.command handler');

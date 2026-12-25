@@ -9,4 +9,5 @@ IFS= read -rd '' PHASE_NUMBER <<'GSD_PHASE_END' || true
 GSD_PHASE_END
 PHASE_NUMBER=${PHASE_NUMBER%$'\n'}
 # shellcheck disable=SC2086 # the validated command is a family and subcommand: splitting it into two words is intended
-gsd_run ${ref.command} ${PHASE_NUMBER:+--phase} ${PHASE_NUMBER:+"$PHASE_NUMBER"} ${GSD_WS:+--ws=${GSD_WS##* }} --raw
+# you fill the placeholders from the envelope
+gsd_run ${ref.command} --phase "${context.phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw
