@@ -1,0 +1,38 @@
+'use strict';
+
+/**
+ * #7472: preloaded into an installer process with NODE_OPTIONS=--require. Records every file
+ * the process writes, and whether the write ran under applyPlannedFiles. The log goes to
+ * GSD_WRITE_RECORD as JSON when the process exits.
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const logFile = process.env.GSD_WRITE_RECORD;
+if (logFile) {
+  const writes = [];
+  const record = (op, dest) => {
+    if (typeof dest !== 'string') return;
+    writes.push({ op, path: path.resolve(dest), applied: /\bapplyPlannedFiles\b/.test(new Error().stack) });
+  };
+  const wrap = (name, destIndex) => {
+    const real = fs[name];
+    fs[name] = function recorded(...args) {
+      const out = real.apply(this, args);
+      record(name, args[destIndex]);
+      return out;
+    };
+  };
+  Error.stackTraceLimit = 50;
+  wrap('writeFileSync', 0);
+  wrap('appendFileSync', 0);
+  wrap('copyFileSync', 1);
+  wrap('cpSync', 1);
+  wrap('renameSync', 1);
+  const realWrite = fs.writeFileSync;
+  process.on('exit', () => {
+    // The log write itself is not recorded: it uses the list as it stood before.
+    realWrite(logFile, JSON.stringify(writes.slice()));
+  });
+}
