@@ -239,6 +239,91 @@ describe('#7318 monitorGit: progress and stall', () => {
     });
   }
 
+  // A walk that could not read a folder has a falsely low total; its `unread` value names the folders.
+  test('one walk that could not read a folder does not become the total to get below', () => {
+    const run = startMonitor();
+    run.advance(WINDOWS.lookMs);
+    run.looker().say({ total: 100 });
+    run.advance(WINDOWS.lookMs);
+    run.looker().say({ total: 3, unread: 'a' });
+    for (let total = 99; total > 80; total -= 1) {
+      run.advance(WINDOWS.lookMs);
+      run.looker().say({ total });
+    }
+    assert.deepEqual(run.git.kills, []);
+  });
+
+  for (const [label, earlier] of [['from the first walk', []], ['after a walk that read everything', [{ total: 100 }]]]) {
+    test(`a folder unreadable ${label} on: a shrinking total goes on, an unchanging one stalls`, () => {
+      const run = startMonitor();
+      run.advance(WINDOWS.lookMs);
+      for (const message of earlier) run.looker().say(message);
+      for (let total = 50; total > 30; total -= 1) {
+        run.looker().say({ total, unread: 'a' });
+        run.advance(WINDOWS.lookMs);
+      }
+      assert.deepEqual(run.git.kills, []);
+      // The last progress was one look ago.
+      run.advance(WINDOWS.stallMs - WINDOWS.lookMs - 1);
+      run.looker().say({ total: 31, unread: 'a' });
+      assert.deepEqual(run.git.kills, []);
+      run.advance(1);
+      run.looker().say({ total: 31, unread: 'a' });
+      assert.deepEqual(run.git.kills, ['SIGKILL']);
+    });
+  }
+
+  // A total of 10 at 100 ms, so the window has passed at 700 ms; a walk at 200 ms keeps the silence rule out of it.
+  const windowPassedAfterATotalOfTen = () => {
+    const run = startMonitor();
+    run.advance(WINDOWS.lookMs);
+    run.looker().say({ total: 10 });
+    run.advance(WINDOWS.lookMs);
+    run.looker().say({ walking: 1 });
+    run.advance(WINDOWS.stallMs - WINDOWS.lookMs);
+    assert.deepEqual(run.git.kills, []);
+    return run;
+  };
+
+  test('the first total of other unread folders after the window does not end git, and the next one decides', () => {
+    const run = windowPassedAfterATotalOfTen();
+    run.looker().say({ total: 3, unread: 'a' });
+    assert.deepEqual(run.git.kills, []);
+    run.looker().say({ total: 10 });
+    assert.deepEqual(run.git.kills, ['SIGKILL']);
+  });
+
+  test('two first totals of other unread folders in a row after the window end as stalled', () => {
+    const run = windowPassedAfterATotalOfTen();
+    run.looker().say({ total: 3, unread: 'a' });
+    assert.deepEqual(run.git.kills, []);
+    run.looker().say({ total: 2, unread: 'b' });
+    assert.deepEqual(run.git.kills, ['SIGKILL']);
+  });
+
+  test('a lower total after an excused one is progress, and a later walk can be excused again', () => {
+    const run = windowPassedAfterATotalOfTen();
+    run.looker().say({ total: 3, unread: 'a' });
+    run.looker().say({ total: 9 });
+    run.advance(WINDOWS.lookMs);
+    run.looker().say({ walking: 1 });
+    run.advance(WINDOWS.stallMs - WINDOWS.lookMs);
+    run.looker().say({ total: 2, unread: 'b' });
+    assert.deepEqual(run.git.kills, []);
+  });
+
+  test('a hung git whose walks alternate between two sets of unread folders ends as stalled', () => {
+    const run = startMonitor();
+    run.advance(WINDOWS.lookMs);
+    for (let walk = 0; walk < WINDOWS.stallMs / WINDOWS.lookMs; walk += 1) {
+      run.looker().say(walk % 2 === 0 ? { total: 10 } : { total: 7, unread: 'a' });
+      run.advance(WINDOWS.lookMs);
+    }
+    assert.deepEqual(run.git.kills, []);
+    run.looker().say({ total: 10 });
+    assert.deepEqual(run.git.kills, ['SIGKILL']);
+  });
+
   test('a looker that dies is started again after a look interval and does not count as progress', async () => {
     const run = startMonitor();
     run.advance(WINDOWS.lookMs);
@@ -363,7 +448,7 @@ describe('#7318 countEntries', () => {
   test('a folder that is gone counts as 0', (t) => {
     const root = createTempDir('gsd-7318-count-');
     t.after(() => cleanup(root));
-    assert.equal(countEntries(path.join(root, 'gone')), 0);
+    assert.deepEqual(countEntries(path.join(root, 'gone')), { total: 0, unread: [] });
   });
 
   const tempDir = (t) => {
@@ -374,10 +459,11 @@ describe('#7318 countEntries', () => {
   // Runs `onFirstStep` when the top folder has been read and nothing below it yet.
   const walk = (dir, onFirstStep = () => {}) => {
     const steps = [];
-    const count = countEntries(dir, (n) => {
+    const { total: count, unread } = countEntries(dir, (n) => {
       steps.push(n);
       if (n === 1) onFirstStep();
     });
+    assert.deepEqual(unread, [], 'a folder that is gone or is no folder is not unread');
     assert.deepEqual(steps, steps.map((_, i) => i + 1), 'the reported number rises by one');
     return { count, steps: steps.length };
   };
@@ -418,8 +504,48 @@ describe('#7318 countEntries', () => {
     fs.symlinkSync(outside, link, 'junction');
     const file = path.join(root, 'file');
     fs.writeFileSync(file, '');
-    assert.equal(countEntries(link), 0);
-    assert.equal(countEntries(file), 0);
+    assert.deepEqual(countEntries(link), { total: 0, unread: [] });
+    assert.deepEqual(countEntries(file), { total: 0, unread: [] });
+  });
+
+  // chmod takes no read access away on Windows or from root, so the errors are injected.
+  const failOn = (t, method, target, code) => {
+    const real = fs[method];
+    t.mock.method(fs, method, function injected(p, ...rest) {
+      if (p === target) throw Object.assign(new Error(`injected ${code}`), { code });
+      return real.call(this, p, ...rest);
+    });
+  };
+  // `a/b` with one file; `a` is the folder that fails.
+  const oneFailingFolder = (t) => {
+    const root = tempDir(t);
+    const a = path.join(root, 'a');
+    fs.mkdirSync(path.join(a, 'b'), { recursive: true });
+    fs.writeFileSync(path.join(a, 'b', 'f'), '');
+    return { root, a };
+  };
+
+  for (const method of ['lstatSync', 'readdirSync']) {
+    for (const code of ['EIO', 'EBUSY', 'EACCES']) {
+      test(`a folder where ${method} fails with ${code} is named as unread`, (t) => {
+        const { root, a } = oneFailingFolder(t);
+        failOn(t, method, a, code);
+        assert.deepEqual(countEntries(root), { total: 1, unread: ['a'] });
+      });
+    }
+    for (const code of ['ENOENT', 'ENOTDIR']) {
+      test(`a folder where ${method} fails with ${code} is gone, not unread`, (t) => {
+        const { root, a } = oneFailingFolder(t);
+        failOn(t, method, a, code);
+        assert.deepEqual(countEntries(root), { total: 1, unread: [] });
+      });
+    }
+  }
+
+  test("a top folder that cannot be read is named as ''", (t) => {
+    const { root } = oneFailingFolder(t);
+    failOn(t, 'readdirSync', root, 'EACCES');
+    assert.deepEqual(countEntries(root), { total: 0, unread: [''] });
   });
 
   // A tree is a list of paths of directory names; each ends in one file.

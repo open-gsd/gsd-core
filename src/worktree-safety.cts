@@ -1630,6 +1630,23 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     ok = false;
   }
 
+  // #7318: git may still be working on an abandoned removal. When that folder has already lost `.git`, the
+  // repository-wide `prune` of a later entry would forget its registration, so every prune of this wave locks
+  // the abandoned paths first. Only a lock taken here is taken off again: a lock that fails means the worktree
+  // is already locked or no longer registered.
+  const abandonedPaths: string[] = [];
+  const pruneWave = (): GitResult => {
+    const locked = abandonedPaths.filter((abandoned) => gitResultOk(execGit(
+      ['worktree', 'lock', '--reason', 'GSD abandoned the removal of this worktree (#7318)', abandoned],
+      { cwd: plan.repoRoot },
+    )));
+    try {
+      return execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
+    } finally {
+      for (const abandoned of locked) execGit(['worktree', 'unlock', abandoned], { cwd: plan.repoRoot });
+    }
+  };
+
   // #6512 (ADR-5812 decision 8): teardown of a half-removed worktree after its branch
   // merged. False means the entry was blocked here (folder and branch kept).
   const teardownHalfRemoved = (result: WaveCleanupEntryResult, entry: CleanupManifestEntry): boolean => {
@@ -1642,7 +1659,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       blockEntry(result, 'worktree_remove_failed', `worktree ${entry.worktree_path} still exists after its removal; refusing to prune or delete its branch`);
       return false;
     }
-    const prune = execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
+    const prune = pruneWave();
     if (!gitResultOk(prune)) {
       blockEntry(result, 'worktree_remove_failed', prune?.stderr || '');
       return false;
@@ -2009,7 +2026,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         continue; // #2852: isolate — the merge already landed on repoRoot
       }
       // Prune only: it clears the admin entry when the directory really is gone.
-      const prune = execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
+      const prune = pruneWave();
       if (!gitResultOk(prune)) {
         blockEntry(result, 'worktree_remove_failed', prune?.stderr || '');
         continue; // #2852: isolate — the merge already landed on repoRoot
@@ -2027,6 +2044,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       }
       if (removalAbandoned(remove)) {
         // #7318: no retry, teardown, prune or branch delete for an abandoned removal.
+        abandonedPaths.push(entry.worktree_path);
         // The message reaches the console and an agent's context: the folder, the branch and git's own lines can
         // carry bidirectional or zero-width characters.
         const partial = remove.stalled
@@ -2071,7 +2089,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
           // registration, a prune here destroys the evidence later entries in the same
           // wave need. That is why the identity read is a snapshot taken before the
           // loop; see `worktreeListSnapshot`.
-          const prune = execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
+          const prune = pruneWave();
           if (!gitResultOk(prune)) {
             blockEntry(result, 'worktree_remove_failed', prune?.stderr || '');
             continue; // #2852: isolate

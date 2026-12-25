@@ -3710,6 +3710,44 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       assert.equal(fx.branches().includes(fx.entries[1].branch), false);
     });
 
+    // Entry 1 is abandoned after it lost `.git`; entry 2's folder is already gone, so entry 2 prunes.
+    function abandonedThenAbsent(t) {
+      const fx = buildWave(t, ['rm1', 'rm2']);
+      const [first, second] = fx.entries;
+      cleanup(second.worktree_path);
+      const rec = recordingGit(() => {
+        fs.unlinkSync(path.join(first.worktree_path, '.git'));
+        return stalled(true)();
+      });
+      // The block of `git worktree list --porcelain` for one entry, '' when it is not registered.
+      const registration = (entry) => gitFixture(['worktree', 'list', '--porcelain'], { cwd: fx.plan.repoRoot })
+        .split(/\n\n/).find((block) => block.includes(`branch refs/heads/${entry.branch}\n`)) ?? '';
+      return { fx, rec, registration };
+    }
+
+    test('the prune of a later absent entry leaves an abandoned worktree without .git registered and unlocked', (t) => {
+      const { fx, rec, registration } = abandonedThenAbsent(t);
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.equal(result.entries[0].reason, 'worktree_remove_stalled');
+      assert.equal(result.entries[1].status, 'merged_removed');
+      assert.equal(fx.branches().includes(fx.entries[1].branch), false);
+      assert.ok(rec.verbs().includes('worktree prune'));
+      assert.notEqual(registration(fx.entries[0]), '', 'the abandoned worktree is still registered');
+      assert.doesNotMatch(registration(fx.entries[0]), /^locked/m);
+    });
+
+    test('the lock is taken off again when the prune fails', (t) => {
+      const { fx, rec, registration } = abandonedThenAbsent(t);
+      const execGit = (args, opts) => (args[1] === 'prune'
+        ? { exitCode: 128, stdout: '', stderr: 'fatal: prune refused', timedOut: false, signal: null, error: null }
+        : rec.execGit(args, opts));
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+      assert.equal(result.entries[1].reason, 'worktree_remove_failed');
+      assert.ok(rec.verbs().includes('worktree lock'));
+      assert.doesNotMatch(registration(fx.entries[0]), /^locked/m);
+      assert.notEqual(registration(fx.entries[0]), '');
+    });
+
     test('a locked worktree is unlocked and removed at the second call, and a stall there is reported', (t) => {
       const fx = buildWave(t, ['rm1'], { lock: true });
       const rec = recordingGit((n) => (n === 2 ? stalled()() : undefined));

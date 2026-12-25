@@ -9,10 +9,11 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 
-const { runWatchedGit } = require('../gsd-core/bin/lib/watched-git.cjs');
+const { runWatchedGit, monitorGit, spawnLooker } = require('../gsd-core/bin/lib/watched-git.cjs');
 
 describe('#7318 runWatchedGit in real processes: the monitor, the looker and their pipes are the subject', () => {
   function makeRoot(t) {
@@ -38,32 +39,60 @@ describe('#7318 runWatchedGit in real processes: the monitor, the looker and the
     assert.equal(fs.existsSync(path.join(root, 'side')), false);
   });
 
-  test('a program that shrinks its folder for longer than the stall window is left to finish', (t) => {
+  // The monitor runs in this process, so that the test can answer each total the real looker reports: the
+  // program deletes its next part only when told to, and no step depends on how fast anything starts.
+  test('a program whose folder the looker sees shrinking is left to finish', async (t) => {
     const root = makeRoot(t);
     const watched = path.join(root, 'a watched folder');
     fs.mkdirSync(watched);
-    for (let i = 0; i < 120; i += 1) fs.writeFileSync(path.join(watched, `file-${i}`), '');
-    // One file every 100 ms: at least 12 seconds of work, against a window of 10 with a look every 250 ms. The
-    // window is wide because a loaded machine may need seconds to start the looker.
+    for (let i = 0; i < 40; i += 1) fs.writeFileSync(path.join(watched, `file-${i}`), '');
+    const goFiles = [path.join(root, 'go-1'), path.join(root, 'go-2')];
     const script = path.join(root, 'shrink.js');
     fs.writeFileSync(script, [
       "const fs = require('node:fs');",
       "const path = require('node:path');",
-      'const dir = process.argv[2];',
+      'const [dir, ...goFiles] = process.argv.slice(2);',
+      '// The test holds stdin open: the program ends with the test.',
+      "process.stdin.on('end', () => process.exit(1)).resume();",
       'const names = fs.readdirSync(dir);',
-      'const next = () => {',
-      '  const name = names.pop();',
-      '  if (name === undefined) return;',
-      '  fs.unlinkSync(path.join(dir, name));',
-      '  setTimeout(next, 100);',
-      '};',
-      'setTimeout(next, 100);',
+      'const parts = [names.slice(0, 20), names.slice(20)];',
+      'setInterval(() => {',
+      '  if (!fs.existsSync(goFiles[2 - parts.length])) return;',
+      '  for (const name of parts.shift()) fs.unlinkSync(path.join(dir, name));',
+      '  if (parts.length === 0) process.exit(0);',
+      '}, 50);',
     ].join('\n'));
 
-    const result = runWatchedGit([script, watched], { cwd: root, program: process.execPath, watch: { dir: watched, lookMs: 250, stallMs: 10_000 } });
+    let first = null;
+    let pending = '';
+    const hear = (chunk) => {
+      const lines = (pending + String(chunk)).split('\n');
+      pending = lines.pop();
+      for (const { total } of lines.map((line) => JSON.parse(line))) {
+        if (total === undefined) continue;
+        if (first === null) {
+          first = total;
+          fs.writeFileSync(goFiles[0], '');
+        } else if (total < first) {
+          fs.writeFileSync(goFiles[1], '');
+        }
+      }
+    };
 
-    assert.equal(result.stalled, false, result.stderr);
-    assert.equal(result.exitCode, 0, result.stderr);
+    const answer = await monitorGit({ stallMs: 120_000, lookMs: 250 }, {
+      spawnGit: () => spawn(process.execPath, [script, watched, ...goFiles], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }),
+      spawnLooker: () => {
+        const looker = spawnLooker(watched, 250);
+        looker.stdout.on('data', hear);
+        return looker;
+      },
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (handle) => clearTimeout(handle),
+    });
+
+    assert.equal(answer.stalled, false, answer.stderr);
+    assert.equal(answer.status, 0, answer.stderr);
+    assert.equal(answer.counted, true);
     assert.deepEqual(fs.readdirSync(watched), []);
   });
 
@@ -74,9 +103,11 @@ describe('#7318 runWatchedGit in real processes: the monitor, the looker and the
     fs.writeFileSync(path.join(watched, 'file'), '');
     const pidFile = path.join(root, 'holder.pid');
     const script = path.join(root, 'hang.js');
+    // The holder ends by itself once the watched folder is removed, also when its pid was never written.
+    const holderCode = `setInterval(() => { if (!require('node:fs').existsSync(${JSON.stringify(watched)})) process.exit(0); }, 200);`;
     fs.writeFileSync(script, [
       "const { spawn } = require('node:child_process');",
-      "const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: ['ignore', 'inherit', 'inherit'], detached: true, cwd: require('node:os').tmpdir() });",
+      `const holder = spawn(process.execPath, ['-e', ${JSON.stringify(holderCode)}], { stdio: ['ignore', 'inherit', 'inherit'], detached: true, cwd: require('node:os').tmpdir() });`,
       'holder.unref();',
       `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(holder.pid));`,
       'setInterval(() => {}, 1000);',

@@ -1,20 +1,19 @@
 /**
  * Watched Git Module (#7318)
  *
- * Runs a git command that may take any time, `worktree remove` above all, and ends it only when the watched
- * folder stops getting smaller. `runWatchedGit` is synchronous: it waits for a monitor process (this file with
- * `--monitor`), which runs git on pipes of its own and starts a looker process (`--look`) that counts the
- * entries in the folder. The monitor makes no file system call on that folder, so a hung disk cannot hold it.
- *
- * Git is stalled on either of two conditions, both over `stallMs`:
- *   silence: no finished count and no walk passing the furthest point since the last finished one, counted
- *            from the start of git (a dead disk, or no looker that can run);
- *   no progress: no finished count lower than every one before it (the first is the baseline), so a program
- *            writing into the folder cannot keep a hung git alive. Decided only when a walk finishes.
+ * Ends a git command that may take any time, `worktree remove` above all, only when the watched folder stops
+ * getting smaller. `runWatchedGit` is synchronous: it waits for a monitor process (this file, `--monitor`),
+ * which runs git and a looker process (`--look`) that counts the folder's entries. The monitor makes no file
+ * system call on that folder, so a hung disk cannot hold it. Over `stallMs`, git is stalled on:
+ *   silence: no finished count and no walk passing its furthest point (a dead disk, or no looker);
+ *   no progress: no finished count lower than every one before it, decided when a walk finishes. Totals are
+ *            compared only between walks that could not read the same folders; the first total of a new such
+ *            set is a baseline, and with the window passed it does not end git, but only once in a row.
  * A monitor that started and is lost leaves git with nobody to end it: the result says it may still run.
  */
 
 import childProcess from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { gitProcessEnv, toSpawnResult, type SpawnResultOutput } from './shell-command-projection.cjs';
@@ -118,7 +117,10 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
     let stalled = false;
     let exited = false;
     let looker: WatchedChild | null = null;
-    let lowest: number | null = null;
+    /** The lowest finished total per set of unread folders ('' for none). */
+    const lowest = new Map<string, number>();
+    /** The last finished count was a new set's baseline with the window passed. */
+    let excused = false;
     /** `stallMs` have passed since the last finished count that was a new lowest (or the first one). */
     let windowPassed = false;
     let furthest = 0;
@@ -140,7 +142,7 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
       done = true;
       for (const name of [...timers.keys()]) cancel(name);
       stopLooker();
-      const answer = { status, signal, stdout: stdout(), stderr: stderr(), error: null, stalled, stillRunning: false, counted: lowest !== null, ...extra };
+      const answer = { status, signal, stdout: stdout(), stderr: stderr(), error: null, stalled, stillRunning: false, counted: lowest.size > 0, ...extra };
       release(git);
       resolve(answer);
     };
@@ -164,7 +166,7 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
     const onLine = (line: string): void => {
       // Lines can follow, in the same chunk, the one that declared the stall.
       if (stalled) return;
-      let message: { walking?: unknown; total?: unknown };
+      let message: { walking?: unknown; total?: unknown; unread?: unknown };
       try {
         message = JSON.parse(line) as typeof message;
       } catch {
@@ -173,8 +175,19 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
       if (typeof message?.total === 'number') {
         heard();
         furthest = 0;
-        if (lowest === null || message.total < lowest) {
-          lowest = message.total;
+        const unread = typeof message.unread === 'string' ? message.unread : '';
+        const best = lowest.get(unread);
+        const excusedLast = excused;
+        excused = false;
+        if (best === undefined) {
+          // The first total of this set of unread folders: a baseline.
+          const first = lowest.size === 0;
+          lowest.set(unread, message.total);
+          if (first) startWindow();
+          else if (windowPassed && excusedLast) onStall();
+          else excused = windowPassed;
+        } else if (message.total < best) {
+          lowest.set(unread, message.total);
           startWindow();
         } else if (windowPassed) {
           onStall();
@@ -239,17 +252,19 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
 }
 
 /**
- * The number of entries under `dir`, without following a symlink or junction: a folder is read only when lstat
- * says, right before, that it is a real directory, so nothing is counted behind `dir` as a link or behind a
- * folder swapped for one after it was listed. A folder that is gone counts as 0; one that vanishes or cannot be
- * read is skipped. `onStep` gets a number that rises by one for every entry and for every folder read or failed
- * to read, so a walk over empty or vanishing folders is heard too. One folder is read in one call and is silent
- * for that long: reading it in parts would hold a handle open, which on Windows can make git's rmdir of a parent
- * fail.
+ * The number of entries under `dir`. A folder is read only when lstat says, right before, that it is a real
+ * directory, so a symlink or junction listed as one, `dir` itself included, is not followed. lstat checks only
+ * the last part of a path: a parent swapped for a link after its children were listed is still followed (only a
+ * count and a digest leave the looker). A folder that is gone counts as 0. One that cannot be read for any other
+ * reason counts as 0 too and is named in `unread`, relative to `dir` ('' for `dir` itself). `onStep` gets a
+ * number that rises by one for every entry and for every folder read or failed to read, so a walk over empty or
+ * vanishing folders is heard too. One folder is read in one call and is silent for that long: reading it in
+ * parts would hold a handle open, which on Windows can make git's rmdir of a parent fail.
  */
-export function countEntries(dir: string, onStep: (steps: number) => void = () => {}): number {
+export function countEntries(dir: string, onStep: (steps: number) => void = () => {}): { total: number; unread: string[] } {
   const stack = [dir];
-  let count = 0;
+  const unread: string[] = [];
+  let total = 0;
   let steps = 0;
   const step = (): void => { onStep(steps += 1); };
   while (stack.length > 0) {
@@ -257,17 +272,18 @@ export function countEntries(dir: string, onStep: (steps: number) => void = () =
     let entries: fs.Dirent[] = [];
     try {
       if (fs.lstatSync(current).isDirectory()) entries = fs.readdirSync(current, { withFileTypes: true });
-    } catch {
-      // Removed or unreadable while the walk was on it.
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') unread.push(path.relative(dir, current));
     }
     step();
     for (const entry of entries) {
-      count += 1;
+      total += 1;
       if (entry.isDirectory()) stack.push(path.join(current, entry.name));
       step();
     }
   }
-  return count;
+  return { total, unread };
 }
 
 /**
@@ -291,9 +307,7 @@ async function monitorProcess(): Promise<void> {
     spawnGit: () => childProcess.spawn(request.program, request.args, {
       cwd: request.cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     }),
-    spawnLooker: () => childProcess.spawn(process.execPath, [__filename, '--look', request.dir, String(request.lookMs)], {
-      stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
-    }),
+    spawnLooker: () => spawnLooker(request.dir, request.lookMs),
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (handle) => clearTimeout(handle),
   });
@@ -302,21 +316,31 @@ async function monitorProcess(): Promise<void> {
 
 /** Walks `dir` again and again until the monitor kills this process or stops reading. */
 function lookerProcess(dir: string, lookMs: number): void {
-  const say = (message: Record<string, number>): void => {
+  const say = (message: Record<string, number | string>): void => {
     fs.writeSync(1, `${JSON.stringify(message)}\n`);
   };
   const look = (): void => {
     let saidAt = Date.now();
-    const total = countEntries(dir, (steps) => {
+    const { total, unread } = countEntries(dir, (steps) => {
       // Several times per look interval, so that a long walk is never silent for a whole one.
       if (Date.now() - saidAt < lookMs / 4) return;
       saidAt = Date.now();
       say({ walking: steps });
     });
-    say({ total });
+    // A digest, not the list: the monitor keeps only 200 characters of an unfinished line.
+    say(unread.length === 0
+      ? { total }
+      : { total, unread: createHash('sha256').update(JSON.stringify(unread.sort())).digest('hex') });
     setTimeout(look, lookMs);
   };
   look();
+}
+
+/** Starts a looker on `dir`; its stdout gives one JSON object a line. */
+export function spawnLooker(dir: string, lookMs: number): childProcess.ChildProcess {
+  return childProcess.spawn(process.execPath, [__filename, '--look', dir, String(lookMs)], {
+    stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
+  });
 }
 
 /** `started`: the monitor ran, so git may be running although nobody watches it any more. */
