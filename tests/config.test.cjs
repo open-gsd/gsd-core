@@ -6227,3 +6227,74 @@ describe('config-set hooks.secret_read_exempt (#4432)', () => {
     }
   });
 });
+
+// #7517: a config.json holding valid JSON that is not an object was answered with success and the key was lost, or
+// crashed with a TypeError.
+describe('config writers on a config.json that is not an object (#7517)', () => {
+  const NOT_OBJECTS = [['an array', '["a"]\n'], ['a string', '"str"\n'], ['a number', '7\n'], ['null', 'null\n']];
+  const WRITERS = [
+    ['config-set', ['config-set', 'workflow.research', 'false']],
+    ['config-set --dry-run', ['config-set', 'workflow.research', 'false', '--dry-run']],
+    ['config-set <key> null', ['config-set', 'model_profile', 'null']],
+    ['config-set <key> null --dry-run', ['config-set', 'model_profile', 'null', '--dry-run']],
+    ['config-set-model-profile', ['config-set-model-profile', 'budget']],
+  ];
+
+  function project(t, text) {
+    const dir = createTempProject('gsd-7517-config-');
+    t.after(() => cleanup(dir));
+    const configPath = path.join(dir, '.planning', 'config.json');
+    if (text !== null) fs.writeFileSync(configPath, text);
+    return { dir, configPath };
+  }
+
+  for (const [label, text] of NOT_OBJECTS) {
+    for (const [name, args] of WRITERS) {
+      test(`${name} refuses a config.json that holds ${label}`, (t) => {
+        const { dir, configPath } = project(t, text);
+
+        const result = runGsdTools(['--json-errors', ...args], dir, homeSandboxEnv(dir));
+
+        assert.equal(result.success, false, result.output);
+        const failure = JSON.parse(result.error);
+        assert.equal(failure.reason, ERROR_REASON.CONFIG_PARSE_FAILED);
+        assert.equal(failure.message, 'Failed to read config.json: the file does not hold a JSON object');
+        assert.equal(fs.readFileSync(configPath, 'utf8'), text);
+      });
+    }
+
+    test(`capability set --gate refuses a config.json that holds ${label}`, async (t) => {
+      const { dir, configPath } = project(t, text);
+      const runtimeDir = createTempDir('gsd-7517-runtime-');
+      t.after(() => cleanup(runtimeDir));
+
+      const result = await runGsdToolsAsync(
+        ['capability', 'set', 'code-review', '--gate', 'workflow.code_review=false', '--config-dir', runtimeDir],
+        dir,
+        homeSandboxEnv(dir),
+      );
+
+      assert.equal(result.success, false, result.output);
+      assert.match(result.error, /config\.json is malformed: the file does not hold a JSON object/);
+      assert.equal(fs.readFileSync(configPath, 'utf8'), text);
+    });
+  }
+
+  test('config-set still creates a missing config.json', (t) => {
+    const { dir } = project(t, null);
+
+    const result = runGsdTools(['config-set', 'workflow.research', 'false'], dir, homeSandboxEnv(dir));
+
+    assert.equal(result.success, true, result.error);
+    assert.deepEqual(readConfig(dir), { workflow: { research: false } });
+  });
+
+  test('config-set still writes into a config.json that holds an object', (t) => {
+    const { dir } = project(t, '{"my_own_key":1}\n');
+
+    const result = runGsdTools(['config-set', 'workflow.research', 'false'], dir, homeSandboxEnv(dir));
+
+    assert.equal(result.success, true, result.error);
+    assert.deepEqual(readConfig(dir), { my_own_key: 1, workflow: { research: false } });
+  });
+});
