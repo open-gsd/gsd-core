@@ -357,13 +357,37 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     });
   }
 
+  const nestedArrays = (depth) => `${'['.repeat(depth)}${']'.repeat(depth)}`;
+
+  /** The deepest nested array `use` accepts in this process, up to `ceiling`. */
+  function deepest(use, ceiling = 10000) {
+    let low = 0;
+    let high = ceiling;
+    while (high - low > 1) {
+      const mid = Math.floor((low + high) / 2);
+      try {
+        use(JSON.parse(nestedArrays(mid)));
+        low = mid;
+      } catch {
+        high = mid;
+      }
+    }
+    return low;
+  }
+
   test('#338 move: a shared guard with a very deeply nested field does not stop the install', (t) => {
+    // Deeper than structuredClone can copy, shallower than the installer can write. Both limits depend on the Node
+    // version and the platform, so they are measured here; the installer runs as a process of the same Node.
+    const copied = deepest(structuredClone);
+    const written = deepest((value) => JSON.stringify(value, null, 2));
+    if (written - copied < 200) {
+      t.skip(`no depth that JSON writes and structuredClone cannot copy (limits ${written} and ${copied})`);
+      return;
+    }
+    const nested = nestedArrays(Math.floor((copied + written) / 2));
     const root = installedTree(t);
     const guard = gsdCommand(root, 'gsd-write-guard.js');
     fs.unlinkSync(localPath(root));
-    // Deeper than structuredClone can copy, shallower than JSON can read and write.
-    const depth = 4500;
-    const nested = `${'['.repeat(depth)}${']'.repeat(depth)}`;
     const settings = JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Write', hooks: [{ ...command(guard), extra: 0 }] }] } });
     fs.writeFileSync(sharedPath(root), settings.replace('"extra":0', `"extra":${nested}`));
 
@@ -1001,7 +1025,8 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
   test('a field or matcher nested too deeply to serialize does not stop the install', { skip: process.platform === 'win32' }, (t) => {
     const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7329-'));
     t.after(() => cleanup(targetDir));
-    const deep = JSON.parse(`${'['.repeat(5000)}${']'.repeat(5000)}`);
+    // Far past what JSON.stringify accepts on any Node, so the key cannot be built. Compared by reference only.
+    const deep = JSON.parse(nestedArrays(100000));
     const call = { ...command('node /x/hooks/gsd-check-update.js'), extra: deep };
     const settings = { hooks: { SessionStart: [{ hooks: [{ ...call }, { ...call }] }, { matcher: deep, hooks: [{ ...call }] }] } };
 
