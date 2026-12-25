@@ -100,6 +100,17 @@ gateControl({
 });
 
 gateControl({
+  gate: 'decision-format',
+  module: require('../gsd-core/bin/lib/gate-decision-format.cjs'),
+  fn: 'evaluateDecisionFormat',
+  red: 'block',
+  expectRed: { reason: 'no decision ids' },
+  // A bullet without an id blocks; the same bullet as a D-NN decision passes.
+  redScenario: { setup: (dir) => put(dir, CONTEXT_PATH, '<decisions>\n- Use PostgreSQL\n</decisions>\n'), args: [CONTEXT_PATH] },
+  greenScenario: { setup: (dir) => put(dir, CONTEXT_PATH, DECISION_CONTEXT), args: [CONTEXT_PATH] },
+});
+
+gateControl({
   gate: 'decision-coverage-plan',
   module: require('../gsd-core/bin/lib/gate-decision-coverage-plan.cjs'),
   fn: 'evaluateDecisionCoveragePlan',
