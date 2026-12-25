@@ -211,6 +211,8 @@ Run plan-phase **inline** (do NOT wrap it in Agent()). The convergence orchestra
 
 **If plan-phase printed `PLANNING STOPPED`:** a research question needs a user ruling (`gsd-core/references/revision-loop.md`, Resolve), which no review cycle can supply. Display that line and exit this workflow without converging; do not count plans or start step 5. This stop, and 5d's, leaves the plans on disk, and a later run of this workflow skips step 4 while they exist, so a run whose review finds nothing to replan converges with no plan checker raising the question again. With that line, also display: `Rule the open question, then run /gsd:plan-phase {PHASE} {GSD_WS} and choose Replan from scratch before you run this workflow again.`
 
+**If plan-phase reports `Execution Stopped`** (its chain ran execute-phase): display that report and exit this workflow; no review or replan.
+
 After plan-phase completes, verify plans were created. This asks "did initial
 planning write files to disk" — a planner-produced-nothing check, not
 outstanding-work counting — so it takes the PHYSICAL set (`plan_count_all`,
@@ -623,6 +625,8 @@ Skill(skill="gsd-plan-phase", args="{PHASE} --reviews --skip-research {GSD_WS}")
 Run plan-phase **inline** (do NOT wrap it in Agent()). Same rationale as step 4: the convergence orchestrator runs at depth 0 with Agent available, so inline plan-phase can spawn gsd-planner and gsd-plan-checker at depth 1. Wrapping in Agent() pushes plan-phase to depth 1 where the Agent tool is absent — the replan loop can never produce a revised plan when HIGHs are found. This is the root cause of bug #936. Actionable MEDIUM/LOW findings must be incorporated into executable PLAN.md content or explicitly deferred/rejected in the relevant PLAN.md before convergence can complete. The same holds for any open `## Plan-Revision Conflicts` entry (#3771): the replan must resolve it by adopting one of its recorded alternatives, overriding the named constraint, or amending the constraint — and mark the entry resolved. Re-running the planner against an unchanged conflict cannot resolve it and only burns a cycle. Wait until plan-phase completes (outputs '## PLANNING COMPLETE') and updated PLAN.md files are committed before continuing.
 
 **If plan-phase printed `PLANNING STOPPED` instead:** stop as step 4 does: display that line and step 4's replan line, and exit this workflow without converging; never go back to step 5a.
+
+**If it reports `Execution Stopped` (its chain ran execute-phase):** display that report and exit this workflow; never go back to step 5a.
 
 After plan-phase completes → go back to **step 5a** (review again).
 

@@ -332,7 +332,7 @@ GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9.
 PHASE_STATE=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM})
 ```
 
-If discuss printed `DISCUSS STOPPED`, go to handle_blocker with that line. Check `has_context`. If false → go to handle_blocker: "Discuss for phase ${PHASE_NUM} did not produce CONTEXT.md." If discuss printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), go to handle_blocker with that line instead of executing its plans.
+If discuss printed `DISCUSS STOPPED`, go to handle_blocker with that line. Check `has_context`. If false → go to handle_blocker: "Discuss for phase ${PHASE_NUM} did not produce CONTEXT.md." If discuss printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), go to handle_blocker with that line instead of executing its plans. If an execute-phase run stopped before verification (`Execution Stopped`, stuck or waiting), here or after 3b or 3c: go to handle_blocker with that report, 3c failed; no rerun, 3c.5 or 3d.
 
 **3a.5. UI Design Contract (Frontend Phases)**
 
@@ -392,11 +392,11 @@ If `PLAN_STRATEGY=local`, run the regular planner:
 Skill(skill="gsd-plan-phase", args="${PHASE_NUM}${GSD_WS:+ ${GSD_WS}}")
 ```
 
-Verify plan produced output — re-run `init phase-op` and check `has_plans`. If false → go to handle_blocker: "Plan phase ${PHASE_NUM} did not produce any plans." If plan-phase or its convergence run printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans.
+Verify plan produced output — re-run `init phase-op` and check `has_plans`. If false → go to handle_blocker: "Plan phase ${PHASE_NUM} did not produce any plans." If plan-phase or its convergence run printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans. Same for 3a's execute-phase stop.
 
 **3c. Execute**
 
-If execute-phase, run by 3a, 3b or 3c, stopped before verification (`Execution Stopped`, stuck or waiting): go to handle_blocker with that report, 3c failed; no rerun, 3c.5 or 3d.
+After this step, 3a's execute-phase stop rule applies.
 
 **If `INTERACTIVE` is set:** Wait for the plan agent to complete (if not already) and verify plans exist; if it printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans. Same rule as the plan dispatch above (#1708): run **inline** unless `dispatch-should-flatten` returns `false`. Resolve first:
 
@@ -735,19 +735,7 @@ Skill(skill="gsd-cleanup", args="${GSD_WS}")
 
 Cleanup shows its own dry-run and asks for approval internally — an acceptable pause per CTRL-01 (an explicit decision about file deletion).
 
-**5d. Final Completion**
-
-Display final completion banner:
-
-```
-### GSD ► AUTONOMOUS ▸ COMPLETE 🎉
-
- Milestone: {milestone_version} — {milestone_name}
- Status: Complete ✅
- Lifecycle: audit ✅ → complete ✅ → cleanup ✅
-
- Ship it! 🚀
-```
+**5d. Final Completion:** read and execute `gsd-core/workflows/autonomous/steps/final-completion.md`.
 
 </step>
 
