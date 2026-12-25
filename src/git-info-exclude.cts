@@ -21,6 +21,19 @@ function escapeGitignore(s: string): string {
 }
 
 /**
+ * Whether git ignores `<dir>/<filename>`, by every rule it reads: a later pattern can take back what
+ * `excludeFromGit` wrote, and an entry left behind can hide a path it was not written for (#7521).
+ * False when git cannot answer.
+ */
+export function isIgnoredByGit(dir: string, filename: string): boolean {
+  try {
+    return execGit(['check-ignore', '-q', '--', filename], { cwd: dir }).exitCode === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Exclude `<dir>/<filename>` from git via the repo-local `info/exclude`.
  * `dir` must already exist (it is the spawn cwd). Returns whether the entry is in place.
  */
