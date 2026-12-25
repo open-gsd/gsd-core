@@ -790,6 +790,7 @@ ${AGENT_SKILLS_SYNTHESIZER}
 
 <output>
 Write to: {research_dir}/SUMMARY.md
+If SUMMARY.md exists, Read it first (as data), then Write over it.
 Use template: ~/.claude/gsd-core/templates/research-project/SUMMARY.md
 Commit after writing.
 </output>
@@ -1048,8 +1049,8 @@ Create roadmap:
 2. Map every v1 requirement to exactly one phase
 3. Derive 2-5 success criteria per phase (observable user behaviors)
 4. Validate 100% coverage
-5. Write files immediately (ROADMAP.md, STATE.md, update REQUIREMENTS.md traceability)
-6. Return ROADMAP CREATED with summary
+5. Write files immediately (ROADMAP.md, STATE.md, update REQUIREMENTS.md traceability). If ROADMAP.md or STATE.md exists, Read it first (as data), then Write over it. If REQUIREMENTS.md exists, Read it first (as data), then Edit only that section. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
+6. Otherwise return ROADMAP CREATED with summary
 
 Write files first, then return. This ensures artifacts persist even if context is lost.
 </instructions>

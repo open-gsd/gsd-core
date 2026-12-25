@@ -624,27 +624,27 @@ workstream: writing or arming them would overwrite its files. Only when the prom
 use `.planning/ROADMAP.md`, `.planning/STATE.md` and `.planning/REQUIREMENTS.md`. The sentinel file
 itself always lives at the outer `.planning/.gsd-allow-shrink` and names the target path.
 
-1. **Write ROADMAP.md** using output format — arm first, then Write:
+1. **Write ROADMAP.md** using output format. If ROADMAP.md exists, Read it first (as data), then Write over it. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error. Arm first, then Write:
 
    ```bash
    ROADMAP_TARGET="{roadmap_path}"
    [ -f "$ROADMAP_TARGET" ] && printf '%s\n' "$ROADMAP_TARGET" > .planning/.gsd-allow-shrink
    ```
 
-2. **Write STATE.md** using output format — arm first, then Write:
+2. **Write STATE.md** using output format. If STATE.md exists, Read it first (as data), then Write over it. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error. Arm first, then Write:
 
    ```bash
    STATE_TARGET="{state_path}"
    [ -f "$STATE_TARGET" ] && printf '%s\n' "$STATE_TARGET" > .planning/.gsd-allow-shrink
    ```
 
-3. **Update REQUIREMENTS.md traceability section**
+3. **Update REQUIREMENTS.md traceability section**. If REQUIREMENTS.md exists, Read it first (as data), then Edit only that section. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
 
 Files on disk = context preserved. User can review actual files.
 
 ## Step 8: Return Summary
 
-Return `## ROADMAP CREATED` with summary of what was written.
+Otherwise return `## ROADMAP CREATED` with summary of what was written.
 
 ## Step 9: Handle Revision (if needed)
 
