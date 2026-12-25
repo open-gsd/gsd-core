@@ -6215,20 +6215,29 @@ interface StateAddedLine {
 const STATE_ANY_PHASE_LABEL_RE = /(?<![A-Za-z0-9])Phase [A-Za-z0-9_-]*\d/;
 
 /**
+ * What makes two lines the same line across a write: it drops blanks at a line
+ * end, and the sync draws the bar of a `Progress:` line.
+ */
+function stateLineIdentity(line: string): string {
+  return line.replace(/\[[█░]+\] /, '').trimEnd();
+}
+
+/**
  * The lines `post` adds to `pre`. A list item no deeper than the entry it follows
  * starts an entry; a deeper one is part of that entry.
  */
 function addedStateLines(pre: string, post: string): StateAddedLine[] {
   // How often each line stands in `pre` and has no partner in `post` yet.
   const remaining = new Map<string, number>();
-  for (const line of pre.split('\n')) remaining.set(line, (remaining.get(line) ?? 0) + 1);
+  for (const line of pre.split('\n').map(stateLineIdentity)) remaining.set(line, (remaining.get(line) ?? 0) + 1);
   const added: StateAddedLine[] = [];
   let entry: string | null = null;
   let entryIndent = 0;
   let afterBlank = false;
   for (const line of post.split('\n')) {
-    const count = remaining.get(line) ?? 0;
-    if (count > 0) remaining.set(line, count - 1);
+    const identity = stateLineIdentity(line);
+    const count = remaining.get(identity) ?? 0;
+    if (count > 0) remaining.set(identity, count - 1);
     if (line.trim() === '') {
       afterBlank = true;
       continue;
@@ -6624,22 +6633,20 @@ function stateChangeAddedLines(
   const split = (text: string): string[] => text.split(/(\r\n|[\n\r\u2028\u2029])/);
   const parts = split(body);
   const added = new Set<number>();
-  // The write drops blanks at a line end, and the sync draws the bar of a
-  // `Progress:` line; neither makes it another line.
-  const same = (line: string): string => line.replace(/\[[█░]+\] /, '').trimEnd();
   for (const target of declared) {
     const span = resolveStateSection(body, target);
     if (span === null) continue;
     const earlier = resolveStateSection(preBody, target);
     const before = new Map<string, number>();
     for (const line of earlier === null ? [] : split(preBody.slice(earlier.bodyStart, earlier.end))) {
-      before.set(same(line), (before.get(same(line)) ?? 0) + 1);
+      before.set(stateLineIdentity(line), (before.get(stateLineIdentity(line)) ?? 0) + 1);
     }
     let offset = 0;
     for (let i = 0; i < parts.length; offset += parts[i].length + (parts[i + 1]?.length ?? 0), i += 2) {
       if (offset < span.bodyStart || offset >= span.end) continue;
-      const left = before.get(same(parts[i])) ?? 0;
-      if (left > 0) before.set(same(parts[i]), left - 1);
+      const identity = stateLineIdentity(parts[i]);
+      const left = before.get(identity) ?? 0;
+      if (left > 0) before.set(identity, left - 1);
       else added.add(i);
     }
   }
@@ -7243,9 +7250,19 @@ function applyStateWriteIntent(
         declared: applied.declared,
       }));
       normalized = normalizeContent(statePath, candidate, { prior: pre }).content;
+      // A pointer read elsewhere because lines went from a declared section is
+      // no move by this write: every declaration is a section, nothing outside
+      // them changed, and no line the write added there is one a pointer is
+      // read from.
+      const spans = intent.assertions.flatMap((a) => (a.section === undefined ? [] : [a.section]));
+      const movedByRemovalOnly = (): boolean => spans.length === intent.assertions.length
+        && verification.outOfScope.length === 0
+        && ![...stateKeysFedByWrite(body, stripFrontmatter(changed), spans)]
+          .some((key) => STATE_POINTER_FRONTMATTER_KEYS.includes(key));
       moved = findStatePointerMoveMismatch(
         intent, { fm, body }, at(changed), at(normalized), Object.keys(options.authoritativeFm ?? {}), transitions.write, phaseRead,
       );
+      if (moved !== null && !transitions.write && movedByRemovalOnly()) moved = null;
       if (verification.ok && moved === null) {
         platformWriteSync(statePath, candidate, { atomic: options.atomicWrite === true });
       }
