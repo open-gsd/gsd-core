@@ -1,6 +1,6 @@
 # Declare a flag on a gsd-tools command
 
-Use this when you add a flag to a `gsd-tools` command, or add a new command, whose router lives in `gsd-core/bin/gsd-tools.cjs`. Every flag is declared in one registry, and the router reads it from there ([ADR-4909](../adr/4909-shipped-surface-contract-seam.md) D1). If a command is still listed under `undeclared` in [`CLI-SURFACE-MANIFEST.json`](../CLI-SURFACE-MANIFEST.json), its router parses its own flags until its migration issue lands. Leave such a command alone.
+Use this when you add a flag to a `gsd-tools` command, or add a new command, whose router lives in `gsd-core/bin/gsd-tools.cjs` or in a `src/*-command-router.cts` file. Every flag is declared in one registry, and the router reads it from there ([ADR-4909](../adr/4909-shipped-surface-contract-seam.md) D1). If a command is still listed under `undeclared` in [`CLI-SURFACE-MANIFEST.json`](../CLI-SURFACE-MANIFEST.json), its router parses its own flags until its migration issue lands. Leave such a command alone.
 
 ## 1. Declare the flag
 
@@ -16,6 +16,14 @@ Open `src/cli-surface.cts` and find the command's entry in `CLI_SURFACE`. The ke
 | may be passed several times | `repeatableFlags`, as well as `valueFlags` |
 | may be passed only once | `singleFlags`, as well as `valueFlags` (not with `repeatableFlags`) |
 | takes several words up to the next flag | `listFlags` or `multiwordFlags` (see [the flag kinds](../CLI-TOOLS.md#command-flags-and-the-cli-surface-manifest)) |
+| must have a value on every occurrence, not only the one that is read | `everyValueFlags`, as well as `valueFlags` and `nonEmptyFlags` |
+
+Then say where the command's positional words may stand, with `positionals`:
+
+- Set `interleavedPositionals: true` when the words and the flags may come in any order, as in the core families (`init`, `state`, `phase`, `roadmap` and the rest). `positionals` is then the most words, the verb tokens included, and every flag-shaped token is checked, even in a word's place.
+- Leave it out when the command owns its first `positionals` slots. Those slots are not checked.
+
+Use `everyValueFlags` when a later occurrence must not be empty either, as with the `init` verbs' `--phase` and `verification fingerprint --files`.
 
 A repeated flag normally keeps its first occurrence and ignores the rest. `singleFlags` is the exception: a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also in `eqFlags`), even with the same value, is rejected with reason `usage` (`--name given more than once`). Use it when a repeat most likely means a mistake, as with `find-phase --milestone`.
 
@@ -28,6 +36,14 @@ The router parses the arguments before any filesystem, git or subprocess work (a
 ```js
 const flags = parseNamedArgsOrExit(args, specFor('milestone.complete'), error);
 ```
+
+When the command also takes words (`interleavedPositionals`), read both at once:
+
+```js
+const { flags, words } = readVerbArgs(args, 'roadmap.get-phase', error);
+```
+
+`words` holds the positional words after the family and subcommand. Pass a fourth argument when the command starts earlier or later (the default is `2`). For a command that takes its phase as a word or as `--phase`, use `phaseArg(args, specFor(verb))`, which refuses two different phases.
 
 Then read the value from `flags` (`flags['dry-run']`, `flags.name`). Do not read `args` for a flag. The ESLint rule `local/named-args-spec-from-registry` rejects `args.indexOf('--x')`, `args.includes('--x')`, `tok === '--x'` and inline specs in `gsd-tools.cjs`.
 
@@ -46,3 +62,5 @@ Commit `docs/CLI-SURFACE-MANIFEST.json` with the change. `npm run lint:generated
 ## Adding a new command
 
 Add the router to `HOST_COMMAND_ROUTERS` and its entry to `CLI_SURFACE`. The parity test fails for a dispatchable command that is in neither `CLI_SURFACE` nor `UNDECLARED_VERBS`. `UNDECLARED_VERBS` may only shrink, so a new command must be declared.
+
+`REFUSED_VERBS` is for a name a router knows and refuses on purpose, such as `phase scaffold`, which lives under the top-level `scaffold` command. Add a name there only when the router answers it with an error and never runs it; it needs no `CLI_SURFACE` entry.
