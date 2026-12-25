@@ -22,7 +22,9 @@ const { assertDestWithinConfigHome } = _require('./runtime-artifact-install-plan
   assertDestWithinConfigHome: (configDir: string, destSubpath: string) => string;
 };
 
-import type { InstallScope } from './install-scope.cjs';
+const { hostBehaviorsFor } = _require('./runtime-name-policy.cjs') as typeof import('./runtime-name-policy.cjs');
+
+import { isGlobalScope, type InstallScope } from './install-scope.cjs';
 
 const INSTALL_SECTIONS = [
   'payload',
@@ -71,6 +73,8 @@ interface PlanContext {
   /** A runtime's own hook root outside the config dir (Kimi). */
   hooksHomeDir?: string;
   profile?: string;
+  /** The runtime renames a command body's `.md` to `.toml` (no runtime does today, #1928). */
+  commandTomlRename?: boolean;
 }
 
 type Transform = (content: string, file: PlannedFile) => string | null;
@@ -92,9 +96,99 @@ interface ApplyOptions {
 
 type Planner = (ctx: PlanContext) => PlannedFile[];
 
-const PLANNERS: Partial<Record<SectionId, Planner>> = {};
+const SHARED_PAYLOAD_FILES = [
+  'model-catalog.json',
+  'config-defaults.manifest.json',
+  'config-schema.manifest.json',
+  'runtime-aliases.manifest.json',
+];
+
+/**
+ * A content tree (`gsd-core/`, command bodies) mirrored under `destDir`. `dirs` lists every
+ * sub-directory, so an empty source directory is still created.
+ */
+function planSpecTree(
+  srcDir: string,
+  destDir: string,
+  section: SectionId,
+  opts: { commandTomlRename?: boolean } = {},
+): { files: PlannedFile[]; dirs: string[] } {
+  const files: PlannedFile[] = [];
+  const dirs: string[] = [];
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const source = path.join(srcDir, entry.name);
+    const dest = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      const sub = planSpecTree(source, dest, section, opts);
+      dirs.push(dest, ...sub.dirs);
+      files.push(...sub.files);
+      continue;
+    }
+    // #3333: the file readdirSync named can vanish before this check (a concurrent
+    // process writing inside this same real directory). Benign: skip it.
+    if (!fs.existsSync(source)) continue;
+    const rewritten = entry.name.endsWith('.md') || entry.name.endsWith('.cjs') || entry.name.endsWith('.js');
+    files.push({
+      section,
+      root: 'config',
+      mode: 'copy',
+      source,
+      dest: opts.commandTomlRename && entry.name.endsWith('.md') ? dest.replace(/\.md$/, '.toml') : dest,
+      transform: rewritten ? 'spec-tree' : 'none',
+    });
+  }
+  return { files, dirs };
+}
+
+/** A single verbatim copy, or nothing when the package does not ship the source. */
+function plannedCopy(section: SectionId, source: string, dest: string): PlannedFile[] {
+  if (!fs.existsSync(source)) return [];
+  return [{ section, root: 'config', mode: 'copy', source, dest, transform: 'none' }];
+}
+
+const PLANNERS: Partial<Record<SectionId, Planner>> = {
+  payload: (ctx) =>
+    planSpecTree(path.join(ctx.packageRoot, 'gsd-core'), path.join(ctx.configDir, 'gsd-core'), 'payload').files,
+
+  'source-marker': (ctx) => {
+    const marker: unknown = hostBehaviorsFor(ctx.runtime).sourceMarkerFile;
+    if (typeof marker !== 'string' || marker === '' || !isGlobalScope(ctx.scope)) return [];
+    if (!fs.existsSync(path.join(ctx.packageRoot, 'commands', 'gsd'))) return [];
+    return [{ section: 'source-marker', root: 'config', mode: 'generate', dest: path.join(ctx.configDir, marker) }];
+  },
+
+  'command-bodies': (ctx) => {
+    if (!hostBehaviorsFor(ctx.runtime).installsCommandBodiesForWorkflowDelegation || isGlobalScope(ctx.scope)) return [];
+    const source = path.join(ctx.packageRoot, 'commands', 'gsd');
+    if (!fs.existsSync(source)) return [];
+    return planSpecTree(source, path.join(ctx.configDir, 'gsd-core', 'commands', 'gsd'), 'command-bodies', ctx).files;
+  },
+
+  'shared-manifests': (ctx) =>
+    SHARED_PAYLOAD_FILES.flatMap((fileName) => plannedCopy(
+      'shared-manifests',
+      path.join(ctx.packageRoot, 'gsd-core', 'bin', 'shared', fileName),
+      path.join(ctx.configDir, 'gsd-core', 'bin', 'shared', fileName),
+    )),
+
+  'version-files': (ctx) => [
+    ...plannedCopy(
+      'version-files',
+      path.join(ctx.packageRoot, 'CHANGELOG.md'),
+      path.join(ctx.configDir, 'gsd-core', 'CHANGELOG.md'),
+    ),
+    ...['VERSION', '.gsd-runtime'].map((fileName): PlannedFile => ({
+      section: 'version-files',
+      root: 'config',
+      mode: 'generate',
+      dest: path.join(ctx.configDir, 'gsd-core', fileName),
+    })),
+  ],
+};
 
 function planSection(id: SectionId, ctx: PlanContext): PlannedFile[] {
+  // A deferred local install (Kimi) writes nothing.
+  if (hostBehaviorsFor(ctx.runtime).localInstallDeferred && !isGlobalScope(ctx.scope)) return [];
   const planner = PLANNERS[id];
   return planner ? planner(ctx) : [];
 }
@@ -143,4 +237,4 @@ function applyPlannedFiles(files: PlannedFile[], opts: ApplyOptions): void {
   }
 }
 
-export = { INSTALL_SECTIONS, planSection, createInstallPlan, applyPlannedFiles };
+export = { INSTALL_SECTIONS, SHARED_PAYLOAD_FILES, planSpecTree, planSection, createInstallPlan, applyPlannedFiles };

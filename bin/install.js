@@ -863,6 +863,13 @@ const {
 // getCommitAttribution STAYS here (impure install-time config I/O); it is injected
 // into the engine functions via the resolveAttribution parameter at each call site.
 const installEngine = require(path.join(_gsdLibDir, 'install-engine.cjs'));
+// #7472 (ADR-4909 D3): the install plan lists every written file; the copy steps consume it.
+const {
+  SHARED_PAYLOAD_FILES,
+  planSpecTree,
+  planSection,
+  applyPlannedFiles,
+} = require(path.join(_gsdLibDir, 'install-file-plan.cjs'));
 // #2876: _copyStaged, convertClaudeCommandToOpencodeSkill, and
 // convertClaudeCommandToKiloSkill used to be destructured here too — all
 // three had no install.js internal caller and no export consumer (tests
@@ -8800,30 +8807,22 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
   }
   fs.mkdirSync(destDir, { recursive: true });
 
-  const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+  // #7472: the install plan lists this tree; applyPlannedFiles repeats the confinement and
+  // symlink checks per file and skips a source that vanished after the listing (#3333).
+  const { files, dirs } = planSpecTree(srcDir, destDir, isCommand ? 'command-bodies' : 'payload', {
+    commandTomlRename: isCommand && Boolean(RUNTIME_CONTENT_DISPATCH[runtime]?.mdTomlRenameOnCommand),
+  });
+  for (const dir of dirs) fs.mkdirSync(dir, { recursive: true });
 
-  for (const entry of entries) {
-    const srcPath = path.join(srcDir, entry.name);
-    const destPath = path.join(destDir, entry.name);
-
-    // #3333: srcPath was enumerated by readdirSync above, but a filesystem is not
-    // transactional — the file it named can vanish between listing and this read
-    // (a concurrent process, or another test in this suite writing/cleaning up a
-    // fixture inside this same real directory). Treat "gone by the time we get
-    // here" as benign and skip it, never a fatal crash of the whole install.
-    if (!entry.isDirectory() && !fs.existsSync(srcPath)) {
-      continue;
-    }
-
-    if (entry.isDirectory()) {
-      copyWithPathReplacement(srcPath, destPath, pathPrefix, runtime, isCommand, isGlobal, confinementRoot);
-    } else if (entry.name.endsWith('.md')) {
-      const dispatch = RUNTIME_CONTENT_DISPATCH[runtime] || {};
-      const ctx = { isCommand, isGlobal, dirName, pathPrefix, entryName: entry.name, runtime };
-
+  // The content of one .md / .js / .cjs file as this runtime installs it; null = copy verbatim.
+  const rewriteSpecTreeFile = (source, { source: srcPath }) => {
+    const entry = { name: path.basename(srcPath) };
+    const dispatch = RUNTIME_CONTENT_DISPATCH[runtime] || {};
+    const ctx = { isCommand, isGlobal, dirName, pathPrefix, entryName: entry.name, runtime };
+    if (entry.name.endsWith('.md')) {
       // Replace ~/.claude/ and $HOME/.claude/ and ./.claude/ with runtime-appropriate paths
       // Skip generic replacement for Copilot/Antigravity — their converters handle all paths
-      let content = fs.readFileSync(srcPath, 'utf8');
+      let content = source;
 
       // #2930 (epic #1671 Phase 3): strip `<!-- gsd:section -->` markers
       // BEFORE any per-runtime rewrite so a `.claude/` -> `.windsurf/` regex
@@ -8941,23 +8940,17 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
       // #6979: a runtime whose file tools never expand `$HOME` reads `~/` in prose.
       content = runtimeArtifactConversion._tildeProsePathsForRuntime(content, runtime, pathPrefix);
 
-      // Rename .md → .toml for command files (unused since gemini removal, #1928)
-      const finalPath = (dispatch.mdTomlRenameOnCommand && isCommand) ? destPath.replace(/\.md$/, '.toml') : destPath;
-      fs.writeFileSync(finalPath, content);
-    } else if (entry.name.endsWith('.cjs') || entry.name.endsWith('.js')) {
-      const dispatch = RUNTIME_CONTENT_DISPATCH[runtime] || {};
-      if (dispatch.js) {
-        const ctx = { isCommand, isGlobal, dirName, pathPrefix, entryName: entry.name, runtime };
-        let content = fs.readFileSync(srcPath, 'utf8');
-        content = dispatch.js(content, ctx);
-        fs.writeFileSync(destPath, content);
-      } else {
-        fs.copyFileSync(srcPath, destPath);
-      }
-    } else {
-      fs.copyFileSync(srcPath, destPath);
+      return content;
     }
-  }
+    return dispatch.js ? dispatch.js(source, ctx) : null;
+  };
+
+  applyPlannedFiles(files, {
+    rootDir: confinementRoot,
+    transforms: { 'spec-tree': rewriteSpecTreeFile },
+    symlinkRefusal: copyWithPathReplacementSymlinkRefusalMessage,
+    skipVanishedSource: true,
+  });
 }
 
 /**
@@ -13010,6 +13003,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // installRuntimeArtifacts then provisions the durable Runtime Surface corpus
   // exactly once into this final tree instead of having that corpus overwritten
   // by a later whole-tree copy and needing a second provisioning pass.
+  // #7472: the context every planned section of this install is listed for.
+  const planCtx = { runtime, scope: _installScopeId, configDir: targetDir, packageRoot: src };
   const skillSrc = path.join(src, 'gsd-core');
   const skillDest = path.join(targetDir, 'gsd-core');
   const _gsdArtifactsStagingRoot = _tryResolveUserArtifactStagingRoot(targetDir);
@@ -13036,25 +13031,24 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // source. Guarded on source presence so a half-published package never writes a dangling
   // marker. Write failure is non-fatal (install proceeds; warn so /gsd-surface breakage is
   // diagnosable) — the same contract the late write had.
-  function _writeGsdSourceMarker(runtime, targetDir, src, isGlobal) {
-    if (hostBehaviorsFor(runtime).sourceMarkerFile && isGlobal) {
-      const gsdSourceCommands = path.join(src, 'commands', 'gsd');
-      if (fs.existsSync(gsdSourceCommands)) {
-        try {
-          // ADR-1239 Phase B write-confinement: the descriptor-sourced marker filename
-          // must resolve under targetDir (parity with the other descriptor-driven writes).
-          const _markerPath = assertDestWithinConfigHome(targetDir, hostBehaviorsFor(runtime).sourceMarkerFile);
-          if (hasExistingSymlinkBetween(path.resolve(targetDir), _markerPath, { allowOptInFollow: isSymlinkedDestOptIn() })) {
-            throw new Error(`compatibility marker "${_markerPath}" contains an untrusted symlink`);
-          }
-          fs.writeFileSync(_markerPath, gsdSourceCommands + '\n', 'utf8');
-        } catch (err) {
-          // Non-fatal: install proceeds. But on the Claude-global layout walk-up
-          // also fails (no commands/gsd source tree), so a silent write failure
-          // still leaves /gsd-surface broken at runtime — warn so it's diagnosable.
-          console.warn(`  ${yellow}!${reset} Could not write .gsd-source marker (${err.message}); /gsd-surface list/status may fail`);
-        }
+  function _writeGsdSourceMarker(runtime, targetDir, src) {
+    // #7472: the plan applies the descriptor, global-scope and source-presence conditions.
+    const [marker] = planSection('source-marker', planCtx);
+    if (!marker) return;
+    const gsdSourceCommands = path.join(src, 'commands', 'gsd');
+    try {
+      // ADR-1239 Phase B write-confinement: the descriptor-sourced marker filename
+      // must resolve under targetDir (parity with the other descriptor-driven writes).
+      const _markerPath = assertDestWithinConfigHome(targetDir, hostBehaviorsFor(runtime).sourceMarkerFile);
+      if (hasExistingSymlinkBetween(path.resolve(targetDir), _markerPath, { allowOptInFollow: isSymlinkedDestOptIn() })) {
+        throw new Error(`compatibility marker "${_markerPath}" contains an untrusted symlink`);
       }
+      fs.writeFileSync(marker.dest, gsdSourceCommands + '\n', 'utf8');
+    } catch (err) {
+      // Non-fatal: install proceeds. But on the Claude-global layout walk-up
+      // also fails (no commands/gsd source tree), so a silent write failure
+      // still leaves /gsd-surface broken at runtime — warn so it's diagnosable.
+      console.warn(`  ${yellow}!${reset} Could not write .gsd-source marker (${err.message}); /gsd-surface list/status may fail`);
     }
   }
 
@@ -13068,7 +13062,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // consumer (skills, commands, /gsd-surface, capability-state). Placed here (before the
   // _isSkillsRuntime branch) so it runs for every Claude-global install, matching the
   // original write's sourceMarkerFile && isGlobal guard exactly.
-  _writeGsdSourceMarker(runtime, targetDir, src, isGlobal);
+  _writeGsdSourceMarker(runtime, targetDir, src);
 
   if (_isSkillsRuntime) {
     // Layout-driven install for skills-based runtimes (full and minimal modes)
@@ -13429,20 +13423,13 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   //   gsd-core/bin/shared/*.json
   //
   // This source now lives under gsd-core/bin/shared in-repo.
-  const sharedPayloadFiles = [
-    'model-catalog.json',
-    'config-defaults.manifest.json',
-    'config-schema.manifest.json',
-    'runtime-aliases.manifest.json',
-  ];
-  for (const fileName of sharedPayloadFiles) {
-    const sharedSrc = path.join(src, 'gsd-core', 'bin', 'shared', fileName);
-    const sharedDest = path.join(skillDest, 'bin', 'shared', fileName);
+  const plannedManifests = planSection('shared-manifests', planCtx);
+  for (const fileName of SHARED_PAYLOAD_FILES) {
+    const planned = plannedManifests.find((f) => path.basename(f.dest) === fileName);
     const displayPath = `gsd-core/bin/shared/${fileName}`;
-    if (fs.existsSync(sharedSrc)) {
-      fs.mkdirSync(path.dirname(sharedDest), { recursive: true });
-      fs.copyFileSync(sharedSrc, sharedDest);
-      if (verifyFileInstalled(sharedDest, displayPath)) {
+    if (planned) {
+      applyPlannedFiles([planned], { rootDir: targetDir });
+      if (verifyFileInstalled(planned.dest, displayPath)) {
         console.log(`  ${green}✓${reset} Installed ${displayPath}`);
       } else {
         failures.push(displayPath);
@@ -13537,11 +13524,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   agentsSrc = _stageAgents(path.join(src, 'agents'));
 
   // Copy CHANGELOG.md
-  const changelogSrc = path.join(src, 'CHANGELOG.md');
-  const changelogDest = path.join(targetDir, 'gsd-core', 'CHANGELOG.md');
-  if (fs.existsSync(changelogSrc)) {
-    fs.copyFileSync(changelogSrc, changelogDest);
-    if (verifyFileInstalled(changelogDest, 'CHANGELOG.md')) {
+  const versionFiles = planSection('version-files', planCtx);
+  const plannedDest = (name) => versionFiles.find((f) => path.basename(f.dest) === name)?.dest;
+  const changelog = versionFiles.find((f) => f.mode === 'copy');
+  if (changelog) {
+    applyPlannedFiles([changelog], { rootDir: targetDir });
+    if (verifyFileInstalled(changelog.dest, 'CHANGELOG.md')) {
       console.log(`  ${green}✓${reset} Installed CHANGELOG.md`);
     } else {
       failures.push('CHANGELOG.md');
@@ -13549,7 +13537,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   }
 
   // Write VERSION file
-  const versionDest = path.join(targetDir, 'gsd-core', 'VERSION');
+  const versionDest = plannedDest('VERSION');
   fs.writeFileSync(versionDest, pkg.version);
   if (verifyFileInstalled(versionDest, 'VERSION')) {
     console.log(`  ${green}✓${reset} Wrote VERSION (${pkg.version})`);
@@ -13565,7 +13553,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // applies ONLY when a non-alias runtime is actually resolving — a Claude session
   // reads its own marker and keeps its tier aliases instead of inheriting another
   // runtime's install-order-dependent "omit". See src/model-resolver.cts.
-  const runtimeMarkerDest = path.join(targetDir, 'gsd-core', '.gsd-runtime');
+  const runtimeMarkerDest = plannedDest('.gsd-runtime');
   fs.writeFileSync(runtimeMarkerDest, `${runtime}\n`);
   if (verifyFileInstalled(runtimeMarkerDest, '.gsd-runtime')) {
     console.log(`  ${green}✓${reset} Wrote runtime marker (.gsd-runtime: ${runtime})`);

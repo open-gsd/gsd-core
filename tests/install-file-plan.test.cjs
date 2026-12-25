@@ -14,6 +14,7 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { RUNTIME_META } = require('./helpers/install-shared.cjs');
+const { hostBehaviorsFor } = require('../gsd-core/bin/lib/runtime-name-policy.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const RUNTIMES = Object.keys(RUNTIME_META);
@@ -51,7 +52,8 @@ describe('#7472 createInstallPlan', () => {
     for (const runtime of RUNTIMES) {
       for (const scope of SCOPES) {
         const { files } = createInstallPlan(symbolicCtx(runtime, scope));
-        assert.ok(files.length > 0, `${runtime}/${scope} plans no file`);
+        const deferred = scope === 'local' && hostBehaviorsFor(runtime).localInstallDeferred === true;
+        assert.equal(files.length === 0, deferred, `${runtime}/${scope} plans ${files.length} files`);
         for (const f of files) {
           assert.ok(TOKENS.some((tok) => posix(f.dest).startsWith(tok)), `${runtime}/${scope}: ${f.dest}`);
         }
@@ -143,7 +145,7 @@ describe('#7472 applyPlannedFiles', () => {
   test('skips a source that vanished between plan and copy when the section says so (#3333)', (t) => {
     const { applyPlannedFiles } = load();
     const { root, source } = sandbox(t);
-    fs.rmSync(source);
+    cleanup(source);
     applyPlannedFiles([entry(source, path.join(root, 'f'))], { rootDir: root, skipVanishedSource: true });
     assert.deepEqual(fs.readdirSync(root), []);
     assert.throws(() => applyPlannedFiles([entry(source, path.join(root, 'f'))], { rootDir: root }), { code: 'ENOENT' });
