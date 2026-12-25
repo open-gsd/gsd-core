@@ -1849,7 +1849,7 @@ node gsd-tools.cjs init execute-phase <phase> --ws <name>
 node gsd-tools.cjs init plan-phase <phase> --ws <name>
 ```
 
-**Flags and the remaining verbs.** Each phase verb takes `<phase>` as a word or as `--phase <N>` / `--phase=<N>`. Naming two different phases in one call is refused; two spellings of one plain numeric phase (`3` and `03`, `3.1` and `03.1`, `12a` and `12A`) are accepted (every other pair, `CK-01` and `CK-1` or `3.1` and `3.01` included, is two phases unless the text is equal), and the value handed on is the last `--phase`, else the word, as typed. `init todos` takes an area the same way, compared as text. Most of the other flags only select sections of the workflow's `section_manifest`.
+**Flags and the remaining verbs.** Each phase verb takes `<phase>` as a word or as `--phase <N>` / `--phase=<N>`. Naming two different phases in one call is refused, two `--phase` flags with different values included, and the same holds for the `state` verbs that take `--phase`; two spellings of one plain numeric phase (`3` and `03`, `3.1` and `03.1`, `12a` and `12A`) are accepted (every other pair, `CK-01` and `CK-1`, `3.1` and `3.01`, or `3` and `003` included, is two phases unless the text is equal; only the leading number is padded, to two digits), and the value handed on is the last `--phase`, else the word, as typed. `init todos` takes an area the same way, compared as text. Most of the other flags only select sections of the workflow's `section_manifest`.
 
 | Command | What it does |
 |---|---|

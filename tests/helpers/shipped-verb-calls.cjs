@@ -114,19 +114,29 @@ function commandLines(source) {
   return [line, ...inner];
 }
 
+/** One word of a command line as the scan reads it: its text, and whether it was quoted. */
+function word(line, token) {
+  const quoted = /["']/.test(line.slice(token.start, token.end));
+  // Synopsis markup: `[--flag <v>]` is an optional flag, `...` repeats, `|` separates alternatives.
+  const value = quoted ? token.value : token.value.replace(/^\[+|\]+$/g, '').replace(/\.\.\.$|…$/g, '');
+  return { quoted, value: value === '\u2026' ? '' : value };
+}
+
+/** The variable name of a word that stands for a bundle of flags, or null. */
+function bundleName(line, token) {
+  const { quoted, value } = word(line, token);
+  return !quoted && FLAG_BUNDLE_RE.test(value) ? value.replace(/[${}]/g, '') : null;
+}
+
 /** The argv after the binary name, up to the end of the command. */
-function argvAfter(segment, tokens, at) {
+function argvAfter(line, tokens, at) {
   const argv = [];
   for (let i = at + 1; i < tokens.length; i++) {
     const token = tokens[i];
     if (token.op) break;
     if (token.redir) continue;
-    const quoted = /["']/.test(segment.slice(token.start, token.end));
-    let value = token.value;
-    // Synopsis markup: `[--flag <v>]` is an optional flag, `...` repeats, `|` separates alternatives.
-    if (!quoted) value = value.replace(/^\[+|\]+$/g, '').replace(/\.\.\.$|…$/g, '');
-    if (value === '\u2026') value = '';
-    if (!quoted && FLAG_BUNDLE_RE.test(value)) value = '';
+    const { quoted, value } = word(line, token);
+    if (bundleName(line, token) !== null) continue;
     if (value !== '' || quoted) argv.push(neutral(value));
   }
   return argv;
@@ -149,62 +159,79 @@ function routerArgv(argv) {
   return out;
 }
 
-/** The non-empty values the document itself assigns to a variable, those computed by a command left out. */
-function literalValues(document, name) {
-  const assignment = new RegExp(`(?:^|[\\s;&|(\`])${name}=(?:"([^"]*)"|'([^']*)'|([^\\s;&|)\`]*))`, 'gm');
-  return [...new Set([...document.matchAll(assignment)].map((m) => m[1] ?? m[2] ?? m[3]))]
-    .filter((value) => value !== '' && !value.includes('$('));
+/**
+ * What the document itself assigns (`=` or `+=`) to a variable: the non-empty literal
+ * values, and whether the scan cannot know them all, because there is no literal or
+ * a command computes one of them.
+ */
+function assignedValues(document, name) {
+  const assignment = new RegExp(`(?:^|[\\s;&|(\`])${name}\\+?=(?:"([^"]*)"|'([^']*)'|(\\$\\(|[^\\s;&|)\`]*))`, 'gm');
+  const all = [...new Set([...document.matchAll(assignment)].map((m) => m[1] ?? m[2] ?? m[3]))];
+  const literals = all.filter((value) => value !== '' && !value.includes('$('));
+  return { literals, unknown: literals.length === 0 || all.some((value) => value.includes('$(')) };
 }
 
-/**
- * The segment once per optional flag it can add, each with that one flag written out:
- * `${X:+--flag}`, `$(… && echo --flag)`, and a flag-bundle variable with each literal
- * value the document assigns it. A bundle variable with no literal value is returned
- * in `unresolved`, because its flags cannot be checked.
- */
-function flagVariants(source, document) {
+// A global flag is consumed by main() before any spec sees it, and `${GSD_WS:+--ws}`
+// spells only half of its pair, the value being a second construct.
+const GLOBAL_RE = /^--(?:ws|cwd|project-dir|exit-contract|pick|default|raw|json-errors)(?![\w-])/;
+
+/** The segment once per flag that `${X:+--flag}` or `$(… && echo --flag)` can add, with that one written out. */
+function optionalVariants(source) {
   const variants = [];
-  const unresolved = [];
-  const put = (from, to, flags) => variants.push(source.slice(0, from) + flags + source.slice(to));
+  const put = (from, to, flags) => {
+    if (!GLOBAL_RE.test(flags)) variants.push(source.slice(0, from) + flags + source.slice(to));
+  };
   for (let i = 0; i < source.length; i++) {
     const pair = source.slice(i, i + 2);
     if (pair !== '$(' && pair !== '${') continue;
     const end = closing(source, i + 1, source[i + 1], pair === '$(' ? ')' : '}');
     if (end === -1) continue;
     const body = source.slice(i + 2, end);
-    const flags = pair === '$('
-      ? /\becho\s+["']?(--[A-Za-z][\w-]*)/.exec(body)?.[1]
-      : /^[A-Za-z_]\w*:?\+(--[\s\S]*)$/.exec(body)?.[1];
-    // A global flag is consumed by main() before any spec sees it, and `${GSD_WS:+--ws}`
-    // spells only half of its pair, the value being a second construct.
-    if (flags && !/^--(?:ws|cwd|project-dir|exit-contract|pick|default|raw|json-errors)\b/.test(flags)) put(i, end + 1, flags);
+    if (pair === '$(') {
+      for (const [, flag] of body.matchAll(/\becho\s+["']?(--[A-Za-z][\w-]*)/g)) put(i, end + 1, flag);
+    } else {
+      const flags = /^[A-Za-z_]\w*:?\+(["']?)(--[\s\S]*)\1$/.exec(body)?.[2];
+      if (flags) put(i, end + 1, flags);
+    }
   }
-  for (const token of tokenize(source.replace(/<[A-Za-z][A-Za-z0-9 _./|-]*>/g, (m) => NEUTRAL.padEnd(m.length)))) {
-    if (token.op || token.redir) continue;
-    const written = source.slice(token.start, token.end);
-    if (!FLAG_BUNDLE_RE.test(written)) continue;
-    const name = written.replace(/[${}]/g, '');
-    const values = literalValues(document, name);
-    if (values.length === 0) unresolved.push(name);
-    for (const value of values) put(token.start, token.end, value);
-  }
-  return { variants, unresolved };
+  return variants;
 }
 
-/** The family calls one segment makes. */
-function callsIn(source) {
+/** The family calls of one line that commandLines returned. */
+function callsInLine(line) {
   const found = [];
-  for (const text of commandLines(source)) {
-    const tokens = tokenize(text);
-    tokens.forEach((token, at) => {
-      if (token.op || token.redir || !BINARY_RE.test(bareCommandName(token))) return;
-      const argv = routerArgv(argvAfter(text, tokens, at));
-      // `init *` in prose names a family of calls, not a call.
-      if (argv.length === 0 || !FAMILIES.has(argv[0]) || argv[1] === '*') return;
-      found.push({ argv, source: text.trim() });
-    });
-  }
+  const tokens = tokenize(line);
+  tokens.forEach((token, at) => {
+    if (token.op || token.redir || !BINARY_RE.test(bareCommandName(token))) return;
+    const argv = routerArgv(argvAfter(line, tokens, at));
+    // `init *` in prose names a family of calls, not a call.
+    if (argv.length === 0 || !FAMILIES.has(argv[0]) || argv[1] === '*') return;
+    found.push({ argv, source: line.trim() });
+  });
   return found;
+}
+
+const callsIn = (source) => commandLines(source).flatMap(callsInLine);
+
+/**
+ * The line once per literal value of each bundle variable in it, and the names of the
+ * variables whose values cannot all be known. It reads the line argvAfter reads, so
+ * no bundle argvAfter drops can go unseen.
+ */
+function bundleVariants(line, document) {
+  const variants = [];
+  const unresolved = [];
+  for (const token of tokenize(line)) {
+    const name = token.op || token.redir ? null : bundleName(line, token);
+    if (name === null) continue;
+    const { literals, unknown } = assignedValues(document, name);
+    if (unknown) unresolved.push(name);
+    for (const value of literals) {
+      const flags = value.replace(/<[A-Za-z][A-Za-z0-9 _./|-]*>/g, NEUTRAL);
+      variants.push(line.slice(0, token.start) + flags + line.slice(token.end));
+    }
+  }
+  return { variants, unresolved };
 }
 
 /**
@@ -221,14 +248,18 @@ function shippedVerbCalls(root) {
     const file = path.relative(root, path_).replace(/\\/g, '/');
     const document = fs.readFileSync(path_, 'utf8');
     for (const segment of segments(document)) {
-      const base = callsIn(segment.text);
-      if (base.length === 0) continue;
-      calls.push(...base.map((c) => ({ file, line: segment.line, ...c, variant: false })));
-      const optional = flagVariants(segment.text, document);
-      for (const name of optional.unresolved) unresolved.add(`${file} ${name}`);
-      for (const text of optional.variants) {
-        calls.push(...callsIn(text).map((c) => ({ file, line: segment.line, ...c, variant: true })));
+      const add = (found, variant) => calls.push(...found.map((c) => ({ file, line: segment.line, ...c, variant })));
+      const lines = commandLines(segment.text);
+      if (!lines.some((line) => callsInLine(line).length > 0)) continue;
+      for (const line of lines) {
+        const base = callsInLine(line);
+        if (base.length === 0) continue;
+        add(base, false);
+        const bundles = bundleVariants(line, document);
+        for (const name of bundles.unresolved) unresolved.add(`${file} ${name}`);
+        add(bundles.variants.flatMap(callsInLine), true);
       }
+      add(optionalVariants(segment.text).flatMap(callsIn), true);
     }
   }
   return { calls, unresolved: [...unresolved].sort() };

@@ -12,6 +12,7 @@
 
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const {
@@ -557,4 +558,39 @@ describe('#6088 shipped calls of the declared families', () => {
   test('the calls made from code are not refused', () => {
     assert.deepEqual(CODE_CALLS.map(refusal), CODE_CALLS.map(() => null));
   });
+});
+
+// ─── the scan writes out every optional flag (helpers/shipped-verb-calls) ───
+
+/** The scan of one document: the argv of each optional-flag variant, and the unresolved bundles. */
+function scanOf(lines) {
+  const root = createTempProject();
+  try {
+    fs.mkdirSync(path.join(root, 'gsd-core'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'gsd-core', 'a.md'), ['```bash', ...lines, '```', ''].join('\n'));
+    const { calls, unresolved } = shippedVerbCalls(root);
+    return { variants: calls.filter((c) => c.variant).map((c) => c.argv.join(' ')), unresolved };
+  } finally {
+    cleanup(root);
+  }
+}
+
+describe('#6088 the shipped-call scan', () => {
+  const CALL = 'gsd_run query init.execute-phase 1';
+  const specimens = [
+    ['a bundle that closes a substitution', ['X_PARAM="--wave 2"', `INIT=$(${CALL} $X_PARAM)`], ['init execute-phase 1 --wave 2'], []],
+    ['a bundle in a quoted substitution', ['X_FLAG="--tdd"', `INIT="$(${CALL} $X_FLAG)"`], ['init execute-phase 1 --tdd'], []],
+    ['a bundle built with +=', ['X_FLAGS=""', 'X_FLAGS+=" --tdd"', `${CALL} $X_FLAGS`], ['init execute-phase 1 --tdd'], []],
+    ['a computed value beside a literal', ['X_FLAG="--tdd"', 'X_FLAG=$(pick)', `${CALL} $X_FLAG`], ['init execute-phase 1 --tdd'], ['gsd-core/a.md X_FLAG']],
+    ['a bundle never assigned', [`${CALL} $Y_FLAG`], [], ['gsd-core/a.md Y_FLAG']],
+    ['a quoted ${X:+"--flag"}', [`${CALL} \${X:+"--tdd"}`], ['init execute-phase 1 --tdd'], []],
+    ['two echoes in one substitution', [`${CALL} $([ a ] && echo --tdd || echo --validate)`], ['init execute-phase 1 --tdd', 'init execute-phase 1 --validate'], []],
+    ['a flag that only begins like a global one', [`${CALL} \${X:+--raw-x}`], ['init execute-phase 1 --raw-x'], []],
+    ['a global flag', [`${CALL} \${X:+--raw}`], [], []],
+  ];
+  for (const [form, lines, variants, unresolved] of specimens) {
+    test(form, () => {
+      assert.deepEqual(scanOf(lines), { variants, unresolved });
+    });
+  }
 });

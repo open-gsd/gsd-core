@@ -1431,19 +1431,23 @@ describe('#6088 phaseArg', () => {
     }
   });
 
-  // Small ranges and optional zeros, so that two generated ids often name one phase.
+  // Small ranges and optional zeros, for the ids the two properties below generate.
   const digits = fc.tuple(fc.constantFrom('', '0'), fc.nat(3)).map(([zero, n]) => `${zero}${n}`);
-  const plainId = fc
-    .tuple(digits, fc.constantFrom('', 'a', 'A'), fc.array(digits, { maxLength: 2 }))
-    .map(([head, letter, parts]) => `${head}${letter}${parts.map((p) => `.${p}`).join('')}`);
 
-  test('two plain numeric ids are one phase exactly when phase-id reads them as one', () => {
-    const { normalizePhaseName, phaseTokenMatches } = require('../gsd-core/bin/lib/phase-id.cjs');
+  // The expected answer comes from the parts themselves: phase-id pads the leading
+  // number to two digits, so `3` and `03` are one phase and `003` is another.
+  test('two plain numeric ids are one phase exactly when they differ only in that padding or in case', () => {
+    const paddedDigits = fc.tuple(fc.constantFrom('', '0', '00', '000'), fc.nat(3)).map(([zeros, n]) => `${zeros}${n}`);
+    const parts = fc.record({
+      head: paddedDigits,
+      letter: fc.constantFrom('', 'a', 'A'),
+      rest: fc.array(fc.constantFrom('0', '1', '01'), { maxLength: 2 }),
+    });
+    const spell = ({ head, letter, rest }) => `${head}${letter}${rest.map((p) => `.${p}`).join('')}`;
+    const identity = ({ head, letter, rest }) => `${head.padStart(2, '0')}|${letter.toLowerCase()}|${rest.join('.')}`;
     fc.assert(
-      fc.property(plainId, plainId, (a, b) => {
-        const one = normalizePhaseName(a).toUpperCase() === normalizePhaseName(b).toUpperCase();
-        assert.strictEqual(phaseArg(a, b).ok, one, `${a} ${b}`);
-        assert.strictEqual(phaseTokenMatches(`${normalizePhaseName(a)}-slug`, normalizePhaseName(b)), one, `${a} ${b}`);
+      fc.property(parts, parts, (a, b) => {
+        assert.strictEqual(phaseArg(spell(a), spell(b)).ok, identity(a) === identity(b), `${spell(a)} ${spell(b)}`);
       }),
     );
   });
@@ -1457,8 +1461,19 @@ describe('#6088 phaseArg', () => {
       fc.tuple(digits, digits).map(([n, m]) => `GSD.${n}-${m}`),
       fc.tuple(letters, letters).map(([a, b]) => `${a}-${b}`),
     );
+    // The partner is derived from the drawn id, so that a rule that reads past the
+    // text (padding, case, a project code) is hit in most draws.
+    const derive = fc.constantFrom(
+      (id) => id,
+      (id) => id.replace(/\d+/, (d) => `0${d}`),
+      (id) => id.replace(/\d+(?!.*\d)/, (d) => `0${d}`),
+      (id) => [...id].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join(''),
+      (id) => `AB-${id}`,
+      (id) => id.replace(/^[A-Za-z]+[-.]/, ''),
+    );
     fc.assert(
-      fc.property(otherId, fc.oneof(otherId, plainId), (a, b) => {
+      fc.property(otherId, derive, (a, change) => {
+        const b = change(a);
         assert.strictEqual(phaseArg(a, b).ok, a === b, `${a} ${b}`);
         assert.strictEqual(phaseArg(b, a).ok, a === b, `${b} ${a}`);
       }),
