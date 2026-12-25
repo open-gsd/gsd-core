@@ -142,11 +142,12 @@ export const MESSAGE_VALUE_MAX = 200;
 
 /**
  * A configured `sub_repos` name or a file name as it may stand inside a gate `message` (#7317): every run of control
- * characters (C0, DEL, C1), line and paragraph separators, bidirectional controls and spaces is one space, and the
- * text is cut to `MESSAGE_VALUE_MAX`. The structured fields of a payload keep the value as it is.
+ * characters, format characters (bidirectional controls and tags included), line and paragraph separators, variation
+ * selectors and spaces is one space, and the text is cut to `MESSAGE_VALUE_MAX`. The structured fields of a payload
+ * keep the value as it is.
  */
 export function toMessageText(value: string): string {
-  const flat = value.replace(/[\s\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ');
+  const flat = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]+/gu, ' ');
   const points = Array.from(flat);
   return points.length > MESSAGE_VALUE_MAX ? `${points.slice(0, MESSAGE_VALUE_MAX - 1).join('')}\u2026` : flat;
 }
@@ -602,6 +603,54 @@ function realDir(dir: string): string {
   }
 }
 
+/** True unless nothing at all is at `target`: a dangling symlink counts, and so does an entry that cannot be read. */
+function entryExists(target: string): boolean {
+  try {
+    fs.lstatSync(target);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
+}
+
+/** Git's "no" for a question it answers with exit 0 or fails with 1 or 128. A timeout or a call that did not finish rethrows. */
+function gitRefuses(error: unknown): boolean {
+  return error instanceof ScopeUnreadable && (error.exitCode === 1 || error.exitCode === 128);
+}
+
+/** Whether `.git` at a root without a work tree is a bare repository (the `.bare` plus worktrees layout). */
+function isBareRepository(git: Git): boolean {
+  try {
+    return git(['rev-parse', '--is-bare-repository']) === 'true';
+  } catch (error) {
+    if (gitRefuses(error)) return false;
+    throw error;
+  }
+}
+
+/**
+ * Whether HEAD names a branch that does not exist yet. `rev-parse --verify HEAD^{commit}` also exits 1 for a detached
+ * HEAD or a branch whose ref file is garbage or whose object is missing: those repositories have history (#7317).
+ */
+function headIsUnborn(git: Git, dir: string): boolean {
+  let branch: string;
+  try {
+    branch = git(['symbolic-ref', '--quiet', 'HEAD']);
+  } catch (error) {
+    if (gitRefuses(error)) return false; // detached (1), or a ref git cannot read (128)
+    throw error;
+  }
+  if (!isSafeRefArgument(branch) || gitOrNo(git, ['rev-parse', '--verify', '--quiet', branch]) !== null) return false;
+  return !entryExists(path.resolve(dir, git(['rev-parse', '--git-path', branch])));
+}
+
+/** False when the repo lacks `ref` and so holds nothing to scope; a HEAD that is broken rather than unborn throws. */
+function holdsRef(git: Git, dir: string, ref: string): boolean {
+  if (gitOrNo(git, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]) !== null) return true;
+  if (ref === 'HEAD' && !headIsUnborn(git, dir)) throw new ScopeUnreadable('broken-head');
+  return false;
+}
+
 /**
  * Every repo a `planning.sub_repos` workspace's history lives in: the workspace root when it is
  * itself a repo (its own toplevel), then each configured sub-repo. A configured sub-repo that
@@ -617,19 +666,20 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
   try {
     rootTop = topLevelOf(ctx.projectRoot, runner, SUB_REPO_GIT_HARDENING);
   } catch (error) {
-    // Exit 128 with no `.git` entry: the root is not a repo and contributes nothing. With one, git refuses the
-    // repository (dubious ownership) or its `.git` is broken, so its commits were not read (#7317).
+    // Exit 128 with no `.git` entry: the root is not a repo and contributes nothing, as does a bare one, which has
+    // no work tree. Otherwise git refuses the repository (dubious ownership) or its `.git` is broken (#7317).
     if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
-    if (statEvidence(path.join(projectDir, '.git')).kind !== 'none') throw new ScopeUnreadable(`workspace-root-unreadable:${error.reason}`, error.exitCode);
+    if (entryExists(path.join(projectDir, '.git')) && !isBareRepository(rootGit)) {
+      throw new ScopeUnreadable(`workspace-root-unreadable:${error.reason}`, error.exitCode);
+    }
   }
   if (rootTop !== null && realDir(rootTop) === realDir(projectDir)) {
     seen.add(realDir(projectDir));
     try {
-      rootGit(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-      sources.push({ prefix: '', git: rootGit, repoRoot: rootTop });
+      if (holdsRef(rootGit, projectDir, ref)) sources.push({ prefix: '', git: rootGit, repoRoot: rootTop });
     } catch (error) {
-      // No such commit yet (1): the root contributes nothing. Every other failure rethrows.
-      if (!(error instanceof ScopeUnreadable && error.exitCode === 1)) throw error;
+      if (error instanceof ScopeUnreadable && error.reason === 'broken-head') throw new ScopeUnreadable(`workspace-root-unreadable:${error.reason}`);
+      throw error;
     }
   }
   const rootCovers = seen.has(realDir(projectDir));
@@ -654,12 +704,10 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
     }
     if (seen.has(realDir(dir))) continue;
     seen.add(realDir(dir));
+    // An empty repo, or a ref only another repo has, holds nothing to scope.
     try {
-      git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+      if (!holdsRef(git, dir, ref)) continue;
     } catch (error) {
-      // No such commit in this repo (an empty repo, or a ref only another repo has): it holds nothing
-      // to scope. A timeout, a missing git or a call that did not finish still rethrows.
-      if (error instanceof ScopeUnreadable && error.exitCode === 1) continue;
       if (error instanceof ScopeUnreadable) throw new ScopeUnreadable(`sub-repo-unreadable:${name}:${error.reason}`, error.exitCode);
       throw error;
     }
@@ -925,8 +973,8 @@ const remergeSupportCache = new WeakMap<Git, boolean>();
 /**
  * Whether this git can report a merge's own changes (`--remerge-diff`, git >= 2.36). Detected from
  * `git --version`, never from error output: an unknown option exits 128 or 129 depending on where
- * it is parsed. An unparseable version reads as unsupported, the safe side. A timeout still
- * or a call that did not finish rethrows (unresolvable); any other probe failure reads as unsupported.
+ * it is parsed. An unparseable version reads as unsupported, the safe side. A probe that
+ * timed out or did not finish rethrows (unresolvable); any other probe failure reads as unsupported.
  */
 function supportsRemergeDiff(git: Git): boolean {
   const cached = remergeSupportCache.get(git);

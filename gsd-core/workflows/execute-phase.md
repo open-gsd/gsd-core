@@ -1178,7 +1178,7 @@ report), stop here.
 except under `TDD_MODE=true` (no MVP condition). There, on `GATE_RESULT.block == true`, refuse to mark
 the phase complete and present
 `Phase blocked: {N} TDD plan(s) violate the RED→GREEN gate sequence under TDD.` A non-zero exit or
-unreadable verdict stops too. Never pass either to `close_parent_artifacts`, the verifier or
+unreadable verdict stops too. In either case do not proceed to `close_parent_artifacts`, the verifier or
 `phase.complete`. Full
 contract: `gsd-core/references/execute-mvp-tdd.md` and the step's `code_review_gate`.
 
