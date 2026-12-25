@@ -2293,6 +2293,46 @@ describe('#7392: a blocked plan stays incomplete', () => {
     assert.strictEqual(result.exitCode, 0, result.stderr);
     assert.match(result.stdout, /plans_outstanding/);
     assert.match(result.stderr, /no completion record \(no SUMMARY\.md, or one with status: blocked\) \(01-02-PLAN\.md\)/);
+    assert.match(result.stderr, /status: superseded/);
+  });
+
+  // `state advance-plan` must not move STATE.md past a plan whose SUMMARY is blocked.
+  const position = (plan) => {
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    fs.writeFileSync(statePath, fs.readFileSync(statePath, 'utf8').replace('Plan: 1 of 3', `Plan: ${plan} of 3`));
+    return fs.readFileSync(statePath, 'utf8');
+  };
+
+  test('state advance-plan keeps the position on the plan that ended blocked', () => {
+    fixture(['complete', 'blocked', null]);
+    const before = position(2);
+    const result = runGsdToolsCaptured(['state', 'advance-plan'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    const data = JSON.parse(result.stdout);
+    assert.strictEqual(data.advanced, false);
+    assert.strictEqual(data.reason, 'plan_blocked');
+    assert.deepEqual(data.outstanding_plans, files('01-02'));
+    assert.match(result.stderr, /01-02-PLAN\.md.*status: superseded/);
+    assert.strictEqual(read('STATE.md'), before);
+  });
+
+  for (const [label, statuses, from, to] of [
+    ['the position plan has no SUMMARY', ['complete', null, null], 2, 3],
+    ['the position plan is halted', ['complete', 'halted', null], 2, 3],
+    ['another plan is the blocked one', ['complete', 'blocked', null], 1, 2],
+  ]) {
+    test(`state advance-plan still advances when ${label}`, () => {
+      fixture(statuses);
+      position(from);
+      assert.strictEqual(JSON.parse(query(['state', 'advance-plan'])).current_plan, to);
+    });
+  }
+
+  test('state advance-plan advances past a blocked plan retired with status: superseded', () => {
+    fixture(['complete', 'blocked', null]);
+    writePlan(path.dirname(phaseFile('x')), '01-02-PLAN.md', ['status: superseded']);
+    position(2);
+    assert.strictEqual(JSON.parse(query(['state', 'advance-plan'])).advanced, true);
   });
 
   test('verify phase-completeness reports a blocked plan as incomplete, as blocked and not as missing', () => {
@@ -2370,5 +2410,86 @@ describe('#7392: a blocked plan stays incomplete', () => {
     assert.match(roadmap, /\*\*Plans:\*\* 2\/2 plans complete/);
     assert.match(roadmap, /\| 1\. Demo \| 2\/2 \|/);
     assert.doesNotMatch(roadmap, /3\/2/);
+  });
+});
+
+// `completion` comes from the plan set `phase complete` gates on, loosely named plans included.
+describe('#7392: phase-plan-index completion', () => {
+  let tmpDir;
+  afterEach(() => { if (tmpDir) { cleanup(tmpDir); tmpDir = null; } });
+
+  const summary = (status) => `---\nstatus: ${status}\n---\n`;
+  const plan = '---\nwave: 1\n---\n';
+  const retired = '---\nstatus: superseded\n---\n';
+
+  function project(files) {
+    tmpDir = createTempProject('gsd-7392-completion-');
+    const planning = path.join(tmpDir, '.planning');
+    const phaseDir = path.join(planning, 'phases', '01-demo');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n## Phase Details\n\n### Phase 1: Demo\n**Goal**: demo\n');
+    for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(phaseDir, name), content);
+    fs.writeFileSync(path.join(phaseDir, '01-VERIFICATION.md'), summary('passed'));
+  }
+
+  const index = (phase = '1') => {
+    const result = runGsdTools(['phase-plan-index', phase, '--json'], tmpDir);
+    assert.ok(result.success, result.error);
+    return JSON.parse(result.output);
+  };
+
+  for (const [label, files, completion, open] of [
+    ['a bare PLAN.md without a SUMMARY', { 'PLAN.md': plan }, 'incomplete', ['PLAN.md']],
+    ['a bare PLAN.md with a blocked SUMMARY', { 'PLAN.md': plan, 'SUMMARY.md': summary('blocked') }, 'incomplete', ['PLAN.md']],
+    ['an older plan name with its SUMMARY', { '01-PLAN-01-base.md': plan, '01-01-SUMMARY.md': summary('complete') }, 'complete', []],
+    ['a finished plan beside an open older name', {
+      '01-01-PLAN.md': plan, '01-01-SUMMARY.md': summary('complete'), '01-PLAN-02.md': plan,
+    }, 'incomplete', ['01-PLAN-02.md']],
+    ['no plans', {}, 'no_plans', []],
+    ['only superseded plans', { '01-01-PLAN.md': retired, '01-02-PLAN.md': retired }, 'no_plans', []],
+    ['every plan complete', { '01-01-PLAN.md': plan, '01-01-SUMMARY.md': summary('complete') }, 'complete', []],
+    ['a halted plan', { '01-01-PLAN.md': plan, '01-01-SUMMARY.md': summary('halted') }, 'complete', []],
+    ['a superseded plan beside a complete one', {
+      '01-01-PLAN.md': plan, '01-01-SUMMARY.md': summary('complete'), '01-02-PLAN.md': retired,
+    }, 'complete', []],
+    ['one blocked plan', {
+      '01-01-PLAN.md': plan, '01-01-SUMMARY.md': summary('complete'),
+      '01-02-PLAN.md': plan, '01-02-SUMMARY.md': summary('blocked'),
+    }, 'incomplete', ['01-02-PLAN.md']],
+  ]) {
+    test(`${label}: ${completion}, and phase complete refuses for the plans exactly when incomplete`, () => {
+      project(files);
+      const data = index();
+      assert.strictEqual(data.completion, completion);
+      assert.deepEqual(data.open_plans, open);
+      const gate = runGsdTools(['--json-errors', 'phase', 'complete', '1'], tmpDir);
+      const refusedForPlans = !gate.success && JSON.parse(gate.error).reason === 'phase_plan_coverage_incomplete';
+      assert.strictEqual(refusedForPlans, completion === 'incomplete', gate.error);
+    });
+  }
+
+  test('an error payload has no completion', () => {
+    project({});
+    const data = index('9');
+    assert.ok(data.error);
+    assert.strictEqual(Object.hasOwn(data, 'completion'), false);
+  });
+
+  test('the ambiguous-phase error names the directories with printable characters', () => {
+    project({});
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-a\u202e'));
+    const data = index();
+    assert.match(data.error, /ambiguous/);
+    assert.ok(data.error.includes('01-a\\u202e'), data.error);
+    assert.ok(!data.error.includes('\u202e'), 'no raw bidi override');
+  });
+
+  test('printableName escapes C1, bidi and line-separator characters', () => {
+    const { printableName } = require('../gsd-core/bin/lib/plan-scan.cjs');
+    for (const code of ['0080', '009b', '009f', '200e', '200f', '2028', '2029', '202a', '202e', '2066', '2069']) {
+      assert.strictEqual(printableName(`a${String.fromCharCode(parseInt(code, 16))}b`), `a\\u${code}b`);
+    }
+    assert.strictEqual(printableName('a\u001b\u007fb'), 'a??b');
+    assert.strictEqual(printableName('01-02-PLAN.md'), '01-02-PLAN.md');
   });
 });

@@ -797,8 +797,8 @@ describe('#7392: resume-project lists the open plans by the CLI rule', () => {
   });
 });
 
-// ─── #7392: the completion gates in the workflows ask phase-plan-index, and anything but a positive answer is unknown ──
-describe('#7392: workflow completion-state blocks', () => {
+// ─── #7392: the workflows read phase-plan-index's `completion`, and anything else is unknown ──
+describe('#7392: workflow completion reads', () => {
   const { runHook, requireExited } = require('./helpers/process-seam.cjs');
   const { createTempDir, cleanup } = require('./helpers.cjs');
   const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -806,13 +806,13 @@ describe('#7392: workflow completion-state blocks', () => {
   const TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
   const REAL_GSD_RUN = 'gsd_run() { "$NODE_BIN" "$GSD_TOOLS" "$@"; }';
   const hasShell = (name) => runHook(name, [], { interpreter: 'which' }).exitCode === 0;
-  const stateLines = (file) => span(file, '# #7392: completion state', '# #7392: end completion state');
+  const READ = 'PHASE_STATE=$(gsd_run query phase-plan-index';
 
-  // Each shipped block, how its phase is set, and how its answer is read back.
-  const BLOCKS = [
-    { file: 'gsd-core/workflows/transition.md', run: (phase, lines) => [`current_phase=${phase}`, ...lines] },
-    { file: 'gsd-core/workflows/progress.md', run: (phase, lines) => [`CURRENT_PHASE=${phase}`, ...lines] },
-    { file: 'gsd-core/workflows/execute-plan.md', run: (phase, lines) => [`PHASE=${phase}`, ...lines] },
+  // Each shipped line, and the variable that names its phase.
+  const READERS = [
+    { file: 'gsd-core/workflows/transition.md', phaseVar: 'current_phase' },
+    { file: 'gsd-core/workflows/progress.md', phaseVar: 'CURRENT_PHASE' },
+    { file: 'gsd-core/workflows/execute-plan.md', phaseVar: 'PHASE' },
   ];
 
   // Phase 1 with one PLAN per entry; the value is the SUMMARY status, null for no SUMMARY.
@@ -838,37 +838,35 @@ describe('#7392: workflow completion-state blocks', () => {
         cwd: dir,
         env: isolatedEnv({ home: dir, override: { NODE_BIN: process.execPath, GSD_TOOLS: TOOLS, ...env } }),
       }),
-      '#7392 completion-state block',
+      '#7392 completion read',
     );
     assert.equal(r.exitCode, 0, r.stderr);
     return r.stdout.trim();
   }
 
-  for (const { file, run: script } of BLOCKS) {
+  for (const { file, phaseVar } of READERS) {
+    const script = (phase) => [`${phaseVar}=${phase}`, ...span(file, READ, READ), 'echo "$PHASE_STATE"'];
+
     for (const shell of ['bash', 'zsh']) {
-      test(`${file} (${shell}): blocked, all complete, halted, unknown phase, unknown workstream`, { skip: !hasShell(shell) }, (t) => {
-        const open = project(t, ['complete', 'blocked', null]);
+      test(`${file} (${shell}): every state, an unknown phase and an unknown workstream`, { skip: !hasShell(shell) }, (t) => {
         const done = project(t, ['complete', 'halted']);
-        const block = stateLines(file);
-        assert.equal(run(open, script(1, block), { shell }), 'incomplete: 01-02,01-03');
-        assert.equal(run(done, script(1, block), { shell }), 'complete');
-        assert.equal(run(done, script(9, block), { shell }), 'unknown: Phase not found');
-        assert.equal(run(done, script(1, block), { shell, env: { GSD_WS: '--ws nope' } }), 'unknown: Phase not found');
+        assert.equal(run(project(t, ['complete', 'blocked', null]), script(1), { shell }), 'incomplete');
+        assert.equal(run(done, script(1), { shell }), 'complete');
+        assert.equal(run(project(t, []), script(1), { shell }), 'no_plans');
+        assert.equal(run(done, script(9), { shell }), 'unknown');
+        assert.equal(run(done, script(1), { shell, env: { GSD_WS: '--ws nope' } }), 'unknown');
       });
     }
 
-    test(`${file}: reads the workstream's phase, and a failed call or a phase with no plan is unknown`, (t) => {
+    test(`${file}: reads the workstream's phase, and a failed call is unknown`, (t) => {
       const ws = project(t, ['complete', 'blocked'], ['.planning', 'workstreams', 'alpha']);
-      const block = stateLines(file);
-      assert.equal(run(ws, script(1, block), { env: { GSD_WS: '--ws alpha' } }), 'incomplete: 01-02');
-      const failed = run(ws, script(1, block), { gsdRun: 'gsd_run() { return 1; }' });
-      assert.equal(failed, 'unknown: no plans listed, or the call failed');
-      assert.equal(run(project(t, []), script(1, block)), 'unknown: no plans listed, or the call failed');
+      assert.equal(run(ws, script(1), { env: { GSD_WS: '--ws alpha' } }), 'incomplete');
+      assert.equal(run(ws, script(1), { gsdRun: 'gsd_run() { return 1; }' }), 'unknown');
     });
   }
 
-  test('next.md Route 0 takes a blocked phase as the one to resume, and stops on an unknown state', (t) => {
-    const block = stateLines('gsd-core/workflows/next.md');
+  test('next.md Route 0 resumes an incomplete phase, passes a finished or empty one and stops on unknown', (t) => {
+    const block = span('gsd-core/workflows/next.md', READ, 'esac');
     const scan = (phase) => [
       'INCOMPLETE_PHASE=""',
       `for PHASE_NUM in ${phase}; do`,
@@ -879,22 +877,24 @@ describe('#7392: workflow completion-state blocks', () => {
     assert.equal(run(project(t, ['complete', 'blocked']), scan(1)), 'INCOMPLETE_PHASE=1');
     const done = project(t, ['complete', 'complete']);
     assert.equal(run(done, scan(1)), 'INCOMPLETE_PHASE=');
-    assert.match(run(done, scan(9)), /STOP: phase 9 is unknown: Phase not found/);
-    assert.match(run(done, scan(1), { env: { GSD_WS: '--ws nope' } }), /STOP: phase 1 is unknown: Phase not found/);
+    assert.equal(run(project(t, []), scan(1)), 'INCOMPLETE_PHASE=');
+    assert.match(run(done, scan(9)), /STOP: phase 9/);
   });
 
-  test('completion-reconciliation: a blocked SUMMARY is no completion record', (t) => {
-    const block = stateLines('gsd-core/workflows/execute-phase/steps/completion-reconciliation.md');
-    const probe = (phase, plan) => [
-      ...block.map((line) => line.replaceAll('{phase_number}', String(phase)).replaceAll('{plan_id}', plan)),
-      'echo "$PLAN_STATE"',
-    ];
-    const dir = project(t, ['complete', 'blocked', 'halted']);
-    assert.equal(run(dir, probe(1, '01-01')), 'recorded');
-    assert.equal(run(dir, probe(1, '01-02')), 'open');
-    assert.equal(run(dir, probe(1, '01-03')), 'recorded');
-    assert.equal(run(dir, probe(9, '09-01')), 'unknown: Phase not found');
-    assert.equal(run(dir, probe(1, '01-01'), { env: { GSD_WS: '--ws nope' } }), 'unknown: Phase not found');
-    assert.equal(run(project(t, ['complete']), probe(1, '01-01')), 'recorded');
+  // A blocked SUMMARY left by an earlier run is not the result of the run in flight.
+  test('completion-reconciliation: only a SUMMARY written after DISPATCH_TS is new', (t) => {
+    const dir = createTempDir('gsd-7392-probe-');
+    t.after(() => cleanup(dir));
+    const file = path.join(dir, '1-01-SUMMARY.md');
+    const line = span('gsd-core/workflows/execute-phase/steps/completion-reconciliation.md', 'SUMMARY_IS_NEW=', 'SUMMARY_IS_NEW=')
+      .map((l) => l.replaceAll('{phase_dir}', dir).replaceAll('{plan_number}', '1').replaceAll('{plan_padded}', '01'));
+    const dispatch = Date.parse('2026-01-01T00:00:00Z') / 1000;
+    const isNew = () => run(dir, ['DISPATCH_TS=2026-01-01T00:00:00Z', ...line, 'echo "$SUMMARY_IS_NEW"']);
+    assert.equal(isNew(), 'false', 'no SUMMARY');
+    fs.writeFileSync(file, '---\nstatus: blocked\n---\n');
+    for (const [offset, expected] of [[-1, 'false'], [0, 'true'], [1, 'true']]) {
+      fs.utimesSync(file, dispatch + offset, dispatch + offset);
+      assert.equal(isNew(), expected, `mtime ${offset} s from dispatch`);
+    }
   });
 });

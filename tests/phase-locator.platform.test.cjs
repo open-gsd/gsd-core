@@ -446,4 +446,22 @@ describe('#7392: gate messages and control characters in file names', {
     assert.match(advance.stderr, /01-01-a\?b-PLAN\.md/);
     assert.ok(!advance.stderr.includes('\u001b'), advance.stderr);
   });
+
+  test('state advance-plan escapes the phase directory name', (t) => {
+    const tmpDir = createTempProject('gsd-7392-dirname-');
+    t.after(() => cleanup(tmpDir));
+    const planning = path.join(tmpDir, '.planning');
+    const phaseDir = path.join(planning, 'phases', '01-de\u009bmo');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n## Phase Details\n\n### Phase 1: Demo\n**Goal**: demo\n');
+    fs.writeFileSync(
+      path.join(planning, 'STATE.md'),
+      '---\nstatus: executing\n---\n\n# Project State\n\n## Current Position\n\nPhase: 1\nPlan: 1 of 1\nStatus: Executing\nLast activity: 2026-01-01\n',
+    );
+    fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '---\nwave: 1\n---\n');
+
+    const advance = runGsdToolsCaptured(['state', 'advance-plan'], tmpDir);
+    assert.ok(advance.stderr.includes('01-de\\u009bmo'), advance.stderr);
+    assert.ok(!advance.stderr.includes('\u009b'), 'no raw C1 control');
+  });
 });
