@@ -448,8 +448,7 @@ conflict as a `- [ ] REVISION_CONFLICT` checklist line and flips it to
 `- [x] REVISION_CONFLICT` when resolved. The reader counts only the first fixed slot at that
 position and stops at its explicit end delimiter. Reviewer output is rendered after the slot, so
 raw reviewer text containing either the heading or an exact conflict-shaped checklist line cannot
-forge blocking state. There is deliberately no fallback to the prior global line-shape scan: that
-shape never merged to `next`, and accepting both grammars would recreate the reviewer collision.
+forge blocking state.
 
 **Only `/gsd:plan-phase` mutates the contents of this slot.** The review agent preserves the
 existing `## Plan-Revision Conflicts` block byte-for-byte between its delimiters; every other
@@ -471,12 +470,12 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plan_count)
-[[ "$LIVE_PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "could not read phase ${PHASE}'s plan count" >&2; exit 1; }
+[[ "$LIVE_PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "could not read the plan count" >&2; exit 1; }
 gsd_run state planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}" --name "${phase_name}" --plans "${LIVE_PLAN_COUNT}"
 ```
 
-If this block exits non-zero, stop: report the error and tell the user to fix what it names and run
-`/gsd:plan-review-convergence {phase_number}` again. Print no banner and no `CONVERGENCE_STATUS` line.
+If this block fails, stop: report the error and ask the user to fix it and rerun. Print no banner
+or `CONVERGENCE_STATUS` line.
 
 Display:
 ```text
@@ -494,7 +493,7 @@ If `ON_ESCALATION` is `exit` (#4617), also end the response with the final line 
 unattended caller reads one status line for every outcome that reaches the end of the loop (a
 disabled gate, a missing or malformed CYCLE_SUMMARY, an unreadable REVIEWS.md, or a
 `PLANNING STOPPED` stop at step 4 or 5d ends earlier and emits none; a stopped
-execute-phase run there does too, and so does a plan count that could not be recorded above):
+execute-phase run there does too, as does a failed plan record):
 
 ```text
 CONVERGENCE_STATUS: converged cycles={cycle} current_high=0 current_actionable=0 open_conflicts=0
