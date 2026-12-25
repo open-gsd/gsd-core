@@ -41,6 +41,7 @@ const { publishStateContract } = stateContract;
 import phaseIdMod = require('./phase-id.cjs');
 const { isSentinelPhaseId, isSentinelPhaseDir, buildPhaseHeadingScanRegex, PHASE_HEADING_BASELINE } = phaseIdMod;
 import { escapeRegex } from './pattern.cjs';
+import type { ScalarNamedArgs } from './command-arg-projection.cjs';
 import {
   loadReleaseMapFile,
   renderReleaseMapMarkdown,
@@ -1416,33 +1417,27 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
   publishStateContract(ctx);
 }
 
-function cmdPhasesClear(ctx: ProjectContext, raw: boolean, args: string[]): void {
+/** `flags` is `phases clear`'s argv read through its spec (`phases.clear`). */
+function cmdPhasesClear(ctx: ProjectContext, raw: boolean, flags: ScalarNamedArgs): void {
   requireProjectContext(ctx, 'cmdPhasesClear');
   // #6879 (ADR-4908 §3): the uncommitted-changes guard asks the repository that holds `.planning/phases`, so
   // git runs in the project root with a root-relative pathspec (never a relative() across two roots).
   const cwd = ctx.projectRoot;
   const phasesDir = planningPaths(ctx).phases;
-  const confirm = Array.isArray(args) && args.includes('--confirm');
+  const confirm = flags['confirm'] === true;
   // --force skips only the uncommitted-changes guard (#1447); the directories,
   // uncommitted edits included, are still archived.
-  const force = Array.isArray(args) && args.includes('--force');
+  const force = flags['force'] === true;
   // #2288: explicit outgoing-version override for the archive destination.
   // new-milestone.md runs `state.milestone-switch` BEFORE `phases.clear --confirm`,
   // so a live read of STATE.md would already report the NEW milestone version by
   // the time we get here. Callers that know the outgoing version pass it explicitly;
   // absent an override, archivePhaseDirectories falls back to the live read.
-  const avIndex = Array.isArray(args) ? args.indexOf('--archive-version') : -1;
+  // A missing, flag-shaped or blank value is refused by the spec, so a truncated invocation never falls
+  // through to the live read and re-files the archive under the new milestone (#2288).
+  const rawArchiveVersion = flags['archive-version'] as string | null;
   let archiveVersionOverride: string | null = null;
-  if (avIndex !== -1) {
-    const rawArchiveVersion = args[avIndex + 1];
-    // Missing / flag-shaped value: fail loud instead of silently dropping the
-    // override. A truncated invocation (e.g. a broken template substitution
-    // leaving `--archive-version` with no value) must NOT fall through to the
-    // live read — that silently re-files the archive under the new milestone,
-    // the exact #2288 bug this flag exists to prevent.
-    if (typeof rawArchiveVersion !== 'string' || rawArchiveVersion.startsWith('--') || rawArchiveVersion.trim() === '') {
-      error('--archive-version requires a value (a milestone version token, e.g. v1.0)');
-    }
+  if (rawArchiveVersion !== null) {
     const trimmed = rawArchiveVersion.trim();
     // #2288 security: reject path separators / `..` so a crafted value cannot
     // relocate phase history outside `.planning/milestones/` (phase dirs are
