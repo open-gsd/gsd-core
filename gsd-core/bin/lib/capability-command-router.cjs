@@ -19,10 +19,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const io = require('./io.cjs');
-const { output, error, ERROR_REASON } = io;
+const { output, error, ERROR_REASON, printableArg } = io;
 const { ExitError } = require('./cli-exit.cjs');
 const capabilityState = require('./capability-state.cjs');
 const capabilityWriter = require('./capability-writer.cjs');
+const { readVerbArgs } = require('./cli-surface.cjs');
 
 async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
   // capability state [--config-dir <path>]
@@ -35,30 +36,9 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
   // --- Capability management CLI helpers (ADR-1244 D5/D6; install/update/remove/list/disable/enable).
   //     Pure arg parsing + scope/config/host-version resolution. The lifecycle modules themselves are
   //     lazy-required inside each mutating branch so the common state/set paths never load them. ---
-  const capFlagValue = (name) => {
-    const i = args.indexOf(name);
-    if (i === -1) return undefined;
-    const v = args[i + 1];
-    if (!v || v.startsWith('--')) {
-      error(`Missing value for ${name}`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
-    }
-    return v;
-  };
-  const capHasFlag = (name) => args.includes(name);
-  const capRepeatedFlag = (name) => {
-    const out = [];
-    for (let i = 0; i < args.length; i++) {
-      if (args[i] === name) {
-        const v = args[i + 1];
-        if (!v || v.startsWith('--')) {
-          error(`Missing value for ${name}`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
-        }
-        out.push(v);
-        i++; // skip the consumed value
-      }
-    }
-    return out;
-  };
+  // The flags of the dispatched subcommand, as the registry declares them (#6090). Each branch reads
+  // them before anything else, so a flag or word it does not take is refused before any effect.
+  const capFlags = (verb) => readVerbArgs(args, verb, error).flags;
   // Resolve a --scope value to the lifecycle runtimeDir — the scope ROOT that holds
   // .gsd/capabilities/<id> and the .gsd-capabilities.json ledger, matching capability-loader's
   // read paths exactly (global → $GSD_HOME||home; project → the resolved project root). For the
@@ -69,7 +49,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
   const capResolveScope = (scope) => {
     const s = scope || 'global';
     if (s !== 'global' && s !== 'project') {
-      error(`Invalid --scope "${s}": expected global or project`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error(`Invalid --scope "${printableArg(s)}": expected global or project`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     if (s === 'project') return { scope: 'project', runtimeDir: cwd };
     const os = require('node:os');
@@ -158,55 +138,24 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     } catch { /* best-effort crash recovery — never block the op on a reconcile failure */ }
   };
   if (capSubcommand === 'state') {
-    const configDirIdx = args.indexOf('--config-dir');
-    let configDir = null;
-    if (configDirIdx !== -1) {
-      const configDirVal = args[configDirIdx + 1];
-      // Validate that --config-dir has a following non-flag value.
-      if (!configDirVal || configDirVal.startsWith('--')) {
-        error('Missing value for --config-dir', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
-      }
-      configDir = configDirVal;
-    }
+    const flags = capFlags('capability.state');
+    const configDir = flags['config-dir'];
     const resolvedConfigDir = configDir ? path.resolve(configDir) : null;
     // --runtime <r> (#2003): explicit runtime override so the config-dir
-    // resolution bypasses the persisted-runtime fallback. Dual-form like
-    // --config-dir (--runtime X / --runtime=X).
-    let stateRuntime = undefined;
-    const stateRuntimeEqArg = args.find(arg => arg.startsWith('--runtime='));
-    const stateRuntimeIdx = args.indexOf('--runtime');
-    if (stateRuntimeEqArg) {
-      const value = stateRuntimeEqArg.slice('--runtime='.length).trim();
-      if (!value) error('Missing value for --runtime', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
-      stateRuntime = value;
-    } else if (stateRuntimeIdx !== -1) {
-      const value = args[stateRuntimeIdx + 1];
-      if (!value || value.startsWith('--')) {
-        error('Missing value for --runtime', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
-      }
-      stateRuntime = value;
-    }
+    // resolution bypasses the persisted-runtime fallback. `--runtime X` or `--runtime=X`.
+    const stateRuntime = flags.runtime ?? undefined;
     capabilityState.cmdCapabilityState(ctx, resolvedConfigDir, raw, { runtime: stateRuntime });
   } else if (capSubcommand === 'set') {
     // capability set <id> [--on|--off|--enable|--disable] [--gate <key>=<bool>]... [--config-dir <dir>] [--runtime <r>] [--scope <s>]
-    const capId = args[2];
-    if (!capId || capId.startsWith('--')) {
+    const { flags, words } = readVerbArgs(args, 'capability.set', error);
+    const capId = words[0];
+    if (!capId) {
       error('Missing capability id for: capability set <id>', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
-    // Parse --config-dir
-    const setConfigDirIdx = args.indexOf('--config-dir');
-    let setConfigDir = null;
-    if (setConfigDirIdx !== -1) {
-      const setConfigDirVal = args[setConfigDirIdx + 1];
-      if (!setConfigDirVal || setConfigDirVal.startsWith('--')) {
-        error('Missing value for --config-dir', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
-      }
-      setConfigDir = setConfigDirVal;
-    }
-    const resolvedSetConfigDir = setConfigDir ? path.resolve(setConfigDir) : null;
-    // Parse --on/--enable and --off/--disable (mutually exclusive)
-    const hasOn = args.includes('--on') || args.includes('--enable');
-    const hasOff = args.includes('--off') || args.includes('--disable');
+    const resolvedSetConfigDir = flags['config-dir'] ? path.resolve(flags['config-dir']) : null;
+    // --on/--enable and --off/--disable are mutually exclusive
+    const hasOn = flags.on || flags.enable;
+    const hasOff = flags.off || flags.disable;
     if (hasOn && hasOff) {
       error('Conflicting flags: --on/--enable and --off/--disable cannot both be present', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
@@ -218,44 +167,23 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     }
     // Parse --gate <key>=<bool> (repeatable)
     const setGates = {};
-    for (let gi = 0; gi < args.length; gi++) {
-      if (args[gi] === '--gate') {
-        const gateVal = args[gi + 1];
-        if (!gateVal || gateVal.startsWith('--')) {
-          error('Missing value for --gate (expected <key>=<true|false>)', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
-        }
-        const eqIdx = gateVal.indexOf('=');
-        if (eqIdx === -1) {
-          error(`Malformed --gate value "${gateVal}": expected <key>=<true|false>`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
-        }
-        const gateKey = gateVal.slice(0, eqIdx);
-        const gateBoolStr = gateVal.slice(eqIdx + 1);
-        if (gateBoolStr !== 'true' && gateBoolStr !== 'false') {
-          error(`Malformed --gate value "${gateVal}": bool must be true or false`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
-        }
-        setGates[gateKey] = gateBoolStr === 'true';
-        gi++; // skip consumed value
+    for (const gateVal of flags.gate) {
+      if (!gateVal) {
+        error('Missing value for --gate (expected <key>=<true|false>)', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       }
-    }
-    // Parse --runtime and --scope (validate that values are present and not flags)
-    const runtimeIdx = args.indexOf('--runtime');
-    let setRuntime;
-    if (runtimeIdx !== -1) {
-      const runtimeVal = args[runtimeIdx + 1];
-      if (!runtimeVal || runtimeVal.startsWith('--')) {
-        error('Missing value for --runtime', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      const eqIdx = gateVal.indexOf('=');
+      if (eqIdx === -1) {
+        error(`Malformed --gate value "${printableArg(gateVal)}": expected <key>=<true|false>`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       }
-      setRuntime = runtimeVal;
-    }
-    const scopeIdx = args.indexOf('--scope');
-    let setScope;
-    if (scopeIdx !== -1) {
-      const scopeVal = args[scopeIdx + 1];
-      if (!scopeVal || scopeVal.startsWith('--')) {
-        error('Missing value for --scope', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      const gateKey = gateVal.slice(0, eqIdx);
+      const gateBoolStr = gateVal.slice(eqIdx + 1);
+      if (gateBoolStr !== 'true' && gateBoolStr !== 'false') {
+        error(`Malformed --gate value "${printableArg(gateVal)}": bool must be true or false`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       }
-      setScope = scopeVal;
+      setGates[gateKey] = gateBoolStr === 'true';
     }
+    const setRuntime = flags.runtime ?? undefined;
+    const setScope = flags.scope ?? undefined;
     capabilityWriter.cmdCapabilitySet(
       ctx,
       resolvedSetConfigDir,
@@ -265,18 +193,19 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     );
   } else if (capSubcommand === 'install') {
     // capability install <spec> [--integrity sha512-…] [--scope global|project] [--yes] [--shared-file <rel>]…
-    const spec = args[2];
-    if (!spec || spec.startsWith('--')) {
+    const { flags, words } = readVerbArgs(args, 'capability.install', error);
+    const spec = words[0];
+    if (!spec) {
       error('Missing <spec> for: capability install <spec>', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
-    const { scope, runtimeDir } = capResolveScope(capFlagValue('--scope'));
+    const { scope, runtimeDir } = capResolveScope(flags.scope);
     const lifecycle = require('./capability-lifecycle.cjs');
     const trust = require('./capability-trust.cjs');
     // Finding 5(b): bound the --shared-file COUNT EARLY — before reconcile, source resolution,
     // staging, or any shared-config write — so an over-cap install fails fast with a clear count
     // error and leaves NO staging dir / _pending behind. The lifecycle re-checks (defense in
     // depth); this CLI-side guard short-circuits before even the pre-op reconcile runs.
-    const installSharedFiles = capRepeatedFlag('--shared-file');
+    const installSharedFiles = flags['shared-file'];
     const ledgerModInstall = require('./capability-ledger.cjs');
     if (installSharedFiles.length > ledgerModInstall.MAX_SHARED_FILES) {
       error(
@@ -289,8 +218,8 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     const res = await lifecycle.installCapability(spec, {
       runtimeDir,
       hostVersion: capHostVersion(),
-      consentGranted: capHasFlag('--yes'),
-      integrity: capFlagValue('--integrity'),
+      consentGranted: flags.yes,
+      integrity: flags.integrity ?? undefined,
       sharedFiles: installSharedFiles,
       strictKnownRegistries: capReadStrict(),
       // #1459: bind a user consent record for a CONSENTED project install (under the user-owned
@@ -331,15 +260,18 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     }
   } else if (capSubcommand === 'update') {
     // capability update [<id> | --all] [--scope global|project] [--yes] [--shared-file <rel>]…
-    const all = capHasFlag('--all');
-    const id = args[2] && !args[2].startsWith('--') ? args[2] : undefined;
+    // The id is the word the registry parse finds, wherever it stands: beside --all it is refused.
+    const { flags, words } = readVerbArgs(args, 'capability.update', error);
+    const all = flags.all;
+    const id = words[0];
     if (!all && !id) {
       error('capability update requires <id> or --all', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
-    if (all && id) {
+    // An empty word (`"$UNSET"`) beside --all is a word all the same.
+    if (all && words.length > 0) {
       error('capability update: pass either <id> or --all, not both', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
-    const { scope, runtimeDir } = capResolveScope(capFlagValue('--scope'));
+    const { scope, runtimeDir } = capResolveScope(flags.scope);
     const lifecycle = require('./capability-lifecycle.cjs');
     const ledgerMod = require('./capability-ledger.cjs');
     const trust = require('./capability-trust.cjs');
@@ -347,7 +279,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     // the pre-op reconcile (install has this early guard; update did not — it ran reconcile, then
     // re-parsed --shared-file per entry inside upgradeOne). An over-cap update now fails fast with
     // a clear count error and leaves no reconcile side-effects, mirroring the install dispatch.
-    const updateSharedFiles = capRepeatedFlag('--shared-file');
+    const updateSharedFiles = flags['shared-file'];
     if (updateSharedFiles.length > ledgerMod.MAX_SHARED_FILES) {
       error(
         `capability update blocked: too many --shared-file entries: ${updateSharedFiles.length} ` +
@@ -375,7 +307,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       const r = await lifecycle.upgradeCapability(entry.source, {
         runtimeDir,
         hostVersion: capHostVersion(),
-        consentGranted: capHasFlag('--yes'),
+        consentGranted: flags.yes,
         sharedFiles: updateSharedFiles, // finding 4: parsed once, count-checked before reconcile
         strictKnownRegistries: capReadStrict(),
         expectedId: capId,
@@ -424,7 +356,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       if (r.status === 'upgraded') {
         output({ status: 'upgraded', id: r.id, fromVersion: r.fromVersion, toVersion: r.toVersion, scope, disclosure: r.disclosure }, raw);
       } else if (r.status === 'not_installed') {
-        error(`capability "${id}" is not installed in ${scope} scope; use: capability install`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+        error(`capability "${printableArg(id)}" is not installed in ${scope} scope; use: capability install`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       } else if (r.status === 'aborted') {
         // 'aborted' always means "needs consent" (see install) — handle it independently of the
         // requiresConsent flag so it never falls through to the generic blocked arm.
@@ -441,11 +373,12 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     }
   } else if (capSubcommand === 'remove') {
     // capability remove <id> [--purge-data] [--scope global|project]
-    const id = args[2];
-    if (!id || id.startsWith('--')) {
+    const { flags, words } = readVerbArgs(args, 'capability.remove', error);
+    const id = words[0];
+    if (!id) {
       error('Missing <id> for: capability remove <id>', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
-    const { scope, runtimeDir } = capResolveScope(capFlagValue('--scope'));
+    const { scope, runtimeDir } = capResolveScope(flags.scope);
     const lifecycle = require('./capability-lifecycle.cjs');
     const ledgerMod = require('./capability-ledger.cjs');
     capRunReconcile(runtimeDir, lifecycle, scope); // UX-2: surface reconcile warnings on stderr
@@ -468,7 +401,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     }
     const res = lifecycle.removeCapability(id, {
       runtimeDir,
-      removeData: capHasFlag('--purge-data'),
+      removeData: flags['purge-data'],
       // #1459: a project-scope removal revokes the user consent record so a later repo-dropped
       // bundle of the same id cannot silently re-activate against a stale consent.
       scope,
@@ -492,7 +425,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         consentRevokeWarning: res.consentRevokeWarning || undefined,
       }, raw);
     } else if (res.status === 'not_installed') {
-      error(`capability "${id}" is not installed in ${scope} scope`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error(`capability "${printableArg(id)}" is not installed in ${scope} scope`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     } else {
       error(`capability remove blocked: ${(res.blockReasons || ['unknown reason']).join('; ')}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
     }
@@ -500,15 +433,16 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     // capability list [--json] [--scope global|project] — emits a JSON array of capability descriptors.
     // When --scope is given, only that scope's overlay ledger is read (finding 8: honor --scope so a
     // corrupt unrelated ledger in another scope does not block a scoped list).
+    const flags = capFlags('capability.list');
     const loader = require('./capability-loader.cjs');
     const ledgerMod = require('./capability-ledger.cjs');
     const semver = require('./semver-compare.cjs');
     const host = capHostVersion();
     const rows = [];
-    const listScopeArg = capFlagValue('--scope');
+    const listScopeArg = flags.scope;
     // Validate --scope if provided.
     if (listScopeArg && listScopeArg !== 'global' && listScopeArg !== 'project') {
-      error(`Invalid --scope "${listScopeArg}": must be "global" or "project"`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error(`Invalid --scope "${printableArg(listScopeArg)}": must be "global" or "project"`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     // First-party capabilities are always included (they have no scope concept).
     const base = loader.loadRegistry();
@@ -621,19 +555,20 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         });
       }
     }
-    output(rows, raw || capHasFlag('--json'));
+    output(rows, raw || flags.json);
   } else if (capSubcommand === 'disable' || capSubcommand === 'enable') {
     // capability disable|enable <id> — toggles activation state (same mechanism as: capability set <id> --off|--on).
-    const id = args[2];
-    if (!id || id.startsWith('--')) {
+    const { flags, words } = readVerbArgs(args, `capability.${capSubcommand}`, error);
+    const id = words[0];
+    if (!id) {
       error(`Missing <id> for: capability ${capSubcommand} <id>`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
-    const dCfg = capFlagValue('--config-dir');
+    const dCfg = flags['config-dir'];
     capabilityWriter.cmdCapabilitySet(
       ctx,
       dCfg ? path.resolve(dCfg) : null,
       id,
-      { enabled: capSubcommand === 'enable', runtime: capFlagValue('--runtime'), scope: capFlagValue('--scope') },
+      { enabled: capSubcommand === 'enable', runtime: flags.runtime ?? undefined, scope: flags.scope ?? undefined },
       raw,
     );
   } else if (capSubcommand === 'outdated') {
@@ -641,10 +576,11 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     // For each installed overlay in the chosen scope(s), LIGHT-PEEK its recorded source for the
     // latest available version and report whether a newer one exists. This never re-clones/re-packs;
     // a failing/unsupported peek DEGRADES that row to status 'unknown' (the verb never crashes).
+    const flags = capFlags('capability.outdated');
     const lifecycle = require('./capability-lifecycle.cjs');
-    const outdatedScopeArg = capFlagValue('--scope');
+    const outdatedScopeArg = flags.scope;
     if (outdatedScopeArg && outdatedScopeArg !== 'global' && outdatedScopeArg !== 'project') {
-      error(`Invalid --scope "${outdatedScopeArg}": must be "global" or "project"`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error(`Invalid --scope "${printableArg(outdatedScopeArg)}": must be "global" or "project"`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     // Honor --scope (read only that scope's ledger); default sweeps both, mirroring `list`.
     const outdatedScopes = outdatedScopeArg ? [outdatedScopeArg] : ['global', 'project'];
@@ -655,7 +591,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       const scRecords = lifecycle.outdatedCapabilities({ runtimeDir });
       for (const r of scRecords) records.push({ ...r, scope: sc });
     }
-    const asJson = raw || capHasFlag('--json');
+    const asJson = raw || flags.json;
     if (asJson) {
       output(records, false); // machine output: the records array (JSON).
     } else {
@@ -678,9 +614,10 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     const trustSub = args[2];
     if (trustSub === 'list') {
       // --scope is accepted for symmetry; only 'project' records exist today.
-      const listScope = capFlagValue('--scope');
+      const flags = capFlags('capability.trust.list');
+      const listScope = flags.scope;
       if (listScope && listScope !== 'project') {
-        error(`Invalid --scope "${listScope}" for trust list: only "project" consent records exist`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+        error(`Invalid --scope "${printableArg(listScope)}" for trust list: only "project" consent records exist`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       }
       const store = consentMod.readConsentStore(capConsentHome());
       const rows = Object.keys(store.records).map((k) => {
@@ -695,14 +632,16 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
           consentedAt: r.consentedAt,
         };
       });
-      output(rows, raw || capHasFlag('--json'));
+      output(rows, raw || flags.json);
     } else if (trustSub === 'revoke') {
-      const id = args[3];
-      if (!id || id.startsWith('--')) {
+      // From 3: the words start after `capability trust revoke`.
+      const { flags, words } = readVerbArgs(args, 'capability.trust.revoke', error, 3);
+      const id = words[0];
+      if (!id) {
         error('Missing <id> for: capability trust revoke <id>', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       }
       // --project pins the project root whose consent is revoked; defaults to realpath(cwd).
-      const projFlag = capFlagValue('--project');
+      const projFlag = flags.project;
       let projectRoot;
       try { projectRoot = projFlag ? fs.realpathSync(path.resolve(projFlag)) : capProjectRoot(); }
       catch { projectRoot = projFlag ? path.resolve(projFlag) : cwd; }
@@ -722,13 +661,13 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       output({ status: 'revoked', id, projectRoot, scope: 'project' }, raw);
     } else {
       error(
-        `Unknown capability trust subcommand: ${trustSub}. Available: list, revoke`,
+        `Unknown capability trust subcommand: ${printableArg(String(trustSub))}. Available: list, revoke`,
         ERROR_REASON ? ERROR_REASON.SDK_UNKNOWN_COMMAND : undefined,
       );
     }
   } else {
     error(
-      `Unknown capability subcommand: ${capSubcommand}. Available: install, update, remove, list, outdated, trust, disable, enable, state, set`,
+      `Unknown capability subcommand: ${printableArg(String(capSubcommand))}. Available: install, update, remove, list, outdated, trust, disable, enable, state, set`,
       ERROR_REASON ? ERROR_REASON.SDK_UNKNOWN_COMMAND : undefined,
     );
   }

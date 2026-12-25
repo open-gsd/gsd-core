@@ -155,6 +155,7 @@ const NEAR_MISS_FLAG = /^--(plan|gap|unexec)/i;
 
 const PLANS_NEEDS_LIST = `${PLANS_FLAG} needs a comma-separated list of plan ids`;
 
+/* eslint-disable local/named-args-spec-from-registry -- #6090: these are the `/gsd-review` arguments, another command line, not gsd-tools flags */
 export function parseReviewScopeArgs(tokens: readonly string[]): ParseReviewScopeResult {
   let plans: string[] | null = null;
   let gaps = false;
@@ -214,6 +215,7 @@ export function parseReviewScopeArgs(tokens: readonly string[]): ParseReviewScop
   if (plans !== null && (gaps || unexecuted)) return usage(`${PLANS_FLAG} cannot be combined with ${GAPS_FLAG} or ${UNEXECUTED_FLAG}`);
   return { ok: true, request: plansTrailing.length === 0 ? { plans, gaps, unexecuted } : { plans, gaps, unexecuted, plansTrailing } };
 }
+/* eslint-enable local/named-args-spec-from-registry */
 
 /** Why a plan id cannot be written into a review prompt, or null when it is safe. */
 function planIdProblem(id: string): string | null {
