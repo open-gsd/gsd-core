@@ -28,7 +28,7 @@ const index = JSON.parse(require("fs").readFileSync(0, "utf8"));
 if (index.error !== undefined || !Array.isArray(index.plans) || index.plans.length === 0) process.exit(1);
 for (const p of index.plans) {
   if (p.has_summary === true) continue;
-  console.log(JSON.stringify({ id: p.id, wave: p.wave, ready: p.ready, halted: p.halted, blocked_by: p.blocked_by, unresolved_dependencies: p.unresolved_dependencies, gap_closure: p.gap_closure }));
+  console.log(JSON.stringify({ id: p.id, wave: p.wave, ready: p.ready, blocked_by: p.blocked_by, unresolved_dependencies: p.unresolved_dependencies, gap_closure: p.gap_closure }));
 }
 console.log("END OF INCOMPLETE PLANS");
 ' || { printf '%s\n' "$PLAN_INDEX" >&2; echo "FATAL: the phase-plan-index answer is not a plan index; stop." >&2; exit 1; }
@@ -53,16 +53,20 @@ Which of them count for this run:
 - with `--wave N`, only one whose `wave` is N;
 - with both flags, only one that meets both; with neither, every one.
 
-**No plan that counts is left:** if other plans are incomplete, first name their ids in one line. Then
-go on to `aggregate_results` and verification as usual (with `--wave`, `partial-wave.md` decides about the rest
-of the phase, as in any run).
+**No plan that counts is left:** if other plans are incomplete, first name their ids in one line. Then:
+
+- with `--wave N`, when an incomplete plan is left (with `--gaps-only`, a gap plan), this file ends the run:
+  read `execute-phase/steps/partial-wave.md` for its wording only and print
+  the `## Wave {WAVE_FILTER} Complete` report of `handle_partial_wave_execution`, next commands included, but
+  do not run that file's index read (it has no `--ws`). Do not verify, leave the phase open, and exit.
+- otherwise, go on to `aggregate_results` and verification as usual. Do not read `partial-wave.md`: the list
+  above already answers it.
 
 **Plans that count are left:** this file ends the run, with `--wave` too, and `partial-wave.md` is not read for
 it. Print the report below instead of the `aggregate_results` one. Keep the words `Execution Stopped` in
 English whatever `response_language` is. Name each of these plans with the first reason that fits:
 
 - failed (if it has a SUMMARY, say that a later run skips it while that file exists);
-- halted at a designed stop (`halted`);
 - blocked by halted `{blocked_by}`;
 - skipped by the user;
 - stopped by the user before or during it (an aborted cross-AI delegation included);

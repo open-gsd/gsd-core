@@ -734,6 +734,7 @@
       "help/modes/topic.md"
     ],
     "workflow_steps": [
+      "autonomous/steps/audit-routing.md",
       "autonomous/steps/converge-banner.md",
       "autonomous/steps/converge-dispatch-bg.md",
       "autonomous/steps/converge-dispatch-inline.md",
