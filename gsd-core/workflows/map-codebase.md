@@ -195,7 +195,7 @@ IMPORTANT: Set all date stamps (`**Analysis Date:**`, footer `*... analysis: ...
 
 Scope: ${PATH_SCOPE_HINT:-(full repo)} — when --paths is supplied, restrict exploration to those prefixes only.
 
-Explore thoroughly. Write documents directly using templates. Return confirmation only.
+Explore thoroughly. Write documents directly using templates. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only.
 ${AGENT_SKILLS_MAPPER}"
 )
 ```
@@ -221,7 +221,7 @@ IMPORTANT: Set all date stamps (`**Analysis Date:**`, footer `*... analysis: ...
 
 Scope: ${PATH_SCOPE_HINT:-(full repo)} — when --paths is supplied, restrict exploration to those prefixes only.
 
-Explore thoroughly. Write documents directly using templates. Return confirmation only.
+Explore thoroughly. Write documents directly using templates. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only.
 ${AGENT_SKILLS_MAPPER}"
 )
 ```
@@ -247,7 +247,7 @@ IMPORTANT: Set all date stamps (`**Analysis Date:**`, footer `*... analysis: ...
 
 Scope: ${PATH_SCOPE_HINT:-(full repo)} — when --paths is supplied, restrict exploration to those prefixes only.
 
-Explore thoroughly. Write documents directly using templates. Return confirmation only.
+Explore thoroughly. Write documents directly using templates. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only.
 ${AGENT_SKILLS_MAPPER}"
 )
 ```
@@ -272,7 +272,7 @@ IMPORTANT: Set all date stamps (`**Analysis Date:**`, footer `*... analysis: ...
 
 Scope: ${PATH_SCOPE_HINT:-(full repo)} — when --paths is supplied, restrict exploration to those prefixes only.
 
-Explore thoroughly. Write document directly using template. Return confirmation only.
+Explore thoroughly. Write document directly using template. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only.
 ${AGENT_SKILLS_MAPPER}"
 )
 ```

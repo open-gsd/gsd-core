@@ -156,7 +156,7 @@ Where we are right now:
 - Last activity — what happened most recently
 - Progress bar — visual indicator of overall completion
 
-Progress calculation: (completed plans) / (total plans across all phases) × 100%
+Progress calculation: each phase counts equally, an open phase by its share of finished plans, at most 99% until every phase is complete.
 
 ### Performance Metrics
 Track velocity to understand execution patterns:

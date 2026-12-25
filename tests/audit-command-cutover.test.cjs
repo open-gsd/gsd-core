@@ -2607,6 +2607,311 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
       assert.equal(after.acknowledged.uat_gaps, 1);
     });
   });
+
+  // The scanners trim `status:` before they compare it with the marker, so the
+  // writer has to record the same value.
+  describe('#7357: acknowledging an item with a padded status', () => {
+    const { extractFrontmatter: parseFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
+    let tmpDir;
+
+    beforeEach(() => { tmpDir = createTempProject('gsd-7357-padded-'); });
+    afterEach(() => { cleanup(tmpDir); });
+
+    function writePlanning(rel, lines) {
+      const filePath = path.join(tmpDir, '.planning', ...rel);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, [...lines, ''].join('\n'));
+      return filePath;
+    }
+
+    // A status is written inside double quotes, so its padding survives the parse.
+    const report = (status) => writePlanning(['phases', '01-alpha', '01-VERIFICATION.md'],
+      ['---', `status: "${status}"`, '---', '# Verification']);
+    const seed = (statusLines) => writePlanning(['seeds', 'SEED-idea.md'],
+      ['---', ...statusLines, '---', '# An idea']);
+
+    const REPORT_ARGS = ['--category', 'verification_gaps', '--phase', '01', '--file', '01-VERIFICATION.md'];
+    const SEED_ARGS = ['--category', 'seeds', '--seed-id', 'SEED-idea'];
+
+    function acknowledge(args) {
+      return readJson(ack(tmpDir, [...args, '--milestone', 'v1.0', '--at', '2026-08-15']));
+    }
+
+    function assertCounts(category, open, acknowledged, message) {
+      const out = audit(tmpDir);
+      assert.equal(out.counts[category], open, `open ${category}: ${message}`);
+      assert.equal(out.acknowledged[category], acknowledged, `acknowledged ${category}: ${message}`);
+    }
+
+    function markerStatus(filePath) {
+      return parseFrontmatter(fs.readFileSync(filePath, 'utf-8'), filePath).audit_acknowledged.status;
+    }
+
+    function assertRoundTrip({ category, args, filePath, expected }) {
+      assertCounts(category, 1, 0, 'before acknowledge');
+      assert.equal(acknowledge(args).status, expected, 'printed status');
+      assert.equal(markerStatus(filePath), expected, 'stored status');
+      assertCounts(category, 0, 1, 'after acknowledge');
+    }
+
+    for (const [label, written, expected] of [
+      ['a trailing space', 'gaps_found ', 'gaps_found'],
+      ['a leading space', ' human_needed', 'human_needed'],
+      ['tabs on both sides', '\tgaps_found\t', 'gaps_found'],
+    ]) {
+      test(`#7357: a verification report status with ${label} is acknowledged and stored without it`, () => {
+        const filePath = report(written);
+        assertRoundTrip({ category: 'verification_gaps', args: REPORT_ARGS, filePath, expected });
+      });
+    }
+
+    for (const [label, written, expected] of [
+      ['a trailing space', 'dormant ', 'dormant'],
+      ['spaces on both sides and capitals', ' Triggered ', 'triggered'],
+    ]) {
+      test(`#7357: a seed status with ${label} is acknowledged and stored without it`, () => {
+        const filePath = seed([`status: "${written}"`]);
+        assertRoundTrip({ category: 'seeds', args: SEED_ARGS, filePath, expected });
+      });
+    }
+
+    test('#7357: a seed with a bare `status:` line is acknowledged as dormant', () => {
+      const filePath = seed(['status:']);
+      assertRoundTrip({ category: 'seeds', args: SEED_ARGS, filePath, expected: 'dormant' });
+    });
+
+    test('#7357 control: a seed with no status line is acknowledged as dormant', () => {
+      const filePath = seed(['title: An idea']);
+      assertRoundTrip({ category: 'seeds', args: SEED_ARGS, filePath, expected: 'dormant' });
+    });
+
+    test('#7357: an acknowledged padded verification report reopens when its status changes', () => {
+      report('gaps_found ');
+      acknowledge(REPORT_ARGS);
+      assertCounts('verification_gaps', 0, 1, 'before the edit');
+
+      const filePath = path.join(tmpDir, '.planning', 'phases', '01-alpha', '01-VERIFICATION.md');
+      fs.writeFileSync(filePath, fs.readFileSync(filePath, 'utf-8').replace('"gaps_found "', '"human_needed "'));
+
+      assertCounts('verification_gaps', 1, 0, 'after the status changed');
+    });
+
+    test('#7357: an acknowledged padded seed reopens when its status changes', () => {
+      const filePath = seed(['status: "dormant "']);
+      acknowledge(SEED_ARGS);
+      assertCounts('seeds', 0, 1, 'before the edit');
+
+      fs.writeFileSync(filePath, fs.readFileSync(filePath, 'utf-8').replace('"dormant "', '"active "'));
+
+      assertCounts('seeds', 1, 0, 'after the status changed');
+    });
+
+    for (const [category, args, write, status] of [
+      ['verification_gaps', REPORT_ARGS, (s) => report(s), 'gaps_found'],
+      ['seeds', SEED_ARGS, (s) => seed([`status: "${s}"`]), 'dormant'],
+    ]) {
+      test(`#7357: ${category} stays acknowledged when only the status padding changes`, () => {
+        const filePath = write(`${status} `);
+        acknowledge(args);
+        assertCounts(category, 0, 1, 'before the edit');
+
+        for (const repadded of [`  ${status}`, status]) {
+          fs.writeFileSync(filePath, fs.readFileSync(filePath, 'utf-8')
+            .replace(/^status: ".*"$/m, `status: "${repadded}"`));
+          assertCounts(category, 0, 1, `status written as ${JSON.stringify(repadded)}`);
+        }
+      });
+
+      test(`#7357: ${category} with a padded marker from an older version stays open until acknowledged again`, () => {
+        const filePath = writePlanning(
+          category === 'seeds' ? ['seeds', 'SEED-idea.md'] : ['phases', '01-alpha', '01-VERIFICATION.md'],
+          ['---', `status: "${status} "`, 'audit_acknowledged:', '  milestone: v1.0', '  at: "2026-08-15"',
+            `  status: "${status} "`, '---', '# Old marker'],
+        );
+        assertCounts(category, 1, 0, 'the old marker does not match');
+
+        acknowledge(args);
+
+        assert.equal(markerStatus(filePath), status, 'stored status');
+        assertCounts(category, 0, 1, 'after the second acknowledge');
+      });
+    }
+
+    for (const [category, args, rel, body] of [
+      ['uat_gaps', ['--category', 'uat_gaps', '--phase', '01', '--file', '01-UAT.md'],
+        ['phases', '01-alpha', '01-UAT.md'], ['# UAT', '', '## Gaps', '', '- truth: "something broke"', '  status: open']],
+      ['debug_sessions', ['--category', 'debug_sessions', '--slug', 'investigate'],
+        ['debug', 'investigate.md'], ['## Current Focus', 'digging']],
+      ['quick_tasks', ['--category', 'quick_tasks', '--dir', '20260810-fixthing'],
+        ['quick', '20260810-fixthing', '20260810-fixthing-SUMMARY.md'], ['body']],
+    ]) {
+      test(`#7357 control: ${category} with a padded status is still acknowledged`, () => {
+        writePlanning(rel, ['---', 'status: "gaps_found "', '---', ...body]);
+        assertCounts(category, 1, 0, 'before acknowledge');
+        acknowledge(args);
+        assertCounts(category, 0, 1, 'after acknowledge');
+      });
+    }
+
+    // One item per category that keys its marker on `status:`. `word` is a
+    // status the scan lists; a thread with no status needs the body heading.
+    const UAT_GAPS = ['# UAT', '', '## Gaps', '', '- truth: "something broke"', '  status: open'];
+    const CATEGORIES = {
+      debug_sessions: {
+        word: 'open', body: ['## Current Focus', 'digging'], id: (item) => item.slug,
+        rel: (name) => ['debug', `${name}.md`],
+        args: (name) => ['--category', 'debug_sessions', '--slug', name],
+      },
+      quick_tasks: {
+        word: 'needs_review', body: ['body'], id: (item) => item.slug,
+        rel: (name) => ['quick', name, `${name}-SUMMARY.md`],
+        args: (name) => ['--category', 'quick_tasks', '--dir', name],
+      },
+      threads: {
+        word: 'open', body: ['# Thread: idea', '', '## Status: OPEN'], id: (item) => item.slug,
+        rel: (name) => ['threads', `${name}.md`],
+        args: (name) => ['--category', 'threads', '--slug', name],
+      },
+      seeds: {
+        word: 'dormant', body: ['# An idea'], id: (item) => item.seed_id,
+        rel: (name) => ['seeds', `SEED-${name}.md`],
+        args: (name) => ['--category', 'seeds', '--seed-id', `SEED-${name}`],
+        itemName: (name) => `SEED-${name}`,
+      },
+      uat_gaps: {
+        word: 'gaps_found', body: UAT_GAPS, id: (item) => item.file,
+        rel: (name) => ['phases', `${name}-phase`, `${name}-UAT.md`],
+        args: (name) => ['--category', 'uat_gaps', '--phase', name, '--file', `${name}-UAT.md`],
+        itemName: (name) => `${name}-UAT.md`,
+      },
+      verification_gaps: {
+        word: 'gaps_found', body: ['# Verification'], id: (item) => item.file,
+        rel: (name) => ['phases', `${name}-phase`, `${name}-VERIFICATION.md`],
+        args: (name) => ['--category', 'verification_gaps', '--phase', name, '--file', `${name}-VERIFICATION.md`],
+        itemName: (name) => `${name}-VERIFICATION.md`,
+      },
+    };
+
+    function writeItem(spec, name, statusLines) {
+      return writePlanning(spec.rel(name), ['---', ...statusLines, '---', ...spec.body]);
+    }
+
+    function openIds(category) {
+      return audit(tmpDir).items[category].map(CATEGORIES[category].id).sort();
+    }
+
+    // A report outside the closed set makes the scan itself refuse, so
+    // verification reports have their own tests below.
+    for (const category of ['debug_sessions', 'quick_tasks', 'threads', 'seeds', 'uat_gaps']) {
+      test(`#7357: ${category} with a bare \`status:\` line is listed, and acknowledged, beside another open item`, () => {
+        const spec = CATEGORIES[category];
+        const itemName = spec.itemName || ((name) => name);
+        writeItem(spec, '01', ['status:']);
+        writeItem(spec, '02', [`status: ${spec.word}`]);
+        assert.deepEqual(openIds(category), [itemName('01'), itemName('02')], 'both are listed');
+
+        acknowledge(spec.args('01'));
+
+        assert.deepEqual(openIds(category), [itemName('02')], 'only the other item is still open');
+        assert.equal(audit(tmpDir).acknowledged[category], 1);
+      });
+    }
+
+    for (const [label, statusLine] of [
+      ['a bare `status:` line', 'status:'],
+      ['a status in capitals', 'status: GAPS_FOUND'],
+      ['a status outside the closed set', 'status: done'],
+    ]) {
+      test(`#7357: acknowledging a verification report with ${label} is refused and writes nothing`, () => {
+        const spec = CATEGORIES.verification_gaps;
+        const filePath = writeItem(spec, '01', [statusLine]);
+        const before = fs.readFileSync(filePath);
+
+        const result = ack(tmpDir, [...spec.args('01'), '--milestone', 'v1.0', '--json-errors']);
+
+        assert.equal(result.success, false, `acknowledge must fail. stdout: ${result.output}`);
+        assert.equal(JSON.parse(result.error).reason, 'verification_status_invalid');
+        assert.ok(fs.readFileSync(filePath).equals(before), 'the file is unchanged');
+      });
+    }
+
+    test('#7357 control: a verification report with no status line is acknowledged as unknown', () => {
+      const spec = CATEGORIES.verification_gaps;
+      writeItem(spec, '01', ['title: A report']);
+      assert.equal(acknowledge(spec.args('01')).status, 'unknown');
+    });
+
+    const FORMS = {
+      'a plain string': (word) => [`status: ${word}`],
+      'a padded string': (word) => [`status: " ${word} "`],
+      'capitals': (word) => [`status: ${word.toUpperCase()}`],
+      'an empty string': () => ['status: ""'],
+      'a bare line': () => ['status:'],
+      'no line': () => ['title: An item'],
+      'a list': (word) => [`status: [${word}]`],
+    };
+
+    // Parity between writer and scanner: whenever acknowledge succeeds, the
+    // next scan compares the value it stored, so the item is not open.
+    for (const [category, spec] of Object.entries(CATEGORIES)) {
+      for (const [form, statusLines] of Object.entries(FORMS)) {
+        test(`#7357 parity: ${category} with ${form} never stays open once acknowledged`, () => {
+          writeItem(spec, '01', statusLines(spec.word));
+          const refused = category === 'verification_gaps' && ['capitals', 'a bare line', 'a list'].includes(form);
+          // A report with no status is not a gap, so the scan does not list it.
+          const listed = !(category === 'verification_gaps' && (form === 'an empty string' || form === 'no line'));
+          if (!refused) assertCounts(category, listed ? 1 : 0, 0, 'before acknowledge');
+
+          const result = ack(tmpDir, [...spec.args('01'), '--milestone', 'v1.0', '--at', '2026-08-15']);
+
+          assert.equal(result.success, !refused, `stdout: ${result.output}\nstderr: ${result.error}`);
+          if (!refused) assertCounts(category, 0, listed ? 1 : 0, 'after acknowledge');
+        });
+      }
+    }
+
+    test('#7357: a UAT file with a bare `result:` line is listed beside another open item', () => {
+      writeItem(CATEGORIES.uat_gaps, '01', ['result:']);
+      writeItem(CATEGORIES.uat_gaps, '02', ['status: gaps_found']);
+      assert.deepEqual(openIds('uat_gaps'), ['01-UAT.md', '02-UAT.md']);
+    });
+
+    // A status that is there but cannot be read reads as `unknown`, not as absent.
+    test('#7357: a thread with a list status and no body heading is listed beside another open item', () => {
+      writePlanning(['threads', '01.md'], ['---', 'status: [open]', '---', '# Thread: idea']);
+      writeItem(CATEGORIES.threads, '02', ['status: open']);
+      assert.deepEqual(openIds('threads'), ['01', '02']);
+    });
+
+    test('#7357: a thread with the literal text `status: unknown` is not listed as open', () => {
+      writeItem(CATEGORIES.threads, '01', ['status: unknown']);
+      writeItem(CATEGORIES.threads, '02', ['status: open']);
+      assert.deepEqual(openIds('threads'), ['02']);
+    });
+
+    test('#7357: a UAT file with a list status and `result: all_pass` is listed beside another open item', () => {
+      writeItem(CATEGORIES.uat_gaps, '01', ['status: [gaps_found]', 'result: all_pass']);
+      writeItem(CATEGORIES.uat_gaps, '02', ['status: gaps_found']);
+      assert.deepEqual(openIds('uat_gaps'), ['01-UAT.md', '02-UAT.md']);
+    });
+
+    for (const [label, statusLine] of [['a bare `status:` line', 'status:'], ['a list status', 'status: [testing]']]) {
+      test(`#7357: audit-uat reads a UAT file with ${label}, before and after it is acknowledged`, () => {
+        const scenario = (name, line) => writePlanning(['phases', `${name}-phase`, `${name}-UAT.md`],
+          ['---', line, '---', '## Tests', '', '### 1. Boot', 'expected: it boots', 'result: pending']);
+        const auditUat = () => readJson(runGsdTools(['query', 'audit-uat'], tmpDir));
+        const listed = () => auditUat().results.map((entry) => entry.file).sort();
+        scenario('01', statusLine);
+        scenario('02', 'status: testing');
+        assert.deepEqual(listed(), ['01-UAT.md', '02-UAT.md']);
+
+        acknowledge(CATEGORIES.uat_gaps.args('01'));
+
+        assert.deepEqual(listed(), ['02-UAT.md']);
+        assert.equal(auditUat().acknowledged_files, 1);
+      });
+    }
+  });
 }
 
 

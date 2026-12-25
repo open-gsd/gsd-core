@@ -67,7 +67,7 @@ boolean `true` is false. The phase is in scope when its own `{phase_num}-UI-SPEC
 the phase directory, or when `deep_verify_all_phases` is true. A `UI-SPEC.md` without the phase
 number prefix cannot be tied to this phase and does not count. Otherwise write
 `nothing_to_report` / `not_ui_phase` to `DEEP-VERIFY.md`, write the empty checkpoint artifact,
-and finish.
+both as `<output-contract>` says, and finish.
 
 </scope>
 
@@ -77,7 +77,8 @@ and finish.
 A second concurrent instance fails with `The browser is already running for <dir>. Use --isolated
 to run multiple browser instances.` On that error, or any equivalent lock error: record
 `could_not_look` / `profile_locked`, name `--isolated` as a flag on the operator's **own**
-MCP-server registration, and stop. Do not retry, poll for the lock, or wait.
+MCP-server registration, and stop using the browser; then write both artifacts as
+`<output-contract>` says. Do not retry, poll for the lock, or wait.
 
 </browser-profile-lock>
 
@@ -89,7 +90,8 @@ MCP-server registration, and stop. Do not retry, poll for the lock, or wait.
    criteria skip: removal paths, invalid-input fallbacks, keyboard use, empty states, scope
    isolation.
 2. **Never invent a behavior** the sources do not support. If they support none, report
-   `nothing_to_report` / `no_behaviors` and write the empty checkpoint artifact. That is a
+   `nothing_to_report` / `no_behaviors` and write the empty checkpoint artifact, writing both
+   artifacts as `<output-contract>` says. That is a
    correct, complete result: inferring
    plausible behaviors from prose produces confident noise.
 3. **Classify** each behavior `machine` (structurally observable: element presence, text,
@@ -107,7 +109,7 @@ MCP-server registration, and stop. Do not retry, poll for the lock, or wait.
 
 <output-contract>
 
-Write `{phase_dir}/{phase_num}-DEEP-VERIFY.md`:
+Write `{phase_dir}/{phase_num}-DEEP-VERIFY.md`. If DEEP-VERIFY.md exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 
 ```
 ---
@@ -127,7 +129,7 @@ Body: one line per behavior with its source, verdict and observation. When `outc
 the enumerated list in your final message so the user can walk it by hand.
 
 Always write `{phase_dir}/DEEP-VERIFY-CHECKPOINTS.md`, on every run, replacing any file an
-earlier run left. The name carries no phase-number prefix: verify-work looks the artifact up by
+earlier run left. If DEEP-VERIFY-CHECKPOINTS.md exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. The name carries no phase-number prefix: verify-work looks the artifact up by
 the bare name the capability declares, and you cannot delete a stale file, only overwrite it. It
 holds every `judgment`, every `failed` and every `could_not_look` behavior, and never a `passed`
 one. When nothing needs a human, write the single line `No checkpoints.` and no entries;
