@@ -29562,6 +29562,113 @@ describe('#7459 row 9: the line a field is written to', () => {
   }
 });
 
+// `**Field**:` is a line the writer takes and the sync does not read: the field
+// command sets the fed keys itself where no other line answers for them.
+describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const bodyOf = (content) => content.slice(content.indexOf('\n---\n', 4) + 5);
+  const withoutPhaseLine = (line) => !line.startsWith('Phase:');
+  // [field, value before, value given, lines the fixture drops, another line for the key, keys set]
+  const FIELDS = [
+    ['Status', 'Ready to execute', 'Paused', (l) => !l.startsWith('Status:'), 'Status: Old', { status: 'paused' }],
+    ['Current Phase', '1', '2', withoutPhaseLine, 'Phase: 1 of 2 (One)', { current_phase: '2' }],
+    ['Current Plan', '1', '2', () => true, 'Current Plan: 9', { current_plan: '2' }],
+    // The sync keeps the stored name while the `Phase:` line stands, and the stored total over the ROADMAP's.
+    ['Current Phase Name', 'One', 'Uno', withoutPhaseLine, 'Current Phase Name: Old', {}],
+    ['Last Activity', '2026-01-01 — did a thing', '2026-02-02 — new', (l) => !l.startsWith('Last activity:'),
+      'Last activity: 2025-01-01 — old', { last_activity: '2026-02-02', last_activity_desc: 'new' }],
+    ['Total Phases', '2', '3', () => true, 'Total Phases: 9', {}],
+  ];
+  const place = (body, ...lines) => {
+    const at = body.indexOf('## Current Position') + 2;
+    return [...body.slice(0, at), ...lines, ...body.slice(at)];
+  };
+
+  for (const [field, before, value, keep, other, keys] of FIELDS) {
+    const line = `**${field}**: ${before}`;
+    const base = BODY7459.filter(keep);
+    const written = [
+      ['a: a line the sync reads', place(base, `**${field}:** ${before}`), `**${field}:**`],
+      ['b: no other line', place(base, line), `**${field}**:`],
+      ['c: another line under another heading', [...place(base, line), '', '## Archive', '', other], `**${field}**:`],
+    ];
+    const refused = [
+      ['d: another line in Current Position', place(base, line, other)],
+      ['d: the written line outside Current Position', [...place(base, other), '', '## Decisions', '', line]],
+    ];
+    for (const args of [['update', field, value], ['patch', `--${field}`, value]]) {
+      for (const [name, body, label] of written) {
+        test(`#7459 row 9d, ${name}: ${args[0]} of \`${field}\` -> the line and its keys, exit 0`, (t) => {
+          const state = settled7459(body);
+          const { after } = run7459(t, args, { state });
+          assert.strictEqual(bodyOf(after), bodyOf(state).replace(`${label} ${before}\n`, () => `${label} ${value}\n`));
+          assert.deepStrictEqual({ ...fmOf7459(after) }, { ...fmOf7459(state), ...keys });
+        });
+      }
+      for (const [name, body] of refused) {
+        test(`#7459 row 9d, ${name}: ${args[0]} of \`${field}\` -> exit 1, nothing written`, (t) => {
+          const state = settled7459(body);
+          const project = project7459(t, { state });
+          const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+          assert.strictEqual(exitCode, 1, stderr);
+          assert.ok(stderr.includes(`did not land: "${field}"`), stderr);
+          assert.strictEqual(project.read(), state);
+        });
+      }
+    }
+  }
+
+  const ARCHIVE = ['## Archive', '', '**Current Phase**: 9', '**Current Plan**: 7', '**Total Plans in Phase**: 8', ''];
+  const body = [...BODY7459, '', '## Decisions', '', 'None yet.', ''];
+  for (const command of [['state', 'sync'], ['state', 'json'], ['state', 'validate'], ['state', 'advance-plan'],
+    ['state', 'add-decision', '--phase', '1', '--summary', 'x']]) {
+    test(`#7459 row 9d: \`**Field**:\` lines in an archive change nothing for \`${command[1]}\``, (t) => {
+      const run = (extra) => {
+        const project = project7459(t, { state: settled7459([...body, ...extra]) });
+        const result = cli7459(project, command);
+        // A write trims the blank lines at the end, so the archive is cut with the one above it.
+        const after = project.read().replace(/\n\n## Archive\n[\s\S]*$/, '\n').replace(/\n+$/, '\n');
+        return { exitCode: result.exitCode, json: result.json, after };
+      };
+      assert.deepStrictEqual(run(ARCHIVE), run([]));
+    });
+  }
+
+  test('#7459 row 9d: a field command is refused, or the written line and its keys agree', (t) => {
+    const read = {
+      Status: (v) => ({ status: v.toLowerCase() }),
+      'Current Phase': (v) => ({ current_phase: v }),
+      'Current Plan': (v) => ({ current_plan: v }),
+      'Last Activity': (v) => ({ last_activity: v.slice(0, 10), last_activity_desc: v.slice(13) }),
+    };
+    const old = { Status: 'Executing', 'Current Phase': '1', 'Current Plan': '1', 'Last Activity': '2026-01-01 — did a thing' };
+    const next = { Status: 'Paused', 'Current Phase': '2', 'Current Plan': '2', 'Last Activity': '2026-02-02 — new' };
+    const labels = { outer: (f) => `**${f}**:`, inner: (f) => `**${f}:**`, plain: (f) => `${f}:` };
+    const spellings = fc.subarray(Object.keys(labels));
+    fc.assert(fc.property(
+      fc.constantFrom(...Object.keys(read)), spellings, spellings, fc.constantFrom('update', 'patch'),
+      (field, position, archive, command) => {
+        fc.pre(position.length > 0);
+        const rest = BODY7459.filter((l) => !/^(?:Phase|Status|Last activity):/.test(l));
+        const at = (s) => `${labels[s](field)} ${old[field]}`;
+        const state = settled7459([...place(rest, ...position.map(at)), '', '## Archive', '', ...archive.map(at)]);
+        const project = project7459(t, { state });
+        const args = command === 'update' ? ['update', field, next[field]] : ['patch', `--${field}`, next[field]];
+        const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+        const after = project.read();
+        if (exitCode !== 0) {
+          assert.strictEqual(after, state, stderr);
+          return;
+        }
+        assert.ok(after.includes(` ${next[field]}\n`), after);
+        const fm = fmOf7459(after);
+        assert.deepStrictEqual(Object.fromEntries(Object.keys(read[field](next[field])).map((k) => [k, String(fm[k])])),
+          read[field](next[field]), after);
+      },
+    ), { numRuns: 60 });
+  });
+});
+
 describe('#7459 row 11: `Progress` with phases measured', () => {
   const stale = () => settled7459(BODY7459.map((l) => (l.startsWith('Progress:') ? 'Progress: [░░░░░░░░░░] 0%' : l)));
   const assertNames17 = (reason) => {
@@ -30015,23 +30122,14 @@ describe('#7459 row 22: `Progress` is judged by the measured percent', () => {
   const bar = (label, percent) => settled7459(BODY7459.map((l) => (l.startsWith('Progress:') ? `${label} [██░░░░░░░░] 17%` : l)))
     .replace('  percent: 17', `  percent: ${percent}`);
 
-  // The colon outside the bold is a line form like any other: the file and the
-  // output are those of `Progress:`, with the label kept.
-  for (const [counted, options] of [['counted', {}], ['with nothing measured', { plans: 0 }]]) {
-    for (const value of ['50%', '']) {
-      for (const args of [['update', 'Progress', value], ['patch', '--Progress', value]]) {
-        test(`#7459 row 9d: \`${args[0]}\` of \`${value}\` onto \`**Progress**:\` ${counted} -> recounted and drawn like \`Progress:\``, (t) => {
-          const plain = run7459(t, args, { ...options, state: bar('Progress:', 17) });
-          const bold = run7459(t, args, { ...options, state: bar('**Progress**:', 17) });
-          assert.strictEqual(bold.after, plain.after.replace(/^Progress:/m, '**Progress**:'));
-          assert.deepStrictEqual(bold.json, plain.json);
-          assert.strictEqual(
-            Number(/^\*\*Progress\*\*: \[[█░]{10}\] (\d+)%$/m.exec(bold.after)[1]),
-            Number(fmOf7459(bold.after).progress.percent),
-          );
-        });
-      }
-    }
+  for (const args of [['update', 'Progress', '50%'], ['patch', '--Progress', '50%']]) {
+    test(`#7459 row 9d: \`${args[0]}\` of a line with the colon outside the bold -> exit 1, nothing written`, (t) => {
+      const project = project7459(t, { state: bar('**Progress**:', 17) });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Progress"/);
+      assert.strictEqual(project.read(), bar('**Progress**:', 17));
+    });
   }
 
   test('#7459 row 9d: `**Progress**:` beside a `Progress:` line -> exit 1, nothing written', (t) => {
@@ -30055,23 +30153,15 @@ describe('#7459 row 22: `Progress` is judged by the measured percent', () => {
     assert.match(json.reason, /is recounted from the phases and shows 33%, not the value given/);
   });
 
-  test('#7459 row 9d: the reader takes `**Field**:` only where no form it read before is present', () => {
-    const { stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
-    for (const [body, read] of [
-      ['**Status**: a', 'a'],
-      ['  **status**: a — b', 'a — b'],
-      ['**Status**: a\n**Status:** b', 'b'],
-      ['**Status**: a\nStatus: b', 'b'],
-      ['**Status**: a\n| Status | b |', 'b'],
-      ['**Status**:', null],
-      ['- **Status**: done', null],
-      ['text **Status**: x', null],
-      ['```\n**Status**: fenced\n```', null],
-      ['---\n**Status**: x\n---\n\nbody', null],
-    ]) {
-      assert.strictEqual(stateExtractField(body, 'Status'), read, JSON.stringify(body));
-    }
-  });
+  for (const args of [['update', 'Progress', ''], ['patch', '--Progress', '']]) {
+    test(`#7459 row 9d: \`${args[0]}\` of an empty value onto a line with the colon outside the bold -> exit 1, nothing written`, (t) => {
+      const project = project7459(t, { state: bar('**Progress**:', 17) });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Progress"/);
+      assert.strictEqual(project.read(), bar('**Progress**:', 17));
+    });
+  }
 
   // Each state, and the value each value name stands for.
   const states = {

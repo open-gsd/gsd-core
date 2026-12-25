@@ -1071,28 +1071,117 @@ function isProgressField(field: string): boolean {
 }
 
 /**
- * What a line of `field` is judged in: `## Current Position` where the line the
- * writer takes stands there, so a line of that name under another heading (an
- * archive) is no second spelling of it; else the whole body. A session field
- * has its own scope.
+ * Whether the reader reads the line the writer takes for `field`, whatever that
+ * line holds: it does not read a colon outside the bold.
  */
-function stateJudgedBody(body: string, field: string): string {
-  const position = stateTransitionMod.isSessionScopedBodyField(field)
-    ? null : stateTransitionMod.sliceCurrentPositionSection(body);
-  if (position === null) return body;
+function stateReadsLineForm(body: string, field: string): boolean {
   const probed = stateReplaceField(maskFences(body).masked, field, '0%');
-  return probed !== null && stateTransitionMod.sliceCurrentPositionSection(probed) !== stateTransitionMod.sliceCurrentPositionSection(maskFences(body).masked)
-    ? position : body;
+  return probed === null || stateExtractField(maskClosedFences(probed), field) === '0%';
 }
 
+type StateSyncReadings = ReturnType<typeof readSyncBodyFields>;
+type StateLineKey = readonly [string, ReadonlyArray<(read: StateSyncReadings, ctx: ProjectContext) => string | null | undefined>];
+
+const statePhaseProse = (read: StateSyncReadings, ctx: ProjectContext): ReturnType<typeof parseProsePhaseField> =>
+  parseProsePhaseField(read.phaseLine, resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx));
+const STATE_PHASE_KEY: StateLineKey = ['current_phase', [(read) => read.currentPhase, (read, ctx) => statePhaseProse(read, ctx).phase]];
+const STATE_PHASE_NAME_KEY: StateLineKey = ['current_phase_name', [(read) => read.currentPhaseName, (read, ctx) => statePhaseProse(read, ctx).name]];
+const STATE_DESC_KEY: StateLineKey = ['last_activity_desc', [
+  (read) => read.lastActivityDesc, (read) => parseProseLastActivityField(read.lastActivity).description,
+]];
+
+/** #7459: the frontmatter keys each field's line feeds, and every reading of the sync that gives the key a value. */
+const STATE_LINE_KEYS: ReadonlyMap<string, ReadonlyArray<StateLineKey>> = new Map<string, ReadonlyArray<StateLineKey>>([
+  ['current phase', [STATE_PHASE_KEY]],
+  ['current phase name', [STATE_PHASE_NAME_KEY]],
+  ['phase', [STATE_PHASE_KEY, STATE_PHASE_NAME_KEY]],
+  ['current plan', [['current_plan', [(read) => read.currentPlan]]]],
+  ['total phases', [['progress.total_phases', [(read) => read.totalPhases]]]],
+  ['status', [['status', [(read) => read.status]]]],
+  ['last activity', [['last_activity', [(read) => read.lastActivity]], STATE_DESC_KEY]],
+  ['last activity description', [STATE_DESC_KEY]],
+  ['stopped at', [['stopped_at', [(read) => read.stoppedAt]]]],
+  ['paused at', [['paused_at', [(read) => read.pausedAt]], ['status', [(read) => read.pausedAt]]]],
+]);
+
+/** The line of `body` that a field command writes for `field`, or null. */
+function stateCommandLine(body: string, field: string): number | null {
+  const session = stateTransitionMod.isSessionScopedBodyField(field) ? matchSessionSpan(body) : null;
+  const text = `\n${maskFencedLines(session?.body ?? body)}`;
+  const at = stateReplaceField(text, field, STATE_OWNER_MARK)?.indexOf(STATE_OWNER_MARK) ?? -1;
+  return at < 0 ? null : body.slice(0, (session?.bodyStart ?? 0) + at - 1).split('\n').length - 1;
+}
+
+/** `body` with each line outside `## Current Position` blanked, headings and the lines in `keep` aside. */
+function statePositionOnly(body: string, keep: ReadonlySet<number>): string {
+  const section = stateTransitionMod.sliceCurrentPositionSection(body);
+  if (section === null) return body;
+  const first = body.slice(0, body.indexOf(section)).split('\n').length - 1;
+  const last = first + section.split('\n').length - 1;
+  return body.split('\n')
+    .map((line, i) => ((i >= first && i <= last) || keep.has(i) || /^ {0,3}#{1,6}[ \t]/.test(line) ? line : ''))
+    .join('\n');
+}
+
+type StateUnreadLines = {
+  /** Fields whose line the sync does not read while another line gives their key a value: refused. */
+  readonly shadowed: string[];
+  /** Fields whose keys the command sets itself, with those keys. */
+  readonly set: ReadonlyMap<string, ReadonlyArray<string>>;
+  /** The bodies the sync derives those keys from: the written lines readable, the other sources blank. */
+  readonly preBody: string;
+  readonly postBody: string;
+};
+
 /**
- * Whether the reader and the writer take the same line for `field`. They do not
- * where `**Field**:` stands beside a form the reader reads first.
+ * #7459: what a field command does about a written line the sync does not read
+ * (`**Field**:`). The key is its to set where no other line gives it a value, or
+ * only one under another heading than the written line in `## Current Position`.
+ * `Progress` is recounted and has its own rule.
  */
-function stateReaderTakesWriterLine(body: string, field: string): boolean {
-  const judged = stateJudgedBody(body, field);
-  const probed = stateReplaceField(maskFences(judged).masked, field, '0%');
-  return probed === null || stateExtractField(maskClosedFences(probed), field) === '0%';
+function stateUnreadLines(
+  preBody: string,
+  body: string,
+  fields: ReadonlyArray<string>,
+  ctx: ProjectContext,
+): StateUnreadLines {
+  const shadowed: string[] = [];
+  const set = new Map<string, ReadonlyArray<string>>();
+  const written = new Set<number>();
+  let positionOnly = false;
+  let readable = body;
+  for (const field of fields) {
+    const keys = STATE_LINE_KEYS.get(field.toLowerCase());
+    const at = keys === undefined ? null : stateCommandLine(body, field);
+    if (keys === undefined || at === null) continue;
+    const lines = body.split('\n');
+    const without = lines.map((line, i) => (i === at ? '' : line)).join('\n');
+    if (readableEditedBoldLabel(without, body) === body) continue;
+    const marked = lines.map((line, i) => (i === at
+      ? stateReplaceField(`\n${line}`, field, STATE_OWNER_MARK)?.slice(1) ?? line : line)).join('\n');
+    if (Object.values(readSyncBodyFields(marked)).some((value) => value?.includes(STATE_OWNER_MARK))) continue;
+    const gives = (text: string): boolean => {
+      const read = readSyncBodyFields(text);
+      return keys.some(([, sources]) => sources.some((source) => Boolean(source(read, ctx))));
+    };
+    if (gives(without)) {
+      const position = stateTransitionMod.sliceCurrentPositionSection(without);
+      if (position === null || position === stateTransitionMod.sliceCurrentPositionSection(body) || gives(position)) {
+        shadowed.push(field);
+        continue;
+      }
+      positionOnly = true;
+    }
+    written.add(at);
+    set.set(field, keys.map(([key]) => key));
+    readable = readableEditedBoldLabel(readable.split('\n').map((line, i) => (i === at ? '' : line)).join('\n'), readable);
+  }
+  return {
+    shadowed,
+    set,
+    preBody: positionOnly ? statePositionOnly(preBody, new Set()) : preBody,
+    postBody: positionOnly ? statePositionOnly(readable, written) : readable,
+  };
 }
 
 /**
@@ -1139,7 +1228,9 @@ function splitRestored(
   if (before === undefined || derivedFm === undefined) return { preserved: [], alsoUpdated: changed };
   const persistedContent = platformReadSync(statePath) || '';
   const after = extractFrontmatter(persistedContent, statePath) as Record<string, unknown>;
-  const visibleBody = readableBoldLabels(maskFencedLines(stripFrontmatter(persistedContent)));
+  const persistedBody = stripFrontmatter(persistedContent);
+  const visibleBody = maskFencedLines(persistedBody);
+  const sessionBody = sessionFieldScope(persistedBody);
   const keys = Object.entries(derivedFm).flatMap(([key, value]) => (
     key === 'progress' && typeof value === 'object' && value !== null
       ? Object.keys(value).map((leaf) => `progress.${leaf}`)
@@ -1151,10 +1242,10 @@ function splitRestored(
     return stored !== STATE_FIELD_ABSENT && persisted !== STATE_FIELD_ABSENT
       && !stateFieldValuesDiffer(stored, persisted)
       && stateFieldValuesDiffer(resolveFrontmatterPath(derivedFm, key), persisted);
-    // #7459: the body label where the file has that line, else the key itself.
+    // #7459: the body label where the readers of the key take that line, else the key itself.
   }).map((key) => {
     const label = bodyLabelFor(key);
-    return stateExtractField(visibleBody, label) !== null ? label : key;
+    return stateExtractField(STATE_SESSION_FRONTMATTER_KEYS.has(key) ? sessionBody : visibleBody, label) !== null ? label : key;
   });
   // #7455: a progress counter the write removed (a withheld percent) is not an update.
   const removed = (name: string): boolean => name.startsWith('progress.') && resolveFrontmatterPath(after, name) === STATE_FIELD_ABSENT;
@@ -6186,16 +6277,16 @@ function readAssertedTarget(
   }
   const writerLine = (): string | null => stateWriterLineValue(body, a.field, sessionScope);
   // The field reader takes no empty value, so one is read from the line the writer takes.
-  if (a.value !== undefined && a.value.trim() === '') {
+  if (a.line === 'writer' || (a.value !== undefined && a.value.trim() === '' && (!isProgressField(a.field) || stateReadsLineForm(body, a.field)))) {
     const line = writerLine();
     if (line !== null) return line;
   }
-  const read = isSectionAssertion(a)
-    ? readStateTarget(fm, body, a.field, new Set([a.field]), sessionScope)
-    : readStateTarget(fm, sessionScope ? stateJudgedBody(body, a.field) : body, a.field, NO_SECTION_TARGETS, sessionScope);
-  // #7459: the reader reads no empty line. Where no frontmatter key is derived
-  // from the field, the writer's own line decides.
-  return read === null && sessionScope && frontmatterKeyForBodyField(a.field) === null ? writerLine() : read;
+  const read = readStateTarget(fm, body, a.field, isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS, sessionScope);
+  // #7459: the writer takes line forms the reader does not (`**Plan**:`). Where no
+  // frontmatter key is derived from the field, the writer's own line decides.
+  // `Progress` feeds the progress block, so its line must be one the reader reads.
+  return read === null && sessionScope && frontmatterKeyForBodyField(a.field) === null && !isProgressField(a.field)
+    ? writerLine() : read;
 }
 
 /** `stateTargetChanged` for one assertion, by the same reading of its target. */
@@ -6811,10 +6902,10 @@ function resolveExpectedAssertions(
     const value = written.get(a.field.toLowerCase());
     if (value !== undefined) {
       if (data['wroteFrontmatter'] !== true) {
-        // A named `Progress` may be recounted over. Where the reader takes another
-        // line than the writer did, nothing counts that line, so it has to land.
+        // A named `Progress` may be recounted over. Where the reader does not read
+        // the line the writer wrote, nothing counts it, so it has to land.
         const unread = change.op === 'transition' && isProgressField(a.field)
-          && !stateReaderTakesWriterLine(changedBody, a.field);
+          && !stateReadsLineForm(changedBody, a.field);
         return [{ ...a, value, ...(unread ? { requirement: 'required' as const } : {}) }];
       }
       // The sync keeps the earlier value over an empty one, and the command says so.
@@ -7880,6 +7971,59 @@ function applyStateWriteIntent(
       }
     }
     const namesProgress = judged.assertions.some((a) => a.field.toLowerCase() === 'progress');
+    // One reading of the git head for the write, for the unchanged side and for the derivation.
+    let head: { sha: string | null } | undefined;
+    const syncOptions = () => ({
+      resync: intent.resync,
+      deriveProgressKeys: intent.deriveProgressKeys,
+      explicitProgressField: intent.explicitProgressField,
+      explicitPercentRefresh: intent.explicitPercentRefresh,
+      // A named percent counts only when the write found its field (#7455).
+      namedPercent: intent.expected !== undefined && !namesProgress ? undefined : intent.namedPercent,
+      authoritativeFm,
+      readHead: () => (head ??= { sha: readGitHeadSha(ctx) }).sha,
+    });
+    // #7459: a field command sets the keys of a line the sync does not read.
+    const shadowed: string[] = [];
+    const keyed: Array<readonly [string, string]> = [];
+    const [first] = typeof changes === 'function' ? [] : changes;
+    if (intent.expected !== undefined && first?.op === 'transition'
+      && (first.transition.kind === 'patch' || first.transition.kind === 'update')) {
+      const named = judged.assertions.filter((a) => a.target === undefined && a.value !== undefined && !isProgressField(a.field));
+      const unread = stateUnreadLines(body, stripFrontmatter(transformed), named.map((a) => a.field), ctx);
+      shadowed.push(...unread.shadowed);
+      if (unread.set.size > 0) {
+        // The sync itself derives the keys, from copies in which it reads the written lines.
+        const copy = (content: string, copyBody: string): string =>
+          content.slice(0, content.length - stripFrontmatter(content).length) + copyBody;
+        const derivedFm = extractFrontmatter(syncAndPreserveStateMd(
+          copy(read, unread.preBody), copy(transformed, unread.postBody), statePath, ctx, syncOptions(),
+        ), statePath) as Record<string, unknown>;
+        for (const a of named) {
+          // The sync keeps the earlier value over an empty one.
+          if (a.value?.trim() === '') continue;
+          for (const key of unread.set.get(a.field) ?? []) {
+            const derived = resolveFrontmatterPath(derivedFm, key);
+            const value = derived === STATE_FIELD_ABSENT ? '' : stateScalarString(derived);
+            if (value.trim() !== '') keyed.push([key, value]);
+          }
+        }
+        for (const [key, value] of keyed) {
+          authoritativeFm = key === 'progress.total_phases'
+            ? { ...authoritativeFm, progress: { ...(authoritativeFm?.['progress'] as Record<string, unknown> | undefined), total_phases: Number(value) } }
+            : { ...authoritativeFm, [key]: value };
+        }
+        judged = {
+          ...judged,
+          assertions: [
+            ...judged.assertions.map((a) => (unread.set.has(a.field) ? { ...a, line: 'writer' as const, requirement: 'required' as const } : a)),
+            ...keyed.map(([field, value]) => ({ field, value, target: 'frontmatter' as const, requirement: 'required' as const })),
+          ],
+        };
+      }
+    }
+    // A key still to set is a change, also where the body keeps every byte.
+    const keysStand = keyed.every(([key, value]) => sameStateValue(resolveFrontmatterPath(fm, key), value));
     const result = (
       verification: StateWriteIntentVerification,
       written: boolean,
@@ -7910,12 +8054,14 @@ function applyStateWriteIntent(
       return rows;
     };
     // An addition no reader sees did not land, whatever its requirement.
+    // #7459: nor does a line whose key another line answers for (`shadowed`).
+    const unlanded = [...applied.unreadable, ...shadowed];
     const readable = (verification: StateWriteIntentVerification): StateWriteIntentVerification => (
-      applied.unreadable.length === 0 ? verification : Object.freeze({
+      unlanded.length === 0 ? verification : Object.freeze({
         ...verification,
         ok: false,
         reasons: Object.freeze([...new Set([...verification.reasons, STATE_WRITE_INTENT_FAILURE.REQUIRED_ASSERTION_MISSED])]),
-        missedRequired: Object.freeze([...new Set([...verification.missedRequired, ...applied.unreadable])]),
+        missedRequired: Object.freeze([...new Set([...verification.missedRequired, ...unlanded])]),
       })
     );
     // A refusal after the changes ran: one of them may have written a sidecar, so the caller rolls back, under the lock.
@@ -7927,7 +8073,7 @@ function applyStateWriteIntent(
       return result(verification, false, NO_UPDATED_FIELDS, mismatch);
     };
 
-    if (transformed === pre) {
+    if (transformed === pre && keysStand) {
       const unchanged = readable(verifyStateWriteIntent(judged, pre, pre, statePath, undefined, phaseRead));
       return unchanged.ok
         ? result(unchanged, false, NO_UPDATED_FIELDS, null, leftAlone({ fm, body }))
@@ -7945,18 +8091,7 @@ function applyStateWriteIntent(
       assertReplacedSectionsHavePrior(
         judged, typeof changes === 'function' ? [] : changes, body, stripFrontmatter(changed),
       );
-      // One reading of the git head for the write and for the unchanged side.
-      let head: { sha: string | null } | undefined;
-      const sync = {
-        resync: intent.resync,
-        deriveProgressKeys: intent.deriveProgressKeys,
-        explicitProgressField: intent.explicitProgressField,
-        explicitPercentRefresh: intent.explicitPercentRefresh,
-        // A named percent counts only when the write found its field (#7455).
-        namedPercent: intent.expected !== undefined && !namesProgress ? undefined : intent.namedPercent,
-        authoritativeFm,
-        readHead: () => (head ??= { sha: readGitHeadSha(ctx) }).sha,
-      };
+      const sync = syncOptions();
       candidate = syncAndPreserveStateMd(pre, transformed, statePath, ctx, {
         ...sync,
         divergedFields: options.divergedFields,

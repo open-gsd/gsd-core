@@ -920,14 +920,7 @@ export function stateFieldRead(content: string, fieldName: string): { value: str
   const hit = locateFieldRow(content, fieldName);
   if (hit)
     return { value: hit.rawValue.trim(), at: hit.valueStart };
-  // `**FieldName**: value`, a form the writer takes: read where no form above
-  // stands, from the line the writer takes.
-  const target = content.includes('**:') ? stateFieldWriteTarget(content, fieldName) : null;
-  if (target?.kind !== 'bold') return null;
-  const { labelSpan, valueSpan, trailingSpan } = target.field;
-  if (!content.slice(labelSpan.start, labelSpan.end).endsWith('**:')) return null;
-  const value = content.slice(valueSpan.start, trailingSpan.end).trim();
-  return value === '' ? null : { value, at: labelSpan.start };
+  return null;
 }
 
 /**

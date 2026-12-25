@@ -61,10 +61,7 @@ function progressLinePattern(body: string): RegExp | null {
   const boldProgressPattern = /^([ \t]*\*\*Progress:\*\*[ \t]*)([^\r\n]*)$/im;
   const plainProgressPattern = /^(Progress:[ \t]*)([^\r\n]*)/im;
   if (boldProgressPattern.test(body)) return boldProgressPattern;
-  if (plainProgressPattern.test(body)) return plainProgressPattern;
-  // `**Progress**:`, read where neither form above stands.
-  const outerColonPattern = /^([ \t]*\*\*Progress\*\*:[ \t]*)([^\r\n]*)$/im;
-  return outerColonPattern.test(body) ? outerColonPattern : null;
+  return plainProgressPattern.test(body) ? plainProgressPattern : null;
 }
 
 /** An offset on the line `stateReplaceProgressPercent` redraws in `body`, or null. */
@@ -606,6 +603,8 @@ export type StateAssertionTarget = 'field' | 'section' | 'frontmatter';
 
 /** One declared post-state assertion: a frontmatter field or a body section. */
 export type StateFieldAssertion = {
+  /** #7459: the value is read from the line the writer takes, which the field reader does not read. */
+  readonly line?: 'writer';
   readonly field: string;
   readonly requirement: StateAssertionRequirement;
   /** Absent = `'field'` (C1's shape). */
