@@ -78,9 +78,10 @@ function writePhase(tmpDir, phaseDir, { estTokens, actTokens, tasks = 3, commits
  * Write the #7208 fixture: one `<NN>-01` PLAN/SUMMARY pair in
  * `.planning/<root>/<phaseDir>/`, where `root` is `phases` or an archive root
  * such as `milestones/v1.0-phases` or `milestones/ws-<slug>-<date>/phases`.
- * `body` is the text of the plan below its frontmatter.
+ * `body` is the text of the plan below its frontmatter. `basis: null` writes
+ * actuals without the scope marker (#7268).
  */
-function writePair(tmpDir, root, phaseDir, { estTokens, actTokens, body = 'x' }) {
+function writePair(tmpDir, root, phaseDir, { estTokens, actTokens, body = 'x', basis = 'touched' }) {
   const dir = path.join(tmpDir, '.planning', ...root.split('/'), phaseDir);
   fs.mkdirSync(dir, { recursive: true });
   const nn = phaseDir.split('-')[0];
@@ -104,7 +105,7 @@ function writePair(tmpDir, root, phaseDir, { estTokens, actTokens, body = 'x' })
     `  tokens: ${actTokens}`,
     '  tasks: 1',
     '  commits: 1',
-    '  basis: touched',
+    ...(basis === null ? [] : [`  basis: ${basis}`]),
     '---',
     'x',
     '',
@@ -1006,6 +1007,24 @@ describe('archived phases keep their calibration samples (#7208)', () => {
     assert.equal(calibrate(tmpDir).sample_count, 1);
     assert.deepEqual(persisted(tmpDir), [{ estimateTokens: 9000, actualTokens: 8000 }]);
   });
+
+  // Actuals without the marker give no sample (#7268). Such a copy must not count, nor take the place of the copy that
+  // does, whichever is read first.
+  for (const { marked, active, archived, count } of [
+    { marked: 'only in phases/', active: 'touched', archived: null, count: 1 },
+    { marked: 'only in the archive', active: null, archived: 'touched', count: 1 },
+    { marked: 'in neither copy', active: null, archived: null, count: 0 },
+  ]) {
+    test(`a copied pair with marked actuals ${marked} has sample_count ${count}`, (t) => {
+      const tmpDir = createTempProject();
+      t.after(() => cleanup(tmpDir));
+      writePair(tmpDir, 'phases', '01-control', { estTokens: 9000, actTokens: 8000, basis: active });
+      writePair(tmpDir, 'milestones/v1.0-phases', '01-control', { estTokens: 9000, actTokens: 8000, basis: archived });
+
+      assert.equal(calibrate(tmpDir).sample_count, count);
+      assert.deepEqual(persisted(tmpDir), Array(count).fill({ estimateTokens: 9000, actualTokens: 8000 }));
+    });
+  }
 
   test('a copy that `phases clear` archives under a collision name counts once', (t) => {
     const tmpDir = createTempProject();
