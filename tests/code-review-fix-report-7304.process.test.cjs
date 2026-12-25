@@ -2,7 +2,7 @@
 // The workflow .md IS the product: its bash fences are run by the agent host as written, so these
 // cases run them in real bash, zsh, node and git. Each part around an `Agent()` call is a shell of its
 // own, because no shell variable survives that call; only the agents are stubbed, as file writes
-// between the shells. See .gsd/bug/fix-7304-stale-fix-report/50-test-matrix.md.
+// between the shells.
 
 'use strict';
 
@@ -88,8 +88,11 @@ const review = (status, pass) => [
 
 const STEM = '01-REVIEW-FIX';
 
-/** A committed phase with REVIEW.md, and with `earlier` as the fix report an earlier run committed. */
-function phase(t, { earlier = null } = {}) {
+/**
+ * A committed phase with REVIEW.md, with `earlier` as the fix report an earlier run committed, and with `backup` as
+ * the `.iter2.md` an earlier degraded run retained.
+ */
+function phase(t, { earlier = null, backup = null } = {}) {
   const dir = createTempGitProject('gsd-7304-');
   t.after(() => cleanup(dir));
   const rel = '.planning/phases/01-with space';
@@ -98,6 +101,7 @@ function phase(t, { earlier = null } = {}) {
   fs.writeFileSync(path.join(dir, '.planning', 'config.json'), '{"commit_docs": true}\n');
   fs.writeFileSync(path.join(abs, '01-REVIEW.md'), review('issues_found', 1));
   if (earlier !== null) fs.writeFileSync(path.join(abs, `${STEM}.md`), earlier);
+  if (backup !== null) fs.writeFileSync(path.join(abs, `${STEM}.iter2.md`), backup);
   const git = (...a) => gitOrThrow(a, { cwd: dir, env: ENV });
   git('add', '-A');
   git('commit', '-q', '-m', 'seed');
@@ -140,6 +144,7 @@ function fixRun(p, { auto = true, fixer, reviewer = () => 'issues_found', interp
     const text = fixer(pass);
     if (text !== null) p.write(`${STEM}.md`, text);
   };
+  // A loop fence that exits non-zero stops the whole run: nothing after it happens.
 
   seen.spawn = sh([parts.spawn]);
   if (seen.spawn.exitCode !== 0) return seen;
@@ -155,6 +160,7 @@ function fixRun(p, { auto = true, fixer, reviewer = () => 'issues_found', interp
       const r = sh(['NO_SCOPE_LEFT=false', 'for _once in 1; do', ...lines, 'echo "@@CONT@@"', 'done',
         'echo "@@STATE=${NO_SCOPE_LEFT}@@"'], { ITERATION: String(given), MAX_ITERATIONS: String(MAX_ITERATIONS) });
       seen.loop += r.stdout;
+      if (r.exitCode !== 0) seen.halted = r;
       if (r.stdout.includes('@@STATE=true@@')) noScope = true;
       return r.stdout.includes('@@CONT@@');
     };
@@ -168,6 +174,7 @@ function fixRun(p, { auto = true, fixer, reviewer = () => 'issues_found', interp
       dispatchFixer(iteration);
       if (!part([parts.afterFixer], iteration)) break;
     }
+    if (seen.halted) return seen;
     seen.tail = sh([parts.loopTail], {
       ITERATION: String(iteration), MAX_ITERATIONS: String(MAX_ITERATIONS), NO_SCOPE_LEFT: String(noScope),
     }).stdout;
@@ -201,14 +208,16 @@ describe('#7304 — a fix report of an earlier pass is not taken for the current
       assert.strictEqual(p.read(`${STEM}.iter2.md`), report('first'), 'the first report is kept as a backup');
       assert.strictEqual(run.summary.exitCode, 1);
       assert.ok(!run.summary.stdout.includes('All issues resolved'), run.summary.stdout);
-      assert.ok(run.summary.stdout.includes(`${STEM}.iter2.md`), 'the last pass that reported is named');
+      assert.ok(run.summary.stdout.includes(`${STEM}.iter2.md`), 'the latest saved report is named');
+      // The re-review lists CR-01 again, after the report that called it fixed.
+      assert.deepStrictEqual(ledger(p), { 'CR-01': 'open' }, 'a backup does not decide a finding the review lists');
       assert.deepStrictEqual(p.dirty(), []);
     });
 
     for (const auto of [false, true]) {
       test(`pass 1 writes no report over an earlier run's one${auto ? ', --auto' : ''} (real ${interpreter}, git, node)`, { skip }, (t) => {
         const earlier = report('earlier run');
-        const p = phase(t, { earlier });
+        const p = phase(t, { earlier, backup: report('earlier degraded run') });
         const run = fixRun(p, { auto, interpreter, fixer: () => null });
         assert.deepStrictEqual(run.reviewer, [], 'the loop does not start');
         if (auto) assert.ok(run.loop.includes('Iteration 1 fixer failed to produce fix report'), run.loop);
@@ -217,7 +226,7 @@ describe('#7304 — a fix report of an earlier pass is not taken for the current
         assert.ok(run.summary.stdout.includes('from an earlier run'), run.summary.stdout);
         assert.deepStrictEqual(ledger(p), { 'CR-01': 'open' }, 'no ledger row comes from the earlier report');
         assert.strictEqual(p.read(`${STEM}.md`), earlier, 'the earlier report is back, byte for byte');
-        assert.deepStrictEqual(p.fixFiles(), [`${STEM}.md`]);
+        assert.deepStrictEqual(p.fixFiles(), [`${STEM}.iter2.md`, `${STEM}.md`]);
         assert.deepStrictEqual(p.dirty(), []);
         const history = String(p.git('log', '--format=%s', '--', `${p.rel}/${STEM}.md`)).trim();
         assert.strictEqual(history, 'seed', 'no commit touched the report');
@@ -264,7 +273,8 @@ describe('#7304 — a fix report of an earlier pass is not taken for the current
     assert.ok(run.loop.includes('Iteration 3 fixer failed to produce fix report'), run.loop);
     assert.ok(run.tail.includes('Reached maximum iterations'), run.tail);
     assert.ok(!run.tail.includes('REVIEW-FIX.md'), run.tail);
-    assert.ok(run.summary.stdout.includes(`${STEM}.iter3.md`), run.summary.stdout);
+    const latest = `Latest saved report (may be from an earlier run): .planning/phases/01-with space/${STEM}.iter3.md`;
+    assert.ok(run.summary.stdout.includes(latest), run.summary.stdout);
   });
 
   test('an earlier report that cannot be moved stops the run before the fixer (real bash, git, node)', { skip: BASH_SKIP }, (t) => {
@@ -288,6 +298,9 @@ describe('#7304 — a fix report of an earlier pass is not taken for the current
     assert.deepStrictEqual(run.fixer, [1], 'the second fixer is not started');
     assert.ok(run.loop.includes('cannot move'), run.loop);
     assert.strictEqual(p.read(`${STEM}.md`), report('pass 1'));
+    assert.strictEqual(run.halted && run.halted.exitCode, 1, 'the run stops with an error');
+    assert.ok(!(run.loop + (run.summary ? run.summary.stdout : '')).includes('All issues resolved'), 'nothing is claimed');
+    assert.strictEqual(String(p.git('log', '--format=%s')).trim(), 'seed', 'nothing is committed');
   });
 
   test('a tracked report that a later pass does not replace leaves a clean tree (real bash, git, node)', { skip: BASH_SKIP }, (t) => {
