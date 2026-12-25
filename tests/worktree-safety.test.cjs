@@ -1468,6 +1468,25 @@ describe('executeWorktreeCreatePlan', () => {
     assert.equal(rollbackCall[rollbackCall.length - 1], okFields.worktreePath);
   });
 
+  test('#7318: the rollback after a timed-out `add` carries the removal budget, or the caller\'s override', () => {
+    const budget = require(WORKTREE_SAFETY_PATH).DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS;
+    const override = { removeTimeoutMs: SUBPROCESS_TIMEOUT_MS };
+    for (const [deps, expected] of [[{}, budget], [override, SUBPROCESS_TIMEOUT_MS]]) {
+      const timeoutStub = makeTimeoutStub();
+      const seen = [];
+      executeWorktreeCreatePlan(planWorktreeCreate(okFields), '/repo/main', {
+        ...deps,
+        execGit: (args, opts) => {
+          if (args[0] === 'rev-parse') return { exitCode: 0, stdout: '', stderr: '', timedOut: false };
+          if (args[1] === 'remove') seen.push(opts.timeout);
+          return timeoutStub(args, opts);
+        },
+      });
+      assert.deepEqual(seen, [expected]);
+    }
+    assert.ok(budget > 10_000);
+  });
+
   test('FIX5 [data-loss guard]: worktree_add_failed (clean collision exit) does NOT roll back — leaves a pre-existing peer worktree untouched', () => {
     // The most common non-zero `add` exit is a COLLISION: the target
     // path/branch is already a registered worktree. git fails FAST there and
@@ -1844,6 +1863,29 @@ describe('cmdWorktreeCreate', () => {
       assert.ok(rollbackCall.includes('--force'));
       assert.equal(rollbackCall[rollbackCall.length - 1], '/repo/.claude/worktrees/agent-a1');
     });
+  });
+
+  test('#7318: the rollback after a failed manifest write carries the removal budget, or the caller\'s override', () => {
+    const budget = require(WORKTREE_SAFETY_PATH).DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS;
+    const override = { removeTimeoutMs: SUBPROCESS_TIMEOUT_MS };
+    for (const [deps, expected] of [[{}, budget], [override, SUBPROCESS_TIMEOUT_MS]]) {
+      withExitCode(() => {
+        const seen = [];
+        cmdWorktreeCreate('/repo/main', okArgs, {
+          ...deps,
+          readFile: () => '{"orchestrator_root":"/repo/main","worktrees":[]}',
+          writeFile: () => { throw new Error('EACCES: permission denied'); },
+          write: () => {},
+          writeErr: () => {},
+          execGit: (args, opts) => {
+            if (args[0] === 'worktree' && args[1] === 'remove') seen.push(opts.timeout);
+            return { exitCode: 0, stdout: '', stderr: '', timedOut: false };
+          },
+        });
+        assert.deepEqual(seen, [expected]);
+      });
+    }
+    assert.ok(budget > 10_000);
   });
 
   test('FIX1: a writeFile failure does not throw past cmdWorktreeCreate even when the rollback execGit itself throws', () => {
@@ -3285,7 +3327,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     'rev-parse --verify -q MERGE_AUTOSTASH': () => ({ exitCode: 1, stdout: '', stderr: '' }),
   };
 
-  test('#4721: the merge carries its own budget; every other call in the gauntlet keeps the module default', () => {
+  test('#4721: the merge carries its own budget; every call but the merge and the removal keeps the module default', () => {
     const seen = [];
     const plan = twoEntryPlan();
     plan.entries.pop();
@@ -3303,8 +3345,9 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     assert.equal(merge.length, 1);
     assert.equal(merge[0].timeout, MERGE_BUDGET_DEFAULT, 'the merge must pass an explicit budget, not inherit the plumbing default');
     assert.ok(MERGE_BUDGET_DEFAULT >= 60_000, 'the merge budget is sized for a hook, not for plumbing');
-    for (const other of seen.filter((c) => !c.key.startsWith('merge worktree-agent-a1'))) {
-      assert.equal(other.timeout, undefined, `${other.key} must keep the module default — only the merge runs hooks`);
+    // #7318: the removal carries its own budget too, so it is not one of the calls on the module default.
+    for (const other of seen.filter((c) => !c.key.startsWith('merge worktree-agent-a1') && !c.key.startsWith('worktree remove '))) {
+      assert.equal(other.timeout, undefined, `${other.key} must keep the module default`);
     }
 
     // And the budget is a dep, so a caller can size it to its hooks.
@@ -3514,6 +3557,176 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     );
     assert.equal(result.entries.length, 1);
     assert.deepEqual(result.pending.map((entry) => entry.branch), ['worktree-agent-a2']);
+  });
+
+  describe('#7318: real git — `git worktree remove` carries its own budget', () => {
+    const { gitOrThrow: gitFixture } = require('./helpers/git-fixture.cjs');
+    const { execGit: execGitSeam } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const { DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS: REMOVE_BUDGET_DEFAULT, DEFAULT_GIT_TIMEOUT_MS } = require(WORKTREE_SAFETY_PATH);
+
+    function buildWave(t, names = ['rm1'], { lock = false } = {}) {
+      const root = createTempDir('gsd-7318-');
+      t.after(() => cleanup(root));
+      const repo = path.join(root, 'rr');
+      const git = (args, cwd = repo) => gitFixture(args, { cwd });
+      fs.mkdirSync(repo);
+      git(['init', '-q', '-b', 'main']);
+      git(['config', 'user.email', 'test@example.com']);
+      git(['config', 'user.name', 'test']);
+      git(['config', 'commit.gpgsign', 'false']);
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'base\n');
+      git(['add', 'a.txt']);
+      git(['commit', '-q', '-m', 'base']);
+      const base = git(['rev-parse', 'HEAD']).trim();
+      const entries = names.map((name) => {
+        const branch = `agent-${name}`;
+        const wt = path.join(root, name);
+        git(['worktree', 'add', '-q', '-b', branch, wt]);
+        fs.writeFileSync(path.join(wt, `${name}.txt`), 'change\n');
+        git(['add', '-A'], wt);
+        git(['commit', '-q', '-m', `executor: ${name}`], wt);
+        if (lock) git(['worktree', 'lock', wt]);
+        return { agent_id: name, worktree_path: wt, branch, expected_base: base };
+      });
+      const plan = { ok: true, repoRoot: repo, action: 'cleanup_wave', discovery: 'manifest', entries };
+      const branches = () => git(['branch', '--format=%(refname:short)']).trim().split('\n');
+      return { plan, entries, branches };
+    }
+
+    // Records every call with the bound it received. `answer(n)` may replace the n-th (1-based) removal.
+    function recordingGit(answer = () => undefined) {
+      const calls = [];
+      let removals = 0;
+      const isRemove = (args) => args[0] === 'worktree' && args[1] === 'remove';
+      const execGit = (args, opts = {}) => {
+        calls.push({ args, timeout: opts.timeout });
+        if (isRemove(args)) {
+          removals += 1;
+          const replaced = answer(removals);
+          if (replaced) return replaced;
+        }
+        return execGitSeam(args, opts);
+      };
+      const removeBounds = () => calls.filter((c) => isRemove(c.args)).map((c) => c.timeout);
+      const verbs = () => calls.map((c) => c.args.slice(0, 2).join(' '));
+      return { execGit, calls, isRemove, removeBounds, verbs };
+    }
+
+    const overBudget = () => ({
+      exitCode: null,
+      stdout: '',
+      stderr: '',
+      timedOut: true,
+      signal: 'SIGTERM',
+      error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }),
+    });
+
+    function assertTimedOut(fx, result, rec, budget) {
+      const entry = result.entries[0];
+      assert.equal(result.ok, false);
+      assert.equal(entry.status, 'blocked');
+      assert.equal(entry.reason, 'worktree_remove_timed_out');
+      assert.ok(entry.stderr.includes(`${budget} ms`), entry.stderr);
+      assert.ok(entry.stderr.includes('git worktree prune'), entry.stderr);
+      assert.ok(entry.stderr.includes(`git branch -d ${fx.entries[0].branch}`), entry.stderr);
+      assert.ok(fx.branches().includes(fx.entries[0].branch), 'the branch is kept');
+      assert.ok(fs.existsSync(fx.entries[0].worktree_path), 'no teardown deletes the folder');
+      assert.equal(rec.verbs().includes('worktree prune'), false);
+      assert.equal(rec.verbs().includes('branch -D'), false);
+    }
+
+    test('the default budget is above the plumbing default, and a removal inside it ends as merged_removed', (t) => {
+      const fx = buildWave(t);
+      const rec = recordingGit();
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.equal(result.entries[0].status, 'merged_removed');
+      assert.deepEqual(rec.removeBounds(), [REMOVE_BUDGET_DEFAULT]);
+      assert.ok(rec.removeBounds()[0] > DEFAULT_GIT_TIMEOUT_MS);
+      assert.equal(fs.existsSync(fx.entries[0].worktree_path), false);
+      assert.equal(fx.branches().includes(fx.entries[0].branch), false);
+    });
+
+    test('a first removal over budget blocks as worktree_remove_timed_out: no unlock, retry, prune or branch delete', (t) => {
+      const fx = buildWave(t);
+      const rec = recordingGit(overBudget);
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assertTimedOut(fx, result, rec, REMOVE_BUDGET_DEFAULT);
+      assert.equal(rec.removeBounds().length, 1);
+      assert.equal(rec.verbs().includes('worktree unlock'), false);
+    });
+
+    test('a removal over budget that had deleted .git does not run the half-removed teardown', (t) => {
+      const fx = buildWave(t);
+      const wt = fx.entries[0].worktree_path;
+      const rec = recordingGit(() => {
+        fs.unlinkSync(path.join(wt, '.git'));
+        return overBudget();
+      });
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assertTimedOut(fx, result, rec, REMOVE_BUDGET_DEFAULT);
+      assert.equal(rec.removeBounds().length, 1);
+      assert.equal(rec.verbs().includes('worktree unlock'), false);
+      assert.deepEqual(result.entries[0].warnings, []);
+      assert.ok(fs.existsSync(path.join(wt, 'rm1.txt')));
+    });
+
+    test('a timeout on entry 1 leaves entry 2 to be merged_removed, and the wave reports ok false', (t) => {
+      const fx = buildWave(t, ['rm1', 'rm2']);
+      const rec = recordingGit((n) => (n === 1 ? overBudget() : undefined));
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.equal(result.ok, false);
+      assert.equal(result.entries[0].reason, 'worktree_remove_timed_out');
+      assert.equal(result.entries[1].status, 'merged_removed');
+      assert.deepEqual(result.pending, []);
+      assert.ok(fx.branches().includes(fx.entries[0].branch));
+      assert.equal(fx.branches().includes(fx.entries[1].branch), false);
+    });
+
+    test('a locked worktree is unlocked and removed at the second call, both calls with the removal budget', (t) => {
+      const fx = buildWave(t, ['rm1'], { lock: true });
+      const rec = recordingGit();
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.equal(result.entries[0].status, 'merged_removed');
+      assert.ok(rec.verbs().includes('worktree unlock'));
+      assert.deepEqual(rec.removeBounds(), [REMOVE_BUDGET_DEFAULT, REMOVE_BUDGET_DEFAULT]);
+      // Control: the removal and the merge are the only calls with a bound of their own.
+      for (const call of rec.calls.filter((c) => c.args[0] !== 'merge' && !rec.isRemove(c.args))) {
+        assert.equal(call.timeout, undefined, `${call.args.join(' ')} must keep the module default`);
+      }
+    });
+
+    test('a second removal over budget blocks as worktree_remove_timed_out', (t) => {
+      const fx = buildWave(t, ['rm1'], { lock: true });
+      const rec = recordingGit((n) => (n === 2 ? overBudget() : undefined));
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assertTimedOut(fx, result, rec, REMOVE_BUDGET_DEFAULT);
+      assert.equal(rec.removeBounds().length, 2);
+    });
+
+    for (const [label, failure] of [
+      ['refused', { exitCode: 128, stdout: '', stderr: 'fatal: refused', timedOut: false, signal: null, error: null }],
+      ['killed by an outside signal', { exitCode: 1, stdout: '', stderr: '', timedOut: false, signal: 'SIGTERM', error: null }],
+    ]) {
+      test(`a removal ${label} is still worktree_remove_failed, after an unlock and a retry`, (t) => {
+        const fx = buildWave(t);
+        const rec = recordingGit(() => failure);
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+        assert.equal(result.entries[0].reason, 'worktree_remove_failed');
+        assert.equal(rec.removeBounds().length, 2);
+        assert.ok(rec.verbs().includes('worktree unlock'));
+        assert.ok(fx.branches().includes(fx.entries[0].branch));
+      });
+    }
+
+    test('the caller\'s override reaches both removal calls and the message', (t) => {
+      // An existing shared test bound, reused as a value that differs from the default.
+      assert.notEqual(SUBPROCESS_TIMEOUT_MS, REMOVE_BUDGET_DEFAULT);
+      const fx = buildWave(t, ['rm1'], { lock: true });
+      const rec = recordingGit((n) => (n === 2 ? overBudget() : undefined));
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit, removeTimeoutMs: SUBPROCESS_TIMEOUT_MS });
+      assert.deepEqual(rec.removeBounds(), [SUBPROCESS_TIMEOUT_MS, SUBPROCESS_TIMEOUT_MS]);
+      assertTimedOut(fx, result, rec, SUBPROCESS_TIMEOUT_MS);
+    });
   });
 
   describe('#4721: real git — a pre-merge-commit hook slower than the merge budget', { skip: isWindows ? 'POSIX sh hook' : false }, () => {
