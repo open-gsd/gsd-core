@@ -1176,6 +1176,11 @@ function stateKeyOutlivesLine(key: string): boolean {
   return rule?.source === 'curated' || rule?.preservation === 'preserve-always' || rule?.preservation === 'preserve-if-placeholder';
 }
 
+/** #7459: `01` and `1` are one phase. */
+function stateSamePhase(a: unknown, b: unknown, ctx: ProjectContext): boolean {
+  return phaseIdMod.comparePhaseNum(stateScalarString(a), stateScalarString(b), phaseDirectoryOptions(ctx)) === 0;
+}
+
 /**
  * #7459: the written lines whose keys must be compared with what the line says
  * alone. The sync brings a key to its line by itself only where it reads the
@@ -1187,6 +1192,7 @@ function stateUnreadLines(
   preBody: string,
   body: string,
   fields: ReadonlyArray<string>,
+  emptyFields: ReadonlySet<string>,
   storedFm: Record<string, unknown>,
   ctx: ProjectContext,
 ): StateUnreadLines {
@@ -1222,11 +1228,22 @@ function stateUnreadLines(
     if (preLines[f.at] === lines[f.at]) return true;
     const was = stateBodyKeys(preLines[f.at] ?? '', ctx);
     const is = stateBodyKeys(lines[f.at], ctx);
-    return f.keys.some((key) => Boolean(is.get(key)) && is.get(key) === was.get(key));
+    return f.keys.some((key) => Boolean(is.get(key)) && Boolean(was.get(key))
+      && (is.get(key) === was.get(key) || (key === 'current_phase' && stateSamePhase(is.get(key), was.get(key), ctx))));
   };
+  // The lines the command emptied; of two writes to one line the last stands.
+  const emptied = new Set<number>();
+  for (const f of found) {
+    if (emptyFields.has(f.field)) emptied.add(f.at);
+    else emptied.delete(f.at);
+  }
+  // Two written lines of one key are read in turn, so both are compared.
+  const answered = (f: { keys: ReadonlyArray<string>; at: number }): boolean => found.some((g) => g.at !== f.at
+    && g.keys.some((key) => f.keys.includes(key)));
   const pending = found.filter((f, n) => f.keys.some((key) => Boolean(otherKeys?.get(key)))
     || !markedRead.some((value) => value?.includes(`${STATE_OWNER_MARK}${n};`))
     || unmoved(f)
+    || answered(f)
     || stateKeyOutlivesLine(f.keys[0])
     // The sync keeps a stored activity date over an older line (#2567).
     || (f.keys[0] === 'last_activity'
@@ -1241,8 +1258,11 @@ function stateUnreadLines(
   const inPosition = (at: number): boolean => at >= first && at <= last;
   // The copy keeps no other source of an own key, and, for a line in Current
   // Position, no source of its other keys from outside it.
+  // A written `Current Phase:` outranks every `Phase:` line, which may still name.
+  const writes = (field: string): boolean => pending.some((f) => f.field.toLowerCase() === field && !emptied.has(f.at));
+  const outranked = writes('current phase') && !pending.some((f) => f.field.toLowerCase() === 'phase');
   const blanked = new Set([
-    ...sourcesOf(pending.map((f) => f.keys[0])),
+    ...sourcesOf(pending.map((f) => f.keys[0])).filter((i) => !(outranked && stateExtractField(lines[i], 'Phase') !== null)),
     ...sourcesOf(pending.filter((f) => inPosition(f.at)).flatMap((f) => f.keys.slice(1))).filter((i) => !inPosition(i)),
   ]);
   // The `Phase:` line is read from Current Position: without the heading, a line written elsewhere is read.
@@ -1253,7 +1273,7 @@ function stateUnreadLines(
     .map((line, i) => (written.has(i) ? readableEditedBoldLabel('', line) : line)).join('\n');
   // An emptied line says nothing, so it answers for no other line either.
   const copy = (text: string): string => plain(text).split('\n')
-    .map((line, i) => (i === heading || blanked.has(i) || (written.has(i) && /:(?:\*\*)?[ \t]*$/.test(line)) ? '' : line))
+    .map((line, i) => (i === heading || blanked.has(i) || emptied.has(i) ? '' : line))
     .join('\n');
   const postBody = copy(body);
   let alone: ReadonlyMap<string, string | null | undefined> | undefined;
@@ -8142,10 +8162,12 @@ function applyStateWriteIntent(
     if (intent.expected !== undefined && first?.op === 'transition'
       && (first.transition.kind === 'patch' || first.transition.kind === 'update')) {
       const named = judged.assertions.filter((a) => a.target === undefined && a.value !== undefined && !isProgressField(a.field));
-      const unread = stateUnreadLines(body, stripFrontmatter(transformed), named.map((a) => a.field), fm, ctx);
+      // What a command empties is what it gave no value, whatever a line ends in.
+      const emptyFields = new Set(named.filter((a) => String(a.value).trim() === '').map((a) => a.field));
+      const unread = stateUnreadLines(body, stripFrontmatter(transformed), named.map((a) => a.field), emptyFields, fm, ctx);
       const written = new Set(unread.lines.map((line) => line.field));
       // An empty value derives nothing: an own key that the sync then keeps stays.
-      const emptied = new Set(unread.lines.filter((line) => named.some((a) => a.field === line.field && String(a.value).trim() === ''))
+      const emptied = new Set(unread.lines.filter((line) => emptyFields.has(line.field))
         .map((line) => line.keys[0])
         .filter((key) => stateKeyOutlivesLine(key) || stateTransitionMod.getFieldClassification(key)?.preservation === 'derive'));
       judged = { ...judged, assertions: judged.assertions.map((a) => (written.has(a.field) ? { ...a, line: 'writer' as const, requirement: 'required' as const } : a)) };
@@ -8192,8 +8214,11 @@ function applyStateWriteIntent(
             // A phase name no line names goes with its number, and stays while that does.
             const phase = unread.lines.some((line) => line.keys.includes('current_phase'))
               ? wanted('current_phase') : resolveFrontmatterPath(actual, 'current_phase');
-            return stateFieldValuesDiffer(resolveFrontmatterPath(fm, 'current_phase'), phase)
-              ? STATE_FIELD_ABSENT : resolveFrontmatterPath(fm, key);
+            const stored = resolveFrontmatterPath(fm, 'current_phase');
+            const moved = stored === STATE_FIELD_ABSENT || phase === STATE_FIELD_ABSENT
+              ? stateFieldValuesDiffer(stored, phase)
+              : !stateSamePhase(stored, phase, ctx);
+            return moved ? STATE_FIELD_ABSENT : resolveFrontmatterPath(fm, key);
           };
           for (const line of unread.lines) {
             const differ = line.keys.filter((key) =>
