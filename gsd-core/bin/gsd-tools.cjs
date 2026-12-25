@@ -911,7 +911,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     if (!handled) config.cmdConfigSetModelProfile(ctx, args[1], raw);
   }
 
-  function routeConfigGet({ args, cwd, raw, defaultValue, ctx }) {
+  function routeConfigGet({ args, cwd, raw, defaultValue, workstreamContext, ctx }) {
+    // #7417: `--all` prints the whole config with the search API keys masked. It takes no key and no default.
+    if (parseNamedArgsOrExit(args, specFor('config-get'), error).all) {
+      if (args.length !== 2 || defaultValue !== undefined) {
+        error('Usage: config-get --all (takes no key and no --default)', ERROR_REASON.USAGE);
+      }
+      config.cmdConfigGetAll(ctx, raw, workstreamContext);
+      return;
+    }
     const configGetSdkArgs = defaultValue !== undefined
       ? [args[1], '--default', defaultValue]
       : args.slice(1);
