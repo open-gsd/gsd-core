@@ -5553,6 +5553,12 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
     assert.match(out.stdout, /used the frontmatter at line 1\b/);
   });
 
+  test('a title quoted above the frontmatter of a ledger with a changed title leaves it unread, and that is said', () => {
+    const out = run(TITLE + '\n\n' + base().replace(TITLE, '# My ledger'), SAME);
+    assert.match(out.stdout, /used no frontmatter, none stands above the title/);
+    assert.doesNotMatch(run(TITLE + '\n\n' + base(), SAME).stdout, /used no frontmatter/);
+  });
+
   test('line separators, direction controls and zero-width characters in a row do not reach the console', () => {
     const out = run(insert('legend', '| \u202Eabc\u2028\u2066x\u200F\u061C\u200B\u200C\u200D\u2060\uFEFFz | y |'), SAME);
     assert.match(out.stdout, /\?abc\?\?x\?{7}z/);

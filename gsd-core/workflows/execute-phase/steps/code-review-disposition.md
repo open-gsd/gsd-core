@@ -380,9 +380,9 @@ own and no such line stays whole. Inside the table's surroundings a fence counts
 and table, or between table and legend. Text a person quoted can still be taken for the ledger (two whole ledgers cannot be
 told apart, the first wins), so the result is checked: a ledger-shaped row that was not read is named on the console when the
 old ledger had no row for its id or gave it another disposition; ids with another disposition come first, three are named,
-then "...". The line used is announced when the file holds more than one frontmatter block, fenced or not, above or below
-the title, when the block used is a fenced one, or when a second unfenced legend stands below the table header. A bare quoted frontmatter
-that is the only block cannot be told from the real one. `ledgerLines` in `src/review-history.cts` reads by the same rule.
+then "...". The frontmatter used is announced unless the file holds exactly one block and that one is used and not fenced;
+the legend used is announced when a second unfenced one stands below the table header. A bare quoted frontmatter that is
+the only block cannot be told from the real one. `ledgerLines` in `src/review-history.cts` reads by the same rule.
 
 A file that is not UTF-8 is left as it is, because writing it back would replace bytes. The disposition is read without
 regard to case: a hand-set `Deferred` is a decision, not an unparseable row.
@@ -1142,8 +1142,8 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   const unread = txt.map((l, i) => { const m = !taken.has(i) && cells(l); return m && prior.get(m[1])?.d !== m[3].toLowerCase() ? [m[1], i] : null; }).filter(Boolean);
   const lost = [...new Set(unread.map((u) => u[0]))].sort((a, b) => prior.has(b) - prior.has(a));
   const lostNote = lost.length ? ' (' + lost.length + ' finding row(s) ' + (unread.every((u) => li >= 0 && u[1] >= le) ? 'below the legend' : 'outside the ledger table') + ' are notes and are not counted: ' + names(lost.map(msk)) + ') (compare them with the table: a row that was not read may be the current one)' : '';
-  const used = [top >= 0 && (blocks.length > 1 || quote.has(top)) && 'frontmatter at line ' + (top + 1), hi >= 0 && txt.filter((l, i) => i > hi && !quote.has(i) && isLegend(l)).length > 1 && 'legend at line ' + (li + 1)].filter(Boolean);
-  const twoNote = used.length ? ' (used the ' + used.join(' and the ') + ')' : '';
+  const used = [blocks.length > (top >= 0 && !quote.has(top)) && (top < 0 ? 'no frontmatter, none stands above the title' : 'the frontmatter at line ' + (top + 1)), hi >= 0 && txt.filter((l, i) => i > hi && !quote.has(i) && isLegend(l)).length > 1 && 'the legend at line ' + (li + 1)].filter(Boolean);
+  const twoNote = used.length ? ' (used ' + used.join(' and ') + ')' : '';
   if (rows.length === 0 && !unparsed && !orphanedLeft.length && !fixPrefixed.length && !at) return;
   const escapePipes = (t) => t.replace(/\\\\.|\|/g, (m) => (m === '|' ? '\\\\|' : m));
   const table = ['| Finding | Severity | Disposition | Source |', '|---------|----------|-------------|--------|']
