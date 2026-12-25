@@ -7744,19 +7744,26 @@ function revertNonClaudeDefaults(runtime) {
 }
 
 /**
- * #2834: Write ~/.gsd/defaults.json for non-Claude runtimes — sets
- * resolve_model_ids="omit" (so resolveModelInternal() returns '' instead of
- * Claude aliases the runtime can't resolve) and runtime=<runtime> (so
- * resolveRuntime() resolves correctly out of the box). MUST be called BEFORE
- * installCodexConfig (or any other step that reads defaults.json at generation
- * time), so a clean first install produces correctly-model-routed agent TOMLs.
- * No-op for Claude runtimes (Claude is the resolveRuntime fallback + has native
- * model aliases). Preserves an explicit `true` opt-in and existing values.
+ * #2834: Write ~/.gsd/defaults.json for non-Claude runtimes — resolve_model_ids="omit"
+ * (no Claude aliases) and runtime=<runtime>. MUST run BEFORE any step that writes
+ * agent files: installCodexConfig reads the file (#2834), and the stale-bake guard
+ * takes a newer one for a later edit (#7312). No-op for Claude runtimes. Keeps an
+ * explicit `true` and existing values, so the stored `runtime` is the first
+ * non-Claude one. A file that is not a JSON object is left alone (#7312).
+ * Returns the take-back of the runtime's first claim in the provenance file, for a
+ * failed install, else null. So a failed re-install keeps what it wrote (also
+ * "omit" over a user's `false`): the older install uses the keys. So does an
+ * overlapping install of the same runtime, which has no claim of its own.
  */
 function writeNonClaudeDefaults(runtime) {
-  if (hostBehaviorsFor(runtime).nativeModelAliases || process.env.GSD_TEST_MODE) return;
+  if (hostBehaviorsFor(runtime).nativeModelAliases || process.env.GSD_TEST_MODE) return null;
   const gsdDir = path.join(resolveGsdHome(), '.gsd'); // #5017: GSD_HOME-aware, like the loader
   const defaultsPath = planDefaults(gsdDir).defaults.dest;
+  const claims = () => Object.values(readDefaultsProvenance(gsdDir).keys)
+    .some((entry) => Array.isArray(entry?.runtimes) && entry.runtimes.includes(runtime));
+  let firstClaim = false;
+  let mtimeBefore = null;
+  let mtimeWritten = null;
   let releaseLock = null;
   try {
     fs.mkdirSync(gsdDir, { recursive: true });
@@ -7767,10 +7774,12 @@ function writeNonClaudeDefaults(runtime) {
     // parse errors and treats a corrupt file as absent, which would silently
     // degrade model resolution everywhere until repaired by hand).
     releaseLock = acquireInstallMigrationLock(gsdDir);
-    let defaults = {};
-    try { defaults = JSON.parse(fs.readFileSync(defaultsPath, 'utf8')); } catch { /* new file */ }
-    if (defaults === null || typeof defaults !== 'object' || Array.isArray(defaults)) {
-      defaults = {};
+    const claimedBefore = claims();
+    mtimeBefore = mtimeSecondsOf(defaultsPath);
+    const { defaults, problem } = readDefaultsForWrite(defaultsPath);
+    if (problem) {
+      console.log(`  ${yellow}⚠${reset} ${defaultsPath} ${problem}, so model settings were not written. Fix the file and run the installer again.`);
+      return null;
     }
     const applied = [];
     // Three-valued domain: false/absent → aliases; true → full IDs; "omit" → ''.
@@ -7793,9 +7802,11 @@ function writeNonClaudeDefaults(runtime) {
       resolve_model_ids: shouldDefaultToOmit,
       runtime: applied.some((m) => m.startsWith('Set runtime:')),
     });
+    firstClaim = !claimedBefore && claims();
   } catch (e) {
     console.log(`  ${yellow}⚠${reset} Could not write ~/.gsd/defaults.json: ${e.message}`);
   } finally {
+    mtimeWritten = mtimeSecondsOf(defaultsPath); // under the lock
     if (releaseLock) {
       try {
         releaseLock();
@@ -7806,6 +7817,59 @@ function writeNonClaudeDefaults(runtime) {
       }
     }
   }
+  if (!firstClaim) return null;
+  return () => takeBackDefaultsClaim(runtime, defaultsPath, mtimeBefore, mtimeWritten);
+}
+
+/**
+ * The object that defaults.json holds, {} for a missing or blank file. Anything
+ * else is the user's to repair: writing over it would lose their settings.
+ */
+function readDefaultsForWrite(defaultsPath) {
+  let text;
+  try {
+    text = fs.readFileSync(defaultsPath, 'utf8');
+  } catch (e) {
+    return e.code === 'ENOENT' ? { defaults: {} } : { problem: `could not be read (${e.code})` };
+  }
+  if (text.trim() === '') return { defaults: {} };
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch { /* reported below */ }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { problem: 'is not a valid JSON object' };
+  }
+  return { defaults: parsed };
+}
+
+/** Modification time in seconds, or null when the file is not there. */
+function mtimeSecondsOf(file) {
+  try { return fs.statSync(file).mtimeMs / 1000; } catch { return null; }
+}
+
+/**
+ * #7312: a failed install gives its runtime's share of ~/.gsd back, as the
+ * uninstall does. The revert rewrites defaults.json, and a new time is newer
+ * than the agent files of an earlier install, which the stale-bake guard
+ * reports. So the earlier time comes back, unless somebody edited the file
+ * after this install wrote it. Never throws.
+ */
+function takeBackDefaultsClaim(runtime, defaultsPath, mtimeBefore, mtimeWritten) {
+  const sameTime = (a, b) => a !== null && b !== null && Math.abs(a - b) < 0.001;
+  const untouched = sameTime(mtimeSecondsOf(defaultsPath), mtimeWritten);
+  revertNonClaudeDefaults(runtime);
+  if (!untouched || mtimeBefore === null) return;
+  const now = mtimeSecondsOf(defaultsPath);
+  if (now === null || sameTime(now, mtimeBefore)) return;
+  try {
+    fs.utimesSync(defaultsPath, now, mtimeBefore);
+  } catch (e) {
+    console.log(`  ${yellow}⚠${reset} Could not restore the time of ~/.gsd/defaults.json: ${e.message}`);
+  }
+}
+
+/** Take back, in reverse order, the claim of every runtime that has not finished, and empty the list. */
+function takeBackUnfinishedDefaults(unfinished) {
+  for (const { takeBack } of unfinished.splice(0).reverse()) takeBack();
 }
 
 function installCodexConfig(targetDir, agentsSrc, sandboxTier = 'codex-agent-sandbox') {
@@ -12937,6 +13001,15 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // original write's sourceMarkerFile && isGlobal guard exactly.
   _writeGsdSourceMarker(runtime, targetDir, src);
 
+  // Write ~/.gsd/defaults.json (resolve_model_ids + runtime) before any agent file.
+  // #7312: the stale-bake guard compares file times, so a defaults.json written after
+  // the agents made a fresh install warn about its own write.
+  // #2834: installCodexConfig reads it while it generates the agent TOMLs.
+  const takeBack = writeNonClaudeDefaults(runtime);
+  // installAllRuntimes owns the list of the runtimes that have not finished.
+  const unfinishedDefaults = options.unfinishedDefaults || [];
+  if (takeBack) unfinishedDefaults.push({ runtime, takeBack });
+
   if (_isSkillsRuntime) {
     // Layout-driven install for skills-based runtimes (full and minimal modes)
     const scope = _installScopeId;
@@ -13420,7 +13493,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // <install>/gsd-core/.gsd-runtime. It gives resolveModelInternal a reliable
   // "which runtime owns THIS install" signal in a no-project session (config.runtime
   // is null and GSD_RUNTIME is not exported), so the shared ~/.gsd/defaults.json
-  // resolve_model_ids:"omit" policy (written below for non-alias runtimes only)
+  // resolve_model_ids:"omit" policy (written above for non-alias runtimes only)
   // applies ONLY when a non-alias runtime is actually resolving — a Claude session
   // reads its own marker and keeps its tier aliases instead of inheriting another
   // runtime's install-order-dependent "omit". See src/model-resolver.cts.
@@ -13761,6 +13834,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
 
   if (failures.length > 0) {
     console.error(`\n  ${yellow}Installation incomplete!${reset} Failed: ${failures.join(', ')}`);
+    takeBackUnfinishedDefaults(unfinishedDefaults); // #7312: no catch runs after exit
     process.exit(1);
   }
 
@@ -14061,10 +14135,6 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
 
     let agentCount = 0;
     if (_codexAgentRolesEnabled()) {
-      // #2834: write ~/.gsd/defaults.json (resolve_model_ids + runtime) BEFORE generating
-      // agent TOMLs — installCodexConfig reads defaults.json at generation time, so on a
-      // clean first install the runtime-aware model resolver must already know the runtime.
-      writeNonClaudeDefaults(runtime);
       try {
         // Generate Codex config.toml and per-agent .toml files.
         agentCount = installCodexConfig(targetDir, agentsSrc, plan.sandboxTier);
@@ -15022,8 +15092,8 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
   const { isOpencode, isCodex, isCursor, isAugment, isQwen, isHermes, isCline } = runtimeFlags(runtime);
   const plan = resolveInstallPlan(runtime);
 
-  // #4249 Major: validate BEFORE this function's own settings.json write (and
-  // before writeNonClaudeDefaults) instead of after. Cursor/Windsurf/Kimi/Cline
+  // #4249 Major: validate BEFORE this function's own settings.json write
+  // instead of after. Cursor/Windsurf/Kimi/Cline
   // already persisted their config inside install() by this point, with no
   // rollback path covering those writes; Codex also persists inside install()
   // but its rollback binds to a full pre-install snapshot restore, so it IS
@@ -15157,12 +15227,6 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
     configureAntigravityPermissions(isGlobal, configDir);
     configureAntigravityMcpConfig(isGlobal, configDir);
   }
-
-  // #2834: defaults.json (resolve_model_ids + runtime) is now written BEFORE
-  // installCodexConfig via writeNonClaudeDefaults(runtime) — extracted into a
-  // function so it can run at the right point in the flow (before agent TOML
-  // generation reads it). This call is idempotent (preserves existing values).
-  writeNonClaudeDefaults(runtime);
 
   // program is the runtime display label (ADR-1239 Phase B / #1679). The command
   // is generated from the surface this runtime registered in this install scope
@@ -15976,8 +16040,12 @@ function installAllRuntimes(runtimes, isGlobal, isInteractive) {
   const installerMigrations = discoverInstallerMigrations({
     migrationsDir: path.join(_gsdLibDir, 'installer-migrations'),
   });
+  // #7312: the runtimes with a first claim in ~/.gsd that have not finished yet.
+  const unfinishedDefaults = [];
 
+  // A throw in install(), in the entry point validation or in finishInstall ends here.
   const rollbackFinalizedInstallerMigrations = (error) => {
+    takeBackUnfinishedDefaults(unfinishedDefaults);
     const rollbackFailures = [];
     // #4249: this discriminates on the error's KIND, never on which runtime
     // owns the failing entrypoint. `wide` is true for ANY entrypoint-validation
@@ -16021,7 +16089,7 @@ function installAllRuntimes(runtimes, isGlobal, isInteractive) {
     // #6648: a refusal for one runtime must come before any of them writes.
     for (const runtime of runtimes) antigravityInstallPreflight(isGlobal, runtime);
     for (const runtime of runtimes) {
-      const result = install(isGlobal, runtime, { installerMigrations });
+      const result = install(isGlobal, runtime, { installerMigrations, unfinishedDefaults });
       results.push(result);
     }
   } catch (error) {
@@ -16069,6 +16137,8 @@ function installAllRuntimes(runtimes, isGlobal, isInteractive) {
               configuredEntrypoints: selectedConfiguredEntrypoints(result),
             }
           );
+          const finished = unfinishedDefaults.findIndex((claim) => claim.runtime === result.runtime);
+          if (finished !== -1) unfinishedDefaults.splice(finished, 1);
         }
       };
 
