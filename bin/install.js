@@ -8924,6 +8924,7 @@ function cleanupOrphanedHooks(settings) {
  *   - agent hooks require a "prompt" field
  *   - command hooks require a "command" field
  *   - entries must have a valid "hooks" array (non-array/missing is removed)
+ *   - null or non-object entries and hooks are removed
  *
  * @param {object} settings - The settings object (mutated in place)
  * @returns {object} The same settings object
@@ -8940,14 +8941,18 @@ function validateHookFields(settings) {
     // Pass 1: validate each entry, building a new array without mutation
     const validated = [];
     for (const entry of hookEntries) {
-      // Entries without a hooks sub-array are structurally invalid — remove them
-      if (!entry.hooks || !Array.isArray(entry.hooks)) {
+      // Null entries and entries without a hooks sub-array are structurally invalid — remove them
+      if (!entry || !Array.isArray(entry.hooks)) {
         fixedHooks = true;
         continue;
       }
 
       // Filter invalid hooks within the entry
       const validHooks = entry.hooks.filter(h => {
+        if (!h || typeof h !== 'object') {
+          fixedHooks = true;
+          return false;
+        }
         if (h.type === 'agent' && !h.prompt) {
           fixedHooks = true;
           return false;
