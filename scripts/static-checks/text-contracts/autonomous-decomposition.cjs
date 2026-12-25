@@ -16,7 +16,13 @@ module.exports = {
   check(ctx) {
     ctx.doc(WORKFLOW)
       .shorterThan(SIZE_LIMIT, 'autonomous.md must stay under the 10K-token Read limit: keep the smart_discuss step in autonomous-smart-discuss.md')
-      .has('autonomous-smart-discuss.md', 'autonomous.md must reference autonomous-smart-discuss.md after extraction');
+      .has('autonomous-smart-discuss.md', 'autonomous.md must reference autonomous-smart-discuss.md after extraction')
+      .has('gsd-core/workflows/autonomous/steps/final-completion.md', 'autonomous.md must read the final completion step, moved out for the size limit (#7387)')
+      .has('gsd-core/workflows/autonomous/steps/audit-routing.md', 'autonomous.md must read the audit routing step, moved out for the size limit (#7387)');
+    ctx.doc('gsd-core/workflows/autonomous/steps/audit-routing.md')
+      .has('Audit did not produce results', 'audit-routing.md must send a missing audit status to handle_blocker');
+    ctx.doc('gsd-core/workflows/autonomous/steps/final-completion.md')
+      .has('GSD ► AUTONOMOUS ▸ COMPLETE', 'final-completion.md must carry the completion banner');
     ctx.doc(SMART_DISCUSS)
       .has(/smart_discuss|Smart Discuss|grey area|grey_area/, 'autonomous-smart-discuss.md must contain smart discuss step content')
       .has('CONTEXT.md', 'autonomous-smart-discuss.md must contain instructions for writing CONTEXT.md');
