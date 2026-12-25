@@ -21290,6 +21290,18 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).sort(), ['01-alpha', '02-gamma']);
   });
 
+  test('git does not offer the leftover for a commit', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    gitOrThrow(['init'], { cwd: tmpDir });
+    const preload = writeMethodFailurePreload(tmpDir, 'rmSync', native(ASIDE), 'EPERM');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    gitOrThrow(['add', '.planning'], { cwd: tmpDir });
+    const staged = splitLines(gitOrThrow(['ls-files', '--cached'], { cwd: tmpDir }));
+    assert.ok(staged.includes('.planning/ROADMAP.md'), staged.join('\n'));
+    assert.deepStrictEqual(staged.filter((file) => file.startsWith(ASIDE)), []);
+  });
+
   test('a leftover from an earlier run disturbs neither numbering nor a second removal', () => {
     const old = path.join(tmpDir, ...ASIDE.split('/'));
     fs.mkdirSync(old);
