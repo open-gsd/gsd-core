@@ -29703,6 +29703,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
   // The line of a field that the fixture already holds under another spelling.
   const HELD = { Status: /^Status:/, Phase: /^Phase:/, 'Current Phase': /^Phase:/, 'Current Phase Name': /^Phase:/, 'Last Activity': /^Last activity:/ };
 
+  // The keys a remaining line gives, in the order of the field's keys.
+  const REMAINING = { 1: ['1'], 2: ['2'], '1 of 2 (One)': ['1', 'One'], '2 of 2 (Two)': ['2', 'Two'] };
   const against = (t, { field, value, spelling, others, where, command, before = FED[field][0] }) => {
     const [, , keys] = FED[field];
     const base = BODY7459.filter((l) => !HELD[field]?.test(l));
@@ -29721,7 +29723,12 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const plain = project7459(t, { state: unkeyed });
     cli7459(plain, args);
     const fed = (content) => keys.map((key) => [key, fmOf7459(content)[key]]);
-    return { refused: false, got: fed(project.read()), want: fed(plain.read()) };
+    // #7459: an emptied or silent line leaves the key to another line of its
+    // label that is read; a `Phase:` line is read from Current Position only.
+    const remaining = ['', 'later'].includes(value) && (where === 'same' || field !== 'Phase')
+      ? others.find(([s]) => s !== 'outer')?.[1] : undefined;
+    const left = remaining === undefined || keys.length === 0 ? undefined : REMAINING[remaining];
+    return { refused: false, got: fed(project.read()), want: left === undefined ? fed(plain.read()) : keys.map((key, i) => [key, left[i]]) };
   };
 
   const commands = fc.constantFrom(...Object.keys(FED)).chain((field) => fc.record({
@@ -29935,7 +29942,7 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     .replace(/^.*Current Phase.* 1$/m, (line) => `${line}\n${spelled.includes('Current Phase Name') ? LABELS[spelling]('Current Phase Name') : 'Current Phase Name:'} One`);
   // What each value says of the number as a `Phase` or a `Current Phase` line;
   // the fixture's lines all say 1.
-  const AS_PHASE = { '01 of 02 (One)': '01', '2 of 2 (Two)': '2' };
+  const AS_PHASE = { '01 of 02 (One)': '01', 2: '2', '2 of 2 (Two)': '2' };
   const AS_CURRENT = { 'some text': 'some text', 'ends in:': 'ends in:', '*x:**': '*x:**', 2: '2', '01 of 02 (One)': '01 of 02 (One)', '2 of 2 (Two)': '2 of 2 (Two)', 'Not started': 'Not started' };
   const conflicts = (spelling, writes) => {
     const value = (field) => writes.find(([name]) => name === field)?.[1];
@@ -30160,6 +30167,230 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
       assert.strictEqual(project.read(), state);
     });
   }
+
+  // #7459: each key of a written line is what a line of the file says.
+  const current = (...lines) => (spelling, label) => {
+    const spell = (l) => (l.startsWith(`${label}:`) ? `${LABELS[spelling](label)}${l.slice(label.length + 1)}` : l);
+    return place(BODY7459.filter((l) => !/^(Phase|Last activity):/.test(l)), ...lines.map(spell));
+  };
+  const later = (body, ...lines) => [...body, '', '## Archive', '', ...lines];
+  for (const [name, stored, body, field, value, want] of [
+    ['a: an emptied `Current Phase` beside a `Phase` line', [], (s) => current('Current Phase: 1', 'Phase: 2 of 2 (Two)')(s, 'Current Phase'),
+      'Current Phase', '', { current_phase: '2' }],
+    ['b: an emptied description beside prose', [['last_activity_desc', 'other']],
+      (s) => current('Last Activity: 2026-01-01 — did a thing', 'Last Activity Description: other')(s, 'Last Activity Description'),
+      'Last Activity Description', '', { last_activity_desc: 'did a thing' }],
+    ['c: a silent `Phase` line beside a name', [], (s) => current('Phase: Blocked', 'Current Phase: 1', 'Current Phase Name: Two')(s, 'Phase'),
+      'Phase', 'Waiting', { current_phase: '1', current_phase_name: 'Two' }],
+    ['d: an empty `Current Phase` line above the written one', [], (s) => current('Current Phase: ', 'Phase: 1 of 2 (One)')(s, 'Phase'),
+      'Phase', '2 of 2 (Two)', { current_phase: '2', current_phase_name: 'Two' }],
+    ['e: one phase spelled two ways', [], (s) => current('Current Phase: 3', 'Phase: 3 of 4 (Tri)')(s, 'Phase'),
+      'Phase', '03 of 4 (Tri)', { current_phase: '3', current_phase_name: 'Tri' }],
+    ['f: an empty name line under another heading', [], (s) => later(current('Phase: 1 of 2 (One)')(s, 'Phase'), 'Current Phase Name: '),
+      'Phase', '1 of 2 (One)', { current_phase: '1', current_phase_name: 'One' }],
+    ['f: an empty description line under another heading', [],
+      (s) => later(current('Last activity: 2026-01-01 — did a thing')(s, 'Last activity'), 'Last Activity Description: '),
+      'Last activity', '2026-02-02', { last_activity: '2026-02-02', last_activity_desc: 'did a thing' }],
+    ['g: a silent `Phase` line beside a quoted one', [],
+      (s) => later(current('Current Phase: 2', 'Phase: 1 of 2 (One)')(s, 'Phase'), 'Phase: "q"'),
+      'Phase', 'Paused', { current_phase: '2' }],
+  ]) {
+    for (const spelling of Object.keys(LABELS)) {
+      test(`#7459 case ${name}, on \`${LABELS[spelling]('F')}\` -> the keys the file says, twice`, (t) => {
+        const state = stored.reduce((text, [key, was]) => text.replace(new RegExp(`^${key}: .*$`, 'm'), () => `${key}: ${was}`),
+          settled7459(body(spelling)));
+        const { after, project } = run7459(t, ['update', field, value], { state });
+        const fm = fmOf7459(after);
+        assert.deepStrictEqual(Object.fromEntries(Object.keys(want).map((k) => [k, String(fm[k])])), want);
+        assert.strictEqual(cli7459(project, ['state', 'update', field, value]).exitCode, 0);
+        assert.strictEqual(project.read(), after);
+      });
+    }
+  }
+
+  // #7459 table property: begin
+  // Structured lines, and what one decision table makes of each key of a written
+  // line. Nothing here asks the program's readers. What the shipped readers do,
+  // as far as the table depends on it:
+  //
+  //   `**F:**`     read; the first in the document goes before any `F:` line
+  //   `F:`         read; the first in the document
+  //   `**F**:`     read by none, until the command writes it
+  //   empty value  gives nothing
+  //   `Phase:`     read from `## Current Position` only
+  //   number       `Current Phase:`, else the `Phase:` line's
+  //   name         `Current Phase Name:`, else the `Phase:` line's
+  //   description  `Last Activity Description:`, else the activity line's prose
+  //
+  // The writer takes the first `**F:**` or `**F**:` line, else the first `F:`,
+  // and keeps the prose of an activity line that is given a bare date.
+  const VOCAB = {
+    'Current Phase': { '': {}, 1: { current_phase: '1' }, 2: { current_phase: '2' }, '02': { current_phase: '02' } },
+    'Current Phase Name': { '': {}, One: { current_phase_name: 'One' }, Two: { current_phase_name: 'Two' } },
+    Phase: {
+      '': {}, Blocked: {}, 2: { current_phase: '2' },
+      '1 of 2 (One)': { current_phase: '1', current_phase_name: 'One' },
+      '2 of 2 (Two)': { current_phase: '2', current_phase_name: 'Two' },
+      '02 of 2 (Two)': { current_phase: '02', current_phase_name: 'Two' },
+    },
+    'Last Activity': {
+      '': {},
+      '2026-01-01 — did a thing': { last_activity: '2026-01-01', last_activity_desc: 'did a thing' },
+      '2026-02-02': { last_activity: '2026-02-02' },
+      '2026-02-02 — new': { last_activity: '2026-02-02', last_activity_desc: 'new' },
+    },
+    'Last Activity Description': { '': {}, x: { last_activity_desc: 'x' }, y: { last_activity_desc: 'y' } },
+    'Current Plan': { '': {}, 1: { current_plan: '1' }, 2: { current_plan: '2' } },
+    Status: { '': {}, Paused: { status: 'paused' }, Executing: { status: 'executing' } },
+  };
+  const FAMILIES = [['Current Phase', 'Current Phase Name', 'Phase'], ['Last Activity', 'Last Activity Description'], ['Current Plan'], ['Status']];
+  const FEEDS = {
+    'Current Phase': ['current_phase'],
+    'Current Phase Name': ['current_phase_name'],
+    Phase: ['current_phase', 'current_phase_name'],
+    'Last Activity': ['last_activity', 'last_activity_desc'],
+    'Last Activity Description': ['last_activity_desc'],
+    'Current Plan': ['current_plan'],
+    Status: ['status'],
+  };
+  const STALE = {
+    current_phase: '7', current_phase_name: 'Old', current_plan: '7', status: 'verifying',
+    last_activity: '2025-01-01', last_activity_desc: 'old',
+  };
+  const KEPT = new Set(['status', 'last_activity']);
+  const meaning = (label, value) => {
+    if (value === undefined) return {};
+    if (label !== 'Last Activity') return VOCAB[label][value];
+    const [date, prose] = value.split(' — ');
+    return value === '' ? {} : { last_activity: date, ...(prose ? { last_activity_desc: prose } : {}) };
+  };
+  const gives = (lines, scoped) => {
+    const of = (label) => {
+      const read = lines.filter((l) => l.label === label && l.spelling !== 'outer' && l.value !== ''
+        && !(scoped && label === 'Phase' && l.place !== 'pos'));
+      return meaning(label, (read.find((l) => l.spelling === 'inner') ?? read[0])?.value);
+    };
+    const phase = of('Phase');
+    const activity = of('Last Activity');
+    return {
+      current_phase: of('Current Phase').current_phase ?? phase.current_phase,
+      current_phase_name: of('Current Phase Name').current_phase_name ?? phase.current_phase_name,
+      current_plan: of('Current Plan').current_plan,
+      status: of('Status').status,
+      last_activity: activity.last_activity,
+      last_activity_desc: of('Last Activity Description').last_activity_desc ?? activity.last_activity_desc,
+    };
+  };
+  const samePhase = (a, b) => a !== undefined && b !== undefined && Number(a) === Number(b);
+  const same = (key, a, b) => a === b || (key === 'current_phase' && samePhase(a, b));
+  const target = (lines, label) => {
+    const bold = lines.findIndex((l) => l.label === label && l.spelling !== 'plain');
+    return bold >= 0 ? bold : lines.findIndex((l) => l.label === label);
+  };
+  /** The keys of the written lines, and those two lines give two values. */
+  const decide = (lines, writes, stored) => {
+    const at = writes.map((w) => target(lines, w.label));
+    const after = lines.map((line, i) => {
+      const write = writes[at.indexOf(i)];
+      if (write === undefined) return line;
+      const prose = line.label === 'Last Activity' && /^\d{4}-\d{2}-\d{2}$/.test(write.value) ? line.value.split(' — ')[1] : undefined;
+      return { ...line, value: prose ? `${write.value} — ${prose}` : write.value };
+    });
+    const written = (_line, i) => at.includes(i);
+    const readable = (line) => (line.spelling === 'outer' ? { ...line, spelling: 'inner' } : line);
+    const mine = after.filter(written).map(readable);
+    const rest = after.filter((line, i) => !written(line, i));
+    const said = gives(mine, false);
+    const before = gives(lines.filter(written).map(readable), false);
+    const other = gives(rest, true);
+    const position = gives(rest.filter((l) => l.place === 'pos'), true);
+    const actual = gives(after, true);
+    const sync = gives(after.map((line, i) => (written(line, i) ? readable(line) : line)), true);
+    const want = {};
+    const conflicts = [];
+    for (const key of new Set(writes.flatMap((w) => FEEDS[w.label]))) {
+      const second = !writes.some((w) => FEEDS[w.label][0] === key && w.value !== '')
+        && writes.some((w) => FEEDS[w.label].indexOf(key) > 0);
+      if (said[key] !== undefined) {
+        const alone = mine.some((l) => l.place === 'pos' && gives([l], false)[key] !== undefined) && position[key] === undefined;
+        if (other[key] === undefined) want[key] = said[key];
+        else if (same(key, other[key], said[key])) want[key] = sync[key];
+        else if (actual[key] === said[key] || alone) want[key] = said[key];
+        else if (second) want[key] = sync[key];
+        else {
+          want[key] = said[key];
+          conflicts.push(key);
+        }
+      } else if (other[key] !== undefined) {
+        want[key] = other[key];
+      } else if (second && key === 'current_phase_name') {
+        const phase = want.current_phase;
+        const stays = phase === stored.current_phase || samePhase(phase, stored.current_phase);
+        want[key] = stays ? stored[key] : undefined;
+      } else if (before[key] !== undefined && !KEPT.has(key)) {
+        want[key] = undefined;
+      } else {
+        want[key] = stored[key];
+      }
+    }
+    return { want, conflicts };
+  };
+  const lineOf = (labels) => fc.constantFrom(...labels).chain((label) => fc.record({
+    label: fc.constant(label),
+    spelling: fc.constantFrom('plain', 'inner', 'outer'),
+    place: fc.constantFrom('pos', 'pos', 'later'),
+    value: fc.constantFrom(...Object.keys(VOCAB[label])),
+    // An empty line may end in the blank that follows its label.
+    blank: fc.boolean(),
+  }));
+  const writeOf = (label) => fc.record({ label: fc.constant(label), value: fc.constantFrom(...Object.keys(VOCAB[label])) });
+  const inDocument = (lines) => [...lines.filter((l) => l.place === 'pos'), ...lines.filter((l) => l.place !== 'pos')];
+  const tables = fc.tuple(...FAMILIES.map((labels) => fc.array(lineOf(labels), { minLength: 1, maxLength: 3 })))
+    .chain((families) => {
+      const lines = inDocument(families.flat());
+      const labels = [...new Set(lines.map((l) => l.label))];
+      return fc.record({
+        lines: fc.constant(lines),
+        writes: fc.shuffledSubarray(labels, { minLength: 1, maxLength: 2 }).chain((picked) => fc.tuple(...picked.map(writeOf))),
+        right: fc.record(Object.fromEntries(Object.keys(STALE).map((key) => [key, fc.boolean()]))),
+        command: fc.constantFrom('update', 'patch'),
+      });
+    });
+  const followsTable = (t, { lines, writes, right, command }) => {
+    const read = gives(lines, true);
+    const stored = Object.fromEntries(Object.keys(STALE)
+      .map((key) => [key, right[key] ? read[key] : STALE[key]]).filter(([, value]) => value !== undefined));
+    const text = (l) => `${LABELS[l.spelling](l.label)}${l.value === '' && !l.blank ? '' : ' '}${l.value}`;
+    const state = lines7459(
+      '---', 'gsd_state_version: "1.0"', 'milestone: v3.0.0', `milestone_name: ${NAME7459}`,
+      ...Object.entries(stored).map(([key, value]) => `${key}: "${value}"`), '---', '',
+      '# Project State', '', '## Current Position', '', ...lines.filter((l) => l.place === 'pos').map(text), '',
+      '## Archive', '', ...lines.filter((l) => l.place !== 'pos').map(text),
+    );
+    const args = command === 'update' && writes.length === 1
+      ? ['state', 'update', writes[0].label, writes[0].value]
+      : ['state', 'patch', ...writes.flatMap((w) => [`--${w.label}`, w.value])];
+    const project = project7459(t, { state });
+    const { exitCode, stderr } = cli7459(project, args);
+    const once = project.read();
+    const { want, conflicts } = decide(lines, writes, stored);
+    const note = `${JSON.stringify(args)} over\n${state}-> ${exitCode} ${stderr}\n${once}`;
+    // A conflict whose written value is the stored key may leave the sync nothing to differ by.
+    if (conflicts.some((key) => stored[key] !== want[key])) assert.deepStrictEqual([exitCode, once === state], [1, true], note);
+    else if (conflicts.length === 0) assert.strictEqual(exitCode, 0, note);
+    if (exitCode === 0) {
+      const fm = fmOf7459(once);
+      const got = Object.fromEntries(Object.keys(want).map((key) => [key, fm[key] === undefined ? undefined : String(fm[key])]));
+      assert.deepStrictEqual(got, want, note);
+    }
+    cli7459(project, args);
+    assert.strictEqual(project.read(), once, note);
+  };
+  // #7459 table property: end
+
+  test('#7459: every key of a written line is what the decision table makes of the lines, and a repeat changes nothing', (t) => {
+    fc.assert(fc.property(tables, (input) => followsTable(t, input)), { numRuns: 120 });
+  });
 });
 
 describe('#7459 row 11: `Progress` with phases measured', () => {
