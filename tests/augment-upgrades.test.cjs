@@ -133,15 +133,37 @@ test('mergeGsdMcpServerIntoSettings preserves a pre-existing unrelated mcpServer
   assert.equal(Object.keys(settings.mcpServers).length, 2, 'both entries present');
 });
 
-test('mergeGsdMcpServerIntoSettings recovers a corrupted (non-object) mcpServers field', () => {
-  const settingsArrayCase = { mcpServers: ['not', 'an', 'object'] };
-  mergeGsdMcpServerIntoSettings(settingsArrayCase);
-  assert.ok(settingsArrayCase.mcpServers.gsd, 'array mcpServers must be recovered to an object with gsd set');
+// #7517: replacing it with {} lost the user's value.
+for (const value of [['not', 'an', 'object'], 'a-string', 7, false]) {
+  test(`mergeGsdMcpServerIntoSettings leaves an mcpServers of ${JSON.stringify(value)} as it is`, () => {
+    const settings = { mcpServers: structuredClone(value) };
+    mergeGsdMcpServerIntoSettings(settings);
+    assert.deepEqual(settings, { mcpServers: value });
+  });
+}
 
-  const settingsStringCase = { mcpServers: 'corrupted-string' };
-  mergeGsdMcpServerIntoSettings(settingsStringCase);
-  assert.ok(settingsStringCase.mcpServers.gsd, 'non-object mcpServers must be recovered to an object with gsd set');
+test('mergeGsdMcpServerIntoSettings fills a null mcpServers', () => {
+  const settings = { mcpServers: null };
+  mergeGsdMcpServerIntoSettings(settings);
+  assert.ok(settings.mcpServers.gsd);
 });
+
+// #7517: a settings.json that holds no object cannot take GSD's entries; a `null` one reads as empty (readSettings).
+for (const text of ['["a"]\n', '"str"\n', '7\n']) {
+  test(`augment --global install leaves a settings.json holding ${text.trim()} as it is`, (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7517-settings-'));
+    t.after(() => cleanup(root));
+    fs.writeFileSync(path.join(root, 'settings.json'), text);
+
+    const result = runNode([INSTALL_SCRIPT, '--augment', '--global', '--config-dir', root], {
+      env: installerEnv(isolatedEnv({ home: root })),
+      timeoutMs: INSTALL_TIMEOUT_MS,
+    });
+
+    assert.strictEqual(result.exitCode, 0, `install failed: ${result.stderr}`);
+    assert.equal(fs.readFileSync(path.join(root, 'settings.json'), 'utf8'), text);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // UPGRADE 3: MCP companion config — live install (both scopes) proves the

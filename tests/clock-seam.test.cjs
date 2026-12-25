@@ -872,6 +872,25 @@ describe('withPlanningLock clock seam', () => {
     assert.ok(!fs.existsSync(path.join(tmpDir, '.planning', '.lock')), 'lock must be released even when fn() throws');
   });
 
+  // #7517: the message carries a path, and a folder name can carry a terminal escape.
+  test('the timeout message escapes control characters in the lock path', { skip: process.platform === 'win32' }, () => {
+    const dir = path.join(tmpDir, 'esc\u001bdir');
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.planning', '.lock'), JSON.stringify({ pid: 9191, cwd: dir, acquired: new Date().toISOString() }));
+    require('../gsd-core/bin/lib/planning-workspace.cjs')._setLockProbes({ isPidAlive: () => true });
+    let nowValue = 0;
+    const clock = { now: () => nowValue, sleep(ms) { nowValue += ms + 11000; } };
+
+    try {
+      assert.throws(
+        () => withPlanningLock(stubProjectContext(dir), () => {}, clock),
+        (err) => !err.message.includes('\u001b') && err.message.includes('esc\\x1bdir'),
+      );
+    } finally {
+      require('../gsd-core/bin/lib/planning-workspace.cjs')._resetLockProbes();
+    }
+  });
+
   test('timeout fires (sleep seam exercised) when a LIVE holder is contended past lockTimeout', () => {
     // Audit M1 rewrite: the prior version asserted the now-REMOVED force-steal
     // fallback (timeout → unconditional unlink + re-acquire). That fallback robbed

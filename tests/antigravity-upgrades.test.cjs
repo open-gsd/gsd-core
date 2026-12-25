@@ -45,6 +45,7 @@ const {
   configureAntigravityMcpConfig,
   configureOpencodePermissions,
   configureKiloPermissions,
+  mergeClaudePermissions,
 } = require('../bin/install.js');
 const { PROTOCOL_VERSION } = require('../gsd-core/bin/lib/mcp-server.cjs');
 const { PACKAGE_NAME } = require('../gsd-core/bin/lib/package-identity.cjs');
@@ -238,6 +239,69 @@ for (const [name, configure, fileName, texts] of [
     });
   }
 }
+
+// #7517: a section of the wrong kind inside an object was replaced, which lost the user's value.
+for (const [name, configure, fileName, before] of [
+  ['configureAntigravityMcpConfig', configureAntigravityMcpConfig, 'mcp_config.json', { mcpServers: ['a'] }],
+  ['configureAntigravityMcpConfig', configureAntigravityMcpConfig, 'mcp_config.json', { mcpServers: 'str' }],
+  ['configureAntigravityPermissions', configureAntigravityPermissions, 'settings.json', { permissions: 'x' }],
+  ['configureAntigravityPermissions', configureAntigravityPermissions, 'settings.json', { permissions: { allow: 'x' } }],
+  ['configureKiloPermissions', configureKiloPermissions, 'kilo.json', { permission: 'allow' }],
+  ['configureOpencodePermissions', configureOpencodePermissions, 'opencode.json', { permission: 7 }],
+]) {
+  test(`${name} leaves ${JSON.stringify(before)} as it is`, (t) => {
+    const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'gsd-7517-section-'));
+    t.after(() => cleanup(root));
+    const configPath = path.join(root, fileName);
+    fs.writeFileSync(configPath, JSON.stringify(before));
+
+    configure(true, root);
+
+    assert.equal(fs.readFileSync(configPath, 'utf8'), JSON.stringify(before));
+  });
+}
+
+for (const [name, configure, fileName] of [
+  ['configureOpencodePermissions', configureOpencodePermissions, 'opencode.json'],
+  ['configureKiloPermissions', configureKiloPermissions, 'kilo.json'],
+]) {
+  test(`${name} keeps a permission.read and external_directory that are no objects`, (t) => {
+    const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'gsd-7517-nested-'));
+    t.after(() => cleanup(root));
+    const configPath = path.join(root, fileName);
+    fs.writeFileSync(configPath, JSON.stringify({ permission: { read: 'ask', external_directory: ['a'] } }));
+
+    configure(true, root);
+
+    const after = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    assert.deepEqual(after.permission, { read: 'ask', external_directory: ['a'] });
+  });
+}
+
+test('configureOpencodePermissions keeps an mcp that is no object', (t) => {
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'gsd-7517-mcp-'));
+  t.after(() => cleanup(root));
+  const configPath = path.join(root, 'opencode.json');
+  fs.writeFileSync(configPath, JSON.stringify({ mcp: ['a'] }));
+
+  configureOpencodePermissions(true, root);
+
+  assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')).mcp, ['a']);
+});
+
+for (const permissions of ['x', ['a'], 7]) {
+  test(`mergeClaudePermissions leaves permissions of ${JSON.stringify(permissions)} as it is`, () => {
+    const settings = { permissions: structuredClone(permissions) };
+    mergeClaudePermissions(settings);
+    assert.deepEqual(settings, { permissions });
+  });
+}
+
+test('mergeClaudePermissions keeps an allow and a deny that are no lists', () => {
+  const settings = { permissions: { allow: 'Bash', deny: { a: 1 } } };
+  mergeClaudePermissions(settings);
+  assert.deepEqual(settings, { permissions: { allow: 'Bash', deny: { a: 1 } } });
+});
 
 // AC-style proof: the companion mcp_config.json points at (bin/gsd-mcp-server.js)
 // is actually reachable, not just documented. Mirrors tests/gsd-mcp-server-bin.test.cjs
