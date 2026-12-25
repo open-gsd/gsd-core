@@ -1064,11 +1064,77 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
 
 // #7329: the only runners a pure hook call may name: those of a JS hook, and the shells.
 const HOOK_RUNNER_BASENAME = new RegExp(`^(?:${JS_RUNNER_NAME}|bash|sh|zsh|pwsh|powershell)(?:\\.exe)?$`, 'i');
-// One shell word, quoted parts and all; no operator or substitution outside the quotes.
+// One shell word, quoted parts and all; no operator or substitution outside the quotes. Words are parted by spaces and
+// tabs only: a newline ends a command. readShellWord says what a word may hold.
 const SHELL_WORD = '((?:"[^"]*"|\'[^\']*\'|[^\\s"\';&|<>()`])+)';
-const CHAIN_CALL_REST = new RegExp(`^\\s+${SHELL_WORD}$`);
-const RESOLVER_CALL_SHAPE = new RegExp(`^((?:"[^"]*bash(?:\\.exe)?"|bash)\\s+"[^"]*gsd-node-runner\\.sh"\\s+"[^"]*")\\s+${SHELL_WORD}$`);
-const PLAIN_CALL_SHAPE = new RegExp(`^(?:${SHELL_WORD}\\s+)?${SHELL_WORD}$`);
+const CHAIN_CALL_REST = new RegExp(`^[ \\t]+${SHELL_WORD}$`);
+const RESOLVER_CALL_SHAPE = new RegExp(`^((?:"[^"]*bash(?:\\.exe)?"|bash)[ \\t]+("[^"]*gsd-node-runner\\.sh")[ \\t]+"[^"]*")[ \\t]+${SHELL_WORD}$`);
+const PLAIN_CALL_SHAPE = new RegExp(`^(?:${SHELL_WORD}[ \\t]+)?${SHELL_WORD}$`);
+
+// The only expansion a pure call may hold: the variable its path starts from, `$NAME/` or `${NAME}/`.
+const ROOT_VARIABLE = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(?="?[\\/])/;
+
+/** Stands for a `$` the shell takes as written, which must never compare equal to one it expands. */
+function literalDollars(text: string): string {
+  return text.replace(/\$/g, '\u0001');
+}
+
+/**
+ * #7329: what a shell word names, read by shell quoting: a quote inside the other kind of quotes is part of the path, a
+ * literal `$` or quoted leading `~` is marked, and `${NAME}` is spelled `$NAME`. null for a word holding anything else
+ * the shell would expand: another `$`, a backtick, or a brace outside quotes.
+ */
+function readShellWord(word: string): string | null {
+  let out = '';
+  let quote = '';
+  for (let i = 0; i < word.length; i += 1) {
+    const c = word[i];
+    const next = word[i + 1] || '';
+    if (c === quote) {
+      quote = '';
+    } else if (quote === "'") {
+      out += c === '~' && !out ? '\u0002' : literalDollars(c);
+    } else if (!quote && (c === '"' || c === "'")) {
+      quote = c;
+    } else if (c === '\\' && next && (quote ? '$`"\\' : '$').includes(next)) {
+      out += literalDollars(next);
+      i += 1;
+    } else if (c === '$') {
+      const root = out ? null : word.slice(i).match(ROOT_VARIABLE);
+      if (!root) return null;
+      out += `$${root[1] || root[2]}`;
+      i += root[0].length - 1;
+    } else if (c === '`' || (!quote && (c === '{' || c === '}'))) {
+      return null;
+    } else {
+      out += quote && c === '~' && !out ? '\u0002' : c;
+    }
+  }
+  return out;
+}
+
+/**
+ * The script a PowerShell runner or statusLine command names, `$` marked as above; undefined when the command is
+ * neither, null when its argument is none this can read.
+ */
+function powerShellCallPath(command: string): string | null | undefined {
+  const status = command.match(POWERSHELL_STATUSLINE_COMMAND);
+  if (status) return literalDollars(unquotePowerShell(status[2]));
+  const arg = powerShellRunnerArg(command);
+  if (arg === null) return undefined;
+  const literal = arg.match(PS_LITERAL);
+  if (literal) return literalDollars(unquotePowerShell(literal[1]));
+  for (const [root, expanding, joined] of [
+    ['$CLAUDE_PROJECT_DIR', /^"\$env:CLAUDE_PROJECT_DIR(\/[^"\u201C-\u201E$`]*)"$/, PS_PROJECT_EXPR],
+    ['$HOME', /^"\$HOME(\/[^"\u201C-\u201E$`]*)"$/, PS_HOME_EXPR],
+  ] as const) {
+    const plain = arg.match(expanding);
+    if (plain) return root + plain[1];
+    const added = arg.match(joined);
+    if (added) return root + literalDollars(unquotePowerShell(added[1]));
+  }
+  return null;
+}
 
 /** Whether shell text runs a command of its own: an unescaped `$(` or backtick. */
 function substitutes(text: string): boolean {
@@ -1091,7 +1157,8 @@ function gsdHookFileName(scriptPath: string): string | null {
 }
 
 function isHookRunner(word: string): boolean {
-  return !substitutes(word) && HOOK_RUNNER_BASENAME.test(word.replace(/["']/g, '').replace(/\\/g, '/').split('/').pop() || '');
+  const runner = readShellWord(word);
+  return runner !== null && HOOK_RUNNER_BASENAME.test(runner.replace(/\\/g, '/').split('/').pop() || '');
 }
 
 /**
@@ -1104,7 +1171,7 @@ function gsdHookCallFile(hook: HookEntry): string | null {
   return scriptPath === null ? null : gsdHookFileName(scriptPath);
 }
 
-/** The path such a hook calls, quotes gone; null when the hook is no call of that shape. */
+/** The path such a hook calls, as readShellWord spells it; null when the hook is no call of that shape. */
 function gsdHookCallPath(hook: HookEntry): string | null {
   if (!hook || typeof hook.command !== 'string') return null;
   const command = hook.command.trim();
@@ -1112,19 +1179,16 @@ function gsdHookCallPath(hook: HookEntry): string | null {
     const [script] = hook.args;
     return hook.args.length === 1 && typeof script === 'string' && isHookRunner(command) ? script : null;
   }
-  // A literal PowerShell path may hold a `$`, which parsePowerShellScript refuses to spell for a POSIX shell.
-  const literal = powerShellRunnerArg(command)?.match(PS_LITERAL);
-  if (literal) return unquotePowerShell(literal[1]);
-  const powerShell = parsePowerShellScript(command);
-  if (powerShell) return powerShell.scriptPath.replace(/"/g, '');
-  const trimmed = command.replace(/^&\s+/, '');
+  const powerShell = powerShellCallPath(command);
+  if (powerShell !== undefined) return powerShell;
+  const trimmed = command.replace(/^&[ \t]+/, '');
   const chained = afterNodeChain(trimmed)?.match(CHAIN_CALL_REST);
-  if (chained) return chained[1].replace(/["']/g, '');
+  if (chained) return readShellWord(chained[1]);
   const resolved = trimmed.match(RESOLVER_CALL_SHAPE);
-  if (resolved) return substitutes(resolved[1]) ? null : resolved[2].replace(/["']/g, '');
+  if (resolved) return substitutes(resolved[1]) ? null : readShellWord(resolved[3]);
   const m = trimmed.match(PLAIN_CALL_SHAPE);
   if (!m || (m[1] !== undefined && !isHookRunner(m[1]))) return null;
-  return m[2].replace(/["']/g, '');
+  return readShellWord(m[2]);
 }
 
 // ---------------------------------------------------------------------------
@@ -3781,10 +3845,32 @@ function hasCoveringHook(groups: any[], hook: HookEntry, matcher: unknown): bool
 /** Hook fields under which a hook does not run, or does not block, every time its group matches. */
 const LIMITING_HOOK_FIELDS = ['if', 'async', 'asyncRewake', 'once'] as const;
 
-/** #7329: a script path as two spellings of one command line are compared: no quotes, `/`, the home directory spelled out. */
+/** #7329: a path from readShellWord as two spellings of it are compared: `/`, the home directory spelled out. */
 function comparableScriptPath(scriptPath: string): string {
-  const home = shellCmdProjection.posixNormalize(os.homedir());
-  return shellCmdProjection.posixNormalize(scriptPath.replace(/["']/g, '')).replace(/^(?:\$HOME|~)(?=\/)/, () => home);
+  const home = literalDollars(shellCmdProjection.posixNormalize(os.homedir()));
+  return shellCmdProjection.posixNormalize(scriptPath).replace(/^(?:\$HOME|~)(?=\/)/, () => home);
+}
+
+/**
+ * #7329: whether a hook that calls the script is run as this install runs one: no `args`, and for a `.js` hook the node
+ * runner chain, the resolver beside the script or the PowerShell runner; for a `.sh` hook the runner of `command`.
+ */
+function runsAsWritten(h: HookEntry, file: string, command: string): boolean {
+  if (h.args !== undefined) return false;
+  const text = (h.command as string).trim();
+  if (powerShellRunnerArg(text) !== null) return file.endsWith('.js');
+  if ((h as Record<string, unknown>)['shell'] === 'powershell') return false;
+  const trimmed = text.replace(/^&[ \t]+/, '');
+  if (file.endsWith('.sh')) {
+    const runner = trimmed.match(PLAIN_CALL_SHAPE);
+    return Boolean(runner) && runner?.[1] === command.trim().match(PLAIN_CALL_SHAPE)?.[1];
+  }
+  if (afterNodeChain(trimmed)?.match(CHAIN_CALL_REST)) return true;
+  const resolved = trimmed.match(RESOLVER_CALL_SHAPE);
+  if (!resolved) return false;
+  const resolver = readShellWord(resolved[2]);
+  const beside = comparableScriptPath(gsdHookCallPath(h) as string).replace(/[^/]*$/, NODE_RUNNER_RESOLVER_HOOK);
+  return resolver !== null && comparableScriptPath(resolver) === beside;
 }
 
 /** #7329: whether a hook is nothing but a call of the row's script. */
@@ -3846,7 +3932,8 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
         .map((h: HookEntry) => ({ h, matcher: entry.matcher as unknown })));
       const guards = calls.some(({ h, matcher }) => matcherCovers(matcher, row.matcher)
         && !LIMITING_HOOK_FIELDS.some((field) => (h as Record<string, unknown>)[field])
-        && comparableScriptPath(gsdHookCallPath(h) as string) === comparableScriptPath(written));
+        && comparableScriptPath(gsdHookCallPath(h) as string) === comparableScriptPath(written)
+        && runsAsWritten(h, row.file, command));
       if (calls.length > 0 && !guards) {
         pushHookGroup(entries, row.matcher, command, resolveRowTimeout(row.timeout));
         repaired = true;
@@ -3877,6 +3964,29 @@ function pushHookGroup(entries: any[], matcher: string | undefined, command: str
   const hook: Record<string, unknown> = { type: 'command', command };
   if (timeout !== undefined) hook['timeout'] = timeout;
   entries.push(matcher === undefined ? { hooks: [hook] } : { matcher, hooks: [hook] });
+}
+
+/**
+ * #7329: of several identical GSD calls under one event and matcher, leave one. Widening a matcher and then rewriting an
+ * old command can produce such a pair. A hook that differs in any field stays, and so does everything of the user's.
+ */
+function dropRepeatedGsdHooks(hooks: Record<string, unknown>): void {
+  for (const entries of Object.values(hooks)) {
+    if (!Array.isArray(entries)) continue;
+    const seen: { matcher: unknown; h: HookEntry }[] = [];
+    for (const entry of [...entries]) {
+      if (!entry || !Array.isArray(entry.hooks)) continue;
+      const kept = (entry.hooks as HookEntry[]).filter((h) => {
+        if (!h || gsdHookCallFile(h) === null) return true;
+        if (seen.some((s) => s.matcher === entry.matcher && isDeepStrictEqual(s.h, h))) return false;
+        seen.push({ matcher: entry.matcher, h });
+        return true;
+      });
+      if (kept.length === entry.hooks.length) continue;
+      entry.hooks = kept;
+      if (kept.length === 0) entries.splice(entries.indexOf(entry), 1);
+    }
+  }
 }
 
 /** #4840: the hook that reads the statusline's metrics bridge file. */
@@ -4004,6 +4114,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
   // are never touched.
   reconcileShell();
   if (reconciledShell) console.log(`  ${green}✓${reset} Reconciled managed .sh hook commands to current format (#3329)`);
+  dropRepeatedGsdHooks((settings.hooks || {}) as Record<string, unknown>);
 
   // Descriptor-driven (ADR-1239 / #2092): the runtime's capability title.
   const runtimeLabel = _capabilityTitle(runtime);

@@ -16325,6 +16325,7 @@ module.exports = {
     cleanupOrphanedHooks,
     pruneManagedSettingsHooks,
     mergeSharedGsdHooks,
+    isSharedGsdHook,
     populatePristineDir,
     describeBaselineCoverage,
     _resolveUserArtifactStagingRoot,
