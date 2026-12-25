@@ -15,7 +15,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
 const { copyRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
-const { validateHookFields } = require('../bin/install.js');
+const fc = require('./helpers/fast-check-setup.cjs');
+const {
+  validateHookFields, mergeSharedGsdHooks, pruneManagedSettingsHooks, cleanupOrphanedHooks,
+} = require('../bin/install.js');
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -416,5 +419,69 @@ describe('validateHookFields — null and non-object entries (#7329)', () => {
     assert.ok(groups.every((g) => g && g.hooks.every(Boolean)), 'no null group or hook may remain');
     assert.deepStrictEqual(groups.filter((g) => g.note === 'team'), [{ note: 'team', hooks: [user] }]);
     assert.strictEqual(hooks.UserPromptSubmit, undefined);
+  });
+});
+
+// ─── The #338 move loses no hook (#7329) ────────────────────────────────────
+
+describe('#338 move: every hook that leaves settings.json is in settings.local.json (#7329)', () => {
+  const RETIRED = 'bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-notify.sh';
+  const FILES = ['gsd-write-guard.js', 'gsd-read-guard.js'];
+  const EVENTS = ['PreToolUse', 'PostToolUse'];
+
+  // `script` is set by the generator for a command that only calls that script; the oracle never parses a command.
+  const call = fc.record({
+    script: fc.constantFrom(...FILES),
+    root: fc.constantFrom('"$CLAUDE_PROJECT_DIR"', '/srv/other'),
+  }).map(({ script, root }) => ({ script, command: `node ${root}/.claude/hooks/${script}` }));
+  const other = fc.oneof(
+    fc.constantFrom(...FILES).map((file) => ({ command: `sha256sum .claude/hooks/${file} >> audit.log` })),
+    fc.constantFrom({ command: 'team-audit' }, { command: RETIRED }),
+  );
+  const group = fc.record({
+    matcher: fc.constantFrom(undefined, 'Write', 'Write|Edit'),
+    hooks: fc.array(fc.oneof(call, other), { minLength: 1, maxLength: 3 }),
+  });
+  const file = fc.record(Object.fromEntries(EVENTS.map((event) => [event, fc.array(group, { maxLength: 3 })])));
+
+  const toSettings = (model) => ({
+    hooks: Object.fromEntries(EVENTS.map((event) => [event, model[event].map((g) => ({
+      ...(g.matcher === undefined ? {} : { matcher: g.matcher }),
+      hooks: g.hooks.map((h) => ({ type: 'command', command: h.command })),
+    }))])),
+  });
+  const registered = (settings, event) => ((settings.hooks || {})[event] || [])
+    .flatMap((g) => g.hooks.map((h) => ({ command: h.command, matcher: g.matcher })));
+
+  test('property: nothing but a retired hook is lost, and no local hook changes', () => {
+    fc.assert(fc.property(file, file, (sharedModel, localModel) => {
+      const scripts = new Map([sharedModel, localModel]
+        .flatMap((model) => EVENTS.flatMap((event) => model[event].flatMap((g) => g.hooks)))
+        .map((h) => [h.command, h.script]));
+      const shared = toSettings(sharedModel);
+      const local = toSettings(localModel);
+      const before = toSettings(sharedModel);
+      const localBefore = toSettings(localModel);
+
+      cleanupOrphanedHooks(shared, { shared: true });
+      mergeSharedGsdHooks(shared.hooks || {}, local.hooks);
+      pruneManagedSettingsHooks(shared);
+
+      for (const event of EVENTS) {
+        const after = registered(local, event);
+        const stayed = registered(shared, event);
+        for (const left of registered(before, event)) {
+          if (left.command === RETIRED) continue;
+          if (stayed.some((s) => s.command === left.command && s.matcher === left.matcher)) continue;
+          const kept = after.some((k) => (k.command === left.command && (k.matcher === undefined || k.matcher === left.matcher))
+            || (scripts.get(left.command) !== undefined && scripts.get(k.command) === scripts.get(left.command)
+              && k.matcher === left.matcher));
+          assert.ok(kept, `${event}: lost ${left.command} under ${left.matcher}`);
+        }
+        const had = registered(localBefore, event);
+        assert.deepStrictEqual(after.slice(0, had.length), had);
+        assert.ok(after.every((k) => k.command !== RETIRED || had.some((h) => h.command === RETIRED)));
+      }
+    }));
   });
 });

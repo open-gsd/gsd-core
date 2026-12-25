@@ -330,7 +330,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     const update = gsdCommand(root, 'gsd-check-update.js');
     const other = `node "${path.join(root, '.claude', 'hooks', 'gsd-check-update.js')}"`;
     assert.notStrictEqual(other, update);
-    writeJson(localPath(root), { hooks: { SessionStart: [{ hooks: [command(other)] }] } });
+    writeJson(localPath(root), { hooks: { SessionStart: [{ matcher: 'startup', hooks: [command(other)] }] } });
     writeJson(sharedPath(root), { hooks: { SessionStart: [sessionGroup(update, USER)] } });
 
     reinstall(root);
@@ -349,6 +349,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
       reinstall(root);
 
       assert.deepStrictEqual(eventShapes(readJson(sharedPath(root))), { [event]: [shape(sessionGroup(USER))] });
+      assert.deepStrictEqual(eventShapes(readJson(localPath(root)))[event], [shape(sessionGroup(update))]);
     });
   }
 
@@ -407,6 +408,115 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     reinstall(root);
 
     assert.deepStrictEqual(readJson(localPath(root)), once);
+  });
+
+  /** The commands registered under one event in groups with this matcher. */
+  const under = (settings, event, matcher) => groupsOf(settings, event)
+    .filter((g) => g.matcher === matcher).flatMap((g) => g.hooks.map((h) => h.command));
+
+  test('#338 move: a user command that only names a GSD hook file is not dropped for the local guard', (t) => {
+    const root = installedTree(t);
+    const audit = 'sha256sum .claude/hooks/gsd-write-guard.js >> audit.log';
+    writeJson(sharedPath(root), { hooks: { PreToolUse: [{ matcher: 'Write', hooks: [command(audit)] }] } });
+
+    reinstall(root);
+
+    assert.strictEqual(countOf(readJson(localPath(root)), audit), 1);
+  });
+
+  test('#338 move: a local command that only names a GSD hook file does not replace the shared guard', (t) => {
+    const root = installedTree(t);
+    const guard = gsdCommand(root, 'gsd-write-guard.js');
+    const audit = 'sha256sum .claude/hooks/gsd-write-guard.js >> audit.log';
+    writeJson(localPath(root), { hooks: { PreToolUse: [{ matcher: 'Write', hooks: [command(audit)] }] } });
+    writeJson(sharedPath(root), { hooks: { PreToolUse: [{ matcher: 'Write', hooks: [command(guard)] }] } });
+
+    reinstall(root);
+
+    const local = readJson(localPath(root));
+    assert.strictEqual(countOf(local, guard), 1);
+    assert.strictEqual(countOf(local, audit), 1);
+  });
+
+  test('#338 move: a wide shared matcher is not dropped for a narrower local one', (t) => {
+    const root = installedTree(t);
+    const guard = gsdCommand(root, 'gsd-worktree-path-guard.js');
+    const wide = 'Write|Edit|MultiEdit';
+    writeJson(localPath(root), { hooks: { PreToolUse: [{ matcher: 'Write', hooks: [command(guard)] }] } });
+    writeJson(sharedPath(root), { hooks: { PreToolUse: [{ matcher: wide, hooks: [command(guard)] }] } });
+
+    reinstall(root);
+
+    assert.deepStrictEqual(under(readJson(localPath(root)), 'PreToolUse', wide), [guard]);
+  });
+
+  test('shared file: a statusLine and a statusline hook of the team stay byte for byte', (t) => {
+    const root = installedTree(t);
+    const bytes = JSON.stringify({
+      statusLine: { type: 'command', command: 'node .claude/hooks/statusline.js' },
+      hooks: { PreToolUse: [group('node tools/hooks/statusline.js')] },
+    });
+    fs.writeFileSync(sharedPath(root), bytes);
+
+    reinstall(root);
+
+    assert.strictEqual(fs.readFileSync(sharedPath(root), 'utf8'), bytes);
+  });
+
+  test('shared file: a symlinked file with only a retired hook is left, with a warning', (t) => {
+    const root = installedTree(t);
+    const target = path.join(root, 'team-settings.json');
+    const bytes = JSON.stringify({ hooks: { PreToolUse: [group(NOTIFY, USER)] } });
+    fs.writeFileSync(target, bytes);
+    if (fs.existsSync(sharedPath(root))) fs.unlinkSync(sharedPath(root));
+    try {
+      fs.symlinkSync(target, sharedPath(root));
+    } catch (error) {
+      if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) throw error;
+      t.skip('symlink creation is not available on this platform');
+      return;
+    }
+
+    const { stdout, stderr } = reinstall(root);
+
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), bytes);
+    assert.ok(stderr.includes('settings.json'), stderr);
+    assert.ok(!stdout.includes(CLEANED), stdout);
+  });
+
+  test('shared file: nothing is claimed when the move is skipped and nothing is written', (t) => {
+    const root = installedTree(t);
+    const update = gsdCommand(root, 'gsd-check-update.js');
+    const bytes = JSON.stringify({ hooks: { SessionStart: [sessionGroup(NOTIFY, update)] } });
+    fs.writeFileSync(sharedPath(root), bytes);
+    fs.writeFileSync(localPath(root), '{');
+
+    const { stdout } = reinstall(root);
+
+    assert.strictEqual(fs.readFileSync(sharedPath(root), 'utf8'), bytes);
+    assert.ok(!stdout.includes(CLEANED), stdout);
+  });
+
+  test('a group of three GSD hooks gives each its own matcher, and a second install changes nothing', (t) => {
+    const root = installedTree(t);
+    const fresh = readJson(localPath(root));
+    const hooks = ['gsd-secret-read-guard.js', 'gsd-validate-commit.sh', 'gsd-workflow-guard.js']
+      .map((file) => gsdCommand(root, file));
+    writeJson(localPath(root), { hooks: { PreToolUse: [{ matcher: 'Bash', note: 'team', hooks: hooks.map(command) }] } });
+
+    reinstall(root);
+
+    const once = readJson(localPath(root));
+    for (const text of hooks) {
+      const own = groupsOf(once, 'PreToolUse').filter((g) => g.hooks.some((h) => h.command === text));
+      const expected = groupsOf(fresh, 'PreToolUse').find((g) => g.hooks.some((h) => h.command === text));
+      assert.deepStrictEqual(own.map((g) => [g.matcher, g.hooks.map((h) => h.command)]), [[expected.matcher, [text]]]);
+    }
+
+    const { stdout } = reinstall(root);
+
+    assert.deepStrictEqual(readJson(localPath(root)), once);
+    assert.doesNotMatch(stdout, /Updated .* matcher/);
   });
 
   test('#338 move: a group of GSD commands only leaves settings.json', (t) => {
