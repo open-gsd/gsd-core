@@ -213,6 +213,18 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     }
   });
 
+  test('a plan whose summary says blocked is not finished (#7392): nothing is recorded, and the phase reads missing', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    assert.equal(recordGates(root, phaseDir).recorded, true, 'control: the finished phase is recorded');
+    assert.equal(status(root, phaseDir).status, 'skipped', 'control');
+    summary(phaseDir, '01-01-SUMMARY.md', 'status: blocked');
+    assert.deepEqual(recordGates(root, phaseDir), { recorded: false, reason: GATES_REFUSAL.PLANS_NOT_SUMMARIZED });
+    const blocked = status(root, phaseDir);
+    assert.deepEqual([blocked.status, 'halted_summaries' in blocked], ['missing', false]);
+    assert.equal(runGsdTools(['--json-errors', 'phase', 'complete', '1'], root).success, false);
+    assert.equal(phase1(root).marked, false);
+  });
+
   test('a halted plan has a route of its own: no command, the halted summaries by name, the same next action in the manager', (t) => {
     const { root, phaseDir } = project(t, OFF);
     fs.writeFileSync(path.join(phaseDir, '01-02-PLAN.md'), '---\nphase: 01\nplan: 02\n---\n\n# Plan\n');
