@@ -470,7 +470,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plan_count)
-[[ "$LIVE_PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "could not read the plan count" >&2; exit 1; }
+[[ "$LIVE_PLAN_COUNT" =~ ^[0-9]+$ ]] || { echo "could not read phase ${PHASE}'s plan count" >&2; exit 1; }
 gsd_run state planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}" --name "${phase_name}" --plans "${LIVE_PLAN_COUNT}"
 ```
 
