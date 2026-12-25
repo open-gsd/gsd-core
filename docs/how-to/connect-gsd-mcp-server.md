@@ -184,6 +184,30 @@ rather than a real marker.
 | `gsd_read_state` | `{path: string}` — under `<cwd>/.planning`, absolute or cwd-relative | the file contents as text |
 | `gsd_write_state` | `{path: string, content: string}` — under `<cwd>/.planning`, absolute or cwd-relative | `{ok: true, path}` as JSON text |
 
+A `gsd_write_state` whose `path` names a file called `STATE.md` holds the
+STATE.md lock for the write and writes through GSD's STATE.md write seam, so
+it cannot interleave with another STATE.md writer (#5120). The bytes on disk
+are the seam's rather than the exact `content`: line endings become LF and
+the file ends in one newline; the seam's other spacing rules (a blank line
+after a heading, a list or a closing fence that text follows; blank-line runs
+collapsed) apply only where the write changed the document relative to the
+file it replaces, and to the whole document when the file is new. A STATE.md
+held by another live writer makes the write wait for the lock (up to 30 seconds), and the server answers
+no other request while it waits, since each tool call is handled
+synchronously; a lock that cannot be taken returns a tool error and writes
+nothing. An existing `STATE.md` that is not a regular file with a single
+name (a symlink, a FIFO, a device, a socket, a directory, or a hard link) is
+refused with a tool error and nothing is written, neither through it nor over
+it. A symlink that leaves `.planning/` or points at nothing is refused by the
+path confinement before that check. These errors name the file from
+`.planning/`, never by an absolute path. A
+`STATE.md` path whose directory is missing or is not a directory returns a
+tool error at once, before any lock wait. The name match is case-sensitive: on a case-insensitive file system a
+`path` ending in `state.md` is written without the lock and the seam, so name
+it `STATE.md`. A `path` that is a link to a `STATE.md` is written the same
+way as the `STATE.md` it points at. Every other `path` is written exactly as
+given.
+
 Errors from a tool are returned as MCP tool errors (`isError: true`), not as
 JSON-RPC protocol errors — the host surfaces them in its normal tool-failure UX.
 

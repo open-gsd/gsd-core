@@ -197,6 +197,8 @@ node gsd-tools.cjs state milestone-switch --milestone <version> --name <name>
 
 `state update`, `state patch` and `state record-session` take single-line values: a value containing a line break — CR, LF, U+2028 LINE SEPARATOR or U+2029 PARAGRAPH SEPARATOR, each of which starts a new line for the STATE.md readers — is refused with an error naming the field or flag, before anything is written.
 
+`progress.percent` counts every phase of the milestone equally: a finished phase counts 1, an open phase counts its summarized plans divided by its plans, and the value stays at 99 or below until every phase is finished. A phase is finished when it is complete, or when it got more work after completion and its own verification report still says `passed`. A finished phase never loses its credit, so the value can stay at 100 while such a phase is open again; `state sync` then shows 99, because it recounts `completed_phases`. The stored completed count gives no credit when a phase folder or a counted ROADMAP mark exists; only without both does it decide. `state sync`, every command that rebuilds the frontmatter, `state update-progress` and `phase complete` use this one rule. The stored count of completed phases never falls on ordinary writes, but `state sync` recounts it from the disk and the ROADMAP, so `state sync` can lower the value. The exception on other writes: on a write that names one of the progress fields above, a stored completed count above the total just measured is replaced by the measured count, where that total is above 0. Any other write keeps the stored count, which then gives the percent no credit. A phase folder that cannot be listed leaves the stored counts and percent as they are, and `phase complete` names it in `warnings`. When the milestone's phases are all in its archive and the ROADMAP declares none, every write except `state sync` keeps the stored totals, counts and percent. A phase counts as completed when the disk or the ROADMAP marks it complete, once per phase and never more than the declared total; it adds no plan fraction of its own. A ROADMAP mark counts only for a phase that this milestone declares or has a folder for, so a shipped milestone's rows do not count; the declaration is a phase heading or a phase table with a `Name` column; a checklist bullet declares a phase only where the milestone has neither phase headings nor a phase table. A phase with more than one row naming it counts only when all of them are Complete; a plan row such as `1-01` never decides about its phase, neither alone nor beside other rows. `state update-progress` reports the `percent`, `completed`, `total` and `bar` that STATE.md holds after the write. Naming `Progress`, `Total Plans in Phase` or `Total Phases` with `state update` or `state patch` takes the totals from the disk scan and never lowers a completed counter. A percent given with `Progress` is held to 0-100, counts only when the body has that field, and stands only when the scan sees no phase folder, until the next command that composes the percent again; naming another field never writes the percent of the body line. A scan that finds no plan files takes `progress.total_plans` to 0. Except with `state sync`, the stored total stays when the milestone's phases are in its archive, when there is no phases folder, or when the phase counts are withheld. `progress.total_plans` comes from the disk scan or the stored value, never from the body line `Total Plans in Phase` or from `state planned-phase --plans`. `state update` lists under `preserved` the fields that kept their earlier value although the write derived another one, and under `also_updated` (present only when not empty) the other fields the write changed.
+
 `state patch` lists the fields it wrote under `updated` and those it did not under `failed`; when `failed` is not empty, `reasons` maps each failed field to why (for example a body-derived frontmatter key such as `stopped_at` names the body field to patch instead, #6506).
 
 **Section commands: what they change and report (#7458).** `state add-decision`, `state add-blocker`, `state resolve-blocker`, `state add-roadmap-evolution`, `state record-metric` and `state record-session` each declare the one section they are about, and the write is checked before it is saved.
@@ -876,6 +878,9 @@ node gsd-tools.cjs config-set <key> <value> [--dry-run]
 # Get a config value
 node gsd-tools.cjs config-get <key> [--default <value>] [--raw]
 
+# Print the whole project config, search API keys masked
+node gsd-tools.cjs config-get --all
+
 # Set model profile
 node gsd-tools.cjs config-set-model-profile <profile>
 
@@ -905,8 +910,13 @@ the same as a key set to an empty array.
 `--raw` prints the value as plain text for shell use. It is a display format, not JSON: an array
 prints its items joined by commas and an object prints `[object Object]`, so read structured
 values without `--raw`. Under `--raw`, a `--default` value prints exactly as typed (`007` stays
-`007`). Secret keys (`brave_search`, `firecrawl`, `exa_search`) print masked in both modes, and an
+`007`). Secret keys (`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`, `jina`, `serply_search`, `keenable_search`) print masked in both modes, and an
 unset one prints `(unset)`.
+
+`config-get --all` prints the project's `config.json` (the file `config-path` names, so the
+workstream's when one is active) as JSON, with every search API key masked. It prints the stored
+content only: no defaults are filled in and nothing is inherited. A missing or unreadable file fails
+as `config-get <key>` does. It takes no key and no `--default`.
 
 `config-new-project` takes the chosen settings as one JSON object, nested by section
 (`'{"mode":"yolo","workflow":{"research":false}}'`), and layers them over the built-in and
@@ -2804,7 +2814,7 @@ Slugs are validated against `[a-zA-Z0-9_-]+`; empty or path-containing slugs are
 
 ## Secret Handling
 
-API keys configured via `/gsd-settings` (`brave_search`, `firecrawl`, `exa_search`) are written plaintext to `.planning/config.json` but are masked (`****<last-4>`) in every `config-set` / `config-get` output, confirmation table, and interactive prompt. See `gsd-core/bin/lib/secrets.cjs` for the masking implementation. The `config.json` file itself is the security boundary — protect it with filesystem permissions and keep it out of git (`.planning/` is gitignored by default).
+The search API keys (`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`, `jina`, `serply_search`, `keenable_search`) are set with `config-set`; `/gsd-config --integrations` asks for `brave_search`, `firecrawl` and `exa_search`. They are written plaintext to `.planning/config.json` but are masked (`****<last-4>`) in every `config-set` / `config-get` output, confirmation table, and interactive prompt. See `gsd-core/bin/lib/secrets.cjs` for the masking implementation. The `config.json` file itself is the security boundary — protect it with filesystem permissions and keep it out of git (`.planning/` is gitignored by default).
 
 ---
 

@@ -2830,16 +2830,14 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
 
     const output = JSON.parse(result.output);
     assert.strictEqual(output.updated, true, 'updated should be true');
-    // #3583: percent is now min(plan_fraction, phase_fraction) — the SAME
-    // value the frontmatter sync seam derives — not raw plan throughput.
-    // Plan fraction is 1/2 (50%), but neither phase has a passing
-    // *-VERIFICATION.md, so completed_phases is 0/2 (0%) and the min caps at 0.
-    assert.strictEqual(output.percent, 0, 'percent should be 0 (min-capped: 0/2 phases verified)');
+    // #3583/#7455: the SAME value the frontmatter sync seam derives. Phase 01 is
+    // open at all its plans (1), phase 02 has none done (0), so (1 + 0) / 2.
+    assert.strictEqual(output.percent, 50, 'percent should be 50 (1 of 2 phase fractions)');
     assert.strictEqual(output.completed, 1, 'completed should be 1');
     assert.strictEqual(output.total, 2, 'total should be 2');
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    assert.ok(updated.includes('0%'), 'STATE.md Progress should contain 0% (min-capped)');
+    assert.strictEqual(bodyProgressPercent(updated), 50, 'STATE.md Progress should contain 50%');
   });
 
   test('#3233: zero plans (0/0) is a no-op — does not clobber the Progress record', () => {
@@ -2953,15 +2951,14 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     assert.ok(result.success, `Command failed: ${result.error}`);
     const out = JSON.parse(result.output);
     assert.strictEqual(out.updated, true);
-    // #3583: min-capped, not raw plan throughput — phase 01 has no passing
-    // *-VERIFICATION.md, so completed_phases is 0/1 and the min caps at 0.
-    assert.strictEqual(out.percent, 0);
+    // #7455: phase 01 is open with 1 of 2 plans done, so half of 1 phase.
+    assert.strictEqual(out.percent, 50);
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    // The body line advanced to 0% (min-capped) AND its descriptive suffix survived.
+    // The body line advanced to 50% AND its descriptive suffix survived.
     // CONTRIBUTING.md "Prohibited: Raw Text Matching" — assert on the field
     // extractor's parsed value, not a substring of the whole rendered file.
-    assert.strictEqual(bodyProgressPercent(updated), 0, 'body Progress line must update to 0% (min-capped)');
+    assert.strictEqual(bodyProgressPercent(updated), 50, 'body Progress line must update to 50%');
     const progressField = stateDocument.stateExtractField(updated, 'Progress');
     assert.ok(progressField && progressField.includes('(1/2 plans complete)'),
       'descriptive suffix must survive on the extracted Progress field');
@@ -2975,7 +2972,7 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
       path.join(tmpDir, '.planning', 'STATE.md'),
       '# Project State\n\n**Progress:** [█████░░░░░] 50% (2/4 plans done; blocked on API keys)\n'
     );
-    // 1 of 1 plan summarized, but no passing *-VERIFICATION.md → 0% (min-capped, see below).
+    // 1 of 1 plan summarized, but no passing *-VERIFICATION.md → 99% (open, see below).
     const phaseDir = path.join(tmpDir, '.planning', 'phases', '01');
     fs.mkdirSync(phaseDir, { recursive: true });
     fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '# Plan\n');
@@ -2984,11 +2981,10 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     const result = runGsdTools('state update-progress', tmpDir);
     assert.ok(result.success);
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    // #3583: min-capped, not raw plan throughput — phase 01 has no passing
-    // *-VERIFICATION.md, so completed_phases is 0/1 and the min caps at 0
-    // even though the single plan is fully summarized.
+    // #7455: the one phase is at all its plans but not verified, so it reads 99,
+    // never 100.
     // CONTRIBUTING.md "Prohibited: Raw Text Matching" — parsed value, not rendered text.
-    assert.strictEqual(bodyProgressPercent(updated), 0, 'the machine segment updates to 0% (min-capped)');
+    assert.strictEqual(bodyProgressPercent(updated), 99, 'the machine segment updates to 99%');
     const progressField = stateDocument.stateExtractField(updated, 'Progress');
     assert.ok(progressField && progressField.includes('(2/4 plans done; blocked on API keys)'),
       'the descriptive suffix is preserved verbatim on the extracted Progress field');
@@ -3016,10 +3012,10 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
   });
 
   // ── #3583: single-percent parity — stdout, body bar, and frontmatter must
-  // agree, all derived through the SAME computeProgressPercent(min(plan,
-  // phase)) call the frontmatter sync seam (buildStateFrontmatter) uses. ──
+  // agree, all derived through the SAME computeProgressPercent call the
+  // frontmatter sync seam (buildStateFrontmatter) uses. ──
 
-  test('#3583: 3/4 plans done, 1/2 phases verified -> stdout, frontmatter, body bar, and state json all agree at 50', () => {
+  test('#3583: 3/4 plans done, 1/2 phases verified -> stdout, frontmatter, body bar, and state json all agree at 75', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
       '# Project State\n\n**Progress:** [░░░░░░░░░░] 0%\n'
@@ -3041,23 +3037,23 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     fs.writeFileSync(path.join(phase02Dir, '02-01-SUMMARY.md'), '# Summary\n');
     fs.writeFileSync(path.join(phase02Dir, '02-02-PLAN.md'), '# Plan\n');
 
-    // 3/4 plans summarized (75%), 1/2 phases verified (50%) -> min = 50.
+    // #7455: (1 complete phase + 1/2 of the open one) of 2 phases = 75.
     const result = runGsdTools('state update-progress', tmpDir);
     assert.ok(result.success, `Command failed: ${result.error}`);
     const output = JSON.parse(result.output);
     assert.strictEqual(output.updated, true);
-    assert.strictEqual(output.percent, 50, 'stdout percent should be min-capped at 50');
+    assert.strictEqual(output.percent, 75, 'stdout percent counts the open phase\'s finished plan');
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    assert.strictEqual(bodyProgressPercent(updated), 50, 'body bar should read 50%');
+    assert.strictEqual(bodyProgressPercent(updated), 75, 'body bar should read 75%');
 
     const jsonResult = runGsdTools('state json', tmpDir);
     assert.ok(jsonResult.success, `state json failed: ${jsonResult.error}`);
     const jsonOutput = JSON.parse(jsonResult.output);
-    assert.strictEqual(Number(jsonOutput.progress.percent), 50, 'frontmatter/state json percent should also be 50');
+    assert.strictEqual(Number(jsonOutput.progress.percent), 75, 'frontmatter/state json percent should also be 75');
   });
 
-  test('#3583: 3/4 plans, 0/2 phases verified -> all four surfaces are 0', () => {
+  test('#3583: 3/4 plans, 0/2 phases verified -> all four surfaces are 75', () => {
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
       '# Project State\n\n**Progress:** [██████████] 100%\n'
@@ -3082,15 +3078,16 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     assert.ok(result.success, `Command failed: ${result.error}`);
     const output = JSON.parse(result.output);
     assert.strictEqual(output.updated, true);
-    assert.strictEqual(output.percent, 0, 'stdout percent should be 0 (0/2 phases verified caps the min)');
+    // #7455: no phase is complete; the open phases earn 1 and 1/2 of 2.
+    assert.strictEqual(output.percent, 75, 'open phases earn credit per finished plan');
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    assert.strictEqual(bodyProgressPercent(updated), 0, 'body bar should read 0%');
+    assert.strictEqual(bodyProgressPercent(updated), 75, 'body bar should read 75%');
 
     const jsonResult = runGsdTools('state json', tmpDir);
     assert.ok(jsonResult.success, `state json failed: ${jsonResult.error}`);
     const jsonOutput = JSON.parse(jsonResult.output);
-    assert.strictEqual(Number(jsonOutput.progress.percent), 0, 'frontmatter/state json percent should also be 0');
+    assert.strictEqual(Number(jsonOutput.progress.percent), 75, 'frontmatter/state json percent should also be 75');
   });
 
   test('#3583: fully planned but partially realized ROADMAP still caps — no false 100%', () => {
@@ -3255,9 +3252,9 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     // *-VERIFICATION.md. If the verb ever re-derives completed_phases from
     // summary parity instead of routing through the same isPhaseComplete
     // (verification-passed) owner buildStateFrontmatter uses, this becomes a
-    // false 100% (plan fraction 2/2 AND a summary-parity phase fraction 1/1
-    // both read 100%). The correct min-capped answer is 0, because
-    // completed_phases is 0/1 under the verification-passed definition.
+    // false 100%. The correct answer is 99 (#7455: the phase is open at all
+    // its plans), with completed_phases 0 under the verification-passed
+    // definition.
     fs.writeFileSync(
       path.join(tmpDir, '.planning', 'STATE.md'),
       '# Project State\n\n**Progress:** [░░░░░░░░░░] 0%\n'
@@ -3276,13 +3273,14 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
     assert.strictEqual(output.updated, true);
     assert.strictEqual(
       output.percent,
-      0,
+      99,
       'completed_phases must come from verification-passed status (isPhaseComplete), not summary parity — ' +
       'a summary-parity derivation would wrongly report 100 here'
     );
 
     const updated = fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf-8');
-    assert.strictEqual(bodyProgressPercent(updated), 0, 'body bar must reflect the verification-passed derivation, not summary parity');
+    assert.strictEqual(bodyProgressPercent(updated), 99, 'body bar must reflect the verification-passed derivation, not summary parity');
+    assert.strictEqual(Number(frontmatterLib.extractFrontmatter(updated).progress.completed_phases), 0);
   });
 
   test('#3583 finding 1: percent and completed/total must come from the SAME (stored-milestone-scoped) window, not a differently-scoped auto-derive', () => {
@@ -3351,9 +3349,11 @@ describe('cmdStateUpdateProgress (state update-progress)', () => {
 
     // The mutual-consistency assertion finding 1 requires: completed/total
     // must describe the SAME window percent was computed against (v2.0 only:
-    // phase 02, 1 plan, not phase-verified → percent 0; NOT phase 03's leaked
-    // unsummarized plan folded into the denominator).
-    assert.strictEqual(output.percent, 0, 'v2.0-scoped plan fraction (1/1) is capped to 0 by the missing phase verification');
+    // phase 02, 1 plan done, not phase-verified; NOT phase 03's leaked
+    // unsummarized plan folded into the plan counts).
+    // #7455: phase 02's fraction 1 over a total_phases of 2. The 2 counts the
+    // preamble heading and is what the frontmatter held before this change.
+    assert.strictEqual(output.percent, 50, 'one open phase at all its plans, of total_phases 2');
     assert.strictEqual(output.total, 1, 'total must be v2.0-scoped (phase 02 only) — Phase 03 must not leak in from the auto-derived scan');
     assert.strictEqual(output.completed, 1, 'completed must be v2.0-scoped (phase 02 only)');
   });
@@ -4835,7 +4835,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
       'Status: Executing Phase 1',
       'Last activity: 2026-08-01 — did a thing',
       '',
-      'Progress: [█████░░░░░] 50% (1/2 plans done)',
+      'Progress: [█████████░] 90% (1/2 plans done)',
       '',
       '## Accumulated Context',
       '',
@@ -4865,7 +4865,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
     assert.ok(pos, 'Current Position section should exist');
     assert.match(
       pos[1],
-      new RegExp(`^Progress: \\[${'░'.repeat(10)}\\] ${out.percent}% \\(1/2 plans done\\)$`, 'm'),
+      new RegExp(`^Progress: \\[${'█'.repeat(5)}${'░'.repeat(5)}\\] ${out.percent}% \\(1/2 plans done\\)$`, 'm'),
       'the real plain line takes the machine-segment rewrite with its suffix intact',
     );
     const fm = frontmatterLib.extractFrontmatter(content);
@@ -4888,7 +4888,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
       '',
       '## Current Position',
       '',
-      '**Progress:** [█████░░░░░] 50% (2/4 plans done; blocked on API keys)',
+      '**Progress:** [█████████░] 90% (2/4 plans done; blocked on API keys)',
       '',
     ].join('\n'));
     seedOnePhaseTwoPlans();
@@ -4909,7 +4909,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
     assert.ok(pos, 'Current Position section should exist');
     assert.match(
       pos[1],
-      new RegExp(`^\\*\\*Progress:\\*\\* \\[${'░'.repeat(10)}\\] ${out.percent}% \\(2/4 plans done; blocked on API keys\\)$`, 'm'),
+      new RegExp(`^\\*\\*Progress:\\*\\* \\[${'█'.repeat(5)}${'░'.repeat(5)}\\] ${out.percent}% \\(2/4 plans done; blocked on API keys\\)$`, 'm'),
       'the real line-start bold line takes the machine-segment rewrite with its suffix intact',
     );
   });
@@ -4951,7 +4951,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
       '',
       freeText,
       '',
-      '**Progress:** [█████░░░░░] 50%',
+      '**Progress:** [█████████░] 90%',
       '',
       '## Accumulated Context',
       '',
@@ -4978,7 +4978,7 @@ describe('#4243 follow-up: update-progress leaves prose **Progress:** lookalikes
     const beforeFirstSection = lines.slice(0, firstSectionIdx === -1 ? lines.length : firstSectionIdx).join('\n');
     assert.match(
       beforeFirstSection,
-      new RegExp(`^\\*\\*Progress:\\*\\* \\[${'░'.repeat(10)}\\] ${out.percent}%$`, 'm'),
+      new RegExp(`^\\*\\*Progress:\\*\\* \\[${'█'.repeat(5)}${'░'.repeat(5)}\\] ${out.percent}%$`, 'm'),
       'the line-start bold status line is the one rewritten',
     );
   });
@@ -16869,13 +16869,10 @@ describe('cmdStateSync nested plans/ layout (#3257)', () => {
     const planCountChange = parsed.changes.find(c => c.startsWith('Total Plans in Phase:'));
     assert.ok(planCountChange, `Total Plans in Phase change expected; got: ${JSON.stringify(parsed.changes)}`);
     assert.ok(planCountChange.includes('-> 3'), `current phase plan count must be 3; got: "${planCountChange}"`);
-    // Progress: computeProgressPercent uses min(plan_fraction, phase_fraction).
-    // plan_fraction = 3 summaries / 5 plans = 60%.
-    // phase_fraction = 1 completed phase / 2 total phases = 50%.
-    // min(60%, 50%) = 50% — the phase cap applies (#3242).
+    // #7455: (1 complete phase + 1/3 of the open one) of 2 phases = 67.
     const progressChange = parsed.changes.find(c => c.startsWith('Progress:'));
     assert.ok(progressChange, `Progress change expected; got: ${JSON.stringify(parsed.changes)}`);
-    assert.ok(progressChange.includes('50%'), `progress must reflect nested counts (min(3/5, 1/2)=50%); got: "${progressChange}"`);
+    assert.ok(progressChange.includes('67%'), `progress must reflect nested counts ((1 + 1/3) / 2 = 67%); got: "${progressChange}"`);
   });
 });
   });
@@ -19902,7 +19899,8 @@ describe('#6920: completed_phases floor on a milestone-grouped ROADMAP', () => {
     });
     const reported = progressOf(cwd);
     assert.strictEqual(Number(reported.completed_phases), 7);
-    assert.strictEqual(Number(reported.percent), 70);
+    // #7455: phases 8-10 have every plan summarized, so each earns full credit; capped at 99.
+    assert.strictEqual(Number(reported.percent), 99);
   });
 
   test('Complete rows of other milestones are not counted', (t) => {
@@ -24144,6 +24142,8 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
         explicitPercentRefresh: onIntent(
           { explicitProgressField: true, explicitPercentRefresh: true }, { explicitProgressField: true },
         ),
+        // #7455
+        namedPercent: onIntent({ explicitProgressField: true, namedPercent: 40 }, { explicitProgressField: true }),
         authoritativeFm: onExecutor({ authoritativeFm: { current_phase_name: 'Named' } }),
       };
     };
@@ -24158,10 +24158,10 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
     };
 
     test('every option of the old seam has a case here', () => {
-      // None of these four changes the bytes of a successful write. `atomicWrite` and a failing
-      // `onWriteFailure` are held by the EIO write-failure test above; the two out-params, and
-      // `onWriteFailure` staying silent on success, are tested below.
-      const elsewhere = ['atomicWrite', 'onWriteFailure', 'divergedFields', 'preWriteState'];
+      // None of these five changes the bytes of a successful write. `atomicWrite` and a failing
+      // `onWriteFailure` are held by the EIO write-failure test above; the two out-params,
+      // `onWritten`, and `onWriteFailure` staying silent on success, are tested below.
+      const elsewhere = ['atomicWrite', 'onWriteFailure', 'onWritten', 'divergedFields', 'preWriteState'];
       assert.deepStrictEqual([...Object.keys(cases()), ...elsewhere].sort(), Object.keys(STATE_WRITE_OPTION_HOMES).sort());
     });
 
@@ -24172,6 +24172,14 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
         parity(name);
       });
     }
+
+    // #7455: the option acts only when no phase folder exists to compose a percent from.
+    test('namedPercent: byte-identical file', (t) => {
+      writeRoadmap();
+      cleanup(path.join(tmpDir, '.planning', 'phases', '05-five'));
+      pinClock(t);
+      parity('namedPercent');
+    });
 
     // #7266: the option acts only on an incomplete scope.
     test('explicitPercentRefresh: byte-identical file, and the withheld percent is not kept', (t) => {
@@ -24213,6 +24221,47 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
       const result = apply(intent, setStopped, { onWriteFailure: () => { calls++; } });
       assert.strictEqual(result.written, true, JSON.stringify(result));
       assert.strictEqual(calls, 0);
+    });
+
+    // #5120: as on readModifyWriteStateMd.
+    test('onWritten: called once, under the lock, with the bytes on disk; not for an unchanged document or a refusal', () => {
+      const seen = [];
+      const onWritten = (written) => seen.push([written.toString('utf-8'), fs.existsSync(`${statePath}.lock`)]);
+      apply(intentFor({ assertions: [best('Status')] }), [], { onWritten });
+      assert.deepStrictEqual(seen, []);
+      // The changes run and differ, and the verification refuses them.
+      const missed = intentFor({ assertions: [need('Stopped at', { value: 'after' }), need('Status', { value: 'Done' })] });
+      assertRefused(apply(missed, setStopped, { onWritten }), [STATE_WRITE_INTENT_FAILURE.REQUIRED_ASSERTION_MISSED], DOC);
+      assert.deepStrictEqual(seen, []);
+      const result = apply(intentFor({ assertions: [need('Stopped at', { value: 'after' })] }), setStopped, { onWritten });
+      assert.strictEqual(result.written, true, JSON.stringify(result));
+      assert.deepStrictEqual(seen, [[read(), true]]);
+    });
+
+    test('onWritten: null when the read-back of the write fails', (t) => {
+      const intent = intentFor({ assertions: [need('Stopped at', { value: 'after' })] });
+      let published = false;
+      let failedReads = 0;
+      const realRename = fs.renameSync;
+      const realOpen = fs.openSync;
+      t.mock.method(fs, 'renameSync', (from, to) => {
+        const out = realRename.call(fs, from, to);
+        if (path.basename(String(to)) === 'STATE.md') published = true;
+        return out;
+      });
+      t.mock.method(fs, 'openSync', (file, ...rest) => {
+        if (published && failedReads === 0 && file === statePath) {
+          failedReads++;
+          throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        }
+        return realOpen.call(fs, file, ...rest);
+      });
+      const seen = [];
+      const result = apply(intent, setStopped, { onWritten: (written) => seen.push(written) });
+      t.mock.restoreAll();
+      assert.strictEqual(failedReads, 1, 'precondition: the read-back failed');
+      assert.strictEqual(result.written, true, JSON.stringify(result));
+      assert.deepStrictEqual(seen, [null]);
     });
   });
 
@@ -26912,12 +26961,12 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     assert.ok(!(output.updated || []).includes('progress.percent'), JSON.stringify(output));
   });
 
-  test('planned-phase with another plan count removes the percent', (t) => {
+  // #4314 / #7455: `--plans` is one phase's count and no longer goes to progress.total_plans,
+  // so no counter changes and #7266 keeps the percent.
+  test('planned-phase with another plan count leaves the progress block', (t) => {
     const cwd = seed(t);
     run(cwd, ['state', 'planned-phase', '--phase', '12', '--name', 'Topic', '--plans', '1']);
-    const progress = progressOf(cwd);
-    assert.strictEqual(progress.total_plans, 1);
-    assert.ok(!('percent' in progress), JSON.stringify(progress));
+    assert.deepStrictEqual(progressOf(cwd), STORED);
   });
 
   for (const [name, args] of [['record-session', RECORD_SESSION], ['sync', SYNC]]) {
@@ -27136,8 +27185,10 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     });
   }
 
+  // #4314 / #7455: `Total Plans in Phase` no longer changes progress.total_plans, so the
+  // new percent comes from a body `Total Phases` that differs from the stored total.
   test('a new percent computed without a phases directory reaches the body line', (t) => {
-    const cwd = seed(t, { phases: false, body: ['**Total Plans in Phase:** 5', 'Progress: 61%'] });
+    const cwd = seed(t, { phases: false, body: ['**Total Phases:** 12', 'Progress: 61%'] });
     run(cwd, RECORD_SESSION);
     assert.notStrictEqual(progressOf(cwd).percent, 61, 'the case needs a new percent');
     const line = progressLineOf(cwd);
@@ -27679,12 +27730,12 @@ const STATES_7458 = Object.freeze({
   },
   'a bold Progress line in Archive': {
     fm: MILESTONE_7458, roadmap: true, phases: true, tail: ['', '## Archive', '', '**Progress:** 12%'], refused: ['Archive'],
-    refreshed: (fm, text) => text.includes('**Progress:** [░░░░░░░░░░] 0%'),
+    refreshed: (fm, text) => text.includes('**Progress:** [█████░░░░░] 50%'),
   },
   'stale progress': {
     fm: [...MILESTONE_7458, 'progress:', '  total_phases: 3', '  completed_phases: 0', '  total_plans: 9', '  completed_plans: 0', '  percent: 7'],
     roadmap: true, phases: true,
-    refreshed: (fm) => String(fm.progress.total_plans) === '3' && String(fm.progress.percent) === '0',
+    refreshed: (fm) => String(fm.progress.total_plans) === '3' && String(fm.progress.percent) === '50',
     refused: ['progress.total_plans', 'progress.completed_plans', 'progress.percent', 'Current Position'],
   },
 });
@@ -28709,5 +28760,115 @@ describe('#7458 F: a malformed declaration is a construction error', () => {
     });
     assertAccepted(t, declaration('expected'));
     for (const value of ['always', true]) assertRefusedUnread(t, declaration(value));
+  });
+});
+
+describe('#7455 state-snapshot reads progress_percent from the Progress line', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createFixture();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  function percentOfSnapshot(content) {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), content);
+    const result = runGsdTools(['state-snapshot'], tmpDir);
+    assert.ok(result.success, `state-snapshot failed: ${result.error}`);
+    return JSON.parse(result.output).progress_percent;
+  }
+  const doc = (...lines) => ['# Project State', '', ...lines, ''].join('\n');
+
+  test('the shipped template file reads as 0', () => {
+    const template = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'state.md'), 'utf-8');
+    assert.strictEqual(percentOfSnapshot(template), 0);
+  });
+
+  for (const [line, percent] of [
+    ['Progress: [####] 40%', 40],
+    ['**Progress:** 45%', 45],
+    ['Progress: 45', 45],
+    ['Progress: blocked on vendor', null],
+  ]) {
+    test(`"${line}" reads as ${percent}`, () => {
+      assert.strictEqual(percentOfSnapshot(doc(line)), percent);
+    });
+  }
+
+  test('the body line is read, not progress.percent in the frontmatter', () => {
+    const content = ['---', 'progress:', '  percent: 50', '---', '', doc('Progress: [####] 40%')].join('\n');
+    assert.strictEqual(percentOfSnapshot(content), 40);
+  });
+
+  test('the body line is read as written beside a progress block without percent', () => {
+    const content = ['---', 'progress:', '  total_phases: 3', '---', '', doc('Progress: [######] 61%')].join('\n');
+    assert.strictEqual(percentOfSnapshot(content), 61);
+  });
+
+  test('a stated percent too long to be finite gives state json no percent', () => {
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    assert.strictEqual(percentOfSnapshot(doc(`Progress: ${'9'.repeat(400)}%`)), null);
+    const result = runGsdTools(['state', 'json'], tmpDir);
+    assert.ok(result.success, `state json failed: ${result.error}`);
+    assert.strictEqual(JSON.parse(result.output).progress?.percent, undefined);
+  });
+
+  // Decision (#7455): a named percent and a stale one look the same in the file, so on an
+  // incomplete scope no reader shows one.
+  test('state update Progress on an incomplete scope leaves no frontmatter percent for smart-entry', () => {
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', '05-five');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, '05-01-PLAN.md'), '# Plan\n');
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    fs.writeFileSync(statePath, ['---', 'milestone: v1.0', 'progress:', '  total_phases: 18', '  completed_phases: 11',
+      '  total_plans: 150', '  completed_plans: 150', '  percent: 61', '---', '', doc('Progress: 61%')].join('\n'));
+    const update = runGsdTools(['state', 'update', 'Progress', '50%'], tmpDir);
+    assert.ok(update.success, `state update failed: ${update.error}`);
+    const content = fs.readFileSync(statePath, 'utf-8');
+    assert.match(content, /^Progress: 50%$/m);
+    assert.strictEqual(frontmatterLib.extractFrontmatter(content, statePath).progress.percent, undefined);
+    const { detectSignals } = require('../gsd-core/bin/lib/smart-entry.cjs');
+    assert.strictEqual(detectSignals(stubProjectContext(tmpDir)).progress, null);
+    const json = runGsdTools(['state', 'json'], tmpDir);
+    assert.ok(json.success, `state json failed: ${json.error}`);
+    assert.strictEqual(JSON.parse(json.output).progress?.percent, undefined);
+  });
+
+  test('state update Progress with a percent too long to be finite names none', () => {
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    const stated = `${'9'.repeat(400)}%`;
+    const percentOnly = ['  percent: 61'];
+    const counters = ['  total_phases: 1', '  completed_phases: 0', '  total_plans: 1', '  completed_plans: 0', ...percentOnly];
+    const written = (block, value) => {
+      fs.writeFileSync(statePath, ['---', 'progress:', ...block, '---', '', doc('Progress: 61%')].join('\n'));
+      const update = runGsdTools(['state', 'update', 'Progress', value], tmpDir);
+      assert.ok(update.success, `state update failed: ${update.error}`);
+      const content = fs.readFileSync(statePath, 'utf-8');
+      return { content, progress: frontmatterLib.extractFrontmatter(content, statePath).progress };
+    };
+    // The stored percent stays and the body keeps the text, as for a value without a percent.
+    const nines = written(counters, stated);
+    assert.strictEqual(Number(nines.progress.percent), 61);
+    assert.ok(nines.content.includes(`\nProgress: ${stated}\n`), nines.content);
+    assert.deepStrictEqual(nines.progress, written(counters, 'blocked').progress);
+    assert.deepStrictEqual(written(percentOnly, stated).progress, written(percentOnly, 'blocked').progress);
+  });
+
+  test('state-snapshot and state json give one percent when the disk scan yields none', () => {
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    const snapshotPercent = percentOfSnapshot(doc('Progress: 80.5%'));
+    const result = runGsdTools(['state', 'json'], tmpDir);
+    assert.ok(result.success, `state json failed: ${result.error}`);
+    assert.strictEqual(JSON.parse(result.output).progress.percent, 81);
+    assert.strictEqual(snapshotPercent, 81);
+  });
+
+  test('the shipped template no longer states the old progress formula', () => {
+    const template = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'state.md'), 'utf-8');
+    assert.ok(!template.includes('total plans across all phases'));
   });
 });

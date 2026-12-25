@@ -33,7 +33,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
+const { createTempProject, createTempDir, cleanup, runGsdTools, homeSandboxEnv } = require('./helpers.cjs');
+const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { SECRET_CONFIG_KEYS } = require('../gsd-core/bin/lib/secrets.cjs');
+const { readConfigFilesQuiet } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { setCapabilityState } = require('../gsd-core/bin/lib/capability-writer.cjs');
+const { readGsdEffectiveEffortConfig } = require('../gsd-core/bin/lib/install-effort-resolver.cjs');
+const { runGapAnalysis } = require('../gsd-core/bin/lib/gap-checker.cjs');
+const { applyRepairs, REMEDY_ACTION, REMEDY_RISK, SEVERITY } = require('../gsd-core/bin/lib/health-diagnostic.cjs');
+const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const {
   VALID_CONFIG_KEYS,
   isValidConfigKey,
@@ -603,4 +611,470 @@ describe('#2529 security — plaintext containment', () => {
       );
     }
   });
+});
+
+// ─── #7417: every search API key field is masked ────────────────────────────
+
+const SEARCH_KEYS = [
+  'brave_search',
+  'firecrawl',
+  'exa_search',
+  'tavily_search',
+  'ref_search',
+  'perplexity',
+  'jina',
+  'serply_search',
+  'keenable_search',
+];
+
+// Dummy keys are joined from parts so secret scanners do not flag a literal.
+const dummyKey = (key, tail) => ['FAKEKEY', key, tail].join('-');
+
+function searchKeyProject(t) {
+  const tmp = createTempProject();
+  t.after(() => cleanup(tmp));
+  const env = homeSandboxEnv(tmp);
+  const run = (args) => {
+    const r = runGsdTools(args, tmp, env);
+    assert.ok(r.success, `${args.join(' ')} failed: ${r.error}`);
+    return r.output;
+  };
+  const json = (args) => JSON.parse(run(args));
+  const stored = () => JSON.parse(fs.readFileSync(path.join(tmp, '.planning', 'config.json'), 'utf-8'));
+  run(['config-ensure-section']);
+  return { run, json, stored };
+}
+
+describe('#7417 search API key masking', () => {
+  test('config-set and config-get never print a stored key', (t) => {
+    const { run, stored } = searchKeyProject(t);
+    for (const key of SEARCH_KEYS) {
+      const first = dummyKey(key, '1111');
+      const second = dummyKey(key, '2222');
+      const set1 = run(['config-set', key, first]);
+      const set2 = run(['config-set', key, second]);
+      const get = run(['config-get', key]);
+      const getRaw = run(['config-get', key, '--raw']);
+
+      for (const out of [set1, set2, get, getRaw]) {
+        assert.ok(!out.includes(first) && !out.includes(second), `${key} leaked: ${out}`);
+      }
+      assert.strictEqual(JSON.parse(set1).value, '****1111', key);
+      assert.strictEqual(JSON.parse(set2).value, '****2222', key);
+      assert.strictEqual(JSON.parse(set2).previousValue, '****1111', key);
+      assert.strictEqual(JSON.parse(set2).masked, true, key);
+      assert.strictEqual(JSON.parse(get), '****2222', key);
+      assert.strictEqual(getRaw, '****2222', key);
+      assert.strictEqual(stored()[key], second, `${key}: config.json keeps the plain key`);
+    }
+  });
+
+  test('dry run and unset mask the previous key', (t) => {
+    const { run, json, stored } = searchKeyProject(t);
+    for (const key of SEARCH_KEYS) {
+      const old = dummyKey(key, '1111');
+      const next = dummyKey(key, '2222');
+      run(['config-set', key, old]);
+
+      const dry = json(['config-set', key, next, '--dry-run']);
+      assert.strictEqual(dry.value, '****2222', key);
+      assert.strictEqual(dry.previousValue, '****1111', key);
+      assert.strictEqual(dry.masked, true, key);
+
+      const dryUnset = json(['config-set', key, 'null', '--dry-run']);
+      assert.strictEqual(dryUnset.previousValue, '****1111', key);
+      assert.strictEqual(dryUnset.masked, true, key);
+      assert.strictEqual(stored()[key], old, `${key}: a dry run writes nothing`);
+
+      const unset = json(['config-set', key, 'null']);
+      assert.strictEqual(unset.previousValue, '****1111', key);
+      assert.strictEqual(unset.masked, true, key);
+
+      const again = json(['config-set', key, 'null']);
+      assert.ok(!('previousValue' in again), `${key}: an absent previousValue stays absent`);
+    }
+  });
+
+  test('a boolean switch stays readable', (t) => {
+    const { run, json, stored } = searchKeyProject(t);
+    for (const key of SEARCH_KEYS) {
+      for (const [first, second] of [[true, false], [false, true]]) {
+        run(['config-set', key, String(first)]);
+
+        const dry = json(['config-set', key, String(second), '--dry-run']);
+        assert.strictEqual(dry.value, second, key);
+        assert.strictEqual(dry.previousValue, first, key);
+
+        const set = json(['config-set', key, String(second)]);
+        assert.strictEqual(set.value, second, key);
+        assert.strictEqual(set.previousValue, first, key);
+        assert.strictEqual(set.masked, true, key);
+
+        assert.strictEqual(json(['config-get', key]), second, key);
+        assert.strictEqual(run(['config-get', key, '--raw']), String(second), key);
+        assert.strictEqual(stored()[key], second, key);
+      }
+      assert.strictEqual(run(['config-set', key, 'false', '--raw']), `${key}=false`);
+
+      const dryUnset = json(['config-set', key, 'null', '--dry-run']);
+      assert.strictEqual(dryUnset.previousValue, false, key);
+      const unset = json(['config-set', key, 'null']);
+      assert.strictEqual(unset.previousValue, false, key);
+    }
+  });
+
+  test('a new key field masks at the reveal boundary', (t) => {
+    const { run, json } = searchKeyProject(t);
+    for (const [value, expected] of [['abcdefg', '****'], ['abcdefgh', '****efgh'], ['abcdefghi', '****fghi']]) {
+      run(['config-set', 'tavily_search', value]);
+      assert.strictEqual(json(['config-get', 'tavily_search']), expected, value);
+    }
+  });
+
+  test('unset key prints (unset)', (t) => {
+    const { run, json } = searchKeyProject(t);
+    for (const key of SEARCH_KEYS) {
+      run(['config-set', key, 'null']);
+      assert.strictEqual(json(['config-get', key, '--default', 'null']), '(unset)', key);
+    }
+  });
+
+  test('webrouter_search is a switch and prints as is', (t) => {
+    const { run, json } = searchKeyProject(t);
+    run(['config-set', 'webrouter_search', 'true']);
+    assert.strictEqual(json(['config-get', 'webrouter_search']), true);
+  });
+
+  test('config-new-project dry-run preview masks keys and keeps booleans', (t) => {
+    const tmp = createTempProject();
+    t.after(() => cleanup(tmp));
+    const env = homeSandboxEnv(tmp);
+    const key = dummyKey('tavily_search', '3333');
+    const choices = JSON.stringify({ tavily_search: key, jina: true });
+
+    const r = runGsdTools(['config-new-project', choices, '--dry-run'], tmp, env);
+    assert.ok(r.success, r.error);
+    assert.ok(!r.output.includes(key), r.output);
+    const { config } = JSON.parse(r.output);
+    assert.strictEqual(config.tavily_search, '****3333');
+    assert.strictEqual(config.jina, true);
+    assert.strictEqual(typeof config.firecrawl, 'boolean');
+
+    const bare = runGsdTools(['config-new-project', '{}', '--dry-run'], tmp, env);
+    assert.ok(bare.success, bare.error);
+    assert.strictEqual(typeof JSON.parse(bare.output).config.brave_search, 'boolean');
+  });
+
+  test('state load masks stored keys', (t) => {
+    const { run, json, stored } = searchKeyProject(t);
+    for (const key of SEARCH_KEYS) run(['config-set', key, dummyKey(key, '4444')]);
+    run(['config-set', 'model_profile', 'quality']);
+
+    const out = run(['state', 'load']);
+    for (const key of SEARCH_KEYS) {
+      assert.ok(!out.includes(dummyKey(key, '4444')), `state load leaked ${key}`);
+      assert.strictEqual(stored()[key], dummyKey(key, '4444'), `${key}: config.json keeps the plain key`);
+    }
+    const { config } = JSON.parse(out);
+    assert.strictEqual(config.brave_search, '****4444');
+    assert.strictEqual(config.firecrawl, '****4444');
+    assert.strictEqual(config.exa_search, '****4444');
+    assert.strictEqual(config.model_profile, 'quality');
+
+    for (const key of SEARCH_KEYS) run(['config-set', key, 'true']);
+    const switched = json(['state', 'load']).config;
+    assert.strictEqual(switched.brave_search, true);
+    assert.strictEqual(switched.firecrawl, true);
+    assert.strictEqual(switched.exa_search, true);
+  });
+});
+
+// ─── #7417: a JSON syntax error never quotes the file ───────────────────────
+
+describe('#7417 invalid JSON errors hold no part of a key', () => {
+  // An unquoted value: V8 quotes the text around it in its SyntaxError message.
+  const unquoted = dummyKey('tavily_search', '5555');
+
+  function brokenProject(t) {
+    const tmp = createTempProject();
+    t.after(() => cleanup(tmp));
+    fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), `{"tavily_search": ${unquoted}}`);
+    return tmp;
+  }
+
+  function refused(args, tmp) {
+    const r = runGsdTools([...args, '--json-errors'], tmp, homeSandboxEnv(tmp));
+    assert.strictEqual(r.success, false, `${args.join(' ')} must fail`);
+    assert.strictEqual(r.exitCode, 1);
+    const all = `${r.output || ''}\n${r.error || ''}`;
+    assert.ok(!all.includes('FAKE'), all);
+    return JSON.parse(r.error.trim().split('\n').pop());
+  }
+
+  test('config-get and config-set report an unreadable config without its text', (t) => {
+    const tmp = brokenProject(t);
+    for (const args of [['config-get', 'mode'], ['config-set', 'mode', 'yolo']]) {
+      const failure = refused(args, tmp);
+      assert.strictEqual(failure.reason, 'config_parse_failed');
+      assert.strictEqual(failure.message, 'Failed to read config.json: the file is not valid JSON');
+    }
+  });
+
+  test('config-new-project reports an invalid argument without its text', (t) => {
+    const tmp = createTempProject();
+    t.after(() => cleanup(tmp));
+    const failure = refused(['config-new-project', `{"jina":${unquoted}}`], tmp);
+    assert.strictEqual(failure.reason, 'unknown');
+    assert.strictEqual(failure.message, 'Invalid JSON for config-new-project: the argument is not valid JSON');
+  });
+
+  test('the quiet config reader names the broken file without its text', (t) => {
+    const tmp = brokenProject(t);
+    const { configError } = readConfigFilesQuiet(stubProjectContext(tmp), null);
+    assert.strictEqual(configError.message, 'the file is not valid JSON');
+  });
+
+  test('the capability writer reports a malformed config without its text', (t) => {
+    const tmp = brokenProject(t);
+    const configDir = createTempDir();
+    t.after(() => cleanup(configDir));
+    const { errors } = setCapabilityState(resolveProjectContext(tmp), configDir, [
+      { id: 'research', gates: { 'workflow.research': false } },
+    ]);
+    assert.deepStrictEqual(errors, ['config.json is malformed: the file is not valid JSON']);
+  });
+
+  test('the install-time effort reader warns without the text of the file', (t) => {
+    const tmp = brokenProject(t);
+    const previousHome = process.env.GSD_HOME;
+    process.env.GSD_HOME = tmp;
+    t.after(() => {
+      if (previousHome === undefined) delete process.env.GSD_HOME;
+      else process.env.GSD_HOME = previousHome;
+    });
+    const written = [];
+    const write = t.mock.method(process.stderr, 'write', (chunk) => { written.push(String(chunk)); return true; });
+    const effort = readGsdEffectiveEffortConfig(tmp);
+    write.mock.restore();
+
+    assert.strictEqual(effort, null);
+    const warnings = written.join('');
+    assert.ok(warnings.includes('the file is not valid JSON') && !warnings.includes('FAKE'), warnings);
+  });
+
+  test('the gap analysis names an unreadable config without its text', (t) => {
+    const tmp = brokenProject(t);
+    const phaseDir = path.join(tmp, '.planning', 'phases', '01-setup');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    const result = runGapAnalysis(resolveProjectContext(tmp), phaseDir);
+    assert.deepStrictEqual(result.unreadable.map((entry) => entry.reason), ['the file is not valid JSON']);
+  });
+
+  test('the add-key health repair fails without the text of the file', (t) => {
+    const tmp = brokenProject(t);
+    for (const action of [REMEDY_ACTION.ADD_NYQUIST_KEY, REMEDY_ACTION.ADD_AI_INTEGRATION_PHASE_KEY]) {
+      const diagnostic = { code: 'W008', severity: SEVERITY.WARNING, message: 'add the key', remedy: { action, risk: REMEDY_RISK.NONE, args: {} } };
+      const result = applyRepairs(resolveProjectContext(tmp), [diagnostic], true, false);
+      assert.deepStrictEqual(result.applied, [], action);
+      assert.deepStrictEqual(result.details.map((row) => row.error), ['the file is not valid JSON'], action);
+    }
+  });
+});
+
+// ─── #7417: config-get --all ────────────────────────────────────────────────
+
+describe('#7417 config-get --all prints the stored config with search keys masked', () => {
+  const keys = [...SECRET_CONFIG_KEYS];
+  const rest = {
+    mode: 'interactive',
+    project_code: 'A "B": C',
+    search_gitignored: false,
+    workflow: { research: true },
+  };
+  // Each row stores one kind of value in every key field.
+  const kinds = [
+    ['a string', 'FAKE-search-key-7777', '****7777'],
+    ['a short string', 'FAKEkey', '****'],
+    ['a number', 123456789012, '****9012'],
+    ['an array', ['FAKE-search-key-7777'], '****'],
+    ['an object', { value: 'FAKE-search-key-7777' }, '****'],
+    ['an empty string', '', '(unset)'],
+    ['null', null, '(unset)'],
+    ['true', true, true],
+    ['false', false, false],
+  ];
+  const fill = (value) => ({ ...Object.fromEntries(keys.map((key) => [key, value])), ...rest });
+
+  function project(t) {
+    const tmp = createTempProject();
+    t.after(() => cleanup(tmp));
+    const file = path.join(tmp, '.planning', 'config.json');
+    const call = (args) => runGsdTools([...args, '--json-errors'], tmp, homeSandboxEnv(tmp));
+    return { tmp, file, call };
+  }
+
+  const failure = (r) => {
+    assert.strictEqual(r.success, false);
+    return { exitCode: r.exitCode, ...JSON.parse(r.error.trim().split('\n').pop()) };
+  };
+
+  for (const [kind, value, printed] of kinds) {
+    test(`${kind} in every key field`, (t) => {
+      const { file, call } = project(t);
+      const stored = JSON.stringify(fill(value), null, 2);
+      fs.writeFileSync(file, stored);
+
+      const r = call(['config-get', '--all']);
+      assert.ok(r.success, r.error);
+      assert.deepStrictEqual(JSON.parse(r.output), fill(printed));
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), stored, 'the file is not changed');
+    });
+  }
+
+  test('reads the workstream file and inherits nothing from the root', (t) => {
+    const { tmp, file, call } = project(t);
+    fs.writeFileSync(file, JSON.stringify({ mode: 'yolo', jina: 'FAKE-root-key-1111' }));
+    const wsDir = path.join(tmp, '.planning', 'workstreams', 'alpha');
+    fs.mkdirSync(wsDir, { recursive: true });
+    fs.writeFileSync(path.join(wsDir, 'config.json'), JSON.stringify({ tavily_search: 'FAKE-ws-key-2222' }));
+
+    const r = call(['config-get', '--all', '--ws', 'alpha']);
+    assert.ok(r.success, r.error);
+    assert.deepStrictEqual(JSON.parse(r.output), { tavily_search: '****2222' });
+  });
+
+  test('a missing or broken file fails as config-get <key> does', (t) => {
+    const { file, call } = project(t);
+    const missing = failure(call(['config-get', '--all']));
+    assert.strictEqual(missing.reason, 'config_no_file');
+    assert.deepStrictEqual(missing, failure(call(['config-get', 'no.such.key'])));
+
+    fs.writeFileSync(file, '{"tavily_search": FAKE-search-key-5555}');
+    const broken = failure(call(['config-get', '--all']));
+    assert.strictEqual(broken.reason, 'config_parse_failed');
+    assert.deepStrictEqual(broken, failure(call(['config-get', 'no.such.key'])));
+  });
+
+  test('a file that is not a JSON object is not printed', (t) => {
+    const { file, call } = project(t);
+    for (const text of ['"FAKE-search-key-6666"', '["FAKE-search-key-6666"]', 'null']) {
+      fs.writeFileSync(file, text);
+      const r = call(['config-get', '--all']);
+      assert.strictEqual(failure(r).reason, 'config_parse_failed', text);
+      assert.ok(!`${r.output || ''}${r.error}`.includes('FAKE'), text);
+    }
+  });
+
+  test('takes no key and no --default', (t) => {
+    const { file, call } = project(t);
+    fs.writeFileSync(file, JSON.stringify(rest));
+    for (const args of [['config-get', 'mode', '--all'], ['config-get', '--all', 'mode'], ['config-get', '--all', '--default', 'x']]) {
+      assert.strictEqual(failure(call(args)).reason, 'usage', args.join(' '));
+    }
+  });
+});
+
+// ─── #7417: a key path that goes into a key field ───────────────────────────
+
+describe('#7417 a key path through a search key field is masked', () => {
+  const secret = 'FAKE-nested-8888';
+  const stored = {
+    jina: [secret],
+    brave_search: { value: secret, deeper: { list: [secret] } },
+    exa_search: { enabled: true },
+    workflow: { auto_advance: true },
+    project_code: 'ALPHA-project',
+  };
+
+  function project(t) {
+    const tmp = createTempProject();
+    t.after(() => cleanup(tmp));
+    fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), JSON.stringify(stored));
+    return (args) => {
+      const r = runGsdTools(args, tmp, homeSandboxEnv(tmp));
+      assert.ok(r.success, r.error);
+      assert.ok(!r.output.includes('FAKE'), `${args.join(' ')}: ${r.output}`);
+      return r.output;
+    };
+  }
+
+  for (const [label, key] of [
+    ['an array element', 'jina.0'],
+    ['an object member', 'brave_search.value'],
+    ['a deeper path', 'brave_search.deeper.list.0'],
+  ]) {
+    test(`${label}: ${key}`, (t) => {
+      const run = project(t);
+      assert.strictEqual(JSON.parse(run(['config-get', key])), '****8888');
+      assert.strictEqual(run(['config-get', key, '--raw']), '****8888');
+    });
+  }
+
+  test('the --default route is masked', (t) => {
+    const run = project(t);
+    const args = ['config-get', 'brave_search.absent', '--default', secret];
+    assert.strictEqual(JSON.parse(run(args)), '****8888');
+    assert.strictEqual(run([...args, '--raw']), '****8888');
+  });
+
+  test('a boolean and a path through no key field stay readable', (t) => {
+    const run = project(t);
+    assert.strictEqual(JSON.parse(run(['config-get', 'exa_search.enabled'])), true);
+    assert.strictEqual(JSON.parse(run(['config-get', 'workflow.auto_advance'])), true);
+    assert.strictEqual(run(['config-get', 'project_code', '--raw']), 'ALPHA-project');
+  });
+
+  test('a key field name further down the path stays readable', (t) => {
+    const run = project(t);
+    const model = 'review.reviewer_instances.perplexity.model';
+    run(['config-set', model, 'sonar-pro']);
+    assert.strictEqual(run(['config-get', model, '--raw']), 'sonar-pro');
+    assert.strictEqual(JSON.parse(run(['config-get', '--all'])).review.reviewer_instances.perplexity.model, 'sonar-pro');
+    run(['config-set', 'agent_skills.jina', 'skills/alpha']);
+    assert.strictEqual(run(['config-get', 'agent_skills.jina', '--raw']), 'skills/alpha');
+    const set = JSON.parse(run(['config-set', 'agent_skills.jina', 'skills/beta']));
+    assert.deepStrictEqual([set.value, set.previousValue, set.masked], ['skills/beta', 'skills/alpha', undefined]);
+  });
+});
+
+// ─── #7417: a large config, and the search fields of init ───────────────────
+
+describe('#7417 config-get --all prints a large config itself', () => {
+  // The serialized size output() measures: it moves to an @file: path above 50000.
+  for (const size of [49999, 50000, 50001]) {
+    test(`${size} characters of JSON`, (t) => {
+      const tmp = createTempProject();
+      t.after(() => cleanup(tmp));
+      const empty = JSON.stringify({ project_code: '' }, null, 2).length;
+      const config = { project_code: 'x'.repeat(size - empty) };
+      assert.strictEqual(JSON.stringify(config, null, 2).length, size);
+      fs.writeFileSync(path.join(tmp, '.planning', 'config.json'), JSON.stringify(config));
+      const r = runGsdTools(['config-get', '--all'], tmp, homeSandboxEnv(tmp));
+      assert.ok(r.success, r.error);
+      assert.ok(!r.output.startsWith('@file:'), r.output.slice(0, 80));
+      assert.deepStrictEqual(JSON.parse(r.output), config);
+    });
+  }
+});
+
+describe('#7417 init phase-op masks every kind of stored search key', () => {
+  for (const [label, stored, shown] of [
+    ['a number', 12345678901, '****8901'],
+    ['an array', ['FAKE-init-key-3333'], '****'],
+    ['a boolean', true, true],
+  ]) {
+    test(label, (t) => {
+      const tmp = createTempProject();
+      t.after(() => cleanup(tmp));
+      const fields = ['brave_search', 'firecrawl', 'exa_search'];
+      fs.writeFileSync(
+        path.join(tmp, '.planning', 'config.json'),
+        JSON.stringify(Object.fromEntries(fields.map((field) => [field, stored]))),
+      );
+      const r = runGsdTools(['init', 'phase-op', '1'], tmp, homeSandboxEnv(tmp));
+      assert.ok(r.success, r.error);
+      const result = JSON.parse(r.output);
+      assert.deepStrictEqual(fields.map((field) => result[field]), fields.map(() => shown));
+    });
+  }
 });

@@ -1451,7 +1451,7 @@ pass and handed to `gsd-plan-checker`; runnable by hand to see what the checker 
 
 | Flag | Description |
 |------|-------------|
-| `--dir <path>` | Probe the `-PLAN.md` files in this directory instead of a phase (quick mode's `.planning/quick/<id>/`); resolved against the project root (#4767) |
+| `--dir <path>` | Probe the `-PLAN.md` files in this directory instead of a phase (quick mode's `.planning/quick/<id>/`); resolved against the project root (#4767). Superseded plans in it are probed too, because quick mode runs its plan by name (#7291) |
 | `--raw` | Emit the JSON payload with no surrounding prose |
 
 **Prerequisites:** none — an unresolvable phase degrades to a JSON payload with `readError` set
@@ -1492,7 +1492,10 @@ the replacement to the planner.
 | `manifest_unreadable` | `warning` | `package.json` is oversized, unparseable, or not a JSON object |
 | `null` | `none` | Nothing to report |
 
-A non-empty `readError` means the probe **could not look** — distinct from finding nothing.
+A non-empty `readError` means the probe **could not look** — distinct from finding nothing. The
+probe reads the plans `phase-plan-index` schedules (superseded plans are checked only with `--dir`) and, for a
+`tracker-id` task, the `verify` its tracker returns; anything it could not read is named in
+`readError`, and the top-level `status` is then `unresolvable` unless a command is `broken` (#7291).
 
 ```bash
 gsd-tools check verify-command-paths 3 --raw    # probe phase 3's verify commands
@@ -1524,6 +1527,8 @@ rather than failing.
 **Exit status:** `0` whenever the probe could look — a blocker finding is still exit `0` (the
 payload's `counts.blocker` carries the verdict). A probe that **could not look** (`status:
 "unresolvable"`, `readError` set) exits `69` (`UNAVAILABLE`) with the same JSON on stdout (#5170).
+
+It reads the same plans and `tracker-id` tasks as `check verify-command-paths` (#7291).
 
 **It never executes command text**, and it never authors a statement for the planner — a
 prescribed failure signal would be copied verbatim and carry no information.
@@ -2420,7 +2425,7 @@ A custom or non-roster agent (no matching file under the bundled `agents/*.md` s
 Update a single STATE.md field.
 
 **Prerequisites:** `.planning/STATE.md` exists
-**Produces:** `{updated: true, preserved: [...]}`, or `{updated: false, reason, preserved: [...]}`
+**Produces:** `{updated: true, preserved: [...]}`, or `{updated: false, reason, preserved: [...]}`. `preserved` names the fields that kept their earlier value although the write derived another one; `also_updated`, present only when not empty, names the other fields it changed.
 
 ```bash
 node gsd-tools.cjs state update "Stopped at" "finished the migration"
