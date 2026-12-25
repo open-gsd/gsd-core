@@ -60,11 +60,14 @@ if [ -n "$DIRTY" ]; then
 fi
 ```
 
-Resolve the filter mode from config. A non-zero exit or an unset key means the default
-mode; only the literal string `true` selects strict.
+Resolve the filter mode from config, under `planning.pr_strict` or the top-level `pr_strict`.
+A non-zero exit or an unset key means the default mode; only the literal string `true` selects
+strict.
 
 ```bash
+# config-get answers each spelling on its own (#5470), so ask the top-level `pr_strict` too.
 PR_STRICT=$(gsd_run query config-get planning.pr_strict --raw 2>/dev/null)
+[ "$PR_STRICT" = "true" ] || PR_STRICT=$(gsd_run query config-get pr_strict --raw 2>/dev/null)
 if [ "$PR_STRICT" = "true" ]; then PR_MODE="strict"; else PR_MODE="default"; PR_STRICT="false"; fi
 ```
 

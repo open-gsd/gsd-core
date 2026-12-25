@@ -56,6 +56,7 @@ const DOCS_GUARD_EXEMPT_BASELINE = [
   'emitted-attribution.test.cjs',
   'eslint-rules.test.cjs',
   'estimate-calibrate.test.cjs',
+  'export-docs-site.process.test.cjs',
   'gen-context-index.test.cjs',
   'gen-registry.test.cjs',
   'gsd-agent-isolation-guard.test.cjs',
@@ -170,6 +171,11 @@ const DOCS_GUARD_EXEMPT_DOCS_PATHS = {
   'estimate-calibrate.test.cjs': [
     'docs/adr', 'docs/adr/2629-phase-effort-estimation-calibration.md', 'docs/reference',
     'docs/reference/planning-artifacts.md',
+  ],
+  // #7486: the export command run on temp sample folders; every path is a page written there or
+  // named in an expected result. The shipped docs are read by export-docs-site.test.cjs.
+  'export-docs-site.process.test.cjs': [
+    'docs/COMMANDS.md', 'docs/README.md', 'docs/how-to/s.md', 'docs/how-to/zz.md', 'docs/tutorials',
   ],
   'gen-context-index.test.cjs': ['docs/CONTEXT-INDEX.json', 'docs/INVENTORY-MANIFEST.json'],
   'gen-registry.test.cjs': ['docs/registries', 'docs/registries/reviewers.json'],

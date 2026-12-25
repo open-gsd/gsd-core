@@ -558,6 +558,18 @@ describe('shell fences name no root .planning/ artifact literal (#5861)', () => 
       assert.ok(flat.includes(`${path.join('.planning', 'config.json')}]`) && !flat.includes('beta'), `expected the root config.json, got: ${flat}`);
     });
 
+    for (const name of ['settings.md', 'settings-advanced.md', 'settings-integrations.md']) {
+      test(`${name} config fence: --ws wins over the active-workstream pointer`, () => {
+        const content = fs.readFileSync(path.join(REPO_ROOT, 'gsd-core', 'workflows', name), 'utf8');
+        const fence = extractFenceContaining(content, '<step name="ensure_and_load_config">', '<step name="read_current">', 'GSD_CONFIG_PATH');
+        const tail = fence.slice(fence.indexOf('if [[ -z "${GSD_CONFIG_PATH:-}" ]]; then'));
+        setUpRepo('.planning/workstreams/ws1', 'WS1');
+        fs.writeFileSync(path.join(repo, '.planning', 'active-workstream'), 'ws2\n');
+        const out = runFence(`GSD_WS="--ws ws1"\n${tail}\nprintf 'CFG=[%s]\\n' "$GSD_CONFIG_PATH"`, {});
+        assert.ok(out.includes(`${path.join('.planning', 'workstreams', 'ws1', 'config.json')}]`), `expected the ws1 config.json, got: ${out}`);
+      });
+    }
+
     test('regression-gate: a phase number that appears in the repo path does not exclude every prior VERIFICATION.md', () => {
       const gateContent = fs.readFileSync(path.join(REPO_ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'regression-gate.md'), 'utf8');
       const gateFence = extractBashBlocks(gateContent).find((b) => b.includes('PRIOR_VERIFICATIONS='));
