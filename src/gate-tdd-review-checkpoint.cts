@@ -5,15 +5,15 @@
  *
  * End-of-phase advisory check: scans `type: tdd` plans for RED/GREEN/REFACTOR gate-sequence
  * compliance (`test(<plan>):` / `feat(<plan>):` or `fix(<plan>):` / `refactor(<plan>):` commits) and builds a review
- * table. `passed` is always true (advisory — never truly blocks); `block` is `violations > 0` so
- * the host loop can read one uniform field.
+ * table. The review is advisory: `passed` is true on every verdict but `unreadable`, and `block` is
+ * `violations > 0` so the host loop can read one uniform field.
  *
  * `type: tdd` is detected by the Frontmatter Module's `frontmatterKeyHasValue` (the old
  * `^type:\s*tdd\s*$` multiline test over the fence owner's block, key and value escaped).
  *
  * A plan's commits come from the evaluation-scope resolver (#5164, ADR-5057 §4): the commits
  * reachable from HEAD whose SUBJECT is `<type>(<phase>-<plan>):`, anchored and zero-padding
- * tolerant. A plan id that no commit subject can carry (`invalid-plan-id`) has no commits. A lookup
+ * tolerant. An id the resolver does not look up (`invalid-plan-id`) has no commits. A lookup
  * that failed (a git timeout, a missing git, no repository, a repository without a commit) is not
  * "no commits": the review is `unreadable` and names it (#7317).
  *
@@ -32,7 +32,7 @@ import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence, evidenceFound } from './gate-evidence.cjs';
 import type { Observed } from './gate-evidence.cjs';
-import { resolveEvaluationScope, commitIsAncestor } from './gate-evaluation-scope.cjs';
+import { resolveEvaluationScope, commitIsAncestor, toMessageText } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -110,7 +110,7 @@ interface PlanCommit {
  * The plan's own commits (`test`, `feat`, `refactor`, …) — those that touched at least one path
  * (`pathspecs: ['.']`, as the old `git log -- .` lookup did) — with the sha the ordering check needs.
  * An unresolvable scope is `unreadable` with its reason, so the caller cannot take "could not look"
- * for "no commits" (#7317). Only `invalid-plan-id` is an answer: no commit can carry that id.
+ * for "no commits" (#7317). Only `invalid-plan-id` is an answer: an id the resolver does not look up.
  */
 function planCommits(ctx: ProjectContext, planId: string): Observed<PlanCommit[]> {
   const scope = resolveEvaluationScope(ctx, { kind: 'plan', planId }, { pathspecs: ['.'], commitsOnly: true });
@@ -163,7 +163,7 @@ interface UnreadableSource {
  * because nothing was certified.
  */
 function unreadableReview(phase: string, tddPlans: number, unreadable: UnreadableSource[]): GateResult {
-  const names = unreadable.map((u) => `${u.source} (${u.reason})`).join(', ');
+  const names = unreadable.map((u) => `${toMessageText(u.source)} (${toMessageText(u.reason)})`).join(', ');
   return gateUnreadable(false, {
     block: false,
     passed: false,
