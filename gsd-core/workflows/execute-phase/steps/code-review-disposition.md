@@ -1142,8 +1142,8 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   const unread = txt.map((l, i) => { const m = !taken.has(i) && cells(l); return m && prior.get(m[1])?.d !== m[3].toLowerCase() ? [m[1], i] : null; }).filter(Boolean);
   const lost = [...new Set(unread.map((u) => u[0]))].sort((a, b) => prior.has(b) - prior.has(a));
   const lostNote = lost.length ? ' (' + lost.length + ' finding row(s) ' + (unread.every((u) => li >= 0 && u[1] >= le) ? 'below the legend' : 'outside the ledger table') + ' are notes and are not counted: ' + names(lost.map(msk)) + ') (compare them with the table: a row that was not read may be the current one)' : '';
-  const used = [blocks.length > (top >= 0 && !quote.has(top)) && (top < 0 ? 'no frontmatter, none stands above the title' : 'the frontmatter at line ' + (top + 1)), hi >= 0 && txt.filter((l, i) => i > hi && !quote.has(i) && isLegend(l)).length > 1 && 'the legend at line ' + (li + 1)].filter(Boolean);
-  const twoNote = used.length ? ' (used ' + used.join(' and ') + ')' : '';
+  const used = [blocks.length > (top >= 0 && !quote.has(top)) && (top < 0 ? 'no frontmatter, none stands above the ' + (ti < 0 ? 'table' : 'title') : 'the frontmatter at line ' + (top + 1)), hi >= 0 && txt.filter((l, i) => i > hi && !quote.has(i) && isLegend(l)).length > 1 && 'the legend at line ' + (li + 1)].filter(Boolean);
+  const twoNote = used.length ? ' (used ' + used.join('; ') + ')' : '';
   if (rows.length === 0 && !unparsed && !orphanedLeft.length && !fixPrefixed.length && !at) return;
   const escapePipes = (t) => t.replace(/\\\\.|\|/g, (m) => (m === '|' ? '\\\\|' : m));
   const table = ['| Finding | Severity | Disposition | Source |', '|---------|----------|-------------|--------|']

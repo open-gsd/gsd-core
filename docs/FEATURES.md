@@ -2614,7 +2614,8 @@ it; the frontmatter is the last block above the title that starts with `phase:` 
 table is the one under the four-column header `Finding | Severity | Disposition | Source`; and the legend is the first
 "Dispositions: `open` (" line below that header. A line outside a closed code fence wins over a fenced one for each of them. The
 console says which line was used when the file holds more than one frontmatter block, when the one used is fenced, or when a
-second unfenced legend stands below the header; it also says when no block was used because none stands above the title. Every other line is yours and is written back byte for byte:
+second unfenced legend stands below the header; it also says when no block was used because
+none stands above the title. Every other line is yours and is written back byte for byte:
 above the frontmatter, above the title, between the title and the table, between the table and the legend, and after the legend.
 
 Between the title and the legend, a line in the ledger's row shape (finding id, severity, one of the four dispositions, source) is a
