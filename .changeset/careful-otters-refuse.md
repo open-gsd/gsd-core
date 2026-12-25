@@ -2,4 +2,4 @@
 type: Fixed
 pr: 0
 ---
-**`roadmap upgrade` no longer replaces a `config.json` it could not read** — with a syntax error such as a trailing comma, `--apply` exited 0 and left a `config.json` holding only `phase_id_convention`, losing every setting; a file that cannot be read, does not parse or is not a JSON object (a leading BOM included) is now refused before anything changes, and a dry run fails on it too. `config-set`, `config-set-model-profile` and `capability set --gate` now refuse a `config.json` that holds an array, a string, a number or `null`, which they answered with success while losing the key, or with a TypeError.
+**GSD no longer overwrites or waves through a `config.json` it cannot use** — `roadmap upgrade --apply` replaced one with a syntax error and lost every setting, `config-set` and `capability set --gate` lost the key on one that is not a JSON object, and `migrate-config` called either "already canonical"; all now fail with the reason (a leading BOM counts, as for the config loader) and leave the file as it is, `roadmap upgrade`'s dry run included.

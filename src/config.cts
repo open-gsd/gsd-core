@@ -28,7 +28,7 @@ import { resolveGsdHome } from './runtime-homes.cjs';
 import installerMigrations = require('./installer-migrations.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7417: config-file-read exports through `export =`
 import configFileRead = require('./config-file-read.cjs');
-const { jsonErrorMessage, configShapeError } = configFileRead;
+const { jsonErrorMessage, configShapeError, printablePath } = configFileRead;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, resolveEnvWorkstream, withPlanningLock } = planningWorkspace;
@@ -1382,8 +1382,10 @@ function _unsetNestedValue(
  * pattern: independently-guessed copies of the same logic can silently
  * drift apart).
  */
-function loadConfigJson(ctx: ProjectContext): Record<string, unknown> {
-  const configPath = planningWorkspace.projectConfigPath(ctx);
+function loadConfigJson(ctx: ProjectContext, namedPath?: string): Record<string, unknown> {
+  const configPath = namedPath ?? planningWorkspace.projectConfigPath(ctx);
+  // A caller that passes its own path (migrate-config, which may target a workstream's file) has it named.
+  const name = namedPath === undefined ? '' : `${printablePath(namedPath)}: `;
   let config: Record<string, unknown> = {};
   try {
     // Bounded read (#5759): null is an absent file; a FIFO/device/oversized file throws.
@@ -1392,11 +1394,14 @@ function loadConfigJson(ctx: ProjectContext): Record<string, unknown> {
       config = JSON.parse(raw) as Record<string, unknown>;
     }
   } catch (err) {
-    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
+    const code = (err as NodeJS.ErrnoException).code;
+    // A read error's own message repeats the path unescaped, so a named file gets the code instead.
+    const why = name && code ? `the file could not be read (${code})` : jsonErrorMessage(err, 'file');
+    error(`Failed to read config.json: ${name}${why}`, ERROR_REASON.CONFIG_PARSE_FAILED);
   }
   // #7517: after the try, so the refusal is not caught and reported twice.
   const shapeError = configShapeError(config);
-  if (shapeError !== null) error('Failed to read config.json: ' + shapeError, ERROR_REASON.CONFIG_PARSE_FAILED);
+  if (shapeError !== null) error(`Failed to read config.json: ${name}${shapeError}`, ERROR_REASON.CONFIG_PARSE_FAILED);
   return config;
 }
 
@@ -2286,7 +2291,8 @@ function cmdConfigPath(ctx: ProjectContext, _raw: boolean, workstreamContext: Wo
  * implicitly via another command.
  *
  * Output: JSON object with { migrated, normalizations, wrote } or a human-readable
- * summary when --raw is set. Exits 0 in all cases (including no-op).
+ * summary when --raw is set. Exits 0 on a migration, a refusal and a no-op (a missing file included); a config.json
+ * that cannot be read, does not parse or does not hold a JSON object is a `config_parse_failed` error (#7517).
  *
  * Note: migrateOnDisk() is synchronous; the original CJS used async for
  * forward-compatibility but no await is needed. Dropped async per ADR-457 policy
@@ -2299,6 +2305,8 @@ function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
   // GSD_PROJECT scopes the write; migrateOnDisk itself cannot (see its
   // configPathOverride note).
   const scopedConfigPath = planningWorkspace.projectConfigPath(ctx, ws || undefined);
+  // #7517: migrateOnDisk reports a file it cannot use as nothing to migrate, so refuse it here first.
+  loadConfigJson(ctx, scopedConfigPath);
   const report = migrateOnDisk(ctx, scopedConfigPath);
 
   // #3760: deduplicated on (path, reason), so a repeated invocation stays quiet.

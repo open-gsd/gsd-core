@@ -87,19 +87,22 @@ function jsonErrorMessage(err: unknown, subject: 'file' | 'argument'): string {
   return err instanceof SyntaxError ? `the ${subject} is not valid JSON` : (err as Error).message;
 }
 
+const NOT_A_JSON_OBJECT = 'does not hold a JSON object';
+
 /**
  * #7517: why a parsed config.json cannot be written back, or null when it can: only a JSON object keeps the keys a
- * writer sets on it. Shared by config-set, `capability set` and the roadmap migration.
+ * writer sets on it. Shared by config-set, `capability set`, migrate-config, the loader and the roadmap migration.
  */
 function configShapeError(value: unknown): string | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? null
-    : 'the file does not hold a JSON object';
+    : `the file ${NOT_A_JSON_OBJECT}`;
 }
 
 export = {
   CONFIG_MAX_BYTES,
   configShapeError,
+  NOT_A_JSON_OBJECT,
   readConfigFileBounded,
   unboundedConfigFileReason,
   printablePath,

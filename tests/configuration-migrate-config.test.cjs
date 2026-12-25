@@ -691,7 +691,7 @@ describe('migrate-config — a config.json it cannot use (#7517)', () => {
         test(`${scope} that is ${label} is refused and left unchanged ${args.join(' ')}`, (t) => {
           const tmpDir = createTempProject('gsd-7517-migrate-');
           t.after(() => cleanup(tmpDir));
-          const configPath = path.join(fs.realpathSync(tmpDir), ...segments);
+          const configPath = path.join(tmpDir, ...segments);
           fs.mkdirSync(path.dirname(configPath), { recursive: true });
           if (text === null) fs.mkdirSync(configPath);
           else fs.writeFileSync(configPath, text);

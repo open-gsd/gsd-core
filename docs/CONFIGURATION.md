@@ -158,6 +158,7 @@ replaced your entire configuration with built-in defaults, and nothing said so (
 | File present, valid, has settings | Uses your settings. | none |
 | File present, valid, but empty (`{}`) | Uses built-in defaults. | none |
 | **File present but not valid JSON** | Uses built-in defaults — **your settings are not applied** | `warning: <path> is not valid JSON — its settings were NOT applied` |
+| **File present, valid JSON, but not an object** (an array, a string, a number or `null`) | Uses built-in defaults — **your settings are not applied** | `warning: <path> does not hold a JSON object — its settings were NOT applied` |
 | **File present but unreadable** (e.g. permissions) | Uses built-in defaults — **your settings are not applied** | `warning: <path> could not be read (EACCES) — its settings were NOT applied` |
 
 The warning is printed once per file per run, so a repeated command will not spam it.

@@ -30,7 +30,7 @@ import path from 'node:path';
 import { execGit, platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configFileReadMod = require('./config-file-read.cjs');
-const { CONFIG_MAX_BYTES, readConfigFileBounded, printablePath, jsonErrorMessage } = configFileReadMod;
+const { CONFIG_MAX_BYTES, readConfigFileBounded, printablePath, jsonErrorMessage, configShapeError, NOT_A_JSON_OBJECT } = configFileReadMod;
 // #4717: runtime-identity fill — env rung + per-install marker rung.
 import { readInstallRuntimeMarker } from './runtime-slash.cjs';
 import { resolveGsdHome } from './runtime-homes.cjs';
@@ -959,7 +959,7 @@ const CONFIG_REASON = Object.freeze({
   CONFIGURED_EMPTY: 'configured_empty',
   /** A workstream was requested but had no config; fell back to root. */
   WORKSTREAM_FALLBACK: 'workstream_fallback',
-  /** The file exists but is not valid JSON — settings were NOT applied. */
+  /** The file exists but is not valid JSON, or not a JSON object — settings were NOT applied. */
   CONFIG_UNPARSEABLE: 'config_unparseable',
   /** The file exists but could not be read (EACCES/EIO/…) — NOT applied. */
   CONFIG_UNREADABLE: 'config_unreadable',
@@ -976,6 +976,8 @@ interface ConfigFault {
   path: string;
   /** errno for an unreadable file; '' for a parse failure. The other half. */
   code: string;
+  /** Set when the file parsed but is not a JSON object (#7517). */
+  notAnObject?: true;
 }
 
 interface ConfigResolution {
@@ -1023,8 +1025,8 @@ function _readConfigFile(filePath: string):
   // parse "ok", then throw downstream, and be reported not_configured by the
   // outer catch — a corrupt file indistinguishable from an absent one, which is
   // the exact defect this change closes. Caught by the fast-check property.
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { kind: 'fault', fault: { reason: CONFIG_REASON.CONFIG_UNPARSEABLE, path: filePath, code: '' } };
+  if (configShapeError(parsed) !== null) {
+    return { kind: 'fault', fault: { reason: CONFIG_REASON.CONFIG_UNPARSEABLE, path: filePath, code: '', notAnObject: true } };
   }
   return { kind: 'ok', data: parsed as Record<string, unknown> };
 }
@@ -1063,7 +1065,7 @@ function _warnUnusableConfig(fault: ConfigFault, fallback: ConfigFallback = 'def
   if (_warnedUnusableConfig.has(key)) return;
   _warnedUnusableConfig.add(key);
   const what = fault.reason === CONFIG_REASON.CONFIG_UNPARSEABLE
-    ? 'is not valid JSON'
+    ? (fault.notAnObject ? NOT_A_JSON_OBJECT : 'is not valid JSON')
     : `could not be read (${fault.code})`;
   const instead = fallback === 'root' ? '; using the root config instead'
     : fallback === 'defaults' ? '; using defaults instead'
