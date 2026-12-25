@@ -19,14 +19,21 @@ const ELABORATION_ABORT = `In an inline run, ${POINTER} at once.`;
 // earlier run's verification report, or plan and execute once more.
 const WORKFLOWS = 'gsd-core/workflows';
 const STOPPED_BRANCH = '**EXECUTION STOPPED** (the report is headed `Execution Stopped`';
+const STOPPED_ENDS = '`Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors';
 const CALLERS = [
   // autonomous.md reads the stop wherever control returns: after discuss (3a), after plan (3b) and after 3c.
   [`${WORKFLOWS}/autonomous.md`, 'stopped before verification (`Execution Stopped`, stuck or waiting), here or after 3b or 3c: go to handle_blocker'],
-  [`${WORKFLOWS}/autonomous.md`, "Same for 3a's execute-phase stop."],
-  [`${WORKFLOWS}/autonomous.md`, "3a's execute-phase stop rule applies"],
+  [`${WORKFLOWS}/autonomous.md`, 'with 3c as the failed step'],
+  [`${WORKFLOWS}/autonomous.md`, "If plan-phase's chain ran execute-phase and that stopped before verification"],
+  [`${WORKFLOWS}/autonomous.md`, 'If its chain ran execute-phase and that stopped before verification'],
+  [`${WORKFLOWS}/autonomous.md`, "apply 3a's execute-phase stop rule"],
   // The convergence loop starts plan-phase, whose chain can go on to execute-phase.
+  [`${WORKFLOWS}/plan-review-convergence.md`, `**If plan-phase reports ${STOPPED_ENDS}**`],
+  [`${WORKFLOWS}/plan-review-convergence.md`, `**If it reports ${STOPPED_ENDS}**`],
   [`${WORKFLOWS}/plan-review-convergence.md`, 'display that report and exit this workflow; no review or replan'],
   [`${WORKFLOWS}/plan-review-convergence.md`, 'display that report and exit this workflow; never go back to step 5a'],
+  [`${WORKFLOWS}/plan-review-convergence.md`, 'or a stopped execute-phase run at step 4 or 5d ends earlier'],
+  [`${WORKFLOWS}/plan-review-convergence.md`, 'A plan-phase chain that reports a stopped execute-phase run (step 4 or 5d) ends this run'],
   [`${WORKFLOWS}/autonomous/steps/gap-closure.md`, 'If its report is headed `Execution Stopped`'],
   [`${WORKFLOWS}/discuss-phase/modes/chain.md`, STOPPED_BRANCH],
   [`${WORKFLOWS}/plan-phase/steps/auto-advance-check.md`, STOPPED_BRANCH],
@@ -77,7 +84,9 @@ module.exports = {
       .has('with `--wave N`, only one whose `wave` is N', 'a wave run must count the plans of its wave only')
       .has('first name their ids in one line', 'a run that goes on past incomplete plans must name them')
       .has('is left too, though it has a SUMMARY', 'a failed plan must count as left')
-      .has('halted at a designed stop', 'a halted plan must be named with its reason')
+      .has('the `## Wave {WAVE_FILTER} Complete` report of `handle_partial_wave_execution`', 'a finished wave with other plans open must stop with the wave report')
+      .has("do not run that file's index read", 'a wave run must be decided from the workstream-scoped list above')
+      .has('leave the phase open', 'the wave stop must not verify or complete the phase')
       .has('A block that fails ends the run', 'a failed read must end the run')
       .has('with the error as the reason', 'a failed read must be reported under the Execution Stopped heading')
       .has('go on to `aggregate_results`', 'a run with nothing left must go on to aggregate_results and verification');

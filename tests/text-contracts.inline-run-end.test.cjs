@@ -34,6 +34,7 @@ const DISPATCH = 'gsd-core/workflows/discuss-phase-assumptions/steps/auto-advanc
 const CONVERGENCE = 'gsd-core/workflows/plan-review-convergence.md';
 const FILES = [HOST, ELABORATION, STEP, AUTONOMOUS, GAP_CLOSURE, CHAIN, AUTO_ADVANCE, MANAGER, NEXT, DISPATCH, CONVERGENCE];
 const STOPPED_BRANCH = '**EXECUTION STOPPED** (the report is headed `Execution Stopped`';
+const STOPPED_ENDS = '`Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors';
 
 /** A tree holding this contract and the files it reads, with `edit` applied to `target`. */
 function copyOfRepoFiles(t, target, edit) {
@@ -84,7 +85,9 @@ describe('inline-run-end contract (#7387)', () => {
     [STEP, 'with `--wave N`, only one whose `wave` is N'],
     [STEP, 'first name their ids in one line'],
     [STEP, 'is left too, though it has a SUMMARY'],
-    [STEP, 'halted at a designed stop'],
+    [STEP, 'the `## Wave {WAVE_FILTER} Complete` report of `handle_partial_wave_execution`'],
+    [STEP, "do not run that file's index read"],
+    [STEP, 'leave the phase open'],
     [STEP, 'A block that fails ends the run'],
     [STEP, 'with the error as the reason'],
     [HOST, '**abort** (inline run: then read `execute-phase/steps/inline-run-end.md`)'],
@@ -92,10 +95,16 @@ describe('inline-run-end contract (#7387)', () => {
     [STEP, 'go on to `aggregate_results`'],
     [HOST, 'inline path per plan, then `execute-phase/steps/inline-run-end.md`'],
     [AUTONOMOUS, 'stopped before verification (`Execution Stopped`, stuck or waiting), here or after 3b or 3c: go to handle_blocker'],
-    [AUTONOMOUS, "Same for 3a's execute-phase stop."],
-    [AUTONOMOUS, "3a's execute-phase stop rule applies"],
+    [AUTONOMOUS, 'with 3c as the failed step'],
+    [AUTONOMOUS, "If plan-phase's chain ran execute-phase and that stopped before verification"],
+    [AUTONOMOUS, 'If its chain ran execute-phase and that stopped before verification'],
+    [AUTONOMOUS, "apply 3a's execute-phase stop rule"],
+    [CONVERGENCE, `**If plan-phase reports ${STOPPED_ENDS}**`],
+    [CONVERGENCE, `**If it reports ${STOPPED_ENDS}**`],
     [CONVERGENCE, 'display that report and exit this workflow; no review or replan'],
     [CONVERGENCE, 'display that report and exit this workflow; never go back to step 5a'],
+    [CONVERGENCE, 'or a stopped execute-phase run at step 4 or 5d ends earlier'],
+    [CONVERGENCE, 'A plan-phase chain that reports a stopped execute-phase run (step 4 or 5d) ends this run'],
     [GAP_CLOSURE, 'If its report is headed `Execution Stopped`'],
     [CHAIN, STOPPED_BRANCH],
     [AUTO_ADVANCE, STOPPED_BRANCH],
@@ -164,10 +173,10 @@ describe('inline-run-end: the shell block reads the index again (#7387)', { skip
 
   test('each row carries what decides whether the plan counts and why it is left', () => {
     const rows = [
-      { id: '02', wave: 1, ready: true, halted: true, blocked_by: [], unresolved_dependencies: [], gap_closure: false },
-      { id: '03', wave: 2, ready: false, halted: false, blocked_by: ['02'], unresolved_dependencies: ['02'], gap_closure: true },
+      { id: '02', wave: 1, ready: true, blocked_by: [], unresolved_dependencies: [], gap_closure: false },
+      { id: '03', wave: 2, ready: false, blocked_by: ['02'], unresolved_dependencies: ['02'], gap_closure: true },
       // No gap_closure key stays no key: the step stops on it under --gaps-only instead of reading it as false.
-      { id: '04', wave: 3, ready: false, halted: false, blocked_by: [], unresolved_dependencies: ['03'] },
+      { id: '04', wave: 3, ready: false, blocked_by: [], unresolved_dependencies: ['03'] },
     ];
     const plans = [{ id: '01', wave: 1, has_summary: true }, ...rows.map((row) => ({ ...row, has_summary: false, objective: 'x' }))];
     const r = runBlock({ args: '01 --interactive --wave 2 --gaps-only', stdout: JSON.stringify({ plans }) });
@@ -180,6 +189,15 @@ describe('inline-run-end: the shell block reads the index again (#7387)', { skip
     const r = runBlock({ args: '01 --interactive --ws alpha', stdout: INDEX });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stderr, /\[query\]\[phase-plan-index\]\[--ws=alpha\]\[01\]/);
+    assertListEnded(r.stdout);
+  });
+
+  test('with --wave and --ws an open plan of a later wave is listed from the workstream index', () => {
+    const plans = [{ id: '01', wave: 1, has_summary: true }, { id: '02', wave: 2, has_summary: false }];
+    const r = runBlock({ args: '01 --interactive --wave 1 --ws alpha', stdout: JSON.stringify({ plans }) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /\[query\]\[phase-plan-index\]\[--ws=alpha\]\[01\]/);
+    assert.deepEqual(rowsOf(r.stdout), [{ id: '02', wave: 2 }]);
     assertListEnded(r.stdout);
   });
 
