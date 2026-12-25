@@ -12,7 +12,7 @@ const fc = require('fast-check');
 const { runHook } = require('./helpers/process-seam.cjs');
 const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { FLAG_EXPANSION: FLAG, gsdRunCalls } = require('./helpers/gsd-run-calls.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
@@ -430,12 +430,9 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
         });
         const phases = path.join(planning, 'phases');
         if (!dirAtInit) cleanup(phases);
-        const exec = (source) => {
-          const res = sh(source, dir, { TOOLS });
-          assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
-          return res.stdout;
-        };
-        const init = JSON.parse(exec('node "$TOOLS" init.plan-phase 1'));
+        const answer = runGsdTools(['init.plan-phase', '1'], dir);
+        assert.ok(answer.success, answer.error);
+        const init = JSON.parse(answer.output);
         assert.equal(init.phase_dir === null, !dirAtInit);
         const created = init.phase_dir || init.expected_phase_dir;
         fs.mkdirSync(created, { recursive: true });
@@ -443,9 +440,10 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
         // A sentence naming no field says "the init JSON value", which for {phase_dir} is phase_dir.
         const phaseDir = String((named.length ? named : ['phase_dir']).map((n) => init[n]).find(Boolean) ?? null);
         const source = fenceWith('gsd_run check ${hook.check.query}', step);
-        const out = exec(['gsd_run() { node "$TOOLS" "$@"; }',
-          filled(source, '1', '1', { phaseDir, reqIds: init.phase_req_ids }), 'printf \'%s\' "$GATE_RESULT"'].join('\n'));
-        const { passed, counts } = JSON.parse(out);
+        const res = sh(['gsd_run() { node "$TOOLS" "$@"; }',
+          filled(source, '1', '1', { phaseDir, reqIds: init.phase_req_ids }), 'printf \'%s\' "$GATE_RESULT"'].join('\n'), dir, { TOOLS });
+        assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+        const { passed, counts } = JSON.parse(res.stdout);
         return { passed, counts };
       } finally {
         cleanup(dir);
