@@ -65,8 +65,12 @@ same helper.
 **5. Enforcement by construction — no re-introduced ratchet; the scan surface is declared.** A seeded
 `local/no-adhoc-state-write` allowlist is rejected (Alternatives). Enforcement rides the type system
 (`writeStateMd` requiring a `StateTransaction`) plus the existing terminal Axis-2 guard
-(`findRawStateWrites` / `targetsStatePath` / `RAW_WRITE_CALL_START_RE`, `scripts/lint-state-write-path-drift.cjs`),
-extended. Its scan surface is declared (§ Scan surface).
+(`findRawStateWrites` / `targetsStatePath`, `scripts/lint-state-write-path-drift.cjs`),
+extended. Its scan surface is declared (§ Scan surface). Axis 2 reads the syntax tree (#5279,
+`scripts/raw-state-write/`, outside `scripts/lib/` because that folder is shipped to users): a target whose value is known is judged by that value, a target that is
+unknown on some path is reported when the call as written names the state path, a file it cannot parse or finish
+is reported, and what it does not follow is listed in the guard's header: a value that comes out of any call
+or operation the header does not name is unknown, and once it is in a variable a write to it is not reported.
 
 **6. The completion-ratio composition + the write-side aggregates get an owner — scoped, not wholesale.**
 `progress.*` is NOT claimed wholesale: ADR-3180 §7.6 already owns the rounding kernel and scope discriminator,
@@ -205,7 +209,7 @@ inflates the "N found by the guard" census, so it is **excluded**.
 
 | Concern | Owner | Guard | Scan surface | Status |
 |---|---|---|---|---|
-| No raw STATE.md write outside the seam | `writeStateMd` requires `StateTransaction` (type) | `findRawStateWrites` (Axis 2, terminal), `targetsStatePath`, `RAW_WRITE_CALL_START_RE` in `scripts/lint-state-write-path-drift.cjs` | authored (above) | Enforced (extended here) |
+| No raw STATE.md write outside the seam | `writeStateMd` requires `StateTransaction` (type) | `findRawStateWrites` (Axis 2, terminal), `targetsStatePath` in `scripts/lint-state-write-path-drift.cjs`; analysis in `scripts/raw-state-write/` | authored (above) | Enforced (extended here) |
 | Composition not re-assembled | `syncAndPreserveStateMd` | `findCompositionBypasses` (terminal, #3871) | `src/**` | Enforced |
 | Completion-ratio re-derivation | ADR-3180 §7.6 kernel/discriminator | `lint-completion-ratio-drift.cjs` (**inherited**; §7.6 rules 1–2) | `src/**` | Enforced |
 | Bounded mutation (declared scope) | verifying executor | positive-control test (drives it red) | n/a (test) | Required — Phase 2 |

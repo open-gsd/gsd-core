@@ -10,8 +10,8 @@
   Phase:       ${PHASE}
   RESEARCH.md: ${research_path}
 
-Re-run /gsd:plan-phase ${PHASE} to plan the phase using this research,
-or /gsd:plan-phase ${PHASE} --research to refresh research and plan.
+Re-run /gsd:plan-phase ${PHASE} ${GSD_WS} to plan the phase using this research,
+or /gsd:plan-phase ${PHASE} --research ${GSD_WS} to refresh research and plan.
 ```
 
 This exits the workflow. The planner / plan-checker / verifier blocks below are skipped.
