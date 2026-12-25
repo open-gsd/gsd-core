@@ -24094,12 +24094,28 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
 
   describe('the executor and readModifyWriteStateMd agree', () => {
     const CURATED = DOC.replace('status: executing', 'status: executing\nstopped_at: curated');
+    // Stored counters that one plan on disk does not bear out, so the options change what is written.
+    const STORED = CURATED.replace('status: executing', [
+      'status: executing', 'progress:', '  total_phases: 18', '  completed_phases: 11',
+      '  total_plans: 150', '  completed_plans: 150', '  percent: 61',
+    ].join('\n'));
     const change = (c) => c.replace('Status: In progress', 'Status: Verifying');
-    const both = (t, rmwOptions, txInit, executorOptions, doc = CURATED) => {
-      t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T12:00:00Z') });
+    beforeEach(() => {
+      const phaseDir = path.join(tmpDir, '.planning', 'phases', '05-five');
+      fs.mkdirSync(phaseDir, { recursive: true });
+      fs.writeFileSync(path.join(phaseDir, '05-01-PLAN.md'), '# Plan\n');
+    });
+    // With a ROADMAP the scope is complete; without one it is incomplete (#7266).
+    const writeRoadmap = () => fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),
+      '# Roadmap\n\n## v1.0\n\n### Phase 5: Five\n\n**Goal**: x\n');
+    const pinClock = (t) => t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T12:00:00Z') });
+    const oldSeam = (doc, options) => {
       fs.writeFileSync(statePath, doc);
-      readModifyWriteStateMd(statePath, change, ctx, rmwOptions);
-      const viaRmw = read();
+      readModifyWriteStateMd(statePath, change, ctx, options);
+      return read();
+    };
+    const both = (rmwOptions, txInit, executorOptions, doc) => {
+      const viaRmw = oldSeam(doc, rmwOptions);
       fs.writeFileSync(statePath, doc);
       const prior = captureStateWritePrior(doc, statePath, [need('Status')]);
       const tx = openStateTransaction({ ...prior, resync: true, ...txInit });
@@ -24108,63 +24124,74 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
       assert.strictEqual(result.ok, true, JSON.stringify(result));
       return { viaRmw, viaExecutor: read() };
     };
-    /** One case per option of `readModifyWriteStateMd`: [its options, the transaction's, the executor's]. */
+    /**
+     * The options that change the bytes: [the old seam's options without the option, with it,
+     * the transaction's, the executor's].
+     */
     const cases = () => {
-      const onExecutor = (value) => [value, {}, value];
-      const onIntent = (value) => [value, value, {}];
+      const onExecutor = (value) => [{}, value, {}, value];
+      const onIntent = (value, without = {}) => [without, value, value, {}];
       return {
         resync: onIntent({ resync: false }),
-        deriveProgressKeys: onIntent({ deriveProgressKeys: true }),
+        deriveProgressKeys: onIntent({ resync: false, deriveProgressKeys: true }, { resync: false }),
         explicitProgressField: onIntent({ explicitProgressField: true }),
-        explicitPercentRefresh: onIntent({ explicitProgressField: true, explicitPercentRefresh: true }),
+        explicitPercentRefresh: onIntent(
+          { explicitProgressField: true, explicitPercentRefresh: true }, { explicitProgressField: true },
+        ),
         authoritativeFm: onExecutor({ authoritativeFm: { current_phase_name: 'Named' } }),
-        atomicWrite: onExecutor({ atomicWrite: true }),
-        onWriteFailure: onExecutor({ onWriteFailure: () => assert.fail('no failure expected') }),
-        divergedFields: onExecutor({ divergedFields: [] }),
-        preWriteState: onExecutor({ preWriteState: {} }),
       };
+    };
+    /** The option must matter on the old seam, or the comparison with the executor proves nothing. */
+    const parity = (name) => {
+      const [without, withIt, txInit, executorOptions] = cases()[name];
+      const plain = oldSeam(STORED, without);
+      const { viaRmw, viaExecutor } = both(withIt, txInit, executorOptions, STORED);
+      assert.notStrictEqual(viaRmw, plain, `${name} does not change what the old seam writes`);
+      assert.strictEqual(viaExecutor, viaRmw);
+      return { plain, viaExecutor };
     };
 
     test('every option of the old seam has a case here', () => {
-      assert.deepStrictEqual(Object.keys(cases()).sort(), Object.keys(STATE_WRITE_OPTION_HOMES).sort());
+      // `atomicWrite` and `onWriteFailure` are held by the EIO write-failure test above; the other
+      // two are out-params, tested below. None of the four changes the bytes of a write.
+      const elsewhere = ['atomicWrite', 'onWriteFailure', 'divergedFields', 'preWriteState'];
+      assert.deepStrictEqual([...Object.keys(cases()), ...elsewhere].sort(), Object.keys(STATE_WRITE_OPTION_HOMES).sort());
     });
 
-    for (const name of ['resync', 'deriveProgressKeys', 'explicitProgressField', 'authoritativeFm',
-      'atomicWrite', 'onWriteFailure', 'divergedFields', 'preWriteState']) {
+    for (const name of ['resync', 'deriveProgressKeys', 'explicitProgressField', 'authoritativeFm']) {
       test(`${name}: byte-identical file`, (t) => {
-        const { viaRmw, viaExecutor } = both(t, ...cases()[name]);
-        assert.strictEqual(viaExecutor, viaRmw);
+        writeRoadmap();
+        pinClock(t);
+        parity(name);
       });
     }
 
+    // #7266: the option acts only on an incomplete scope.
+    test('explicitPercentRefresh: byte-identical file, and the withheld percent is not kept', (t) => {
+      pinClock(t);
+      const { plain, viaExecutor } = parity('explicitPercentRefresh');
+      const percentOf = (text) => frontmatterLib.extractFrontmatter(text, statePath).progress.percent;
+      assert.strictEqual(percentOf(viaExecutor), undefined);
+      assert.strictEqual(Number(percentOf(plain)), 61);
+    });
+
     test('divergedFields lists the same fields', (t) => {
+      pinClock(t);
       const rmw = [];
       const executor = [];
-      both(t, { divergedFields: rmw }, {}, { divergedFields: executor });
+      both({ divergedFields: rmw }, {}, { divergedFields: executor }, CURATED);
       assert.ok(rmw.includes('stopped_at'), JSON.stringify(rmw));
       assert.deepStrictEqual(executor, rmw);
     });
 
-    // #7266: the option acts only on an incomplete scope (no ROADMAP.md, a plan on disk).
-    test('explicitPercentRefresh: byte-identical file, and the withheld percent is not kept', (t) => {
-      const phaseDir = path.join(tmpDir, '.planning', 'phases', '12-topic');
-      fs.mkdirSync(phaseDir, { recursive: true });
-      fs.writeFileSync(path.join(phaseDir, '12-01-PLAN.md'), '# Plan\n');
-      const doc = CURATED.replace('status: executing', [
-        'status: executing', 'progress:', '  total_phases: 18', '  completed_phases: 11',
-        '  total_plans: 150', '  completed_plans: 150', '  percent: 61',
-      ].join('\n'));
-      const percentOf = (text) => frontmatterLib.extractFrontmatter(text, statePath).progress.percent;
-
-      const named = both(t, ...cases().explicitPercentRefresh, doc);
-      assert.strictEqual(named.viaExecutor, named.viaRmw);
-      assert.strictEqual(percentOf(named.viaExecutor), undefined);
-
-      // The control: the same write without the option keeps the stored percent.
-      t.mock.timers.reset();
-      const other = both(t, ...cases().explicitProgressField, doc);
-      assert.strictEqual(other.viaExecutor, other.viaRmw);
-      assert.strictEqual(Number(percentOf(other.viaExecutor)), 61);
+    test('preWriteState: the executor fills it as the old seam does', (t) => {
+      writeRoadmap();
+      pinClock(t);
+      const rmw = {};
+      const executor = {};
+      both({ preWriteState: rmw }, {}, { preWriteState: executor }, STORED);
+      assert.deepStrictEqual(Object.keys(rmw).sort(), ['body', 'bodyDeltas', 'fm']);
+      assert.deepStrictEqual(executor, rmw);
     });
   });
 
