@@ -278,7 +278,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-echo "QUICK_QUESTION=$(shopt -s nullglob dotglob 2>/dev/null; setopt NULL_GLOB GLOB_DOTS 2>/dev/null; _q=skip; for d in "${PLANNING_ROOT}"/quick/*/; do [ -L "${d%/}" ] || _q=due; done; echo "$_q")"
+echo "QUICK_QUESTION=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; _q=skip; for d in "${PLANNING_ROOT}"/quick/*/; do [ -L "${d%/}" ] || _q=due; done; echo "$_q")"
 ```
 
 If the line above printed `QUICK_QUESTION=due`, ask:

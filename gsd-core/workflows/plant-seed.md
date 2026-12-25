@@ -112,7 +112,7 @@ SEED_ID=""
 # nullglob set inside the subshell (never `ls <glob>`: under a stray nullglob
 # that shape silently degenerates — #3409 drift guard).
 seed_taken() (
-  shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
+  shopt -s nullglob 2>/dev/null || setopt NULL_GLOB
   for _f in .planning/seeds/"${SEED_ID}"-*.md; do [ -e "$_f" ] && exit 0; done
   exit 1
 )

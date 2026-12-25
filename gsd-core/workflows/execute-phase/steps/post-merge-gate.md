@@ -59,7 +59,7 @@ fi
 # Resolve build command: project config > Xcode > Makefile > language sniff
 BUILD_CMD=$(gsd_run query config-get workflow.build_command --default "" --raw 2>/dev/null || true)
 if [ -z "$BUILD_CMD" ]; then
-  XCODEPROJ=$(shopt -s nullglob dotglob 2>/dev/null; setopt NULL_GLOB GLOB_DOTS 2>/dev/null; for d in ./*.xcodeproj ./*/*.xcodeproj; do if [ "${d#*/node_modules/}" = "$d" ]; then printf '%s\n' "$d"; fi; done 2>/dev/null | head -1)
+  XCODEPROJ=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for d in ./*.xcodeproj ./*/*.xcodeproj; do if [ "${d#*/node_modules/}" = "$d" ]; then printf '%s\n' "$d"; fi; done 2>/dev/null | head -1)
   if [ -n "$XCODEPROJ" ]; then
     # Xcode project: get first scheme from xcodebuild -list -json
     XCODE_SCHEME=$(xcodebuild -list -json -project "$XCODEPROJ" 2>/dev/null | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('project',{}).get('schemes',[None])[0] or '')" 2>/dev/null || true)
@@ -157,7 +157,7 @@ else
 TEST_CMD=$(gsd_run query config-get workflow.test_command --default "" --raw 2>/dev/null || true)
 TEST_SKIP_REASON=""  # #7190: set by an arm with nothing to run; a skip is never reported as a pass
 if [ -z "$TEST_CMD" ]; then
-  XCODEPROJ=$(shopt -s nullglob dotglob 2>/dev/null; setopt NULL_GLOB GLOB_DOTS 2>/dev/null; for d in ./*.xcodeproj ./*/*.xcodeproj; do if [ "${d#*/node_modules/}" = "$d" ]; then printf '%s\n' "$d"; fi; done 2>/dev/null | head -1)
+  XCODEPROJ=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for d in ./*.xcodeproj ./*/*.xcodeproj; do if [ "${d#*/node_modules/}" = "$d" ]; then printf '%s\n' "$d"; fi; done 2>/dev/null | head -1)
   if [ -n "$XCODEPROJ" ]; then
     # Xcode project: reuse scheme + simulator resolved above (or re-detect)
     if [ -z "${XCODE_SCHEME:-}" ]; then

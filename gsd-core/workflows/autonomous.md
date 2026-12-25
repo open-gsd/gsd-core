@@ -275,7 +275,7 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 phase_dir=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM} --pick phase_dir)
-(shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
+(shopt -s nullglob 2>/dev/null || setopt NULL_GLOB
 for f in "${phase_dir}"/*-CONTEXT-DRAFT.md; do [ ! -e "$f" ] || echo "$f"; done)
 ```
 

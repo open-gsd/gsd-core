@@ -125,7 +125,7 @@ point the user at producing COVERAGE.md before re-running verification.
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-(shopt -s nullglob dotglob 2>/dev/null; setopt NULL_GLOB GLOB_DOTS 2>/dev/null
+(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
 for f in "${PLANNING_ROOT}"/phases/*-UAT.md "${PLANNING_ROOT}"/phases/*/*-UAT.md; do if [ -f "$f" ] && [ ! -L "$f" ]; then echo "$f"; fi; done || true)
 ```
 

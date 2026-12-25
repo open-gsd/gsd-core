@@ -10,7 +10,7 @@ If `phase_dir_count > 0` and `phase_archive_path` is available:
 ```bash
 mkdir -p "${phase_archive_path}"
 if [ ! -L "${phases_dir:?}" ]; then
-  (shopt -s nullglob dotglob 2>/dev/null; setopt NULL_GLOB GLOB_DOTS 2>/dev/null
+  (shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
   for d in "${phases_dir}"/*/; do
     [ -L "${d%/}" ] || mv "${d%/}" "${phase_archive_path:?}/"
   done)

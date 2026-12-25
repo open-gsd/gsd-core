@@ -192,7 +192,7 @@ STATUS=$(printf '%s' "$VERIFICATION" | jq -r '.status')
 ROUTE=$(printf '%s' "$VERIFICATION" | jq -r '.route')
 NEXT_ACTION=$(printf '%s' "$VERIFICATION" | jq -r '.next_action')
 NEXT_COMMAND=$(printf '%s' "$VERIFICATION" | jq -r '.next_command')
-shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true
+shopt -s nullglob 2>/dev/null || setopt NULL_GLOB
 VALIDATION_FILE=""
 for f in "${PHASE_DIR}"/*-VALIDATION.md; do [ -f "$f" ] && { VALIDATION_FILE="$f"; break; }; done
 if [ "$STATUS" = "gaps_found" ] && [ -n "$VALIDATION_FILE" ]; then

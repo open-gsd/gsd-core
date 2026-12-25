@@ -1494,7 +1494,7 @@ printed as `file:line: rule reason: detail`.
 **Instead of `find`:**
 
 - For a known shallow directory, such as under `.planning/`, use a glob loop that works in bash and
-  zsh: `shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true`, then
+  zsh, with or without `set -e`: `shopt -s nullglob 2>/dev/null || setopt NULL_GLOB`, then
   `for f in dir/*.md; do [ -e "$f" ] || continue; …; done`.
 - For files anywhere in the user's project, use
   `git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- '<pathspec>' 2>/dev/null`.
