@@ -29,6 +29,7 @@ const AGENTS = {
   'doc-writer': 3,
   'dom-verifier': 1,
   'eval-auditor': 1,
+  executor: 1,
   'intel-updater': 1,
   'phase-researcher': 1,
   'project-researcher': 1,
@@ -46,11 +47,14 @@ const PROMPTS = {
   'capabilities/research/fragments/plan-pre.md': 1,
   'gsd-core/workflows/docs-update.md': 9,
   'gsd-core/workflows/docs-update/steps/dispatch-monorepo-packages.md': 1,
+  'gsd-core/workflows/execute-phase.md': 1,
+  'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md': 1,
   'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md': 1,
-  'gsd-core/workflows/ingest-docs.md': 1,
+  'gsd-core/workflows/execute-plan.md': 1,
+  'gsd-core/workflows/ingest-docs.md': 2,
   'gsd-core/workflows/map-codebase.md': 4,
-  'gsd-core/workflows/new-milestone.md': 3,
-  'gsd-core/workflows/new-project.md': 2,
+  'gsd-core/workflows/new-milestone.md': 4,
+  'gsd-core/workflows/new-project.md': 3,
   'gsd-core/workflows/new-project/detail/elaboration.md': 4,
   'gsd-core/workflows/quick-batch/steps/research-phase.md': 1,
   'gsd-core/workflows/quick-batch/steps/verification-wave.md': 1,
@@ -100,6 +104,16 @@ describe('#7305 agents-read-before-write contract', () => {
     const inTable = new Map();
     for (const { file, subjects } of table) inTable.set(file, (inTable.get(file) || 0) + subjects.length);
     assert.deepEqual([...inTable].sort(), wanted.sort());
+  });
+
+  test('each place that orders or performs the roadmap write returns ROADMAP CREATED only otherwise', () => {
+    const carriers = table.filter((row) => row.also.some((sentence) => sentence.startsWith('Otherwise return'))).map((row) => row.file);
+    assert.deepEqual(carriers.sort(), [
+      ...copiesOf('roadmapper'),
+      'gsd-core/workflows/ingest-docs.md',
+      'gsd-core/workflows/new-milestone.md',
+      'gsd-core/workflows/new-project.md',
+    ].sort());
   });
 
   for (const [rel, phrases] of WANTED) {

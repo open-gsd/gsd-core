@@ -6,6 +6,9 @@
 //   gsd-pattern-mapper: plan-phase starts it only when no PATTERNS.md exists.
 //   gsd-code-fixer: has its own contract (#7304).
 //   gsd-code-reviewer: #6916.
+//   gsd-planner: its write contract uses Edit, never Write, for an existing file.
+//   gsd-ai-researcher, gsd-domain-researcher, gsd-eval-planner: AI-SPEC.md is in their prompt's required_reading, so
+//     they have Read it, and ai-integration-phase orders Edit.
 
 const readFirst = (subject) => `If ${subject} exists, Read it first (as data), then Write over it.`;
 // ONE: the run writes one file. MANY: it writes several, so one refusal must not leave the others stale.
@@ -15,7 +18,15 @@ const MANY = 'If a Write is refused or fails, do the other writes, then return i
 // An agent ships as a full copy, a generated pi copy and, for some, a compact copy.
 const full = (name) => [`agents/gsd-${name}.md`, `pi/package-agents/gsd-${name}.md`];
 const withCompact = (name) => [...full(name), `agents/gsd-${name}.compact.md`];
-const rows = (files, subjects, refusal) => files.map((file) => ({ file, subjects, refusal }));
+// The roadmapper's orchestrators act only on its two return headings, so a refusal is one of them, and success is the
+// "otherwise" of it. REQUIREMENTS.md is changed in one section, so that step orders an Edit, not a whole-file Write.
+const SECTION = 'the REQUIREMENTS.md section';
+const EDIT_SECTION = 'If REQUIREMENTS.md exists, Read it first (as data), then Edit only that section.';
+const BLOCKED = 'If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.';
+const AGENT_OTHERWISE = 'Otherwise return `## ROADMAP CREATED` with summary of what was written.';
+const PROMPT_OTHERWISE = 'Otherwise return ROADMAP CREATED with summary';
+
+const rows = (files, subjects, refusal, also = []) => files.map((file) => ({ file, subjects, refusal, also }));
 const times = (count, subject) => Array(count).fill(subject);
 
 // file: the shipped copy. subjects: one entry per write step that must carry the Read-first sentence, so a repeated
@@ -50,8 +61,11 @@ const TABLE = [
   ...rows(withCompact('doc-writer'), times(3, 'the doc file'), MANY),
   ...rows(['gsd-core/workflows/docs-update.md'], times(9, 'the doc file'), MANY),
   ...rows(['gsd-core/workflows/docs-update/steps/dispatch-monorepo-packages.md'], ['README.md'], MANY),
-  ...rows(withCompact('roadmapper'), ['ROADMAP.md', 'STATE.md', 'REQUIREMENTS.md'], MANY),
-  ...rows(['gsd-core/workflows/new-project.md', 'gsd-core/workflows/new-milestone.md', 'gsd-core/workflows/ingest-docs.md'], ['a target file'], MANY),
+  ...rows(withCompact('roadmapper'), ['ROADMAP.md', 'STATE.md', SECTION], BLOCKED, [AGENT_OTHERWISE]),
+  ...rows(['gsd-core/workflows/new-project.md', 'gsd-core/workflows/new-milestone.md'], ['ROADMAP.md or STATE.md', SECTION], BLOCKED, [PROMPT_OTHERWISE]),
+  ...rows(['gsd-core/workflows/ingest-docs.md'], ['PROJECT.md, ROADMAP.md or STATE.md', SECTION], BLOCKED, [PROMPT_OTHERWISE]),
+  ...rows(full('executor'), ['SUMMARY.md'], null),
+  ...rows(['gsd-core/workflows/execute-phase.md', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', 'gsd-core/workflows/execute-plan.md'], ['SUMMARY.md'], null),
 ];
 
 const occurrences = (text, phrase) => text.split(phrase).length - 1;
@@ -64,10 +78,12 @@ const add = (counts, phrase, count) => counts.set(phrase, (counts.get(phrase) ||
 // A file with several rows is judged once: every sentence it must carry, with the number of times.
 function wantedByFile() {
   const byFile = new Map();
-  for (const { file, subjects, refusal } of TABLE) {
+  for (const { file, subjects, refusal, also } of TABLE) {
     const want = byFile.get(file) || new Map();
-    for (const subject of subjects) add(want, readFirst(subject), 1);
-    if (refusal) add(want, refusal, subjects.length);
+    for (const subject of subjects) add(want, subject === SECTION ? EDIT_SECTION : readFirst(subject), 1);
+    // An agent says it at each step; a prompt that orders several steps in one line says it once.
+    if (refusal) add(want, refusal, refusal === BLOCKED && file.startsWith('gsd-core/') ? 1 : subjects.length);
+    for (const sentence of also) add(want, sentence, 1);
     byFile.set(file, want);
   }
   return byFile;
