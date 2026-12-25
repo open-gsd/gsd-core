@@ -146,7 +146,8 @@ function isModeName(token) {
  * @returns {string[] | null} null when `rest` is neither form
  */
 function expandModeValue(rest) {
-  if (rest.startsWith('${') || rest.startsWith('{if ')) {
+  // `{if | a}` is a choice whose first name is `if`, not a condition.
+  if (rest.startsWith('${') || /^\{if (?!\s*\|)/.test(rest)) {
     const close = rest.indexOf('}');
     const inner = rest.slice(rest.startsWith('${') ? 2 : 1, close === -1 ? rest.length : close);
     // The branches follow the condition: after the `?` of a ternary, after the

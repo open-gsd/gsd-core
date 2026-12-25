@@ -79,7 +79,8 @@ import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, planningPaths, todosDir, resolvePhaseIdConvention } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-const { extractFrontmatter, agentScalarNeedsDoubleQuoting, escapeDoubleQuotedScalar, FRONTMATTER_UNPARSEABLE } = frontmatter;
+const { extractFrontmatter, stripFrontmatter, agentScalarNeedsDoubleQuoting, escapeDoubleQuotedScalar, FRONTMATTER_UNPARSEABLE } = frontmatter;
+import { maskFencedLines, stateFieldValue } from './state-document.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import modelProfiles = require('./model-profiles.cjs');
 const { MODEL_PROFILES, VALID_PHASE_TYPES } = modelProfiles;
@@ -4252,11 +4253,11 @@ function cmdStats(ctx: ProjectContext, format: string | undefined, raw: boolean)
   let lastActivity: string | null = null;
   const stateContent = platformReadSync(statePath);
   if (stateContent !== null) {
-    const activityMatch = stateContent.match(/^last_activity:\s*(.+)$/im)
-      || stateContent.match(/\*\*Last Activity:\*\*\s*(.+)/i)
-      || stateContent.match(/^Last Activity:\s*(.+)$/im)
-      || stateContent.match(/^Last activity:\s*(.+)$/im);
-    if (activityMatch) lastActivity = activityMatch[1].trim();
+    // The frontmatter value, else the body field as the sync reads it: at the
+    // start of a line and outside fences, never a mention inside other text.
+    const fm = extractFrontmatter(stateContent, statePath) as Record<string, unknown>;
+    const body = maskFencedLines(stripFrontmatter(stateContent));
+    lastActivity = stateFieldValue(fm, body, 'last_activity', 'Last Activity').value || null;
   }
 
   // Git stats

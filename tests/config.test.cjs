@@ -71,7 +71,7 @@ describe('#3638: phase_id_convention config enum', () => {
     assert.ok(configResult.success, `sequential config failed: ${configResult.error}`);
 
     const migrationResult = runGsdTools(
-      ['roadmap', 'upgrade', '--convention', 'sequential', '--dry-run'],
+      ['roadmap', 'upgrade', '--convention', 'sequential'],
       tmpDir,
     );
     assert.equal(migrationResult.success, false, 'sequential must not become a migration target');
@@ -1088,14 +1088,14 @@ describe('config-new-project — refuses what config-set refuses (#5268)', () =>
       assert.strictEqual(out.config.mode, 'yolo');
       assert.strictEqual(out.config.workflow.research, false);
 
-      // The preview is the config a real run then writes. Secret keys are
-      // masked in CLI output, so they are compared as masked.
+      // The preview is the config a real run then writes. A key field with no
+      // key in it is a boolean switch and prints as it is (#7417): a mask would
+      // make it look set. The secret-choice test below covers a field holding a key.
       const created = newProject([choices], dir);
       assert.ok(created.success, `Command failed: ${created.error}`);
       const written = readProjectConfig(dir);
       for (const secretKey of ['brave_search', 'firecrawl', 'exa_search']) {
-        assert.strictEqual(out.config[secretKey], '****');
-        written[secretKey] = '****';
+        assert.strictEqual(typeof written[secretKey], 'boolean');
       }
       assert.deepStrictEqual(out.config, written);
     });
@@ -1124,6 +1124,22 @@ describe('config-new-project — refuses what config-set refuses (#5268)', () =>
     assert.strictEqual(JSON.parse(preview.output).config.brave_search, maskedBySet);
     assertNothingWritten(dir);
   });
+
+  // A key field accepts any JSON value here, so a non-string is masked too (#7417).
+  for (const [kind, value, secret, masked] of [
+    ['number', 1234567890123, '1234567890123', '****0123'],
+    ['object', { apiKey: 'OBJSECRET123456' }, 'OBJSECRET123456', '****'],
+  ]) {
+    test(`--dry-run masks a ${kind} in a key field and prints no part of it in full`, () => {
+      const dir = bareDir();
+      const preview = newProject([JSON.stringify({ brave_search: value }), '--dry-run'], dir);
+
+      assert.ok(preview.success, `Command failed: ${preview.error}`);
+      assert.strictEqual(preview.output.includes(secret), false, 'the plaintext secret reached the preview');
+      assert.strictEqual(JSON.parse(preview.output).config.brave_search, masked);
+      assertNothingWritten(dir);
+    });
+  }
 
   // Choices are JSON-typed: config-set parses the text "true" to a boolean and
   // "5" to a number, while a JSON string stays a string and is held to the
@@ -5546,9 +5562,9 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
     });
   }
 
-  // JSON.parse can quote part of its input in its message, so a newline or an
-  // escape character there must not reach the terminal as one.
-  describe('a JSON parse message is escaped', () => {
+  // JSON.parse can quote part of its input in its message. That input can hold an
+  // API key (#7417) or an escape character, so the refusal must not quote it.
+  describe('a JSON parse message is not quoted', () => {
     const HOSTILE = '{"mode":\n\u001b[31mx';
     for (const [label, seed, args] of [
       ['config-save-defaults, the settings argument', BEFORE, ['config-save-defaults', HOSTILE]],
@@ -5562,7 +5578,7 @@ describe('#5681: config-save-defaults holds the settings to the config-set rules
           const result = runGsdTools([...flags, ...args], gsdHome, env);
           assert.strictEqual(result.success, false);
           const message = flags.length > 0 ? JSON.parse(result.error).message : result.error;
-          assert.ok(!message.includes('\n') && !message.includes('\u001b'), JSON.stringify(message));
+          assert.ok(!message.includes('\n') && !message.includes('\u001b') && !message.includes('[31mx'), JSON.stringify(message));
           assert.strictEqual(readText(), seed);
         }
       });

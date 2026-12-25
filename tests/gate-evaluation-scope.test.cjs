@@ -19,8 +19,8 @@ const fc = require('fast-check');
 const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const {
-  resolveEvaluationScope,
-  evaluateEvaluationScope,
+  resolveEvaluationScope: resolveWithGit,
+  evaluateEvaluationScope: evaluateWithGit,
   extractTaskCommitRefs,
   planSubjectPattern,
   qualifiedPlanSubjectPattern,
@@ -31,6 +31,15 @@ const {
 } = require('../gsd-core/bin/lib/gate-evaluation-scope.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+const { execGit } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+const { SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+
+// What the resolver answers must not depend on how long git takes: under load a git call can pass the product's 10 s
+// default, and the scope is then `unresolvable`. Every in-process git call made for the resolver here, including the ones
+// an injected runner delegates, gets the test seam's backstop instead. The CLI tests keep the product's default.
+const realExecGit = (args, opts) => execGit(args, { ...opts, timeout: SEAM_DEFAULT_TIMEOUT_MS });
+const resolveEvaluationScope = (ctx, unit, options) => resolveWithGit(ctx, unit, { execGit: realExecGit, ...options });
+const evaluateEvaluationScope = (input) => evaluateWithGit({ execGit: realExecGit, ...input });
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@test.io',
@@ -1374,7 +1383,6 @@ describe('evaluateEvaluationScope — the check verb', () => {
 
 // ─── Seams driven through an injected git runner ──────────────────────────────
 
-const { execGit: realExecGit } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
 const TIMED_OUT = { exitCode: 1, stdout: '', stderr: '', signal: 'SIGTERM', error: null, timedOut: true };
 
 /** A git runner that records every argv and delegates to the real git unless `force` answers. */

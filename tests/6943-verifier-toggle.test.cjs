@@ -513,6 +513,15 @@ describe('#6943: the owner reads skipped only for an explicit workflow.verifier:
     assert.deepEqual([outside.scope, outside.complete, outside.verification.status], ['unreadable', false, 'missing']);
   });
 
+  test('record-gates refuses an undeclared flag or a second word before it writes (ADR-4909)', (t) => {
+    const { root, phaseDir } = project(t, OFF);
+    for (const extra of ['--bogus', 'stray']) {
+      const result = runGsdTools(['verification', 'record-gates', phaseDir, extra], root);
+      assert.equal(result.success, false, extra);
+      assert.equal(fs.existsSync(path.join(phaseDir, 'GATES.json')), false, extra);
+    }
+  });
+
   test('record-gates names a phase directory it cannot list as unreadable, not as one that holds a report (#6943)', (t) => {
     const { root, phaseDir } = project(t, OFF);
     if (process.platform === 'win32' || process.getuid() === 0) {

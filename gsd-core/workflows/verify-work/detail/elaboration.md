@@ -104,7 +104,7 @@ Agent(
 <planning_context>
 
 **Phase:** {phase_number}
-**Workstream option:** {GSD_WS} (empty for root)
+**Workstream option:** `GSD_WS="{GSD_WS}"`
 **Mode:** gap_closure
 
 <required_reading>
@@ -168,7 +168,7 @@ Agent(
 <verification_context>
 
 **Phase:** {phase_number}
-**Workstream option:** {GSD_WS} (empty for root)
+**Workstream option:** `GSD_WS="{GSD_WS}"`
 **Phase Goal:** Close diagnosed gaps from UAT
 **Scope:** Gap-closure plans. Dimension 11 (research resolution) applies: an open RESEARCH.md question blocks these plans too.
 
@@ -221,7 +221,7 @@ Agent(
 <revision_context>
 
 **Phase:** {phase_number}
-**Workstream option:** {GSD_WS} (empty for root)
+**Workstream option:** `GSD_WS="{GSD_WS}"`
 **Mode:** revision
 
 <required_reading>
