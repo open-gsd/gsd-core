@@ -29762,6 +29762,52 @@ describe('#7459 row promise-1: a write whose field does not reach the file is re
     });
   }
 
+  /**
+   * Of the texts normalized that differ from the file, the second is what the
+   * sync made of the write, and the third what it makes of the file alone.
+   * `sync` is applied to both, `stray` to the write's only.
+   */
+  const strayBody = (t, stray, sync = (c) => c) => {
+    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const real = projection.normalizeContent;
+    let seen = 0;
+    t.mock.method(projection, 'normalizeContent', (file, content, options) => {
+      if (!String(file).endsWith('STATE.md') || content === options?.prior) return real(file, content, options);
+      seen += 1;
+      return real(file, seen === 2 ? stray(sync(content)) : seen === 3 ? sync(content) : content, options);
+    });
+  };
+  const LAST = 'Last session: 2026-01-01T00:00:00.000Z';
+  const adds = (c) => c.replace('Resume file: None', 'Resume file: None\nSynced: yes');
+  const bodyStrays = [
+    ['another line changed', (c) => c.replace('Plan: 1 of 3', 'Plan: 9 of 9'), 'Current Position', 'Session'],
+    ['a line added', (c) => c.replace('Stopped at: before\nResume', 'Stopped at: before\nExtra: line\nResume'), 'Session', 'Current Position'],
+    ['a line dropped', (c) => c.replace(`${LAST}\n`, ''), 'Session', 'Current Position'],
+    ['two lines swapped', (c) => c.replace(`${LAST}\nStopped at: before`, `Stopped at: before\n${LAST}`), 'Session', 'Current Position'],
+    ['a line overwritten by a copy of another', (c) => c.replace('Resume file: None', 'Stopped at: before'), 'Session', 'Current Position'],
+    ['a line duplicated', (c) => c.replace('Plan: 1 of 3 in current phase', '$&\n$&'), 'Current Position', 'Session'],
+  ];
+  for (const [what, stray, named, untouched] of bodyStrays) {
+    for (const [how, sync] of [['', undefined], [' beside a line the sync adds', adds]]) {
+      test(`#7459 row promise-1: ${what}${how} -> exit 1 names \`${named}\`, file untouched`, (t) => {
+        const project = project7459(t);
+        strayBody(t, stray, sync);
+        const { exitCode, stderr } = cli7459(project, ['state', 'patch', '--Status', 'Paused']);
+        assert.strictEqual(exitCode, 1, stderr);
+        assert.ok(stderr.includes(`section "${named}"`), stderr);
+        assert.ok(!stderr.includes(`section "${untouched}"`), stderr);
+        assert.strictEqual(project.read(), settled7459());
+      });
+    }
+  }
+
+  test('#7459 row promise-1: a line the sync adds by itself -> written', (t) => {
+    const project = project7459(t);
+    strayBody(t, (c) => c, adds);
+    const { exitCode, stderr } = cli7459(project, ['state', 'patch', '--Status', 'Paused']);
+    assert.strictEqual(exitCode, 0, stderr);
+  });
+
   test('#7459 row promise-1: a stored placeholder the sync heals by itself -> written', (t) => {
     const { after } = run7459(t, ['patch', '--Status', 'Paused'], { state: settled7459().replace(NAME7459, 'milestone') });
     assert.deepStrictEqual([fmOf7459(after).milestone_name, fmOf7459(after).status], [NAME7459, 'paused']);
@@ -29898,7 +29944,7 @@ describe('#7459 rows 9d and 27: the body check accepts what the writer wrote, wh
     });
     const target = fc.constantFrom(
       ['Total Phases', '4'], ['Total Plans in Phase', '5'], ['Resume file', 'x.md'], ['Status', 'Paused'],
-      ['Current Position', 'there'], ['Plan', '2 of 3'], ['total phases', '6'],
+      ['Current Position', 'there'], ['Plan', '2 of 3'], ['total phases', '6'], ['Total Phases', 'many'],
     );
     fc.assert(fc.property(document, target, fc.constantFrom('update', 'patch'), (d, [field, text], verb) => {
       const lines = [
@@ -29920,6 +29966,7 @@ describe('#7459 rows 9d and 27: the body check accepts what the writer wrote, wh
       const { exitCode, stderr } = cli7459(project, ['state', ...args]);
       assert.strictEqual(exitCode, 0, `${args.join(' ')}: ${stderr}`);
       assert.ok(project.read().split('\n').some((l) => l.toLowerCase() === `${label}: ${text}`.toLowerCase()), project.read());
+      assert.doesNotMatch(project.read(), /NaN/);
     }), { seed: 7459, numRuns: 120 });
   });
 });
@@ -29927,19 +29974,28 @@ describe('#7459 rows 9d and 27: the body check accepts what the writer wrote, wh
 describe('#7459 row 22: `Progress` is judged by the measured percent', () => {
   const bar = (label, percent) => settled7459(BODY7459.map((l) => (l.startsWith('Progress:') ? `${label} [██░░░░░░░░] 17%` : l)))
     .replace('  percent: 17', `  percent: ${percent}`);
-  const measured = /measured percent is 17%/;
 
-  test('#7459 row 22: a line with the colon outside the bold, updated -> not `updated`, the measured percent named', (t) => {
-    const { json, after } = run7459(t, ['update', 'Progress', '50%'], { state: bar('**Progress**:', 17) });
-    assert.strictEqual(json.updated, false, JSON.stringify(json));
-    assert.match(json.reason, measured);
-    assert.strictEqual(Number(fmOf7459(after).progress.percent), 17);
-  });
+  for (const args of [['update', 'Progress', '50%'], ['patch', '--Progress', '50%']]) {
+    test(`#7459 row 9d: \`${args[0]}\` of a line with the colon outside the bold -> exit 1, nothing written`, (t) => {
+      const project = project7459(t, { state: bar('**Progress**:', 17) });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Progress"/);
+      assert.strictEqual(project.read(), bar('**Progress**:', 17));
+    });
+  }
 
-  test('#7459 row 22: the same through `patch` -> in `failed` with the reason', (t) => {
-    const { json } = run7459(t, ['patch', '--Progress', '50%'], { state: bar('**Progress**:', 17) });
-    assert.ok(json.failed.includes('Progress') && !json.updated.includes('Progress'), JSON.stringify(json));
-    assert.match(json.reasons.Progress, measured);
+  test('#7459 row 22: words over a counted bar with nothing measured -> not `updated`, the percent named', (t) => {
+    const state = bar('Progress:', 33).replace('  completed_phases: 0', '  completed_phases: 1').replace('  total_plans: 3', '  total_plans: 0');
+    const project = project7459(t, { state, plans: 0 });
+    fs.mkdirSync(path.join(project.dir, '.planning', 'phases'), { recursive: true });
+    const { exitCode, stderr, json } = cli7459(project, ['state', 'update', 'Progress', 'words']);
+    assert.strictEqual(exitCode, 0, stderr);
+    if (/^Progress: words$/m.test(project.read())) assert.strictEqual(json.updated, true);
+    else {
+      assert.strictEqual(json.updated, false, JSON.stringify(json));
+      assert.match(json.reason, /shows the percent counted from the phases, here \d+%/);
+    }
   });
 
   for (const [name, args] of [['update', ['update', 'progress', '40%']], ['patch', ['patch', '--progress', '40%']]]) {
@@ -29967,12 +30023,42 @@ describe('#7459 rows 17, 18 and 27: what a field command takes and reports', () 
   }
 
   const placeholder = roadmap7459('## v3.0.0 milestone (ACTIVE — X)');
-  for (const [stored, kept] of [['milestone (ACTIVE — X)', undefined], [NAME7459, NAME7459]]) {
-    test(`#7459 row 5: stored \`${stored}\` under a placeholder heading -> ${kept === undefined ? 'dropped' : 'kept'}`, (t) => {
+  for (const stored of ['milestone (ACTIVE — X)', 'Milestone (Payments rewrite)', NAME7459]) {
+    test(`#7459 row 5: stored \`${stored}\` under a placeholder heading -> kept`, (t) => {
       const { after } = run7459(t, ['update', 'Status', 'Paused'], { state: settled7459().replace(NAME7459, stored), roadmap: placeholder });
-      assert.strictEqual(fmOf7459(after).milestone_name, kept);
+      assert.strictEqual(fmOf7459(after).milestone_name, stored);
     });
   }
+
+  test('#7459 row 5: a stored placeholder under a heading with a real name -> healed', (t) => {
+    const { after } = run7459(t, ['update', 'Status', 'Paused'], { state: settled7459().replace(NAME7459, 'milestone (ACTIVE — X)') });
+    assert.strictEqual(fmOf7459(after).milestone_name, NAME7459);
+  });
+
+  test('#7459 row 6: a name given to milestone-switch that looks like a placeholder survives the next write', (t) => {
+    const project = project7459(t, { roadmap: roadmap7459('## v3.0.0') });
+    const name = 'Milestone (Payments rewrite)';
+    assert.strictEqual(cli7459(project, ['state', 'milestone-switch', '--milestone', 'v3.0.0', '--name', name]).exitCode, 0);
+    assert.strictEqual(cli7459(project, ['state', 'update', 'Status', 'Paused']).exitCode, 0);
+    assert.strictEqual(fmOf7459(project.read()).milestone_name, name);
+  });
+
+  for (const [field, line] of [['Resume file', 'Resume file'], ['Plan', 'Plan']]) {
+    test(`#7459 row 27: an empty value for the line \`${field}\` through \`patch\` -> \`updated\``, (t) => {
+      const { json, after } = run7459(t, ['patch', `--${field}`, '']);
+      assert.deepStrictEqual([json.updated.includes(field), json.failed], [true, []], JSON.stringify(json));
+      assert.match(after, new RegExp(`^${line}: *$`, 'm'));
+    });
+  }
+
+  test('#7459 row 13: a total that is no number gives no count', (t) => {
+    const state = settled7459([...BODY7459, '', 'Total Phases: 3']);
+    for (const name of ['Total Phases', 'total phases']) {
+      const { after } = run7459(t, ['update', name, 'many'], { state, plans: 0 });
+      assert.doesNotMatch(after, /NaN/);
+      assert.strictEqual(Number(fmOf7459(after).progress.total_phases), 2);
+    }
+  });
 
   test('#7459 row 27: two spellings, the first value padded -> the line is written, both `updated`', (t) => {
     const { after, json } = run7459(t, ['patch', '--plan', '  x  ', '--Plan', '100%']);
