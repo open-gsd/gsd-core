@@ -953,6 +953,81 @@ describe('#7419: links met by the archive walk', () => {
     }
   });
 
+  for (const { label, build } of [
+    {
+      label: 'an active phase folder linked outside',
+      build: (t, project) => {
+        seedPhase(project.tmpDir, { phase: '01', rel: 'elsewhere/01-o' });
+        return link(t, project, at(project, 'elsewhere/01-o'), '.planning/phases/01-o') && ['01-o'];
+      },
+    },
+    {
+      label: 'an active report that is a dangling link',
+      build: (t, project) => {
+        const names = Object.keys(phaseArtifacts('01', 'gone'));
+        for (const name of names) {
+          if (!link(t, project, at(project, `gone/${name}`), `.planning/phases/01-o/${name}`)) return false;
+        }
+        return names;
+      },
+    },
+    {
+      label: 'an archived report linked outside its phase folder',
+      build: (t, project) => {
+        seedPhase(project.tmpDir, { phase: '01', rel: 'elsewhere' });
+        const names = Object.keys(phaseArtifacts('01', 'elsewhere'));
+        for (const name of names) {
+          if (!link(t, project, at(project, `elsewhere/${name}`), `.planning/milestones/v1.0-phases/01-o/${name}`)) return false;
+        }
+        return names;
+      },
+    },
+  ]) {
+    test(`#7419: ${label} is named once on stderr by each command`, (t) => {
+      const project = newProject(t, 'gsd-7419-leftout-');
+      const names = build(t, project);
+      if (!names) return;
+
+      for (const args of BOTH) {
+        const r = captured(project, args);
+        assert.equal(r.exitCode, 0, r.stderr);
+        const warnings = warningsOf(r.stderr);
+        // audit-uat reads no CONTEXT file.
+        const skipped = args === BOTH[0] ? names : names.filter((n) => !n.endsWith('-CONTEXT.md'));
+        assert.equal(warnings.length, skipped.length, r.stderr);
+        for (const name of skipped) {
+          assert.equal(warnings.filter((line) => line.includes(name)).length, 1, `${args.join(' ')} ${name}: ${r.stderr}`);
+        }
+      }
+    });
+  }
+
+  test('#7419: a linked file or folder of a flat category is named once by audit-open', (t) => {
+    const project = newProject(t, 'gsd-7419-flatlink-');
+    seedScope(project, 'elsewhere');
+    const links = [
+      ['elsewhere/seeds/SEED-001-o.md', '.planning/seeds/SEED-001-o.md'],
+      ['elsewhere/threads/o.md', '.planning/threads/o.md'],
+      ['elsewhere/threads/o.md', '.planning/debug/o.md'],
+      ['elsewhere/threads/o.md', '.planning/todos/pending/o.md'],
+      ['elsewhere/quick/o', '.planning/quick/o'],
+    ];
+    for (const [target, rel] of links) {
+      if (!link(t, project, at(project, target), rel)) return;
+    }
+
+    const r = captured(project, ['audit-open', '--json']);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(JSON.parse(r.stdout).counts.total, 0);
+    const warnings = warningsOf(r.stderr);
+    assert.equal(warnings.length, links.length, r.stderr);
+    for (const [, rel] of links) {
+      const tail = path.join(...rel.split('/').slice(1));
+      const printed = JSON.stringify(tail).slice(1, -1);
+      assert.equal(warnings.filter((line) => line.includes(printed)).length, 1, `${rel}: ${r.stderr}`);
+    }
+  });
+
   test('#7419 control: an active workstream linked inside the planning folder is listed and acknowledged', (t) => {
     const project = newProject(t, 'gsd-7419-activein-');
     seedPhase(project.tmpDir, { phase: '01', rel: '.planning/store/w/phases/01-o' });
@@ -1156,6 +1231,41 @@ describe('#7419: path errors escape control characters', () => {
         clean(error.message);
         return true;
       });
+    });
+  }
+
+  for (const [label, rel, args] of [
+    ['audit-uat', 'phases/01-\u001bb/01-UAT.md', ['query', 'audit-uat']],
+    ['acknowledge', 'seeds/SEED-001-\u001bb.md', ['audit-open', 'acknowledge', '--category', 'seeds', '--seed-id', 'SEED-001', '--milestone', 'v9.0']],
+  ]) {
+    test(`#7419: a read error from ${label} names the file escaped`, (t) => {
+      if (process.platform === 'win32') {
+        t.skip('Windows file names hold no control characters');
+        return;
+      }
+      const project = newProject(t, 'gsd-7419-readerr-');
+      const file = path.join(project.tmpDir, '.planning', ...rel.split('/'));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '---\nstatus: dormant\n---\n');
+      fs.chmodSync(file, 0o000);
+      try {
+        let readable = true;
+        try {
+          fs.readFileSync(file);
+        } catch {
+          readable = false;
+        }
+        if (readable) {
+          t.skip('this user reads a file with no permissions');
+          return;
+        }
+        const r = run(project, args);
+        assert.ok(!r.success);
+        assert.match(r.error, /EACCES/);
+        assert.ok(!r.error.includes('\u001b'), JSON.stringify(r.error));
+      } finally {
+        fs.chmodSync(file, 0o600);
+      }
     });
   }
 
