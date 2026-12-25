@@ -5,8 +5,8 @@
  * Hook points tested: discuss:pre, discuss:post, execute:pre, execute:wave:pre,
  *                     verify:pre, ship:post
  *
- * 5 of these points have zero hooks in the real registry by design.
- * verify:pre graduated out of the empty set in #1562 (it now carries the
+ * The points in EMPTY_POINTS (SECTION 8) resolve to no active hook with no
+ * config. verify:pre graduated out of the empty set in #1562 (it now carries the
  * ai-integration `api-coverage.verify-pre` blocking gate); SECTION 5 pins the
  * new contract + retains synthetic extension-point-mechanics coverage.
  * Tests pin: exact envelope shape, placeholder string contract (Hyrum's Law),
@@ -29,6 +29,7 @@ const { spawnSync } = require('node:child_process');
 
 const { cleanup, installSpawnEnv } = require('./helpers.cjs');
 const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { emptyByLoopPoint } = require('./helpers/loop-points.cjs');
 
 const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 const realRegistry = require('../gsd-core/bin/lib/capability-registry.cjs');
@@ -77,20 +78,13 @@ function spawnGsd(args, cwd) {
 }
 
 /**
- * Build a synthetic registry that has ALL 12 canonical byLoopPoint keys
- * (required so resolveLoopHooks does not reject valid canonical points),
- * with a single step at `targetPoint` that activates on `when` config key.
+ * Build a synthetic registry with a byLoopPoint entry for every point of the
+ * loop host contract (required so resolveLoopHooks does not reject valid
+ * canonical points), with a single step at `targetPoint` that activates on
+ * `when` config key.
  */
 function buildSyntheticRegistry({ targetPoint, when, schemaDefault }) {
-  const allPoints = [
-    'discuss:pre', 'discuss:post', 'plan:pre', 'plan:post',
-    'execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post',
-    'verify:pre', 'verify:post', 'ship:pre', 'ship:post',
-  ];
-  const byLoopPoint = {};
-  for (const p of allPoints) {
-    byLoopPoint[p] = { steps: [], contributions: [], gates: [] };
-  }
+  const byLoopPoint = emptyByLoopPoint();
   // Add the step (or gate) at the target point
   byLoopPoint[targetPoint] = {
     steps: [{
@@ -112,6 +106,13 @@ describe('loop-hooks-empty-points: synthetic registry fixture', () => {
   it('loop-hooks-empty-points: fixture covers every loop point', () => {
     const reg = buildSyntheticRegistry({ targetPoint: 'discuss:post', when: undefined });
     assert.deepStrictEqual(Object.keys(reg.byLoopPoint), CANONICAL_POINTS);
+  });
+
+  it('[independence] changing one map entry leaves another map unchanged', () => {
+    const changed = emptyByLoopPoint();
+    const other = emptyByLoopPoint();
+    changed['discuss:pre'].steps.push({ capId: 'future-cap' });
+    assert.deepStrictEqual(other['discuss:pre'], { steps: [], contributions: [], gates: [] });
   });
 });
 
@@ -332,15 +333,7 @@ describe('execute:pre — real registry empty-resolution + synthetic resolver me
   });
 
   it('[happy] execute:pre with synthetic step+contribution+gate registered and when-flag=true → all 3 hooks activated', () => {
-    const allPoints = [
-      'discuss:pre', 'discuss:post', 'plan:pre', 'plan:post',
-      'execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post',
-      'verify:pre', 'verify:post', 'ship:pre', 'ship:post',
-    ];
-    const byLoopPoint = {};
-    for (const p of allPoints) {
-      byLoopPoint[p] = { steps: [], contributions: [], gates: [] };
-    }
+    const byLoopPoint = emptyByLoopPoint();
     byLoopPoint['execute:pre'] = {
       steps: [{ capId: 'future-cap', when: 'workflow.future_enabled', ref: { skill: 'step-skill' } }],
       contributions: [{ capId: 'future-cap', when: 'workflow.future_enabled', into: 'context' }],
@@ -375,15 +368,7 @@ describe('execute:pre — real registry empty-resolution + synthetic resolver me
   });
 
   it('[negative] execute:pre with synthetic unconditional hook but capability disabled via capabilityStatesById → hook filtered', () => {
-    const allPoints = [
-      'discuss:pre', 'discuss:post', 'plan:pre', 'plan:post',
-      'execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post',
-      'verify:pre', 'verify:post', 'ship:pre', 'ship:post',
-    ];
-    const byLoopPoint = {};
-    for (const p of allPoints) {
-      byLoopPoint[p] = { steps: [], contributions: [], gates: [] };
-    }
+    const byLoopPoint = emptyByLoopPoint();
     // No `when` = unconditional hook
     byLoopPoint['execute:pre'] = {
       steps: [{ capId: 'future-cap', ref: { skill: 'future-skill' } }],
@@ -437,15 +422,7 @@ describe('execute:wave:pre — real registry empty-resolution + synthetic mechan
   });
 
   it('[happy] execute:wave:pre with synthetic registry containing a gate hook resolves it correctly', () => {
-    const allPoints = [
-      'discuss:pre', 'discuss:post', 'plan:pre', 'plan:post',
-      'execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post',
-      'verify:pre', 'verify:post', 'ship:pre', 'ship:post',
-    ];
-    const byLoopPoint = {};
-    for (const p of allPoints) {
-      byLoopPoint[p] = { steps: [], contributions: [], gates: [] };
-    }
+    const byLoopPoint = emptyByLoopPoint();
     byLoopPoint['execute:wave:pre'] = {
       steps: [],
       contributions: [],
@@ -508,7 +485,7 @@ describe('execute:wave:pre — real registry empty-resolution + synthetic mechan
 // ai-integration `api-coverage.verify-pre` blocking gate (default-on, opt-out
 // via workflow.api_coverage_gate=false). The real-registry assertions below pin
 // the NEW contract; the synthetic BVA tests retain extension-point-mechanics
-// coverage. Empty-point coverage for the other 5 points is unaffected.
+// coverage. Empty-point coverage for the other points is unaffected.
 
 describe('verify:pre — real registry carries the api-coverage gate (#1562); synthetic mechanics', () => {
   let tmpEmptyProjectDir;
@@ -665,15 +642,7 @@ describe('ship:post — real registry empty-resolution + resilience to registry 
   });
 
   it('[negative] resolveLoopHooks does not throw and returns empty hooks when byLoopPoint[\'ship:post\'] is null', () => {
-    const allPoints = [
-      'discuss:pre', 'discuss:post', 'plan:pre', 'plan:post',
-      'execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post',
-      'verify:pre', 'verify:post', 'ship:pre', 'ship:post',
-    ];
-    const byLoopPoint = {};
-    for (const p of allPoints) {
-      byLoopPoint[p] = { steps: [], contributions: [], gates: [] };
-    }
+    const byLoopPoint = emptyByLoopPoint();
     byLoopPoint['ship:post'] = null;
     const syntheticReg = { byLoopPoint, configSchema: {} };
 
@@ -682,15 +651,7 @@ describe('ship:post — real registry empty-resolution + resilience to registry 
   });
 
   it('[negative] resolveLoopHooks does not throw when byLoopPoint[\'ship:post\'] exists but has no steps/contributions/gates keys', () => {
-    const allPoints = [
-      'discuss:pre', 'discuss:post', 'plan:pre', 'plan:post',
-      'execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post',
-      'verify:pre', 'verify:post', 'ship:pre', 'ship:post',
-    ];
-    const byLoopPoint = {};
-    for (const p of allPoints) {
-      byLoopPoint[p] = { steps: [], contributions: [], gates: [] };
-    }
+    const byLoopPoint = emptyByLoopPoint();
     byLoopPoint['ship:post'] = {}; // No arrays at all
     const syntheticReg = { byLoopPoint, configSchema: {} };
 
@@ -729,10 +690,10 @@ describe('ship:post — real registry empty-resolution + resilience to registry 
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 7: CLI contract (shared across all 6 points)
+// SECTION 7: CLI contract (shared across points)
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('CLI contract — missing/invalid point argument (shared across all 6 empty points)', () => {
+describe('CLI contract — missing/invalid point argument (shared across points)', () => {
   it('[negative] missing point argument exits non-zero and includes render-hooks syntax in error message', () => {
     const result = spawnGsd(['loop', 'render-hooks', '--raw'], os.tmpdir());
     assert.notStrictEqual(result.status, 0, 'must exit non-zero when point arg is missing');
@@ -766,7 +727,7 @@ describe('CLI contract — missing/invalid point argument (shared across all 6 e
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 8: Parametric empty-point sweep across all 6 points (E2E regression guard)
+// SECTION 8: Parametric empty-point sweep (E2E regression guard)
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('Parametric E2E sweep — 4 empty points return correct envelope shape via real registry (ship:post excluded — mempalace registers 1 step there; verify:pre excluded since #1562 added the api-coverage gate)', () => {
