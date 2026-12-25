@@ -211,7 +211,7 @@ function isRunKeyedRecordSweepLine(file, sign, body, addedBodies, removedBodies)
   return false;
 }
 
-// #7305: every spawn prompt of a report-writing agent gains a read-before-write sentence, so a
+// #7305: spawn prompts of report-writing agents gain a read-before-write sentence, so a
 // re-run can write over its own earlier report; ordinary quick's research step gains it for
 // RESEARCH.md. That is a change to the shared report-writer contract, not #3676 quick-batch phase
 // work. Carved out exactly: that one added line in quick/steps/research-phase.md. Any OTHER line,
