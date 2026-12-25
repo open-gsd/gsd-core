@@ -1791,11 +1791,6 @@ function cmdStateUpdateProgress(ctx: ProjectContext, raw: boolean): void {
   }
 }
 
-/**
- * The error a refused write ends in, for every state command that declares its
- * write. Exit 1 under both exit contracts. Only `reread_mismatch` is found
- * after the write.
- */
 /** STATE.md before the lock, through the non-blocking read the write seam uses. */
 function readStateNonBlocking(statePath: string): string {
   return platformReadBytesSync(statePath)?.toString('utf-8') ?? '';
@@ -1805,6 +1800,11 @@ function readStateNonBlocking(statePath: string): string {
 const REFUSAL_LIST_NAMES = 5;
 const REFUSAL_NAME_CHARS = 80;
 
+/**
+ * The error a refused write ends in, for every state command that declares its
+ * write. Exit 1 under both exit contracts. Only `reread_mismatch` is found
+ * after the write.
+ */
 function refuseStateWrite(command: string, statePath: string, result: StateWriteIntentResult): never {
   const parts = [`state ${command} refused: ${result.reasons.join(', ')}`];
   const named = (name: string): string => formatDiagnosticToken(name.slice(0, REFUSAL_NAME_CHARS));
@@ -3415,20 +3415,24 @@ function isMilestoneExplicitlyNull(existingFm: Record<string, unknown>): boolean
 }
 
 /**
+ * The `Phase:` line the current phase and its name are read from: the one in
+ * ## Current Position, or in the whole body when there is no such section.
+ * The regeneration and the write's before/after comparison must both ask here,
+ * or a `Phase:` line elsewhere reads as a move of the phase.
+ */
+function bodyPhaseLine(body: string): string | null {
+  // #2956: without the scope, a historical Phase: / **Phase:** line in an
+  // archive section overwrites current_phase, and the next read surfaces it.
+  return stateExtractField(matchCurrentPositionSection(body) ?? body, 'Phase');
+}
+
+/**
  * The current phase the body names, as the frontmatter regeneration reads it.
  * `state sync` asks the same reader which phase it is about to write (#7205).
  */
 function bodyCurrentPhase(bodyContent: string, ctx: ProjectContext | undefined): { phase: string | null; name: string | null } {
-  // #2956: scope `Phase` extraction to ## Current Position (mirrors the read
-  // path in cmdStateSnapshot and the Stopped At / Paused At ## Session scoping
-  // in buildStateFrontmatter). Phase canonically lives in ## Current Position
-  // (templates/state.md); without the scope, a historical Phase: / **Phase:**
-  // line in an archive section overwrites current_phase, and the next read
-  // surfaces it. Fall back to full-body search when no ## Current Position
-  // section exists.
-  const currentPositionScope = matchCurrentPositionSection(bodyContent) ?? bodyContent;
   const prosePhase = parseProsePhaseField(
-    stateExtractField(currentPositionScope, 'Phase'),
+    bodyPhaseLine(bodyContent),
     ctx?.projectRoot ? resolvePhaseIdConvention(ctx) : null,
     ctx ? phaseDirectoryOptions(ctx) : undefined,
   );
@@ -4910,7 +4914,7 @@ function applyPostSyncPreservation(
   // win over syncStateFrontmatter's body re-derivation (which can harvest a
   // wrong parenthetical aside — #1695). Gated by the field-classification
   // table's preserve-always row so the rule lives in one place.
-  const preBodyPhaseSource = stateExtractField(preBody, 'Phase');
+  const preBodyPhaseSource = bodyPhaseLine(preBody);
 
   // #3258: snapshot the body sources for the additional preserve-when-unchanged
   // rows applyStatePreservation now honors (last_activity_desc, paused_at,
@@ -4920,10 +4924,9 @@ function applyPostSyncPreservation(
   // fallback (parseProsePhaseField, scoped to ## Current Position); paused_at
   // is session-scoped (mirrors stopped_at); last_activity_desc combines the
   // `Last Activity Description` field with the prose desc fallback.
-  const preCurrentPositionScope = matchCurrentPositionSection(preBody) ?? preBody;
   const preBodyCurrentPlan = stateExtractField(preBody, 'Current Plan');
   const preBodyCurrentPhase = stateExtractField(preBody, 'Current Phase')
-    ?? parseProsePhaseField(stateExtractField(preCurrentPositionScope, 'Phase'), phaseIdConvention, directoryContext).phase;
+    ?? parseProsePhaseField(preBodyPhaseSource, phaseIdConvention, directoryContext).phase;
   const preBodyPausedAt = stateExtractField(preSessionScope, 'Paused At');
   const preBodyLastActivityRaw = stateExtractField(preBody, 'Last Activity')
     ?? stateExtractField(preBody, 'Last activity');
@@ -4943,13 +4946,12 @@ function applyPostSyncPreservation(
   const postBodyStoppedAt = stateExtractField(postSessionScope, 'Stopped At') || stateExtractField(postSessionScope, 'Stopped at');
   // ADR-1769 Phase 6 / #1695: post-transform body Phase source for the
   // current_phase_name delta comparison.
-  const postBodyPhaseSource = stateExtractField(postBody, 'Phase');
+  const postBodyPhaseSource = bodyPhaseLine(postBody);
   // #3258: post-transform body sources for the preserve-when-unchanged rows
   // added in #3258 (mirrors the pre-transform block above).
-  const postCurrentPositionScope = matchCurrentPositionSection(postBody) ?? postBody;
   const postBodyCurrentPlan = stateExtractField(postBody, 'Current Plan');
   const postBodyCurrentPhase = stateExtractField(postBody, 'Current Phase')
-    ?? parseProsePhaseField(stateExtractField(postCurrentPositionScope, 'Phase'), phaseIdConvention, directoryContext).phase;
+    ?? parseProsePhaseField(postBodyPhaseSource, phaseIdConvention, directoryContext).phase;
   const postBodyPausedAt = stateExtractField(postSessionScope, 'Paused At');
   const postBodyLastActivityRaw = stateExtractField(postBody, 'Last Activity')
     ?? stateExtractField(postBody, 'Last activity');
@@ -6596,7 +6598,7 @@ function stateFedFromDeclared(
   const session = STATE_SESSION_FRONTMATTER_KEYS.has(key);
   const read = (text: string, label: string): string | null => {
     if (session) return stateExtractField(sessionFieldScope(text), label);
-    return stateExtractField(label === 'Phase' ? sliceCurrentPositionSection(text) ?? text : text, label);
+    return label === 'Phase' ? bodyPhaseLine(text) : stateExtractField(text, label);
   };
   // The write drops blanks at a line end, and `**Field:** ` with one left reads
   // as empty until then: the file gave the value already.
