@@ -29,6 +29,7 @@ const { buildManifest } = require('../scripts/gen-cli-surface-manifest.cjs');
 const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { withHome } = require('./helpers/isolated-env.cjs');
 const { shippedVerbCalls } = require('./helpers/shipped-verb-calls.cjs');
 
 const SENTINEL = '--zz-undeclared-6051';
@@ -1169,21 +1170,17 @@ function refusalOf(argv) {
  */
 function lastVerbProject() {
   let root;
-  let saved;
+  let restoreHome;
   before(() => {
     root = fs.realpathSync(createTempProject());
     writeJsonFixture(root);
     fs.mkdirSync(path.join(root, 'home'));
     fs.writeFileSync(path.join(root, 'analysis.json'), '{"dimensions":{}}');
     fs.writeFileSync(path.join(root, 'wave.json'), '{"orchestrator_root":".","worktrees":[]}');
-    saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-    process.env.HOME = process.env.USERPROFILE = path.join(root, 'home');
+    withHome({ after: (restore) => { restoreHome = restore; } }, path.join(root, 'home'));
   });
   after(() => {
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
+    restoreHome();
     cleanup(root);
   });
   const run = (argv) => runTools(['--json-errors', ...argv], root);
@@ -1206,23 +1203,49 @@ function lastVerbProject() {
   };
 }
 
-/** The sub-verbs real dispatch names in its "Available:" text, as dotted names. */
-function dispatchedSubVerbs(run) {
+// Heads that list their sub-verbs in a usage line instead of an "Available:" text.
+const PIPE_LIST = /<([a-z]+(?:[-|][a-z]+)+)>/g;
+const USAGE_LISTS = {
+  'claude-orchestration': PIPE_LIST,
+  review: PIPE_LIST,
+  'review-lane': PIPE_LIST,
+  'review-scope': /(?:review-scope <| \| )([a-z]+) --/g,
+};
+// The word after these heads is an output format, not a sub-verb.
+const FORMAT_HEADS = new Set(['progress', 'stats']);
+
+/**
+ * The sub-verbs real dispatch names when it refuses an unknown one, as dotted names. A head with
+ * declared sub-verbs that names none fails here, so the check cannot pass on an empty list.
+ */
+function dispatchedSubVerbs(run, keys = Object.keys(CLI_SURFACE)) {
   const heads = [...new Set(verbUniverse().map((v) => v.split('.')[0]))].map((h) => [h]);
   return [...heads, ['capability', 'trust']].flatMap((head) => {
-    const found = /Available:([^"\\]*)/.exec(run([...head, 'zz-nope']).stderr);
-    if (!found) return [];
-    return found[1].split(',')
-      .map((name) => name.trim().split(/[\s.]/)[0])
-      .filter(Boolean)
-      .map((name) => [...head, name].join('.'));
+    const name = head.join('.');
+    if (FORMAT_HEADS.has(name)) return [];
+    const { stderr } = run([...head, 'zz-nope']);
+    const available = /Available:([^"\\]*)/.exec(stderr);
+    const listed = available
+      // `run (default, …)` is the head itself, called without a sub-verb.
+      ? available[1].replace(/\w+ \(default[^)]*\)/g, '').split(',')
+      : [...stderr.matchAll(USAGE_LISTS[name] ?? /(?!)/g)].flatMap((m) => m[1].split('|'));
+    const subs = listed.map((sub) => sub.trim().split(/[\s.]/)[0]).filter(Boolean);
+    assert.ok(
+      subs.length > 0 || !keys.some((k) => k.startsWith(`${name}.`)),
+      `${name} has declared sub-verbs and names none when it refuses an unknown one: ${stderr}`,
+    );
+    return subs.map((sub) => `${name}.${sub}`);
   });
 }
 
-/** The sub-verbs that neither have a key of their own nor belong to a verb declared as one word. */
+/**
+ * The sub-verbs that neither have a key of their own nor belong to a verb declared as one word. A
+ * declared verb that has declared sub-verbs covers only those.
+ */
 function uncovered(subVerbs, keys) {
   const declared = new Set(keys);
-  return subVerbs.filter((sub) => !declared.has(sub) && !declared.has(sub.slice(0, sub.lastIndexOf('.'))));
+  const oneWord = (verb) => declared.has(verb) && !keys.some((k) => k.startsWith(`${verb}.`));
+  return subVerbs.filter((sub) => !declared.has(sub) && !oneWord(sub.slice(0, sub.lastIndexOf('.'))));
 }
 
 describe('#6090 every dispatched sub-verb is declared', () => {
@@ -1240,6 +1263,14 @@ describe('#6090 every dispatched sub-verb is declared', () => {
   test('a sub-verb taken out of the registry is reported by name', () => {
     const without = [...Object.keys(CLI_SURFACE), ...dispatched].filter((k) => k !== 'intel.query' && k !== 'intel');
     assert.deepEqual(uncovered(dispatched, without), ['intel.query']);
+  });
+
+  test('a declared parent does not cover a sub-verb beside its declared ones', () => {
+    assert.deepEqual(uncovered(['capability.trust.zz'], Object.keys(CLI_SURFACE)), ['capability.trust.zz']);
+  });
+
+  test('a family whose refusal names no sub-verb fails the check', () => {
+    assert.throws(() => dispatchedSubVerbs(() => ({ stderr: 'Unknown subcommand' })), /names none/);
   });
 
   test('every verb listed for #6090 is declared, and is in the verb universe', () => {

@@ -51,8 +51,37 @@ describe('named-args-spec-from-registry rule', () => {
         { code: "switch (line) { case '---': break; } ['-->'].includes(line);" },
         // Only the argv receivers make a variable argument a flag read.
         { code: 'list.includes(name); names.indexOf(name);' },
+        { code: "const F = '--'; tok === F; const M = '---'; line.startsWith(M);" },
+        { code: "const FLAGS = { x: 'raw' }; args.includes(FLAGS.x);" },
+        { code: 'list.some(a => a === name); args.some(a => a === 1); args.some(a => a.id === name);' },
+        { code: 'list.slice(1).includes(name);' },
       ],
       invalid: [
+        // #6090 review: a flag name held in a constant, or an argv copy searched for a name.
+        {
+          code: "const F = '--raw'; tok === F;",
+          errors: [{ messageId: 'adhocFlag', data: { literal: '--raw' } }],
+        },
+        {
+          code: "const F = '--cwd='; tok.startsWith(F);",
+          errors: [{ messageId: 'adhocFlag', data: { literal: '--cwd=' } }],
+        },
+        {
+          code: "const F = '--raw'; switch (tok) { case F: break; }",
+          errors: [{ messageId: 'adhocFlag', data: { literal: '--raw' } }],
+        },
+        {
+          code: "const FLAGS = { x: '--raw' }; args.includes(FLAGS.x);",
+          errors: [{ messageId: 'adhocFlag', data: { literal: '--raw' } }],
+        },
+        {
+          code: 'function f(args, name) { return args.slice(2).includes(name); }',
+          errors: [{ messageId: 'adhocFlag', data: { literal: 'name' } }],
+        },
+        {
+          code: 'function f(args, name) { return args.some(a => a === name); }',
+          errors: [{ messageId: 'adhocFlag', data: { literal: 'name' } }],
+        },
         // #6090: argv searched for a name that is not written here.
         {
           code: 'function f(args, name) { return args.indexOf(name); }',

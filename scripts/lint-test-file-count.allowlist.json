@@ -13,6 +13,7 @@
     "cli-surface": {
       "files": [
         "cli-surface-host-router-locks.test.cjs",
+        "cli-surface-last-verbs.test.cjs",
         "cli-surface-orchestration-gate-locks.test.cjs",
         "cli-surface-parity.test.cjs",
         "cli-surface-remaining-router-locks.test.cjs"
