@@ -1092,6 +1092,76 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
     assert.strictEqual(fs.readFileSync(path.join(f.repoDir, '.planning', 'q1-SUMMARY.md'), 'utf8'), 'done\n');
   });
 
+  // The reaper runs unattended with its output discarded, so it never overwrites a SUMMARY in the main checkout.
+  const SUMMARY = '.planning/q1-SUMMARY.md';
+  const read = (dir, rel) => fs.readFileSync(path.join(dir, rel));
+  const withSummaries = (name, orphan, main) => {
+    const f = makeFixture(tmpBase, name);
+    write(f.wtDir, SUMMARY, orphan);
+    write(f.repoDir, SUMMARY, main);
+    return f;
+  };
+
+  test('an equal SUMMARY in the main checkout counts as rescued and the folder is reaped', () => {
+    const f = withSummaries('equal', 'done\n', 'done\n');
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps()));
+
+    assert.strictEqual(row.status, 'reaped');
+    assert.strictEqual(read(f.repoDir, SUMMARY).toString(), 'done\n');
+  });
+
+  for (const [label, orphan, main] of [
+    ['text', 'from the orphan\n', 'written in the main checkout\n'],
+    // Both decode to the same replacement character as UTF-8.
+    ['bytes that are not UTF-8', Buffer.from([0xff]), Buffer.from([0xfe])],
+  ]) {
+    test(`a SUMMARY that differs in ${label} is not copied, and the row names it`, () => {
+      const f = withSummaries('differs', orphan, main);
+      const rec = recording();
+
+      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+      assertKept(f, rec, row, 'summary_rescue_failed');
+      assert.ok(row.detail.includes(SUMMARY), row.detail);
+      assert.deepStrictEqual(read(f.repoDir, SUMMARY), Buffer.from(main));
+      assert.deepStrictEqual(read(f.wtDir, SUMMARY), Buffer.from(orphan));
+    });
+  }
+
+  for (const [label, extra, reason] of [
+    ['an untracked file', (wt) => write(wt, 'notes.txt', 'new\n'), 'worktree_dirty'],
+    ['a SUMMARY that differs', () => {}, 'summary_rescue_failed'],
+  ]) {
+    test(`no SUMMARY is copied when ${label} keeps the folder`, () => {
+      const f = withSummaries('nocopy', 'from the orphan\n', 'written in the main checkout\n');
+      const missing = '.planning/q2-SUMMARY.md';
+      write(f.wtDir, missing, 'second\n');
+      extra(f.wtDir);
+      const rec = recording();
+
+      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+      assertKept(f, rec, row, reason);
+      assert.ok(!fs.existsSync(path.join(f.repoDir, missing)), 'nothing was copied');
+      assert.strictEqual(read(f.repoDir, SUMMARY).toString(), 'written in the main checkout\n');
+    });
+  }
+
+  test('a link in the SUMMARY place in the main checkout is not written through', { skip: process.platform === 'win32' }, () => {
+    const f = makeFixture(tmpBase, 'link');
+    write(f.wtDir, SUMMARY, 'done\n');
+    const outside = path.join(tmpBase, 'outside.md');
+    fs.mkdirSync(path.join(f.repoDir, '.planning'), { recursive: true });
+    fs.symlinkSync(outside, path.join(f.repoDir, SUMMARY));
+    const rec = recording();
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+    assertKept(f, rec, row, 'summary_rescue_failed');
+    assert.ok(!fs.existsSync(outside));
+  });
+
   test('a SUMMARY that cannot be copied keeps the folder as summary_rescue_failed', () => {
     const f = makeFixture(tmpBase, 'summaryfail');
     write(f.wtDir, '.planning/q1-SUMMARY.md', 'done\n');
