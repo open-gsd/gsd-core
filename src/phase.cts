@@ -4058,6 +4058,19 @@ function renameBracketArtifactFiles(
 type BracketRoadmapPhaseId = ReturnType<typeof parsePhaseId>;
 type BracketRenumberMapping = { oldId: BracketRoadmapPhaseId; newId: BracketRoadmapPhaseId };
 
+/** Whether a bracket removal gives this identity a new number. */
+function bracketRemovalRenumbers(
+  phase: number,
+  subphase: number | undefined,
+  removedInt: number,
+  removedSubphase: number | undefined,
+): boolean {
+  if (removedSubphase !== undefined) {
+    return phase === removedInt && subphase !== undefined && subphase > removedSubphase;
+  }
+  return phase > removedInt && !isSentinelPhaseId(phase);
+}
+
 /**
  * #4304: the ONE identity mapping shared by the disk rename
  * (renameBracketPhases, below) and the ROADMAP rewrite
@@ -4108,12 +4121,8 @@ function computeBracketRenumberMapping(
     record(Number(id.phase), id.subphase === undefined ? undefined : Number(id.subphase));
   }
 
-  const filtered = [...identities.values()].filter(({ phase, subphase }) => {
-    if (removedSubphase !== undefined) {
-      return phase === removedInt && subphase !== undefined && subphase > removedSubphase;
-    }
-    return phase > removedInt && !isSentinelPhaseId(phase);
-  });
+  const filtered = [...identities.values()]
+    .filter(({ phase, subphase }) => bracketRemovalRenumbers(phase, subphase, removedInt, removedSubphase));
 
   filtered.sort((a, b) => (a.phase - b.phase) || ((a.subphase ?? 0) - (b.subphase ?? 0)));
 
@@ -5692,6 +5701,28 @@ type SummaryFilesAtRisk =
   /** A `plans` entry that holds nothing to lose: `--force` removes it. */
   | { broken: string; problem: string };
 
+const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? 'unknown error';
+
+/**
+ * The names directly in `dir`, once every folder below it has been listed: a delete fails half way
+ * on one that cannot be. Links are not followed, because the delete removes them as links. A folder
+ * that vanishes during the walk has nothing left to fail on.
+ */
+function listPhaseTree(dir: string): { names: string[] } | { unlistable: string; code: string } {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    return { unlistable: dir, code: codeOf(err) };
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const below = listPhaseTree(path.join(dir, entry.name));
+    if ('unlistable' in below && below.code !== 'ENOENT') return below;
+  }
+  return { names: entries.map((entry) => entry.name) };
+}
+
 /**
  * #7521: every summary file the `phase remove` delete guard refuses over. The guard asks whether the
  * folder holds any record of finished work, not how many plans are summarized: scanPhasePlans pairs
@@ -5700,18 +5731,15 @@ type SummaryFilesAtRisk =
  * one. A missing `plans/` is normal.
  */
 function summaryFilesAtRisk(phaseDir: string): SummaryFilesAtRisk {
-  const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? 'unknown error';
-  let rootNames: string[];
-  try {
-    rootNames = fs.readdirSync(phaseDir);
-  } catch (err) {
-    return { unlistable: phaseDir, code: codeOf(err) };
-  }
+  const tree = listPhaseTree(phaseDir);
+  if ('unlistable' in tree) return tree;
+  const rootNames = tree.names;
   const plansDir = path.join(phaseDir, 'plans');
   let nestedNames: string[] = [];
   try {
     nestedNames = fs.readdirSync(plansDir);
   } catch (err) {
+    // A real `plans` folder was walked above; what fails here is a file or a link named `plans`.
     const code = codeOf(err);
     if (code === 'ENOTDIR') return { broken: plansDir, problem: 'is not a folder' };
     if (code !== 'ENOENT') return { unlistable: plansDir, code };
@@ -6123,6 +6151,27 @@ function cmdPhaseRemove(
       .map((item) => ({ from: item.dir, to: decimalRenameDirName(item) }))
     : selectIntegerRenames(subdirs, parseInt(normalized, 10), directoryContext)
       .map((item) => ({ from: item.dir, to: integerRenameDirName(item) }));
+
+  // #7521: the renames pass over a linked phase folder, so it would keep a number that is no longer its own.
+  let renumberedLinks: string[] = [];
+  if (removeContext) {
+    renumberedLinks = bracketIdsAmong(links, removeContext)
+      .filter(({ id }) => bracketRemovalRenumbers(
+        Number(id.phase), id.subphase === undefined ? undefined : Number(id.subphase), removedInt, removedSubphase,
+      ))
+      .map(({ dir }) => dir);
+  } else if (!customTarget && !milestoneRemoval) {
+    renumberedLinks = (isDecimal
+      ? selectDecimalRenames(links, parseInt(normalized.split('.')[0], 10), parseInt(normalized.split('.')[1], 10), directoryContext)
+      : selectIntegerRenames(links, parseInt(normalized, 10), directoryContext)).map(({ dir }) => dir);
+  }
+  if (renumberedLinks.length > 0) {
+    const named = quotedNameList(renumberedLinks.map((dir) => toPosixPath(path.relative(ctx.projectRoot, path.join(phasesDir, dir)))));
+    error(
+      `Cannot remove phase ${targetPhase}: the removal renumbers ${named}, and a link keeps its old number. `
+      + 'Nothing was changed. Move the folder it points to into its place, or remove the link by hand, then retry.',
+    );
+  }
   assertRenamesCollisionFree(phasesDir, subdirs, targetDir, renamePlan);
 
   if (targetDir) fs.rmSync(path.join(phasesDir, targetDir), { recursive: true, force: true });
