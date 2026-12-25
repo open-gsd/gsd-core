@@ -312,6 +312,21 @@ describe('#7420 deferred item rows (real shell and jq processes: the shipped she
     }
   });
 
+  for (const shell of ['bash', 'zsh']) {
+    test(`${shell}: a deferred text with a NUL byte is reported and never names another item`, (t) => {
+      if (shell === 'zsh' && skipIfNoShell(t, 'zsh')) return;
+      const items = emptyItems();
+      for (const text of ['abc\u0000def', 'abc']) {
+        items.deferred_items.push({ phase: '3', file: 'deferred-items.md', text });
+      }
+      const r = run(items, { shell });
+      assert.equal(r.status, 1, r.stderr);
+      assert.deepEqual(r.acks.map((args) => args[args.indexOf('--text') + 1]), ['abc']);
+      assert.deepEqual(readTable(r.rows).map((row) => row[1]), ['3/deferred-items.md: abc']);
+      assert.match(r.stderr, /deferred_items: the text is empty or holds a NUL byte/);
+    });
+  }
+
   test('when every acknowledge call is refused there is no row', () => {
     const items = emptyItems();
     items.threads.push({ slug: 'a', status: 'open' }, { slug: 'b', status: 'open' });

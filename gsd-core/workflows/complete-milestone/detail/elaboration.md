@@ -114,7 +114,9 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      [ -z "$item" ] && continue
      phase=$(printf '%s' "$item" | jq_r '.phase')
      file=$(printf '%s' "$item" | jq_r '.file')
-     text=$(printf '%s' "$item" | jq_r '.text')
+     # A shell drops a NUL byte or cuts the argument there, and then names another entry.
+     text=$(printf '%s' "$item" | jq_r '.text | if explode | index(0) then "" else . end')
+     if [ -z "$text" ]; then record_ack_failure "deferred_items: the text is empty or holds a NUL byte: $item"; continue; fi
      archived=$(printf '%s' "$item" | jq_r '.archived_milestone // empty')
      rc=0
      if [ -n "$archived" ]; then
