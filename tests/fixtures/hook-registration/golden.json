@@ -2455,6 +2455,16 @@
          "timeout": 120
         }
        ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
+        }
+       ]
       }
      ],
      "PostToolUse": [
@@ -10342,6 +10352,16 @@
          "timeout": 120
         }
        ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
+        }
+       ]
       }
      ],
      "PostToolUse": [
@@ -14521,6 +14541,16 @@
          "timeout": 120
         }
        ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
+        }
+       ]
       }
      ],
      "PostToolUse": [
@@ -17927,6 +17957,16 @@
         {
          "type": "command",
          "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-secret-read-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
          "timeout": 120
         }
        ]
@@ -21746,6 +21786,16 @@
         {
          "type": "command",
          "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-secret-read-guard.js\"",
+         "timeout": 120
+        }
+       ]
+      },
+      {
+       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
+       "hooks": [
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
          "timeout": 120
         }
        ]

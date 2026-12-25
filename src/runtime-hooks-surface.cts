@@ -926,7 +926,11 @@ const CHAIN_RUNNER_COMMAND = /^"\$\(for n in [\s\S]*?printf '%s' "\$n" && break;
 const RESOLVER_RUNNER_COMMAND = /^(?:"[^"]*bash(\.exe)?"|bash)\s+"[^"]*gsd-node-runner\.sh"\s+"[^"]*"\s+\S/;
 // #7329: the first word of a `<runner> <script>` command an older installer wrote for a JS hook. Any other word
 // (`sha256sum hooks/gsd-write-guard.js`) is a command of the user's own.
-const LEGACY_NODE_RUNNER = /(?:^|\/)node(?:\.exe)?$/i;
+// An installer baked its own process.execPath, so: node under any of its names, or bun.
+const JS_RUNNER_NAME = '(?:node(?:js|-?\\d+(?:\\.\\d+)*)?|bun)';
+const LEGACY_NODE_RUNNER = new RegExp(`(?:^|/)${JS_RUNNER_NAME}(?:\\.exe)?$`, 'i');
+// The same for a `.sh` hook: an older installer wrote bare `bash` or the resolved Git Bash path.
+const LEGACY_BASH_RUNNER = /(?:^|\/)(?:ba)?sh(?:\.exe)?$/i;
 
 function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: string, opts?: RewriteOpts): boolean {
   if (!settings || !settings.hooks || !runnerToken) return false;
@@ -963,6 +967,9 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
       for (const h of entry.hooks) {
         if (!h || typeof h.command !== 'string') continue;
         if (Array.isArray(h.args) && h.args.length > 0) continue;
+        // #7329: the question the move and the prune ask. A command that does more than call a GSD script
+        // (`team-audit;node hooks/gsd-write-guard.js`) stays as written.
+        if (gsdHookCallFile(h) === null) continue;
 
         if (!usePowerShell && platform !== 'win32') {
           // #5850: a PowerShell entry on a POSIX host (a config root shared with
@@ -1055,8 +1062,8 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
   return changed;
 }
 
-// #7329: the only runners a pure hook call may name.
-const HOOK_RUNNER_BASENAME = /^(?:node|bun|bash|sh|zsh|pwsh|powershell)(?:\.exe)?$/i;
+// #7329: the only runners a pure hook call may name: those of a JS hook, and the shells.
+const HOOK_RUNNER_BASENAME = new RegExp(`^(?:${JS_RUNNER_NAME}|bash|sh|zsh|pwsh|powershell)(?:\\.exe)?$`, 'i');
 // One shell word, quoted parts and all; no operator or substitution outside the quotes.
 const SHELL_WORD = '((?:"[^"]*"|\'[^\']*\'|[^\\s"\';&|<>()`])+)';
 const CHAIN_CALL_REST = new RegExp(`^\\s+${SHELL_WORD}$`);
@@ -1093,26 +1100,31 @@ function isHookRunner(word: string): boolean {
  * one that only names the file (`sha256sum hooks/gsd-write-guard.js >> log`).
  */
 function gsdHookCallFile(hook: HookEntry): string | null {
+  const scriptPath = gsdHookCallPath(hook);
+  return scriptPath === null ? null : gsdHookFileName(scriptPath);
+}
+
+/** The path such a hook calls, quotes gone; null when the hook is no call of that shape. */
+function gsdHookCallPath(hook: HookEntry): string | null {
   if (!hook || typeof hook.command !== 'string') return null;
   const command = hook.command.trim();
   if (Array.isArray(hook.args) && hook.args.length > 0) {
     const [script] = hook.args;
-    return hook.args.length === 1 && typeof script === 'string' && isHookRunner(command)
-      ? gsdHookFileName(script) : null;
+    return hook.args.length === 1 && typeof script === 'string' && isHookRunner(command) ? script : null;
   }
   // A literal PowerShell path may hold a `$`, which parsePowerShellScript refuses to spell for a POSIX shell.
   const literal = powerShellRunnerArg(command)?.match(PS_LITERAL);
-  if (literal) return gsdHookFileName(unquotePowerShell(literal[1]));
+  if (literal) return unquotePowerShell(literal[1]);
   const powerShell = parsePowerShellScript(command);
-  if (powerShell) return gsdHookFileName(powerShell.scriptPath.replace(/"/g, ''));
+  if (powerShell) return powerShell.scriptPath.replace(/"/g, '');
   const trimmed = command.replace(/^&\s+/, '');
   const chained = afterNodeChain(trimmed)?.match(CHAIN_CALL_REST);
-  if (chained) return gsdHookFileName(chained[1].replace(/["']/g, ''));
+  if (chained) return chained[1].replace(/["']/g, '');
   const resolved = trimmed.match(RESOLVER_CALL_SHAPE);
-  if (resolved) return substitutes(resolved[1]) ? null : gsdHookFileName(resolved[2].replace(/["']/g, ''));
+  if (resolved) return substitutes(resolved[1]) ? null : resolved[2].replace(/["']/g, '');
   const m = trimmed.match(PLAIN_CALL_SHAPE);
   if (!m || (m[1] !== undefined && !isHookRunner(m[1]))) return null;
-  return gsdHookFileName(m[2].replace(/["']/g, ''));
+  return m[2].replace(/["']/g, '');
 }
 
 // ---------------------------------------------------------------------------
@@ -1183,12 +1195,17 @@ function reconcileManagedShellHookCommands(
         if (hadPowerShellCallOperator) {
           trimmed = trimmed.replace(/^&\s+/, '').trim();
         }
+        // #7329: a call of a GSD script and nothing more, the question the move and the prune ask.
+        if (gsdHookCallFile(h) === null) continue;
         // Strict `[runner ]<script>` shape: an optional single runner token
         // (bare, 'single-quoted', or "double-quoted") followed by the script
         // token. Anything else (env prefixes, extra flags, pipelines) does not
         // match and is left untouched.
         const m = trimmed.match(/^(?:(?:"([^"]+)"|'([^']+)'|(\S+))\s+)?(?:"([^"]+)"|'([^']+)'|(\S+))\s*$/);
         if (!m) continue;
+        // #7329: the runner, when there is one, is bash. `cat <script>` is a command of the user's own.
+        const runner = m[1] || m[2] || m[3];
+        if (runner !== undefined && (substitutes(runner) || !LEGACY_BASH_RUNNER.test(shellCmdProjection.posixNormalize(runner)))) continue;
         const scriptToken = m[4] || m[5] || m[6] || '';
         if (!scriptToken) continue;
         const basename = shellCmdProjection.posixNormalize(scriptToken).split('/').pop() || '';
@@ -3761,6 +3778,15 @@ function hasCoveringHook(groups: any[], hook: HookEntry, matcher: unknown): bool
     && group.hooks.some((h: HookEntry) => isDeepStrictEqual(identity(h), identity(hook))));
 }
 
+/** Hook fields under which a hook does not run, or does not block, every time its group matches. */
+const LIMITING_HOOK_FIELDS = ['if', 'async', 'asyncRewake', 'once'] as const;
+
+/** #7329: a script path as two spellings of one command line are compared: no quotes, `/`, the home directory spelled out. */
+function comparableScriptPath(scriptPath: string): string {
+  const home = shellCmdProjection.posixNormalize(os.homedir());
+  return shellCmdProjection.posixNormalize(scriptPath.replace(/["']/g, '')).replace(/^(?:\$HOME|~)(?=\/)/, () => home);
+}
+
 /** #7329: whether a hook is nothing but a call of the row's script. */
 function callsRowScript(h: HookEntry, stem: string): boolean {
   return gsdHookCallFile(h)?.replace(/\.(?:js|sh)$/, '') === stem;
@@ -3792,7 +3818,11 @@ function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string
   return true;
 }
 
-function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[]): void {
+/**
+ * `command` is what this install would register for the row, null when it can register none. `bringUpToDate` rewrites
+ * old `.sh` commands (#3329): a repair compares paths, so it runs after the matchers are widened and before that.
+ */
+function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command: string | null, bringUpToDate: () => void): void {
   const present = row.onPresent;
   if (!present) return;
   if (present.kind === 'repair-matcher') {
@@ -3806,13 +3836,21 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[]): void {
         || !matcherCovers(row.matcher, entry.matcher)) continue;
       if (setGsdMatcher(entries, entry, stem, row.matcher)) repaired = true;
     }
-    // Calls that stand only in such groups do not run for the row's tools: add one that does.
-    const calls = entries.flatMap((entry) => ((entry && Array.isArray(entry.hooks) ? entry.hooks : []) as HookEntry[])
-      .filter((h: HookEntry) => callsRowScript(h, stem))
-      .map((h: HookEntry) => ({ h, covers: matcherCovers(entry.matcher, row.matcher) })));
-    if (calls.length > 0 && !calls.some((call) => call.covers)) {
-      entries.push({ matcher: row.matcher, hooks: [{ ...calls[0].h }] });
-      repaired = true;
+    bringUpToDate();
+    // The script may be called only under a user's matcher, under a condition, or at a path this install does not
+    // write. None of those guards the row's tools: add the hook an install without one would add.
+    const written = command === null ? null : gsdHookCallPath({ command });
+    if (command !== null && written !== null) {
+      const calls = entries.flatMap((entry) => ((entry && Array.isArray(entry.hooks) ? entry.hooks : []) as HookEntry[])
+        .filter((h: HookEntry) => callsRowScript(h, stem))
+        .map((h: HookEntry) => ({ h, matcher: entry.matcher as unknown })));
+      const guards = calls.some(({ h, matcher }) => matcherCovers(matcher, row.matcher)
+        && !LIMITING_HOOK_FIELDS.some((field) => (h as Record<string, unknown>)[field])
+        && comparableScriptPath(gsdHookCallPath(h) as string) === comparableScriptPath(written));
+      if (calls.length > 0 && !guards) {
+        pushHookGroup(entries, row.matcher, command, resolveRowTimeout(row.timeout));
+        repaired = true;
+      }
     }
     if (repaired) console.log(`  ${green}✓${reset} ${present.message}`);
     return;
@@ -3917,6 +3955,12 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
 
   // Built `.sh` commands, in row order, feed the #3329 reconcile below.
   const shellCommands: Record<string, string | null> = {};
+  let reconciledShell = false;
+  const reconcileShell = () => {
+    if (reconcileManagedShellHookCommands(settings as Settings, shellCommands, { platform: hookOpts.platform, runtime })) {
+      reconciledShell = true;
+    }
+  };
 
   for (const row of tables.rows) {
     if ('opts' in row.command && OPTIONAL_COMMAND_KEYS.has(row.command.opts) && opts[row.command.opts] === undefined) continue;
@@ -3937,7 +3981,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     const stem = hookStem(row.file);
     const existing = entries.find((entry) => groupReferencesHook(entry, stem));
     if (existing) {
-      reconcilePresentHook(row, entries);
+      reconcilePresentHook(row, entries, fs.existsSync(path.join(targetDir, 'hooks', row.file)) ? command : null, reconcileShell);
       continue;
     }
     if (!fs.existsSync(path.join(targetDir, 'hooks', row.file))) {
@@ -3958,9 +4002,8 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
   // install would generate today. Inert wherever the bash runner is still the
   // correct shape; scoped to exact managed basenames so user-authored hooks
   // are never touched.
-  if (reconcileManagedShellHookCommands(settings as Settings, shellCommands, { platform: hookOpts.platform, runtime })) {
-    console.log(`  ${green}✓${reset} Reconciled managed .sh hook commands to current format (#3329)`);
-  }
+  reconcileShell();
+  if (reconciledShell) console.log(`  ${green}✓${reset} Reconciled managed .sh hook commands to current format (#3329)`);
 
   // Descriptor-driven (ADR-1239 / #2092): the runtime's capability title.
   const runtimeLabel = _capabilityTitle(runtime);
