@@ -4356,6 +4356,12 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           }
   }
 
+  /** A refused `worktree` call exits 2, as the family's own usage errors do. */
+  function refuseWorktreeUsage(message) {
+    require('./lib/io.cjs').writeUsageRefusal((s) => process.stderr.write(s), `${message}\n`);
+    process.exitCode = 2;
+  }
+
   function routeWorktree({ args, ctx, raw, error }) {
     const subcommand = args[1];
           const worktreeSafety = require('./lib/worktree-safety.cjs');
@@ -4364,6 +4370,8 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           } else if (subcommand === 'record-agent') {
             worktreeSafety.cmdWorktreeRecordAgent(ctx, args.slice(2));
           } else if (subcommand === 'reap-orphans') {
+            const read = require('./lib/cli-surface.cjs').readHandlerFlags(args.slice(2), 'worktree.reap-orphans');
+            if ('refusal' in read) return refuseWorktreeUsage(read.refusal);
             worktreeSafety.cmdWorktreeReapOrphans(ctx);
           } else if (subcommand === 'worker-record') {
             worktreeSafety.cmdWorktreeWorkerRecord(ctx, args.slice(2));
@@ -4371,10 +4379,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             worktreeSafety.cmdWorktreeWorkerStatus(ctx, args.slice(2));
           } else if (subcommand === 'worker-complete') {
             worktreeSafety.cmdWorktreeWorkerComplete(ctx, args.slice(2));
-          } else if (subcommand === 'base-check') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeBaseCheck(ctx, args.slice(2));
-          } else if (subcommand === 'set-baseref') {
-            require('./lib/worktree-base-ref.cjs').cmdWorktreeSetBaseRef(ctx, args.slice(2));
+          } else if (subcommand === 'base-check' || subcommand === 'set-baseref') {
+            const baseRef = require('./lib/worktree-base-ref.cjs');
+            const run = subcommand === 'base-check' ? baseRef.cmdWorktreeBaseCheck : baseRef.cmdWorktreeSetBaseRef;
+            try {
+              run(ctx, args.slice(2));
+            } catch (err) {
+              if (!(err instanceof baseRef.BaseRefUsageError)) throw err;
+              refuseWorktreeUsage(err.message);
+            }
           } else if (subcommand === 'create') {
             worktreeSafety.cmdWorktreeCreate(ctx, args.slice(2));
           } else {

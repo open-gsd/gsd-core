@@ -1018,6 +1018,40 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'capability.outdated': noWord({ valueFlags: ['scope'], booleanFlags: ['json'], nonEmptyFlags: ['scope'] }),
   'capability.trust.list': capabilityIdVerb({ valueFlags: ['scope'], booleanFlags: ['json'], nonEmptyFlags: ['scope'] }),
   'capability.trust.revoke': { positionals: 4, interleavedPositionals: true, valueFlags: ['project'], nonEmptyFlags: ['project'] },
+
+  // ─── #6090: worktree ────────────────────────────────────────────────────────
+  // The handlers parse these (they exit 2 on a refusal); a required flag they check in words of their own.
+  'worktree.base-check': noWord({
+    valueFlags: ['mode', 'observed-fork-base'],
+    bareEmptyFlags: ['mode', 'observed-fork-base'],
+  }),
+  'worktree.cleanup-wave': noWord({ valueFlags: ['manifest'], handlerRequiredFlags: ['manifest'] }),
+  'worktree.create': noWord({
+    valueFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'root', 'files', 'deletions'],
+    ...valueIfGiven(['files', 'deletions']),
+    handlerRequiredFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'root'],
+  }),
+  'worktree.reap-orphans': noWord({}),
+  'worktree.record-agent': noWord({
+    valueFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'files', 'deletions'],
+    ...valueIfGiven(['files', 'deletions']),
+    handlerRequiredFlags: ['manifest', 'agent-id', 'path', 'branch', 'base'],
+  }),
+  'worktree.set-baseref': noWord({}),
+  'worktree.worker-complete': noWord({
+    valueFlags: ['path', 'exit-code', 'note'],
+    ...valueIfGiven(['note']),
+    // A recovery note may itself start with `--`.
+    verbatimFlags: ['note'],
+    handlerRequiredFlags: ['path', 'exit-code'],
+  }),
+  'worktree.worker-record': noWord({
+    valueFlags: ['path', 'pid', 'plan', 'summary-path', 'log-file', 'executor-runtime'],
+    ...valueIfGiven(['log-file', 'executor-runtime']),
+    handlerRequiredFlags: ['path', 'pid', 'plan', 'summary-path'],
+  }),
+  // One of the two: the handler checks.
+  'worktree.worker-status': noWord({ valueFlags: ['path', 'root'] }),
 };
 
 // The verbs that ignored a trailing `--json` before they declared their flags, their output being
@@ -1188,4 +1222,20 @@ export function readVerbArgs(
   const spec = specFor(verb);
   const flags = projection.parseNamedArgsOrExit(args, spec, fail);
   return { flags, words: projection.positionalWords(args, spec, from) };
+}
+
+/** A refusal of `readVerbArgs`, held for a handler that words it in its own family's way. */
+class VerbRefusal extends Error {}
+
+/**
+ * The flags of a library handler, which receives the argv after the verb tokens and answers a refusal
+ * itself (the `worktree` family exits 2 and writes through its injected stream).
+ */
+export function readHandlerFlags(args: string[], verb: string): { flags: projection.ParsedNamedArgs } | { refusal: string } {
+  try {
+    return readVerbArgs([...verb.split('.'), ...args], verb, (message) => { throw new VerbRefusal(message); });
+  } catch (err) {
+    if (err instanceof VerbRefusal) return { refusal: err.message };
+    throw err;
+  }
 }
