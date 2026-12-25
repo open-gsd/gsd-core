@@ -266,7 +266,21 @@ Phase ${PHASE_NUM}: Context exists — skipping discuss.
 
 Proceed to 3b.
 
-**If has_context is false:** Check if discuss is disabled via settings:
+**If has_context is false:** First look for an unfinished draft:
+
+```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+phase_dir=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM} --pick phase_dir)
+find "${phase_dir}" -maxdepth 1 -name '*-CONTEXT-DRAFT.md' 2>/dev/null || true
+```
+
+If it lists one, take the "`INTERACTIVE` is set" branch below, whatever `INTERACTIVE` and `workflow.skip_discuss` say. No smart discuss or minimal context over a draft.
+
+Otherwise check the settings:
 
 ```bash
 SKIP_DISCUSS=$(gsd_run query config-get workflow.skip_discuss --raw 2>/dev/null || echo "false")
@@ -318,7 +332,7 @@ GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9.
 PHASE_STATE=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM})
 ```
 
-Check `has_context`. If false → go to handle_blocker: "Discuss for phase ${PHASE_NUM} did not produce CONTEXT.md." If discuss printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), go to handle_blocker with that line instead of executing its plans.
+If discuss printed `DISCUSS STOPPED`, go to handle_blocker with that line. Check `has_context`. If false → go to handle_blocker: "Discuss for phase ${PHASE_NUM} did not produce CONTEXT.md." If discuss printed `PLANNING STOPPED` (its chain runs plan-phase with `--auto`), go to handle_blocker with that line instead of executing its plans.
 
 **3a.5. UI Design Contract (Frontend Phases)**
 

@@ -121,6 +121,7 @@ tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a 
 tests/executor-mvp-tdd-section.test.cjs	baseline (#6551)
 tests/executor-policy-new-project-6211.test.cjs	baseline (#6551)
 tests/executor-sequential-linked-worktree.test.cjs	baseline (#6551)
+tests/export-docs-site.test.cjs	#7449: joins the tier: exports real folders with native path separators, and refuses symlinks inside them
 tests/external-descriptor-confinement.test.cjs	baseline (#6551)
 tests/fallow-runner.test.cjs	baseline (#6551)
 tests/faulty-deps.test.cjs	baseline (#6551)
@@ -182,6 +183,7 @@ tests/ingest-docs-dependency-cycles-6693.test.cjs	#6693: joins the tier: its sym
 tests/init-manager.test.cjs	baseline (#6551)
 tests/insert-phase-init-context.test.cjs	baseline (#6551)
 tests/insert-phase-note-literal.test.cjs	baseline (#6551)
+tests/install-file-plan.test.cjs	#7472: joins the tier: symlink or junction refusal and native destination paths of the install plan
 tests/install-manifest-record.process.test.cjs	#6331: branches on process.platform for rows that cannot run on win32
 tests/install-minimal-hooks.test.cjs	baseline (#6551)
 tests/install-nested-layout.test.cjs	baseline (#6551)
@@ -273,6 +275,7 @@ tests/plan-count-single-owner.test.cjs	baseline (#6551)
 tests/plan-phase-coverage-gate.process.test.cjs	#6814: joins the tier through ALWAYS_REAL_OS: it runs plan-phase's documented requirements-coverage line under a real `bash` against the real CLI, and the line strips the CR a native Windows jq.exe writes
 tests/plan-phase-drift-guard.test.cjs	baseline (#6551)
 tests/plan-phase-stall-detection.test.cjs	baseline (#6551)
+tests/plan-phase-workstream.test.cjs	#7290: runs the shipped plan-phase shell fences under bash and zsh against real workstream paths
 tests/plan-pre-hook-e2e.test.cjs	baseline (#6551)
 tests/plan-review-convergence.test.cjs	baseline (#6551)
 tests/planner-memory-recall-5960.test.cjs	baseline (#6551)
@@ -375,6 +378,7 @@ tests/spawn-timeout-below-backstop.test.cjs	#7148: joins via raw-child-process b
 tests/stall-leftovers.test.cjs	baseline (#6551)
 tests/state-io.test.cjs	#6146: joins the tier: its confinement cases create file, directory, dangling and symlinked-root links (symlink creation needs privilege there and each case skips itself when it fails), real Windows signal for the realpath containment
 tests/state-todos-render.test.cjs	baseline (#6551)
+tests/state-write-path-drift-guard.test.cjs	#5279: symlink-keyword matches the fs method name in fixture source text; no link is created and only node is spawned; the classifier has no per-file release and takes over-inclusion as safe (ADR-4641)
 tests/state.platform.test.cjs	baseline (#6551)
 tests/sub-repos-evaluation-scope-5867.test.cjs	baseline (#6551)
 tests/subject-first-line.platform.test.cjs	baseline (#6551)

@@ -21,7 +21,6 @@
   "tests/commands.test.cjs": 1,
   "tests/commit-docs-bypass.test.cjs": 2,
   "tests/commit-files-deletion.test.cjs": 44,
-  "tests/commit-files-pathspec.test.cjs": 73,
   "tests/commit-phase-doubled-slash-6912.test.cjs": 1,
   "tests/commonjs-marker.test.cjs": 1,
   "tests/complete-milestone-release-map-routing.test.cjs": 1,
@@ -79,7 +78,6 @@
   "tests/helpers/codex-config-agents-harness.cjs": 1,
   "tests/helpers/emitted-runtime.cjs": 3,
   "tests/helpers/gate-positive-control.cjs": 1,
-  "tests/helpers/git-fixture.cjs": 1,
   "tests/helpers/hooks-dist.cjs": 1,
   "tests/helpers/opencode-real.cjs": 1,
   "tests/helpers/secret-read-guard-harness.cjs": 1,
@@ -166,7 +164,7 @@
   "tests/worktree-baseref-install.test.cjs": 1,
   "tests/worktree-cleanup.test.cjs": 3,
   "tests/worktree-safety-reap.test.cjs": 3,
-  "tests/worktree-safety.test.cjs": 14,
+  "tests/worktree-safety.test.cjs": 13,
   "tests/worktree-subdir-effective-root-4885.test.cjs": 2,
   "tests/worktree.test.cjs": 11
 }
