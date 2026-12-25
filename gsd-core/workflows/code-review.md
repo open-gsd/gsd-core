@@ -824,7 +824,9 @@ if [ -n "$FALLOW_JSON_PATH" ] && [ -f "$FALLOW_JSON_PATH" ]; then
   FALLOW_JSON_SIZE=$(wc -c < "$FALLOW_EMBED_PATH" | tr -d '[:space:]')
   if [ "$FALLOW_JSON_SIZE" -le "$MAX_FINDINGS_SIZE" ]; then
     # Escape closing tags, in any case, with blanks or non-ASCII around the slash. LC_ALL=C accepts non-UTF-8 bytes.
-    if SAFE_FALLOW_JSON=$(LC_ALL=C sed -E 's#<([^[:alnum:][:punct:]]*)/([^[:alnum:][:punct:]]*structural_findings)#<\1\\/\2#gI' "$FALLOW_EMBED_PATH"); then
+    # The backslash comes from printf: Git Bash started by Node halves a doubled one.
+    BACKSLASH=$(printf '\134')
+    if SAFE_FALLOW_JSON=$(LC_ALL=C sed -E "s#<([^[:alnum:][:punct:]]*)/([^[:alnum:][:punct:]]*structural_findings)#<\1${BACKSLASH}${BACKSLASH}/\2#gI" "$FALLOW_EMBED_PATH"); then
       STRUCTURAL_FINDINGS_BLOCK=$(printf '<structural_findings>\n%s\n</structural_findings>\n' "$SAFE_FALLOW_JSON")
     else
       echo "Warning: skipping structural findings embed (the report could not be escaped)."

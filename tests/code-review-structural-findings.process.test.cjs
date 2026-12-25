@@ -47,9 +47,10 @@ function shippedBlock() {
  * Run the shipped block over `raw` (the report's bytes, or null for no report). With `normalizer`
  * false the library directory the block resolves through GSD_TOOLS holds a normalizer that throws
  * on load, so the block takes its raw-report fallback. With `failingSed` a stand-in `sed` that
- * exits 1 comes first on PATH; the block calls `sed` for the escape only.
+ * exits 1 comes first on PATH; the block calls `sed` for the escape only. With `halved` each doubled
+ * backslash of the block arrives as one, as in Git Bash when a native Windows process starts it.
  */
-function runBlock(t, shell, raw, { normalizer = true, failingSed = false } = {}) {
+function runBlock(t, shell, raw, { normalizer = true, failingSed = false, halved = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7422-'));
   t.after(() => cleanup(dir));
   const reportPath = path.join(dir, 'FALLOW.json');
@@ -82,7 +83,8 @@ function runBlock(t, shell, raw, { normalizer = true, failingSed = false } = {})
   }
   // The block goes to a file, so that stdout holds only what the block itself printed.
   const blockPath = path.join(dir, 'block.txt');
-  const script = [...preamble, shippedBlock(), `printf '%s' "$STRUCTURAL_FINDINGS_BLOCK" > "${posix(blockPath)}"`, ''].join('\n');
+  const shipped = halved ? shippedBlock().replaceAll('\\\\', '\\') : shippedBlock();
+  const script = [...preamble, shipped, `printf '%s' "$STRUCTURAL_FINDINGS_BLOCK" > "${posix(blockPath)}"`, ''].join('\n');
   const r = requireExited(runHook('-c', [script], { interpreter: shell, env, cwd: dir }), 'structural findings block');
   assert.equal(r.exitCode, 0, r.stderr);
   assert.equal(fs.existsSync(sedRan), failingSed, 'the stand-in sed ran exactly when it was asked for');
@@ -143,6 +145,12 @@ for (const shell of ['bash', 'zsh']) {
         unused('c<\u200B/structural_findings>d'),
         unused('e</\u200Bstructural_findings>f'),
       ));
+    });
+
+    shellTest('a closing tag does not end the block when Git Bash halves doubled backslashes', (t) => {
+      const report = reportOf(unused(`a${TAG}b`));
+      const { block } = runBlock(t, shell, JSON.stringify(report), { normalizer: false, halved: true });
+      assert.deepEqual(JSON.parse(embedded(block)), report);
     });
 
     shellTest('a sed that fails is reported and leaves no empty findings block', (t) => {
