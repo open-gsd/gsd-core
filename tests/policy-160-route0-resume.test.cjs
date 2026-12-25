@@ -72,11 +72,10 @@ describe('Route 0: resume_incomplete_phase invariant (#160)', () => {
 
     test('detects plans without summaries across all phases', () => {
       const content = fs.readFileSync(nextMdPath, 'utf8');
+      // #7392: the CLI's `incomplete` decides, not a SUMMARY count (a blocked SUMMARY completes nothing).
       assert.ok(
-        content.includes('plans.length > summaries.length') ||
-          content.includes('plans without summaries') ||
-          content.includes('plans-without-summaries'),
-        'Route 0 in next.md must detect phases where plans outnumber summaries'
+        content.includes('phase-plan-index "$PHASE_NUM"') && content.includes('completion record'),
+        'Route 0 in next.md must take the open plans from phase-plan-index'
       );
     });
 
@@ -320,11 +319,10 @@ describe('Route 0: resume_incomplete_phase invariant (#160)', () => {
 
     test('detects plans without summaries across all phases', () => {
       const content = fs.readFileSync(progressMdPath, 'utf8');
+      // #7392: a completion record is what counts; a blocked SUMMARY is none.
       assert.ok(
-        content.includes('plans.length > summaries.length') ||
-          content.includes('plans without summaries') ||
-          content.includes('plans-without-summaries'),
-        'Route 0 in progress.md must detect phases where plans outnumber summaries'
+        content.includes('plans without a completion record'),
+        'Route 0 in progress.md must detect phases with plans without a completion record'
       );
     });
 
@@ -408,17 +406,15 @@ describe('Route 0: resume_incomplete_phase invariant (#160)', () => {
       );
     });
 
-    test('predicate uses plans-without-summaries consistent with determine_next_action Route 4', () => {
+    test('predicate counts completion records, consistent with determine_next_action Route 4', () => {
       const content = fs.readFileSync(progressMdPath, 'utf8');
       const route0Start = content.indexOf('Step 0: Resume-incomplete-phase');
       const route0End = content.indexOf('Step 1:', route0Start);
       const route0Block = content.slice(route0Start, route0End);
-      // Must use the same predicate: plans.length > summaries.length
+      // #7392: `summary_count` counts completion records only.
       assert.ok(
-        route0Block.includes('plans.length > summaries.length') ||
-          route0Block.includes('plans without summaries') ||
-          route0Block.includes('plans-without-summaries'),
-        'Route 0 in progress.md must use plans-without-summaries predicate consistent with determine_next_action Route 4'
+        route0Block.includes('plan_count > summary_count') && route0Block.includes('completion record'),
+        'Route 0 in progress.md must compare plans with completion records'
       );
     });
 

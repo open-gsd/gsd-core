@@ -763,7 +763,8 @@ for decision in "${DECISIONS[@]}"; do
   gsd_run query state.add-decision --phase "${PHASE}" --summary "${decision}"
 done
 
-# Update session info (stopped-at, resume-file; timestamp set automatically)
+# Update session info (stopped-at, resume-file; timestamp set automatically).
+# Write `Blocked at` for `Completed` when this plan's SUMMARY says `status: blocked`.
 gsd_run query state.record-session \
   --stopped-at "Completed ${PHASE}-${PLAN}-PLAN.md" --resume-file "None"
 ```
@@ -775,12 +776,12 @@ gsd_run query state.record-session \
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/executor-ready-ids-gate.md
 
 **State command behaviors:**
-- `state advance-plan`: Increments Current Plan, detects last-plan edge case, sets status
+- `state advance-plan`: Increments Current Plan, detects last-plan edge case, sets status; keeps the position (`advanced: false`) on a plan whose SUMMARY is `blocked`
 - `state update-progress`: Recalculates progress bar from SUMMARY.md counts on disk
 - `state record-metric`: Appends to Performance Metrics table
 - `state add-decision`: Adds to Decisions section, removes placeholders
 - `state record-session`: Updates Last session timestamp and Stopped At fields
-- `roadmap update-plan-progress`: Updates ROADMAP.md progress table row with PLAN vs SUMMARY counts
+- `roadmap update-plan-progress`: Updates ROADMAP.md progress table row with plans vs completion records
 - `requirements ready-ids`: Returns safe-to-complete IDs (none for a `gap_closure: true` plan, #6698)
 - `requirements mark-complete`: Checks off requirements and updates traceability for ready IDs
 
