@@ -307,6 +307,20 @@ describe('jq-subset-stub: jq semantics for the filters the extracted blocks use'
     });
   }
 
+  // #7233: the verify-phase-goal status-read fence reads four fields under -r (measured from real jq 1.7.1).
+  for (const [filter, doc, printed] of [
+    ['.status', '{"status":"gaps_found"}', 'gaps_found'],
+    ['.route', '{"route":""}', ''],
+    ['.next_action', '{"next_action":null}', 'null'],
+    ['.next_command', '{}', 'null'],
+  ]) {
+    test(`${doc}: -r ${filter} prints ${JSON.stringify(printed)}`, () => {
+      const r = jq(['-r', filter], doc);
+      assert.equal(r.exitCode, 0);
+      assert.equal(r.stdout, `${printed}\n`);
+    });
+  }
+
   // KNOWN DIVERGENCES from real jq, pinned so they stay deliberate (see the stub's header): none of them is
   // reachable from the gate handler's JSON, and a block that starts to depend on one needs the real jq.
   test('known divergences: empty stdin, a non-object .data and a top-level array', () => {

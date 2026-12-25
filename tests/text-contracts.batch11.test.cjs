@@ -1438,3 +1438,37 @@ describe('the batch 11 contracts hold on the real files, and fail when a contrac
     });
   }
 });
+
+describe('wrap-up routing line goes outside the generated sections (#7219)', () => {
+  const ID = 'wrap-up-routing-line';
+  const FILES = ['gsd-core/workflows/spike-wrap-up.md', 'gsd-core/workflows/sketch-wrap-up.md'];
+
+  function copy(t) {
+    const root = tempDir(t, 'gsd-7219-contract-');
+    for (const rel of FILES) write(root, rel, fs.readFileSync(path.join(REPO_ROOT, ...rel.split('/')), 'utf8'));
+    return root;
+  }
+  const run = (root) => textContracts.run({ root, only: [ID], minContracts: 1 });
+
+  test('both shipped wrap-up workflows satisfy the contract', (t) => {
+    assert.deepEqual(run(copy(t)), []);
+  });
+
+  for (const rel of FILES) {
+    for (const [label, phrase] of [
+      ['the step no longer names the place', 'add the line after the last end marker, '],
+      ['the success criterion no longer names the place', 'a newly added one outside every `GSD:` marker pair'],
+    ]) {
+      test(`${rel}: ${label}`, (t) => {
+        const root = copy(t);
+        const abs = path.join(root, ...rel.split('/'));
+        const before = fs.readFileSync(abs, 'utf8');
+        const after = eraseAll(phrase)(before);
+        assert.notEqual(after, before, 'the edit changed the file');
+        fs.writeFileSync(abs, after);
+        const findings = run(root);
+        assert.deepEqual(findings.map((f) => f.file.split(' ')[0]), [rel], JSON.stringify(findings));
+      });
+    }
+  }
+});
