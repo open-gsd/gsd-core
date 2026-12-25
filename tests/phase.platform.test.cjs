@@ -750,6 +750,38 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     });
   }
 
+  /** Fails the STATE.md write, which comes after ROADMAP.md was rewritten. */
+  const failStateWrite = () => writeMethodFailurePreload(tmpDir, 'renameSync', path.join('.planning', 'STATE.md'), 'EIO');
+
+  test('an undone removal keeps a linked ROADMAP.md a link', {
+    skip: process.platform === 'win32' && 'a file symlink needs privilege on Windows',
+  }, () => {
+    const roadmap = path.join(planning, 'ROADMAP.md');
+    const real = path.join(tmpDir, 'real-roadmap.md');
+    fs.renameSync(roadmap, real);
+    fs.symlinkSync(real, roadmap);
+    const before = fs.readFileSync(real, 'utf8');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: failStateWrite() });
+    assert.notStrictEqual(result.exitCode, 0, result.stdout);
+    assert.ok(result.stderr.includes('Nothing was changed.'), result.stderr);
+    assert.ok(fs.lstatSync(roadmap).isSymbolicLink(), 'ROADMAP.md is still a link');
+    assert.strictEqual(fs.readlinkSync(roadmap), real);
+    assert.strictEqual(fs.readFileSync(real, 'utf8'), before);
+  });
+
+  test('an undone removal keeps the mode of a read-only ROADMAP.md', {
+    skip: process.platform === 'win32' && 'Windows cannot rename over a read-only file',
+  }, () => {
+    const roadmap = path.join(planning, 'ROADMAP.md');
+    const before = fs.readFileSync(roadmap, 'utf8');
+    fs.chmodSync(roadmap, 0o444);
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: failStateWrite() });
+    assert.notStrictEqual(result.exitCode, 0, result.stdout);
+    assert.ok(result.stderr.includes('Nothing was changed.'), result.stderr);
+    if (process.platform !== 'win32') assert.strictEqual(fs.statSync(roadmap).mode & 0o777, 0o444);
+    assert.strictEqual(fs.readFileSync(roadmap, 'utf8'), before);
+  });
+
   test('an exclude entry keeps a trailing space', { skip: process.platform === 'win32' && 'Windows drops a trailing space' }, () => {
     assertSeamExit(assert, runGit(['init', '-q'], { cwd: tmpDir }));
     const { excludeFromGit } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
