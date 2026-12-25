@@ -256,8 +256,9 @@ describe('plan-phase decision-coverage-plan gate: a gate that could not run stop
 
 // The Tester Image has no `jq`, so the extracted blocks run against tests/helpers/jq-subset-stub.cjs. It must
 // agree with jq on the filters the blocks use (pinned below: 13 documents x 2 filters over the gate handler's JSON,
-// 5 for `.reason//""` and 5 for `.phase_number // empty`, expected values measured from real jq, which also
-// runs the last five where installed), refuse any other filter, and keep its known divergences explicit.
+// 5 for `.reason//""`, 5 for `.phase_number // empty`, and one each for `.status`, `.route`, `.next_action` and
+// `.next_command`; expected values measured from real jq, which also runs the `.phase_number // empty` rows
+// where installed), refuse any other filter, and keep its known divergences explicit.
 describe('jq-subset-stub: jq semantics for the filters the extracted blocks use', () => {
   const { runHook } = require('./helpers/process-seam.cjs');
   const path = require('node:path');

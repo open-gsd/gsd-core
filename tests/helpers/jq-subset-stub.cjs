@@ -17,7 +17,6 @@
  * `false` or `null`, 0 otherwise; `-r` prints a string without quotes.
  *
  * Agreement with jq is PINNED, not asserted in general: the 13 documents x 2 filters (plus 5 for
- * Agreement with jq is PINNED, not asserted in general: the 13 documents x 2 filters (plus 5 for
  * `.reason//""`, 5 for `.phase_number // empty`, and one each for `.status`, `.route`, `.next_action` and
  * `.next_command`) in tests/gate-consumer-exit-awareness.test.cjs carry expected values measured from real
  * jq. `// empty` yields NO output (not null) for a false or null left side; under -e that exits 4, as in jq.
