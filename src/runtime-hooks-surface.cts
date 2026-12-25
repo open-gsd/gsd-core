@@ -1022,6 +1022,52 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
   return changed;
 }
 
+// #7329: the only runners a pure hook call may name.
+const HOOK_RUNNER_BASENAME = /^(?:node|bun|bash|sh|zsh|pwsh|powershell)(?:\.exe)?$/i;
+// One shell word, quoted parts and all; no operator or substitution outside the quotes.
+const SHELL_WORD = '((?:"[^"]*"|\'[^\']*\'|[^\\s"\';&|<>()`])+)';
+const PURE_CALL_SHAPES = [
+  new RegExp(`^"\\$\\(for n in [\\s\\S]*?printf '%s' "\\$n" && break; done\\)"\\s+${SHELL_WORD}$`),
+  new RegExp(`^(?:"[^"]*bash(?:\\.exe)?"|bash)\\s+"[^"]*gsd-node-runner\\.sh"\\s+"[^"]*"\\s+${SHELL_WORD}$`),
+];
+const PLAIN_CALL_SHAPE = new RegExp(`^(?:${SHELL_WORD}\\s+)?${SHELL_WORD}$`);
+
+/** The `gsd-*` file name when `scriptPath` is a path ending in `hooks/<that file>`, else null. */
+function gsdHookFileName(scriptPath: string): string | null {
+  if (/\$\(|`/.test(scriptPath)) return null;
+  const m = scriptPath.replace(/\\/g, '/').match(/(?:^|\/)hooks\/(gsd-[\w.-]+\.(?:js|sh))$/);
+  return m ? m[1] : null;
+}
+
+function isHookRunner(word: string): boolean {
+  return HOOK_RUNNER_BASENAME.test(word.replace(/["']/g, '').replace(/\\/g, '/').split('/').pop() || '');
+}
+
+/**
+ * #7329: the GSD hook file a hook calls, when calling it is all the hook does: an optional runner and one path ending
+ * in `hooks/<gsd file>`, or the runner with that path as its only argument. null for every other command, among them
+ * one that only names the file (`sha256sum hooks/gsd-write-guard.js >> log`).
+ */
+function gsdHookCallFile(hook: HookEntry): string | null {
+  if (!hook || typeof hook.command !== 'string') return null;
+  const command = hook.command.trim();
+  if (Array.isArray(hook.args) && hook.args.length > 0) {
+    const [script] = hook.args;
+    return hook.args.length === 1 && typeof script === 'string' && isHookRunner(command)
+      ? gsdHookFileName(script) : null;
+  }
+  const powerShell = parsePowerShellScript(command);
+  if (powerShell) return gsdHookFileName(powerShell.scriptPath.replace(/"/g, ''));
+  const trimmed = command.replace(/^&\s+/, '');
+  for (const shape of PURE_CALL_SHAPES) {
+    const m = trimmed.match(shape);
+    if (m) return gsdHookFileName(m[1].replace(/["']/g, ''));
+  }
+  const m = trimmed.match(PLAIN_CALL_SHAPE);
+  if (!m || (m[1] !== undefined && !isHookRunner(m[1]))) return null;
+  return gsdHookFileName(m[2].replace(/["']/g, ''));
+}
+
 // ---------------------------------------------------------------------------
 // Shared: reconcileManagedShellHookCommands (#3329)
 // ---------------------------------------------------------------------------
@@ -3643,28 +3689,36 @@ function resolveRowCommand(row: SettingsJsonHookRow, opts: ApplySettingsJsonHook
   return row.command.build === 'sh' ? opts.localShellCmd(row.file) : opts.localCmd(row.file);
 }
 
+/** #7329: whether a hook is nothing but a call of the row's script. */
+function callsRowScript(h: HookEntry, stem: string): boolean {
+  return gsdHookCallFile(h)?.replace(/\.(?:js|sh)$/, '') === stem;
+}
+
 /**
- * Give GSD's hook the row's matcher. #7329: a group that also holds hooks that are not GSD's keeps its matcher and
- * them; GSD's hook moves to a group of its own. Returns whether anything changed.
+ * Give the row's hook the row's matcher. #7329: the group's matcher changes only when every hook in it calls this
+ * row's script; otherwise this row's hook moves to a group of its own and the others keep their matcher. A command
+ * that does more than call the script is left where it is. Returns whether anything changed.
  */
 function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string | undefined): boolean {
-  const isGsd = (h: HookEntry) => isManagedHookCommand(h.command, { surface: 'settings-json', args: h.args });
-  if (entry.hooks.every(isGsd)) {
+  const mine = entry.hooks.filter((h: HookEntry) => callsRowScript(h, stem));
+  if (mine.length === 0) return false;
+  if (mine.length === entry.hooks.length) {
     entry.matcher = matcher;
     return true;
   }
-  const mine = entry.hooks.filter((h: HookEntry) => isGsd(h) && referencesHook(h as Record<string, unknown>, stem));
-  if (mine.length === 0) return false;
   entry.hooks = entry.hooks.filter((h: HookEntry) => !mine.includes(h));
   entries.push({ matcher, hooks: mine });
   return true;
 }
 
-function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], existing: any): void {
+function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[]): void {
   const present = row.onPresent;
   if (!present) return;
   if (present.kind === 'repair-matcher') {
-    if (existing.matcher !== row.matcher && setGsdMatcher(entries, existing, hookStem(row.file), row.matcher)) {
+    const stem = hookStem(row.file);
+    const calls = entries.filter((e) => e && Array.isArray(e.hooks) && e.hooks.some((h: HookEntry) => callsRowScript(h, stem)));
+    if (calls.length > 0 && !calls.some((e) => e.matcher === row.matcher)
+      && setGsdMatcher(entries, calls[0], stem, row.matcher)) {
       console.log(`  ${green}✓${reset} ${present.message}`);
     }
     return;
@@ -3788,7 +3842,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     const stem = hookStem(row.file);
     const existing = entries.find((entry) => groupReferencesHook(entry, stem));
     if (existing) {
-      reconcilePresentHook(row, entries, existing);
+      reconcilePresentHook(row, entries);
       continue;
     }
     if (!fs.existsSync(path.join(targetDir, 'hooks', row.file))) {
@@ -4483,6 +4537,7 @@ export = {
   referencesHook,
   rewriteLegacyManagedNodeHookCommands,
   reconcileManagedShellHookCommands,
+  gsdHookCallFile,
   normalizeNodePath,
   resolveNodeRunner,
   buildNodeRunnerChainToken,
