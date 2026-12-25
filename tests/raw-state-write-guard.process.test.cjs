@@ -156,7 +156,8 @@ module.exports = (target, pid) => {
     );
     const report = formatStateWriteReport({ entries, tornLines: 0 });
     assert.equal(report.failed, true);
-    assert.equal(report.lines[1], `  seam write without the STATE.md lock: renameSync ${target} from ${path.join(dir, 'gsd-core/bin/lib/writer.cjs')}:6 (test: unknown)`);
+    // The caller is a module's file name, which Node reports as the real path (macOS: /var is a link).
+    assert.equal(report.lines[1], `  seam write without the STATE.md lock: renameSync ${target} from ${path.join(fs.realpathSync(dir), 'gsd-core/bin/lib/writer.cjs')}:6 (test: unknown)`);
   });
 
   test('a FIFO at the STATE.md lock path is not a lock this process holds, and reading it never blocks the observed write (#5120)', (t) => {
@@ -367,9 +368,9 @@ module.exports = (a, b) => {
     const report = formatStateWriteReport({ entries, tornLines: 0 });
     assert.equal(report.failed, true);
     assert.match(report.lines[0], /seam writes and relocations onto STATE\.md: 4 \(4 relocations\), of which without the STATE\.md lock: 3;/);
-    assert.equal(report.lines[1], `  relocation without the STATE.md lock on the source and the destination: renameSync ${a} -> ${b} from ${path.join(dir, 'gsd-core/bin/lib/mover.cjs')}:7 (test: unknown)`);
-    assert.equal(report.lines[2], `  relocation without the STATE.md lock on the destination: renameSync ${b} -> ${a} from ${path.join(dir, 'gsd-core/bin/lib/mover.cjs')}:8 (test: unknown)`);
-    assert.equal(report.lines[3], `  relocation without the STATE.md lock on the source: renameSync ${b} -> ${a} from ${path.join(dir, 'gsd-core/bin/lib/mover.cjs')}:10 (test: unknown)`);
+    assert.equal(report.lines[1], `  relocation without the STATE.md lock on the source and the destination: renameSync ${a} -> ${b} from ${path.join(fs.realpathSync(dir), 'gsd-core/bin/lib/mover.cjs')}:7 (test: unknown)`);
+    assert.equal(report.lines[2], `  relocation without the STATE.md lock on the destination: renameSync ${b} -> ${a} from ${path.join(fs.realpathSync(dir), 'gsd-core/bin/lib/mover.cjs')}:8 (test: unknown)`);
+    assert.equal(report.lines[3], `  relocation without the STATE.md lock on the source: renameSync ${b} -> ${a} from ${path.join(fs.realpathSync(dir), 'gsd-core/bin/lib/mover.cjs')}:10 (test: unknown)`);
   });
 
   test('the real filesystem stateIO adapter writes STATE.md through the seam, under the STATE.md lock (#5120)', (t) => {
