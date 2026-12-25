@@ -6396,7 +6396,11 @@ function findStatePointerMoveMismatch(
   if (!moved) return null;
   const pointers = [...statePointerPhases(pre.fm, pre.body, read), ...statePointerPhases(written.fm, written.body, read)];
   if (subject.kind === 'milestone') {
-    if (declaresStatePointer(intent.assertions.map((a) => a.field))) return null;
+    const named = intent.assertions.map((a) => a.field);
+    // #7459: `statePointerValues` reads the `Plan` line, so a field command that
+    // names it names the pointer; the body check holds it to its named lines.
+    if (declaresStatePointer(named)
+      || (intent.expected === 'transition' && named.some((name) => name.toLowerCase() === 'plan'))) return null;
     return { subject: subject.ref, pointer: pointers.length > 0 ? statePhaseId(pointers[0]) : null };
   }
   const ref = stateSubjectPhase(subject.ref, read);

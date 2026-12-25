@@ -645,7 +645,6 @@ export const STATE_POINTER_TARGETS: ReadonlyArray<string> = Object.freeze([
   'Current Phase',
   'Current Phase Name',
   'Current Plan',
-  'Plan',
   'current_phase',
   'current_phase_name',
   'current_plan',

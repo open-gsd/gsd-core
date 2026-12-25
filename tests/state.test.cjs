@@ -23954,6 +23954,27 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
         'current_phase', 'current_phase_name', 'current_plan',
       ]);
     });
+
+    // #7459: only a field command that names `Plan` declares that pointer line.
+    const milestone = { kind: 'milestone', ref: 'v1.0' };
+    const patchPlan = { op: 'transition', transition: { kind: 'patch', patches: { Plan: '2 of 2' } } };
+    const planRefusals = [
+      ['with `expected` that does not name `Plan`', () => {
+        const assertions = [best('Status')];
+        const tx = openStateTransaction({ ...captureStateWritePrior(read(), statePath, assertions), resync: true });
+        return createStateWriteIntent(tx, { assertions, subject: milestone, expected: 'transition' });
+      }, [patchPlan], ['SUBJECT_MISMATCH', 'OUT_OF_SCOPE']],
+      ['without `expected` that names only `Plan`',
+        () => intentFor({ assertions: [best('Plan')], subject: milestone }),
+        [{ op: 'set-field', field: 'Plan', value: '2 of 2' }], ['SUBJECT_MISMATCH']],
+    ];
+    for (const [name, intent, changes, reasons] of planRefusals) {
+      test(`#7459: a milestone intent ${name} and moves its line is refused`, () => {
+        const result = apply(intent(), changes);
+        assertRefused(result, reasons.map((reason) => STATE_WRITE_INTENT_FAILURE[reason]), DOC);
+        assert.deepStrictEqual(result.subjectMismatch, { subject: 'v1.0', pointer: '5' });
+      });
+    }
   });
 
   describe('phase refs compare as phase keys', () => {
