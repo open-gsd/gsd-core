@@ -430,7 +430,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
         });
         const phases = path.join(planning, 'phases');
         if (!dirAtInit) cleanup(phases);
-        const answer = runGsdTools(['init.plan-phase', '1'], dir);
+        const answer = runGsdTools(['init.plan-phase', '1'], dir, { HOME: dir });
         assert.ok(answer.success, answer.error);
         const init = JSON.parse(answer.output);
         assert.equal(init.phase_dir === null, !dirAtInit);
