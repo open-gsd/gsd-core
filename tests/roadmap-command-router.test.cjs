@@ -128,7 +128,8 @@ describe('roadmap upgrade — hub contract + --convention parsing (#1538)', () =
       cwd: '/tmp/proj',
       ctx: stubProjectContext('/tmp/proj'),
       raw: false,
-      error: (msg) => { message = msg; },
+      // The real error() exits, so only the first message is the one a caller sees.
+      error: (msg) => { message ??= msg; },
     });
     return message;
   }

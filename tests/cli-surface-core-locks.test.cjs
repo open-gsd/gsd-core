@@ -705,8 +705,8 @@ suite('#6088 a rejected call keeps its text and carries reason usage', [
 // ─── row 28: shipped call forms ────────────────────────────────────────────
 
 // One argv per verb and per flag that shipped workflows, agents, commands, docs and tests pass
-// (collected by scanning those trees), plus the flagless form of each verb. `roadmap get-phase
-// --phase` is left out: it appears only in docs/json-errors.md and the verb never read it.
+// (collected by scanning those trees), plus the flagless form of each verb. "roadmap get-phase
+// --phase" is left out: only the JSON-errors reference shows it and the verb never read it.
 const SHIPPED = [
   'audit-uat', 'audit-open', 'audit-open --json',
   ...['category uat_gaps', 'milestone v1.0', 'slug s', 'seed-id s', 'filename f.md', 'dir d', 'phase 03',
