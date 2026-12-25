@@ -686,7 +686,7 @@ describe('#4310 e2e: verify plan-structure --replay', () => {
       t.skip('symlinks unavailable');
       return;
     }
-    const { result, out } = run(critLine('git grep -c x -- out', '[HEAD=1 EXPECT>=2]'), [PLAN, '--replay']);
+    const { result, out } = run(critLine('git grep x -- out', '[HEAD=1 EXPECT>=2]'), [PLAN, '--replay']);
     assert.strictEqual(result.exitCode, 0);
     assert.deepStrictEqual(out.replay.statuses.map((s) => s.code), ['disallowed']);
   });
