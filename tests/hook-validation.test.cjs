@@ -527,12 +527,49 @@ describe('gsdHookCallFile — a call of a GSD hook and nothing else (#7329)', ()
     assert.strictEqual(call(command), 'gsd-write-guard.js');
   });
 
-  for (const [length, expected] of [[8191, 'gsd-write-guard.js'], [8192, 'gsd-write-guard.js'], [8193, null]]) {
-    test(`a PowerShell command of ${length} characters reads as ${expected}`, () => {
-      const build = (padding) => buildPowerShellHookCommand(`'/${padding}/hooks/gsd-write-guard.js'`, POWERSHELL);
-      const command = build('a'.repeat(length - build('').length));
-      assert.strictEqual(command.length, length);
-      assert.strictEqual(call(command), expected);
+  const runner = buildPowerShellHookCommand("'/h/.claude/hooks/gsd-notify.sh'", POWERSHELL);
+
+  test('a command with a statement of its own in the runner is not a pure call and stays', () => {
+    for (const command of [
+      runner.replace('-ErrorAction SilentlyContinue', '-ErrorAction SilentlyContinue; team-audit'),
+      runner.replace('-First 1)', '-First 1; team-audit)'),
+      runner.replace('; exit $(', '; team-audit; exit $('),
+      runner.replace('else { 1 })', 'else { team-audit })'),
+      `${runner}; team-audit`,
+      runner.replace("'/n/node.exe'", "'/n/node.exe') + @(team-audit"),
+    ]) {
+      assert.notStrictEqual(command, runner);
+      assert.strictEqual(call(command), null, command);
+      const settings = { hooks: { PreToolUse: [commandEntry(command)] } };
+      cleanupOrphanedHooks(settings, { shared: true });
+      assert.deepStrictEqual(settings.hooks.PreToolUse, [commandEntry(command)]);
+    }
+  });
+
+  // Every script argument the installer has written; the text around it has had one form since #5850.
+  for (const argument of [
+    "'C:/h/.claude/hooks/gsd-write-guard.js'",
+    '"$env:CLAUDE_PROJECT_DIR/.claude/hooks/gsd-write-guard.js"',
+    "($env:CLAUDE_PROJECT_DIR + '/a$b/hooks/gsd-write-guard.js')",
+    '"$HOME/.claude/hooks/gsd-write-guard.js"',
+    "($HOME + '/a$b/hooks/gsd-write-guard.js')",
+  ]) {
+    test(`reads the PowerShell script argument ${argument}`, () => {
+      const command = buildPowerShellHookCommand(argument, POWERSHELL);
+      assert.strictEqual(call(command), 'gsd-write-guard.js');
+      assert.strictEqual(call(command.replace(/^& /, '')), 'gsd-write-guard.js');
     });
   }
+
+  test('reads back what the builder writes for paths with a space, a quote and a `$`', () => {
+    const literal = (text) => `'${text.replace(/'/g, "''")}'`;
+    const script = "C:/a b/o'brien/$x/hooks/gsd-write-guard.js";
+    const command = buildPowerShellHookCommand(literal(script), { ...POWERSHELL, execPath: "/o'brien $n/node.exe" });
+    assert.strictEqual(call(command), 'gsd-write-guard.js');
+  });
+
+  test('reads a long command as it reads a short one', () => {
+    const command = buildPowerShellHookCommand(`'/${'a'.repeat(20000)}/hooks/gsd-write-guard.js'`, POWERSHELL);
+    assert.strictEqual(call(command), 'gsd-write-guard.js');
+  });
 });

@@ -598,6 +598,69 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     });
   }
 
+  for (const [event, hookFile, matcher] of [
+    ['SessionStart', 'gsd-check-update.js'],
+    ['PreToolUse', 'gsd-prompt-guard.js'],
+    ['PreToolUse', 'gsd-workflow-guard.js', 'Write|Edit'],
+  ]) {
+    test(`#338 move: ${hookFile} in the bare form, put back before each install, is added once`, (t) => {
+      const root = installedTree(t);
+      const bare = `node "$CLAUDE_PROJECT_DIR"/.claude/hooks/${hookFile}`;
+      fs.unlinkSync(localPath(root));
+      const counts = [1, 2, 3].map(() => {
+        writeJson(sharedPath(root), { hooks: { [event]: [
+          { ...(matcher ? { matcher } : {}), hooks: [command(bare)] },
+        ] } });
+        reinstall(root);
+        return scriptCount(readJson(localPath(root)), hookFile);
+      });
+
+      assert.deepStrictEqual(counts, [counts[0], counts[0], counts[0]]);
+    });
+  }
+
+  for (const { name, second } of [
+    { name: 'a copy with an `if`', second: (guard) => ({ ...command(guard), if: 'Bash(git *)' }) },
+    { name: 'a dead path', second: () => command('node /old/project/.claude/hooks/gsd-secret-read-guard.js') },
+  ]) {
+    test(`a matcher repair widens the narrow guard although ${name} holds the full matcher`, (t) => {
+      const root = installedTree(t);
+      const guard = gsdCommand(root, 'gsd-secret-read-guard.js');
+      const settings = readJson(localPath(root));
+      const full = groupsOf(settings, 'PreToolUse').find((g) => g.hooks.some((h) => h.command === guard)).matcher;
+      writeJson(localPath(root), { hooks: { PreToolUse: [
+        { matcher: 'Bash', hooks: [command(guard)] },
+        { matcher: full, hooks: [second(guard)] },
+      ] } });
+
+      reinstall(root);
+
+      const plain = groupsOf(readJson(localPath(root)), 'PreToolUse')
+        .filter((g) => g.hooks.some((h) => h.command === guard && !h.if));
+      assert.deepStrictEqual(plain.map((g) => g.matcher), [full]);
+    });
+  }
+
+  test('a matcher repair drops the narrow copy of a guard that runs on everything, then changes nothing', (t) => {
+    const root = installedTree(t);
+    const guard = gsdCommand(root, 'gsd-secret-read-guard.js');
+    writeJson(localPath(root), { hooks: { PreToolUse: [
+      { matcher: 'Read', hooks: [command(guard)] },
+      { hooks: [command(guard)] },
+    ] } });
+
+    reinstall(root);
+
+    const once = readJson(localPath(root));
+    const own = groupsOf(once, 'PreToolUse').filter((g) => g.hooks.some((h) => h.command === guard));
+    assert.deepStrictEqual(own.map((g) => g.matcher), [undefined]);
+    for (const round of [2, 3]) {
+      const { stdout } = reinstall(root);
+      assert.deepStrictEqual(readJson(localPath(root)), once, `install ${round}`);
+      assert.doesNotMatch(stdout, /Updated .* matcher/);
+    }
+  });
+
   test('#338 move: a group of GSD commands only leaves settings.json', (t) => {
     const root = installedTree(t);
     const update = gsdCommand(root, 'gsd-check-update.js');
