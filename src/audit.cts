@@ -721,7 +721,7 @@ function scanQuickTasks(planDir: string): ScanOutcome<QuickTaskItem> {
 
 /**
  * Scan .planning/threads/ for open threads.
- * Open if status in ['open', 'in_progress', 'in progress', 'unknown'] (case-insensitive).
+ * Open if status in ['open', 'in_progress', 'in progress'] (case-insensitive), or when it cannot be read as text.
  */
 function scanThreads(planDir: string): ScanOutcome<ThreadItem> {
   const threadsDir = path.join(planDir, 'threads');
@@ -734,7 +734,7 @@ function scanThreads(planDir: string): ScanOutcome<ThreadItem> {
     return { items: [{ scan_error: true, slug: '', status: '', updated: '', title: '' }], acknowledged: 0 };
   }
 
-  const openStatuses = new Set(['open', 'in_progress', 'in progress', 'unknown']);
+  const openStatuses = new Set(['open', 'in_progress', 'in progress']);
   const results: ThreadItem[] = [];
   let acknowledged = 0;
 
@@ -765,7 +765,7 @@ function scanThreads(planDir: string): ScanOutcome<ThreadItem> {
     const fm = extractFrontmatter(content, safeFilePath);
     const status = deriveThreadStatus(fm, content);
 
-    if (!openStatuses.has(status)) continue;
+    if (!openStatuses.has(status) && !isUnreadableStatus(fm)) continue;
 
     if (isAuditItemAcknowledged(fm, { snapshotKey: 'status', currentValue: status })) {
       acknowledged++;

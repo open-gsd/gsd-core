@@ -2883,6 +2883,12 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
       assert.deepEqual(openIds('threads'), ['01', '02']);
     });
 
+    test('#7357: a thread with the literal text `status: unknown` is not listed as open', () => {
+      writeItem(CATEGORIES.threads, '01', ['status: unknown']);
+      writeItem(CATEGORIES.threads, '02', ['status: open']);
+      assert.deepEqual(openIds('threads'), ['02']);
+    });
+
     test('#7357: a UAT file with a list status and `result: all_pass` is listed beside another open item', () => {
       writeItem(CATEGORIES.uat_gaps, '01', ['status: [gaps_found]', 'result: all_pass']);
       writeItem(CATEGORIES.uat_gaps, '02', ['status: gaps_found']);
