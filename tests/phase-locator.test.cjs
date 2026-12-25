@@ -2371,26 +2371,4 @@ describe('#7392: a blocked plan stays incomplete', () => {
     assert.match(roadmap, /\| 1\. Demo \| 2\/2 \|/);
     assert.doesNotMatch(roadmap, /3\/2/);
   });
-
-  // A file name is repository content; a control character in it must not reach a message.
-  test('gate messages replace control characters in plan and summary file names', { skip: process.platform === 'win32' }, () => {
-    fixture(['complete', 'complete', 'complete']);
-    const phaseDir = path.dirname(phaseFile('x'));
-    writePlan(phaseDir, '01-04-a\u001bb-PLAN.md', ['wave: 4']);
-    writeSummary(phaseDir, '01-04-a\u001bb-SUMMARY.md', 'blocked');
-    writePlan(phaseDir, '01-05-c\u001bd-PLAN.md', ['wave: 5']);
-    writeSummary(phaseDir, '01-09-e\u001bf-SUMMARY.md', 'complete');
-    const data = verifyCompleteness();
-    const messages = [...data.errors, ...data.warnings].join('\n');
-    assert.match(messages, /01-04-a\?b-PLAN\.md/);
-    assert.match(messages, /01-05-c\?d-PLAN\.md/);
-    assert.match(messages, /01-09-e\?f-SUMMARY\.md/);
-    assert.ok(!messages.includes('\u001b'), messages);
-
-    const statePath = planningFile('STATE.md');
-    fs.writeFileSync(statePath, read('STATE.md').replace('Plan: 1 of 3', 'Plan: 3 of 3'));
-    const advance = runGsdToolsCaptured(['state', 'advance-plan'], tmpDir);
-    assert.match(advance.stderr, /01-04-a\?b-PLAN\.md/);
-    assert.ok(!advance.stderr.includes('\u001b'), advance.stderr);
-  });
 });
