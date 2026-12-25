@@ -27980,6 +27980,28 @@ describe('#7458 C: nothing that works today is refused', () => {
     assert.ok(after.includes('- new'), after);
   });
 
+  const curated = () => fm7458('current_phase: 2', 'current_phase_name: Curated');
+
+  for (const [command, args, section] of [
+    ['add-blocker', addArgs7458.blocker('ops\n**Phase:** 9 of 9 (Evil)'), '## Blockers'],
+    ['add-decision', addArgs7458.decision('x\n**Phase:** 9 of 9 (Evil)'), '## Decisions'],
+  ]) {
+    test(`C: ${command}, a Phase line in the entry, outside Current Position -> the curated name stays, unreported`, (t) => {
+      const before = curated() + lines7458('# Project State', '', ...position, section, '', '- a');
+      const { after, json } = ok7458(t, before, args);
+      assert.ok(after.includes('\ncurrent_phase_name: Curated\n'), after);
+      assert.ok(!json.updated.includes('Current Phase Name'), JSON.stringify(json));
+    });
+  }
+
+  for (const [name, section] of [['in Current Position', ['## Current Position', '']], ['with no Current Position section', []]]) {
+    test(`C: state update Phase ${name} -> the curated name follows the move`, (t) => {
+      const before = curated() + lines7458('# Project State', '', ...section, 'Phase: 2 of 5 (Curated)');
+      const { after } = ok7458(t, before, ['update', 'Phase', '4 of 5 (Web)']);
+      assert.ok(after.includes('\ncurrent_phase_name: Web\n'), after);
+    });
+  }
+
   test('C: record-metric with no frontmatter and a Paused At line already in the section -> written', (t) => {
     const before = lines7458('# Project State', '', '## Performance Metrics', '', 'Paused At: In progress', '**Paused At:** ');
     const { after } = ok7458(t, before, addArgs7458.metric());
