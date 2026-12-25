@@ -989,7 +989,7 @@ suite('state', [
   lock('begin-phase', ['state', 'begin-phase', '--phase', '4', '--name', 'Delta', '--plans', '2'],
     ok({ json: { phase: '4', phase_name: 'Delta' }, after: { position: ['current_phase: 4', 'Phase: 4 (Delta) — EXECUTING', 'Plan: 1 of 2', 'Status: Executing Phase 4'] } })),
   lock('planned-phase', ['state', 'planned-phase', '--phase', '4', '--name', 'Delta', '--plans', '2'],
-    ok({ json: { phase: '4', plan_count: 2 }, after: { position: ['current_phase: 4', 'Phase: 4 (Delta) — READY TO EXECUTE', 'Plan: 1 of 1', 'Status: Ready to execute'] } })),
+    ok({ json: { phase: '4', plan_count: 2 }, after: { position: ['current_phase: 4', 'Phase: 4 (Delta) — READY TO EXECUTE', 'Plan: 0 of 2 in current phase', 'Status: Ready to execute'] } })),
   ...['begin-phase', 'planned-phase'].flatMap((verb) => [
     ...[['missing', ['--plans']], ['x', ['--plans', 'x']], ['-1', ['--plans', '-1']], ['empty', ['--plans', '']]].map(([what, plans]) =>
       lock(`${verb} --plans ${what}`, ['state', verb, '--phase', '4', ...plans], fail(BAD_PLANS, { reason: 'usage', after: UNTOUCHED }))),
