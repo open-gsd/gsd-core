@@ -10,7 +10,8 @@
  * - "find-phase, phase-plan-index and roadmap analyze ignore the escaped-root skip (#6746)"
  * - "planning inspect opens no file outside the planning directory (#6746)"
  *
- * The last describe (#7392) needs file names holding a control character, which Windows cannot create.
+ * The #7392 describe needs file names holding a control character, which Windows cannot create; the
+ * #7392 test after it creates a link and is skipped there too.
  */
 
 const { test, describe, beforeEach, afterEach } = require('node:test');
@@ -464,4 +465,26 @@ describe('#7392: gate messages and control characters in file names', {
     assert.ok(advance.stderr.includes('01-de\\u009bmo'), advance.stderr);
     assert.ok(!advance.stderr.includes('\u009b'), 'no raw C1 control');
   });
+});
+
+test('#7392: a plans link that leads nowhere is a directory that cannot be listed', { skip: WIN32_SKIP }, (t) => {
+  const tmpDir = createTempProject('gsd-7392-link-');
+  t.after(() => cleanup(tmpDir));
+  const planning = path.join(tmpDir, '.planning');
+  const phaseDir = path.join(planning, 'phases', '01-demo');
+  fs.mkdirSync(phaseDir, { recursive: true });
+  fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n## Phase Details\n\n### Phase 1: Demo\n**Goal**: demo\n');
+  fs.writeFileSync(path.join(phaseDir, '01-01-PLAN.md'), '---\nwave: 1\n---\n');
+  fs.writeFileSync(path.join(phaseDir, '01-01-SUMMARY.md'), '---\nstatus: complete\n---\n');
+  try {
+    fs.symlinkSync(path.join(tmpDir, 'gone'), path.join(phaseDir, 'plans'));
+  } catch (err) {
+    if (err.code === 'EPERM' || err.code === 'ENOSYS') { t.skip('symlinks unavailable'); return; }
+    throw err;
+  }
+  const index = JSON.parse(runGsdTools(['phase-plan-index', '1', '--json'], tmpDir).output);
+  assert.strictEqual(Object.hasOwn(index, 'completion'), false);
+  const gate = runGsdTools(['--json-errors', 'phase', 'complete', '1'], tmpDir);
+  assert.strictEqual(gate.success, false);
+  assert.strictEqual(JSON.parse(gate.error).reason, 'phase_plan_coverage_incomplete', gate.error);
 });

@@ -2611,22 +2611,6 @@ describe('#7392: phase-plan-index completion', () => {
     assert.deepEqual([data.ready, data.blocked, data.reason], [[], ['REQ-01'], 'plan_scan_incomplete']);
   });
 
-  test('a plans link that leads nowhere is a directory that cannot be listed', (t) => {
-    project({ '01-01-PLAN.md': plan, '01-01-SUMMARY.md': summary('complete') });
-    const link = path.join(tmpDir, '.planning', 'phases', '01-demo', 'plans');
-    try {
-      // A junction needs no privilege on Windows; the type is ignored elsewhere.
-      fs.symlinkSync(path.join(tmpDir, 'gone'), link, 'junction');
-    } catch (err) {
-      if (err.code === 'EPERM' || err.code === 'ENOSYS') { t.skip('symlinks unavailable'); return; }
-      throw err;
-    }
-    assert.strictEqual(Object.hasOwn(index(), 'completion'), false);
-    const gate = runGsdTools(['--json-errors', 'phase', 'complete', '1'], tmpDir);
-    assert.strictEqual(gate.success, false);
-    assert.strictEqual(JSON.parse(gate.error).reason, 'phase_plan_coverage_incomplete', gate.error);
-  });
-
   test('an error payload has no completion', () => {
     project({});
     const data = index('9');
