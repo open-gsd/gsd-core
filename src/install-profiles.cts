@@ -661,10 +661,15 @@ function transformRouterBodyToNested(converted: string): string {
  * fs.readFileSync/writeFileSync as a literal path component, or it can escape
  * the capabilities root on read (or stageDir on write). Reject anything but a
  * single, ordinary path segment.
+ *
+ * #7472: a name Windows could resolve to some other directory is refused too, on
+ * every platform so one capability behaves the same everywhere: a character no
+ * Windows directory name holds (`x::$INDEX_ALLOCATION` opens x) and the shape of
+ * a short name (`GSD-DE~1`).
  */
 function isSafeCapabilitySkillStem(stem: string): boolean {
   if (typeof stem !== 'string' || stem.length === 0) return false;
-  if (stem.includes('\0')) return false;
+  if (/[<>:"|?*\p{Cc}]|~\d/u.test(stem)) return false;
   if (stem === '.' || stem === '..') return false;
   if (stem.includes('/') || stem.includes('\\')) return false;
   if (path.isAbsolute(stem)) return false;
