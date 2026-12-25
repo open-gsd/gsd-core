@@ -61,14 +61,11 @@ function shippedParts() {
   };
   const reviewer = callOf('gsd-code-reviewer');
   const fixer = callOf('gsd-code-fixer');
-  const fnAt = lines.findIndex((l) => l.trim().startsWith('_gsd_fix_scope_empty() {'));
-  const fnEnd = lines.findIndex((l, i) => i > fnAt && l === '  }');
   const spawn = step('spawn_fixer');
   return {
     spawn: spawn[0],
     afterSpawn: spawn[1],
     loopEntry: lines.slice(1, whileAt).join('\n'),
-    scopeFn: lines.slice(fnAt, fnEnd + 1).join('\n'),
     beforeReviewer: body.slice(0, reviewer.start),
     beforeFixer: body.slice(reviewer.end, fixer.start),
     afterFixer: body.slice(fixer.end),
@@ -169,7 +166,7 @@ function fixRun(p, { auto = true, fixer, reviewer = () => 'issues_found', interp
       beforeFixer(iteration);
       if (!part([parts.beforeFixer], iteration)) break;
       dispatchFixer(iteration);
-      if (!part([parts.scopeFn, parts.afterFixer], iteration)) break;
+      if (!part([parts.afterFixer], iteration)) break;
     }
     seen.tail = sh([parts.loopTail], {
       ITERATION: String(iteration), MAX_ITERATIONS: String(MAX_ITERATIONS), NO_SCOPE_LEFT: String(noScope),
