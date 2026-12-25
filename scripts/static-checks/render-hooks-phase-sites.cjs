@@ -377,6 +377,7 @@ function scanModeProbes(root, count = PROBE_COUNT) {
 // Scan 6: no fence of HANDLER_FILE is a render site, yet each one that captures GSD_ARGS or runs the
 // ref.command handler follows the same fence contract (fenceProblem), and the handler call passes --ws.
 const HANDLER_FILE = 'gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md';
+const HANDLER_PHASE_BIND = ["IFS= read -rd '' PHASE_NUMBER <<'GSD_PHASE_END' || true", '{phase_number}', 'GSD_PHASE_END', "PHASE_NUMBER=${PHASE_NUMBER%$'\\n'}"].join('\n');
 function scanHandlerFence(root) {
   const violations = [];
   const bad = (line, message) => violations.push(row(HANDLER_FILE, line, 'HANDLER_FENCE', `${HANDLER_FILE}:${line}: ${message}`));
@@ -392,7 +393,7 @@ function scanHandlerFence(root) {
     if (i === -1) continue;
     handled = true;
     // The no-`context` rows of the phase table pass ${PHASE_NUMBER}, and each fence is its own shell.
-    if (!own.slice(0, i).includes("PHASE_NUMBER=${PHASE_NUMBER%$'\\n'}")) bad(f.from + i + 1, 'the handler fence lost the PHASE_NUMBER bind');
+    if (firstMissing(own.slice(0, i), [HANDLER_PHASE_BIND]) !== null) bad(f.from + i + 1, 'the handler fence lost the PHASE_NUMBER bind');
     if (!own[i].includes(WS_EXPANSION)) bad(f.from + i + 1, `the handler call lost the ${WS_EXPANSION} expansion`);
   }
   if (!handled) bad(0, 'no bash fence runs the ref.command handler');
