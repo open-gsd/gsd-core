@@ -499,6 +499,32 @@ describe('#338 move: every hook that leaves settings.json is in settings.local.j
       }
     }));
   });
+
+  test('of one guard in several shared groups, a copy moves only under a matcher not yet covered', () => {
+    const guard = { type: 'command', command: 'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-write-guard.js' };
+    const user = { type: 'command', command: 'team-audit' };
+    const under = (matcher) => ({ matcher, hooks: [guard] });
+    const local = {};
+
+    mergeSharedGsdHooks({
+      PreToolUse: [under('Write'), { matcher: 'Write|Edit', hooks: [user, guard] }, under('Write'), under('Edit'), { hooks: [guard] }],
+    }, local);
+
+    assert.deepStrictEqual(local, { PreToolUse: [under('Write'), under('Write|Edit'), { hooks: [guard] }] });
+  });
+
+  test('a guard with a field nested too deeply to serialize moves, and is not taken for its twin', () => {
+    const deep = JSON.parse(`${'['.repeat(5000)}${']'.repeat(5000)}`);
+    const guard = { type: 'command', command: 'node /x/hooks/gsd-write-guard.js', extra: deep };
+    const local = {};
+
+    mergeSharedGsdHooks({ PreToolUse: [{ matcher: 'Write', hooks: [{ ...guard }, { ...guard }] }] }, local);
+
+    // Counted and compared by reference: a deep comparison of the field would overflow as well.
+    const moved = local.PreToolUse.flatMap((g) => g.hooks);
+    assert.strictEqual(moved.length, 2);
+    assert.ok(moved.every((h) => h.extra === deep));
+  });
 });
 
 // ─── Which commands only call a GSD hook (#7329) ────────────────────────────

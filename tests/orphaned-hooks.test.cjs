@@ -983,6 +983,20 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     });
   }
 
+  test('a field or matcher nested too deeply to serialize does not stop the install', { skip: process.platform === 'win32' }, (t) => {
+    const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7329-'));
+    t.after(() => cleanup(targetDir));
+    const deep = JSON.parse(`${'['.repeat(5000)}${']'.repeat(5000)}`);
+    const call = { ...command('node /x/hooks/gsd-check-update.js'), extra: deep };
+    const settings = { hooks: { SessionStart: [{ hooks: [{ ...call }, { ...call }] }, { matcher: deep, hooks: [{ ...call }] }] } };
+
+    registerGlobal(targetDir, settings, { platform: 'linux' });
+
+    const kept = settings.hooks.SessionStart.flatMap((g) => g.hooks).filter((h) => h.command === call.command);
+    assert.strictEqual(kept.length, 3);
+    assert.ok(kept.every((h) => h.extra === deep));
+  });
+
   test('of identical GSD calls without a matcher one stays; calls with other timeouts both stay', { skip: process.platform === 'win32' }, (t) => {
     const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7329-'));
     t.after(() => cleanup(targetDir));
