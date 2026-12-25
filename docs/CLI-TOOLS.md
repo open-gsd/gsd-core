@@ -2772,7 +2772,7 @@ Two deliberate limits keep it from crying wolf. `.planning/**/*SUMMARY.md` paths
 
 **Merge timeout and a killed merge's residue (#4721)**
 
-The merge step is the one git call in `cleanup-wave` that runs the commit-family hooks (`pre-merge-commit`, `prepare-commit-msg`, `commit-msg`, `post-merge`), so it runs under its own budget — 10 minutes by default (`DEFAULT_MERGE_TIMEOUT_MS`; `deps.mergeTimeoutMs` for callers of the module) — rather than the 10-second timeout that every git call in the wave keeps, apart from this one and `git worktree remove` (below). (`worktree add` runs `post-checkout` and every ref update runs `reference-transaction`; those are plumbing-cheap and stay on the default.) A repo whose pre-merge hook is a test-suite gate therefore merges instead of being killed mid-hook.
+The merge step is the one git call in `cleanup-wave` that runs the commit-family hooks (`pre-merge-commit`, `prepare-commit-msg`, `commit-msg`, `post-merge`), so it runs under its own budget — 10 minutes by default (`DEFAULT_MERGE_TIMEOUT_MS`; `deps.mergeTimeoutMs` for callers of the module) — rather than the 10-second timeout that every git call in the wave keeps, apart from this one and `git worktree remove`, which has no time limit (below). (`worktree add` runs `post-checkout` and every ref update runs `reference-transaction`; those are plumbing-cheap and stay on the default.) A repo whose pre-merge hook is a test-suite gate therefore merges instead of being killed mid-hook.
 
 When the merge does exceed its budget the entry blocks on `reason: "merge_timed_out"`, and its `stderr` names the budget, says the hook may still be running, and labels whatever the hook had printed as output before the kill — instead of the old `merge_failed`, which carried that partial output as though it were git's own error. `merge_failed` is otherwise unchanged — a merge git refused, one that conflicted, or one killed by a signal from outside (which the seam reports with the signal, not as a timeout; that case still takes the restore below).
 
@@ -2782,13 +2782,13 @@ The kill gate is what makes the staged set attributable to the merge. Before the
 
 Known limit: the kill terminates `git`, not the hook process it spawned. A hook that keeps running and itself stages files after the wave has verified the index clean can re-dirty the primary; the `merge_timed_out` detail says so, and a hook that takes minutes belongs under a larger `mergeTimeoutMs`, not under this recovery.
 
-**Worktree removal budget and a removal that exceeds it (#7318)**
+**Worktree removal and a removal that stalls (#7318)**
 
-`git worktree remove` deletes every file in the checkout, so its time grows with the checkout, build output included. It runs under its own budget — 10 minutes by default (`DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS`; `deps.removeTimeoutMs` for callers of the module) — in `cleanup-wave`, in `reap-orphans` and in the rollback of `worktree create`.
+`git worktree remove` deletes every file in the checkout, so its time grows with the checkout, build output included. It has no time limit. In `cleanup-wave`, in `reap-orphans` and in the rollback of `worktree create` it is watched instead: every 10 seconds the entries left in the folder are counted, and git is stopped only after 60 seconds without any change. A large checkout takes as long as it takes.
 
-In `cleanup-wave`, a removal that exceeds the budget blocks the entry on `reason: "worktree_remove_timed_out"`. The merge has landed. Nothing else is done for that entry: no unlock or second removal, no prune, and the branch is kept, because the kill can leave the folder partly deleted. The rest of the wave is processed. To finish by hand, delete the folder, run `git worktree prune`, then `git branch -d <branch>`. A removal that git refuses, or that a signal from outside ends, is still unlocked and retried, and reports `worktree_remove_failed` if it keeps failing.
+In `cleanup-wave`, a stalled removal blocks the entry on `reason: "worktree_remove_stalled"`. The message names the folder and the seconds without change, and says if git could not be stopped and may still be running. The merge has landed. Nothing else is done for that entry: no unlock or second removal, no prune, and the branch is kept, because the folder may be partly deleted. The rest of the wave is processed. To finish by hand, delete the folder, run `git worktree prune`, then `git branch -d <branch>`. A removal that git refuses, or that a signal from outside ends, is still unlocked and retried, and reports `worktree_remove_failed` if it keeps failing.
 
-In `reap-orphans`, a removal that exceeds the budget gives a row with `status: "skipped"`, `reason: "remove_timed_out"` and a `detail` that names the budget. Other removal failures stay `remove_failed`, without `detail`.
+In `reap-orphans`, a stalled removal gives a row with `status: "skipped"`, `reason: "remove_stalled"` and a `detail` that names the folder and the seconds without change. Other removal failures stay `remove_failed`, without `detail`.
 
 ---
 

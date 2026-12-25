@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execGit as execGitSeam, posixNormalize, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { isContainedIn } from './security.cjs';
+import { runWatchedGit, REMOVE_STALL_MS, type WatchOptions } from './watched-git.cjs';
 import type { ProjectContext } from './project-context.cjs';
 
 /**
@@ -67,9 +68,10 @@ const WORKTREE_AGENT_BRANCH_PATTERN = WORKTREE_AGENT_BRANCH_RE.source;
 // GitResult now aliases the canonical SpawnResultOutput (shell-command-projection.cts),
 // which already carries `timedOut` — kept as a local name since it is referenced
 // below (gitResultOk).
-type GitResult = SpawnResultOutput;
+type GitResult = SpawnResultOutput & { stalled?: boolean; stillRunning?: boolean };
 
-type ExecGitFn = typeof execGitSeam;
+type ExecGitOpts = NonNullable<Parameters<typeof execGitSeam>[1]> & { watch?: WatchOptions };
+type ExecGitFn = (args: string[], opts?: ExecGitOpts) => GitResult;
 
 /**
  * Execute a git command via the shell-projection seam, applying the module's
@@ -78,13 +80,21 @@ type ExecGitFn = typeof execGitSeam;
  * passthrough. Tests inject mocks via deps.execGit using the same
  * (args, opts) shape — see worktree-safety-policy.test.cjs.
  */
-function execGitDefault(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number; maxBuffer?: number } = {}): GitResult {
+function execGitDefault(args: string[], opts: ExecGitOpts = {}): GitResult {
+  // #7318: a watched call has no time limit; it ends when git exits or its folder stops changing.
+  if (opts.watch) return runWatchedGit(args, { cwd: opts.cwd, env: opts.env, watch: opts.watch });
   return execGitSeam(args, { ...opts, timeout: opts.timeout ?? DEFAULT_GIT_TIMEOUT_MS });
 }
 
-/** #7318: every `git worktree remove` of this module runs here, under the removal budget. */
-function removeWorktree(execGit: ExecGitFn, removeArgs: string[], cwd: string, timeoutMs: number): GitResult {
-  return execGit(['worktree', 'remove', ...removeArgs], { cwd, timeout: timeoutMs });
+/** #7318: every `git worktree remove` of this module runs here, watched through the folder it removes. */
+function removeWorktree(execGit: ExecGitFn, removeArgs: string[], cwd: string, dir: string): GitResult {
+  return execGit(['worktree', 'remove', ...removeArgs], { cwd, watch: { dir } });
+}
+
+/** What the operator is told about a removal that was stopped because its folder stopped changing. */
+function stalledRemoval(result: GitResult, dir: string): string {
+  const running = result.stillRunning ? ' git could not be stopped and may still be running.' : '';
+  return `git worktree remove was stopped: ${dir} did not change for ${REMOVE_STALL_MS / 1000} seconds. That folder may be partly deleted.${running}`;
 }
 
 interface WorktreeBranchEntry {
@@ -189,8 +199,6 @@ interface WorktreeDeps {
    * git call in the wave keeps the module default.
    */
   mergeTimeoutMs?: number;
-  /** #7318: budget for every `git worktree remove`. Defaults to DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS. */
-  removeTimeoutMs?: number;
 }
 
 function readWorktreeList(repoRoot: string, deps: WorktreeDeps = {}): WorktreeListResult {
@@ -1992,25 +2000,24 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         continue; // #2852: isolate — the merge already landed on repoRoot
       }
     } else {
-      const removeTimeoutMs = deps.removeTimeoutMs ?? DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS;
       const removeEntry = (): GitResult =>
-        removeWorktree(execGit, [entry.worktree_path, '--force'], plan.repoRoot, removeTimeoutMs);
+        removeWorktree(execGit, [entry.worktree_path, '--force'], plan.repoRoot, entry.worktree_path);
       let remove = removeEntry();
-      if (!gitResultOk(remove) && !remove.timedOut) {
+      if (!gitResultOk(remove) && !remove.stalled) {
         // Locked worktrees require unlock before remove (or --force --force).
         // Attempt: git worktree unlock <path> (ignore failure — already unlocked is ok)
         // then retry git worktree remove --force.  (#3707)
         execGit(['worktree', 'unlock', entry.worktree_path], { cwd: plan.repoRoot });
         remove = removeEntry();
       }
-      if (remove.timedOut) {
-        // #7318: the kill leaves the folder partly deleted. No retry, teardown, prune or
-        // branch delete: each would delete more on a disk that is slow or stalled.
+      if (remove.stalled) {
+        // #7318: no retry, teardown, prune or branch delete after a stall: each would
+        // delete more on a disk that has stopped answering.
         const partial = (remove.stderr || remove.stdout || '').trim();
         blockEntry(
           result,
-          'worktree_remove_timed_out',
-          `git worktree remove did not finish within ${removeTimeoutMs} ms and was killed. The merge landed, and ${entry.worktree_path} may be partly deleted. To finish by hand: delete that folder, run git worktree prune, then git branch -d ${entry.branch}${partial ? `; output before the kill: ${partial}` : ''}`,
+          'worktree_remove_stalled',
+          `${stalledRemoval(remove, entry.worktree_path)} The merge landed. To finish by hand: delete that folder, run git worktree prune, then git branch -d ${entry.branch}${partial ? `; output before the kill: ${partial}` : ''}`,
         );
         continue; // #2852: isolate
       }
@@ -2575,14 +2582,9 @@ interface WorktreeCreateResult {
  * swallowed: this is best-effort cleanup, never a new source of truth, and
  * must never mask or block the caller's own degraded-but-honest return.
  */
-function rollbackPartialWorktree(
-  execGit: ExecGitFn,
-  worktreePath: string,
-  repoRoot: string,
-  removeTimeoutMs: number = DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS,
-): void {
+function rollbackPartialWorktree(execGit: ExecGitFn, worktreePath: string, repoRoot: string): void {
   try {
-    removeWorktree(execGit, ['--force', worktreePath], repoRoot, removeTimeoutMs);
+    removeWorktree(execGit, ['--force', worktreePath], repoRoot, worktreePath);
   } catch {
     // best-effort only — a throwing rollback must never mask the original failure.
   }
@@ -2621,7 +2623,7 @@ function executeWorktreeCreatePlan(plan: WorktreeCreatePlan, repoRoot: string, d
   const addResult = execGit(['worktree', 'add', '-b', branch, worktreePath, base], { cwd: repoRoot });
   if (addResult.timedOut) {
     // #2584 FIX 3: a SIGTERM'd `add` can leave a partial worktree on disk.
-    rollbackPartialWorktree(execGit, worktreePath, repoRoot, deps.removeTimeoutMs);
+    rollbackPartialWorktree(execGit, worktreePath, repoRoot);
     return { ok: false, reason: 'git_timeout', worktree_path: normalizedPath, branch, base };
   }
   if (addResult.exitCode !== 0) {
@@ -2867,7 +2869,7 @@ function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: Recor
     writeFile(resolved, manifestToWrite);
   } catch (err) {
     const execGit = deps.execGit || execGitDefault;
-    rollbackPartialWorktree(execGit, plan.entry.worktree_path, cwd, deps.removeTimeoutMs);
+    rollbackPartialWorktree(execGit, plan.entry.worktree_path, cwd);
     const hint = `The worktree was created but the manifest write failed (${(err as Error).message}); rolled back the worktree via a best-effort 'git worktree remove --force'.`;
     writeErr(`[gsd] worktree.create: manifest_write_failed — ${hint}\n`);
     write(`${JSON.stringify({ ok: false, reason: 'manifest_write_failed', hint, error: (err as Error).message }, null, 2)}\n`);
@@ -2892,7 +2894,7 @@ interface ReapResult {
   reason: string;
   /** ADR-5812 D6: the top-level names a removed residue directory held. */
   contents?: string[];
-  /** #7318: on a `remove_timed_out` row only, the budget the removal exceeded. */
+  /** #7318: on a `remove_stalled` row only: what stopped changing, and what is left. */
   detail?: string;
 }
 
@@ -3103,15 +3105,9 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
 
     // 4d. Reap: unlock → remove --force.
     execGit(['worktree', 'unlock', gitKnownPath], { cwd: repoRoot }); // ignore failure (already unlocked)
-    const removeTimeoutMs = deps.removeTimeoutMs ?? DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS;
-    const removeResult = removeWorktree(execGit, [gitKnownPath, '--force'], repoRoot, removeTimeoutMs);
-    if (removeResult.timedOut) {
-      results.push({
-        path: worktreePath,
-        status: 'skipped',
-        reason: 'remove_timed_out',
-        detail: `git worktree remove did not finish within ${removeTimeoutMs} ms and was killed; the folder may be partly deleted`,
-      });
+    const removeResult = removeWorktree(execGit, [gitKnownPath, '--force'], repoRoot, gitKnownPath);
+    if (removeResult.stalled) {
+      results.push({ path: worktreePath, status: 'skipped', reason: 'remove_stalled', detail: stalledRemoval(removeResult, gitKnownPath) });
       continue;
     }
     if (!gitResultOk(removeResult)) {
@@ -4278,7 +4274,6 @@ export = {
   parseNameStatusZ,
   WAVE_CLEANUP_WARNING,
   DEFAULT_MERGE_TIMEOUT_MS,
-  DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS,
   planWaveScopeConformance,
   isSummaryArtifactRelPath,
   cmdWorktreeCleanupWave,

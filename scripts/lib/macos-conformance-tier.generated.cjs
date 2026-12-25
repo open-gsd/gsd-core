@@ -366,6 +366,7 @@ module.exports = {
   "tests/verify-command-grounding.test.cjs",
   "tests/verify-lifecycle-writes-e2e.test.cjs",
   "tests/verify.test.cjs",
+  "tests/watched-git.test.cjs",
   "tests/windows-powershell-hook-runner.test.cjs",
   "tests/windsurf-hooks-bridge.test.cjs",
   "tests/workflow-fragments.test.cjs",
