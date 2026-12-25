@@ -932,59 +932,19 @@ function rescueSummaryArtifacts(
   repoRoot: string,
   deps: WorktreeDeps,
 ): { rescuedRelPaths: Set<string>; failures: Array<{ relPath: string; error: string }> } {
-  const execGit = deps.execGit || execGitDefault;
-  const findSummaryFiles = deps.findSummaryFiles || defaultFindSummaryFiles;
   const existsSync = deps.existsSync || fs.existsSync;
   const readFileSync = deps.readFileSync || ((p: string) => fs.readFileSync(p, 'utf8'));
   const mkdirSync = deps.mkdirSync || ((d: string, o?: { recursive?: boolean }) => fs.mkdirSync(d, o));
   const copyFileSync = deps.copyFileSync || fs.copyFileSync;
 
-  // #4758: resolve the manifest's worktree_path against repoRoot once, at this
-  // boundary, so every reader of the field here — the fs walker below and the
-  // `git -C` calls — resolves it the way the caller's git consumers already do
-  // (`-C <path>` with `{ cwd: repoRoot }`).  A relative value passed to the
-  // walker verbatim made `path.join` emit a relative directory whose reads
-  // resolved against process.cwd(), silently walking the wrong tree.
-  // With this resolution, the remaining deps-injectable readers (existsSync,
-  // readFileSync, mkdirSync, copyFileSync) only ever see absolute paths:
-  // `dest` is built from repoRoot, `absPath` from the walker's join off this
-  // resolved base.
-  const resolvedWorktreePath = path.resolve(repoRoot, worktreePath);
-
-  const summaryPaths = findSummaryFiles(resolvedWorktreePath);
   const rescuedRelPaths = new Set<string>();
   const failures: Array<{ relPath: string; error: string }> = [];
 
-  for (const absPath of summaryPaths) {
-    // relPath is the path relative to the worktree root (e.g. ".planning/q1-SUMMARY.md")
-    // Normalize to forward slashes so the Set comparison against `git status --porcelain`
-    // output works on Windows too (git always emits forward slashes in porcelain output).
-    const relPath = posixNormalize(absPath.slice(resolvedWorktreePath.length).replace(/^[/\\]/, ''));
+  for (const { absPath, relPath, dest } of uncommittedSummaries(worktreePath, repoRoot, deps)) {
 
-    // #706: skip rescue when the SUMMARY is already committed on the branch.
-    // Use `git cat-file -e HEAD:<relPath>` (not `ls-files --error-unmatch`) so
-    // the check is against the committed tree, not the index.  ls-files also
-    // matches staged-but-uncommitted files, which would skip rescue when the
-    // file is staged but not yet committed — the merge wouldn't carry it, and
-    // the executor's content could be lost.  cat-file -e HEAD:<path> returns
-    // exit 0 only when the object exists in the committed HEAD tree.
-    //
-    // #2556: rescue whenever the object is NOT confirmed committed (any non-zero
-    // exit). `git cat-file -e` returns 128 — NOT 1 — for an absent path (the
-    // normal uncommitted-SUMMARY state), so the previous `!== 1` check never
-    // rescued and the untracked file was silently discarded by `worktree remove
-    // --force`. Data safety wins: an un-rescued untracked SUMMARY is lost, while
-    // a spurious rescue is usually a no-op — the destination check below skips the
-    // copy when the main tree already holds identical content (which is also what
-    // guards the #706 merge collision). A divergent dest is overwritten, but only
-    // uncommitted main-tree content could be lost (committed content is git-recoverable).
-    const catFileResult = execGit(['-C', resolvedWorktreePath, 'cat-file', '-e', `HEAD:${relPath}`], { cwd: repoRoot });
-    if (catFileResult.exitCode === 0) {
-      // exit 0 → the SUMMARY is committed on HEAD; the merge will carry it, so skip rescue.
-      continue;
-    }
-
-    const dest = path.join(repoRoot, relPath);
+    // A spurious rescue is usually a no-op: the copy is skipped when the main tree already holds identical content
+    // (which is also what guards the #706 merge collision). A divergent dest is overwritten, but only uncommitted
+    // main-tree content could be lost (committed content is git-recoverable). `reap-orphans` does not come here.
     let needsCopy = !existsSync(dest);
     if (!needsCopy) {
       try {
@@ -1016,27 +976,102 @@ function rescueSummaryArtifacts(
   return { rescuedRelPaths, failures };
 }
 
+/** The worktree's SUMMARY files that are not committed on its HEAD, each with its place in the main tree. */
+function uncommittedSummaries(worktreePath: string, repoRoot: string, deps: WorktreeDeps): Array<{ absPath: string; relPath: string; dest: string }> {
+  const execGit = deps.execGit || execGitDefault;
+  const findSummaryFiles = deps.findSummaryFiles || defaultFindSummaryFiles;
+  // #4758: resolve the manifest's worktree_path against repoRoot once, at this
+  // boundary, so every reader of the field here — the fs walker below and the
+  // `git -C` calls — resolves it the way the caller's git consumers already do
+  // (`-C <path>` with `{ cwd: repoRoot }`).  A relative value passed to the
+  // walker verbatim made `path.join` emit a relative directory whose reads
+  // resolved against process.cwd(), silently walking the wrong tree.
+  // With this resolution, the deps-injectable readers only ever see absolute
+  // paths: `dest` is built from repoRoot, `absPath` from the walker's join off
+  // this resolved base.
+  const resolvedWorktreePath = path.resolve(repoRoot, worktreePath);
+
+  return findSummaryFiles(resolvedWorktreePath).flatMap((absPath) => {
+    // relPath is the path relative to the worktree root (e.g. ".planning/q1-SUMMARY.md")
+    // Normalize to forward slashes so the Set comparison against `git status --porcelain`
+    // output works on Windows too (git always emits forward slashes in porcelain output).
+    const relPath = posixNormalize(absPath.slice(resolvedWorktreePath.length).replace(/^[/\\]/, ''));
+    // #706: skip when the SUMMARY is already committed on the branch: the merge carries it. `git cat-file -e
+    // HEAD:<relPath>` (not `ls-files --error-unmatch`) reads the committed tree, not the index, so a staged but
+    // uncommitted file still counts. #2556: only exit 0 means committed; `cat-file -e` returns 128, not 1, for an
+    // absent path, and treating that as committed let `remove --force` discard the file.
+    const committed = execGit(['-C', resolvedWorktreePath, 'cat-file', '-e', `HEAD:${relPath}`], { cwd: repoRoot }).exitCode === 0;
+    return committed ? [] : [{ absPath, relPath, dest: path.join(repoRoot, relPath) }];
+  });
+}
+
+/** `status` in that worktree, untracked files included and ignored ones not, as porcelain lines less `leftOut`. */
+function statusLines(
+  worktreePath: string, repoRoot: string, execGit: ExecGitFn, leftOut: Set<string>,
+): { kind: 'unreadable'; stderr: string } | { kind: 'read'; lines: string[] } {
+  const status = execGit(['-C', worktreePath, 'status', '--porcelain', '--untracked-files=all'], { cwd: repoRoot });
+  if (!gitResultOk(status)) return { kind: 'unreadable', stderr: status?.stderr || '' };
+  // porcelain v1 format: "XY path" (3-char prefix + space + path)
+  return { kind: 'read', lines: (status.stdout || '').split('\n').filter((line) => line.trim() && !leftOut.has(line.slice(3).trim())) };
+}
+
+/**
+ * Why `reap-orphans` must keep a dead owner's folder, or null when it may be removed. It runs unattended and its output
+ * is discarded, so it never overwrites a SUMMARY in the main tree, and it copies one only after nothing else keeps the
+ * folder. A deletion that was not staged is not work here: a removal that stopped partway leaves those, and the merged
+ * branch has the files. (The seam trims stdout, so the first line may have lost its leading space.)
+ */
+function orphanKeptFor(worktreePath: string, repoRoot: string, deps: WorktreeDeps): { reason: string; why: string } | null {
+  const summaries = uncommittedSummaries(worktreePath, repoRoot, deps);
+  const missing: typeof summaries = [];
+  const differing: string[] = [];
+  for (const summary of summaries) {
+    let there: fs.Stats | null = null;
+    try {
+      there = fs.lstatSync(summary.dest);
+      if (there.isFile() && fs.readFileSync(summary.dest).equals(fs.readFileSync(summary.absPath))) continue;
+    } catch (err) {
+      if (there === null && (err as NodeJS.ErrnoException).code === 'ENOENT') { missing.push(summary); continue; }
+    }
+    differing.push(summary.relPath);
+  }
+
+  const status = statusLines(worktreePath, repoRoot, deps.execGit || execGitDefault, new Set(summaries.map((s) => s.relPath)));
+  if (status.kind === 'unreadable') return { reason: 'cannot_check_status', why: 'kept, it could not be checked for uncommitted work' };
+  if (status.lines.some((line) => !/^ ?D (?! )/.test(line))) return { reason: 'worktree_dirty', why: 'holds uncommitted work and is kept' };
+  if (differing.length > 0) {
+    return { reason: 'summary_rescue_failed', why: `kept, the main checkout holds a different or unreadable ${differing.join(', ')}` };
+  }
+
+  const mkdirSync = deps.mkdirSync || ((d: string, o?: { recursive?: boolean }) => fs.mkdirSync(d, o));
+  // Exclusive: a file that appears after the look above is not overwritten either.
+  const copyFileSync = deps.copyFileSync || ((src: string, dest: string) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL));
+  for (const { absPath, relPath, dest } of missing) {
+    try {
+      mkdirSync(path.dirname(dest), { recursive: true });
+      copyFileSync(absPath, dest);
+    } catch (err) {
+      return { reason: 'summary_rescue_failed', why: `kept, a SUMMARY file could not be copied (${relPath}: ${(err as Error).message})` };
+    }
+  }
+  return null;
+}
+
 type UncommittedWork =
   | { kind: 'rescue_failed'; detail: string }
   | { kind: 'unreadable'; stderr: string }
   | { kind: 'read'; lines: string[] };
 
 /**
- * The check for uncommitted work that comes before a forced removal of a worktree folder (cleanup-wave and
- * `reap-orphans`). Uncommitted SUMMARY files are copied to the main tree first; then `status` is read in that folder,
- * with untracked files and without ignored ones. `lines` are its porcelain lines less the copied files; the seam
- * trims stdout, so the first line may have lost a leading space.
+ * The check cleanup-wave makes before its forced removal of a worktree folder. Uncommitted SUMMARY files are copied to
+ * the main tree first; `lines` is what `status` shows besides the copied files.
  */
 function uncommittedWork(worktreePath: string, repoRoot: string, deps: WorktreeDeps): UncommittedWork {
-  const execGit = deps.execGit || execGitDefault;
   // Safety net: the executor leaves <quick_id>-SUMMARY.md uncommitted by contract, and the orchestrator commits it.
   // Mirrors the quick.md shell fallback (#2296, #2070, #2838, #3804).
   const { rescuedRelPaths, failures } = rescueSummaryArtifacts(worktreePath, repoRoot, deps);
   if (failures.length > 0) return { kind: 'rescue_failed', detail: failures.map((f) => `${f.relPath}: ${f.error}`).join('; ') };
-  const status = execGit(['-C', worktreePath, 'status', '--porcelain', '--untracked-files=all'], { cwd: repoRoot });
-  if (!gitResultOk(status)) return { kind: 'unreadable', stderr: status?.stderr || '' };
-  // porcelain v1 format: "XY path" (3-char prefix + space + path)
-  return { kind: 'read', lines: (status.stdout || '').split('\n').filter((line) => line.trim() && !rescuedRelPaths.has(line.slice(3).trim())) };
+  return statusLines(worktreePath, repoRoot, deps.execGit || execGitDefault, rescuedRelPaths);
 }
 
 /**
@@ -3165,16 +3200,13 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
 
     // 4d. Uncommitted work (#7318): `remove --force` would delete it without a word. Checked before the unlock, so a
     // row skipped here keeps its lock. A folder that is gone or has lost `.git` is not asked, since `git -C` would
-    // walk up and answer for the enclosing repository; `remove` refuses a folder without `.git`. A deletion that was
-    // not staged is not work here: a removal that stopped partway leaves those, and the merged branch has the files.
+    // walk up and answer for the enclosing repository; `remove` refuses a folder without `.git`.
     if (!dotGitConfirmedAbsent(path.join(gitKnownPath, '.git'), lstatSafe)) {
-      const work = uncommittedWork(gitKnownPath, repoRoot, deps);
-      const kept = (reason: string, why: string): void => {
-        results.push({ path: worktreePath, status: 'skipped', reason, detail: `${gitKnownPath} ${why}; its lock and branch are kept` });
-      };
-      if (work.kind === 'rescue_failed') { kept('summary_rescue_failed', `kept, a SUMMARY file could not be copied (${work.detail})`); continue; }
-      if (work.kind === 'unreadable') { kept('cannot_check_status', 'kept, it could not be checked for uncommitted work'); continue; }
-      if (work.lines.some((line) => !/^ ?D (?! )/.test(line))) { kept('worktree_dirty', 'holds uncommitted work and is kept'); continue; }
+      const kept = orphanKeptFor(gitKnownPath, repoRoot, deps);
+      if (kept !== null) {
+        results.push({ path: worktreePath, status: 'skipped', reason: kept.reason, detail: `${gitKnownPath} ${kept.why}; its lock and branch are kept` });
+        continue;
+      }
     }
 
     // 4e. Reap: unlock → remove --force.
