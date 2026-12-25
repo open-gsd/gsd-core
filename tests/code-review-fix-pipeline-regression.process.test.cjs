@@ -60,18 +60,21 @@ const lines = require('./helpers/lines.cjs');
 // local/no-adhoc-markdown-parsing, and a bare \n against readFileSync content trips
 // local/no-crlf-fragile-split (Windows autocrlf yields \r\n). Same shape as bashFences() in
 // tests/code-review-pipeline-regression.test.cjs, which solved this first.
-function stepFence(src, name) {
+function stepFences(src, name) {
   const open = src.indexOf(`<step name="${name}">`);
   assert.notStrictEqual(open, -1, `step "${name}" not found`);
   const close = src.indexOf('</step>', open);
   const lines = src.slice(open, close).replace(/\r\n/g, '\n').split('\n');
+  const fences = [];
   let start = -1;
   for (let i = 0; i < lines.length; i++) {
     if (start === -1 && /^```bash\s*$/.test(lines[i])) { start = i + 1; continue; }
-    if (start !== -1 && /^```\s*$/.test(lines[i])) return lines.slice(start, i).join('\n');
+    if (start !== -1 && /^```\s*$/.test(lines[i])) { fences.push(lines.slice(start, i).join('\n')); start = -1; }
   }
-  assert.fail(`step "${name}" carries no bash fence`);
+  assert.ok(fences.length > 0, `step "${name}" carries no bash fence`);
+  return fences;
 }
+const stepFence = (src, name) => stepFences(src, name)[0];
 const laneSandbox = require('./helpers/lane-sandbox.cjs');
 // The helper loads lane-evidence.cjs only if it exists, so a tree without that module still loads
 // this file and fails case by case, not at require.
@@ -1400,4 +1403,174 @@ describe('#5876 — gsd-code-fixer cleanup fast-forwards the worktree that owns 
       });
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// #6916 — a re-review must replace REVIEW.md. When the reviewer's Write is refused the old file
+// stays, and its status read as the new verdict. The loop compares REVIEW.md with its .iterN.md
+// backup after the re-review and stops, with the fixes unverified, when the file did not change.
+// ---------------------------------------------------------------------------
+describe('#6916 — --auto stops on a re-review that did not replace REVIEW.md', () => {
+  const WORKFLOW_REL = path.join('gsd-core', 'workflows', 'code-review-fix.md');
+  const OLD_REVIEW = '---\nstatus: issues_found\n---\nsentinel-6916\n';
+
+  // The shipped blocks before and after Agent() run in two separate shells, as the host runs them; the stub
+  // reviewer writes `stubReview` (nothing when null) between them. FIXER=true marks a loop that went on to
+  // spawn the fixer.
+  function runLoop(t, stubReview, staleMarker = false, dropBackup = false) {
+    const dir = createTempDir('gsd-6916-');
+    t.after(() => cleanup(dir));
+    if (staleMarker) fs.writeFileSync(path.join(dir, '01-REVIEW.unverified'), '');
+    const review = path.join(dir, '01-REVIEW.md');
+    fs.writeFileSync(review, OLD_REVIEW);
+    const env = isolatedEnv({ home: dir, override: { STATE_FILE: path.join(dir, 'state.json') } });
+    const run = (script) => runBash(script, { stdout: '', rc: 0 }, { setE: false, env });
+    run([
+      `PHASE_DIR="${dir}"; PADDED_PHASE=01; ITERATION=1`,
+      // the whole path fence: the same rm line also ends present_results, so it cannot anchor itself
+      ...span(WORKFLOW_REL, 'REVIEW_PATH="${PHASE_DIR}', 'FIX_REPORT_PATH='),
+      ...span(WORKFLOW_REL, '# Backup previous REVIEW.md', 'fi'),
+    ]);
+    if (dropBackup) fs.unlinkSync(path.join(dir, '01-REVIEW.iter1.md'));
+    if (stubReview !== null) fs.writeFileSync(review, stubReview);
+    run([
+      `PHASE_DIR="${dir}"; PADDED_PHASE=01; ITERATION=1; REVIEW_PATH="${review}"; FIXER=false`,
+      ...span(WORKFLOW_REL, 'REREVIEW_FAILED=false', 'REREVIEW_FAILED=false'),
+      'while :; do',
+      ...span(WORKFLOW_REL, 'NEW_STATUS=$(', 'echo "Issues remain'),
+      '  FIXER=true; break',
+      'done',
+      'printf \'{"fixer":%s,"newStatus":"%s","failed":%s}\' "$FIXER" "${NEW_STATUS-}" "$REREVIEW_FAILED" > "$STATE_FILE"',
+    ]);
+    return { dir, ...JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), review: fs.readFileSync(review, 'utf8') };
+  }
+
+  test('a re-review that writes nothing stops the loop before the fixer', { skip: BASH_SKIP }, (t) => {
+    const r = runLoop(t, null);
+    assert.strictEqual(r.fixer, false, 'the fixer must not run on a stale verdict');
+    assert.strictEqual(r.failed, true);
+    assert.strictEqual(r.review, OLD_REVIEW, 'the old review stays in place');
+  });
+
+  test('a re-review that writes a review without a status stops the loop before the fixer',
+    { skip: BASH_SKIP }, (t) => {
+    const r = runLoop(t, '---\n---\nnew\n');
+    assert.strictEqual(r.fixer, false);
+    assert.strictEqual(r.failed, true);
+  });
+
+  test('a missing backup copy stops the loop before the fixer', { skip: BASH_SKIP }, (t) => {
+    const r = runLoop(t, null, false, true);
+    assert.deepStrictEqual([r.fixer, r.failed], [false, true]);
+  });
+
+  test('a re-review that writes status clean converges', { skip: BASH_SKIP }, (t) => {
+    const r = runLoop(t, '---\nstatus: clean\n---\n');
+    assert.strictEqual(r.fixer, false, 'no fixer after convergence');
+    assert.deepStrictEqual([r.newStatus, r.failed], ['clean', false]);
+  });
+
+  test('a re-review with new open findings goes on to the fixer', { skip: BASH_SKIP }, (t) => {
+    const r = runLoop(t, '---\nstatus: issues_found\n---\nnew\n');
+    assert.deepStrictEqual([r.fixer, r.failed], [true, false]);
+  });
+
+  // present_results runs in a later step, and the host runs each of its fences in a fresh shell: a fence sees
+  // only the files the loop left behind. Returns whether the all-fixed
+  // fence went on to claim a resolution.
+  function presented(dir) {
+    const fix = path.join(dir, '01-REVIEW-FIX.md');
+    fs.writeFileSync(fix, '---\nstatus: all_fixed\n---\n');
+    const consulted = path.join(dir, 'consulted');
+    const env = isolatedEnv({
+      home: dir,
+      override: {
+        FIX_REPORT_PATH: fix, REVIEW_PATH: path.join(dir, '01-REVIEW.md'), CONSULTED: consulted,
+        FIX_STATUS: 'all_fixed', FINDINGS_IN_SCOPE: '1',
+      },
+    });
+    for (const fence of stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results')) {
+      const script = `gsd_run() { [ "$2" != review.open-findings ] || : > "$CONSULTED"; }\n${fence}`;
+      requireExited(runHook('-c', [script], { interpreter: 'bash', env }), 'present_results');
+    }
+    return fs.existsSync(consulted);
+  }
+
+  test('present_results reports the fixes unverified after a failed re-review', { skip: BASH_SKIP }, (t) => {
+    const loop = runLoop(t, null);
+    assert.strictEqual(presented(loop.dir), false, 'no success claim over an unverified re-review');
+    assert.strictEqual(fs.existsSync(path.join(loop.dir, '01-REVIEW.unverified')), false, 'the marker is spent');
+  });
+
+  test('a missing fix report still removes the unverified marker', { skip: BASH_SKIP }, (t) => {
+    const { dir } = runLoop(t, null);
+    const env = isolatedEnv({
+      home: dir,
+      override: { FIX_REPORT_PATH: path.join(dir, 'absent.md'), REVIEW_PATH: path.join(dir, '01-REVIEW.md') },
+    });
+    const fence = stepFences(fs.readFileSync(WORKFLOW_PATH, 'utf8'), 'present_results')[0];
+    requireExited(runHook('-c', [fence], { interpreter: 'bash', env }), 'present_results');
+    assert.strictEqual(fs.existsSync(path.join(dir, '01-REVIEW.unverified')), false);
+  });
+
+  // One fence of `step`, run in a fresh shell; gsd_run records each commit's arguments in `commits`.
+  function commitsOf(dir, src, step, marker, override) {
+    const commits = path.join(dir, 'commits');
+    const fence = stepFences(fs.readFileSync(src, 'utf8'), step).find((f) => f.includes(marker));
+    const env = isolatedEnv({ home: dir, override: { COMMIT_DOCS: 'true', ...override, COMMITS: commits } });
+    const script = `gsd_run() { [ "$2" != commit ] || printf '%s\\n' "$@" >> "$COMMITS"; }\n${fence}`;
+    const r = runHook('-c', [script], { interpreter: 'bash', env });
+    requireExited(r, step);
+    return { exitCode: r.exitCode, committed: fs.existsSync(commits) ? splitLines(fs.readFileSync(commits, 'utf8')) : [] };
+  }
+
+  test('commit_fix_report leaves an unverified REVIEW.md out of the commit', { skip: BASH_SKIP }, (t) => {
+    const { dir } = runLoop(t, '---\n---\nnew\n');
+    const review = path.join(dir, '01-REVIEW.md');
+    const fix = path.join(dir, '01-REVIEW-FIX.md');
+    fs.writeFileSync(fix, '---\nstatus: all_fixed\n---\n');
+    const r = commitsOf(dir, WORKFLOW_PATH, 'commit_fix_report', 'COMMIT_FILES=()', {
+      AUTO_MODE: 'true', REVIEW_PATH: review, FIX_REPORT_PATH: fix, HAS_STATUS: 'valid', PADDED_PHASE: '01',
+    });
+    assert.deepStrictEqual([r.committed.includes(fix), r.committed.includes(review)], [true, false]);
+  });
+
+  test('cleanup keeps the backups when an unverified review still says clean', { skip: BASH_SKIP }, (t) => {
+    const dir = createTempDir('gsd-6916-');
+    t.after(() => cleanup(dir));
+    const review = path.join(dir, '01-REVIEW.md');
+    const backup = path.join(dir, '01-REVIEW.iter1.md');
+    fs.writeFileSync(review, '---\nstatus: clean\n---\n');
+    fs.writeFileSync(backup, 'x');
+    fs.writeFileSync(path.join(dir, '01-REVIEW.unverified'), '');
+    commitsOf(dir, WORKFLOW_PATH, 'cleanup_iteration_backups', 'FINAL_STATUS=', {
+      AUTO_MODE: 'true', COMMIT_DOCS: 'false', REVIEW_PATH: review,
+      FIX_REPORT_PATH: path.join(dir, '01-REVIEW-FIX.md'), PADDED_PHASE: '01',
+    });
+    assert.strictEqual(fs.existsSync(backup), true);
+  });
+
+  for (const [name, current, stale] of [
+    ['a repeat review the reviewer did not replace is not committed', 'two', true],
+    ['a repeat review the reviewer replaced is committed', 'new', false],
+  ]) {
+    test(name, { skip: BASH_SKIP }, (t) => {
+      const dir = createTempDir('gsd-6916-');
+      t.after(() => cleanup(dir));
+      const body = (n) => `---\nstatus: issues_found\n---\n${n}\n`;
+      for (const [k, n] of [[9, 'one'], [10, 'two']]) fs.writeFileSync(path.join(dir, `01-REVIEW.pass-${k}.md`), body(n));
+      fs.writeFileSync(path.join(dir, '01-REVIEW.md'), body(current));
+      const src = path.join(path.dirname(WORKFLOW_PATH), 'code-review.md');
+      const r = commitsOf(dir, src, 'commit_review', 'HAS_STATUS=', { PHASE_DIR: dir, PADDED_PHASE: '01' });
+      assert.deepStrictEqual([r.exitCode, r.committed.includes(path.join(dir, '01-REVIEW.md'))], [stale ? 1 : 0, !stale]);
+    });
+  }
+
+  test('a marker left by an interrupted run does not taint a converged loop', { skip: BASH_SKIP }, (t) => {
+    assert.strictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n', true).dir), true);
+  });
+
+  test('present_results keeps the fix status after a converged loop', { skip: BASH_SKIP }, (t) => {
+    assert.strictEqual(presented(runLoop(t, '---\nstatus: clean\n---\n').dir), true);
+  });
 });

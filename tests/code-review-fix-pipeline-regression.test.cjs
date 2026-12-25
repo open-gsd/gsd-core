@@ -222,7 +222,7 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
     assert.ok(calls >= 2, 'helper must gate the loop entry and each iteration: found ' + calls);
     assert.ok(region.includes('while [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -lt $MAX_ITERATIONS ]; do'),
       'the loop must not start once nothing is in scope');
-    assert.ok(region.includes('if [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -ge $MAX_ITERATIONS ]; then'),
-      'the degradation warning must not fire on a zero-scope stop');
+    assert.ok(region.includes('if [ "$NO_SCOPE_LEFT" = false ] && [ "$REREVIEW_FAILED" = false ] &&\n    [ $ITERATION -ge $MAX_ITERATIONS ]; then'),
+      'the degradation warning must not fire on a zero-scope or an unverified stop');
   });
 });
