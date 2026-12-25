@@ -316,7 +316,7 @@ function checkW029(snapshot: PlanningSnapshot): Diagnostic[] {
 
 const RULES: Rule[] = [
   { code: 'W003', severity: SEVERITY.WARNING, description: 'config.json not found', repairable: true, check: checkW003 },
-  { code: 'E005', severity: SEVERITY.ERROR, description: 'config.json parse error', repairable: false, check: checkE005 },
+  { code: 'E005', severity: SEVERITY.ERROR, description: 'config.json parse error, or not a JSON object', repairable: false, check: checkE005 },
   { code: 'W004', severity: SEVERITY.WARNING, description: 'config.json invalid field value', repairable: false, check: checkW004 },
   {
     code: 'W008',
