@@ -725,6 +725,28 @@ describe('migrate-config — a config.json it cannot use (#7517)', () => {
     assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), { granularity: 'coarse', my_own_key: 1 });
   });
 
+  for (const [label, text] of [
+    ['with a legacy key', '{"depth":"quick","note":"\xff"}\n'],
+    ['with no legacy key', '{"note":"\xff"}\n'],
+  ]) {
+    test(`a config.json that is not valid UTF-8, ${label}, is refused and left unchanged`, (t) => {
+      const tmpDir = createTempProject('gsd-7517-migrate-');
+      t.after(() => cleanup(tmpDir));
+      const configPath = path.join(tmpDir, '.planning', 'config.json');
+      // latin1 keeps \xff as one byte, which is not valid UTF-8.
+      const bytes = Buffer.from(text, 'latin1');
+      fs.writeFileSync(configPath, bytes);
+
+      const result = runMigrateConfig(tmpDir, ['--json-errors']);
+
+      assert.notEqual(result.status, 0, result.stdout);
+      const failure = JSON.parse(result.stderr.trim().split('\n').at(-1));
+      assert.equal(failure.reason, 'config_parse_failed');
+      assert.ok(failure.message.endsWith(`${path.join('.planning', 'config.json')}: the file is not valid UTF-8`), failure.message);
+      assert.deepEqual(fs.readFileSync(configPath), bytes);
+    });
+  }
+
   test('a missing config.json is still reported as nothing to migrate', (t) => {
     const tmpDir = createTempProject('gsd-7517-migrate-');
     t.after(() => cleanup(tmpDir));

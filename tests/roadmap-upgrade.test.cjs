@@ -1356,20 +1356,30 @@ describe('roadmap upgrade with a config.json it cannot use (#7517)', () => {
     ['a JSON string', '"GSD"\n'],
     ['JSON null', 'null\n'],
     ['a JSON number', '7\n'],
+    // latin1 keeps \xff as one byte, which is not valid UTF-8: the stamp would write it back as U+FFFD.
+    ['not valid UTF-8', Buffer.from('{"project_code":"GSD","note":"\xff"}\n', 'latin1')],
   ];
   const VALID = '{"project_code":"GSD","model_profile":"quality","my_own_key":{"a":[1,2]}}\n';
   const CANNOT_UPDATE = /config\.json cannot be updated: .*config\.json/;
+  const FOLDER = Symbol('a folder');
+  // #5759: not read at all, so the refusal names the code instead of the text.
+  const UNUSABLE_FILES = [
+    ['a folder', FOLDER, /config\.json cannot be updated: it is not a regular file within the size limit \(EISDIR\)/],
+    ['over the size limit', `{"note":"${'x'.repeat(1024 * 1024)}"}\n`, /config\.json cannot be updated: it is not a regular file within the size limit \(EFBIG\)/],
+  ];
+  const CONVERTED_HEADING = { 'milestone-prefixed': '### Phase 1-01: Alpha', bracket: '### [GSD.01] 01: Alpha' };
 
-  /** A committed project with one legacy phase. `config` null means no config.json. */
-  function project(t, config) {
+  /** A committed project with one phase under `heading`. `config` null means no config.json. */
+  function project(t, config, heading = '### Phase 1: Alpha') {
     const dir = createTempDir('gsd-7517-');
     t.after(() => cleanup(dir));
     const planning = path.join(dir, '.planning');
     fs.mkdirSync(path.join(planning, 'phases', '01-alpha'), { recursive: true });
-    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n## v1.0: First\n\n### Phase 1: Alpha\n');
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), `# Roadmap\n\n## v1.0: First\n\n${heading}\n`);
     fs.writeFileSync(path.join(planning, 'STATE.md'), '---\nmilestone: v1.0\n---\n# State\n');
     fs.writeFileSync(path.join(planning, 'phases', '01-alpha', '01-01-PLAN.md'), '# Plan\n');
-    if (config !== null) fs.writeFileSync(path.join(planning, 'config.json'), config);
+    if (config === FOLDER) fs.mkdirSync(path.join(planning, 'config.json'));
+    else if (config !== null) fs.writeFileSync(path.join(planning, 'config.json'), config);
     makeGitignoredPlanningRepo(dir);
     return { dir, planning, configPath: path.join(planning, 'config.json') };
   }
@@ -1412,6 +1422,32 @@ describe('roadmap upgrade with a config.json it cannot use (#7517)', () => {
 
           assert.equal(result.success, false, result.output);
           assert.match(result.error, CANNOT_UPDATE);
+          assert.deepEqual(tree(planning), before);
+        });
+      }
+    }
+
+    for (const [label, config, refusal] of UNUSABLE_FILES) {
+      for (const [mode, args] of [['--apply', ['--apply']], ['a dry run', []]]) {
+        test(`${convention}: ${mode} refuses a config.json that is ${label}`, (t) => {
+          const { dir, planning } = project(t, config);
+          const before = tree(planning);
+
+          const result = upgrade(dir, convention, ...args);
+
+          assert.equal(result.success, false, result.output);
+          assert.match(result.error, refusal);
+          assert.deepEqual(tree(planning), before);
+        });
+
+        test(`${convention}: ${mode} on a converted project still refuses a config.json that is ${label}`, (t) => {
+          const { dir, planning } = project(t, config, CONVERTED_HEADING[convention]);
+          const before = tree(planning);
+
+          const result = upgrade(dir, convention, ...args);
+
+          assert.equal(result.success, false, result.output);
+          assert.match(result.error, refusal);
           assert.deepEqual(tree(planning), before);
         });
       }
@@ -1514,4 +1550,70 @@ describe('roadmap upgrade with a config.json it cannot use (#7517)', () => {
     assert.equal(fs.readFileSync(configPath, 'utf8'), '{');
     assert.deepEqual(tree(planning).filter(([file]) => file !== 'config.json'), before.filter(([file]) => file !== 'config.json'));
   });
+
+  test('config.json is read and written while the planning lock is held, which config-set takes', (t) => {
+    const { dir, planning, configPath } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    const lockPath = path.join(planning, '.lock');
+    const seen = [];
+    const realOpen = fs.openSync;
+    const realWrite = fs.writeFileSync;
+    mock.method(fs, 'openSync', function (file, ...rest) {
+      if (String(file) === configPath) seen.push(['read', fs.existsSync(lockPath)]);
+      return realOpen.call(this, file, ...rest);
+    });
+    mock.method(fs, 'writeFileSync', function (file, ...rest) {
+      if (String(file) === configPath) seen.push(['write', fs.existsSync(lockPath)]);
+      return realWrite.call(this, file, ...rest);
+    });
+
+    applyMigration(stubProjectContext(dir), plan, { dryRun: false });
+    mock.restoreAll();
+
+    assert.deepEqual(seen.slice(seen.findIndex(([kind]) => kind === 'write') - 1), [['read', true], ['write', true]]);
+    assert.equal(fs.existsSync(lockPath), false);
+  });
+
+  test('a planning lock that cannot be taken rolls the migration back before config.json is written', (t) => {
+    const { dir, planning } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    const before = tree(planning);
+    const lockPath = path.join(planning, '.lock');
+    const realWrite = fs.writeFileSync;
+    mock.method(fs, 'writeFileSync', function (file, ...rest) {
+      if (String(file) === lockPath) throw Object.assign(new Error('ENOSPC: no space left on device, open'), { code: 'ENOSPC' });
+      return realWrite.call(this, file, ...rest);
+    });
+
+    assert.throws(
+      () => applyMigration(stubProjectContext(dir), plan, { dryRun: false }),
+      /^Error: Migration failed and rolled back: ENOSPC/,
+    );
+    mock.restoreAll();
+    assert.deepEqual(tree(planning), before);
+  });
+
+  for (const name of ['ROADMAP.md', 'config.json']) {
+    test(`a ${name} that cannot be read for its snapshot is not written, and the rollback leaves it in place`, (t) => {
+      const { dir, planning } = project(t, VALID);
+      const plan = computeMigrationPlan(stubProjectContext(dir));
+      const before = tree(planning);
+      const target = path.join(planning, name);
+      const realRead = fs.readFileSync;
+      // The snapshot is the one read of the file that asks for its bytes (no encoding).
+      mock.method(fs, 'readFileSync', function (file, ...rest) {
+        if (String(file) === target && rest[0] === undefined) {
+          throw Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' });
+        }
+        return realRead.call(this, file, ...rest);
+      });
+
+      assert.throws(
+        () => applyMigration(stubProjectContext(dir), plan, { dryRun: false }),
+        (err) => err.message === `Migration failed and rolled back: ${name} could not be read (EACCES), so it is not rewritten`,
+      );
+      mock.restoreAll();
+      assert.deepEqual(tree(planning), before);
+    });
+  }
 });

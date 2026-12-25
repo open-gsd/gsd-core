@@ -174,6 +174,55 @@ describe('E005 — config.json invalid JSON', () => {
     const snapshot = buildPlanningSnapshot(resolveProjectContext(cwd));
     assert.deepEqual(ruleFor('E005').check(snapshot), []);
   });
+
+  // #7517: valid JSON that is not an object passed, or `null` was reported as a parse error.
+  for (const text of ['["a"]', '"str"', '7', 'null']) {
+    test(`fires with the reason when config.json holds ${text}`, (t) => {
+      const cwd = createTempDir('gsd-7517-e005-');
+      t.after(() => cleanup(cwd));
+      writeRawConfig(cwd, text);
+
+      const diagnostics = ruleFor('E005').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
+
+      assert.deepEqual(diagnostics, [
+        {
+          code: 'E005',
+          severity: SEVERITY.ERROR,
+          message: 'config.json: the file does not hold a JSON object',
+          remedy: { action: REMEDY_ACTION.RESET_CONFIG, risk: REMEDY_RISK.DESTRUCTIVE, args: {} },
+        },
+      ]);
+    });
+  }
+
+  for (const action of ['ADD_NYQUIST_KEY', 'ADD_AI_INTEGRATION_PHASE_KEY']) {
+    for (const [label, bytes, why] of [
+      ['an array', Buffer.from('["a"]'), 'the file does not hold a JSON object'],
+      ['a string', Buffer.from('"str"'), 'the file does not hold a JSON object'],
+      ['a number', Buffer.from('7'), 'the file does not hold a JSON object'],
+      ['null', Buffer.from('null'), 'the file does not hold a JSON object'],
+      // latin1 keeps \xff as one byte, which is not valid UTF-8.
+      ['not valid UTF-8', Buffer.from('{"note":"\xff"}', 'latin1'), 'the file is not valid UTF-8'],
+    ]) {
+      test(`${action} leaves a config.json that is ${label} unchanged and says why`, (t) => {
+        const cwd = createTempDir('gsd-7517-addkey-');
+        t.after(() => cleanup(cwd));
+        writeRawConfig(cwd, bytes);
+
+        const result = applyRepairs(
+          resolveProjectContext(cwd),
+          [{ code: 'W008', remedy: { action: REMEDY_ACTION[action], risk: REMEDY_RISK.NONE, args: {} } }],
+          true,
+          false,
+        );
+
+        assert.equal(result.details.length, 1, JSON.stringify(result));
+        assert.equal(result.details[0].success, false, JSON.stringify(result));
+        assert.equal(result.details[0].error, why);
+        assert.deepEqual(fs.readFileSync(path.join(planningDirOf(cwd), 'config.json')), bytes);
+      });
+    }
+  }
 });
 
 // ─── W004 — invalid model_profile ───────────────────────────────────────────

@@ -43,6 +43,8 @@ const {
   buildAntigravityAllowRules,
   configureAntigravityPermissions,
   configureAntigravityMcpConfig,
+  configureOpencodePermissions,
+  configureKiloPermissions,
 } = require('../bin/install.js');
 const { PROTOCOL_VERSION } = require('../gsd-core/bin/lib/mcp-server.cjs');
 const { PACKAGE_NAME } = require('../gsd-core/bin/lib/package-identity.cjs');
@@ -212,6 +214,30 @@ test('configureAntigravityMcpConfig preserves a pre-existing unrelated mcpServer
   assert.deepEqual(config.mcpServers['my-own-server'], { command: 'my-tool', args: ['--flag'] });
   assert.ok(config.mcpServers.gsd);
 });
+
+// #7517: a file holding valid JSON that is not an object was overwritten, or reported as configured while the
+// entry never reached the file. Each writer now leaves it as found, as it does a syntax error.
+const NOT_OBJECTS = ['["a"]\n', '"str"\n', '7\n', 'null\n'];
+for (const [name, configure, fileName, texts] of [
+  ['configureAntigravityMcpConfig', configureAntigravityMcpConfig, 'mcp_config.json', NOT_OBJECTS],
+  // settings.json: `null` reads as empty settings (readSettings), so it is not refused.
+  ['configureAntigravityPermissions', configureAntigravityPermissions, 'settings.json', NOT_OBJECTS.slice(0, -1)],
+  ['configureOpencodePermissions', configureOpencodePermissions, 'opencode.json', NOT_OBJECTS],
+  ['configureKiloPermissions', configureKiloPermissions, 'kilo.json', NOT_OBJECTS],
+]) {
+  for (const text of texts) {
+    test(`${name} leaves a ${fileName} holding ${text.trim()} as it is`, (t) => {
+      const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'gsd-7517-writer-'));
+      t.after(() => cleanup(root));
+      const configPath = path.join(root, fileName);
+      fs.writeFileSync(configPath, text);
+
+      configure(true, root);
+
+      assert.equal(fs.readFileSync(configPath, 'utf8'), text);
+    });
+  }
+}
 
 // AC-style proof: the companion mcp_config.json points at (bin/gsd-mcp-server.js)
 // is actually reachable, not just documented. Mirrors tests/gsd-mcp-server-bin.test.cjs

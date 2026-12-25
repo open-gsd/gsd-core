@@ -7,7 +7,7 @@
  * Requirements: TEST-13
  */
 
-const { test, describe, before, after, beforeEach, afterEach } = require('node:test');
+const { test, describe, before, after, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -6296,5 +6296,56 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
 
     assert.equal(result.success, true, result.error);
     assert.deepEqual(readConfig(dir), { my_own_key: 1, workflow: { research: false } });
+  });
+
+  // latin1 keeps \xff as one byte, which is not valid UTF-8: a write would put U+FFFD in its place.
+  const NOT_UTF8 = Buffer.from('{"model_profile":"quality","note":"\xff"}\n', 'latin1');
+
+  for (const [name, args] of WRITERS) {
+    test(`${name} refuses a config.json that is not valid UTF-8`, (t) => {
+      const { dir, configPath } = project(t, NOT_UTF8);
+
+      const result = runGsdTools(['--json-errors', ...args], dir, homeSandboxEnv(dir));
+
+      assert.equal(result.success, false, result.output);
+      const failure = JSON.parse(result.error);
+      assert.equal(failure.reason, ERROR_REASON.CONFIG_PARSE_FAILED);
+      assert.equal(failure.message, 'Failed to read config.json: the file is not valid UTF-8');
+      assert.deepEqual(fs.readFileSync(configPath), NOT_UTF8);
+    });
+  }
+
+  test('capability set --gate refuses a config.json that is not valid UTF-8', async (t) => {
+    const { dir, configPath } = project(t, NOT_UTF8);
+    const runtimeDir = createTempDir('gsd-7517-runtime-');
+    t.after(() => cleanup(runtimeDir));
+
+    const result = await runGsdToolsAsync(
+      ['capability', 'set', 'code-review', '--gate', 'workflow.code_review=false', '--config-dir', runtimeDir],
+      dir,
+      homeSandboxEnv(dir),
+    );
+
+    assert.equal(result.success, false, result.output);
+    assert.match(result.error, /config\.json is malformed: the file is not valid UTF-8/);
+    assert.deepEqual(fs.readFileSync(configPath), NOT_UTF8);
+  });
+
+  test('a config.json that cannot be read is named by its path and error code', (t) => {
+    const { dir } = project(t, '{}\n');
+    const realOpen = fs.openSync;
+    const openMock = mock.method(fs, 'openSync', function (file, ...rest) {
+      if (String(file).endsWith(path.join('.planning', 'config.json'))) {
+        throw Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' });
+      }
+      return realOpen.call(this, file, ...rest);
+    });
+    t.after(() => openMock.mock.restore());
+
+    const result = runGsdTools(['--json-errors', 'config-set', 'workflow.research', 'false'], dir, homeSandboxEnv(dir));
+    openMock.mock.restore();
+
+    assert.equal(result.success, false, result.output);
+    assert.match(JSON.parse(result.error).message, /^Failed to read config\.json: .*config\.json: the file could not be read \(EACCES\)$/);
   });
 });
