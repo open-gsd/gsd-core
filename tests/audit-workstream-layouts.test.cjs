@@ -1269,6 +1269,34 @@ describe('#7419: path errors escape control characters', () => {
     });
   }
 
+  test('#7419: audit-uat does not read an unreadable phases folder as an empty one', (t) => {
+    if (process.platform === 'win32') {
+      t.skip('Windows does not remove read access by mode');
+      return;
+    }
+    const project = newProject(t, 'gsd-7419-phasesmode-');
+    const phasesDir = path.join(project.tmpDir, '.planning', 'phases');
+    fs.mkdirSync(phasesDir, { recursive: true });
+    fs.chmodSync(phasesDir, 0o000);
+    try {
+      let readable = true;
+      try {
+        fs.readdirSync(phasesDir);
+      } catch {
+        readable = false;
+      }
+      if (readable) {
+        t.skip('this user reads a folder with no permissions');
+        return;
+      }
+      const r = run(project, ['query', 'audit-uat']);
+      assert.ok(!r.success);
+      assert.match(r.error, /EACCES/);
+    } finally {
+      fs.chmodSync(phasesDir, 0o700);
+    }
+  });
+
   test('#7419 control: text without control characters is unchanged', () => {
     assert.throws(() => planning.planningDirFrom('/p', 'a/b', null), { message: 'GSD_WORKSTREAM contains invalid path characters: a/b' });
   });
