@@ -5837,16 +5837,20 @@ describe('state planned-phase command', () => {
     }
   });
 
-  test('#5320: a stray earlier Plan: line is the one written; the section line keeps its own position', () => {
-    writeTbdPlanFixture(['Phase: 19', 'Plan: 2 of 4 in current phase', 'Status: Ready']);
+  test('#5320: planned-phase reads and writes the plan line of ## Current Position, not one outside it', () => {
     const statePath = path.join(tmpDir, '.planning', 'STATE.md');
-    fs.writeFileSync(statePath, fs.readFileSync(statePath, 'utf8').replace('# Project State\n', '# Project State\n\nPlan: 1 of 4\n'));
-    const r = runGsdTools([...PLAN_CMD, '6'], tmpDir);
-    assert.ok(r.success, r.error);
-    const after = fs.readFileSync(statePath, 'utf8');
-    // first-match line written; the section line is not overwritten from the stray one
-    assert.strictEqual(fieldAt('Plan', after), '1 of 6', `STATE.md was:\n${after}`);
-    assert.strictEqual(fieldAt('Plan', after.slice(after.indexOf('## Current Position'))), '2 of 4 in current phase', `STATE.md was:\n${after}`);
+    for (const [from, to] of [
+      ['# Project State\n', '# Project State\n\nPlan: 1 of 4\n'],
+      ['gsd_state_version: 1.0\n', 'gsd_state_version: 1.0\nPlan: 1 of 4\n'],
+    ]) {
+      writeTbdPlanFixture(['Phase: 19', 'Plan: 2 of 4 in current phase', 'Status: Ready']);
+      fs.writeFileSync(statePath, fs.readFileSync(statePath, 'utf8').replace(from, to));
+      const r = runGsdTools([...PLAN_CMD, '6'], tmpDir);
+      assert.ok(r.success, r.error);
+      const after = fs.readFileSync(statePath, 'utf8');
+      assert.strictEqual(fieldAt('Plan', after.slice(after.indexOf('## Current Position'))), '2 of 6 in current phase', `STATE.md was:\n${after}`);
+      assert.match(after, /^Plan: 1 of 4$/m, 'the line outside the section stays as written');
+    }
   });
 
   test('#5320: replan keeps the recorded plan number and moves only the total', () => {
@@ -20471,7 +20475,8 @@ describe('#3872 / ADR-3473 §8.7: what a command reports it wrote', () => {
       const before = frontmatterLib.extractFrontmatter(fs.readFileSync(statePath, 'utf-8'));
       assert.strictEqual(Number(before.progress.total_plans), 0, 'setup: curated total_plans starts at 0');
 
-      fs.appendFileSync(path.join(cwd, '.planning', 'STATE.md'), 'Plan: 0 TBD in current phase\n'); // #5320: --plans needs a line to land on
+      const planFile = path.join(cwd, '.planning', 'STATE.md'); // #5320: --plans needs a line in Current Position
+      fs.writeFileSync(planFile, fs.readFileSync(planFile, 'utf8').replace('## Current Position\n', '$&Plan: 0 TBD in current phase\n'));
       const result = runGsdTools(['state', 'planned-phase', '--phase', '1', '--name', 'Foo', '--plans', '5'], cwd);
       assert.ok(result.success, `Command failed: ${result.error}`);
       const output = JSON.parse(result.output);
@@ -20502,7 +20507,8 @@ describe('#3872 / ADR-3473 §8.7: what a command reports it wrote', () => {
       const before = fs.readFileSync(statePath, 'utf-8');
       assert.ok(before.includes('Phase: 1\n'), 'setup: Current Position starts with the bare pre-plan Phase line');
 
-      fs.appendFileSync(path.join(cwd, '.planning', 'STATE.md'), 'Plan: 0 TBD in current phase\n'); // #5320: --plans needs a line to land on
+      const planFile = path.join(cwd, '.planning', 'STATE.md'); // #5320: --plans needs a line in Current Position
+      fs.writeFileSync(planFile, fs.readFileSync(planFile, 'utf8').replace('## Current Position\n', '$&Plan: 0 TBD in current phase\n'));
       const result = runGsdTools(['state', 'planned-phase', '--phase', '1', '--name', 'Foo', '--plans', '5'], cwd);
       assert.ok(result.success, `Command failed: ${result.error}`);
       const output = JSON.parse(result.output);
@@ -20640,7 +20646,8 @@ describe('#3872 / ADR-3473 §8.7: what a command reports it wrote', () => {
       //   BEFORE current_phase: 3
       //   CLI output: {"updated":["Status"],"phase":"4","plan_count":2}
       //   AFTER  current_phase: 4
-      fs.appendFileSync(path.join(cwd, '.planning', 'STATE.md'), 'Plan: 0 TBD in current phase\n'); // #5320: --plans needs a line to land on
+      const planFile = path.join(cwd, '.planning', 'STATE.md'); // #5320: --plans needs a line in Current Position
+      fs.writeFileSync(planFile, fs.readFileSync(planFile, 'utf8').replace('## Current Position\n', '$&Plan: 0 TBD in current phase\n'));
       const result = runGsdTools(['state', 'planned-phase', '--phase', '4', '--name', 'Bar', '--plans', '2'], cwd);
       assert.ok(result.success, `Command failed: ${result.error}`);
       const output = JSON.parse(result.output);

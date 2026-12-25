@@ -2180,8 +2180,8 @@ function readPlanValue(raw: string | null | undefined): PlanPosition | null {
 }
 
 /**
- * The three plan lines of a document, read once from the whole document (frontmatter included)
- * exactly as `advancePlanCore` reads them (#5320). `transitionCore` has already masked fenced code
+ * The three plan lines, read once from the text given: `advancePlanCore` passes the whole document,
+ * `plannedPhaseCore` the `## Current Position` section it writes (#5320). `transitionCore` has already masked fenced code
  * (`FENCE_MASKED_TRANSITIONS`), so a fenced `Plan:` line never reaches this reader from those consumers;
  * `readRecordedPlanTotal` and `readPlanPosition` read their input unmasked. `ambiguous`: `Current Plan` and `Plan` both
  * read and record different plan numbers (differing totals are not a disagreement).
@@ -2316,7 +2316,11 @@ function planLinesForPlanned(content: string, count: number, samePhase: boolean)
     else if (!planPos && !digitLed(lines.currentPlan) && !digitLed(lines.plan)) currentPlan = fresh;
   }
   let plan: string | undefined;
-  if (lines.plan !== null) plan = planPos ? carry(planPos) : !samePhase && startsDigit(lines.plan) ? fresh : legacy || digitLed(lines.plan) || digitLed(lines.currentPlan) ? undefined : fresh;
+  if (lines.plan !== null) {
+    if (planPos) plan = carry(planPos);
+    else if (!samePhase && startsDigit(lines.plan)) plan = fresh;
+    else if (!legacy && !digitLed(lines.plan) && !digitLed(lines.currentPlan)) plan = fresh;
+  }
   // Every line left as written: the count has no slot, so the command fails rather than report success.
   if (plan === undefined && currentPlan === undefined) {
     return { error: {
@@ -3150,12 +3154,6 @@ function plannedPhaseCore(
   const { existingFm, body: initialBody, reassemble } = beginFrontmatterReassembly(content, deps.sourcePath);
   let body = initialBody;
 
-  // A larger count is written as digits or an exponent that the plan readers cannot read back (#5320).
-  if (intent.planCount != null && !Number.isSafeInteger(intent.planCount)) {
-    return { content, updated: [], data: { refused: { reason: ERROR_REASON.USAGE,
-      message: `state planned-phase: --plans must be at most ${Number.MAX_SAFE_INTEGER}.` } } };
-  }
-
   // #6509: another phase is executing, so the planning record must not displace it. The executing phase's Phase /
   // Plan / Status lines, Total Plans in Phase and frontmatter stay as they are; the planned phase is recorded on an
   // `Also planned:` line and the kept phase is reported.
@@ -3229,7 +3227,6 @@ function plannedPhaseCore(
       ? curatedName.trim()
       : null);
   const posSection = sliceCurrentPositionSection(beforePos);
-  const posBefore = posSection ?? '';
   // #5320: `Plan: A of B in current phase` template shape; advance-plan parses
   // `N of M` from either spelling (#3784 hybrid for `Current Plan:`). A replan
   // keeps the recorded leading N and moves only M; anything else starts at 0.
@@ -3237,8 +3234,9 @@ function plannedPhaseCore(
   // The recorded phase comes from `recordedPhaseField`, the owner `resolveCurrentPhaseId` also calls.
   const recordedPhase = recordedPhaseField(existingFm, beforePos, posSection).value;
   const samePhase = phaseIdMod.phaseKeyFromProse(recordedPhase, intent.directoryContext, intent.phaseIdConvention) === phaseIdMod.phaseKeyFromToken(intent.phaseNumber, intent.directoryContext);
-  // #5320: the plan lines advance-plan reads, from the same scope; a refusal writes nothing.
-  const planned: ReturnType<typeof planLinesForPlanned> = intent.planCount == null || totalRecorded ? {} : planLinesForPlanned(content, intent.planCount, samePhase);
+  // #5320: read and write the plan lines in `## Current Position` (the whole body without one); a refusal writes nothing.
+  const planScope = posSection ?? beforePos;
+  const planned: ReturnType<typeof planLinesForPlanned> = intent.planCount == null || totalRecorded ? {} : planLinesForPlanned(planScope, intent.planCount, samePhase);
   if (planned.error) return { content, updated: [], data: { refused: planned.error } };
   body = mutateCurrentPositionForAdvance(
     body,
@@ -3246,28 +3244,21 @@ function plannedPhaseCore(
       phase: `${intent.phaseNumber}${labelName ? ` (${labelName})` : ''} — READY TO EXECUTE`,
       status: plannedStatus,
       lastActivity: `${today} — Phase ${intent.phaseNumber} planning complete`,
+      plan: planned.plan,
+      currentPlan: planned.currentPlan,
     },
     statusDefaults,
     lastActivityDefaults,
   );
+  // The section writer needs a section; a sectionless document holds its plan lines at top level.
+  if (posSection === null) {
+    if (planned.plan !== undefined) body = stateReplaceField(body, 'Plan', planned.plan) ?? body;
+    if (planned.currentPlan !== undefined) body = stateReplaceField(body, 'Current Plan', planned.currentPlan) ?? body;
+  }
   if (body !== beforePos) updated.push('Current Position');
-  // The plan lines are written once, on the first-match line advance-plan reads, wherever it sits.
-  // The reader sees frontmatter lines too, the writer edits the body only: a line only the reader sees has no line to land on.
-  const frontmatterOnly = (name: string): StateTransitionResult => ({ content, updated: [], data: { refused: { reason: ERROR_REASON.STATE_PLANS_NO_LINE,
-    message: `state planned-phase: --plans cannot write \`${name}:\`, which only the frontmatter holds. Move the line into the body and retry.` } } });
-  if (planned.plan !== undefined) {
-    const written = stateReplaceField(body, 'Plan', planned.plan);
-    if (written === null) return frontmatterOnly('Plan');
-    body = written;
-  }
-  if (planned.currentPlan !== undefined) {
-    const written = stateReplaceField(body, 'Current Plan', planned.currentPlan);
-    if (written === null) return frontmatterOnly('Current Plan');
-    body = written;
-  }
-  if (!updated.includes('Current Position') && (sliceCurrentPositionSection(body) ?? '') !== posBefore) updated.push('Current Position');
-  if (stateExtractField(body, 'Plan') !== stateExtractField(beforePos, 'Plan')) updated.push('Plan');
-  if (stateExtractField(body, 'Current Plan') !== stateExtractField(beforePos, 'Current Plan')) updated.push('Current Plan');
+  const planScopeAfter = sliceCurrentPositionSection(body) ?? body;
+  if (stateExtractField(planScopeAfter, 'Plan') !== stateExtractField(planScope, 'Plan')) updated.push('Plan');
+  if (stateExtractField(planScopeAfter, 'Current Plan') !== stateExtractField(planScope, 'Current Plan')) updated.push('Current Plan');
 
   // #4314: `planCount` is one phase's count, so it never goes into the project-wide
   // `progress.total_plans`; the disk scan owns that key.
