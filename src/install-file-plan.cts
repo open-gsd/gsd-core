@@ -927,7 +927,9 @@ function planSettingsSurface(ctx: PlanContext): PlannedFile[] {
     );
   }
   if (plan.finishPermissionWriter === 'antigravity') {
-    files.push(entry('settings.json', 'settings-file-parseable'), entry('mcp_config.json', 'mcp-config-parseable'));
+    // Its permission rules go into the settings file, which is listed already when GSD shares it.
+    if (!plan.writesSharedSettings) files.push(entry('settings.json', 'settings-file-parseable'));
+    files.push(entry('mcp_config.json', 'mcp-config-parseable'));
   }
   return files;
 }
