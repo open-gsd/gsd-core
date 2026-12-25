@@ -34,6 +34,10 @@ export interface VerbSpec extends NamedArgSpec {
   lastWinsFlags?: readonly string[];
   /** Repeatable flags whose handler refuses a second occurrence. For the manifest; the parser ignores it. */
   refusedIfRepeatedFlags?: readonly string[];
+  /** Flags the handler refuses to run without, in words of its own. For the manifest; the parser ignores it. */
+  handlerRequiredFlags?: readonly string[];
+  /** Any `--name` is a field of the caller's own. For the manifest; the parser ignores it. */
+  openFields?: boolean;
 }
 
 export interface GlobalFlags {
@@ -118,6 +122,11 @@ function phaseNumberVerb(sub: string): VerbSpec {
 /** A verb of two tokens that takes no word of its own (#6089). */
 function noWord(more: Partial<VerbSpec>): VerbSpec {
   return { positionals: 2, interleavedPositionals: true, ...more };
+}
+
+/** A verb of one token that takes no word of its own (#6090). */
+function oneWord(more: Partial<VerbSpec>): VerbSpec {
+  return { positionals: 1, interleavedPositionals: true, ...more };
 }
 
 /** A `check` gate: up to two words, for the generic gate dispatch (#6089). */
@@ -902,6 +911,26 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'check.verify-context-drift': gateVerb(),
   'check.verify-failure-directions': gateVerb(),
   'check.verify-schema-drift': gateVerb(),
+
+  // ─── #6090: one-word commands ───────────────────────────────────────────────
+  'docs-init': oneWord({}),
+  'estimate-calibrate': oneWord({}),
+  'estimate-calibration': oneWord({}),
+  // A bare --tokens reads as '' so the handler words it as it always has.
+  'estimate-check': oneWord({ valueFlags: ['tokens'], booleanFlags: ['calibrated'], bareEmptyFlags: ['tokens'] }),
+  'from-gsd2': oneWord({ booleanFlags: ['force', 'dry-run'], valueFlags: ['path'], bareEmptyFlags: ['path'] }),
+  'gap-analysis': oneWord({
+    valueFlags: ['phase-dir', 'phase-req-ids'],
+    bareEmptyFlags: ['phase-dir', 'phase-req-ids'],
+    handlerRequiredFlags: ['phase-dir'],
+  }),
+  // Not interleaved: the text slot takes a word that starts with `--`.
+  'generate-slug': { positionals: 2 },
+  // Every token belongs to the command it runs. `passthroughAfter` is not declared on purpose: it
+  // would move main()'s argv split, and --json-errors and --exit-contract after `--` would reach the child.
+  'run-with-timeout': { positionals: 'rest' },
+  'skill-manifest': oneWord({ valueFlags: ['skills-dir'], booleanFlags: ['write'], bareEmptyFlags: ['skills-dir'] }),
+  'smart-entry': oneWord({ booleanFlags: ['json'] }),
 };
 
 // The verbs that ignored a trailing `--json` before they declared their flags, their output being
@@ -1047,7 +1076,8 @@ export function verbUniverse(): string[] {
   const capabilityRegistry = require('./capability-registry.cjs') as { commandFamilies: Record<string, unknown> };
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const aliases = require('./command-aliases.cjs') as Record<string, unknown>;
-  const universe = new Set<string>(gsdTools.hostCommandNames());
+  // main() runs run-with-timeout itself, before the host table (#6090).
+  const universe = new Set<string>([...gsdTools.hostCommandNames(), 'run-with-timeout']);
   for (const family of Object.keys(capabilityRegistry.commandFamilies)) universe.add(family);
   for (const [name, list] of Object.entries(aliases)) {
     if (!name.endsWith('_COMMAND_ALIASES') || !Array.isArray(list)) continue;

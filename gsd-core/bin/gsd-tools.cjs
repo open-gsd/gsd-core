@@ -1433,6 +1433,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   function routeGenerateSlug({ args, cwd, raw, error }) {
+    parseNamedArgsOrExit(args, specFor('generate-slug'), error);
     // Phase 6 (#3575): dispatch via SDK executeForCjs when available.
           // SDK handler: generateSlug in sdk/src/query/utils.ts.
           const handled = _dispatchNonFamily({
@@ -4382,6 +4383,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   function routeDocsInit({ args, cwd, raw, error, ctx }) {
+    parseNamedArgsOrExit(args, specFor('docs-init'), error);
     // Phase 6 (#3575): dispatch via SDK executeForCjs when available.
           // SDK handler: docsInit in sdk/src/query/docs-init.ts.
           const handled = _dispatchNonFamily({
@@ -5587,7 +5589,10 @@ const HOST_COMMAND_ROUTERS = {
   // Phase-effort estimation (#2630, ADR-2629). A PAIR of verbs, so leaves
   // rather than a family — ADR-2346 promotes to a family only at >=3.
   'estimate-check': ({ args, cwd, raw, ctx }) => estimateCli.cmdEstimateCheck(ctx, args.slice(1), raw),
-  'estimate-calibration': ({ args, cwd, raw, ctx }) => estimateCli.cmdEstimateCalibration(ctx, args.slice(1), raw),
+  'estimate-calibration': ({ args, cwd, raw, ctx }) => {
+    parseNamedArgsOrExit(args, specFor('estimate-calibration'), error);
+    estimateCli.cmdEstimateCalibration(ctx, args.slice(1), raw);
+  },
   // #3418: writes `last_mapped_commit` into every codebase-map document that
   // exists, closing the loop drift.cjs was built for. A LEAF verb rather than a
   // `verify` subcommand on purpose -- the verify family is read-only by
@@ -5603,7 +5608,10 @@ const HOST_COMMAND_ROUTERS = {
       : undefined;
     verify.cmdStampCodebaseMap(ctx, raw, only);
   },
-  'estimate-calibrate': ({ args, cwd, raw, ctx }) => estimateCli.cmdEstimateCalibrate(ctx, args.slice(1), raw),
+  'estimate-calibrate': ({ args, cwd, raw, ctx }) => {
+    parseNamedArgsOrExit(args, specFor('estimate-calibrate'), error);
+    estimateCli.cmdEstimateCalibrate(ctx, args.slice(1), raw);
+  },
   'config-new-project': routeConfigNewProject,
   'config-save-defaults': routeConfigSaveDefaults,
   'config-path': routeConfigPath,
