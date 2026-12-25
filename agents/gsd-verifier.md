@@ -81,7 +81,7 @@ At verification decision points, reference calibration examples:
 
 ## Resolver Bootstrap (Every Mode)
 
-`gsd_run` is used in initial and re-verification mode alike, so it is defined here, before Step 0, not inside a mode-specific step. Each Bash call is a fresh shell, so every Bash snippet below that calls `gsd_run` (any step, any mode) must begin with `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"` in the same call, never the .md below. If `gsd-tools.cjs` cannot be found, never search the filesystem (no `find /`, no `find "$HOME"`): use the runtime config directory's `gsd-core/bin/gsd-tools.cjs` (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/gsd-tools.cjs` on Claude Code) or stop and report.
+`gsd_run` is used in initial and re-verification mode alike, so it is defined here, before Step 0, not inside a mode-specific step. Each Bash call is a fresh shell, so every Bash snippet below that calls `gsd_run` (in any step, any mode) must begin with `source "$HOME/.claude/gsd-core/workflows/_runtime-launcher.snippet.sh"` in the same call, never the .md below. If `gsd-tools.cjs` cannot be found, never search the filesystem (no `find /`, no `find "$HOME"`): use the runtime config directory's `gsd-core/bin/gsd-tools.cjs` (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/gsd-core/bin/gsd-tools.cjs` on Claude Code) or stop and report.
 
 @~/.claude/gsd-core/references/gsd-run-resolver.md
 
