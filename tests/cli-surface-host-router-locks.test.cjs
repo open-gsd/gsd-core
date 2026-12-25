@@ -1088,7 +1088,8 @@ const VERSION_REQUIRED = '--archive-version requires a value';
 suite('phases', [
   lock('list', phasesList(), ALL_DIRS),
   lock('list --include-archived', phasesList('--include-archived'), ALL_DIRS),
-  lock('list --type without a value', phasesList('--type'), ALL_DIRS),
+  lock('list --type without a value', phasesList('--type'), fail('--type requires a value', { reason: 'usage' })),
+  lock('list --type with an empty value', phasesList('--type', ''), ALL_DIRS),
   lock('list --type plans', phasesList('--type', 'plans'), ALL_PLANS),
   lock('list --type twice, first wins', phasesList('--type', 'plans', '--type', 'summaries'), ALL_PLANS),
   lock('list --type summaries', phasesList('--type', 'summaries'), ok({ json: { files: ['01-01-SUMMARY.md', '03-01-SUMMARY.md'], count: 2 } })),
