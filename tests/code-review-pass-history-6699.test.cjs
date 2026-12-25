@@ -643,8 +643,14 @@ describe('#6699 review pass history', () => {
         put('07-REVIEW-DISPOSITION.md', ledger);
         const read = open().findings.map((f) => f.id);
         runLedger();
-        // IN-09 is in the current review, so review-history never lists it; the older findings must all stay.
-        assert.deepEqual(open().findings.map((f) => f.id).sort(), read.sort());
+        // The script's own answer: the ids it generated, in the block that holds IN-09 (a quoted block can stand above it).
+        const block = fs.readFileSync(path.join(phaseDir, '07-REVIEW-DISPOSITION.md'), 'utf8')
+          .split(/^titles: json$/m).find((part) => /^ {2}- id: IN-09$/m.test(part));
+        assert.ok(block, 'the script wrote a block with IN-09');
+        const generated = [...block.split(/^open: /m)[0].matchAll(/^ {2}- id: (\S+)/gm)].map((m) => m[1]);
+        // IN-09 is in the current review, so review-history never lists it.
+        assert.deepEqual(generated.filter((id) => id !== 'IN-09').sort(), [...read].sort());
+        assert.deepEqual(open().findings.map((f) => f.id).sort(), [...read].sort());
       });
     }
 
