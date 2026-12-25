@@ -520,9 +520,10 @@ export function detectSignals(ctx: ProjectContext, now: () => number = Date.now)
   const totalPhasesRaw: string | null =
     fmScalarKey(progressFm, 'total_phases') ??
     stateFieldValue(fm, body, 'total_phases', 'Total Phases').value;
-  const progressRaw: string | null =
-    fmScalarKey(progressFm, 'percent') ??
-    stateFieldValue(fm, body, 'progress', 'Progress').value;
+  // #7455: a progress block without `percent` withholds it, so the body line is not read.
+  const progressRaw: string | null = progressFm
+    ? fmScalarKey(progressFm, 'percent')
+    : stateFieldValue(fm, body, 'progress', 'Progress').value;
 
   // Blockers list: `- <text>` items under a `## Blockers` heading.
   const blockers: string[] = [];
