@@ -9,7 +9,7 @@ const path = require('node:path');
 
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { runNode, requireExited } = require('./helpers/process-seam.cjs');
+const { runNode, runSeamAsync, requireExited } = require('./helpers/process-seam.cjs');
 const { convertPage, headingSlug, planExport } = require('../scripts/export-docs-site.cjs');
 const { unified } = require('unified');
 const remarkParse = require('remark-parse').default;
@@ -148,6 +148,8 @@ function tempRepo(t, docs) {
 
 const run = (args) => requireExited(runNode([SCRIPT, ...args]), 'export-docs-site');
 const exportTo = ({ docs, site }, ...extra) => run(['--docs', docs, '--out', site, ...extra]);
+/** For the whole shipped docs: parsing them can outlast `run`'s bound on a loaded host, so completion decides. */
+const runShipped = async (args) => requireExited(await runSeamAsync(process.execPath, [SCRIPT, ...args]), 'export-docs-site');
 
 /** Every file under `dir` as site-relative POSIX path → text. */
 function snapshot(dir) {
@@ -183,11 +185,11 @@ const routeOf = (docPath) => ({
 }[docPath] ?? `core/${docPath.slice(0, -'.md'.length)}`);
 
 describe('the shipped docs', () => {
-  test('exports the shipped docs as a site', (t) => {
+  test('exports the shipped docs as a site', async (t) => {
     const site = tempDir(t, 'gsd-export-site-');
     writeTree(site, { 'docs.json': '{}\n' });
 
-    const result = exportTo({ docs: DOCS, site });
+    const result = await runShipped(['--docs', DOCS, '--out', site]);
 
     assert.equal(result.exitCode, 0, result.stderr);
     const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
@@ -226,11 +228,11 @@ describe('the shipped docs', () => {
     assert.deepEqual(examples.filter((value) => /\s/.test(value)), []);
   });
 
-  test('the shipped docs are exportable', () => {
-    const result = run(['--check', '--json']);
+  test('the shipped docs are exportable', async () => {
+    const result = await runShipped(['--check', '--json']);
 
+    assert.equal(result.exitCode, 0, `${result.stderr}${result.stdout}`);
     assert.deepEqual(JSON.parse(result.stdout).violations, []);
-    assert.equal(result.exitCode, 0, result.stderr);
   });
 
   test('redirects are sound', () => {
