@@ -3586,11 +3586,13 @@ const SETTINGS_JSON_HOOK_ROWS: readonly SettingsJsonHookRow[] = deepFreeze([
   // Read-before-edit guidance (#1628): advisory-only, does not block.
   { file: 'gsd-read-guard.js', event: 'pre', matcher: 'Write|Edit', timeout: 5,
     command: { opts: 'readGuardCommand' },
-    configuredMessage: 'Configured read-before-edit guard hook', skipLabel: 'read guard hook' },
+    configuredMessage: 'Configured read-before-edit guard hook', skipLabel: 'read guard hook',
+    onPresent: { kind: 'repair-matcher', message: 'Updated read-before-edit guard registration (#7539)' } },
   // Read-time prompt injection scanning (#2201).
   { file: 'gsd-read-injection-scanner.js', event: 'post', matcher: 'Read', timeout: 5,
     command: { opts: 'readInjectionScannerCommand' },
-    configuredMessage: 'Configured read injection scanner hook', skipLabel: 'read injection scanner hook' },
+    configuredMessage: 'Configured read injection scanner hook', skipLabel: 'read injection scanner hook',
+    onPresent: { kind: 'repair-matcher', message: 'Updated read injection scanner registration (#7539)' } },
   // Community hooks — registered on install but opt-in at runtime via .planning/config.json.
   { file: 'gsd-workflow-guard.js', event: 'pre', matcher: `${SHELL_TOOL_MATCHER}|Edit|Write|MultiEdit`, timeout: 'blocking',
     command: { build: 'js' },
