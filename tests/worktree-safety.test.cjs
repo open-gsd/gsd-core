@@ -3773,9 +3773,40 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       assert.match(registration(fx.entries[0]), /^locked the user$/m);
     });
 
+    const lockTimedOut = { timedOut: true, signal: 'SIGTERM' };
+
+    test('a lock call that timed out while the user\'s lock exists leaves that lock alone', (t) => {
+      const { fx, rec, registration } = abandonedThenAbsent(t);
+      gitFixture(['worktree', 'lock', '--reason', 'the user', fx.entries[0].worktree_path], { cwd: fx.plan.repoRoot });
+      const execGit = (args, opts) => {
+        const real = rec.execGit(args, opts);
+        return args[1] === 'lock' ? failedGit(lockTimedOut) : real;
+      };
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+      assert.equal(rec.verbs().includes('worktree unlock'), false);
+      assert.match(registration(fx.entries[0]), /^locked the user$/m);
+      assert.doesNotMatch(result.entries[0].stderr, /be locked|still locked/);
+    });
+
+    test('when the list cannot be read after a lock call that timed out, the lock is left and the message says so', (t) => {
+      const { fx, rec, registration } = abandonedThenAbsent(t);
+      let lockCalled = false;
+      const execGit = (args, opts) => {
+        if (lockCalled && args[1] === 'list') return failedGit({ exitCode: 128 });
+        const real = rec.execGit(args, opts);
+        if (args[1] !== 'lock') return real;
+        lockCalled = true;
+        return failedGit(lockTimedOut);
+      };
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+      assert.equal(rec.verbs().includes('worktree unlock'), false);
+      assert.match(registration(fx.entries[0]), /^locked GSD abandoned/m);
+      assert.match(result.entries[0].stderr, /This worktree may be locked/);
+    });
+
     for (const [label, lockEnd, says] of [
       ['a lock that was taken', null, /This worktree is still locked/],
-      ['a lock call that timed out', { timedOut: true, signal: 'SIGTERM' }, /This worktree may still be locked/],
+      ['a lock call that timed out after it wrote the lock', lockTimedOut, /This worktree is still locked/],
     ]) {
       test(`an unlock that fails after ${label} is said in the abandoned entry's message`, (t) => {
         const { fx, rec } = abandonedThenAbsent(t);

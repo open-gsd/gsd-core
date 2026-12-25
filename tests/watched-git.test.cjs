@@ -272,42 +272,68 @@ describe('#7318 monitorGit: progress and stall', () => {
 
   for (const [label, total] of [['a lower', 9], ['an equal', 10], ['a higher', 11]]) {
     for (const [when, at] of [['one millisecond before', 699], ['at', 700], ['one millisecond after', 701]]) {
-      const stalls = total >= 10 && at >= 700;
-      test(`a new looker's first total: ${label} one ${when} the end of the window ${stalls ? 'stalls' : 'goes on'}`, () => {
+      test(`a new looker's first total, ${label} one ${when} the end of the window, does not end git`, () => {
         const run = lookerReplacedAfterATotalOfTen();
         run.advance(at - 200);
+        run.looker().say({ total });
+        assert.deepEqual(run.git.kills, []);
+      });
+    }
+
+    // Said at 300 ms. The window that started at 100 ms still ends at 700.
+    for (const [when, at, stalls] of [['one millisecond before', 699, false], ['at', 700, true], ['one millisecond after', 701, true]]) {
+      test(`a new looker's first total, ${label} one, does not restart the window: an equal one ${when} its end ${stalls ? 'stalls' : 'goes on'}`, () => {
+        const run = lookerReplacedAfterATotalOfTen();
+        run.advance(WINDOWS.lookMs);
+        run.looker().say({ total });
+        run.advance(at - 300);
         run.looker().say({ total });
         assert.deepEqual(run.git.kills, stalls ? ['SIGKILL'] : []);
       });
     }
 
-    // Said at 300 ms. One less than it, at 400 ms, is below the total to get below and starts the window again.
-    test(`a new looker's first total, ${label} one, is the total to get below`, () => {
-      const run = lookerReplacedAfterATotalOfTen();
-      run.advance(WINDOWS.lookMs);
-      run.looker().say({ total });
-      run.advance(WINDOWS.lookMs);
-      run.looker().say({ total: total - 1 });
-      run.advance(WINDOWS.stallMs - 1);
-      run.looker().say({ total: total - 1 });
-      assert.deepEqual(run.git.kills, []);
-      run.advance(1);
-      run.looker().say({ total: total - 1 });
-      assert.deepEqual(run.git.kills, ['SIGKILL']);
-    });
+    for (const [kind, step, stalls] of [['a lower', -1, false], ['an equal', 0, true], ['a higher', 1, true]]) {
+      test(`after ${label} first total with the window passed, ${kind} second one ${stalls ? 'stalls' : 'goes on'}`, () => {
+        const run = lookerReplacedAfterATotalOfTen();
+        run.advance(500);
+        run.looker().say({ total });
+        run.looker().say({ total: total + step });
+        assert.deepEqual(run.git.kills, stalls ? ['SIGKILL'] : []);
+      });
+    }
   }
 
-  test('lookers that die after every walk end as stalled', () => {
+  // Each looker says one total and dies; the one after the window has passed is at 700 ms.
+  test('lookers that die after every total, each lower than the one before, end as stalled', () => {
     const run = startMonitor();
     run.advance(WINDOWS.lookMs);
-    for (let at = WINDOWS.lookMs; at <= WINDOWS.stallMs; at += WINDOWS.lookMs) {
-      run.looker().say({ total: 10 });
+    let total = 100;
+    for (let at = WINDOWS.lookMs; at <= WINDOWS.stallMs + WINDOWS.lookMs; at += WINDOWS.lookMs) {
+      assert.deepEqual(run.git.kills, [], `at ${at} ms`);
+      run.looker().say({ total: total -= 1 });
       run.looker().exit(1);
       run.advance(WINDOWS.lookMs);
     }
+    // The total at 700 ms was excused; the next looker's first total is not.
     assert.deepEqual(run.git.kills, []);
-    run.looker().say({ total: 10 });
+    run.looker().say({ total: total -= 1 });
     assert.deepEqual(run.git.kills, ['SIGKILL']);
+  });
+
+  test('a lower total from the same looker is progress: the next new looker is excused again', () => {
+    const run = lookerReplacedAfterATotalOfTen();
+    run.advance(500);
+    run.looker().say({ total: 20 });
+    run.looker().say({ total: 19 });
+    run.looker().exit(1);
+    run.advance(WINDOWS.lookMs);
+    // The window that started at 700 ms ends at 1300.
+    run.looker().say({ walking: 1 });
+    run.advance(WINDOWS.stallMs - WINDOWS.lookMs);
+    run.looker().say({ total: 30 });
+    assert.deepEqual(run.git.kills, []);
+    run.looker().say({ total: 29 });
+    assert.deepEqual(run.git.kills, []);
   });
 
   test('a looker that dies is started again after a look interval and does not count as progress', async () => {
