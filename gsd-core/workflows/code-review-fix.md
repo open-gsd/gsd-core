@@ -304,7 +304,7 @@ if [ "$AUTO_MODE" = "true" ]; then
   # #3190: `cleanup_iteration_backups` owns backup removal (keep/remove from the final REVIEW.md status).
 
   # #4100: out-of-scope-only findings never reach `clean`; only REVIEW-FIX.md `findings_in_scope` 0
-  # proves zero scope; a missing report or unusable value keeps the old behaviour.
+  # proves zero scope; an unusable value keeps looping, a missing report stops below.
   # Written out at both places: no shell function survives Agent().
   NO_SCOPE_LEFT=false
   if awk '{sub(/\r$/,"")} NR==1{if(!/^---$/)exit;next} /^---/{c=1;exit} !n&&/^findings_in_scope:[ \t]*[0-9]+[ \t]*$/{n=1;z=/:[ \t]*0+[ \t]*$/} END{exit !(c&&z)}' 2>/dev/null <"${FIX_REPORT_PATH}"; then
@@ -402,9 +402,10 @@ ${REVIEWER_CONTRIBUTIONS}}")
     # #7304: move the report, so a missing one below means this pass wrote none.
     ITER_COPY="${FIX_REPORT_PATH%.md}.iter${ITERATION}.md"
     if [ -d "$ITER_COPY" ] || ! mv -f "${FIX_REPORT_PATH}" "$ITER_COPY"; then
-      echo "Warning: cannot move REVIEW-FIX.md aside. Stopping auto-loop."
+      echo "Error: cannot move REVIEW-FIX.md aside. Stopping."
       rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
-      break
+      gsd_run lane-evidence-clear "$REVIEW_PATH" || true
+      exit 1
     fi
     Agent(subagent_type="gsd-code-fixer", model="{FIXER_MODEL}", prompt="
 <required_reading>
@@ -686,7 +687,7 @@ if [ ! -f "${FIX_REPORT_PATH}" ]; then
       _f="${FIX_REPORT_PATH%.md}.iter${_n}.md"
       if [ -f "$_f" ] && { [ -z "$LAST" ] || [ "$_f" -nt "$LAST" ]; }; then LAST=$_f; fi
     done
-    [ -z "$LAST" ] || printf 'Last pass that reported: %s\n\n' "$LAST"
+    [ -z "$LAST" ] || printf 'Latest saved report (may be from an earlier run): %s\n\n' "$LAST"
   fi
   echo "Retry: /gsd:code-review ${PHASE_ARG} --fix"
   echo ""
