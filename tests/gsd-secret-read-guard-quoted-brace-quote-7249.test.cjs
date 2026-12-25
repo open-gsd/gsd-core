@@ -14,7 +14,7 @@ const {
 describe('gsd-secret-read-guard: a quote nested in a ${…} inside double quotes (#7249)', () => {
   // Oracle (bash 5.2 and dash, with a non-secret file in place of `.env`): in `echo "${x#"'"}"; cat F; : '"'`
   // the nested `"'"` is a quoted `'`, the `"` after `}` ends the outer string, and `cat F` runs as its own
-  // command. The same holds for `%`, `:-` and `/`, and for a `'…'` nested pattern holding a `"`. The plain
+  // command. The same holds for `%`, `:-` and `/` (dash has no `/`), and for a `'…'` nested pattern holding a `"`. The plain
   // reading ended the outer string at the nested `"` and took the `'` for an opening quote that hid `cat`.
   const blocked = [
     ['the issue\'s command: a "\'" nested in a `#` pattern', `echo "\${x#"'"}"; cat .env; : '"'`],
