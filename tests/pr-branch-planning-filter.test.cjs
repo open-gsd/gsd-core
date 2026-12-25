@@ -414,7 +414,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       try {
         const result = await runFilterLoop(dir, { strict: false, transientDirs });
         assert.strictEqual(result.status, 0, `filter loop failed: ${result.stderr}`);
-        const lines =(await git(['diff', '--name-status', 'main..prbranch'], dir))
+        const lines = (await git(['diff', '--name-status', 'main..prbranch'], dir))
           .split('\n').map((s) => s.trim()).filter(Boolean);
         const deletedOld = lines.some((l) => l.startsWith('D') && l.includes('.planning/phases/old.md'));
         assert.strictEqual(deletedOld, false, `old.md must never be deleted; diff lines: ${lines.join(' | ')}`);
@@ -1294,7 +1294,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
         const result = await runPrBranch(linked, 'src', false, { branch: 'bare' });
         assert.deepStrictEqual(result.diff, ['src/b.js']);
         assert.strictEqual(result.gates, '0 0');
-        assert.strictEqual((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim(),'main');
+        assert.strictEqual((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim(), 'main');
       } finally {
         teardown();
       }
@@ -1309,7 +1309,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
             (err) => err.status !== 0 && /PROJECT_ROOT/.test(err.stderr) && /detect_state/.test(err.stderr)
               && /feature branch \(feature\), not the PR branch/.test(err.stderr),
           );
-          assert.strictEqual((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim(),'feature');
+          assert.strictEqual((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim(), 'feature');
           assert.strictEqual((await git(['branch', '--list', 'feature-pr'], dir)).trim(), '');
         } finally {
           teardown();
@@ -1368,7 +1368,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
             }),
             (err) => err.status !== 0 && /PROJECT_ROOT/.test(err.stderr) && message.test(err.stderr),
           );
-          assert.strictEqual((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim(),endsOn);
+          assert.strictEqual((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim(), endsOn);
           assert.strictEqual((await git(['status', '--porcelain'], dir)).trim(), '');
           assert.strictEqual((await git(['branch', '--list', '--format=%(refname:short)', 'feature-pr'], dir)).trim(), left);
         } finally {
@@ -1631,7 +1631,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
           () => runPrBranch(dir, 'pkg', false),
           (err) => err.status !== 0 && /Conflict outside[\s\S]*other\/\.planning\/config\.json/.test(err.stderr),
         );
-        assert.strictEqual((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim(),'feature');
+        assert.strictEqual((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim(), 'feature');
         assert.strictEqual((await git(['branch', '--list', 'feature-pr'], dir)).trim(), '');
       } finally {
         teardown();
@@ -1750,7 +1750,7 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
             ], path.join(dir, project), vars),
             (err) => err.status !== 0 && /Conflict outside[\s\S]*src\/c\.js[\s\S]*Restored feature/.test(err.stderr),
           );
-          assert.strictEqual((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim(),'feature');
+          assert.strictEqual((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim(), 'feature');
           assert.strictEqual((await git(['status', '--porcelain'], dir)).trim(), '');
           assert.strictEqual((await git(['branch', '--list', 'feature-pr'], dir)).trim(), '');
         } finally {
