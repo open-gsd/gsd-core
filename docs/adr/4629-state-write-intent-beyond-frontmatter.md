@@ -367,11 +367,13 @@ Reviews of #7456 added these rules to the same block.
   nothing else is.
 - **Unreadable additions.** An entry that lands inside a code fence that is never closed is refused as
   `required_assertion_missed`: no reader would see it.
-- **Entries are not fields.** The sync reads some frontmatter keys from a body line wherever it stands. When the
-  line that a key is then read from lies in a declared section, the key is outside the scope and the write is
-  refused, unless the key is declared or the section is the session section and the field is one of its own. So
-  an entry text with a `**Status:** Completed` line cannot change the project's status. Removing such a line is
-  allowed.
+- **Entries are not fields.** The sync reads some frontmatter keys, `progress` included, from a body line wherever
+  it stands. When the write added the line that such a key is then read from, and that line stands in a declared
+  section, the key is outside the scope and the write is refused, also when the value is the same as before: the
+  next field write would go to that line. Excepted are a key that is declared, and a session field in the session
+  section. So an entry text with a `**Status:** Completed` line cannot change the project's status. A line that
+  stood in the file before never makes a write out of scope, so an entry that holds one can be removed, and an
+  entry can be added beside it.
 - **Empty pointers.** A pointer line without a value names nothing, whether or not a space follows it, so trimming
   that space is not a pointer move.
 
