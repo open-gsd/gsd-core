@@ -19,6 +19,7 @@ import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
 import { recordedPhaseField, KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent } from './state-document.cjs';
 import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
+import { isStateSectionTarget, type StateSectionTarget } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
@@ -56,6 +57,20 @@ export function formatProgressMachineSegment(percent: number): string {
   return `[${renderProgressBar(clamped, 10)}] ${clamped}%`;
 }
 
+/** The pattern of the line `stateReplaceProgressPercent` redraws in `body`, or null. */
+function progressLinePattern(body: string): RegExp | null {
+  const boldProgressPattern = /^([ \t]*\*\*Progress:\*\*[ \t]*)([^\r\n]*)$/im;
+  const plainProgressPattern = /^(Progress:[ \t]*)([^\r\n]*)/im;
+  if (boldProgressPattern.test(body)) return boldProgressPattern;
+  return plainProgressPattern.test(body) ? plainProgressPattern : null;
+}
+
+/** An offset on the line `stateReplaceProgressPercent` redraws in `body`, or null. */
+export function stateProgressLineAt(body: string): number | null {
+  const pattern = progressLinePattern(body);
+  return pattern ? pattern.exec(body)?.index ?? null : null;
+}
+
 // Consumers (a future STATE.md writer that bypasses all three reintroduces the
 // #4213 divergence class): `cmdStateUpdateProgress` and `syncCore`'s progress
 // intent (both in this module) plus the post-sync body reconciliation in
@@ -87,13 +102,7 @@ export function stateReplaceProgressPercent(content: string, percent: number): s
   // same-line confinement hazard). `$` is explicit-and-inert (`[^\r\n]*`
   // never crosses line terminators) and documents that the match ends at
   // end-of-line.
-  const boldProgressPattern = /^([ \t]*\*\*Progress:\*\*[ \t]*)([^\r\n]*)$/im;
-  const plainProgressPattern = /^(Progress:[ \t]*)([^\r\n]*)/im;
-  const pattern = boldProgressPattern.test(body)
-    ? boldProgressPattern
-    : plainProgressPattern.test(body)
-      ? plainProgressPattern
-      : null;
+  const pattern = progressLinePattern(body);
   if (!pattern) return null;
   // #7455: the whole number goes, sign, range and decimals included (`70-80%`, `80.[bar] 81%`).
   const progress = formatProgressMachineSegment(percent);
@@ -577,9 +586,8 @@ export function rebuildStateTransaction(init: StateTransactionInit): StateTransa
 // touch (narrow | broad). It EXTENDS StateTransaction so an intent IS-A
 // transaction everywhere the write seam already expects one. C1 ships the TYPE +
 // constructor only — §8.1's caller-side rule ("no residual caller supplies an
-// anonymous transform") is statused *Required — Phase 2*, so nothing constructs
-// this in production yet; C2 (the verifying executor) and C3+ (caller migration)
-// consume it.
+// anonymous transform") is statused *Required — Phase 2*. The executor is C2's; the
+// six section commands of state.cts construct an intent in production (#7458).
 
 export type StateAssertionRequirement = 'required' | 'best-effort';
 export type StateMutationScope = 'narrow' | 'broad';
@@ -608,6 +616,13 @@ export type StateFieldAssertion = {
   readonly value?: string;
   /** ADR-4629 §8.6: the lines this write adds to the target must carry the subject's label. */
   readonly labelled?: boolean;
+  /**
+   * For a `'section'` assertion: where the section is, by the one resolver.
+   * `field` stays the name used in reports. Absent = the heading named `field`.
+   */
+  readonly section?: StateSectionTarget;
+  /** `'none'`: the change is worked out under the lock and the caller claims no earlier value. */
+  readonly prior?: 'none';
 };
 
 /** ADR-4629 §8.6: whom a write is about. A milestone `ref` of null is a project with no versioned milestone. */
@@ -644,6 +659,11 @@ export type StateWriteIntentInit = {
   /** Required for an `open` intent, refused for a `rebuild` one. The caller supplies it. */
   readonly subject?: StateWriteSubject;
   readonly pointerMove?: StatePointerMove;
+  /**
+   * `'expected'`: a frontmatter key or body unit that ends up as the same sync
+   * leaves it on the unchanged file is the sync's change, not the caller's.
+   */
+  readonly syncRefresh?: 'expected';
 };
 
 function stateWriteIntentError(code: string, message: string): Error & { code: string } {
@@ -703,6 +723,7 @@ export type StateWriteIntent = StateTransaction & {
   /** Present on every `open` intent. */
   readonly subject?: StateWriteSubject;
   readonly pointerMove?: StatePointerMove;
+  readonly syncRefresh?: 'expected';
 };
 
 /**
@@ -757,6 +778,24 @@ export function createStateWriteIntent(
       err.code = 'STATE_WRITE_INTENT_TARGET_INVALID';
       throw err;
     }
+    if (a.section !== undefined && (a.target !== 'section' || !isStateSectionTarget(a.section))) {
+      throw stateWriteIntentError(
+        'STATE_WRITE_INTENT_SECTION_INVALID',
+        `assertion ${JSON.stringify(a.field)} has an invalid section target ${JSON.stringify(a.section)}`,
+      );
+    }
+    if (a.prior !== undefined && a.prior !== 'none') {
+      throw stateWriteIntentError(
+        'STATE_WRITE_INTENT_PRIOR_INVALID',
+        `assertion ${JSON.stringify(a.field)} has unknown prior ${JSON.stringify(a.prior)}; expected 'none'`,
+      );
+    }
+  }
+  if (init.syncRefresh !== undefined && init.syncRefresh !== 'expected') {
+    throw stateWriteIntentError(
+      'STATE_WRITE_INTENT_SYNC_REFRESH_INVALID',
+      `unknown syncRefresh ${JSON.stringify(init.syncRefresh)}; expected 'expected'`,
+    );
   }
   // C2 (ADR-4629 §8.2): `target` / `value` are copied only when the caller set
   // them, so a C1-shaped assertion stays exactly `{ field, requirement }`.
@@ -767,12 +806,15 @@ export function createStateWriteIntent(
       ...(a.target !== undefined ? { target: a.target } : {}),
       ...(a.value !== undefined ? { value: a.value } : {}),
       ...(a.labelled !== undefined ? { labelled: a.labelled } : {}),
+      ...(a.section !== undefined ? { section: Object.freeze({ ...a.section }) } : {}),
+      ...(a.prior !== undefined ? { prior: a.prior } : {}),
     })),
   );
   return Object.freeze({
     ...transaction,
     assertions,
     scope: init.scope ?? 'narrow',
+    ...(init.syncRefresh !== undefined ? { syncRefresh: init.syncRefresh } : {}),
     ...stateWriteSubjectParts(transaction.kind, init),
   });
 }
@@ -3993,7 +4035,7 @@ function updateCore(
 type PrunedSection = { section: string; count: number; lines: string[] };
 
 // Stop predicate for prune section slicing: a level-2 OR level-3 heading ends
-// the section (mirrors state.cts STOP_H2_H3 — Decisions / Recently Completed /
+// the section (Decisions / Recently Completed /
 // Blockers / Performance Metrics live at H2 or H3).
 const STOP_H2_H3 = (lv: number): boolean => lv === 2 || lv === 3;
 
