@@ -14,7 +14,7 @@ const path = require('node:path');
 
 const { tokenize, bareCommandName, shellDashCPayloads, SHELL_INVOKER_RE } = require('./shipped-command-scan.cjs');
 const { scanFencedBlocks } = require('../../gsd-core/bin/lib/markdown-sectionizer.cjs');
-const { REFUSED } = require('./shipped-shell-table.cjs');
+const { REFUSED, ALIASES, EXTERNAL } = require('./shipped-shell-table.cjs');
 
 const SURFACES = Object.freeze(['gsd-core/workflows', 'gsd-core/references', 'agents', 'commands', 'skills']);
 const SHELL_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh']);
@@ -51,7 +51,7 @@ function dedent(line, width) {
 
 /**
  * Every fenced block of `text`, at any indent, as
- * `{ language, startLine, closed, body, raw }`. The delimiter rules are
+ * `{ language, startLine, closed, body }`. The delimiter rules are
  * scanFencedBlocks'; this only removes the indent it does not tolerate.
  */
 function fencedBlocks(text) {
@@ -72,7 +72,6 @@ function fencedBlocks(text) {
       startLine: at + 1,
       closed,
       body: rest.slice(1, end).join('\n'),
-      raw: lines.slice(at + 1, at + end),
     });
     at += end;
   }
@@ -142,9 +141,9 @@ const WRAPPERS = Object.freeze({
   xargs: ['-a', '-d', '-E', '-I', '-L', '-n', '-P', '-s'],
 });
 
-// Index in `words` of the command that `words[0]` runs, or -1.
-function wrappedIndex(words) {
-  const [{ value: name }, ...args] = words;
+// Index in `words` of the command that `words[0]`, known as `name`, runs, or -1.
+function wrappedIndex(words, name) {
+  const args = words.slice(1);
   if ((name === 'gsd_run' || name === 'gsd-tools') && args[0]?.value === 'run-with-timeout') {
     const dashes = words.findIndex((w) => w.value === '--');
     const at = dashes === -1 ? 3 : dashes + 1;
@@ -156,7 +155,8 @@ function wrappedIndex(words) {
     const { value } = words[i];
     if (name === 'command' && /^-[a-zA-Z]*[vV]/.test(value)) return -1;
     if (valued.includes(value)) i += 1;
-    else if (!value.startsWith('-') && !(name === 'env' && ASSIGNMENT_RE.test(value))) return i;
+    // `env A=1 cmd`, and `time A=1 cmd` as the shell reads it.
+    else if (!value.startsWith('-') && !((name === 'env' || name === 'time') && ASSIGNMENT_RE.test(value))) return i;
   }
   return -1;
 }
@@ -171,20 +171,39 @@ function simpleCommand(tokens, at) {
   return { words, end };
 }
 
-// The refused command a literal path names (`/usr/bin/find`), or null.
-function refusedByPath(head) {
+// The command a literal path names (`/usr/bin/find` is `find`), or null.
+function namedByPath(head) {
   if (head.subs || /[$`{<*]/.test(head.value)) return null;
-  const base = head.value.slice(head.value.lastIndexOf('/') + 1);
-  return Object.hasOwn(REFUSED, base) ? base : null;
+  return head.value.slice(head.value.lastIndexOf('/') + 1);
 }
 
-// Records the refused calls of a script the reader only partly trusts: a text
-// that may not be shell reports nothing when it does not parse.
-function readRefused(reading, source, lineAt, { strict = false, deep = true } = {}) {
+// A call that can be a finding even where the table is not applied in full: a
+// refused command, or one that has refused flags.
+function isJudged(name) {
+  if (Object.hasOwn(REFUSED, name)) return true;
+  const row = Object.hasOwn(ALIASES, name) ? ALIASES[name] : name;
+  return Object.hasOwn(EXTERNAL, row) && Boolean(EXTERNAL[row].bannedFlags);
+}
+
+// Records the judged calls of a script the reader only partly trusts, and
+// returns its problems: with `strict`, a text that does not parse records none.
+function readJudged(reading, source, lineAt, { strict = false, deep = true } = {}) {
   const inner = { calls: [], definitions: new Set(), problems: [], source: '', lineAt: null };
   readScript(inner, source, lineAt, deep);
-  if (strict && inner.problems.length) return;
-  reading.calls.push(...inner.calls.filter((call) => Object.hasOwn(REFUSED, call.name)));
+  if (!strict || !inner.problems.length) reading.calls.push(...inner.calls.filter((call) => isJudged(call.name)));
+  return inner.problems;
+}
+
+// Whether a shell given `args` reads its script from stdin: options only (`-o
+// pipefail` takes a value), or `-s`, after which the operands are parameters.
+function readsStdin(args) {
+  for (let i = 0; i < args.length; i += 1) {
+    const { value } = args[i];
+    if (/^-[a-zA-Z]*s[a-zA-Z]*$/.test(value)) return true;
+    if (/^[-+][a-zA-Z]*[oO]$/.test(value)) i += 1;
+    else if (!/^[-+]/.test(value)) return false;
+  }
+  return true;
 }
 
 // Records `words` as a call, then whatever it wraps or runs as a script.
@@ -193,16 +212,18 @@ function emit(reading, words, heredocs) {
   const push = (name) => reading.calls.push({ name, args: words.slice(1).map((w) => w.value), line: reading.lineAt(head.start) });
   let name;
   if (isDynamic(head)) {
-    const refused = refusedByPath(head);
-    if (refused) push(refused);
-    // A shell named by path still runs its script.
+    const base = namedByPath(head);
+    if (base && isJudged(base)) push(base);
+    // A wrapper or a shell named by path still runs what it is given.
+    const inner = base ? wrappedIndex(words, base) : -1;
+    if (inner !== -1) emit(reading, words.slice(inner), heredocs);
     if (head.subs || !SHELL_INVOKER_RE.test(head.value)) return;
     readPayloads(reading, words);
     name = head.value;
   } else {
     name = bareCommandName(head);
     push(name);
-    const inner = wrappedIndex(words);
+    const inner = wrappedIndex(words, name);
     if (inner !== -1) emit(reading, words.slice(inner), heredocs);
     if (SHELL_INVOKER_RE.test(name)) readPayloads(reading, words);
   }
@@ -211,15 +232,14 @@ function emit(reading, words, heredocs) {
     // Substitutions inside the words are read with the words.
     if (args.length && !args.some((w) => w.subs)) {
       const line = reading.lineAt(args[0].start);
-      readRefused(reading, args.map((w) => w.value).join(' '), () => line);
+      readJudged(reading, args.map((w) => w.value).join(' '), () => line);
     }
   }
-  // A shell given only options reads its script from the heredoc.
-  if (SHELL_INVOKER_RE.test(name) && words.slice(1).every((w) => w.value.startsWith('-'))) {
+  if (SHELL_INVOKER_RE.test(name) && readsStdin(words.slice(1))) {
     for (const { body, at, quoted } of heredocs) {
       const first = reading.lineAt(at);
       // Substitutions of an unquoted body are read with the outer script.
-      readRefused(reading, body, (offset) => first + body.slice(0, offset).split('\n').length - 1, { deep: quoted });
+      readJudged(reading, body, (offset) => first + body.slice(0, offset).split('\n').length - 1, { deep: quoted });
     }
   }
 }
@@ -343,10 +363,20 @@ function readFence(fence) {
 
 const commandCalls = (fence) => readFence(fence).calls;
 
-/** The refused commands a fence with no language would run, if it is shell. */
+/** The judged calls a fence with no language would make, if it is shell. */
 function refusedCallsOfUntagged(fence) {
   const reading = { calls: [] };
-  readRefused(reading, fence.body, lineMap(fence), { strict: true });
+  const lineAt = lineMap(fence);
+  const problems = readJudged(reading, fence.body, lineAt, { strict: true });
+  // One unbalanced quote (`echo don't`) hides every line: read them one by one.
+  if (problems.some((problem) => problem.reason === 'unparsed_shell')) {
+    let start = 0;
+    for (const line of fence.body.split('\n')) {
+      const at = start;
+      readJudged(reading, line, () => lineAt(at), { strict: true });
+      start += line.length + 1;
+    }
+  }
   return reading.calls;
 }
 

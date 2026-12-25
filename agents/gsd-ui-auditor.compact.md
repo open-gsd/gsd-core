@@ -324,7 +324,7 @@ Run `<screenshot_approach>`; record its outcome line.
 ```bash
 # Find all frontend files modified in this phase
 set -- 'src/*.[jt]sx' 'src/*.css' 'src/*.scss'
-git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- "$@" 2>/dev/null
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- "$@" 2>/dev/null
 ```
 
 Build list of files to audit.

@@ -73,8 +73,8 @@ State A: Parse from existing VALIDATION.md Test Infrastructure table.
 State B: Filesystem scan:
 
 ```bash
-git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)**/pytest.ini' ':(glob)**/jest.config.*' ':(glob)**/vitest.config.*' ':(glob)**/pyproject.toml' 2>/dev/null | head -10
-git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' ':(glob)**/test_*' ':(exclude,glob)**/node_modules/**' 2>/dev/null | head -40
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)**/pytest.ini' ':(glob)**/jest.config.*' ':(glob)**/vitest.config.*' ':(glob)**/pyproject.toml' 2>/dev/null | head -10
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' ':(glob)**/test_*' ':(exclude,glob)**/node_modules/**' 2>/dev/null | head -40
 ```
 
 ### 2d. Cross-Reference

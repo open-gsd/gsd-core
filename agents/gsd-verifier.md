@@ -468,8 +468,8 @@ SUMMARY.md probe pass claims are not evidence. If a phase declares or implies pr
 **Probe discovery:**
 
 ```bash
-# Project probes
-git -c core.quotePath=false grep --no-index -l -e '' -- ':(glob)scripts/**/tests/probe-*.sh' ':(exclude,glob)**/node_modules/**' 2>/dev/null | sort
+# Probes
+git -c core.quotePath=false grep --no-color --no-index -l -e '' -- ':(glob)scripts/**/tests/probe-*.sh' ':(exclude,glob)**/node_modules/**' 2>/dev/null | sort
 
 # Declared probes
 grep -R -n -E 'probe-[^[:space:]]+\.sh|scripts/.*/tests/probe-.*\.sh' "$PHASE_DIR"/*-PLAN.md "$PHASE_DIR"/*-SUMMARY.md 2>/dev/null

@@ -167,7 +167,7 @@ Check that API routes have consumers.
 
 ```bash
 # Next.js App Router
-git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)src/app/api/**/route.ts' 2>/dev/null | while read route; do
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)src/app/api/**/route.ts' 2>/dev/null | while read route; do
   # Extract route path from file path
   # not `path`: zsh ties that name to PATH
   api_path=$(echo "$route" | sed 's|src/app/api||' | sed 's|/route.ts||')
@@ -175,7 +175,7 @@ git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(gl
 done
 
 # Next.js Pages Router
-git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)src/pages/api/**/*.ts' 2>/dev/null | while read route; do
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)src/pages/api/**/*.ts' 2>/dev/null | while read route; do
   api_path=$(echo "$route" | sed 's|src/pages/api||' | sed 's|\.ts||')
   echo "/api$api_path"
 done
@@ -264,7 +264,7 @@ verify_auth_flow() {
   fi
 
   # Step 3: API route exists
-  local api_route=$(git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- 'src/*api/auth*.ts' 2>/dev/null | head -1)
+  local api_route=$(git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- 'src/*api/auth*.ts' 2>/dev/null | head -1)
   [ -n "$api_route" ] && echo "✓ API route: $api_route" || echo "✗ API route: MISSING"
 
   # Step 4: Redirect after success
@@ -286,7 +286,7 @@ verify_data_flow() {
   echo "=== Data Flow: $component → $api_route ==="
 
   # Step 1: Component exists
-  local comp_file=$(git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ":(glob)src/**/*${component}*.tsx" 2>/dev/null | head -1)
+  local comp_file=$(git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ":(glob)src/**/*${component}*.tsx" 2>/dev/null | head -1)
   [ -n "$comp_file" ] && echo "✓ Component: $comp_file" || echo "✗ Component: MISSING"
 
   if [ -n "$comp_file" ]; then
@@ -304,7 +304,7 @@ verify_data_flow() {
   fi
 
   # Step 5: API route exists and returns data
-  local route_file=$(git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- "src*${api_route}*.ts" 2>/dev/null | head -1)
+  local route_file=$(git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- "src/*${api_route#/}*.ts" 2>/dev/null | head -1)
   [ -n "$route_file" ] && echo "✓ API route: $route_file" || echo "✗ API route: MISSING"
 
   if [ -n "$route_file" ]; then
@@ -323,7 +323,7 @@ verify_form_flow() {
 
   echo "=== Form Flow: $form_component → $api_route ==="
 
-  local form_file=$(git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ":(glob)src/**/*${form_component}*.tsx" 2>/dev/null | head -1)
+  local form_file=$(git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ":(glob)src/**/*${form_component}*.tsx" 2>/dev/null | head -1)
 
   if [ -n "$form_file" ]; then
     # Step 1: Has form element

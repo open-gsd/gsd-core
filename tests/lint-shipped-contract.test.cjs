@@ -261,9 +261,9 @@ describe('#7473 wiring (row 12)', () => {
 });
 
 describe('#7473 parity with the older lints (row 13)', () => {
-  const rows = (text) => {
+  const rows = (text, language = 'bash') => {
     const rule = lint().RULES.find((r) => r.id === 'R7');
-    const file = { file: 'agents/a.md', text: `\`\`\`bash\n${text}\n\`\`\`\n` };
+    const file = { file: 'agents/a.md', text: `\`\`\`${language}\n${text}\n\`\`\`\n` };
     // The specimens quote commands this table has no row for; parity is about
     // the two things the older lints refuse.
     return rule
@@ -293,6 +293,23 @@ describe('#7473 parity with the older lints (row 13)', () => {
     "fgrep -P 'x'",
     'if [ -n "$x" ]; then grep -oP \'x\' ; fi',
     'for f in *.md; do grep -oP \'x\' "$f"; done',
+    "bash <<'E'\ngrep -oP 'x'\nE",
+    "bash -o pipefail <<'E'\ntimeout 5 x\nE",
+    "bash -euo pipefail <<'E'\ngrep -P 'x'\nE",
+    "bash -s -- a <<'E'\ntimeout 5 x\nE",
+    '/usr/bin/env timeout 5 x',
+    '/usr/bin/grep -P x',
+  ];
+  // The same things in a fence with no language.
+  const BAD_UNTAGGED = [
+    "grep -oP 'x'",
+    "echo don't\ntimeout 30 bash x",
+    "echo don't\ngrep -oP 'x'",
+  ];
+  const GOOD_UNTAGGED = [
+    "grep -o 'x'",
+    "echo don't\ngrep -o 'x'",
+    "echo don't\necho 'timeout 5'",
   ];
   const GOOD = [
     'gsd_run run-with-timeout 300 -- bash -c "$BUILD_CMD"',
@@ -308,6 +325,8 @@ describe('#7473 parity with the older lints (row 13)', () => {
     "grep -E 'x'",
     "some-cmd --path /foo | grep -o 'x'",
     "foo -P | grep -o 'x'",
+    "bash script.sh <<'E'\ntimeout 5 x\nE",
+    "bash -c 'echo ok' <<'E'\ntimeout 5 x\nE",
   ];
 
   for (const specimen of BAD) {
@@ -315,5 +334,11 @@ describe('#7473 parity with the older lints (row 13)', () => {
   }
   for (const specimen of GOOD) {
     test(`good there, good here: ${specimen}`, () => assert.deepEqual(rows(specimen), []));
+  }
+  for (const specimen of BAD_UNTAGGED) {
+    test(`bad there, bad in an untagged fence: ${specimen}`, () => assert.equal(rows(specimen, '').length, 1));
+  }
+  for (const specimen of GOOD_UNTAGGED) {
+    test(`good there, good in an untagged fence: ${specimen}`, () => assert.deepEqual(rows(specimen, ''), []));
   }
 });

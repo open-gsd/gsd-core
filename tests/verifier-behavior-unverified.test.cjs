@@ -190,7 +190,7 @@ describe('bug #3321: gsd-verifier runs probes instead of trusting SUMMARY claims
     assert.equal(contract.title, 'Step 7c: Probe Execution');
     assert.equal(
       contract.conventionalDiscoveryCommand,
-      "git -c core.quotePath=false grep --no-index -l -e '' -- ':(glob)scripts/**/tests/probe-*.sh' ':(exclude,glob)**/node_modules/**' 2>/dev/null | sort",
+      "git -c core.quotePath=false grep --no-color --no-index -l -e '' -- ':(glob)scripts/**/tests/probe-*.sh' ':(exclude,glob)**/node_modules/**' 2>/dev/null | sort",
     );
     assert.equal(
       contract.declaredDiscoveryCommand,

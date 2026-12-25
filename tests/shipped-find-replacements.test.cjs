@@ -109,7 +109,7 @@ const ROWS = [
     old: 'find src -name "*.css" -o -name "*.scss" 2>/dev/null | head -10',
   },
   {
-    id: 'probes', files: ['agents/gsd-verifier.md'], from: '# Project probes', to: '| sort',
+    id: 'probes', files: ['agents/gsd-verifier.md'], from: '# Probes', to: '| sort',
     old: "find scripts -path '*/tests/probe-*.sh' -type f 2>/dev/null | sort",
   },
   phaseRow('smart-discuss-context', ['gsd-core/references/autonomous-smart-discuss.md'], `find ${PHASES} -name "*-CONTEXT.md" 2>/dev/null`, { fence: '-CONTEXT.md' }),
@@ -257,13 +257,13 @@ const PRELUDE = [
 ].join('\n');
 
 /** Runs `bodies` (id to shell text), each in its own subshell, and returns id to its sorted output lines. */
-function runAll(shell, cwd, bodies, refuseFind) {
+function runAll(shell, cwd, bodies, refuseFind, env = {}) {
   const script = [
     refuseFind ? 'find() { echo "find is refused in this shell" >&2; return 126; }' : '',
     ...bodies.map(([id, body]) => `printf '\\n@@%s\\n' '${id}'\n(\n${PRELUDE}\n${body}\n) </dev/null`),
   ].join('\n');
   const args = shell === 'zsh' ? ['-f', '-c', script] : ['-c', script];
-  const result = runShell(shell, args, { cwd, env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(cwd) } });
+  const result = runShell(shell, args, { cwd, env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(cwd), ...env } });
   requireExited(result, shell);
   const out = new Map();
   let id;
@@ -350,8 +350,54 @@ describe('#7473: shipped snippets list, without find, what their find call liste
           const { out } = runAll(shell, dir, [['route', `api_route='${route}'\n${body}\necho "$route_file"`]], true);
           assert.deepEqual(out.get('route'), [file]);
         }
+        const other = repoTree(t, ['src-old/api/users.ts']);
+        const { out } = runAll(shell, other, [['route', `api_route='${route}'\n${body}\necho "$route_file"`]], true);
+        assert.deepEqual(out.get('route'), [], 'a sibling of src/ is not searched');
       });
     }
+
+    /** A repository with a nested one, a tracked file deleted from disk and a tracked link. */
+    function listingTree(t) {
+      const dir = repoTree(t, ['src/a.tsx', 'src/gone.tsx', 'src/nested/b.tsx']);
+      requireExited(runGit(['init', '-q'], { cwd: path.join(dir, 'src', 'nested') }), 'git init (nested)');
+      fs.symlinkSync(path.join(dir, 'src', 'a.tsx'), path.join(dir, 'src', 'link.tsx'));
+      requireExited(runGit(['add', '--', 'src/a.tsx', 'src/gone.tsx', 'src/link.tsx'], { cwd: dir }), 'git add');
+      fs.unlinkSync(path.join(dir, 'src', 'gone.tsx'));
+      return dir;
+    }
+    const auditList = () => shipped(ROWS.find((row) => row.id === 'audit-files'), 'agents/gsd-ui-auditor.md');
+    const LISTED = ['src/a.tsx', 'src/nested/b.tsx'];
+
+    test(`${shell}: a listing enters a nested repository and names no deleted file and no link`, (t) => {
+      const { out, stderr } = runAll(shell, listingTree(t), [['list', auditList()]], true);
+      assert.deepEqual(out.get('list'), LISTED, stderr);
+    });
+
+    test(`${shell}: a listing carries no colour codes under color.ui=always`, (t) => {
+      const dir = listingTree(t);
+      const config = path.join(dir, 'gitconfig');
+      fs.writeFileSync(config, '[color]\n\tui = always\n');
+      const { out, stderr } = runAll(shell, dir, [['list', auditList()]], true, { GIT_CONFIG_GLOBAL: config });
+      assert.deepEqual(out.get('list'), LISTED, stderr);
+    });
+
+    // Windows has no file name with a double quote in it.
+    test(`${shell}: a Python file git quotes in its output is compiled by its own name`, { skip: process.platform === 'win32' }, (t) => {
+      const dir = repoTree(t, ['a.py', 'q"x.py']);
+      const gate = snippet('gsd-core/workflows/execute-phase/steps/post-merge-gate.md', { from: 'python -m py_compile', to: 'python -m py_compile' });
+      const { out, stderr } = runAll(shell, dir, [['gate', `${gate}\neval "printf '%s\\n' \${BUILD_CMD#python -m py_compile }"`]], true);
+      assert.deepEqual(out.get('gate'), ['a.py', 'q"x.py'], stderr);
+    });
+
+    test(`${shell}: the ingest path check runs nothing that is written in a path`, (t) => {
+      const dir = repoTree(t, ['a.md']);
+      const body = snippet('gsd-core/workflows/ingest-docs.md', { from: "SCAN_PATH='{SCAN_PATH}'" })
+        .replaceAll('{SCAN_PATH}', () => '$(touch scanned)')
+        .replaceAll('{MANIFEST_PATH}', () => '`touch manifested`');
+      const { out } = runAll(shell, dir, [['check', body]], true);
+      assert.deepEqual(out.get('check'), ['MANIFEST_NOT_FOUND', 'PATH_NOT_FOUND']);
+      assert.ok(!fs.existsSync(path.join(dir, 'scanned')) && !fs.existsSync(path.join(dir, 'manifested')));
+    });
 
     test(`${shell}: a root file named like an option reaches the compile and count commands as a path`, (t) => {
       const dir = repoTree(t, ['-x.py', 'a.py']);
@@ -371,7 +417,7 @@ describe('#7473: shipped snippets list, without find, what their find call liste
     test(`${shell}: an ignored probe is listed`, (t) => {
       const dir = repoTree(t, ['scripts/local/tests/probe-x.sh', 'scripts/node_modules/dep/tests/probe-y.sh']);
       fs.writeFileSync(path.join(dir, '.gitignore'), 'scripts/local/\n');
-      const body = snippet('agents/gsd-verifier.md', { from: '# Project probes', to: '| sort' });
+      const body = snippet('agents/gsd-verifier.md', { from: '# Probes', to: '| sort' });
       assert.deepEqual(runAll(shell, dir, [['probes', body]], true).out.get('probes'), ['scripts/local/tests/probe-x.sh']);
     });
 

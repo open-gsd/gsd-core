@@ -454,6 +454,7 @@ const commentPortion = (line) => {
 //
 // The predicate is that lint's shape, tightened (#7473): `#` with a number from
 // 1 up, or an http(s) URL with a host. `#0` and a bare `http://` track nothing.
+// lint-unreachable-guard-drift imports it for its own marker.
 const ISSUE_REF_RE = /#0*[1-9]\d*|https?:\/\/[^\s/?#]+/;
 //
 // The reason is EXTRACTED, not pattern-matched in one shot, so that a marker

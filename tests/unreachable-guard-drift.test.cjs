@@ -360,11 +360,8 @@ describe('Escape marker — # gsd-scan-ignore:', () => {
     assert.ok(!ISSUE_REF_RE.test('no issue here'));
   });
 
-  // Tightened predicate (deliberate divergence from
-  // tests/commit-files-pathspec.test.cjs's own looser ISSUE_REF_RE — see this
-  // module's ISSUE_REF_RE comment): `#0` and a bare scheme-only URL both
-  // satisfied the copied form's FORMAT-only check without naming anything
-  // real. Regex-level checks first (mirrors the existing convention just
+  // The predicate is the one scripts/lib/shipped-command-scan.cjs exports:
+  // `#0` and a bare scheme-only URL name nothing. Regex-level checks first (mirrors the existing convention just
   // above), then the same two shapes driven through the CLI so the outcome
   // is pinned on the structured REASON.* code, never on rendered text.
   test('ISSUE_REF_RE rejects #0 (not a positive integer) and a bare http:// with no host', () => {

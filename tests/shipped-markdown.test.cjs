@@ -52,7 +52,7 @@ describe('#7473 shell fences (rows 1-4)', () => {
     assert.equal(finding.file, FILE);
     assert.equal(finding.line, 2);
     assert.ok(finding.detail.startsWith('find'), finding.detail);
-    assert.ok(finding.detail.includes('grep --no-index --exclude-standard'), finding.detail);
+    assert.ok(finding.detail.includes('grep --no-color --no-index --exclude-standard'), finding.detail);
     assert.ok(finding.detail.includes('glob loop'), finding.detail);
   });
 
@@ -195,6 +195,8 @@ describe('#7473 what is not shell or not scanned (rows 13-15, 23)', () => {
     ['a fence with no language', fenced('find . -name x', ''), 2],
     ['a timed group', fenced('time { find .; }'), 2],
     ['time with an option', fenced('time -p find .'), 2],
+    ['time with an assignment', fenced('time A=1 find .'), 2],
+    ['time with an option and an assignment', fenced('time -p A=1 find .'), 2],
   ];
   for (const [label, text, line] of refused) {
     test(`a refused command is found once in ${label}`, () => {

@@ -1497,7 +1497,7 @@ printed as `file:line: rule reason: detail`.
   zsh: `shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true`, then
   `for f in dir/*.md; do [ -e "$f" ] || continue; …; done`.
 - For files anywhere in the user's project, use
-  `git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- '<pathspec>' 2>/dev/null`.
+  `git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- '<pathspec>' 2>/dev/null`.
   It works inside and outside a repository, enters nested repositories, and lists neither deleted
   files nor symlinks. Its two limits: it lists no empty file, and with `--exclude-standard` it leaves
   out a tracked file that matches an ignore rule. It exits 1 when nothing matches. When the step
@@ -1505,10 +1505,12 @@ printed as `file:line: rule reason: detail`.
   Names have no `./` prefix; add one (`sed 's|^|./|'`) where they become arguments.
 - For a test on a file's age, read the time with `node`.
 
-A refused command is also reported when it is named by a literal path (`/usr/bin/find`), in a literal
-`eval` string, in a heredoc fed to a shell, and in a fence with no language that reads as shell. The
-reader does not follow a command name built at run time, and it does not read a script piped into a
-shell (`echo '…' | sh`).
+A refused command or flag is also reported when the command is named by a literal path
+(`/usr/bin/find`), in a literal `eval` string, in a heredoc fed to a shell, and in a
+fence with no language that reads as shell. An untagged fence which does not parse as shell is skipped
+without a finding, except that one with an unbalanced quote (`echo don't`) is read line by line, and
+each line that parses is checked. The reader does not follow a command name built at run time, and it
+does not read a script piped into a shell (`echo '…' | sh`).
 
 **To add a command to the table**, add a row to `EXTERNAL` in `scripts/lib/shipped-shell-table.cjs`
 in the same PR as the first shipped call of it; a test fails on an unused row. Add it only if it is

@@ -49,7 +49,7 @@ const NO_TIMEOUT = 'stock macOS has no GNU timeout (#2351); use gsd_run run-with
 
 const REFUSED = Object.freeze({
   find: 'agent shells refuse it (#4805); use a guarded glob loop for a known shallow directory, '
-    + "or git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- <pathspec> for the project",
+    + "or git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- <pathspec> for the project",
   timeout: NO_TIMEOUT,
   gtimeout: NO_TIMEOUT,
 });

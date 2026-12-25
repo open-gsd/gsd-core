@@ -285,6 +285,8 @@ First read and execute `gsd-core/workflows/code-review/steps/reviewer-rules.md`:
 
 The loop is not one shell command: it exits 70 at each `DISPATCH` line. Make that `Agent()` call
 (under the fence), then run the lines after it, keeping the `if`, `while` and `break` conditions.
+Each run is a new shell: include `_gsd_fix_scope_empty()` and set the current `ITERATION`,
+`MAX_ITERATIONS`, `NO_SCOPE_LEFT` and `REVIEW_FILES_ARRAY` first.
 
 ORCHESTRATOR RULE — CODEX RUNTIME: after either `Agent()` call, stop working on this task until the
 subagent returns its result: read no more files, edit no code, run no related tests.
@@ -292,7 +294,6 @@ subagent returns its result: read no more files, edit no code, run no related te
 ```bash
 if [ "$AUTO_MODE" = "true" ]; then
   # Iteration semantics: the initial fix pass (step 5) is iteration 1.
-  # This loop runs iterations 2..MAX_ITERATIONS (re-review + re-fix cycles).
   # Total fix passes = MAX_ITERATIONS. Loop uses -lt (not -le) intentionally.
   ITERATION=1
   MAX_ITERATIONS=3
@@ -339,7 +340,6 @@ if [ "$AUTO_MODE" = "true" ]; then
       cp "${FIX_REPORT_PATH}" "${FIX_REPORT_PATH%.md}.iter${ITERATION}.md" 2>/dev/null || true
     fi
     
-    # If original review had explicit file list, pass it safely to re-review agent
     FILES_CONFIG=""
     if [ ${#REVIEW_FILES_ARRAY[@]} -gt 0 ]; then
       FILES_CONFIG="files:"
@@ -353,7 +353,6 @@ if [ "$AUTO_MODE" = "true" ]; then
     ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw) || ID_SEED=""
     echo "id_seed: ${ID_SEED}"
     # Spawn gsd-code-reviewer agent to re-review (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)
-    # (This overwrites REVIEW_PATH with latest review state)
     # #5019: re-surface the lane evidence code-review.md persisted; absent => prompt unchanged.
     LANE_EVIDENCE=$(gsd_run lane-evidence-read "$REVIEW_PATH" || true)
     # The prompt below starts with exactly what this prints (nothing: no evidence).

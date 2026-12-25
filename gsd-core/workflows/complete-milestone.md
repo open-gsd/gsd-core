@@ -189,7 +189,7 @@ Calculate milestone statistics:
 ```bash
 git log --oneline --grep="feat(" | head -20
 git diff --stat FIRST_COMMIT..LAST_COMMIT | tail -1
-git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)**/*.swift' ':(glob)**/*.ts' ':(glob)**/*.py' 2>/dev/null | sed 's|^|./|' | tr '\n' '\0' | xargs -0 wc -l 2>/dev/null || true
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)**/*.swift' ':(glob)**/*.ts' ':(glob)**/*.py' 2>/dev/null | sed 's|^|./|' | tr '\n' '\0' | xargs -0 wc -l 2>/dev/null || true
 git log --format="%ai" FIRST_COMMIT | tail -1
 git log --format="%ai" LAST_COMMIT | head -1
 ```
