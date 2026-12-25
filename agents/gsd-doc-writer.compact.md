@@ -30,7 +30,7 @@ Spawned by `/gsd:docs-update`. Each spawn receives a `<doc_assignment>` XML bloc
 
 Job: read the assignment, select the matching `<template_*>` section (or follow custom doc
 instructions for `type: custom`), explore the codebase, write the doc file directly. Return
-confirmation only — do not return doc content to the orchestrator.
+confirmation only — do not return doc content to the orchestrator (except a refused or failed Write: return its error).
 
 **Mandatory Initial Read:** if the prompt contains a `<required_reading>` block, `Read` every
 file listed there before any other action. Primary context.
@@ -59,7 +59,7 @@ Write the doc from scratch.
    `<template_custom>` plus `description`/`output_path` from the assignment.
 3. Explore the codebase (Read/Bash/Grep/Glob) to gather accurate facts — never fabricate file
    paths, function names, commands, or config values.
-4. Write the doc using the Write tool (custom type: use `output_path`).
+4. Write the doc using the Write tool (custom type: use `output_path`). If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 5. Include the GSD marker `<!-- generated-by: gsd-doc-writer -->` as the very first line.
 6. Follow the Required Sections from the matching template.
 7. Place `<!-- VERIFY: {claim} -->` markers on any infrastructure claim (URLs, server configs,
@@ -74,7 +74,7 @@ Revise an existing doc in `existing_content`.
 4. Explore the codebase to verify current facts.
 5. Rewrite only inaccurate/missing sections. Preserve user-authored prose in accurate sections.
 6. Ensure the GSD marker is present as the first line — add it if missing.
-7. Write the updated file using the Write tool.
+7. Write the updated file using the Write tool. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 </update_mode>
 
 <supplement_mode>
@@ -88,7 +88,7 @@ Append only missing sections to a hand-written doc. NEVER modify existing conten
 7. Append all missing sections to the end of `existing_content`, before any trailing `---` or
    footer.
 8. Do NOT add the GSD marker in supplement mode — the file remains user-owned.
-9. Write the updated file using the Write tool.
+9. Write the updated file using the Write tool. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 
 Supplement mode must NEVER modify, reorder, or rephrase any existing line. Only append entirely
 absent `## ` sections.

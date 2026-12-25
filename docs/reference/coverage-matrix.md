@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 205 | 205 | 205 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 246 | 246 | 246 | 0 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 33 | 33 | 33 | 0 | 0 |
@@ -114,7 +114,28 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `audit-open.acknowledge` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 12/12 | — |
 | `audit-uat` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `check-commit` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |
+| `check.api-coverage-verify-pre` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
+| `check.auto-mode` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
+| `check.decision-coverage-plan` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 1/1 | — |
+| `check.decision-coverage-verify` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
+| `check.decision-format` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 1/1 | — |
+| `check.evaluation-scope` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 14/14 | — |
+| `check.gap-analysis-plan-post` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
+| `check.predicate` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 4/4 | — |
+| `check.prohibition-enforcement` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | 1/1 | — |
+| `check.tdd-red-evidence` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
+| `check.tdd-review-checkpoint` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
+| `check.ui-plan-gate` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
+| `check.ui-safety-gate` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
+| `check.verify-codebase-drift` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
+| `check.verify-command-paths` | [COMMANDS.md#gsd-tools-check-verify-command-paths](../COMMANDS.md#gsd-tools-check-verify-command-paths) | Reference | 1/1 | — |
+| `check.verify-context-drift` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
+| `check.verify-failure-directions` | [COMMANDS.md#gsd-tools-check-verify-failure-directions](../COMMANDS.md#gsd-tools-check-verify-failure-directions) | Reference | n/a | — |
+| `check.verify-schema-drift` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
 | `classify-confidence` | [CLI-TOOLS.md#classify-confidence](../CLI-TOOLS.md#classify-confidence) | Reference | 4/4 | — |
+| `claude-orchestration.detect-backend` | [CLI-TOOLS.md#claude-orchestration-commands](../CLI-TOOLS.md#claude-orchestration-commands) | Reference | 3/3 | — |
+| `claude-orchestration.emit-workflow` | [CLI-TOOLS.md#claude-orchestration-commands](../CLI-TOOLS.md#claude-orchestration-commands) | Reference | 5/5 | — |
+| `claude-orchestration.resolve-wave-dispatch` | [CLI-TOOLS.md#claude-orchestration-commands](../CLI-TOOLS.md#claude-orchestration-commands) | Reference | 8/8 | — |
 | `commit` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 4/4 | — |
 | `commit-docs-guard.disable` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |
 | `commit-docs-guard.enable` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |
@@ -141,6 +162,10 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `frontmatter.merge` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
 | `frontmatter.set` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 2/2 | — |
 | `frontmatter.validate` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
+| `graphify.build` | [CLI-TOOLS.md#graphify](../CLI-TOOLS.md#graphify) | Reference | n/a | — |
+| `graphify.diff` | [CLI-TOOLS.md#graphify](../CLI-TOOLS.md#graphify) | Reference | n/a | — |
+| `graphify.query` | [CLI-TOOLS.md#graphify](../CLI-TOOLS.md#graphify) | Reference | 1/1 | — |
+| `graphify.status` | [CLI-TOOLS.md#graphify](../CLI-TOOLS.md#graphify) | Reference | n/a | — |
 | `history-digest` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `ingest-docs.cycle-check` | [CLI-TOOLS.md#ingest-docs-cycle-check---dir-classifications-dir](../CLI-TOOLS.md#ingest-docs-cycle-check---dir-classifications-dir) | Reference | 1/1 | — |
 | `init.autonomous` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
@@ -208,9 +233,25 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `project-context` | [COMMANDS.md#gsd-tools-query-project-context](../COMMANDS.md#gsd-tools-query-project-context) | Reference | n/a | — |
 | `project-instruction-file` | [CLI-TOOLS.md#project-instruction-file---runtime-id](../CLI-TOOLS.md#project-instruction-file---runtime-id) | Reference | 1/1 | — |
 | `prompt-budget` | [CLI-TOOLS.md#prompt-budget](../CLI-TOOLS.md#prompt-budget) | Reference | 12/12 | — |
+| `quick-batch.cleanup-entry` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 6/6 | — |
+| `quick-batch.complete` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 6/6 | — |
+| `quick-batch.create` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 3/3 | — |
+| `quick-batch.effective-concurrency` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 5/5 | — |
+| `quick-batch.filter-executed` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 2/2 | — |
+| `quick-batch.merge-eligible` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 2/2 | — |
+| `quick-batch.merge-routing` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 2/2 | — |
+| `quick-batch.parse-args` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 2/2 | — |
+| `quick-batch.resume` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 2/2 | — |
+| `quick-batch.spawn-plan` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 4/4 | — |
+| `quick-batch.update` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 3/3 | — |
+| `quick-batch.verification-routing` | [CLI-TOOLS.md#quick-batch-commands](../CLI-TOOLS.md#quick-batch-commands) | Reference | 1/1 | — |
 | `quick-tasks-append` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 5/5 | — |
 | `quick-tasks-migrate` | [CLI-TOOLS.md#quick-tasks-migrate](../CLI-TOOLS.md#quick-tasks-migrate) | Reference | n/a | — |
 | `record-dispatch-isolation` | [CLI-TOOLS.md#executor-routing-and-dispatch-identity](../CLI-TOOLS.md#executor-routing-and-dispatch-identity) | Reference | 7/7 | — |
+| `refactor.accept` | [COMMANDS.md#gsd-tools-refactor](../COMMANDS.md#gsd-tools-refactor) | Reference | 1/1 | — |
+| `refactor.decline` | [COMMANDS.md#gsd-tools-refactor](../COMMANDS.md#gsd-tools-refactor) | Reference | 2/2 | — |
+| `refactor.evaluate` | [COMMANDS.md#gsd-tools-refactor](../COMMANDS.md#gsd-tools-refactor) | Reference | 2/2 | — |
+| `refactor.status` | [COMMANDS.md#gsd-tools-refactor](../COMMANDS.md#gsd-tools-refactor) | Reference | 1/1 | — |
 | `research-plan` | [CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache](../CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache) | Reference | 1/1 | — |
 | `research-store.get` | [CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache](../CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache) | Reference | 1/1 | — |
 | `research-store.put` | [CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache](../CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache) | Reference | 5/5 | — |

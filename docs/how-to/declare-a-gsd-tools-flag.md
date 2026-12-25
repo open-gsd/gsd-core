@@ -13,6 +13,7 @@ Open `src/cli-surface.cts` and find the command's entry in `CLI_SURFACE`. The ke
 | is a switch callers already pass that changes nothing | `ignoredFlags`: the command accepts it and does not list it as accepted; after the subcommand, outside the value slot of a value flag, it is dropped before the command reads its arguments. For `--json`, the commands that ignored it before their flags were declared are one closed list at the end of `src/cli-surface.cts`; do not add a new command to it |
 | must be given | `requiredFlags`, as well as `valueFlags` |
 | must have a value whenever it is passed | `nonEmptyFlags`, as well as `valueFlags` (`emptyValueFlags` / `emptyEqFlags` let a literal empty `''` / `--name=` through) |
+| takes text that may itself start with `--` | `verbatimFlags`, as well as `valueFlags` (not with `eqFlags`, `optionalValueFlags`, `singleFlags` or `repeatableFlags`): the next token is the value, whatever it starts with |
 | may also be written `--name=value` | `eqFlags`, as well as `valueFlags` |
 | may be passed several times | `repeatableFlags`, as well as `valueFlags` |
 | may be passed only once | `singleFlags`, as well as `valueFlags` (not with `repeatableFlags`) |
@@ -27,6 +28,8 @@ Then say where the command's positional words may stand, with `positionals`:
 Use `everyValueFlags` when a later occurrence must not be empty either, as with the `init` verbs' `--phase` and `verification fingerprint --files`.
 
 A repeated flag normally keeps its first occurrence and ignores the rest. `singleFlags` is the exception: a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also in `eqFlags`), even with the same value, is rejected with reason `usage` (`--name given more than once`). Use it when a repeat most likely means a mistake, as with `find-phase --milestone`.
+
+A `repeatableFlags` flag surfaces every value, so a handler can also take the last one. Add it to `emptyValueFlags` to keep a literal empty value, and to `bareEmptyFlags` to see an occurrence without a value as `''`.
 
 List a flag in `requiredFlags` only when the command cannot run without it. A requirement that depends on other flags, such as "exactly one of `--phase` and `--plan`", stays a check in the handler.
 
