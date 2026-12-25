@@ -461,8 +461,8 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   stands in Current Position and the other one does not; the next `state sync` then takes the other line again, as before. Otherwise the write is refused, for example
   `Phase` below a `Current Phase` line that keeps another number. `**Progress**:` is always refused, because the
   sync counts and draws that field itself. A line can feed a second key: `Phase` the phase's name,
-  `Last Activity` its description. When the write changes the phase key, the name is what the lines of the changed
-  file say, or it is removed; while the phase stays, a silent or empty line keeps the stored name. A silent line leaves
+  `Last Activity` its description. When a `Phase` line changes the phase key, the name is what the lines of the changed
+  file say, or it is removed; while the phase stays, a silent or empty line keeps the stored name. `Current Phase` feeds only the number. A silent line leaves
   the description as the plain spelling of the command does.
   `Paused At` feeds only `paused_at`: the status stays what the sync makes of the file.
 - **Closed fences hide fields.** The frontmatter readers take no field from a line in a closed code fence, as the field
