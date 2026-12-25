@@ -1532,13 +1532,17 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     return result.content;
   }, ctx, { divergedFields, preWriteState });
 
+  // #7392: the folder a refusal names is the one this command read; a workstream has its own `phases/`.
+  const shownPhaseDir = (dir: string): string =>
+    path.relative(ctx.projectRoot, path.join(planningPaths(ctx).phases, dir)).split(path.sep).join('/');
+
   const unlistableDir = unlistableRef.value;
   if (unlistableDir !== null) {
     declineNoOp(
       raw,
       'advanced',
       'plan_scan_incomplete',
-      `state advance-plan skipped — phase-complete declined: ${scanPhasePlans.unlistablePlansAdvice(`.planning/phases/${unlistableDir}`)} STATE.md was left unchanged.`,
+      `state advance-plan skipped — phase-complete declined: ${scanPhasePlans.unlistablePlansAdvice(shownPhaseDir(unlistableDir))} STATE.md was left unchanged.`,
       { advanced: false, phase_dir: unlistableDir, milestone_conflict: milestoneConflict },
     );
     return;
@@ -1550,7 +1554,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
       raw,
       'advanced',
       'plan_blocked',
-      `state advance-plan skipped — the current plan ended blocked: ${planBlocked.plans.map(scanPhasePlans.printableName).join(', ')} in .planning/phases/${scanPhasePlans.printableName(planBlocked.dir)} has a SUMMARY with status: blocked. STATE.md was left unchanged; run the plan again, or retire it with \`status: superseded\` frontmatter.`,
+      `state advance-plan skipped — the current plan ended blocked: ${planBlocked.plans.map(scanPhasePlans.printableName).join(', ')} in ${scanPhasePlans.printableName(shownPhaseDir(planBlocked.dir))} has a SUMMARY with status: blocked. STATE.md was left unchanged; run the plan again, or retire it with \`status: superseded\` frontmatter.`,
       {
         advanced: false,
         phase_dir: planBlocked.dir,
@@ -1572,7 +1576,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
       raw,
       'advanced',
       'plans_outstanding',
-      `state advance-plan skipped — phase-complete declined: ${plansOutstanding.outstanding.length} plan(s) in .planning/phases/${scanPhasePlans.printableName(plansOutstanding.dir)} have no completion record (no SUMMARY.md, or one with status: blocked) (${plansOutstanding.outstanding.map(scanPhasePlans.printableName).join(', ')}). STATE.md was left unchanged; re-run once every plan has executed and written its summary, or retire a dropped plan with \`status: superseded\` frontmatter.`,
+      `state advance-plan skipped — phase-complete declined: ${plansOutstanding.outstanding.length} plan(s) in ${scanPhasePlans.printableName(shownPhaseDir(plansOutstanding.dir))} have no completion record (no SUMMARY.md, or one with status: blocked) (${plansOutstanding.outstanding.map(scanPhasePlans.printableName).join(', ')}). STATE.md was left unchanged; re-run once every plan has executed and written its summary, or retire a dropped plan with \`status: superseded\` frontmatter.`,
       {
         advanced: false,
         phase_dir: plansOutstanding.dir,
