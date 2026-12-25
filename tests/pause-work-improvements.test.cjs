@@ -881,6 +881,19 @@ describe('#7392: workflow completion reads', () => {
     assert.match(run(done, scan(9)), /STOP: phase 9/);
   });
 
+  // The completion probe reads DISPATCH_TS in sequential mode too.
+  test('execute-phase records DISPATCH_TS and EXPECTED_BRANCH before the worktree and sequential modes split', (t) => {
+    const { createTempGitProject } = require('./helpers.cjs');
+    const section = span('gsd-core/workflows/execute-phase.md', 'Before each dispatch, in either mode', '**Worktree mode**');
+    const open = section.findIndex((l) => l.trim() === '```bash');
+    const close = section.findIndex((l, i) => i > open && l.trim() === '```');
+    assert.ok(open !== -1 && close > open, 'a bash fence precedes the mode split');
+    const dir = createTempGitProject('gsd-7392-dispatch-');
+    t.after(() => cleanup(dir));
+    const out = run(dir, [...section.slice(open + 1, close), 'echo "$DISPATCH_TS $EXPECTED_BRANCH"']);
+    assert.match(out, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \S+$/);
+  });
+
   // A blocked SUMMARY left by an earlier run is not the result of the run in flight.
   test('completion-reconciliation: only a SUMMARY written after DISPATCH_TS is new', (t) => {
     const dir = createTempDir('gsd-7392-probe-');

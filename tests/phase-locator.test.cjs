@@ -32,6 +32,8 @@ const {
 } = require('./helpers.cjs');
 const driftGuard = require('../scripts/lint-phase-enumeration-drift.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { writeMethodFailurePreload } = require('./helpers/fs-failure.cjs');
+const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 
 // ─── findPhaseInternal — basic active-phase lookup ────────────────────────────
 
@@ -2335,6 +2337,61 @@ describe('#7392: a blocked plan stays incomplete', () => {
     assert.strictEqual(JSON.parse(query(['state', 'advance-plan'])).advanced, true);
   });
 
+  // `Plan: N of M` counts the live plans in file-name order, so a retired or missing number shifts the
+  // files against the positions. `retired` is a superseded plan whose SUMMARY says blocked.
+  function positionProject(plans, at, total) {
+    fixture([]);
+    const phaseDir = path.dirname(phaseFile('x'));
+    for (const [name, status] of Object.entries(plans)) {
+      writePlan(phaseDir, name, status === 'retired' ? ['status: superseded'] : ['wave: 1']);
+      if (status !== null) writeSummary(phaseDir, name.replace('PLAN', 'SUMMARY'), status === 'retired' ? 'blocked' : status);
+    }
+    const live = total ?? Object.values(plans).filter((status) => status !== 'retired').length;
+    const statePath = planningFile('STATE.md');
+    fs.writeFileSync(statePath, read('STATE.md').replace('Plan: 1 of 3', `Plan: ${at} of ${live}`));
+  }
+  const advance = () => JSON.parse(query(['state', 'advance-plan']));
+  const retiredBeforeBlocked = {
+    '01-01-PLAN.md': 'complete', '01-02-PLAN.md': 'retired', '01-03-PLAN.md': 'blocked', '01-04-PLAN.md': null,
+  };
+
+  for (const [label, plans, at, total, stuck] of [
+    ['a retired plan comes before it', retiredBeforeBlocked, 2, undefined, '01-03-PLAN.md'],
+    ['a plan number is missing before it', {
+      '01-01-PLAN.md': 'complete', '01-03-PLAN.md': 'blocked', '01-04-PLAN.md': null,
+    }, 2, undefined, '01-03-PLAN.md'],
+    ['it is a bare PLAN.md', { 'PLAN.md': 'blocked' }, 1, 2, 'PLAN.md'],
+  ]) {
+    test(`state advance-plan stays on the blocked plan when ${label}`, () => {
+      positionProject(plans, at, total);
+      const before = read('STATE.md');
+      const data = advance();
+      assert.strictEqual(data.reason, 'plan_blocked');
+      assert.deepEqual(data.outstanding_plans, [stuck]);
+      assert.strictEqual(read('STATE.md'), before);
+    });
+  }
+
+  for (const [label, plans, at] of [
+    ['an earlier position holds the blocked plan', {
+      '01-01-PLAN.md': 'complete', '01-03-PLAN.md': 'blocked', '01-04-PLAN.md': 'complete', '01-05-PLAN.md': null,
+    }, 3],
+    ['the plan of that number is retired', {
+      '01-01-PLAN.md': 'complete', '01-02-PLAN.md': 'retired', '01-03-PLAN.md': 'complete', '01-04-PLAN.md': null,
+    }, 2],
+  ]) {
+    test(`state advance-plan advances by position when ${label}`, () => {
+      positionProject(plans, at);
+      assert.strictEqual(advance().current_plan, at + 1);
+    });
+  }
+
+  test('state begin-phase then advance-plan stay on a blocked plan behind a retired one', () => {
+    positionProject(retiredBeforeBlocked, 1);
+    assert.strictEqual(beginPhasePosition(), 'Plan: 2 of 3');
+    assert.strictEqual(advance().reason, 'plan_blocked');
+  });
+
   test('verify phase-completeness reports a blocked plan as incomplete, as blocked and not as missing', () => {
     gateFixture(['complete', 'blocked', 'complete']);
     const data = verifyCompleteness();
@@ -2468,6 +2525,36 @@ describe('#7392: phase-plan-index completion', () => {
     });
   }
 
+  // With every plan done the order no longer matters, so a depends_on cycle is reported, not fatal.
+  const dependsOn = (id) => `---\nwave: 1\ndepends_on:\n  - ${id}\n---\n`;
+  const cycle = { '01-01-PLAN.md': dependsOn('01-02'), '01-02-PLAN.md': dependsOn('01-01') };
+
+  test('a depends_on cycle in a finished phase is a warning, and the phase is complete', () => {
+    project({ ...cycle, '01-01-SUMMARY.md': summary('complete'), '01-02-SUMMARY.md': summary('complete') });
+    const data = index();
+    assert.strictEqual(data.completion, 'complete');
+    assert.match(data.warning, /depends_on cycle detected in phase 01/);
+  });
+
+  test('a depends_on cycle with an open plan stays an error', () => {
+    project({ ...cycle, '01-01-SUMMARY.md': summary('complete') });
+    const result = runGsdTools(['phase-plan-index', '1', '--json'], tmpDir);
+    assert.strictEqual(result.success, false);
+    assert.match(result.error, /depends_on cycle detected in phase 01/);
+  });
+
+  test('phase complete refuses when the nested plans/ directory cannot be listed', () => {
+    project({ '01-01-PLAN.md': plan, '01-01-SUMMARY.md': summary('complete') });
+    const planning = path.join(tmpDir, '.planning');
+    fs.mkdirSync(path.join(planning, 'phases', '01-demo', 'plans'));
+    const roadmap = fs.readFileSync(path.join(planning, 'ROADMAP.md'), 'utf8');
+    const preload = writeMethodFailurePreload(tmpDir, 'readdirSync', path.join('01-demo', 'plans'));
+    const gate = runTools(['--json-errors', 'phase', 'complete', '1'], tmpDir, { preload });
+    assert.notStrictEqual(gate.exitCode, 0, gate.stdout);
+    assert.strictEqual(JSON.parse(gate.stderr).reason, 'phase_plan_coverage_incomplete', gate.stderr);
+    assert.strictEqual(fs.readFileSync(path.join(planning, 'ROADMAP.md'), 'utf8'), roadmap);
+  });
+
   test('an error payload has no completion', () => {
     project({});
     const data = index('9');
@@ -2489,6 +2576,13 @@ describe('#7392: phase-plan-index completion', () => {
     for (const code of ['0080', '009b', '009f', '200e', '200f', '2028', '2029', '202a', '202e', '2066', '2069']) {
       assert.strictEqual(printableName(`a${String.fromCharCode(parseInt(code, 16))}b`), `a\\u${code}b`);
     }
+    for (const code of ['00ad', '061c', '180e', '2060', '2064', '206a', '206f', 'fff9', 'fffb']) {
+      assert.strictEqual(printableName(`a${String.fromCharCode(parseInt(code, 16))}b`), `a\\u${code}b`);
+    }
+    // The tag characters are outside the BMP: both halves of the pair are written.
+    assert.strictEqual(printableName('a\u{e0000}\u{e0001}\u{e007f}b'), 'a\\udb40\\udc00\\udb40\\udc01\\udb40\\udc7fb');
+    assert.strictEqual(require('../gsd-core/bin/lib/io.cjs').formatDiagnosticToken('a\u{e0001}b'), '"a\\udb40\\udc01b"');
+    assert.strictEqual(printableName('a\u{1f600}b'), 'a\u{1f600}b', 'other characters outside the BMP stay');
     assert.strictEqual(printableName('a\u001b\u007fb'), 'a??b');
     assert.strictEqual(printableName('01-02-PLAN.md'), '01-02-PLAN.md');
   });
