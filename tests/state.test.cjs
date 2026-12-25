@@ -839,9 +839,9 @@ None
       const result = runGsdTools(['state', 'add-decision', '--phase', '3', '--summary', 'Chosen', '--rationale-file', file], tmpDir);
 
       assert.strictEqual(result.exitCode, 0, `Command failed: ${result.error}`);
-      // #7458 (promise 7): `updated` is a new key beside the existing ones.
+      // #7458 (promise 7): `updated` is a new key; the fixture also gets its first frontmatter.
       assert.deepStrictEqual(JSON.parse(result.output),
-        { added: true, decision: '- [Phase 3]: Chosen', updated: ['Decisions'] });
+        { added: true, decision: '- [Phase 3]: Chosen', updated: ['Decisions', 'gsd_state_version'] });
     });
 
     // Same parity for the optional field: a whitespace-only rationale, inline or
@@ -858,9 +858,9 @@ None
         const result = runGsdTools(['state', 'add-decision', '--phase', '3', '--summary', 'Chosen', ...form.argv()], tmpDir);
 
         assert.strictEqual(result.exitCode, 0, `Command failed: ${result.error}`);
-        // #7458 (promise 7): `updated` is a new key beside the existing ones.
+        // #7458 (promise 7): `updated` is a new key; the fixture also gets its first frontmatter.
         assert.deepStrictEqual(JSON.parse(result.output),
-          { added: true, decision: '- [Phase 3]: Chosen', updated: ['Decisions'] });
+          { added: true, decision: '- [Phase 3]: Chosen', updated: ['Decisions', 'gsd_state_version'] });
       });
     }
 
@@ -913,9 +913,9 @@ None
       const result = runGsdTools(['state', 'add-decision', '--phase', '3', '--summary-file', '.planning/decision.md', '--cwd', tmpDir], outsideDir);
 
       assert.strictEqual(result.exitCode, 0, `Command failed: ${result.error}`);
-      // #7458 (promise 7): `updated` is a new key beside the existing ones.
+      // #7458 (promise 7): `updated` is a new key; the fixture also gets its first frontmatter.
       assert.deepStrictEqual(JSON.parse(result.output),
-        { added: true, decision: '- [Phase 3]: Relative entry.', updated: ['Decisions'] });
+        { added: true, decision: '- [Phase 3]: Relative entry.', updated: ['Decisions', 'gsd_state_version'] });
     });
 
     // An unconfined path is hostile input, so the read is bounded: a file over

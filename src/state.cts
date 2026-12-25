@@ -5761,9 +5761,8 @@ function reconcileReportedFields(
 // executor that does, riding the existing seam (`syncAndPreserveStateMd`,
 // ADR-3408 §8.3) rather than beside it, and the pure verifier it is built on.
 //
-// NO BEHAVIOR CHANGE: no production caller constructs a `StateWriteIntent` yet
-// (that is C3+, ADR-4629 migration step 3). Every existing state verb still
-// travels `readModifyWriteStateMd` byte-for-byte as before.
+// The six section commands (add-decision, add-blocker, resolve-blocker, add-roadmap-evolution,
+// record-metric, record-session) write through it, by `writeStateDeclared` (#7458).
 
 type StateWriteIntent = stateTransitionMod.StateWriteIntent;
 
@@ -6874,8 +6873,8 @@ interface StateWriteIntentResult extends StateWriteIntentVerification {
  *
  * "Loud" means the result, not an exception: a verification failure is a
  * frozen `ok: false` value naming each reason, never a success payload.
- * Turning that into a non-zero exit is the CLI caller's job, which lands with
- * the first migrated caller (C3+). Construction errors (no intent, a rebuild
+ * Turning that into a non-zero exit is the CLI caller's job (`writeStateDeclared`).
+ * Construction errors (no intent, a rebuild
  * intent, an invalid change, a replaced section without a prior) throw, like
  * `createStateTransaction`'s.
  *
@@ -9687,8 +9686,8 @@ export = {
   // itself.
   _bodyLabelFor: bodyLabelFor,
   // ADR-4629 §8.2/§8.3 (epic #4629, C2 #4866): the verifying executor and its
-  // pure verifier. No production caller constructs a StateWriteIntent yet (C3+),
-  // so these are reached only by their positive-control tests.
+  // pure verifier. In production the six section commands reach them through
+  // `writeStateDeclared`; they are exported for the tests.
   applyStateWriteIntent,
   // §8.6 (#7456): the caller's expected prior, and where each old-seam option lives.
   captureStateWritePrior,

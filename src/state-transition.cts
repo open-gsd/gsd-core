@@ -564,9 +564,8 @@ export function rebuildStateTransaction(init: StateTransactionInit): StateTransa
 // touch (narrow | broad). It EXTENDS StateTransaction so an intent IS-A
 // transaction everywhere the write seam already expects one. C1 ships the TYPE +
 // constructor only — §8.1's caller-side rule ("no residual caller supplies an
-// anonymous transform") is statused *Required — Phase 2*, so nothing constructs
-// this in production yet; C2 (the verifying executor) and C3+ (caller migration)
-// consume it.
+// anonymous transform") is statused *Required — Phase 2*. The executor is C2's; the
+// six section commands of state.cts construct an intent in production (#7458).
 
 export type StateAssertionRequirement = 'required' | 'best-effort';
 export type StateMutationScope = 'narrow' | 'broad';
@@ -3815,7 +3814,7 @@ function updateCore(
 type PrunedSection = { section: string; count: number; lines: string[] };
 
 // Stop predicate for prune section slicing: a level-2 OR level-3 heading ends
-// the section (mirrors state.cts STOP_H2_H3 — Decisions / Recently Completed /
+// the section (Decisions / Recently Completed /
 // Blockers / Performance Metrics live at H2 or H3).
 const STOP_H2_H3 = (lv: number): boolean => lv === 2 || lv === 3;
 
