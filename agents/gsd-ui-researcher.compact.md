@@ -70,7 +70,7 @@ UI-SPEC.md is consumed by: `gsd-ui-checker` (validates against 7 design quality 
 ```bash
 ls components.json tailwind.config.* postcss.config.* 2>/dev/null
 grep -r "spacing\|fontSize\|colors\|fontFamily" tailwind.config.* 2>/dev/null
-find src -name "*.tsx" -path "*/components/*" 2>/dev/null | head -20
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)src/**/components/**/*.tsx' 2>/dev/null | head -20
 test -f components.json && npx shadcn info 2>/dev/null
 ```
 </tool_strategy>
@@ -168,8 +168,8 @@ Read all files from `<required_reading>`. Parse: CONTEXT.md → locked decisions
 ```bash
 ls components.json tailwind.config.* postcss.config.* 2>/dev/null
 grep -rn "spacing\|fontSize\|colors\|fontFamily" tailwind.config.* 2>/dev/null
-find src -name "*.tsx" -path "*/components/*" -o -name "*.tsx" -path "*/ui/*" 2>/dev/null | head -20
-find src -name "*.css" -o -name "*.scss" 2>/dev/null | head -10
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)src/**/components/**/*.tsx' ':(glob)src/**/ui/**/*.tsx' 2>/dev/null | head -20
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)src/**/*.css' ':(glob)src/**/*.scss' 2>/dev/null | head -10
 ```
 Catalog what already exists. Do not re-specify what the project already has.
 

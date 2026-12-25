@@ -275,7 +275,8 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 phase_dir=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} ${PHASE_NUM} --pick phase_dir)
-find "${phase_dir}" -maxdepth 1 -name '*-CONTEXT-DRAFT.md' 2>/dev/null || true
+(shopt -s nullglob 2>/dev/null || setopt NULL_GLOB
+for f in "${phase_dir}"/*-CONTEXT-DRAFT.md; do [ ! -e "$f" ] || echo "$f"; done)
 ```
 
 If it lists one, take the "`INTERACTIVE` is set" branch below, whatever `INTERACTIVE` and `workflow.skip_discuss` say. No smart discuss or minimal context over a draft.

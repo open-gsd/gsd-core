@@ -654,6 +654,21 @@ describe('shell fences name no root .planning/ artifact literal (#5861)', () => 
     assert.deepEqual(stale.map((a) => `${a.file} ${a.match}`), [], 'remove prose allowlist entries that no longer match');
   });
 
+  // The analyzer has no gsd_run and takes no --ws, so the spawner resolves the scope root and hands it over.
+  test('discuss-phase-assumptions passes the planning root to the analyzer, and the analyzer names it', () => {
+    const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+    const workflow = read('gsd-core/workflows/discuss-phase-assumptions.md');
+    const start = workflow.indexOf('Agent(subagent_type="gsd-assumptions-analyzer"');
+    assert.notEqual(start, -1, 'the workflow spawns the analyzer');
+    const prompt = workflow.slice(start, workflow.indexOf('""")', start));
+    assert.match(prompt, /^Planning root: \{PLANNING_ROOT\}\r?$/m);
+    assert.match(workflow, /^echo "PLANNING_ROOT=\$\{PLANNING_ROOT\}"/m, 'the fence prints the value the prompt takes');
+    for (const agent of ['agents/gsd-assumptions-analyzer.md', 'agents/gsd-assumptions-analyzer.compact.md']) {
+      assert.ok(read(agent).includes('<planning_root>/phases/**/*-CONTEXT.md'), agent);
+      assert.ok(read(agent).includes('`Planning root:`'), agent);
+    }
+  });
+
   test('every PLANNING_ROOT assignment in a shipped fence is followed by the unresolved-root guard', () => {
     const missing = [];
     for (const rel of SCAN_DIRS.flatMap(markdownFiles)) {
