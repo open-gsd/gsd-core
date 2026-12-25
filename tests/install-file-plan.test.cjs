@@ -195,6 +195,85 @@ describe('#7472 installed capability skills (OpenCode family)', () => {
   }
 });
 
+describe('#7472 the capability skill writers leave the user\'s files alone', () => {
+  // A home holding one installed capability that declares `stem`, and an empty config dir.
+  function capabilityHome(t, stem) {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7472-cap-')));
+    const saved = ['HOME', 'USERPROFILE', 'GSD_HOME'].map((name) => [name, process.env[name]]);
+    for (const [name] of saved) process.env[name] = home;
+    t.after(() => {
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      cleanup(home);
+    });
+    const source = path.join(home, '.gsd', 'capabilities', 'plan-cap', 'skills', stem, 'SKILL.md');
+    fs.mkdirSync(path.dirname(source), { recursive: true });
+    fs.writeFileSync(source, `---\nname: ${stem}\ndescription: x\n---\nthird party\n`);
+    const configDir = path.join(home, '.config-runtime');
+    fs.mkdirSync(configDir);
+    const registry = { capabilityClusters: { 'plan-cap': [stem] } };
+    const { resolveProfile, loadSkillsManifest } = require('../gsd-core/bin/lib/install-profiles.cjs');
+    const resolvedProfile = resolveProfile({
+      modes: ['full'],
+      manifest: loadSkillsManifest(path.join(ROOT, 'commands', 'gsd')),
+      registry,
+    });
+    const install = (runtime) => require('../gsd-core/bin/lib/install-engine.cjs')
+      .installRuntimeArtifacts(runtime, configDir, 'global', resolvedProfile, () => undefined, registry);
+    return { home, configDir, registry, resolvedProfile, install };
+  }
+
+  for (const linked of ['the skill directory', 'SKILL.md', 'the marker']) {
+    test(`${linked} as a symlink: the link target stays unchanged`, { skip: process.platform === 'win32' && 'needs file symlinks' }, (t) => {
+      const { home, configDir, install } = capabilityHome(t, 'plan-cap-skill');
+      const { CAPABILITY_SKILL_MARKER } = require('../gsd-core/bin/lib/install-profiles.cjs');
+      const skillDir = path.join(configDir, 'skills', 'gsd-plan-cap-skill');
+      const target = path.join(home, 'elsewhere', 'mine');
+      const wholeDir = linked === 'the skill directory';
+      const held = wholeDir ? path.join(target, 'SKILL.md') : target;
+      fs.mkdirSync(path.dirname(held), { recursive: true });
+      // A marker link that resolves makes the directory GSD's, which the prune removes
+      // whole; only a dangling one is left for the writer to follow.
+      const before = linked === 'the marker' ? null : 'mine\n';
+      if (before !== null) fs.writeFileSync(held, before);
+      fs.mkdirSync(wholeDir ? path.dirname(skillDir) : skillDir, { recursive: true });
+      const file = linked === 'SKILL.md' ? 'SKILL.md' : CAPABILITY_SKILL_MARKER;
+      fs.symlinkSync(target, wholeDir ? skillDir : path.join(skillDir, file));
+
+      install('opencode');
+
+      assert.equal(fs.existsSync(held) ? fs.readFileSync(held, 'utf8') : null, before);
+    });
+  }
+
+  test('the plan names the symlink condition of the whole skill path', (t) => {
+    const { home, configDir, registry, resolvedProfile } = capabilityHome(t, 'plan-cap-skill');
+    const { createInstallPlan } = load();
+    const { files, cleanupDirs } = createInstallPlan({
+      runtime: 'opencode', scope: 'global', configDir, homeDir: home, packageRoot: ROOT, resolvedProfile, capabilityRegistry: registry,
+    });
+    cleanupDirs.forEach((dir) => cleanup(dir));
+    const planned = files.filter((f) => path.basename(path.dirname(f.dest)) === 'gsd-plan-cap-skill');
+    assert.deepEqual(planned.map((f) => f.condition), ['skill-path-not-a-symlink', 'skill-path-not-a-symlink']);
+  });
+
+  // opencode writes the skill itself; claude goes through stageSkillsForRuntimeAsSkills.
+  for (const runtime of ['opencode', 'claude']) {
+    test(`${runtime}: a capability skill named dev-preferences does not replace the user's`, (t) => {
+      const { configDir, install } = capabilityHome(t, 'dev-preferences');
+      const skill = path.join(configDir, 'skills', 'gsd-dev-preferences', 'SKILL.md');
+      fs.mkdirSync(path.dirname(skill), { recursive: true });
+      fs.writeFileSync(skill, 'mine\n');
+
+      install(runtime);
+
+      assert.equal(fs.readFileSync(skill, 'utf8'), 'mine\n');
+    });
+  }
+});
+
 describe('#7472 the dev-preferences skill a migration writes is planned', () => {
   for (const runtime of ['claude', 'qwen', 'hermes']) {
     test(runtime, (t) => {
