@@ -3012,8 +3012,8 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
 
       const result = ack4546(tmpDir, ['--category', 'seeds', '--seed-id', 'SEED-999', '--milestone', 'v1.0', '--at', '2026-09-15']);
       assert.equal(result.success, false, 'an unresolvable id must fail');
-      assert.match(String(result.error), /file not found: seeds\/SEED-999\.md/,
-        'the error names the unresolvable id exactly as before');
+      assert.match(String(result.error), /file not found: "seeds\/SEED-999\.md"/,
+        'the error names the unresolvable id, quoted as a diagnostic token');
     });
   });
 }
