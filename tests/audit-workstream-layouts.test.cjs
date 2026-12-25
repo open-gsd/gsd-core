@@ -889,11 +889,12 @@ describe('#7419: links met by the archive walk', () => {
     });
   }
 
-  for (const [label, rel, args] of [
-    ['the root phases folder', '.planning/phases', []],
-    ['the phases folder of a workstream', '.planning/workstreams/w/phases', ['--ws', 'w']],
+  // The root folder was already read when linked inside; the workstream one was not.
+  for (const [label, rel, args, listedAs] of [
+    ['the root phases folder', '.planning/phases', [], '#7419 control'],
+    ['the phases folder of a workstream', '.planning/workstreams/w/phases', ['--ws', 'w'], '#7419'],
   ]) {
-    test(`#7419: ${label} linked inside the planning folder is listed and acknowledged`, (t) => {
+    test(`${listedAs}: ${label} linked inside the planning folder is listed and acknowledged`, (t) => {
       const project = newProject(t, 'gsd-7419-phasesin-');
       seedPhase(project.tmpDir, { phase: '01', rel: '.planning/store/01-o' });
       if (!replaceWithLink(t, project, '.planning/store', rel)) return;
@@ -908,7 +909,7 @@ describe('#7419: links met by the archive walk', () => {
       }
     });
 
-    test(`#7419: reports linked outside from ${label} linked inside are not read and not written`, (t) => {
+    test(`#7419 control: reports linked outside from ${label} linked inside are not read and not written`, (t) => {
       const project = newProject(t, 'gsd-7419-phasesin-out-');
       seedPhase(project.tmpDir, { phase: '01', rel: 'elsewhere' });
       const names = Object.keys(phaseArtifacts('01', 'elsewhere'));
@@ -929,6 +930,28 @@ describe('#7419: links met by the archive walk', () => {
       assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
     });
   }
+
+  test('#7419: an active report linked outside the planning folder is named once on stderr by each command', (t) => {
+    const project = newProject(t, 'gsd-7419-activereport-');
+    seedPhase(project.tmpDir, { phase: '01', rel: 'elsewhere' });
+    const names = Object.keys(phaseArtifacts('01', 'elsewhere'));
+    for (const name of names) {
+      if (!link(t, project, at(project, `elsewhere/${name}`), `.planning/phases/01-o/${name}`)) return;
+    }
+
+    // audit-uat reads no CONTEXT file.
+    for (const [args, skipped] of [[BOTH[0], names], [BOTH[1], names.filter((n) => !n.endsWith('-CONTEXT.md'))]]) {
+      const r = captured(project, args);
+      assert.equal(r.exitCode, 0, r.stderr);
+      const warnings = warningsOf(r.stderr);
+      assert.equal(warnings.length, skipped.length, r.stderr);
+      for (const name of skipped) {
+        const naming = warnings.filter((line) => line.includes(name));
+        assert.equal(naming.length, 1, `${args.join(' ')} ${name}: ${r.stderr}`);
+        assert.match(naming[0], /not reading ".*": it links outside the folder it must stay in/);
+      }
+    }
+  });
 
   test('#7419 control: an active workstream linked inside the planning folder is listed and acknowledged', (t) => {
     const project = newProject(t, 'gsd-7419-activein-');
@@ -994,6 +1017,36 @@ describe('#7419: acknowledge writes a seed only when the id names one file', () 
       assert.deepEqual(ackChanges(project, 'SEED-001'), ['.planning/seeds/SEED-001-b.md']);
     });
   }
+
+  test('#7419: an unreadable seed file does not hide the others, and audit-open says seeds were not checked', (t) => {
+    const project = newProject(t, 'gsd-7419-seedunread-');
+    writeSeed(project, 'SEED-001-good.md');
+    writeSeed(project, 'SEED-002-bad.md');
+    const bad = seedPath(project, 'SEED-002-bad.md');
+    fs.chmodSync(bad, 0o000);
+    try {
+      let readable = true;
+      try {
+        fs.readFileSync(bad);
+      } catch {
+        readable = false;
+      }
+      if (readable) {
+        t.skip('this user or platform reads a file with no permissions');
+        return;
+      }
+
+      const report = run(project, ['audit-open']);
+      assert.ok(report.success, report.error);
+      assert.match(report.output, /Not checked: seeds could not be read\./);
+
+      const r = ackSeed(project, 'SEED-001');
+      assert.ok(r.success, r.error);
+      assert.match(fs.readFileSync(seedPath(project, 'SEED-001-good.md'), 'utf-8'), /audit_acknowledged/);
+    } finally {
+      fs.chmodSync(bad, 0o600);
+    }
+  });
 
   test('#7419: a linked seed file does not block the open one', (t) => {
     const project = newProject(t, 'gsd-7419-seedlink-');

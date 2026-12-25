@@ -567,3 +567,36 @@ describe('roadmap.update-plan-progress: only a missing_phase_details decline sto
     }
   });
 });
+
+describe('#7419: a failed audit-uat is not read as "no findings"', { skip: SKIP }, () => {
+  const AUDITED = '{"results":[]}';
+
+  test('audit-fix.md stops and says the query failed', () => {
+    const lines = span('gsd-core/workflows/audit-fix.md', 'INIT=$(gsd_run query audit-uat', 'if [[ "$INIT" == @file:*');
+    const probe = 'printf "INIT=[%s]\\n" "$INIT"';
+
+    const failed = runBash(lines, { stdout: '', rc: 1 }, { probe });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /audit-uat failed/);
+    assert.ok(!/^INIT=/m.test(failed.stdout), 'nothing is classified after the halt');
+
+    const ok = runBash(lines, { stdout: AUDITED, rc: 0 }, { probe });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /^INIT=\[\{"results":\[\]\}\]$/m);
+  });
+
+  test('progress.md goes on and says the debt was not checked', () => {
+    const lines = span('gsd-core/workflows/progress.md', 'DEBT=$(gsd_run query audit-uat', 'if [[ "$DEBT" == @file:*');
+    const probe = 'printf "FAILED=[%s]\\n" "${DEBT_FAILED:-}"';
+
+    const failed = runBash(lines, { stdout: '', rc: 1 }, { probe });
+    assert.equal(failed.status, 0, failed.stderr);
+    assert.match(failed.stderr, /Verification debt: not checked/);
+    assert.match(failed.stdout, /^FAILED=\[1\]$/m);
+
+    const ok = runBash(lines, { stdout: AUDITED, rc: 0 }, { probe });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /^FAILED=\[\]$/m);
+    assert.doesNotMatch(ok.stderr, /not checked/);
+  });
+});
