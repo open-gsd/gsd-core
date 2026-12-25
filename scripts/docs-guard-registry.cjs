@@ -347,7 +347,6 @@ const DOCS_GUARD_TESTS = {
   ],
   'tests/gen-cli-surface-manifest.test.cjs': ['docs/CLI-SURFACE-MANIFEST.json'],
   'tests/gen-install-manifest.test.cjs': ['docs/INSTALL-MANIFEST.json'],
-  'tests/install-manifest-parity.test.cjs': ['docs/INSTALL-MANIFEST.json'],
   'tests/gen-state-md-docs.test.cjs': [
     'docs/reference/state-md.md',
     'docs/ja-JP/reference/state-md.md',

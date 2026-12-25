@@ -134,22 +134,19 @@ function tokenPath(dest) {
   let out = posix(dest);
   for (const token of [HOME, PROJECT_ROOT]) {
     const resolved = posix(path.resolve(token));
-    if (out === resolved || out.startsWith(`${resolved}/`)) out = token + out.slice(resolved.length);
+    if (out === resolved || out.startsWith(`${resolved}/`)) out = token + out.slice(resolved.length); // allow-handrolled-containment: token rewriting, not a safety decision
     const config = `${token}/${CONFIG_DIR}`;
-    if (out.startsWith(`${config}/`)) return CONFIG_DIR + out.slice(config.length);
-    if (out === token || out.startsWith(`${token}/`)) return out;
+    if (out.startsWith(`${config}/`)) return CONFIG_DIR + out.slice(config.length); // allow-handrolled-containment: token rewriting, not a safety decision
+    if (out === token || out.startsWith(`${token}/`)) return out; // allow-handrolled-containment: token rewriting, not a safety decision
   }
   throw new ExitError(2, `gen-install-manifest: planned destination is not symbolic: ${dest}`);
 }
 
 /** The frontmatter `name` of a Markdown file, or undefined. */
 function frontmatterName(content) {
-  const block = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
-  if (!block) return undefined;
-  const line = /^name:[ \t]*(.*?)[ \t\r]*$/m.exec(block[1]);
-  if (!line) return undefined;
-  const value = line[1].replace(/^(["'])(.*)\1$/, '$2');
-  return value === '' ? undefined : value;
+  const { extractFrontmatter } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'frontmatter.cjs'));
+  const { name } = extractFrontmatter(content);
+  return typeof name === 'string' && name !== '' ? name : undefined;
 }
 
 function isInstalledAgent(dest) {
@@ -239,7 +236,7 @@ function planCells() {
               if (file.condition !== undefined) entry.condition = file.condition;
               if (file.source !== undefined) {
                 const content = fs.readFileSync(file.source);
-                const staged = cleanupDirs.find((dir) => file.source.startsWith(dir + path.sep));
+                const staged = cleanupDirs.find((dir) => file.source.startsWith(dir + path.sep)); // allow-handrolled-containment: picks the staging dir to print a source relative to
                 entry.source = staged === undefined
                   ? posix(path.relative(ROOT, file.source))
                   : `<staged>/${posix(path.relative(staged, file.source))}`;
@@ -404,9 +401,9 @@ function pluginComponents(manifestPath) {
   const inside = (declared) => {
     // Claude Code takes package paths only in the `./` form.
     if (typeof declared !== 'string' || !declared.startsWith('./')) return null;
+    const { tryWithinRoot } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'security.cjs'));
+    if (tryWithinRoot(declared, root) === null) return null;
     const full = path.resolve(root, declared);
-    const rel = path.relative(root, full);
-    if (path.isAbsolute(declared) || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
     return fs.existsSync(full) ? full : null;
   };
 

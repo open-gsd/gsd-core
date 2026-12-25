@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * gen-install-manifest.cjs (#6052): the manifest is current, two files that cannot both be
- * installed fail, one component registered twice fails. The generator is loaded inside each
+ * gen-install-manifest.cjs (#6052): the manifest is current and plans what a real install
+ * writes, two files that cannot both be installed fail, one component registered twice fails. The generator is loaded inside each
  * test so that each promise fails on its own.
  */
 
@@ -14,11 +14,14 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { MANIFEST_FAMILIES, extraEmitRootsFor, isExcludedFromInstallWalk } = require('./helpers/install-shared.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'gen-install-manifest.cjs');
 const COMMITTED = path.join(ROOT, 'docs', 'INSTALL-MANIFEST.json');
 const FIXTURES = path.join(__dirname, 'fixtures', 'install-manifest');
+const INSTALL_TREES = path.join(__dirname, 'fixtures', 'install-tree');
 
 const generator = () => require(SCRIPT);
 const committed = () => JSON.parse(fs.readFileSync(COMMITTED, 'utf8'));
@@ -123,7 +126,7 @@ describe('the committed manifest', () => {
       'store/capabilities/fake/skills/gsd-fake/SKILL.md': '---\nname: gsd-fake\n---\n',
     });
     const out = path.join(dir, 'm.json');
-    const env = { ...process.env, GSD_HOME: path.join(dir, 'store'), GSD_RELATIVE_INCLUDES: '1', HOME: dir, USERPROFILE: dir };
+    const env = { ...isolatedEnv({ home: dir }), GSD_HOME: path.join(dir, 'store'), GSD_RELATIVE_INCLUDES: '1' };
     const r = runGen(['--write', '--manifest-path', out], { cwd: dir, env });
     assert.equal(r.code, 0, `stdout=${r.stdout} stderr=${r.stderr}`);
     assert.equal(fs.readFileSync(out, 'utf8'), fs.readFileSync(COMMITTED, 'utf8'));
@@ -385,4 +388,52 @@ describe('wiring', () => {
     const write = regen.findIndex((part) => /gen-install-manifest\.cjs --write|gen:install-manifest/.test(part));
     assert.ok(write > regen.indexOf('npm run build'), scripts['regen:derived']);
   });
+});
+
+// What each condition of the plan amounts to on the fresh install the fixtures are walked from.
+const HOLDS_ON_FRESH_INSTALL = {
+  'agents-md-writable': true,
+  'antigravity-hook-to-register': true,
+  'codex-hooks-feature-enabled': true,
+  'hooks-staged-and-marker-not-foreign': true,
+  'instructions-template-present': true,
+  'marker-not-foreign': true,
+  'mcp-config-parseable': true,
+  'no-jsonc-config': true,
+  'not-test-mode': true,
+  'settings-file-parseable': true,
+  'jsonc-config-present': false,
+  'legacy-commands-gsd-dev-preferences-nonempty': false,
+  'legacy-dev-preferences-not-migrated': false,
+  'shared-settings-hold-gsd-entries': false,
+  'user-dev-preferences-present': false,
+  'user-file-present': false,
+  'windows-and-codex-hooks-feature-enabled': false,
+};
+
+describe('the manifest against the walked install-tree fixtures', () => {
+  for (const { name, runtime, scope } of MANIFEST_FAMILIES) {
+    test(name, () => {
+      const { expandCell } = generator();
+      const manifest = committed();
+      const prefixMode = scope === 'global' ? 'home-relative' : 'absolute';
+      const { paths } = expandCell(manifest, { runtime, scope, profile: 'full', prefixMode });
+      const walkRoots = ['<CONFIG_DIR>', ...extraEmitRootsFor(runtime, scope, '<HOME>')]
+        .map((root) => `${root.split('\\').join('/')}/`);
+
+      const planned = new Set();
+      for (const [dest, condition] of paths) {
+        if (condition !== null) {
+          assert.ok(Object.hasOwn(HOLDS_ON_FRESH_INSTALL, condition), `unknown condition ${condition} on ${dest}`);
+          if (!HOLDS_ON_FRESH_INSTALL[condition]) continue;
+        }
+        const root = walkRoots.find((candidate) => dest.startsWith(candidate));
+        if (root !== undefined && !isExcludedFromInstallWalk(dest.slice(root.length))) {
+          planned.add(dest.slice(root.length));
+        }
+      }
+      const walked = JSON.parse(fs.readFileSync(path.join(INSTALL_TREES, `${name}.json`), 'utf8'));
+      assert.deepEqual([...planned].sort(), [...walked].sort());
+    });
+  }
 });
