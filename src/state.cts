@@ -2738,7 +2738,10 @@ function repairLegacyPausedStatus(ctx: ProjectContext, statePath: string): Legac
       },
     );
     const result = applyStateWriteIntent(statePath, intent, [{ op: 'clear-paused-status' }], ctx);
-    if (!result.ok) return unchanged(`the repair was refused: ${result.reasons.join(', ')}`);
+    if (!result.ok) {
+      const stray = result.outOfScope.map((region) => `${region.region} ${formatDiagnosticToken(region.name)}`);
+      return unchanged(`the repair was refused: ${result.reasons.join(', ')}${stray.length > 0 ? ` (${stray.join(', ')})` : ''}`);
+    }
     // The conditions are tested again on the locked text.
     const reason = result.data?.['reason'];
     if (typeof reason === 'string') return unchanged(reason);
@@ -7263,18 +7266,34 @@ function verifyStateWriteIntent(
         const parent = key.slice(0, dot);
         return fieldTargets.has(parent) && declaredLeavesOf(parent).includes(key);
       };
+      const schemaMaterialized = (key: string): boolean =>
+        Object.prototype.hasOwnProperty.call(FIELD_CLASSIFICATION, key)
+        && resolveFrontmatterPath(preFm, key) === STATE_FIELD_ABSENT
+        && resolveFrontmatterPath(postFm, key) !== STATE_FIELD_ABSENT;
       if (isUnparseableFrontmatter(preFm) || isUnparseableFrontmatter(postFm)) {
         // An unparseable block has no keys to diff; judge the raw region.
         if (stateFrontmatterRegion(pre) !== stateFrontmatterRegion(post)) {
           outOfScope.push({ region: 'frontmatter', name: '(unparseable block)' });
         }
-      } else if (intent.expected === undefined) {
-        // With `expected`, the keys are what the sync derives from a field write
-        // (progress counts, milestone, phase keys); the body stays bounded.
-        const schemaMaterialized = (key: string): boolean =>
-          Object.prototype.hasOwnProperty.call(FIELD_CLASSIFICATION, key)
-          && resolveFrontmatterPath(preFm, key) === STATE_FIELD_ABSENT
-          && resolveFrontmatterPath(postFm, key) !== STATE_FIELD_ABSENT;
+      } else if (intent.expected !== undefined) {
+        // #7459: a key may differ when a named field is it or feeds it, when the
+        // write recounts progress for a named field, or as provenance or a first
+        // materialization. The second side below adds what the sync alone does.
+        const fed = new Set([...fieldTargets].flatMap((field) => [
+          ...STATE_BODY_LABELS.filter((entry) => entry.label.toLowerCase() === field.toLowerCase()).flatMap((entry) => entry.keys),
+          frontmatterKeyForBodyField(field) ?? field,
+        ]));
+        // The paused repair names a frontmatter key alone, so it recounts nothing.
+        const recounts = intent.resync && intent.assertions.some((a) => a.target !== 'frontmatter');
+        const bodyKeys = [...new Set([...Object.keys(preFm), ...Object.keys(postFm)])].filter((key) =>
+          stateTransitionMod.getFrontmatterBodySource(key) !== null
+          && stateFieldValuesDiffer(resolveFrontmatterPath(preFm, key), resolveFrontmatterPath(postFm, key)));
+        for (const key of new Set([...computeChangedFrontmatterFields(preFm, postFm, undefined), ...bodyKeys])) {
+          if (declared(key) || fed.has(key) || schemaMaterialized(key)) continue;
+          if (recounts && /^progress(\.|$)/.test(key)) continue;
+          outOfScope.push({ region: 'frontmatter', name: key });
+        }
+      } else {
         for (const key of stateKeysFedByWrite(preBody, postBody, declaredSpans, post.slice(0, post.length - postBody.length))) {
           if (declared(key)) continue;
           // A label without a frontmatter key is named as what it is.
