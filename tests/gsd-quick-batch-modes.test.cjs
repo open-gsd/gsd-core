@@ -585,7 +585,7 @@ describe('#6532: a batch with stored modes belongs to the scope it was created i
     okIn(dir, 'foo', ['query', 'init.quick-batch', '--validate']);
   });
 
-  test('with GSD_PROJECT init accepts a workstream that `workstream create` made, and the run stays in one place', (t) => {
+  test('with GSD_PROJECT init accepts a workstream that `workstream create` made, and create and resume use the directory init names', (t) => {
     const dir = workstreamProject(t);
     const env = { GSD_PROJECT: 'app' };
     okIn(dir, null, ['workstream', 'create', 'beta', '--no-migrate'], env);
@@ -593,6 +593,8 @@ describe('#6532: a batch with stored modes belongs to the scope it was created i
     assert.deepEqual(listed, ['beta'], 'the product reports it as existing');
 
     const init = okIn(dir, 'beta', ['query', 'init.quick-batch', '--validate'], env);
+    assert.deepEqual(init.quick_batches_dir.split('/').slice(-5), ['.planning', 'app', 'workstreams', 'beta', 'quick-batches']);
+    assert.equal(init.roadmap_exists, false, 'no ROADMAP.md in the project scope, so the workflow stops before it creates a batch');
     const { batchId } = okIn(dir, 'beta', [
       'quick-batch', 'create', '--file', writeTasks(dir), '--base-revision', HEAD_A, '--options', '{"modes":["validate"]}',
     ], env);
