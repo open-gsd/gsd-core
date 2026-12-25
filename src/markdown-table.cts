@@ -716,6 +716,8 @@ export function findTableWithColumns(text: string, required: string[]): Markdown
 export function escapeCell(value: string): string {
   return String(value)
     .replace(/\r?\n+/g, ' ')
+    // #7420: a lone CR, U+2028 or U+2029 ends a line too, and no control character belongs in a cell.
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ')
     .replace(/\\/g, '\\\\') // escape the escape char FIRST (CodeQL js/incomplete-sanitization)
     .replace(/\|/g, '\\|')
     .trim();
