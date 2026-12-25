@@ -210,7 +210,7 @@ describe('quick-batch merge routing — real undeclared-deletion detection (row 
  */
 
 describe('quick-batch merge routing — arbitrary-worktree ownership tampering (Security AC)', () => {
-  test('a manifest entry naming a non-agent branch (e.g. the repo\'s own primary branch) is silently dropped at normalization and NEVER reaches git execution', () => {
+  test('a manifest entry naming a non-agent branch (e.g. the repo\'s own primary branch) rejects the whole manifest at normalization and NEVER reaches git execution', () => {
     const tmpBase = createTempDir('qb-ownership-tamper-');
     try {
       const repoDir = path.join(tmpBase, 'repo');
@@ -232,12 +232,22 @@ describe('quick-batch merge routing — arbitrary-worktree ownership tampering (
 
       const plan = planWorktreeWaveCleanup(repoDir, tamperedManifest);
       assert.equal(plan.ok, false, `a non-agent branch name must be rejected before a plan is built, got: ${JSON.stringify(plan)}`);
-      assert.equal(plan.reason, 'empty_manifest');
+      assert.equal(plan.action, 'skip');
+      assert.equal(plan.reason, 'invalid_manifest_entry');
+      assert.deepEqual(plan.rejectedEntries, [0], 'report the rejected entry index');
       assert.equal(plan.entries.length, 0);
 
-      const result = executeWorktreeWaveCleanupPlan(plan);
-      assert.equal(result.ok, false);
-      assert.equal(result.entries.length, 0, 'no entry may reach git execution for a rejected manifest');
+      const allowEmptyPlan = planWorktreeWaveCleanup(repoDir, tamperedManifest, { allowEmpty: true });
+      assert.equal(allowEmptyPlan.ok, false, 'an invalid entry must not be treated as an empty wave');
+      assert.equal(allowEmptyPlan.reason, 'invalid_manifest_entry');
+      assert.deepEqual(allowEmptyPlan.rejectedEntries, [0]);
+
+      for (const rejectedPlan of [plan, allowEmptyPlan]) {
+        const result = executeWorktreeWaveCleanupPlan(rejectedPlan);
+        assert.equal(result.ok, false);
+        assert.equal(result.reason, 'invalid_manifest_entry');
+        assert.equal(result.entries.length, 0, 'no entry may reach git execution for a rejected manifest');
+      }
 
       // repoRoot must be provably untouched — same HEAD, no merge commit.
       const headAfter = git(['rev-parse', 'HEAD'], repoDir).trim();
