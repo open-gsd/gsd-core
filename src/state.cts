@@ -6007,7 +6007,7 @@ type StateDeclaredChange =
 
 type ApplyStateWriteIntentOptions = Pick<
   ReadModifyWriteOptions,
-  'authoritativeFm' | 'divergedFields' | 'preWriteState' | 'onWriteFailure' | 'atomicWrite'
+  'authoritativeFm' | 'divergedFields' | 'preWriteState' | 'onWriteFailure' | 'atomicWrite' | 'onWritten'
 >;
 
 /**
@@ -6025,6 +6025,7 @@ const STATE_WRITE_OPTION_HOMES = Object.freeze({
   preWriteState: 'executor',
   onWriteFailure: 'executor',
   atomicWrite: 'executor',
+  onWritten: 'executor',
 } satisfies Record<keyof ReadModifyWriteOptions, 'intent' | 'executor'>);
 
 /** Frontmatter keys every write restamps: never part of a caller's prior. */
@@ -7010,6 +7011,13 @@ function applyStateWriteIntent(
       return refused({ ...verification, ok: false, reasons }, moved);
     }
     if (!verification.ok) return refused(verification);
+
+    // #5120: as on `readModifyWriteStateMd`, under the lock.
+    if (options.onWritten) {
+      let written: Buffer | null = null;
+      try { written = platformReadBytesSync(statePath); } catch { written = null; }
+      options.onWritten(written);
+    }
 
     // The write succeeded: a re-read that fails or differs is reported, never rolled back.
     let reread: string | null = null;

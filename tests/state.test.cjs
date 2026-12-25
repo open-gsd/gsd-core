@@ -24152,10 +24152,10 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
     };
 
     test('every option of the old seam has a case here', () => {
-      // None of these four changes the bytes of a successful write. `atomicWrite` and a failing
-      // `onWriteFailure` are held by the EIO write-failure test above; the two out-params, and
-      // `onWriteFailure` staying silent on success, are tested below.
-      const elsewhere = ['atomicWrite', 'onWriteFailure', 'divergedFields', 'preWriteState'];
+      // None of these five changes the bytes of a successful write. `atomicWrite` and a failing
+      // `onWriteFailure` are held by the EIO write-failure test above; the two out-params,
+      // `onWritten`, and `onWriteFailure` staying silent on success, are tested below.
+      const elsewhere = ['atomicWrite', 'onWriteFailure', 'onWritten', 'divergedFields', 'preWriteState'];
       assert.deepStrictEqual([...Object.keys(cases()), ...elsewhere].sort(), Object.keys(STATE_WRITE_OPTION_HOMES).sort());
     });
 
@@ -24207,6 +24207,17 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
       const result = apply(intent, setStopped, { onWriteFailure: () => { calls++; } });
       assert.strictEqual(result.written, true, JSON.stringify(result));
       assert.strictEqual(calls, 0);
+    });
+
+    // #5120: as on readModifyWriteStateMd.
+    test('onWritten: called once, under the lock, with the bytes on disk; not for an unchanged document', () => {
+      const seen = [];
+      const onWritten = (written) => seen.push([written.toString('utf-8'), fs.existsSync(`${statePath}.lock`)]);
+      apply(intentFor({ assertions: [best('Status')] }), [], { onWritten });
+      assert.deepStrictEqual(seen, []);
+      const result = apply(intentFor({ assertions: [need('Stopped at', { value: 'after' })] }), setStopped, { onWritten });
+      assert.strictEqual(result.written, true, JSON.stringify(result));
+      assert.deepStrictEqual(seen, [[read(), true]]);
     });
   });
 
