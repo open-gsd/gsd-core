@@ -1362,10 +1362,11 @@ function phaseStatusHeader(text: string): number {
  * - No example names a phase table column: the slice is treated as one without a fence. The writers start at the
  *   Plans header, else at the start of the slice; the reader takes the Plans table, else `status` of phaseTableStarts.
  * - Else the first header line outside examples and HTML comments names the table: of the first shape (a Plans
- *   column), else of phaseStatusHeader, by its cells alone. `readOnly` (nothing is written, the record is unknown):
- *   the file read as written (`hiddenLineStarts` of `slice`, which hides comments and closed code fences) chooses
- *   another header, the header has no delimiter row, or every header outside the examples stands in a comment. null:
- *   no header line outside the examples. Else the table is written to its last row.
+ *   column), else of phaseStatusHeader, by its cells alone. One reading of `slice` as written (comments and closed
+ *   code fences hidden, going on past an unclosed fence) must choose the same header, "none" included: else, and
+ *   when the header has no delimiter row or every header outside the examples stands in a comment, it is `readOnly`
+ *   (nothing is written, the record is unknown). null: no header by either reading. Else the table is written to its
+ *   last row.
  *   `around` says what surrounds it: for the first shape `text` from its header on, as without an example;
  *   for the other the whole `text`.
  */
@@ -1377,23 +1378,22 @@ function phaseTableFor(slice: string): { text: string; restore: (edited: string)
   }
   // The view has no fence left, so the lines hidden in it are those of HTML comments.
   const view = blankFencedCode(slice);
-  // Hidden lines are judged twice, on the view and on `slice` as written (same offsets).
-  const inView = hiddenLineStarts(view);
-  const asWritten = hiddenLineStarts(slice);
-  const without = (hides: (at: number) => boolean): string => view.replace(/[^\n]+/g, (line: string, at: number) => (hides(at) ? line.replace(/[^\r]/g, ' ') : line));
-  const { text, shown, restore } = withoutExamples(slice, without((at) => inView.has(at)));
+  const blankLines = (laid: string, starts: Set<number>): string => laid.replace(/[^\n]+/g, (line: string, at: number) => (starts.has(at) ? line.replace(/[^\r]/g, ' ') : line));
+  const { text, shown, restore } = withoutExamples(slice, blankLines(view, hiddenLineStarts(view)));
   const headers = (laid: string): { plans: number; from: number } => {
     const { plans } = phaseTableStarts(laid);
     return { plans, from: plans !== -1 ? plans : phaseStatusHeader(laid) };
   };
   const { plans, from } = headers(shown);
+  // One reading of the file as written (offsets of `slice`), which must choose the same header, "none" included.
+  const written = headers(blankLines(slice, hiddenLineStarts(slice, { pastUnclosedFence: true }))).from;
   if (from === -1) {
-    // Every header outside the examples is hidden: unknown, never the checklist, however the comments were judged.
-    const at = headers(withoutExamples(slice, view).shown).from;
-    return at === -1 ? null : { text, restore, header: at, from: at, to: at, readOnly: true };
+    // Unknown, never the checklist, when a header is visible as written or stands outside the examples in a comment.
+    const commented = headers(withoutExamples(slice, view).shown).from;
+    const at = Math.max(commented, 0);
+    return written === -1 && commented === -1 ? null : { text, restore, header: at, from: at, to: at, readOnly: true };
   }
-  // The file read as written (same offsets) must choose the same header; it hides closed code blocks too.
-  const readOnly = headers(withoutExamples(slice, without((at) => asWritten.has(at))).shown).from !== from || !hasDelimiterRow(shown, from);
+  const readOnly = written !== restore(text.slice(0, from)).length || !hasDelimiterRow(shown, from);
   const around = readOnly ? undefined : plans !== -1 ? text.slice(from) : text;
   return { text, restore, header: from, from, to: tableEnd(shown, from), around, readOnly };
 }

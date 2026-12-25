@@ -1228,13 +1228,16 @@ function scanCommentLine(line: string, inComment: boolean): { commentLine: boole
  * #6643: the start offset of every line of `text` that is inside an HTML comment or a CLOSED code fence: example or
  * removed text. One pass, so a fence delimiter inside a comment and a comment marker inside a fence mean nothing.
  * A stray opener must not hide a real table below it: an unclosed fence ends the pass, and a comment that is never
- * closed covers its own line only, so closed fences below it still count.
+ * closed covers its own line only, so closed fences below it still count. `pastUnclosedFence` (#7265): an unclosed
+ * fence line still hides nothing, but the pass goes on past it.
  */
-export function hiddenLineStarts(text: string): Set<number> {
+export function hiddenLineStarts(text: string, { pastUnclosedFence = false }: { pastUnclosedFence?: boolean } = {}): Set<number> {
   const lines = splitLinesWithOffsets(text);
   const hidden = new Set<number>();
   let inComment = false;
   const lastCommentEnd = lines.reduce((last, { line }, i) => (line.includes('-->') ? i : last), -1);
+  // The shortest opener of each character that no line closes: none that long has a closer further down either.
+  const unclosed = { '`': Infinity, '~': Infinity };
   for (let i = 0; i < lines.length; i++) {
     const step = scanCommentLine(lines[i].line, inComment);
     inComment = step.inComment && i < lastCommentEnd;
@@ -1243,10 +1246,14 @@ export function hiddenLineStarts(text: string): Set<number> {
       continue;
     }
     const opener = matchFenceDelimiter(lines[i].line);
-    if (opener === null || !opener.canOpen) continue;
+    if (opener === null || !opener.canOpen || opener.len >= unclosed[opener.char]) continue;
     let close = i + 1;
     while (close < lines.length && !matchFenceDelimiter(lines[close].line)?.closes(opener)) close++;
-    if (close === lines.length) break;
+    if (close === lines.length) {
+      if (!pastUnclosedFence) break;
+      unclosed[opener.char] = opener.len;
+      continue;
+    }
     for (; i < close; i++) hidden.add(lines[i].start);
     hidden.add(lines[close].start);
   }
