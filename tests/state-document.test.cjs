@@ -4075,6 +4075,14 @@ describe('readProgressPercent — table (#7455)', () => {
   }
 });
 
+describe('holdStatedPercent (#7455)', () => {
+  const { holdStatedPercent } = require('../gsd-core/bin/lib/state-document.cjs');
+
+  test('a number that is not finite is no percent', () => {
+    assert.deepStrictEqual([Infinity, -Infinity, NaN].map(holdStatedPercent), [null, null, null]);
+  });
+});
+
 describe('#7456: isNothingWording', () => {
   const { isNothingWording } = require('../gsd-core/bin/lib/state-document.cjs');
   for (const [text, expected] of [

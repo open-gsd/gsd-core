@@ -24176,7 +24176,7 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
     });
 
     // #7266: the option acts only on an incomplete scope.
-    test('explicitPercentRefresh:byte-identical file, and the withheld percent is not kept', (t) => {
+    test('explicitPercentRefresh: byte-identical file, and the withheld percent is not kept', (t) => {
       pinClock(t);
       const { plain, viaExecutor } = parity('explicitPercentRefresh');
       const percentOf = (text) => frontmatterLib.extractFrontmatter(text, statePath).progress.percent;
@@ -27224,6 +27224,19 @@ describe('#7455 state-snapshot reads progress_percent from the Progress line', (
     const json = runGsdTools(['state', 'json'], tmpDir);
     assert.ok(json.success, `state json failed: ${json.error}`);
     assert.strictEqual(JSON.parse(json.output).progress?.percent, undefined);
+  });
+
+  test('state update Progress with a percent too long to be finite names none', () => {
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    fs.writeFileSync(statePath, ['---', 'progress:', '  percent: 61', '---', '', doc('Progress: 61%')].join('\n'));
+    const stated = `${'9'.repeat(400)}%`;
+    const update = runGsdTools(['state', 'update', 'Progress', stated], tmpDir);
+    assert.ok(update.success, `state update failed: ${update.error}`);
+    const content = fs.readFileSync(statePath, 'utf-8');
+    // The stored percent stays and the body keeps the text, as for a value without a percent.
+    assert.strictEqual(Number(frontmatterLib.extractFrontmatter(content, statePath).progress.percent), 61);
+    assert.ok(content.includes(`\nProgress: ${stated}\n`), content);
   });
 
   test('state-snapshot and state json give one percent when the disk scan yields none', () => {
