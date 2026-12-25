@@ -27983,14 +27983,23 @@ describe('#7458 C: nothing that works today is refused', () => {
   const curated = () => fm7458('current_phase: 2', 'current_phase_name: Curated');
 
   for (const [command, args, section] of [
-    ['add-blocker', addArgs7458.blocker('ops\n**Phase:** 9 of 9 (Evil)'), '## Blockers'],
-    ['add-decision', addArgs7458.decision('x\n**Phase:** 9 of 9 (Evil)'), '## Decisions'],
+    ['add-blocker', (line) => addArgs7458.blocker(`ops\n${line}`), '## Blockers'],
+    ['add-decision', (line) => addArgs7458.decision(`x\n${line}`), '## Decisions'],
   ]) {
-    test(`C: ${command}, a Phase line in the entry, outside Current Position -> the curated name stays, unreported`, (t) => {
+    test(`C: ${command}, a plain Phase line in the entry, below the one in Current Position -> the curated name stays, unreported`, (t) => {
       const before = curated() + lines7458('# Project State', '', ...position, section, '', '- a');
-      const { after, json } = ok7458(t, before, args);
+      const { after, json } = ok7458(t, before, args('Phase: 9 of 9 (Evil)'));
       assert.ok(after.includes('\ncurrent_phase_name: Curated\n'), after);
       assert.ok(!json.updated.includes('Current Phase Name'), JSON.stringify(json));
+    });
+
+    test(`C: ${command}, a bold Phase line, which \`state update Phase\` would write -> refused`, (t) => {
+      const before = curated() + lines7458('# Project State', '', ...position, section, '', '- a');
+      const project = project7458(t, before);
+      const result = cli7458(project, args('**Phase:** 9 of 9 (Evil)'));
+      assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+      assert.match(result.stderr, /frontmatter "current_phase"/);
+      assert.strictEqual(project.read(), before);
     });
   }
 
@@ -28069,11 +28078,18 @@ describe('#7458 C: nothing that works today is refused', () => {
     assert.match(result.stderr, /frontmatter "progress\.percent"/);
   });
 
-  test('C: a Total Phases line in an entry, where the count comes from the disk -> written', (t) => {
+  test('C: a Total Phases line in an entry, where the count comes from the disk today -> refused all the same', (t) => {
     const project = project7458(t, settled7458('## Blockers', '', '- a'));
     fs.mkdirSync(path.join(project.dir, '.planning', 'phases', '01-a'), { recursive: true });
     const result = cli7458(project, addArgs7458.blocker('ops\n**Total Phases:** 77'));
-    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+    assert.match(result.stderr, /frontmatter "progress\.total_phases"/);
+  });
+
+  test('C: a field line below the one the readers and writers take, in the same form -> written', (t) => {
+    const before = settled7458('**Total Phases:** 3', '', '## Blockers', '', '- a');
+    const { after } = ok7458(t, before, addArgs7458.blocker('ops\n**Total Phases:** 77'));
+    assert.ok(after.includes('**Total Phases:** 77'), after);
   });
 
   test('C: a Progress line already in the section, redrawn by the write -> still written', (t) => {
@@ -28254,6 +28270,167 @@ describe('#7458 C: nothing that works today is refused', () => {
   }
 
   // C8 (two add-blocker at once) is held by tests/locking-bugs-1909-1916-1925-1927.test.cjs.
+});
+
+describe('#7458 C: a label is claimed by the position of its line', () => {
+  const carriers = [
+    ['--text', (text) => addArgs7458.blocker(text), ['## Blockers', '', '- a']],
+    ['--rationale', (text) => [...addArgs7458.decision('x'), '--rationale', text], ['## Decisions', '', '- a']],
+    ['--after', (text) => [...addArgs7458.evolution(), '--after', text],
+      ['## Accumulated Context', '', '### Roadmap Evolution', '', '- a']],
+  ];
+  const colonValues = [
+    ['Current Phase', 'current_phase'], ['Current Phase Name', 'current_phase_name'], ['Current Plan', 'current_plan'],
+    ['Status', 'status'], ['Last Activity', 'last_activity'], ['Stopped At', 'stopped_at'],
+    ['Total Phases', 'progress.total_phases'], ['Total Plans in Phase', 'progress.total_plans'],
+    ['Progress', 'progress.percent'],
+  ];
+  const refused = (t, before, args, key) => {
+    const project = project7458(t, before);
+    cleanup(path.join(project.dir, '.planning', 'phases'));
+    const result = cli7458(project, args);
+    assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+    assert.ok(result.stderr.includes(`frontmatter "${key}"`), result.stderr);
+    assert.strictEqual(project.read(), before);
+  };
+
+  for (const [index, [label, key]] of colonValues.entries()) {
+    const [carrier, args, section] = carriers[index % carriers.length];
+    test(`C: ${carrier} with a ${label} line whose value ends in a colon -> refused, ${key}`, (t) => {
+      refused(t, lines7458('# Project State', '', ...section), args(`x\n**${label}:** see below:`), key);
+    });
+  }
+
+  for (const value of ['None', 'task 2']) {
+    test(`C: add-blocker with a Status line while Paused At is ${value} -> refused, status`, (t) => {
+      const before = fm7458().replace('status: unknown', 'status: executing')
+        + lines7458('# Project State', '', '## Blockers', '', '- a', '', '## Session', '', `Paused At: ${value}`);
+      refused(t, before, addArgs7458.blocker('new one\n**Status:** investigating'), 'status');
+    });
+  }
+
+  test('C: a Status line with no value, which `state update Status` would fill -> refused', (t) => {
+    refused(t, settled7458('## Blockers', '', '- a'), addArgs7458.blocker('x\n**Status:**'), 'status');
+  });
+
+  test('C: a bold Progress line while Current Position holds a plain one -> refused: the bar would be drawn on it', (t) => {
+    const before = fm7458().replace('progress:\n', 'progress:\n  percent: 0\n')
+      + lines7458('# Project State', '', '## Current Position', '', 'Progress: [░░░░░░░░░░] 0%', '', '## Blockers', '', '- a');
+    refused(t, before, addArgs7458.blocker('deploy\n  **Progress:** 12%'), 'progress.percent');
+  });
+
+  const finished = (t, body) => {
+    const project = project7458(t, lines7458('# Project State', '', ...body));
+    const phase = path.join(project.dir, '.planning', 'phases', '01-a');
+    fs.mkdirSync(phase, { recursive: true });
+    fs.writeFileSync(path.join(phase, '01-01-PLAN.md'), 'p');
+    fs.writeFileSync(path.join(phase, '01-01-SUMMARY.md'), 's');
+    fs.writeFileSync(path.join(phase, '01-VERIFICATION.md'), '---\nstatus: passed\n---\n');
+    fs.writeFileSync(path.join(project.dir, '.planning', 'ROADMAP.md'), lines7458('# Roadmap', '', '## Phases', '',
+      '- [x] **Phase 1: A**', '', '## Phase Details', '', '### Phase 1: A', '**Goal:** x'));
+    return project;
+  };
+  for (const [name, decisions, blockers] of [
+    ['a stale bar in Current Position', ['- d'], ['- deploy', '- b']],
+    ['a Progress line in the removed entry', ['- d'], ['- deploy', '  **Progress:** 12%', '- b']],
+    ['the bar moving from the removed entry to a Decisions entry', ['- d', '  **Progress:** 12%'],
+      ['- deploy', '  **Progress:** 12%', '- b']],
+    ['a Progress line in an entry that stays', ['- d'], ['- a', '  **Progress:** 12%', '- deploy']],
+  ]) {
+    test(`C: resolve-blocker after the plans are finished, ${name} -> written, the bar drawn by the sync`, (t) => {
+      const project = finished(t, ['## Current Position', '', 'Phase: 1 of 1 (A)', 'Progress: [░░░░░░░░░░] 0%', '',
+        '## Blockers', '', ...blockers, '', '## Decisions', '', ...decisions]);
+      const result = cli7458(project, ['resolve-blocker', '--text', 'deploy']);
+      assert.strictEqual(result.exitCode, 0, result.stderr);
+      assert.ok(!project.read().includes('- deploy'), project.read());
+      assert.ok(project.read().includes('100%'), project.read());
+    });
+  }
+
+  const blockers = { op: 'remove-entries', target: { kind: 'blockers' }, containing: 'ship' };
+  for (const [name, entry, stays] of [
+    ['a mark that only a later comment would close', ['- ship it', '  <!-- draft note'],
+      ['#### Vendor', '', '- database down', '  <!-- since May -->', '- disk full']],
+    ['a mark whose only closing text is inside a fence', ['- ship', '  <!-- x'], ['~~~', '-->', 'y', '~~~', '- other']],
+  ]) {
+    test(`C: a removal under ${name} -> the entry ends at the mark, which stays`, () => {
+      const before = lines7458('## Blockers', '', ...entry, '', ...stays);
+      const { content } = stateDocument.removeStateEntries(before, blockers);
+      assert.deepStrictEqual(nonBlank7458(content), nonBlank7458(lines7458('## Blockers', entry[1], ...stays)));
+    });
+  }
+
+  test('P1 (property): an added text is refused with nothing written, or feeds no key and no later field write', (t) => {
+    const labels = ['Current Phase', 'Current Phase Name', 'Phase', 'Current Plan', 'Total Phases', 'Total Plans in Phase',
+      'Status', 'Progress', 'Last Activity', 'Last Activity Description', 'Stopped At', 'Paused At'];
+    const forms = [(l, v) => `**${l}:** ${v}`, (l, v) => `${l}: ${v}`, (l, v) => `| ${l} | ${v} |`, (l, v) => `**${l}**: ${v}`];
+    const project = project7458(t, null);
+    const position = ['## Current Position', '', 'Phase: 2 of 5 (Api)', 'Status: In progress', 'Progress: [░░░░░░░░░░] 0%', ''];
+    const keys = (text) => text.split('\n---\n')[0].replace(/^last_updated.*$/m, '');
+    const write = (before, text) => {
+      fs.writeFileSync(project.statePath, before);
+      return { ...cli7458(project, addArgs7458.blocker(text)), after: project.read() };
+    };
+    fc.assert(fc.property(
+      fc.boolean(), fc.boolean(), fc.boolean(), fc.constantFrom(...labels), fc.constantFrom(...forms),
+      fc.constantFrom('9', '12%', 'see below:', ':', '', 'None', 'task 2'), fc.constantFrom('\n', '\r', '\u2028'),
+      (withPosition, withSession, older, label, form, value, separator) => {
+        const before = settled7458(...(withPosition ? position : []), '## Blockers', '', '- a',
+          ...(older ? [`  **${label}:** open`] : []), '',
+          ...(withSession ? ['## Session', '', 'Stopped At: x', 'Paused At: None'] : []));
+        const added = write(before, `zz one${separator}${form(label, value)}`);
+        if (added.exitCode !== 0) {
+          assert.strictEqual(added.after, before);
+          return;
+        }
+        assert.strictEqual(keys(added.after), keys(write(before, 'zz one\nplain words').after));
+        fs.writeFileSync(project.statePath, added.after);
+        cli7458(project, ['update', label, 'XQX']);
+        const entry = (text) => text.slice(text.indexOf('- zz one')).split(/\r|\n|\u2028/).slice(0, 2);
+        assert.deepStrictEqual(entry(project.read()), entry(added.after));
+      },
+    ), { seed: 7458, numRuns: 60 });
+  });
+
+  test('P2 (property): a removal keeps every visible line outside a matching entry and shows no hidden one', () => {
+    const sectionizer = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
+    const visible = (text) => stateDocument.blankBlockComments(stateDocument.maskFencedLines(text).split('\n'),
+      new Map(sectionizer.tokenizeHeadings(text).map((h) => [h.line, h])));
+    const parts = ['- other keep', '  - keep child', 'keep text', '  keep indented', '', '#### keep heading', '```', '  ```',
+      '~~~', '<!--', '  <!--', '  <!-- draft', '-->', '  -->', '  <!-- c -->', '> keep quote'];
+    fc.assert(fc.property(
+      fc.array(fc.constantFrom(...parts), { maxLength: 5 }), fc.array(fc.constantFrom(...parts), { maxLength: 8 }),
+      (above, below) => {
+        const before = lines7458('## Blockers', '', ...above.map((l) => l.replace('keep', 'keep above')), '- foo ship',
+          ...below);
+        const { content, data } = stateDocument.removeStateEntries(before,
+          { op: 'remove-entries', target: { kind: 'blockers' }, containing: 'foo' });
+        if (!data.matched) return;
+        const shown = (text) => visible(text).filter((l) => l.includes('keep'));
+        // What stood above the entry, and every entry and heading, stays.
+        const after = shown(content);
+        for (const line of after) assert.ok(shown(before).includes(line), `${JSON.stringify(before)} ${line}`);
+        for (const line of shown(before).filter((l) => l.includes('keep above') || /^(- |####)/.test(l))) {
+          if (above.length > 0 || !line.startsWith(' ')) assert.ok(after.includes(line), `${JSON.stringify(before)} ${line}`);
+        }
+      },
+    ), { seed: 7458, numRuns: 2000 });
+  });
+
+  test('P3 (property): removing an entry that stood in the file is never refused', (t) => {
+    const field = fc.constantFrom('**Progress:** 12%', 'Progress: 40%', '**Status:** open', '**Total Phases:** 7',
+      '**Current Phase:** 4', '**Phase:** 9 of 9 (Evil)', '**Last Activity:** 2026-01-01', 'Stopped At: here');
+    const fields = fc.array(fc.tuple(fc.constantFrom('', '  '), field), { maxLength: 2 });
+    const project = finished(t, []);
+    fc.assert(fc.property(fields, fields, fields, fc.boolean(), (a, deploy, decisions, bar) => {
+      const entry = (text, more) => [`- ${text}`, ...more.map(([indent, line]) => indent + line)];
+      fs.writeFileSync(project.statePath, settled7458('## Current Position', '', 'Phase: 1 of 1 (A)',
+        ...(bar ? ['Progress: [░░░░░░░░░░] 0%'] : []), '', '## Blockers', '', ...entry('a', a), ...entry('deploy', deploy),
+        '', '## Decisions', '', ...entry('d', decisions)));
+      const result = cli7458(project, ['resolve-blocker', '--text', 'deploy']);
+      assert.strictEqual(result.exitCode, 0, `${result.stderr}\n${project.read()}`);
+    }), { seed: 7458, numRuns: 30 });
+  });
 });
 
 describe('#7458 D: same bytes and output as the old build', () => {
