@@ -28,7 +28,7 @@ const { runWithTimedOutCommit } = require('./helpers/commit-timeout-probe.cjs');
 const {
   bareCommandName, tokenize, shellDashCPayloads, commentPortion,
   ISSUE_REF_RE, declarationReason, isDeclared, isUntrackedDeclaration,
-} = require('./helpers/shipped-command-scan.cjs');
+} = require('../scripts/lib/shipped-command-scan.cjs');
 
 // #5817 review (parity rule, CLAUDE.md Test conventions): the commit list-flag
 // set has ONE owner — the CLI surface registry (src/cli-surface.cts,

@@ -1461,7 +1461,7 @@ documentation that tells you never to run `git add -A` — is not executable and
 The same `# gsd-scan-ignore: #NNN` declaration as the `--files` guard exempts a deliberate
 counter-example, on the invocation's own line, in shell-comment position, with a reason naming a
 tracking issue or URL. Both guards share one tokenizer and one marker implementation
-(`tests/helpers/shipped-command-scan.cjs`) so the two conventions can never drift into two rules
+(`scripts/lib/shipped-command-scan.cjs`) so the two conventions can never drift into two rules
 wearing one name.
 
 **Known limits.** The scan (`tests/helpers/planning-add-guard.cjs`) is a token-oriented text scan,

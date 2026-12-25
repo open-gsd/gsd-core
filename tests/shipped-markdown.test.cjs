@@ -217,7 +217,8 @@ describe('#7473 properties', () => {
   const PREFIXES = ['', 'A=1 ', 'env ', 'exec ', 'nohup ', 'time ', 'command ', '! ', 'xargs '];
   const SEPARATORS = ['', 'ls; ', 'ls && ', 'ls || ', 'ls | ', 'ls\n', '{ ', '( '];
   const CLOSE = { '{ ': '; }', '( ': ' )' };
-  const WRAPPERS = [(s) => `x=$(${s})`, (s) => `echo "$(${s})"`, (s) => `echo "\${V:-$(${s})}"`, (s) => `if true; then ${s}\nfi`];
+  // `$( (…) )` needs the space: `$((` opens arithmetic.
+  const WRAPPERS = [(s) => `x=$( ${s})`, (s) => `echo "$( ${s})"`, (s) => `echo "\${V:-$( ${s})}"`, (s) => `if true; then ${s}\nfi`];
 
   const position = fc.record({
     prefix: fc.constantFrom(...PREFIXES),
