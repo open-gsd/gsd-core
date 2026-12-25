@@ -1160,6 +1160,29 @@ export function blankBlockComments(lines: string[], headings: ReadonlyMap<number
   return lines;
 }
 
+// Where a list entry ends. The readers and `removeStateEntries` share these.
+
+/** Any whitespace may follow the mark; `[\s\S]` keeps U+2028 and a lone CR in the entry. */
+const STATE_ITEM_RE = /^([ \t]*)[-*+](?:\s+([\s\S]*))?$/;
+/** As in CommonMark, only a numbered list that starts at 1 interrupts. */
+const STATE_LIST_FROM_ONE_RE = /^[ \t]*0{0,8}1[.)](?:\s|$)/;
+
+/** A thematic break, or a mark of a comment that closes after a heading. `text` is trimmed. */
+function isStateEntryBreak(text: string, commentClosesLater: boolean): boolean {
+  return text === '-->' || (text === '<!--' && commentClosesLater) || /^([-*_])(?:[ \t]*\1){2,}$/.test(text);
+}
+
+/**
+ * Whether a line with text goes on the entry above it. `gap`: a blank line stands
+ * between them. A placeholder wording that goes on over an indented line is an entry.
+ */
+function continuesStateEntry(item: { indent: number; gap: boolean; placeholder: boolean }, line: string): boolean {
+  const bullet = STATE_ITEM_RE.exec(line);
+  if (bullet) return !item.placeholder && bullet[1].length > item.indent;
+  const indented = /^[ \t]/.test(line);
+  return item.placeholder ? indented && !item.gap : indented || !item.gap;
+}
+
 /** The dash between a decision's summary and its rationale. Entry text is trimmed, so a space after it means a rationale follows. */
 const RATIONALE_DASH_RE = /\s—\s/;
 
@@ -1255,29 +1278,24 @@ function readStateSectionEntries<T>(
       if (item !== null) item.gap = true;
       return;
     }
-    // A thematic break, or a mark of a comment that closes after a heading.
-    if (text === '-->' || (text === '<!--' && index < lastClose) || /^([-*_])(?:[ \t]*\1){2,}$/.test(text)) {
+    if (isStateEntryBreak(text, index < lastClose)) {
       flush();
       return;
     }
-    // As in CommonMark, only a numbered list that starts at 1 interrupts.
-    if (/^[ \t]*0{0,8}1[.)](?:\s|$)/.test(line)) {
+    if (STATE_LIST_FROM_ONE_RE.test(line)) {
       flush();
       stray();
       return;
     }
-    // Any whitespace may follow the mark; `[\s\S]` keeps U+2028 and a lone CR in the entry.
-    const bullet = /^([ \t]*)[-*+](?:\s+([\s\S]*))?$/.exec(line);
-    const indented = /^[ \t]/.test(line);
-    if (bullet && !(item && !item.placeholder && bullet[1].length > item.indent)) {
-      flush();
-      const first = bullet[2] ?? '';
-      item = { indent: bullet[1].length, parts: [first], gap: false, placeholder: isEntryPlaceholder(first.trim()) };
-    } else if (item && (item.placeholder ? indented && !item.gap : indented || !item.gap)) {
-      // A placeholder wording that goes on over an indented line is an entry.
+    const bullet = STATE_ITEM_RE.exec(line);
+    if (item && continuesStateEntry(item, line)) {
       item.parts.push(bullet ? bullet[2] ?? '' : text);
       item.gap = false;
       item.placeholder = false;
+    } else if (bullet) {
+      flush();
+      const first = bullet[2] ?? '';
+      item = { indent: bullet[1].length, parts: [first], gap: false, placeholder: isEntryPlaceholder(first.trim()) };
     } else {
       flush();
       if (!isEntryPlaceholder(text)) stray();
@@ -1759,8 +1777,14 @@ export function stripPlaceholderLines(body: string): string {
   const visible = blankBlockComments([...unfenced], new Map(tokenizeHeadings(body).map((h) => [h.line, h])));
   if (visible.slice(0, end).some((line) => STATE_LIST_ITEM_OR_TABLE_ROW_RE.test(line))) return body;
   const blank = (i: number): boolean => i < 0 || i >= end || lines[i].trim() === '';
-  const answers = (i: number): boolean => !/yet[\s()_*.]*$/i.test(lines[i])
-    && /[:?][*_]*$/.test(lines.slice(0, i).join('\n').trimEnd());
+  // The last line with text above each line.
+  let last = '';
+  const above = lines.map((line) => {
+    const before = last;
+    if (line.trim() !== '') last = line.trimEnd();
+    return before;
+  });
+  const answers = (i: number): boolean => !/yet[\s()_*.]*$/i.test(lines[i]) && /[:?][*_]*$/.test(above[i]);
   return lines
     .filter((_, i) => !(i < end && isNothingWording(visible[i].trim()) && blank(i - 1) && blank(i + 1) && !answers(i)))
     .join('\n');
@@ -1911,8 +1935,54 @@ function holdsStateEntry(visible: string[]): boolean {
 }
 
 /**
- * Remove each list entry whose first line holds the text, with the lines
- * indented under it. A section left without entries gets one `None`.
+ * The line after the entry that starts at `start`: where the readers end it, plus
+ * a code fence that opens indented under it, through its closing line.
+ */
+function stateEntryEnd(
+  lines: string[],
+  visible: string[],
+  headings: ReadonlyMap<number, unknown>,
+  closingLine: ReadonlyMap<number, number>,
+  lastClose: number,
+  start: number,
+): number {
+  const opening = STATE_ITEM_RE.exec(visible[start]);
+  const indent = opening ? opening[1].length : 0;
+  const item = { indent, gap: false, placeholder: isEntryPlaceholder((opening?.[2] ?? '').trim()) };
+  let end = start + 1;
+  for (let i = start + 1; i < lines.length; i++) {
+    const close = closingLine.get(i);
+    if (close !== undefined) {
+      if (lines[i].length - lines[i].trimStart().length <= indent) break;
+      end = close + 1;
+      i = close;
+      item.gap = true;
+      continue;
+    }
+    const text = visible[i].trim();
+    if (headings.has(i + 1) || text.startsWith('|')) break;
+    if (text === '') {
+      item.gap = true;
+      continue;
+    }
+    if (isStateEntryBreak(text, i < lastClose) || STATE_LIST_FROM_ONE_RE.test(visible[i])
+      || !continuesStateEntry(item, visible[i])) break;
+    item.gap = false;
+    item.placeholder = false;
+    end = i + 1;
+  }
+  return end;
+}
+
+/** How many code fences of the body are never closed. */
+function unclosedFences(content: string): number {
+  return markdownFencedBlocks(stateBodyOf(content).body.split('\n')).filter((b) => b.closeLineIdx === -1).length;
+}
+
+/**
+ * Remove each list entry whose first line holds the text after its bullet, as far
+ * as the readers take the entry to run. A bullet in front of the text is dropped.
+ * A section left without entries gets one `None`.
  */
 export function removeStateEntries(
   content: string,
@@ -1928,8 +1998,15 @@ export function removeStateEntries(
     blankBlockComments(maskFencedLines(text).split('\n'), new Map(tokenizeHeadings(text).map((h) => [h.line, h])));
   const lines = section.split('\n');
   const visible = visibleOf(section);
-  const needle = change.containing.toLowerCase();
-  const indentOf = (line: string): number => line.length - line.trimStart().length;
+  const pasted = STATE_BULLET_RE.exec(change.containing);
+  const needle = (pasted ? change.containing.slice(pasted[0].length).trim() : change.containing).toLowerCase();
+  const headings = new Map(tokenizeHeadings(section).map((h) => [h.line, h]));
+  const closingLine = new Map(markdownFencedBlocks(lines)
+    .filter((b) => b.closeLineIdx !== -1)
+    .map((b) => [b.openLineIdx, b.closeLineIdx]));
+  const closingLines = new Set(closingLine.values());
+  // Found once, not per entry: a list may run to many thousands of lines.
+  const lastClose = visible.map((line) => line.includes('-->')).lastIndexOf(true);
   const kept: string[] = [];
   let matched = false;
   for (let i = 0; i < lines.length;) {
@@ -1938,15 +2015,13 @@ export function removeStateEntries(
       kept.push(lines[i++]);
       continue;
     }
-    // The entry runs over the lines indented under it, blank lines between them included.
-    let end = i + 1;
-    for (let j = end; j < lines.length; j++) {
-      if (lines[j].trim() === '') continue;
-      if (indentOf(lines[j]) <= bullet[1].length) break;
-      end = j + 1;
-    }
-    if (lines[i].toLowerCase().includes(needle)) matched = true;
-    else kept.push(...lines.slice(i, end));
+    const end = stateEntryEnd(lines, visible, headings, closingLine, lastClose, i);
+    if (needle !== '' && lines[i].slice(bullet[0].length).toLowerCase().includes(needle)) {
+      matched = true;
+      // A fence that goes with the entry may be all that parts the next line from
+      // the entry above; a blank line keeps the two apart.
+      if (closingLines.has(end - 1) && (visible[end] ?? '').trim() !== '' && !STATE_ITEM_RE.test(visible[end])) kept.push('');
+    } else kept.push(...lines.slice(i, end));
     i = end;
   }
   if (!matched) return stateNothingDone(content, name, 'no_match', { sectionFound: true, matched: false });
@@ -1962,11 +2037,14 @@ export function removeStateEntries(
       next = `${above ? `${above}\n` : ''}\nNone\n${rest.length > 0 ? `\n${rest.join('\n')}` : ''}`;
     }
   }
+  const result = content.slice(0, from) + next + content.slice(to);
   return {
-    content: content.slice(0, from) + next + content.slice(to),
+    content: result,
     updated: [span.heading],
     skipped: [],
     data: { sectionFound: true, matched: true },
+    // A removal that leaves a fence open hides what follows it from every reader.
+    ...(unclosedFences(result) > unclosedFences(content) ? { unreadable: true } : {}),
   };
 }
 

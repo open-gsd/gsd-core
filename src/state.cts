@@ -1796,17 +1796,34 @@ function cmdStateUpdateProgress(ctx: ProjectContext, raw: boolean): void {
  * write. Exit 1 under both exit contracts. Only `reread_mismatch` is found
  * after the write.
  */
-function refuseStateWrite(command: string, result: StateWriteIntentResult): never {
+/** STATE.md before the lock, through the non-blocking read the write seam uses. */
+function readStateNonBlocking(statePath: string): string {
+  return platformReadBytesSync(statePath)?.toString('utf-8') ?? '';
+}
+
+/** A refusal names at most this many things per list, each cut at this many characters. */
+const REFUSAL_LIST_NAMES = 5;
+const REFUSAL_NAME_CHARS = 80;
+
+function refuseStateWrite(command: string, statePath: string, result: StateWriteIntentResult): never {
   const parts = [`state ${command} refused: ${result.reasons.join(', ')}`];
-  const list = (label: string, items: ReadonlyArray<string>): void => {
-    if (items.length > 0) parts.push(`${label}: ${items.join(', ')}`);
+  const named = (name: string): string => formatDiagnosticToken(name.slice(0, REFUSAL_NAME_CHARS));
+  const list = <T,>(label: string, items: ReadonlyArray<T>, show: (item: T) => string): void => {
+    if (items.length === 0) return;
+    const more = items.length - REFUSAL_LIST_NAMES;
+    const shown = items.slice(0, REFUSAL_LIST_NAMES).map(show).join(', ');
+    parts.push(`${label}: ${shown}${more > 0 ? ` and ${more} more` : ''}`);
   };
-  list('outside the declared scope', result.outOfScope.map((r) => `${r.region} ${formatDiagnosticToken(r.name)}`));
-  list('did not land', result.missedRequired.map((name) => formatDiagnosticToken(name)));
-  list('changed since it was read', result.conflicts.map((c) => formatDiagnosticToken(c.name)));
+  list('outside the declared scope', result.outOfScope, (r) => `${r.region} ${named(r.name)}`);
+  list('did not land', result.missedRequired, named);
+  list('changed since it was read', result.conflicts, (c) => named(c.name));
   if (result.subjectMismatch !== null) {
-    parts.push(`the phase pointer names ${formatDiagnosticToken(result.subjectMismatch.pointer ?? 'nothing')}`);
+    parts.push(`the phase pointer names ${named(result.subjectMismatch.pointer ?? 'nothing')}`);
   }
+  // A fence left open hides what follows it from every reader; say where it starts.
+  const open = markdownFencedBlocks(readStateNonBlocking(statePath).split('\n'), { document: true })
+    .find((block) => block.closeLineIdx === -1);
+  if (open) parts.push(`a code fence opened in line ${open.openLineIdx + 1} is never closed`);
   const outcome = result.written
     ? 'STATE.md was written and reads back differently from what was verified.'
     : 'Nothing was written.';
@@ -1814,9 +1831,10 @@ function refuseStateWrite(command: string, result: StateWriteIntentResult): neve
 }
 
 /** The subject of a section write: the phase the caller named, else the stored milestone. */
-function stateSectionSubject(statePath: string, phase?: string): stateTransitionMod.StateWriteSubject {
-  if (phase !== undefined && phase.trim() !== '') return { kind: 'phase', ref: phase };
-  const milestone = (extractFrontmatter(platformReadSync(statePath) || '', statePath) as Record<string, unknown>)['milestone'];
+function stateSectionSubject(statePath: string, phase?: string | null): stateTransitionMod.StateWriteSubject {
+  // The command router hands `null` for a flag the caller did not pass.
+  if (typeof phase === 'string' && phase.trim() !== '') return { kind: 'phase', ref: phase };
+  const milestone = (extractFrontmatter(readStateNonBlocking(statePath), statePath) as Record<string, unknown>)['milestone'];
   return { kind: 'milestone', ref: typeof milestone === 'string' && milestone.trim() !== '' ? milestone : null };
 }
 
@@ -1855,7 +1873,7 @@ function writeStateDeclared(
     { assertions: declaration.assertions, subject: declaration.subject, syncRefresh: 'expected' },
   );
   const result = applyStateWriteIntent(statePath, intent, declaration.changes, ctx, options);
-  if (!result.ok) refuseStateWrite(command, result);
+  if (!result.ok) refuseStateWrite(command, statePath, result);
   return { ...result, data: result.data ?? {} };
 }
 
@@ -1890,14 +1908,15 @@ function cmdStateAddDecision(ctx: ProjectContext, options: StateAddDecisionOptio
   // stays visibly unknown rather than being guessed or defaulted to a number.
   let phaseId: string | undefined = phase;
   if (!phaseId) {
-    const rawState = fs.readFileSync(statePath, 'utf-8');
+    const rawState = readStateNonBlocking(statePath);
     const fm = extractFrontmatter(rawState, statePath) as Record<string, unknown>;
     phaseId = resolveCurrentPhaseId(fm, stripFrontmatter(rawState), resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)) ?? undefined;
   }
 
   const entry = `- [Phase ${phaseId || '?'}]: ${summaryText}${rationaleText ? ` — ${rationaleText}` : ''}`;
   const target: StateSectionTarget = { kind: 'decisions' };
-  const subject = stateSectionSubject(statePath, phaseId);
+  // The subject is what the caller named; a phase resolved from the file is only the label.
+  const subject = stateSectionSubject(statePath, phase);
 
   // Section absent — DWIM: auto-create the canonical scaffold, as state begin-phase / advance-plan do.
   const written = writeStateDeclared('add-decision', ctx, statePath, {
@@ -1975,7 +1994,7 @@ function cmdStateAddRoadmapEvolution(ctx: ProjectContext, options: StateAddRoadm
   // `?` is still written when nothing resolves — never a guess.
   let phaseId: string | undefined = phase;
   if (!phaseId) {
-    const rawState = fs.readFileSync(statePath, 'utf-8');
+    const rawState = readStateNonBlocking(statePath);
     const fm = extractFrontmatter(rawState, statePath) as Record<string, unknown>;
     phaseId = resolveCurrentPhaseId(fm, stripFrontmatter(rawState), resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx)) ?? undefined;
   }
@@ -1986,7 +2005,7 @@ function cmdStateAddRoadmapEvolution(ctx: ProjectContext, options: StateAddRoadm
   // `### Roadmap Evolution` heading elsewhere (or in a fence) is never touched.
   // Both are created when missing; an entry already there is not added again.
   const target: StateSectionTarget = { heading: 'Roadmap Evolution', level: 3, within: 'Accumulated Context' };
-  const subject = stateSectionSubject(statePath, phaseId);
+  const subject = stateSectionSubject(statePath, phase);
   const written = writeStateDeclared('add-roadmap-evolution', ctx, statePath, {
     assertions: [stateSectionAssertion(target, 'best-effort', subject)],
     subject,
@@ -2007,7 +2026,7 @@ function cmdStateResolveBlocker(ctx: ProjectContext, text: string, raw: boolean)
   requireProjectContext(ctx, 'cmdStateResolveBlocker');
   const statePath = planningPaths(ctx).state;
   if (!fs.existsSync(statePath)) { output({ error: 'STATE.md not found' }, raw, undefined); return; }
-  if (!text) { output({ error: 'text required' }, raw, undefined); return; }
+  if (!text || !text.trim()) { output({ error: 'text required' }, raw, undefined); return; }
 
   // #3957: section-found and bullet-matched are reported SEPARATELY, so a call
   // naming a blocker that is not there never says `resolved: true`.
@@ -2463,7 +2482,7 @@ function cmdStateRecordSession(ctx: ProjectContext, options: StateRecordSessionO
   const assertions = [stateSectionAssertion({ kind: 'session' }, 'best-effort', subject)];
   // With no session section `Stopped At` is written wherever the body has it,
   // and the caller claims no earlier value for it.
-  if (resolveStateSection(stripFrontmatter(platformReadSync(statePath) || ''), { kind: 'session' }) === null) {
+  if (resolveStateSection(stripFrontmatter(readStateNonBlocking(statePath)), { kind: 'session' }) === null) {
     assertions.push({ field: 'Stopped At', requirement: 'best-effort', prior: 'none' });
     // A new session section is also where `paused_at` is then read from, so the
     // derived status is this write's to change.
@@ -6178,14 +6197,16 @@ const STATE_ANY_PHASE_LABEL_RE = /(?<![A-Za-z0-9])Phase [A-Za-z0-9_-]*\d/;
  * starts an entry; a deeper one is part of that entry.
  */
 function addedStateLines(pre: string, post: string): StateAddedLine[] {
-  const remaining = pre.split('\n');
+  // How often each line stands in `pre` and has no partner in `post` yet.
+  const remaining = new Map<string, number>();
+  for (const line of pre.split('\n')) remaining.set(line, (remaining.get(line) ?? 0) + 1);
   const added: StateAddedLine[] = [];
   let entry: string | null = null;
   let entryIndent = 0;
   let afterBlank = false;
   for (const line of post.split('\n')) {
-    const at = remaining.indexOf(line);
-    if (at >= 0) remaining.splice(at, 1);
+    const count = remaining.get(line) ?? 0;
+    if (count > 0) remaining.set(line, count - 1);
     if (line.trim() === '') {
       afterBlank = true;
       continue;
@@ -6200,7 +6221,7 @@ function addedStateLines(pre: string, post: string): StateAddedLine[] {
       entry = null;
     }
     afterBlank = false;
-    if (at < 0) added.push({ line, entry, startsEntry, nested: entry !== null && indent > entryIndent });
+    if (count === 0) added.push({ line, entry, startsEntry, nested: entry !== null && indent > entryIndent });
   }
   return added;
 }
@@ -6541,6 +6562,58 @@ function stateWriterOwnerUnit(body: string, field: string): string | null {
   return null;
 }
 
+/** The line of `text` that `stateReplaceField` would write for `field`, or null. */
+function stateFieldLine(text: string, field: string): string | null {
+  const marked = writeOutsideFences(text, (visible) => stateReplaceField(visible, field, STATE_OWNER_MARK));
+  const at = marked === null ? -1 : marked.indexOf(STATE_OWNER_MARK);
+  return at < 0 ? null : text.split('\n')[text.slice(0, at).split('\n').length - 1];
+}
+
+/** The body labels the sync reads a frontmatter key from: its body source, and what else feeds it. */
+function stateFeedingLabels(key: string): string[] {
+  const own = [...(stateTransitionMod.getFrontmatterBodySource(key) ?? [])];
+  if (key === 'status') return [...own, 'Paused At'];
+  if (key === 'current_phase' || key === 'current_phase_name') return [...own, 'Phase'];
+  if (key === 'last_activity_desc') return [...own, 'Last Activity', 'Last activity'];
+  return own;
+}
+
+/** The keys the sync reads from the session section. */
+const STATE_SESSION_FRONTMATTER_KEYS: ReadonlySet<string> = new Set(['stopped_at', 'paused_at']);
+
+/**
+ * True when the write made a line in one of the declared sections say what `body`
+ * gives for `key`: the value is not what `preBody` gave, and the same readers give
+ * something else with that section emptied. A session field written to the
+ * session section is the write's own.
+ */
+function stateFedFromDeclared(
+  preBody: string,
+  body: string,
+  key: string,
+  declared: ReadonlyArray<StateSectionTarget>,
+): boolean {
+  const session = STATE_SESSION_FRONTMATTER_KEYS.has(key);
+  const read = (text: string, label: string): string | null => {
+    if (session) return stateExtractField(sessionFieldScope(text), label);
+    return stateExtractField(label === 'Phase' ? sliceCurrentPositionSection(text) ?? text : text, label);
+  };
+  // The write drops blanks at a line end, and `**Field:** ` with one left reads
+  // as empty until then: the file gave the value already.
+  const trimmed = preBody.replace(/[ \t]+$/gm, '');
+  return declared.some((target) => {
+    if (session && 'kind' in target && target.kind === 'session') return false;
+    const span = resolveStateSection(body, target);
+    if (span === null) return false;
+    const without = body.slice(0, span.bodyStart) + body.slice(span.end);
+    return stateFeedingLabels(key).some((label) => {
+      const value = read(body, label);
+      return value !== null && value !== read(preBody, label) && value !== read(trimmed, label)
+        && value !== read(without, label);
+    });
+  });
+}
+
 /**
  * The units a `section` assertion covers on one side: each heading inside the
  * resolver's span. A `within` parent that only the written side has is covered
@@ -6723,12 +6796,16 @@ function verifyStateWriteIntent(
           if (stateTransitionMod.getFrontmatterBodySource(key) === null) continue;
           const before = resolveFrontmatterPath(preFm, key);
           const after = resolveFrontmatterPath(postFm, key);
-          if (!stateFieldValuesDiffer(before, after)) continue;
-          if (before === STATE_FIELD_ABSENT) continue; // back-fill (the #1264 case), not the caller's action
-          const delta = bodyDeltas ? bodyDeltas[key] : undefined;
-          const bodyMoved = delta !== undefined
-            && stateFieldValuesDiffer(delta.pre ?? STATE_FIELD_ABSENT, delta.post ?? STATE_FIELD_ABSENT);
-          if (bodyMoved || declared(key)) continue;
+          if (!stateFieldValuesDiffer(before, after) || declared(key)) continue;
+          // A value read from inside a declared section is the written entry's doing,
+          // unless the unchanged file gives it too (the second side, below).
+          if (!stateFedFromDeclared(preBody, postBody, key, declaredSpans)) {
+            if (before === STATE_FIELD_ABSENT) continue; // back-fill (the #1264 case), not the caller's action
+            const delta = bodyDeltas ? bodyDeltas[key] : undefined;
+            const bodyMoved = delta !== undefined
+              && stateFieldValuesDiffer(delta.pre ?? STATE_FIELD_ABSENT, delta.post ?? STATE_FIELD_ABSENT);
+            if (bodyMoved) continue;
+          }
           outOfScope.push({ region: 'frontmatter', name: key });
         }
       }
@@ -6756,12 +6833,14 @@ function verifyStateWriteIntent(
       ...stateDeclaredSpanUnits(postUnits, postBody, declaredSpans, preBody),
     ]);
     // True when the declared fields' written values, replayed on `from`, give `to`.
+    // A field whose line is the same on both sides is left as it is: a replay would
+    // rewrite it in the writer's form, which is not what the write did.
     const replays = (key: string, from: string, to: string): boolean => {
       const fields = owners.get(key) ?? [];
       let replayed = from;
       for (const field of fields) {
         const next = stateExtractField(maskFencedLines(to), field);
-        if (next === null) continue;
+        if (next === null || stateFieldLine(from, field) === stateFieldLine(to, field)) continue;
         const applied = writeOutsideFences(replayed, (visible) => stateReplaceField(visible, field, next));
         if (applied !== null) replayed = applied;
       }
