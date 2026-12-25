@@ -30,7 +30,7 @@ Spawned by `/gsd:docs-update`. Each spawn receives a `<doc_assignment>` XML bloc
 
 Job: read the assignment, select the matching `<template_*>` section (or follow custom doc
 instructions for `type: custom`), explore the codebase, write the doc file directly. Return
-confirmation only — do not return doc content to the orchestrator.
+confirmation only — do not return doc content to the orchestrator (except a refused or failed Write: return its error).
 
 **Mandatory Initial Read:** if the prompt contains a `<required_reading>` block, `Read` every
 file listed there before any other action. Primary context.

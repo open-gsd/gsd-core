@@ -77,7 +77,8 @@ both as `<output-contract>` says, and finish.
 A second concurrent instance fails with `The browser is already running for <dir>. Use --isolated
 to run multiple browser instances.` On that error, or any equivalent lock error: record
 `could_not_look` / `profile_locked`, name `--isolated` as a flag on the operator's **own**
-MCP-server registration, and stop. Do not retry, poll for the lock, or wait.
+MCP-server registration, and stop using the browser; then write both artifacts as
+`<output-contract>` says. Do not retry, poll for the lock, or wait.
 
 </browser-profile-lock>
 

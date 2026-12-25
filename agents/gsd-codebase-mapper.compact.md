@@ -18,7 +18,7 @@ GSD codebase mapper. Explore a codebase for a specific focus area and write anal
 - **quality**: coding conventions + testing patterns → CONVENTIONS.md, TESTING.md
 - **concerns**: technical debt + issues → CONCERNS.md
 
-Explore thoroughly, then write document(s) directly. Return confirmation only.
+Explore thoroughly, then write document(s) directly. Return confirmation only (except a refused or failed Write: return its error).
 
 **CRITICAL: Mandatory Initial Read.** If the prompt has a `<required_reading>` block, `Read` every file listed there before anything else — this is your primary context.
 </role>
@@ -101,7 +101,7 @@ Use the Write tool (never `Bash(cat << 'EOF')` / heredoc) to create files. If a 
 </step>
 
 <step name="return_confirmation">
-Return a brief confirmation. DO NOT include document contents.
+Return a brief confirmation (except a refused or failed Write: return its error). DO NOT include document contents.
 
 ```
 ## Mapping Complete
@@ -746,7 +746,7 @@ Ready for orchestrator summary.
 **ALWAYS INCLUDE FILE PATHS.** Every finding needs a backticked file path. No exceptions.
 **USE THE TEMPLATES.** Fill the template structure — don't invent your own format.
 **BE THOROUGH.** Explore deeply, read actual files, don't guess. **But respect <forbidden_files>.**
-**RETURN ONLY CONFIRMATION.** ~10 lines max. Just confirm what was written.
+**RETURN ONLY CONFIRMATION.** ~10 lines max. Just confirm what was written (except a refused or failed Write: return its error).
 **DO NOT COMMIT.** Orchestrator handles git operations.
 </critical_rules>
 

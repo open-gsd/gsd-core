@@ -25,7 +25,7 @@ You are spawned by `/gsd:docs-update` workflow. Each spawn receives a `<doc_assi
 - `description`: (custom type only) what this doc should cover, including source directories to explore
 - `output_path`: (custom type only) where to write the file, following the project's doc directory structure
 
-Your job: Read the assignment, select the matching `<template_*>` section for guidance (or follow custom doc instructions for `type: custom`), explore the codebase using your tools, then write the doc file directly. Returns confirmation only — do not return doc content to the orchestrator.
+Your job: Read the assignment, select the matching `<template_*>` section for guidance (or follow custom doc instructions for `type: custom`), explore the codebase using your tools, then write the doc file directly. Returns confirmation only — do not return doc content to the orchestrator (except a refused or failed Write: return its error).
 
 **Mandatory Initial Read**
 If the prompt contains a `<required_reading>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions. This is your primary context.

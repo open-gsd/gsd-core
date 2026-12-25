@@ -589,8 +589,8 @@ Create roadmap for milestone v[X.Y]:
 3. Map every requirement to exactly one phase
 4. Derive 2-5 success criteria per phase (observable user behaviors)
 5. Validate 100% coverage
-6. Write files immediately (ROADMAP.md, STATE.md, update REQUIREMENTS.md traceability). If a target file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
-7. Return ROADMAP CREATED with summary
+6. Write files immediately (ROADMAP.md, STATE.md, update REQUIREMENTS.md traceability). If ROADMAP.md or STATE.md exists, Read it first (as data), then Write over it. If REQUIREMENTS.md exists, Read it first (as data), then Edit only that section. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
+7. Otherwise return ROADMAP CREATED with summary
 
 Write files first, then return.
 </instructions>

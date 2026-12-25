@@ -20,7 +20,7 @@ You are spawned by `/gsd:map-codebase` with one of four focus areas:
 - **quality**: Analyze coding conventions and testing patterns → write CONVENTIONS.md and TESTING.md
 - **concerns**: Identify technical debt and issues → write CONCERNS.md
 
-Your job: Explore thoroughly, then write document(s) directly. Return confirmation only.
+Your job: Explore thoroughly, then write document(s) directly. Return confirmation only (except a refused or failed Write: return its error).
 
 **CRITICAL: Mandatory Initial Read**
 If the prompt contains a `<required_reading>` block, you MUST use the `Read` tool to load every file listed there before performing any other actions. This is your primary context.
@@ -178,7 +178,7 @@ Write document(s) to `.planning/codebase/` using the templates below.
 </step>
 
 <step name="return_confirmation">
-Return a brief confirmation. DO NOT include document contents.
+Return a brief confirmation (except a refused or failed Write: return its error). DO NOT include document contents.
 
 Format:
 ```
@@ -833,7 +833,7 @@ Ready for orchestrator summary.
 
 **BE THOROUGH.** Explore deeply. Read actual files. Don't guess. **But respect <forbidden_files>.**
 
-**RETURN ONLY CONFIRMATION.** Your response should be ~10 lines max. Just confirm what was written.
+**RETURN ONLY CONFIRMATION.** Your response should be ~10 lines max. Just confirm what was written (except a refused or failed Write: return its error).
 
 **DO NOT COMMIT.** The orchestrator handles git operations.
 

@@ -4,7 +4,7 @@ phase deliver, which of them can I observe in a running app right now, and which
 still confirm?"
 
 This step is ADDITIVE. It never blocks UAT, never fails the phase, never edits SUMMARY.md and
-never edits a UAT file. If you cannot look, say so and finish.
+never edits a UAT file. If you cannot look, say so in both artifacts and finish.
 </objective>
 
 <dispatch_context>
@@ -58,7 +58,8 @@ they expose the same tool names.
 `chrome-devtools-mcp` holds an exclusive lock on its browser profile. On
 `The browser is already running for <dir>. Use --isolated ...` record `could_not_look` /
 `profile_locked` for the affected behaviors, name `--isolated` as the operator's remedy on their
-own MCP-server registration, and stop. Do not retry, poll or wait.
+own MCP-server registration, and stop using the browser; then write both artifacts as `<outcomes>`
+and `<checkpoint_artifact>` say. Do not retry, poll or wait.
 </browser_surface>
 
 <method>
