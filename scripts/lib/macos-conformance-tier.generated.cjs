@@ -97,6 +97,7 @@ module.exports = {
   "tests/custom-phase-review-round7.test.cjs",
   "tests/decisions.test.cjs",
   "tests/default-flip-documentation-lint.test.cjs",
+  "tests/deferred-items-table-rows.test.cjs",
   "tests/dispatch-isolation-derived-executor.test.cjs",
   "tests/docs-update.test.cjs",
   "tests/drift-whole-change-set.test.cjs",
