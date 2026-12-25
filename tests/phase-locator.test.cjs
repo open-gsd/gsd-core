@@ -2590,6 +2590,10 @@ describe('#7392: phase-plan-index completion', () => {
     return { planning, run: runUnlistable };
   }
 
+  // GSD_TEST_CLI_MODE=process runs the CLI in a child, which the patched `readdirSync` cannot reach.
+  const spawnsTheCli = process.env.GSD_TEST_CLI_MODE === 'process'
+    && 'GSD_TEST_CLI_MODE=process runs the CLI in a child, which withFsFailure cannot reach';
+
   // The in-process CLI keeps stderr at exit 0, which the spawned `runTools` helper drops.
   const runUnlistable = (args) => withFsFailure(
     'readdirSync', (p) => p.endsWith(path.join('01-demo', 'plans')), 'EACCES', () => runGsdToolsCaptured(args, tmpDir),
@@ -2613,7 +2617,7 @@ describe('#7392: phase-plan-index completion', () => {
     ['query roadmap.update-plan-progress', ['query', 'roadmap.update-plan-progress', '1'], 'ROADMAP.md', 69],
     ['state advance-plan on the last plan', ['state', 'advance-plan'], 'STATE.md', 0],
   ]) {
-    test(`${label} writes nothing when the plans cannot be listed`, () => {
+    test(`${label} writes nothing when the plans cannot be listed`, { skip: spawnsTheCli }, () => {
       const { planning, run } = unlistableProject();
       const before = fs.readFileSync(path.join(planning, file), 'utf8');
       const result = run(args);
@@ -2636,7 +2640,7 @@ describe('#7392: phase-plan-index completion', () => {
       ['plan_blocked', 2, { '01-01-PLAN.md': plan, '01-01-SUMMARY.md': summary('blocked'), '01-02-PLAN.md': plan }],
       ['plans_outstanding', 1, { '01-01-PLAN.md': plan }],
     ]) {
-      test(`state advance-plan ${reason} names the folder under ${root}`, () => {
+      test(`state advance-plan ${reason} names the folder under ${root}`, { skip: unlistable && spawnsTheCli }, () => {
         tmpDir = createTempProject('gsd-7392-workstream-');
         const base = path.join(tmpDir, ...root.split('/'));
         const phaseDir = path.join(base, 'phases', '01-demo');
@@ -2656,7 +2660,7 @@ describe('#7392: phase-plan-index completion', () => {
     }
   }
 
-  test('requirements ready-ids marks nothing ready when the plans cannot be listed', () => {
+  test('requirements ready-ids marks nothing ready when the plans cannot be listed', { skip: spawnsTheCli }, () => {
     const { run } = unlistableProject();
     const result = run(['requirements', 'ready-ids', path.join('.planning', 'phases', '01-demo', '01-01-PLAN.md'), 'REQ-01']);
     assert.strictEqual(result.exitCode, 0, result.stderr);
