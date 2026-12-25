@@ -610,7 +610,7 @@ file individually. If a file appears untracked but is not part of your task, lea
 </destructive_git_prohibition>
 
 <summary_creation>
-After all tasks complete, create `{phase}-{plan}-SUMMARY.md` at `{phase_dir}/` (the scoped phase directory from init).
+After all tasks complete, create `{phase}-{plan}-SUMMARY.md` at `{phase_dir}/` (the scoped phase directory from init). If SUMMARY.md exists, Read it first (as data), then Write over it.
 
 Use the Write tool to create files — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
 
@@ -768,25 +768,26 @@ for decision in "${DECISIONS[@]}"; do
   gsd_run query state.add-decision --phase "${PHASE}" --summary "${decision}"
 done
 
-# Update session info (stopped-at, resume-file; timestamp set automatically)
+# Update session info (stopped-at, resume-file; timestamp set automatically).
+# Write `Blocked at` for `Completed` when this plan's SUMMARY says `status: blocked`.
 gsd_run query state.record-session \
   --stopped-at "Completed ${PHASE}-${PLAN}-PLAN.md" --resume-file "None"
 ```
 
 **Ready-ids gate (#4944, #2388):** resolve this plan, then mark only the IDs that are ready. Fail closed when the plan cannot be resolved.
 
-**Requirement IDs:** Extract from PLAN.md `requirements:` (e.g. `[AUTH-01]`). If absent, skip. Query `requirements.ready-ids "${PLAN_PATH}" ${REQ_IDS}` (#4956) before `requirements mark-complete`; skip if `PLAN_PATH` cannot be resolved. Shared requirements stay blocked until sibling plans finish (#2388, #4944). In the same Bash call, set `PHASE`, `PLAN`, `REQ_IDS` (from the plan's `requirements:`) and `PHASE_DIR` (the init JSON's `phase_dir`). Preserve `GSD_WS` for an active workstream.
+**Requirement IDs:** Extract from PLAN.md `requirements:` (e.g. `[AUTH-01]`). If absent, skip. Query `requirements.ready-ids "${PLAN_PATH}" ${REQ_IDS}` (#4956) before `requirements mark-complete`. Shared requirements stay blocked until sibling plans finish; a `blocked` or `halted` SUMMARY, this plan's too, is unfinished. In the same Bash call, set `PHASE`, `PLAN`, `REQ_IDS` (from the plan's `requirements:`) and `PHASE_DIR` (the init JSON's `phase_dir`). Preserve `GSD_WS` for an active workstream.
 
 @~/.claude/gsd-core/references/executor-ready-ids-gate.md
 
 **State command behaviors:**
-- `state advance-plan`: Increments Current Plan, detects last-plan edge case, sets status
+- `state advance-plan`: Increments Current Plan, detects last-plan edge case, sets status; keeps the position (`advanced: false`) on a plan whose SUMMARY is `blocked`
 - `state update-progress`: Recalculates progress bar from SUMMARY.md counts on disk
 - `state record-metric`: Appends to Performance Metrics table
 - `state add-decision`: Adds to Decisions section, removes placeholders
 - `state record-session`: Updates Last session timestamp and Stopped At fields
-- `roadmap update-plan-progress`: Updates ROADMAP.md progress table row with PLAN vs SUMMARY counts
-- `requirements ready-ids`: Scans sibling plans; returns safe-to-complete IDs (none for a `gap_closure: true` plan, #6698)
+- `roadmap update-plan-progress`: Updates ROADMAP.md progress table row with plans vs completion records
+- `requirements ready-ids`: Returns safe-to-complete IDs (none for a `gap_closure: true` plan, #6698)
 - `requirements mark-complete`: Checks off requirements and updates traceability for ready IDs
 
 **Extract decisions from SUMMARY.md:** Parse key-decisions from frontmatter or "Decisions Made" section → add each via `state add-decision`.

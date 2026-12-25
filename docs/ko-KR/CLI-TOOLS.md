@@ -224,10 +224,10 @@ node gsd-tools.cjs validate consistency
 node gsd-tools.cjs validate health [--repair]
 
 # 상태 표시줄 / 훅 호출자를 위한 컨텍스트 창 사용률 조회 (v1.40.0)
-node gsd-tools.cjs validate context
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n>
 
 # 타입이 지정된 JSON 인터페이스로서의 컨텍스트 사용률 (#455)
-node gsd-tools.cjs validate context --json
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n> --json
 ```
 
 `validate context`는 `utilization`, `status`(60% / 70% 임계값에서 `ok` / `warn` / `critical`), `suggestion` 문자열을 포함한 구조화된 봉투를 출력합니다. 동일한 데이터가 `/gsd-health --context`를 지원합니다.
@@ -434,7 +434,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 node gsd-tools.cjs graphify build
 
 # 그래프에서 용어 검색
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>"
 
 # 그래프 신선도 및 통계 표시
 node gsd-tools.cjs graphify status
@@ -442,8 +442,8 @@ node gsd-tools.cjs graphify status
 # 마지막 빌드 이후 변경 사항 표시
 node gsd-tools.cjs graphify diff
 
-# 현재 그래프의 명명된 스냅샷 기록
-node gsd-tools.cjs graphify snapshot [name]
+# 현재 그래프의 스냅샷 기록
+node gsd-tools.cjs graphify build snapshot
 ```
 
 사용자 대면 진입점: `/gsd-graphify` ([명령 참조](COMMANDS.md#gsd-graphify) 참조).

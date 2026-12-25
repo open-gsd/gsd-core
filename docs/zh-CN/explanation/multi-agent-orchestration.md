@@ -46,7 +46,7 @@ Orchestrator (workflow .md file)
     ├── Collect result
     │
     └── Update state
-        gsd-tools.cjs state update / state patch / state advance-plan
+        gsd-tools.cjs state update/patch/advance-plan
 ```
 
 编排器被刻意设计为轻量级。它不对领域进行推理，

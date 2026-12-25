@@ -8,7 +8,9 @@
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const { RuleTester } = require('eslint');
+const fs = require('node:fs');
+const path = require('node:path');
+const { ESLint, RuleTester } = require('eslint');
 
 const rule = require('../eslint-rules/named-args-spec-from-registry.cjs');
 
@@ -143,4 +145,57 @@ describe('named-args-spec-from-registry rule', () => {
       ],
     });
   });
+});
+
+// #6088: the files whose verbs moved onto the registry are linted by the rule, so a new inline spec
+// or hand-read flag in one of them is an error.
+describe('eslint.config.mjs applies named-args-spec-from-registry to the migrated files (#6088)', () => {
+  const root = path.join(__dirname, '..');
+  const eslint = new ESLint({ cwd: root });
+  const MIGRATED = [
+    'gsd-core/bin/gsd-tools.cjs',
+    ...['audit', 'init', 'phase', 'phases', 'roadmap', 'state', 'validate', 'verification', 'verify']
+      .map((family) => `src/${family}-command-router.cts`),
+    'src/audit.cts',
+    'src/milestone.cts',
+    'src/milestone-release-tags.cts',
+    'src/phase.cts',
+    'src/quick-resume.cts',
+    'src/verification.cts',
+  ];
+
+  for (const file of MIGRATED) {
+    test(`${file}: the rule is an error`, async () => {
+      const config = await eslint.calculateConfigForFile(path.join(root, file));
+      // Severity 2 is 'error'.
+      assert.strictEqual(config?.rules?.['local/named-args-spec-from-registry']?.[0], 2, file);
+    });
+  }
+});
+
+// #6089 matrix row 26: the orchestration and gate routers, and every gate file (`src/gate-*.cts`,
+// all of which may read argv), report a hand-written flag read, and none is left in them.
+describe('eslint.config.mjs applies named-args-spec-from-registry to the routers and gates (#6089)', () => {
+  const root = path.join(__dirname, '..');
+  // With CI=true the TypeScript parser infers a single run and reads the file from disk, so it
+  // would not see the line added to the text below.
+  const eslint = new ESLint({
+    cwd: root,
+    overrideConfig: { languageOptions: { parserOptions: { disallowAutomaticSingleRunInference: true } } },
+  });
+  const RULE = 'local/named-args-spec-from-registry';
+  const MIGRATED = [
+    ...['check', 'claude-orchestration', 'graphify', 'quick-batch', 'refactor-trigger'].map((f) => `src/${f}-command-router.cts`),
+    ...fs.readdirSync(path.join(root, 'src')).filter((f) => /^gate-.*\.cts$/.test(f)).map((f) => `src/${f}`),
+  ];
+  const hits = (results) => results.flatMap((r) => r.messages.filter((m) => m.ruleId === RULE));
+
+  for (const file of MIGRATED) {
+    test(`${file}: a hand-written read is reported, and none is there`, async () => {
+      const filePath = path.join(root, file);
+      const source = fs.readFileSync(filePath, 'utf8');
+      const injected = await eslint.lintText(`${source}\ndeclare const argv6089: string[];\nargv6089.indexOf('--zz');\n`, { filePath });
+      assert.strictEqual(hits(injected).length, 1, `${file}: ${JSON.stringify(hits(injected))}`);
+    });
+  }
 });

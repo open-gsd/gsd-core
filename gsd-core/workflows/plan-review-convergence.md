@@ -211,6 +211,8 @@ Run plan-phase **inline** (do NOT wrap it in Agent()). The convergence orchestra
 
 **If plan-phase printed `PLANNING STOPPED`:** a research question needs a user ruling (`gsd-core/references/revision-loop.md`, Resolve), which no review cycle can supply. Display that line and exit this workflow without converging; do not count plans or start step 5. This stop, and 5d's, leaves the plans on disk, and a later run of this workflow skips step 4 while they exist, so a run whose review finds nothing to replan converges with no plan checker raising the question again. With that line, also display: `Rule the open question, then run /gsd:plan-phase {PHASE} {GSD_WS} and choose Replan from scratch before you run this workflow again.`
 
+**If plan-phase reports `Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors** (its chain ran execute-phase): display that report and exit this workflow; no review or replan.
+
 After plan-phase completes, verify plans were created. This asks "did initial
 planning write files to disk" — a planner-produced-nothing check, not
 outstanding-work counting — so it takes the PHYSICAL set (`plan_count_all`,
@@ -487,7 +489,8 @@ Display:
 If `ON_ESCALATION` is `exit` (#4617), also end the response with the final line below, so an
 unattended caller reads one status line for every outcome that reaches the end of the loop (a
 disabled gate, a missing or malformed CYCLE_SUMMARY, an unreadable REVIEWS.md, or a
-`PLANNING STOPPED` stop at step 4 or 5d ends earlier and emits none):
+`PLANNING STOPPED` stop at step 4 or 5d ends earlier and emits none; a stopped
+execute-phase run there does too):
 
 ```text
 CONVERGENCE_STATUS: converged cycles={cycle} current_high=0 current_actionable=0 open_conflicts=0
@@ -624,6 +627,8 @@ Run plan-phase **inline** (do NOT wrap it in Agent()). Same rationale as step 4:
 
 **If plan-phase printed `PLANNING STOPPED` instead:** stop as step 4 does: display that line and step 4's replan line, and exit this workflow without converging; never go back to step 5a.
 
+**If it reports `Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors** (its chain ran execute-phase): display that report and exit this workflow; never go back to step 5a.
+
 After plan-phase completes → go back to **step 5a** (review again).
 
 </process>
@@ -634,6 +639,7 @@ After plan-phase completes → go back to **step 5a** (review again).
 - [ ] Review via Agent → Skill("gsd-review") — isolated Agent is correct; gsd-review is a Bash leaf with no sub-agent spawns; {GSD_WS} forwarded
 - [ ] Replan via inline Skill("gsd-plan-phase --reviews") — NOT wrapped in Agent(); inline lets plan-phase spawn gsd-planner/gsd-plan-checker at depth 1
 - [ ] A plan-phase run that prints `PLANNING STOPPED` (step 4 or 5d) ends this run without converging and displays the replan line; a later run skips step 4 while the plans it left exist
+- [ ] A plan-phase chain that reports a stopped execute-phase run (step 4 or 5d) ends this run: no review, no replan
 - [ ] Orchestrator only does: init, config gate, loop control, parse CYCLE_SUMMARY for HIGH and actionable non-HIGH counts, stall detection, escalation
 - [ ] HIGH and actionable non-HIGH counts extracted from review agent's CYCLE_SUMMARY return message (not by grepping REVIEWS.md)
 - [ ] Review agent prompt passes `--cycle-summary` to gsd-review and states the `CYCLE_SUMMARY: current_high=<N> current_actionable=<M>` return shape; the counting rules (the resolved/unresolved definitions, the actionable classification and the consensus gate) are owned by gsd-review's `cycle_summary` step and are not restated here (#4617)

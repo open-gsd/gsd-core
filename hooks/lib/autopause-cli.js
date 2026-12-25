@@ -70,7 +70,8 @@ function arm(ctx, mode) {
   if (!shared.stateDirIsPlain(dir)) return { autopause: 'on', armed: false, mode, reason: 'state-directory-unsafe' };
   const file = shared.pidRecordPath(dir, 'request', host.pid);
   if (file === null) return { autopause: 'on', armed: false, mode, reason: 'host-process-unidentified' };
-  if (shared.writeReplace(file, { mode, at: new Date(nowMs).toISOString() }) !== 'written') {
+  // The host's start time tells the Stop hook that this process armed the record (#7314).
+  if (shared.writeReplace(file, { mode, at: new Date(nowMs).toISOString(), host_started_at: host.startedAt }) !== 'written') {
     return { autopause: 'on', armed: false, mode, reason: 'write-failed' };
   }
   const result = { autopause: 'on', armed: true, mode, host_pid: host.pid };

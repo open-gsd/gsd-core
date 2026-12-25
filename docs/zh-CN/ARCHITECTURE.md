@@ -309,7 +309,7 @@ Orchestrator (workflow .md)
     │
     ├── Collect result
     │
-    └── Update state: gsd-tools.cjs state update / state patch / state advance-plan
+    └── Update state: gsd-tools.cjs state update/patch/advance-plan
 ```
 
 ### 主要 Agent 派生类别

@@ -157,8 +157,9 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 if [[ "$GSD_ARGS" =~ (^|[[:space:]])--tdd([[:space:]]|$) ]]; then
-  gsd_run query config-set workflow.tdd_mode true 2>/dev/null || true
+  gsd_run query config-set workflow.tdd_mode true ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true
 fi
 # Tracer-first is the default; --no-tracer opts back into the legacy horizontal-layer shape.
 TRACER_MODE=true
@@ -329,6 +330,11 @@ Capability-driven dispatch, same lazy-init pattern already used elsewhere in thi
 `PLAN_PRE_HOOKS_JSON`:
 
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 if [ -z "${PLAN_PRE_HOOKS_JSON:-}" ]; then
   PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 fi
@@ -363,7 +369,8 @@ artifact and the command to regenerate it). Then:
   plan-phase workflow** rather than continuing. Do not spawn the researcher, the planner, or the
   pattern mapper against a premise the user has not yet reconciled. Point the user at re-running
   `/gsd:plan-phase {X} ${GSD_WS}` once the named artifacts are regenerated, or at disabling the check with
-  `gsd_run query config-set workflow.context_drift_action warn` if the flag was a false positive.
+  `gsd_run query config-set workflow.context_drift_action warn ${GSD_WS:+--ws=${GSD_WS##* }}` if the flag was a false positive
+  (show it with the workstream filled in: `--ws=<name>`, or nothing without one).
 
 If `stale_artifacts` is empty, continue silently to §5 — nothing to report.
 
@@ -500,6 +507,11 @@ test -f "${PHASE_DIR}/${PADDED_PHASE}-VALIDATION.md" && echo "VALIDATION_CREATED
 > Capability-driven dispatch. Resolves active `plan:pre` hooks via the capability registry; the security hook's `when` condition is evaluated by the registry.
 
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```
 
@@ -532,6 +544,11 @@ Continue to step 5.6. Security config is passed to the planner in step 8.
 > **Config semantics (cutover fix):** `workflow.ui_phase` gates UI-SPEC *generation* (step); `workflow.ui_safety_gate` gates the *planning block* (gate). Both-on = identical to OLD §5.6. Intended change: `{ui_phase:true, ui_safety_gate:false}` now auto-generates in pipelines but does NOT block manual planning (each key controls exactly what its description says).
 
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 PLAN_PRE_HOOKS_JSON=${PLAN_PRE_HOOKS_JSON:-$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)}
 HOOKS_JSON="$PLAN_PRE_HOOKS_JSON"
 ```
@@ -690,8 +707,8 @@ VALIDATION_EXISTS=$(ls "${PHASE_DIR}"/*-VALIDATION.md 2>/dev/null | head -1)
 
 If missing and Nyquist is still enabled/applicable — ask user:
 1. Re-run: `/gsd:plan-phase {PHASE} --research ${GSD_WS}`
-2. Disable Nyquist with the exact command:
-   `gsd_run query config-set workflow.nyquist_validation false`
+2. Disable Nyquist with the exact command, shown with the workstream filled in (`--ws=<name>`, or nothing without one):
+   `gsd_run query config-set workflow.nyquist_validation false ${GSD_WS:+--ws=${GSD_WS##* }}`
 3. Continue anyway (plans fail Dimension 8)
 
 Proceed to Step 7.8 (or Step 8 if pattern mapper is disabled) only if user selects 2 or 3.

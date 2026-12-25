@@ -189,6 +189,69 @@ describe('#7266: stored progress.percent with an unreadable phases directory', (
       assert.strictEqual(Number(progress.percent), 61);
     });
   }
+
+  // #7455: an unreadable phase folder is not a folder without a plan.
+  for (const args of [['state', 'add-decision', '--summary', 'x'], ['state', 'sync']]) {
+    test(`${args[1]} keeps the percent with an unreadable phase folder`, { skip: cannotDenyRead }, (t) => {
+      const cwd = createTempProject('gsd-7455-unreadable-');
+      const planning = path.join(cwd, '.planning');
+      const locked = path.join(planning, 'phases', '01-a');
+      const write = (file, text) => {
+        fs.mkdirSync(path.dirname(path.join(planning, file)), { recursive: true });
+        fs.writeFileSync(path.join(planning, file), text);
+      };
+      t.after(() => {
+        fs.chmodSync(locked, 0o755);
+        cleanup(cwd);
+      });
+      write('ROADMAP.md', '# Roadmap\n\n## v1.0 Current\n\n### Phase 1: a\n\n### Phase 2: b\n\n### Phase 3: c\n');
+      write('phases/01-a/01-01-PLAN.md', '# Plan\n');
+      write('phases/01-a/01-01-SUMMARY.md', '# Summary\n');
+      write('phases/01-a/01-VERIFICATION.md', '---\nstatus: passed\n---\n');
+      write('phases/02-b/02-01-PLAN.md', '# Plan\n');
+      write('phases/02-b/02-02-PLAN.md', '# Plan\n');
+      write('phases/02-b/02-01-SUMMARY.md', '# Summary\n');
+      write('STATE.md', [
+        '---', 'milestone: v1.0', 'status: planning', 'progress:',
+        '  total_phases: 3', '  completed_phases: 2', '  total_plans: 12', '  completed_plans: 10',
+        '  percent: 67', '---', '', '# Project State', '', '**Status:** Planning', 'Progress: 67%', '',
+        '### Decisions', '', 'None yet.', '',
+      ].join('\n'));
+      fs.chmodSync(locked, 0o000);
+
+      const result = runGsdTools(args, cwd);
+      assert.ok(result.success, result.error);
+      const { progress } = frontmatterLib.extractFrontmatter(fs.readFileSync(path.join(planning, 'STATE.md'), 'utf-8'));
+      assert.strictEqual(Number(progress.percent), 67);
+      assert.strictEqual(Number(progress.completed_plans), 10);
+    });
+  }
+
+  test('phase complete warns once about a phase folder that cannot be listed', { skip: cannotDenyRead }, (t) => {
+    const cwd = createTempProject('gsd-7455-unreadable-warn-');
+    const planning = path.join(cwd, '.planning');
+    const locked = path.join(planning, 'phases', '01-a');
+    const write = (file, text) => {
+      fs.mkdirSync(path.dirname(path.join(planning, file)), { recursive: true });
+      fs.writeFileSync(path.join(planning, file), text);
+    };
+    t.after(() => {
+      fs.chmodSync(locked, 0o755);
+      cleanup(cwd);
+    });
+    write('ROADMAP.md', '# Roadmap\n\n## v1.0 Current\n\n### Phase 1: a\n\n### Phase 2: b\n');
+    write('phases/01-a/01-01-PLAN.md', '# Plan\n');
+    write('phases/02-b/02-01-PLAN.md', '# Plan\n');
+    write('phases/02-b/02-01-SUMMARY.md', '# Summary\n');
+    write('phases/02-b/02-VERIFICATION.md', '---\nstatus: passed\n---\n');
+    write('STATE.md', ['---', 'milestone: v1.0', 'status: executing', '---', '', '# Project State', '', 'Phase: 2', 'Status: Executing', ''].join('\n'));
+    fs.chmodSync(locked, 0o000);
+
+    const result = runGsdTools(['phase', 'complete', '2'], cwd);
+    assert.ok(result.success, result.error);
+    const named = JSON.parse(result.output).warnings.filter((w) => w.includes('01-a'));
+    assert.strictEqual(named.length, 1, JSON.stringify(named));
+  });
 });
 
 // #5120: set and merge take the STATE.md lock and refuse a STATE.md that is no regular file.
@@ -304,4 +367,26 @@ describe('applyStateWriteIntent — a FIFO at STATE.md', () => {
       { code: 'ENXIO' },
     );
   });
+});
+
+describe('#7458: the section commands on a STATE.md that is a device', () => {
+  const { runGsdToolsCaptured, createTempProject, cleanup } = require('./helpers.cjs');
+  const commands = [
+    ['add-blocker', '--text', 't'],
+    ['add-decision', '--summary', 's'],
+    ['add-roadmap-evolution', '--note', 'n'],
+    ['resolve-blocker', '--text', 't'],
+    ['record-metric', '--phase', '2', '--plan', '1', '--duration', '5min'],
+    ['record-session', '--stopped-at', 'x'],
+  ];
+  for (const args of commands) {
+    test(`${args[0]} on a link to /dev/zero exits 1 at once`, { skip: process.platform === 'win32' ? 'POSIX-only: /dev/zero' : false }, (t) => {
+      const dir = createTempProject('gsd-7458-device-');
+      t.after(() => cleanup(dir));
+      fs.symlinkSync('/dev/zero', path.join(dir, '.planning', 'STATE.md'));
+      const result = runGsdToolsCaptured(['state', ...args], dir);
+      assert.strictEqual(result.exitCode, 1, result.stderr);
+      assert.match(result.stderr, /ENXIO/);
+    });
+  }
 });
