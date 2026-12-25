@@ -49,7 +49,7 @@ what records what happened to it.
 
 
 **`--auto`'s iterations are reconciled too, and that takes reading more than the final report.**
-The loop overwrites `REVIEW-FIX.md` on every pass and the re-review stops reporting a finding once
+Every pass of the loop replaces `REVIEW-FIX.md` and the re-review stops reporting a finding once
 it is fixed, so a finding closed in iteration 1 appears in neither final artifact. The gate
 therefore also reads the per-iteration backups the loop writes (`<NN>-REVIEW-FIX.iterN.md`), newest
 first, so the most recent statement about an ID wins; the backups are removed after the ledger has
