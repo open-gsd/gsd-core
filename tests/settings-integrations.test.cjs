@@ -977,7 +977,7 @@ describe('#7417 config-get --all prints the stored config with search keys maske
 // ─── #7417: a key path that goes into a key field ───────────────────────────
 
 describe('#7417 a key path through a search key field is masked', () => {
-  const secret = 'FAKE-nested-key-8888';
+  const secret = 'FAKE-nested-8888';
   const stored = {
     jina: [secret],
     brave_search: { value: secret, deeper: { list: [secret] } },
