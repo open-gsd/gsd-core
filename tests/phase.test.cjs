@@ -25,6 +25,9 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 const { parseRoadmapStatusCell, WIRE_STATUS } = require('../gsd-core/bin/lib/phase-status.cjs');
+const { scanPhasePlans } = require('../gsd-core/bin/lib/plan-scan.cjs');
+const { writeMethodFailurePreload } = require('./helpers/fs-failure.cjs');
+const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 
 function normalizePhaseToken(token) {
   return String(token).replace(/\d+/g, (digits) => String(Number(digits)));
@@ -20981,4 +20984,136 @@ describe('#6643 inline code and unclosed fences do not hide the Progress table',
       assert.deepEqual(phaseCells(), ['1. A', '3. C', '3.1. Gate']);
     });
   }
+});
+
+// #7521: the delete guard counted only the summaries that pair with plans, so a summary with a
+// root-style name inside plans/ did not stop `phase remove` from deleting the folder.
+describe('phase remove: summary files stop the delete (#7521)', () => {
+  const REFUSAL = (n) => `Phase 2 has ${n} executed plan(s). Use --force to remove anyway.`;
+  let tmpDir;
+  let phaseDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+    fs.writeFileSync(
+      path.join(tmpDir, '.planning', 'ROADMAP.md'),
+      '# Roadmap\n### Phase 1: Alpha\n**Goal:** a\n### Phase 2: Beta\n**Goal:** b\n'
+    );
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '# State\n\nPhase: 1 of 2\n');
+    fs.mkdirSync(path.join(tmpDir, '.planning', 'phases', '01-alpha'), { recursive: true });
+    phaseDir = path.join(tmpDir, '.planning', 'phases', '02-beta');
+    fs.mkdirSync(phaseDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  function write(rel, body = 'done\n') {
+    const file = path.join(phaseDir, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+  }
+
+  /** Every entry under .planning, with the bytes of each file. */
+  function snapshot(dir = path.join(tmpDir, '.planning'), prefix = '') {
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .flatMap((entry) => (entry.isDirectory()
+        ? [[`${prefix}${entry.name}/`, ''], ...snapshot(path.join(dir, entry.name), `${prefix}${entry.name}/`)]
+        : [[`${prefix}${entry.name}`, fs.readFileSync(path.join(dir, entry.name), 'base64')]]));
+  }
+
+  function assertRefused(run) {
+    const before = snapshot();
+    const result = run();
+    assert.ok(!result.success, `should refuse, got: ${result.output}`);
+    assert.deepStrictEqual(snapshot(), before, 'a refusal must write nothing');
+    return result.error.trim();
+  }
+
+  function assertRemoved(result) {
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    assert.strictEqual(JSON.parse(result.output).directory_deleted, '02-beta');
+    assert.ok(!fs.existsSync(phaseDir), 'phase folder should be gone');
+  }
+
+  for (const rel of ['plans/02-01-SUMMARY.md', 'plans/SUMMARY.md', 'plans/02-SUMMARY.md']) {
+    test(`refuses on ${rel} and deletes it with --force`, () => {
+      write(rel);
+      const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+      assert.ok(error.includes(REFUSAL(1)), error);
+      assert.ok(error.includes(`"${rel}"`), `the refusal names the file: ${error}`);
+      assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
+    });
+  }
+
+  for (const [label, rel] of [['a root summary', '02-01-SUMMARY.md'], ['plans/SUMMARY-01-x.md', 'plans/SUMMARY-01-x.md']]) {
+    test(`keeps today's sentence for ${label}`, () => {
+      write('02-01-PLAN.md', '# Plan\n');
+      write(rel);
+      const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+      assert.ok(error.endsWith(REFUSAL(1)), error);
+    });
+  }
+
+  test('counts each summary file once and names only the uncounted ones', () => {
+    write('02-01-SUMMARY.md');
+    write('plans/02-02-SUMMARY.md');
+    const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+    assert.ok(error.includes(REFUSAL(2)), error);
+    assert.ok(error.includes('"plans/02-02-SUMMARY.md"'), error);
+    assert.ok(!error.includes('"02-01-SUMMARY.md"'), error);
+  });
+
+  test('removes a phase that has plans but no summary', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    write('plans/PLAN-02-x.md', '# Plan\n');
+    assertRemoved(runGsdTools('phase remove 2', tmpDir));
+  });
+
+  test('is not stopped by files that are not summaries', () => {
+    write('plans/SUMMARIZE.txt');
+    write('plans/SUMMARY.txt');
+    write('plans/notes.md', 'SUMMARY\n');
+    assertRemoved(runGsdTools('phase remove 2', tmpDir));
+  });
+
+  test('leaves the scanPhasePlans counts unchanged', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    write('plans/02-01-SUMMARY.md');
+    write('plans/SUMMARY.md');
+    const scan = scanPhasePlans(phaseDir);
+    assert.strictEqual(scan.planCount, 1);
+    assert.strictEqual(scan.summaryCount, 0);
+    assert.deepStrictEqual(scan.summaryFiles, []);
+  });
+
+  // The listing failure is injected: chmod binds neither root nor Windows.
+  for (const [label, segments] of [['the phase folder', []], ['plans/', ['plans']]]) {
+    test(`refuses when ${label} cannot be listed`, () => {
+      write('plans/notes.md');
+      const unlistable = path.join('.planning', 'phases', '02-beta', ...segments);
+      const preload = writeMethodFailurePreload(tmpDir, 'readdirSync', unlistable);
+      const run = (args) => runTools(args, tmpDir, { preload });
+
+      const before = snapshot();
+      const refused = run(['phase', 'remove', '2']);
+      assert.notStrictEqual(refused.exitCode, 0, refused.stdout);
+      assert.ok(refused.stderr.includes(unlistable), `the refusal names the folder: ${refused.stderr}`);
+      assert.ok(refused.stderr.includes('--force'), refused.stderr);
+      assert.deepStrictEqual(snapshot(), before);
+
+      const forced = run(['phase', 'remove', '2', '--force']);
+      assert.strictEqual(forced.exitCode, 0, forced.stderr);
+      assert.ok(!fs.existsSync(phaseDir));
+    });
+  }
+
+  test('refuses when plans is not a directory', () => {
+    write('plans', 'not a directory\n');
+    const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+    assert.ok(error.includes(path.join('.planning', 'phases', '02-beta', 'plans')), error);
+    assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
+  });
 });
