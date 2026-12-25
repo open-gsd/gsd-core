@@ -2622,6 +2622,38 @@ describe('#7392: phase-plan-index completion', () => {
     });
   }
 
+  // Each `advance-plan` refusal names the folder the command read: a workstream has its own `phases/`.
+  for (const [root, flags] of [
+    ['.planning', []],
+    ['.planning/workstreams/alpha', ['--ws', 'alpha']],
+  ]) {
+    for (const [reason, plans, files, unlistable] of [
+      ['plan_scan_incomplete', 1, { '01-01-PLAN.md': plan, '01-01-SUMMARY.md': summary('complete') }, true],
+      ['plan_blocked', 2, { '01-01-PLAN.md': plan, '01-01-SUMMARY.md': summary('blocked'), '01-02-PLAN.md': plan }],
+      ['plans_outstanding', 1, { '01-01-PLAN.md': plan }],
+    ]) {
+      test(`state advance-plan ${reason} names the folder under ${root}`, () => {
+        const base = path.join(tmpDir, ...root.split('/'));
+        const phaseDir = path.join(base, 'phases', '01-demo');
+        fs.mkdirSync(phaseDir, { recursive: true });
+        fs.writeFileSync(path.join(base, 'ROADMAP.md'), '# Roadmap\n\n## Phase Details\n\n### Phase 1: Demo\n**Goal**: demo\n');
+        fs.writeFileSync(path.join(base, 'STATE.md'),
+          `---\nstatus: executing\n---\n\n# Project State\n\n## Current Position\n\nPhase: 1\nPlan: 1 of ${plans}\nStatus: Executing\nLast activity: 2026-01-01\n`);
+        for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(phaseDir, name), content);
+        const options = {};
+        if (unlistable) {
+          fs.mkdirSync(path.join(phaseDir, 'plans'));
+          options.preload = writeMethodFailurePreload(tmpDir, 'readdirSync', path.join('01-demo', 'plans'));
+        }
+        const result = runTools(['state', 'advance-plan', ...flags], tmpDir, options);
+        assert.strictEqual(result.exitCode, 0, result.stderr);
+        const data = JSON.parse(result.stdout);
+        assert.deepEqual([data.reason, data.phase_dir], [reason, '01-demo'], result.stdout);
+        assert.ok(result.stderr.includes(`${root}/phases/01-demo`), result.stderr);
+      });
+    }
+  }
+
   test('requirements ready-ids marks nothing ready when the plans cannot be listed', () => {
     const { run } = unlistableProject();
     const result = run(['requirements', 'ready-ids', path.join('.planning', 'phases', '01-demo', '01-01-PLAN.md'), 'REQ-01']);
