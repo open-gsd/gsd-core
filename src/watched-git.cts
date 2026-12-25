@@ -6,14 +6,14 @@
  * which runs git and a looker process (`--look`) that counts the folder's entries. The monitor makes no file
  * system call on that folder, so a hung disk cannot hold it. Over `stallMs`, git is stalled on:
  *   silence: no finished count and no walk passing its furthest point (a dead disk, or no looker);
- *   no progress: no finished count lower than every one before it, decided when a walk finishes. Totals are
- *            compared only between walks that could not read the same folders; the first total of a new such
- *            set is a baseline, and with the window passed it does not end git, but only once in a row.
+ *   no progress: no finished count lower than every one before it, decided when a walk finishes.
+ * The looker remembers what it read, so a folder it cannot read for a while does not change its count
+ * (`createEntryCounter`). A looker that is started again remembers nothing: its first count replaces the one to
+ * get below, and restarts the window only when it is lower.
  * A monitor that started and is lost leaves git with nobody to end it: the result says it may still run.
  */
 
 import childProcess from 'node:child_process';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { gitProcessEnv, toSpawnResult, type SpawnResultOutput } from './shell-command-projection.cjs';
@@ -117,10 +117,10 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
     let stalled = false;
     let exited = false;
     let looker: WatchedChild | null = null;
-    /** The lowest finished total per set of unread folders ('' for none). */
-    const lowest = new Map<string, number>();
-    /** The last finished count was a new set's baseline with the window passed. */
-    let excused = false;
+    /** The total to get below. */
+    let lowest: number | null = null;
+    /** The looker has not reported a total yet: it remembers nothing of what the one before it read. */
+    let newLooker = true;
     /** `stallMs` have passed since the last finished count that was a new lowest (or the first one). */
     let windowPassed = false;
     let furthest = 0;
@@ -142,7 +142,7 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
       done = true;
       for (const name of [...timers.keys()]) cancel(name);
       stopLooker();
-      const answer = { status, signal, stdout: stdout(), stderr: stderr(), error: null, stalled, stillRunning: false, counted: lowest.size > 0, ...extra };
+      const answer = { status, signal, stdout: stdout(), stderr: stderr(), error: null, stalled, stillRunning: false, counted: lowest !== null, ...extra };
       release(git);
       resolve(answer);
     };
@@ -166,32 +166,21 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
     const onLine = (line: string): void => {
       // Lines can follow, in the same chunk, the one that declared the stall.
       if (stalled) return;
-      let message: { walking?: unknown; total?: unknown; unread?: unknown };
+      let message: { walking?: unknown; total?: unknown };
       try {
         message = JSON.parse(line) as typeof message;
       } catch {
         return;
       }
-      if (typeof message?.total === 'number') {
+      if (typeof message?.total === 'number' && Number.isFinite(message.total)) {
         heard();
         furthest = 0;
-        const unread = typeof message.unread === 'string' ? message.unread : '';
-        const best = lowest.get(unread);
-        const excusedLast = excused;
-        excused = false;
-        if (best === undefined) {
-          // The first total of this set of unread folders: a baseline.
-          const first = lowest.size === 0;
-          lowest.set(unread, message.total);
-          if (first) startWindow();
-          else if (windowPassed && excusedLast) onStall();
-          else excused = windowPassed;
-        } else if (message.total < best) {
-          lowest.set(unread, message.total);
-          startWindow();
-        } else if (windowPassed) {
-          onStall();
-        }
+        const lower = lowest === null || message.total < lowest;
+        // A new looker's numbers cannot be compared with the old ones, so its first total replaces them.
+        if (lower || newLooker) lowest = message.total;
+        newLooker = false;
+        if (lower) startWindow();
+        else if (windowPassed) onStall();
       } else if (typeof message?.walking === 'number' && message.walking > furthest) {
         furthest = message.walking;
         heard();
@@ -207,6 +196,7 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
         return;
       }
       looker = child;
+      newLooker = true;
       let pending = '';
       child.stdout?.on('data', (chunk) => {
         if (looker !== child || done) return;
@@ -251,39 +241,80 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
   });
 }
 
+/** A folder as it was last read: its number of entries and the names of its child folders. */
+interface Listing {
+  entries: number;
+  folders: string[];
+}
+
 /**
- * The number of entries under `dir`. A folder is read only when lstat says, right before, that it is a real
- * directory, so a symlink or junction listed as one, `dir` itself included, is not followed. lstat checks only
- * the last part of a path: a parent swapped for a link after its children were listed is still followed (only a
- * count and a digest leave the looker). A folder that is gone counts as 0. One that cannot be read for any other
- * reason counts as 0 too and is named in `unread`, relative to `dir` ('' for `dir` itself). `onStep` gets a
- * number that rises by one for every entry and for every folder read or failed to read, so a walk over empty or
- * vanishing folders is heard too. One folder is read in one call and is silent for that long: reading it in
- * parts would hold a handle open, which on Windows can make git's rmdir of a parent fail.
+ * Counts the entries under `dir`, again at every call, and remembers each folder's last good listing. A folder
+ * that cannot be read (any error but ENOENT and ENOTDIR) counts with that listing and its child folders are still
+ * walked, so a failed read never lowers the number. A folder that is gone counts as 0 and is forgotten. A folder
+ * the first walk could not read, or one below it, is no new file when it is read at last: what is found in it then
+ * is taken off the number from there on, which can put the number below zero. A folder that appears later counts
+ * like any new file. The result is null while `dir` itself has never been read.
+ *
+ * A folder is read only when lstat says, right before, that it is a real directory, so a symlink or junction
+ * listed as one, `dir` itself included, is not followed. lstat checks only the last part of a path: a parent
+ * swapped for a link after its children were listed is still followed (only a count leaves the looker). `onStep`
+ * gets a number that rises by one for every entry and for every folder of a walk, so a walk over empty or
+ * vanishing folders is heard too. One folder is read in one call and is silent for that long: reading it in parts
+ * would hold a handle open, which on Windows can make git's rmdir of a parent fail.
  */
-export function countEntries(dir: string, onStep: (steps: number) => void = () => {}): { total: number; unread: string[] } {
-  const stack = [dir];
-  const unread: string[] = [];
-  let total = 0;
-  let steps = 0;
-  const step = (): void => { onStep(steps += 1); };
-  while (stack.length > 0) {
-    const current = stack.pop() as string;
-    let entries: fs.Dirent[] = [];
-    try {
-      if (fs.lstatSync(current).isDirectory()) entries = fs.readdirSync(current, { withFileTypes: true });
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') unread.push(path.relative(dir, current));
-    }
-    step();
-    for (const entry of entries) {
-      total += 1;
-      if (entry.isDirectory()) stack.push(path.join(current, entry.name));
+export function createEntryCounter(dir: string): (onStep?: (steps: number) => void) => number | null {
+  let listings = new Map<string, Listing>();
+  /** Folders never read so far whose content, once read, is not new. */
+  let unseen = new Set<string>();
+  /** Entries found by late first reads. */
+  let found = 0;
+  let first = true;
+
+  return (onStep = () => {}) => {
+    const nextListings = new Map<string, Listing>();
+    const nextUnseen = new Set<string>();
+    const stack: { folder: string; late: boolean }[] = [{ folder: dir, late: false }];
+    let total = 0;
+    let steps = 0;
+    const step = (): void => { onStep(steps += 1); };
+
+    while (stack.length > 0) {
+      const { folder, late } = stack.pop() as { folder: string; late: boolean };
+      const known = listings.get(folder);
+      const notNew = late || unseen.has(folder);
+      let listing: Listing | undefined;
+      let childrenLate = false;
+      try {
+        if (fs.lstatSync(folder).isDirectory()) {
+          const entries = fs.readdirSync(folder, { withFileTypes: true });
+          listing = { entries: entries.length, folders: entries.filter((e) => e.isDirectory()).map((e) => e.name) };
+          if (!known && notNew) {
+            found += entries.length;
+            childrenLate = true;
+          }
+        }
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+          listing = known;
+          if (!known && (first || notNew)) nextUnseen.add(folder);
+        }
+      }
       step();
+      if (!listing) continue;
+      nextListings.set(folder, listing);
+      total += listing.entries;
+      for (let i = 0; i < listing.entries; i += 1) step();
+      for (const name of listing.folders) stack.push({ folder: path.join(folder, name), late: childrenLate });
     }
-  }
-  return { total, unread };
+
+    // The top folder was never read: no number yet, and the walk that gives one is still the first.
+    if (first && nextUnseen.has(dir)) return null;
+    listings = nextListings;
+    unseen = nextUnseen;
+    first = false;
+    return total - found;
+  };
 }
 
 /**
@@ -316,21 +347,20 @@ async function monitorProcess(): Promise<void> {
 
 /** Walks `dir` again and again until the monitor kills this process or stops reading. */
 function lookerProcess(dir: string, lookMs: number): void {
-  const say = (message: Record<string, number | string>): void => {
+  const say = (message: Record<string, number>): void => {
     fs.writeSync(1, `${JSON.stringify(message)}\n`);
   };
+  const count = createEntryCounter(dir);
   const look = (): void => {
     let saidAt = Date.now();
-    const { total, unread } = countEntries(dir, (steps) => {
+    const total = count((steps) => {
       // Several times per look interval, so that a long walk is never silent for a whole one.
       if (Date.now() - saidAt < lookMs / 4) return;
       saidAt = Date.now();
       say({ walking: steps });
     });
-    // A digest, not the list: the monitor keeps only 200 characters of an unfinished line.
-    say(unread.length === 0
-      ? { total }
-      : { total, unread: createHash('sha256').update(JSON.stringify(unread.sort())).digest('hex') });
+    // No total while the top folder has never been read.
+    if (total !== null) say({ total });
     setTimeout(look, lookMs);
   };
   look();

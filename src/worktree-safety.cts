@@ -1632,18 +1632,27 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
 
   // #7318: git may still be working on an abandoned removal. When that folder has already lost `.git`, the
   // repository-wide `prune` of a later entry would forget its registration, so every prune of this wave locks
-  // the abandoned paths first. Only a lock taken here is taken off again: a lock that fails means the worktree
-  // is already locked or no longer registered.
-  const abandonedPaths: string[] = [];
+  // the abandoned paths first. Only a lock this call took, or may have taken, is taken off again: a lock call that
+  // timed out or was killed may have written the lock, one that git refused with an exit code left somebody else's
+  // lock or no registration. A lock that stays is said in the abandoned entry's message.
+  const abandoned: { folder: string; result: WaveCleanupEntryResult; noted?: boolean }[] = [];
   const pruneWave = (): GitResult => {
-    const locked = abandonedPaths.filter((abandoned) => gitResultOk(execGit(
-      ['worktree', 'lock', '--reason', 'GSD abandoned the removal of this worktree (#7318)', abandoned],
-      { cwd: plan.repoRoot },
-    )));
+    const locks = abandoned.map((left) => {
+      const lock = execGit(
+        ['worktree', 'lock', '--reason', 'GSD abandoned the removal of this worktree (#7318)', left.folder],
+        { cwd: plan.repoRoot },
+      );
+      return { left, taken: gitResultOk(lock), unsure: !!(lock.timedOut || lock.signal) };
+    });
     try {
       return execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
     } finally {
-      for (const abandoned of locked) execGit(['worktree', 'unlock', abandoned], { cwd: plan.repoRoot });
+      for (const { left, taken, unsure } of locks) {
+        if (!taken && !unsure) continue;
+        if (gitResultOk(execGit(['worktree', 'unlock', left.folder], { cwd: plan.repoRoot })) || left.noted) continue;
+        left.noted = true;
+        left.result.stderr += `\nGSD could not take its lock off after a later prune. This worktree ${taken ? 'is still' : 'may still be'} locked.`;
+      }
     }
   };
 
@@ -2044,7 +2053,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       }
       if (removalAbandoned(remove)) {
         // #7318: no retry, teardown, prune or branch delete for an abandoned removal.
-        abandonedPaths.push(entry.worktree_path);
+        abandoned.push({ folder: entry.worktree_path, result });
         // The message reaches the console and an agent's context: the folder, the branch and git's own lines can
         // carry bidirectional or zero-width characters.
         const partial = remove.stalled
@@ -2054,7 +2063,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         blockEntry(
           result,
           'worktree_remove_stalled',
-          `${neutralizeName(stalledRemoval(remove, entry.worktree_path))} The merge landed. ${finish}: delete that folder, run git worktree prune, then git branch -d ${neutralizeName(entry.branch)}${partial ? `; output before the kill: ${partial}` : ''}`,
+          `${neutralizeName(stalledRemoval(remove, entry.worktree_path))} The merge landed. ${finish}: run git worktree unlock ${neutralizeName(entry.worktree_path)} (it may say that the worktree is not locked), delete that folder, run git worktree prune, then git branch -d ${neutralizeName(entry.branch)}${partial ? `; output before the kill: ${partial}` : ''}`,
         );
         continue; // #2852: isolate
       }
