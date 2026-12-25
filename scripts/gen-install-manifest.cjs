@@ -127,18 +127,22 @@ function refuse(problem) {
 
 // ─── Planning ────────────────────────────────────────────────────────────────
 
-/** Run `fn` with no GSD_* variable of the caller and an empty user store. */
+/**
+ * Run `fn(scratch)` with no GSD_* variable of the caller, and with `scratch` as both the empty
+ * user store and the temp directory, so that everything the installer stages lies below it.
+ */
 function withCleanEnvironment(fn) {
-  const saved = Object.entries(process.env).filter(([key]) => key.startsWith('GSD_'));
-  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-manifest-home-'));
+  const temp = ['TMPDIR', 'TEMP', 'TMP'];
+  const saved = Object.entries(process.env).filter(([key]) => key.startsWith('GSD_') || temp.includes(key));
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-manifest-scratch-'));
   try {
     for (const [key] of saved) delete process.env[key];
-    process.env.GSD_HOME = store;
-    return fn();
+    for (const key of ['GSD_HOME', ...temp]) process.env[key] = scratch;
+    return fn(scratch);
   } finally {
-    delete process.env.GSD_HOME;
+    for (const key of ['GSD_HOME', ...temp]) delete process.env[key];
     for (const [key, value] of saved) process.env[key] = value;
-    fs.rmSync(store, { recursive: true, force: true });
+    fs.rmSync(scratch, { recursive: true, force: true });
   }
 }
 
@@ -225,19 +229,16 @@ const isBelow = (file, dir) => file.startsWith(dir + path.sep); // allow-handrol
 
 /**
  * How a planned source is printed and compared (never a machine temp path, the same in every
- * cell), and whether it is a file of the checkout.
+ * cell), and whether it is a file of the checkout. `scratch` may itself lie inside the checkout.
  */
-function classifySource(file, stagedDirs, root = ROOT, tmp = os.tmpdir()) {
-  const staged = (rel) => ({ label: `<staged>/${posix(rel)}`, inCheckout: false });
-  const dir = stagedDirs.find((candidate) => isBelow(file, candidate));
-  if (dir !== undefined) return staged(path.relative(dir, file));
-  // The installer's shared staging directories are not all in cleanupDirs; drop their random name.
-  // TMPDIR may lie inside the checkout, or the checkout inside TMPDIR: the inner one owns the file.
-  if (isBelow(file, tmp) && !(isBelow(file, root) && isBelow(root, tmp))) {
-    return staged(path.relative(tmp, file).split(path.sep).slice(1).join('/'));
+function classifySource(file, scratch, root = ROOT) {
+  if (isBelow(file, scratch)) {
+    // The first segment is the staging directory's random name.
+    const rel = path.relative(scratch, file).split(path.sep).slice(1).join('/');
+    return { label: `<staged>/${rel}`, inCheckout: false };
   }
   if (isBelow(file, root)) return { label: posix(path.relative(root, file)), inCheckout: true };
-  return staged(path.basename(file));
+  throw new ExitError(2, `gen-install-manifest: planned source is neither staged nor in the checkout: ${file}`);
 }
 
 let memo = null;
@@ -254,7 +255,7 @@ function planCells() {
     refuse(`the hooks build failed:\n${err.stderr || err.message}`);
   }
 
-  const built = withCleanEnvironment(() => {
+  const built = withCleanEnvironment((scratch) => {
     const { createInstallPlan } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'install-file-plan.cjs'));
     const { loadSkillsManifest, resolveInstallProfile } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'install-profiles.cjs'));
     const cells = {};
@@ -277,11 +278,13 @@ function planCells() {
           const { files, cleanupDirs } = createInstallPlan({ ...context, profile, resolvedProfile: profiles.get(profile) });
           try {
             for (const file of files) {
+              // With TMPDIR under a tree the plan copies whole, the plan walks over its own staging.
+              if (file.dest.includes(path.basename(scratch))) continue;
               const entry = { cell: `${runtime}/${scope}/${profile}`, dest: tokenPath(file.dest), mode: file.mode };
               if (file.condition !== undefined) entry.condition = file.condition;
               if (file.executable) entry.executable = true;
               if (file.source !== undefined) {
-                const { label, inCheckout } = classifySource(file.source, cleanupDirs);
+                const { label, inCheckout } = classifySource(file.source, scratch);
                 entry.source = label;
                 if (inCheckout) checkoutSources.add(entry.source);
                 let read = sources.get(file.source);

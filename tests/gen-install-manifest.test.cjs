@@ -441,17 +441,15 @@ describe('preconditions', () => {
     }
   });
 
-  test('a staged file is not a file of the checkout, with TMPDIR inside it or around it', () => {
+  test('a file below the scratch directory is staged, even with the scratch inside the checkout', () => {
     const { classifySource } = generator();
     const root = path.resolve('/r/checkout');
-    const at = (tmp, file, stagedDirs = []) => classifySource(path.resolve(file), stagedDirs, root, path.resolve(tmp));
-    const staged = { label: '<staged>/a.md', inCheckout: false };
-    const own = { label: 'agents/a.md', inCheckout: true };
-    assert.deepEqual(at('/r/checkout/tmp', '/r/checkout/tmp/x1/a.md'), staged);
-    assert.deepEqual(at('/r/checkout/tmp', '/r/checkout/tmp/x1/a.md', [path.resolve('/r/checkout/tmp/x1')]), staged);
-    assert.deepEqual(at('/r/checkout/tmp', '/r/checkout/agents/a.md'), own);
-    assert.deepEqual(at('/r', '/r/checkout/agents/a.md'), own);
-    assert.deepEqual(at('/r', '/r/x1/a.md'), staged);
+    const scratch = path.join(root, 'tmp', 'scratch');
+    const of = (file) => classifySource(file, scratch, root);
+    assert.deepEqual(of(path.join(scratch, 'x1', 'agents', 'a.md')), { label: '<staged>/agents/a.md', inCheckout: false });
+    assert.deepEqual(of(path.join(root, 'agents', 'a.md')), { label: 'agents/a.md', inCheckout: true });
+    assert.deepEqual(of(path.join(root, 'tmp', 'a.md')), { label: 'tmp/a.md', inCheckout: true });
+    assert.throws(() => of(path.resolve('/r/x1/a.md')), /neither staged nor in the checkout/);
   });
 
   test('a planned file that git does not track fails the run with exit 2', (t) => {
