@@ -1475,6 +1475,48 @@ does not recognize `git stash`, `git rm --cached`, `git restore --staged`, or
 `git update-index --add`, any of which can also move `.planning/` content into a state a later
 commit picks up.
 
+### How to fix a `lint-shipped-contract` finding
+
+`node scripts/lint-shipped-contract.cjs` (part of `npm run lint:ci`) reads every `.md` under
+`gsd-core/workflows/`, `gsd-core/references/`, `agents/`, `commands/` and `skills/`. Each finding is
+printed as `file:line: rule reason: detail`.
+
+**R7, commands in shell fences** (`bash`, `sh`, `shell`, `zsh`):
+
+| Reason | Fix |
+|---|---|
+| `disallowed_command` | Use a shell builtin, a function defined in a fence of the same file, or a command in the table. `find`, `timeout` and `gtimeout` are refused; see below. |
+| `disallowed_flag` | Drop the flag the message names. `grep -P` has no engine on macOS; use `grep -E` or `sed -E`. |
+| `not_shell` | The line is a tool call such as `Agent(…)` or `Glob(…)`. Move it to a ` ```text ` fence and keep the condition under which it runs readable. |
+| `unparsed_shell` | Close the fence, quote or substitution. A fence that itself holds a fence needs four backticks on the outer one. |
+| `untracked_ignore` | Name an issue or URL in the `gsd-scan-ignore` marker, or remove the marker. |
+
+**Instead of `find`:**
+
+- For a known shallow directory, such as under `.planning/`, use a glob loop that works in bash and
+  zsh: `shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true`, then
+  `for f in dir/*.md; do [ -e "$f" ] || continue; …; done`.
+- For files anywhere in the user's project, use
+  `git ls-files -co --exclude-standard -- '<pathspec>' 2>/dev/null || git grep --no-index --exclude-standard -l -e '' -- '<pathspec>'`.
+  The fallback serves directories outside a repository and skips empty files. Leave
+  `--exclude-standard` out when the step needs files that git ignores.
+- For a test on a file's age, read the time with `node`.
+
+**To add a command to the table**, add a row to `EXTERNAL` in `scripts/lib/shipped-shell-table.cjs`
+in the same PR as the first shipped call of it; a test fails on an unused row. Add it only if it is
+present on Linux, macOS and Git Bash, or the step probes for it first.
+
+**R8, the `<arguments>` block** (commands and skills that take arguments): put
+`<arguments>$ARGUMENTS</arguments>` first after the frontmatter, then a blank line and the data note
+(copy it from an existing command). Write `$ARGUMENTS` nowhere else; refer to the `<arguments>` block
+instead. A template that takes no arguments carries no block.
+
+**R9, `unreachable_workflow`:** reference the workflow from a command, agent or skill, directly or
+through a workflow one of them reaches, or delete it.
+
+The only exemption is `# gsd-scan-ignore: #NNN` (or a URL) on the finding's own line, for a
+deliberate counter-example.
+
 ### A conflicted PR runs no CI
 
 Every `pull_request` compute lane waits on one shared gate, `PR mergeability`.
