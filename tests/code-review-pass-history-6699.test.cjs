@@ -1611,7 +1611,7 @@ describe('#6699 the workflows and agents use the history', () => {
   test('round 3 m1: the --auto loop carries the findings again, minus what this run fixed, and deletes the file after', () => {
     const loop = step(FIX_FLOW, 'auto_iteration_loop');
     // #7473: the loop fence marks where the call happens; the call itself is in a fence under it.
-    const respawn = loop.indexOf('# DISPATCH gsd-code-fixer');
+    const respawn = loop.indexOf('echo "DISPATCH gsd-code-fixer');
     const call = loop.lastIndexOf('Agent(subagent_type="gsd-code-fixer"');
     assert.ok(respawn !== -1 && call > respawn);
     const before = loop.slice(0, respawn);
@@ -1807,11 +1807,11 @@ describe('#6699 the workflows and agents use the history', () => {
 
       // An Agent() call ends a shell segment (gsd_run:3-6): everything after it runs after the boundary, so a
       // variable set before it reaches it only through output the orchestrator read. The loop fence marks
-      // each call with a `# DISPATCH` line (#7473).
+      // each call with an `echo "DISPATCH …"` line that stops the shell with `exit 70` (#7473).
       const segments = (block) => {
         const out = [[]];
         for (const line of block.split('\n')) {
-          if (/^\s*# DISPATCH /.test(line)) out.push([]);
+          if (/^\s*echo "DISPATCH /.test(line)) out.push([]);
           out[out.length - 1].push(line);
         }
         return out.map((ls) => ls.join('\n'));
@@ -1819,8 +1819,14 @@ describe('#6699 the workflows and agents use the history', () => {
       const echoes = (segment, v) => new RegExp(`^\\s*echo\\s+"[^"]*\\$\\{${v}[:}]`, 'm').test(segment);
 
       test('code-review-fix.md auto_iteration_loop: a variable set before an Agent() boundary and read after it is echoed where set', () => {
-        const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('# DISPATCH gsd-code-reviewer'));
+        const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('echo "DISPATCH gsd-code-reviewer'));
         assert.ok(loop, 'the loop fence ships');
+        for (const line of loop.split('\n').filter((l) => l.includes('echo "DISPATCH '))) {
+          const stop = runHook('-c', [`${line.trim()}\necho AFTER`], { interpreter: 'bash' });
+          assert.equal(stop.exitCode, 70, line);
+          assert.equal(stop.stdout, '', 'nothing after the dispatch line runs');
+          assert.match(stop.stderr, /DISPATCH gsd-code-(reviewer|fixer)/);
+        }
         const segs = segments(loop);
         assert.ok(segs.length >= 3, 'the loop has a reviewer and a fixer Agent() boundary');
         for (const v of INTRODUCED) {
@@ -1833,8 +1839,8 @@ describe('#6699 the workflows and agents use the history', () => {
       });
 
       test('code-review-fix.md auto_iteration_loop: the re-review prompt consumes the echoed seed and the loop checks ids after the re-review', () => {
-        const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('# DISPATCH gsd-code-reviewer'));
-        const [, afterReviewerSpawn] = loop.split(/^\s*# DISPATCH gsd-code-reviewer/m);
+        const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('echo "DISPATCH gsd-code-reviewer'));
+        const [, afterReviewerSpawn] = loop.split(/^\s*echo "DISPATCH gsd-code-reviewer.*$/m);
         const region = step(FIX_FLOW, 'auto_iteration_loop');
         const call = region.slice(region.indexOf('Agent(subagent_type="gsd-code-reviewer"'));
         assert.ok(loop.includes('echo "id_seed: ${ID_SEED}"'));

@@ -314,6 +314,20 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     }
   });
 
+  // #7473: an empty name once made the prompt path the .claude directory itself, which the removal then deleted.
+  test('#7473: a prompt file that vanishes between the count and the name lookup halts, and .claude survives', (t) => {
+    const root = path.join(tempDir(t), 'orch');
+    const file = place(root, `${STEM}-aaaaaa`, GUARDED);
+    const other = place(root, 'settings.json', 'kept');
+    const stub = `node() { command node "$@" || return; if [ "$4" = count ]; then command rm -f -- "${file}"; fi; }`;
+    const r = runBlock(root, `${stub}\n${readBlock(content)}`, 'printf "%s" "$EXECUTOR_PROMPT"');
+    assert.equal(r.outcome, OUTCOME.EXITED, r.stderr);
+    assert.equal(r.exitCode, EXIT.none, r.stderr);
+    assert.ok(!fs.existsSync(file), 'the stub removed the file after it was counted');
+    assert.equal(r.stdout, '', 'no prompt printed');
+    assert.equal(fs.readFileSync(other, 'utf8'), 'kept', 'the .claude directory stays');
+  });
+
   test('#5531: the name pattern keeps plan 3 apart from plan 30, plan 9 and the plan 3 of another wave for the lookup and for the leftover removal', (t) => {
     const root = path.join(tempDir(t), 'orch');
     const others = [place(root, `${PREFIX}-${WAVE}-${PHASE}-30-abcdef`, GUARDED), place(root, `${PREFIX}-${WAVE}-${PHASE}-9-abcdef`, GUARDED), place(root, `${PREFIX}-gsd-worktree-wave-zZ9876-${PHASE}-${PLAN}-abcdef`, GUARDED)];
