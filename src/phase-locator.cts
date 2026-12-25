@@ -1354,8 +1354,22 @@ function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
   return out;
 }
 
-// One command shares one context, so each folder is named once per command.
-const reportedFolders = new WeakMap<ProjectContext, Set<string>>();
+// One command shares one context, so each path is named once per command.
+const reportedPaths = new WeakMap<ProjectContext, Set<string>>();
+
+/** Names on stderr, once per command, a path the audit leaves out (#7419). */
+function warnNotRead(ctx: ProjectContext, target: string, why: string): void {
+  const reported = reportedPaths.get(ctx) ?? new Set<string>();
+  reportedPaths.set(ctx, reported);
+  if (reported.has(target)) return;
+  reported.add(target);
+  process.stderr.write(`[gsd-tools] WARNING: not reading ${ioMod.formatDiagnosticToken(target)}: ${why}\n`);
+}
+
+/** The warning for a report file that resolves outside the folder it must stay in. */
+function warnLinkedOutside(ctx: ProjectContext, file: string): void {
+  warnNotRead(ctx, file, 'it links outside the folder it must stay in');
+}
 
 /**
  * True for a folder that is not a link. A missing one is false and silent; a
@@ -1373,12 +1387,7 @@ function isRealFolder(ctx: ProjectContext, folder: string): boolean {
   } catch {
     /* dangling: named below */
   }
-  const reported = reportedFolders.get(ctx) ?? new Set<string>();
-  reportedFolders.set(ctx, reported);
-  if (!reported.has(folder)) {
-    reported.add(folder);
-    process.stderr.write(`[gsd-tools] WARNING: not reading ${ioMod.formatDiagnosticToken(folder)}: it is a link\n`);
-  }
+  warnNotRead(ctx, folder, 'it is a link');
   return false;
 }
 
@@ -1423,6 +1432,7 @@ export = {
   labelPhaseTargets,
   selectPhaseTarget,
   assertActiveScopeInside,
+  warnLinkedOutside,
   resolvePhase,
   resolvePhaseDirectory,
   findPhaseInternal,

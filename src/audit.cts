@@ -36,7 +36,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { assertActiveScopeInside, getAllArchivedPhaseDirs, labelPhaseTargets, selectPhaseTarget } = phaseLocator;
+const { assertActiveScopeInside, getAllArchivedPhaseDirs, labelPhaseTargets, selectPhaseTarget, warnLinkedOutside } = phaseLocator;
 import { requireSafePath, sanitizeForDisplay, sanitizeLabel, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -917,11 +917,13 @@ interface OpenSeed {
 /**
  * The open seeds of `planDir`: `seeds/SEED-*.md` regular files whose status is
  * 'dormant', 'active' or 'triggered' and not acknowledged. The one list behind
- * `scanSeeds` and `acknowledge --seed-id` (#7419). Throws on an unreadable folder.
+ * `scanSeeds` and `acknowledge --seed-id` (#7419). Throws on an unreadable folder;
+ * an unreadable file is skipped and sets `unreadable`, so it hides no other.
  */
-function listOpenSeeds(planDir: string): { open: OpenSeed[]; acknowledged: number } {
+function listOpenSeeds(planDir: string): { open: OpenSeed[]; acknowledged: number; unreadable: boolean } {
   const seedsDir = path.join(planDir, 'seeds');
-  if (!fs.existsSync(seedsDir)) return { open: [], acknowledged: 0 };
+  if (!fs.existsSync(seedsDir)) return { open: [], acknowledged: 0, unreadable: false };
+  let unreadable = false;
 
   const files = fs.readdirSync(seedsDir, { withFileTypes: true });
   const unimplementedStatuses = new Set(['dormant', 'active', 'triggered']);
@@ -948,7 +950,13 @@ function listOpenSeeds(planDir: string): { open: OpenSeed[]; acknowledged: numbe
     // degrade a lone-CR file's frontmatter to `unknown`, which every scan
     // in this module treats as "not open" (fail-open, the permissive
     // direction) rather than a real parse gap.
-    const rawContent = platformReadSync(safeFilePath);
+    let rawContent: string | null;
+    try {
+      rawContent = platformReadSync(safeFilePath);
+    } catch {
+      unreadable = true;
+      continue;
+    }
     if (rawContent === null) continue;
     const content = normalizeLineEndings(rawContent);
 
@@ -976,7 +984,7 @@ function listOpenSeeds(planDir: string): { open: OpenSeed[]; acknowledged: numbe
     open.push({ name: entry.name, seedId: sanitizeLabel(seed_id), slug: derived.slug, status, fm, content });
   }
 
-  return { open, acknowledged };
+  return { open, acknowledged, unreadable };
 }
 
 /**
@@ -984,12 +992,15 @@ function listOpenSeeds(planDir: string): { open: OpenSeed[]; acknowledged: numbe
  * Unimplemented if status in ['dormant', 'active', 'triggered'].
  */
 function scanSeeds(planDir: string): ScanOutcome<SeedItem> {
+  const notChecked: ScanOutcome<SeedItem> = { items: [{ scan_error: true, seed_id: '', slug: '', status: '', title: '' }], acknowledged: 0 };
   let listed: ReturnType<typeof listOpenSeeds>;
   try {
     listed = listOpenSeeds(planDir);
   } catch {
-    return { items: [{ scan_error: true, seed_id: '', slug: '', status: '', title: '' }], acknowledged: 0 };
+    return notChecked;
   }
+  // One unread file leaves the category unchecked: it may hold an open seed.
+  if (listed.unreadable) return notChecked;
 
   const items = listed.open.map(({ seedId, slug, status, fm, content }) => {
     // #4647: a bare `title:` parses to `{}`; coerce like `status` above so no raw object reaches the JSON.
@@ -1034,11 +1045,13 @@ const PHASE_ARTIFACT_NAMES: Record<PhaseCategory, (names: string[], target: Audi
  * The files `category` reads from `target`, shared by the scanners and by
  * `audit-open acknowledge`, so the writer takes no file the audit does not list
  * (#7419). A file must resolve inside `containedIn`; an archived one also inside
- * its own phase folder. The others are named in `linkedOutside`.
+ * its own phase folder. The others are named in `linkedOutside`; a scanner
+ * passes `ctx` so that the active ones are also said on stderr.
  */
 function listPhaseArtifacts(
   category: PhaseCategory,
   target: AuditPhaseTarget,
+  ctx?: ProjectContext,
 ): { files: Array<{ name: string; safePath: string }>; linkedOutside: string[] } {
   const files: Array<{ name: string; safePath: string }> = [];
   const linkedOutside: string[] = [];
@@ -1054,8 +1067,12 @@ function listPhaseArtifacts(
     const safePath = tryWithinRoot(filePath, target.containedIn, PathAcceptance.AbsoluteInsideRoot);
     const leavesPhase = target.milestone !== undefined
       && tryWithinRoot(filePath, target.fullPath, PathAcceptance.AbsoluteInsideRoot) === null;
-    if (safePath === null || leavesPhase) linkedOutside.push(name);
-    else files.push({ name, safePath });
+    if (safePath === null || leavesPhase) {
+      linkedOutside.push(name);
+      if (ctx !== undefined && target.milestone === undefined) warnLinkedOutside(ctx, filePath);
+    } else {
+      files.push({ name, safePath });
+    }
   }
   return { files, linkedOutside };
 }
@@ -1167,7 +1184,7 @@ function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapIt
   }
 
   for (const target of targets) {
-    for (const { name: file, safePath: safeFilePath } of listPhaseArtifacts('uat_gaps', target).files) {
+    for (const { name: file, safePath: safeFilePath } of listPhaseArtifacts('uat_gaps', target, ctx).files) {
       // #3078-CR MEDIUM 2 (security review follow-up): normalize a lone-CR
       // document at this read boundary, same seam as `src/uat.cts`'s
       // `readNormalizedDocument` — `platformReadSync` performs no line-ending
@@ -1226,7 +1243,7 @@ function scanVerificationGaps(planDir: string, ctx: ProjectContext): ScanOutcome
   }
 
   for (const target of targets) {
-    for (const { name: file, safePath: safeFilePath } of listPhaseArtifacts('verification_gaps', target).files) {
+    for (const { name: file, safePath: safeFilePath } of listPhaseArtifacts('verification_gaps', target, ctx).files) {
       // #3078-CR MEDIUM 2 (security review follow-up): normalize a lone-CR
       // document at this read boundary, same seam as `src/uat.cts`'s
       // `readNormalizedDocument` — `platformReadSync` performs no line-ending
@@ -1278,7 +1295,7 @@ function scanContextQuestions(planDir: string, ctx: ProjectContext): ScanOutcome
   }
 
   for (const target of targets) {
-    for (const { name: file, safePath: safeFilePath } of listPhaseArtifacts('context_questions', target).files) {
+    for (const { name: file, safePath: safeFilePath } of listPhaseArtifacts('context_questions', target, ctx).files) {
       // #3078-CR MEDIUM 2 (security review follow-up): normalize a lone-CR
       // document at this read boundary, same seam as `src/uat.cts`'s
       // `readNormalizedDocument` — `platformReadSync` performs no line-ending
@@ -1362,7 +1379,7 @@ function scanDeferredItems(planDir: string, ctx: ProjectContext): ScanOutcome<De
   }
 
   for (const target of targets) {
-    const [listed] = listPhaseArtifacts('deferred_items', target).files;
+    const [listed] = listPhaseArtifacts('deferred_items', target, ctx).files;
     if (!listed) continue;
     const safeFilePath = listed.safePath;
 

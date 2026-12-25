@@ -35,7 +35,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE, scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { listMilestonePhaseDirs, getAllArchivedPhaseDirs, assertActiveScopeInside } = phaseLocator;
+const { listMilestonePhaseDirs, getAllArchivedPhaseDirs, assertActiveScopeInside, warnLinkedOutside } = phaseLocator;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import auditMod = require('./audit.cjs');
 const { isAuditItemAcknowledged, deriveUatGapSnapshotValue, deriveArtifactStatus } = auditMod;
@@ -211,6 +211,10 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
     const phaseMatch = dir.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i'));
     const phaseNum = phaseMatch ? phaseMatch[1] : dir;
     const files = fs.readdirSync(phaseDir);
+    // An active report that exists and is not read is said on stderr (#7419); a missing one is not.
+    const sayLeftOut = (file: string): void => {
+      if (milestone === undefined && fs.existsSync(file)) warnLinkedOutside(ctx, file);
+    };
 
     // Process UAT files — scoped to THIS phase's own token (#3511) via
     // scopeToPhase, so a stray, cross-phase, or ad-hoc file cannot be reported
@@ -224,7 +228,10 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
       // symlinked outside the phase directory is treated as absent, so the
       // `### N. <name>` and `expected:` text it points at never reaches the
       // audit output.
-      if (!isReportContained(phaseDir, uatFilePath)) continue;
+      if (!isReportContained(phaseDir, uatFilePath)) {
+        sayLeftOut(uatFilePath);
+        continue;
+      }
       filesScanned++;
       const content = readNormalizedDocument(uatFilePath);
       const { items, headingsSeen } = parseUatItemsWithStats(content);
@@ -298,7 +305,10 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
       const verificationFilePath = path.join(phaseDir, file);
       // #5118 security review (S1): containment BEFORE the read — an escaping
       // report reads `missing` and never reaches `reportStatusOf`'s message.
-      if (!isReportContained(phaseDir, verificationFilePath)) continue;
+      if (!isReportContained(phaseDir, verificationFilePath)) {
+        sayLeftOut(verificationFilePath);
+        continue;
+      }
       filesScanned++;
       const content = readNormalizedDocument(verificationFilePath);
       const verFm = extractFrontmatter(content, verificationFilePath) as Record<string, unknown>;
@@ -341,9 +351,11 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
     // Asked of the disk, not of `files`: one that ignores case answers for `DEFERRED-ITEMS.md`.
     // An archived file stays inside its phase folder; an active one inside `.planning`, as in audit-open.
     const deferredPath = path.join(phaseDir, deferredFile);
-    if (fs.existsSync(deferredPath) && (milestone !== undefined
+    const deferredInside = fs.existsSync(deferredPath) && (milestone !== undefined
       ? isReportContained(phaseDir, deferredPath)
-      : tryWithinRoot(deferredPath, planningRoot(ctx), PathAcceptance.AbsoluteInsideRoot) !== null)) {
+      : tryWithinRoot(deferredPath, planningRoot(ctx), PathAcceptance.AbsoluteInsideRoot) !== null);
+    if (!deferredInside) sayLeftOut(deferredPath);
+    if (deferredInside) {
       filesScanned++;
       const content = readNormalizedDocument(deferredPath);
       const items = parseDeferredItems(content);
