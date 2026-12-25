@@ -559,7 +559,10 @@ A nested `plans/` directory that cannot be listed (a `plans` link that leads
 nowhere included) records no completion: `phase complete` refuses, and
 `roadmap update-plan-progress`, `state advance-plan` on the last plan and
 `requirements ready-ids` leave everything as it was, with the reason
-`plan_scan_incomplete`.
+`plan_scan_incomplete`, and say how to repair the folder: restore read access, or
+repair or remove a `plans` that is a broken link or not a directory (removing it
+drops any plans it was meant to hold). `roadmap update-plan-progress` exits `69`
+for it; `state advance-plan` and `requirements ready-ids` exit `0`.
 
 ### Phase SUMMARY artifact check
 
@@ -784,6 +787,11 @@ convention), and no checklist bullet this command can update
 (the checklist-only form) — the command declines with `updated: false` and a
 `missing_phase_details` reason instead of claiming success, and leaves
 `ROADMAP.md` byte-identical.
+
+When the phase's plan directory cannot be listed, `update-plan-progress` could not
+look: it exits `69` (`UNAVAILABLE`, [exit statuses](#gate-verb-exit-statuses-5170))
+with `updated: false` and `reason: "plan_scan_incomplete"` on stdout, and writes
+nothing. A caller that stops on a failed query stops here too.
 
 ### Checkbox conflicts (`roadmap analyze`)
 
@@ -1411,6 +1419,8 @@ The exit status of a gate verb is a function of its verdict (`gateExitOutcome`, 
 |---|---|---|---|
 | Status | `phase uat-passed`, `verify artifacts`, `verify plan-structure`, `verify phase-completeness`, `verify references`, `verify commits`, `verify key-links` | stdout JSON and `$?` (`valid` / `complete` / `all_valid` / `all_passed` / `all_verified` / `passed`) | `1` negative verdict, `66` empty scope, `69` could not look |
 | Payload | every `check <verb>`, `verify schema-drift`, `verify codebase-drift`, `verify context-drift`, `check prohibition-enforcement` | stdout JSON, `.block` | only `69` (or an `error()`): the gate dispatch routes a non-zero status by `onError`, so a blocking verdict stays `0` |
+
+One verb outside the gate set uses the same status: `roadmap update-plan-progress` exits `69` when the phase's plan directory cannot be listed (`reason: "plan_scan_incomplete"` on stdout, nothing written).
 
 `phase uat-passed` exits `0` when `passed` is `true` and `1` when it is `false` with the JSON on stdout; a phase it cannot read is `error()` (exit `1`, stdout empty), so the two are told apart by whether stdout is empty. `verify commits` outside a git work tree answers `{"error":"Not a git repository"}` with `69`. `verify schema-drift` reads `files_modified` through the Frontmatter Module, so a YAML block sequence and CRLF line endings yield their files (#4562). `verify plan-structure` flags a `! grep -q 'LIT' f` negative gate whose literal also appears in the same task `<action>`, as it does for the positive form (#4541). To handle every status from a script see [Handle gate verb exit statuses](how-to/handle-gate-verb-exit-statuses.md).
 

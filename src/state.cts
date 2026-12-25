@@ -1358,11 +1358,11 @@ function positionPlans(livePlanFiles: readonly string[]): string[] {
   return [...livePlanFiles].sort();
 }
 
-function scanOutstanding(phasesDir: string, dir: string, onUnlistable?: () => void): PhaseDiskAnswer | null {
+function scanOutstanding(phasesDir: string, dir: string, onUnlistable?: (dir: string) => void): PhaseDiskAnswer | null {
   const phaseDirPath = path.join(phasesDir, dir);
   const scan = scanPhasePlans(phaseDirPath);
   if (scan.scope !== SCOPE.COMPLETE) {
-    onUnlistable?.();
+    onUnlistable?.(dir);
     return null;
   }
   // Blocked summaries (#3345) are left out by the same rule scanPhasePlans counts
@@ -1379,7 +1379,7 @@ function scanOutstanding(phasesDir: string, dir: string, onUnlistable?: () => vo
 function unsummarizedPlansForPositionPhase(
   ctx: ProjectContext,
   positionPhase: string,
-  onUnlistable?: () => void,
+  onUnlistable?: (dir: string) => void,
 ): PhaseDiskAnswer | null {
   const phasesDir = planningPaths(ctx).phases;
   // The current-milestone window comes first so an archived milestone's stale
@@ -1453,7 +1453,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   // #7392: set when the plan the position names ended with a blocked SUMMARY, so the position stays.
   const blockedRef: { value: { dir: string; plans: string[] } | null } = { value: null };
   // #7392: set when the phase-complete branch meets a plan directory that cannot be listed.
-  const unlistableRef: { value: boolean } = { value: false };
+  const unlistableRef: { value: string | null } = { value: null };
   // #4093: the position phase token the callback resolved (Current Position
   // `Phase:` line first, frontmatter `current_phase` as fallback), carried out
   // so the generic parse-failure decline can derive recovery facts from disk
@@ -1502,8 +1502,8 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
       && result.data?.['reason'] === 'last_plan'
       && positionPhase !== null
     ) {
-      const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase, () => { unlistableRef.value = true; });
-      if (unlistableRef.value) {
+      const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase, (dir) => { unlistableRef.value = dir; });
+      if (unlistableRef.value !== null) {
         resultData = result.data;
         precomputedUpdated = [];
         return content;
@@ -1532,13 +1532,14 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     return result.content;
   }, ctx, { divergedFields, preWriteState });
 
-  if (unlistableRef.value) {
+  const unlistableDir = unlistableRef.value;
+  if (unlistableDir !== null) {
     declineNoOp(
       raw,
       'advanced',
       'plan_scan_incomplete',
-      'state advance-plan skipped — phase-complete declined: the plan directory of this phase could not be listed, so its plans are not known. Restore read access and retry. STATE.md was left unchanged.',
-      { advanced: false, milestone_conflict: milestoneConflict },
+      `state advance-plan skipped — phase-complete declined: ${scanPhasePlans.unlistablePlansAdvice(`.planning/phases/${unlistableDir}`)} STATE.md was left unchanged.`,
+      { advanced: false, phase_dir: unlistableDir, milestone_conflict: milestoneConflict },
     );
     return;
   }

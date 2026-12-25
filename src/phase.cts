@@ -7248,7 +7248,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   // #7392: the root listed, but the scan could not list the nested `plans/`: the plan set is not known.
   if (coverageScan.scope !== SCOPE.COMPLETE) {
     error(
-      `Phase ${phaseNum} cannot be completed: its plan directory is unreadable (${planScanMod.printableName(phaseInfo['directory'] as string)}/plans), so plan coverage cannot be verified. Restore read access and retry — a coverage gate that passes when it cannot read the plans is no gate at all (#2648).`,
+      `Phase ${phaseNum} cannot be completed, plan coverage cannot be verified. ${planScanMod.unlistablePlansAdvice(phaseInfo['directory'] as string)} A coverage gate that passes when it cannot read the plans is no gate at all (#2648).`,
       ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
     );
   }

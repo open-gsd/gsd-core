@@ -445,6 +445,8 @@ function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boole
   const phaseScan = scanPhasePlans(phaseDir);
   // #7392: a sibling in a directory that cannot be listed may declare the same ID, so none is ready.
   if (phaseScan.scope !== SCOPE.COMPLETE) {
+    const shownDir = path.relative(cwd, phaseDir).split(path.sep).join('/');
+    process.stderr.write(`[gsd-tools] WARNING: requirements ready-ids marked nothing ready — ${planScanMod.unlistablePlansAdvice(shownDir)}\n`);
     output(
       { ready: [], blocked: reqIds, total: reqIds.length, reason: 'plan_scan_incomplete' },
       raw,

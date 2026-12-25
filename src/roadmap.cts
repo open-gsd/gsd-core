@@ -18,6 +18,8 @@ import { randomBytes } from 'node:crypto';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, error, formatDiagnosticToken, declineNoOp } = ioMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module (#7392)
+import cliExit = require('./cli-exit.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
 const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, foldBracketId, parsePhaseChecklistLine, BRACKET_PROJECT_CODE_SRC } = phaseIdMod;
@@ -1598,9 +1600,12 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       raw,
       'updated',
       'plan_scan_incomplete',
-      'roadmap update-plan-progress skipped — the plan directory of this phase could not be listed, so its plans are not known. Restore read access and retry. ROADMAP.md was left unchanged.',
+      `roadmap update-plan-progress skipped — ${scanPhasePlans.unlistablePlansAdvice(phaseInfo!.directory)} ROADMAP.md was left unchanged.`,
       { plan_count: null, summary_count: null },
     );
+    // "Could not look" (#5170): the callers stop on a failed query, not on a new reason at exit 0.
+    // Declared after output(), which rewrites the pending-outcome cell.
+    cliExit.declareOutcome('UNAVAILABLE');
     return;
   }
 

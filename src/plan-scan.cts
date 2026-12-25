@@ -319,12 +319,20 @@ function printableName(name: string): string {
     .replace(INVISIBLE_OR_BIDI_RE, escapeInvisible);
 }
 
+/** #7392: what every refusal over an unlistable plan directory says, with the repair for each cause. */
+function unlistablePlansAdvice(phaseDir: string): string {
+  return `The plan directory ${printableName(phaseDir)} (or its plans/) could not be listed, so its plans are not known. `
+    + 'Restore read access; or, if plans is a broken link or not a directory, repair or remove it '
+    + '(removing it drops any plans it was meant to hold). Then retry.';
+}
+
 // CJS callers do: const scanPhasePlans = require('./plan-scan.cjs')
 // and also destructure named exports — support both call styles.
 // Using export = with extra properties attached.
 export = Object.assign(scanPhasePlans, {
   planCompletion,
   printableName,
+  unlistablePlansAdvice,
   scheduledPlanFiles,
   scanPhasePlans,
   isRootPlanFile,
