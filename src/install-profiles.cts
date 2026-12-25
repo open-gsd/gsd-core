@@ -739,6 +739,13 @@ function capabilityClusterStems(registry: CapabilityRegistry | undefined): Set<s
 const CAPABILITY_SKILL_MARKER = '.gsd-capability-skill';
 
 /**
+ * GSD-prefixed skill dirs the user owns and GSD never reinstalls from source
+ * (#2973). The skills writers snapshot them across the prune and restore them,
+ * and no capability skill may take one of these names.
+ */
+const USER_OWNED_SKILL_DIRS: readonly string[] = ['gsd-dev-preferences'];
+
+/**
  * Look up an installed third-party capability's already-authored SKILL.md for
  * `stem`, bound to its DECLARING capability via the registry's
  * `capabilityClusters` view (capId -> owned stems) — NEVER by scanning every
@@ -779,7 +786,9 @@ const CAPABILITY_SKILL_MARKER = '.gsd-capability-skill';
  */
 function readInstalledCapabilitySkill(stem: string, registry: CapabilityRegistry | undefined): { capId: string; content: string } | null {
   if (!isSafeCapabilitySkillStem(stem)) return null;
-  if (!registry || !registry.capabilityClusters || typeof registry.capabilityClusters !== 'object') return null;
+  // With or without the runtime's `gsd-` prefix (Hermes uses none).
+  if (USER_OWNED_SKILL_DIRS.some((dir) => dir === stem || dir === `gsd-${stem}`)) return null;
+  if (!registry ||!registry.capabilityClusters || typeof registry.capabilityClusters !== 'object') return null;
   const capId = _owningCapabilityId(stem, registry.capabilityClusters);
   if (capId === null) return null;
   // Defense-in-depth: capId is a real accepted-capability directory name (a
@@ -1485,6 +1494,7 @@ export = {
   readInstalledCapabilitySkill,
   capabilityClusterStems,
   CAPABILITY_SKILL_MARKER,
+  USER_OWNED_SKILL_DIRS,
   // Back-compat / deprecated
   MINIMAL_SKILL_ALLOWLIST,
   isMinimalMode,

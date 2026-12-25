@@ -3,17 +3,17 @@
 /**
  * Install File Plan Module (ADR-4909 D3, #7472).
  *
- * Lists the files an install writes, section by section, and applies the `copy`
- * entries of a section. `createInstallPlan` is the concatenation of `planSection`
- * over `INSTALL_SECTIONS`, and the installer calls the same planners at the point
- * where each section is written, so the list and the install cannot disagree.
+ * Lists the files an install writes, section by section, and applies the `copy` entries.
+ * `createInstallPlan` concatenates `planSection` over `INSTALL_SECTIONS`, and the installer
+ * calls the same planners where it writes each section, so list and install cannot disagree.
  *
- * Planning never reads the install target: an entry whose writing depends on the
- * target's state names it in `condition`. It reads the package source and two
- * user-level inputs: the GSD defaults' model overrides (staging OpenCode and Kilo
- * agents) and, given a capability registry, the installed capability skills.
- * The plan holds no content; an entry names its transform. Staged artifact kinds
- * stay planned by `createRuntimeArtifactInstallPlan`.
+ * Planning never reads the install target: an entry that depends on its state names it in
+ * `condition`. It reads the package source, the GSD defaults' model overrides and the
+ * installed capability skills. An entry names a transform, never content. Staged artifact
+ * kinds stay planned by `createRuntimeArtifactInstallPlan`.
+ *
+ * Writes outside the plan: installer migrations with their journal and lock, backups,
+ * rollback snapshots, staging and recovery, temp files, in-place rewrites.
  */
 
 const _require: NodeRequire = require;
@@ -640,7 +640,7 @@ function planCapabilitySkills(
     if (!isPathConfined(skillName, dest)) continue;
     const entry = (name: string): PlannedFile => configEntry(
       'artifact-kinds', path.join(dest, skillName, name), 'generate',
-      { root: kind.home ? 'skills-home' : 'config', condition: 'skill-dir-not-a-symlink' },
+      { root: kind.home ? 'skills-home' : 'config', condition: 'skill-path-not-a-symlink' },
     );
     planned.push({
       capId: found.capId,
@@ -658,18 +658,15 @@ function devPreferencesSkillFile(skillsDir: string, prefix: string): string {
 }
 
 /**
- * The user's own dev-preferences skill: put back after a prune, and written from a legacy
- * `commands/gsd/dev-preferences.md` by the runtimes that migrate one (#2973).
+ * The dev-preferences skill the runtimes that migrate a legacy
+ * `commands/gsd/dev-preferences.md` write from it (#2973).
  */
 function planUserSkills(runtime: string, skillsDir: string, kind: ArtifactKind): PlannedFile[] {
-  const dests = new Set([path.join(skillsDir, 'gsd-dev-preferences', 'SKILL.md')]);
-  if (hostBehaviorsFor(runtime).legacyCommandsGsdInstallMigration) {
-    dests.add(devPreferencesSkillFile(skillsDir, kind.prefix));
-  }
-  return [...dests].map((dest) => configEntry(
-    'artifact-kinds', dest, 'merge',
+  if (!hostBehaviorsFor(runtime).legacyCommandsGsdInstallMigration) return [];
+  return [configEntry(
+    'artifact-kinds', devPreferencesSkillFile(skillsDir, kind.prefix), 'merge',
     { root: kind.home ? 'skills-home' : 'config', condition: 'user-dev-preferences-present' },
-  ));
+  )];
 }
 
 /** The user's own files under `gsd-core/`, which a reinstall carries over the copy (#2771). */
@@ -721,12 +718,12 @@ function stageArtifactKinds(ctx: PlanContext, cleanupDirs: string[]): PlannedFil
   const skillsRuntime = isSkillsRuntimeInstall(ctx.runtime, ctx.scope);
   // The OpenCode family writes commands and skills itself; only agents go through the layout.
   const agentsOnly = combined || !skillsRuntime;
-  const wanted = behaviors.pluginOnlyInstall && !skillsRuntime
+  const standaloneAgents = shouldInstallStandaloneAgents(Boolean(behaviors.pluginOnlyInstall), skillsRuntime);
+  // Neither a skills layout nor standalone agents: a plugin-only runtime outside its layout.
+  const wanted = !skillsRuntime && !standaloneAgents
     ? []
     : layout.kinds.filter((kind) => !agentsOnly || kind.kind === 'agents');
 
-
-  // Every directory is recorded before the next step can throw, so the caller can remove them.
   const stage = () => createRuntimeArtifactInstallPlan({
     layout: { ...layout, kinds: wanted },
     resolvedProfile,
@@ -745,6 +742,7 @@ function stageArtifactKinds(ctx: PlanContext, cleanupDirs: string[]): PlannedFil
       engine.isRuntimeSurfaceSourceUnavailable(planned.message)) {
     planned = engine.withInstallerPackageSource(scratch, stage);
   }
+  // Every directory is recorded before the next step can throw, so the caller can remove them.
   cleanupDirs.push(...(planned.ok ? planned.plan.cleanupDirs : planned.cleanupDirs));
   if (!planned.ok) throw new Error(planned.message);
 
@@ -768,6 +766,13 @@ function stageArtifactKinds(ctx: PlanContext, cleanupDirs: string[]): PlannedFil
     }
   }
   if (skills && skillsDest !== undefined) files.push(...planUserSkills(ctx.runtime, skillsDest, skills));
+  // When the migration cannot write that skill, the legacy file is put back (#2875).
+  if (skillsRuntime && behaviors.legacyCommandsGsdInstallMigration) {
+    files.push(configEntry(
+      'artifact-kinds', path.join(ctx.configDir, 'commands', 'gsd', 'dev-preferences.md'), 'merge',
+      { condition: 'legacy-dev-preferences-not-migrated' },
+    ));
+  }
 
   for (const item of planned.plan.items) {
     const kind = wanted.find((k) => k.kind === item.kind);
@@ -777,7 +782,7 @@ function stageArtifactKinds(ctx: PlanContext, cleanupDirs: string[]): PlannedFil
     }
   }
 
-  if (shouldInstallStandaloneAgents(Boolean(behaviors.pluginOnlyInstall), skillsRuntime) && !behaviors.localCommandsViaRules) {
+  if (standaloneAgents && !behaviors.localCommandsViaRules) {
     const commandsDest = path.join(ctx.configDir, 'commands');
     files.push(...planFlatCommands(installProfiles.stageSkillsForProfile(commandsDir, resolvedProfile), commandsDest));
     // The pre-#1367 layout's dev-preferences moves to the flat name.
@@ -1165,7 +1170,11 @@ function planSection(id: SectionId, ctx: PlanContext, cleanupDirs?: string[]): P
 }
 
 function removeStaging(cleanupDirs: string[]): void {
-  for (const dir of cleanupDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of cleanupDirs.splice(0)) {
+    // Only reached while a planning error is propagating, and that one is what the caller
+    // must see. A directory that cannot be removed stays in the OS temp dir.
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* keep going */ }
+  }
 }
 
 /** Every section. The caller removes `cleanupDirs`; when planning throws, they are removed here. */

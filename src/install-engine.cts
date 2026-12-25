@@ -930,11 +930,7 @@ function _removeGsdEntries(destDir: string, kind: any, owns?: (name: string) => 
 // Skill-dir ownership (#5161)
 // ---------------------------------------------------------------------------
 
-/**
- * GSD-prefixed skill dirs the user owns and GSD never reinstalls from source
- * (#2973). The skills writers snapshot them across the prune and restore them.
- */
-const USER_OWNED_SKILL_DIRS: readonly string[] = ['gsd-dev-preferences'];
+const USER_OWNED_SKILL_DIRS: readonly string[] = installProfiles.USER_OWNED_SKILL_DIRS;
 
 /** The skill dirs each writer wrote, keyed on the resolved skills dir (recordWrittenSkillDirs). */
 const writtenSkillDirs = new Map<string, Set<string>>();
@@ -1880,13 +1876,12 @@ function installOpencodeFamilySkills(
     content = applyOpencodeFamilyPathPrefix(content, runtime, pathPrefix);
     content = processAttribution(content, resolveAttribution(runtime));
     const skillDir = path.dirname(capability.skill.dest);
-    // The plan's `skill-dir-not-a-symlink`: mkdirSync({recursive:true}) does NOT
-    // throw when skillDir already exists as a symlink to a directory, so a
-    // pre-planted link would redirect the SKILL.md write outside `dest`. Refuse to
+    // The plan's `skill-path-not-a-symlink`: mkdirSync({recursive:true}) does NOT
+    // throw on a symlink to a directory, and writeFileSync follows a linked file,
+    // so a pre-planted link would put third-party text outside `dest`. Refuse to
     // write through a link (epic #4636; mirrors retired-artifact-cleanup.cts:77).
-    try {
-      if (installFs().lstatSync(skillDir).isSymbolicLink()) continue;
-    } catch { /* ENOENT: not created yet — the normal case */ }
+    const paths = [skillDir, capability.skill.dest, capability.marker.dest];
+    if (paths.some((target) => tryLstat(target)?.isSymbolicLink())) continue;
     installFs().mkdirSync(skillDir, { recursive: true });
     installFs().writeFileSync(capability.skill.dest, content);
     // #2322 HIGH-3 parity: persist the capability-owned marker so a later
