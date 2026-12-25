@@ -1558,7 +1558,59 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
   });
 
   // The command runs in this process, so a replaced `fs` method is one it calls.
-  test('#7419: acknowledge --category uat_gaps never writes to the old target of a link replaced meanwhile', (t) => {
+  // GSD_TEST_CLI_MODE=process runs it in a child, which the replacement cannot reach.
+  const spawnsTheCli = process.env.GSD_TEST_CLI_MODE === 'process'
+    && 'GSD_TEST_CLI_MODE=process runs the CLI in a child, which the in-process `fs` swap cannot reach';
+
+  // The summary is a file when its folder is listed, then a link to a file of the
+  // same name, so only a link check made before resolving it can refuse.
+  test('#7419: a quick task summary that becomes a link after it was listed is refused', { skip: spawnsTheCli }, (t) => {
+    const project = newProject(t, 'gsd-7419-quickswap-');
+    const other = `.planning/store/${TASK}-SUMMARY.md`;
+    const content = '---\nstatus: incomplete\n---\nanother record\n';
+    put(project, '.planning/STATE.md', STATE);
+    put(project, other, content);
+    // Made up front, so a system without links skips here; the listing moves it over the summary.
+    if (!link(t, project, other, '.planning/spare-link')) return;
+    put(project, `.planning/quick/${TASK}/PLAN.md`, '# plan\n');
+    put(project, SUMMARY, '---\nstatus: incomplete\n---\n');
+    const readdir = fs.readdirSync;
+    const realpath = fs.realpathSync;
+    let swapped = false;
+    let r;
+    // Should the link be resolved all the same, it is a file again right after.
+    const swapBack = (resolve) => function (file, ...rest) {
+      const result = resolve.call(this, file, ...rest);
+      if (swapped && String(file).endsWith(`${TASK}-SUMMARY.md`) && fs.lstatSync(at(project, SUMMARY)).isSymbolicLink()) {
+        fs.unlinkSync(at(project, SUMMARY));
+        fs.writeFileSync(at(project, SUMMARY), '---\nstatus: incomplete\n---\n');
+      }
+      return result;
+    };
+
+    try {
+      fs.readdirSync = function (dir, ...rest) {
+        const result = readdir.call(this, dir, ...rest);
+        if (!swapped && path.basename(String(dir)) === TASK) {
+          swapped = true;
+          fs.renameSync(at(project, '.planning/spare-link'), at(project, SUMMARY));
+        }
+        return result;
+      };
+      fs.realpathSync = Object.assign(swapBack(realpath), { native: swapBack(realpath.native) });
+      r = quickAck(project);
+    } finally {
+      fs.readdirSync = readdir;
+      fs.realpathSync = realpath;
+    }
+    assert.ok(swapped, 'the summary was not swapped');
+    assert.equal(fs.readFileSync(at(project, other), 'utf-8'), content);
+    assert.equal(fs.readFileSync(at(project, '.planning/STATE.md'), 'utf-8'), STATE);
+    assert.ok(!r.success, r.output);
+    assert.match(r.error, LINKED);
+  });
+
+  test('#7419: acknowledge --category uat_gaps never writes to the old target of a link replaced meanwhile', { skip: spawnsTheCli }, (t) => {
     const project = newProject(t, 'gsd-7419-swap-');
     const rel = '.planning/phases/01-a/01-UAT.md';
     put(project, '.planning/STATE.md', STATE);
@@ -1588,7 +1640,7 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
   });
 
   // A linked thread is refused from the folder listing, so this swap goes the other way.
-  test('#7419: a thread that becomes a link after it was listed is refused', (t) => {
+  test('#7419: a thread that becomes a link after it was listed is refused', { skip: spawnsTheCli }, (t) => {
     const project = newProject(t, 'gsd-7419-threadswap-');
     const thread = '.planning/threads/t.md';
     put(project, '.planning/STATE.md', STATE);
@@ -1618,7 +1670,7 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
     assert.equal(fs.readFileSync(at(project, '.planning/STATE.md'), 'utf-8'), STATE);
   });
 
-  test('#7419: a seed that becomes a link after it was listed is refused', (t) => {
+  test('#7419: a seed that becomes a link after it was listed is refused', { skip: spawnsTheCli }, (t) => {
     const project = newProject(t, 'gsd-7419-seedswap-');
     const seed = '.planning/seeds/SEED-001-a.md';
     put(project, '.planning/STATE.md', STATE);
