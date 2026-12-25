@@ -77,7 +77,7 @@ Find first PLAN without matching SUMMARY. Decimal phases supported (`01.1-hotfix
 
 ```bash
 PLAN_FILE=$(basename "$PLAN_PATH")
-PLAN_ID=$(echo "$PLAN_FILE" | grep -oE '[0-9]+[A-Z]?(\.[0-9]+)*-[0-9]+' | head -1)
+PLAN_ID=$(echo "${PLAN_FILE%-PLAN.md}" | grep -oE '[0-9]+[A-Za-z]?(\.[0-9]+)*(-[0-9]{2}[A-Za-z]?(\.[0-9]+)*)+' | head -1)
 PHASE="${PLAN_ID%-*}"
 PLAN="${PLAN_ID##*-}"
 # config settings can be fetched via gsd_run query config-get if needed
@@ -494,7 +494,7 @@ Update session info using gsd_run query (or legacy gsd-tools):
 
 ```bash
 gsd_run query state.record-session ${GSD_WS:+--ws=${GSD_WS##* }} \
-  --stopped-at "Completed ${PHASE}-${PLAN}-PLAN.md" \
+  --stopped-at "Completed ${PLAN_FILE}" \
   --resume-file "None"
 ```
 
