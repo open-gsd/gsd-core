@@ -553,7 +553,13 @@ Both fields are absent from an `error` payload, and when the nested `plans/`
 directory cannot be listed. Read an absent or other value as unknown. `incomplete`
 (plan ids, scheduled plans only) keeps its meaning. A `depends_on` cycle is an
 error while a plan is open; in a phase that is `complete` it is reported in
-`warning` and the command exits 0.
+`warning`, every `blocked_by` is `[]` and the command exits 0.
+
+A nested `plans/` directory that cannot be listed (a `plans` link that leads
+nowhere included) records no completion: `phase complete` refuses, and
+`roadmap update-plan-progress`, `state advance-plan` on the last plan and
+`requirements ready-ids` leave everything as it was, with the reason
+`plan_scan_incomplete`.
 
 ### Phase SUMMARY artifact check
 
@@ -1665,7 +1671,8 @@ give different answers:
 - **A PLAN with lone-CR (`\r`) line endings.** `planning inspect` normalizes
   line endings before it reads a document (#3707); `phase-plan-index` does not,
   so the two can read a different `depends_on` from the same file.
-- **A `depends_on` cycle.** `phase-plan-index` refuses the phase. `planning
+- **A `depends_on` cycle.** `phase-plan-index` refuses the phase while a plan is
+  open. `planning
   inspect` still answers: a non-halted plan in or behind the cycle gets a
   non-empty `blocked_by` naming its own direct `depends_on` plans among the
   phase's live, canonically named plans, sorted, completed ones included (a

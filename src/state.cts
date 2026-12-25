@@ -1358,10 +1358,13 @@ function positionPlans(livePlanFiles: readonly string[]): string[] {
   return [...livePlanFiles].sort();
 }
 
-function scanOutstanding(phasesDir: string, dir: string): PhaseDiskAnswer | null {
+function scanOutstanding(phasesDir: string, dir: string, onUnlistable?: () => void): PhaseDiskAnswer | null {
   const phaseDirPath = path.join(phasesDir, dir);
   const scan = scanPhasePlans(phaseDirPath);
-  if (scan.scope !== SCOPE.COMPLETE) return null;
+  if (scan.scope !== SCOPE.COMPLETE) {
+    onUnlistable?.();
+    return null;
+  }
   // Blocked summaries (#3345) are left out by the same rule scanPhasePlans counts
   // with, so the named outstanding list can never disagree with a count-based decision.
   const { completionSummaries, incompletePlans: outstanding, blockedPlans: blocked } = scanPhasePlans.planCompletion(
@@ -1376,6 +1379,7 @@ function scanOutstanding(phasesDir: string, dir: string): PhaseDiskAnswer | null
 function unsummarizedPlansForPositionPhase(
   ctx: ProjectContext,
   positionPhase: string,
+  onUnlistable?: () => void,
 ): PhaseDiskAnswer | null {
   const phasesDir = planningPaths(ctx).phases;
   // The current-milestone window comes first so an archived milestone's stale
@@ -1386,7 +1390,7 @@ function unsummarizedPlansForPositionPhase(
     directoryContext: phaseDirectoryOptions(ctx),
     phaseIdConvention: convention,
   });
-  return dir === null ? null : scanOutstanding(phasesDir, dir);
+  return dir === null ? null : scanOutstanding(phasesDir, dir, onUnlistable);
 }
 
 /**
@@ -1448,6 +1452,8 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   const outstandingRef: { value: PhaseDiskAnswer | null } = { value: null };
   // #7392: set when the plan the position names ended with a blocked SUMMARY, so the position stays.
   const blockedRef: { value: { dir: string; plans: string[] } | null } = { value: null };
+  // #7392: set when the phase-complete branch meets a plan directory that cannot be listed.
+  const unlistableRef: { value: boolean } = { value: false };
   // #4093: the position phase token the callback resolved (Current Position
   // `Phase:` line first, frontmatter `current_phase` as fallback), carried out
   // so the generic parse-failure decline can derive recovery facts from disk
@@ -1489,13 +1495,19 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     // concurrent callers (the disk answer is re-read under the STATE.md lock
     // each call; the counter stays display-only). `null` (disk answer
     // unavailable) fails open to the counter-derived decision, so every
-    // world this seam cannot see keeps today's behavior.
+    // world this seam cannot see keeps today's behavior. A directory that
+    // cannot be listed declines instead: it may hold open plans (#7392).
     if (
       result.data?.['advanced'] === false
       && result.data?.['reason'] === 'last_plan'
       && positionPhase !== null
     ) {
-      const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase);
+      const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase, () => { unlistableRef.value = true; });
+      if (unlistableRef.value) {
+        resultData = result.data;
+        precomputedUpdated = [];
+        return content;
+      }
       if (diskAnswer !== null && diskAnswer.outstanding.length > 0) {
         outstandingRef.value = diskAnswer;
         resultData = result.data;
@@ -1519,6 +1531,17 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     precomputedUpdated = result.updated;
     return result.content;
   }, ctx, { divergedFields, preWriteState });
+
+  if (unlistableRef.value) {
+    declineNoOp(
+      raw,
+      'advanced',
+      'plan_scan_incomplete',
+      'state advance-plan skipped — phase-complete declined: the plan directory of this phase could not be listed, so its plans are not known. Restore read access and retry. STATE.md was left unchanged.',
+      { advanced: false, milestone_conflict: milestoneConflict },
+    );
+    return;
+  }
 
   const planBlocked = blockedRef.value;
   if (planBlocked !== null) {

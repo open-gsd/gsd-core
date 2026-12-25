@@ -1592,6 +1592,18 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   const planCount = coverageScan.planCount;
   const summaryCount = coverageScan.summaryCount;
 
+  // #7392: a directory that cannot be listed may hold open plans, so nothing is written from the counts.
+  if (coverageScan.scope !== SCOPE.COMPLETE) {
+    declineNoOp(
+      raw,
+      'updated',
+      'plan_scan_incomplete',
+      'roadmap update-plan-progress skipped — the plan directory of this phase could not be listed, so its plans are not known. Restore read access and retry. ROADMAP.md was left unchanged.',
+      { plan_count: null, summary_count: null },
+    );
+    return;
+  }
+
   if (planCount === 0) {
     declineNoOp(
       raw,

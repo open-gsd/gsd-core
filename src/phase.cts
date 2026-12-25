@@ -234,7 +234,7 @@ function describeNonCanonicalPlans(dirFiles: string[], matchedFiles: string[]): 
   return (
     `Found ${offenders.length} plan-shaped file(s) in this phase that don't match the canonical ` +
     `naming convention "{padded_phase}-{NN}-PLAN.md" (or bare "PLAN.md") and were skipped: ` +
-    offenders.map((f) => `"${f}"`).join(', ') +
+    offenders.map((f) => `"${planScanMod.printableName(f)}"`).join(', ') +
     `. Rename to the canonical form (e.g. "01-01-PLAN.md") so the executor can detect them. ` +
     `See agents/gsd-planner.md write_phase_prompt step for the full contract.`
   );
@@ -1248,7 +1248,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     const existing = seenLower.get(lower);
     if (existing !== undefined) {
       error(
-        `depends_on index collision in phase ${normalized}: plan IDs '${existing}' and '${p.id}' are identical when case-folded. Rename one file to avoid ambiguous dependency resolution.`,
+        `depends_on index collision in phase ${normalized}: plan IDs '${planScanMod.printableName(existing)}' and '${planScanMod.printableName(p.id)}' are identical when case-folded. Rename one file to avoid ambiguous dependency resolution.`,
       );
       return;
     }
@@ -1275,12 +1275,12 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   let cycleWarning: string | null = null;
   if (visited < rawPlans.length) {
     const cycleNodes = rawPlans.filter((p) => !level.has(p.id)).map((p) => p.id);
-    const cycle = `depends_on cycle detected in phase ${normalized} — cycle involves: ${cycleNodes.join(', ')}`;
+    const cycle = `depends_on cycle detected in phase ${normalized} — cycle involves: ${cycleNodes.map(planScanMod.printableName).join(', ')}`;
     if (completion !== 'complete') {
       error(cycle);
       return;
     }
-    cycleWarning = planScanMod.printableName(cycle);
+    cycleWarning = cycle;
   }
 
   // #2830: single shared halt-propagation pass, reusing the SAME id
@@ -1335,7 +1335,8 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     if (!rawPlan.autonomous) {
       hasCheckpoints = true;
     }
-    const blockedByIds = blockedBy.get(rawPlan.id) ?? [];
+    // #7392: a cycle reported as a warning halts nothing, so it blocks no plan.
+    const blockedByIds = cycleWarning === null ? blockedBy.get(rawPlan.id) ?? [] : [];
     // #4628: readiness fails closed — every resolved dependency must have
     // completion evidence (has_summary), and a depends_on edge that never
     // resolved (#3427 — a dropped edge) carries no evidence to check. A
@@ -7240,7 +7241,7 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     fs.readdirSync(phaseFullDir);
   } catch (readErr) {
     error(
-      `Phase ${phaseNum} cannot be completed: its plan directory is unreadable (${phaseInfo['directory'] as string}: ${(readErr as NodeJS.ErrnoException).code || (readErr as Error).message}), so plan coverage cannot be verified. Restore read access and retry — a coverage gate that passes when it cannot read the plans is no gate at all (#2648).`,
+      `Phase ${phaseNum} cannot be completed: its plan directory is unreadable (${planScanMod.printableName(phaseInfo['directory'] as string)}: ${(readErr as NodeJS.ErrnoException).code || (readErr as Error).message}), so plan coverage cannot be verified. Restore read access and retry — a coverage gate that passes when it cannot read the plans is no gate at all (#2648).`,
       ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
     );
   }

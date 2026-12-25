@@ -193,7 +193,8 @@ function scanPhasePlans(phaseDir: string): PhaseScanResult {
   let scope: planningScopeMod.Scope = SCOPE.COMPLETE;
 
   const nestedDir = join(phaseDir, 'plans');
-  if (existsSync(nestedDir)) {
+  // #7392: listed but not there is a link that leads nowhere: a directory that cannot be listed.
+  if (existsSync(nestedDir) || rootFiles.includes('plans')) {
     try {
       const nestedFiles = readdirSync(nestedDir);
       nestedPlanFiles = nestedFiles.filter(isNestedPlanFile).map((file) => `plans/${file}`);
