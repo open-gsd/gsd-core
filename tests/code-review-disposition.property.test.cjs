@@ -522,8 +522,8 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
           assert.ok(table.get(id) === disposition || out.stdout.includes(id), l + ' was passed over without a word');
         }
         const before = lines(prior), after = lines(out.ledger);
-        // A quoted table header can be taken for the table, which regenerates its two lines; a quoted legend can be
-        // taken for the legend, which leaves one copy of its three lines.
+        // A quoted table header can be taken for the table, which regenerates its two lines. No legend line is lost, but
+        // one can be added: a legend that stays as text beside the generated one.
         const headerLines = ['| Finding | Severity | Disposition | Source |', '|---|---|---|---|'];
         const legendLines = base.slice(legendAt).trimEnd().split('\n');
         // Where the real frontmatter is not the one read, the old block stays as text.
@@ -537,7 +537,8 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
             if (row && !fenced && (place === 2 || place === 3)) continue;
             if (headerLines.includes(line)) continue;
             if (place === 1 && taken) continue;
-            if (row || oldBlockStays || legendLines.includes(line)) assert.ok(times(after, line) >= 1, 'lost: ' + line);
+            if (legendLines.includes(line)) assert.ok(times(after, line) >= times(before, line), 'lost: ' + line);
+            else if (row || oldBlockStays) assert.ok(times(after, line) >= 1, 'lost: ' + line);
             else assert.strictEqual(times(after, line), times(before, line), 'lost or doubled: ' + line);
           }
         });

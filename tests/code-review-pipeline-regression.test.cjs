@@ -5454,6 +5454,14 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
     });
   }
 
+  test('a quoted table header without rows stays, above the frontmatter and below the legend', () => {
+    for (const prior of [insert('top', HD), base() + '\n' + HD + '\n']) {
+      const out = run(prior, MORE);
+      assert.strictEqual(count(out.ledger, HD), 1, out.ledger);
+      assert.match(out.ledger, DEFERRED);
+    }
+  });
+
   test('a quoted row that says what the table says is not named', () => {
     const out = run(base() + '\n| CR-01 | critical | deferred | why |\n', SAME);
     assert.doesNotMatch(out.stdout, /are not counted/);
@@ -5538,6 +5546,11 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
     assert.match(inverted.stdout, /used the frontmatter at line \d+/);
     const alone = run(quoted + '\n\n' + noFm(base()), SAME);
     assert.match(alone.stdout, /used the frontmatter at line 2\b/);
+  });
+
+  test('a quoted frontmatter and title above the real frontmatter are read, and that is said', () => {
+    const out = run(QUOTED_FM + '\n\n' + TITLE + '\n\n' + base(), SAME);
+    assert.match(out.stdout, /used the frontmatter at line 1\b/);
   });
 
   test('line separators, direction controls and zero-width characters in a row do not reach the console', () => {
