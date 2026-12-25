@@ -1,7 +1,7 @@
 # Verify Command Validation (#4586)
 
 > Reference file for the gsd-planner agent (authoring) and the gsd-plan-checker agent (Check 8g).
-> Loaded on-demand via `@` reference from the `<failing_direction_contract>` block of the planner
+> Referenced by an `@` line from the `<failing_direction_contract>` block of the planner
 > spawn prompt in `gsd-core/workflows/plan-phase.md`; the checker reads the last section.
 
 **Where a validate-only mode exists for an `<automated>` command's language or tool, run it at plan
@@ -91,8 +91,8 @@ This is plain text, not a new element, so the plan schema and the #2401 and #317
 [UNVALIDATABLE: <reason>]
 ```
 
-- `[VALIDATED: prior_verify_commands]` is for a command inherited verbatim from `prior_verify_commands`: it
-  already ran in a prior phase and its output was observed.
+- `[VALIDATED: prior_verify_commands]` is for a command inherited verbatim from a `prior_verify_commands`
+  entry with `ran: true`: its plan completed in a prior phase.
 - `[UNVALIDATABLE: <reason>]` means no sanctioned form applies or its needs are absent at plan time (for
   example `no SQL Server session at plan time`, `target created by task 2`, `no sanctioned form for this
   language`). The planner then keeps the existing behavior: state the failing direction and move on.
@@ -113,7 +113,8 @@ For each runnable `<automated>` command in the plan, find its notation line.
 | `[VALIDATED: …]` and a read-only re-run of the form (`bash -n`, the `python-ast` program, `node --check`) fails on the command | **BLOCKER**: quote the command and the validator's first error line |
 | `[UNVALIDATABLE: <reason>]` with a placeholder or empty reason | **BLOCKER**: it is not a considered answer |
 | `[UNVALIDATABLE: …]` naming a form from the sanctioned table that needs nothing the plan lacks | **WARNING**: the form was available |
-| `[VALIDATED: prior_verify_commands]` and the command is not in `prior_verify_commands` | **BLOCKER**: the claim is unsupported |
+| `[VALIDATED: prior_verify_commands]` and the command is listed in `prior_verify_commands` with `ran: false`; or it is not listed and `prior_verify_commands_read_error` is null (the checker reads each with `gsd_run query init.plan-phase <phase_number> --pick <field>`, plus its workstream option) | **BLOCKER**: the claim is unsupported |
+| `[VALIDATED: prior_verify_commands]`, the command is not listed at all, and `prior_verify_commands_read_error` is not null | **WARNING**: the list may miss commands, so the claim cannot be checked |
 | sentinel command, or `[VALIDATED …]` / `[UNVALIDATABLE …]` text outside `<verify>` | silent |
 
 Rules:

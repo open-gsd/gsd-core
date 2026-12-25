@@ -27,8 +27,8 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -132,7 +132,7 @@ describe('#4624 worktree worker lifecycle records', () => {
   });
 
   test('status --root scans every record and flags torn records as reconciliation candidates', () => {
-    run('record', ['--path', wtPath, '--pid', '4242', '--plan', '3', '--summary-path', summaryPath]);
+    run('record', ['--path', wtPath, '--pid', String(NEVER_LIVE_PID), '--plan', '3', '--summary-path', summaryPath]);
     require('node:fs').writeFileSync(path.join(dir, 'torn.worker.json'), '{ truncated');
     const r = run('status', ['--root', dir]);
     const out = JSON.parse(r.stdout);
@@ -179,17 +179,15 @@ describe('#4624 worktree worker lifecycle records', () => {
 
   test('end-to-end through the gsd-tools CLI router: record → status(dead pid) → complete', () => {
     const record = runNode([GSD_TOOLS, 'query', 'worktree', 'worker-record',
-      '--path', wtPath, '--pid', String(process.pid), '--plan', '3', '--summary-path', summaryPath],
-      { timeoutMs: PROBE_TIMEOUT_MS });
+      '--path', wtPath, '--pid', String(process.pid), '--plan', '3', '--summary-path', summaryPath]);
     assert.equal(record.exitCode, 0, `record failed: ${record.stderr}`);
 
-    const deadPid = 2147483646; // max int32 — ESRCH on every platform, never a real pid
+    const deadPid = NEVER_LIVE_PID;
     runNode([GSD_TOOLS, 'query', 'worktree', 'worker-record',
       '--path', path.join(dir, 'agent-p4-1700000001'), '--pid', String(deadPid),
-      '--plan', '4', '--summary-path', summaryPath], { timeoutMs: PROBE_TIMEOUT_MS });
+      '--plan', '4', '--summary-path', summaryPath]);
 
-    const status = runNode([GSD_TOOLS, 'query', 'worktree', 'worker-status', '--root', dir],
-      { timeoutMs: PROBE_TIMEOUT_MS });
+    const status = runNode([GSD_TOOLS, 'query', 'worktree', 'worker-status', '--root', dir]);
     assert.equal(status.exitCode, 0);
     const workers = JSON.parse(status.stdout).workers;
     const self = workers.find((w) => w.pid === process.pid);
@@ -198,7 +196,7 @@ describe('#4624 worktree worker lifecycle records', () => {
     assert.equal(gone.needsReconciliation, true, 'dead-pid worker needs reconciliation');
 
     const complete = runNode([GSD_TOOLS, 'query', 'worktree', 'worker-complete',
-      '--path', wtPath, '--exit-code', '0'], { timeoutMs: PROBE_TIMEOUT_MS });
+      '--path', wtPath, '--exit-code', '0']);
     assert.equal(complete.exitCode, 0);
   });
 });

@@ -35,6 +35,7 @@ const { runNode, runHook, OUTCOME, assertSeamExit } = require('./helpers/process
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 const LIB_DIR = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
 const CONFIG_LOADER_PATH = path.join(LIB_DIR, 'config-loader.cjs');
@@ -48,7 +49,7 @@ const SKIP_WIN32 = process.platform === 'win32' ? 'no FIFOs or control-character
 
 function makeFifo(fifoPath) {
   // Throws when mkfifo fails, so on POSIX a row never passes without a real FIFO.
-  assertSeamExit(assert, runHook(fifoPath, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, 'mkfifo');
+  assertSeamExit(assert, runHook(fifoPath, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
 }
 
 /**
@@ -105,7 +106,6 @@ function loadResolvedInChild(cwd) {
   return runNode(['-e', LOAD_RESOLVED_SCRIPT, CONFIG_LOADER_PATH, cwd], {
     cwd,
     env: installSpawnEnv({ GSD_WORKSTREAM: '' }),
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
 }
 
@@ -137,7 +137,6 @@ describe('#5759 a FIFO or directory config.json must not hang configuration load
     return runNode([TOOLS_PATH, 'resolve-model', 'gsd-executor', ...argv], {
       cwd: tmpDir,
       env: installSpawnEnv({ GSD_RUNTIME: 'claude', GSD_WORKSTREAM: '', ...envOverrides }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
   }
 
@@ -233,7 +232,6 @@ describe('#5759 a FIFO config.json must not hang any command that reads it', { s
         const r = runNode([TOOLS_PATH, ...argv], {
           cwd: tmpDir,
           env: installSpawnEnv({ GSD_RUNTIME: 'claude', GSD_WORKSTREAM: workstream }),
-          timeoutMs: PROBE_TIMEOUT_MS,
         });
 
         assertExited(r);
@@ -258,7 +256,6 @@ describe('#5759 a FIFO config.json must not hang any command that reads it', { s
     return runNode(['-e', SCOPED_READERS_SCRIPT, PLANNING_WORKSPACE_PATH, RUNTIME_SLASH_PATH, tmpDir], {
       cwd: tmpDir,
       env: installSpawnEnv({ GSD_RUNTIME: '', GSD_WORKSTREAM: workstream }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
   }
 
@@ -320,7 +317,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
       const r = runNode(['-e', PLANTED_TMP_SCRIPT, SHELL_PROJECTION_PATH, target, 'fifo'], {
         cwd: tmpDir,
         env: installSpawnEnv({}),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
 
       assertExitedByItself(r);
@@ -337,7 +333,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
       const r = runNode(['-e', PLANTED_TMP_SCRIPT, SHELL_PROJECTION_PATH, target, 'symlink', victim], {
         cwd: tmpDir,
         env: installSpawnEnv({}),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
 
       assertExitedByItself(r);
@@ -373,7 +368,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
       const r = runNode(['-e', DIRECT_FALLBACK_SCRIPT, SHELL_PROJECTION_PATH, target], {
         cwd: tmpDir,
         env: installSpawnEnv({}),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
 
       assertExitedByItself(r);
@@ -389,7 +383,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', DIRECT_FALLBACK_SCRIPT, SHELL_PROJECTION_PATH, target], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -424,7 +417,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', PARTIAL_WRITE_SCRIPT, SHELL_PROJECTION_PATH, target], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -440,7 +432,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', DIRECT_FALLBACK_SCRIPT, SHELL_PROJECTION_PATH, target], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -461,7 +452,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', plainWrite, SHELL_PROJECTION_PATH, target], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -488,7 +478,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH, target], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -519,7 +508,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH, target], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -535,7 +523,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', DIRECT_FALLBACK_SCRIPT, SHELL_PROJECTION_PATH, target], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     fs.chmodSync(target, 0o600);
 
@@ -555,7 +542,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', SPECIAL_WRITE_SCRIPT, SHELL_PROJECTION_PATH, '/dev/null', 'allow'], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -569,7 +555,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -581,7 +566,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -613,7 +597,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH, fifo, plainFile], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -652,7 +635,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH, fifo, link], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -683,7 +665,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH, fifo, tmpDir], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -711,7 +692,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH, fifo, tmpDir], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -744,7 +724,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH, fifo, tmpDir], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -783,7 +762,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH, victim, tmpDir], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -801,7 +779,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, path.join(LIB_DIR, 'profile-output.cjs')], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -871,7 +848,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', SPECIAL_WRITE_SCRIPT, SHELL_PROJECTION_PATH, viaDev, 'allow'], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -900,7 +876,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH, path.join(tmpDir, 'fake-sock')], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -922,7 +897,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH, path.join(tmpDir, 'fake-block')], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -934,7 +908,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', SPECIAL_WRITE_SCRIPT, SHELL_PROJECTION_PATH, '/dev/null', 'deny'], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -947,7 +920,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', SPECIAL_WRITE_SCRIPT, SHELL_PROJECTION_PATH, fifo, 'allow'], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -966,7 +938,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', plainWrite, SHELL_PROJECTION_PATH, target], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -986,7 +957,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', plainWrite, SHELL_PROJECTION_PATH, target], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -998,7 +968,6 @@ describe('#5759 platformWriteSync never blocks on or follows a planted temp file
     const r = runNode(['-e', DIRECT_FALLBACK_SCRIPT, SHELL_PROJECTION_PATH, '/dev/null'], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -1243,7 +1212,6 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
       const r = runNode(['-e', script, LIB_DIR, mod, tmpDir], {
         cwd: tmpDir,
         env: installSpawnEnv({ GSD_RUNTIME: 'claude', GSD_WORKSTREAM: '' }),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
 
       assertExited(r);
@@ -1253,7 +1221,7 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
   test('roadmap-upgrade applyMigration throws and rolls back on a FIFO config instead of writing to it', () => {
     // A clean working tree is a precondition of applyMigration; the FIFO is excluded from status.
     const git = (...args) => gitOrThrow(['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], {
-      cwd: tmpDir, timeoutMs: PROBE_TIMEOUT_MS,
+      cwd: tmpDir,
     });
     git('init', '-q', '.');
     fs.appendFileSync(path.join(tmpDir, '.git', 'info', 'exclude'), '.planning/config.json\n');
@@ -1273,7 +1241,6 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
     const r = runNode(['-e', script, LIB_DIR, tmpDir], {
       cwd: tmpDir,
       env: installSpawnEnv({ GSD_RUNTIME: 'claude', GSD_WORKSTREAM: '' }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -1303,7 +1270,6 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
     const r = runNode(['-e', script, LIB_DIR, project], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -1321,7 +1287,6 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
     const r = runNode(['-e', script, LIB_DIR, tmpDir], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assertExitedByItself(r);
@@ -1357,7 +1322,6 @@ describe('#5759 hooks, the opencode plugin and the installer do not block on a F
         cwd: tmpDir,
         env: installSpawnEnv({ GSD_RUNTIME: '', GSD_WORKSTREAM: '' }),
         input: JSON.stringify(payload(tmpDir)),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
 
       assertExited(r);
@@ -1402,7 +1366,6 @@ describe('#5759 hooks, the opencode plugin and the installer do not block on a F
       const r = runNode(['-e', script, pluginPath, tmpDir], {
         cwd: tmpDir,
         env: installSpawnEnv({ CI: '' }),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
 
       assertExitedByItself(r);
@@ -1464,7 +1427,6 @@ describe('#5759 plugin copies honor the shared config size cap', () => {
         const r = runNode(['-e', DRIVE_SCRIPT, copy, project], {
           cwd: root,
           env: installSpawnEnv({ GSD_5759_MARKER: marker, CI: '' }),
-          timeoutMs: PROBE_TIMEOUT_MS,
         });
 
         assertExitedByItself(r);
@@ -1529,7 +1491,6 @@ describe('#5759 review round: temp-file modes without touching the process umask
     const r = runNode(['-e', script, SHELL_PROJECTION_PATH, path.join(tmpDir, 'child.json')], {
       cwd: tmpDir,
       env: installSpawnEnv({}),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assertExitedByItself(r);
     assert.strictEqual(r.stdout, (0o666 & ~0o027).toString(8));
@@ -2356,7 +2317,7 @@ describe('#5759 allowSpecialTarget on Windows device names', {
         'catch (e) { process.stdout.write(String(e.code)); }',
       ].join('\n');
       const r = runNode(['-e', script, SHELL_PROJECTION_PATH], {
-        cwd, env: installSpawnEnv({}), timeoutMs: PROBE_TIMEOUT_MS,
+        cwd, env: installSpawnEnv({}),
       });
 
       assertExitedByItself(r);
@@ -2377,7 +2338,7 @@ describe('#5759 allowSpecialTarget on Windows device names', {
         'catch (e) { process.stdout.write(String(e.code)); }',
       ].join('\n');
       const r = runNode(['-e', script, SHELL_PROJECTION_PATH], {
-        cwd, env: installSpawnEnv({}), timeoutMs: PROBE_TIMEOUT_MS,
+        cwd, env: installSpawnEnv({}),
       });
 
       assertExitedByItself(r);
@@ -2394,7 +2355,7 @@ describe('#5759 allowSpecialTarget on Windows device names', {
         'catch (e) { process.stdout.write(String(e.code)); }',
       ].join('\n');
       const r = runNode(['-e', script, SHELL_PROJECTION_PATH], {
-        cwd, env: installSpawnEnv({}), timeoutMs: PROBE_TIMEOUT_MS,
+        cwd, env: installSpawnEnv({}),
       });
 
       assertExitedByItself(r);
@@ -2439,7 +2400,7 @@ describe('#5759 allowSpecialTarget on Windows device names', {
       'catch (e) { process.stdout.write(String(e.code)); }',
     ].join('\n');
     return runNode(['-e', script, SHELL_PROJECTION_PATH, target], {
-      cwd, env: installSpawnEnv({}), timeoutMs: PROBE_TIMEOUT_MS,
+      cwd, env: installSpawnEnv({}),
     });
   };
 
@@ -2694,6 +2655,171 @@ describe('#5759 windowsDeviceNamespacePath', () => {
   });
 });
 
+// #7129: the generate commands read a user-chosen --output before (and after) writing it, so a
+// FIFO blocked in open(2) and /dev/stdout failed or blocked. No FIFOs or /dev on Windows.
+describe('#7129 generate-claude-md / generate-claude-profile with a special --output', { skip: SKIP_WIN32 }, () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7129-'));
+    fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'PROJECT.md'), '# Demo Project\n\n## What This Is\n\nA demo service.\n');
+    fs.writeFileSync(path.join(tmpDir, 'analysis.json'), JSON.stringify({ data_source: 'x', dimensions: {} }));
+  });
+  afterEach(() => { cleanup(tmpDir); });
+
+  const env = () => installSpawnEnv({ GSD_RUNTIME: 'claude', GSD_WORKSTREAM: '' });
+  const run = (argv, childEnv = env()) => runNode([TOOLS_PATH, ...argv], { cwd: tmpDir, env: childEnv });
+  const COMMANDS = [
+    ['generate-claude-md', ['generate-claude-md']],
+    ['generate-claude-profile', ['generate-claude-profile', '--analysis', 'analysis.json']],
+  ];
+  /** The document the command writes to a new regular file of the same extension. */
+  function regularDocument(argv, name) {
+    assertExitedByItself(run([...argv, '--output', name]));
+    return fs.readFileSync(path.join(tmpDir, name), 'utf8');
+  }
+
+  // Polls a non-blocking read end, so it is open before the command starts. The parent closes its
+  // stdin once the command has exited; end of file after that is the whole document.
+  const FIFO_READER = [
+    'const fs = require("node:fs");',
+    'const fd = fs.openSync(process.argv[1], fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);',
+    'const buf = Buffer.alloc(4096); const chunks = []; let done = false;',
+    'process.stdin.on("end", () => { done = true; }).resume();',
+    'process.stderr.write("ready");',
+    '(function poll() {',
+    '  let n = -1;',
+    '  try { n = fs.readSync(fd, buf, 0, buf.length, null); } catch (e) { if (e.code !== "EAGAIN") throw e; }',
+    '  if (n > 0) { chunks.push(Buffer.from(buf.subarray(0, n))); setImmediate(poll); return; }',
+    '  if (n === 0 && done) { process.stdout.write(Buffer.concat(chunks)); return; }',
+    '  setTimeout(poll, 5);',
+    '})();',
+  ].join('\n');
+
+  function runIntoFifo(argv, fifo) {
+    const { spawn } = require('node:child_process');
+    return new Promise((resolve, reject) => {
+      const reader = spawn(process.execPath, ['-e', FIFO_READER, fifo], { stdio: ['pipe', 'pipe', 'pipe'] });
+      let received = '';
+      let command = null;
+      let stdout = '';
+      let stderr = '';
+      let status = null;
+      const kill = setTimeout(() => {
+        if (command) command.kill('SIGKILL');
+        reader.kill('SIGKILL');
+        reject(new Error(`${argv[0]} did not finish: ${stderr}`));
+      }, PROBE_TIMEOUT_MS * 3);
+      reader.stdout.on('data', (d) => { received += d; });
+      reader.on('close', () => { clearTimeout(kill); resolve({ status, stdout, stderr, received }); });
+      reader.stderr.once('data', () => {
+        command = spawn(process.execPath, [TOOLS_PATH, ...argv], { cwd: tmpDir, env: env(), stdio: ['ignore', 'pipe', 'pipe'] });
+        command.stdout.on('data', (d) => { stdout += d; });
+        command.stderr.on('data', (d) => { stderr += d; });
+        command.on('close', (code) => { status = code; reader.stdin.end(); });
+      });
+    });
+  }
+
+  for (const [name, argv] of COMMANDS) {
+    test(`${name} --output a FIFO with a reader delivers the document and exits 0`, async () => {
+      const expected = regularDocument(argv, 'ref.md');
+      const fifo = path.join(tmpDir, 'out.md');
+      makeFifo(fifo);
+
+      const r = await runIntoFifo([...argv, '--output', 'out.md'], fifo);
+
+      assert.strictEqual(r.status, 0, r.stderr);
+      assert.strictEqual(r.received, expected);
+      const result = JSON.parse(r.stdout);
+      if (name === 'generate-claude-md') assert.strictEqual(result.profile_status, 'placeholder_added');
+    });
+
+    test(`${name} --output /dev/stdout puts the document on the pipe and exits 0`, () => {
+      const expected = regularDocument(argv, 'ref');
+
+      const r = run([...argv, '--output', '/dev/stdout']);
+
+      assertExitedByItself(r);
+      assert.strictEqual(r.stdout.slice(0, expected.length), expected);
+      const result = JSON.parse(r.stdout.slice(expected.length));
+      if (name === 'generate-claude-md') assert.strictEqual(result.profile_status, 'placeholder_added');
+    });
+
+    test(`${name} --output /dev/null (a user-chosen device) exits 0`, () => {
+      const r = run([...argv, '--output', '/dev/null']);
+
+      assertExitedByItself(r);
+      assert.strictEqual(JSON.parse(r.stdout).action, 'created');
+    });
+  }
+
+  test('a configured claude_md_path of /dev/null is refused and named', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ claude_md_path: '/dev/null' }));
+
+    for (const [, argv] of COMMANDS) {
+      const r = run(argv);
+
+      assertExited(r);
+      assert.strictEqual(r.exitCode, 1, r.summary);
+      assert.match(r.stderr, /ENXIO: \/dev\/null is not a regular file/);
+    }
+  });
+
+  test('a config-derived target that is a FIFO is refused without blocking', () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ claude_md_path: 'derived.md' }));
+    const fifo = path.join(tmpDir, 'derived.md');
+    makeFifo(fifo);
+
+    for (const [, argv] of COMMANDS) {
+      const r = run(argv);
+
+      assertExited(r);
+      assert.notStrictEqual(r.exitCode, 0, r.summary);
+      assert.match(r.stderr, /ENXIO/);
+    }
+    assert.ok(fs.lstatSync(fifo).isFIFO(), 'the FIFO is left in place');
+  });
+
+  test('a --global target that is a FIFO is refused without blocking, even with --output', () => {
+    const home = path.join(tmpDir, 'home');
+    fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+    const fifo = path.join(home, '.claude', 'CLAUDE.md');
+    makeFifo(fifo);
+
+    const r = run(['generate-claude-profile', '--analysis', 'analysis.json', '--global', '--output', 'x.md'],
+      isolatedEnv({ home, override: { GSD_RUNTIME: 'claude' } }));
+
+    assertExited(r);
+    assert.notStrictEqual(r.exitCode, 0, r.summary);
+    assert.match(r.stderr, /ENXIO/);
+    assert.ok(fs.lstatSync(fifo).isFIFO(), 'the FIFO is left in place');
+  });
+
+  test('regular-file targets: marked content is replaced, unmarked content is kept unless --force', () => {
+    const target = path.join(tmpDir, 'r.md');
+    const section = regularDocument(COMMANDS[1][1], 'profile-ref.md');
+
+    fs.writeFileSync(target, 'HAND\n');
+    let r = run(['generate-claude-md', '--output', 'r.md']);
+    assertExitedByItself(r);
+    assert.strictEqual(JSON.parse(r.stdout).action, 'skipped');
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), 'HAND\n');
+
+    assertExitedByItself(run(['generate-claude-md', '--output', 'r.md', '--force']));
+    assert.ok(fs.readFileSync(target, 'utf8').startsWith('HAND\n'), 'hand-written text survives --force');
+
+    fs.writeFileSync(target, 'HAND\n');
+    assertExitedByItself(run([...COMMANDS[1][1], '--output', 'r.md']));
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), `HAND\n\n${section}`);
+
+    fs.writeFileSync(target, 'A\n\n<!-- GSD:profile-start -->\nold\n<!-- GSD:profile-end -->\n\nB\n');
+    assertExitedByItself(run([...COMMANDS[1][1], '--output', 'r.md']));
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), `A\n\n${section.trimEnd()}\n\nB\n`);
+  });
+});
+
 // Runs on every OS: a directory at the config path is unusable everywhere. POSIX reports
 // EISDIR; Windows reports whatever errno its open(2) gives, so only the reason and the path
 // are pinned there.
@@ -2779,12 +2905,12 @@ describe('#5831 state prune refuses a symlinked or FIFO STATE-ARCHIVE.md', { ski
   });
 
   test('a FIFO at STATE-ARCHIVE.md is refused without blocking while the lock is held', () => {
-    assertSeamExit(assert, runHook(archivePath, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, 'mkfifo');
+    assertSeamExit(assert, runHook(archivePath, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
     const stateBefore = fs.readFileSync(statePath);
     const script = `try { require(${JSON.stringify(STATE_LIB_PATH)})` +
       `.cmdStatePrune(require(${JSON.stringify(PROJECT_CONTEXT_LIB_PATH)}).resolveProjectContext(${JSON.stringify(tmpDir)}), { keepRecent: '3', dryRun: false, silent: true }, true); console.log('RAN'); }` +
       ` catch (e) { console.log('THREW ' + (e && e.code)); }`;
-    const child = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
+    const child = runNode(['-e', script]);
 
     assert.strictEqual(child.outcome, OUTCOME.EXITED, `the prune must exit on a FIFO, not hang, die or fail to spawn (${child.summary})`);
     assert.match(child.stdout, /THREW/, 'the prune refuses the FIFO');
@@ -2794,11 +2920,11 @@ describe('#5831 state prune refuses a symlinked or FIFO STATE-ARCHIVE.md', { ski
   for (const dryRun of [false, true]) {
     test(`a FIFO at STATE.md makes state prune${dryRun ? ' --dry-run' : ''} exit non-zero without blocking`, () => {
       fs.unlinkSync(statePath);
-      assertSeamExit(assert, runHook(statePath, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, 'mkfifo');
+      assertSeamExit(assert, runHook(statePath, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
       // Uncaught: the child must exit non-zero on its own rather than block on the pipe.
       const script = `require(${JSON.stringify(STATE_LIB_PATH)})` +
         `.cmdStatePrune(require(${JSON.stringify(PROJECT_CONTEXT_LIB_PATH)}).resolveProjectContext(${JSON.stringify(tmpDir)}), { keepRecent: '3', dryRun: ${dryRun}, silent: true }, true);`;
-      const child = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
+      const child = runNode(['-e', script]);
 
       assert.strictEqual(child.outcome, OUTCOME.EXITED, `the prune must exit on a FIFO, not hang, die or fail to spawn (${child.summary})`);
       assert.notStrictEqual(child.exitCode, 0, 'the prune fails');
@@ -2808,9 +2934,9 @@ describe('#5831 state prune refuses a symlinked or FIFO STATE-ARCHIVE.md', { ski
 
   test('a STATE.md that is a FIFO makes a locked read-modify-write command exit non-zero without blocking', () => {
     fs.unlinkSync(statePath);
-    assertSeamExit(assert, runHook(statePath, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS }), 0, 'mkfifo');
+    assertSeamExit(assert, runHook(statePath, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
     const script = `require(${JSON.stringify(STATE_LIB_PATH)}).cmdStateUpdate(require(${JSON.stringify(PROJECT_CONTEXT_LIB_PATH)}).resolveProjectContext(${JSON.stringify(tmpDir)}), 'Status', 'x');`;
-    const child = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
+    const child = runNode(['-e', script]);
 
     assert.strictEqual(child.outcome, OUTCOME.EXITED, `the command must exit on a FIFO, not hang, die or fail to spawn (${child.summary})`);
     assert.notStrictEqual(child.exitCode, 0, 'the command fails');

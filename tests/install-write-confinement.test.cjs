@@ -18,6 +18,7 @@ const path = require('node:path');
 
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 
 process.env['GSD_TEST_MODE'] = '1';
 const {
@@ -2063,7 +2064,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const DRIFT_LINT = path.join(ROOT, 'scripts', 'lint-shell-command-projection-drift.cjs');
@@ -2071,7 +2071,6 @@ const DRIFT_LINT = path.join(ROOT, 'scripts', 'lint-shell-command-projection-dri
 function runLint(targetFile) {
   const result = runNode([DRIFT_LINT, targetFile], {
     cwd: ROOT,
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
   result.status = result.exitCode;
   return result;
@@ -2710,7 +2709,7 @@ describe('#2875: user-artifact-staging confinement (E1-E5)', () => {
       // test. A real crashed run has a genuinely DEAD pid, so simulating one
       // here requires an explicit dead `runId` — same convention
       // tests/user-artifact-staging.test.cjs's C15 already establishes.
-      const deadPid = '999999';
+      const deadPid = String(NEVER_LIVE_PID);
       stageUserArtifacts(destDir, ['USER-PROFILE.md'], stagingRoot, { runId: deadPid });
       cleanup(path.join(destDir, 'USER-PROFILE.md'));
 

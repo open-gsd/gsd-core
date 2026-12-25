@@ -801,7 +801,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempProject, cleanup, TOOLS_PATH, TEST_ENV_BASE, installSpawnHome } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 /**
  * Run gsd-tools and return { stdout, stderr, status }.
@@ -815,7 +814,6 @@ function runWithStderr(args, cwd, env = {}) {
     // these suites assert are stderr-clean (TEST_ENV_BASE only BLANKS the
     // var; an empty string falls through to the real homedir).
     env: { ...process.env, ...TEST_ENV_BASE, GSD_HOME: installSpawnHome(), ...env },
-    timeoutMs: PROBE_TIMEOUT_MS,
   });
   return {
     stdout: result.stdout || '',
@@ -1437,6 +1435,25 @@ describe('#4071 the global defaults file produces no shadow warning', () => {
 
   test('GLOBAL_DEFAULTS_RESOLUTION_KEYS parity with the expected merged set', () => {
     assert.deepEqual([...configLoader.GLOBAL_DEFAULTS_RESOLUTION_KEYS].sort(), [...GLOBAL_KEYS_MERGED_UNDER_PROJECT].sort());
+  });
+
+  // #5681: the global layer under a project reads a store as the global-defaults branch does.
+  test('a nested commit_docs that is not a boolean is no setting under a project, as outside one (#5681)', () => {
+    writeConfig(tmpDir, { model_profile: 'balanced' });
+    writeGlobalDefaults({ planning: { commit_docs: 'false' } });
+    assert.equal(loadConfigResolved(stubProjectContext(tmpDir)).config['commit_docs'], true);
+    writeGlobalDefaults({ planning: { commit_docs: false } });
+    assert.equal(loadConfigResolved(stubProjectContext(tmpDir)).config['commit_docs'], false);
+  });
+
+  test('a parallelization scalar that is not a boolean is no setting under a project, as outside one (#5681)', () => {
+    writeConfig(tmpDir, { model_profile: 'balanced' });
+    for (const stored of ['false', 0]) {
+      writeGlobalDefaults({ parallelization: stored });
+      assert.equal(loadConfigResolved(stubProjectContext(tmpDir)).config['parallelization'], true, JSON.stringify(stored));
+    }
+    writeGlobalDefaults({ parallelization: false });
+    assert.equal(loadConfigResolved(stubProjectContext(tmpDir)).config['parallelization'], false);
   });
 });
 

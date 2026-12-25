@@ -25,7 +25,6 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const {
   isValidConfigKey,
@@ -1264,7 +1263,7 @@ describe('config-set: hooks.commit_types end-to-end (#4443)', () => {
     const gsdTools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
     const result = runNode(
       [gsdTools, 'config-set', 'hooks.commit_types', '["enhance"]'],
-      { cwd: dir, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: dir },
     );
 
     assertSeamExit(assert, result, 0, `config-set failed: ${result.stdout}`);
@@ -1283,7 +1282,7 @@ describe('config-set: hooks.commit_types end-to-end (#4443)', () => {
     const gsdTools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
     const result = runNode(
       [gsdTools, 'config-set', 'hooks.community', 'true'],
-      { cwd: dir, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: dir },
     );
 
     assertSeamExit(assert, result, 0, `config-set failed: ${result.stdout}`);

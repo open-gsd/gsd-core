@@ -128,7 +128,9 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 (find "${PLANNING_ROOT}/phases" -name "*-UAT.md" -type f 2>/dev/null || true)
 ```
 
-**If active sessions exist AND no $ARGUMENTS provided:**
+A phase argument is what `$ARGUMENTS` holds apart from `--ws <name>`.
+
+**If active sessions exist AND no phase argument:**
 
 Read each file's frontmatter (status, phase) and Current Test section.
 
@@ -150,22 +152,18 @@ Wait for user response.
 - If user replies with number (1, 2) → Load that file, go to `resume_from_file`
 - If user replies with phase number → Treat as new session, go to `create_uat_file`
 
-**If active sessions exist AND $ARGUMENTS provided:**
+**If a phase argument is given:**
 
-Check if session exists for that phase. If yes, offer to resume or restart.
+Check if an active session exists for that phase. If yes, offer to resume or restart.
 If no, continue to `create_uat_file`.
 
-**If no active sessions AND no $ARGUMENTS:**
+**If no active sessions AND no phase argument:**
 
 ```
 No active UAT sessions.
 
 Provide a phase number to start testing (e.g., /gsd:verify-work 4)
 ```
-
-**If no active sessions AND $ARGUMENTS provided:**
-
-Continue to `create_uat_file`.
 </step>
 
 <!-- gsd:section id="automated-ui-verification" when="state:ui-phase-active" -->
@@ -227,20 +225,20 @@ If `section_manifest` is `null` or `"mvp-uat-framing"` is in its `included` list
 
 When `MVP_MODE=false` (mode is null, absent, or the phase has no `**Mode:**` line in ROADMAP.md), fall back to the standard UAT generation path — no behavioral change.
 
-**Coverage-aware deterministic classification (#1602).** Before deriving checkpoints from prose, classify each SUMMARY's structured `coverage:` block. For each `*-SUMMARY.md`:
+**Coverage-aware deterministic classification (#1602).** Before deriving checkpoints from prose, classify each `*-SUMMARY.md`'s structured `coverage:` block:
 
 ```bash
 COVERAGE=$(gsd_run query uat.classify-coverage --summary "$SUMMARY_FILE")
 ```
 
-Read the JSON result (`mode`, `total`, `all_auto_covered`, `auto_passed[]`, `present[]`, `errors[]`):
+Read the JSON (`mode`, `total`, `all_auto_covered`, `auto_passed[]`, `present[]`, `errors[]`, `missing_block`):
 
-- **`mode: legacy`** (no `coverage:` block, OR a malformed block that could not be parsed) → **fall through** to the prose-based extraction below. Do NOT auto-pass anything. If `errors[]` is non-empty (a `malformed_block`), note the broken coverage block to the user before proceeding so the SUMMARY can be fixed.
+- **`mode: legacy`** (no `coverage:` block, OR an unparseable malformed block) → **fall through** to prose extraction below. Do NOT auto-pass anything. If `errors[]` is non-empty (a `malformed_block`), tell the user the coverage block is broken before proceeding so the SUMMARY can be fixed. If `missing_block` is `true`, tell the user `summary_file` lacks its coverage block.
 - **`mode: coverage`** →
-  - Each `auto_passed[]` entry is recorded in UAT.md as `result: pass`, `source: automated` (see `create_uat_file`) — **do not present it as a checkpoint.** It is deterministically covered by the passing tests in its `verification` refs.
-  - Each `present[]` entry becomes a human UAT checkpoint: use its `description` as the test and carry its `rationale` into the checkpoint context. The `reason` (`human_judgment` / `no_verification` / `verification_not_passing` / `validation_failed`) explains why a human is needed.
+  - Each `auto_passed[]` entry is recorded in UAT.md as `result: pass`, `source: automated` (see `create_uat_file`) — **not a checkpoint.** Passing tests in its `verification` refs cover it.
+  - Each `present[]` entry becomes a human UAT checkpoint: use its `description` as the test and carry its `rationale` into the checkpoint context. The `reason` (`human_judgment` / `no_verification` / `verification_not_passing` / `validation_failed`) says why a human is needed.
   - If `all_auto_covered` is `true` (every entry auto-passed, including the `coverage: []` case) → do NOT generate zero checkpoints; present a **single confirmation summary** listing the auto-covered deliverables with their covering tests and ask the user to confirm.
-  - Surface any `errors[]` to the user (malformed coverage block) but still treat their entries as human checkpoints — **never drop a deliverable** (fail-safe).
+  - Surface any `errors[]` to the user (malformed coverage block) but treat their entries as human checkpoints — **never drop a deliverable** (fail-safe).
 
 The cold-start smoke test injection below still applies in `coverage` mode.
 
@@ -623,7 +621,7 @@ Resolve whether the secure-phase step hook is enabled: an entry with `kind == "s
 If the secure-phase step hook is enabled AND `SECURITY_FILE` is empty, dispatch the registry-provided skill stem:
 
 ```
-Skill(skill="gsd-${ref.skill}", args="{phase}")
+Skill(skill="gsd-${ref.skill}", args="{phase}${GSD_WS:+ ${GSD_WS}}")
 ```
 
 After the skill returns, refresh `SECURITY_FILE`:
@@ -803,7 +801,7 @@ PLANNING COMPLETE proceeds to verify_gap_plans; PLANNING INCONCLUSIVE reports an
 </step>
 
 <step name="verify_gap_plans">
-Spawn gsd-plan-checker against the fix plans (iteration_count starts at 1), model="{checker_model}" (omit on inherit/empty, #2517).
+Spawn gsd-plan-checker against the fix plans (iteration_count starts at 1), model="{checker_model}" (omit on inherit/empty, #2517). Hand it the phase's CONTEXT.md and RESEARCH.md, if any: Dimension 11 reads both.
 
 <!-- gsd:protected -->
 > **ORCHESTRATOR RULE — CODEX RUNTIME**: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result. This prevents duplicate work, conflicting edits, and wasted context. Only resume when the subagent result is available.
@@ -812,7 +810,7 @@ On return:
 - **VERIFICATION PASSED:** If the return lists an entry whose severity is BLOCKER or WARNING, in the YAML issues block or listed in prose (a mention such as "no warnings" or a zero count is not an entry), handle it as ISSUES FOUND below, counting the prose entries as BLOCKER/WARNING entries; the sentinel never decides alone, and an entry with a missing or unrecognized severity counts as a BLOCKER (#5578). Otherwise proceed to `present_ready`
 - **ISSUES FOUND:** Count BLOCKER + WARNING entries in the YAML issues block; an entry whose severity is missing or unrecognized counts as a BLOCKER (fail closed). If zero — every entry is explicitly INFO — display `ℹ advisory — {dimension}: {description}` per entry and proceed to `present_ready`; INFO is advisory and never enters the loop (#3724). Otherwise proceed to `revision_loop`
 
-Exact Agent() prompt fields: `gsd-core/workflows/verify-work/detail/elaboration.md` § 2.
+Exact Agent() prompt fields: `gsd-core/workflows/verify-work/detail/elaboration.md` § 3.
 </step>
 
 <step name="revision_loop">
@@ -824,7 +822,7 @@ Display: `Sending back to planner for revision... (iteration {N}/3)`
 
 Spawn gsd-planner with revision context:
 
-Read existing PLAN.md files. Make targeted updates to address checker issues.
+Read existing PLAN.md files, CONTEXT.md and RESEARCH.md. Make targeted updates to address checker issues.
 
 `required_property` + evidence + severity BIND. `fix_hint` is ONE non-binding example route: a
 smaller or different mechanism reaching the same property addresses the issue in full — say which
@@ -849,6 +847,8 @@ the planner with the chosen resolution and then **re-evaluate its return from th
 handler** — never fall through to the checker spawn below, because a second conflict is still a
 conflict, not a revised plan, and only a NON-conflict return may reach the checker or increment
 `iteration_count`.
+
+**A `research_resolution` conflict (Dimension 11)** has no override: ask each question it names and record the answers in the phase's CONTEXT.md, or let the user leave, printing `PLANNING STOPPED`, as `gsd-core/references/revision-loop.md`'s Resolve step says.
 
 **Bounded:** a conflict naming the SAME `required_property` twice in a row (no successful revision in between) is a stall, and so is
 the THIRD conflict return of this loop whatever property it names — alternating property names
@@ -922,20 +922,7 @@ Keep results in memory. Write to file only when:
 On context reset: File shows last checkpoint. Resume from there.
 </update_rules>
 
-<severity_inference>
-**Infer severity from user's natural language:**
-
-| User says | Infer |
-|-----------|-------|
-| "crashes", "error", "exception", "fails completely" | blocker |
-| "doesn't work", "nothing happens", "wrong behavior" | major |
-| "works but...", "slow", "weird", "minor issue" | minor |
-| "color", "spacing", "alignment", "looks off" | cosmetic |
-
-Default to **major** if unclear. User can correct if needed.
-
-**Never ask "how severe is this?"** - just infer and move on.
-</severity_inference>
+Exact severity-inference table (`severity_inference`): `gsd-core/workflows/verify-work/detail/elaboration.md` § 5.
 
 <success_criteria>
 - [ ] UAT file created with all tests from SUMMARY.md

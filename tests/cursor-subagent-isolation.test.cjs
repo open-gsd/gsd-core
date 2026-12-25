@@ -33,7 +33,6 @@ const { REASON_CODE, REMEDY } = require('../hooks/lib/isolation-deny-reason.js')
 const { runNode } = require('./helpers/process-seam.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { gitOrThrow, toLegacyResult } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const HOOK_PATH = path.join(__dirname, '..', 'hooks', 'gsd-cursor-subagent-start.js');
 
@@ -61,7 +60,6 @@ function runHook(payload, extraEnv = {}) {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     cwd: require('node:os').tmpdir(),
     env,
-    timeoutMs: PROBE_TIMEOUT_MS,
   }));
 }
 
@@ -509,9 +507,9 @@ describe('gsd-cursor-subagent-start.js: #6028 — the deny remedy agrees with a 
     managedRootPath = path.join(cursorConfigDir, 'worktrees');
     rootPath = path.join(managedRootPath, 'root');
     fs.mkdirSync(rootPath, { recursive: true });
-    gitOrThrow(['init'], { cwd: rootPath, timeoutMs: PROBE_TIMEOUT_MS });
-    gitOrThrow(['config', 'user.email', 'test@test.com'], { cwd: rootPath, timeoutMs: PROBE_TIMEOUT_MS });
-    gitOrThrow(['config', 'user.name', 'Test'], { cwd: rootPath, timeoutMs: PROBE_TIMEOUT_MS });
+    gitOrThrow(['init'], { cwd: rootPath });
+    gitOrThrow(['config', 'user.email', 'test@test.com'], { cwd: rootPath });
+    gitOrThrow(['config', 'user.name', 'Test'], { cwd: rootPath });
     fs.mkdirSync(path.join(rootPath, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(rootPath, '.planning', 'config.json'), JSON.stringify({ runtime: 'cursor' }));
     savedCursorConfigDir = process.env.CURSOR_CONFIG_DIR;
@@ -674,7 +672,6 @@ describe('executor-identity parity: hooks/gsd-agent-isolation-guard.js (Claude) 
         }),
         cwd: claudeProject,
         env: claudeEnv,
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       const claudeBlocked = claudeResult.exitCode === 2;
 
@@ -1141,7 +1138,6 @@ describe('gsd-cursor-subagent-start.js: #3582 cold tree — RuntimeBuildError su
       input: JSON.stringify(subagentPayload([project])),
       cwd: require('node:os').tmpdir(),
       env,
-      timeoutMs: PROBE_TIMEOUT_MS,
     }));
     assert.equal(r.status, 0, `this hook always exits 0; stdout: ${r.stdout} stderr: ${r.stderr}`);
     const out = JSON.parse(r.stdout);

@@ -31,9 +31,11 @@ const fs = require('fs');
 const path = require('path');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 
-const { findPhaseInternal } = require('../gsd-core/bin/lib/phase-locator.cjs');
+const { findPhaseInternal, resolvePhase } = require('../gsd-core/bin/lib/phase-locator.cjs');
 const { detectSignals } = require('../gsd-core/bin/lib/smart-entry.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { listAs, failListing } = require('./helpers/listing-mock.cjs');
+const { resolvePhaseDirByToken } = require('../gsd-core/bin/lib/gate-phase-context.cjs');
 
 // Path 4 has no JSON resolution surface to read: `detectVerifyFailed` resolves a
 // directory and then reports a boolean about its contents. So selection is
@@ -169,11 +171,15 @@ describe('#2528 resolution-path parity — locator / find-phase / phase-plan-ind
         fs.writeFileSync(path.join(dir, `${padded}-01-PLAN.md`), '---\nwave: 1\n---\n');
       }
 
-      // ── Path 1: the shared locator (findPhaseInternal → searchPhaseInDir) ─
+      // ── Path 1: the shared locator (ADR-7241: resolvePhase owns the record;
+      // findPhaseInternal is its directory projection, null unless one resolves) ─
+      const record = resolvePhase(stubProjectContext(tmpDir), query);
       const located = findPhaseInternal(stubProjectContext(tmpDir), query);
-      const locatorDir =
-        located && located.found ? path.basename(located.directory) : null;
-      const locatorAmbiguous = Boolean(located && located.ambiguous_matches);
+      const locatorDir = record.status === 'directory' ? path.basename(record.phase.directory) : null;
+      const locatorAmbiguous = record.status === 'ambiguous';
+      const locatorCandidates = record.candidates;
+      assert.deepStrictEqual(located, record.status === 'directory' ? record.phase : null,
+        'findPhaseInternal is the record\'s directory projection');
 
       // ── Path 2: find-phase ────────────────────────────────────────────────
       const findRes = runGsdTools(`find-phase ${query}`, tmpDir);
@@ -202,7 +208,7 @@ describe('#2528 resolution-path parity — locator / find-phase / phase-plan-ind
         assert.ok(findAmbiguous, 'find-phase must surface ambiguity');
         assert.ok(idxAmbiguous, 'phase-plan-index must surface ambiguity');
         assert.deepStrictEqual(
-          [...(located.ambiguous_matches || [])].sort(),
+          [...locatorCandidates].sort(),
           [...(findOut.ambiguous_matches || [])].sort(),
           'locator and find-phase must list the same candidates',
         );
@@ -217,7 +223,7 @@ describe('#2528 resolution-path parity — locator / find-phase / phase-plan-ind
         // parity still requires is that it picks from the SAME candidate set —
         // so a failure in any ambiguous candidate must be reachable, and a
         // failure outside the set must not be.
-        const candidates = [...(located.ambiguous_matches || [])].map((c) => path.basename(c));
+        const candidates = [...locatorCandidates].map((c) => path.basename(c));
         assert.ok(
           smartEntrySeesFailureIn(tmpDir, dirs, candidates),
           'smart-entry must resolve into the ambiguous candidate set',
@@ -259,6 +265,66 @@ describe('#2528 resolution-path parity — locator / find-phase / phase-plan-ind
             `smart-entry resolved ${other} instead of ${expect}`,
           );
         }
+      }
+    });
+  }
+});
+
+// ─── ADR-7241 command parity (#7253) ─────────────────────────────────────────
+/**
+ * One reference, one answer: findPhaseInternal, `find-phase` and every init phase verb name the same directory across
+ * the active phases and both archive layouts, or all name none. The scenarios above hold directories in `phases/` only,
+ * so the archives, where find-phase used to keep its own walk, had no parity row.
+ *
+ * `init`, when set, is where an init verb differs by design: ADR-7241 rule 5 reads an archived phase the current
+ * ROADMAP lists as not yet created, and only the init verbs apply it (#4801).
+ */
+const INIT_PHASE_VERBS = ['plan-phase', 'execute-phase', 'verify-work', 'phase-op', 'code-review', 'review', 'discuss-phase-assumptions'];
+const V10 = '.planning/milestones/v1.0-phases';
+const V11 = '.planning/milestones/v1.1-phases';
+const WS = '.planning/milestones/ws-feat-2026-01-01/phases';
+const COMMAND_SCENARIOS = [
+  { name: 'an active phase wins over an archived one', dirs: ['.planning/phases/03-live', `${V10}/03-old`], query: '3', directory: '.planning/phases/03-live' },
+  { name: 'a phase one flat archive holds', dirs: [`${V10}/03-old`], query: '3', directory: `${V10}/03-old` },
+  { name: 'a phase only a workstream archive holds', dirs: [`${WS}/03-side`], query: '3', directory: `${WS}/03-side` },
+  { name: 'a phase a suffixed-version archive holds', dirs: ['.planning/milestones/v1.0-rc1-phases/03-trial'], query: '3', directory: '.planning/milestones/v1.0-rc1-phases/03-trial' },
+  { name: 'a number two flat archives hold', dirs: [`${V10}/03-old`, `${V11}/03-new`], query: '3', ambiguous: [`${V10}/03-old`, `${V11}/03-new`] },
+  { name: 'a number a flat and a workstream archive hold', dirs: [`${V10}/03-old`, `${WS}/03-side`], query: '3', ambiguous: [`${V10}/03-old`, `${WS}/03-side`] },
+  { name: 'two directories of one archive', dirs: [`${V10}/03-a`, `${V10}/03-b`], query: '3', ambiguous: [`${V10}/03-a`, `${V10}/03-b`] },
+  { name: 'two active directories', dirs: ['.planning/phases/03-a', '.planning/phases/03-b'], query: '3', ambiguous: ['03-a', '03-b'] },
+  { name: "another project's code never falls back to the bare number", dirs: ['.planning/phases/03-live'], config: { project_code: 'PROJ' }, query: 'OTHER-03' },
+  { name: "another project's code in an archive never falls back either", dirs: [`${V10}/03-old`], config: { project_code: 'PROJ' }, query: 'OTHER-03' },
+  { name: "the project's own code resolves", dirs: ['.planning/phases/PROJ-03-live'], config: { project_code: 'PROJ' }, query: 'PROJ-03', directory: '.planning/phases/PROJ-03-live' },
+  { name: 'a phase nothing holds', dirs: ['.planning/phases/04-other'], query: '3' },
+  { name: 'an archived phase the current ROADMAP lists', dirs: [`${V10}/03-old`], roadmap: '# Roadmap\n\n### Phase 3: Again\n\n**Goal:** g\n', query: '3', directory: `${V10}/03-old`, init: null },
+];
+
+describe('ADR-7241 command parity: findPhaseInternal, find-phase and the init phase verbs', () => {
+  for (const { name, dirs, config, roadmap, query, directory = null, ambiguous, init = directory } of COMMAND_SCENARIOS) {
+    test(name, (t) => {
+      const tmpDir = createTempProject();
+      t.after(() => cleanup(tmpDir));
+      for (const rel of dirs) fs.mkdirSync(path.join(tmpDir, ...rel.split('/')), { recursive: true });
+      if (config) fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify(config));
+      if (roadmap) fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), roadmap);
+      const json = (argv) => {
+        const r = runGsdTools(argv, tmpDir);
+        assert.ok(r.success, `${argv.join(' ')}: ${r.error}`);
+        return JSON.parse(r.output);
+      };
+      const sorted = (list) => (list === undefined ? undefined : [...list].sort());
+
+      assert.equal(findPhaseInternal(stubProjectContext(tmpDir), query)?.directory ?? null, directory, 'findPhaseInternal');
+      const found = json(['find-phase', query]);
+      assert.equal(found.directory, directory, 'find-phase');
+      assert.equal(found.found, directory !== null, 'find-phase found means a directory exists');
+      assert.deepEqual(sorted(found.ambiguous_matches), sorted(ambiguous), 'find-phase candidates');
+      for (const verb of INIT_PHASE_VERBS) {
+        const payload = json(['init', verb, query]);
+        // The init verbs answer an absolute path (#2376); the project root is resolved, so compare from .planning/ on.
+        const phaseDir = payload.phase_dir === null ? null : payload.phase_dir.replace(/\\/g, '/').replace(/^.*\/(?=\.planning\/)/, '');
+        assert.equal(phaseDir, init, `init ${verb}`);
+        assert.deepEqual(sorted(payload.ambiguous_matches), sorted(ambiguous), `init ${verb} candidates`);
       }
     });
   }
@@ -597,4 +663,313 @@ describe('#2528 consumer parity — the eight sites migrated to matchPhaseDirs',
     // shape, not about the counting rule changing for everything.
     assert.strictEqual(total(['05-cleanup', '11-other'], '5'), 1);
   });
+});
+
+// Characterization of the single-phase lookups: each caller's order and failure policy.
+describe('#7254 each lookup keeps its own order and failure policy', () => {
+  // `files` maps a path under .planning/ to its content; a trailing slash makes a directory.
+  function planningProject(t, files) {
+    const root = createTempProject('gsd-7254-');
+    t.after(() => cleanup(root));
+    for (const [rel, body] of Object.entries(files)) {
+      const full = path.join(root, '.planning', rel);
+      if (rel.endsWith('/')) {
+        fs.mkdirSync(full, { recursive: true });
+      } else {
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, body);
+      }
+    }
+    return root;
+  }
+
+  const phasesOf = (root) => path.join(root, '.planning', 'phases');
+
+  function runJson(args, root) {
+    const result = runGsdTools(args, root);
+    assert.ok(result.success, `gsd-tools ${args.join(' ')} failed: ${result.error}`);
+    return JSON.parse(result.output);
+  }
+
+  function runRefused(args, root) {
+    const result = runGsdTools(['--json-errors', ...args], root);
+    assert.strictEqual(result.success, false, `gsd-tools ${args.join(' ')} must fail`);
+    return JSON.parse(result.error);
+  }
+
+  // Phase order puts 20 before 100; a plain name sort does the reverse.
+  const UNEVEN = ['05-80-100', '05-80-20'];
+  // These two compare equal in phase order, so the listed order survives.
+  const TIED = ['05-90-till-late', '05-80-20-a'];
+  const ROADMAP_FIVE = ['# Roadmap', '', '### Phase 5: Five', ''].join('\n');
+
+  function twoDirs(t, names) {
+    const root = planningProject(t, {
+      'ROADMAP.md': ROADMAP_FIVE,
+      [`phases/${names[0]}/`]: '',
+      [`phases/${names[1]}/`]: '',
+    });
+    listAs(t, phasesOf(root), names);
+    return root;
+  }
+
+  for (const [label, listed, expected] of [
+    ['phase order', UNEVEN, ['05-80-20', '05-80-100']],
+    ['listed order on a tie', TIED, ['05-90-till-late', '05-80-20-a']],
+  ]) {
+    test(`phase-plan-index lists its candidates in phase order (${label})`, (t) => {
+      const out = runJson(['phase-plan-index', '5'], twoDirs(t, listed));
+      assert.deepStrictEqual(out.ambiguous_matches, expected);
+      assert.deepStrictEqual(out.plans, []);
+    });
+
+    test(`phases list --phase keeps its first match (${label})`, (t) => {
+      const out = runJson(['phases', 'list', '--phase', '5'], twoDirs(t, listed));
+      assert.deepStrictEqual(out.directories, [expected[0]]);
+      assert.strictEqual(out.count, 1);
+    });
+
+    test(`phase remove refuses an ambiguous number and deletes nothing (${label})`, (t) => {
+      const root = twoDirs(t, listed);
+      const out = runJson(['phase', 'remove', '5'], root);
+      assert.strictEqual(out.removed, null);
+      assert.strictEqual(out.directory_deleted, null);
+      assert.deepStrictEqual(out.ambiguous_matches, expected);
+      for (const name of listed) assert.ok(fs.existsSync(path.join(phasesOf(root), name)), name);
+    });
+  }
+
+  test('phases list --phase keeps its first match (archive only)', (t) => {
+    const root = planningProject(t, { 'phases/01-other/': '', 'milestones/v1.0-phases/05-old/': '' });
+    const out = runJson(['phases', 'list', '--phase', '5', '--include-archived'], root);
+    assert.deepStrictEqual(out.directories, ['05-old [v1.0]']);
+  });
+
+  test('phases list --phase keeps its first match (unreadable: not found)', (t) => {
+    const root = planningProject(t, { 'phases/05-a/': '' });
+    failListing(t, phasesOf(root), 'EACCES');
+    const out = runJson(['phases', 'list', '--phase', '5'], root);
+    assert.strictEqual(out.error, 'Phase not found');
+    assert.strictEqual(out.phase_dir, null);
+    assert.strictEqual(out.count, 0);
+  });
+
+  test('phases list --phase keeps its first match (unreadable: archive labels alone)', (t) => {
+    const root = planningProject(t, { 'phases/05-a/': '', 'milestones/v1.0-phases/05-old/': '' });
+    failListing(t, phasesOf(root), 'EACCES');
+    const out = runJson(['phases', 'list', '--phase', '5', '--include-archived'], root);
+    assert.deepStrictEqual(out.directories, ['05-old [v1.0]']);
+  });
+
+  function bracketRemoval(t, sibling) {
+    return planningProject(t, {
+      'config.json': JSON.stringify({ project_code: 'CK', phase_id_convention: 'bracket' }),
+      'STATE.md': ['---', 'milestone: v2.0', '---', '', '# State', '', '**Status:** Planning', ''].join('\n'),
+      'ROADMAP.md': [
+        '# Roadmap', '', '## [CK.02] v2.0 — Current', '',
+        '- [ ] [CK.02] 01: One', '- [ ] [CK.02] 02: Two', '',
+        '### [CK.02] 01: One', '**Goal:** keep', '',
+        '### [CK.02] 02: Two', '**Goal:** remove', '',
+      ].join('\n'),
+      'phases/CK.02-01-one/': '',
+      'phases/CK.02-02-two/': '',
+      [`phases/${sibling}/`]: '',
+    });
+  }
+
+  test('phase remove deletes the current milestone\'s directory and keeps an older milestone\'s', (t) => {
+    const root = bracketRemoval(t, 'CK.01-02-old');
+    const out = runJson(['phase', 'remove', '2'], root);
+    assert.strictEqual(out.directory_deleted, 'CK.02-02-two');
+    assert.deepStrictEqual(fs.readdirSync(phasesOf(root)).sort(), ['CK.01-02-old', 'CK.02-01-one']);
+  });
+
+  test('phase remove refuses when a legacy-spelled directory shares the number, and deletes nothing', (t) => {
+    const root = bracketRemoval(t, '02-legacy');
+    assert.strictEqual(runRefused(['phase', 'remove', '2'], root).ok, false);
+    assert.deepStrictEqual(
+      fs.readdirSync(phasesOf(root)).sort(),
+      ['02-legacy', 'CK.02-01-one', 'CK.02-02-two'],
+    );
+  });
+
+  test('phase next-decimal reports whether the base exists', (t) => {
+    const root = planningProject(t, { 'ROADMAP.md': '# Roadmap\n', 'phases/05-a/': '' });
+    assert.strictEqual(runJson(['phase', 'next-decimal', '5'], root).found, true);
+    assert.strictEqual(runJson(['phase', 'next-decimal', '7'], root).found, false);
+  });
+
+  test('phase next-decimal reports whether the base exists, and fails when it cannot list', (t) => {
+    const root = planningProject(t, { 'ROADMAP.md': '# Roadmap\n', 'phases/05-a/': '' });
+    failListing(t, phasesOf(root), 'EACCES');
+    const refused = runRefused(['phase', 'next-decimal', '5'], root);
+    assert.strictEqual(refused.ok, false);
+    assert.strictEqual(refused.message, 'Failed to calculate next decimal phase: EACCES');
+  });
+
+  const STATE_FIVE = ['---', 'current_phase: 5', 'status: executing', '---', '', '# State', ''].join('\n');
+
+  for (const [label, unreadable, message] of [
+    ['no directory', false, 'Cannot validate phase drift: no phase directory matches phase 5'],
+    ['unreadable', true, 'Cannot validate phase drift: phases directory is unreadable for phase 5'],
+  ]) {
+    test(`state validate tells no directory from an unreadable one (${label})`, (t) => {
+      const root = planningProject(t, { 'STATE.md': STATE_FIVE, 'phases/01-a/': '' });
+      if (unreadable) failListing(t, phasesOf(root), 'EACCES');
+      const out = runJson(['state', 'validate'], root);
+      assert.strictEqual(out.valid, false);
+      assert.deepStrictEqual(out.warnings.map((w) => [w.code, w.message]), [['S004', message]]);
+    });
+  }
+
+  const LAST_PLAN_STATE = [
+    '---', 'gsd_state_version: 1.0', 'current_phase: 05', 'milestone: v2.0', 'status: executing', '---', '',
+    '## Current Position', '', 'Phase: 05 of 8 (x)', 'Plan: 2 of 2 in current phase', 'Status: In progress',
+    'Last activity: 2026-08-24 — working', '',
+  ].join('\n');
+
+  // Every directory holds one plan; all but `outstandingIn` also hold its summary.
+  function advanceProject(t, names, outstandingIn, extra) {
+    const files = { 'STATE.md': LAST_PLAN_STATE, ...extra };
+    for (const name of names) {
+      files[`phases/${name}/05-01-PLAN.md`] = '# plan\n';
+      if (name !== outstandingIn) files[`phases/${name}/05-01-SUMMARY.md`] = '# summary\n';
+    }
+    return planningProject(t, files);
+  }
+
+  const BRACKET_WINDOW = {
+    'config.json': JSON.stringify({ phase_id_convention: 'bracket' }),
+    'ROADMAP.md': ['# Roadmap', '', '## [CK.02] v2.0 — Current', '', '### [CK.02] 05: Five', '**Goal:** x', ''].join('\n'),
+  };
+  const BOTH = ['CK.01-05-old', 'CK.02-05-new'];
+
+  test('state advance-plan reads the current milestone\'s directory first (live has work)', (t) => {
+    const out = runJson(['state', 'advance-plan'], advanceProject(t, BOTH, 'CK.02-05-new', BRACKET_WINDOW));
+    assert.strictEqual(out.reason, 'plans_outstanding');
+    assert.strictEqual(out.phase_dir, 'CK.02-05-new');
+    assert.deepStrictEqual(out.outstanding_plans, ['05-01-PLAN.md']);
+  });
+
+  test('state advance-plan reads the current milestone\'s directory first (only the old one has work)', (t) => {
+    const out = runJson(['state', 'advance-plan'], advanceProject(t, BOTH, 'CK.01-05-old', BRACKET_WINDOW));
+    assert.strictEqual(out.reason, 'last_plan');
+    assert.strictEqual(out.status, 'ready_for_verification');
+  });
+
+  test('state advance-plan reads the current milestone\'s directory first, then the whole directory', (t) => {
+    const root = advanceProject(t, ['05-x'], '05-x', {
+      'ROADMAP.md': ['# Roadmap', '', '## v2.0 Current', '', '### Phase 1: One', ''].join('\n'),
+    });
+    const out = runJson(['state', 'advance-plan'], root);
+    assert.strictEqual(out.reason, 'plans_outstanding');
+    assert.strictEqual(out.phase_dir, '05-x');
+  });
+
+  function gateProject(t) {
+    const root = planningProject(t, {
+      'phases/05-80-20-a/': '',
+      'phases/05-90-till-late/': '',
+      'phases/notes/': '',
+      'outside/': '',
+    });
+    const ctx = stubProjectContext(root);
+    return { root, phasesDir: phasesOf(root), resolve: (dir, arg) => resolvePhaseDirByToken(ctx, dir, arg) };
+  }
+
+  test('the drift gates\' lookup keeps its order, fallback and throw (first listed)', (t) => {
+    const { phasesDir, resolve } = gateProject(t);
+    listAs(t, phasesDir, ['05-90-till-late', '05-80-20-a', 'notes']);
+    assert.strictEqual(path.resolve(resolve(phasesDir, '5')), path.resolve(phasesDir, '05-90-till-late'));
+  });
+
+  test('the drift gates\' lookup keeps its order, fallback and throw (exact name, escape, absent)', (t) => {
+    const { root, phasesDir, resolve } = gateProject(t);
+    assert.strictEqual(path.resolve(resolve(phasesDir, 'notes')), path.resolve(phasesDir, 'notes'));
+    assert.strictEqual(resolve(phasesDir, '../outside'), null);
+    assert.throws(() => resolve(path.join(root, 'absent'), '5'), { code: 'ENOENT' });
+  });
+
+  const PASSED = '# Summary\n\nSTATUS: passed\n';
+  const FAILED = '# Summary\n\nSTATUS: failed\n';
+  const NO_PHASE_STATE = ['---', 'status: executing', '---', '', '# State', ''].join('\n');
+
+  function verifyFailed(root) {
+    return detectSignals(stubProjectContext(root)).verify_failed;
+  }
+
+  for (const [label, files, expected] of [
+    ['last candidate failed', { 'phases/01-a/SUMMARY.md': PASSED, 'phases/02-b/SUMMARY.md': FAILED }, true],
+    ['only an earlier one failed', { 'phases/01-a/SUMMARY.md': FAILED, 'phases/02-b/SUMMARY.md': PASSED }, false],
+    ['a file sorts last', { 'phases/02-b/SUMMARY.md': FAILED, 'phases/03-notes.md': 'notes\n' }, false],
+  ]) {
+    test(`smart-entry falls back to the last candidate (${label})`, (t) => {
+      const root = planningProject(t, { 'STATE.md': NO_PHASE_STATE, ...files });
+      assert.strictEqual(verifyFailed(root), expected);
+    });
+  }
+
+  test('smart-entry falls back to the last candidate (unreadable phases)', (t) => {
+    const root = planningProject(t, { 'STATE.md': NO_PHASE_STATE, 'phases/02-b/SUMMARY.md': FAILED });
+    failListing(t, phasesOf(root), 'EACCES');
+    assert.strictEqual(verifyFailed(root), false);
+  });
+
+  test('smart-entry with no phases directory leaves config.json byte-identical', (t) => {
+    const root = planningProject(t, {
+      'config.json': JSON.stringify({
+        phase_id_convention: 'bracket', project_code: 'CK', depth: 'quick', unknown_key_x: 1,
+      }),
+      'STATE.md': ['---', 'current_phase: 5', 'milestone: v2.0', 'status: executing', '---', '# State', ''].join('\n'),
+    });
+    cleanup(phasesOf(root));
+    assert.strictEqual(fs.existsSync(phasesOf(root)), false);
+    const config = path.join(root, '.planning', 'config.json');
+    const before = fs.readFileSync(config, 'utf-8');
+    assert.strictEqual(verifyFailed(root), false);
+    assert.strictEqual(fs.readFileSync(config, 'utf-8'), before);
+  });
+
+  const UAT = ['---', 'status: partial', '---', '', '# UAT', ''].join('\n');
+  const AUDIT_DIRS = [
+    'phases/01-alpha',
+    'phases/01-beta',
+    'milestones/v1.0-phases/01-alpha',
+    'milestones/v1.1-phases/01-alpha',
+  ];
+  const ACKNOWLEDGE = [
+    'audit-open', 'acknowledge', '--category', 'uat_gaps', '--milestone', 'v2.0',
+    '--file', '01-UAT.md', '--at', '2026-01-01',
+  ];
+
+  function auditProject(t) {
+    return planningProject(t, Object.fromEntries(AUDIT_DIRS.map((dir) => [`${dir}/01-UAT.md`, UAT])));
+  }
+
+  const marked = (root) => AUDIT_DIRS.filter((dir) => fs
+    .readFileSync(path.join(root, '.planning', dir, '01-UAT.md'), 'utf-8')
+    .includes('audit_acknowledged'));
+
+  for (const [label, flags, expected] of [
+    ['active', [], ['phases/01-alpha']],
+    ['archived', ['--archived-milestone', 'v1.1'], ['milestones/v1.1-phases/01-alpha']],
+  ]) {
+    test(`audit acknowledge picks the target its milestone names (${label})`, (t) => {
+      const root = auditProject(t);
+      const out = runJson([...ACKNOWLEDGE, '--phase', '01', ...flags], root);
+      assert.strictEqual(out.acknowledged, true);
+      assert.deepStrictEqual(marked(root), expected);
+    });
+  }
+
+  for (const [label, flags] of [
+    ['unknown milestone', ['--phase', '01', '--archived-milestone', 'v9.9']],
+    ['unpadded phase', ['--phase', '1']],
+  ]) {
+    test(`audit acknowledge picks the target its milestone names (${label}: none)`, (t) => {
+      const root = auditProject(t);
+      assert.strictEqual(runRefused([...ACKNOWLEDGE, ...flags], root).ok, false);
+      assert.deepStrictEqual(marked(root), []);
+    });
+  }
 });

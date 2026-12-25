@@ -14,7 +14,6 @@ const nodeFs = require('node:fs');
 const os = require('node:os');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -270,7 +269,7 @@ describe('gsd-tools update-context (CLI): emits the JSON contract', () => {
       nodeFs.writeFileSync(path.join(tmp, 'gsd-core', 'workflows', 'update.md'), 'x');
       const r = runNode(
         [GSD_TOOLS, 'update-context', '--config-dir', tmp, '--runtime', 'kilo', '--json'],
-        { env: { ...process.env, GSD_TEST_MODE: '1' }, timeoutMs: PROBE_TIMEOUT_MS },
+        { env: { ...process.env, GSD_TEST_MODE: '1' } },
       );
       throwIfFailed(r, 'gsd-tools update-context --json');
       const ctx = JSON.parse(r.stdout);
@@ -333,5 +332,41 @@ describe('resolveUpdateContext: parity with the old inline bash (adversarial-rev
     assert.equal(r.installedVersion, '0.0.0');
     assert.equal(r.scope, 'GLOBAL', 'cwd===home partial must be GLOBAL, not LOCAL');
     assert.ok(sameDir(r.gsdDir, `${HOME}/.claude`), `gsdDir was ${r.gsdDir}`);
+  });
+});
+
+describe('resolveUpdateContext: OPENCODE_CONFIG (#7019)', () => {
+  const env = { OPENCODE_CONFIG: '/run/1/opencode.json', XDG_CONFIG_HOME: '/xdg' };
+
+  test('an XDG install is found while OPENCODE_CONFIG is set', () => {
+    const fs = fakeFs({ [ver('/xdg/opencode')]: '1.40.0\n', [marker('/xdg/opencode')]: 'x' });
+    const r = resolveUpdateContext({ home: HOME, cwd: CWD, env, fs });
+    assert.ok(sameDir(r.gsdDir, '/xdg/opencode'), `gsdDir was ${r.gsdDir}`);
+  });
+
+  test('an install placed beside the OPENCODE_CONFIG file is still found', () => {
+    const fs = fakeFs({ [ver('/run/1')]: '1.39.0\n', [marker('/run/1')]: 'x' });
+    const r = resolveUpdateContext({ home: HOME, cwd: CWD, env, fs });
+    assert.ok(sameDir(r.gsdDir, '/run/1'), `gsdDir was ${r.gsdDir}`);
+  });
+
+  const noXdg = { OPENCODE_CONFIG: '/run/1/opencode.json' };
+  const real = `${HOME}/.config/opencode`;
+
+  test('~/.config/opencode wins over the folder beside the OPENCODE_CONFIG file', () => {
+    const fs = fakeFs({
+      [ver('/run/1')]: '1.39.0\n', [marker('/run/1')]: 'x',
+      [ver(real)]: '1.50.0\n', [marker(real)]: 'x',
+    });
+    const r = resolveUpdateContext({ home: HOME, cwd: CWD, env: noXdg, fs });
+    assert.equal(r.installedVersion, '1.50.0');
+    assert.ok(sameDir(r.gsdDir, real), `gsdDir was ${r.gsdDir}`);
+  });
+
+  test('only the old install, XDG unset: still found', () => {
+    const fs = fakeFs({ [ver('/run/1')]: '1.39.0\n', [marker('/run/1')]: 'x' });
+    const r = resolveUpdateContext({ home: HOME, cwd: CWD, env: noXdg, fs });
+    assert.equal(r.installedVersion, '1.39.0');
+    assert.ok(sameDir(r.gsdDir, '/run/1'), `gsdDir was ${r.gsdDir}`);
   });
 });

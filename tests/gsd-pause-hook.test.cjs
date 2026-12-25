@@ -11,10 +11,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { cleanup, captureConsole } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const HOOK = path.join(__dirname, '..', 'hooks', 'gsd-pause-hook.js');
 const hook = require(HOOK);
@@ -541,8 +540,8 @@ describe('never fails a session (ADR-7025 Decision 5)', () => {
   for (const [label, stdin] of [['empty stdin', ''], ['garbage', 'not json'], ['an array', '[]'], ['null', 'null'], ['a number', '5']]) {
     test(`scriptNeverExitsNonZero: ${label}`, () => {
       const cwd = tmp();
-      const r = spawnSync(process.execPath, [HOOK], { input: stdin, cwd, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, env: { ...process.env, GSD_HOME: tmp() } });
-      assert.equal(r.status, 0);
+      const r = runHook(HOOK, [], { input: stdin, cwd, env: { ...process.env, GSD_HOME: tmp() } });
+      assertSeamExit(assert, r, 0);
       assert.equal(r.stdout, '');
     });
   }
@@ -551,14 +550,12 @@ describe('never fails a session (ADR-7025 Decision 5)', () => {
     const cwd = tmp();
     write(path.join(cwd, '.planning', 'config.json'), { autopause: { enabled: false } });
     const before = snapshot(cwd);
-    const r = spawnSync(process.execPath, [HOOK], {
+    const r = runHook(HOOK, [], {
       input: JSON.stringify({ session_id: 's1', cwd, hook_event_name: 'Stop', stop_hook_active: false }),
       cwd,
-      encoding: 'utf8',
-      timeout: PROBE_TIMEOUT_MS,
       env: { ...process.env, GSD_HOME: tmp() },
     });
-    assert.equal(r.status, 0);
+    assertSeamExit(assert, r, 0);
     assert.equal(r.stdout, '');
     assert.deepEqual(snapshot(cwd), before);
   });

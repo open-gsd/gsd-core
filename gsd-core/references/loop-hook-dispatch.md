@@ -35,7 +35,7 @@ only where a landing site reads it:
 
 | `into` | Delivered at | Landing site | Not delivered at |
 |---|---|---|---|
-| `code-reviewer` | the review step's loop point (`execute:post`, or `execute:wave:post` per `workflow.code_review_point`) | `code-review.md`, appended to the `gsd-code-reviewer` prompt | `execute:pre`, `execute:wave:pre` |
+| `code-reviewer` | the review step's loop point (`execute:post`, or `execute:wave:post` per `workflow.code_review_point`) | `code-review.md`, and the `--auto` re-review in `code-review-fix.md` (#6915), appended to each `gsd-code-reviewer` prompt; both gather it with `code-review/steps/reviewer-rules.md` | `execute:pre`, `execute:wave:pre` |
 | `verifier` | `execute:post` | `execute-phase/steps/verify-phase-goal.md` `verifier_dispatch`, appended to the `gsd-verifier` prompt after `${VERIFIER_SKILLS}` inside `<capability_verifier_rules>` | `execute:pre`, `execute:wave:pre`, `execute:wave:post` |
 | `reviewer` | `review:pre` | `review.md` `build_prompt`, appended once to the shared prompt file every external reviewer lane reads, inside `<capability_reviewer_rules>` (#3997) | (the point is wired for contributions only; a `step` or `gate` there fails the registry build) |
 
@@ -51,7 +51,8 @@ and a literal closing tag inside a fragment is escaped so it cannot end the bloc
 Dispatch the referenced unit. Exactly one of `ref.skill`, `ref.agent`, or `ref.command` is set.
 
 - `ref.skill` present → keep `activeHooks[].ref.skill` bare and dispatch it as
-  `Skill(skill="gsd-" + ref.skill)`. The rendered `### Step N: skill:gsd-<name>` heading already
+  `Skill(skill="gsd-${ref.skill}", args="${GSD_WS}")`: `args` carries only the workstream, and is
+  empty without `--ws`. The rendered `### Step N: skill:gsd-<name>` heading already
   displays that prefixed id. For example, in `### Step N: skill:gsd-<name> (<capId>)`, the
   invocable id is `gsd-<name>`; the `skill:` label and capability id are not part of it. Never
   apply another prefix to the rendered heading text.
@@ -70,10 +71,10 @@ Dispatch the referenced unit. Exactly one of `ref.skill`, `ref.agent`, or `ref.c
   `` ` ``, `$(`, or a newline would terminate the assignment and run as its own statement
   before any shell-side check could execute. A value that fails is a malformed manifest:
   record a warning, skip that hook, continue to the next entry. Only a value that has passed
-  is run, with the phase number appended:
+  is run, with the phase number and the workstream appended (the caller's fence sets `GSD_WS`):
 
   ```bash
-  gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --raw
+  gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --raw ${GSD_WS:+--ws=${GSD_WS##* }}
   ```
 
 Wait for the result before continuing to the next hook or the next step.

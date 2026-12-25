@@ -16,7 +16,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { runGsdTools, createTempProject, createTempGitProject, homeSandboxEnv, cleanup, TOOLS_PATH } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runNode, runGit, formatSeamResult, OUTCOME } = require('./helpers/process-seam.cjs');
 const { SENTINEL_RELATIVE_PATH, SENTINEL_MAX_BYTES, readSentinel } = require('../hooks/lib/isolation-sentinel.js');
 const { REASON_CODE } = require('../hooks/lib/isolation-deny-reason.js');
@@ -400,7 +400,7 @@ describe('#6213 an executor_types list that cannot fit the record is truncated v
   after(() => { cleanup(root); cleanup(agentsDir); });
 
   function dispatch(args) {
-    const r = runNode([TOOLS_PATH, 'dispatch-isolation', '--raw', ...args], { cwd: root, env, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([TOOLS_PATH, 'dispatch-isolation', '--raw', ...args], { cwd: root, env });
     assert.strictEqual(r.outcome, OUTCOME.EXITED, formatSeamResult(r));
     assert.strictEqual(r.exitCode, 0, r.stderr);
     return r;
@@ -441,7 +441,7 @@ describe('#6213 an executor_types list that cannot fit the record is truncated v
   });
 
   test('--json reports executor_types_truncated', () => {
-    const r = runNode([TOOLS_PATH, 'dispatch-isolation', '--json', '--phase', PHASE], { cwd: root, env, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([TOOLS_PATH, 'dispatch-isolation', '--json', '--phase', PHASE], { cwd: root, env });
     assert.strictEqual(r.outcome, OUTCOME.EXITED, formatSeamResult(r));
     assert.strictEqual(r.exitCode, 0, r.stderr);
     assert.strictEqual(JSON.parse(r.stdout).executor_types_truncated, true);
@@ -480,7 +480,7 @@ describe('#6213 the routing block prints only an executor name the record can ca
   after(() => { cleanup(root); cleanup(agentsDir); });
 
   function tools(args) {
-    const r = runNode([TOOLS_PATH, ...args], { cwd: root, env, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([TOOLS_PATH, ...args], { cwd: root, env });
     assert.strictEqual(r.outcome, OUTCOME.EXITED, formatSeamResult(r));
     assert.strictEqual(r.exitCode, 0, r.stderr);
     return r.stdout.trim();
@@ -529,7 +529,7 @@ describe('#6213 the executor_types byte budget and entry cap (limit-1 / limit / 
   after(() => { cleanup(root); cleanup(agentsDir); });
 
   function dispatch() {
-    const r = runNode([TOOLS_PATH, 'dispatch-isolation', '--raw', '--phase', PHASE], { cwd: root, env, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([TOOLS_PATH, 'dispatch-isolation', '--raw', '--phase', PHASE], { cwd: root, env });
     assert.strictEqual(r.outcome, OUTCOME.EXITED, formatSeamResult(r));
     assert.strictEqual(r.exitCode, 0, r.stderr);
     const file = path.join(root, SENTINEL_RELATIVE_PATH);

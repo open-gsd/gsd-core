@@ -29,7 +29,7 @@ const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { cleanup, createTempGitProject } = require('./helpers.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { HOOK_FANOUT_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
@@ -64,13 +64,13 @@ function one(file, name) {
 let repo;
 before(() => {
   repo = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-4915-'));
-  gitOrThrow(['init', '-q'], { cwd: repo, timeoutMs: PROBE_TIMEOUT_MS });
+  gitOrThrow(['init', '-q'], { cwd: repo });
 });
 after(() => cleanup(repo));
 
 /** Run a script in a fresh bash process: no variable survives into the next call. */
 function runBlock(script) {
-  const res = runHook('-c', [script], { interpreter: 'bash', cwd: repo, timeoutMs: PROBE_TIMEOUT_MS });
+  const res = runHook('-c', [script], { interpreter: 'bash', cwd: repo });
   assertSeamExit(assert, res, 0, `block failed:\n${script}`);
   return res.stdout;
 }
@@ -412,7 +412,7 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
     ].join('\n');
     const env = { ...process.env, NAME_OUT: name, NAME_RC: String(nameRc), COUNT_OUT: count, SLUG_OUT: slug, CALL_LOG: log };
     if (ws) env.GSD_WS = ws; else delete env.GSD_WS;
-    const res = runHook('-c', [script], { interpreter: 'bash', cwd: repo, env, timeoutMs: PROBE_TIMEOUT_MS });
+    const res = runHook('-c', [script], { interpreter: 'bash', cwd: repo, env });
     const calls = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : [];
     return { res, calls, begun: calls.filter((c) => c.includes('state.begin-phase')) };
   }
@@ -458,7 +458,7 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
   function realBegin({ roadmap }) {
     const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-6258-'));
     try {
-      gitOrThrow(['init', '-q'], { cwd: proj, timeoutMs: PROBE_TIMEOUT_MS });
+      gitOrThrow(['init', '-q'], { cwd: proj });
       const phaseDir = path.join(proj, '.planning', 'phases', '01-foundation-setup');
       fs.mkdirSync(phaseDir, { recursive: true });
       fs.writeFileSync(path.join(proj, '.planning', 'ROADMAP.md'), roadmap);
@@ -472,7 +472,7 @@ describe('#6258: the STATE.md phase-start block assigns the phase number, name a
       const env = { ...process.env, GSD_TOOLS };
       for (const k of ['GSD_WS', 'GSD_WORKSTREAM', 'GSD_PROJECT']) delete env[k];
       const script = `set -u\ngsd_run() { node "$GSD_TOOLS" "$@"; }\n${beginPhaseFence()}`;
-      const res = runHook('-c', [script], { interpreter: 'bash', cwd: proj, env, timeoutMs: PROBE_TIMEOUT_MS });
+      const res = runHook('-c', [script], { interpreter: 'bash', cwd: proj, env });
       return { res, state: fs.readFileSync(path.join(proj, '.planning', 'STATE.md'), 'utf8') };
     } finally {
       cleanup(proj);

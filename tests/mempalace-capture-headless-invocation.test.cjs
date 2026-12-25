@@ -19,7 +19,6 @@ const os = require('os');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -57,7 +56,6 @@ describe('#4700 / #6266 — headless mine: daemon only when running, bounded ret
       const res = runHook('-c', [script], {
         interpreter: 'bash',
         env: { ...process.env, CALL_LOG: log, DAEMON_RC: String(daemonRc), MINE_FAILS: String(mineFails), MINE_RC: String(mineRc) },
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       const calls = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : [];
       return { res, calls, mines: calls.filter((c) => c.startsWith('mine ')), sleeps: calls.filter((c) => c.startsWith('sleep ')) };

@@ -31,11 +31,13 @@ const { runGsdToolsAsync, cleanup } = require('./helpers.cjs');
 const { runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span } = require('./helpers/doc-bash-span.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { LOOP_HOST_CONTRACT } = require('../gsd-core/bin/lib/loop-host-contract.cjs');
+const { agentCalls } = require('../scripts/static-checks/text-contracts/model-routing-spawn-threading.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const REVIEW_WORKFLOW = path.join(ROOT, 'gsd-core', 'workflows', 'code-review.md');
+// The step both reviewer-spawning workflows run to gather the rules (#6915).
+const RULES_STEP = 'gsd-core/workflows/code-review/steps/reviewer-rules.md';
 
 const tmps = [];
 function tmpDir(prefix) {
@@ -170,7 +172,7 @@ describe('install and render of a reviewer-targeted contribution (#4790)', () =>
 // ─── 4. delivery ────────────────────────────────────────────────────────────
 
 /**
- * The shipped bash fence in code-review.md that gathers reviewer contributions, run for real with
+ * The shipped bash fence in reviewer-rules.md that gathers reviewer contributions, run for real with
  * `gsd_run` stubbed. The stub serves the config and hook envelopes a test supplies, so the fence's
  * own logic (point resolution, filtering, wrapping, overflow handling) is what is under test.
  */
@@ -179,8 +181,9 @@ function reviewWorkflowText() {
 }
 
 function reviewerContributionFence() {
-  // Pulled by its first words (so a reflow of the prose around it does not break the test) and run as one unit.
-  const lines = span('gsd-core/workflows/code-review.md', 'REVIEWER_POINT=$(', 'REVIEWER_CONTRIBUTIONS=$(');
+  // Pulled by its first words (so a reflow of the prose around it does not break the test) and run as one unit. It ends
+  // with the fence's own print: the orchestrator can only hand over what it read from the output (#6915).
+  const lines = span(RULES_STEP, 'REVIEWER_POINT=$(', `printf '%s' "$REVIEWER_CONTRIBUTIONS"`);
   assert.ok(lines.length >= 5 && lines.length < 20, `the reviewer-contribution block should be a short contiguous span, got ${lines.length} lines`);
   return lines.join('\n');
 }
@@ -210,8 +213,8 @@ function runFence({ configPoint = 'execute:post', configFails = false, envelopes
     '  return 0',
     '}',
   ].join('\n');
-  const script = `${stub}\n${reviewerContributionFence()}\nprintf '%s' "$REVIEWER_CONTRIBUTIONS"\n`;
-  const r = runHook('-c', [script], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+  const script = `${stub}\n${reviewerContributionFence()}\n`;
+  const r = runHook('-c', [script], { interpreter: 'bash' });
   // A timeout must not pass as an empty-output run: fail with the outcome named.
   assert.equal(r.outcome === OUTCOME.TIMED_OUT || r.outcome === OUTCOME.SPAWN_FAILED, false, `fence run did not complete: ${r.summary}`);
   return { stdout: r.stdout, stderr: r.stderr, status: r.exitCode };
@@ -219,7 +222,7 @@ function runFence({ configPoint = 'execute:post', configFails = false, envelopes
 
 const hook = (into, inline, kind = 'contribution') => ({ kind, into, capId: 'x', fragment: { inline } });
 
-describe('delivery of reviewer contributions inside code-review.md (#4790)', { skip: skipUnless('bash', 'node') }, () => {
+describe('delivery of reviewer contributions to the reviewer prompt (#4790)', { skip: skipUnless('bash', 'node') }, () => {
   test('an active reviewer fragment is delivered once, wrapped, and nothing else is', () => {
     const r = runFence({
       envelopes: {
@@ -286,8 +289,8 @@ describe('delivery of reviewer contributions inside code-review.md (#4790)', { s
     const dir = tmpDir('rev-contrib-bad-');
     const bad = path.join(dir, 'bad.json');
     fs.writeFileSync(bad, '{ not json');
-    const script = `gsd_run() { if [ "$2" = config-get ]; then printf execute:post; else cat "${bad}"; fi; }\n${reviewerContributionFence()}\nprintf '%s' "$REVIEWER_CONTRIBUTIONS"\n`;
-    const r = runHook('-c', [script], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+    const script = `gsd_run() { if [ "$2" = config-get ]; then printf execute:post; else cat "${bad}"; fi; }\n${reviewerContributionFence()}\n`;
+    const r = runHook('-c', [script], { interpreter: 'bash' });
     assertSeamExit(assert, r, 0);
     assert.equal(r.stdout, '');
   });
@@ -300,5 +303,85 @@ describe('delivery of reviewer contributions inside code-review.md (#4790)', { s
       spawn.indexOf('${AGENT_SKILLS_REVIEWER}') !== -1 && spawn.indexOf('${AGENT_SKILLS_REVIEWER}') < spawn.indexOf('${REVIEWER_CONTRIBUTIONS}'),
       'agent_skills guidance is preserved and comes first',
     );
+  });
+});
+
+// ─── 5. every reviewer spawn (#6915) ────────────────────────────────────────
+
+const FIX_WORKFLOW = 'gsd-core/workflows/code-review-fix.md';
+const FIRST_PASS_WORKFLOW = 'gsd-core/workflows/code-review.md';
+// Never had the feature, and is not given it by #6915.
+const SPAWNS_WITHOUT_RULES = ['gsd-core/workflows/quick.md'];
+const RULES_BLOCK = `<capability_review_rules>\n${FRAGMENT}\n</capability_review_rules>`;
+
+const shippedText = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const reviewerSpawns = (rel) => agentCalls(shippedText(rel)).filter((call) => call.includes('subagent_type="gsd-code-reviewer"'));
+
+/** Every shipped markdown file that spawns the built-in reviewer, repo-relative with forward slashes. */
+function reviewerSpawners() {
+  return ['agents', 'capabilities', 'commands', 'gsd-core'].flatMap((dir) => fs
+    .readdirSync(path.join(ROOT, dir), { recursive: true })
+    .filter((rel) => rel.endsWith('.md'))
+    .map((rel) => `${dir}/${rel.replace(/\\/g, '/')}`))
+    .filter((rel) => reviewerSpawns(rel).length > 0)
+    .sort();
+}
+
+/** The prompt a spawn hands over: its shipped template, expanded by bash with the given variables. */
+function expandPrompt(call, vars) {
+  const open = 'prompt="';
+  const template = call.slice(call.indexOf(open) + open.length, call.lastIndexOf('"'));
+  const seeds = Object.entries(vars).map(([name, value]) => `${name}='${value}'`);
+  const r = runHook('-c', [`${seeds.join('\n')}\nprintf '%s' "${template}"\n`], { interpreter: 'bash' });
+  assertSeamExit(assert, r, 0);
+  return r.stdout;
+}
+
+describe('every reviewer spawn carries the capability review rules (#6915)', { skip: skipUnless('bash') }, () => {
+  const VARS = {
+    REVIEW_DEPTH: 'standard',
+    PHASE_DIR: 'phase',
+    REVIEW_PATH: 'phase/01-REVIEW.md',
+    FILES_CONFIG: 'files:\n  - a.js',
+    AGENT_SKILLS_REVIEWER: 'PERSONA SKILLS',
+  };
+
+  test('the shipped files that spawn the reviewer are the known ones', () => {
+    assert.deepEqual(
+      reviewerSpawners(),
+      [FIX_WORKFLOW, FIRST_PASS_WORKFLOW, ...SPAWNS_WITHOUT_RULES].sort(),
+      'a new reviewer spawn must carry the capability review rules, or be named in SPAWNS_WITHOUT_RULES',
+    );
+  });
+
+  for (const rel of [FIRST_PASS_WORKFLOW, FIX_WORKFLOW]) {
+    test(`the reviewer prompt of ${rel} ends with the rules, once, after the persona skills`, () => {
+      const spawns = reviewerSpawns(rel);
+      assert.equal(spawns.length, 1);
+      const text = shippedText(rel);
+      assert.ok(text.includes(RULES_STEP) && text.indexOf(RULES_STEP) < text.indexOf(spawns[0]), 'the workflow gathers the rules before it spawns the reviewer');
+      const prompt = expandPrompt(spawns[0], { ...VARS, REVIEWER_CONTRIBUTIONS: RULES_BLOCK });
+      assert.ok(prompt.endsWith(`PERSONA SKILLS\n\n${RULES_BLOCK}`), prompt);
+      assert.equal(prompt.split(RULES_BLOCK).length - 1, 1, 'the block arrives exactly once');
+    });
+  }
+
+  test('without an active contribution the re-review prompt is unchanged, byte for byte', () => {
+    const [call] = reviewerSpawns(FIX_WORKFLOW);
+    assert.equal(expandPrompt(call, { ...VARS, REVIEWER_CONTRIBUTIONS: '' }), [
+      '',
+      '<config>',
+      'depth: standard',
+      'phase_dir: phase',
+      'review_path: phase/01-REVIEW.md',
+      'id_seed: {the id_seed echoed above; omit this line when empty}',
+      'files:',
+      '  - a.js',
+      '</config>',
+      '',
+      'Re-review the phase at standard depth. Write findings to phase/01-REVIEW.md.',
+      'Do NOT commit the output — the orchestrator handles that.',
+      'PERSONA SKILLS',
+    ].join('\n'));
   });
 });

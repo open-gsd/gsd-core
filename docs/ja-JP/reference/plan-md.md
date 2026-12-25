@@ -70,7 +70,7 @@ must_haves:
 | `depends_on` | はい | プラン ID の配列 | このプランが待機する必要があるプランの一覧。空配列 = ウェーブ1。例: `["03-01"]` はこのプランがフェーズ3のプラン01の後に実行されることを意味します。 |
 | `files_modified` | はい | パスの配列 | このプランが作成または変更するすべてのファイル。プランチェッカーが同一ウェーブのファイル競合を検出するため、および execute-phase がマージ追跡のために使用します。 |
 | `autonomous` | はい | boolean | すべてのタスクが `auto` タイプの場合に `true`。プランに人間の操作が必要な `checkpoint:*` タスクが含まれる場合は `false`。 |
-| `requirements` | はい | ID の配列 | このプランが対処する ROADMAP.md の要件 ID。すべてのフェーズ要件 ID は少なくとも1つのプランの `requirements` フィールドに登場する必要があります。空配列は BLOCKER です。 |
+| `requirements` | はい（plan checker） | ID の配列 | このプランが対処する ROADMAP.md の要件 ID。すべてのフェーズ要件 ID は少なくとも1つのプランの `requirements` フィールドに登場する必要があります。どのプランにも記載されていないフェーズ要件 ID は BLOCKER です。 |
 | `user_setup` | いいえ | オブジェクトの配列 | Claude が自動化できない外部サービスのセットアップ手順（アカウント作成、シークレット取得、ダッシュボード設定など）。存在する場合、execute-phase は開発者向けに `USER-SETUP.md` チェックリストを生成します。 |
 | `must_haves` | はい | object | ゴール逆引き型の検証基準。以下を参照。 |
 
@@ -210,7 +210,7 @@ Output: PostFeed and PostCard components wired to /api/feed.
 | **8 — Nyquist Compliance** | `workflow.nyquist_validation` が有効で RESEARCH.md が存在する場合、すべてのタスクに `<automated>` 検証コマンドがあり、連続する3タスクのウィンドウにカバレッジがなく、VALIDATION.md が存在する。 |
 | **9 — Cross-Plan Data Contracts** | プランがデータパイプラインを共有する場合、それらの変換が互換性を持つ — 別のプランが元の形式で必要とするデータをプランが削除しない。 |
 | **10 — CLAUDE.md Compliance** | プランが `./CLAUDE.md` のプロジェクト固有の規則、禁止パターン、必須ツール、セキュリティ要件を遵守している。 |
-| **11 — Research Resolution** | RESEARCH.md が存在する場合、プランニングを進める前にその `## Open Questions` セクションが `(RESOLVED)` とマークされている。 |
+| **11 — Research Resolution** | RESEARCH.md が存在する場合、見出しを問わずその中の未解決の質問はすべて、フェーズの CONTEXT.md の `<decisions>` 内（Claude's Discretion の外）にある `D-NN` だけを引用し、そのうち1つが質問に答えている。このチェックは書かれたプランに対して実行される。そうした `D-NN` を書くのは discuss-phase か、ユーザーの回答を記録するオーケストレーターだけである。引用された出典（RESEARCH.md、プラン、エージェントの出力を除く）は事実の空白を埋めるが、ユーザーの裁定を要する選択は決めない。Claude's Discretion の領域では、出典付きの推奨で足りる。リサーチャー自身が書いた解決の印は、`(RESOLVED)` 接尾辞を含め、解決にならない。 |
 | **12 — Pattern Compliance** | PATTERNS.md が存在する場合、タスクが新規または変更される各ファイルに対して正しいアナログパターンを参照している。 |
 
 ---

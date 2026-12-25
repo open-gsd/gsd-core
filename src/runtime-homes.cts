@@ -186,9 +186,12 @@ interface RuntimeDescriptor {
   };
 }
 
-function resolveDescriptorWithOptions(configHome: ConfigHomeDescriptor): string {
+function resolveDescriptorWithOptions(
+  configHome: ConfigHomeDescriptor,
+  env: Record<string, string | undefined> = process.env,
+): string {
   return resolveConfigHomeFromDescriptor(configHome, {
-    env: process.env,
+    env,
     home: os.homedir(),
     existsSync: fs.existsSync,
   });
@@ -263,7 +266,7 @@ export function isRegisteredRuntimeId(runtime: unknown): boolean {
  * Implements the four descriptor kinds:
  *   - dot-home:           env-override → path.join(home, name)
  *   - dot-home-nested:    env-override → probed subdir of path.join(home, parent)
- *   - xdg:                env[0] → env[1](dirname) → env[2](XDG subdir) → ~/.config/<name>
+ *   - xdg:                env[0] → [dirname(env[1]) if 3 entries] → last(XDG subdir) → ~/.config/<name>
  *   - generic-agents-root:env[0] → first probe where probeExists exists → probe[0]
  */
 export function resolveConfigHomeFromDescriptor(
@@ -323,14 +326,16 @@ export function resolveConfigHomeFromDescriptor(
       if (configHome.env[0] && hasNonBlankOverride(xdgEnv0Val)) {
         return expandTilde(xdgEnv0Val, home);
       }
-      // env[1]: FILE path → dirname
-      const xdgEnv1Val = env[configHome.env[1]];
-      if (configHome.env[1] && hasNonBlankOverride(xdgEnv1Val)) {
+      // Middle slot, only in a three-entry list: FILE path → dirname (#7019).
+      const fileVar = configHome.env.length > 2 ? configHome.env[1] : '';
+      const xdgEnv1Val = env[fileVar];
+      if (fileVar && hasNonBlankOverride(xdgEnv1Val)) {
         return path.dirname(expandTilde(xdgEnv1Val, home));
       }
-      // env[2]: XDG_CONFIG_HOME → subdir
-      const xdgEnv2Val = env[configHome.env[2]];
-      if (configHome.env[2] && hasNonBlankOverride(xdgEnv2Val)) {
+      // Last slot: XDG_CONFIG_HOME → subdir
+      const xdgVar = configHome.env[configHome.env.length - 1];
+      const xdgEnv2Val = env[xdgVar];
+      if (xdgVar && hasNonBlankOverride(xdgEnv2Val)) {
         return path.join(expandTilde(xdgEnv2Val, home), configHome.name);
       }
       return path.join(home, '.config', configHome.name);
@@ -632,11 +637,20 @@ export function getGlobalConfigDir(runtime: string, explicitDir?: string | null)
   // (`''`) is the generic "no runtime" path and still reaches the default.
   assertKnownRuntime(runtime);
   if (explicitDir) return expandTilde(explicitDir);
+  return resolveGlobalConfigDirFromEnv(runtime, process.env);
+}
 
+/**
+ * The one owner of the per-runtime global config directory branches, evaluated against `env`.
+ * `getGlobalConfigDir` passes `process.env`; `getDefaultGlobalConfigDir` passes an empty one.
+ */
+function resolveGlobalConfigDirFromEnv(
+  runtime: string,
+  env: Record<string, string | undefined>,
+): string {
   // ── Legacy non-registry runtimes (grok): table-driven, not registry-backed ─
   if (Object.prototype.hasOwnProperty.call(LEGACY_NON_REGISTRY_RUNTIME_HOMES, runtime)) {
     const legacy = LEGACY_NON_REGISTRY_RUNTIME_HOMES[runtime];
-    const env = process.env as Record<string, string | undefined>;
     const override = env[legacy.env];
     return override ? expandTilde(override) : path.join(os.homedir(), ...legacy.dir);
   }
@@ -646,12 +660,22 @@ export function getGlobalConfigDir(runtime: string, explicitDir?: string | null)
 
   const runtimeEntry = runtimes[runtime];
   if (runtimeEntry?.runtime?.configHome) {
-    return resolveDescriptorWithOptions(runtimeEntry.runtime.configHome);
+    return resolveDescriptorWithOptions(runtimeEntry.runtime.configHome, env);
   }
 
   // ── Default (unknown runtime → Claude fallback) ───────────────────────────
-  const env = process.env as Record<string, string | undefined>;
   return env['CLAUDE_CONFIG_DIR'] ? expandTilde(env['CLAUDE_CONFIG_DIR']) : path.join(os.homedir(), '.claude');
+}
+
+/**
+ * #6747: the runtime's default global config directory, with every config-dir environment
+ * variable ignored (`getGlobalConfigDir` with an empty environment). The installer compares an
+ * install root against this to tell a default install from `--config-dir` / `COPILOT_HOME` and
+ * the like. Same branches as `getGlobalConfigDir` (one owner), same unknown-runtime guard.
+ */
+export function getDefaultGlobalConfigDir(runtime: string): string {
+  assertKnownRuntime(runtime);
+  return resolveGlobalConfigDirFromEnv(runtime, {});
 }
 
 /**

@@ -31,7 +31,6 @@ const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runMinimalInstall, copyRuntimeFixture } = require('./helpers/install-shared.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 // Stable markers that open the two blocks every Pi skill carries; asserted as literals so
 // the tests do not import the constants they are checking.
@@ -295,7 +294,7 @@ describe('#5547: workflow hand-off decision', () => {
   test('every gsd-tools init workflow is hinted or has a recorded no-skill reason', () => {
     // These init workflows back no user-facing command of the same purpose.
     const NO_SKILL = ['phase-op', 'todos', 'milestone-op', 'transition', 'list-workspaces', 'remove-workspace'];
-    const r = runNode([path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'), 'init'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs'), 'init']);
     const listed = /Available: (.+)/.exec(`${r.stdout}\n${r.stderr}`);
     assert.ok(listed, `could not read the init workflow list (exit ${r.exitCode}, outcome ${r.outcome})\n${r.stderr}`);
     const inits = listed[1].split(',').map((x) => x.trim());

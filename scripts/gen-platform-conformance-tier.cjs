@@ -284,7 +284,11 @@ const CATEGORIES = [
     // live `interpreter:` option on a real `runHook`/`runHookSeam` call. As
     // with all counts in this file, these are dated point-in-time
     // measurements, not standing facts.
-    test: (content) => /interpreter:\s*['"`](bash|sh|zsh|dash|pwsh|powershell|cmd)['"`]/.test(content),
+    // #7259: the same real-shell spawn, spelled as the async seam's command argument
+    // (`runSeamAsync('bash', [script])`) instead of an `interpreter` option.
+    test: (content) =>
+      /interpreter:\s*['"`](bash|sh|zsh|dash|pwsh|powershell|cmd)['"`]/.test(content) ||
+      /runSeamAsync\(\s*['"`](bash|sh|zsh|dash|pwsh|powershell|cmd)['"`]/.test(content),
   },
   {
     name: 'symlink-keyword',
@@ -448,6 +452,12 @@ const ALWAYS_REAL_OS = new Map([
     'Asserts that runtime home resolution stays inside the sandbox home while hostile ambient config ' +
       'keys leak into the child; the home resolves through USERPROFILE on Windows.',
   ],
+  // #7307: its git and node spawns moved onto the process seam, which left no spawn token in the file.
+  [
+    'tests/commit-files-pathspec.test.cjs',
+    'Drives real git staging, pathspec and sequencer behavior on real paths (--files values that start ' +
+      'with a dash, assume-unchanged entries, sub-repos), where Windows git and path semantics differ.',
+  ],
 ]);
 
 /**
@@ -460,13 +470,18 @@ const ALWAYS_REAL_OS = new Map([
  * `symlink-keyword` ARE deliberately duplicated verbatim from CATEGORIES:
  * both are genuinely Unix-relevant (chmod bits and symlink semantics differ
  * materially on macOS), not Windows-motivated the way the rest of CATEGORIES
- * is. A standalone CRLF/`autocrlf` signal was considered and rejected: even
+ * is. Later additions: `realpath` (#6002) and `canonical-tmpdir` (#5798) cover
+ * tests that normalize the macOS `/var` -> `/private/var` tmpdir symlink
+ * directly or via the shared canonicalizing test helpers. A standalone CRLF/`autocrlf` signal was considered and rejected: even
  * narrowed to `/\bCRLF\b|autocrlf/i` it still hit 143/930 files (15%) — CRLF
  * is primarily a Windows checkout concern in this codebase (ADR-1703's
  * `no-crlf-fragile-split` files it under DEFECT.WINDOWS-TEST-PORTABILITY),
  * so a CRLF signal pulls in Windows-relevant files already covered by the
  * general tier, not a macOS-narrowing one.
  */
+const CANONICAL_TMPDIR_HELPERS = ['canonicalizePath', 'createCanonicalTempDir', 'runGateWithStatFailure'];
+const canonicalTmpdirCall = new RegExp(String.raw`\b(?:${CANONICAL_TMPDIR_HELPERS.join('|')})\s*\(`);
+
 const MACOS_CATEGORIES = [
   { name: 'darwin-literal', test: (content) => /\bdarwin\b/.test(content) },
   { name: 'zsh-dispatch', test: (content) => /\bzsh\b/i.test(content) },
@@ -475,6 +490,13 @@ const MACOS_CATEGORIES = [
   { name: 'symlink-keyword', test: (content) => /\bsymlink/i.test(content) },
   // #6002: realpath calls normalize the macOS /var -> /private/var tmpdir symlink.
   { name: 'realpath', test: (content) => /\brealpath(Sync)?\b/.test(content) },
+  // #5798: tests/helpers.cjs wraps that normalization in canonicalizePath / createCanonicalTempDir,
+  // and tests/helpers/fs-failure.cjs's runGateWithStatFailure canonicalizes the phase directory it
+  // mocks. A test that calls any of them needs the real macOS tmpdir symlink without naming realpath.
+  {
+    name: 'canonical-tmpdir',
+    test: (content) => canonicalTmpdirCall.test(content),
+  },
 ];
 
 /** Keywords after which a `/` begins a regex literal rather than a division. */
@@ -1103,6 +1125,7 @@ module.exports = {
   renderGeneratedFile,
   classifyMacosContent,
   MACOS_CATEGORIES,
+  CANONICAL_TMPDIR_HELPERS,
   classifyMacosTree,
   renderMacosGeneratedFile,
   PLATFORM_SIBLING_SUFFIX,

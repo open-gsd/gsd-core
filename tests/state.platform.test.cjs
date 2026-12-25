@@ -20,6 +20,8 @@
  * - "<flag> naming /dev/zero is refused without reading it" (#4926, one per
  *   text-file flag) — reads a real POSIX character device; Windows has none
  *   (process-platform).
+ * - "fails without blocking" (#7456, a FIFO at STATE.md) — creates a real FIFO
+ *   with `mkfifo` for the verifying executor's read (process-platform).
  */
 
 const { test, describe } = require('node:test');
@@ -77,8 +79,7 @@ describe('#4926 text-file inputs: any readable file is accepted; every refusal e
   const { createFixture } = require('./fixtures/index.cjs');
   const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
   // A single `mkfifo` call creates the FIFO fixture.
-  const { execFileSync } = require('node:child_process');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+  const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
 
   let tmpDir;
   let outsideDir;
@@ -131,8 +132,9 @@ None
         return;
       }
       const fifo = path.join(outsideDir, 'entry.fifo');
-      // Throws when mkfifo fails, so on POSIX this row never passes without a FIFO.
-      execFileSync('mkfifo', [fifo], { stdio: 'ignore', timeout: PROBE_TIMEOUT_MS });
+      // Asserts when mkfifo fails, so on POSIX this row never passes without a FIFO.
+      // runHook with an explicit interpreter runs `mkfifo <target>`: the seam has no generic runner.
+      assertSeamExit(assert, runHook(fifo, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
 
       assertRefused(runGsdTools([...f.argv(fifo), '--json-errors'], tmpDir), f.flag, 'not a regular file');
     });
@@ -147,4 +149,67 @@ None
       assertRefused(runGsdTools([...f.argv('/dev/zero'), '--json-errors'], tmpDir), f.flag, 'not a regular file');
     });
   }
+});
+
+// #7266: an unreadable phases directory is an incomplete scope. The other rows are in
+// tests/state.test.cjs; this one needs a real POSIX mode bit.
+describe('#7266: stored progress.percent with an unreadable phases directory', () => {
+  const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
+  const frontmatterLib = require('../gsd-core/bin/lib/frontmatter.cjs');
+  const cannotDenyRead = process.platform === 'win32' || (process.getuid && process.getuid() === 0);
+
+  for (const [writer, args] of [
+    ['record-session', ['state', 'record-session', '--stopped-at', 'probe', '--session', 'fixture']],
+    ['sync', ['state', 'sync']],
+  ]) {
+    test(`${writer} keeps the percent with an unreadable phases directory`, { skip: cannotDenyRead }, (t) => {
+      const cwd = createTempProject('gsd-7266-unreadable-');
+      const phasesDir = path.join(cwd, '.planning', 'phases');
+      const statePath = path.join(cwd, '.planning', 'STATE.md');
+      fs.mkdirSync(phasesDir, { recursive: true });
+      // One hook, so the mode is restored before the tree is removed.
+      t.after(() => {
+        fs.chmodSync(phasesDir, 0o755);
+        cleanup(cwd);
+      });
+      fs.writeFileSync(statePath, [
+        '---', 'milestone: v1.0', 'status: planning', 'progress:',
+        '  total_phases: 18', '  completed_phases: 11', '  total_plans: 150', '  completed_plans: 150',
+        '  percent: 61', '---', '', '# Project State', '', '**Status:** Planning', '',
+        '## Session', '', '**Last session:** x', '**Stopped at:** y', '',
+      ].join('\n'));
+      fs.chmodSync(phasesDir, 0o000);
+
+      const result = runGsdTools(args, cwd);
+      assert.ok(result.success, `${writer} failed: ${result.error}`);
+      const { progress } = frontmatterLib.extractFrontmatter(fs.readFileSync(statePath, 'utf-8'));
+      assert.strictEqual(Number(progress.percent), 61);
+    });
+  }
+});
+
+// ─── #7456 (ADR-4629 §8.6): the verifying executor's read ───────────────────
+
+describe('applyStateWriteIntent — a FIFO at STATE.md', () => {
+  const { afterEach } = require('node:test');
+  const { cleanup, createTempProject } = require('./helpers.cjs');
+  const { runHook, assertSeamExit } = require('./helpers/process-seam.cjs');
+  const { applyStateWriteIntent } = require('../gsd-core/bin/lib/state.cjs');
+  const { createStateWriteIntent, openStateTransaction } = require('../gsd-core/bin/lib/state-transition.cjs');
+
+  let dir;
+  afterEach(() => cleanup(dir));
+
+  test('fails without blocking', { skip: process.platform === 'win32' ? 'POSIX-only: mkfifo' : false }, () => {
+    dir = createTempProject('gsd-7456-fifo-');
+    const statePath = path.join(dir, '.planning', 'STATE.md');
+    const intent = createStateWriteIntent(openStateTransaction({ snapshot: {} }), {
+      subject: { kind: 'phase', ref: '5' },
+    });
+    assertSeamExit(assert, runHook(statePath, [], { interpreter: 'mkfifo' }), 0, 'mkfifo');
+    assert.throws(
+      () => applyStateWriteIntent(statePath, intent, [], resolveProjectContext(dir)),
+      { code: 'ENXIO' },
+    );
+  });
 });

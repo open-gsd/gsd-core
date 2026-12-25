@@ -10,7 +10,6 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createCustomPhaseProject: fixture, cleanup, homeSandboxEnv } = require('./helpers.cjs');
 const processSeam = require('./helpers/process-seam.cjs');
 
@@ -27,7 +26,7 @@ test('phase directory collision: shared batch preflight refuses distinct ids map
       try { locator.createPhaseDirectories(ctx, [{id:'A',slug:'b-x'}, {id:'A-b',slug:'x'}], locator.phaseDirectoryOptions(ctx)); }
       catch (cause) { if (cause instanceof ExitError) process.exitCode = cause.code; else throw cause; }`;
     const result = processSeam.runNode(['-e', script], {
-      timeoutMs: PROBE_TIMEOUT_MS, env: {...process.env, ...homeSandboxEnv(cwd)},
+      env: {...process.env, ...homeSandboxEnv(cwd)},
     });
     assert.notEqual(result.exitCode, 0, result.stdout);
     assert.equal(JSON.parse(result.stderr).reason, 'phase_id_collision');
@@ -48,12 +47,12 @@ for (const kind of ['oversized', 'symlink', 'fifo']) {
         fs.writeFileSync(target, 'AUTH');
         fs.symlinkSync(target, marker);
       } else {
-        const fifo = processSeam.runHook(marker, [], {interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS});
+        const fifo = processSeam.runHook(marker, [], {interpreter: 'mkfifo'});
         assert.equal(fifo.exitCode, 0, fifo.stderr);
       }
       const script = `const locator = require(${JSON.stringify(require.resolve('../gsd-core/bin/lib/phase-locator.cjs'))}); process.stdout.write(JSON.stringify(locator.phaseDirectoryOptions(require(${JSON.stringify(require.resolve('../gsd-core/bin/lib/project-context.cjs'))}).resolveProjectContext(process.cwd()), {phase_naming:'custom'}, '').directoryIds));`;
       const result = processSeam.runNode(['-e', script], {
-        cwd, env: {...process.env, ...homeSandboxEnv(cwd)}, timeoutMs: PROBE_TIMEOUT_MS,
+        cwd, env: {...process.env, ...homeSandboxEnv(cwd)},
       });
       assert.equal(result.exitCode, 0, JSON.stringify(result));
       assert.deepEqual(JSON.parse(result.stdout), {});

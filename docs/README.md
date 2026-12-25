@@ -43,6 +43,7 @@ Language versions: [English](README.md) · [Português (pt-BR)](pt-BR/README.md)
 - [Resolve prohibition findings](how-to/resolve-prohibition-findings.md) — turn the spec phase's surfaced must-NOT constraints into resolved, dismissed, or deferred spec decisions
 - [Tune the context monitor's fire-points](how-to/tune-the-context-monitor.md) — move the WARNING and CRITICAL context-remaining thresholds per project in the root `.planning/config.json`
 - [Migrate to bracket phase IDs](how-to/migrate-to-bracket-phase-ids.md) — preview and apply `roadmap upgrade --convention bracket`, read the `STATE.md` and `PROJECT.md` label edits, and resolve each reference the migration skipped
+- [Resolve an ambiguous phase number](how-to/resolve-an-ambiguous-phase-number.md) — find the directories that share a phase number with an `init` phase verb, keep one per number, and read archived matches by path
 - [Resolve CI/CD pipeline findings](how-to/resolve-cicd-pipeline-findings.md) — act on what `/gsd-code-review` reports for workflow files, Dockerfiles and deploy scripts, and tell a real finding from a false one
 - [Resolve necessity findings](how-to/resolve-necessity-findings.md) — decide whether to keep, simplify, or delete code that `/gsd-code-review` flags as guarding a problem that cannot occur
 - [Resolve an unreachable-workflow finding](how-to/resolve-unreachable-workflow-findings.md) — wire or fully sweep a shipped workflow that no command, agent, or skill references
@@ -120,6 +121,7 @@ Language versions: [English](README.md) · [Português (pt-BR)](pt-BR/README.md)
 - [Add or update a host's integration](how-to/add-or-update-a-host-integration.md) — set a host's documentation-sourced `runtime.hostIntegration` axes (ADR-1239 Phase A), with the `undocumented` sentinel rule
 - [Migrate an install test to the executed plan](how-to/migrate-an-install-test-to-the-executed-plan.md) — convert an `fs.existsSync`-probing install test group to a value assertion against `installRuntimeArtifacts`'s executed-plan return, and test against a fake fs adapter
 - [Vendor a dependency](how-to/vendor-a-dependency.md) — add a third-party package `gsd-core/bin/**` needs at runtime as a verbatim vendored artifact, keep it out of `dependencies`, and pick the right upstream bundle
+- [Export the docs to the published site](how-to/export-the-docs-site.md) — for maintainers: check the export, run it into a site checkout, and act on each violation
 - [Turn a capability off (and keep it off)](how-to/turn-a-capability-off.md) — disable a capability via the surface, or gate individual hooks off without removing the capability
 - [Drive GSD from a tracker issue](how-to/drive-gsd-from-a-tracker-issue.md) — start a phase from a GitHub, Linear, or Jira issue
 - [Migrate from GSD 2](how-to/migrate-from-gsd-2.md) — upgrade an existing GSD 2 project to GSD Core
@@ -166,6 +168,7 @@ Language versions: [English](README.md) · [Português (pt-BR)](pt-BR/README.md)
 - [Compact content mode](reference/compact-content-mode.md) — the spine-and-detail, variant-swap and agent-payload mechanisms behind `workflow.compact_content`
 - [Project-root resolution](reference/project-root-resolution.md) — the ordered rules that walk a child repo up to the workspace that owns `.planning/`
 - [Decision-coverage plan gate](reference/check-decision-coverage-plan.md) — invoking `check decision-coverage-plan` directly, with its fail-closed reasons
+- [Decision format check](reference/check-decision-format.md) — `check decision-format`, the check discuss-phase runs on the CONTEXT.md it has just written
 - [Check gate modules](reference/check-gate-modules.md) — support modules, ESLint boundaries and behavior differences for the `check <gate>` router
 - [Evaluation scope resolver](reference/evaluation-scope.md) — the fields, design rules and flags of `check evaluation-scope`
 - [Runtime install contracts](reference/runtime-install-contracts.md) — the installed file layout, the per-runtime install contract matrix, and the upstream docs each row was checked against
@@ -243,6 +246,8 @@ Language versions: [English](README.md) · [Português (pt-BR)](pt-BR/README.md)
 - [User guide](USER-GUIDE.md) — a narrative companion that orients you, then links into the dedicated docs
 - [Branch protection rollout](branch-protection.md) — the four ruleset specs under `.github/rulesets/`
 - [Contributor standards](contributor-standards.md) — standards for `CONTEXT.md`, `docs/adr/` and AI-agent-assisted contributions
+- [Unguarded-change trial set](research/2026-12-24-unguarded-change-trial-set.md) — maintainer record for #7410: the phases and test gaps the trial reviews, how to rebuild them, and the pass bar
+- [Unguarded-change second trial](research/2026-12-24-unguarded-change-second-trial.md) — maintainer record for #7410: the first trial's result, the second trial's gaps and pass bar, and its result (stop)
 - [Legacy release notes](RELEASE-NOTES-LEGACY.md) — frozen history of the earlier package names, `1.0.0` to `1.42.x`
 - [Root README](../README.md) — landing page, quickstart, and documentation overview
 - [Changelog](../CHANGELOG.md) — release history

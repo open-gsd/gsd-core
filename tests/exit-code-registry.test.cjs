@@ -27,7 +27,6 @@ const path = require('node:path');
 
 const { runNode } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { ensureScriptsOut } = require('./helpers/exit-code-artifact-flags.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
@@ -82,7 +81,7 @@ function makeEntry(overrides) {
  * reuse the exact same derivation rather than hand-rolling a second copy.
  */
 function runGen(args, opts = {}) {
-  return runNode([GEN_SCRIPT, ...ensureScriptsOut(args)], { timeoutMs: PROBE_TIMEOUT_MS, ...opts });
+  return runNode([GEN_SCRIPT, ...ensureScriptsOut(args)], { ...opts });
 }
 
 /**
@@ -718,7 +717,7 @@ describe('gen-exit-code-docs: generated exit-code reference page (matrix F1-F4)'
   const docsGenerator = require(DOCS_GEN_SCRIPT);
 
   function runDocsGen(args, opts = {}) {
-    return runNode([DOCS_GEN_SCRIPT, ...args], { timeoutMs: PROBE_TIMEOUT_MS, ...opts });
+    return runNode([DOCS_GEN_SCRIPT, ...args], { ...opts });
   }
 
   // F1: every code in the registry appears in the generated page with its
@@ -844,7 +843,7 @@ describe('gen-exit-code-docs: generated exit-code reference page (matrix F1-F4)'
       fs.mkdirSync(path.join(tmp, 'lib'), { recursive: true });
       fs.copyFileSync(path.join(REPO_ROOT, 'scripts', 'lib', 'cli-exit.cjs'), path.join(tmp, 'lib', 'cli-exit.cjs'));
 
-      const check = runNode([path.join(tmp, 'gen-exit-code-docs.cjs'), '--check'], { timeoutMs: PROBE_TIMEOUT_MS });
+      const check = runNode([path.join(tmp, 'gen-exit-code-docs.cjs'), '--check']);
       assert.notEqual(check.exitCode, 0, 'a widened band (14-63 admitted) must invalidate the committed page — if this passes, the band table is a hand-typed literal again, not derived from isAllocatableCode/bandFor');
     } finally {
       cleanup(tmp);

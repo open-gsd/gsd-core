@@ -70,7 +70,7 @@ must_haves:
 | `depends_on` | 是 | array of plan IDs | 该计划必须等待的前置计划。空数组表示波次 1。示例：`["03-01"]` 表示该计划在第 3 阶段计划 01 完成后运行。 |
 | `files_modified` | 是 | array of paths | 该计划创建或修改的所有文件。被计划检查器用于检测同波次文件冲突，也被 execute-phase 用于合并跟踪。 |
 | `autonomous` | 是 | boolean | 当所有任务类型均为 `auto` 时为 `true`。当计划包含任何需要人工交互的 `checkpoint:*` 任务时为 `false`。 |
-| `requirements` | 是 | array of IDs | 该计划所对应的 ROADMAP.md 中的需求 ID。每个阶段需求 ID 必须出现在至少一个计划的 `requirements` 字段中。空数组是阻断项（BLOCKER）。 |
+| `requirements` | 是（plan checker） | array of IDs | 该计划所对应的 ROADMAP.md 中的需求 ID。每个阶段需求 ID 必须出现在至少一个计划的 `requirements` 字段中。没有任何计划列出的阶段需求 ID 是阻断项（BLOCKER）。 |
 | `user_setup` | 否 | array of objects | Claude 无法自动化的外部服务设置步骤（账户创建、密钥获取、控制台配置）。存在时，execute-phase 会为开发者生成 `USER-SETUP.md` 检查清单。 |
 | `must_haves` | 是 | object | 以目标为导向的验证标准。详见下文。 |
 
@@ -210,7 +210,7 @@ Output: PostFeed and PostCard components wired to /api/feed.
 | **8 — 奈奎斯特合规性** | 当 `workflow.nyquist_validation` 已启用且 RESEARCH.md 存在时，每个任务有 `<automated>` 验证命令，连续 3 个任务的窗口内不缺少覆盖，且 VALIDATION.md 存在。 |
 | **9 — 跨计划数据契约** | 当计划共享数据管道时，其转换相互兼容——没有计划删除另一个计划需要原始形式的数据。 |
 | **10 — CLAUDE.md 合规性** | 计划遵守 `./CLAUDE.md` 中的项目特定约定、禁止模式、必需工具和安全要求。 |
-| **11 — 研究解决** | 当 RESEARCH.md 存在时，其 `## Open Questions` 部分在规划继续之前标记为 `(RESOLVED)`。 |
+| **11 — 研究解决** | 当 RESEARCH.md 存在时，其中每个未决问题（无论位于哪个标题下）只引用该阶段 CONTEXT.md `<decisions>` 中、Claude's Discretion 之外的 `D-NN`，且其中一个回答了该问题。该检查针对已写出的计划运行。只有 discuss-phase，或记录用户回答的编排器，才会写入这样的 `D-NN`。引用的来源（RESEARCH.md、计划和代理输出除外）可以填补事实空白，但不能决定需要用户裁决的选择；在 Claude's Discretion 范围内，有来源的建议即可。研究员自己写下的解决标记，包括 `(RESOLVED)` 后缀，都不算解决。 |
 | **12 — 模式合规性** | 当 PATTERNS.md 存在时，任务为每个新建或修改的文件引用正确的类比模式。 |
 
 ---

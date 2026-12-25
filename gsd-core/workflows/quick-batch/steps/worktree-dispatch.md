@@ -133,7 +133,7 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
    **`isolation == "orchestrator-worktree"`:** GSD creates the worktree
    (`gsd_run query worktree.create --manifest "$QUICK_BATCH_WORKTREE_MANIFEST" --agent-id ... --path ... --branch ... --base ... --files "$PLAN_FILES" --deletions "$PLAN_DELETIONS"`) then
    process-spawns the executor via `inspect-dispatch-isolation --json
-   --cwd-target --prompt` (a read that records nothing, after the forced `none`
+   --cwd-target --prompt-file` (a read that records nothing, after the forced `none`
    above), following `gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md`'s
    "orchestrator-worktree" section
    — reuse that mechanism verbatim, substituting this item's values
@@ -152,13 +152,18 @@ EXEC_CONCURRENCY=$(printf '%s' "$QB_EXEC_CONC_JSON" | node -e 'let s="";process.
    - `{phase_number}`, `{phase_name}` and `{plan_id}` are not applicable. The
      prompt header line reads `Execute quick item ${quick_id}.` in place of
      `Execute plan {plan_number} of phase {phase_number}-{phase_name}.` Omit the `[gsd:dispatch phase="…" plan="…"]`
-     marker line: its phase token is numeric (`hooks/lib/dispatch-identity.js`) and a quick item has none, and
-     the guard that reads it gates harness-worktree Agent dispatches, not this
-     process spawn.
+     marker line: the guard that reads it gates harness-worktree Agent dispatches, not this
+     process spawn, so a worker spawn has no use for it. (The marker's `phase` value is any string without `"`,
+     `]` or a line break; only the prose fallback frame `execute plan … of phase …` takes a numeric token.
+     `/gsd:quick` keys its own executor marker `quick-<quick_id>`.)
 
    **`isolation == "none"`:** no worktree. Dispatch the executor inline on the
    primary checkout (same prompt, minus the worktree-only framing), one item
    at a time — `EXEC_CONCURRENCY` is already forced to 1 in this mode.
+   **Sequential-dispatch check (#6594):** before each inline executor, read and execute the
+   "Sequential-dispatch check" section of `gsd-core/workflows/execute-phase/steps/sequential-root-pin.md`
+   (this includes the `ISOLATION=none` set by the auto-degrade above). On
+   `PROTECTED_SEQUENTIAL_DISPATCH`, ask its one question and do not dispatch until it passes.
    **Record the HEAD the executor left behind (#6203):** the executor's commits
    move the primary checkout's HEAD, which is the batch's own movement, not a
    divergence. After each inline executor returns, run

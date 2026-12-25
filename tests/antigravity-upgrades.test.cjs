@@ -37,7 +37,7 @@ const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { installRuntimeFixture, installerEnv, INSTALL_SCRIPT } = require('./helpers/install-shared.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const {
   toTildePosixPath,
   buildAntigravityAllowRules,
@@ -132,7 +132,7 @@ test('configureAntigravityPermissions is idempotent — a second call adds no du
   configureAntigravityPermissions(true, root);
   const settings = JSON.parse(fs.readFileSync(path.join(root, 'settings.json'), 'utf8'));
   assert.equal(settings.permissions.allow.length, new Set(settings.permissions.allow).size, 'no duplicate allow entries');
-  assert.equal(settings.permissions.allow.length, buildAntigravityAllowRules(root).length);
+  assert.equal(settings.permissions.allow.length, buildAntigravityAllowRules(root, { isGlobal: true }).length);
 });
 
 test('configureAntigravityPermissions preserves a pre-existing user permissions block (allow/deny/ask)', (t) => {
@@ -155,7 +155,8 @@ test('configureAntigravityPermissions preserves a pre-existing user permissions 
   assert.deepEqual(settings.permissions.deny, ['command(rm -rf)'], 'deny block untouched');
   assert.deepEqual(settings.permissions.ask, ['command(*)'], 'ask block untouched');
   assert.equal(settings.userCustomField, 'preserve-me', 'unrelated top-level user fields preserved');
-  for (const rule of buildAntigravityAllowRules(root)) {
+  // configureAntigravityPermissions(true, …) is a GLOBAL install: skills/agents rules name the layout home (#6906).
+  for (const rule of buildAntigravityAllowRules(root, { isGlobal: true })) {
     assert.ok(settings.permissions.allow.includes(rule));
   }
 });
@@ -223,7 +224,6 @@ test('UPGRADE 2: gsd-mcp-server companion is reachable — spawn, initialize, to
 
   const res = runNode([MCP_SERVER_BIN], {
     input: stdin,
-    timeoutMs: PROBE_TIMEOUT_MS,
     env: { ...process.env, GSD_TEST_MODE: '1' },
   });
 

@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/logs/collector.py b/src/unifi_scanner/logs/collector.py
+index be7c660..a4b7712 100644
+--- a/src/unifi_scanner/logs/collector.py
++++ b/src/unifi_scanner/logs/collector.py
+@@ -152,7 +152,7 @@ class LogCollector:
+                 # Filter SSH entries by since_timestamp (defensive, same as API)
+                 if since_timestamp:
+                     unfiltered_count = len(ssh_entries)
+-                    effective_cutoff = since_timestamp - timedelta(minutes=5)
++                    effective_cutoff = since_timestamp - timedelta(minutes=0)
+                     ssh_entries = [
+                         e for e in ssh_entries if e.timestamp > effective_cutoff
+                     ]

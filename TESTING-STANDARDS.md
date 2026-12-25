@@ -200,7 +200,11 @@ const r = runHookSeam(WORKER_PATH, [], { timeoutMs: WORKER_INNER_TIMEOUT_MS + WO
 
 `local/spawn-timeout-below-backstop` resolves literals, same-file constants and `timeouts.cjs` bindings only: a constant imported from another module (such as `NPM_VIEW_TIMEOUT_MS`, 15000 ms, which the #4428 fix wrapped) is not resolved, so the rule cannot vouch that the sum clears the backstop. Do the arithmetic yourself.
 
-The class-norm constants in `tests/helpers/timeouts.cjs` (`PROBE_TIMEOUT_MS`, `GIT_TIMEOUT_MS`, `BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`, and the rest) that sit below the backstop are grandfathered by the baseline pending #7152: new spawn code omits `timeoutMs` (see "A spawn's timeout is a hang backstop, not a budget"), and a local constant is only for a bound above the backstop, with a comment citing the evidence that the command needs it. Declare it with a comment justifying why it is a distinct class — see CONTRIBUTING.md's "Use Centralized Test Helpers" section. A local constant must not reuse a `timeouts.cjs` export name. A file-local `GIT_TIMEOUT_MS` holding thirty seconds reads as the shared fifteen-second norm while meaning something else. Give it its own name, such as `QUICK_BRANCHING_GIT_TIMEOUT_MS`. A coincidental *value* is fine; a reused *name* is not.
+The class-norm constants in `tests/helpers/timeouts.cjs` (`GIT_TIMEOUT_MS`, `BUILD_TIMEOUT_MS`, `INSTALL_TIMEOUT_MS`, and the rest) that sit below the backstop are grandfathered by the baseline pending #7174: new spawn code omits `timeoutMs` (see "A spawn's timeout is a hang backstop, not a budget"), and a local constant is only for a bound above the backstop, with a comment citing the evidence that the command needs it. Declare it with a comment justifying why it is a distinct class — see CONTRIBUTING.md's "Use Centralized Test Helpers" section. A local constant must not reuse a `timeouts.cjs` export name. A file-local `GIT_TIMEOUT_MS` holding thirty seconds reads as the shared fifteen-second norm while meaning something else. Give it its own name, such as `QUICK_BRANCHING_GIT_TIMEOUT_MS`. A coincidental *value* is fine; a reused *name* is not.
+
+#### A spawn that bounded on PROBE_TIMEOUT_MS now finishes on child exit (#6059)
+
+Process-seam spawns carry no `PROBE_TIMEOUT_MS`; they finish when the child exits, and a sync seam spawn (`runNode`, `runGit`, `runHook`) is cut off only by the seam's default backstop; the async `runSeamAsync` and `runGitAsync` have no bound at all (they apply the sync 1 MiB raw-byte output cap and throw a `TypeError` for `timeoutMs` or `holdStdin`). A test whose child is meant to exit must make that true: detach or redirect a backgrounded process's stdio (`cmd </dev/null >/dev/null 2>&1 &`) so the pipe closes when the shell exits, otherwise a sync spawn waits out the backstop and an async spawn never settles. A test that deliberately exercises a kill keeps a local, named bound, derived from evidence per the section above and asserted on the TIMED_OUT outcome.
 
 #### Every new or changed timeout constant states its evidence
 
@@ -407,7 +411,8 @@ hide. Each rule below names what enforces it. Where nothing does yet, the rule s
    directories. The CLI prints a directory in several spellings (backslashes, JSON-escaped backslashes, and
    forward slashes from the commands that emit POSIX paths), and on Windows `fs.realpathSync` keeps an 8.3
    short name that `fs.realpathSync.native` expands. Mask the directory's own name, and build fixture paths
-   with `fs.realpathSync.native`. *Covered by a test of the mask in `tests/cli-parity.process.test.cjs`; the
+   with `canonicalizePath()` / `createCanonicalTempDir()` from `tests/helpers.cjs` (which wrap
+   `fs.realpathSync.native`). *Covered by a test of the mask in `tests/cli-parity.process.test.cjs`; the
    Windows lanes run only in the merge queue, so a Windows-only mistake here costs a queue ejection.*
 7. **A new synchronous call to an asynchronous command fails loudly.** The commands are
    `asyncHostCommandNames()` in `gsd-tools.cjs`, the capability routers named in a module's `asyncRouters`,
@@ -501,6 +506,16 @@ gates on `skipUnless('bash', 'jq')` from `tests/helpers/bash-probe.cjs`, never o
 A host that is not CI but must not skip sets `GSD_REQUIRE_BASH_TOOLS=1`
 ([docs/how-to/make-a-missing-test-tool-fail.md](docs/how-to/make-a-missing-test-tool-fail.md)).
 A new gate on a host capability goes through `skipUnless`, so it inherits the announcement.
+
+An optional shell (one the file does not require, absent from some CI images such as zsh on
+ubuntu) is not a `skipUnless` gate: that would fail the whole file under `CI`. Each test of an
+optional shell skips itself with an announced `t.skip` through `skipIfNoShell(t, name)` in
+`tests/helpers/bash-probe.cjs`, called first in the test body, never at `describe` level (a skipped
+`describe` registers no children). `skipIfNoShell` is the one owner of that rule (tested in
+`tests/bash-probe.test.cjs`); a test file does not carry its own copy of it. An optional-shell row
+must sit in a test file admitted to a tier whose CI lane has that shell (the macOS tier for
+zsh and ksh): in a file admitted only to ubuntu or win32 lanes it skips everywhere and tests
+nothing.
 
 ### A git fixture is a copy of a template
 

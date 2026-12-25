@@ -15,7 +15,6 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { TOOLS_PATH, homeSandboxEnv, scrubConfigLocationEnv, cleanup, createTempProject } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runNode, formatSeamResult, OUTCOME } = require('./helpers/process-seam.cjs');
 const { MODEL_PROFILES } = require('../gsd-core/bin/lib/model-profiles.cjs');
 
@@ -37,7 +36,6 @@ describe('#6213 resolve-agent refuses GSD non-executor roles', () => {
     const r = runNode([TOOLS_PATH, 'resolve-agent', '--name', name, ...extra], {
       cwd: dir,
       env: { ...process.env, ...homeSandboxEnv(dir), GSD_TEST_MODE: '1', GSD_AGENTS_DIR: dir },
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     // A timeout or kill is its own failure, never read as a wrong answer.
     assert.strictEqual(r.outcome, OUTCOME.EXITED, `resolve-agent did not exit: ${formatSeamResult(r)}`);
@@ -146,7 +144,6 @@ describe('#6213 resolve-agent --phase --plan reports a refused plan hint like --
     const r = runNode([TOOLS_PATH, 'resolve-agent', '--phase', '02', '--plan', '02-01', ...extra], {
       cwd: root,
       env: { ...process.env, ...homeSandboxEnv(root), GSD_TEST_MODE: '1', GSD_AGENTS_DIR: agentsDir },
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assert.strictEqual(r.outcome, OUTCOME.EXITED, `resolve-agent did not exit: ${formatSeamResult(r)}`);
     return { exitCode: r.exitCode, stdout: r.stdout.trim(), stderr: r.stderr };

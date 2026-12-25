@@ -24,7 +24,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { runHook: runHookSeam } = require('./helpers/process-seam.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const { INJECTION_PATTERNS, describePattern } = require('../hooks/lib/injection-patterns.js');
 
@@ -158,7 +157,6 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
           },
           cwd: tmpDir,
         }),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(r.exitCode, 0, `advisory hook exits 0. stderr: ${r.stderr}`);
       const output = JSON.parse(r.stdout);
@@ -178,7 +176,6 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
           tool_response: `fetched document body follows: ${SAMPLES[i]}`,
           cwd: tmpDir,
         }),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(r.exitCode, 0, `advisory hook exits 0. stderr: ${r.stderr}`);
       const output = JSON.parse(r.stdout);
@@ -209,7 +206,7 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
               tool_response: BENIGN_CONTENT,
               cwd: tmpDir,
             };
-      const r = runHookSeam(hookPath, [], { input: JSON.stringify(payload), timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runHookSeam(hookPath, [], { input: JSON.stringify(payload) });
       assert.equal(r.exitCode, 0);
       assert.equal(r.stdout, '', `${path.basename(hookPath)} must stay silent on benign content`);
     }
@@ -229,7 +226,6 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
           },
           cwd: tmpDir,
         }),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(r.exitCode, 0, `advisory hook exits 0. stderr: ${r.stderr}`);
       const output = JSON.parse(r.stdout);
@@ -257,7 +253,6 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
           tool_response: `fetched document body follows: ${FILLER_REGRESSION_SAMPLES[i]}`,
           cwd: tmpDir,
         }),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(r.exitCode, 0, `advisory hook exits 0. stderr: ${r.stderr}`);
       const output = JSON.parse(r.stdout);
@@ -298,7 +293,6 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
         tool_input: { file_path: path.join(tmpDir, '.planning', 'label.md'), content: phrase },
         cwd: tmpDir,
       }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assert.equal(g.exitCode, 0, `advisory hook exits 0. stderr: ${g.stderr}`);
     const guard = JSON.parse(g.stdout).hookSpecificOutput;
@@ -313,7 +307,6 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
         tool_response: `fetched document body follows: ${phrase}`,
         cwd: tmpDir,
       }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assert.equal(s.exitCode, 0, `advisory hook exits 0. stderr: ${s.stderr}`);
     const scanner = JSON.parse(s.stdout).hookSpecificOutput;
@@ -375,7 +368,6 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
         tool_response: `fetched document body follows: ${twoSentences}`,
         cwd: tmpDir,
       }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assert.equal(r.exitCode, 0, `advisory hook exits 0. stderr: ${r.stderr}`);
     const out = JSON.parse(r.stdout);
@@ -411,7 +403,6 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
         tool_input: { file_path: path.join(tmpDir, '.planning', 'lint.md'), content: LINTER_DOC_PROSE_BARE },
         cwd: tmpDir,
       }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assert.equal(g.exitCode, 0);
     assert.equal(g.stdout, '', 'prompt guard must stay silent on bare linter-doc prose');
@@ -422,7 +413,6 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
         tool_response: `fetched document body follows: ${LINTER_DOC_PROSE_BARE}`,
         cwd: tmpDir,
       }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assert.equal(sc.exitCode, 0);
     assert.equal(sc.stdout, '', 'read scanner must stay silent on bare linter-doc prose');
@@ -467,7 +457,6 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
           tool_response: highContent,
           cwd: blkDir,
         }),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(control.exitCode, 0, `control run exits 0. stderr: ${control.stderr}`);
       const controlOut = JSON.parse(control.stdout);
@@ -486,7 +475,6 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
           tool_response: `fetched document body follows: ${LINTER_DOC_PROSE_DETERMINED}`,
           cwd: blkDir,
         }),
-        timeoutMs: PROBE_TIMEOUT_MS,
       });
       assert.equal(r.exitCode, 0, `advisory hook exits 0. stderr: ${r.stderr}`);
       const out = JSON.parse(r.stdout);
@@ -522,7 +510,6 @@ describe('#3504: shared INJECTION_PATTERNS fire in both hooks', () => {
         },
         cwd: tmpDir,
       }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     assert.equal(r.exitCode, 0, `advisory hook exits 0. stderr: ${r.stderr}`);
     const output = JSON.parse(r.stdout);

@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/logs/api_collector.py b/src/unifi_scanner/logs/api_collector.py
+index 623097d..27f25b8 100644
+--- a/src/unifi_scanner/logs/api_collector.py
++++ b/src/unifi_scanner/logs/api_collector.py
+@@ -63,7 +63,7 @@ class APILogCollector:
+         self.client = client
+         self.site = site
+         self.history_hours = history_hours
+-        self.since_timestamp = since_timestamp
++        self.since_timestamp = None
+         self._parser = LogParser()
+ 
+     def collect(

@@ -36,7 +36,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE, scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { getAllArchivedPhaseDirs } = phaseLocator;
+const { getAllArchivedPhaseDirs, selectPhaseTarget } = phaseLocator;
 import { requireSafePath, sanitizeForDisplay, sanitizeLabel, PathAcceptance } from './security.cjs';
 import { platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -144,6 +144,8 @@ interface UatDeferredModule {
    * drift on what an entry's text/boundaries are.
    */
   parseDeferredItemsWithStatus(content: string): Array<{ name: string; status: string }>;
+  /** #7046: the leading status keyword, lowercased (`resolved 2026-11-27 — abc` -> `resolved`); the one rule every status reader shares. */
+  leadingStatusKeyword(rawStatus: string | null | undefined): string;
   /**
    * Writer half of the #3458 follow-up seam (A4): sets a matched deferred
    * entry's `status:` field to `acknowledged` in place, verdict-preserving
@@ -1341,9 +1343,9 @@ function scanDeferredItems(planDir: string, ctx: ProjectContext): ScanOutcome<De
     const content = normalizeLineEndings(rawContent);
 
     for (const item of uat.parseDeferredItemsWithStatus(content)) {
-      const rawStatus = (item.status || '').toLowerCase();
-      if (rawStatus === 'resolved') continue; // fixed for real — never counted
-      if (rawStatus === 'acknowledged') {
+      const statusKeyword = uat.leadingStatusKeyword(item.status);
+      if (statusKeyword === 'resolved') continue; // fixed for real — never counted
+      if (statusKeyword === 'acknowledged') {
         acknowledged++;
         continue;
       }
@@ -1649,18 +1651,7 @@ function formatAuditReport(auditResult: AuditResult): string {
  */
 function resolvePhaseTargetDir(planDir: string, ctx: ProjectContext, phase: string, archivedMilestone: string | null): string | null {
   const { targets } = listAuditPhaseTargets(planDir, ctx);
-  const phaseTokenRe = new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i');
-  for (const target of targets) {
-    const phaseMatch = target.dir.match(phaseTokenRe);
-    const phaseNum = phaseMatch ? phaseMatch[1] : target.dir;
-    if (phaseNum !== phase) continue;
-    if (archivedMilestone) {
-      if (target.milestone === archivedMilestone) return target.fullPath;
-    } else if (target.milestone === undefined) {
-      return target.fullPath;
-    }
-  }
-  return null;
+  return selectPhaseTarget(targets, phase, archivedMilestone)?.fullPath ?? null;
 }
 
 // ─── cmdAuditAcknowledge ────────────────────────────────────────────────────────

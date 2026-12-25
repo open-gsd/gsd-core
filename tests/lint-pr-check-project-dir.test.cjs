@@ -8,7 +8,6 @@ const path = require('path');
 const { cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const LINT_SCRIPT = path.join(ROOT, 'scripts', 'lint-pr-check-project-dir.cjs');
@@ -25,7 +24,7 @@ function createFixtureDir() {
 }
 
 function runLint(args = []) {
-  const r = runNode([LINT_SCRIPT, ...args], { timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runNode([LINT_SCRIPT, ...args]);
   return toLegacyResult(r);
 }
 
@@ -119,7 +118,7 @@ describe('lint-pr-check-project-dir', () => {
   });
 
   test('script parses without syntax errors', () => {
-    const result = runNode(['--check', LINT_SCRIPT], { timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode(['--check', LINT_SCRIPT]);
     assert.strictEqual(result.exitCode, 0, result.stderr);
   });
 });

@@ -265,7 +265,7 @@ CJS command family routers dispatch through `CommandRoutingHub`. The hub owns th
 
 ### Check Gate Modules (`src/gate-*.cts`, `src/check-command-router.cts`, #5139, epic #5056)
 
-Every `gsd-tools check <gate>` verb is a module that returns a value; the router only turns that value into output. Each gate module (`gate-decision-coverage-plan`, `gate-decision-coverage-verify`, `gate-ui-plan`, `gate-ui-safety`, `gate-tdd-review-checkpoint`, `gate-tdd-red-evidence`, `gate-verify-command-paths`, `gate-verify-failure-directions`, `gate-gap-analysis-plan-post`, `gate-predicate`, `gate-api-coverage-verify-pre`, and, since #5219 (ADR-5057 §4), `gate-schema-drift`, `gate-codebase-drift`, `gate-context-drift` and `gate-prohibition-enforcement`) returns a `GateResult` from `gate-verdict`: a `GateVerdict` (`outcome`, `block`, a frozen ordered `payload`) or a `GateUsageFailure`. `GATE_FAILURE_CODE` is the closed set of failure codes.
+Every `gsd-tools check <gate>` verb is a module that returns a value; the router only turns that value into output. Each gate module (`gate-decision-coverage-plan`, `gate-decision-coverage-verify`, `gate-decision-format`, `gate-ui-plan`, `gate-ui-safety`, `gate-tdd-review-checkpoint`, `gate-tdd-red-evidence`, `gate-verify-command-paths`, `gate-verify-failure-directions`, `gate-gap-analysis-plan-post`, `gate-predicate`, `gate-api-coverage-verify-pre`, and, since #5219 (ADR-5057 §4), `gate-schema-drift`, `gate-codebase-drift`, `gate-context-drift` and `gate-prohibition-enforcement`) returns a `GateResult` from `gate-verdict`: a `GateVerdict` (`outcome`, `block`, a frozen ordered `payload`) or a `GateUsageFailure`. `GATE_FAILURE_CODE` is the closed set of failure codes.
 
 The gate roster, support modules, ESLint boundaries and the behavior differences from the pre-refactor router are in [Check gate modules](reference/check-gate-modules.md); the design is [ADR-5057](adr/5057-one-owner-per-workflow-verdict.md), and the roster is in [`docs/INVENTORY.md`](INVENTORY.md).
 
@@ -443,7 +443,6 @@ ui-phase → UI-SPEC.md (design contract, optional)
     │
     ▼
 plan-phase
-    ├── Research gate (blocks if RESEARCH.md has unresolved open questions)
     ├── Phase Researcher → RESEARCH.md
     │       └── Package Legitimacy Gate: registry-API verdict on every package; [SLOP] removed,
     │           [SUS]/[ASSUMED] flagged; Audit table written to RESEARCH.md
@@ -451,6 +450,10 @@ plan-phase
     │       └── checkpoint:human-verify injected before [ASSUMED]/[SUS] installs;
     │           T-{phase}-SC STRIDE row added for install-bearing plans
     ├── Plan Checker → Verify loop (max 3x)
+    │       └── Research gate (Dimension 11): blocks until each open RESEARCH.md question cites
+    │           only D-NNs from CONTEXT.md <decisions>, outside Claude's Discretion, one answering
+    │           it; a cited source settles only a factual gap. Skipped with the verify loop
+    │           (--skip-verify, workflow.plan_check: false, --research-phase)
     ├── Requirements coverage gate (REQ-IDs → plans)
     └── Decision coverage gate (CONTEXT.md `<decisions>` → plans, BLOCKING — #2492)
     │
@@ -532,6 +535,12 @@ The installer (`bin/install.js`, ~10,700 lines) handles:
 8. **Manifest tracking** — Writes `gsd-file-manifest.json` for clean uninstall. The manifest also records which `runtime` and which `scope` (`global`/`local`) wrote it, under a `manifestVersion` schema field, so a reader can answer "which surfaces are installed, at which scopes" without inferring it from the directory the file sits in ([ADR 2866](adr/2866-install-surface-resolution.md), #2872). Manifests written before that carry no such fields and are read without error — no reinstall is required. See [Installer Migrations → File Manifest](installer-migrations.md#file-manifest)
 9. **Uninstall mode** — `--uninstall` removes all GSD files, hooks, and settings
 
+`install-file-plan.cjs` lists the files an install writes, section by section (`createInstallPlan`),
+and applies the copy entries (`applyPlannedFiles`). The installer calls the same planners where it
+writes each section. Planning never reads the install target. It reads the package source, the
+user's GSD defaults (model overrides, when OpenCode and Kilo agents are staged) and, given a
+capability registry, the installed capability skills.
+
 `installRuntimeArtifacts` (`install-engine.cjs`) returns the executed plan it ran — per kind, per
 scope, including on the combined OpenCode/Kilo family path, which previously early-returned `void` —
 rather than being observable only by re-reading disk afterward. Its destination-writing IO (copies,
@@ -574,7 +583,7 @@ Runtime Engine (Claude Code / Antigravity CLI)
     │   Reads: stdin (session JSON)
     │   Writes: stdout (formatted status), /tmp/claude-ctx-{session}.json (bridge)
     │
-    ├── PostToolUse/AfterTool event ──► gsd-context-monitor.js
+    ├── PostToolUse event ──► gsd-context-monitor.js
     │   Reads: stdin (tool event JSON), /tmp/claude-ctx-{session}.json (bridge)
     │   Writes: stdout (hookSpecificOutput with additionalContext warning)
     │
@@ -637,7 +646,7 @@ One `opencode` runtime serves OpenCode 1.x and 2.x ([ADR-5331](adr/5331-opencode
 ### Abstraction Points
 
 1. **Tool name mapping** — Each runtime has its own tool names (e.g., Claude's `Bash` → Copilot's `execute`)
-2. **Hook event names** — Claude uses `PostToolUse`, Antigravity uses `AfterTool`
+2. **Hook event names** — Claude and Antigravity use `PreToolUse`/`PostToolUse`; Antigravity reads them from its own `hooks.json`
 3. **Agent frontmatter** — Each runtime has its own agent definition format
 4. **Path conventions** — Each runtime stores config in different directories
 5. **Model references** — `inherit` profile lets GSD defer to runtime's model selection

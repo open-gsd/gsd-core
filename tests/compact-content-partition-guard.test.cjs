@@ -21,9 +21,9 @@
  *   - checks 2/3 (disjointness, registration) run unconditionally against the real repo —
  *     they need no PR diff, just the files on disk.
  *   - checks 1/4/5 (completeness, protected content, boundary moves) are PR-diff-scoped:
- *     they compare the resolved base ref (origin/next, mirroring the base-ref-resolution
- *     idiom `tests/helpers/emitted-runtime.cjs`'s `resolveBase` already implements) against
- *     HEAD. When no base ref resolves (a fresh clone, a shallow/detached CI context), they
+ *     they compare the merged base that `tests/helpers/emitted-runtime.cjs`'s
+ *     `resolveAttributionBase` returns, the same base the emitted-attribution gate uses (#6951),
+ *     against HEAD. When no base ref resolves (a fresh clone, a shallow/detached CI context), they
  *     skip cleanly — this is the ambient-run guard the dispatch brief calls out, and it is
  *     deliberately asymmetric with `readBoundaryMoveTrailers`'s own contract: THAT function
  *     throws on an uncomputable range because it is answering "did THIS PR declare its
@@ -46,7 +46,10 @@ const fc = require('fast-check');
 const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
 const { runGit, OUTCOME } = require('./helpers/process-seam.cjs');
-const { REPO_ROOT, EMITTED_RUNTIME_GIT_TIMEOUT_MS, safeDirArgs, resolveBase } = require('./helpers/emitted-runtime.cjs');
+const {
+  REPO_ROOT, EMITTED_RUNTIME_GIT_TIMEOUT_MS, safeDirArgs, resolveAttributionBase,
+} = require('./helpers/emitted-runtime.cjs');
+const { makeStalePinRepo } = require('./helpers/stale-pin-repo.cjs');
 const { ACK_TRAILER_DELIM } = require('./helpers/emitted-diff.cjs');
 const {
   DEFAULT_WORKFLOWS_DIR,
@@ -65,30 +68,18 @@ const {
 
 /** `<repoRoot>`-relative, forward-slash path, matching the trailer-key / reference shape
  *  PARTITION-RULES.md and `checkRegistration` both use. */
-function toRepoRelative(absPath) {
-  return path.relative(REPO_ROOT, absPath).split(path.sep).join('/');
-}
-
-/** `git merge-base <baseRef> HEAD`, or `null` on any failure (ambient guard: this is a
- *  "nothing to compare" signal, never a hard error, for the reasons in the file header). */
-function computeMergeBaseSha(baseRef) {
-  const result = runGit([...safeDirArgs(REPO_ROOT), 'merge-base', baseRef, 'HEAD'], {
-    cwd: REPO_ROOT,
-    timeoutMs: EMITTED_RUNTIME_GIT_TIMEOUT_MS,
-  });
-  if (result.outcome !== OUTCOME.EXITED || result.exitCode !== 0) return null;
-  const sha = result.stdout.trim();
-  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+function toRepoRelative(absPath, cwd) {
+  return path.relative(cwd, absPath).split(path.sep).join('/');
 }
 
 /** `git diff --name-status <mergeBaseSha>...HEAD -- gsd-core/workflows`, parsed into
  *  `{status, path}` rows (`path` is always the CURRENT path — the second field of an
  *  `R###\told\tnew` rename row, or the single field of every other status). `null` on
  *  any git failure (ambient guard). */
-function diffNameStatusForWorkflows(mergeBaseSha) {
+function diffNameStatusForWorkflows(mergeBaseSha, cwd) {
   const result = runGit(
-    [...safeDirArgs(REPO_ROOT), 'diff', '--name-status', `${mergeBaseSha}...HEAD`, '--', 'gsd-core/workflows'],
-    { cwd: REPO_ROOT, timeoutMs: EMITTED_RUNTIME_GIT_TIMEOUT_MS },
+    [...safeDirArgs(cwd), 'diff', '--name-status', `${mergeBaseSha}...HEAD`, '--', 'gsd-core/workflows'],
+    { cwd, timeoutMs: EMITTED_RUNTIME_GIT_TIMEOUT_MS },
   );
   if (result.outcome !== OUTCOME.EXITED || result.exitCode !== 0) return null;
   return result.stdout
@@ -103,9 +94,9 @@ function diffNameStatusForWorkflows(mergeBaseSha) {
 
 /** `git show <ref>:<relPath>`, or `null` if the path is absent at `ref` (or on any other
  *  git failure — see the file header on why this check family never throws for that). */
-function showAtRefOrNull(ref, relPath) {
-  const result = runGit([...safeDirArgs(REPO_ROOT), 'show', `${ref}:${relPath}`], {
-    cwd: REPO_ROOT,
+function showAtRefOrNull(ref, relPath, cwd) {
+  const result = runGit([...safeDirArgs(cwd), 'show', `${ref}:${relPath}`], {
+    cwd,
     timeoutMs: EMITTED_RUNTIME_GIT_TIMEOUT_MS,
   });
   return result.outcome === OUTCOME.EXITED && result.exitCode === 0 ? result.stdout : null;
@@ -244,21 +235,25 @@ function checkBoundaryMovesForSplit({
 }
 
 /**
- * Full PR-diff-scoped orchestration for checks 1, 4, 5 against the REAL repo. Returns
+ * Full PR-diff-scoped orchestration for checks 1, 4, 5 against the repo at `cwd`. Returns
  * `{skipped: true, reason}` when there is genuinely nothing to compare (ambient guard);
- * otherwise `{skipped: false, completeness, protectedContent, boundaryMoves}`.
+ * otherwise `{skipped: false, sha, completeness, protectedContent, boundaryMoves}`.
  */
-function runPrDiffScopedChecks() {
-  const base = resolveBase();
+function runPrDiffScopedChecks({ env = process.env, cwd = REPO_ROOT } = {}) {
+  // Ambient guard: an uncomputable merge-base is "nothing to compare", not a failure.
+  let base;
+  try {
+    base = resolveAttributionBase(env, { cwd });
+  } catch (err) {
+    return { skipped: true, reason: err.message };
+  }
   if (!base) return { skipped: true, reason: 'no resolvable base ref (origin/next unavailable)' };
+  const mergeBaseSha = base.sha;
 
-  const mergeBaseSha = computeMergeBaseSha(base.ref);
-  if (!mergeBaseSha) return { skipped: true, reason: `merge-base unresolvable for "${base.ref}..HEAD"` };
-
-  const diff = diffNameStatusForWorkflows(mergeBaseSha);
+  const diff = diffNameStatusForWorkflows(mergeBaseSha, cwd);
   if (diff === null) return { skipped: true, reason: 'git diff --name-status failed' };
 
-  const splits = discoverRegisteredSplits().filter((s) => s.spineExists);
+  const splits = discoverRegisteredSplits(path.join(cwd, 'gsd-core', 'workflows')).filter((s) => s.spineExists);
   const completeness = [];
   const protectedContent = [];
   const boundaryMoves = [];
@@ -273,8 +268,8 @@ function runPrDiffScopedChecks() {
   for (const name of newlySplitNames) {
     const split = splits.find((s) => s.name === name);
     if (!split) continue;
-    const spineRel = toRepoRelative(split.spinePath);
-    const oldSpineContent = showAtRefOrNull(mergeBaseSha, spineRel);
+    const spineRel = toRepoRelative(split.spinePath, cwd);
+    const oldSpineContent = showAtRefOrNull(mergeBaseSha, spineRel, cwd);
     const newSpineContent = fs.readFileSync(split.spinePath, 'utf8');
     const newDetailContents = split.detailPaths.map((p) => fs.readFileSync(p, 'utf8'));
     completeness.push(
@@ -302,11 +297,11 @@ function runPrDiffScopedChecks() {
   // at all, so it must never be checked against that requirement retroactively.
   for (const split of splits) {
     if (newlySplitNames.has(split.name)) continue;
-    const spineRel = toRepoRelative(split.spinePath);
-    const oldSpineContent = showAtRefOrNull(mergeBaseSha, spineRel);
+    const spineRel = toRepoRelative(split.spinePath, cwd);
+    const oldSpineContent = showAtRefOrNull(mergeBaseSha, spineRel, cwd);
     if (oldSpineContent === null) continue; // no old spine to compare against at this ref
     const newSpineContent = fs.readFileSync(split.spinePath, 'utf8');
-    const detailPathToContent = new Map(split.detailPaths.map((p) => [toRepoRelative(p), fs.readFileSync(p, 'utf8')]));
+    const detailPathToContent = new Map(split.detailPaths.map((p) => [toRepoRelative(p, cwd), fs.readFileSync(p, 'utf8')]));
 
     const protectedViolations = checkProtectedContentForPair({
       splitName: split.name,
@@ -319,7 +314,7 @@ function runPrDiffScopedChecks() {
     const excludeLines = new Set(protectedViolations.map((v) => v.line));
     const oldDetailContentByPath = new Map();
     for (const relPath of detailPathToContent.keys()) {
-      oldDetailContentByPath.set(relPath, showAtRefOrNull(mergeBaseSha, relPath));
+      oldDetailContentByPath.set(relPath, showAtRefOrNull(mergeBaseSha, relPath, cwd));
     }
     boundaryMoves.push(
       ...checkBoundaryMovesForSplit({
@@ -330,13 +325,13 @@ function runPrDiffScopedChecks() {
         oldDetailContentByPath,
         newDetailContentByPath: detailPathToContent,
         excludeLines,
-        baseRef: base.ref,
-        cwd: REPO_ROOT,
+        baseRef: mergeBaseSha,
+        cwd,
       }),
     );
   }
 
-  return { skipped: false, completeness, protectedContent, boundaryMoves };
+  return { skipped: false, sha: mergeBaseSha, completeness, protectedContent, boundaryMoves };
 }
 
 // ─── real-repo assertions (checks 2/3 unconditional; 1/4/5 PR-diff-scoped) ────────────
@@ -380,6 +375,41 @@ describe('compact-content partition guard — real repo state (ADR-4139 Decision
       result.boundaryMoves, [],
       `undeclared boundary-move (check 5) violations: ${JSON.stringify(result.boundaryMoves, null, 2)}`,
     );
+  });
+
+  const SPINE = 'gsd-core/workflows/demo.md';
+  const DETAIL = 'gsd-core/workflows/demo/detail/more.md';
+
+  test('#6951: a base-only new split is not judged as newly split by this branch', (t) => {
+    const { root, b1, env } = makeStalePinRepo(t, {
+      seed: { [SPINE]: 'alpha rule\nbeta rule\n' },
+      baseOnly: { [SPINE]: 'alpha rule\n', [DETAIL]: 'gamma rule\n' },
+      pr: { 'other.txt': 'x\n' },
+    });
+    const result = runPrDiffScopedChecks({ env, cwd: root });
+    assert.deepStrictEqual(result.completeness, []);
+    assert.equal(result.sha, b1);
+    assert.equal(result.sha, resolveAttributionBase(env, { cwd: root }).sha);
+  });
+
+  test('#6951: a base-only Boundary-Move trailer does not declare this branch\'s move', (t) => {
+    const { root, env } = makeStalePinRepo(t, {
+      seed: { [SPINE]: 'alpha rule\nbeta rule\n', [DETAIL]: 'gamma rule\n' },
+      baseOnly: { 'other.txt': 'x\n' },
+      baseOnlyTrailer: `Boundary-Move-Declared: ${SPINE}${ACK_TRAILER_DELIM}someone else's move`,
+      pr: { [SPINE]: 'alpha rule\n', [DETAIL]: 'gamma rule\nbeta rule\n' },
+    });
+    const result = runPrDiffScopedChecks({ env, cwd: root });
+    assert.deepStrictEqual(result.boundaryMoves.map((v) => v.line), ['beta rule']);
+  });
+
+  test('#6951: the PR-diff checks skip when no base ref resolves', (t) => {
+    const { root } = makeStalePinRepo(t, {
+      seed: { [SPINE]: 'alpha rule\n' }, baseOnly: {}, pr: { 'other.txt': 'x\n' }, branch: 'main',
+    });
+    const result = runPrDiffScopedChecks({ env: {}, cwd: root });
+    assert.equal(result.skipped, true);
+    assert.match(result.reason, /no resolvable base ref/);
   });
 
   test('plan-phase spine references the shared compact-content gate exactly once (real-repo sanity, folded in from the retired pilot test)', () => {
@@ -741,6 +771,216 @@ describe('failing-first fixture: check 5 (boundary moves declared)', () => {
     });
 
     assert.deepStrictEqual(violations, []);
+  });
+
+  // The merge queue's test commit for a squash-merge repo is a single commit whose
+  // parent is the base tip, with the PR title plus the PR's concatenated commit
+  // bodies as its message. The declaring commit is not an ancestor of that test
+  // commit, so its trailer sits outside the merge-base..HEAD range, and the
+  // declaration text survives only column-0 mid-message in the squash message —
+  // where git's trailer parser never looks (#7287: PR #5466 was ejected on exactly
+  // this shape). These fixtures pin the squash-context read and its fail-closed
+  // siblings.
+
+  test('SQUASH — a squash-shaped head declares in its message body, not in trailer position', (t) => {
+    const dir = makeTempRepo('gsd-partition-boundary-squash-');
+    t.after(() => cleanup(dir));
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nOrdinary line that will move.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n');
+    commitMessage(dir, 'init\n\nbaseline, no move yet\n');
+    const baseSha = headSha(dir);
+
+    const oldSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const oldDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n\nOrdinary line that will move.\n');
+    commitMessage(
+      dir,
+      'fix(#5466): move a line and declare it in the body (#5466)\n'
+      + '\n'
+      + '* fix(#5466): move a line and declare it in the body\n'
+      + '\n'
+      + 'The move is forced by the workflow size cap.\n'
+      + '\n'
+      + `Boundary-Move-Declared: ${SPINE_KEY} — merging next without this move puts the spine over the cap\n`
+      + '\n'
+      + '* fix(#5466): drop the unpaired fence\n'
+      + '\n'
+      + 'Another inner body, so the declaration is mid-message and never the footer.\n',
+    );
+
+    const newSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const newDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    const violations = checkBoundaryMovesForSplit({
+      splitName: 'spine',
+      spineRelPath: SPINE_KEY,
+      oldSpineContent,
+      newSpineContent,
+      oldDetailContentByPath: new Map([['detail.md', oldDetailContent]]),
+      newDetailContentByPath: new Map([['detail.md', newDetailContent]]),
+      excludeLines: new Set(),
+      baseRef: baseSha,
+      cwd: dir,
+    });
+
+    assert.deepStrictEqual(violations, [], 'the declaration in the squash message body must excuse the move');
+  });
+
+  test('SQUASH — a squash-shaped head with no declaration anywhere still fails (fail-closed)', (t) => {
+    const dir = makeTempRepo('gsd-partition-boundary-squash-nodecl-');
+    t.after(() => cleanup(dir));
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nOrdinary line that will move.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n');
+    commitMessage(dir, 'init\n\nbaseline, no move yet\n');
+    const baseSha = headSha(dir);
+
+    const oldSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const oldDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n\nOrdinary line that will move.\n');
+    commitMessage(
+      dir,
+      'fix(#5466): move a line (#5466)\n'
+      + '\n'
+      + '* fix(#5466): move a line\n'
+      + '\n'
+      + 'The move is forced by the workflow size cap.\n'
+      + '\n'
+      + '* fix(#5466): drop the unpaired fence\n'
+      + '\n'
+      + 'Another inner body.\n',
+    );
+
+    const newSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const newDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    const violations = checkBoundaryMovesForSplit({
+      splitName: 'spine',
+      spineRelPath: SPINE_KEY,
+      oldSpineContent,
+      newSpineContent,
+      oldDetailContentByPath: new Map([['detail.md', oldDetailContent]]),
+      newDetailContentByPath: new Map([['detail.md', newDetailContent]]),
+      excludeLines: new Set(),
+      baseRef: baseSha,
+      cwd: dir,
+    });
+
+    assert.ok(violations.length > 0, 'a squash-shaped head with no declaration anywhere must still fail');
+    assert.strictEqual(violations[0].kind, 'undeclared_boundary_move');
+  });
+
+  test('SQUASH — a prose mention and a delimiter-less key line are not declarations', (t) => {
+    const dir = makeTempRepo('gsd-partition-boundary-squash-prose-');
+    t.after(() => cleanup(dir));
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nOrdinary line that will move.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n');
+    commitMessage(dir, 'init\n\nbaseline, no move yet\n');
+    const baseSha = headSha(dir);
+
+    const oldSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const oldDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n\nOrdinary line that will move.\n');
+    commitMessage(
+      dir,
+      'fix(#5466): move a line (#5466)\n'
+      + '\n'
+      + '* fix(#5466): move a line\n'
+      + '\n'
+      + 'the Boundary-Move-Declared trailer names the spine, per PARTITION-RULES.md.\n'
+      + '\n'
+      + 'Boundary-Move-Declared: see the docs\n'
+      + '\n'
+      + `  Boundary-Move-Declared: ${SPINE_KEY} — indented, so the column-0 anchor must reject it\n`
+      + '\n'
+      + `Boundary-Move-Declared:${SPINE_KEY} — no space after the colon\n`
+      + '\n'
+      + 'Another inner body.\n',
+    );
+
+    const newSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const newDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    const violations = checkBoundaryMovesForSplit({
+      splitName: 'spine',
+      spineRelPath: SPINE_KEY,
+      oldSpineContent,
+      newSpineContent,
+      oldDetailContentByPath: new Map([['detail.md', oldDetailContent]]),
+      newDetailContentByPath: new Map([['detail.md', newDetailContent]]),
+      excludeLines: new Set(),
+      baseRef: baseSha,
+      cwd: dir,
+    });
+
+    assert.ok(violations.length > 0, 'a prose mention, a delimiter-less key line, an indented declaration and a no-space declaration are not declarations');
+    assert.strictEqual(violations[0].kind, 'undeclared_boundary_move');
+  });
+
+  test('SQUASH — a body declaration does not lend across a multi-commit range (shape-gate negative side)', (t) => {
+    const dir = makeTempRepo('gsd-partition-boundary-squash-merge-');
+    t.after(() => cleanup(dir));
+
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nOrdinary line that will move.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n');
+    commitMessage(dir, 'init\n\nbaseline, no move yet\n');
+    const baseSha = headSha(dir);
+
+    const oldSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const oldDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    // The side branch carries the move and HEAD is a merge commit whose FIRST
+    // parent is the merge-base, so the parent-equality gate passes and only the
+    // single-commit length gate can decline the body scan — deleting that gate
+    // lets the merge message's declaration lend and this fixture fails.
+    gitOrThrow(['checkout', '-q', '-b', 'side'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+    fs.writeFileSync(path.join(dir, 'spine.md'), 'Line A.\n\nLine C.\n');
+    fs.writeFileSync(path.join(dir, 'detail.md'), 'Line D.\n\nOrdinary line that will move.\n');
+    commitMessage(dir, 'move the line to detail\n\nthe move itself\n');
+
+    gitOrThrow(['checkout', '-q', 'main'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+    const mergeMsgFile = path.join(os.tmpdir(), `gsd-partition-guard-merge-msg-${crypto.randomBytes(6).toString('hex')}.txt`);
+    fs.writeFileSync(mergeMsgFile,
+      'Merge branch \'side\' (#7287 fixture)\n'
+      + '\n'
+      + '* move the line to detail\n'
+      + '\n'
+      + 'The move is forced by the workflow size cap.\n'
+      + '\n'
+      + `Boundary-Move-Declared: ${SPINE_KEY} — merging the side branch without this move puts the spine over the cap\n`
+      + '\n'
+      + 'The merge itself carries no other change.\n');
+    try {
+      gitOrThrow(['merge', '--no-ff', '-q', '-F', mergeMsgFile, 'side'], { cwd: dir, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
+    } finally {
+      cleanup(mergeMsgFile);
+    }
+
+    const newSpineContent = fs.readFileSync(path.join(dir, 'spine.md'), 'utf8');
+    const newDetailContent = fs.readFileSync(path.join(dir, 'detail.md'), 'utf8');
+
+    const violations = checkBoundaryMovesForSplit({
+      splitName: 'spine',
+      spineRelPath: SPINE_KEY,
+      oldSpineContent,
+      newSpineContent,
+      oldDetailContentByPath: new Map([['detail.md', oldDetailContent]]),
+      newDetailContentByPath: new Map([['detail.md', newDetailContent]]),
+      excludeLines: new Set(),
+      baseRef: baseSha,
+      cwd: dir,
+    });
+
+    assert.ok(violations.length > 0, 'a declaration in the merge commit\'s body must not lend across the multi-commit range');
+    assert.strictEqual(violations[0].kind, 'undeclared_boundary_move');
   });
 
   test('uncomputable range still throws through checkBoundaryMovesForSplit (never silently passes)', (t) => {

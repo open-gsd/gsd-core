@@ -55,7 +55,7 @@ import { readRecordedPlanTotal } from './state-transition.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { resolveReportedRuntime } from './host-runtime-detection.cjs';
 import { advisorNoticeFor } from './session-advisor.cjs';
-import { tryWithinRoot, loadTrustedGlobalRoots, PathAcceptance } from './security.cjs';
+import { tryWithinRoot, loadTrustedGlobalRoots, sanitizeForPrompt, PathAcceptance } from './security.cjs';
 import { getGlobalSkillDir, getGlobalSkillDisplayPath, getGlobalSkillsBase, getGlobalConfigDir } from './runtime-homes.cjs';
 import { resolveRuntimeNameFromCandidates, UnknownRuntimeError } from './runtime-name-policy.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- frontmatter.cjs is an export= CommonJS module
@@ -103,16 +103,16 @@ const {
 } = onboardProjection;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- verify-command-grounding.cjs is an export= CommonJS module
 import verifyCommandGrounding = require('./verify-command-grounding.cjs');
-const { harvestPriorVerifyCommands } = verifyCommandGrounding;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7291: task-content-resolution.cjs is an export= CommonJS module
+import taskContentResolution = require('./task-content-resolution.cjs');
 
 const { output, error, ERROR_REASON, formatDiagnosticToken } = io;
 const { loadConfig, loadConfigResolved } = configLoader;
 const { resolveModelInternal, resolveGranularityInternal, assertValidGranularityOverride } = modelResolver;
 const {
-  phaseDirectoryOptions, findPhaseInternal, listMilestonePhaseDirs, listAllPhaseDirs,
+  phaseDirectoryOptions, findPhaseInternal, resolvePhase, listMilestonePhaseDirs, listAllPhaseDirs,
 } = phaseLocator;
 const {
-  getRoadmapPhaseInternal,
   getMilestoneInfo,
   stripShippedMilestones,
   extractCurrentMilestone,
@@ -133,7 +133,6 @@ const {
   PHASE_DEP_REF_SOURCE,
   extractPhaseDependencyTokens,
   isNegatedDependencyLead,
-  isForeignPrefixedPhaseQuery,
   isSentinelPhaseId,
   extractPhaseToken,
   scopeToPhase,
@@ -179,100 +178,6 @@ void stripShippedMilestones;
 
 // Accept all bold/colon variants of the Requirements header (#2769)
 
-// #2056/#2104: isForeignPrefixedPhaseQuery is imported from phase-id.cts
-// (the canonical predicate). parsePhasePrefix is no longer needed locally.
-// phaseInfoMatchesExactPrefix and roadmapPhaseMatchesExactPrefix are local
-// helpers that post-filter the lookup results for foreign-prefix queries.
-
-function phaseInfoMatchesExactPrefix(
-  phaseInfo: Record<string, unknown> | null,
-  phase: string,
-): boolean {
-  const num = phaseInfo?.['phase_number'];
-  const numStr = typeof num === 'string' ? num : (typeof num === 'number' ? String(num) : '');
-  return numStr.toUpperCase() === phase.toUpperCase();
-}
-
-// #4906 Phase 5 (#4984): NOT migrated onto the heading-baseline selector —
-// this site was never one of the five ADR-4910 §8 call sites this phase owns
-// (init milestone/progress heading scans + milestone.cts's unstarted-phase
-// guard, all via buildPhaseHeadingScanRegex), and adding a NEW direct
-// any-bracket selector consumer here inflated init.cts's
-// tests/adr-612-bracket-heading-selection.test.cjs census past its pinned
-// count. Left bracket-blind deliberately, matching this call's pre-#4984
-// behavior; folding it into the census is Phase 6 work.
-function roadmapPhaseMatchesExactPrefix(
-  roadmapPhase: Record<string, unknown> | null,
-  phase: string,
-): boolean {
-  const sectionRaw = roadmapPhase?.['section'];
-  const section = typeof sectionRaw === 'string' ? sectionRaw : '';
-  // phase-id-owner: deliberately unmigrated (#4984 revert) — see comment above the function.
-  return new RegExp(`^#{2,4}\\s*Phase\\s+${escapeRegex(phase)}(?:\\b|\\s|:)`, 'i').test(section);
-}
-
-// #2104: shared helpers that wrap findPhaseInternal / getRoadmapPhaseInternal
-// with the #2056 foreign-prefix guard, so every init command gets the same
-// protection without duplicating the guard logic at each call site.
-function guardedFindPhase(
-  ctx: ProjectContext,
-  phase: string,
-  projectCode: unknown,
-  phaseNaming: unknown,
-): Record<string, unknown> | null {
-  let phaseInfo = findPhaseInternal(ctx, phase, undefined, phaseDirectoryOptions(ctx, { phase_naming: phaseNaming, project_code: projectCode })) as unknown as Record<string, unknown> | null;
-  if (isForeignPrefixedPhaseQuery(phase, projectCode) && !phaseInfoMatchesExactPrefix(phaseInfo, phase)) {
-    phaseInfo = null;
-  }
-  return phaseInfo;
-}
-
-function guardedGetRoadmapPhase(
-  ctx: ProjectContext,
-  phase: string,
-  projectCode: unknown,
-): Record<string, unknown> | null {
-  let roadmapPhase = getRoadmapPhaseInternal(ctx, phase) as unknown as Record<string, unknown> | null;
-  if (isForeignPrefixedPhaseQuery(phase, projectCode) && !roadmapPhaseMatchesExactPrefix(roadmapPhase, phase)) {
-    roadmapPhase = null;
-  }
-  return roadmapPhase;
-}
-
-// #2994: `phase_slug` is re-derived from a roadmap-only `phase_name` (no disk
-// directory exists yet) identically at every synthetic-fallback call site
-// below — factored out once so the slugification formula itself cannot drift.
-function slugifyPhaseName(phaseName: string | null): string | null {
-  // #3883 (ADR-3473 §8.3): delegate to the canonical slug formula
-  // (generateSlugInternal, core-utils.cts) rather than re-implementing it.
-  // `maxLen: null` preserves this site's pre-migration untruncated contract —
-  // the 60-char default would collapse two distinct >60-char phase names onto
-  // the same reported phase_slug.
-  return phaseName ? coreUtils.generateSlugInternal(phaseName, null) : null;
-}
-
-/**
- * #4854: the one place that decides which name an `init` verb emits as
- * `phase_name`. When a phase directory exists, `searchPhaseInDir` derives
- * `phaseInfo.phase_name` from the directory-name remainder — already slugified
- * (`phase.add` writes `${num}-${slug}` dirs), so it comes out byte-identical to
- * `phase_slug`. The ROADMAP carries the curated display name
- * (`### Phase N: <Name>`), so it wins; the disk-derived name is the fallback
- * for a phase the ROADMAP does not describe, then `null`. #3171 fixed this
- * inline for `init execute-phase` only; plan-phase (whose `phase_name` reaches
- * STATE.md through `state planned-phase --name`), verify-work, code-review,
- * discuss-phase-assumptions and phase-op read the raw disk value. `phase_slug`
- * is deliberately not routed through here — it stays disk-derived.
- */
-function resolvePhaseDisplayName(
-  phaseInfo: Record<string, unknown> | null,
-  roadmapPhase: Record<string, unknown> | null,
-): string | null {
-  return (roadmapPhase?.['phase_name'] as string | undefined)
-    || (phaseInfo?.['phase_name'] as string | undefined)
-    || null;
-}
-
 /**
  * #5629: the phase SPEC as init facts, for every init payload a SPEC-consuming workflow parses
  * (discuss-phase via `phase-op`, discuss-phase-assumptions, plan-phase). `has_spec` is always present;
@@ -295,42 +200,32 @@ function phaseSpecFacts(phaseDirAbs: string | null): { has_spec: boolean; spec_p
 }
 
 /**
- * #2994 (review finding, DEFECT.GENERATIVE-FIX): shared archived/not-found
- * fallback applied identically by `cmdInitExecutePhase`, `cmdInitPlanPhase`,
- * `cmdInitVerifyWork`, `cmdInitCodeReview`, `cmdInitReview`, and
- * `cmdInitDiscussPhaseAssumptions` — 6 call sites previously reproducing the
- * exact same two-branch control flow verbatim (only the synthetic
- * replacement object's field set differs per caller, supplied here via
- * `buildFallback`). `cmdInitPhaseOp` does not use this helper (its own fallback
- * object differs by one field, `has_reviews` absent, so it is not a
- * byte-identical copy), but since #4854 it resolves `roadmapPhase` once up
- * front like the others, so `resolvePhaseDisplayName` sees it in the ordinary
- * case too.
- *
- * Behavior-preserving by construction: every original call site either (a)
- * unconditionally computed `roadmapPhase` once up front and then applied
- * `phaseInfo?.archived && roadmapPhase?.found -> null` followed by
- * `!phaseInfo && roadmapPhase?.found -> fallback`, or (b) computed
- * `roadmapPhase` lazily inside each of those same two conditions. Because
- * `guardedGetRoadmapPhase` is a pure, side-effect-free read for a given
- * `(cwd, phase, projectCode)` within one command invocation, both shapes
- * return identical results for identical inputs — so passing one
- * unconditionally-resolved `roadmapPhase` in here (mirroring shape (a))
- * reproduces shape (b)'s output exactly, just without the redundant second
- * disk read shape (b) performed when the first branch already resolved it.
+ * ADR-7241 §1 (#7252): the phase resolution record for an init verb, resolved
+ * under that verb's phase naming and project code, with the directory facts and
+ * the guarded ROADMAP entry the payload builders read.
  */
-function applyRoadmapFallback(
-  phaseInfo: Record<string, unknown> | null,
-  roadmapPhase: Record<string, unknown> | null,
-  buildFallback: (roadmapPhase: Record<string, unknown>) => Record<string, unknown>,
-): Record<string, unknown> | null {
-  if (phaseInfo?.['archived'] && roadmapPhase?.['found']) {
-    phaseInfo = null;
-  }
-  if (!phaseInfo && roadmapPhase?.['found']) {
-    phaseInfo = buildFallback(roadmapPhase);
-  }
-  return phaseInfo;
+function resolveInitPhase(
+  ctx: ProjectContext,
+  phase: string,
+  config: { phase_naming?: unknown; project_code?: unknown },
+): {
+  resolution: ReturnType<typeof resolvePhase>;
+  phaseInfo: Record<string, unknown> | null;
+  roadmapPhase: Record<string, unknown> | null;
+} {
+  const resolution = resolvePhase(ctx, phase, {
+    context: phaseDirectoryOptions(ctx, { phase_naming: config.phase_naming, project_code: config.project_code }),
+  });
+  return {
+    resolution,
+    phaseInfo: resolution.phase as unknown as Record<string, unknown> | null,
+    roadmapPhase: resolution.roadmap as unknown as Record<string, unknown> | null,
+  };
+}
+
+/** ADR-7241 rule 2 (#7252): an ambiguous phase is refused; its candidates are additive. */
+function addAmbiguousMatches(result: Record<string, unknown>, resolution: ReturnType<typeof resolvePhase>): void {
+  if (resolution.status === 'ambiguous') result['ambiguous_matches'] = resolution.candidates;
 }
 
 function listPhasePlanFiles(phaseDir: string): string[] {
@@ -1109,7 +1004,7 @@ function cmdInitExecutePhase(
   }
 
   const config = loadConfig(ctx);
-  let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
+  const { resolution, phaseInfo, roadmapPhase } = resolveInitPhase(ctx, phase, config);
   // #3216: getMilestoneInfo now returns a ScopedResult — `.value` carries the
   // MilestoneInfo (or null on any non-COMPLETE scope). NOT display-only: when
   // `branching_strategy === 'milestone'`, `milestone['version']`/`['name']`
@@ -1121,27 +1016,6 @@ function cmdInitExecutePhase(
   // Finding 2) so the key is never silently omitted from the JSON bundle.
   const milestone = milestoneRecord(ctx);
 
-  const roadmapPhase = guardedGetRoadmapPhase(ctx, phase, config.project_code);
-  phaseInfo = applyRoadmapFallback(phaseInfo, roadmapPhase, (rp) => {
-    const phaseName = rp['phase_name'] as string | null;
-    return {
-      found: true,
-      directory: null,
-      phase_number: rp['phase_number'],
-      phase_name: phaseName,
-      phase_slug: slugifyPhaseName(phaseName),
-      plans: [],
-      summaries: [],
-      incomplete_plans: [],
-      halted_plans: [],
-      blocked_by: {},
-      runnable_plans: [],
-      has_research: false,
-      has_context: false,
-      has_verification: false,
-      has_reviews: false,
-    };
-  });
   // #4731: multiline-aware — the Requirements field may hard-wrap, so the
   // value is extracted past the line break before the ID scan.
   const phaseSection = roadmapPhase?.['section'] as string | undefined;
@@ -1199,10 +1073,10 @@ function cmdInitExecutePhase(
     // dirs), so phase_name and phase_slug come out byte-identical. An
     // orchestrator wiring this field into `state begin-phase --name` then
     // lands a raw slug in STATE.md's current_phase_name. The ROADMAP carries
-    // the human-curated display name (`### Phase N: <Name>`); prefer it,
-    // matching the no-disk fallback above. phase_slug stays disk-derived — it
+    // the human-curated display name (`### Phase N: <Name>`); the phase
+    // resolution record (ADR-7241) prefers it. phase_slug stays disk-derived — it
     // correctly feeds branch-name construction below and is unchanged here.
-    phase_name: resolvePhaseDisplayName(phaseInfo, roadmapPhase),
+    phase_name: resolution.displayName,
     phase_slug: phaseInfo?.['phase_slug'] || null,
     phase_req_ids,
 
@@ -1302,6 +1176,7 @@ function cmdInitExecutePhase(
   // #6208/#4796: Claude Code session-advisor preamble line (null when none applies).
   result['advisor_notice'] = advisorNoticeFor(ctx, 'execute-phase', config);
 
+  addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -1319,25 +1194,7 @@ function cmdInitPlanPhase(
 
   const config = loadConfig(ctx);
   // #2056/#2104: foreign-prefixed queries must not collapse to numeric phases.
-  let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
-  const roadmapPhase = guardedGetRoadmapPhase(ctx, phase, config.project_code);
-  phaseInfo = applyRoadmapFallback(phaseInfo, roadmapPhase, (rp) => {
-    const phaseName = rp['phase_name'] as string | null;
-    return {
-      found: true,
-      directory: null,
-      phase_number: rp['phase_number'],
-      phase_name: phaseName,
-      phase_slug: slugifyPhaseName(phaseName),
-      plans: [],
-      summaries: [],
-      incomplete_plans: [],
-      has_research: false,
-      has_context: false,
-      has_verification: false,
-      has_reviews: false,
-    };
-  });
+  const { resolution, phaseInfo, roadmapPhase } = resolveInitPhase(ctx, phase, config);
   // #4731: multiline-aware — the Requirements field may hard-wrap, so the
   // value is extracted past the line break before the ID scan.
   const phaseSection = roadmapPhase?.['section'] as string | undefined;
@@ -1351,7 +1208,7 @@ function cmdInitPlanPhase(
 
   const phaseDirPlan = (phaseInfo?.['directory'] as string | undefined) || null;
   const phaseNumberPlan = (phaseInfo?.['phase_number'] as string | undefined) || null;
-  const phaseNamePlan = resolvePhaseDisplayName(phaseInfo, roadmapPhase);
+  const phaseNamePlan = resolution.displayName;
   const rawProjectCodePlan = (config.project_code as string) || '';
   let expectedPhaseDirPlan: string | null = null;
   const namingContextPlan = phaseDirectoryContext(config);
@@ -1580,23 +1437,38 @@ function cmdInitPlanPhase(
   // lower context windows it re-invented (and mis-resolved) the command. The
   // harvest already degrades to `{commands: [], readError}` rather than
   // throwing; the try/catch is defense-in-depth so init never breaks on this.
+  // #7291: `prior_verify_commands_read_error` carries why the list may miss commands.
   let priorVerifyCommands: unknown[] = [];
+  let priorVerifyReadError: string | null = null;
   try {
     // #2401 review fix: harvestPriorVerifyCommands accepts a phase-id token
     // (string) directly, so a decimal phase like '2.1' is no longer silently
     // dropped by `Number('2.1')` producing a value the old `number`-only
     // parameter mishandled for lettered/decimal tokens.
-    if (phaseNumberPlan !== null) {
-      priorVerifyCommands = harvestPriorVerifyCommands({
+    if (options['skip-prior-verify-commands']) {
+      // Never null here: an empty list with no error would read as "there are none".
+      priorVerifyReadError = 'the prior verify commands were not read: --skip-prior-verify-commands left them out';
+    } else if (phaseNumberPlan !== null) {
+      const harvest = verifyCommandGrounding.harvestPriorVerifyCommands({
         planningDir: planningPaths(ctx).phases,
         beforePhase: phaseNumberPlan,
-      }).commands;
+        tracker: taskContentResolution.createTrackerResolver(ctx),
+      });
+      priorVerifyCommands = harvest.commands;
+      priorVerifyReadError = harvest.readError;
     }
-  } catch {
+  } catch (err) {
     priorVerifyCommands = [];
+    priorVerifyReadError = err instanceof Error ? err.message : String(err);
   }
   result['prior_verify_commands'] = priorVerifyCommands;
+  // The planner prompt holds this text in a tagged block. Every part of it (tracker output, names, fs and
+  // registry messages) passes here, so none can close that block.
+  result['prior_verify_commands_read_error'] = priorVerifyReadError === null
+    ? null
+    : sanitizeForPrompt(priorVerifyReadError).replace(/</g, '＜').replace(/>/g, '＞');
 
+  addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -2010,6 +1882,10 @@ function cmdInitIngestDocs(ctx: ProjectContext, raw: boolean): void {
     roadmap_path: toPosixPath(path.join(planningDir(ctx), 'ROADMAP.md')),
     state_path: toPosixPath(path.join(planningDir(ctx), 'STATE.md')),
     intel_dir: toPosixPath(path.join(planningDir(ctx), 'intel')),
+    // #6696: same field, same construction as cmdInitMapCodebase and the
+    // onboard projection, so the ingest-mode gsd-roadmapper spawn reads the
+    // codebase-map directory from INIT instead of deriving it from intel_dir.
+    codebase_dir: toPosixPath(path.join(planningDir(ctx), 'codebase')),
     conflicts_path: toPosixPath(path.join(planningDir(ctx), 'INGEST-CONFLICTS.md')),
     commit_docs: flagOrFalse(config, 'commit_docs'),
   };
@@ -2085,24 +1961,7 @@ function cmdInitVerifyWork(ctx: ProjectContext, phase: string, raw: boolean): vo
 
   const config = loadConfig(ctx);
   const _slashRuntime = resolveRuntime(cwd);
-  let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
-  const roadmapPhase = guardedGetRoadmapPhase(ctx, phase, config.project_code);
-  phaseInfo = applyRoadmapFallback(phaseInfo, roadmapPhase, (rp) => {
-    const phaseName = rp['phase_name'] as string | null;
-    return {
-      found: true,
-      directory: null,
-      phase_number: rp['phase_number'],
-      phase_name: phaseName,
-      phase_slug: slugifyPhaseName(phaseName),
-      plans: [],
-      summaries: [],
-      incomplete_plans: [],
-      has_research: false,
-      has_context: false,
-      has_verification: false,
-    };
-  });
+  const { resolution, phaseInfo } = resolveInitPhase(ctx, phase, config);
 
   const phaseDir = (phaseInfo?.['directory'] as string | null | undefined) || null;
   // #5060: Phase Status Module — matched counts from the §7.5 owner
@@ -2146,7 +2005,7 @@ function cmdInitVerifyWork(ctx: ProjectContext, phase: string, raw: boolean): vo
     // itself stays relative — evaluateUatPassed above still joins it against cwd.
     phase_dir: phaseDir ? toPosixPath(path.join(cwd, phaseDir)) : null,
     phase_number: phaseInfo?.['phase_number'] || null,
-    phase_name: resolvePhaseDisplayName(phaseInfo, roadmapPhase),
+    phase_name: resolution.displayName,
 
     // #2376: verify-work.md's plan_gap_closure step reads these instead of
     // hardcoding '.planning/STATE.md' / '.planning/ROADMAP.md' literals.
@@ -2180,6 +2039,7 @@ function cmdInitVerifyWork(ctx: ProjectContext, phase: string, raw: boolean): vo
     uiPhaseActive,
   });
 
+  addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -2217,22 +2077,11 @@ function cmdInitCodeReview(
   requireProjectContext(ctx, 'cmdInitCodeReview');
   const cwd = ctx.projectRoot;
   const config = loadConfig(ctx);
-  let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
-  const roadmapPhase = guardedGetRoadmapPhase(ctx, phase, config.project_code);
-  phaseInfo = applyRoadmapFallback(phaseInfo, roadmapPhase, (rp) => {
-    const rpName = rp['phase_name'] as string | null;
-    return {
-      found: true,
-      directory: null,
-      phase_number: rp['phase_number'],
-      phase_name: rpName,
-      phase_slug: slugifyPhaseName(rpName),
-    };
-  });
+  const { resolution, phaseInfo } = resolveInitPhase(ctx, phase, config);
 
   const phaseDir = (phaseInfo?.['directory'] as string | undefined) || null;
   const phaseNumber = (phaseInfo?.['phase_number'] as string | undefined) || null;
-  const phaseName = resolvePhaseDisplayName(phaseInfo, roadmapPhase);
+  const phaseName = resolution.displayName;
 
   const fallow = detectFallowConfig(ctx);
 
@@ -2265,6 +2114,7 @@ function cmdInitCodeReview(
     fallowEnabled: fallow.enabled,
   });
 
+  addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -2298,14 +2148,7 @@ function cmdInitReview(
   requireProjectContext(ctx, 'cmdInitReview');
   const cwd = ctx.projectRoot;
   const config = loadConfig(ctx);
-  let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
-  const roadmapPhase = guardedGetRoadmapPhase(ctx, phase, config.project_code);
-  phaseInfo = applyRoadmapFallback(phaseInfo, roadmapPhase, (rp) => ({
-    found: true,
-    directory: null,
-    phase_number: rp['phase_number'],
-    phase_name: rp['phase_name'],
-  }));
+  const { resolution, phaseInfo } = resolveInitPhase(ctx, phase, config);
 
   const phaseDir = (phaseInfo?.['directory'] as string | undefined) || null;
   const phaseNumber = (phaseInfo?.['phase_number'] as string | undefined) || null;
@@ -2333,6 +2176,7 @@ function cmdInitReview(
     reviewerInstancesConfigured,
   });
 
+  addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -2371,26 +2215,11 @@ function cmdInitDiscussPhaseAssumptions(
   requireProjectContext(ctx, 'cmdInitDiscussPhaseAssumptions');
   const cwd = ctx.projectRoot;
   const config = loadConfig(ctx);
-  let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
-  const roadmapPhase = guardedGetRoadmapPhase(ctx, phase, config.project_code);
-  phaseInfo = applyRoadmapFallback(phaseInfo, roadmapPhase, (rp) => {
-    const rpName = rp['phase_name'] as string | null;
-    return {
-      found: true,
-      directory: null,
-      phase_number: rp['phase_number'],
-      phase_name: rpName,
-      phase_slug: slugifyPhaseName(rpName),
-      plans: [],
-      has_research: false,
-      has_context: false,
-      has_verification: false,
-    };
-  });
+  const { resolution, phaseInfo } = resolveInitPhase(ctx, phase, config);
 
   const phaseDir = (phaseInfo?.['directory'] as string | undefined) || null;
   const phaseNumber = (phaseInfo?.['phase_number'] as string | undefined) || null;
-  const phaseName = resolvePhaseDisplayName(phaseInfo, roadmapPhase);
+  const phaseName = resolution.displayName;
 
   // #2994: mirrors discuss-phase-assumptions.md's own auto_advance step
   // resolver — `--auto` flag OR the consolidated `check auto-mode --pick
@@ -2433,6 +2262,7 @@ function cmdInitDiscussPhaseAssumptions(
     autoAdvanceActive,
   });
 
+  addAmbiguousMatches(result, resolution);
   output(withProjectRoot(ctx, result), raw);
 }
 
@@ -2440,12 +2270,12 @@ function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void 
   requireProjectContext(ctx, 'cmdInitPhaseOp');
   const cwd = ctx.projectRoot;
   const config = loadConfig(ctx);
-  let phaseInfo = guardedFindPhase(ctx, phase, config.project_code, config.phase_naming);
+  const { resolution, phaseInfo } = resolveInitPhase(ctx, phase, config);
 
   // #2237: surface ambiguous phase-directory collisions instead of silently
   // taking the first match when unrelated projects share a .planning/phases/ tree.
-  if (phaseInfo?.['ambiguous_matches']) {
-    const matches = phaseInfo['ambiguous_matches'] as string[];
+  if (resolution.status === 'ambiguous') {
+    const matches = resolution.candidates;
     const result: Record<string, unknown> = {
       phase_found: false,
       phase_dir: null,
@@ -2458,59 +2288,9 @@ function cmdInitPhaseOp(ctx: ProjectContext, phase: string, raw: boolean): void 
     return;
   }
 
-  // #4854: resolved once, up front (a pure read — guardedGetRoadmapPhase has no side effects),
-  // so the ordinary case (phase dir on disk, not archived) also sees the ROADMAP display name.
-  const roadmapPhase = guardedGetRoadmapPhase(ctx, phase, config.project_code);
-
-  if (phaseInfo?.['archived']) {
-    if (roadmapPhase?.['found']) {
-      const phaseName = roadmapPhase['phase_name'] as string | null;
-      phaseInfo = {
-        found: true,
-        directory: null,
-        phase_number: roadmapPhase['phase_number'],
-        phase_name: phaseName,
-        // #3883 (ADR-3473 §8.3): delegate to the canonical slug formula
-        // (generateSlugInternal, core-utils.cts) rather than re-implementing
-        // it. `maxLen: null` preserves this site's pre-migration untruncated
-        // contract.
-        phase_slug: phaseName ? coreUtils.generateSlugInternal(phaseName, null) : null,
-        plans: [],
-        summaries: [],
-        incomplete_plans: [],
-        has_research: false,
-        has_context: false,
-        has_verification: false,
-      };
-    }
-  }
-
-  if (!phaseInfo) {
-    if (roadmapPhase?.['found']) {
-      const phaseName = roadmapPhase['phase_name'] as string | null;
-      phaseInfo = {
-        found: true,
-        directory: null,
-        phase_number: roadmapPhase['phase_number'],
-        phase_name: phaseName,
-        // #3883 (ADR-3473 §8.3): delegate to the canonical slug formula
-        // (generateSlugInternal, core-utils.cts) rather than re-implementing
-        // it. `maxLen: null` preserves this site's pre-migration untruncated
-        // contract.
-        phase_slug: phaseName ? coreUtils.generateSlugInternal(phaseName, null) : null,
-        plans: [],
-        summaries: [],
-        incomplete_plans: [],
-        has_research: false,
-        has_context: false,
-        has_verification: false,
-      };
-    }
-  }
-
   const phaseDir = (phaseInfo?.['directory'] as string | undefined) || null;
   const phaseNumber = (phaseInfo?.['phase_number'] as string | undefined) || null;
-  const phaseName = resolvePhaseDisplayName(phaseInfo, roadmapPhase);
+  const phaseName = resolution.displayName;
   const rawProjectCode = (config.project_code as string) || '';
   let expectedPhaseDir: string | null = null;
   if (!phaseDir && phaseNumber && phaseName) {

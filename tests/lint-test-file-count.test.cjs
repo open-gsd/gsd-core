@@ -11,7 +11,6 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const LINT_SCRIPT = path.join(ROOT, 'scripts', 'lint-test-file-count.cjs');
@@ -33,10 +32,7 @@ function makeFiles(prefix, names) {
 }
 
 function runCliJson(extraArgs = []) {
-  const result = runNode(
-    [LINT_SCRIPT, '--json', ...extraArgs],
-    { timeoutMs: PROBE_TIMEOUT_MS }
-  );
+  const result = runNode([LINT_SCRIPT, '--json', ...extraArgs]);
   const parsed = JSON.parse(result.stdout);
   return { status: result.exitCode, data: parsed };
 }
@@ -510,7 +506,7 @@ describe('_buildTestMap — dotted suite-qualifier bucketing (#3227)', () => {
 
 describe('CLI --json', () => {
   test('script parses without syntax errors', () => {
-    const result = runNode(['--check', LINT_SCRIPT], { timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode(['--check', LINT_SCRIPT]);
     assert.strictEqual(result.exitCode, 0, result.stderr);
   });
 

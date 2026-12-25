@@ -70,7 +70,7 @@ must_haves:
 | `depends_on` | 예 | 플랜 ID 배열 | 이 플랜이 기다려야 하는 플랜. 빈 배열 = 웨이브 1. 예: `["03-01"]`은 이 플랜이 Phase 3의 Plan 01 이후에 실행됨을 의미합니다. |
 | `files_modified` | 예 | 경로 배열 | 이 플랜이 생성하거나 수정하는 모든 파일. 플랜 체커가 동일 웨이브 파일 충돌을 감지하고 execute-phase가 머지 추적에 사용합니다. |
 | `autonomous` | 예 | boolean | 모든 태스크가 `auto` 타입일 때 `true`. 플랜에 인간 상호작용이 필요한 `checkpoint:*` 태스크가 포함된 경우 `false`. |
-| `requirements` | 예 | ID 배열 | 이 플랜이 처리하는 ROADMAP.md의 요구사항 ID. 모든 페이즈 요구사항 ID는 적어도 하나의 플랜의 `requirements` 필드에 나타나야 합니다. 빈 배열은 BLOCKER입니다. |
+| `requirements` | 예 (plan checker) | ID 배열 | 이 플랜이 처리하는 ROADMAP.md의 요구사항 ID. 모든 페이즈 요구사항 ID는 적어도 하나의 플랜의 `requirements` 필드에 나타나야 합니다. 어떤 플랜에도 없는 페이즈 요구사항 ID는 BLOCKER입니다. |
 | `user_setup` | 아니오 | 객체 배열 | Claude가 자동화할 수 없는 외부 서비스 설정 단계(계정 생성, 시크릿 검색, 대시보드 구성). 있는 경우, execute-phase가 개발자를 위한 `USER-SETUP.md` 체크리스트를 생성합니다. |
 | `must_haves` | 예 | 객체 | 목표 역방향 검증 기준. 아래를 참조하세요. |
 
@@ -210,7 +210,7 @@ Output: PostFeed and PostCard components wired to /api/feed.
 | **8 — Nyquist 준수** | `workflow.nyquist_validation`이 활성화되고 RESEARCH.md가 있는 경우, 모든 태스크에 `<automated>` 검증 명령이 있고, 3개 태스크의 연속 구간이 커버리지 없이 없으며, VALIDATION.md가 있는지. |
 | **9 — 크로스 플랜 데이터 계약** | 플랜이 데이터 파이프라인을 공유하는 경우, 변환이 호환 가능한지 — 어떤 플랜도 다른 플랜이 원본 형식으로 필요한 데이터를 제거하지 않는지. |
 | **10 — CLAUDE.md 준수** | 플랜이 `./CLAUDE.md`의 프로젝트별 규칙, 금지된 패턴, 필수 도구, 보안 요구사항을 존중하는지. |
-| **11 — 리서치 해결** | RESEARCH.md가 있는 경우, 플래닝이 진행되기 전에 `## Open Questions` 섹션이 `(RESOLVED)`로 표시되어 있는지. |
+| **11 — 리서치 해결** | RESEARCH.md가 있는 경우, 어떤 제목 아래에 있든 그 안의 모든 미결 질문이 페이즈 CONTEXT.md `<decisions>` 안(Claude's Discretion 밖)의 `D-NN`만 인용하고, 그중 하나가 질문에 답하는지. 이 검사는 작성된 계획에 대해 실행된다. 그런 `D-NN`은 discuss-phase 또는 사용자의 답을 기록하는 오케스트레이터만 쓴다. 인용한 출처(RESEARCH.md, 계획, 에이전트 출력 제외)는 사실에 관한 공백을 메우지만, 사용자의 결정이 필요한 선택은 정하지 못한다. Claude's Discretion 영역에서는 출처가 있는 권고로 충분하다. 리서처가 직접 쓴 해결 표시는 `(RESOLVED)` 접미사를 포함해 해결이 아니다. |
 | **12 — 패턴 준수** | PATTERNS.md가 있는 경우, 태스크가 각 새로운 또는 수정된 파일에 대해 올바른 유사 패턴을 참조하는지. |
 
 ---

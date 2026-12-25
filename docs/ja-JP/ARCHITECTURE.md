@@ -212,7 +212,7 @@ eager なスキルリストはターンごとの 2 つの主要コストの一�
 | フック | イベント | 目的 |
 |------|-------|---------|
 | `gsd-statusline.js` | `statusLine` | モデル、タスク、ディレクトリ、コンテキスト使用量バーを表示 |
-| `gsd-context-monitor.js` | `PostToolUse` / `AfterTool` | コンテキスト残量35%/25%でエージェント向け警告を注入 |
+| `gsd-context-monitor.js` | `PostToolUse` | コンテキスト残量35%/25%でエージェント向け警告を注入 |
 | `gsd-check-update.js` | `SessionStart` | GSDの新バージョンをバックグラウンドで確認 |
 | `gsd-prompt-guard.js` | `PreToolUse` | `.planning/` への書き込みにプロンプトインジェクションパターンがないかスキャン（アドバイザリー） |
 | `gsd-workflow-guard.js` | `PreToolUse` | GSDワークフローコンテキスト外でのファイル編集を検出（アドバイザリー、`hooks.workflow_guard` によるオプトイン） |
@@ -373,7 +373,6 @@ ui-phase → UI-SPEC.md (design contract, optional)
     │
     ▼
 plan-phase
-    ├── Research gate (blocks if RESEARCH.md has unresolved open questions)
     ├── Phase Researcher → RESEARCH.md
     │       └── Package Legitimacy Gate: registry-API verdict on every package; [SLOP] removed,
     │           [SUS]/[ASSUMED] flagged; Audit table written to RESEARCH.md
@@ -381,6 +380,10 @@ plan-phase
     │       └── checkpoint:human-verify injected before [ASSUMED]/[SUS] installs;
     │           T-{phase}-SC STRIDE row added for install-bearing plans
     ├── Plan Checker → Verify loop (max 3x)
+    │       └── Research gate (Dimension 11): blocks until each open RESEARCH.md question cites
+    │           only D-NNs from CONTEXT.md <decisions>, outside Claude's Discretion, one answering
+    │           it; a cited source settles only a factual gap. Skipped with the verify loop
+    │           (--skip-verify, workflow.plan_check: false, --research-phase)
     ├── Requirements coverage gate (REQ-IDs → plans)
     └── Decision coverage gate (CONTEXT.md `<decisions>` → plans, BLOCKING — #2492)
     │
@@ -525,7 +528,7 @@ UI-SPEC.md (per phase) ───────────────────
    - Kilo: OpenCode 変換パイプラインを Kilo の設定パスで再利用
    - Codex: コマンドから TOML 設定 + スキルを生成
    - Copilot: ツール名をマッピング（Read→read、Bash→execute など）
-   - Antigravity: Google モデル同等品によるスキルファースト；フックイベント名を調整（`PostToolUse` の代わりに `AfterTool`）
+   - Antigravity: Google モデル同等品によるスキルファースト；ネイティブの `hooks.json` にフックを登録（`PreToolUse`/`PostToolUse`）
    - Cursor: ルール参照付きスキルファースト
    - Windsurf: ルール参照付きスキルファースト
    - Trae: `~/.trae` / `./.trae` へのスキルファーストインストール、`settings.json` またはフック統合なし
@@ -561,7 +564,7 @@ Runtime Engine (Claude Code / Antigravity CLI)
     │   Reads: stdin (session JSON)
     │   Writes: stdout (formatted status), /tmp/claude-ctx-{session}.json (bridge)
     │
-    ├── PostToolUse/AfterTool event ──► gsd-context-monitor.js
+    ├── PostToolUse event ──► gsd-context-monitor.js
     │   Reads: stdin (tool event JSON), /tmp/claude-ctx-{session}.json (bridge)
     │   Writes: stdout (hookSpecificOutput with additionalContext warning)
     │
@@ -633,7 +636,7 @@ GSD Core は統一されたコマンド/ワークフローアーキテクチャ�
 | Kilo | `~/.config/kilo` | `./.kilo` | `command/gsd-*.md` | `agents/gsd-*.md` | `kilo.json` または `kilo.jsonc`；GSD フックなし |
 | Codex | `~/.codex` | `./.codex` | `skills/gsd-*/SKILL.md` | エージェントソース markdown + エージェントごとの TOML | `config.toml` `[agents.gsd-*]`、`[features].hooks`、フックテーブル |
 | GitHub Copilot | `~/.copilot` | `./.github` | `skills/gsd-*/SKILL.md` と `copilot-instructions.md` | `.agent.md` ファイル | GSD フックまたは statusline なし |
-| Antigravity | auto-detected：`~/.gemini/antigravity`、`~/.gemini/antigravity-ide`、または `~/.gemini/antigravity-cli` | `./.agent` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | GSD がインストールした場合の Gemini スタイル `settings.json` フックエントリ |
+| Antigravity | auto-detected：`~/.gemini/antigravity`、`~/.gemini/antigravity-ide`、または `~/.gemini/antigravity-cli` | `./.agents` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | `~/.gemini/config/hooks.json`（グローバル）または `.agents/hooks.json`（ローカル）の `gsd-*` 名前付きフック |
 | Cursor | `~/.cursor` | `./.cursor` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | `rules/` 下のルール参照；GSD フックなし |
 | Windsurf | `~/.codeium/windsurf` | `./.windsurf` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | `rules/` 下のルール参照；GSD フックなし |
 | Augment Code | `~/.augment` | `./.augment` | `skills/gsd-*/SKILL.md` | `agents/gsd-*.md` | GSD フックまたは statusline なし |
@@ -646,7 +649,7 @@ GSD Core は統一されたコマンド/ワークフローアーキテクチャ�
 ### 抽象化ポイント
 
 1. **ツール名マッピング** — 各ランタイムは独自のツール名を持つ（例：Claude の `Bash` → Copilot の `execute`）
-2. **フックイベント名** — Claude Code は `PostToolUse`、Antigravity は `AfterTool` を使用
+2. **フックイベント名** — Claude と Antigravity は `PreToolUse`/`PostToolUse` を使用。Antigravity は独自の `hooks.json` から読み込む
 3. **エージェントフロントマター** — 各ランタイムは独自のエージェント定義形式を持つ
 4. **パス規約** — 各ランタイムは異なるディレクトリに設定を保存
 5. **モデル参照** — `inherit` プロファイルにより、GSD はランタイムのモデル選択に委譲

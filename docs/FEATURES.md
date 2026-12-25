@@ -2104,17 +2104,21 @@ Test suite that scans all agent, workflow, and command files for embedded inject
 
 **Part of:** `/gsd-plan-phase`
 
-**Purpose:** Block planning when RESEARCH.md has unresolved open questions, preventing plans built on incomplete information.
+**Purpose:** Fail plan verification while RESEARCH.md has unresolved open questions, so plans built on incomplete information are not accepted. The check runs after the planner has written the plans.
+
+**Resolved means user-decided:** an open question counts as resolved only when every `D-NN` it cites sits under the phase's CONTEXT.md `<decisions>`, outside Claude's Discretion, and one answers it. Only discuss-phase, or the orchestrator recording the user's answer, writes such a `D-NN`; a mark the researcher wrote itself, a `(RESOLVED)` heading suffix included, resolves nothing. A cited source other than RESEARCH.md, a plan or agent output settles a factual gap, so that is not an open question, but no source settles a choice that needs a user ruling. In an area CONTEXT.md leaves to Claude's Discretion, a sourced recommendation is enough.
+
+**Enforcement point:** plan-checker Dimension 11, in plan-phase's verify loop after the planner runs (#5438). No plan-phase step gates at entry. `--skip-verify`, `workflow.plan_check: false` and `--research-phase` (research only) skip the plan checker, and with it this gate. verify-work's gap-closure check runs this dimension too; there verify-work asks the user and records each answer the same way.
 
 **Requirements:**
-- REQ-RESGATE-01: System MUST scan RESEARCH.md for unresolved open questions before planning begins
-- REQ-RESGATE-02: System MUST block plan-phase entry when open questions exist
+- REQ-RESGATE-01: System MUST check RESEARCH.md for unresolved open questions when it verifies the plans
+- REQ-RESGATE-02: System MUST raise a blocker for each unresolved open question, so the plans are not accepted
 - REQ-RESGATE-03: System MUST surface the specific unresolved questions to the user
 
 **Process:**
-1. **Scan** — Check RESEARCH.md for open questions section with unresolved items
-2. **Gate** — Block planning if unresolved questions are found
-3. **Surface** — Display the specific open questions requiring resolution
+1. **Scan** — Dimension 11 collects every question RESEARCH.md leaves open, under any heading
+2. **Gate** — Each one with no qualifying `D-NN` is a blocker; the planner can cite a decision already on record, but cannot add one
+3. **Surface** — With no such decision, the planner returns a conflict naming each question; plan-phase asks the user and records each answer as a `D-NN`, or the user leaves to run `/gsd-discuss-phase <N>` or `/gsd-plan-phase <N> --research`. Where no one can be asked (`--auto`, or plan-phase running as a background or nested agent, as `/gsd-autonomous` runs it, or its convergence run, when it does not flatten) no answer is recorded: plan-phase escalates at once and stops there rather than proceeding, and `/gsd-autonomous` and `/gsd-manager` do not execute the plans; they stay on disk, where `/gsd-progress --next` or `/gsd-execute-phase` can still run them. `--chain` and `workflow.auto_advance` reach plan-phase as `--auto` through discuss-phase's chain; a plan-phase run inline without `--auto` asks the user.
 
 ---
 
@@ -2554,8 +2558,8 @@ the previous entry, so its `title:` is never attributed to another finding.
 
 Reconciliation applies an outcome only when the fix report names the **same** finding, because
 finding IDs are reused across re-reviews and a stale report would otherwise declare a brand-new
-`CR-01` already fixed. Titles are compared with runs of whitespace collapsed, so a fixer that
-re-spaces a title still reconciles. A title that differs otherwise — including one **wrapped across
+`CR-01` already fixed. The code fixer is instructed to copy each title verbatim and whole (#7064).
+Titles are compared with runs of whitespace collapsed, so a re-spaced title still reconciles. A title that differs otherwise — including one shortened despite that instruction, or **wrapped across
 lines**, since a `###` heading is one line and the continuation is a separate paragraph — leaves the
 row `open` and is reported, naming the ids it could not reconcile, rather than passing silently. The report does not claim to
 know whether such a report is stale or merely re-titled, because it cannot tell.
@@ -2601,6 +2605,8 @@ A run that changes nothing rewrites nothing, so a re-executed phase does not pro
 with no content.
 
 The ledger is read, rebuilt and written whole with no lock, so two overlapping writers could lose an update; no lost update has been reproduced. It is not the Review Dispositions Ledger of reviews-mode planning ([ADR-3806](adr/3806-review-dispositions-ledger.md)).
+
+**Earlier passes stay readable (#6699).** A second `/gsd-code-review` is narrowed to the files changed since the last review and rewrites `<NN>-REVIEW.md`, so before each `/gsd-code-review` pass overwrites it the report is copied to `<NN>-REVIEW.pass-<k>.md` (`gsd-tools query review.archive-pass`; the re-reviews of an `--auto` fix loop keep `<NN>-REVIEW.iter<N>.md` instead). The reviewer is told the highest finding number per prefix already used in the current report, the archives, the `--auto` `.iter<N>.md` backups and the ledger (`id_seed: CR=<n> BL=<n> WR=<n> IN=<n>`, from `review.id-seed`) and numbers on from it, so a second pass never reuses an id the ledger has a decision for. `--fix` also hands the fixer every finding that is still open (a ledger row that is `open`; with no ledger yet, a finding of an earlier pass the current report lacks), in fix scope and missing from the current report, with its full text taken from the pass that raised it, as `<NN>-REVIEW-CARRIED.md` (`review.open-findings`), and this holds when the newest pass came back clean. The fixer fixes them under the same rules and reports them under their own ids; the orchestrator deletes the carried file once the fixer returns. A reviewer pass that left the report unchanged is not archived twice, and `review.check-ids` warns after a pass when its ids do not continue past the earlier ones. The fix step prints "All issues resolved." only when none are left: otherwise it prints `N earlier finding(s) from previous review passes remain open: <ids>`. Neither `.pass-<k>.md` nor `-REVIEW-CARRIED.md` is the current review. A finding that a later pass raises again under a new id is a new finding to the ledger; matching titles across ids is not done.
 
 The record is a sibling artifact rather than a section inside REVIEW.md (see [why a sibling file](explanation/review-pipeline-design.md)).
 The gate remains advisory throughout: it reports and records, and never blocks phase completion.
@@ -2992,7 +2998,8 @@ With `features.global_learnings: true`, phase completion runs the extraction for
 - REQ-CMDPATH-02: Profile generation commands read the path from config and write to the specified location
 - REQ-CMDPATH-03: Relative paths are resolved from the project root
 - REQ-CMDPATH-04: `generate-claude-md` never overwrites an existing instruction file that lacks GSD section markers (a hand-crafted file) unless `--force` is passed
-- REQ-CMDPATH-05: In link mode, `generate-claude-md` writes each `@` import relative to the real directory of the instruction file (a `.claude` that is a symbolic link counts as its target; on Windows, a target on another drive gets an absolute path), so it resolves from a `claude_md_path` or `--output` inside the project, while an output outside the project keeps `@.planning/...`; `--auto` regenerates a link-mode section that still holds the project-root-relative import earlier versions wrote for the same source
+- REQ-CMDPATH-05: The generated file states that the text between its `GSD:` start and end marker comments is generated and gets replaced, so project text goes outside them
+- REQ-CMDPATH-06: In link mode, `generate-claude-md` writes each `@` import relative to the real directory of the instruction file (a `.claude` that is a symbolic link counts as its target; on Windows, a target on another drive gets an absolute path), so it resolves from a `claude_md_path` or `--output` inside the project, while an output outside the project keeps `@.planning/...`; `--auto` regenerates a link-mode section that still holds the project-root-relative import earlier versions wrote for the same source
 
 **Configuration:** `claude_md_path`
 
@@ -4016,14 +4023,16 @@ See [Archiving quick tasks](how-to/handle-quick-and-fast-tasks.md#archiving-quic
 
 **Behavior:** A planner authoring a per-task `<automated>` verify command has no line of sight to whether the path it just wrote actually resolves, and `gsd-plan-checker` had no deterministic way to check — so it hand-reasoned the filesystem and, in the motivating case, prescribed two successively-wrong replacement paths (the second citing a `package.json` that did not exist). Two changes close that:
 
-1. **Prior-command inheritance.** The nearest prior phase's `<automated>` commands are surfaced to the planner as `prior_verify_commands`, **at every context window**. Cross-phase enrichment was previously gated on `context_window >= 500000`; at 200k the planner re-invented the command and got it wrong. This payload is a handful of one-liners, so it is never gated.
+1. **Prior-command inheritance.** The nearest prior phase's `<automated>` commands are surfaced to the planner as `prior_verify_commands`, **at every context window**. Each entry carries `ran`: it is true only when the command's plan completed (a readable, non-empty SUMMARY that is not `blocked`, `halted` or failed), which does not say the command passed; a command of a `tracker-id` task is always `ran: false`. `--skip-prior-verify-commands` on `init plan-phase` leaves this list out. Cross-phase enrichment was previously gated on `context_window >= 500000`; at 200k the planner re-invented the command and got it wrong. This payload is a handful of one-liners, so it is never gated.
 2. **A deterministic probe.** `gsd-tools check verify-command-paths <N>` resolves each `<automated>` command's target directory and reports whether it exists and holds the manifest the command needs. `/gsd-plan-phase` runs it before the plan-check pass and hands the JSON to the checker, which acts on `severity` instead of guessing. `/gsd-quick --validate` runs the same probe over its own plan directory via `--dir` (#4767).
+
+**What it reads (#7291).** The plans `phase-plan-index` schedules, including `PLAN.md` and `plans/PLAN-NN.md`; superseded plans are not checked (`--dir` reads them). A task with a `tracker-id` is checked from the `verify` its tracker returns; a non-blank `verify` without an `<automated>` block, and a tracker task in a code fence that is not an example (never closed, or its `<task>` tags do not balance), count as not read. An HTML comment may hide a tracker task only when both its ends lie outside every code fence or inside the same one and its `<task>` tags balance. A tracker task here is one whose `tracker-id` reads `<prefix>:<id>`; any other id leaves a plain task, checked from the plan text. When a plan or a tracker task cannot be read, `readError` says why, the check exits 69 unless a command is already `broken`, and `init plan-phase` reports it in `prior_verify_commands_read_error`.
 
 **It never executes command text.** PLAN.md is model-authored, so running it from the checker would be arbitrary code execution — and would trigger the real lint/build as a side effect. The probe only resolves paths and stats directories; a `package.json` it finds is read for script names only.
 
 The reason this is a recognizer and not a shell parser is in [Why plan verify commands are checked the way they are](explanation/plan-verify-command-checks.md).
 
-**It reports, it never prescribes.** The payload carries the target that failed and what was missing; there is deliberately no `suggestion` field. Choosing the replacement is the planner's job — and the planner now has the prior phase's proven command to reach for.
+**It reports, it never prescribes.** The payload carries the target that failed and what was missing; there is deliberately no `suggestion` field. Choosing the replacement is the planner's job — and the planner now has the prior phase's commands to reach for.
 
 **Not findings:** a target an earlier task in this phase creates (`pending_creation`), a command with no `cd`/`--prefix` at all, and the Nyquist `MISSING — Wave 0 …` sentinel, which Dimension 8 owns.
 
@@ -4134,7 +4143,7 @@ The reason `planning inspect` maps into its own flat schema rather than serializ
 - REQ-SC-04: A missing `ROADMAP.md`, a missing or unreadable `.planning/`, an unwritable target, or any other failure NEVER errors the parent command. A directory that is not a GSD project stays untouched — the publisher will not create `.planning/` in order to publish into it.
 - REQ-SC-05: The skills own the file; readers never write it. It is a derived cache — safe to delete, regenerated at the next boundary.
 
-**Composed, never re-derived.** Milestone identity comes from `getMilestoneInfo`; phase rows from `locateRoadmapProgress` (Roadmap Progress Module), the same `## Progress` locator the progress counters use, so `state.json` can never disagree with the rest of GSD about which phases are complete; the recommended action from `classifyProject`. This module introduces no second answer to any question GSD already answers.
+**Composed, never re-derived.** Milestone identity comes from `getMilestoneInfo`; phase rows from `locateRoadmapProgress` (Roadmap Progress Module), which also finds the table for the progress counters; the recommended action from `classifyProject`. This module introduces no second answer to any question GSD already answers. With several `## Progress` tables, `phases[]` lists the rows of all of them, while the counters use one.
 
 The reason the contract does not reuse `planning inspect`'s schema is in [Why the planning read surfaces have separate schemas](explanation/planning-surface-schemas.md#why-the-state-contract-does-not-reuse-planning-inspects-schema).
 
@@ -4162,6 +4171,8 @@ The reason the contract does not reuse `planning inspect`'s schema is in [Why th
 `gsd-planner` emits it; `gsd-tools check verify-failure-directions <N>` verifies it deterministically; `/gsd-plan-phase` runs the probe before the plan-check pass and hands the JSON to `gsd-plan-checker`, whose check 8f blocks on `severity`.
 
 The reason for this shape, rather than validating command shape or executing commands at plan time, is in [Why plan verify commands are checked the way they are](explanation/plan-verify-command-checks.md#why-a-stated-failing-direction-and-not-the-two-obvious-alternatives).
+
+**What it reads (#7291).** The plans `phase-plan-index` schedules, including `PLAN.md` and `plans/PLAN-NN.md`; superseded plans are not checked. A task with a `tracker-id` is checked from the `verify` its tracker returns; a non-blank `verify` without an `<automated>` block, and a tracker task in a code fence that is not an example (never closed, or its `<task>` tags do not balance), count as not read. An HTML comment may hide a tracker task only when both its ends lie outside every code fence or inside the same one and its `<task>` tags balance. A tracker task here is one whose `tracker-id` reads `<prefix>:<id>`; any other id leaves a plain task, checked from the plan text. When a plan or a tracker task cannot be read, `readError` says why and the check exits 69 unless a command already blocks.
 
 **Presence, not quality — deliberately split.** The probe is deterministic and owns the blockers: a statement is missing, blank, or a whole-value placeholder (`TBD`, `TODO`, `N/A`, `NA`, `none`, `unknown`, `TBA`, `?`, `-`). Whether the statement names the *right* signal is prose judgment, so `gsd-plan-checker` raises a vacuous statement (*"the command fails"*) as a WARNING only. Every BLOCKER stays reproducible; judgment stays advisory.
 
@@ -4255,7 +4266,10 @@ non-zero-exit `InvalidArgs` failure instead of a token quietly falling on
 the floor. A duplicate flag, a negative-number value (`--plans -1`), and a
 documented free-text tail (`init quick <description>`) are deliberately
 left alone — none of them are the defect this closes, and forbidding them
-would just break working call sites for no gain.
+would just break working call sites for no gain. (The shared parser leaves
+`--plans -1` and a repeated `--plans` alone; `state planned-phase` and
+`state begin-phase` refuse both, and any value that is not one whole number,
+#7116, #7011.)
 
 **Half two — `--pick` on an absent field answered `''` at exit 0, exactly
 like a present-but-empty one (#3365).** `--pick <field>` extracted one field
@@ -4569,6 +4583,12 @@ from the tracker at execution time instead of reading it inline out of `PLAN.md`
   the resolved `action`/`verify`/`acceptance_criteria`/`read_first`/`done` text as plan text. A
   declared resolver that fails, times out or returns ambiguous/malformed output blocks the plan
   gate and reports the verify gate unreadable. Plans without `tracker-id` are unchanged.
+- **Verify-command checks read tracker-held commands (#7291).** `check verify-command-paths`,
+  `check verify-failure-directions` and `init plan-phase` scan the resolved `verify` in place of the
+  task's inline block. A failed or missing resolver leaves the read incomplete: the checks exit 69
+  unless a command already blocks. So do a non-blank `verify` without an `<automated>` block and a
+  `tracker-id` task in a code fence that is not an example (never closed, or its `<task>` tags do not
+  balance). Every command of a `tracker-id` task is harvested with `ran: false`. An HTML comment may hide a tracker task only when both its ends lie outside every code fence or inside the same one and its `<task>` tags balance. A tracker task here is one whose `tracker-id` reads `<prefix>:<id>`; any other id leaves a plain task, checked from the plan text.
 - `execute:task` is a new dispatch shape below wave granularity, deliberately **not** one of the
   12 existing loop extension points (`discuss:pre` … `ship:post`) and not routed through
   `gsd_run loop render-hooks <point>` / `activeHooks`. It exists because the existing

@@ -32,11 +32,10 @@ const { throwIfFailed } = require('./helpers/git-fixture.cjs');
 const consent = require('../gsd-core/bin/lib/capability-consent.cjs');
 
 // #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 /** Create a FIFO at `fifoPath` via `mkfifo`, throwing on failure. */
 function mkfifo(fifoPath) {
-  const r = runHook(fifoPath, [], { interpreter: 'mkfifo', timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook(fifoPath, [], { interpreter: 'mkfifo' });
   throwIfFailed(r, `mkfifo ${fifoPath}`);
 }
 

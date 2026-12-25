@@ -16,8 +16,8 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice } from './state-document.cjs';
-import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd } from './state-document.cjs';
+import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
+import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
@@ -446,6 +446,10 @@ export type StateTransactionInit = {
    * from the updated body" spec, tests/frontmatter.test.cjs).
    */
   explicitProgressField?: boolean;
+  /** #7266: true when the write named `Progress` itself, the one refresh that keeps withholding. */
+  explicitPercentRefresh?: boolean;
+  /** #7266: true when the derivation rendered no percent because its scope is incomplete. */
+  percentWithheld?: boolean;
 };
 
 export type StateTransaction = {
@@ -455,6 +459,8 @@ export type StateTransaction = {
   readonly deriveProgressKeys: boolean;
   readonly bodyDeltas?: Readonly<Record<string, StateBodyDelta>>;
   readonly explicitProgressField: boolean;
+  readonly explicitPercentRefresh: boolean;
+  readonly percentWithheld: boolean;
 };
 
 /**
@@ -507,6 +513,8 @@ function createStateTransaction(kind: StateTransactionKind, init: StateTransacti
     deriveProgressKeys: init.deriveProgressKeys === true,
     bodyDeltas: init.bodyDeltas,
     explicitProgressField: init.explicitProgressField === true,
+    explicitPercentRefresh: init.explicitPercentRefresh === true,
+    percentWithheld: init.percentWithheld === true,
   });
 }
 
@@ -584,12 +592,90 @@ export type StateFieldAssertion = {
    * target — the same measured-delta test `updated[]` uses.
    */
   readonly value?: string;
+  /** ADR-4629 §8.6: the lines this write adds to the target must carry the subject's label. */
+  readonly labelled?: boolean;
 };
+
+/** ADR-4629 §8.6: whom a write is about. A milestone `ref` of null is a project with no versioned milestone. */
+export type StateWriteSubject =
+  | { readonly kind: 'phase'; readonly ref: string }
+  | { readonly kind: 'milestone'; readonly ref: string | null };
+
+/**
+ * `'enter'`: the write makes the subject the current phase. `'leave'`: the
+ * subject is the current phase before the write, and the pointer may move on.
+ */
+export type StatePointerMove = 'enter' | 'leave';
+
+/** The fields and section that make up the global "current phase" pointer. */
+export const STATE_POINTER_TARGETS: ReadonlyArray<string> = Object.freeze([
+  'Current Position',
+  'Phase',
+  'Current Phase',
+  'Current Phase Name',
+  'Current Plan',
+  'current_phase',
+  'current_phase_name',
+  'current_plan',
+]);
+
+/** The one place that makes a subject's label. Null: a milestone without a version has none. */
+export function stateSubjectLabel(subject: StateWriteSubject): string | null {
+  return subject.kind === 'phase' ? `Phase ${subject.ref}` : subject.ref;
+}
 
 export type StateWriteIntentInit = {
   readonly assertions?: ReadonlyArray<StateFieldAssertion>;
   readonly scope?: StateMutationScope;
+  /** Required for an `open` intent, refused for a `rebuild` one. The caller supplies it. */
+  readonly subject?: StateWriteSubject;
+  readonly pointerMove?: StatePointerMove;
 };
+
+function stateWriteIntentError(code: string, message: string): Error & { code: string } {
+  const err = new Error(`createStateWriteIntent: ${message} (ADR-4629 §8.6).`) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
+/** Validate the subject and pointer move against the transaction kind; return the frozen parts to carry. */
+function stateWriteSubjectParts(
+  kind: StateTransactionKind,
+  init: StateWriteIntentInit,
+): { subject?: StateWriteSubject; pointerMove?: StatePointerMove } {
+  const subject: unknown = init.subject;
+  const pointerMove: unknown = init.pointerMove;
+  if (kind === 'rebuild') {
+    if (subject !== undefined) {
+      throw stateWriteIntentError('STATE_WRITE_INTENT_SUBJECT_INVALID', 'a rebuild intent takes no subject');
+    }
+    if (pointerMove !== undefined) {
+      throw stateWriteIntentError('STATE_WRITE_INTENT_POINTER_MOVE_INVALID', 'a rebuild intent takes no pointerMove');
+    }
+    return {};
+  }
+  if (subject === undefined || subject === null) {
+    throw stateWriteIntentError('STATE_WRITE_INTENT_SUBJECT_REQUIRED', 'an open intent names its subject');
+  }
+  const { kind: subjectKind, ref } = subject as { kind?: unknown; ref?: unknown };
+  const named = typeof ref === 'string' && ref.trim().length > 0;
+  if (!((subjectKind === 'phase' && named) || (subjectKind === 'milestone' && (named || ref === null)))) {
+    throw stateWriteIntentError(
+      'STATE_WRITE_INTENT_SUBJECT_INVALID',
+      `invalid subject ${JSON.stringify(subject)}; expected { kind: 'phase', ref } or { kind: 'milestone', ref }`,
+    );
+  }
+  if (pointerMove !== undefined && ((pointerMove !== 'enter' && pointerMove !== 'leave') || subjectKind !== 'phase')) {
+    throw stateWriteIntentError(
+      'STATE_WRITE_INTENT_POINTER_MOVE_INVALID',
+      `pointerMove ${JSON.stringify(pointerMove)} is not allowed; only 'enter' or 'leave' with a phase subject`,
+    );
+  }
+  return {
+    subject: Object.freeze({ kind: subjectKind, ref }) as StateWriteSubject,
+    ...(pointerMove !== undefined ? { pointerMove } : {}),
+  };
+}
 
 /**
  * ADR-4629 §8.1: a StateTransaction PLUS the declared write intent — the
@@ -600,6 +686,9 @@ export type StateWriteIntentInit = {
 export type StateWriteIntent = StateTransaction & {
   readonly assertions: ReadonlyArray<StateFieldAssertion>;
   readonly scope: StateMutationScope;
+  /** Present on every `open` intent. */
+  readonly subject?: StateWriteSubject;
+  readonly pointerMove?: StatePointerMove;
 };
 
 /**
@@ -663,12 +752,14 @@ export function createStateWriteIntent(
       requirement: a.requirement,
       ...(a.target !== undefined ? { target: a.target } : {}),
       ...(a.value !== undefined ? { value: a.value } : {}),
+      ...(a.labelled !== undefined ? { labelled: a.labelled } : {}),
     })),
   );
   return Object.freeze({
     ...transaction,
     assertions,
     scope: init.scope ?? 'narrow',
+    ...stateWriteSubjectParts(transaction.kind, init),
   });
 }
 
@@ -703,6 +794,8 @@ export type StatePreservationInput = {
 export type StatePreservationResult = {
   postFm: Record<string, unknown>;
   mutated: boolean;
+  /** #7266: `progress.percent` is the stored one, carried over; no caller may treat it as measured. */
+  percentKept: boolean;
 };
 
 /**
@@ -722,6 +815,10 @@ export type PreservationCtx = {
    * `cmdStateJson`'s direct `applyPreserveWhenUnchanged` call, row 19 of the
    * behavior table) — that read path never reaches `applyPreserveAlways`. */
   explicitProgressField?: boolean;
+  /** #7266: see `StateTransactionInit` for these two; `percentKept` is set by `applyPreserveAlways`. */
+  explicitPercentRefresh?: boolean;
+  percentWithheld?: boolean;
+  percentKept?: boolean;
 };
 
 /**
@@ -880,9 +977,10 @@ function preservedValuesEqual(a: unknown, b: unknown): boolean {
  *   (`computeProgressPercent`), because either side's stored percent was
  *   computed against that side's counters and the merged block may mix them
  *   (curated completed, derived totals). Recomputation runs ONLY when the
- *   derived block itself carried a percent — an upstream withhold
- *   (#1761 milestone-unbounded, #3217 scope) nulled percent deliberately and
- *   this merge must not resurrect it.
+ *   derived block itself carried a percent. When it carried none (an upstream
+ *   withhold, #1761 milestone-unbounded, #3217 scope) no percent is computed;
+ *   the stored one stays only while all four counters are unchanged
+ *   (`keepStoredPercentOnUnchangedCounters`, #7266).
  *
  * Frontmatter scalars arrive as STRINGS ("2", not 2), so every comparison
  * coerces through `toFiniteNumber` — never a `typeof === 'number'` test
@@ -918,12 +1016,55 @@ function mergeResyncProgressRatchet(
   return merged;
 }
 
+/** True when a frontmatter scalar carries no value. `Number()` reads both `null` and `''` as 0. */
+function isAbsentScalar(value: unknown): boolean {
+  if (typeof value !== 'string') return value === undefined || value === null;
+  return value.trim() === '' || frontmatter.isYamlNullScalar(value);
+}
+
+function isNumericScalar(value: unknown): boolean {
+  return !isAbsentScalar(value) && toFiniteNumber(value) !== null;
+}
+
+/**
+ * #7266 (maintainer decision 2026-12-22): a derivation that withheld the percent (an incomplete
+ * scope) says nothing about it, so `block` keeps the stored percent, as spelled, while all four
+ * counters are numerically equal in `block` and `stored` (absent on both sides counts as equal).
+ * In every other case `block` is left as it is. Never computes a percent. Returns true when it kept
+ * one. The caller decides whether the percent is missing because it was withheld.
+ */
+export function keepStoredPercentOnUnchangedCounters(
+  block: Record<string, unknown>,
+  stored: Record<string, unknown>,
+): boolean {
+  if (isNumericScalar(block.percent) || !isNumericScalar(stored.percent)) return false;
+  const unchanged = ['total_phases', 'completed_phases', 'total_plans', 'completed_plans'].every((key) => (
+    isAbsentScalar(block[key]) || isAbsentScalar(stored[key])
+      ? isAbsentScalar(block[key]) && isAbsentScalar(stored[key])
+      : isNumericScalar(block[key]) && toFiniteNumber(block[key]) === toFiniteNumber(stored[key])
+  ));
+  if (unchanged) block.percent = stored.percent;
+  return unchanged;
+}
+
+/** #7266: the preservation arms keep a stored percent only when the derivation withheld it. */
+function keepWithheldPercent(
+  ctx: PreservationCtx,
+  block: Record<string, unknown>,
+  stored: Record<string, unknown>,
+): boolean {
+  if (!ctx.percentWithheld || !keepStoredPercentOnUnchangedCounters(block, stored)) return false;
+  ctx.percentKept = true;
+  return true;
+}
+
 /**
  * Make `merged.percent` the progress computation over the counters `merged` actually carries (#5619,
  * #4129). Only when the derived side measured a percent: a derivation that withheld one (an incomplete
- * scope, #1761/#3217) stays withheld, never invented. Same verbatim rule as the counters: assign only
- * when the recomputed value numerically differs, so a string-spelled derived percent ("67") is not
- * churned into a number-spelled 67 (phantom-divergence noise, not a change).
+ * scope, #1761/#3217) gets none computed (see `keepStoredPercentOnUnchangedCounters`). Same
+ * verbatim rule as the counters: assign only when the recomputed value numerically differs, so a
+ * string-spelled derived percent ("67") is not churned into a number-spelled 67
+ * (phantom-divergence noise, not a change).
  */
 function recomputeMergedProgressPercent(merged: Record<string, unknown>, derivedRecord: Record<string, unknown>): void {
   if (toFiniteNumber(derivedRecord.percent) === null) return;
@@ -977,7 +1118,14 @@ function applyPreserveAlways(field: string, cls: FieldClassification, ctx: Prese
   // mergeStrategy, finally enforced on the write path: totals derived both
   // directions (#2440), completed counters up-only (#2969), percent
   // recomputed from the merged counters.
-  if (ctx.resync && (ctx.explicitProgressField || (derivedMeasured && !curatedMeasured))) return;
+  if (ctx.resync && (ctx.explicitProgressField || (derivedMeasured && !curatedMeasured))) {
+    // #7266: naming another progress field (`Total Plans in Phase`, `Total Phases`) is not a refresh
+    // of the percent, so the derived block still keeps a withheld one.
+    if (!ctx.explicitPercentRefresh && derived && keepWithheldPercent(ctx, derived as Record<string, unknown>, curated as Record<string, unknown>)) {
+      ctx.mutated = true;
+    }
+    return;
+  }
 
   let next: unknown;
   if (cls.mergeStrategy === 'progress-ratchet' && ctx.resync && derived && derivedMeasured && curatedMeasured) {
@@ -987,6 +1135,7 @@ function applyPreserveAlways(field: string, cls: FieldClassification, ctx: Prese
       curated as Record<string, unknown>,
       (derived ?? {}) as Record<string, unknown>,
     );
+    keepWithheldPercent(ctx, next as Record<string, unknown>, curated as Record<string, unknown>);
   } else if (cls.mergeStrategy === 'progress-ratchet' && ctx.deriveProgressKeys && derived && derivedMeasured) {
     // #2440: total_plans and total_phases always take the derived (post-sync)
     // value even under !resync. This is used by cmdStatePlannedPhase where
@@ -1028,9 +1177,14 @@ function applyPreserveAlways(field: string, cls: FieldClassification, ctx: Prese
       }
     }
     recomputeMergedProgressPercent(merged, derivedRecord);
+    if (curatedRecord) keepWithheldPercent(ctx, merged, curatedRecord);
     next = merged;
   } else {
     next = cloneCurated(curated);
+    // #7266: the restored block's percent is the stored one too, unless the derivation had its own.
+    const restored = (next as Record<string, unknown>).percent;
+    const own = (derived as Record<string, unknown> | null | undefined)?.percent;
+    if (ctx.percentWithheld && isNumericScalar(restored) && !isNumericScalar(own)) ctx.percentKept = true;
   }
   if (preservedValuesEqual(ctx.postFm[field], next)) return;
   ctx.postFm[field] = next;
@@ -1106,7 +1260,7 @@ export function applyStatePreservation(input: StatePreservationInput): StatePres
   // exist to let the body / factory-reset win, and restoring curated values
   // over that would re-lock exactly what the command was invoked to replace.
   if (transaction.kind === 'rebuild') {
-    return { postFm: input.postFm, mutated: false };
+    return { postFm: input.postFm, mutated: false, percentKept: false };
   }
 
   const ctx: PreservationCtx = {
@@ -1117,6 +1271,9 @@ export function applyStatePreservation(input: StatePreservationInput): StatePres
     bodyDeltas: transaction.bodyDeltas,
     mutated: false,
     explicitProgressField: transaction.explicitProgressField === true,
+    explicitPercentRefresh: transaction.explicitPercentRefresh === true,
+    percentWithheld: transaction.percentWithheld === true,
+    percentKept: false,
   };
 
   for (const field of Object.keys(FIELD_CLASSIFICATION)) {
@@ -1133,7 +1290,7 @@ export function applyStatePreservation(input: StatePreservationInput): StatePres
     }
   }
 
-  return { postFm: ctx.postFm, mutated: ctx.mutated };
+  return { postFm: ctx.postFm, mutated: ctx.mutated, percentKept: ctx.percentKept === true };
 }
 
 // ----------------------------------------------------------------------------
@@ -1171,6 +1328,11 @@ export type StateTransitionDeps = {
    * pure and testable without disk I/O.
    */
   roadmapProvider?: () => string | null;
+  /**
+   * The project's `phase_id_convention` (#6643), so the Progress rows `completePhase` counts are read under the
+   * same cell grammar the state contract and the writers use. Optional: absent reads the default grammar.
+   */
+  phaseIdConvention?: string | null;
   /**
    * Phase-inventory provider for `rebuild` (ADR-1817 §2): re-derives the
    * `## By-Phase Progress` table from canonical disk sources. Optional: when
@@ -1286,6 +1448,45 @@ export type StateTransitionIntent =
 // Phase 7 closed the union for the 10 ADR-1769 intents. ADR-1817 adds `rebuild`
 // as the 11th capstone transition (body-structure derivability contract).
 
+/**
+ * ADR-4629 §8.6: what a transition kind says about the current-phase pointer.
+ * `write`: a pointer write whether or not a value moves; the others are judged by
+ * their declared targets and by what they move. `phase`: the phase it is about.
+ */
+type StateTransitionPointer<K extends StateTransitionIntent['kind']> = {
+  readonly write: boolean;
+  readonly phase: (transition: Extract<StateTransitionIntent, { kind: K }>) => string | number | null;
+};
+
+const namesNoPhase = (): null => null;
+
+/** Typed over every kind, so a new one does not compile unanswered. */
+export const STATE_TRANSITION_POINTER_WRITES: {
+  readonly [K in StateTransitionIntent['kind']]: StateTransitionPointer<K>;
+} = Object.freeze({
+  beginPhase: { write: true, phase: (t) => t.phaseNumber },
+  advancePlan: { write: true, phase: namesNoPhase },
+  completePhase: { write: true, phase: (t) => t.phaseNum },
+  plannedPhase: { write: false, phase: (t) => t.phaseNumber },
+  milestoneSwitch: { write: false, phase: namesNoPhase },
+  milestoneComplete: { write: false, phase: namesNoPhase },
+  patch: { write: false, phase: namesNoPhase },
+  update: { write: false, phase: namesNoPhase },
+  prune: { write: false, phase: namesNoPhase },
+  sync: { write: false, phase: namesNoPhase },
+  rebuild: { write: false, phase: namesNoPhase },
+});
+
+/** The table row read for one transition; a kind the dispatch will refuse says nothing. */
+export function stateTransitionPointer(transition: StateTransitionIntent): { write: boolean; phase: string | null } {
+  if (!Object.prototype.hasOwnProperty.call(STATE_TRANSITION_POINTER_WRITES, transition.kind)) {
+    return { write: false, phase: null };
+  }
+  const row = STATE_TRANSITION_POINTER_WRITES[transition.kind] as StateTransitionPointer<StateTransitionIntent['kind']>;
+  const phase = row.phase(transition);
+  return { write: row.write, phase: phase === null || phase === undefined ? null : String(phase) };
+}
+
 export type StateTransitionResult = {
   content: string;
   updated: string[];
@@ -1368,6 +1569,15 @@ function transitionCoreUnmasked(
       return syncCore(content, intent, deps);
     case 'rebuild':
       return rebuildCore(content, intent, deps);
+    default: {
+      // The cases above are the list of known kinds; the compiler keeps it equal to the union.
+      const unknown: never = intent;
+      const err = new Error(
+        `unknown state transition kind ${JSON.stringify((unknown as { kind?: unknown }).kind)}`,
+      ) as Error & { code: string };
+      err.code = 'STATE_WRITE_INTENT_CHANGE_INVALID';
+      throw err;
+    }
   }
 }
 
@@ -1596,6 +1806,11 @@ function samePhaseToken(a: string | number, b: string | number): boolean {
   return norm(a) === norm(b);
 }
 
+/** Whether a `Phase:` line value carries the `— EXECUTING` marker `begin-phase` writes. */
+export function hasExecutingMarker(line: string): boolean {
+  return /—\s*EXECUTING\b/i.test(line);
+}
+
 /**
  * #6509: the phase the Current Position `Phase:` line says is EXECUTING, when it is a different phase from
  * `planned`; null when nothing is executing, the line is missing or unparseable, or it names the planned phase.
@@ -1607,7 +1822,7 @@ function executingPhaseOtherThan(body: string, planned: string | number): string
   if (line === undefined) return null;
   // Only the `— EXECUTING` marker `begin-phase` writes: a position line without one is the planning position even when
   // the frontmatter status says `executing` (#3818's tests pin `planned-phase` advancing it there).
-  if (!/—\s*EXECUTING\b/i.test(line)) return null;
+  if (!hasExecutingMarker(line)) return null;
   // Both sides go through the same prose parser, so a prefixed id (`M-02`) and its bare spelling are one phase.
   const id = phaseIdMod.parsePhaseFromProse(line).phase;
   const plannedId = phaseIdMod.parsePhaseFromProse(String(planned)).phase ?? String(planned);
@@ -2321,11 +2536,12 @@ function advancePlanCore(content: string, deps: StateTransitionDeps): StateTrans
   if (planField !== null && planDisplayValue !== undefined) {
     body = stateReplaceField(body, 'Plan', planDisplayValue) || body;
   }
-  body = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, 'Ready to execute') || body;
+  // #7130: a plan of this phase is done, so the phase is executing; `Ready to execute` means no plan has started.
+  body = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, 'In progress') || body;
   body = stateReplaceFieldIfTemplate(body, 'Last Activity', lastActivityDefaults, today) || body;
   body = stateReplaceFieldIfTemplate(body, 'Last activity', lastActivityDefaults, today) || body;
   body = mutateCurrentPositionForAdvance(body, {
-    status: 'Ready to execute',
+    status: 'In progress',
     lastActivity: today,
     // Both spellings, each with its own value. The section writes whichever
     // name it actually carries; passing only the header's name is what left
@@ -2373,7 +2589,7 @@ function nextPhaseWording(disk: NextPhaseDisk | null): { status: string; current
     case 'PLANNED':
       return { status: 'Ready to execute', currentPlan: 'Not started', stoppedAt: 'ready to execute' };
     case 'IN_PROGRESS':
-      return { status: 'Ready to execute', currentPlan: String(disk.summaryCount + 1), stoppedAt: 'ready to execute' };
+      return { status: 'In progress', currentPlan: String(disk.summaryCount + 1), stoppedAt: 'ready to execute' };
     case 'EXECUTED':
     case 'NEEDS_REVIEW':
       return {
@@ -2623,7 +2839,7 @@ function completePhaseCore(
     let derivedTotalPhases: number | null = null;
     const roadmapContent = deps.roadmapProvider ? deps.roadmapProvider() : null;
     if (roadmapContent) {
-      const derived = deriveProgressFromRoadmap(roadmapContent, currentMilestone);
+      const derived = deriveProgressFromRoadmap(roadmapContent, currentMilestone, deps.phaseIdConvention);
       // #4901: completed counters only ratchet up, like the frontmatter twin
       // (applyAuthoritativeProgressSubkeys, completedOnlyRaise). A derivation
       // that lands BELOW the recorded counter read a narrower scope than the
@@ -2679,6 +2895,28 @@ function completePhaseCore(
 // ----------------------------------------------------------------------------
 
 /**
+ * #7130: does the document say work on `phase` has begun? A Status of `Executing Phase <id>` alone decides, with
+ * both ids compared as written (`3-01` is not `3-02`). Otherwise the Current Position `Phase:` line names the phase
+ * and either the Status is an executing or verifying one, or the line still carries `begin-phase`'s `— EXECUTING`
+ * marker and the `Plan:` line is past the first plan.
+ */
+function phaseWorkHasBegun(body: string, phase: string | number): boolean {
+  const status = stateExtractField(body, 'Status')?.trim() ?? '';
+  const executingId = /^Executing Phase\s+(\S+)/i.exec(status)?.[1];
+  if (executingId !== undefined) return samePhaseToken(executingId, phase);
+  const plannedId = phaseIdMod.parsePhaseFromProse(String(phase)).phase ?? String(phase);
+  const section = sliceCurrentPositionSection(body);
+  const line = section === null ? undefined : /^Phase:[ \t]*([^\r\n]*)/im.exec(section)?.[1];
+  if (section === null || line === undefined) return false;
+  const id = phaseIdMod.parsePhaseFromProse(line).phase;
+  if (id === null || !samePhaseToken(id, plannedId)) return false;
+  const token = normalizeStateStatus(status, null);
+  if (token === 'executing' || token === 'verifying') return true;
+  const plan = stateExtractField(section, 'Plan') ?? stateExtractField(section, 'Current Plan') ?? '';
+  return /—\s*EXECUTING\b/i.test(line) && parseInt(plan, 10) > 1;
+}
+
+/**
  * Apply a `plannedPhase` transition to STATE.md content.
  *
  * Migrates `cmdStatePlannedPhase` (state.cts) onto the substrate. Updates the
@@ -2730,8 +2968,10 @@ function plannedPhaseCore(
   const statusDefaults = KNOWN_TEMPLATE_DEFAULTS['Status'];
   const lastActivityDefaults = KNOWN_TEMPLATE_DEFAULTS['Last Activity'];
 
-  // Status — template-aware (preserve executor-authored values).
-  const statusAfter = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, 'Ready to execute');
+  // Status — template-aware (preserve executor-authored values). #7130: re-planning a phase whose work has begun
+  // must not record it as only planned. Read before any write below.
+  const plannedStatus = phaseWorkHasBegun(body, intent.phaseNumber) ? 'In progress' : 'Ready to execute';
+  const statusAfter = stateReplaceFieldIfTemplate(body, 'Status', statusDefaults, plannedStatus);
   if (statusAfter !== null && statusAfter !== body) {
     body = statusAfter;
     updated.push('Status');
@@ -2788,7 +3028,7 @@ function plannedPhaseCore(
     body,
     {
       phase: `${intent.phaseNumber}${labelName ? ` (${labelName})` : ''} — READY TO EXECUTE`,
-      status: 'Ready to execute',
+      status: plannedStatus,
       lastActivity: `${today} — Phase ${intent.phaseNumber} planning complete`,
     },
     statusDefaults,
@@ -3268,6 +3508,38 @@ function milestoneCompleteCore(
     : { content: reassemble(body), updated };
 }
 
+/**
+ * The value on the very line `stateReplaceField` would rewrite, or null when it
+ * would rewrite nothing. Found by replacing it with a marker, so the read cannot
+ * pick a different line than the write (#6922).
+ */
+export function stateReplacedFieldValue(content: string, field: string): string | null {
+  // Frontmatter is never the line written, so it is never the line read.
+  const body = stripFrontmatter(content);
+  const probe = stateReplaceField(body, field, '\u0000');
+  if (probe === null) return null;
+  let start = 0;
+  while (start < body.length && body[start] === probe[start]) start++;
+  let tail = 0;
+  while (tail < body.length - start && body[body.length - 1 - tail] === probe[probe.length - 1 - tail]) tail++;
+  return body.slice(start, body.length - tail).trim();
+}
+
+/**
+ * #6922: the `Last Activity` line holds the date and the description, so a bare
+ * date written to it keeps the description. Shared by `patch` and `update`.
+ * A time belongs to the old date and is dropped. The separator is written as the
+ * spaced form the description readers split on, an en dash as an em dash; a
+ * plain hyphen separates only when spaced.
+ */
+function keepActivityDescription(body: string, field: string, value: string): string {
+  const date = value.trim();
+  if (field.toLowerCase() !== 'last activity' || leadingCalendarDate(date) !== date) return value;
+  const kept = /^\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?(?:Z| UTC)?)?(?:\s*([—–]{1,2})\s*|\s+(-{1,2})\s+)(\S.*)$/
+    .exec(stateReplacedFieldValue(body, field) ?? '');
+  return kept ? `${date} ${(kept[1] ?? kept[2]).replace('–', '—')} ${kept[3]}` : value;
+}
+
 // ----------------------------------------------------------------------------
 // patch — intent implementation (Phase 6)
 // ----------------------------------------------------------------------------
@@ -3339,8 +3611,12 @@ function patchCore(
 
   const updated: string[] = [];
   const failed: string[] = [];
+  // #6922: the value each field really got, which is what the adapter compares
+  // with the persisted line — it can be longer than the requested one.
+  const written: Record<string, string> = {};
 
   for (const [field, value] of Object.entries(intent.patches)) {
+    written[field] = value;
     // Body-first: a key that resolves against a body field is the
     // legitimate, documented case (display-cased body fields — Status,
     // Current Plan, Phase — are never frontmatter keys) and wins
@@ -3360,7 +3636,8 @@ function patchCore(
       // the value matched (#4488), as stateReplaceField reports it.
       replaced = inSession !== body || sessionSourceExists(body, sessionWriteLabels) ? inSession : null;
     } else {
-      replaced = stateReplaceField(body, field, value);
+      written[field] = keepActivityDescription(body, field, value);
+      replaced = stateReplaceField(body, field, written[field]);
     }
     if (replaced !== null) {
       body = replaced;
@@ -3392,7 +3669,7 @@ function patchCore(
     // formatting), which would falsely defeat `readModifyWriteStateMd`'s
     // #948 no-op write guard for every patch that updates nothing, not just
     // a frontmatter-shaped one.
-    return { content, updated, data: { updated, failed } };
+    return { content, updated, data: { updated, failed, written } };
   }
 
   const result = hasFrontmatter
@@ -3401,7 +3678,7 @@ function patchCore(
       ? `${fmPrefix}${body}`
       : body;
 
-  return { content: result, updated, data: { updated, failed } };
+  return { content: result, updated, data: { updated, failed, written } };
 }
 
 // ----------------------------------------------------------------------------
@@ -3435,13 +3712,15 @@ function updateCore(
   // rule for the other writer; this one had not adopted it.
   const sessionWriteLabels = sessionLabelsForBodyField(intent.field);
   let result: string | null;
+  let written = intent.value;
   if (sessionWriteLabels) {
     // Replace-only by contract: the session writer never inserts a missing field.
     const replaced = stateReplaceFieldInSession(body, sessionWriteLabels.primary, sessionWriteLabels.fallback, intent.value);
     // A field already holding the value matched; unchanged with no field is the miss (#4488).
     result = replaced !== body || sessionSourceExists(body, sessionWriteLabels) ? replaced : null;
   } else {
-    result = stateReplaceField(body, intent.field, intent.value);
+    written = keepActivityDescription(body, intent.field, intent.value);
+    result = stateReplaceField(body, intent.field, written);
   }
   if (result === null) {
     // #3699 case D — the frontmatter fallback.
@@ -3491,7 +3770,7 @@ function updateCore(
     return { content, updated: [], data: { updated: false } };
   }
   const reassembled = reassemble(result);
-  return { content: reassembled, updated: [intent.field], data: { updated: true } };
+  return { content: reassembled, updated: [intent.field], data: { updated: true, written } };
 }
 
 // ----------------------------------------------------------------------------

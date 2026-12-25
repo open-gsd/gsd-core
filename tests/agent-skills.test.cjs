@@ -27,7 +27,7 @@ const { isolatedEnv } = require('./helpers/isolated-env.cjs');
  */
 function runGsdToolsWithStderr(args, cwd, env) {
   const childEnv = { ...process.env, ...TEST_ENV_BASE, ...(env || {}) };
-  const result = runNode([TOOLS_PATH, ...args], { cwd, env: childEnv, timeoutMs: PROBE_TIMEOUT_MS });
+  const result = runNode([TOOLS_PATH, ...args], { cwd, env: childEnv });
   return {
     success: result.exitCode === 0,
     stdout: result.stdout.trim(),
@@ -779,6 +779,22 @@ describe('agent-skills global: prefix', () => {
     );
     assert.ok(r.success, `Command failed: ${r.error}`);
     assert.strictEqual(r.ir.block, '', 'block must be empty for empty global: prefix');
+  });
+
+  // #7019: a host such as OpenChamber points OPENCODE_CONFIG at its own run folder.
+  test('OpenCode global: skill resolves when OPENCODE_CONFIG points elsewhere (#7019)', () => {
+    const skillDir = path.join(fakeHome, '.config', 'opencode', 'skills', 'tdd');
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '# tdd\n');
+    writeConfig(tmpDir, { agent_skills: { 'gsd-planner': ['global:tdd'] } });
+
+    const r = runAgentSkillsJson(['agent-skills', 'gsd-planner'], tmpDir, {
+      ...isolatedEnv({ home: fakeHome }),
+      GSD_RUNTIME: 'opencode',
+      OPENCODE_CONFIG: path.join(fakeHome, 'run', 'instances', '1', 'opencode.managed.json'),
+    });
+    assert.ok(r.success, `Command failed: ${r.error}`);
+    assert.ok(r.ir.block.includes('tdd/SKILL.md'), `block must reference the global skill: ${JSON.stringify(r.ir)}`);
   });
 });
 
@@ -1973,7 +1989,6 @@ describe('#1400 regression: plain agent-skills output survives pipe/file stdout'
     const result = runNode([TOOLS_PATH, 'query', 'agent-skills', 'gsd-executor'], {
       cwd: tmpDir,
       env: isolatedEnv({ home: tmpDir, override: { GSD_HOME: tmpDir } }),
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
     const out = result.stdout || '';
     assert.strictEqual(result.exitCode, 0, `command must exit 0; stderr=${result.stderr}`);
@@ -2014,9 +2029,11 @@ describe('regressions: workflows forward the started workstream to agent-skills 
   // quote is not an option: the macOS sed mishandles one against an optional empty group.)
   const WS_NAME = '[A-Za-z0-9][A-Za-z0-9._-]*';
   const CANONICAL_PARSE = String.raw`GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?(${WS_NAME}).*/--ws \1/p' | head -1)`;
+  // #6968: insert-phase.md feeds the same parse with printf, since zsh's echo rewrites backslashes.
+  const PARSE_START_RE = /^GSD_WS=\$\((?:echo|printf '%s\\n') " \$GSD_ARGS"/;
   // The single-token call-site expansion: `--ws=<name>` or nothing. One token
   // is what makes it safe under zsh, which does not word-split `$GSD_WS`.
-  const FLAG_EXPANSION = '${GSD_WS:+--ws=${GSD_WS##* }}';
+  const { FLAG_EXPANSION, unforwardedCalls: unforwardedIn } = require('./helpers/gsd-run-calls.cjs');
 
   // Project / workspace lifecycle workflows: no workstream exists yet, or the
   // workflow manages workspaces themselves. (update.md is root-scoped too but
@@ -2051,25 +2068,12 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     return out;
   }
 
-  /** Every fenced agent-skills / init.* call that does not carry a defined workstream flag. */
-  function unforwardedCalls(markdown) {
-    const bad = [];
-    for (const fence of fences(markdown)) {
-      const calls = fence.lines.filter((l) => CALL_RE.test(l.text) && !/^\s*#/.test(l.text));
-      for (const call of calls) {
-        const viaFile = call.text.includes('GSD_WS_ARG');
-        const expected = viaFile ? FLAG_EXPANSION.split('GSD_WS').join('GSD_WS_ARG') : FLAG_EXPANSION;
-        if (!call.text.includes(expected)) {
-          bad.push(`line ${call.no}: call does not carry ${expected}: ${call.text.trim()}`);
-          continue;
-        }
-        const defined = fence.lines.some((l) => (viaFile ? /^\s*GSD_WS_ARG=/ : /^\s*GSD_WS=/).test(l.text));
-        if (!defined) {
-          bad.push(`line ${call.no}: fence never assigns ${viaFile ? 'GSD_WS_ARG' : 'GSD_WS'} before using it: ${call.text.trim()}`);
-        }
-      }
-    }
-    return bad;
+  // #7117: the verbs that add, insert and remove phases are held to the same rule.
+  const PHASE_WRITE_RE = /\bgsd_run (?:query )?phase\.(?:add|insert|remove)(?![A-Za-z0-9.-])/;
+
+  /** Every fenced call matching `callRe` that does not carry a defined workstream flag. */
+  function unforwardedCalls(markdown, callRe = CALL_RE) {
+    return unforwardedIn(fences(markdown), callRe);
   }
 
   const corpus = listMarkdown(WORKFLOWS_DIR).concat(EXTRA_FILES);
@@ -2083,6 +2087,19 @@ describe('regressions: workflows forward the started workstream to agent-skills 
       }
     }
     assert.deepStrictEqual(failures, []);
+  });
+
+  test('[#7117] every fenced phase.add / phase.insert / phase.remove in a --ws-parsing workflow forwards GSD_WS', () => {
+    const failures = [];
+    let seen = 0;
+    for (const file of corpus) {
+      const text = fs.readFileSync(file, 'utf-8');
+      if (!splitLines(text).some((l) => PARSE_START_RE.test(l))) continue;
+      seen += fences(text).flatMap((f) => f.lines).filter((l) => PHASE_WRITE_RE.test(l.text)).length;
+      for (const msg of unforwardedCalls(text, PHASE_WRITE_RE)) failures.push(`${path.relative(REPO_ROOT, file)} ${msg}`);
+    }
+    assert.deepStrictEqual(failures, []);
+    assert.ok(seen >= 4, `add, insert, remove and remove --force are scanned, saw ${seen}`);
   });
 
   test('[regression #6218] no workflow expands the persisted $GSD_WS_ARG unquoted: zsh does not word-split it', () => {
@@ -2120,9 +2137,9 @@ describe('regressions: workflows forward the started workstream to agent-skills 
     const variants = new Map();
     for (const file of corpus) {
       for (const line of splitLines(fs.readFileSync(file, 'utf-8'))) {
-        if (line.startsWith('GSD_WS=$(echo " $GSD_ARGS"')) {
+        if (PARSE_START_RE.test(line)) {
           // A trailing ` # ...` note is allowed (Read-loaded files, and disjointness from their spine).
-          const key = line.replace(/ # .*$/, '');
+          const key = line.replace(/ # .*$/, '').replace(PARSE_START_RE, 'GSD_WS=$$(echo " $$GSD_ARGS"');
           variants.set(key, (variants.get(key) || []).concat(path.relative(REPO_ROOT, file)));
         }
       }
@@ -2135,7 +2152,7 @@ describe('regressions: workflows forward the started workstream to agent-skills 
   // WSL shim without node: probe for the exact capabilities the scripts need.
   // `sh -c <script>` through the process seam; runHook takes the `-c` flag as its target.
   const runShellScript = (sh, script, opts = {}) => runHook('-c', [script], {
-    interpreter: sh, timeoutMs: PROBE_TIMEOUT_MS, ...opts,
+    interpreter: sh, ...opts,
   });
   // Availability probe: a missing shell (SPAWN_FAILED) means "unavailable", not a failure.
   const shellUsable = (sh) => {
@@ -2281,7 +2298,6 @@ describe('regressions: workflows forward the started workstream to agent-skills 
       const r = runShellScript(sh, `${script}\n${printVars}`, {
         cwd: proj,
         env: isolatedEnv({ home: proj, override: { GSD_WORKSTREAM: '', GSD_ARGS: argumentsValue, GSD_HOME: proj } }),
-        timeoutMs: PROBE_TIMEOUT_MS * 4,
       });
       assertSeamExit(assert, r, 0, `${sh} failed: ${r.stderr}`);
       return r.stdout;
@@ -2321,7 +2337,6 @@ describe('regressions: workflows forward the started workstream to agent-skills 
       const r = runShellScript('bash', `${fence.script}\nprintf "%s" "$AGENT_SKILLS_PLANNER"`, {
         cwd: proj,
         env: isolatedEnv({ home: proj, override: { GSD_WORKSTREAM: '', GSD_ARGS: fence.argumentsValue, GSD_HOME: proj } }),
-        timeoutMs: PROBE_TIMEOUT_MS * 4,
       });
       assert.strictEqual(r.outcome, OUTCOME.EXITED, r.summary);
       assert.strictEqual(r.stdout, '');

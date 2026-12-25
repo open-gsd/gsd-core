@@ -35,7 +35,7 @@ const {
   _HOST_INTEGRATION_VOCAB,
   validateCapability,
 } = require('../gsd-core/bin/lib/capability-validator.cjs');
-const { cleanup, readFileNormalized } = require('./helpers.cjs');
+const { cleanup, readFileNormalized, createTempDir } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
@@ -2306,7 +2306,6 @@ describe('#3714 resolveOrchestratorExec — modelFlag/model seam (mechanical, RE
 describe('#3714 dispatch-isolation CLI — model policy end-to-end (RED pre-fix on explicit-pin rows)', () => {
   const { runNode } = require('./helpers/process-seam.cjs');
   const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const { createTempProject, cleanup, TEST_HOME_SANDBOX_MARKER } = require('./helpers.cjs');
   const os = require('node:os');
   const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -2349,7 +2348,6 @@ describe('#3714 dispatch-isolation CLI — model policy end-to-end (RED pre-fix 
               ...extraEnv,
             },
           }),
-          timeoutMs: PROBE_TIMEOUT_MS,
         },
       );
       throwIfFailed(r, 'gsd-tools query dispatch-isolation --json (codex, model policy)');
@@ -2906,9 +2904,7 @@ describe('#3714 dispatch-isolation CLI — model policy end-to-end (RED pre-fix 
 describe('#2627 dispatch-isolation CLI route', () => {
   const { runNode } = require('./helpers/process-seam.cjs');
   const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
-  const { createTempDir } = require('./helpers.cjs');
   const { before, after } = require('node:test');
   // Its own cwd, not REPO_ROOT. The query writes the run sentinel into its cwd's
   // project, and since #4904 a plain query over a fresh caller-recorded `none`
@@ -2918,10 +2914,27 @@ describe('#2627 dispatch-isolation CLI route', () => {
   before(() => { cwd = createTempDir('gsd-2627-route-'); });
   after(() => cleanup(cwd));
 
-  function query(runtimeId, extraArgs = []) {
+  // generation pins OpenCode: 1 or 2, or 'unset' to drop an inherited value.
+  // baseEnv is merged over the inherited environment before generation is applied, so a test can
+  // seed the value 'unset' must remove. path replaces PATH and Path together. cwd defaults to the describe's temp dir.
+  function query(runtimeId, extraArgs = [], { generation = 1, baseEnv = {}, path: pathOverride, cwd: queryCwd = cwd } = {}) {
+    const env = { ...process.env, ...baseEnv, GSD_RUNTIME: runtimeId };
+    if (runtimeId === 'opencode') {
+      if (generation === 'unset') {
+        delete env.GSD_OPENCODE_GENERATION;
+      } else {
+        env.GSD_OPENCODE_GENERATION = String(generation);
+      }
+    }
+    if (pathOverride !== undefined) {
+      delete env.PATH;
+      delete env.Path;
+      env.PATH = pathOverride;
+      env.Path = pathOverride;
+    }
     const r = runNode(
       [GSD_TOOLS, 'query', 'dispatch-isolation', ...extraArgs],
-      { cwd, env: { ...process.env, GSD_RUNTIME: runtimeId }, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: queryCwd, env },
     );
     throwIfFailed(r, `gsd-tools query dispatch-isolation ${extraArgs.join(' ')}`);
     return r.stdout;
@@ -2974,6 +2987,33 @@ describe('#2627 dispatch-isolation CLI route', () => {
     assert.equal(queryJson('kimi-code', ['--cwd-target', '/tmp/wt', '--prompt', 'P']).exec.cwd, '/tmp/wt');
   });
 
+  test('OpenCode 2 binds the worktree through process cwd without --dir', (t) => {
+    const tempDir = createTempDir('gsd-opencode2-');
+    t.after(() => cleanup(tempDir));
+    const result = JSON.parse(
+      query('opencode', ['--json', '--cwd-target', '/tmp/wt', '--prompt', 'P'], { generation: 2, cwd: tempDir }),
+    );
+    assert.deepEqual(result.exec.args, ['run', 'P']);
+    assert.equal(result.exec.cwd, '/tmp/wt');
+  });
+
+  test('an inherited OpenCode generation 2 is removed, so --dir is retained on the CLI route', (t) => {
+    const tempDir = createTempDir('gsd-opencode-absent-');
+    t.after(() => cleanup(tempDir));
+    const emptyBinDir = path.join(tempDir, 'empty-bin');
+    fs.mkdirSync(emptyBinDir, { recursive: true });
+    const result = JSON.parse(
+      query(
+        'opencode',
+        ['--json', '--cwd-target', '/tmp/wt', '--prompt', 'P'],
+        // The child starts with generation 2 inherited. If 'unset' failed to remove it, the route
+        // would bind through process cwd and drop --dir, which the assertion below would catch.
+        { generation: 'unset', baseEnv: { GSD_OPENCODE_GENERATION: '2' }, cwd: tempDir, path: emptyBinDir },
+      ),
+    );
+    assert.deepEqual(result.exec.args, ['run', '--dir', '/tmp/wt', 'P']);
+  });
+
   test('a cwd target with no prompt still resolves (prompt is optional at this seam)', () => {
     const noPrompt = queryJson('codex', ['--cwd-target', '/tmp/wt']);
     assert.equal(noPrompt.isolation, 'orchestrator-worktree');
@@ -3009,7 +3049,6 @@ describe('#2627 dispatch-isolation CLI route', () => {
 describe('#3673 dispatch-capacity CLI route', () => {
   const { runNode } = require('./helpers/process-seam.cjs');
   const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
 
   // `maxConcurrencyEnv === undefined` means "unset" — GSD_DISPATCH_MAX_CONCURRENCY
@@ -3024,7 +3063,7 @@ describe('#3673 dispatch-capacity CLI route', () => {
     }
     const r = runNode(
       [GSD_TOOLS, 'query', 'dispatch-capacity', ...extraArgs],
-      { cwd: REPO_ROOT, env, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: REPO_ROOT, env },
     );
     throwIfFailed(r, `gsd-tools query dispatch-capacity ${extraArgs.join(' ')}`);
     return r.stdout;
@@ -3312,7 +3351,6 @@ describe('#2652 dispatch-site parity — isolation gates on capability, not runt
   test('the executor\'s HARNESS_FLAG and EXEC_OK picks read the real inspect-dispatch-isolation answer', () => {
     const { runNode } = require('./helpers/process-seam.cjs');
     const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-    const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
     const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
     const rel = 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md';
     const picks = jsonPicks(fs.readFileSync(path.join(REPO_ROOT, rel), 'utf-8'));
@@ -3322,12 +3360,12 @@ describe('#2652 dispatch-site parity — isolation gates on capability, not runt
     // The answer, as the executor's own call asks for it. inspect records nothing, so REPO_ROOT is safe as cwd.
     const inspect = (runtimeId, extraArgs = []) => {
       const r = runNode([GSD_TOOLS, 'query', 'inspect-dispatch-isolation', '--json', ...extraArgs],
-        { cwd: REPO_ROOT, env: { ...process.env, GSD_RUNTIME: runtimeId }, timeoutMs: PROBE_TIMEOUT_MS });
+        { cwd: REPO_ROOT, env: { ...process.env, GSD_RUNTIME: runtimeId } });
       throwIfFailed(r, `gsd-tools query inspect-dispatch-isolation ${runtimeId}`);
       return r.stdout;
     };
     const pick = (name, input) => {
-      const r = runNode(['-e', picks.get(name)[0]], { input, timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runNode(['-e', picks.get(name)[0]], { input });
       throwIfFailed(r, `${name} pick`);
       return r.stdout;
     };
@@ -3551,10 +3589,6 @@ describe('#2652 dispatch-site parity — isolation gates on capability, not runt
 // ---------------------------------------------------------------------------
 describe('#2728 B1 — isolation degrades re-record through the single write path', () => {
   const { runHook } = require('./helpers/process-seam.cjs');
-  // Class-norm timeout, not a local literal (CONTRIBUTING: class-norm
-  // timeouts live in tests/helpers/timeouts.cjs). This harness is a short
-  // shell probe against a gsd_run stub — exactly the PROBE class.
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const os = require('node:os');
 
   const WORKFLOWS = path.join(REPO_ROOT, 'gsd-core', 'workflows');
@@ -3617,7 +3651,7 @@ describe('#2728 B1 — isolation degrades re-record through the single write pat
     // git, no network, no real CLI — so it completes in milliseconds.
     const scriptPath = path.join(dir, 'degrade-harness.sh');
     fs.writeFileSync(scriptPath, harness);
-    const res = runHook(scriptPath, [], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+    const res = runHook(scriptPath, [], { interpreter: 'bash' });
     if (res.outcome !== 'exited') {
       cleanup(dir);
       assert.fail(`degrade block did not complete: outcome=${res.outcome} ${res.stderr || ''}`);

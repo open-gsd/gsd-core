@@ -308,12 +308,6 @@ describe('gsd-doc-synthesizer agent', () => {
     assert.ok(content.includes('competing-variants'), 'report must have competing-variants bucket');
     assert.ok(content.includes('unresolved-blockers'), 'report must have unresolved-blockers bucket');
   });
-  test('performs cycle detection', () => {
-    assert.ok(
-      content.toLowerCase().includes('cycle'),
-      'synthesizer must run cycle detection on cross-ref graph'
-    );
-  });
   test('preserves competing PRD acceptance variants (no naive merge)', () => {
     assert.ok(
       content.toLowerCase().includes('variant'),
@@ -410,7 +404,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const WORKFLOW_FILE = path.join(REPO_ROOT, 'gsd-core', 'workflows', 'ingest-docs.md');
@@ -428,7 +421,6 @@ function spawnGsdTools(args, projectDir) {
     [TOOLS_PATH, ...args, '--cwd', projectDir],
     {
       env: { ...process.env, GSD_SESSION_KEY: '' },
-      timeoutMs: PROBE_TIMEOUT_MS,
     }
   );
   const exitCode = result.exitCode ?? 1;

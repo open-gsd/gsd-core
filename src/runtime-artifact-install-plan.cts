@@ -11,13 +11,14 @@
 // In .cts (CommonJS output) files, `require` is available as a global.
 const _require: NodeRequire = require;
 const path = _require('node:path') as typeof import('node:path');
+const fs = _require('node:fs') as typeof import('node:fs');
 const { tryWithinRootLexical } = _require('./security.cjs') as typeof import('./security.cjs');
 const { hostBehaviorsFor } = _require('./runtime-name-policy.cjs') as typeof import('./runtime-name-policy.cjs');
 const { isMinimalMode } = _require('./install-profiles.cjs') as { isMinimalMode: (mode: string) => boolean };
 
 // #2870: InstallScope is owned by install-scope.cts, not re-declared here.
 // `isGlobalScope` centralizes the `scope === 'global'` boolean projection
-// this module needs at `_computePathPrefix`'s `isGlobal: boolean` boundary
+// this module needs at `computePathPrefix`'s `isGlobal: boolean` boundary
 // (see the module-level doc comment on `isGlobalScope` for why the
 // projection is centralized rather than eliminated).
 import { isGlobalScope, type InstallScope } from './install-scope.cjs';
@@ -86,7 +87,7 @@ interface ComputePathPrefixOpts {
    *  falls back to the absolute prefix, which is the pre-#4377 behavior. */
   localDirName?: string;
   /** #4377: explicit opt-in override. Defaults to `GSD_RELATIVE_INCLUDES === '1'`
-   *  inside `_computePathPrefix`; present here so tests can drive both arms
+   *  inside `computePathPrefix`; present here so tests can drive both arms
    *  without mutating the environment. */
   projectRelative?: boolean;
 }
@@ -94,7 +95,7 @@ interface ComputePathPrefixOpts {
 interface RuntimeArtifactConversionExports {
   rewriteStagedSkillBodies: (stagedDir: string, opts: RewriteOpts) => string | void;
   rewriteStagedCommandBodies: (stagedDir: string, opts: RewriteOpts) => string | void;
-  _computePathPrefix: (opts: ComputePathPrefixOpts) => string;
+  computePathPrefix: (opts: ComputePathPrefixOpts) => string;
   _localIncludeDirName: (runtime: string) => string | undefined;
 }
 
@@ -235,7 +236,35 @@ function syncRuntimeSurfaceCorpusSymlinkRefusalMessage(destination: string, inst
   return `syncRuntimeSurfaceCorpus: destination "${destination}" contains a symlink the install root "${installRoot}" does not trust \u2014 refusing to write.`;
 }
 
+// #5951: GSD_ALLOW_SYMLINKED_DEST never admits a link that does not resolve, whether its target is
+// missing or it fails another way such as a loop (the opt-in walk refuses when realpath throws), so
+// the opt-in advice would be false for one. Both the agent-roles and the no-roles refusal come
+// through installCodexConfigSymlinkRefusalMessage, so the two stay character-identical.
+function codexConfigLinkFailureCode(targetDir: string): string | null {
+  const configPath = path.join(targetDir, 'config.toml');
+  try {
+    if (!fs.lstatSync(configPath).isSymbolicLink()) return null;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    throw err;
+  }
+  try {
+    fs.statSync(configPath);
+    return null;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code ?? 'UNKNOWN';
+  }
+}
+
 function installCodexConfigSymlinkRefusalMessage(targetDir: string): string {
+  const failureCode = codexConfigLinkFailureCode(targetDir);
+  if (failureCode === 'ENOENT' || failureCode === 'ENOTDIR') {
+    return `installCodexConfig: Codex config.toml under "${targetDir}" is a symlink to a path that does not exist — refusing to write. Fix or remove the link, then re-run.`;
+  }
+  if (failureCode !== null) {
+    return `installCodexConfig: Codex config.toml under "${targetDir}" is a symlink that cannot be resolved (${failureCode}) — refusing to write. Fix or remove the link, then re-run.`;
+  }
   return `installCodexConfig: a Codex config path under "${targetDir}" contains a symlink the install root does not trust \u2014 refusing to write. If this is an intentional user-owned symlink layout, re-run with GSD_ALLOW_SYMLINKED_DEST=1.`;
 }
 
@@ -292,13 +321,13 @@ function createRuntimeArtifactInstallPlan(args: CreateRuntimeArtifactInstallPlan
   // #2870: `scope` above is already the module-owned `InstallScope` value
   // (`layout.scope ?? 'global'`, defaulted before this point, so it is never
   // `undefined` here) — `isGlobalScope` projects it to the boolean
-  // `_computePathPrefix`'s existing `isGlobal: boolean` API requires.
+  // `computePathPrefix`'s existing `isGlobal: boolean` API requires.
   const isGlobal = isGlobalScope(scope);
   const isOpencode = hostBehaviorsFor(layout.runtime).opencodePathPrefix === true;
   const isWindowsHost = (platform ?? process.platform) === 'win32';
   // #4377: descriptor-derived local dir name, so an opted-in local install
   // emits a project-relative prefix instead of this checkout's absolute path.
-  const pathPrefix = conversionExports._computePathPrefix({ isGlobal, isOpencode, isWindowsHost, resolvedTarget, homeDir, localDirName: conversionExports._localIncludeDirName(layout.runtime) });
+  const pathPrefix = conversionExports.computePathPrefix({ isGlobal, isOpencode, isWindowsHost, resolvedTarget, homeDir, localDirName: conversionExports._localIncludeDirName(layout.runtime) });
   const attribution = resolveAttribution ? resolveAttribution(layout.runtime) : undefined;
   // #2875 Part 2 (row I1): layout.configDir IS the install root the inline
   // agent loop called `targetDir` — same value, same resolution.

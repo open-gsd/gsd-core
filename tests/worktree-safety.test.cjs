@@ -23,6 +23,7 @@ const childProcess = require('node:child_process');
 const fc = require('fast-check');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { makeFaultyGit } = require('./helpers/faulty-deps.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
@@ -104,6 +105,21 @@ function makeTimeoutStub() {
       signal: 'SIGTERM',
       error: Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }),
     };
+  };
+}
+
+/**
+ * #6917: before each `git merge` the cleanup wave asks git read-only questions
+ * about the primary checkout. The fakes here model the gauntlet and the merge,
+ * not that pre-check: "not already merged" plus an unreadable HEAD makes it
+ * step aside. Every other call goes to the wrapped fake unchanged.
+ */
+function answerPrecheck(execGit) {
+  return (args, opts) => {
+    const key = args.join(' ');
+    if (/^merge-base --is-ancestor \S+ HEAD$/.test(key)) return { exitCode: 1, stdout: '', stderr: '' };
+    if (key === 'symbolic-ref --quiet HEAD') return { exitCode: 128, stdout: '', stderr: '' };
+    return execGit(args, opts);
   };
 }
 
@@ -1972,7 +1988,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     // is present; every in-worktree (`-C <WT> ...`) call fails, as it does on a
     // directory that is gone. `state` shapes the porcelain answer.
     function absentWorktreeGit(overrides = {}, state = {}) {
-      return (args) => {
+      return answerPrecheck((args) => {
         const key = args.join(' ');
         if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key];
         if (key === 'worktree list --porcelain') {
@@ -1998,7 +2014,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         if (key === `worktree unlock ${WT}`) return { exitCode: 1, stdout: '', stderr: 'not locked' };
         if (key === `branch -D ${BR}`) return { exitCode: 0, stdout: '', stderr: '' };
         throw new Error(`unexpected git call: ${key}`);
-      };
+      });
     }
 
     test('merges the branch instead of blocking as branch_mismatch', () => {
@@ -2211,7 +2227,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         // only happens when an in-worktree read fails — so the only porcelain read
         // reached is the one after the failed `status`, and by then git reports the
         // entry prunable.
-        execGit: (args) => {
+        execGit: answerPrecheck((args) => {
           const key = args.join(' ');
           calls.push(key);
           if (key === `-C ${WT} rev-parse --abbrev-ref HEAD`) {
@@ -2235,7 +2251,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key === 'worktree prune') return { exitCode: 0, stdout: '', stderr: '' };
           if (key === `branch -D ${BR}`) return { exitCode: 0, stdout: '', stderr: '' };
           throw new Error(`unexpected git call: ${key}`);
-        },
+        }),
       });
 
       assert.notEqual(result.entries[0].reason, 'worktree_dirty');
@@ -2282,7 +2298,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       const calls = [];
       const result = executeWorktreeWaveCleanupPlan(plan([entry]), {
         statSync: statGone,
-        execGit: (args) => {
+        execGit: answerPrecheck((args) => {
           const key = args.join(' ');
           calls.push(key);
           if (key === `-C ${WT} rev-parse --abbrev-ref HEAD`) {
@@ -2305,7 +2321,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key === 'worktree prune') return { exitCode: 0, stdout: '', stderr: '' };
           if (key === `branch -D ${BR}`) return { exitCode: 0, stdout: '', stderr: '' };
           throw new Error(`unexpected git call: ${key}`);
-        },
+        }),
       });
 
       assert.equal(result.entries[0].status, 'merged_removed');
@@ -2320,7 +2336,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       const e2 = { agent_id: 'a2', worktree_path: '/repo/.claude/worktrees/agent-a2', branch: 'worktree-agent-a2', expected_base: 'abc123' };
       const result = executeWorktreeWaveCleanupPlan(plan([entry, e2]), {
         statSync: statGone,
-        execGit: (args) => {
+        execGit: answerPrecheck((args) => {
           const key = args.join(' ');
           if (key.startsWith(`-C ${WT} `) || key.startsWith(`-C ${e2.worktree_path} `)) {
             return { exitCode: 128, stdout: '', stderr: ABSENT_ERR };
@@ -2348,7 +2364,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           if (key === 'worktree prune') return { exitCode: 0, stdout: '', stderr: '' };
           if (key === `branch -D ${e2.branch}`) return { exitCode: 0, stdout: '', stderr: '' };
           throw new Error(`unexpected git call: ${key}`);
-        },
+        }),
       });
 
       assert.equal(result.entries[0].reason, 'branch_mismatch');
@@ -2382,7 +2398,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       const porcelain = 'worktree /repo/main\nHEAD deadbeef\nbranch refs/heads/main\n'
         + `\nworktree ${absPath}\nHEAD deadbeef\nbranch refs/heads/${BR}\n`
         + 'prunable gitdir file points to non-existent location\n';
-      const git = (listOutput) => (args) => {
+      const git = (listOutput) => answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === 'worktree list --porcelain') {
           return { exitCode: 0, stdout: listOutput, stderr: '' };
@@ -2398,7 +2414,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         if (key === 'worktree prune') return { exitCode: 0, stdout: '', stderr: '' };
         if (key === `branch -D ${BR}`) return { exitCode: 0, stdout: '', stderr: '' };
         throw new Error(`unexpected git call: ${key}`);
-      };
+      });
 
       const matched = executeWorktreeWaveCleanupPlan(plan([relEntry]), { execGit: git(porcelain) });
       assert.equal(matched.entries[0].status, 'merged_removed',
@@ -2570,7 +2586,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
 
       const result = executeWorktreeWaveCleanupPlan(plan([entry, e2]), {
         statSync: statGone,
-        execGit: (args) => {
+        execGit: answerPrecheck((args) => {
           const key = args.join(' ');
           if (key === 'worktree list --porcelain') {
             return { exitCode: 0, stdout: pruned ? listAfterPrune : listBoth, stderr: '' };
@@ -2595,7 +2611,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
             return { exitCode: 0, stdout: '', stderr: '' };
           }
           throw new Error(`unexpected git call: ${key}`);
-        },
+        }),
       });
 
       assert.equal(result.entries[0].status, 'merged_removed', 'entry 1 merges');
@@ -2705,7 +2721,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       }],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -2729,7 +2745,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: '', stderr: '' };
         }
         return { exitCode: 0, stdout: '', stderr: '' };
-      },
+      }),
     });
 
     assert.equal(result.ok, true);
@@ -2751,7 +2767,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       }],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -2760,7 +2776,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: 'unrelatedbase', stderr: '' };
         }
         throw new Error(`unexpected git call after rejected base: ${key}`);
-      },
+      }),
     });
 
     assert.equal(result.ok, false);
@@ -2877,7 +2893,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -2927,7 +2943,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: '', stderr: '' };
         }
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false, 'overall ok is false because entry 1 blocked');
     assert.equal(result.entries[0].status, 'blocked');
@@ -2959,7 +2975,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         calls.push(key);
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
@@ -3008,7 +3024,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: '', stderr: '' };
         }
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false, 'overall ok is false because entry 1 blocked');
     assert.equal(result.entries[0].status, 'blocked');
@@ -3040,7 +3056,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -3066,7 +3082,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 0, stdout: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', stderr: '' };
         }
         throw new Error(`unexpected git call — repoRoot is unrecoverable, entry 2 must not be evaluated: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -3103,7 +3119,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -3135,7 +3151,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           };
         }
         throw new Error(`unexpected git call — repo state is unverified, entry 2 must not be evaluated: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -3169,7 +3185,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       ],
     };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -3195,7 +3211,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
           return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' };
         }
         throw new Error(`unexpected git call — repo state is unverified, entry 2 must not be evaluated: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -3221,7 +3237,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     // A one-entry gauntlet whose every call before the merge succeeds; callers
     // override the merge and the post-failure calls per row. Unknown calls throw so
     // a row cannot pass by accident on a call it never modelled.
-    return (args) => {
+    return answerPrecheck((args) => {
       const key = args.join(' ');
       if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key](args);
       for (const prefix of Object.keys(overrides)) {
@@ -3239,7 +3255,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       if (key === 'worktree remove /repo/.claude/worktrees/agent-a2 --force') return { exitCode: 0, stdout: '', stderr: '' };
       if (key === 'branch -D worktree-agent-a2') return { exitCode: 0, stdout: '', stderr: '' };
       throw new Error(`unexpected git call: ${key}`);
-    };
+    });
   }
 
   const twoEntryPlan = () => ({
@@ -3773,6 +3789,8 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const absWorktree = path.join(repoRoot, worktreePath);
     fs.mkdirSync(path.join(absWorktree, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(absWorktree, '.planning', 'q1-SUMMARY.md'), 'summary content');
+    // A real linked worktree has a `.git` file; without one it is half-removed (#6512).
+    fs.writeFileSync(path.join(absWorktree, '.git'), 'gitdir: /repo/.git/worktrees/agent-rel-4758\n');
 
     const plan = {
       ok: true,
@@ -4549,7 +4567,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e3 = makeEntry('a3', 'worktree-agent-a3');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2, e3] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           // HEAD is on the wrong branch — branch_mismatch
@@ -4560,7 +4578,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean3 = cleanEntryResponse(key, e3.branch, e3.worktree_path);
         if (clean3) return clean3;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries.length, 3, 'all three entries must be evaluated');
@@ -4576,7 +4594,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e2 = makeEntry('a2', 'worktree-agent-a2');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4587,7 +4605,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4606,7 +4624,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e2 = makeEntry('a2', 'worktree-agent-a2');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4620,7 +4638,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4641,7 +4659,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       // Stated on both axes the implementation reads: git lists the entry (identity)
       // and the directory stats successfully (present, not removed).
       statSync: () => ({ isDirectory: () => true }),
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === 'worktree list --porcelain') {
           return {
@@ -4675,7 +4693,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4689,7 +4707,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e2 = makeEntry('a2', 'worktree-agent-a2');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4704,7 +4722,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4725,7 +4743,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       // Stated on both axes the implementation reads: git lists the entry (identity)
       // and the directory stats successfully (present, not removed).
       statSync: () => ({ isDirectory: () => true }),
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === 'worktree list --porcelain') {
           return {
@@ -4750,7 +4768,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4763,7 +4781,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e2 = makeEntry('a2', 'worktree-agent-a2');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         if (key === '-C /repo/.claude/worktrees/agent-a1 rev-parse --abbrev-ref HEAD') {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4780,7 +4798,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.entries[0].status, 'blocked');
@@ -4794,7 +4812,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2] };
     const wtResolved = path.resolve(plan.repoRoot, e1.worktree_path);
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = gitKeyFor(plan.repoRoot, args);
         if (key === `-C ${wtResolved} rev-parse --abbrev-ref HEAD`) {
           return { exitCode: 0, stdout: 'worktree-agent-a1', stderr: '' };
@@ -4811,7 +4829,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const clean2 = cleanEntryResponse(key, e2.branch, e2.worktree_path);
         if (clean2) return clean2;
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
       findSummaryFiles: (worktreePath) => {
         if (path.resolve(plan.repoRoot, worktreePath) === wtResolved) {
           return [path.join(wtResolved, '.planning', 'q1-SUMMARY.md')];
@@ -4835,14 +4853,14 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const e3 = makeEntry('a3', 'worktree-agent-a3');
     const plan = { ok: true, repoRoot: '/repo/main', action: 'cleanup_wave', discovery: 'manifest', entries: [e1, e2, e3] };
     const result = executeWorktreeWaveCleanupPlan(plan, {
-      execGit: (args) => {
+      execGit: answerPrecheck((args) => {
         const key = args.join(' ');
         for (const e of [e1, e2, e3]) {
           const clean = cleanEntryResponse(key, e.branch, e.worktree_path);
           if (clean) return clean;
         }
         throw new Error(`unexpected git call: ${key}`);
-      },
+      }),
     });
     assert.equal(result.ok, true);
     assert.equal(result.entries.length, 3);
@@ -4898,7 +4916,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawnSync } = require('node:child_process');
 const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 
@@ -4934,29 +4951,6 @@ const STALE_MTIME = new Date(0); // 1970-01-01T00:00:00.000Z
 
 /** Always newer than the current time, so always treated as "fresh". */
 const FRESH_MTIME = new Date(8640000000000000); // max safe JS Date (year ~275760)
-
-// ─── PID helpers ──────────────────────────────────────────────────────────────
-
-/**
- * Return a PID that is guaranteed to be dead.
- * Spawns a short-lived child, captures its PID, waits for it to exit, then
- * returns that PID.  This is cross-platform and not subject to pid_max races
- * (unlike a hardcoded high number such as 999999).
- */
-function deadPid() {
-  // Use the shortest possible no-op: `node -e ""` on all platforms.
-  // Bounded directly (not routed through the process-seam) because the
-  // point of this call is `result.pid` — the seam's discriminated-union
-  // result does not expose the child's pid, only outcome/exitCode/etc.
-  const nodeExe = process.execPath;
-  const result = spawnSync(nodeExe, ['-e', ''], { stdio: 'ignore', timeout: SUBPROCESS_TIMEOUT_MS });
-  if (result.pid == null || result.status === null) {
-    // Fallback: use a PID above the system max — 2^31-1 always exceeds any
-    // real OS limit (Linux max: 4194304, macOS max: 99998, Windows: variable).
-    return 2147483647;
-  }
-  return result.pid;
-}
 
 // ─── Git repo helpers ─────────────────────────────────────────────────────────
 
@@ -5235,12 +5229,10 @@ describe('bug-3707: reapOrphanWorktrees', () => {
     commitInWorktree(wtDir);
     mergeIntoMain(repoDir, branchName);
 
-    // Write a lock file with a definitely-dead PID.  Use the deadPid() helper
-    // which spawns and reaps a real child process — avoids pid_max flakiness
-    // on Linux systems where 999999 could be a live PID.
+    // Write a lock file with a PID no OS hands out.
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject a fixed stale mtime (STALE_MTIME = Unix epoch) so the staleness
     // check is deterministic and does not depend on the real clock or utimesSync.
@@ -5309,7 +5301,7 @@ describe('bug-3707: reapOrphanWorktrees', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject STALE_MTIME so the staleness guard passes deterministically,
     // ensuring the unmerged-branch check is the only reason the entry is skipped.
@@ -5337,7 +5329,7 @@ describe('bug-3707: reapOrphanWorktrees', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject FRESH_MTIME (far future) so the staleness boundary is crossed
     // deterministically: Date.now() - FRESH_MTIME.getTime() is always negative,
@@ -5368,7 +5360,7 @@ describe('bug-3707: reapOrphanWorktrees', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject STALE_MTIME so the staleness guard is deterministically satisfied.
     const staleDeps = { mtimeSafe: () => STALE_MTIME };
@@ -5482,7 +5474,7 @@ describe('bug-3707: reapOrphanWorktrees — nowMs clock-injection BOUNDARY tests
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject both nowMs and mtimeSafe — no real clock is read
     const result = reapOrphanWorktrees(repoDir, {
@@ -5515,8 +5507,8 @@ describe('bug-3707: reapOrphanWorktrees — nowMs clock-injection BOUNDARY tests
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    // Use deadPid() — a truly dead process — so PID check passes and reap proceeds
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    // A PID no OS hands out, so the PID check passes and the reap proceeds
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     const wtDirCanonical = canonicalPath(wtDir);
 
@@ -5594,7 +5586,7 @@ describe('bug-3707: reapOrphanWorktrees — adversarial edge cases', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject an isPidAlive that always throws EPERM — simulates Windows cross-user scenario.
     // Also inject STALE_MTIME so the staleness guard is deterministically satisfied.
@@ -5650,7 +5642,7 @@ describe('bug-3707: reapOrphanWorktrees — adversarial edge cases', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject STALE_MTIME so the staleness guard is deterministically satisfied.
     // Pre-compute canonical before reaping (symlink resolution may fail post-removal).
@@ -8619,6 +8611,8 @@ describe('#2596 SUMMARY-artifact predicate and its parity with the walker', () =
     nodeFs.writeFileSync(path.join(planning, 'notes.md'), 'x');
     nodeFs.mkdirSync(path.join(tmp, 'docs'), { recursive: true });
     nodeFs.writeFileSync(path.join(tmp, 'docs', 'SUMMARY.md'), 'x');
+    // A real linked worktree has a `.git` file; without one it is half-removed (#6512).
+    nodeFs.writeFileSync(path.join(tmp, '.git'), 'gitdir: /repo/.git/worktrees/agent-a1\n');
 
     const copiedFrom = [];
     executeWorktreeWaveCleanupPlan(
@@ -8874,11 +8868,13 @@ describe('#2596 scope conformance — executeWorktreeWaveCleanupPlan integration
     // round 3) — an entry merged on the evidence that its checkout was already gone
     // reported `merged_removed`/`ok` indistinguishably from an ordinary merge, which
     // removed the operator's only signal for the case where something OTHER than the
-    // harness removed the path.
+    // harness removed the path. ACCEPTED_HALF_REMOVED_WORKTREE (#6512) records a
+    // merge accepted for a folder that had lost its `.git` entry.
     assert.deepEqual(
       Object.keys(WAVE_CLEANUP_WARNING).sort(),
       [
         'ACCEPTED_ABSENT_WORKTREE',
+        'ACCEPTED_HALF_REMOVED_WORKTREE',
         'MERGE_AUTOSTASH_UNRESTORED',
         'MERGE_RESIDUE_LEFT_STAGED',
         'MERGE_RESIDUE_RESTORED',

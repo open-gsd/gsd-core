@@ -12,14 +12,18 @@ import path from 'node:path';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { realClock } from './clock.cjs';
 import { escapeRegex } from './pattern.cjs';
-import { PHASE_ENTRY_BOLD_CLOSE_SRC, isBoxCharChecked, isPhaseEntryChecked, phaseEntryPrefixSrc, phaseEntryRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
+import { PHASE_ENTRY_BOLD_CLOSE_SRC, isBoxCharChecked, isPhaseEntryChecked, phaseEntryRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
 import { splitLines, detectEol, joinLines } from './text-lines.cjs';
+import { randomBytes } from 'node:crypto';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, error, formatDiagnosticToken, declineNoOp } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
-const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, bracketQualifiedKey, foldBracketId } = phaseIdMod;
+const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, foldBracketId, parsePhaseChecklistLine, BRACKET_PROJECT_CODE_SRC } = phaseIdMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module (#6956)
+import phaseIdDisplayMod = require('./phase-id-display.cjs');
+const { milestoneToken } = phaseIdDisplayMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
 const {
@@ -32,14 +36,14 @@ const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
-const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader } = roadmapParserModule;
+const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestoneScoped, checklistBulletExtent, phaseChecklistBullet: phaseChecklistBulletFor, withPhaseSection, listMilestoneHeadings, scanMilestonePhaseIds, collectTablePhaseRows, hasPhaseListingTableHeader, checklistEntrySrc, CHECKLIST_NUMERIC_ID_SRC, CUSTOM_PHASE_ID_SRC, isSentinelPhase, occurrenceKey, zeroPadKey, blankFencesAndComments, getMilestoneInfo } = roadmapParserModule;
 
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
-import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet } from './markdown-sectionizer.cjs';
-import { findTableWithColumns, parseMarkdownTable, updateTableCell } from './markdown-table.cjs';
+import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet, scanFencedBlocks, matchFenceDelimiter } from './markdown-sectionizer.cjs';
+import { blankFencedCode, exampleRanges, hiddenLineStarts, readHiddenLines, findTableWithColumns, isDelimiterRow, parseMarkdownTable, splitTableRow, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
-import { normalizeMilestoneToken, editRoadmapProgress } from './roadmap-progress.cjs';
+import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe, milestoneRowMatch } from './roadmap-progress.cjs';
 import { platformWriteSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -379,9 +383,8 @@ function cmdRoadmapGetPhase(ctx: ProjectContext, phaseNum: string, raw: boolean)
     // markdown-table row declaration (the same last-resort tier
     // getRoadmapPhaseInternal gained). Zero-pad-tolerant id compare (#3572
     // lesson: the declared form may be padded).
-    const stripPad = (s: string) => s.replace(/^0+(?=.)/, '');
-    const tableHit = collectTablePhaseRows(milestoneContent).find((tr) => stripPad(tr.id) === stripPad(phaseNum))
-      ?? collectTablePhaseRows(fullContent).find((tr) => stripPad(tr.id) === stripPad(phaseNum));
+    const tableHit = collectTablePhaseRows(milestoneContent).find((tr) => zeroPadKey(tr.id) === zeroPadKey(phaseNum))
+      ?? collectTablePhaseRows(fullContent).find((tr) => zeroPadKey(tr.id) === zeroPadKey(phaseNum));
     if (tableHit) {
       output(
         { found: true, phase_number: phaseNum, phase_name: tableHit.name ?? `Phase ${tableHit.id}`, goal: null, section: tableHit.row.trim() },
@@ -455,29 +458,10 @@ type AnalyzePhaseCollection = {
   statusError: PhaseStatusError;
 };
 
-// #612 composes the convention-qualified sentinel reading with upstream's
-// canonical legacy sentinel owner. A reserved bracket milestone OR a reserved
-// phase token excludes the occurrence.
-const isSentinelPhase = (num: string, bracketId?: string): boolean => {
-  if (bracketId && isSentinelPhaseId(`${bracketId}-${num}`, 'bracket')) return true;
-  return isSentinelPhaseId(num);
-};
-
-// #2761 M1: missing-detail identity is milestone-qualified under bracket.
-// Prefer the canonical qualified-key owner, which case-folds accepted ids, so
-// `[gsd.02] 01` and `[GSD.02] 01` are one occurrence. It is intentionally not
-// padding-tolerant: the milestone grammar has one canonical spelling (pad2
-// below 100, no leading zero above), so `[GSD.2]` is malformed rather than an
-// alternate spelling of `[GSD.02]`. Hyphenated tokens and other shapes the
-// qualified-key owner refuses retain a folded composite, keeping distinct
-// bracket/token pairs from collapsing onto one missing-detail verdict.
-const occurrenceKey = (num: string, bracketId?: string): string => {
-  if (!bracketId) return num;
-  const qualified = num.includes('-')
-    ? null
-    : bracketQualifiedKey(`${bracketId}-${num}`, 'bracket');
-  return qualified ?? `${foldBracketId(bracketId)}|${num}`;
-};
+// `isSentinelPhase` (the sentinel predicate) and `occurrenceKey` (the
+// milestone-qualified occurrence identity, #2761 M1) live in roadmap-parser.cts
+// beside `checklistEntrySrc`: `state`'s declared-phase count (#6785) reads the
+// same bullets through the same three owners.
 
 /**
  * #3165: scan `content` for phase-detail headings (`##/###/#### Phase N: Name`)
@@ -526,7 +510,10 @@ function collectAnalyzePhases(
   // built `phases`; returning them together also keeps fallback rescans atomic.
   const detailKeys = new Set<string>();
   let statusError: PhaseStatusError;
-  while ((match = phasePattern.exec(content)) !== null) {
+  // #7265: a fenced example declares nothing. Headings, section ends and
+  // checkboxes are matched on a same-length view, so offsets fit `content`.
+  const visible = blankFencedCode(content);
+  while ((match = phasePattern.exec(visible)) !== null) {
     const bracketId = G ? match[1] : undefined;
     const phaseNum = match[1 + G];
     if (isSentinelPhase(phaseNum, bracketId)) continue;
@@ -535,7 +522,6 @@ function collectAnalyzePhases(
 
     // Extract goal from the section
     const sectionStart = match.index;
-    const restOfContent = content.slice(sectionStart);
     // #3691: `\d` → `\d[\d.]*` so decimal phase headings (e.g. `### Phase 02.3:`) are
     // recognised as section boundaries. #3036: `[A-Za-z]?\d` so non-numeric-leading ids
     // (e.g. B7) are also recognised.
@@ -545,17 +531,39 @@ function collectAnalyzePhases(
     // heading was invisible to this boundary lookup, letting the PRIOR phase's
     // goal/mode/depends_on extraction bleed across the section boundary into
     // the next phase's own body.
-    const nextHeader = restOfContent.match(new RegExp(`\\n {0,3}#{2,4}\\s+${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, convention)}[A-Za-z]?\\d[\\d.-]*`, 'i'));
-    const sectionEnd = nextHeader ? sectionStart + nextHeader.index! : content.length;
-    const section = content.slice(sectionStart, sectionEnd);
+    const nextPhaseHeading = new RegExp(`\\n {0,3}#{2,4}\\s+${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.ANY_BRACKET, convention)}[A-Za-z]?\\d[\\d.-]*`, 'i');
+    const sectionOf = (text: string): string => {
+      const rest = text.slice(sectionStart);
+      const next = rest.search(nextPhaseHeading);
+      return next === -1 ? rest : rest.slice(0, next);
+    };
+    // #7265: a field is read from original text only (a user may keep one in a
+    // code block of the phase's own section); the view decides where to read.
+    // The first piece is the section as cut in `content`. A heading inside an
+    // example cuts it short of the view's section; each further piece starts at
+    // the view's next text and ends at the next heading in `content`.
+    const pieces = [sectionOf(content)];
+    const visibleEnd = sectionStart + sectionOf(visible).length;
+    for (let cut = sectionStart + pieces[0].length; cut < visibleEnd;) {
+      const gap = visible.slice(cut, visibleEnd).search(/\S/);
+      if (gap === -1) break;
+      const rest = content.slice(cut + gap, visibleEnd);
+      const next = rest.search(nextPhaseHeading);
+      const piece = next === -1 ? rest : rest.slice(0, next);
+      pieces.push(piece);
+      cut += gap + piece.length;
+    }
+    const field = (read: (text: string) => string | null): string | null => {
+      for (const piece of pieces) {
+        const value = read(piece);
+        if (value !== null) return value;
+      }
+      return null;
+    };
 
-    const goal = roadmapParserModule.extractPhaseFieldMultiline(section, 'Goal');
-
-    const modeMatch = section.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i);
-    const mode = modeMatch ? modeMatch[1].trim().toLowerCase() : null;
-
-    const dependsMatch = section.match(/\*\*Depends on(?::\*\*|\*\*:)\s*([^\n]+)/i);
-    const depends_on = dependsMatch ? dependsMatch[1].trim() : null;
+    const goal = field((text) => roadmapParserModule.extractPhaseFieldMultiline(text, 'Goal'));
+    const mode = field((text) => text.match(/\*\*Mode(?::\*\*|\*\*:)\s*([^\n]+)/i)?.[1].trim().toLowerCase() ?? null);
+    const depends_on = field((text) => text.match(/\*\*Depends on(?::\*\*|\*\*:)\s*([^\n]+)/i)?.[1].trim() ?? null);
 
     // Check completion on disk
     const lookup = resolvePhaseDirectoryLookup(ctx, phaseNum, undefined, directoryContext);
@@ -644,7 +652,7 @@ function collectAnalyzePhases(
     // reports incomplete; this is the deliberate Tier-2 break (ADR-3180 §7.4
     // Decision 3).
     const checkboxPattern = phaseEntryRegExp(`${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention)}${phaseMarkdownRegexSource(phaseNum, directoryContext)}${OPTIONAL_PHASE_TAG_SOURCE}[:\\s]`, 'im', { state: 'captured' });
-    const checkboxMatch = content.match(checkboxPattern);
+    const checkboxMatch = visible.match(checkboxPattern);
     const roadmapComplete = checkboxMatch ? isBoxCharChecked(checkboxMatch[1]) : false;
 
     const headingPhase: AnalyzePhase = {
@@ -669,14 +677,21 @@ function collectAnalyzePhases(
   // #3577: markdown-table row declarations join the enumeration — same
   // enrichment contract as headings (disk counts when the directory exists),
   // zero-pad-tolerant duplicate guard so an id declared in BOTH a heading and
-  // a table counts once.
-  const stripPadA = (s: string) => s.replace(/^0+(?=.)/, '');
-  const seen = new Set(phases.map((ph) => stripPadA(ph.number)));
+  // a table counts once, as does an id the table lists twice (#7265).
+  const seen = new Set(phases.map((ph) => zeroPadKey(ph.number)));
   for (const tr of collectTablePhaseRows(content)) {
+    // #6785: a Progress-table row for a `0`, `00` or `0.N` sentinel phase is
+    // excluded exactly as a sentinel heading or bullet is (999 and 999.x rows
+    // were already dropped by collectTablePhaseRows), through the same owner, so
+    // `roadmap analyze` and `state` count the same declared phases. The filter
+    // lives here, not in collectTablePhaseRows: `roadmap get-phase` and
+    // hasPhaseEntries read that collector too and must still see the row.
+    if (isSentinelPhase(tr.id)) continue;
     // #3577 table declarations were part of the pre-existing detail set.
     // Preserve that behavior while heading occurrences gain bracket identity.
     detailKeys.add(occurrenceKey(tr.id));
-    if (seen.has(stripPadA(tr.id))) continue;
+    if (seen.has(zeroPadKey(tr.id))) continue;
+    seen.add(zeroPadKey(tr.id));
     const tableLookup = resolvePhaseDirectoryLookup(ctx, tr.id, undefined, directoryContext);
     const dirMatchA = matchPhaseDirsForLookup(phaseDirNames, tableLookup, undefined, directoryContext).matches[0];
     let tPlanCount = 0;
@@ -762,16 +777,28 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   // Scan the scoped milestone window for phase-detail headings and enrich each
   // with its on-disk status. Extracted into `collectAnalyzePhases` (#3165) so
   // the SAME enrichment re-runs on the fallback below — not a second copy.
-  let collected = collectAnalyzePhases(ctx, content, phasesDir, _phaseDirNames, convention, directoryContext);
-  let phases = collected.phases;
-  let detailKeys = collected.detailKeys;
+  // #6785: the window-or-fallback decision is `selectDeclarationScan`'s, shared
+  // with `state`'s declared-phase count; the recovery rationale is below.
+  const scanned = roadmapParserModule.selectDeclarationScan({
+    rawContent,
+    window: content,
+    scope,
+    hasPhaseDirs: _phaseDirNames.length > 0,
+    scan: (text) => collectAnalyzePhases(ctx, text, phasesDir, _phaseDirNames, convention, directoryContext),
+    declared: (reading) => reading.phases.length > 0,
+  });
+  const collected = scanned.result;
+  const phases = collected.phases;
+  const detailKeys = collected.detailKeys;
   // #5118: carried from every phaseStatus read this command makes.
-  let statusError: PhaseStatusError = collected.statusError;
+  let statusError: PhaseStatusError = scanned.fellBack
+    ? firstStatusError(scanned.first.statusError, collected.statusError)
+    : collected.statusError;
   // `effectiveContent` is what the downstream checklist scan (missing_details)
   // iterates. Defaults to the scoped window; switched to the fallback document
-  // when the recovery path below fires, so a phase found via fallback is not
+  // when the recovery path fires, so a phase found via fallback is not
   // falsely reported as "in checklist but missing a detail section."
-  let effectiveContent = content;
+  const effectiveContent = scanned.content;
 
   // #3165: recover phase_count when the scoped window came back empty. A
   // CLOSED milestone heading sitting between the active milestone heading and
@@ -786,18 +813,7 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   // still tell this is a best-effort count, not a cleanly scoped one. Position
   // alone cannot attribute phases to the active vs the intervening closed
   // milestone, so this never claims COMPLETE — it converts silence into a
-  // populated, flagged result.
-  if (phases.length === 0 && scope !== SCOPE.COMPLETE && _phaseDirNames.length > 0) {
-    const fallbackContent = stripShippedMilestones(rawContent);
-    const fallbackCollection = collectAnalyzePhases(ctx, fallbackContent, phasesDir, _phaseDirNames, convention, directoryContext);
-    if (fallbackCollection.phases.length > 0) {
-      collected = fallbackCollection;
-      phases = collected.phases;
-      detailKeys = collected.detailKeys;
-      statusError = firstStatusError(statusError, collected.statusError);
-      effectiveContent = fallbackContent;
-    }
-  }
+  // populated, flagged result. (Implemented by `selectDeclarationScan` above.)
 
   // Extract milestone info. #3216: routed through the canonical
   // `listMilestoneHeadings` owner (deleted the inline `##…` regex, which
@@ -839,7 +855,9 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   const checklistOccurrences: Array<{ token: string; bracketId?: string; checked: boolean }> = [];
   const seenChecklistKeys = new Set<string>();
   let checklistMatch: RegExpExecArray | null;
-  while ((checklistMatch = checklistPattern.exec(effectiveContent)) !== null) {
+  // #7265: a fenced checklist example is not an entry.
+  const visibleContent = blankFencedCode(effectiveContent);
+  while ((checklistMatch = checklistPattern.exec(visibleContent)) !== null) {
     const token = checklistMatch[1 + G];
     const bracketId = G ? checklistMatch[1] : undefined;
     const key = occurrenceKey(token, bracketId);
@@ -998,7 +1016,7 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   // #5221: ship's completeness gate. Phase number (zero-padding folded per segment, as ship.md's `n`)
   // -> true only when EVERY record of it reads complete: each checklist entry (any bracket — a shared
   // token fails closed) and the phase-table Status cell. Absent = no record. The table is read from the
-  // exact slice `update-plan-progress` writes (editProgressTableSlice), so reader and writer agree.
+  // section `update-plan-progress` writes (editRoadmapProgress), without its fenced examples.
   const roadmapRecord: Record<string, boolean> = {};
   const fold = (token: string, done: boolean): void => {
     const k = foldPhaseId(token);
@@ -1008,32 +1026,41 @@ function cmdRoadmapAnalyze(ctx: ProjectContext, raw: boolean): void {
   // phase_naming: custom ids (`- [ ] **Phase AUTH: …**`, as phase add writes them) are records too.
   const isCustomId = (t: string): boolean => customIds && !/^[A-Za-z]?\d/.test(t);
   if (customIds) {
-    for (const m of effectiveContent.matchAll(new RegExp(checklistEntrySrc(convention, false, true), 'gim'))) {
+    for (const m of visibleContent.matchAll(new RegExp(checklistEntrySrc(convention, false, true), 'gim'))) {
       if (isCustomId(m[1])) fold(m[1], isPhaseEntryChecked(m[0]));
     }
   }
   // A phase table that does not parse (e.g. a ragged row) makes the record unknown: null, so ship stops.
   let tableUnreadable = false;
   const archivedForRecord = roadmapParserModule.maskArchivedDetails(rawContent, ctx);
-  editProgressTableSlice(archivedForRecord.visible, (scoped) => {
-    // Same table the writer picks (findPhaseTableHeader); a slice without a Plans column keeps the whole-slice Phase + Status scan.
-    const planned = findPhaseTableHeader(scoped);
-    const header = planned !== -1 ? planned : scoped.search(/^[ \t]*(?=.*\|[ \t]*Phase[ \t]*\|)(?=.*\|[ \t]*Status[ \t]*\|)\|.*$/m);
-    if (header === -1) return scoped;
-    const table = parseMarkdownTable(scoped.slice(header));
+  // Read only: the section the writers edit, without its examples.
+  editRoadmapProgress(archivedForRecord.visible, (section) => {
+    // #7265: the same table the writers write (phaseTableFor).
+    const choice = phaseTableFor(section);
+    if (choice === null || choice.header === -1) return section;
+    if (choice.readOnly === true) { tableUnreadable = true; return section; }
+    const table = parseMarkdownTable(choice.text.slice(choice.header, choice.to));
     // A phase table whose Phase/Status headers are not recognised (other case or wording) is unknown: null, so ship stops.
-    if (!table.ok || !table.value.columns.includes('Phase') || !table.value.columns.includes('Status')) { tableUnreadable = true; return scoped; }
+    if (!table.ok || !table.value.columns.includes('Phase') || !table.value.columns.includes('Status')) { tableUnreadable = true; return section; }
     const wantMilestone = table.value.columns.includes('Milestone')
       ? normalizeMilestoneToken(roadmapParserModule.getMilestoneInfo(ctx).value?.version)
       : null;
     for (const r of table.value.rows) {
       if (wantMilestone !== null && (wantMilestone === '' || normalizeMilestoneToken(r['Milestone']) !== wantMilestone)) continue;
-      const cell = (r['Phase'] ?? '').trim();
-      const token = cell.match(/^[A-Za-z]?\d\S*?(?=\.?(?:\s|$))/)?.[0] ?? cell.match(new RegExp(`^${CUSTOM_PHASE_ID_SRC}?(?=\\.?(?:\\s|$))`))?.[0];
-      if (token && (/^[A-Za-z]?\d/.test(token) ? !isSentinelPhase(token) : isCustomId(token))) fold(token, parseRoadmapStatusCell(r['Status']) === WIRE_STATUS.COMPLETE);
+      // #6643: the Progress owner's cell grammar, under the project's convention, names the phase: `Phase 3: C` is the
+      // phase's row like `3. C`, and a cell the writers cannot find (`3)`, `3—C`, `3-`) records nothing. A cell the parser
+      // rejects is still read with the checklist entry's own token grammar (`P3`, `3-01`; under phase_naming a custom id,
+      // `AUTH`), so the table never reads a phase the checklist reads as complete less strictly than it does.
+      const cellText = (r['Phase'] ?? '').trim();
+      const parsedCell = parseProgressPhaseCell(cellText, { convention });
+      const token = parsedCell !== null
+        ? parsedCell.id
+        : cellText.match(new RegExp(`^(?:Phase[ \\t]+)?(${CHECKLIST_NUMERIC_ID_SRC})(?![\\w-])(?=[.:]?(?:\\s|$))`, 'i'))?.[1]
+          ?? (customIds ? cellText.match(new RegExp(`^(?:Phase[ \\t]+)?(${CUSTOM_PHASE_ID_SRC})(?=[.:]?(?:\\s|$))`, 'i'))?.[1] : undefined);
+      if (token && (isCustomId(token) || !isSentinelPhase(token))) fold(token, parseRoadmapStatusCell(r['Status']) === WIRE_STATUS.COMPLETE);
     }
-    return scoped;
-  }, archivedForRecord.activeRange);
+    return section;
+  }, { active: archivedForRecord.activeRange });
 
   const result = {
     milestones,
@@ -1145,6 +1172,63 @@ function cmdRoadmapMilestoneScope(ctx: ProjectContext, raw: boolean): void {
 
 // ─── cmdRoadmapUpdatePlanProgress ─────────────────────────────────────────────
 
+const BRACKET_PHASE_HEADING_LINE_RE = new RegExp(
+  `^ {0,3}#{1,6}[ \\t]+${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, 'bracket', true)}(?=${PHASE_NUMBER_TOKEN_SOURCE}${OPTIONAL_PHASE_TAG_SOURCE}[ \\t]*:)`,
+  'i',
+);
+
+// #6956: the writer reads every phase boundary by the `Phase` label, so live bracket phase lines carry one while it edits.
+// Another milestone's or project's number gets a `~`: still a boundary, never the phase asked for. So does a bare
+// `Phase N` line once the current milestone has a bracket line for N. `restore` undoes it, or returns null.
+function labelBracketPhases(
+  text: string,
+  ownId: string | null,
+  phasePattern: string,
+): { text: string; restore: (edited: string) => string | null } {
+  // `nth`: how many of `label` the line already held before the swap, e.g. in a comment ahead of the id.
+  const swapped: Array<{ written: string; label: string; nth: number }> = [];
+  const lines = blankFencesAndComments(text).split('\n').map((live) => {
+    const probe = live.replace(/\r$/, '');
+    const id = BRACKET_PHASE_HEADING_LINE_RE.exec(probe)?.[1] ?? parsePhaseChecklistLine(probe, 'bracket')?.bracketId;
+    const writtenRe = id ? new RegExp(`\\[${escapeRegex(id)}\\][ \\t]*(?:Phase[ \\t]+)?`, 'i') : null;
+    return { probe, writtenRe, own: !!id && foldBracketId(id) === ownId };
+  });
+  // The bullet grammar takes white space as well as `:` after the number; a heading only reaches here with its `:`.
+  const askedNumber = new RegExp(`^(?:${phasePattern})${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s]|$)`, 'i');
+  const ownHasPhase = lines.some(({ probe, writtenRe, own }) => {
+    const m = own ? writtenRe!.exec(probe) : null;
+    return !!m && askedNumber.test(probe.slice(m.index + m[0].length));
+  });
+  const bareHeading = new RegExp(`^ {0,3}#{1,6}[ \\t]*Phase[ \\t]+(?:${phasePattern})${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s]|$)`, 'i');
+  const bareBullet = phaseChecklistBulletFor(phasePattern, true);
+  const labelled = text.split('\n').map((line, i) => {
+    const { probe, writtenRe, own } = lines[i];
+    if (!writtenRe && !(ownHasPhase && (bareHeading.test(probe) || bareBullet.test(probe)))) return line;
+    // Located in `probe` (same offsets as `line`), so text inside a comment is never the thing swapped.
+    const found = (writtenRe ?? /Phase[ \t]+/i).exec(probe)!;
+    const written = line.slice(found.index, found.index + found[0].length);
+    const label = own ? 'Phase ' : 'Phase ~';
+    const before = line.slice(0, found.index);
+    const mark = `\u0000gsd-bracket:${swapped.push({ written, label, nth: before.split(label).length - 1 }) - 1}\u0000`;
+    return (before + label + line.slice(found.index + written.length)).replace(/\r?$/, (cr) => mark + cr);
+  }).join('\n');
+  const restore = (edited: string): string | null => {
+    const seen = swapped.map(() => 0);
+    // One `\n` line at a time: a title may hold U+2028, U+2029 or a lone CR, and `^` with the m flag matches after each.
+    const out = edited.split('\n').map((line) => line.replace(/^([^\n]*?)\u0000gsd-bracket:(\d+)\u0000/, (match, head: string, n: string) => {
+      const entry = swapped[Number(n)];
+      if (!entry) return match;
+      let at = head.indexOf(entry.label);
+      for (let skip = 0; skip < entry.nth && at !== -1; skip++) at = head.indexOf(entry.label, at + 1);
+      if (at === -1) return match;
+      seen[Number(n)]++;
+      return head.slice(0, at) + entry.written + head.slice(at + entry.label.length);
+    })).join('\n');
+    return seen.every((count) => count === 1) ? out : null;
+  };
+  return { text: labelled, restore };
+}
+
 /** #5221: phase-id fold (leading zeros stripped per segment) keying roadmap_record; ship.md's jq `def n` folds identically (pinned by a test). */
 function foldPhaseId(token: string): string {
   return token.split('.').map((s) => s.replace(/^0+(?=\d)/, '')).join('.');
@@ -1156,41 +1240,175 @@ function insideOpenDetails(text: string, idx: number): boolean {
   return prior.lastIndexOf('<details>') > prior.lastIndexOf('</details>');
 }
 
-/** #5221: a `phase_naming: custom` id (`Phase AUTH:`). */
-const CUSTOM_PHASE_ID_SRC = '[A-Za-z][\\w-]{0,63}';
-
 /**
- * #5221: source of a `- [ ] **Phase N:` checklist entry, the one shape `roadmap analyze` reads and
- * phase add/insert anchor on. Token is the last group; `custom` also admits a custom id before `:`.
+ * #5221: the header rows a phase table can start at, as offsets (-1: none). `plans`: the first
+ * table row whose cells name `Phase` and `Plans Complete` (or `Plans`), compared
+ * case-insensitively. `status`: before that row, the first with a cell `Phase` and a cell
+ * `Status`, spelled so.
+ * #7265: `phaseTableFor` says which of them the writers and the reader of `roadmap analyze`'s
+ * `roadmap_record` use.
  */
-function checklistEntrySrc(convention: string | null | undefined, capturing = false, custom = false): string {
-  // phase-id-owner: uses [.-] (dot-or-dash) separator variant, not the canonical dot-only token; swapping to PHASE_NUMBER_TOKEN_SOURCE would drop hyphenated phase-id matches.
-  const numeric = '[A-Za-z]?\\d+[A-Z]?(?:[.-]\\d+)*';
-  // numeric must end at a word edge, else `P1-setup` matches as `P1` before the custom alternative is tried.
-  const token = custom ? `(?:${numeric}(?![\\w-])|${CUSTOM_PHASE_ID_SRC}(?=:))` : numeric;
-  return `${phaseEntryPrefixSrc({ bold: 'required' })}${phaseHeadingPrefixSrcFor(PHASE_HEADING_BASELINE.LABEL_ONLY, convention, capturing)}(${token})`;
+function phaseTableStarts(text: string): { plans: number; status: number } {
+  let status = -1;
+  for (const m of text.matchAll(/^[ \t]*\|.*$/gm)) {
+    const parts = m[0].split('|');
+    const cells = parts.map((c) => c.trim().toLowerCase());
+    if (cells.includes('phase') && (cells.includes('plans complete') || cells.includes('plans'))) return { plans: m.index, status };
+    // A cell here stands between two pipes.
+    const inner = parts.slice(1, -1);
+    if (status === -1 && inner.some((c) => /^[ \t]*Phase[ \t]*$/.test(c)) && inner.some((c) => /^[ \t]*Status[ \t]*$/.test(c))) status = m.index;
+  }
+  return { plans: -1, status };
 }
 
 /**
- * #5221: offset of the phase table's header row — the first table row whose cells
- * name `Phase` and `Plans Complete` (or `Plans`), compared case-insensitively. The one
- * predicate `editFromPhaseTable` (writer) and `roadmap analyze`'s `roadmap_record` (reader)
- * both pick the table by, so they never disagree on which table is the phase table. -1: none.
+ * The header of the phase table with a Plans column; -1: none. It does not look for fences: a slice of
+ * `editProgressTableSlice` holds no example and must not be searched again, a caller with whole text passes the view.
  */
 function findPhaseTableHeader(text: string): number {
+  return phaseTableStarts(text).plans;
+}
+
+/** #7265: whether a table row of the fenced example has a cell that names a phase table column. */
+function namesPhaseColumn(example: string): boolean {
+  return [...example.matchAll(/^[ \t]*\|.*$/gm)].some((row) =>
+    row[0].split('|').some((cell) => ['phase', 'status', 'completed', 'plans', 'plans complete'].includes(cell.trim().toLowerCase())));
+}
+
+/**
+ * #7265: `scoped` with each fenced example as one marker line, and the way to put the examples back. The marker keeps
+ * the opener's indent, so a list entry's nested lines stay nested. `shown`: `laid` (a text of the same length as
+ * `scoped`) with the same ranges replaced, so an offset in it is an offset in `text`.
+ * Where a fenced block of `scoped` has an end in an example, every fence run on its lines outside the examples is
+ * replaced by a marker too, unless both ends are in the same example. An unclosed block runs to the end of `scoped`.
+ */
+function withoutExamples(scoped: string, laid: string = scoped): { text: string; shown: string; restore: (edited: string) => string } {
+  // Unguessable per call, as in `maskArchivedDetails`: a phase name or other edited-in text cannot forge a marker.
+  const nonce = randomBytes(8).toString('hex');
+  const examples: string[] = [];
+  const ranges = exampleRanges(scoped);
+  const cuts = ranges.map(({ start, end }) => ({ from: start + scoped.slice(start, end).search(/\S/), to: end }));
+  if (ranges.length > 0) {
+    const lines = scoped.split('\n');
+    const starts: number[] = [];
+    lines.reduce((at, line) => { starts.push(at); return at + line.length + 1; }, 0);
+    // The example that holds each line; -1: none. The ranges are in order, so one pass fills it.
+    const holds = new Array<number>(lines.length).fill(-1);
+    let next = 0;
+    ranges.forEach(({ start, end }, i) => {
+      while (starts[next] < start) next++;
+      for (; next < lines.length && starts[next] < end; next++) holds[next] = i;
+    });
+    // The scanner the editors use.
+    for (const { openLineIdx, closeLineIdx } of scanFencedBlocks(lines)) {
+      // Equal: no end in an example, or both ends in the same one.
+      if (holds[openLineIdx] === (closeLineIdx === -1 ? -1 : holds[closeLineIdx])) continue;
+      const last = closeLineIdx === -1 ? lines.length - 1 : closeLineIdx;
+      for (let line = openLineIdx; line <= last; line++) {
+        if (holds[line] !== -1 || matchFenceDelimiter(lines[line]) === null) continue;
+        const run = /`{3,}|~{3,}/.exec(lines[line])!;
+        cuts.push({ from: starts[line] + run.index, to: starts[line] + run.index + run[0].length });
+      }
+    }
+    cuts.sort((a, b) => a.from - b.from);
+  }
+  let text = '';
+  let shown = '';
+  let taken = 0;
+  for (const { from, to } of cuts) {
+    const marker = `gsd-example-${nonce}-${examples.length}-end`;
+    text += scoped.slice(taken, from) + marker;
+    shown += laid.slice(taken, from) + marker;
+    examples.push(scoped.slice(from, to));
+    taken = to;
+  }
+  text += scoped.slice(taken);
+  shown += laid.slice(taken);
+  const markers = new RegExp(`gsd-example-${nonce}-(\\d+)-end`, 'g');
+  return { text, shown, restore: (edited) => edited.replace(markers, (_marker, i: string) => examples[Number(i)]) };
+}
+
+/** The end of the table whose header line starts at `from`: after the line break of its last row, where it has one. */
+function tableEnd(text: string, from: number): number {
+  const rows = /[ \t]*\|.*(?:\r?\n[ \t]*\|.*)*(?:\r?\n)?/y;
+  rows.lastIndex = from;
+  return from + (rows.exec(text)?.[0].length ?? 0);
+}
+
+/** Whether the line below the one that starts at `from` is a delimiter row. */
+function hasDelimiterRow(text: string, from: number): boolean {
+  const below = /[^\n]*\n([ \t]*\|.*)/y;
+  below.lastIndex = from;
+  const row = below.exec(text)?.[1];
+  return row !== undefined && isDelimiterRow(splitTableRow(row.trim()));
+}
+
+/**
+ * The offset of the first line whose cells make it a header of the second shape: the first column is `Phase` (or
+ * `Milestone`, then `Phase`) and a column is `Status`, spelled so. -1: none.
+ */
+function phaseStatusHeader(text: string): number {
   for (const m of text.matchAll(/^[ \t]*\|.*$/gm)) {
-    const cells = m[0].split('|').map((c) => c.trim().toLowerCase());
-    if (cells.includes('phase') && (cells.includes('plans complete') || cells.includes('plans'))) return m.index;
+    // A cell stands between two pipes.
+    const cells = m[0].trim().split('|').slice(1, -1).map((c) => c.trim());
+    if (cells[cells[0] === 'Milestone' ? 1 : 0] === 'Phase' && cells.includes('Status')) return m.index;
   }
   return -1;
 }
 
-function editFromPhaseTable(scoped: string, edit: (scoped: string) => string): string {
-  // #5221: Status/Completed bind to the first table carrying that column; start
-  // at the phase table so an earlier versions table is never the target. A Progress
-  // slice with no Plans column at all keeps the whole-slice scan.
-  const at = Math.max(findPhaseTableHeader(scoped), 0);
-  return scoped.slice(0, at) + edit(scoped.slice(at));
+/**
+ * #7265: the one choice of the phase table in `slice`, for the writers and the reader. `text` is the slice without its
+ * fenced examples; the writers edit `text` from `from` to `to`, the reader takes the table at `header` (-1: none).
+ * - No example names a phase table column: the slice is treated as one without a fence. The writers start at the
+ *   Plans header, else at the start of the slice; the reader takes the Plans table, else `status` of phaseTableStarts.
+ * - Else the first header line outside examples and HTML comments names the table: of the first shape (a Plans
+ *   column), else of phaseStatusHeader, by its cells alone. It is `readOnly` (nothing is written, the record is
+ *   unknown) when `slice` read as written (comments first, then code fences, also after a list marker) leaves a fence open, or names another
+ *   header, "none" included; when the header is indented four or more columns or has no delimiter row; and when
+ *   the only headers outside the examples stand in comments. null: no header by either reading and no fence open.
+ *   Else the table is written to its last row.
+ *   `around` says what surrounds it: for the first shape `text` from its header on, as without an example;
+ *   for the other the whole `text`.
+ */
+function phaseTableFor(slice: string): { text: string; restore: (edited: string) => string; header: number; from: number; to: number; around?: string; readOnly?: boolean } | null {
+  if (!exampleRanges(slice).some(({ start, end }) => namesPhaseColumn(slice.slice(start, end)))) {
+    const { text, restore } = withoutExamples(slice);
+    const { plans, status } = phaseTableStarts(text);
+    return { text, restore, header: plans !== -1 ? plans : status, from: Math.max(plans, 0), to: text.length };
+  }
+  // The view has no fence left, so the lines hidden in it are those of HTML comments.
+  const view = blankFencedCode(slice);
+  const blankLines = (laid: string, starts: Set<number>): string => laid.replace(/[^\n]+/g, (line: string, at: number) => (starts.has(at) ? line.replace(/[^\r]/g, ' ') : line));
+  const { text, shown, restore } = withoutExamples(slice, blankLines(view, hiddenLineStarts(view)));
+  const headers = (laid: string): { plans: number; from: number } => {
+    const { plans } = phaseTableStarts(laid);
+    return { plans, from: plans !== -1 ? plans : phaseStatusHeader(laid) };
+  };
+  const unknown = { text, restore, header: 0, from: 0, to: 0, readOnly: true };
+  // The file read as written (offsets of `slice`). A fence left open there: no table is certain.
+  const asWritten = readHiddenLines(slice, { listMarkerOpeners: true });
+  if (asWritten.openFence) return unknown;
+  const { plans, from } = headers(shown);
+  // It must choose the same header, "none" included.
+  const written = headers(blankLines(slice, asWritten.hidden)).from;
+  if (from === -1) {
+    // Null, so the checklist decides, only without a header outside the examples, in a comment or not.
+    return written === -1 && headers(withoutExamples(slice, view).shown).from === -1 ? null : unknown;
+  }
+  // Four or more columns of indentation make the header code or list content.
+  const readOnly = written !== restore(text.slice(0, from)).length || !/^ {0,3}\|/.test(shown.slice(from)) || !hasDelimiterRow(shown, from);
+  const around = readOnly ? undefined : plans !== -1 ? text.slice(from) : text;
+  return { text, restore, header: from, from, to: tableEnd(shown, from), around, readOnly };
+}
+
+/** `around`: passed to `edit` when `scoped` is one table only, so it can still tell what surrounds it. */
+function editFromPhaseTable(scoped: string, edit: (scoped: string, around?: string) => string): string {
+  // #5221: Status/Completed bind to the first table carrying that column; start at the phase table so an
+  // earlier versions table is never the target. #7265: the writers never see a fenced example.
+  const choice = phaseTableFor(scoped);
+  if (choice === null || choice.readOnly === true) return scoped;
+  const { text, restore, from, to, around } = choice;
+  return restore(text.slice(0, from) + edit(text.slice(from, to), around) + text.slice(to));
 }
 
 // ─── #6270: plan rows versus PLAN files ──────────────────────────────────────────────────────────────────────────
@@ -1338,10 +1556,10 @@ function checkPlanRowsAgainstDisk(ctx: ProjectContext, roadmapContent: string): 
  * found within the scoped slice) simply returns its input unchanged, mirroring
  * the prior regex `.replace()`'s no-match-is-a-no-op semantics.
  */
-function editProgressTableSlice(content: string, edit: (scoped: string) => string, active: { start: number; end: number } | null = null): string {
+function editProgressTableSlice(content: string, edit: (scoped: string, around?: string) => string, active: { start: number; end: number } | null = null): string {
   // #5762: the Progress section is the owner's (`editRoadmapProgress`, the write side of the
   // rule every reader uses; the first one inside the active milestone's range wins, #5553).
-  // A headingless document is edited whole, from the phase table's header.
+  // A headingless document is edited whole, from the header of its Plans table if it has one.
   return editRoadmapProgress(content, (scoped) => editFromPhaseTable(scoped, edit), { active });
 }
 
@@ -1467,8 +1685,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   // below requires an ATX `#{2,4} Phase N` heading and therefore finds
   // nothing; the Progress-table row is the only other writable target, and
   // when its Phase cell does not match `phaseCellRe` (e.g. a word-prefixed
-  // `Phase 68` cell — deliberately unrecognized on the read side too,
-  // `deriveProgressFromRoadmap`'s `/^\d/` data-row filter) the command used
+  // `Phase 68` cell, which the writers deliberately refuse) the command used
   // to fall through to unrelated byte deltas (an UN-scoped plan-checkbox mark
   // anywhere in the document) and report `updated: true` while the phase's
   // own row stayed untouched — with the file-global write then letting the
@@ -1479,6 +1696,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   let missingPhaseDetails = false;
   let archiveRestoreFailed = false;
   let archiveAmbiguous = false;
+  let phaseLabelLost = false;
   const warnings: string[] = [];
   withPlanningLock(ctx, () => {
     // #3957 (B9.4): captured BEFORE any transform runs, so the write/report
@@ -1502,20 +1720,32 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // #4906 Phase 5 (#4984): NOT migrated onto the heading-baseline selector —
     // this write-path anchor was never one of the five ADR-4910 §8 call sites
     // this phase owns (init.cts/milestone.cts's buildPhaseHeadingScanRegex
-    // sites); a direct any-bracket selector call here would have added a
-    // fourth uncounted ANY_BRACKET consumer to roadmap.cts's pinned
-    // tests/adr-612-bracket-heading-selection.test.cjs census. Left
-    // bracket-blind deliberately, matching this call's pre-#4984 behavior;
-    // folding it into the census is Phase 6 work.
+    // sites); bracket headings reach it through `labelBracketPhases` (#6956).
     // phase-id-owner: deliberately unmigrated (#4984 revert) — see comment above.
     const phaseHeadingAnchor = `#{2,4}\\s*Phase\\s+${phasePattern}${OPTIONAL_PHASE_TAG_SOURCE}(?=[:\\s])`;
+    let ownBracketId: string | null = null;
+    if (convention === 'bracket') {
+      const code = loadConfigForScope(ctx)['project_code'];
+      const project = typeof code === 'string' ? code.trim() : '';
+      const milestone = milestoneToken(getMilestoneInfo(ctx).value?.version);
+      if (project && milestone) ownBracketId = foldBracketId(`${project}.${milestone}`);
+    }
+    const labelPhases = (text: string): { text: string; restore: (edited: string) => string | null } =>
+      convention === 'bracket' ? labelBracketPhases(text, ownBracketId, phasePattern) : { text, restore: (edited) => edited };
+    const probeContent = labelPhases(originalContent).text;
+    // With no own id every bracket line is labelled as another milestone's, so say why nothing in them ticks (#6956).
+    if (convention === 'bracket' && ownBracketId === null && probeContent !== originalContent) {
+      warnings.push('Cannot resolve this project\'s bracket milestone id, so no bracket phase section was updated — set `project_code` in .planning/config.json and a `milestone:` such as v1.0 in STATE.md.');
+    }
     // #4247: target detection runs against the ORIGINAL content's active
     // (archive-masked) text — the same milestone scoping every writer
     // below applies — so the gate asks "does the file carry a writable phase
     // representation" rather than "did some regex fire mid-transform".
     // Heading target: the exact grammar `planSectionPattern` /
     // `insertRowsPatternA|B` anchor on (an ATX phase heading for this phase).
-    const headingTargetFound = new RegExp(phaseHeadingAnchor, 'i').test(originalContent);
+    // #7265: on the view, so a phase that is only in a fenced example is not found.
+    const probeView = blankFencedCode(probeContent);
+    const headingTargetFound = new RegExp(phaseHeadingAnchor, 'i').test(probeView);
     // #5545: the phase-checklist bullet grammar, defined ONCE for the writer
     // (an unchecked bullet to tick) and the gate probe (`anyState`).
     // Line-anchored, with only an optional `**` before the label and horizontal
@@ -1537,7 +1767,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // one notch to `[ x]` so an ALREADY-checked bullet still counts as a
     // found target: an idempotent re-run then takes the honest
     // "no changes were needed" decline instead of this refusal.
-    const checklistTargetFound = isComplete && phaseChecklistBullet(true).test(originalContent);
+    const checklistTargetFound = isComplete && phaseChecklistBullet(true).test(probeView);
     // Table-row target: set by the row-scoped cell updates below.
     let tableRowFound = false;
 
@@ -1553,12 +1783,26 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // rejects "2.5 Extra" (replicates OLD's `\.?\s` intent on the now-TRIMMED
     // cell value, where end-of-string is the trimmed equivalent of "no more
     // characters after the optional dot").
-    const phaseCellRe = new RegExp(`^${phasePattern}\\.?(?:\\s|$)`, 'i');
-    const rowMatch = (row: Record<string, string>): boolean => phaseCellRe.test((row['Phase'] ?? '').trim());
+    // #6643: the Progress owner's row finder (`N`, `N.`, `N:`), the one `phase complete` writes; it refuses a
+    // word-prefixed cell.
+    const phaseCellRe = progressPhaseCellRe(phasePattern);
+    const isPhaseRow = (row: Record<string, string>): boolean => phaseCellRe.test((row['Phase'] ?? '').trim());
+    // Another milestone's row is not written: the row match of `phase complete`.
+    const rowMilestone = roadmapParserModule.progressRowMilestone(rawContent, ctx, phasePattern);
     const dateShape = /^\d{4}-\d{2}-\d{2}$/;
 
     roadmapContent = editProgressTableSlice(roadmapContent, (scoped) => {
       let text = scoped;
+      const { match: rowMatch, ambiguous } = milestoneRowMatch(scoped, isPhaseRow, rowMilestone);
+      if (ambiguous) warnings.push(`Progress table has two rows for phase ${formatDiagnosticToken(String(phaseNum))} and the current milestone is unknown: neither was updated, set \`milestone:\` in STATE.md`);
+      // #6643: every row of this phase names another milestone, so none is written; say so.
+      let matched = false;
+      let elsewhere = false;
+      updateTableCell(scoped, (row) => {
+        if (isPhaseRow(row)) { if (rowMatch(row)) matched = true; else elsewhere = true; }
+        return false;
+      }, 'Phase', (current) => current);
+      if (!ambiguous && elsewhere && !matched) warnings.push(`Progress table row for phase ${formatDiagnosticToken(String(phaseNum))} was not updated: its Milestone cell names another milestone than the current ${formatDiagnosticToken(String(rowMilestone))}. Add a row for the current milestone; do not overwrite the row found.`);
 
       const plansResult = updateTableCell(text, rowMatch, 'Plans Complete', ` ${summaryCount}/${planCount} `);
       if (plansResult.ok) { text = plansResult.value; tableRowFound = true; }
@@ -1605,16 +1849,19 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
 
       return text;
     }, archived.activeRange);
+    // After the table edit: `activeRange` is in unlabelled offsets.
+    const labelled = labelPhases(roadmapContent);
+    roadmapContent = labelled.text;
 
     // #4947: a word-prefixed Phase cell (`Phase 68`) is deliberately not a
     // writable table target (#4247 — the read side ignores it too), but when the
     // phase's heading section is still written the command reports
     // `updated: true` and the unwritten Status cell looked like a silent bug.
     // The row stays byte-identical; the output now says so.
-    const wordPrefixedCellRe = new RegExp(`^Phase\\s+${phasePattern}\\.?(?:\\s|$)`, 'i');
+    const wordPrefixedCellRe = new RegExp(`^Phase\\s+${phasePattern}[.:]?(?:\\s|$)`, 'i');
     const progressTable = tableRowFound ? null : findTableWithColumns(originalContent, ['Phase', 'Status']);
     if (progressTable && progressTable.rows.some((row) => wordPrefixedCellRe.test((row['Phase'] ?? '').trim()))) {
-      warnings.push(`Progress table row for phase ${formatDiagnosticToken(String(phaseNum))} was not updated: its Phase cell is word-prefixed ("Phase N"), and only a bare phase number (N or N.) is recognized. Edit that row by hand or rewrite the cell as the bare number.`);
+      warnings.push(`Progress table row for phase ${formatDiagnosticToken(String(phaseNum))} was not updated: its Phase cell is word-prefixed ("Phase N"), and only a bare phase number (N, N. or N:) is recognized. Edit that row by hand or rewrite the cell as the bare number.`);
     }
 
     // Update plan count in phase detail section.
@@ -1737,7 +1984,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
         : `; ${stillPending.length} ${m[2]}plan${stillPending.length === 1 ? '' : 's'} pending (${stillPending.join(', ')})`;
       return tail.slice(0, m.index) + replacement + tail.slice(m.index + m[0].length);
     };
-    roadmapContent = roadmapContent.replace(planSectionPattern, (sectionText: string): string => {
+    const writePlanCount = (sectionText: string): string => {
       const parsed = parsePlanningDoc(sectionText, 'ROADMAP.md');
       if (!parsed.ok) {
         // Unreadable section (e.g. an unterminated frontmatter fence) —
@@ -1814,11 +2061,24 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
         return sectionText;
       }
       return out.value;
-    });
+    };
+    // #7265: the section and the entry are found on the view, so a fenced example is never the one written.
+    const planSection = planSectionPattern.exec(blankFencedCode(roadmapContent));
+    if (planSection) {
+      const end = planSection.index + planSection[0].length;
+      const { text, restore } = withoutExamples(roadmapContent.slice(planSection.index, end));
+      roadmapContent = roadmapContent.slice(0, planSection.index) + restore(writePlanCount(text)) + roadmapContent.slice(end);
+    }
 
     // If complete: check checkbox
     if (isComplete) {
-      roadmapContent = roadmapContent.replace(phaseChecklistBullet(false), `$1x$2 (completed ${today})`);
+      const entry = phaseChecklistBullet(false).exec(blankFencedCode(roadmapContent));
+      if (entry) {
+        // Sticky, so the replace edits the original at the offset found on the view.
+        const at = new RegExp(phaseChecklistBullet(false).source, `${phaseChecklistBullet(false).flags}y`);
+        at.lastIndex = entry.index;
+        roadmapContent = roadmapContent.replace(at, `$1x$2 (completed ${today})`);
+      }
     }
 
     // Mark completed plan checkboxes (e.g. "- [ ] 50-01-PLAN.md", "- [ ] 50-01:", or "- [ ] **50-01**")
@@ -1858,7 +2118,7 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       return scopes;
     };
     // Decided once on the pre-insertion text: insertion only adds rows under an existing section.
-    const phaseScopes = readPhaseScopes(roadmapContent, true);
+    const phaseScopes = readPhaseScopes(withoutExamples(roadmapContent).text, true);
     const located = phaseScopes.length > 0;
     // Same-length copy of `text` with every phase's detail section and checklist-bullet rows blanked: what is
     // left is "unowned" text (e.g. rows under a non-phase heading inside the active milestone), which belongs to no sibling phase.
@@ -1887,7 +2147,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       const out = editPhaseScopes(text, (scope) => coreUtils.tickAnchoredPlanRow(scope, planId), true);
       if (out !== text) return out;
       // A located scope without the row: a row no sibling phase owns (under a non-phase heading) is still this phase's.
-      if (located) return tickUnowned(text, planId);
+      // Bracket plan ids repeat in every milestone, so there an unlocated phase takes only an unowned row too (#6956).
+      if (located || convention === 'bracket') return tickUnowned(text, planId);
       if (fallbackTicked.has(planId)) return out;
       // First row outside every phase bullet's rows: one nested under a sibling's bullet is that sibling's.
       let ticked = text;
@@ -1906,7 +2167,11 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       if (ticked !== text) fallbackTicked.add(planId);
       return ticked;
     };
-    const tickPlanRows = (text: string): string => tickableSummaries.reduce((acc, { planId }) => tickPlanRow(acc, planId), text);
+    // #7265: a fenced example's bullets and rows are neither ticked nor counted as present.
+    const tickPlanRows = (content: string): string => {
+      const { text, restore } = withoutExamples(content);
+      return restore(tickableSummaries.reduce((acc, { planId }) => tickPlanRow(acc, planId), text));
+    };
     roadmapContent = tickPlanRows(roadmapContent);
 
     // Detection reads presentRows (the archive-masked text plus rows hidden in
@@ -1937,10 +2202,11 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // Rows inside a collapsed block of the active range are hidden from edits but still present.
     // #5483: presence is judged in THIS phase's own scopes (plus rows hidden in collapsed active blocks), so a
     // sibling phase's same-named un-prefixed row never makes a plan look present; a phase with no scope reads the whole text.
+    const outside = withoutExamples(roadmapContent).text;
     const presentRows = located
-      ? `${readPhaseScopes(roadmapContent, true).join('\n')}\n${archived.hiddenInActive}`
-      : `${roadmapContent}\n${archived.hiddenInActive}`;
-    const unownedNow = located ? unownedText(roadmapContent) : '';
+      ? `${readPhaseScopes(outside, true).join('\n')}\n${archived.hiddenInActive}`
+      : `${outside}\n${archived.hiddenInActive}`;
+    const unownedNow = located ? unownedText(outside) : '';
     const hasUnownedAny = (planFile: string, stem: string): boolean =>
       new RegExp(`-\\s*\\[[x ]\\]\\s*(?:\\*\\*)?${escapeRegex(planFile)}`, 'i').test(unownedNow) || coreUtils.planRowPattern(stem, { anyState: true }).test(unownedNow);
     const missingPlans = phaseInfo!.plans.filter((planFile) => {
@@ -1976,12 +2242,18 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
 
       const sortedMissing = [...missingPlans].sort();
       const newRows = sortedMissing.map(p => `- [ ] ${p}`).join('\n');
-      const inserter = (match: string) => `${match}\n${newRows}`;
+      // #7265: the header is found on the view (same offsets), so no row goes into a fenced example.
+      const insertAfter = (text: string, pattern: RegExp): string => {
+        const found = pattern.exec(blankFencedCode(text));
+        if (!found) return text;
+        const end = found.index + found[0].length;
+        return `${text.slice(0, end)}\n${newRows}${text.slice(end)}`;
+      };
 
       // Archived `<details>` blocks are already hidden (maskArchivedDetails), so
       // archived duplicate phase headings cannot receive rows.
-      const regionA = roadmapContent.replace(insertRowsPatternA, inserter);
-      const withRows = regionA !== roadmapContent ? regionA : roadmapContent.replace(insertRowsPatternB, inserter);
+      const regionA = insertAfter(roadmapContent, insertRowsPatternA);
+      const withRows = regionA !== roadmapContent ? regionA : insertAfter(roadmapContent, insertRowsPatternB);
       if (withRows !== roadmapContent) {
         roadmapContent = withRows;
         // Mark any newly-inserted rows that already have summaries as complete
@@ -1994,7 +2266,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // #6270: a plan row whose PLAN file is gone is dropped from the phase's own detail section, so the `Plans:` count (read
     // from disk) and the list under it agree. A row with a wrapped continuation line is kept and reported, since dropping
     // its first line alone would hand the continuation to the row above.
-    const planPrefix = phasePlanPrefix(phaseInfo!.directory);
+    // A bracket directory is `CK.01-01-alpha`. Stripped here only: `roadmap validate` reads the name as it is (#6956).
+    const planPrefix = phasePlanPrefix(path.basename(phaseInfo!.directory).replace(new RegExp(`^${BRACKET_PROJECT_CODE_SRC}\\.\\d+-`), ''));
     if (planPrefix !== null) {
       const onDisk = planFileStems(phaseDir);
       let sectionRows: string[] = [];
@@ -2035,9 +2308,12 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     // `missing_phase_details` decline instead of a false green.
     const phaseRepresentationFound = tableRowFound || headingTargetFound || checklistTargetFound;
     // Unpaired <details> tags make the archive extents a guess: refuse rather than edit inconsistently.
-    const finalContent = archived.ambiguous ? null : archived.restore(roadmapContent);
+    const unlabelled = labelled.restore(roadmapContent);
+    const finalContent = archived.ambiguous || unlabelled === null ? null : archived.restore(unlabelled);
     if (archived.ambiguous) {
       archiveAmbiguous = true;
+    } else if (unlabelled === null) {
+      phaseLabelLost = true;
     } else if (finalContent === null) {
       archiveRestoreFailed = true;
     } else if (phaseRepresentationFound && finalContent !== rawContent) {
@@ -2065,6 +2341,14 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
       'updated',
       'archive_structure_ambiguous',
       'roadmap update-plan-progress skipped — ROADMAP.md has an unpaired <details> tag that hides where an archived block ends. ROADMAP.md was left unchanged.',
+      computed,
+    );
+  } else if (phaseLabelLost) {
+    declineNoOp(
+      raw,
+      'updated',
+      'phase_label_lost',
+      'roadmap update-plan-progress skipped — a bracket phase line could not be restored exactly. ROADMAP.md was left unchanged.',
       computed,
     );
   } else if (archiveRestoreFailed) {
@@ -2449,8 +2733,10 @@ export = {
   buildPhaseHeadingRegex,
   editFromPhaseTable,
   findPhaseTableHeader,
+  phaseTableFor,
   editProgressTableSlice,
   foldPhaseId,
   insideOpenDetails,
   checklistEntrySrc,
+  labelBracketPhases,
 };

@@ -38,7 +38,6 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { runGit, runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const { trackedCompiledArtifacts } = require('../scripts/lint-compiled-artifact-sync.cjs');
 
@@ -66,7 +65,7 @@ const NINE_ARTIFACTS = [
  * here can meaningfully interpret as a match/no-match answer.
  */
 function run(cmd, args, opts) {
-  const options = { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, ...opts };
+  const options = { cwd: REPO_ROOT, ...opts };
   const result = cmd === 'git' ? runGit(args, options) : runNode(args, options);
   if (result.outcome === OUTCOME.SPAWN_FAILED) {
     throw new Error(

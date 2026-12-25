@@ -24,7 +24,6 @@ const {
 const { createTempDir, cleanup, runGsdTools, createTempProject } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const TOOLS_PATH = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 
 const fixedClock = Object.freeze({
@@ -327,7 +326,7 @@ describe('A2c stateSyncWarnsOnUnparseableFrontmatterRegeneration', () => {
     try {
       seedPhaseDirs(tmpDir);
       const statePath = writeConflictState(tmpDir);
-      const r = runNode([TOOLS_PATH, 'state', 'sync', '--raw'], { cwd: tmpDir, timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runNode([TOOLS_PATH, 'state', 'sync', '--raw'], { cwd: tmpDir });
       throwIfFailed(r, 'gsd-tools state sync --raw');
 
       // Regeneration still happened (unchanged contract — the control test above pins this
@@ -362,7 +361,7 @@ describe('A2c stateSyncWarnsOnUnparseableFrontmatterRegeneration', () => {
     try {
       seedPhaseDirs(tmpDir);
       const statePath = writeValidState(tmpDir);
-      const r = runNode([TOOLS_PATH, 'state', 'sync', '--raw'], { cwd: tmpDir, timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runNode([TOOLS_PATH, 'state', 'sync', '--raw'], { cwd: tmpDir });
       throwIfFailed(r, 'gsd-tools state sync --raw');
 
       assert.doesNotMatch(

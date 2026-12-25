@@ -42,7 +42,6 @@ const os = require('os');
 const { runGsdTools, createTempProject, createTempGitProject, cleanup } = require('./helpers.cjs');
 const { runNode, runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const GSD_TOOLS_BIN = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -630,7 +629,7 @@ describe('CR-CONFIG: config key registration', () => {
   function renderHooksEnvelope(tmpDir, point) {
     const result = runNode(
       [GSD_TOOLS_BIN, 'loop', 'render-hooks', point, '--cwd', tmpDir],
-      { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: REPO_ROOT },
     );
     assert.strictEqual(result.exitCode, 0, `Expected exit 0 for render-hooks ${point}. stderr: ` + (result.stderr || ''));
     return JSON.parse(result.stdout.trim());
@@ -841,7 +840,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
           '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
           '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'not-a-real-reviewer-xyz',
           '--cap-id', 'code-review', '--point', 'execute:post', '--raw'],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, input: 'src/foo.ts\n' },
+        { cwd: REPO_ROOT, input: 'src/foo.ts\n' },
       );
       assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
       const parsed = JSON.parse(result.stdout.trim());
@@ -864,7 +863,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
           '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
           '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'codex',
           '--cap-id', 'no-such-capability-xyz', '--point', 'execute:post', '--raw'],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, input: 'src/foo.ts\n' },
+        { cwd: REPO_ROOT, input: 'src/foo.ts\n' },
       );
       assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
       const parsed = JSON.parse(result.stdout.trim());
@@ -883,7 +882,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
         [GSD_TOOLS_BIN, 'review-lane', 'dispatch-step',
           '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
           '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'codex', '--raw'],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, input: 'src/foo.ts\n' },
+        { cwd: REPO_ROOT, input: 'src/foo.ts\n' },
       );
       assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
       const parsed = JSON.parse(result.stdout.trim());
@@ -902,7 +901,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
           '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
           '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'codex',
           '--cap-id', 'code-review', '--raw'],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, input: 'src/foo.ts\n' },
+        { cwd: REPO_ROOT, input: 'src/foo.ts\n' },
       );
       assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
       assert.match(result.stderr, /--cap-id and --point must both be given/,
@@ -917,7 +916,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
   test('review-lane explicit-from-argv matches CLI flags against the merged roster (#4209 RQ-02)', () => {
     const result = runNode(
       [GSD_TOOLS_BIN, 'review-lane', 'explicit-from-argv', '--', '--codex', '--agy'],
-      { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: REPO_ROOT },
     );
     assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
     assert.strictEqual(result.stdout.trim(), 'antigravity,codex');
@@ -940,7 +939,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
   test('review-lane explicit-from-argv resolves to empty when no known flag is present', () => {
     const result = runNode(
       [GSD_TOOLS_BIN, 'review-lane', 'explicit-from-argv', '--'],
-      { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS },
+      { cwd: REPO_ROOT },
     );
     assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
     assert.strictEqual(result.stdout.trim(), '');
@@ -1024,7 +1023,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
           '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
           '--run-dir', tmpDir, '--cwd', tmpDir,
           '--cap-id', 'code-review', '--point', 'execute:post', '--raw'],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, input: 'src/foo.ts\n' },
+        { cwd: REPO_ROOT, input: 'src/foo.ts\n' },
       );
       assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
       const parsed = JSON.parse(result.stdout.trim());
@@ -1043,7 +1042,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
           '--repo-root', tmpDir, '--depth', 'standard', '--base-sha', 'deadbeef',
           '--run-dir', tmpDir, '--cwd', tmpDir, '--explicit', 'not-a-real-reviewer-xyz',
           '--cap-id', 'code-review', '--point', 'execute:post', '--raw'],
-        { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS, input: 'src/foo.ts\n' },
+        { cwd: REPO_ROOT, input: 'src/foo.ts\n' },
       );
       assert.strictEqual(result.exitCode, 0, `expected exit 0, stderr: ${result.stderr || ''}`);
       const parsed = JSON.parse(result.stdout.trim());
@@ -1077,7 +1076,7 @@ describe('CR-REVIEWER-LANES: optional external source-reviewer dispatch (#4209)'
 
   function runReducer(dispatchJson) {
     const script = `DISPATCH_JSON=${JSON.stringify(dispatchJson)}\n${extractEvidenceReducer()}\necho "$EVIDENCE_LIST"`;
-    const result = runHook('-c', [script], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runHook('-c', [script], { interpreter: 'bash' });
     // A timeout must not pass as an empty-output run: fail with the outcome named.
     assert.notEqual(result.outcome, OUTCOME.TIMED_OUT, `reducer timed out: ${result.summary}`);
     assert.notEqual(result.outcome, OUTCOME.SPAWN_FAILED, `reducer failed to spawn: ${result.summary}`);
@@ -1166,8 +1165,9 @@ describe('CR-INTEGRATION: workflow integration points', () => {
 
     assert.ok(stepContent.includes('ref.skill == "code-review"'),
       'step 5.75 must carve out ref.skill == "code-review" from the generic step-dispatch contract');
-    assert.ok(/Skill\(skill="gsd-code-review",\s*args="\$\{PHASE_NUMBER\}"\)/.test(stepContent),
-      'step 5.75 must dispatch code-review with an explicit args="${PHASE_NUMBER}", matching code_review_gate\'s invocation — the bare generic Skill(skill="gsd-<ref.skill>") form has no phase argument and code-review.md requires one');
+    // #7110: the phase comes first; the workstream follows it and expands to nothing without --ws.
+    assert.ok(/Skill\(skill="gsd-code-review",\s*args="\$\{PHASE_NUMBER\}\$\{GSD_WS:\+ \$\{GSD_WS\}\}"\)/.test(stepContent),
+      'step 5.75 must dispatch code-review with an explicit args="${PHASE_NUMBER}${GSD_WS:+ ${GSD_WS}}", matching code_review_gate\'s invocation — the bare generic Skill(skill="gsd-<ref.skill>") form has no phase argument and code-review.md requires one');
   });
 
   test('execute-phase.md does NOT contain ls.*REVIEW.md.*head pattern', { skip: !PLUGIN_AVAILABLE ? 'Plugin dir not installed' : false }, () => {
@@ -1269,7 +1269,9 @@ describe('CR-INTEGRATION: workflow integration points', () => {
       return tokens.has('--fix');
     });
     assert.ok(fixInvocation, 'autonomous.md missing Skill(skill="gsd-code-review", args="... --fix ...") invocation');
-    const argTokens = new Set((fixInvocation.args ?? '').split(/\s+/).filter(Boolean));
+    // #7110: the workstream suffix is glued to the last flag and expands to nothing without --ws.
+    const literal = (fixInvocation.args ?? '').replace('${GSD_WS:+ ${GSD_WS}}', '');
+    const argTokens = new Set(literal.split(/\s+/).filter(Boolean));
     assert.ok(argTokens.has('--auto'),
       `autonomous.md gsd-code-review-fix args missing --auto flag; got args="${fixInvocation.args}"`);
   });

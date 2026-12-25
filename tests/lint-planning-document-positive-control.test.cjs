@@ -18,7 +18,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const lint = require('../scripts/lint-planning-document-positive-control.cjs');
 const {
   readLiveGrammarKinds,
@@ -226,7 +225,7 @@ describe('findPositiveControlGaps — pure-function unit checks (boundary cases)
 
 describe('red-first: the lint script (spawned as a real child process) actually enforces', () => {
   test('control: the real script passes clean with no override set', () => {
-    const result = runNode([SCRIPT_PATH], { cwd: REPO_ROOT, timeoutMs: PROBE_TIMEOUT_MS });
+    const result = runNode([SCRIPT_PATH], { cwd: REPO_ROOT });
     assert.equal(
       result.exitCode,
       0,
@@ -237,7 +236,6 @@ describe('red-first: the lint script (spawned as a real child process) actually 
   test('the override env var alone (no CLI flag) is IGNORED — proves the override cannot leak into a real invocation', () => {
     const result = runNode([SCRIPT_PATH], {
       cwd: REPO_ROOT,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: {
         ...process.env,
         [TEST_REGISTRY_OVERRIDE_ENV_VAR]: JSON.stringify({ table: 'does-not-exist-nonexistent-fixture.md' }),
@@ -254,7 +252,6 @@ describe('red-first: the lint script (spawned as a real child process) actually 
   test('a fixture path pointed at a nonexistent file fails the build (non-zero exit, clear message)', () => {
     const result = runNode([SCRIPT_PATH, TEST_REGISTRY_OVERRIDE_CLI_FLAG], {
       cwd: REPO_ROOT,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: {
         ...process.env,
         [TEST_REGISTRY_OVERRIDE_ENV_VAR]: JSON.stringify({ table: 'does-not-exist-nonexistent-fixture.md' }),
@@ -278,7 +275,6 @@ describe('red-first: the lint script (spawned as a real child process) actually 
     // branch a truly-removed key would.
     const result = runNode([SCRIPT_PATH, TEST_REGISTRY_OVERRIDE_CLI_FLAG], {
       cwd: REPO_ROOT,
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: {
         ...process.env,
         [TEST_REGISTRY_OVERRIDE_ENV_VAR]: JSON.stringify({ checklist: '' }),

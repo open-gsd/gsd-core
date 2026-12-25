@@ -1484,6 +1484,8 @@ function spliceModule(): typeof import('./frontmatter-splice.cjs') {
 // Shared base for 'plan' and 'plan-gap-closure' below — a plain array reference (not
 // FRONTMATTER_SCHEMAS.plan.required) because the object literal that defines
 // FRONTMATTER_SCHEMAS cannot refer to itself mid-initialization (TDZ).
+// Also the list `verify plan-structure` checks (verify.cts). `requirements` is not in it (#6985):
+// quick plans carry none; phase coverage is the plan checker's and plan-phase step 13's job.
 const PLAN_REQUIRED_FIELDS = ['phase', 'plan', 'type', 'wave', 'depends_on', 'files_modified', 'autonomous', 'must_haves'];
 
 // `requiredValues` is optional per schema: when a field name is a key here, the
@@ -1925,6 +1927,7 @@ export = {
   // objects produces the byte-identical string `extractFrontmatter` would have.
   flattenObjectListItem,
   FRONTMATTER_SCHEMAS,
+  PLAN_REQUIRED_FIELDS,
   cmdFrontmatterGet,
   cmdFrontmatterSet,
   cmdFrontmatterMerge,

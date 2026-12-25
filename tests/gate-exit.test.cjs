@@ -12,7 +12,7 @@ const fc = require('fast-check');
 const { gateExitOutcome, declareGateExit } = require('../gsd-core/bin/lib/gate-exit.cjs');
 const cliExit = require('../gsd-core/bin/lib/cli-exit.cjs');
 const { exitCodeFor } = require('../gsd-core/bin/lib/exit-code-registry.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 
 const OUTCOMES = ['pass', 'skip', 'advisory', 'block', 'unreadable', 'empty'];
 const MODES = ['payload', 'status'];
@@ -138,13 +138,12 @@ describe('gate-exit › cli-exit declareOutcome', () => {
   });
 
   test('gate-exit › a declared UNAVAILABLE is what runMain projects for a void main (child process)', () => {
-    const { spawnSync } = require('node:child_process');
     const modulePath = require.resolve('../gsd-core/bin/lib/cli-exit.cjs');
     const script = `
       const cliExit = require(${JSON.stringify(modulePath)});
       cliExit.runMain(() => { cliExit.declareOutcome('UNAVAILABLE'); });
     `;
-    const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
-    assert.equal(result.status, 69, result.stderr);
+    const result = runNode(['-e', script]);
+    assertSeamExit(assert, result, 69);
   });
 });

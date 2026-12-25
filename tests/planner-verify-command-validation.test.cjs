@@ -21,7 +21,6 @@ const path = require('node:path');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir, createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
 const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const {
   extractAutomatedCommands,
@@ -117,7 +116,7 @@ const probeView = (text) => JSON.stringify([extractAutomatedCommands(text), extr
 const availability = new Map();
 function available(interpreter) {
   if (!availability.has(interpreter)) {
-    const r = runHook('--version', [], { interpreter, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runHook('--version', [], { interpreter });
     availability.set(interpreter, r.outcome === OUTCOME.EXITED && r.exitCode === 0);
   }
   return availability.get(interpreter);
@@ -129,7 +128,7 @@ function pythonInterpreter() {
   if (pythonName === undefined) {
     pythonName = null;
     for (const name of ['python3', 'python']) {
-      const r = runHook('--version', [], { interpreter: name, timeoutMs: PROBE_TIMEOUT_MS });
+      const r = runHook('--version', [], { interpreter: name });
       if (r.outcome === OUTCOME.EXITED && r.exitCode === 0 && /Python 3/.test(`${r.stdout}${r.stderr}`)) {
         pythonName = name;
         break;
@@ -200,7 +199,7 @@ describe('the validation reference (#4586)', () => {
   test('R5 — each checker finding carries its stated severity', () => {
     const { header, rows } = parseTable(sectionOf(read(REFERENCE), /Checker/i));
     assert.deepEqual(header, ['Finding', 'Severity']);
-    assert.equal(rows.length, 6);
+    assert.equal(rows.length, 7);
     const severityOf = (re) => {
       const row = rows.find((r) => re.test(r.Finding));
       assert.ok(row, `a checker row matching ${re}`);
@@ -210,7 +209,8 @@ describe('the validation reference (#4586)', () => {
     assert.ok(severityOf(/read-only re-run of the form/).startsWith('**BLOCKER**'));
     assert.ok(severityOf(/placeholder or empty reason/).startsWith('**BLOCKER**'));
     assert.ok(severityOf(/naming a form from the sanctioned table/).startsWith('**WARNING**'));
-    assert.ok(severityOf(/is not in `prior_verify_commands`/).startsWith('**BLOCKER**'));
+    assert.ok(severityOf(/with `ran: false`; or it is not listed and `prior_verify_commands_read_error` is null/).startsWith('**BLOCKER**'));
+    assert.ok(severityOf(/`prior_verify_commands_read_error` is not null/).startsWith('**WARNING**'));
     assert.ok(severityOf(/^sentinel command/).startsWith('silent'));
   });
 
@@ -227,6 +227,46 @@ describe('the validation reference (#4586)', () => {
   });
 });
 
+// ─── P: prior commands are proven only with a run on record (#7131) ───────────
+
+describe('the planner is not told an unrun command ran (#7131)', () => {
+  test('P1 — the plan-phase block separates run from unrun entries', () => {
+    const md = read('gsd-core/workflows/plan-phase.md');
+    const block = md.slice(md.indexOf('<prior_verify_commands>'), md.indexOf('</prior_verify_commands>'));
+    assert.ok(block.length > 0, 'the planner prompt carries a <prior_verify_commands> block');
+    assert.ok(!md.includes('proven_verify_commands'));
+    assert.doesNotMatch(block, /actually ran|real run|copy the command verbatim/);
+    assert.ok(block.includes('`[ran]` (`ran: true`)') && block.includes('plan completed'));
+    assert.doesNotMatch(block, /proven/);
+    assert.ok(block.includes('`[not run]` (`ran: false`)') && block.includes('unverified'));
+    assert.ok(block.includes('re-root'));
+  });
+
+  test('P2 — the guidance reuses only run commands and re-roots absolute paths', () => {
+    const grounding = read('gsd-core/references/planner-verify-command-grounding.md');
+    assert.ok(grounding.includes('`ran: true`') && grounding.includes('`ran: false`'));
+    assert.ok(!grounding.includes('reuse that command verbatim'));
+    const line = read('agents/gsd-planner.md').split('\n').find((l) => l.includes('prior_verify_commands'));
+    assert.ok(line.includes('`ran`'));
+    assert.ok(!line.includes('verbatim'));
+    for (const rel of [REFERENCE, 'gsd-core/references/planner-failing-direction.md', HOWTO]) {
+      assert.ok(read(rel).includes('`ran: true`'), `${rel} ties the claim to a run on record`);
+    }
+    assert.ok(read('gsd-core/workflows/plan-phase/detail/elaboration.md').includes('`ran`'));
+  });
+
+  test('P3 — no text calls the whole list proven, and the checker can read it', () => {
+    const probe = read('gsd-core/references/verify-command-path-resolvability.md');
+    assert.ok(probe.includes('prior_verify_commands'));
+    assert.doesNotMatch(probe, /proven/);
+    const reference = read(REFERENCE);
+    assert.ok(reference.includes('gsd_run query init.plan-phase <phase_number> --pick <field>'));
+    for (const field of ['`prior_verify_commands`', '`prior_verify_commands_read_error`']) {
+      assert.ok(reference.includes(field), `the reference names ${field}`);
+    }
+  });
+});
+
 // ─── V: the sanctioned forms, executed ────────────────────────────────────────
 
 describe('the sanctioned forms validate without executing (external-tool agreement)', () => {
@@ -237,12 +277,12 @@ describe('the sanctioned forms validate without executing (external-tool agreeme
     if (id === 'bash-n') {
       const file = path.join(dir, 'body.sh');
       fs.writeFileSync(file, body);
-      return { dir, r: runHook('-n', [file], { interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS }) };
+      return { dir, r: runHook('-n', [file], { interpreter: 'bash' }) };
     }
     if (id === 'node-check') {
       const file = path.join(dir, 'body.cjs');
       fs.writeFileSync(file, body);
-      return { dir, r: runNode(['--check', file], { timeoutMs: PROBE_TIMEOUT_MS }) };
+      return { dir, r: runNode(['--check', file]) };
     }
     // python-ast: run the exact `-c` program the reference prints, with the body on stdin.
     const row = sanctionedRows().find((r) => stripTicks(r.Id) === 'python-ast');
@@ -250,7 +290,7 @@ describe('the sanctioned forms validate without executing (external-tool agreeme
     assert.ok(code, 'the python-ast form must carry its -c program in single quotes');
     return {
       dir,
-      r: runHook('-I', ['-c', code[1]], { interpreter: pythonInterpreter(), input: body, cwd: dir, timeoutMs: PROBE_TIMEOUT_MS }),
+      r: runHook('-I', ['-c', code[1]], { interpreter: pythonInterpreter(), input: body, cwd: dir }),
     };
   }
 
@@ -301,7 +341,7 @@ describe('the sanctioned forms validate without executing (external-tool agreeme
     assert.deepEqual(fs.readdirSync(dir), [], 'python-ast must leave the working directory untouched');
     const src = path.join(dir, 'a.py');
     fs.writeFileSync(src, 'x = 1\n');
-    const compiled = runHook('-m', ['py_compile', src], { interpreter: pythonInterpreter(), cwd: dir, timeoutMs: PROBE_TIMEOUT_MS });
+    const compiled = runHook('-m', ['py_compile', src], { interpreter: pythonInterpreter(), cwd: dir });
     assert.equal(compiled.exitCode, 0, compiled.stderr);
     assert.ok(fs.existsSync(path.join(dir, '__pycache__')), 'py_compile writes a .pyc — the reason it is forbidden');
   });
@@ -336,8 +376,8 @@ describe('the sanctioned forms validate without executing (external-tool agreeme
     const mjs = path.join(dir, 'body.mjs');
     fs.writeFileSync(cjs, "import fs from 'node:fs';\nfs.existsSync('.');\n");
     fs.writeFileSync(mjs, "import fs from 'node:fs';\nfs.existsSync('.');\n");
-    assert.notEqual(runNode(['--check', cjs], { timeoutMs: PROBE_TIMEOUT_MS }).exitCode, 0);
-    assert.equal(runNode(['--check', mjs], { timeoutMs: PROBE_TIMEOUT_MS }).exitCode, 0);
+    assert.notEqual(runNode(['--check', cjs]).exitCode, 0);
+    assert.equal(runNode(['--check', mjs]).exitCode, 0);
     const row = sanctionedRows().find((r) => stripTicks(r.Id) === 'node-check');
     assert.ok(row['Sanctioned form'].includes('.mjs'), 'the reference must name the .mjs extension');
   });

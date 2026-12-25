@@ -25,7 +25,7 @@ const {
   scan,
 } = require('../scripts/lint-phase-arg-assignment.cjs');
 const { cleanup } = require('./helpers.cjs');
-const { QUICK_SPAWN_TIMEOUT_MS, PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
 
 /** Write a synthetic workflows dir from `{ 'name.md': contents }`; returns its path. */
@@ -264,7 +264,6 @@ describe('#6684 a phase argument followed by more text still resolves', { skip: 
     const print = name ? `\nprintf '%s' "$${name}"` : '';
     const r = runHook('-c', [`${pre}\n${line}${print}`], {
       interpreter: 'bash',
-      timeoutMs: PROBE_TIMEOUT_MS,
       env: { ...process.env, GSD_ARGS: typed },
     });
     assert.equal(r.exitCode, 0, r.stderr);

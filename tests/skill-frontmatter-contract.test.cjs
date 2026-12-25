@@ -247,7 +247,6 @@ const path = require('node:path');
 const os = require('node:os');
 const { cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const COMMANDS_DIR = path.join(__dirname, '../commands/gsd');
 const LINT_SCRIPT = path.join(__dirname, '../scripts/lint-descriptions.cjs');
@@ -382,7 +381,6 @@ describe('lint-descriptions.cjs', () => {
     fs.writeFileSync(tmpFile, content, 'utf-8');
 
     const result = runNode([LINT_SCRIPT, tmpFile], {
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assert.notStrictEqual(result.exitCode, 0, [
@@ -407,7 +405,6 @@ describe('lint-descriptions.cjs', () => {
     fs.writeFileSync(tmpFile, content, 'utf-8');
 
     const result = runNode([LINT_SCRIPT, tmpFile], {
-      timeoutMs: PROBE_TIMEOUT_MS,
     });
 
     assert.strictEqual(result.exitCode, 0, [

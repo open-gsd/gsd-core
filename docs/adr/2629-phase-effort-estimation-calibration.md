@@ -41,12 +41,15 @@ Deriving `confidence` from `n` keeps the field exogenous and reproducible: two p
 
 ```yaml
 actuals:
-  tokens: 74000        # estimateTokens() over the realized diff
+  tokens: 74000        # estimateTokens() over the diff + the files each task read + the verification output
+  basis: touched       # names that scope; without it the sample is ignored
   tasks: 5
   commits: 7
 ```
 
-**`actuals.tokens` is not harness-reported token usage.** An executor subagent cannot read its own consumption — real counts exist only in the Claude Code statusline hook input (`hooks/gsd-statusline.js:314`, `context_window.current_usage`), which is not available to a spawned agent. Actuals are therefore measured with the **same `estimateTokens()` function** (`src/prompt-budget.cts:87`) applied to the realized diff.
+**The actuals cover what the estimate covers** — amended #7268 (maintainer decision of 2026-12-22). The estimate counts implementation, the files each task reads and the verification output; actuals over the diff alone divided one scope by another and pinned the factor at its lower clamp. `actuals.tokens` is now measured over the diff, the files each task read and the verification output, and `actuals.basis: touched` records that.
+
+**`actuals.tokens` is not harness-reported token usage.** An executor subagent cannot read its own consumption — real counts exist only in the Claude Code statusline hook input (`hooks/gsd-statusline.js:314`, `context_window.current_usage`), which is not available to a spawned agent. Actuals are therefore measured with the **same `estimateTokens()` function** (`src/prompt-budget.cts:87`) applied to those parts.
 
 This is a deliberate choice, not a workaround. The calibration ratio is only meaningful if numerator and denominator share a scale; pairing a chars/4 estimate with a harness-reported actual would measure the gap between two *measurement methods*, not the gap between projection and reality.
 
@@ -76,6 +79,7 @@ factor   = 1.0                                        when n <  3
 - **`n >= 3` before any correction applies** — below that, the sample says more about variance than about bias.
 - **The denominator is the RAW projection, not the emitted (already-corrected) figure** — amended #2632. Measuring `actual / calibrated` is self-defeating: once the correction works the observed ratio approaches 1, which drags the median back toward 1 and un-corrects the next estimate. Simulated over 10 phases against a true 2x miss it oscillates and settles near 1.41 instead of converging on 2.0. Plans therefore record `estimate.raw_tokens` alongside the calibrated `estimate.tokens`, and `calibrationBasis()` prefers it (falling back to `tokens` for plans written before #2632, where no factor had yet been applied).
 - **Samples are per PLAN, not per phase** — amended #2632. A phase holds several `<NN>-<PP>-PLAN.md` files; pairing at phase granularity cross-pairs one plan's projection with another's cost and discards the rest.
+- **Only marked actuals are paired** — amended #7268. A summary without `actuals.basis: touched` stays valid and contributes no sample. The persisted document moves to `schema_version` 2, so a version 1 file, whose ratios measured the diff alone, is refused until the next rebuild and the factor is 1 until three marked plans exist.
 - **The raw/calibrated distinction is enforced by the type system, not by convention** — amended #2671. `--calibrated` and `raw_tokens` fix the two known call sites but remain conventions the *next* caller must also remember, and the failure mode is silent: both states are positive integers of the same magnitude, so no runtime check can tell them apart. `src/phase-estimation.cts` therefore gives them distinct branded types, `RawTokens` and `CalibratedTokens`, so `applyCalibration(alreadyCalibrated, factor)` and `{ estimateTokens: estimate.tokens }` are compile errors under `npm run build:lib` rather than review findings. The brands erase at compile time — no `.cjs` behavior change, no wire-format change, and untyped `.cjs` callers are unaffected, which is why every runtime guard in the module stays in place. Compile fixtures live in `tests/fixtures/brand-typing/` and are driven through the TypeScript compiler API by `tests/phase-estimation.test.cjs`.
 
 Persisted to `.planning/estimation-calibration.json` with a `schema_version` field, written by `extract-learnings`, read at plan time. Versioned from the first write so the schema can migrate without a silent misread.

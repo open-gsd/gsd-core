@@ -1,7 +1,7 @@
 # Planner Anti-Patterns and Specificity Examples
 
-> Reference file for gsd-planner agent. Loaded on-demand via `@` reference.
-> For sub-200K context windows, this content is stripped from the agent prompt and available here for on-demand loading.
+> Reference file for gsd-planner agent. Referenced by an `@` line.
+> Where the install does not copy this text into the agent, it can be read from here when needed.
 
 ## Checkpoint Anti-Patterns
 
@@ -134,6 +134,31 @@ When the literal MUST appear in the plan body verbatim — e.g. the plan documen
 ```
 
 One marker per literal. The marker exempts only the exact literal it names.
+
+### Comment filter by language
+
+A count gate on a source file must drop that file's comments and nothing else. `grep -v '^#'` only drops a `#` in column 0, so it is wrong for every file whose comments are not all flush-left `#`: it counts `//`, ` * ` and indented `#` comments, and in C/C++ it drops `#include`/`#define` lines, which are code.
+
+Run every pattern in this section, rule 1 and rule 2, under `LC_ALL=C` (`LC_ALL=C grep -cE '<pattern>' file`): the patterns are byte-class patterns, and the locale changes what they match. Under `C` a non-ASCII byte is neither alphanumeric nor whitespace, so `import Tokené` counts as `Token` and a line led by a non-breaking space is not matched (rule 1) or not dropped (rule 2); under a UTF-8 locale both reverse. Non-ASCII identifiers are therefore not told apart from ASCII ones.
+
+1. **Prefer the anchored code construct.** Gate on the shape that proves the code, anchored at line start, not on a bare word: `^[[:space:]]*(import[[:space:]]|from[[:space:]]+[[:alnum:]_.]+[[:space:]]+import[[:space:]])([^#]*[^[:alnum:]_$#])?Token([^[:alnum:]_$]|$)`, `^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*[<"]([^">]*/)?Token\.h[>"]`, `^[[:space:]]*((public|private|protected|internal|abstract|final|open|sealed|data|export|static|default|partial|enum|case|inner|value)[[:space:]]+)*class[[:space:]]+Token([^[:alnum:]_$]|$)`. An anchored construct match narrows the count but does not eliminate prose matches: a docstring line or a marker-less block-comment body line that itself starts with the construct still counts, and an unanchored one (`class Token`) also counts `// class Token`. When such prose can sit in the file, end the pattern on a code-only token the prose lacks (`{`, `;`, `(`) or gate on a different artifact. The class example matches only the listed modifiers: name the language's own modifiers in a gate (an annotation such as `@Entity class Token` is not matched). The import example stops at a `#`, so a trailing `#` comment (`import x # Token removed`, `from a import *  # Token`) is not counted; it cannot stop at a `//` comment, so in a `//` language a trailing `// Token` on an import line still counts: end that gate on `;` or `"`.
+2. **When a filter is needed, use the file's own comment syntax** (`LC_ALL=C grep -vE '<pattern>' file | grep -c token`):
+
+- shell, Python, Ruby, Perl, R, YAML, TOML: `^[[:space:]]*#`
+- C, C++, Objective-C: `^[[:space:]]*(//|/\*|\*([[:space:]]|/|$))`. Never strip `#` lines: preprocessor directives are code.
+- Java, Kotlin, Scala, Swift, C#, PHP, Dart, JavaScript, TypeScript, Go, Rust: `^[[:space:]]*(//|/\*|\*([[:space:]]|/|$))`
+- SQL, Lua, Haskell: `^[[:space:]]*--`
+
+The `*` alternative drops only a `*` followed by whitespace, `/` or end of line (a block-comment continuation or close), so a pointer-dereference line such as `*Token = 0;` stays counted. Limitations, stated literally:
+
+- A trailing comment (`x = 1  # Token`) is not removed.
+- A block-comment line with no leading `*` is not removed, and neither is a multi-line comment of any other shape: Lua `--[[ ]]`, Haskell `{- -}`, SQL `/* */` bodies, Ruby `=begin`/`=end`, Perl POD, HTML/XML `<!-- -->`. HTML and XML have no line filter; use rule 1. In a Lua block comment the opening `--[[` line is dropped (it begins `--`) and every line inside the block is counted.
+- A Python docstring or any multi-line string is code to a line filter, so its text is counted, except a string line that itself begins with the comment marker (`# Token` inside the string), which is dropped.
+- A dereference written with a space after the star (`* Token = 0;`) is dropped as a comment continuation, and so is a line that begins `*/`. For the same reason any line that starts with `*` followed by whitespace (`    * Token`, a multiplication continued on the next line) is dropped, and so is a line that starts with a block comment followed by code (`/* x */ Token();`): both are false passes.
+- The SQL/Lua/Haskell row drops only `--` lines; `/* */` and `{- -}` comments are counted, on one line or many.
+- PHP also accepts `#` comments, but `#[...]` is an attribute (code); this filter does not strip `#` in PHP.
+
+When the token can appear in one of these, use rule 1, which narrows the match to a construct but still counts a docstring or block-comment body line that starts with the same words; there, end the pattern on a code-only token or gate on a different artifact.
 
 ## Region-Scoped Negative Gates
 

@@ -27,7 +27,6 @@ const fs = require('node:fs');
 const fc = require('fast-check');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { throwIfFailed } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 const MATRIX_SCRIPT = path.resolve(__dirname, '../scripts/mutation-matrix.cjs');
@@ -134,7 +133,6 @@ describe('mutation-matrix ratchet: matrix JSON output includes minScore', () => 
       {
         input: stdinLines + '\n',
         cwd: path.resolve(__dirname, '..'),
-        timeoutMs: PROBE_TIMEOUT_MS,
       }
     );
     throwIfFailed(spawnResult, `node ${MATRIX_SCRIPT}`);
@@ -229,8 +227,8 @@ const RATCHET_BASELINE = {
                                    // (#3227 set 65 from a measured 66.25%.)
                                    // Below TARGET_MUTATION_SCORE (80) — ratchet candidate like
                                    // planning-inspect / model-catalog above; raise as tests improve.
-  'state-document':          54,  // #7010 (PR #7034): CI run 47688007074, job 146261770457:
-                                   // measured 55.02%; floor(55.02)-1. (#4998 set 50 from 50.47%.)
+  'state-document':          66,  // #7457 (PR #7466): predicted 68.71% from the CI report plus the
+                                   // new reader tests. (#7010 set 54 from a measured 55.02%.)
   'planning-document':       74,  // #4998: CI run 39736529871 (#5234): measured 75.14%; floor(75.14)-1
   'dispatch-isolation':      86,  // #4904: net-new module; re-derived after parseRenewHeldMs moved in:
                                    // CI run 40947108766 (PR #5126): measured 87.18%; floor(87.18)-1.
@@ -504,7 +502,6 @@ describe('mutation matrix: isolation field removed (#3915)', () => {
       {
         input: stdinLines + '\n',
         cwd: REPO_ROOT,
-        timeoutMs: PROBE_TIMEOUT_MS,
       }
     );
     throwIfFailed(spawnResult, `node ${MATRIX_SCRIPT}`);

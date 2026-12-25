@@ -70,7 +70,7 @@ must_haves:
 | `depends_on` | Sim | array de IDs de planos | Planos dos quais este plano depende. Array vazio = onda 1. Exemplo: `["03-01"]` significa que este plano é executado após o Plano 01 da Fase 3. |
 | `files_modified` | Sim | array de caminhos | Todos os arquivos que este plano cria ou modifica. Usado pelo verificador de planos para detectar conflitos de arquivos na mesma onda e pelo execute-phase para rastreamento de merge. |
 | `autonomous` | Sim | booleano | `true` quando todas as tarefas são do tipo `auto`. `false` quando o plano contém alguma tarefa `checkpoint:*` que requer interação humana. |
-| `requirements` | Sim | array de IDs | IDs de requisitos do ROADMAP.md que este plano atende. Todo ID de requisito de fase deve aparecer no campo `requirements` de pelo menos um plano. Arrays vazios são um BLOQUEADOR. |
+| `requirements` | Sim (plan checker) | array de IDs | IDs de requisitos do ROADMAP.md que este plano atende. Todo ID de requisito de fase deve aparecer no campo `requirements` de pelo menos um plano. Um ID de requisito de fase que nenhum plano lista é um BLOQUEADOR. |
 | `user_setup` | Não | array de objetos | Etapas de configuração de serviços externos que o Claude não pode automatizar (criação de conta, recuperação de segredos, configuração de painel). Quando presente, o execute-phase gera um checklist `USER-SETUP.md` para o desenvolvedor. |
 | `must_haves` | Sim | objeto | Critérios de verificação orientados ao objetivo final. Veja abaixo. |
 
@@ -210,7 +210,7 @@ O agente `gsd-plan-checker` avalia cada PLAN.md em 12 dimensões antes do iníci
 | **8 — Conformidade Nyquist** | Quando `workflow.nyquist_validation` está habilitado e RESEARCH.md existe, toda tarefa tem um comando de verificação `<automated>`, nenhuma janela consecutiva de 3 tarefas carece de cobertura, e VALIDATION.md está presente. |
 | **9 — Contratos de Dados Entre Planos** | Quando planos compartilham pipelines de dados, suas transformações são compatíveis — nenhum plano remove dados que outro plano precisa em sua forma original. |
 | **10 — Conformidade com CLAUDE.md** | Os planos respeitam convenções específicas do projeto, padrões proibidos, ferramentas obrigatórias e requisitos de segurança do `./CLAUDE.md`. |
-| **11 — Resolução de Pesquisa** | Quando RESEARCH.md existe, sua seção `## Open Questions` está marcada como `(RESOLVED)` antes de o planejamento prosseguir. |
+| **11 — Resolução de Pesquisa** | Quando RESEARCH.md existe, cada questão em aberto nele, sob qualquer título, cita apenas decisões `D-NN` sob `<decisions>` no CONTEXT.md da fase, fora de Claude's Discretion, e uma delas a responde. A verificação roda sobre os planos escritos. Só o discuss-phase, ou o orquestrador ao registrar a resposta do usuário, escreve esse `D-NN`. Uma fonte citada (exceto RESEARCH.md, um plano ou a saída de um agente) resolve uma lacuna factual, mas nenhuma escolha que exija uma decisão do usuário; numa área de Claude's Discretion, uma recomendação com fonte basta. Uma marca de resolução escrita pelo próprio pesquisador, sufixo `(RESOLVED)` incluído, não resolve nada. |
 | **12 — Conformidade de Padrões** | Quando PATTERNS.md existe, as tarefas referenciam os padrões analógicos corretos para cada arquivo novo ou modificado. |
 
 ---

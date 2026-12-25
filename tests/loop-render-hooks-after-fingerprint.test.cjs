@@ -24,7 +24,6 @@ const path = require('path');
 
 const { cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const GSD_TOOLS = path.join(ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs');
@@ -55,7 +54,7 @@ function makeProjectDir() {
 function renderHooks(projectDir, phaseDir, extraArgs = []) {
   return runNode(
     [GSD_TOOLS, 'loop', 'render-hooks', 'verify:post', '--cwd', projectDir, '--raw', ...extraArgs],
-    { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS },
+    { cwd: ROOT },
   );
 }
 

@@ -20,7 +20,6 @@ const os = require('node:os');
 
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { discoverRegisteredSplits: discoverRegisteredSplitsViaSharedHelper } = require('./helpers/compact-content-split.cjs');
 
@@ -32,7 +31,7 @@ const DENY_NETWORK_PRELOAD = path.join(__dirname, 'fixtures', 'deny-network.cjs'
 const benchmark = require('../scripts/benchmark-compact-content.cjs');
 
 function runBenchmark(args = [], options = {}) {
-  return runNode([SCRIPT, ...args], { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS, ...options });
+  return runNode([SCRIPT, ...args], { cwd: ROOT, ...options });
 }
 
 // ─── Discovery ──────────────────────────────────────────────────────────────
@@ -242,7 +241,6 @@ describe('offline proof', () => {
       fs.writeFileSync(probePath, "require('node:dns').lookup('example.com', () => {});\n");
       const result = runNode([probePath], {
         cwd: ROOT,
-        timeoutMs: PROBE_TIMEOUT_MS,
         env: { ...process.env, NODE_OPTIONS: `--require ${DENY_NETWORK_PRELOAD}` },
       });
       assert.notStrictEqual(result.exitCode, 0, 'a network-touching script must NOT exit cleanly under the deny-network preload');

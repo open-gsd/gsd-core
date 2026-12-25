@@ -20,7 +20,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
 const HAS_BASH = process.platform !== 'win32';
@@ -105,7 +104,7 @@ function runCheck(name, label, contentLines, { eol = '\n', file = '.github/workf
     fs.writeFileSync(target, contentLines.join(eol) + eol);
     if (lockfile) fs.writeFileSync(path.join(dir, 'package-lock.json'), '{}\n');
     const r = runHook('-c', [command], {
-      interpreter: 'bash', timeoutMs: PROBE_TIMEOUT_MS, env: { ...process.env, FILE: target }, cwd: dir,
+      interpreter: 'bash', env: { ...process.env, FILE: target }, cwd: dir,
     });
     assert.strictEqual(r.outcome, OUTCOME.EXITED, r.stderr);
     assert.ok(r.exitCode === 0 || r.exitCode === 1, `${label} must exit 0 or 1, got ${r.exitCode}: ${r.stderr}`);

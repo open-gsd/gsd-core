@@ -255,17 +255,20 @@ describe('findPhaseInternal: archived milestone phase lookup', () => {
     assert.ok(result.directory.startsWith('.planning/phases/'));
   });
 
-  test('searches most recent milestone first (reverse sort)', () => {
+  test('a number two archives hold is refused, never the most recent (ADR-7241 rule 2)', () => {
     tmpDir = createTempProject('gsd-pl-test-');
     // v1.2.0 archive has phase 03, v1.1.0 archive also has phase 03
     const v110 = path.join(tmpDir, '.planning', 'milestones', 'v1.1.0-phases');
     const v120 = path.join(tmpDir, '.planning', 'milestones', 'v1.2.0-phases');
     fs.mkdirSync(path.join(v110, '03-old'), { recursive: true });
     fs.mkdirSync(path.join(v120, '03-new'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '3');
-    assert.ok(result !== null);
-    // v1.2.0 is more recent; reverse-sort means it's checked first
-    assert.strictEqual(result.archived, 'v1.2.0');
+    assert.strictEqual(phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '3'), null);
+    const record = phaseLocator.resolvePhase(stubProjectContext(tmpDir), '3');
+    assert.strictEqual(record.status, 'ambiguous');
+    assert.deepStrictEqual([...record.candidates].sort(), [
+      '.planning/milestones/v1.1.0-phases/03-old',
+      '.planning/milestones/v1.2.0-phases/03-new',
+    ]);
   });
 
   test('returns null when phase exists in neither active nor archive', () => {
@@ -483,15 +486,16 @@ describe('#2237: ambiguous phase-directory collision', () => {
     assert.ok(result.ambiguous_matches.includes('04-beta-feature'));
   });
 
-  test('findPhaseInternal propagates ambiguous result', () => {
+  test('findPhaseInternal refuses an ambiguous phase; the resolution record carries the candidates (ADR-7241 rule 2)', () => {
     tmpDir = createTempProject('gsd-pl-collision-');
     const phasesDir = path.join(tmpDir, '.planning', 'phases');
     fs.mkdirSync(path.join(phasesDir, '05-gamma'), { recursive: true });
     fs.mkdirSync(path.join(phasesDir, '05-delta'), { recursive: true });
-    const result = phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '5');
-    assert.ok(result, 'should return a result');
-    assert.strictEqual(result.found, false);
-    assert.ok(result.ambiguous_matches?.length >= 2);
+    assert.strictEqual(phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '5'), null,
+      'an ambiguous phase names no directory');
+    const record = phaseLocator.resolvePhase(stubProjectContext(tmpDir), '5');
+    assert.strictEqual(record.status, 'ambiguous');
+    assert.deepStrictEqual([...record.candidates].sort(), ['05-delta', '05-gamma']);
   });
 
   test('single match still resolves normally (no false positive)', () => {
@@ -1828,21 +1832,24 @@ describe('migrated exemptions behave identically (#3882 rows E1/E2)', () => {
     const initExempt = driftGuard.FUNCTION_SCOPED_EXEMPTIONS.get(path.join('src', 'init.cts'));
     assert.ok(!initExempt || !initExempt.has('cmdInitMilestoneOp'),
       'cmdInitMilestoneOp must no longer carry an exemption — its diskPhaseDirs lookup no longer hand-rolls a readdirSync');
-    // #3348: cmdVerifySchemaDrift's own inline phasesDir readdirSync/matchPhaseDirs
-    // block was lifted into the shared resolvePhaseDirByToken helper (also used by
-    // the new cmdVerifyContextDrift) — same "call site no longer hand-rolls a
-    // readdirSync" shape as the roadmap/init migrations above, so the exemption
-    // moved with the call site rather than living at both names.
-    // #5219 (ADR-5057 §4 arm C): both drift checks and the helper moved into gate modules; the helper
-    // lives in gate-phase-context.cts beside resolvePhaseDir, and the exemption moved with it.
+    // #3348, #5219: the drift gates resolve through resolvePhaseDirByToken in
+    // gate-phase-context.cts. #7254: that helper and the other single-phase
+    // lookups ask the phase locator, so none of them lists a directory.
     const verifyExempt = driftGuard.FUNCTION_SCOPED_EXEMPTIONS.get(path.join('src', 'verify.cts'));
     assert.ok(!verifyExempt || !verifyExempt.has('cmdVerifySchemaDrift'),
       'cmdVerifySchemaDrift must no longer carry an exemption — its phasesDir readdirSync now lives in resolvePhaseDirByToken');
     assert.ok(!verifyExempt || !verifyExempt.has('resolvePhaseDirByToken'),
       'resolvePhaseDirByToken left verify.cts, so its exemption must not stay behind');
-    const schemaGateExempt = driftGuard.FUNCTION_SCOPED_EXEMPTIONS.get(path.join('src', 'gate-phase-context.cts'));
-    assert.ok(schemaGateExempt && schemaGateExempt.has('resolvePhaseDirByToken'),
-      'resolvePhaseDirByToken must carry the function-scoped exemption — it is the new owner of the extracted readdirSync');
+    for (const [file, fn] of [
+      ['gate-phase-context.cts', 'resolvePhaseDirByToken'],
+      ['phase.cts', 'cmdPhasesList'],
+      ['phase.cts', 'locatePlanIndexPhaseDir'],
+      ['state.cts', 'cmdStateValidate'],
+      ['smart-entry.cts', 'detectVerifyFailed'],
+    ]) {
+      const exempt = driftGuard.FUNCTION_SCOPED_EXEMPTIONS.get(path.join('src', file));
+      assert.ok(!exempt || !exempt.has(fn), `${fn} asks the phase locator, so its exemption must be gone`);
+    }
   });
 });
 

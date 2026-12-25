@@ -45,7 +45,7 @@ const os = require('node:os');
 const { createTempDir, cleanup, TEST_ENV_BASE } = require('./helpers.cjs');
 const { runHook: runHookSeam, runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS, STAGED_HOOK_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { STAGED_HOOK_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { assertNoLeftoverStall } = require('./helpers/stall-leftovers.cjs');
 const { ensureBuiltHooks } = require('../scripts/run-tests.cjs');
 const { BLOCKING_GUARD_PROBE_TIMEOUT_MS } = require('../hooks/lib/git-probe.js');
@@ -79,14 +79,14 @@ function baseEnv(extra = {}) {
  * overhead, which the quick/probe classes cannot hold on a starved runner.
  * With `holdStdin` the seam's async path runs and the return is a Promise.
  */
-function runHook(name, { payload, cwd, env, timeoutMs = STAGED_HOOK_SCRIPT_TIMEOUT_MS, holdStdin } = {}) {
+function runHook(name, { args = [], payload, cwd, env, timeoutMs = STAGED_HOOK_SCRIPT_TIMEOUT_MS, holdStdin } = {}) {
   const opts = { env: baseEnv(env), timeoutMs };
   if (cwd !== undefined) opts.cwd = cwd;
   if (holdStdin !== undefined) opts.holdStdin = holdStdin;
   if (payload !== undefined) {
     opts.input = typeof payload === 'string' ? payload : JSON.stringify(payload);
   }
-  return runHookSeam(hookPath(name), [], opts);
+  return runHookSeam(hookPath(name), args, opts);
 }
 
 const MALFORMED_JSON = '{not json';
@@ -156,7 +156,19 @@ after(() => {
 // The table — one row per enforcement hook, derived from reading its source.
 // ---------------------------------------------------------------------------
 
+// The adapter's blocking PreToolUse row, as the installed hooks.json invokes it (#6648).
+const ADAPTER_BLOCKING_ARGS = ['PreToolUse', 'gsd-secret-read-guard.js', '--blocking'];
+
 const TABLE = [
+  {
+    file: 'gsd-antigravity-adapter.js',
+    args: ADAPTER_BLOCKING_ARGS,
+    // No stdin timer of its own: it reads fd 0 to EOF, and only the host's hooks.json timeout bounds
+    // it. Antigravity allows the call when that timeout fires.
+    stdinBoundedByHost: true,
+    declaredOnCrash: null, // never uses hook-exit: always exit 0, verdict is the JSON on stdout
+    allow: () => ({ payload: { toolCall: { name: 'read_file', args: { Path: 'src/a.js' } } } }),
+  },
   {
     file: 'gsd-worktree-path-guard.js',
     stdinTimeoutMs: 3000,
@@ -399,7 +411,7 @@ describe('hooks-crash-policy: C1 normal allow -> exit 0', () => {
   for (const row of TABLE) {
     test(`${row.file}: allow input -> exit 0`, () => {
       const { payload, cwd, env } = row.allow();
-      const r = runHook(row.file, { payload, cwd, env });
+      const r = runHook(row.file, { args: row.args, payload, cwd, env });
       assert.equal(r.outcome, OUTCOME.EXITED, `expected a clean exit; got ${r.outcome} stderr=${r.stderr}`);
       assert.equal(r.exitCode, 0, `stdout=${r.stdout} stderr=${r.stderr}`);
     });
@@ -494,6 +506,28 @@ describe('hooks-crash-policy: C3 crash -> declared ON_CRASH policy', () => {
   }
 });
 
+// The adapter's host only honours a JSON verdict on exit 0, so its deny and crash
+// behaviour do not fit the exit-2 cases above.
+describe('hooks-crash-policy: gsd-antigravity-adapter.js verdicts are JSON on exit 0', () => {
+  const run = (args, payload) => {
+    const r = runHook('gsd-antigravity-adapter.js', { args, payload });
+    assert.equal(r.outcome, OUTCOME.EXITED, `expected a clean exit; got ${r.outcome} stderr=${r.stderr}`);
+    assert.equal(r.exitCode, 0, `stdout=${r.stdout} stderr=${r.stderr}`);
+    return JSON.parse(r.stdout);
+  };
+
+  test('a guard block is a deny', () => {
+    const out = run(ADAPTER_BLOCKING_ARGS, { toolCall: { name: 'run_command', args: { CommandLine: 'cat .env' } } });
+    assert.equal(out.decision, 'deny');
+    assert.match(out.reason, /\.env/);
+  });
+
+  test('malformed stdin fails closed on a --blocking row and open otherwise', () => {
+    assert.equal(run(ADAPTER_BLOCKING_ARGS, MALFORMED_JSON).decision, 'deny');
+    assert.deepEqual(run(['PreToolUse', 'gsd-prompt-guard.js'], MALFORMED_JSON), {});
+  });
+});
+
 // ---------------------------------------------------------------------------
 // C4 — stdin never closes: every row passes `holdStdin` to the seam, which
 // spawns with async `spawn` and never writes or ends the child's stdin, so
@@ -508,7 +542,11 @@ describe('hooks-crash-policy: C3 crash -> declared ON_CRASH policy', () => {
 
 describe('hooks-crash-policy: C4 stdin never closes -> bounded termination, not a hang', () => {
   for (const row of TABLE) {
-    test(`${row.file}: unclosed stdin still terminates`, async () => {
+    test(`${row.file}: unclosed stdin still terminates`, async (t) => {
+      if (row.stdinBoundedByHost) {
+        t.skip(`${row.file} has no stdin timer of its own; the host's hooks.json timeout bounds it`);
+        return;
+      }
       const outerTimeoutMs = (row.stdinTimeoutMs ?? 3000) + 10000;
       // holdStdin -> the seam's async path: stdin unwritten-then-open for the
       // whole run. EXITED with code 0 below is then reachable only through
@@ -729,7 +767,7 @@ describe('hooks-crash-policy: hooks/dist/lib parity (#3911 review finding)', () 
       `const { terminateNow } = require(${JSON.stringify(distCliExitPath)});`,
       `terminateNow('HOOK_DENY', { x: 1 });`,
     ].join('\n');
-    const r = runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode(['-e', script]);
     assert.equal(r.outcome, OUTCOME.EXITED, `expected a clean exit; got ${r.outcome} stderr=${r.stderr}`);
     assert.equal(r.exitCode, 2, `expected HOOK_DENY's registered exit code 2; stdout=${r.stdout} stderr=${r.stderr}`);
   });
@@ -747,7 +785,7 @@ describe('hooks-crash-policy: crash() stderrPayload reaches fd 2 on DENY only (#
       `const { crash } = require(${JSON.stringify(HOOK_EXIT_PATH)});`,
       `crash(${argsSource});`,
     ].join('\n');
-    return runNode(['-e', script], { timeoutMs: PROBE_TIMEOUT_MS });
+    return runNode(['-e', script]);
   }
 
   test('DENY writes the payload to stdout and stderrPayload to stderr', () => {

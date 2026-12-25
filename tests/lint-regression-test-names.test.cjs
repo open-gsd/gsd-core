@@ -12,7 +12,6 @@ const path = require('path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'lint-regression-test-names.cjs');
@@ -29,7 +28,6 @@ function runLint({ files, allowlist, args = [] }) {
   fs.writeFileSync(allowlistPath, JSON.stringify(allowlist));
   const result = runNode([SCRIPT, ...args], {
     cwd: ROOT,
-    timeoutMs: PROBE_TIMEOUT_MS,
     env: {
       ...process.env,
       GSD_LINT_REGRESSION_TESTS_DIR: testsDir,
@@ -96,7 +94,7 @@ describe('lint-regression-test-names', () => {
   });
 
   test('repo baseline passes (real tests/ dir against real allowlist)', () => {
-    const r = runNode([SCRIPT], { cwd: ROOT, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([SCRIPT], { cwd: ROOT });
     assert.strictEqual(r.exitCode, 0, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
   });
 

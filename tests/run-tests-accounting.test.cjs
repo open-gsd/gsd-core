@@ -25,15 +25,14 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const fc = require('fast-check');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
-const { runNode } = require('./helpers/process-seam.cjs');
+const { runNode, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { toLegacyResult } = require('./helpers/git-fixture.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS, INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { analyzeChunkAccounting, formatAccountingFailure, formatAccountingUnavailable } = require('../scripts/run-tests.cjs');
 
 const ROOT = path.join(__dirname, '..');
@@ -312,15 +311,15 @@ nt.test('viaprop', () => {});
     delete env.GSD_RUN_TESTS_LEDGER_FILE;
     if (context) env.NODE_TEST_CONTEXT = context;
     if (ledger) env.GSD_RUN_TESTS_LEDGER_FILE = ledgerPath;
-    const r = spawnSync(process.execPath, ['--require', PRELOAD, file], {
-      env, cwd: dir, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS,
+    const r = runNode(['--require', PRELOAD, file], {
+      env, cwd: dir,
     });
     return { r, file, ledgerPath };
   }
 
   test('inside a test-file child it counts every leaf result the child reports, keyed by the file each carries', (t) => {
     const { r, file, ledgerPath } = runWithPreload(t, { context: 'child-v8', ledger: true });
-    assert.equal(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     const lines = splitLines(fs.readFileSync(ledgerPath, 'utf8')).filter(Boolean).map((l) => JSON.parse(l));
     assert.deepEqual(lines, [{ type: 'registered', file: fs.realpathSync.native(file), count: 9 }]);
   });
@@ -332,8 +331,8 @@ nt.test('viaprop', () => {});
     fs.writeFileSync(file, "'use strict';\nrequire('node:test');\n");
     const ledgerPath = path.join(dir, 'ledger.ndjson');
     const env = { ...process.env, NODE_TEST_CONTEXT: 'child-v8', GSD_RUN_TESTS_LEDGER_FILE: ledgerPath };
-    const r = spawnSync(process.execPath, ['--require', PRELOAD, file], { env, cwd: dir, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
-    assert.equal(r.status, 0, r.stderr);
+    const r = runNode(['--require', PRELOAD, file], { env, cwd: dir });
+    assertSeamExit(assert, r, 0);
     const lines = splitLines(fs.readFileSync(ledgerPath, 'utf8')).filter(Boolean).map((l) => JSON.parse(l));
     assert.deepEqual(lines, [{ type: 'registered', file: fs.realpathSync.native(file), count: 0 }]);
   });
@@ -352,12 +351,11 @@ nt.test('viaprop', () => {});
     const clean = { ...process.env };
     delete clean.NODE_TEST_CONTEXT;
     delete clean.NODE_OPTIONS;
-    const r = spawnSync(
-      process.execPath,
+    const r = runNode(
       ['--require', shim, `--test-reporter=${pathToFileURL(REPORTER).href}`, '--test-reporter-destination=stdout', file],
-      { env: { ...clean, GSD_RUN_TESTS_EVENTS_FILE: eventsPath }, cwd: dir, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS },
+      { env: { ...clean, GSD_RUN_TESTS_EVENTS_FILE: eventsPath }, cwd: dir },
     );
-    assert.equal(r.status, 0, r.stderr);
+    assertSeamExit(assert, r, 0);
     const results = splitLines(fs.readFileSync(eventsPath, 'utf8')).filter(Boolean).map((l) => JSON.parse(l))
       .filter((e) => e.type === 'test:pass' || e.type === 'test:fail');
     assert.ok(results.length >= 9, `the fixture's results are reported (${results.length})`);
@@ -418,15 +416,15 @@ nt.test('viaprop', () => {});
 
   test('inside a test-file child without a ledger path the preload still loads cleanly (the blocking is independent of the ledger)', (t) => {
     const noLedger = runWithPreload(t, { context: 'child-v8', ledger: false });
-    assert.equal(noLedger.r.status, 0, noLedger.r.stderr);
+    assertSeamExit(assert, noLedger.r, 0);
   });
 
   test('it is inert outside a test-file child and without a ledger path', (t) => {
     const noContext = runWithPreload(t, { context: null, ledger: true });
-    assert.equal(noContext.r.status, 0, noContext.r.stderr);
+    assertSeamExit(assert, noContext.r, 0);
     assert.equal(fs.existsSync(noContext.ledgerPath), false, 'no NODE_TEST_CONTEXT: nothing is written');
     const noLedger = runWithPreload(t, { context: 'child-v8', ledger: false });
-    assert.equal(noLedger.r.status, 0, noLedger.r.stderr);
+    assertSeamExit(assert, noLedger.r, 0);
     assert.equal(fs.existsSync(noLedger.ledgerPath), false, 'no ledger path: nothing is written');
   });
 });
@@ -459,16 +457,16 @@ describe('live suite', () => { it('inner one', () => {}); it('inner two', () => 
     const clean = { ...process.env };
     delete clean.NODE_TEST_CONTEXT;
     delete clean.NODE_OPTIONS;
-    const ledgerRun = spawnSync(process.execPath, [...flags, '--require', PRELOAD, file], {
+    const ledgerRun = runNode([...flags, '--require', PRELOAD, file], {
       env: { ...clean, NODE_TEST_CONTEXT: 'child-v8', GSD_RUN_TESTS_LEDGER_FILE: ledgerPath },
-      cwd: dir, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS,
+      cwd: dir,
     });
-    assert.equal(ledgerRun.status, 0, ledgerRun.stderr);
-    const eventsRun = spawnSync(process.execPath, [...flags, `--test-reporter=${pathToFileURL(REPORTER).href}`, '--test-reporter-destination=stdout', file], {
+    assertSeamExit(assert, ledgerRun, 0);
+    const eventsRun = runNode([...flags, `--test-reporter=${pathToFileURL(REPORTER).href}`, '--test-reporter-destination=stdout', file], {
       env: { ...clean, GSD_RUN_TESTS_EVENTS_FILE: eventsPath },
-      cwd: dir, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS,
+      cwd: dir,
     });
-    assert.equal(eventsRun.status, 0, eventsRun.stderr);
+    assertSeamExit(assert, eventsRun, 0);
     return { ledgerPath, eventsPath, file };
   }
 

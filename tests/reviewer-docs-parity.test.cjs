@@ -724,10 +724,9 @@ describe('reviewer docs parity — the shipped repo', () => {
 describe('review-lane flags — emitted shape', () => {
   const { runNode } = require('./helpers/process-seam.cjs');
   const { toLegacyResult } = require('./helpers/git-fixture.cjs');
-  const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
   const TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
   const runFlags = (args = []) => {
-    const r = runNode([TOOLS, 'review-lane', 'flags', ...args], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([TOOLS, 'review-lane', 'flags', ...args]);
     return toLegacyResult(r);
   };
 
@@ -793,7 +792,7 @@ describe('review-lane flags — emitted shape', () => {
   });
 
   test('anUnknownSubcommandErrorsWithoutAStackTrace', () => {
-    const r = runNode([TOOLS, 'review-lane', 'bogus'], { timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runNode([TOOLS, 'review-lane', 'bogus']);
     const combined = `${r.stdout || ''}${r.stderr || ''}`;
     assert.match(combined, /flags/);
     assert.ok(!combined.includes('at Object.'));

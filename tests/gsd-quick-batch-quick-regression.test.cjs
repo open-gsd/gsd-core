@@ -13,20 +13,21 @@
  * `commands/gsd/quick.md` / `gsd-core/workflows/quick.md` are never touched
  * by this phase (design doc row 38/48) — quick-batch adds new call sites
  * onto shared primitives, never edits the ordinary quick command/workflow.
- * Asserted via the same base-ref resolution helper `tests/
- * emitted-attribution.test.cjs` already uses (`resolveBase`/`resolveChangedPaths`,
- * `tests/helpers/emitted-runtime.cjs`) — a three-dot diff against the merge
- * base, never a hand-rolled git call.
+ * Asserted from the same merged base as `tests/emitted-attribution.test.cjs`
+ * (`resolveAttributionBase`, #6951) with `resolveChangedPaths`, both from
+ * `tests/helpers/emitted-runtime.cjs`.
  */
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
   git,
-  resolveBase,
   resolveChangedPaths,
   baseRefCandidates,
+  resolveAttributionBase,
+  REPO_ROOT,
 } = require('./helpers/emitted-runtime.cjs');
+const { makeStalePinRepo } = require('./helpers/stale-pin-repo.cjs');
 const {
   INLINE_RESPONSE_LANGUAGE_DIRECTIVE,
   importsDirectiveReference,
@@ -148,6 +149,68 @@ function isExecutorStateReadingSweepLine(sign, body) {
     || (sign === '+' && body === QUICK_EXECUTOR_WORKSTREAM_6388_LINE);
 }
 
+// #6594: every sequential executor dispatch asks before dispatching onto a protected branch
+// (agents/gsd-executor.md step 0 refuses every commit there), so ordinary quick's Step 6 gains the
+// one-paragraph pointer to the shared check in execute-phase/steps/sequential-root-pin.md. That is a
+// change to the shared sequential-dispatch contract, not #3676 quick-batch phase work. Carved out
+// as exact paragraph lines on quick.md only; any OTHER quick.md line still trips row 48.
+const QUICK_SEQUENTIAL_CHECK_6594_LINES = new Set([
+  '**Sequential-dispatch check (#6594):** when `ISOLATION=none` (including the auto-degrade above),',
+  'read and execute the "Sequential-dispatch check" section of',
+  '`gsd-core/workflows/execute-phase/steps/sequential-root-pin.md` before the `Agent()` call below.',
+  'On `PROTECTED_SEQUENTIAL_DISPATCH`, ask its one question (plain-text list under `TEXT_MODE`) and',
+  'do not dispatch until the check passes.',
+]);
+function isSequentialDispatchCheckSweepLine(sign, body) {
+  return sign === '+' && QUICK_SEQUENTIAL_CHECK_6594_LINES.has(body);
+}
+
+// #6596: ordinary quick keys its isolation record and its executor prompt marker on one run
+// token, `quick-<quick_id>`, so a recorded `none` keeps governing the run's executors past the
+// guard's trust window. That is a change to the shared dispatch-identity contract, and the
+// quick-batch worker note that called the marker's phase token numeric is corrected beside it;
+// neither is #3676 quick-batch phase work. Carved out exactly: the marker line, the three
+// comment lines above the record call, the record call's `--phase` flag and its value, two
+// conditional expansions so zsh passes two words (#6048; counts only when the diff pairs the
+// line with its flag-free twin, the #4772 pairing rule), and the worktree-dispatch
+// note's removed and added lines. Any OTHER line still trips row 48.
+const RUN_KEY_FLAG_6596 = ' ${quick_id:+--phase} ${quick_id:+"quick-${quick_id}"}';
+const RUN_KEY_QUICK_ADDED_6596 = new Set([
+  '[gsd:dispatch phase="quick-${quick_id}"]',
+  '# `--phase "quick-${quick_id}"` keys the record to this quick run (#6596); the executor',
+  '# prompt below opens with the matching `[gsd:dispatch phase="quick-${quick_id}"]` marker,',
+  '# so a recorded `none` still governs the run\'s later executors after the trust window.',
+]);
+const RUN_KEY_DISPATCH_NOTE_REMOVED_6596 = new Set([
+  'marker line: its phase token is numeric (`hooks/lib/dispatch-identity.js`) and a quick item has none, and',
+  'the guard that reads it gates harness-worktree Agent dispatches, not this',
+  'process spawn.',
+]);
+const RUN_KEY_DISPATCH_NOTE_ADDED_6596 = new Set([
+  'marker line: the guard that reads it gates harness-worktree Agent dispatches, not this',
+  'process spawn, so a worker spawn has no use for it. (The marker\'s `phase` value is any string without `"`,',
+  '`]` or a line break; only the prose fallback frame `execute plan … of phase …` takes a numeric token.',
+  '`/gsd:quick` keys its own executor marker `quick-<quick_id>`.)',
+]);
+function isRunKeyedRecordSweepLine(file, sign, body, addedBodies, removedBodies) {
+  if (file === 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md') {
+    return sign === '+'
+      ? RUN_KEY_DISPATCH_NOTE_ADDED_6596.has(body)
+      : RUN_KEY_DISPATCH_NOTE_REMOVED_6596.has(body);
+  }
+  if (file !== 'gsd-core/workflows/quick.md') return false;
+  if (sign === '+' && RUN_KEY_QUICK_ADDED_6596.has(body)) return true;
+  if (sign === '+' && body.includes(RUN_KEY_FLAG_6596)) {
+    return removedBodies.has(body.split(RUN_KEY_FLAG_6596).join(''));
+  }
+  if (sign === '-') {
+    for (const added of addedBodies) {
+      if (added.includes(RUN_KEY_FLAG_6596) && added.split(RUN_KEY_FLAG_6596).join('') === body) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Does this path's diff say anything beyond the shared response-language
  * directive (#2529)?
@@ -168,8 +231,8 @@ function isExecutorStateReadingSweepLine(sign, body) {
  * gate. Any OTHER line — ordinary quick prose, steps, contracts — still trips
  * this row exactly as before.
  */
-function editsBeyondSharedDirective(base, file) {
-  const diff = git(['diff', '--unified=0', `${base}...HEAD`, '--', file]);
+function editsBeyondSharedDirective(base, file, cwd) {
+  const diff = git(['diff', '--unified=0', `${base}...HEAD`, '--', file], { cwd });
   const diffLines = diff.split('\n');
   const bodiesOf = (sign) => diffLines
     .filter((l) => l.startsWith(sign) && !l.startsWith(sign.repeat(3)))
@@ -182,8 +245,10 @@ function editsBeyondSharedDirective(base, file) {
     if (isWorkstreamForwardingSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isRenewHeldSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isScopedPlanningSweepLine(line[0], body, addedBodies)) return false;
+    if (isRunKeyedRecordSweepLine(file, line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isQuickTaskTitleSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
+    if (file === 'gsd-core/workflows/quick.md' && isSequentialDispatchCheckSweepLine(line[0], body)) return false;
     if (body === '' || body === INLINE_RESPONSE_LANGUAGE_DIRECTIVE) return false;
     if (body === CANONICAL_LAUNCHER_PREAMBLE.trim()) return false;
     if (looksLikeLauncherPreambleLine(body)) return false;
@@ -204,72 +269,119 @@ function editsBeyondSharedDirective(base, file) {
   });
 }
 
+/**
+ * Row 48 against `cwd`: `{ skip }` when it does not apply, else `{ violations }`; both
+ * carry the `sha` it measured from and the `changed` paths once a base resolves.
+ */
+function evaluateRow48({ env = process.env, cwd = REPO_ROOT } = {}) {
+  const base = resolveAttributionBase(env, { cwd });
+  if (!base) {
+    return {
+      skip: 'no base ref resolvable — tried ' + baseRefCandidates(env).join(', ') +
+        '. Set GSD_EMITTED_BASE=<ref|sha> to run this regression check elsewhere.',
+    };
+  }
+  const { sha } = base;
+
+  const changed = resolveChangedPaths(sha, { cwd });
+  // #3730 review: row 48 is the #3676 PHASE's invariant — quick-batch adds new
+  // call sites onto shared primitives without editing ordinary quick. Judging
+  // every FUTURE branch by it would freeze quick.md forever (observed: the
+  // #3730 migration note tripped this row on an unrelated branch). Scope the
+  // row to branches that actually touch the quick-batch surface; an unrelated
+  // branch's quick.md edit is none of this guard's business.
+  // tests/ excluded: this guard file's own name matches, which would make
+  // the scope check self-satisfying on every branch that edits it.
+  // #2529 review round 40: a branch can touch the whole quick-batch surface
+  // without being #3676 phase work. The response-language coverage sweep adds
+  // one shared directive line to EVERY workflow, quick-batch.md and its
+  // fragments included, which made this scope check true — and the row then
+  // read that branch's ordinary-quick edit, the same one directive line, as a
+  // phase violation. That is the false positive the #3730 note already scoped
+  // this row away from, arriving by the other door: not a branch that misses
+  // the surface, but one that touches all of it. So a path counts only when
+  // its diff says something other than the coverage contract.
+  const isPhaseWork = (p) => editsBeyondSharedDirective(sha, p, cwd);
+  const touchesQuickBatch = changed.some((p) =>
+    /quick-batch/.test(p) && !p.startsWith('tests/') && isPhaseWork(p));
+  if (!touchesQuickBatch) {
+    return {
+      sha,
+      changed,
+      skip: `branch does no quick-batch phase work (${changed.length} changed paths; any ` +
+        'quick-batch path it touches carries only the shared response-language directive) — ' +
+        'row 48 governs #3676-phase branches only',
+    };
+  }
+  // Same reading on both sides of the row: a directive-only edit is the
+  // coverage contract every workflow carries, not a quick-batch edit.
+  const violations = ['commands/gsd/quick.md', 'gsd-core/workflows/quick.md']
+    .filter((p) => quickWholeFileViolation(changed, isPhaseWork, p));
+  // The step fragments under quick/steps/ are likewise untouched — quick-batch
+  // has its own, separate quick-batch/steps/ tree.
+  //
+  // plan-checker-loop.md is excluded (#3916 round 4): 2f64e6230 (#3676's own landing commit)
+  // CREATED quick-batch/steps/plan-checker-loop.md as a new, independent 119-line file, not a
+  // call-site into quick/'s copy — the "shared primitives" invariant this row protects was
+  // never about this file, which was always meant to carry its own per-flow copy of whatever
+  // revision-loop contract applies (same pattern as ui-phase.md/verify-work.md). A branch
+  // fixing that contract in both independent copies is not the regression row 48 exists to
+  // catch; same false-positive class already scoped away twice above (#3730, #2529 round 40).
+  violations.push(...unexpectedQuickStepChanges(changed, isPhaseWork));
+  return { sha, changed, violations };
+}
+
 describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48)', () => {
   test('commands/gsd/quick.md and gsd-core/workflows/quick.md are not in this branch\'s changed-path set', (t) => {
     // Environmental skip (ADR-2719 §6 idiom) — same as tests/emitted-attribution.test.cjs:
     // a base ref is not universally resolvable (gsd-test's shallow-merged container
     // carries no origin/* remote-tracking refs). t.skip is REPORTED as skipped, unlike
     // a bare `return`, which node:test scores as a silent pass.
-    const resolved = resolveBase();
-    if (!resolved) {
-      t.skip(
-        'no base ref resolvable — tried ' + baseRefCandidates().join(', ') +
-        '. Set GSD_EMITTED_BASE=<ref|sha> to run this regression check elsewhere.',
-      );
+    const result = evaluateRow48();
+    if (result.skip) {
+      t.skip(result.skip);
       return;
     }
+    assert.deepEqual(
+      result.violations, [],
+      `must stay untouched by the #3676 quick-batch phase: ${result.violations.join(', ')}`,
+    );
+  });
 
-    const changed = resolveChangedPaths(resolved.ref);
-    // #3730 review: row 48 is the #3676 PHASE's invariant — quick-batch adds new
-    // call sites onto shared primitives without editing ordinary quick. Judging
-    // every FUTURE branch by it would freeze quick.md forever (observed: the
-    // #3730 migration note tripped this row on an unrelated branch). Scope the
-    // row to branches that actually touch the quick-batch surface; an unrelated
-    // branch's quick.md edit is none of this guard's business.
-    // tests/ excluded: this guard file's own name matches, which would make
-    // the scope check self-satisfying on every branch that edits it.
-    // #2529 review round 40: a branch can touch the whole quick-batch surface
-    // without being #3676 phase work. The response-language coverage sweep adds
-    // one shared directive line to EVERY workflow, quick-batch.md and its
-    // fragments included, which made this scope check true — and the row then
-    // read that branch's ordinary-quick edit, the same one directive line, as a
-    // phase violation. That is the false positive the #3730 note already scoped
-    // this row away from, arriving by the other door: not a branch that misses
-    // the surface, but one that touches all of it. So a path counts only when
-    // its diff says something other than the coverage contract.
-    const isPhaseWork = (p) => editsBeyondSharedDirective(resolved.ref, p);
-    const touchesQuickBatch = changed.some((p) =>
-      /quick-batch/.test(p) && !p.startsWith('tests/') && isPhaseWork(p));
-    if (!touchesQuickBatch) {
-      t.skip(
-        `branch does no quick-batch phase work (${changed.length} changed paths; any ` +
-        'quick-batch path it touches carries only the shared response-language directive) — ' +
-        'row 48 governs #3676-phase branches only',
-      );
-      return;
-    }
-    // Same reading on both sides of the row: a directive-only edit is the
-    // coverage contract every workflow carries, not a quick-batch edit.
-    assert.ok(
-      !quickWholeFileViolation(changed, isPhaseWork, 'commands/gsd/quick.md'),
-      'commands/gsd/quick.md must stay untouched by the #3676 quick-batch phase',
-    );
-    assert.ok(
-      !quickWholeFileViolation(changed, isPhaseWork, 'gsd-core/workflows/quick.md'),
-      'gsd-core/workflows/quick.md must stay untouched by the #3676 quick-batch phase',
-    );
-    // The step fragments under quick/steps/ are likewise untouched — quick-batch
-    // has its own, separate quick-batch/steps/ tree.
-    //
-    // plan-checker-loop.md is excluded (#3916 round 4): 2f64e6230 (#3676's own landing commit)
-    // CREATED quick-batch/steps/plan-checker-loop.md as a new, independent 119-line file, not a
-    // call-site into quick/'s copy — the "shared primitives" invariant this row protects was
-    // never about this file, which was always meant to carry its own per-flow copy of whatever
-    // revision-loop contract applies (same pattern as ui-phase.md/verify-work.md). A branch
-    // fixing that contract in both independent copies is not the regression row 48 exists to
-    // catch; same false-positive class already scoped away twice above (#3730, #2529 round 40).
-    const touchedQuickSteps = unexpectedQuickStepChanges(changed, isPhaseWork);
-    assert.deepEqual(touchedQuickSteps, [], `unexpected changes under gsd-core/workflows/quick/steps/: ${touchedQuickSteps.join(', ')}`);
+  const QUICK = 'gsd-core/workflows/quick.md';
+  const BATCH = 'gsd-core/workflows/quick-batch.md';
+  const seed = { [QUICK]: 'quick v0\n', [BATCH]: 'batch v0\n' };
+  const phasePr = { [BATCH]: 'batch v1\n' };
+
+  test('#6951: a stale pin does not blame the branch for a base-only quick.md edit', (t) => {
+    const { root, b1, env } = makeStalePinRepo(t, { seed, baseOnly: { [QUICK]: 'quick v1\n' }, pr: phasePr });
+    const result = evaluateRow48({ env, cwd: root });
+    assert.deepEqual(result.violations, []);
+    assert.deepEqual(result.changed, [BATCH]);
+    assert.equal(result.sha, b1);
+  });
+
+  test('#6951: a branch that edits quick.md itself is still reported', (t) => {
+    const { root, env } = makeStalePinRepo(t, {
+      seed, baseOnly: { 'other.txt': 'x\n' }, pr: { ...phasePr, [QUICK]: 'quick by the PR\n' },
+    });
+    assert.deepEqual(evaluateRow48({ env, cwd: root }).violations, [QUICK]);
+  });
+
+  test('#6951: a pin equal to HEAD leaves no changed paths', (t) => {
+    const { root } = makeStalePinRepo(t, { seed, baseOnly: { [QUICK]: 'quick v1\n' }, pr: phasePr });
+    const result = evaluateRow48({ env: { GSD_EMITTED_BASE: 'HEAD' }, cwd: root });
+    assert.deepEqual(result.changed, []);
+  });
+
+  test('#6951: row 48 measures from the same sha as the emitted-attribution gate', (t) => {
+    const { root, env } = makeStalePinRepo(t, { seed, baseOnly: { [QUICK]: 'quick v1\n' }, pr: phasePr });
+    assert.equal(evaluateRow48({ env, cwd: root }).sha, resolveAttributionBase(env, { cwd: root }).sha);
+  });
+
+  test('#6951: row 48 skips when no base ref resolves', (t) => {
+    const { root } = makeStalePinRepo(t, { seed, baseOnly: {}, pr: phasePr, branch: 'main' });
+    assert.match(evaluateRow48({ env: {}, cwd: root }).skip, /no base ref resolvable/);
   });
 
   test('the #4904 hold-renewal carve-out accepts only the expansion appended to an otherwise unchanged line', () => {
@@ -318,6 +430,62 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
     assert.equal(isExecutorStateReadingSweepLine('-', '- ${STATE_PATH} (Project state — READ ONLY)'), false);
     assert.equal(isExecutorStateReadingSweepLine('+', '- ${STATE_PATH} (Project state)'), false);
     assert.equal(isExecutorStateReadingSweepLine('-', '- ./CLAUDE.md or ./.claude/CLAUDE.md (Project instructions, if exists)'), false);
+  });
+
+  test('positive control: the #6594 carve-out exempts only the added Step 6 check paragraph lines', () => {
+    for (const body of QUICK_SEQUENTIAL_CHECK_6594_LINES) {
+      assert.equal(isSequentialDispatchCheckSweepLine('+', body), true, body);
+      // Removing a paragraph line is an edit to ordinary quick, not the carve-out.
+      assert.equal(isSequentialDispatchCheckSweepLine('-', body), false, body);
+    }
+    // A reworded paragraph line and unrelated quick prose are not exempted.
+    assert.equal(isSequentialDispatchCheckSweepLine('+', 'do not dispatch until the check is green.'), false);
+    assert.equal(isSequentialDispatchCheckSweepLine('+', 'Spawn the executor with --validate'), false);
+  });
+
+  test('positive control: the #6596 run-key carve-out exempts only its own lines, per file', () => {
+    const QUICK = 'gsd-core/workflows/quick.md';
+    const DISPATCH = 'gsd-core/workflows/quick-batch/steps/worktree-dispatch.md';
+    const twin = 'gsd_run query dispatch-isolation --raw --force-isolation "$ISOLATION" >/dev/null 2>&1 || true';
+    const keyed = 'gsd_run query dispatch-isolation --raw' + RUN_KEY_FLAG_6596 + ' --force-isolation "$ISOLATION" >/dev/null 2>&1 || true';
+    const added = new Set([keyed]);
+    const removed = new Set([twin]);
+    // The paired flag line is the carve-out on both sides of the diff.
+    assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', keyed, added, removed), true, 'the added side of the pair');
+    assert.equal(isRunKeyedRecordSweepLine(QUICK, '-', twin, added, removed), true, 'the removed side of the pair');
+    // The flag on a line with no flag-free twin removed beside it is new content, on either side.
+    assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', keyed, added, new Set()), false);
+    assert.equal(isRunKeyedRecordSweepLine(QUICK, '-', twin, new Set(['unrelated added line']), removed), false);
+    // The flag plus any other change to the line is not the pair.
+    const edited = keyed.replace('--raw', '--json');
+    assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', edited, new Set([edited]), removed), false);
+    // The flag as one joined expansion (the zsh-hostile spelling) is not the carve-out's flag.
+    const joined = keyed.replace(RUN_KEY_FLAG_6596, ' ${quick_id:+--phase "quick-${quick_id}"}');
+    assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', joined, new Set([joined]), removed), false);
+    // The flag line belongs to quick.md only.
+    assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '+', keyed, added, removed), false);
+    assert.equal(isRunKeyedRecordSweepLine('gsd-core/workflows/quick/steps/quick-execution.md', '+', keyed, added, removed), false);
+    // Each exact line of quick.md's set, added side only.
+    for (const body of RUN_KEY_QUICK_ADDED_6596) {
+      assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', body, new Set(), new Set()), true, body);
+      assert.equal(isRunKeyedRecordSweepLine(QUICK, '-', body, new Set(), new Set()), false, `removed: ${body}`);
+      // A quick.md line offered to the worktree-dispatch sets is not exempted there.
+      assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '+', body, new Set(), new Set()), false, `dispatch: ${body}`);
+      // A reworded marker is not exempted.
+      assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', `${body} (reworded)`, new Set(), new Set()), false, `reworded: ${body}`);
+    }
+    // The worktree-dispatch note: removed lines on the removed side, added lines on the added side, nothing crossed.
+    for (const body of RUN_KEY_DISPATCH_NOTE_REMOVED_6596) {
+      assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '-', body, new Set(), new Set()), true, body);
+      assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '+', body, new Set(), new Set()), false, `added: ${body}`);
+      assert.equal(isRunKeyedRecordSweepLine(QUICK, '-', body, new Set(), new Set()), false, `quick.md: ${body}`);
+    }
+    for (const body of RUN_KEY_DISPATCH_NOTE_ADDED_6596) {
+      assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '+', body, new Set(), new Set()), true, body);
+      assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '-', body, new Set(), new Set()), false, `removed: ${body}`);
+      assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', body, new Set(), new Set()), false, `quick.md: ${body}`);
+      assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '+', `${body} (reworded)`, new Set(), new Set()), false, `reworded: ${body}`);
+    }
   });
 
   test('positive control: the #5118 allowance exempts exactly one path; every other quick path in the same branch shape still trips row 48', () => {

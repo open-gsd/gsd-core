@@ -31,7 +31,7 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
@@ -39,7 +39,7 @@ const {
   createTempDir,
   readWorkflowCombined,
 } = require('./helpers.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook, OUTCOME, assertSeamExit } = require('./helpers/process-seam.cjs');
 const { scanFencedBlocks } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 
 const REVIEW_WORKFLOW = path.join(__dirname, '..', 'gsd-core', 'workflows', 'review.md');
@@ -56,8 +56,8 @@ const STDIN_BOUND_MS = 5000;
 // lanes, so its rows skip rather than fail there.
 function detectShells() {
   const shells = [{ name: 'bash', cmd: 'bash' }];
-  const probe = spawnSync('zsh', ['-c', 'exit 0'], { timeout: PROBE_TIMEOUT_MS, windowsHide: true });
-  if (!probe.error && probe.status === 0) {
+  const probe = runHook('-c', ['exit 0'], { interpreter: 'zsh' });
+  if (probe.outcome === OUTCOME.EXITED && probe.exitCode === 0) {
     shells.push({ name: 'zsh', cmd: 'zsh' });
   } else {
     // gsd-core#4109: a skipped zsh lane reads identically to a passing one in
@@ -162,16 +162,13 @@ function stageScript(shell, body, fx) {
   return scriptPath;
 }
 
-/** Run the block with stdin at EOF (`ignore`), bounded by PROBE_TIMEOUT_MS. */
+/** Run the block with stdin at EOF (`ignore`); it exits on its own. */
 function runBlock(shell, body, fx) {
   const scriptPath = stageScript(shell, body, fx);
-  return spawnSync(shell.cmd, [scriptPath], {
+  return runHook(scriptPath, [], {
+    interpreter: shell.cmd,
     cwd: fx.root,
     env: fx.env,
-    encoding: 'utf8',
-    stdin: 'ignore',
-    timeout: PROBE_TIMEOUT_MS,
-    windowsHide: true,
   });
 }
 
@@ -217,7 +214,7 @@ describe('#3300 build_prompt optional-section guards under nullglob', () => {
       const fx = buildFixture({ '01-PLAN.md': 'plan\n' }); // the common case: PLAN only
       t.after(() => cleanup(fx.root));
       const res = runBlock(shell, extractBuildPromptBlock(), fx);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       // #4559: lanes are no longer trimmed, so the per-section files that only fed the trimmer
       // (context, research, plan copies, ...) are not written by this block at all.
       assert.strictEqual(
@@ -242,7 +239,7 @@ describe('#3300 build_prompt optional-section guards under nullglob', () => {
       });
       t.after(() => cleanup(fx.root));
       const res = runBlock(shell, extractBuildPromptBlock(), fx);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       assert.strictEqual(readIfPresent(path.join(fx.runDir, 'gsd-review-context.md')), null);
       assert.strictEqual(readIfPresent(path.join(fx.runDir, 'gsd-review-research.md')), null);
       // The plans manifest is the one thing the block still owns.
@@ -253,7 +250,7 @@ describe('#3300 build_prompt optional-section guards under nullglob', () => {
       const fx = buildFixture({ '01-PLAN.md': 'plan one\n', '02-PLAN.md': 'plan two\n' }, ['01']);
       t.after(() => cleanup(fx.root));
       const res = runBlock(shell, extractBuildPromptBlock(), fx);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       const manifest = readIfPresent(path.join(fx.runDir, '.plans-manifest.md'));
       assert.match(manifest, /^- 01$/m);
       assert.doesNotMatch(manifest, /^- 02$/m);
@@ -298,7 +295,7 @@ describe('#3959 plan path anchors (#4559: plan copies removed with the trimmer)'
       });
       t.after(() => cleanup(fx.root));
       const res = runBlock(shell, extractBuildPromptBlock(), fx);
-      assert.strictEqual(res.status, 0, `block exited ${res.status}: ${res.stderr}`);
+      assertSeamExit(assert, res, 0, 'block failed');
       for (const name of ['gsd-review-plan-01.md', 'gsd-review-plan-02.md', 'gsd-review-plan-00.md']) {
         assert.strictEqual(readIfPresent(path.join(fx.runDir, name)), null, `${name} must not be written`);
       }

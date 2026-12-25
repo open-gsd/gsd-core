@@ -13,7 +13,6 @@ const fc = require('fast-check');
 
 const { extractBashBlockContaining } = require('./helpers/pr-branch-filter.cjs');
 const { runHook } = require('./helpers/process-seam.cjs');
-const { PROBE_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const INGEST = path.join(ROOT, 'gsd-core', 'workflows', 'ingest-docs.md');
@@ -28,7 +27,7 @@ const read = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 /** Run the orchestrator's shipped naming step with `paths` on stdin; returns { path -> output filename }. */
 function outputTable(paths) {
   const block = extractBashBlockContaining(read(INGEST), 'classifier_output_table');
-  const r = runHook('-c', [block], { interpreter: 'bash', input: paths.join('\n') + '\n', timeoutMs: PROBE_TIMEOUT_MS });
+  const r = runHook('-c', [block], { interpreter: 'bash', input: paths.join('\n') + '\n' });
   assert.equal(r.exitCode, 0, r.stderr);
   const rows = r.stdout.split('\n').filter(Boolean).map((l) => l.split('\t'));
   assert.equal(rows.length, paths.length, 'one row per input path');
@@ -51,7 +50,7 @@ describe('#6692 the orchestrator names each classifier output file', () => {
   test('CRLF-terminated stdin lines get the same names as LF-terminated ones', () => {
     const block = extractBashBlockContaining(read(INGEST), 'classifier_output_table');
     const p = '/repo/docs/crlf/spec.md';
-    const r = runHook('-c', [block], { interpreter: 'bash', input: `${p}\r\n`, timeoutMs: PROBE_TIMEOUT_MS });
+    const r = runHook('-c', [block], { interpreter: 'bash', input: `${p}\r\n` });
     assert.equal(r.exitCode, 0, r.stderr);
     assert.equal(r.stdout.trim(), `${p}\t${expectedName('spec', p)}`);
   });
