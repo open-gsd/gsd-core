@@ -649,23 +649,16 @@ function transformRouterBodyToNested(converted: string): string {
 }
 
 /**
- * #2322 SECURITY: a third-party `capability.json`'s `skills[]` entries are only
- * validated for being STRINGS and not one of the 3 reserved prototype-pollution
- * names (capability-validator.cjs validateFeatureBody, ~line 503) — NOT for
- * non-emptiness and NOT for a safe path-segment shape. `isSafeCapabilitySkillStem`
- * is therefore the SOLE defense against an empty-string, `..`-escaping,
- * separator-carrying, absolute, or NUL-carrying stem reaching a filesystem path
- * as a literal component — not a second defense-in-depth layer on top of any
- * validator-enforced non-emptiness (there is none). Once unioned into
- * resolveSurface's `resolved.skills` (#2045), such a stem must never reach
- * fs.readFileSync/writeFileSync as a literal path component, or it can escape
- * the capabilities root on read (or stageDir on write). Reject anything but a
- * single, ordinary path segment.
- *
- * #7472: a name Windows could resolve to some other directory is refused too, on
- * every platform so one capability behaves the same everywhere: a character no
- * Windows directory name holds (`x::$INDEX_ALLOCATION` opens x) and the shape of
- * a short name (`GSD-DE~1`).
+ * #2322 SECURITY: the validator (capability-validator.cjs validateFeatureBody)
+ * only requires `skills[]` entries to be strings other than the 3 reserved
+ * prototype-pollution names, so this is the SOLE defense against an empty,
+ * `..`-escaping, separator-carrying or absolute stem reaching a filesystem path
+ * as a literal component. Once unioned into `resolved.skills` (#2045), such a
+ * stem could escape the capabilities root on read (or stageDir on write).
+ * Reject anything but a single, ordinary path segment. #7472: also refuse, on
+ * every platform so one capability behaves the same everywhere, a name Windows
+ * could resolve to another directory: a character no Windows directory name
+ * holds (`x::$INDEX_ALLOCATION` opens x) or a short-name shape (`GSD-DE~1`).
  */
 function isSafeCapabilitySkillStem(stem: string): boolean {
   if (typeof stem !== 'string' || stem.length === 0) return false;
