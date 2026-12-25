@@ -17,11 +17,13 @@
  * `false` or `null`, 0 otherwise; `-r` prints a string without quotes.
  *
  * Agreement with jq is PINNED, not asserted in general: the 13 documents x 2 filters (plus 5 for
- * `.reason//""` and 5 for `.phase_number // empty`) in tests/gate-consumer-exit-awareness.test.cjs
- * carry expected values measured from real jq. `// empty` yields NO output (not null) for a false or
- * null left side; under -e that exits 4, as in jq. Where a real jq is installed the `.phase_number // empty`
- * rows also run against it. KNOWN DIVERGENCES (each pinned there, or with the stream filters' pins named below; none is
- * reachable from the gate handler's, update-plan-progress's, phase.list-plans' or frontmatter.get's JSON):
+ * Agreement with jq is PINNED, not asserted in general: the 13 documents x 2 filters (plus 5 for
+ * `.reason//""`, 5 for `.phase_number // empty`, and one each for `.status`, `.route`, `.next_action` and
+ * `.next_command`) in tests/gate-consumer-exit-awareness.test.cjs carry expected values measured from real
+ * jq. `// empty` yields NO output (not null) for a false or null left side; under -e that exits 4, as in jq.
+ * Where a real jq is installed the `.phase_number // empty` rows also run against it. KNOWN DIVERGENCES
+ * (each pinned there, or with the stream filters' pins named below; none is reachable from the gate
+ * handler's, update-plan-progress's, phase.list-plans', frontmatter.get's or verification.status's JSON):
  *   - empty stdin to a FILTERS filter: jq exits 4 under -e (0 and no output without it); the stub exits 2
  *     like invalid JSON;
  *   - a `.data` that is a string or an array, or a top-level array: jq errors (exit 5, "Cannot index ...");
@@ -71,6 +73,8 @@ const FILTERS = new Map([
   // #4030: the phase-bind of the discuss, plan, secure, validate and verify-work call sites. `// empty`
   // produces NO output (not null) when the left side is false or null.
   ['.phase_number // empty', (d) => (isFalsy(get(d, 'phase_number')) ? NO_OUTPUT : get(d, 'phase_number'))],
+  // #7233: the verify-phase-goal status-read fence.
+  ...['status', 'route', 'next_action', 'next_command'].map((key) => [`.${key}`, (d) => get(d, key)]),
 ]);
 
 /** A jq runtime error ("Cannot iterate over null"): jq prints it to stderr and exits 5. */
