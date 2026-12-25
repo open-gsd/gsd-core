@@ -24,7 +24,7 @@ import { escapeRegex } from './pattern.cjs';
 import { readTextEvidence, readPlanSetEvidence, evidenceFound, evidenceNone, evidenceFromError } from './gate-evidence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileBounded } = configFileReadMod;
+const { readConfigFileBounded, jsonErrorMessage } = configFileReadMod;
 import type { Evidence } from './gate-evidence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -224,7 +224,8 @@ function parseJsonEvidence(text: string, span: string): Evidence<unknown> {
   try {
     return evidenceFound(JSON.parse(text) as unknown);
   } catch (err) {
-    return evidenceFromError<unknown>(err, span);
+    // #7417: the text is a config file, and the parser's message quotes it.
+    return evidenceFromError<unknown>(new Error(jsonErrorMessage(err, 'file')), span);
   }
 }
 
