@@ -452,6 +452,12 @@ const ALWAYS_REAL_OS = new Map([
     'Asserts that runtime home resolution stays inside the sandbox home while hostile ambient config ' +
       'keys leak into the child; the home resolves through USERPROFILE on Windows.',
   ],
+  // #7307: its git and node spawns moved onto the process seam, which left no spawn token in the file.
+  [
+    'tests/commit-files-pathspec.test.cjs',
+    'Drives real git staging, pathspec and sequencer behavior on real paths (--files values that start ' +
+      'with a dash, assume-unchanged entries, sub-repos), where Windows git and path semantics differ.',
+  ],
 ]);
 
 /**
