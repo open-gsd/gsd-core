@@ -28,7 +28,7 @@ import { resolveGsdHome } from './runtime-homes.cjs';
 import installerMigrations = require('./installer-migrations.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7417: config-file-read exports through `export =`
 import configFileRead = require('./config-file-read.cjs');
-const { jsonErrorMessage, configShapeError, printablePath } = configFileRead;
+const { jsonErrorMessage, configShapeError, printablePath, readFailureReason } = configFileRead;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, resolveEnvWorkstream, withPlanningLock } = planningWorkspace;
@@ -1371,6 +1371,16 @@ function _unsetNestedValue(
  * the happy path. But note that `error()` will still `exit(1)` out of the process.
  */
 /**
+ * #7517: refuse a config.json that could not be read or parsed. A read error's own message repeats the path unescaped,
+ * so it is named by its path, escaped, and its code. `name` prefixes a parse error's text.
+ */
+function failConfigRead(configPath: string, err: unknown, name = ''): void {
+  const unread = readFailureReason(err);
+  const why = unread === null ? `${name}${jsonErrorMessage(err, 'file')}` : `${printablePath(configPath)}: ${unread}`;
+  error(`Failed to read config.json: ${why}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+}
+
+/**
  * Loads `.planning/config.json` as a plain object, or `{}` if the file does
  * not exist. A parse failure calls `error()` (process-exiting) rather than
  * throwing, matching every caller's existing behavior.
@@ -1395,12 +1405,7 @@ function loadConfigJson(ctx: ProjectContext, namedPath?: string): Record<string,
       config = JSON.parse(raw) as Record<string, unknown>;
     }
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    // A read error's own message repeats the path unescaped, so it is named by its path, escaped, and its code.
-    const why = code
-      ? `${printablePath(configPath)}: the file could not be read (${code})`
-      : `${name}${jsonErrorMessage(err, 'file')}`;
-    error(`Failed to read config.json: ${why}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+    failConfigRead(configPath, err, name);
   }
   // #7517: after the try, so the refusal is not caught and reported twice.
   const shapeError = configShapeError(config);
@@ -2147,7 +2152,7 @@ function cmdConfigGetAll(ctx: ProjectContext, _raw: boolean, workstreamContext: 
     config = JSON.parse(rawConfig!);
   } catch (err) {
     if (err instanceof ExitError) throw err;
-    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
+    failConfigRead(configPath, err);
   }
   // A bare string or array has no key names to mask by, so it is never printed.
   const shapeError = configShapeError(config);

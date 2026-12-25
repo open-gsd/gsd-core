@@ -87,17 +87,18 @@ function checkW003(snapshot: PlanningSnapshot): Diagnostic[] {
 //
 // `exists: true, value: null` is exactly `buildConfigField`'s "present but
 // unusable" contract (planning-snapshot.cts) — the same
-// discriminator that separates this from W003's "absent" case. `shapeError`
-// is set when the file parsed but holds no JSON object (#7517).
+// discriminator that separates this from W003's "absent" case. `unusable`
+// says why when it is not a syntax error: unreadable, not UTF-8, or no JSON
+// object (#7517).
 
 function checkE005(snapshot: PlanningSnapshot): Diagnostic[] {
   if (!snapshot.config.exists || snapshot.config.value !== null) return [];
-  const { shapeError } = snapshot.config;
+  const { unusable } = snapshot.config;
   return [
     {
       code: 'E005',
       severity: SEVERITY.ERROR,
-      message: `config.json: ${shapeError ?? 'JSON parse error'}`,
+      message: `config.json: ${unusable ?? 'JSON parse error'}`,
       remedy: { action: REMEDY_ACTION.RESET_CONFIG, risk: REMEDY_RISK.DESTRUCTIVE, args: {} },
     },
   ];

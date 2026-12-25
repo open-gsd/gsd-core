@@ -105,6 +105,15 @@ function jsonErrorMessage(err: unknown, subject: 'file' | 'argument'): string {
   return err instanceof SyntaxError ? `the ${subject} is not valid JSON` : (err as Error).message;
 }
 
+/**
+ * #7517: what to print for a read that failed with an error code, or null when `err` has none (a syntax error). The
+ * error's own message repeats the path unescaped, so only the code is used.
+ */
+function readFailureReason(err: unknown): string | null {
+  const code = (err as NodeJS.ErrnoException).code;
+  return code ? `the file could not be read (${code})` : null;
+}
+
 const NOT_A_JSON_OBJECT = 'does not hold a JSON object';
 
 /**
@@ -120,6 +129,7 @@ function configShapeError(value: unknown): string | null {
 export = {
   CONFIG_MAX_BYTES,
   configShapeError,
+  readFailureReason,
   NOT_A_JSON_OBJECT,
   NOT_UTF8,
   readConfigFileBounded,

@@ -39,14 +39,14 @@ import scanPhasePlans = require('./plan-scan.cjs');
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileBounded, configShapeError } = configFileReadMod;
+const { readConfigFileForWrite, configShapeError, readFailureReason, NOT_UTF8 } = configFileReadMod;
 
-/** `shapeError` is set when the file parses but holds no JSON object; `value` is then null. */
+/** `unusable` says why a present file has no `value`; it is unset for a syntax error. */
 interface ConfigField {
   value: Record<string, unknown> | null;
   scope: Scope;
   exists: boolean;
-  shapeError?: string;
+  unusable?: string;
 }
 // #612: `resolvePhaseIdConvention` is the federated (workstream -> root)
 // `phase_id_convention` reader, from the same §7 owner module `planningPaths`
@@ -537,18 +537,19 @@ function buildStateFields(statePath: string): StateFields {
 function buildConfigField(ctx: ProjectContext): ConfigField {
   const configPath = planningWorkspace.rootConfigPath(ctx);
   try {
-    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one throws and is
-    // reported as present-but-unreadable below.
-    const raw = readConfigFileBounded(configPath);
+    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one, or bytes that are not UTF-8 (#7517),
+    // throw and are reported as present-but-unreadable below.
+    const raw = readConfigFileForWrite(configPath);
     if (raw === null) return { value: null, scope: SCOPE.UNREADABLE, exists: false };
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     // #7517: valid JSON that is not an object has no settings to read; E005 says so.
     const shapeError = configShapeError(parsed);
-    if (shapeError !== null) return { value: null, scope: SCOPE.UNREADABLE, exists: true, shapeError };
+    if (shapeError !== null) return { value: null, scope: SCOPE.UNREADABLE, exists: true, unusable: shapeError };
     return { value: parsed, scope: SCOPE.COMPLETE, exists: true };
-  } catch {
+  } catch (err) {
     warnUnusableInput({ reason: UNUSABLE_REASON.CONFIG_UNREADABLE, source: configPath });
-    return { value: null, scope: SCOPE.UNREADABLE, exists: true };
+    const unusable = (err as Error).message === NOT_UTF8 ? NOT_UTF8 : readFailureReason(err) ?? undefined;
+    return { value: null, scope: SCOPE.UNREADABLE, exists: true, unusable };
   }
 }
 

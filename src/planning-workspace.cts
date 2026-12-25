@@ -18,7 +18,7 @@ import path from 'node:path';
 import { platformEnsureDir, retryRenameSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileBounded } = configFileReadMod;
+const { readConfigFileBounded, printablePath } = configFileReadMod;
 import { sanitizeLabel } from './security.cjs';
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
@@ -512,12 +512,15 @@ function planningPaths(ctx: ProjectContext, ws?: string | null): PlanningPaths {
  *   Optional clock seam for testing. Defaults to realClock (Date.now + Atomics.wait).
  *   Pass a fake clock from tests/helpers/clock.cjs to drive timeout/stale logic
  *   without real wall-clock waits.
+ * @param lockDir - the folder whose `.lock` is taken; the active planning directory when omitted
  */
-function withPlanningLock<T>(ctx: ProjectContext, fn: () => T, clock?: Clock): T {
+function withPlanningLock<T>(ctx: ProjectContext, fn: () => T, clock?: Clock, lockDir?: string): T {
   requireProjectContext(ctx, 'withPlanningLock');
   const cwd = ctx.projectRoot;
   if (clock === undefined) clock = realClock;
-  const lockPath = path.join(planningDir(ctx), '.lock');
+  // #7517: a caller writing a file outside the active planning directory names that file's folder.
+  const dir = lockDir ?? planningDir(ctx);
+  const lockPath = path.join(dir, '.lock');
   const lockTimeout = 10000; // 10 seconds
   // Deadman ceiling (audit M1 / R4-FIX) — set ABOVE lockTimeout so a holder that reads
   // as alive but is actually a pid-reuse alias (the .lock body has no startTime, so
@@ -535,7 +538,7 @@ function withPlanningLock<T>(ctx: ProjectContext, fn: () => T, clock?: Clock): T
   // contention pointing at a nonexistent holder (epic #1879 / F16, #1884).
   // `mkdirSync(recursive:true)` does not throw on an existing dir, so the normal
   // path (dir already present) is unaffected; only real creation failures propagate.
-  platformEnsureDir(planningDir(ctx));
+  platformEnsureDir(dir);
 
   function acquireLock(): void {
     // Atomic create — fails if file exists
@@ -651,7 +654,7 @@ function withPlanningLock<T>(ctx: ProjectContext, fn: () => T, clock?: Clock): T
   // writers, and its re-acquire sat OUTSIDE any try so a concurrent re-create raced
   // a raw EEXIST out of the helper (audit M2). Surface a clear timeout error instead.
   const timeoutErr = new Error(
-    'withPlanningLock: ' + lockPath + ' held by a live process for ' +
+    'withPlanningLock: ' + printablePath(lockPath) + ' held by a live process for ' +
     (clock.now() - start) + 'ms (exceeded ' + lockTimeout + 'ms budget)'
   );
   (timeoutErr as unknown as Record<string, unknown>).lockTimeout = true;
