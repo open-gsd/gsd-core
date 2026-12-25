@@ -21165,6 +21165,42 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     assert.ok(!fs.existsSync(phaseDir));
   });
 
+  // Everything the removal later writes, renames or deletes is asked about before the first delete.
+  // The denial is injected: mode bits bind neither root nor Windows.
+  for (const [label, method, rel, verb] of [
+    ['a nested folder cannot be changed', 'accessSync', `${BETA}/research/deep`, 'changed'],
+    ['the phase folder cannot be changed', 'accessSync', BETA, 'changed'],
+    ['plans/ cannot be changed', 'accessSync', `${BETA}/plans`, 'changed'],
+    ['.planning/phases cannot be changed', 'accessSync', PHASES, 'changed'],
+    ['.planning cannot be changed', 'accessSync', '.planning', 'changed'],
+    ['a later phase folder cannot be changed', 'accessSync', `${PHASES}/03-gamma`, 'changed'],
+    ['a later phase folder cannot be listed', 'readdirSync', `${PHASES}/03-gamma`, 'listed'],
+    ['ROADMAP.md cannot be read', 'accessSync', '.planning/ROADMAP.md', 'read'],
+    ['STATE.md cannot be read', 'accessSync', '.planning/STATE.md', 'read'],
+  ]) {
+    test(`refuses with and without --force when ${label}`, () => {
+      write('research/deep/notes.md');
+      write('plans/notes.md');
+      const later = path.join(tmpDir, '.planning', 'phases', '03-gamma');
+      fs.mkdirSync(later);
+      fs.writeFileSync(path.join(later, '03-01-PLAN.md'), '# Plan\n');
+      const preload = writeMethodFailurePreload(tmpDir, method, path.join(...rel.split('/')), 'EACCES');
+      const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload });
+      const said = verb === 'listed' ? 'could not be listed' : `cannot be ${verb}`;
+      assert.ok(error.includes(`"${rel}" ${said} (EACCES)`), error);
+      assert.ok(error.includes('Restore access to it, then retry.'), error);
+    });
+  }
+
+  test('an empty folder that cannot be changed does not stop the removal', () => {
+    fs.mkdirSync(path.join(phaseDir, 'empty'));
+    const empty = path.join('.planning', 'phases', '02-beta', 'empty');
+    const preload = writeMethodFailurePreload(tmpDir, 'accessSync', empty, 'EACCES');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.ok(!fs.existsSync(phaseDir));
+  });
+
   test('refuses with and without --force when .planning/phases is a file', () => {
     const phases = path.join(tmpDir, '.planning', 'phases');
     cleanup(phases);
