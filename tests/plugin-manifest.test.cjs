@@ -13,7 +13,7 @@
  * without requiring ajv in devDependencies.
  */
 
-const { test, describe, beforeEach, afterEach } = require('node:test');
+const { test, describe, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -26,7 +26,7 @@ const pkg = require(path.join(ROOT, 'package.json'));
 const { MANAGED_HOOKS } = require(path.join(ROOT, 'hooks', 'managed-hooks-registry.cjs'));
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
-const { loaderSpawnEnv, loaderSpawnArgs } = require('./helpers/claude-loader-env.cjs');
+const { loaderSpawnEnv, loaderSpawnArgs, NO_HOOKS_ARGS } = require('./helpers/claude-loader-env.cjs');
 const { runHook, assertSeamExit, OUTCOME } = require('./helpers/process-seam.cjs');
 const { BLOCKING_GUARD_TIMEOUT_S, BLOCKING_GUARD_NAMES } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'runtime-hooks-surface.cjs'));
 
@@ -1336,20 +1336,29 @@ describe('H: skills surface projection (#1596)', () => {
   // every registered slash command (`<plugin>:<name>`), emitted before any model call, so it is
   // read here without authentication or a network round trip (#6091: the spawn's environment carries no
   // credential variable and its hooks are disabled, so that is true of the whole run, not only of `init`).
-  test('#5504: the Claude Code loader registers each workflow exactly once (opportunistic — skip when claude is not on PATH)', (t) => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5504-home-'));
-    t.after(() => cleanup(home));
+  // The loader starts once for the tests that read its `system init` event.
+  let loader;
+  let loaderHome;
+  after(() => { if (loaderHome !== undefined) cleanup(loaderHome); });
+  function startLoader() {
+    loaderHome = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-5504-home-'));
     // #6091: no credential or provider variable, offline npm, and hooks disabled, so this run neither authenticates
     // (no model call on the developer's account) nor lets the SessionStart update worker reach the registry.
-    const env = loaderSpawnEnv(process.env, isolatedEnv({ home, claudeConfigDir: path.join(home, '.claude'), override: { GSD_HOME: home } }));
+    const env = loaderSpawnEnv(process.env, isolatedEnv({ home: loaderHome, claudeConfigDir: path.join(loaderHome, '.claude'), override: { GSD_HOME: loaderHome } }));
     const probe = runHook('--version', [], { interpreter: 'claude', env });
-    if (probe.outcome !== OUTCOME.EXITED || probe.exitCode !== 0) { t.skip(`claude CLI not on PATH (${probe.summary})`); return; }
+    if (probe.outcome !== OUTCOME.EXITED || probe.exitCode !== 0) return { missing: `claude CLI not on PATH (${probe.summary})` };
     const res = spawnSync('claude', loaderSpawnArgs(ROOT), { encoding: 'utf-8', timeout: CLAUDE_PLUGIN_DETAILS_TIMEOUT_MS, env, cwd: ROOT, input: '' });
     const init = (res.stdout || '').split('\n').map((line) => {
       try { return JSON.parse(line); } catch { return null; }
     }).find((event) => event && event.type === 'system' && event.subtype === 'init');
+    return { env, init, status: res.status };
+  }
+
+  test('#5504: the Claude Code loader registers each workflow exactly once (opportunistic — skip when claude is not on PATH)', (t) => {
+    const { missing, init, status } = (loader ??= startLoader());
+    if (missing !== undefined) { t.skip(missing); return; }
     if (!init || !Array.isArray(init.slash_commands)) {
-      t.skip(`this claude CLI did not emit a system init event with slash_commands (exit ${res.status})`);
+      t.skip(`this claude CLI did not emit a system init event with slash_commands (exit ${status})`);
       return;
     }
     const mine = init.slash_commands.filter((name) => name.startsWith('gsd-core:'));
@@ -1360,16 +1369,20 @@ describe('H: skills surface projection (#1596)', () => {
     const bare = mine.filter((name) => !name.startsWith('gsd-core:gsd-'));
     assert.deepEqual(bare, [], `every workflow must appear only under its gsd-<stem> skill name: ${bare.slice(0, 5).join(', ')}`);
     assert.equal(mine.length, commandFiles.length, `each of the ${commandFiles.length} workflows must register once, got ${mine.length} entries`);
+  });
 
-    // #6052: agents. `init.agents` is already unique by name (36 with and without the twins),
-    // so only the component list of `plugin details` can show a twin loaded twice.
-    const agentCount = fs.readdirSync(path.resolve(ROOT, 'agents')).filter((f) => f.endsWith('.md') && !f.endsWith('.compact.md')).length;
-    const agents = (init.agents ?? []).filter((name) => name.startsWith('gsd-core:'));
-    assert.equal(agents.length, agentCount);
-    assert.equal(new Set(agents).size, agentCount);
-    const details = spawnSync('claude', ['--plugin-dir', ROOT, 'plugin', 'details', 'gsd-core'], { encoding: 'utf-8', timeout: CLAUDE_PLUGIN_DETAILS_TIMEOUT_MS, env, cwd: ROOT, input: '' });
+  // `init.agents` is already unique by name (36 with and without the twins), so only the
+  // component list of `plugin details` can show a twin loaded twice.
+  test('#6052: the Claude Code loader loads each agent once (opportunistic — skip when claude is not on PATH)', (t) => {
+    const { missing, env, init } = (loader ??= startLoader());
+    if (missing !== undefined || !Array.isArray(init?.agents)) { t.skip(missing ?? 'no init.agents from this claude CLI'); return; }
+    const details = spawnSync('claude', [...NO_HOOKS_ARGS, '--plugin-dir', ROOT, 'plugin', 'details', 'gsd-core'], { encoding: 'utf-8', timeout: CLAUDE_PLUGIN_DETAILS_TIMEOUT_MS, env, cwd: ROOT, input: '' });
     const line = (details.stdout || '').split('\n').find((l) => l.trim().startsWith('Agents ('));
     if (line === undefined) { t.skip(`this claude CLI did not list agents in plugin details (exit ${details.status})`); return; }
+    const agentCount = fs.readdirSync(path.resolve(ROOT, 'agents')).filter((f) => f.endsWith('.md') && !f.endsWith('.compact.md')).length;
+    const agents = init.agents.filter((name) => name.startsWith('gsd-core:'));
+    assert.equal(agents.length, agentCount);
+    assert.equal(new Set(agents).size, agentCount);
     const listed = line.slice(line.indexOf(')') + 1).split(',').map((name) => name.trim()).filter(Boolean);
     assert.equal(listed.length, agentCount, `each agent must load once: ${line.trim()}`);
     assert.equal(new Set(listed).size, agentCount);

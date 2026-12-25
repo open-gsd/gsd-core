@@ -242,9 +242,14 @@ describe('one component, one registration', () => {
     assert.deepEqual(kinds(pluginProblems(plugin)), ['invalid_component']);
   });
 
-  test('a default directory or a skill that resolves outside the package is invalid', (t) => {
+  test('a default directory, a skill or a file that resolves outside the package is invalid', (t) => {
     const outside = writeTree(withTmp(t), { 'gsd-out/SKILL.md': '---\nname: gsd-out\n---\n', 'a.md': 'x\n' });
-    for (const [link, target] of [['agents', outside], ['commands', outside], ['skills/gsd-out', path.join(outside, 'gsd-out')]]) {
+    const links = [['agents', outside], ['commands', outside], ['skills/gsd-out', path.join(outside, 'gsd-out')]];
+    // A file link needs a privilege on Windows, and has no junction form.
+    if (process.platform !== 'win32') {
+      links.push(['agents/sub/a.md', path.join(outside, 'a.md')], ['commands/sub/a.md', path.join(outside, 'a.md')]);
+    }
+    for (const [link, target] of links) {
       const plugin = tmpPlugin(t, {});
       const at = path.join(path.dirname(path.dirname(plugin)), link);
       fs.mkdirSync(path.dirname(at), { recursive: true });
@@ -403,21 +408,50 @@ describe('preconditions', () => {
     assert.ok(libraryProblem(root).includes('older'));
   });
 
-  test('a planned source that git does not track is named, with the advice to add it', () => {
+  test('a planned source that git does not track is named; `git add` is advised only where it works', (t) => {
     const { sourceProblem } = generator();
-    for (const rel of ['gsd-core/.DS_Store', 'gsd-core/bin/lib/leftover.cjs', 'hooks/dist/leftover.js']) {
-      const problem = sourceProblem([rel], ROOT, new Set());
-      assert.ok(problem.includes(rel), rel);
-      assert.ok(problem.includes('git add'), rel);
+    const root = writeTree(withTmp(t), {
+      'gsd-core/new.md': '', 'src/new.cts': '', 'gsd-core/bin/lib/new.cjs': '', 'gsd-core/bin/lib/leftover.cjs': '', 'hooks/dist/leftover.js': '',
+    });
+    for (const [rel, advice] of [
+      ['gsd-core/new.md', 'git add gsd-core/new.md'],
+      ['gsd-core/bin/lib/new.cjs', 'git add src/new.cts'],
+      ['gsd-core/bin/lib/leftover.cjs', 'Remove it.'],
+      ['hooks/dist/leftover.js', 'Remove it.'],
+    ]) {
+      const problem = sourceProblem([rel], root, new Set());
+      assert.ok(problem.startsWith(`${rel} `), problem);
+      assert.ok(problem.includes(advice), problem);
     }
-    assert.ok(sourceProblem(['gsd-core/new.md'], ROOT, new Set()).includes('git add gsd-core/new.md'));
   });
 
-  test('a tracked source, or one the build makes from a tracked file, is listed', () => {
+  test('a tracked source, or one the build makes from a tracked file, is listed', (t) => {
     const { HOOKS_TO_COPY } = require('../scripts/build-hooks.js');
-    const tracked = new Set(['gsd-core/VERSION', 'src/a.cts', `hooks/${HOOKS_TO_COPY[0]}`, 'hooks/lib/b.js']);
+    const tracked = ['gsd-core/VERSION', 'src/a.cts', `hooks/${HOOKS_TO_COPY[0]}`, 'hooks/lib/b.js'];
+    const root = writeTree(withTmp(t), Object.fromEntries(tracked.map((rel) => [rel, ''])));
     const sources = ['gsd-core/VERSION', 'gsd-core/bin/lib/a.cjs', `hooks/dist/${HOOKS_TO_COPY[0]}`, 'hooks/dist/lib/b.js'];
-    assert.equal(generator().sourceProblem(sources, ROOT, tracked), null);
+    assert.equal(generator().sourceProblem(sources, root, new Set(tracked)), null);
+  });
+
+  test('build output whose tracked source was deleted, and not staged, is refused', (t) => {
+    const root = writeTree(withTmp(t), { 'gsd-core/bin/lib/gone.cjs': '', 'hooks/dist/lib/gone.js': '' });
+    const tracked = new Set(['src/gone.cts', 'hooks/lib/gone.js']);
+    for (const rel of ['gsd-core/bin/lib/gone.cjs', 'hooks/dist/lib/gone.js']) {
+      assert.ok(generator().sourceProblem([rel], root, tracked)?.includes('Remove it.'), rel);
+    }
+  });
+
+  test('a staged file is not a file of the checkout, with TMPDIR inside it or around it', () => {
+    const { classifySource } = generator();
+    const root = path.resolve('/r/checkout');
+    const at = (tmp, file, stagedDirs = []) => classifySource(path.resolve(file), stagedDirs, root, path.resolve(tmp));
+    const staged = { label: '<staged>/a.md', inCheckout: false };
+    const own = { label: 'agents/a.md', inCheckout: true };
+    assert.deepEqual(at('/r/checkout/tmp', '/r/checkout/tmp/x1/a.md'), staged);
+    assert.deepEqual(at('/r/checkout/tmp', '/r/checkout/tmp/x1/a.md', [path.resolve('/r/checkout/tmp/x1')]), staged);
+    assert.deepEqual(at('/r/checkout/tmp', '/r/checkout/agents/a.md'), own);
+    assert.deepEqual(at('/r', '/r/checkout/agents/a.md'), own);
+    assert.deepEqual(at('/r', '/r/x1/a.md'), staged);
   });
 
   test('a planned file that git does not track fails the run with exit 2', (t) => {

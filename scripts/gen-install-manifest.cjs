@@ -64,13 +64,17 @@ function filesBelow(dir) {
 }
 
 function trackedFiles(root) {
-  const out = execFileSync('git', ['ls-files', '-z'], {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: 1 << 28,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  return new Set(out.split('\0').filter(Boolean));
+  try {
+    const out = execFileSync('git', ['ls-files', '-z'], {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: 1 << 28,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return new Set(out.split('\0').filter(Boolean));
+  } catch (err) {
+    return refuse(`git ls-files failed:\n${err.stderr || err.message}`);
+  }
 }
 
 /** Why the compiled library under `root` cannot be planned from, or null. */
@@ -101,14 +105,18 @@ function builtFrom(rel) {
  *
  * @param {Iterable<string>} sources  repo-relative paths the plan copies from
  * @param {string} [root]
- * @param {Set<string>} [tracked]  repo-relative paths git tracks
+ * @param {Set<string>} [tracked]  repo-relative paths in the git index
  */
 function sourceProblem(sources, root = ROOT, tracked = trackedFiles(root)) {
+  const onDisk = (rel) => rel !== undefined && fs.existsSync(path.join(root, rel));
   for (const rel of [...sources].sort()) {
     const origin = builtFrom(rel);
-    if (tracked.has(rel) || tracked.has(origin)) continue;
-    return `${rel} would be installed, but git does not track it and the build does not make it from a tracked file. `
-      + `If it is new, run \`git add ${origin ?? rel}\`; otherwise remove it.`;
+    // The index still lists a file deleted but not staged, whose old build output stays behind.
+    if ([rel, origin].some((file) => tracked.has(file) && onDisk(file))) continue;
+    // A stray in hooks/dist is ignored by git; only the file it is built from can be added.
+    const addable = origin ?? (rel.startsWith('hooks/dist/') ? undefined : rel);
+    const advice = onDisk(addable) ? `If it is new, run \`git add ${addable}\`; otherwise remove it.` : 'Remove it.';
+    return `${rel} would be installed, but git does not track it and the build does not make it from a tracked file. ${advice}`;
   }
   return null;
 }
@@ -215,14 +223,21 @@ function cellContext(runtime, scope) {
 
 const isBelow = (file, dir) => file.startsWith(dir + path.sep); // allow-handrolled-containment: picks how to print a source, not a safety decision
 
-/** A source as printed and compared: never a machine temp path, the same in every cell. */
-function sourceLabel(file, stagedDirs) {
-  if (isBelow(file, ROOT)) return posix(path.relative(ROOT, file));
-  const staged = stagedDirs.find((dir) => isBelow(file, dir));
-  if (staged !== undefined) return `<staged>/${posix(path.relative(staged, file))}`;
+/**
+ * How a planned source is printed and compared (never a machine temp path, the same in every
+ * cell), and whether it is a file of the checkout.
+ */
+function classifySource(file, stagedDirs, root = ROOT, tmp = os.tmpdir()) {
+  const staged = (rel) => ({ label: `<staged>/${posix(rel)}`, inCheckout: false });
+  const dir = stagedDirs.find((candidate) => isBelow(file, candidate));
+  if (dir !== undefined) return staged(path.relative(dir, file));
   // The installer's shared staging directories are not all in cleanupDirs; drop their random name.
-  if (isBelow(file, os.tmpdir())) return `<staged>/${path.relative(os.tmpdir(), file).split(path.sep).slice(1).join('/')}`;
-  return `<staged>/${path.basename(file)}`;
+  // TMPDIR may lie inside the checkout, or the checkout inside TMPDIR: the inner one owns the file.
+  if (isBelow(file, tmp) && !(isBelow(file, root) && isBelow(root, tmp))) {
+    return staged(path.relative(tmp, file).split(path.sep).slice(1).join('/'));
+  }
+  if (isBelow(file, root)) return { label: posix(path.relative(root, file)), inCheckout: true };
+  return staged(path.basename(file));
 }
 
 let memo = null;
@@ -266,8 +281,8 @@ function planCells() {
               if (file.condition !== undefined) entry.condition = file.condition;
               if (file.executable) entry.executable = true;
               if (file.source !== undefined) {
-                entry.source = sourceLabel(file.source, cleanupDirs);
-                const inCheckout = isBelow(file.source, ROOT);
+                const { label, inCheckout } = classifySource(file.source, cleanupDirs);
+                entry.source = label;
                 if (inCheckout) checkoutSources.add(entry.source);
                 let read = sources.get(file.source);
                 if (read === undefined) {
@@ -461,7 +476,7 @@ function pluginComponents(manifestPath) {
   const scan = {
     commands: (target, isDir) => {
       for (const file of isDir ? filesBelow(target) : [target]) {
-        if (file.endsWith('.md')) add('commands', markdownName(isDir ? target : path.dirname(file), file), file);
+        if (file.endsWith('.md') && !escapes(file)) add('commands', markdownName(isDir ? target : path.dirname(file), file), file);
       }
     },
     skills: (target, isDir) => {
@@ -474,7 +489,7 @@ function pluginComponents(manifestPath) {
       if (isDir && !isDefault) return invalid(`agents "${posix(path.relative(root, target))}"`, 'is a directory; Claude Code takes agent files only');
       if (!isDir && !target.endsWith('.md')) return invalid(`agents "${posix(path.relative(root, target))}"`, 'is not a .md file');
       for (const file of isDir ? filesBelow(target) : [target]) {
-        if (file.endsWith('.md')) add('agents', markdownName(isDir ? target : path.dirname(file), file, readName(file)), file);
+        if (file.endsWith('.md') && !escapes(file)) add('agents', markdownName(isDir ? target : path.dirname(file), file, readName(file)), file);
       }
     },
   };
@@ -734,6 +749,7 @@ module.exports = {
   writeManifest,
   libraryProblem,
   sourceProblem,
+  classifySource,
   toManifest,
   serialize,
   expandCell,
