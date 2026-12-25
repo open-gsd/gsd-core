@@ -121,6 +121,8 @@ function routeAuditOpen({ args, cwd, raw, error, _audit, _core, ctx }: RouteAudi
   // A flag is not a subcommand, so the Hub sees the words only and each verb reads its own flags from the
   // whole argv. `run` then branches on --json for the two output shapes (JSON object vs formatted report).
   const words = positionalWords(args, specFor('audit-open.acknowledge'), 1);
+  // An undeclared flag is named before an unknown subcommand: its value may be the word the Hub would see.
+  if (words[0] !== 'acknowledge') readVerbArgs(args, 'audit-open', error, 1);
 
   routeHubCommandFamily({
     family: 'audit-open',

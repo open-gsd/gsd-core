@@ -43,6 +43,7 @@ interface PhaseHandlers {
   cmdPhaseNextDecimal: (ctx: unknown, arg: string | undefined, raw: boolean) => void;
   cmdPhaseAdd: (ctx: unknown, desc: string, raw: boolean, customId: string | null) => void;
   cmdPhaseAddBatch: (ctx: unknown, descriptions: string[], raw: boolean) => void;
+  refusePhaseAddBatchId: (ctx: unknown) => void;
   cmdPhaseInsert: (
     ctx: unknown,
     pos: string | undefined,
@@ -153,6 +154,8 @@ function routePhaseCommand({ phase, args, cwd, raw, error, ctx }: RoutePhaseComm
         return { ok: true as const, data: null };
       },
       'add-batch': (_ctx: Record<string, unknown>) => {
+        // eslint-disable-next-line local/named-args-spec-from-registry -- #5186: the single add's --id is answered by the naming policy, not as an unknown flag
+        if (args.includes('--id')) phase.refusePhaseAddBatchId(ctx);
         const parsed = read('phase.add-batch');
         if (!parsed.ok) return parsed.refused;
         const json = parsed.flags['descriptions'] as string | null;

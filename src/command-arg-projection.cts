@@ -805,10 +805,10 @@ export function phaseFlagArg(args: string[], spec: NamedArgSpec, flag: string): 
 function onePhase(args: string[], spec: NamedArgSpec, flag: string, words: string[], compare: ArgComparison): PhaseArgResult {
   const occurrences = indexOccurrences(args, new Set(spec.eqFlags ?? [])).get(flag) ?? [];
   const values = occurrences.map((occ) => occurrenceValue(args, spec, flag, occ));
-  // An empty value beside a phase word, and an unfilled one among several, is a
-  // flag left unfilled, not a second phase.
-  const unfilled = values.length > 1 && values.some((value) => value === null || value === '');
-  if (unfilled || (words.length > 0 && values.includes(''))) {
+  // A flag with no value (`--phase=` included) beside a phase word, or among
+  // several, is a flag left unfilled, not a second phase.
+  const unfilled = (words.length > 0 || values.length > 1) && values.some((value) => value === null || value === '');
+  if (unfilled) {
     return { ok: false, kind: 'InvalidArgs', arg: `--${flag}`, reason: `--${flag} requires a value`, exitReason: ERROR_REASON.USAGE };
   }
   const given = values.filter((value): value is string => value !== null);

@@ -2095,6 +2095,9 @@
       "required": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
+      "eq": [
+        "phase"
+      ],
       "nonEmpty": [
         "phase"
       ]

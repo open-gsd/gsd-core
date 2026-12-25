@@ -565,6 +565,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     positionals: 4,
     interleavedPositionals: true,
     valueFlags: ['phase'],
+    eqFlags: ['phase'],
     nonEmptyFlags: ['phase'],
     missingValueMessage: '{flag} requires a value',
   },

@@ -2439,6 +2439,18 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
   publishStateContract(ctx);
 }
 
+/**
+ * #5186: `--id` is the single add's custom-phase flag, so in a batch it is a mistyped command,
+ * not a title. Refused by the naming policy before anything is written; a bracket project takes
+ * no custom id, so this returns and the flag is judged like any other.
+ */
+function refusePhaseAddBatchId(ctx: ProjectContext): void {
+  requireProjectContext(ctx, 'refusePhaseAddBatchId');
+  if (resolvePhaseIdConvention(ctx) === 'bracket') return;
+  const naming = phaseDirectoryOptions(ctx, undefined, '');
+  error(phaseLocatorMod.customPhaseNamingUsage(ctx, naming) ?? '--id is not supported by phase add-batch', naming.phaseNaming === 'custom' ? ERROR_REASON.USAGE : naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
+}
+
 function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdPhaseAddBatch');
   const cwd = ctx.projectRoot;
@@ -2454,12 +2466,8 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
   const config = loadConfig(ctx);
   const convention = resolvePhaseIdConvention(ctx);
   const naming = phaseDirectoryOptions(ctx, undefined, '');
-  // #5186: `--id` is the single add's custom-phase flag, so among the descriptions it is a
-  // mistyped command, not a title. Refused before anything is written.
   // eslint-disable-next-line local/named-args-spec-from-registry -- #6088: a check on the description values, not a flag read from argv
-  if (descriptions.includes('--id') && convention !== 'bracket') {
-    error(phaseLocatorMod.customPhaseNamingUsage(ctx, naming) ?? '--id is not supported by phase add-batch', naming.phaseNaming === 'custom' ? ERROR_REASON.USAGE : naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
-  }
+  if (descriptions.includes('--id')) refusePhaseAddBatchId(ctx);
   const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) {
     error('ROADMAP.md not found');
@@ -8941,6 +8949,7 @@ export = {
   resolvePlanExecutorRuntime,
   cmdPhaseAdd,
   cmdPhaseAddBatch,
+  refusePhaseAddBatchId,
   cmdPhaseMvpMode,
   cmdPhaseTddApplicable,
   cmdPhaseInsert,
