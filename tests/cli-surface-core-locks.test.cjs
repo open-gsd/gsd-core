@@ -668,7 +668,14 @@ suite('#6088 an undeclared flag in an owned word slot', [
   ['verify', 'references', '--zz'],
   ['roadmap', 'get-phase', '--zz'],
   ['state', 'get', '--zz'],
+  ['milestone', 'complete', '--zz'],
+  ['milestone', 'complete', '--zz', '--confirm'],
+  ['milestone', 'archive-quick', '--zz'],
 ].map((argv) => lock(argv.join(' '), argv, unknownFlag)));
+
+suite('#6088 init todos names areas, not phases, when two differ', [
+  lock('init todos ui --phase db', ['init', 'todos', 'ui', '--phase', 'db'], refusedAs('two different areas given')),
+]);
 
 suite('#6088 a stray word past the owned ones', [
   ['roadmap', 'analyze', 'zzword'],
