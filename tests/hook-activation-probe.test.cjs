@@ -28,7 +28,7 @@ const { copyRuntimeFixture } = require('./helpers/install-shared.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { runHook } = require('./helpers/process-seam.cjs');
+const { OUTCOME, runHook } = require('./helpers/process-seam.cjs');
 
 const { hostBehaviorsFor } = require('../gsd-core/bin/lib/runtime-name-policy.cjs');
 
@@ -254,7 +254,8 @@ describe('positive controls: the probe goes red on a registration that does not 
     if (process.platform === 'win32') { t.skip('POSIX host shell'); return; }
     withInstall(({ install, hooksDir, registered }) => {
       const r = pick(registered, 'gsd-write-guard.js');
-      assert.equal(probeRegistration({ command: r.command, file: r.file, hooksDir, root: install.root }).ran, true);
+      const { ran, outcome } = probeRegistration({ command: r.command, file: r.file, hooksDir, root: install.root });
+      assert.deepEqual({ ran, outcome }, { ran: true, outcome: OUTCOME.EXITED });
     });
   });
 
@@ -263,7 +264,8 @@ describe('positive controls: the probe goes red on a registration that does not 
     withInstall(({ install, hooksDir, registered }) => {
       const r = pick(registered, 'gsd-write-guard.js');
       fs.unlinkSync(path.join(hooksDir, r.file));
-      assert.equal(probeRegistration({ command: r.command, file: r.file, hooksDir, root: install.root }).ran, false);
+      const { ran, outcome } = probeRegistration({ command: r.command, file: r.file, hooksDir, root: install.root });
+      assert.deepEqual({ ran, outcome }, { ran: false, outcome: OUTCOME.EXITED });
     });
   });
 
@@ -273,7 +275,8 @@ describe('positive controls: the probe goes red on a registration that does not 
       const r = pick(registered, 'gsd-write-guard.js');
       const mutated = r.command.replace('gsd-write-guard.js', 'gsd-write-gard.js');
       assert.notEqual(mutated, r.command);
-      assert.equal(probeRegistration({ command: mutated, file: r.file, hooksDir, root: install.root }).ran, false);
+      const { ran, outcome } = probeRegistration({ command: mutated, file: r.file, hooksDir, root: install.root });
+      assert.deepEqual({ ran, outcome }, { ran: false, outcome: OUTCOME.EXITED });
     });
   });
 
@@ -285,7 +288,8 @@ describe('positive controls: the probe goes red on a registration that does not 
       fs.writeFileSync(decoy, 'process.exit(0);\n');
       const redirected = r.command.replace(/"?[^"\s]*gsd-write-guard\.js"?/, JSON.stringify(decoy));
       assert.notEqual(redirected, r.command);
-      assert.equal(probeRegistration({ command: redirected, file: r.file, hooksDir, root: install.root }).ran, false);
+      const { ran, outcome } = probeRegistration({ command: redirected, file: r.file, hooksDir, root: install.root });
+      assert.deepEqual({ ran, outcome }, { ran: false, outcome: OUTCOME.EXITED });
     });
   });
 });
