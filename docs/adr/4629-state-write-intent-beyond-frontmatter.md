@@ -225,6 +225,7 @@ inflates the "N found by the guard" census, so it is **excluded**.
 | Concern | Owner | Guard | Scan surface | Status |
 |---|---|---|---|---|
 | No raw STATE.md write outside the seam | `writeStateMd` requires `StateTransaction` (type) | `findRawStateWrites` (Axis 2, terminal), `targetsStatePath` in `scripts/lint-state-write-path-drift.cjs`; analysis in `scripts/raw-state-write/` | authored (above) | Enforced (extended here) |
+| No raw or unlocked STATE.md write (values, at run time; pairs with the row above, Amendment 3) | the write seam (`platformWriteSync`, `platformRestoreFileSync`) under the STATE.md lock | `classifyStateWrite` in `scripts/raw-state-write-guard.cjs`, loaded into every `npm test` chunk by `scripts/run-tests.cjs` (#5120) | code paths the suite executes | Enforced |
 | Composition not re-assembled | `syncAndPreserveStateMd` | `findCompositionBypasses` (terminal, #3871) | `src/**` | Enforced |
 | Completion-ratio re-derivation | ADR-3180 §7.6 kernel/discriminator | `lint-completion-ratio-drift.cjs` (**inherited**; §7.6 rules 1–2) | `src/**` | Enforced |
 | Bounded mutation (declared scope) | verifying executor | positive-control test (drives it red) | n/a (test) | Required — Phase 2 |
@@ -361,7 +362,18 @@ Reviews of #7456 added these rules to the same block.
   all other text of that section as the declared changes leave it (`plannedPhase` recording `Also planned:`,
   #6509).
 
-**Amendment 4 (#7455) — §8.5 composition formula.** The rule's three properties are unchanged. The
+**Amendment 3 (2026-12-24): a run-time guard pairs with the Axis-2 lint (#5120).** The Axis-2 lint's roster row
+was guarded only by `findRawStateWrites`, which reads the syntax tree of one authored file at a time (#5279): it
+does not follow a value passed into a function or read from another file. Its header gives examples of what it does
+not follow, not all of it: a path used as a `Map` key and written through `for (const [k, v] of m)` is missed too.
+The roster row added beside it (maintainer ruling on #6111, 2026-11-14) checks values instead: during
+`npm test`, a write it records (the shapes `docs/TESTING-SUITES.md` lists) from product code whose destination
+basename is `STATE.md` fails the run unless the write seam makes it or it is a rename or copy from a file named
+STATE.md, and unless the process holds the STATE.md lock (on both ends, for a relocation). The lint judges the
+authored source it scans (the scan surface above), whether or not that code runs; the run-time check sees values
+on the paths the suite executes.
+
+**Amendment 4 (2026-12-24) — §8.5 composition formula (#7455).** The rule's three properties are unchanged. The
 composition that satisfies them replaces `min(planFraction, phaseFraction)`: every declared phase counts
 equally and an open phase earns credit for each finished plan. A reported percentage can therefore differ
 from the earlier value for a milestone with an open phase.

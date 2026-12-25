@@ -24152,10 +24152,10 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
     };
 
     test('every option of the old seam has a case here', () => {
-      // None of these four changes the bytes of a successful write. `atomicWrite` and a failing
-      // `onWriteFailure` are held by the EIO write-failure test above; the two out-params, and
-      // `onWriteFailure` staying silent on success, are tested below.
-      const elsewhere = ['atomicWrite', 'onWriteFailure', 'divergedFields', 'preWriteState'];
+      // None of these five changes the bytes of a successful write. `atomicWrite` and a failing
+      // `onWriteFailure` are held by the EIO write-failure test above; the two out-params,
+      // `onWritten`, and `onWriteFailure` staying silent on success, are tested below.
+      const elsewhere = ['atomicWrite', 'onWriteFailure', 'onWritten', 'divergedFields', 'preWriteState'];
       assert.deepStrictEqual([...Object.keys(cases()), ...elsewhere].sort(), Object.keys(STATE_WRITE_OPTION_HOMES).sort());
     });
 
@@ -24215,6 +24215,47 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
       const result = apply(intent, setStopped, { onWriteFailure: () => { calls++; } });
       assert.strictEqual(result.written, true, JSON.stringify(result));
       assert.strictEqual(calls, 0);
+    });
+
+    // #5120: as on readModifyWriteStateMd.
+    test('onWritten: called once, under the lock, with the bytes on disk; not for an unchanged document or a refusal', () => {
+      const seen = [];
+      const onWritten = (written) => seen.push([written.toString('utf-8'), fs.existsSync(`${statePath}.lock`)]);
+      apply(intentFor({ assertions: [best('Status')] }), [], { onWritten });
+      assert.deepStrictEqual(seen, []);
+      // The changes run and differ, and the verification refuses them.
+      const missed = intentFor({ assertions: [need('Stopped at', { value: 'after' }), need('Status', { value: 'Done' })] });
+      assertRefused(apply(missed, setStopped, { onWritten }), [STATE_WRITE_INTENT_FAILURE.REQUIRED_ASSERTION_MISSED], DOC);
+      assert.deepStrictEqual(seen, []);
+      const result = apply(intentFor({ assertions: [need('Stopped at', { value: 'after' })] }), setStopped, { onWritten });
+      assert.strictEqual(result.written, true, JSON.stringify(result));
+      assert.deepStrictEqual(seen, [[read(), true]]);
+    });
+
+    test('onWritten: null when the read-back of the write fails', (t) => {
+      const intent = intentFor({ assertions: [need('Stopped at', { value: 'after' })] });
+      let published = false;
+      let failedReads = 0;
+      const realRename = fs.renameSync;
+      const realOpen = fs.openSync;
+      t.mock.method(fs, 'renameSync', (from, to) => {
+        const out = realRename.call(fs, from, to);
+        if (path.basename(String(to)) === 'STATE.md') published = true;
+        return out;
+      });
+      t.mock.method(fs, 'openSync', (file, ...rest) => {
+        if (published && failedReads === 0 && file === statePath) {
+          failedReads++;
+          throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        }
+        return realOpen.call(fs, file, ...rest);
+      });
+      const seen = [];
+      const result = apply(intent, setStopped, { onWritten: (written) => seen.push(written) });
+      t.mock.restoreAll();
+      assert.strictEqual(failedReads, 1, 'precondition: the read-back failed');
+      assert.strictEqual(result.written, true, JSON.stringify(result));
+      assert.deepStrictEqual(seen, [null]);
     });
   });
 

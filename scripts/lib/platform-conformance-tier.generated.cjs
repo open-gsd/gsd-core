@@ -310,6 +310,7 @@ module.exports = {
   "tests/quick-isolation-record-run-key-6596.test.cjs",
   "tests/quick-resume.test.cjs",
   "tests/quick-review-scope-tip-bound.test.cjs",
+  "tests/raw-state-write-guard.process.test.cjs",
   "tests/read-guard.test.cjs",
   "tests/reapply-verify-hunks.test.cjs",
   "tests/release-ancestry.test.cjs",
