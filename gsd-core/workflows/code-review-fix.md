@@ -216,10 +216,8 @@ echo "carried_findings_path: ${CARRIED_PATH:-none}"
 # #7304: an older report must not prove this pass.
 PREV="${FIX_REPORT_PATH%.md}.previous.md"
 if [ -f "$FIX_REPORT_PATH" ] && { [ -d "$PREV" ] || ! mv -f "$FIX_REPORT_PATH" "$PREV"; }; then
-  echo "Error: cannot move the earlier REVIEW-FIX.md aside; fixer not started." >&2
-  rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
-  gsd_run lane-evidence-clear "$REVIEW_PATH" || true
-  exit 1
+  echo "Error: cannot move the earlier REVIEW-FIX.md aside; fixer not started. Run the Agent-failure removal fence." >&2
+  { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
 fi
 ```
 
@@ -255,6 +253,8 @@ ${AGENT_SKILLS_FIXER}")
 ```
 ```bash
 [ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
+```
+```bash
 if [ -f "$FIX_REPORT_PATH" ]; then rm -f "${FIX_REPORT_PATH%.md}.previous.md"; fi
 ```
 
@@ -403,7 +403,7 @@ ${REVIEWER_CONTRIBUTIONS}}")
     ITER_COPY="${FIX_REPORT_PATH%.md}.iter${ITERATION}.md"
     if [ -d "$ITER_COPY" ] || ! mv -f "${FIX_REPORT_PATH}" "$ITER_COPY"; then
       echo "Error: cannot move REVIEW-FIX.md aside. Stopping."
-      rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
+      [ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
       gsd_run lane-evidence-clear "$REVIEW_PATH" || true
       exit 1
     fi
@@ -522,15 +522,16 @@ if [ "$COMMIT_DOCS" = "true" ]; then
   if [ "$AUTO_MODE" = "true" ] && [ -f "${REVIEW_PATH}" ]; then
     COMMIT_FILES+=("${REVIEW_PATH}")
   fi
-  COMMIT_ARGS=()
-  [ "${#COMMIT_FILES[@]}" -eq 0 ] || COMMIT_ARGS=(--files "${COMMIT_FILES[@]}")
   # #7304: commit a tracked report's removal, unless present_results restores it.
+  REMOVED=()
   if [ ! -f "${FIX_REPORT_PATH}" ] && [ ! -f "${FIX_REPORT_PATH%.md}.previous.md" ] &&
     git ls-files --error-unmatch -- "${FIX_REPORT_PATH}" >/dev/null 2>&1; then
-    COMMIT_ARGS+=(--files-removed "${FIX_REPORT_PATH}")
+    REMOVED=(--files-removed "${FIX_REPORT_PATH}")
   fi
-  if [ "${#COMMIT_ARGS[@]}" -gt 0 ]; then
-    gsd_run query commit "$COMMIT_MSG" "${COMMIT_ARGS[@]}"
+  if [ "${#COMMIT_FILES[@]}" -gt 0 ]; then
+    gsd_run query commit "$COMMIT_MSG" --files "${COMMIT_FILES[@]}" ${REMOVED[@]+"${REMOVED[@]}"}
+  elif [ "${#REMOVED[@]}" -gt 0 ]; then
+    gsd_run query commit "$COMMIT_MSG" --files-removed "${FIX_REPORT_PATH}"
   fi
 fi
 ```
@@ -561,10 +562,7 @@ clean. For the same reason a converged run commits the removal of backups that a
 run committed. The timing of the removal changed, and it was load-bearing. This workflow keeps ONE
 final version of `REVIEW.md` and `REVIEW-FIX.md` rather than per-iteration copies, so the
 backups are the only surviving record of what an earlier iteration fixed — and the re-review drops a
-finding once it is fixed, so the final review does not carry it either. Deleting them inside the loop
-meant the disposition ledger reached a converged `--auto` run with every early fix already erased, and
-recorded those findings as `open (not in the current review)`: indistinguishable from never triaged,
-which is the one distinction #3829 exists to make.
+finding once it is fixed, so the final review does not carry it either.
 
 Convergence is re-derived here rather than carried. Shell state does not survive the loop's fence, so
 a flag set there would be gone by this step — and once nothing in the loop consumed it, keeping it
@@ -789,8 +787,15 @@ echo "════════════════════════�
 </platform_notes>
 
 <success_criteria>
-- [ ] Phase, capability gate (`workflow.code_review`) and REVIEW.md checked, in that order; clean/skipped exits
-- [ ] Agent spawned with review_path, fix_scope, fix_report_path; its failure notes that fix commits may exist
-- [ ] --auto: 3-iteration cap, persisted file scope, REVIEW-FIX.md committed ONCE at the end
-- [ ] Results presented with a next step; a missing fix report is an explicit error
+- [ ] Phase validated before config gate check
+- [ ] Capability gate checked (`workflow.code_review` config key)
+- [ ] REVIEW.md existence verified (error if missing)
+- [ ] REVIEW.md status checked (skip if clean/skipped)
+- [ ] Agent spawned with correct config (review_path, fix_scope, fix_report_path)
+- [ ] Agent failure handled with partial-success awareness (some fix commits may exist)
+- [ ] --auto iteration loop respects 3-iteration cap
+- [ ] --auto re-review uses persisted file scope (not lost between iterations)
+- [ ] REVIEW-FIX.md committed ONCE after all iterations (not per-iteration)
+- [ ] Missing fix report handled with explicit error message in present_results
+- [ ] Results presented inline with next step suggestion
 </success_criteria>
