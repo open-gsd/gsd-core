@@ -30,6 +30,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { isDeepStrictEqual } from 'node:util';
 import { hostBehaviorsFor } from './runtime-name-policy.cjs';
 // #2544: the single source of truth for the CommonJS module-type marker. The
 // two helpers below are thin boolean-returning shims over these — see the
@@ -615,8 +616,13 @@ function buildNodeRunnerChainToken(opts?: NodeNormOpts): string | null {
   // expansion + [ ] — deliberately NO `case` (its `)` terminates the command
   // substitution under macOS's stock bash 3.2 /bin/sh, breaking the hook).
   // \${…} below stays a literal shell parameter expansion, not TS interpolation.
-  return `"$(for n in "${baked}" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "\${n#/}" != "$n" ] || [ "\${n#?:}" != "$n" ]; } && printf '%s' "$n" && break; done)"`;
+  return `${NODE_CHAIN_HEAD}${baked}${NODE_CHAIN_TAIL}`;
 }
+
+// The text of the node runner chain around the baked path; gsdHookCallFile matches it whole. `${…}` in the tail is
+// shell parameter expansion, not interpolation.
+const NODE_CHAIN_HEAD = '"$(for n in "';
+const NODE_CHAIN_TAIL = '" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "${n#/}" != "$n" ] || [ "${n#?:}" != "$n" ]; } && printf \'%s\' "$n" && break; done)"';
 
 /**
  * #3662 — the install-time node path as a shell-safe QUOTED token, carrying
@@ -792,6 +798,17 @@ function unquotePowerShell(value: string): string {
   return value.replace(/(['\u2018\u2019\u201A\u201B])\1/g, '$1');
 }
 
+// #7329: a cloned repository supplies the command text, and the runner pattern below grows about cubically. No
+// command of GSD's is longer than the Windows command line limit of 8,191 characters.
+const MAX_POWERSHELL_COMMAND = 8192;
+
+/** The script argument of a PowerShell runner command, as written; null for any other command. */
+function powerShellRunnerArg(command: string): string | null {
+  if (command.length > MAX_POWERSHELL_COMMAND) return null;
+  const runner = command.replace(/^&\s+/, '').trim().match(/^\(\(@\('(?:[^']|'')*'\) \+ @\(Get-Command node [\s\S]*?Select-Object -First 1\)\s+(.+?); exit \$\(if [\s\S]*\)$/);
+  return runner ? runner[1] : null;
+}
+
 /**
  * Read the script back out of a PowerShell runner or statusLine command, as the
  * POSIX path/token pair projectLegacySettingsHookCommand takes. null when the
@@ -802,14 +819,14 @@ function parsePowerShellScript(command: string): { scriptPath: string; scriptTok
   // spelling here: refuse, and the entry stays as written. (A portable install under
   // a directory named with one of them therefore stays PowerShell on a POSIX host.)
   const posixUnsafe = /["`$]/;
+  if (command.length > MAX_POWERSHELL_COMMAND) return null;
   const status = command.match(POWERSHELL_STATUSLINE_COMMAND);
   if (status) {
     const scriptPath = unquotePowerShell(status[2]);
     return posixUnsafe.test(scriptPath) ? null : { scriptPath, scriptToken: JSON.stringify(scriptPath) };
   }
-  const runner = command.replace(/^&\s+/, '').trim().match(/^\(\(@\('(?:[^']|'')*'\) \+ @\(Get-Command node [\s\S]*?Select-Object -First 1\)\s+(.+?); exit \$\(if [\s\S]*\)$/);
-  if (!runner) return null;
-  const arg = runner[1];
+  const arg = powerShellRunnerArg(command);
+  if (arg === null) return null;
   let m = arg.match(/^'((?:[^']|'')*)'$/);
   if (m) {
     const scriptPath = unquotePowerShell(m[1]);
@@ -1026,11 +1043,22 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
 const HOOK_RUNNER_BASENAME = /^(?:node|bun|bash|sh|zsh|pwsh|powershell)(?:\.exe)?$/i;
 // One shell word, quoted parts and all; no operator or substitution outside the quotes.
 const SHELL_WORD = '((?:"[^"]*"|\'[^\']*\'|[^\\s"\';&|<>()`])+)';
-const PURE_CALL_SHAPES = [
-  new RegExp(`^"\\$\\(for n in [\\s\\S]*?printf '%s' "\\$n" && break; done\\)"\\s+${SHELL_WORD}$`),
-  new RegExp(`^(?:"[^"]*bash(?:\\.exe)?"|bash)\\s+"[^"]*gsd-node-runner\\.sh"\\s+"[^"]*"\\s+${SHELL_WORD}$`),
-];
+const CHAIN_CALL_REST = new RegExp(`^\\s+${SHELL_WORD}$`);
+const RESOLVER_CALL_SHAPE = new RegExp(`^((?:"[^"]*bash(?:\\.exe)?"|bash)\\s+"[^"]*gsd-node-runner\\.sh"\\s+"[^"]*")\\s+${SHELL_WORD}$`);
 const PLAIN_CALL_SHAPE = new RegExp(`^(?:${SHELL_WORD}\\s+)?${SHELL_WORD}$`);
+
+/** Whether shell text runs a command of its own: an unescaped `$(` or backtick. */
+function substitutes(text: string): boolean {
+  return /\$\(|`/.test(text.replace(/\\./g, ''));
+}
+
+/** The text after the installer's node runner chain, when `command` starts with exactly that chain; else null. */
+function afterNodeChain(command: string): string | null {
+  if (!command.startsWith(NODE_CHAIN_HEAD)) return null;
+  const end = command.indexOf(NODE_CHAIN_TAIL, NODE_CHAIN_HEAD.length);
+  if (end < 0 || !/^(?:\\.|[^"\\`$])*$/.test(command.slice(NODE_CHAIN_HEAD.length, end))) return null;
+  return command.slice(end + NODE_CHAIN_TAIL.length);
+}
 
 /** The `gsd-*` file name when `scriptPath` is a path ending in `hooks/<that file>`, else null. */
 function gsdHookFileName(scriptPath: string): string | null {
@@ -1040,7 +1068,7 @@ function gsdHookFileName(scriptPath: string): string | null {
 }
 
 function isHookRunner(word: string): boolean {
-  return HOOK_RUNNER_BASENAME.test(word.replace(/["']/g, '').replace(/\\/g, '/').split('/').pop() || '');
+  return !substitutes(word) && HOOK_RUNNER_BASENAME.test(word.replace(/["']/g, '').replace(/\\/g, '/').split('/').pop() || '');
 }
 
 /**
@@ -1056,13 +1084,16 @@ function gsdHookCallFile(hook: HookEntry): string | null {
     return hook.args.length === 1 && typeof script === 'string' && isHookRunner(command)
       ? gsdHookFileName(script) : null;
   }
+  // A literal PowerShell path may hold a `$`, which parsePowerShellScript refuses to spell for a POSIX shell.
+  const literal = powerShellRunnerArg(command)?.match(/^'((?:[^']|'')*)'$/);
+  if (literal) return gsdHookFileName(unquotePowerShell(literal[1]));
   const powerShell = parsePowerShellScript(command);
   if (powerShell) return gsdHookFileName(powerShell.scriptPath.replace(/"/g, ''));
   const trimmed = command.replace(/^&\s+/, '');
-  for (const shape of PURE_CALL_SHAPES) {
-    const m = trimmed.match(shape);
-    if (m) return gsdHookFileName(m[1].replace(/["']/g, ''));
-  }
+  const chained = afterNodeChain(trimmed)?.match(CHAIN_CALL_REST);
+  if (chained) return gsdHookFileName(chained[1].replace(/["']/g, ''));
+  const resolved = trimmed.match(RESOLVER_CALL_SHAPE);
+  if (resolved) return substitutes(resolved[1]) ? null : gsdHookFileName(resolved[2].replace(/["']/g, ''));
   const m = trimmed.match(PLAIN_CALL_SHAPE);
   if (!m || (m[1] !== undefined && !isHookRunner(m[1]))) return null;
   return gsdHookFileName(m[2].replace(/["']/g, ''));
@@ -3689,6 +3720,31 @@ function resolveRowCommand(row: SettingsJsonHookRow, opts: ApplySettingsJsonHook
   return row.command.build === 'sh' ? opts.localShellCmd(row.file) : opts.localCmd(row.file);
 }
 
+/** #7329: a matcher that names tools only, so what it runs on can be compared. */
+const TOOL_LIST_MATCHER = /^[\w-]+(?:\|[\w-]+)*$/;
+
+/** Whether a group under `have` runs for every call a group under `need` runs for. */
+function matcherCovers(have: unknown, need: unknown): boolean {
+  const normalize = (matcher: unknown) => (matcher === undefined || matcher === '*' ? '' : matcher);
+  const wide = normalize(have);
+  const narrow = normalize(need);
+  if (wide === '' || wide === narrow) return true;
+  if (typeof wide !== 'string' || typeof narrow !== 'string'
+    || !TOOL_LIST_MATCHER.test(wide) || !TOOL_LIST_MATCHER.test(narrow)) return false;
+  const tools = new Set(wide.split('|'));
+  return narrow.split('|').every((tool) => tools.has(tool));
+}
+
+/**
+ * #7329: whether `groups` already hold this very hook (every field but `timeout` and `statusMessage`) under a matcher
+ * that covers `matcher`. Another spelling of the same script is another hook.
+ */
+function hasCoveringHook(groups: any[], hook: HookEntry, matcher: unknown): boolean {
+  const identity = (h: HookEntry) => ({ ...h, timeout: undefined, statusMessage: undefined });
+  return groups.some((group) => group && Array.isArray(group.hooks) && matcherCovers(group.matcher, matcher)
+    && group.hooks.some((h: HookEntry) => isDeepStrictEqual(identity(h), identity(hook))));
+}
+
 /** #7329: whether a hook is nothing but a call of the row's script. */
 function callsRowScript(h: HookEntry, stem: string): boolean {
   return gsdHookCallFile(h)?.replace(/\.(?:js|sh)$/, '') === stem;
@@ -3696,18 +3752,27 @@ function callsRowScript(h: HookEntry, stem: string): boolean {
 
 /**
  * Give the row's hook the row's matcher. #7329: the group's matcher changes only when every hook in it calls this
- * row's script; otherwise this row's hook moves to a group of its own and the others keep their matcher. A command
+ * row's script; otherwise this row's hook moves to a group of its own and the others keep their matcher. A hook that
+ * already stands under that matcher elsewhere in the event is removed instead of being registered twice. A command
  * that does more than call the script is left where it is. Returns whether anything changed.
  */
 function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string | undefined): boolean {
-  const mine = entry.hooks.filter((h: HookEntry) => callsRowScript(h, stem));
+  const mine: HookEntry[] = entry.hooks.filter((h: HookEntry) => callsRowScript(h, stem));
   if (mine.length === 0) return false;
-  if (mine.length === entry.hooks.length) {
+  const rest = entry.hooks.filter((h: HookEntry) => !mine.includes(h));
+  const others = entries.filter((e) => e !== entry);
+  const moved = { matcher, hooks: [] as HookEntry[] };
+  for (const h of mine) {
+    if (!hasCoveringHook([...others, moved], h, matcher)) moved.hooks.push(h);
+  }
+  if (rest.length === 0 && moved.hooks.length > 0) {
     entry.matcher = matcher;
+    entry.hooks = moved.hooks;
     return true;
   }
-  entry.hooks = entry.hooks.filter((h: HookEntry) => !mine.includes(h));
-  entries.push({ matcher, hooks: mine });
+  entry.hooks = rest;
+  if (moved.hooks.length > 0) entries.push(moved);
+  if (rest.length === 0) entries.splice(entries.indexOf(entry), 1);
   return true;
 }
 
@@ -3726,7 +3791,8 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[]): void {
   // migrate-matcher-timeout: add the matcher and timeout an older installer omitted.
   const stem = hookStem(row.file);
   const timeout = resolveRowTimeout(row.timeout);
-  for (const entry of entries) {
+  // A copy: setGsdMatcher may remove a group from `entries`.
+  for (const entry of [...entries]) {
     if (!groupReferencesHook(entry, stem)) continue;
     let migrated = false;
     for (const h of entry.hooks) {
@@ -4538,6 +4604,7 @@ export = {
   rewriteLegacyManagedNodeHookCommands,
   reconcileManagedShellHookCommands,
   gsdHookCallFile,
+  hasCoveringHook,
   normalizeNodePath,
   resolveNodeRunner,
   buildNodeRunnerChainToken,

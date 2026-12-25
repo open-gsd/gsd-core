@@ -1395,6 +1395,7 @@ const resolveBashRunner = hooksSurface.resolveBashRunner;
 // install() and finishInstall() (ADR-857 phase 5f-1b).
 const referencesHook = hooksSurface.referencesHook;
 const gsdHookCallFile = hooksSurface.gsdHookCallFile;
+const hasCoveringHook = hooksSurface.hasCoveringHook;
 // applySettingsJsonHooks: mutates settings.hooks.* in place with all GSD-managed
 // hook registrations for settings.json-surface runtimes (ADR-857 phase 5f-1b).
 const applySettingsJsonHooks = hooksSurface.applySettingsJsonHooks;
@@ -1727,24 +1728,9 @@ function pruneManagedSettingsHooks(settings) {
 }
 
 /**
- * #7329: whether `present` already runs what `moved` runs. Equal command and args are the same hook when the local
- * group runs wherever the shared one did (same matcher, or one that matches everything). Two spellings are the same
- * only when both are nothing but a call of one installed hook script, under the same matcher.
- */
-function isSameHook(moved, movedMatcher, present, presentMatcher) {
-  const normalize = (matcher) => (matcher === undefined || matcher === '*' ? '' : matcher);
-  const sameMatcher = normalize(movedMatcher) === normalize(presentMatcher);
-  if (present.command === moved.command && JSON.stringify(present.args) === JSON.stringify(moved.args)) {
-    return sameMatcher || normalize(presentMatcher) === '';
-  }
-  const script = gsdHookCallFile(moved);
-  return sameMatcher && INSTALLED_HOOK_FILES.has(script) && gsdHookCallFile(present) === script;
-}
-
-/**
  * #338: add the GSD commands of the shared settings' `hooks` to the local `hooks` object, which is mutated. Every
- * command pruneManagedSettingsHooks takes out of the shared file ends up in the local one, as itself or as the same
- * call under the same matcher. #7329: a group can also hold user commands; those stay in the shared file.
+ * command pruneManagedSettingsHooks takes out of the shared file is then in the local one, under a matcher that
+ * covers its own. #7329: a group can also hold user commands; those stay in the shared file.
  */
 function mergeSharedGsdHooks(sharedHooks, localHooks) {
   for (const [eventName, entries] of Object.entries(sharedHooks)) {
@@ -1759,15 +1745,12 @@ function mergeSharedGsdHooks(sharedHooks, localHooks) {
       if (!Object.hasOwn(localHooks, eventName) || !Array.isArray(localHooks[eventName])) {
         Object.defineProperty(localHooks, eventName, { value: [], writable: true, enumerable: true, configurable: true });
       }
-      const present = localHooks[eventName].flatMap(group => (group && Array.isArray(group.hooks)
-        ? group.hooks.filter(Boolean).map(hook => ({ hook, matcher: group.matcher })) : []));
-      const missing = [];
+      // A hook goes unless the local file, or a group moved before it, holds that very hook under a covering matcher.
+      const moved = { ...entry, hooks: [] };
       for (const h of gsdHooks) {
-        const known = present.some(p => isSameHook(h, entry.matcher, p.hook, p.matcher))
-          || missing.some(other => isSameHook(h, entry.matcher, other, entry.matcher));
-        if (!known) missing.push(h);
+        if (!hasCoveringHook([...localHooks[eventName], moved], h, entry.matcher)) moved.hooks.push(h);
       }
-      if (missing.length > 0) localHooks[eventName].push({ ...entry, hooks: missing });
+      if (moved.hooks.length > 0) localHooks[eventName].push(moved);
     }
   }
 }
@@ -8916,11 +8899,12 @@ function cleanupOrphanedHooks(settings, { shared = false } = {}) {
     'gsd-intel-session.js',  // Removed in v1.9.2
     'gsd-intel-prune.js',  // Removed in v1.9.2
   ];
-  // #7329: the shared settings.json is the team's file. Only a file named `gsd-*` is GSD's to remove there, its
-  // statusLine is not rewritten, and the caller reports the removal once the file is written.
-  const isOrphaned = (text) => orphanedHookPatterns.some(pattern => (shared
-    ? pattern.startsWith('gsd-') && text.split(/[\s"'/\\]+/).includes(pattern)
-    : text.includes(pattern)));
+  // #7329: the shared settings.json is the team's file. Only a hook that does nothing but call a retired `gsd-*`
+  // file is GSD's to remove there, its statusLine is not rewritten, and the caller reports the removal once the file
+  // is written.
+  const isOrphaned = (h) => (shared
+    ? orphanedHookPatterns.includes(gsdHookCallFile(h))
+    : orphanedHookPatterns.some(pattern => h.command.includes(pattern)));
 
   let cleanedHooks = false;
 
@@ -8934,7 +8918,7 @@ function cleanupOrphanedHooks(settings, { shared = false } = {}) {
         for (const entry of hookEntries) {
           if (!entry || !Array.isArray(entry.hooks)) { kept.push(entry); continue; }
           const remaining = entry.hooks.filter(h => !(h && typeof h.command === 'string'
-            && isOrphaned(h.command)));
+            && isOrphaned(h)));
           if (remaining.length === entry.hooks.length) { kept.push(entry); continue; }
           cleanedHooks = true;
           if (remaining.length > 0) kept.push({ ...entry, hooks: remaining });

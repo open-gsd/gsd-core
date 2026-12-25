@@ -173,6 +173,7 @@ module.exports = {
   "tests/hermes-skills-migration.test.cjs",
   "tests/hinted-executor-isolation.test.cjs",
   "tests/hook-activation-probe.test.cjs",
+  "tests/hook-validation.test.cjs",
   "tests/hooks-crash-policy.test.cjs",
   "tests/hooks-opt-in.test.cjs",
   "tests/host-integration.test.cjs",
