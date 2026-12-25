@@ -9,6 +9,7 @@
 
 import { gateVerdict, gateUnreadable, isGateUsageFailure } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { resolveContainedPath } from './gate-phase-context.cjs';
 import { isDecisionCoverageGateEnabled } from './gate-config.cjs';
 import {
@@ -52,7 +53,9 @@ function contextMissingSkip(): GateResult {
 export function evaluateDecisionCoverageVerify(input: { ctx: ProjectContext; args: readonly string[]; deps?: TrackerResolveDeps }): GateResult {
   requireProjectContext(input.ctx, 'evaluateDecisionCoverageVerify');
   const ctx = input.ctx;
-  const { args } = input;
+  const read = readGateArgs('decision-coverage-verify', input.args);
+  if ('failure' in read) return read;
+  const args = read.words;
   let phaseDir = '';
   if (args[0]) {
     const resolved = resolveContainedPath(args[0], ctx);

@@ -8509,8 +8509,8 @@ describe('#4377: --relative-includes emits project-relative @ includes for a loc
           + `|| _gsd_d="$(git worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')/.claude"; `
           + 'RUNTIME_DIR="${RUNTIME_DIR:-$_gsd_d}" source "$_gsd_d/gsd-core/workflows/_runtime-launcher.snippet.sh"');
       // #5637: each install stamps its own random heredoc terminator; fold it back to the canonical token.
-      const foldNonce = (text) => text.replace(/\b(GSD_(?:QUICK_BATCH_)?ARGS_END)_[0-9a-f]{32}\b/g, '$1');
-      if (foldNonce(normalized) !== foldNonce(rel.get(name))) mismatched.push({ name, normalized, actual: rel.get(name) });
+      const { foldInstallNonce } = require('./helpers/install-shared.cjs');
+      if (foldInstallNonce(normalized) !== foldInstallNonce(rel.get(name))) mismatched.push({ name, normalized, actual: rel.get(name) });
     }
     // Report the FIRST divergence as text, not just a list of filenames. A
     // bare file list says a difference exists somewhere in 236 files and
