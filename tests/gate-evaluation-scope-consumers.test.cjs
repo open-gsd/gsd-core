@@ -335,7 +335,7 @@ describe('decision-coverage-verify says when the phase\'s commits could not be d
   function verify(decision, fails) {
     const repo = makeRepo();
     write(repo.dir, `${PHASE_DIR}/03-CONTEXT.md`, `## Decisions\n\n- **D-01:** ${decision}\n`);
-    write(repo.dir, `${PHASE_DIR}/03-01-PLAN.md`, '<objective>Cache zebra rows in sqlite</objective>\n');
+    write(repo.dir, `${PHASE_DIR}/03-01-PLAN.md`, '<objective>Cache the zebra rows in sqlite</objective>\n');
     const ctx = resolveProjectContext(repo.dir);
     return withGitFault(fails, 'ETIMEDOUT', () => evaluateDecisionCoverageVerify({ ctx, args: [PHASE_DIR, `${PHASE_DIR}/03-CONTEXT.md`] })).result;
   }
@@ -355,7 +355,7 @@ describe('decision-coverage-verify says when the phase\'s commits could not be d
   });
 
   test('[control] decisions found elsewhere pass without a note while git times out', () => {
-    const result = verify('Cache zebra rows in sqlite', everyCall);
+    const result = verify('Cache the zebra rows in sqlite', everyCall);
     assert.equal(result.outcome, 'pass', JSON.stringify(result.payload));
     assert.ok(!result.payload.message.includes('could not be determined'), result.payload.message);
   });

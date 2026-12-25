@@ -209,7 +209,7 @@ const CASES = [
             category: '',
           },
         ],
-        message: '### Decision Coverage (warning)\n\n1 decision(s) not found in shipped artifacts:\n\n- **D-01** (uncategorized): Use PostgreSQL for the primary datastore layer\n\nThis is a soft warning - verification status is unchanged.',
+        message: '### Decision Coverage (warning)\n\n1 decision(s) not found in shipped artifacts:\n\n- **D-01** (uncategorized): Use PostgreSQL for the primary datastore layer\n\nThis is a soft warning - verification status is unchanged.\n\nThe phase\'s commits could not be determined (no-summary:no-phase-start-anchor), so evidence in them was not seen.',
       };
     },
   },
