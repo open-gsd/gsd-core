@@ -9,7 +9,7 @@
 
 import { splitTableRow, parseMarkdownTable, isDelimiterRow, escapeCell } from './markdown-table.cjs';
 import { clampPercentFromFraction } from './phase-lifecycle.cjs';
-import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings } from './markdown-sectionizer.cjs';
+import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings, matchFenceDelimiter } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { parsePlanningDoc, FIELD_LINE_BREAK_RE } from './planning-document.cjs';
@@ -1934,9 +1934,47 @@ function holdsStateEntry(visible: string[]): boolean {
   });
 }
 
+const STATE_COMMENT_OPEN_RE = /^[ \t]*<!--/;
+
+/**
+ * The fences and block comments of a section, each one unit from its opening
+ * line to its closing line: a fence inside a comment is no fence, and a comment
+ * mark inside a fence no comment. A comment that never closes is no unit, and
+ * behind a fence that never closes all is code. Linear.
+ */
+function stateSectionUnits(lines: string[]): { closingLine: Map<number, number>; openFence: boolean } {
+  const closingLine = new Map<number, number>();
+  let close = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (STATE_COMMENT_OPEN_RE.test(lines[i])) {
+      let end = i;
+      if (!lines[i].includes('-->', lines[i].indexOf('<!--') + 2)) {
+        close = Math.max(close, i + 1);
+        while (close < lines.length && !lines[close].includes('-->')) close++;
+        end = close;
+      }
+      if (end >= lines.length) continue;
+      closingLine.set(i, end);
+      i = end;
+      continue;
+    }
+    const fence = matchFenceDelimiter(lines[i]);
+    if (!fence?.canOpen) continue;
+    let end = i + 1;
+    while (end < lines.length && matchFenceDelimiter(lines[end])?.closes(fence) !== true) end++;
+    if (end === lines.length) return { closingLine, openFence: true };
+    closingLine.set(i, end);
+    i = end;
+  }
+  return { closingLine, openFence: false };
+}
+
 /**
  * The line after the entry that starts at `start`: where the readers end it, plus
- * a code fence that opens indented under it, through its closing line.
+ * a unit of `closingLine` that opens indented under it, through its closing line;
+ * one at or left of the entry's indent ends it. For the entry that is removed
+ * (`removed`), a block quote there and a comment that never closes end it too,
+ * and stay.
  */
 function stateEntryEnd(
   lines: string[],
@@ -1945,6 +1983,7 @@ function stateEntryEnd(
   closingLine: ReadonlyMap<number, number>,
   lastClose: number,
   start: number,
+  removed = false,
 ): number {
   const opening = STATE_ITEM_RE.exec(visible[start]);
   const indent = opening ? opening[1].length : 0;
@@ -1952,8 +1991,9 @@ function stateEntryEnd(
   let end = start + 1;
   for (let i = start + 1; i < lines.length; i++) {
     const close = closingLine.get(i);
+    const indented = lines[i].length - lines[i].trimStart().length > indent;
     if (close !== undefined) {
-      if (lines[i].length - lines[i].trimStart().length <= indent) break;
+      if (!indented) break;
       end = close + 1;
       i = close;
       item.gap = true;
@@ -1961,6 +2001,7 @@ function stateEntryEnd(
     }
     const text = visible[i].trim();
     if (headings.has(i + 1) || text.startsWith('|')) break;
+    if (removed && (STATE_COMMENT_OPEN_RE.test(visible[i]) || (text.startsWith('>') && !indented))) break;
     if (text === '') {
       item.gap = true;
       continue;
@@ -1996,10 +2037,14 @@ export function removeStateEntries(
   const pasted = STATE_BULLET_RE.exec(change.containing);
   const needle = (pasted ? change.containing.slice(pasted[0].length).trim() : change.containing).toLowerCase();
   const headings = new Map(tokenizeHeadings(section).map((h) => [h.line, h]));
-  const closingLine = new Map(markdownFencedBlocks(lines)
+  // An entry that stays runs as the readers have it, fences and all, so no line
+  // under it is taken for an entry of its own; the removed one stops short of
+  // what is not its own.
+  const fences = new Map(markdownFencedBlocks(lines)
     .filter((b) => b.closeLineIdx !== -1)
     .map((b) => [b.openLineIdx, b.closeLineIdx]));
-  const closingLines = new Set(closingLine.values());
+  const units = stateSectionUnits(lines).closingLine;
+  const closingLines = new Set(units.values());
   // Found once, not per entry: a list may run to many thousands of lines.
   const lastClose = visible.map((line) => line.includes('-->')).lastIndexOf(true);
   const kept: string[] = [];
@@ -2010,12 +2055,15 @@ export function removeStateEntries(
       kept.push(lines[i++]);
       continue;
     }
-    const end = stateEntryEnd(lines, visible, headings, closingLine, lastClose, i);
-    if (needle !== '' && lines[i].slice(bullet[0].length).toLowerCase().includes(needle)) {
+    const match = needle !== '' && lines[i].slice(bullet[0].length).toLowerCase().includes(needle);
+    const end = stateEntryEnd(lines, visible, headings, match ? units : fences, lastClose, i, match);
+    if (match) {
       matched = true;
-      // A fence that goes with the entry may be all that parts the next line from
-      // the entry above; a blank line keeps the two apart.
-      if (closingLines.has(end - 1) && (visible[end] ?? '').trim() !== '' && !STATE_ITEM_RE.test(visible[end])) kept.push('');
+      // What stays directly below must not attach to the entry above: a fence or
+      // comment that goes may be all that parts them, and a quote or an unclosed
+      // mark is read as its next line. A blank line keeps the two apart.
+      if ((kept[kept.length - 1] ?? '').trim() !== '' && (visible[end] ?? '').trim() !== '' && !STATE_ITEM_RE.test(visible[end])
+        && (closingLines.has(end - 1) || /^[ \t]*(?:>|<!--)/.test(lines[end]))) kept.push('');
       i = end;
     }
     // Line by line: spreading a long entry into one call overflows the stack.
@@ -2030,7 +2078,7 @@ export function removeStateEntries(
     const own = child < 0 ? kept : kept.slice(0, child);
     const rest = child < 0 ? [] : kept.slice(child);
     // Behind a fence that is never closed, a `None` would be a line of its code.
-    const open = markdownFencedBlocks(own).some((b) => b.closeLineIdx === -1);
+    const open = stateSectionUnits(own).openFence;
     if (!open && !own.some((line) => isNothingWording(line.trim()) && line.trim() !== '')) {
       const above = own.join('\n').trimEnd();
       next = `${above ? `${above}\n` : ''}\nNone\n${rest.length > 0 ? `\n${rest.join('\n')}` : ''}`;
