@@ -1618,7 +1618,9 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
     const tail = rel.split('/').slice(-2).join(path.sep);
     const realpath = fs.realpathSync;
     let done = false;
-    // The link becomes a real file right after it is first resolved.
+    let r;
+    // The link becomes a real file right after it is first resolved, which is while
+    // the reports are listed. The link check then sees a file, so that file is written.
     const swapAfter = (resolve) => function (file, ...rest) {
       const result = resolve.call(this, file, ...rest);
       if (!done && String(file).endsWith(tail)) {
@@ -1631,11 +1633,13 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
 
     try {
       fs.realpathSync = Object.assign(swapAfter(realpath), { native: swapAfter(realpath.native) });
-      ack(project, 'uat_gaps', '--phase', '01', '--file', '01-UAT.md');
+      r = ack(project, 'uat_gaps', '--phase', '01', '--file', '01-UAT.md');
     } finally {
       fs.realpathSync = realpath;
     }
     assert.ok(!fs.lstatSync(at(project, rel)).isSymbolicLink(), 'the link was not swapped');
+    assert.ok(r.success, r.error);
+    assert.match(fs.readFileSync(at(project, rel), 'utf-8'), /audit_acknowledged/);
     assert.equal(fs.readFileSync(at(project, '.planning/STATE.md'), 'utf-8'), STATE);
   });
 
