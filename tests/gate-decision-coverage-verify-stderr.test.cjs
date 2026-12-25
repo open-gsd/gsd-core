@@ -9,8 +9,8 @@
  * prints `fatal: not a git repository` on ITS stderr, and a child's stderr is inherited by the
  * parent unless the call pipes it — a write to file descriptor 2 that no `process.stderr.write`
  * spy can see. So the assertion runs the gate in a CHILD node process and captures that child's
- * real stderr, plus an in-process `process.stderr.write` spy. The verdict payload is the same as
- * before: the commit-message haystack is simply empty.
+ * real stderr, plus an in-process `process.stderr.write` spy. The verdict stays advisory, and its
+ * message says that the phase's commits could not be determined (#7317).
  */
 
 const { test, describe } = require('node:test');
@@ -50,6 +50,8 @@ const EXPECTED_PAYLOAD = {
     '- **D-01** (uncategorized): Use PostgreSQL for the primary datastore layer',
     '',
     'This is a soft warning - verification status is unchanged.',
+    '',
+    "The phase's commits could not be determined (git-failed:rev-parse), so evidence in them was not seen.",
   ].join('\n'),
 };
 
