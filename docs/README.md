@@ -168,6 +168,7 @@ Language versions: [English](README.md) · [Português (pt-BR)](pt-BR/README.md)
 - [Compact content mode](reference/compact-content-mode.md) — the spine-and-detail, variant-swap and agent-payload mechanisms behind `workflow.compact_content`
 - [Project-root resolution](reference/project-root-resolution.md) — the ordered rules that walk a child repo up to the workspace that owns `.planning/`
 - [Decision-coverage plan gate](reference/check-decision-coverage-plan.md) — invoking `check decision-coverage-plan` directly, with its fail-closed reasons
+- [Decision format check](reference/check-decision-format.md) — `check decision-format`, the check discuss-phase runs on the CONTEXT.md it has just written
 - [Check gate modules](reference/check-gate-modules.md) — support modules, ESLint boundaries and behavior differences for the `check <gate>` router
 - [Evaluation scope resolver](reference/evaluation-scope.md) — the fields, design rules and flags of `check evaluation-scope`
 - [Runtime install contracts](reference/runtime-install-contracts.md) — the installed file layout, the per-runtime install contract matrix, and the upstream docs each row was checked against
