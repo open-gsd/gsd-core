@@ -21224,4 +21224,138 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
   });
 
+  const ASIDE = '.planning/.removing-02-beta';
+  const native = (rel) => path.join(...rel.split('/'));
+
+  /** A preload in which the named fs methods throw `code` wherever `when`, an expression over the first two arguments, holds. */
+  function failWhen(methods, when, code = 'EACCES') {
+    const preload = path.join(tmpDir, 'fail-when-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      `for (const method of ${JSON.stringify(methods)}) {`,
+      '  const real = fs[method];',
+      '  fs[method] = function (a, b, ...rest) {',
+      `    if (typeof a === 'string' && (${when})) throw Object.assign(new Error('${code}: simulated failure'), { code: '${code}' });`,
+      '    return real.call(fs, a, b, ...rest);',
+      '  };',
+      '}',
+      '',
+    ].join('\n'));
+    return preload;
+  }
+
+  /** Every way of writing `rel`: a temporary file renamed onto it, or the file opened in place. */
+  const failWritesTo = (rel) => failWhen(
+    ['renameSync', 'writeFileSync', 'openSync'],
+    `(method === 'renameSync' ? String(b) : a).endsWith(${JSON.stringify(native(rel))}) && (method !== 'openSync' || b !== 'r')`,
+  );
+
+  function addLaterPhases(...dirs) {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),
+      `# Roadmap\n${[1, 2, ...dirs.map((_, i) => i + 3)].map((n) => `### Phase ${n}: N${n}\n**Goal:** g\n`).join('')}`);
+    for (const dir of dirs) {
+      const folder = path.join(tmpDir, '.planning', 'phases', dir);
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(path.join(folder, `${dir.slice(0, 2)}-01-PLAN.md`), '# Plan\n');
+    }
+  }
+
+  test('a phase folder that cannot be renamed aside stops the removal with nothing changed', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma');
+    const preload = failWhen(['renameSync'], `a.endsWith(${JSON.stringify(native(BETA))})`);
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload });
+    assert.ok(error.includes(`"${BETA}" could not be renamed (EACCES). Nothing was changed.`), error);
+  });
+
+  test('the folder is set aside beside its siblings when .planning will not take it', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    const preload = failWhen(['renameSync'], `String(b).endsWith(${JSON.stringify(native(ASIDE))})`, 'EXDEV');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning', 'phases')), ['01-alpha']);
+  });
+
+  test('a delete that fails leaves the phase removed and names the leftover', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma');
+    const preload = writeMethodFailurePreload(tmpDir, 'rmSync', native(ASIDE), 'EPERM');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    const out = JSON.parse(result.stdout);
+    assert.strictEqual(out.directory_deleted, '02-beta');
+    assert.deepStrictEqual(out.directory_left_behind, { path: ASIDE, code: 'EPERM' });
+    assert.ok(result.stderr.includes(`"${ASIDE}" could not be deleted (EPERM). Delete it by hand.`), result.stderr);
+    assert.ok(fs.existsSync(path.join(tmpDir, ...ASIDE.split('/'), '02-01-PLAN.md')));
+    assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).sort(), ['01-alpha', '02-gamma']);
+  });
+
+  test('a leftover from an earlier run disturbs neither numbering nor a second removal', () => {
+    const old = path.join(tmpDir, ...ASIDE.split('/'));
+    fs.mkdirSync(old);
+    fs.writeFileSync(path.join(old, '02-09-SUMMARY.md'), 'old\n');
+    write('02-01-PLAN.md', '# Plan\n');
+    const result = runGsdTools('phase remove 2', tmpDir);
+    assertRemoved(result);
+    assert.strictEqual(JSON.parse(result.output).directory_left_behind, undefined);
+    assert.deepStrictEqual(fs.readdirSync(old), ['02-09-SUMMARY.md']);
+    assert.ok(!fs.existsSync(`${old}-2`));
+    const added = runGsdTools('phase add Delta', tmpDir);
+    assert.ok(added.success, added.error);
+    assert.strictEqual(JSON.parse(added.output).phase_number, 2);
+  });
+
+  test('a first write that fails puts the folder back', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma');
+    const preload = failWhen(['renameSync'], `a.endsWith(${JSON.stringify(native(`${PHASES}/03-gamma`))})`, 'EIO');
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload });
+    assert.ok(error.includes('Failed to renumber phase directories after removing phase 2'), error);
+    assert.ok(error.includes('Nothing was changed.'), error);
+  });
+
+  test('a ROADMAP.md that cannot be written puts the folder back', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload: failWritesTo('.planning/ROADMAP.md') });
+    assert.ok(error.includes('Nothing was changed.'), error);
+  });
+
+  for (const [label, preloadFor] of [
+    ['STATE.md cannot be written after ROADMAP.md was', () => failWritesTo('.planning/STATE.md')],
+    ['a second renumbering fails after the first', () => failWhen(['renameSync'], `a.endsWith(${JSON.stringify(native(`${PHASES}/04-delta`))})`, 'EIO')],
+  ]) {
+    test(`the folder stays aside, and is named, when ${label}`, () => {
+      write('02-01-PLAN.md', '# Plan\n');
+      addLaterPhases('03-gamma', '04-delta');
+      const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: preloadFor() });
+      assert.notStrictEqual(result.exitCode, 0, result.stdout);
+      assert.ok(!result.stderr.includes('Nothing was changed.'), result.stderr);
+      assert.ok(result.stderr.includes(`folder is at "${ASIDE}"`), result.stderr);
+      assert.ok(fs.existsSync(path.join(tmpDir, ...ASIDE.split('/'), '02-01-PLAN.md')));
+    });
+  }
+
+  for (const file of ['STATE.md', 'ROADMAP.md']) {
+    test(`refuses with and without --force when ${file} is a folder`, () => {
+      write('02-01-PLAN.md', '# Plan\n');
+      const target = path.join(tmpDir, '.planning', file);
+      cleanup(target);
+      fs.mkdirSync(target);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      assert.ok(error.includes(`".planning/${file}" is a folder, not a file. Nothing was changed.`), error);
+    });
+  }
+
+  for (const [label, name, stopped] of [['no file it renames', 'notes.md', false], ['a file it renames', '03-01-PLAN.md', true]]) {
+    test(`a later folder with ${label} ${stopped ? 'needs' : 'does not need'} to be changeable`, () => {
+      addLaterPhases('03-gamma');
+      const later = path.join(tmpDir, '.planning', 'phases', '03-gamma');
+      fs.renameSync(path.join(later, '03-01-PLAN.md'), path.join(later, name));
+      const preload = writeMethodFailurePreload(tmpDir, 'accessSync', native(`${PHASES}/03-gamma`), 'EACCES');
+      const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+      assert.strictEqual(result.exitCode === 0, !stopped, result.stderr);
+      assert.strictEqual(fs.existsSync(phaseDir), stopped);
+    });
+  }
+
 });
