@@ -24,7 +24,8 @@ describe('gsd-secret-read-guard: a quote nested in a ${…} inside double quotes
     ['a \'"\' nested in a `#` pattern', `echo "\${x#'"'}"; cat .env; : "'"`],
     ['the read behind `&&`', `echo "\${x##"'"}" && cat .env; : '"'`],
     // A `}` before the nested quote that is not the outer `${`'s own. Oracle: bash 3.2, 5.2 and 5.3, zsh, dash and ksh with
-    // a non-secret file. At least one of them runs each read; the `<( )` row runs in bash 5.2 and 5.3 alone.
+    // a non-secret file. At least one of them runs each read; the `<( )` row runs in bash 5.2 and 5.3 alone,
+    // the `${ cmd; }` and `${| cmd; }` rows in bash 5.3 alone.
     ['an inner `${y}` before the nested quote', `echo "\${x#\${y}"'"}"; cat .env; : '"'`],
     ['two inner expansions before it', `echo "\${x#\${y}\${z}"'"}"; cat .env; : '"'`],
     ['an inner `${y}` in a `:-` default', `echo "\${x:-\${y}"'"}"; cat .env; : '"'`],
@@ -34,6 +35,9 @@ describe('gsd-secret-read-guard: a quote nested in a ${…} inside double quotes
     ['a `}` inside a `$( )` before it', `echo "\${x:-$(echo })"'"}"; cat .env; : '"'`],
     ['a `}` inside backticks before it', `echo "\${x:-\`echo }\`"'"}"; cat .env; : '"'`],
     ['a `}` inside a `<( )` before it, which bash skips', `echo "\${x:-<(echo })"'"}"; cat .env; : '"'`],
+    ['a `}` inside a bash 5.3 `${ cmd; }` before it', `echo "\${x#\${ echo }; }"'"}"; cat .env; : '"'`],
+    ['a `}` inside a bash 5.3 `${| cmd; }` before it', `echo "\${x#\${| echo }; }"'"}"; cat .env; : '"'`],
+    ['a `${ cmd; }` split by a line continuation', `echo "\${x#\${\\\n echo }; }"'"}"; cat .env; : '"'`],
     ['an inner `${y}` split by a line continuation', `echo "\${x#$\\\n{y}"'"}"; cat .env; : '"'`],
     ['an escaped backslash and a newline before an inner `${y}`', `echo "\${x#\\\\\n\${y}"'"}"; cat .env; : '"'`],
   ];
@@ -51,6 +55,7 @@ describe('gsd-secret-read-guard: a quote nested in a ${…} inside double quotes
     ['an inner `${y}` with a harmless command after it', `echo "\${x#\${y}"'"}"; echo hi; : '"'`],
     ['an escaped `}` with a harmless command after it', `echo "\${x#\\}"'"}"; cat README.md; : '"'`],
     ['a `$( )` in a default with a harmless command after it', `echo "\${x:-$(echo })"'"}"; echo hi; : '"'`],
+    ['a `${ cmd; }` in a pattern with a harmless command after it', `echo "\${x#\${ echo }; }"'"}"; echo hi; : '"'`],
     ['a secret named only in a quoted argument', `echo "\${x#\${y}"a"}"; echo 'cat .env'`],
   ];
   for (const [label, cmd] of allowed) {
