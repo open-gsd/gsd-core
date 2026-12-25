@@ -564,13 +564,107 @@ describe('#6088 two different values of a phase flag are refused', () => {
   }
 });
 
+// ─── `--json` stays accepted where a verb ignored it ───────────────────────
+
+// The verbs of the families that refused `--json`, or read it as part of their input, before this
+// part (taken from the build of aa6e745aba). Every other verb ignored it, and still accepts it.
+const REFUSES_JSON = [
+  'audit-uat',
+  'init.autonomous', 'init.code-review', 'init.debug', 'init.discuss-phase-assumptions', 'init.execute-phase',
+  'init.new-milestone', 'init.new-project', 'init.onboard', 'init.phase-op', 'init.plan-phase', 'init.progress',
+  'init.quick', 'init.quick-batch', 'init.remove-workspace', 'init.review', 'init.update', 'init.verify-work',
+  'milestone.archive-quick', 'milestone.complete', 'milestone.next-step', 'milestone.release-tags',
+  'phase.add', 'phase.add-batch', 'phase.complete', 'phase.insert', 'phase.list-plans', 'phase.remove', 'phase.uat-passed',
+  'state.add-blocker', 'state.add-decision', 'state.add-roadmap-evolution', 'state.begin-phase', 'state.complete-phase',
+  'state.get', 'state.milestone-switch', 'state.planned-phase', 'state.prune', 'state.rebuild', 'state.record-metric',
+  'state.record-session', 'state.resolve-blocker', 'state.session-resume', 'state.sessions', 'state.signal-waiting',
+  'state.sync', 'state.update', 'state.validate',
+  'verification.all-summarized', 'verification.append-audit', 'verification.fingerprint',
+  'verify.commits',
+];
+// These two have a `--json` of their own that changes the output.
+const OWN_JSON = ['audit-open', 'validate.context'];
+
+const PLAN_FILE = '.planning/phases/03-gamma/03-01-PLAN.md';
+// Words and flags that carry a verb as far as it goes; a verb not listed takes none.
+const ARGV = {
+  'state.patch': ['--Status', 'x'],
+  'phase.mvp-mode': ['3'], 'phase.tdd-applicable': [PLAN_FILE], 'phase.next-decimal': ['3'], 'phases.clear': ['--confirm'],
+  'roadmap.get-phase': ['3'], 'roadmap.update-plan-progress': ['3'], 'roadmap.annotate-dependencies': ['3'],
+  'roadmap.upgrade': ['--convention', 'milestone-prefixed'],
+  'verify.plan-structure': [PLAN_FILE], 'verify.phase-completeness': ['3'], 'verify.references': [PLAN_FILE],
+  'verify.artifacts': [PLAN_FILE], 'verify.key-links': [PLAN_FILE], 'verify.schema-drift': ['3'], 'verify.context-drift': ['3'],
+  'verification.status': ['3'], 'verification.resolve-file': ['3'],
+  'validate.context': ['--tokens-used', '1', '--context-window', '10'],
+  'audit-open.acknowledge': ['--category', 'uat_gaps', '--milestone', 'v1.0', '--phase', '3', '--file', 'x.md'],
+};
+
+function writeJsonFixture(dir) {
+  const put = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  };
+  put('.planning/config.json', '{}');
+  put('.planning/ROADMAP.md', '# Roadmap\n\n## Milestone v1.0: Core\n\n- [ ] Phase 3: Gamma\n\n### Phase 3: Gamma\n\n**Goal:** c\n');
+  put('.planning/STATE.md', '---\ngsd_state_version: 1.0\nmilestone: v1.0\nstatus: executing\n---\n# Project State\n\n## Current Position\n\nPhase: 3\nStatus: executing\n');
+  put(PLAN_FILE, '---\nphase: 03-gamma\nplan: 01\nwave: 1\n---\n# Plan\n');
+}
+
+describe('#6088 --json on the verbs of the families', () => {
+  const verbs = Object.keys(CLI_SURFACE).filter((verb) => CORE_FAMILY.test(verb));
+  let root;
+  let calls = 0;
+  before(() => {
+    root = fs.realpathSync(createTempProject());
+    writeJsonFixture(path.join(root, 'template'));
+  });
+  after(() => cleanup(root));
+
+  /** One call in a fresh copy of the fixture, with what differs between two runs masked. */
+  function call(argv) {
+    const dir = path.join(root, `p${calls += 1}`);
+    fs.cpSync(path.join(root, 'template'), dir, { recursive: true });
+    const r = runTools(['--json-errors', ...argv], dir);
+    const text = `${r.stdout}|${r.stderr}`
+      .split(dir).join('$ROOT')
+      .replace(/\d{4}-\d\d-\d\d(T[\d:.]+Z?)?/g, 'DATE')
+      .replace(/"(\w*(?:timestamp|_at|_time|_id))":\s*("[^"]*"|\d+)/g, '"$1":0');
+    return { exitCode: r.exitCode, text, stderr: r.stderr };
+  }
+
+  test('the refusing list names declared verbs only', () => {
+    assert.deepEqual([...REFUSES_JSON, ...OWN_JSON].filter((v) => !verbs.includes(v)), []);
+  });
+
+  for (const verb of verbs) {
+    if (OWN_JSON.includes(verb)) continue;
+    const head = verb.split('.');
+    const rest = ARGV[verb] ?? [];
+    if (REFUSES_JSON.includes(verb)) {
+      test(`${verb} refuses --json, naming it`, () => {
+        const got = call([...head, ...rest, '--json']);
+        assert.notEqual(got.exitCode, 0, got.text);
+        assert.ok(String(lastJsonLine(got.stderr)?.message).includes('--json'), got.stderr);
+      });
+      continue;
+    }
+    test(`${verb} answers --json as it answers without it, wherever it stands`, () => {
+      const plain = call([...head, ...rest]);
+      for (const argv of [[...head, ...rest, '--json'], [...head, '--json', ...rest], [head[0], '--json', ...head.slice(1), ...rest]]) {
+        const got = call(argv);
+        assert.deepEqual([got.exitCode, got.text], [plain.exitCode, plain.text], argv.join(' '));
+      }
+    });
+  }
+});
+
 // ─── every shipped call of the #6088 families parses ───────────────────────
 
 /**
- * A scan that finds fewer calls than this has gone blind. It sits below the 354 found when it was
- * set, so that removing a documented call or two does not turn the test red.
+ * A scan that finds fewer calls than this has gone blind. It sits below the 916 found when it was
+ * set (shipped files and docs), so that removing a documented call or two does not turn the test red.
  */
-const SHIPPED_CALL_FLOOR = 320;
+const SHIPPED_CALL_FLOOR = 850;
 // `file variable` pairs whose flags the scan cannot know: a flag bundle the document never
 // assigns a literal value. A new pair fails the test, so its flags get checked by hand.
 const UNRESOLVED_BUNDLES = [];
@@ -643,6 +737,37 @@ describe('#6088 the shipped-call scan', () => {
     ['a flag that only begins like a global one', [`${CALL} \${X:+--raw-x}`], ['init execute-phase 1 --raw-x'], []],
     ['a global flag', [`${CALL} \${X:+--raw}`], [], []],
   ];
+  test('reads the docs and their translations, but not the records under them', () => {
+    const root = createTempProject();
+    const put = (file, verb) => {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), `Run \`gsd-tools ${verb} [--json]\`.\n`);
+    };
+    try {
+      put('docs/a.md', 'roadmap analyze');
+      put('docs/ja-JP/how-to/b.md', 'roadmap validate');
+      put('docs/adr/c.md', 'state load');
+      put('docs/research/d.md', 'state json');
+      put('docs/CHANGELOG.md', 'state sync');
+      const calls = shippedVerbCalls(root).calls.map((c) => c.argv.join(' ')).sort();
+      assert.deepEqual(calls, ['roadmap analyze --json', 'roadmap validate --json']);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test('a family named without a verb, or with a placeholder for it, is not a call', () => {
+    const lines = ['gsd-tools init', 'gsd-tools init <workflow> <phase>', 'gsd-tools state <update|patch>'];
+    const root = createTempProject();
+    try {
+      fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'docs', 'a.md'), ['```bash', ...lines, 'gsd-tools audit-uat', '```', ''].join('\n'));
+      assert.deepEqual(shippedVerbCalls(root).calls.map((c) => c.argv.join(' ')), ['audit-uat']);
+    } finally {
+      cleanup(root);
+    }
+  });
+
   for (const [form, lines, variants, unresolved] of specimens) {
     test(form, () => {
       assert.deepEqual(scanOf(lines), { variants, unresolved });

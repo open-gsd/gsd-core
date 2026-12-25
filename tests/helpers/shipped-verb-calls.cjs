@@ -2,8 +2,9 @@
 
 /**
  * Every call of a `gsd-tools` verb of the #6088 families that the shipped markdown
- * makes, as the argv the router would see. Words are split by the shell tokenizer of
- * shipped-command-scan.cjs; variables and placeholders get a neutral value.
+ * and the documentation make, as the argv the router would see. Words are split by
+ * the shell tokenizer of shipped-command-scan.cjs; variables and placeholders get a
+ * neutral value.
  */
 
 const fs = require('node:fs');
@@ -11,7 +12,9 @@ const path = require('node:path');
 const { tokenize, bareCommandName } = require('./shipped-command-scan.cjs');
 const { GLOBAL_FLAGS } = require('../../gsd-core/bin/lib/cli-surface.cjs');
 
-const ROOTS = ['gsd-core', 'agents', 'commands', 'skills', 'capabilities'];
+const ROOTS = ['gsd-core', 'agents', 'commands', 'skills', 'capabilities', 'docs'];
+// Records of what was decided or found, not instructions to run.
+const NOT_INSTRUCTIONS_RE = /^docs\/(?:adr|research)\/|(?:^|\/)CHANGELOG\.md$/;
 const FAMILIES = new Set([
   'init', 'state', 'phase', 'phases', 'roadmap', 'verify', 'validate', 'verification', 'milestone', 'audit-open', 'audit-uat',
 ]);
@@ -26,7 +29,9 @@ function markdownFiles(root) {
     const top = path.join(root, dir);
     if (!fs.existsSync(top)) continue;
     for (const entry of fs.readdirSync(top, { recursive: true, withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith('.md')) found.push(path.join(entry.parentPath, entry.name));
+      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+      const file = path.join(entry.parentPath, entry.name);
+      if (!NOT_INSTRUCTIONS_RE.test(path.relative(root, file).replace(/\\/g, '/'))) found.push(file);
     }
   }
   return found.sort();
