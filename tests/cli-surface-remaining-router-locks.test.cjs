@@ -269,7 +269,9 @@ suite('#6090 locks: eval, agent, git and planning', [
   lock('agent classify-failure of text that starts with --', ['agent', 'classify-failure', '--rate limit exceeded'], ok({ json: { class: 'quota-exceeded' } })),
   lock('agent unknown sub-command', ['agent', 'zzz'], unknownSub('Unknown agent subcommand. Available: classify-failure')),
   lock('git base-branch', BASE, ok()),
-  lock('git base-branch --is-protected', [...BASE, '--is-protected', 'main'], ok({ text: 'true' })),
+  // A configured name, so the row does not depend on the default branch name of the machine's git.
+  lock('git base-branch --is-protected', [...BASE, '--is-protected', 'zz-kept'], ok({ text: 'true' }),
+    { files: { '.planning/config.json': '{"git":{"protected_branches":["zz-kept"]}}\n' } }),
   lock('git base-branch --is-protected empty', [...BASE, '--is-protected', ''], ok({ text: 'false' })),
   lock('git base-branch --is-protected bare', [...BASE, '--is-protected'], ok({ text: 'false' })),
   lock('git base-branch stray word', [...BASE, 'zz'], usage('Unknown flag for git.base-branch: zz')),
@@ -358,7 +360,8 @@ const RWT_ROWS = [
   passes('--json-errors after -- is taken by main()', [...RWT, '--', 'echo', '--json-errors', 'x'], 'x'),
   passes('--exit-contract= after -- is taken by main()', [...RWT, '--', 'echo', '--exit-contract=v2', 'x'], 'x'),
   passes('global flag names reach the child', [...RWT, '--', 'echo', '--raw', '--cwd', 'x', '--pick', 'y'], '--raw --cwd x --pick y'),
-  passes('--help after -- reaches the child', [...RWT, '--', 'echo', '--help'], '--help'),
+  // Not `echo`: GNU echo answers a lone --help with its own help.
+  passes('--help after -- reaches the child', [...RWT, '--', 'node', '-e', 'console.log(process.argv[1])', '--', '--help'], '--help'),
   passes('query in front', ['query', ...RWT, '--', 'echo', 'q'], 'q'),
   { id: "the child's exit code", argv: [...RWT, '--', 'node', '-e', 'process.exit(3)'], exit: 3 },
   { id: 'without <seconds>', argv: ['run-with-timeout'], exit: 2, stderr: 'run-with-timeout: missing <seconds>' },

@@ -54,6 +54,7 @@ module.exports = {
   "tests/cleanup-wave-primary-precheck-6917.test.cjs",
   "tests/cli-surface-host-router-locks.test.cjs",
   "tests/cli-surface-orchestration-gate-locks.test.cjs",
+  "tests/cli-surface-parity.test.cjs",
   "tests/cli-surface-remaining-router-locks.test.cjs",
   "tests/cline-install.test.cjs",
   "tests/cline-uninstall-symlinked-agents-md.test.cjs",
