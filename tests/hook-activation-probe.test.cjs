@@ -21,7 +21,6 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 
 const surface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 const scenarios = require('./fixtures/hook-registration/run-scenarios.cjs');
@@ -29,7 +28,7 @@ const { copyRuntimeFixture } = require('./helpers/install-shared.cjs');
 const { cleanup } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-const { STAGED_HOOK_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runHook } = require('./helpers/process-seam.cjs');
 
 const { hostBehaviorsFor } = require('../gsd-core/bin/lib/runtime-name-policy.cjs');
 
@@ -136,16 +135,15 @@ function probeRegistration({ command, file, hooksDir, root, input = PAYLOAD }) {
   const log = path.join(root, `probe-${process.hrtime.bigint()}.log`);
   const target = path.join(hooksDir, file);
   if (fs.existsSync(target)) fs.writeFileSync(target, file.endsWith('.sh') ? SH_STUB : JS_STUB);
-  const res = spawnSync('/bin/sh', ['-c', command], {
+  const res = runHook('-c', [command], {
+    interpreter: '/bin/sh',
     cwd: root,
     input,
-    encoding: 'utf8',
-    timeout: STAGED_HOOK_SCRIPT_TIMEOUT_MS,
     env: isolatedEnv({ home: root, override: { GSD_HOME: root, CLAUDE_PROJECT_DIR: root, GSD_PROBE_LOG: log } }),
   });
   const lines = fs.existsSync(log) ? splitLines(fs.readFileSync(log, 'utf8')).filter(Boolean) : [];
   const hit = lines.map((l) => JSON.parse(l)).find((e) => e.hook === file && String(e.payload).includes('gsd-5215'));
-  return { ran: Boolean(hit), status: res.status };
+  return { ran: Boolean(hit), outcome: res.outcome, status: res.exitCode };
 }
 
 describe('activation probe: every runtime × registered hook executes', () => {
@@ -177,7 +175,7 @@ describe('activation probe: every runtime × registered hook executes', () => {
           const failed = [];
           for (const r of registered) {
             const out = probeRegistration({ command: r.command, file: r.file, hooksDir, root: install.root });
-            if (!out.ran) failed.push(`${r.event}:${r.file} (exit ${out.status})\n    ${r.command}`);
+            if (!out.ran) failed.push(`${r.event}:${r.file} (${out.outcome}, exit ${out.status})\n    ${r.command}`);
           }
           assert.deepEqual(failed, [], `${rt.id} ${scope}: registered hook commands that never reached their script`);
         } finally {
@@ -225,7 +223,7 @@ describe('activation probe: antigravity hooks.json × registered hook executes',
         const failed = [];
         for (const r of registered) {
           const out = probeRegistration({ ...r, hooksDir, root: install.root, input: payloadFor(r.event, install.root) });
-          if (!out.ran) failed.push(`${r.event}:${r.file} (exit ${out.status})\n    ${r.command}`);
+          if (!out.ran) failed.push(`${r.event}:${r.file} (${out.outcome}, exit ${out.status})\n    ${r.command}`);
         }
         assert.deepEqual(failed, [], `antigravity ${scope}: registered hook commands that never reached their script`);
       } finally {
