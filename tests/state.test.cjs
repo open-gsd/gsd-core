@@ -28424,25 +28424,139 @@ describe('#7458 C: a label is claimed by the position of its line', () => {
     });
   }
 
+  const decisionWith = (text) => [...addArgs7458.decision('config'), '--rationale', text];
+  const fencedExample = (line) => `see\n\`\`\`yaml\n${line}\n\`\`\``;
+
+  for (const [label, key, filled] of [
+    ['Total Phases', 'progress.total_phases', 'Total Phases: 9'],
+    ['Status', 'status', 'Status: example'],
+    ['Progress', 'progress.percent', 'Progress: 40%'],
+  ]) {
+    test(`C: a fenced ${label} line with a value, which the reader takes -> refused, ${key}`, (t) => {
+      refused(t, settled7458('## Decisions', '', '- a'), decisionWith(fencedExample(filled)), key);
+    });
+  }
+
+  test('C: a fenced empty Total Phases line, which no command reads or writes -> written', (t) => {
+    const { after, project } = ok7458(t, settled7458('## Decisions', '', '- a'), decisionWith(fencedExample('Total Phases:')));
+    cli7458(project, ['update', 'Total Phases', 'XQX']);
+    assert.strictEqual(project.read(), after);
+  });
+
+  // Phase completion writes these two without masking fences.
+  for (const [label, key] of [['Status', 'status'], ['Progress', 'progress.percent']]) {
+    test(`C: a fenced empty ${label} line, which phase completion would fill -> refused, ${key}`, (t) => {
+      refused(t, settled7458('## Decisions', '', '- a'), decisionWith(fencedExample(`${label}:`)), key);
+    });
+  }
+
+  for (const [example, added, key] of [
+    ['Status: example', 'Status: y', 'status'],
+    ['Current Plan: 9', 'Current Plan: 2', 'current_plan'],
+    ['| Total Phases | 9 |', '| Total Phases | 3 |', 'progress.total_phases'],
+  ]) {
+    test(`C: ${added} below a fenced example -> refused: it is the line a command writes, ${key}`, (t) => {
+      const before = settled7458('## Notes', '', '```yaml', example, '```', '', '## Blockers', '', '- a');
+      refused(t, before, addArgs7458.blocker(`a\n${added}`), key);
+    });
+  }
+
+  const plan = ['## Current Position', '', 'Plan: 1 of 2', '', '## Blockers', '', '- a'];
+  for (const [added, name] of [
+    ['**Plan:** 2 of 2 in current phase', 'Plan'],
+    ['**Completed Phases:** 4', 'Completed Phases'],
+    ['State Head: 0123abc', 'State Head'],
+    ['**Current focus:** ship it', 'Current focus'],
+    ['**Milestone:** v2.0', 'milestone'],
+    ['Total plans completed: 7', 'Total plans completed'],
+  ]) {
+    test(`C: an added line "${added}", which a command reads or writes anywhere -> refused, ${name}`, (t) => {
+      const body = name === 'Plan' ? plan : ['## Blockers', '', '- a'];
+      refused(t, settled7458(...body), addArgs7458.blocker(`a\n${added}`), name);
+    });
+  }
+
+  test('C: a bold Phase line beside the plain one of Current Position, read by body-wide readers -> refused', (t) => {
+    const before = settled7458('## Current Position', '', 'Phase: 2 of 5 (Api)', '', '## Blockers', '', '- a');
+    refused(t, before, addArgs7458.blocker('a\n**Phase:** 4 of 5'), 'current_phase');
+  });
+
+  test('C: a Paused At line outside the session section, read by body-wide readers -> refused, paused_at', (t) => {
+    const before = settled7458('## Blockers', '', '- a', '', '## Session', '', 'Stopped At: x');
+    refused(t, before, addArgs7458.blocker('a\n**Paused At:** task 2'), 'paused_at');
+  });
+
+  test('C: labels nobody reads -> written', (t) => {
+    const added = 'a\n**Decision:** keep\n**Reason:** cost\nOwner: me';
+    const { after } = ok7458(t, settled7458('## Blockers', '', '- a'), addArgs7458.blocker(added));
+    assert.ok(after.includes('**Decision:** keep\n**Reason:** cost\nOwner: me'), after);
+  });
+
+  test('C: the labels the sync reads and the listed labels with a key are one set', (t) => {
+    const stateLib = require('../gsd-core/bin/lib/state.cjs');
+    const synced = stateLib._STATE_BODY_LABELS.filter((entry) => entry.keys.length > 0);
+    const every = lines7458(...synced.map((entry) => `${entry.label}: v`));
+    for (const [name, value] of Object.entries(stateLib._readSyncBodyFields(every))) {
+      assert.notStrictEqual(value, null, `${name} is read from a label the list does not hold`);
+    }
+    for (const { label, keys } of synced) {
+      const read = stateLib._readSyncBodyFields(`${label}: v\n`);
+      assert.ok(Object.values(read).includes('v'), `${label} is listed with a key and the sync does not read it`);
+      refused(t, settled7458('## Blockers', '', '- a'), addArgs7458.blocker(`a\n**${label}:** v`), keys[0]);
+    }
+  });
+
+  for (const command of ['add-blocker', 'resolve-blocker']) {
+    test(`C: an old empty Progress line, which the sync draws a bar on -> ${command} is written`, (t) => {
+      const before = settled7458('## Current Position', '', 'Progress: 99%', '', '## Blockers', '',
+        '- e0', '  **Progress:**', '- e1');
+      const project = project7458(t, before);
+      cleanup(path.join(project.dir, '.planning', 'phases'));
+      const result = cli7458(project, [command, '--text', 'e1']);
+      assert.strictEqual(result.exitCode, 0, result.stderr);
+    });
+  }
+
+  const stored = (value) => fm7458(`last_activity: ${value}`);
+  test('C: a last_activity the sync refreshes on disk is listed in `updated`', (t) => {
+    const before = stored('2025-12-12') + lines7458('# Project State', '', '## Current Position', '',
+      'Last Activity: 2026-01-01', '', '## Blockers', '', '- a');
+    const { json, after } = ok7458(t, before, addArgs7458.blocker('n'));
+    assert.strictEqual(frontmatterLib.extractFrontmatter(after).last_activity, '2026-01-01');
+    assert.ok(json.updated.includes('last_activity'), JSON.stringify(json.updated));
+  });
+
+  test('C: a last_activity that stays on disk is not listed in `updated`, though its body line went', (t) => {
+    const before = stored('2026-02-02') + lines7458('# Project State', '', '## Current Position', '',
+      'Last Activity: 2026-01-01', '', '## Blockers', '', '- gone', '  **Last Activity:** 2026-02-02', '- a');
+    const { json, after } = ok7458(t, before, ['resolve-blocker', '--text', 'gone']);
+    assert.strictEqual(frontmatterLib.extractFrontmatter(after).last_activity, '2026-02-02');
+    assert.ok(!json.updated.includes('last_activity'), JSON.stringify(json.updated));
+  });
+
   test('P1 (property): an added text is refused with nothing written, or feeds no key and no later field write', (t) => {
     const labels = ['Current Phase', 'Current Phase Name', 'Phase', 'Current Plan', 'Total Phases', 'Total Plans in Phase',
-      'Status', 'Progress', 'Last Activity', 'Last Activity Description', 'Stopped At', 'Paused At'];
+      'Status', 'Progress', 'Last Activity', 'Last Activity Description', 'Stopped At', 'Paused At', 'Plan',
+      'Completed Phases', 'State Head'];
     const forms = [(l, v) => `**${l}:** ${v}`, (l, v) => `${l}: ${v}`, (l, v) => `| ${l} | ${v} |`, (l, v) => `**${l}**: ${v}`];
     const project = project7458(t, null);
     const position = ['## Current Position', '', 'Phase: 2 of 5 (Api)', 'Status: In progress', 'Progress: [░░░░░░░░░░] 0%', ''];
-    const keys = (text) => text.split('\n---\n')[0].replace(/^last_updated.*$/m, '');
+    const keys = (text) => text.replace(/\r\n/g, '\n').split('\n---\n')[0].replace(/^last_updated.*$/m, '');
     const write = (before, text) => {
       fs.writeFileSync(project.statePath, before);
       return { ...cli7458(project, addArgs7458.blocker(text)), after: project.read() };
     };
     fc.assert(fc.property(
-      fc.boolean(), fc.boolean(), fc.boolean(), fc.constantFrom(...labels), fc.constantFrom(...forms),
+      fc.boolean(), fc.boolean(), fc.constantFrom(null, 'open', ''), fc.constantFrom(...labels), fc.constantFrom(...forms),
       fc.constantFrom('9', '12%', 'see below:', ':', '', 'None', 'task 2'), fc.constantFrom('\n', '\r', '\u2028'),
-      (withPosition, withSession, older, label, form, value, separator) => {
-        const before = settled7458(...(withPosition ? position : []), '## Blockers', '', '- a',
-          ...(older ? [`  **${label}:** open`] : []), '',
+      fc.boolean(), fc.boolean(),
+      (withPosition, withSession, older, label, form, value, separator, inFence, crlf) => {
+        const text = settled7458(...(withPosition ? position : []), '## Blockers', '', '- a',
+          ...(older === null ? [] : [`  **${label}:** ${older}`]), '',
           ...(withSession ? ['## Session', '', 'Stopped At: x', 'Paused At: None'] : []));
-        const added = write(before, `zz one${separator}${form(label, value)}`);
+        const before = crlf ? text.replace(/\n/g, '\r\n') : text;
+        const line = form(label, value);
+        const added = write(before, `zz one${separator}${inFence ? `\`\`\`yaml\n${line}\n\`\`\`` : line}`);
         if (added.exitCode !== 0) {
           assert.strictEqual(added.after, before);
           return;
@@ -28450,10 +28564,10 @@ describe('#7458 C: a label is claimed by the position of its line', () => {
         assert.strictEqual(keys(added.after), keys(write(before, 'zz one\nplain words').after));
         fs.writeFileSync(project.statePath, added.after);
         cli7458(project, ['update', label, 'XQX']);
-        const entry = (text) => text.slice(text.indexOf('- zz one')).split(/\r|\n|\u2028/).slice(0, 2);
+        const entry = (body) => body.slice(body.indexOf('- zz one')).split(/\r\n|\r|\n|\u2028/).slice(0, inFence ? 4 : 2);
         assert.deepStrictEqual(entry(project.read()), entry(added.after));
       },
-    ), { seed: 7458, numRuns: 60 });
+    ), { seed: 7458, numRuns: 150 });
   });
 
   test('P2 (property): a removal keeps every visible line outside a matching entry and shows no hidden one', () => {
@@ -28483,17 +28597,24 @@ describe('#7458 C: a label is claimed by the position of its line', () => {
 
   test('P3 (property): removing an entry that stood in the file is never refused', (t) => {
     const field = fc.constantFrom('**Progress:** 12%', 'Progress: 40%', '**Status:** open', '**Total Phases:** 7',
-      '**Current Phase:** 4', '**Phase:** 9 of 9 (Evil)', '**Last Activity:** 2026-01-01', 'Stopped At: here');
+      '**Current Phase:** 4', '**Phase:** 9 of 9 (Evil)', '**Last Activity:** 2026-01-01', 'Stopped At: here',
+      '**Progress:**', 'Progress:', '**Status:**', 'Plan: 2 of 3', '**Completed Phases:** 1',
+      '```yaml\nTotal Phases:\n```', '```yaml\nStatus: example\n```');
     const fields = fc.array(fc.tuple(fc.constantFrom('', '  '), field), { maxLength: 2 });
-    const project = finished(t, []);
-    fc.assert(fc.property(fields, fields, fields, fc.boolean(), (a, deploy, decisions, bar) => {
-      const entry = (text, more) => [`- ${text}`, ...more.map(([indent, line]) => indent + line)];
-      fs.writeFileSync(project.statePath, settled7458('## Current Position', '', 'Phase: 1 of 1 (A)',
-        ...(bar ? ['Progress: [░░░░░░░░░░] 0%'] : []), '', '## Blockers', '', ...entry('a', a), ...entry('deploy', deploy),
-        '', '## Decisions', '', ...entry('d', decisions)));
-      const result = cli7458(project, ['resolve-blocker', '--text', 'deploy']);
-      assert.strictEqual(result.exitCode, 0, `${result.stderr}\n${project.read()}`);
-    }), { seed: 7458, numRuns: 30 });
+    const done = finished(t, []);
+    const open = project7458(t, null);
+    cleanup(path.join(open.dir, '.planning', 'phases'));
+    fc.assert(fc.property(fields, fields, fields, fc.constantFrom(null, '[░░░░░░░░░░] 0%', '99%'), fc.boolean(), fc.boolean(),
+      (a, deploy, decisions, bar, finishedPlans, crlf) => {
+        const project = finishedPlans ? done : open;
+        const entry = (text, more) => [`- ${text}`, ...more.map(([indent, line]) => indent + line.replace(/\n/g, `\n${indent}`))];
+        const text = settled7458('## Current Position', '', 'Phase: 1 of 1 (A)',
+          ...(bar === null ? [] : [`Progress: ${bar}`]), '', '## Blockers', '', ...entry('a', a), ...entry('deploy', deploy),
+          '', '## Decisions', '', ...entry('d', decisions));
+        fs.writeFileSync(project.statePath, crlf ? text.replace(/\n/g, '\r\n') : text);
+        const result = cli7458(project, ['resolve-blocker', '--text', 'deploy']);
+        assert.strictEqual(result.exitCode, 0, `${result.stderr}\n${project.read()}`);
+      }), { seed: 7458, numRuns: 80 });
   });
 });
 
