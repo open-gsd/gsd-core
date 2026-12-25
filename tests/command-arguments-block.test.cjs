@@ -100,6 +100,13 @@ describe('#4780 argument-taking templates carry the standing <arguments> block',
     assert.ok(!/--text\s+"[^"]*\$ARGUMENTS/.test(qb.text), 'no double-quoted shell splice of the typed text');
   });
 
+  // #6089: the same rule for the graphify term, which the model writes into the fence.
+  test('graphify feeds the query term through a quoted heredoc, never inside a quoted argument', () => {
+    const graphify = commands.find((c) => c.file === 'graphify.md');
+    assert.ok(graphify.text.includes("<<'GSD_TERM_END'"), 'the heredoc delimiter must be quoted so the shell does not expand the term');
+    assert.ok(!/graphify query\s+["']?<term>/.test(graphify.text.split('### Step 2a')[1].split('```')[1]), 'no shell splice of the term');
+  });
+
   test('the "Parse the first token" bodies reference the labeled block', () => {
     let seen = 0;
     for (const c of argTaking) {

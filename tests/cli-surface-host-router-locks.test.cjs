@@ -1943,8 +1943,8 @@ const SHIPPED_GATES_AND_FAMILIES = [
   [0, ['quick-batch', 'cleanup-entry', '--agent-id', 'agent-3', '--worktree-path', '/tmp/w', '--branch', 'b', '--expected-base', 'abc',
     '--allowed-bases', '["abc"]', '--plan-content', '---\nfiles_modified: [a]\n---\n']],
   [0, 'quick-batch merge-routing --kind merge_failed --detail conflict'],
-  [0, 'quick-batch effective-concurrency --jobs auto --task-count 4 --capacity 8 --isolation worktree'],
-  [0, 'quick-batch effective-concurrency --jobs 2 --task-count 4 --capacity 8 --isolation worktree --mutating'],
+  [0, 'quick-batch effective-concurrency --jobs auto --task-count 4 --capacity 8 --isolation harness-worktree'],
+  [0, 'quick-batch effective-concurrency --jobs 2 --task-count 4 --capacity 8 --isolation harness-worktree --mutating'],
   [0, 'quick-batch verification-routing --status passed'],
   [0, ['quick-batch', 'filter-executed', '--eligible', '["a"]', '--executed', '[]']],
   [0, ['quick-batch', 'spawn-plan', '--eligible', '["a"]', '--capacity', '2', '--in-flight', '0']],
@@ -2236,7 +2236,10 @@ function repeated(c, ...values) {
   try {
     for (const step of c.pre ?? []) assert.equal(run(root, step).exitCode, 0, `${c.verb}: setup`);
     const r = run(root, withFlag(c.argv, c.flag, ...values));
-    const stable = (text) => String(text).split(root).join('<root>').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, '<time>');
+    // Stdout is JSON, where the backslashes of a Windows path are doubled; some verbs print it with slashes.
+    const spellings = [JSON.stringify(root).slice(1, -1), root, root.split(path.sep).join('/')];
+    const stable = (text) => spellings.reduce((out, spelled) => out.split(spelled).join('<root>'), String(text))
+      .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, '<time>');
     const seen = c.see ? c.see(root) : { out: stable(r.stdout), message: stable(r.body?.message) };
     return { exit: r.exitCode, message: String(r.body?.message), seen: { exit: r.exitCode, seen } };
   } finally {

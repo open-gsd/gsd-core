@@ -435,6 +435,20 @@ describe('#5637 what an install writes', () => {
     }
   });
 
+  // A local windsurf install reads its commands from gsd-core/commands, which `installedMarkdown` leaves out.
+  test('windsurf local scope: the commands under gsd-core/commands/gsd are stamped', () => {
+    const { root, configDir } = runMinimalInstall({ runtime: 'windsurf', scope: 'local' });
+    try {
+      for (const [name, token] of [['graphify.md', 'GSD_TERM_END'], ['quick-batch.md', 'GSD_QUICK_BATCH_ARGS_END']]) {
+        const text = fs.readFileSync(path.join(configDir, 'gsd-core', 'commands', 'gsd', name), 'utf8');
+        assert.equal(BARE_RE.test(text), false, `${name} still has a bare terminator`);
+        assert.match(text, new RegExp(`^${token}_[0-9a-f]{32}\\r?$`, 'm'), name);
+      }
+    } finally {
+      cleanup(root);
+    }
+  });
+
   test('generated Pi package skills stay canonical: a build-time nonce would be a constant shared by every user', () => {
     const text = fs.readFileSync(path.join(REPO, 'pi', 'package-skills', 'gsd-quick-batch', 'SKILL.md'), 'utf8');
     assert.ok(/^GSD_QUICK_BATCH_ARGS_END\r?$/m.test(text));
