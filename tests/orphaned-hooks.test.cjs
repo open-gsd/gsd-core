@@ -1025,6 +1025,21 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     ]);
   });
 
+  test('of two calls that differ only in the shell key the installer adds, one stays', { skip: process.platform === 'win32' }, (t) => {
+    const targetDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7329-'));
+    t.after(() => cleanup(targetDir));
+    const settings = {};
+    registerGlobal(targetDir, settings, { platform: 'win32' });
+    const [installed] = guardGroupsOf(settings, GUARD);
+    const unstamped = { ...installed.hooks[0] };
+    delete unstamped.shell;
+    settings.hooks.PreToolUse = [{ matcher: installed.matcher, hooks: [unstamped, installed.hooks[0]] }];
+
+    registerGlobal(targetDir, settings, { platform: 'win32' });
+
+    assert.deepStrictEqual(guardGroupsOf(settings, GUARD), [installed]);
+  });
+
   for (const platform of ['linux', 'win32']) {
     test(`a config root shared by two homes keeps one guard of each (${platform})`, { skip: process.platform === 'win32' }, (t) => {
       const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7329-'));
