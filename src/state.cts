@@ -216,6 +216,9 @@ import {
   normalizeStateStatus,
   shouldPreserveExistingProgress,
   stateExtractField,
+  stateFieldRead,
+  stateFieldWriteTarget,
+  stateCurrentPositionSection,
   stateFieldValue,
   toFiniteNumber,
   // #3696: the `last_activity` invariant that `state validate` (S008/S009) now
@@ -2724,9 +2727,13 @@ function cmdStateSessions(ctx: ProjectContext, options: StateSessionIdentityOpti
  * Returns the section body, or null.
  */
 function matchSessionSection(body: string): string | null {
-  const section = collectSection(body, isSessionHeading, { levelBounded: true })
+  return matchSessionSpan(body)?.body ?? null;
+}
+
+/** The session section with its place in `body`. */
+function matchSessionSpan(body: string): ReturnType<typeof collectSection> {
+  return collectSection(body, isSessionHeading, { levelBounded: true })
     ?? collectSection(body, isSessionContinuityHeading, { levelBounded: true });
-  return section ? section.body : null;
 }
 
 
@@ -3454,8 +3461,6 @@ function readSyncBodyFields(body: string) {
     pausedAt: stateExtractField(session, 'Paused At'),
   };
 }
-
-type StateSyncBodyFields = ReturnType<typeof readSyncBodyFields>;
 
 /**
  * The current phase the body names, as the frontmatter regeneration reads it.
@@ -6216,10 +6221,13 @@ const STATE_ANY_PHASE_LABEL_RE = /(?<![A-Za-z0-9])Phase [A-Za-z0-9_-]*\d/;
 
 /**
  * What makes two lines the same line across a write: it drops blanks at a line
- * end, and the sync draws the bar of a `Progress:` line.
+ * end, and the sync draws the bar and percent of a `Progress` line.
  */
 function stateLineIdentity(line: string): string {
-  return line.replace(/\[[█░]+\] /, '').trimEnd();
+  const drawn = /^[ \t]*(\*\*Progress:\*\*|Progress:)/i.test(line)
+    ? line.replace(/(?:\[[^\]]*\][ \t]*)?\d{1,3}%/, '%')
+    : line.replace(/\[[█░]+\] /, '');
+  return drawn.trimEnd();
 }
 
 /**
@@ -6600,96 +6608,107 @@ function stateFieldLine(text: string, field: string): string | null {
   return at < 0 ? null : text.split('\n')[text.slice(0, at).split('\n').length - 1];
 }
 
-/** The body reading behind each frontmatter key, in the precedence the sync gives it. */
-const STATE_SYNC_KEY_READINGS: Readonly<Record<string, (f: StateSyncBodyFields) => string | null>> = {
-  current_phase: (f) => f.currentPhase ?? f.phaseLine,
-  current_phase_name: (f) => f.currentPhaseName ?? f.phaseLine,
-  current_plan: (f) => f.currentPlan,
-  status: (f) => f.pausedAt ?? f.status,
-  stopped_at: (f) => f.stoppedAt,
-  paused_at: (f) => f.pausedAt,
-  last_activity: (f) => f.lastActivity,
-  last_activity_desc: (f) => f.lastActivityDesc ?? f.lastActivity,
-  'progress.total_phases': (f) => f.totalPhases,
-  'progress.total_plans': (f) => f.totalPlans,
-  'progress.percent': (f) => f.progress,
-};
+/** Each label `readSyncBodyFields` reads, with the frontmatter keys read from it. */
+const STATE_SYNC_LABELS: ReadonlyArray<readonly [label: string, ...keys: string[]]> = [
+  ['Current Phase', 'current_phase'],
+  ['Current Phase Name', 'current_phase_name'],
+  ['Phase', 'current_phase', 'current_phase_name'],
+  ['Current Plan', 'current_plan'],
+  ['Total Phases', 'progress.total_phases'],
+  ['Total Plans in Phase', 'progress.total_plans'],
+  ['Status', 'status'],
+  ['Progress', 'progress.percent'],
+  ['Last Activity', 'last_activity', 'last_activity_desc'],
+  ['Last Activity Description', 'last_activity_desc'],
+  ['Stopped At', 'stopped_at'],
+  ['Paused At', 'paused_at', 'status'],
+];
 
 /** A written session field is the session section's own, so it is not held against that section. */
 const STATE_SESSION_FRONTMATTER_KEYS: ReadonlySet<string> = new Set(['stopped_at', 'paused_at']);
 
 /**
- * `body` with every line this write added to a declared section passed through
- * `change`, or null when it added none. A line that stood in the section before,
- * counted as often as it stood there, is not an added one.
+ * First and last offset of each line this write added to a declared section of
+ * `body`. A line that stood in the section before is not an added one: the
+ * unchanged head and tail stay, and between them each earlier line counts once.
  */
-function stateChangeAddedLines(
+function stateAddedLineSpans(
   preBody: string,
   body: string,
   declared: ReadonlyArray<StateSectionTarget>,
-  change: (line: string) => string,
-): string | null {
-  // Every break a field reader takes as the end of a line; the odd parts are the breaks.
-  const split = (text: string): string[] => text.split(/(\r\n|[\n\r\u2028\u2029])/);
-  const parts = split(body);
-  const added = new Set<number>();
+): Array<readonly [number, number]> {
+  // Every break a field reader takes as the end of a line.
+  const lines = (text: string, from: number, to: number) => {
+    const found: Array<{ identity: string; from: number; to: number }> = [];
+    let offset = from;
+    text.slice(from, to).split(/(\r\n|[\n\r\u2028\u2029])/).forEach((part, i) => {
+      if (i % 2 === 0) found.push({ identity: stateLineIdentity(part), from: offset, to: offset + part.length });
+      offset += part.length;
+    });
+    return found;
+  };
+  const added: Array<readonly [number, number]> = [];
   for (const target of declared) {
     const span = resolveStateSection(body, target);
     if (span === null) continue;
     const earlier = resolveStateSection(preBody, target);
-    const before = new Map<string, number>();
-    for (const line of earlier === null ? [] : split(preBody.slice(earlier.bodyStart, earlier.end))) {
-      before.set(stateLineIdentity(line), (before.get(stateLineIdentity(line)) ?? 0) + 1);
-    }
-    let offset = 0;
-    for (let i = 0; i < parts.length; offset += parts[i].length + (parts[i + 1]?.length ?? 0), i += 2) {
-      if (offset < span.bodyStart || offset >= span.end) continue;
-      const identity = stateLineIdentity(parts[i]);
-      const left = before.get(identity) ?? 0;
-      if (left > 0) before.set(identity, left - 1);
-      else added.add(i);
+    const before = earlier === null ? [] : lines(preBody, earlier.bodyStart, earlier.end);
+    const after = lines(body, span.bodyStart, span.end);
+    const most = Math.min(before.length, after.length);
+    let head = 0;
+    while (head < most && before[head].identity === after[head].identity) head++;
+    let tail = 0;
+    while (tail < most - head && before[before.length - 1 - tail].identity === after[after.length - 1 - tail].identity) tail++;
+    const left = new Map<string, number>();
+    for (const line of before.slice(head, before.length - tail)) left.set(line.identity, (left.get(line.identity) ?? 0) + 1);
+    for (const line of after.slice(head, after.length - tail)) {
+      const count = left.get(line.identity) ?? 0;
+      if (count > 0) left.set(line.identity, count - 1);
+      else added.push([line.from, line.to]);
     }
   }
-  if (added.size === 0) return null;
-  for (const i of added) parts[i] = change(parts[i]);
-  return parts.join('');
-}
-
-/** A field line with a mark at the end of its value; any other line as it is. */
-function stateMarkValue(line: string): string {
-  if (!/[:|]/.test(line) || /:(\*\*)?[ \t]*$/.test(line)) return line;
-  const text = line.trimEnd();
-  return text.endsWith('|') ? `${text.slice(0, -1).trimEnd()}\u0001 |` : `${text}\u0001`;
+  return added;
 }
 
 /**
- * The frontmatter keys the sync reads from a line this write added to a declared
- * section: the reading changes when the values of those lines do. The value need
- * not differ from the one before, as that line is what a later write would change.
+ * The frontmatter keys whose label this write claims: the line the sync's reader
+ * takes for it, or the line the field writer or the progress bar would replace
+ * for it, is one the write added to a declared section. By position, whatever
+ * the value and whatever else would win over the line today. A session field in
+ * the session section is that section's own.
  */
 function stateKeysFedByWrite(
   preBody: string,
   body: string,
   declared: ReadonlyArray<StateSectionTarget>,
 ): Set<string> {
+  const added = stateAddedLineSpans(preBody, body, declared);
+  const outsideSession = stateAddedLineSpans(preBody, body,
+    declared.filter((t) => !('kind' in t && t.kind === 'session')));
+  const position = stateCurrentPositionSection(body);
+  const session = matchSessionSpan(body);
   const fed = new Set<string>();
-  const written = readSyncBodyFields(body);
-  for (const sessionKeys of [false, true]) {
-    const targets = sessionKeys ? declared.filter((t) => !('kind' in t && t.kind === 'session')) : declared;
-    const marked = stateChangeAddedLines(preBody, body, targets, stateMarkValue);
-    if (marked === null) continue;
-    const changed = readSyncBodyFields(marked);
-    for (const [key, read] of Object.entries(STATE_SYNC_KEY_READINGS)) {
-      if (STATE_SESSION_FRONTMATTER_KEYS.has(key) === sessionKeys && read(written) !== read(changed)) fed.add(key);
+  for (const [label, ...keys] of STATE_SYNC_LABELS) {
+    const sessionField = keys.some((key) => STATE_SESSION_FRONTMATTER_KEYS.has(key));
+    const scope = sessionField ? session : label === 'Phase' ? position : null;
+    const text = scope?.body ?? body;
+    const read = stateFieldRead(sessionField ? maskFencedLines(text) : text, label);
+    const taken = [read === null ? null : (scope?.bodyStart ?? 0) + read.at];
+    if (sessionField) {
+      // `state update` writes a session field in the session section only, fences
+      // masked, behind a line break (`writeOutsideFences`).
+      const target = session === null ? null : stateFieldWriteTarget(`\n${maskFencedLines(session.body)}`, label);
+      if (session !== null && target !== null) taken.push(session.bodyStart + target.at - 1);
+    } else {
+      taken.push(stateFieldWriteTarget(body, label)?.at ?? null);
+      if (label === 'Progress') taken.push(stateTransitionMod.stateProgressLineAt(body));
+    }
+    const spans = sessionField ? outsideSession : added;
+    if (taken.some((at) => at !== null && spans.some(([from, to]) => at >= from && at <= to))) {
+      for (const key of keys) fed.add(key);
     }
   }
   return fed;
-}
-
-/** The number the sync takes from a body line for a `progress.*` key. */
-function stateProgressNumber(key: string, line: string | null): number | null {
-  const found = line === null ? null : (key === 'progress.percent' ? /(\d+)%/ : /^\s*(\d+)/).exec(line);
-  return found === null ? null : parseInt(found[1], 10);
 }
 
 /**
@@ -6810,8 +6829,8 @@ function verifyStateWriteIntent(
   seen: {
     /** What the same sync makes of the unchanged file; asked for only when something is out of scope. */
     readonly unchanged?: () => string;
-    /** What the same sync makes of the file with another body. */
-    readonly withBody?: (body: string) => string;
+    /** The file as the operation left it, before the sync. */
+    readonly changed?: string;
     readonly declared?: ReadonlyArray<{ readonly lines: ReadonlyArray<string>; readonly by: string }>;
   } = {},
 ): StateWriteIntentVerification {
@@ -6868,38 +6887,25 @@ function verifyStateWriteIntent(
           Object.prototype.hasOwnProperty.call(FIELD_CLASSIFICATION, key)
           && resolveFrontmatterPath(preFm, key) === STATE_FIELD_ABSENT
           && resolveFrontmatterPath(postFm, key) !== STATE_FIELD_ABSENT;
-        const fed = stateKeysFedByWrite(preBody, postBody, declaredSpans);
-        for (const key of fed) {
-          if (declared(key) || resolveFrontmatterPath(postFm, key) === STATE_FIELD_ABSENT) continue;
-          // A progress value may come from the disk or be kept from the frontmatter,
-          // whatever the line says: ask the sync with other digits on the added lines.
-          if (key.startsWith('progress.')) {
-            const other = stateChangeAddedLines(preBody, postBody, declaredSpans,
-              (line) => line.replace(/\d/g, (d) => String((Number(d) + 1) % 10)));
-            if (other === null || seen.withBody === undefined) continue;
-            const probe = extractFrontmatter(seen.withBody(other), statePath) as Record<string, unknown>;
-            if (!stateFieldValuesDiffer(resolveFrontmatterPath(probe, key), resolveFrontmatterPath(postFm, key))) continue;
-          }
+        for (const key of stateKeysFedByWrite(preBody, postBody, declaredSpans)) {
+          if (declared(key)) continue;
           const region: StateOutOfScopeRegion = { region: 'frontmatter', name: key };
           fedRegions.add(region);
           outOfScope.push(region);
         }
         const judged = (key: string): boolean => outOfScope.some((r) => r.region === 'frontmatter' && r.name === key);
-        // A removal may leave a line that was there before as the one a progress key is read from.
-        const movedToEarlierLine = (key: string): boolean => {
-          const read = STATE_SYNC_KEY_READINGS[key];
-          if (!key.startsWith('progress.') || read === undefined) return false;
-          const line = read(readSyncBodyFields(postBody));
-          return line !== read(readSyncBodyFields(preBody))
-            && stateProgressNumber(key, line) === resolveFrontmatterPath(postFm, key);
-        };
+        // A write of declared sections alone changes no line outside them, so where
+        // it claims no label, a key read from the body or counted as progress is
+        // what the sync makes of lines that stood there before.
+        const sectionsOnly = intent.syncRefresh === 'expected' && declaredSpans.length === intent.assertions.length;
         // Non-body-sourced keys: `computeChangedFrontmatterFields` skips body-sourced
         // keys entirely when handed no `bodyDeltas`; those are judged just below.
         for (const key of computeChangedFrontmatterFields(preFm, postFm, undefined)) {
-          if (declared(key) || judged(key) || schemaMaterialized(key) || movedToEarlierLine(key)) continue;
+          if (declared(key) || judged(key) || schemaMaterialized(key)) continue;
+          if (sectionsOnly && /^progress(\.|$)/.test(key)) continue;
           outOfScope.push({ region: 'frontmatter', name: key });
         }
-        const topKeys = new Set([...Object.keys(preFm), ...Object.keys(postFm)]);
+        const topKeys = sectionsOnly ? new Set<string>() : new Set([...Object.keys(preFm), ...Object.keys(postFm)]);
         for (const key of topKeys) {
           if (stateTransitionMod.getFrontmatterBodySource(key) === null) continue;
           const before = resolveFrontmatterPath(preFm, key);
@@ -6917,11 +6923,15 @@ function verifyStateWriteIntent(
 
     const preUnits = collectStateBodyUnits(preBody);
     // A declared section that the write added must not renumber its namesakes.
-    const added = declaredSpans.flatMap((target) => {
-      const span = resolveStateSection(preBody, target) === null ? resolveStateSection(postBody, target) : null;
+    const unitsWritten = (body: string) => collectStateBodyUnits(body, declaredSpans.flatMap((target) => {
+      const span = resolveStateSection(preBody, target) === null ? resolveStateSection(body, target) : null;
       return span === null ? [] : [span];
-    });
-    const postUnits = collectStateBodyUnits(postBody, added);
+    }));
+    const postUnits = unitsWritten(postBody);
+    // What the operation itself made of the body, before the sync ran.
+    const changedUnits = seen.changed === undefined || intent.syncRefresh !== 'expected'
+      ? null : unitsWritten(stripFrontmatter(seen.changed));
+    const barless = (text: string): string => text.replace(/^[ \t]*(\*\*Progress:\*\*|Progress:).*$/gim, '');
     // A field whose caller claims no earlier value may also restyle its bold label.
     const restyled = new Set(intent.assertions.filter((a) => a.prior === 'none').map((a) => a.field));
     const owners = new Map<string, string[]>();
@@ -6966,6 +6976,10 @@ function verifyStateWriteIntent(
       if (before !== undefined && after !== undefined && before.text === after.text) continue;
       const unit = (after ?? before) as StateBodyUnit;
       if (sectionScope.has(key)) continue;
+      // A unit the operation left as it was, differing in its `Progress` line
+      // alone, is the sync drawing the bar.
+      if (before !== undefined && after !== undefined && changedUnits?.get(key)?.text === before.text
+        && barless(before.text) === barless(after.text)) continue;
       if (before !== undefined && after !== undefined && replays(key, before.text, after.text)) continue;
       const region = { ...unit.region };
       strayUnits.set(region, key);
@@ -7245,8 +7259,7 @@ function applyStateWriteIntent(
       });
       verification = readable(verifyStateWriteIntent(intent, pre, candidate, statePath, preWriteState.bodyDeltas, phaseRead, {
         unchanged: () => syncAndPreserveStateMd(pre, pre, statePath, ctx, sync),
-        // `body` is compared as the seam writes it; the frontmatter is the file's own.
-        withBody: (other) => syncAndPreserveStateMd(pre, read.slice(0, read.length - stripFrontmatter(read).length) + other, statePath, ctx, sync),
+        changed,
         declared: applied.declared,
       }));
       normalized = normalizeContent(statePath, candidate, { prior: pre }).content;

@@ -9,7 +9,7 @@
 
 import { splitTableRow, parseMarkdownTable, isDelimiterRow, escapeCell } from './markdown-table.cjs';
 import { clampPercentFromFraction } from './phase-lifecycle.cjs';
-import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings, matchFenceDelimiter } from './markdown-sectionizer.cjs';
+import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { parsePlanningDoc, FIELD_LINE_BREAK_RE } from './planning-document.cjs';
@@ -740,23 +740,28 @@ export function insertMissingSessionFields(body: string, fields: readonly Sessio
 }
 
 export function stateExtractField(content: string, fieldName: string): string | null {
+  return stateFieldRead(content, fieldName)?.value ?? null;
+}
+
+/** What `stateExtractField` reads, with an offset on the line it takes it from. */
+export function stateFieldRead(content: string, fieldName: string): { value: string; at: number } | null {
   const escaped = escapeRegex(fieldName);
   // Bold line-start format: **FieldName:** value. Leading same-line whitespace
   // matches the writer's established indented-field tolerance.
   const boldPattern = new RegExp(`^[ \\t]*\\*\\*${escaped}:\\*\\*[ \\t]*(.+)`, 'im');
   const boldMatch = content.match(boldPattern);
   if (boldMatch)
-    return boldMatch[1].trim();
+    return { value: boldMatch[1].trim(), at: boldMatch.index ?? 0 };
   // Plain line-start format: FieldName: value
   const plainPattern = new RegExp(`^${escaped}:[ \\t]*(.+)`, 'im');
   const plainMatch = content.match(plainPattern);
   if (plainMatch)
-    return plainMatch[1].trim();
+    return { value: plainMatch[1].trim(), at: plainMatch.index ?? 0 };
   // Pipe-table format: | FieldName | value |
   // (Separator rows such as `| --- | --- |` are excluded.)
   const hit = locateFieldRow(content, fieldName);
   if (hit)
-    return hit.rawValue.trim();
+    return { value: hit.rawValue.trim(), at: hit.valueStart };
   return null;
 }
 
@@ -865,10 +870,14 @@ export function stateFieldValue(
  * Returns the section body, or null (caller falls back to full-body search).
  */
 export function stateCurrentPositionSlice(body: string): string | null {
+  return stateCurrentPositionSection(body)?.body ?? null;
+}
+
+/** The Current Position section with its place in `body`. */
+export function stateCurrentPositionSection(body: string): ReturnType<typeof collectSection> {
   const isCurrentPosition = (h: HeadingToken): boolean =>
     (h.level === 2 || h.level === 3) && h.text.trim().toLowerCase() === 'current position';
-  const section = collectSection(body, isCurrentPosition, { levelBounded: true });
-  return section ? section.body : null;
+  return collectSection(body, isCurrentPosition, { levelBounded: true });
 }
 
 /**
@@ -890,6 +899,24 @@ function joinFieldReplacement(prefix: string, newValue: string): string {
   const value = `${newValue}`;
   const needsSeparator = value.length > 0 && !/[ \t]$/.test(prefix);
   return `${prefix}${needsSeparator ? ' ' : ''}${value}`;
+}
+
+/**
+ * The place `stateReplaceField` writes `fieldName`: the first bold line, else
+ * the first plain line, else the first table row. `at` is an offset on that line.
+ */
+export function stateFieldWriteTarget(content: string, fieldName: string) {
+  const parsed = parsePlanningDoc(content, 'STATE.md');
+  if (parsed.ok) {
+    for (const node of parsed.value.nodes) {
+      if (node.kind !== 'boldField' || node.label.toLowerCase() !== fieldName.toLowerCase()) continue;
+      return { kind: 'bold' as const, at: node.labelSpan.start, field: node, source: parsed.value.source };
+    }
+  }
+  const plain = new RegExp(`^${escapeRegex(fieldName)}:[ \\t]*`, 'im').exec(content);
+  if (plain) return { kind: 'plain' as const, at: plain.index };
+  const row = locateFieldRow(content, fieldName);
+  return row ? { kind: 'table' as const, at: row.valueStart, row } : null;
 }
 
 export function stateReplaceField(content: string, fieldName: string, newValue: string): string | null {
@@ -967,32 +994,24 @@ export function stateReplaceField(content: string, fieldName: string, newValue: 
   // (`FIELD_LINE_BREAK_RE` — would forge sibling structure on splice, the
   // same hazard `setFieldValue` refuses at #4917/ADR-4910 Decision 2 & 4)
   // is refused by every rung (#4998): the function returns null.
-  const parsed = parsePlanningDoc(content, 'STATE.md');
-  if (parsed.ok) {
-    let boldField: Extract<(typeof parsed.value.nodes)[number], { kind: 'boldField' }> | null = null;
-    for (const node of parsed.value.nodes) {
-      if (node.kind !== 'boldField') continue;
-      if (node.label.toLowerCase() !== fieldName.toLowerCase()) continue;
-      boldField = node;
-      break;
-    }
-    if (boldField) {
-      // Replicates joinFieldReplacement's own `` `${newValue}` `` coercion
-      // (a caller may pass a non-string, e.g. a number, at the JS boundary
-      // even though the type signature says `string`) before the
-      // missing-separator normalization below: insert a single space when
-      // the existing label-to-value gap has none, so `**Status:**value`
-      // still becomes `**Status:** value` rather than gluing the two
-      // together.
-      const spacingText = parsed.value.source.slice(boldField.labelSpan.end, boldField.valueSpan.start);
-      const newValueStr = `${newValue}`;
-      const needsSeparator = newValueStr.length > 0 && !/[ \t]$/.test(spacingText);
-      const writeValue = `${needsSeparator ? ' ' : ''}${newValueStr}`;
-      if (!FIELD_LINE_BREAK_RE.test(writeValue)) {
-        return (
-          content.slice(0, boldField.valueSpan.start) + writeValue + content.slice(boldField.trailingSpan.end)
-        );
-      }
+  const target = stateFieldWriteTarget(content, fieldName);
+  if (target?.kind === 'bold') {
+    const boldField = target.field;
+    // Replicates joinFieldReplacement's own `` `${newValue}` `` coercion
+    // (a caller may pass a non-string, e.g. a number, at the JS boundary
+    // even though the type signature says `string`) before the
+    // missing-separator normalization below: insert a single space when
+    // the existing label-to-value gap has none, so `**Status:**value`
+    // still becomes `**Status:** value` rather than gluing the two
+    // together.
+    const spacingText = target.source.slice(boldField.labelSpan.end, boldField.valueSpan.start);
+    const newValueStr = `${newValue}`;
+    const needsSeparator = newValueStr.length > 0 && !/[ \t]$/.test(spacingText);
+    const writeValue = `${needsSeparator ? ' ' : ''}${newValueStr}`;
+    if (!FIELD_LINE_BREAK_RE.test(writeValue)) {
+      return (
+        content.slice(0, boldField.valueSpan.start) + writeValue + content.slice(boldField.trailingSpan.end)
+      );
     }
   }
   // #4998: the plain and table rungs refuse a line break too. Spliced in, it
@@ -1006,9 +1025,8 @@ export function stateReplaceField(content: string, fieldName: string, newValue: 
   }
   // Pipe-table format: | FieldName | value |
   // Preserve the surrounding pipe/whitespace structure; only swap the value cell.
-  const hit = locateFieldRow(content, fieldName);
-  if (hit) {
-    return content.slice(0, hit.valueStart) + newValue + content.slice(hit.valueEnd);
+  if (target?.kind === 'table') {
+    return content.slice(0, target.row.valueStart) + newValue + content.slice(target.row.valueEnd);
   }
   return null;
 }
@@ -1141,6 +1159,13 @@ function isEntryPlaceholder(text: string): boolean {
  * mark is text, and so is one inside a line. Linear.
  */
 export function blankBlockComments(lines: string[], headings: ReadonlyMap<number, unknown>): string[] {
+  for (const [from, to] of blockCommentRanges(lines, headings)) lines.fill('', from, to + 1);
+  return lines;
+}
+
+/** First and last line of each block comment, as `blankBlockComments` takes them. */
+export function blockCommentRanges(lines: string[], headings: ReadonlyMap<number, unknown>): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
   let close = 0;
   let heading = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -1154,10 +1179,10 @@ export function blankBlockComments(lines: string[], headings: ReadonlyMap<number
     heading = Math.max(heading, i + 1);
     while (heading < lines.length && !headings.has(heading + 1)) heading++;
     if (end >= lines.length || heading <= end) continue;
-    lines.fill('', i, end + 1);
+    ranges.push([i, end]);
     i = end;
   }
-  return lines;
+  return ranges;
 }
 
 // Where a list entry ends. The readers and `removeStateEntries` share these.
@@ -1937,39 +1962,6 @@ function holdsStateEntry(visible: string[]): boolean {
 const STATE_COMMENT_OPEN_RE = /^[ \t]*<!--/;
 
 /**
- * The fences and block comments of a section, each one unit from its opening
- * line to its closing line: a fence inside a comment is no fence, and a comment
- * mark inside a fence no comment. A comment that never closes is no unit, and
- * behind a fence that never closes all is code. Linear.
- */
-function stateSectionUnits(lines: string[]): { closingLine: Map<number, number>; openFence: boolean } {
-  const closingLine = new Map<number, number>();
-  let close = 0;
-  for (let i = 0; i < lines.length; i++) {
-    if (STATE_COMMENT_OPEN_RE.test(lines[i])) {
-      let end = i;
-      if (!lines[i].includes('-->', lines[i].indexOf('<!--') + 2)) {
-        close = Math.max(close, i + 1);
-        while (close < lines.length && !lines[close].includes('-->')) close++;
-        end = close;
-      }
-      if (end >= lines.length) continue;
-      closingLine.set(i, end);
-      i = end;
-      continue;
-    }
-    const fence = matchFenceDelimiter(lines[i]);
-    if (!fence?.canOpen) continue;
-    let end = i + 1;
-    while (end < lines.length && matchFenceDelimiter(lines[end])?.closes(fence) !== true) end++;
-    if (end === lines.length) return { closingLine, openFence: true };
-    closingLine.set(i, end);
-    i = end;
-  }
-  return { closingLine, openFence: false };
-}
-
-/**
  * The line after the entry that starts at `start`: where the readers end it, plus
  * a unit of `closingLine` that opens indented under it, through its closing line;
  * one at or left of the entry's indent ends it. For the entry that is removed
@@ -1984,6 +1976,7 @@ function stateEntryEnd(
   lastClose: number,
   start: number,
   removed = false,
+  lastRawClose = -1,
 ): number {
   const opening = STATE_ITEM_RE.exec(visible[start]);
   const indent = opening ? opening[1].length : 0;
@@ -2001,7 +1994,10 @@ function stateEntryEnd(
     }
     const text = visible[i].trim();
     if (headings.has(i + 1) || text.startsWith('|')) break;
-    if (removed && (STATE_COMMENT_OPEN_RE.test(visible[i]) || (text.startsWith('>') && !indented))) break;
+    if (removed && text.startsWith('>') && !indented) break;
+    // A mark the readers take for text: under the entry, with nothing that
+    // closes it further down, it is the entry's; otherwise it stays.
+    if (removed && STATE_COMMENT_OPEN_RE.test(visible[i]) && !(indented && i >= lastRawClose)) break;
     if (text === '') {
       item.gap = true;
       continue;
@@ -2043,8 +2039,11 @@ export function removeStateEntries(
   const fences = new Map(markdownFencedBlocks(lines)
     .filter((b) => b.closeLineIdx !== -1)
     .map((b) => [b.openLineIdx, b.closeLineIdx]));
-  const units = stateSectionUnits(lines).closingLine;
+  // The fences and comments as the readers have them: fences first, then the
+  // comments of what is left.
+  const units = new Map([...fences, ...blockCommentRanges(maskFencedLines(section).split('\n'), headings)]);
   const closingLines = new Set(units.values());
+  const lastRawClose = lines.map((line) => line.includes('-->')).lastIndexOf(true);
   // Found once, not per entry: a list may run to many thousands of lines.
   const lastClose = visible.map((line) => line.includes('-->')).lastIndexOf(true);
   const kept: string[] = [];
@@ -2056,7 +2055,7 @@ export function removeStateEntries(
       continue;
     }
     const match = needle !== '' && lines[i].slice(bullet[0].length).toLowerCase().includes(needle);
-    const end = stateEntryEnd(lines, visible, headings, match ? units : fences, lastClose, i, match);
+    const end = stateEntryEnd(lines, visible, headings, match ? units : fences, lastClose, i, match, lastRawClose);
     if (match) {
       matched = true;
       // What stays directly below must not attach to the entry above: a fence or
@@ -2078,7 +2077,7 @@ export function removeStateEntries(
     const own = child < 0 ? kept : kept.slice(0, child);
     const rest = child < 0 ? [] : kept.slice(child);
     // Behind a fence that is never closed, a `None` would be a line of its code.
-    const open = stateSectionUnits(own).openFence;
+    const open = markdownFencedBlocks(own).some((b) => b.closeLineIdx === -1);
     if (!open && !own.some((line) => isNothingWording(line.trim()) && line.trim() !== '')) {
       const above = own.join('\n').trimEnd();
       next = `${above ? `${above}\n` : ''}\nNone\n${rest.length > 0 ? `\n${rest.join('\n')}` : ''}`;

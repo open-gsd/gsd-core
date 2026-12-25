@@ -59,6 +59,20 @@ export function formatProgressMachineSegment(percent: number): string {
 // that reconciliation — ADR-3408 §8.3: `state sync` lets the body win, so
 // preservation must NOT run — which is why its correctness comes from
 // `syncCore`'s call here.
+/** The pattern of the line `stateReplaceProgressPercent` redraws in `body`, or null. */
+function progressLinePattern(body: string): RegExp | null {
+  const boldProgressPattern = /^([ \t]*\*\*Progress:\*\*[ \t]*)([^\r\n]*)$/im;
+  const plainProgressPattern = /^(Progress:[ \t]*)([^\r\n]*)/im;
+  if (boldProgressPattern.test(body)) return boldProgressPattern;
+  return plainProgressPattern.test(body) ? plainProgressPattern : null;
+}
+
+/** An offset on the line `stateReplaceProgressPercent` redraws in `body`, or null. */
+export function stateProgressLineAt(body: string): number | null {
+  const pattern = progressLinePattern(body);
+  return pattern ? pattern.exec(body)?.index ?? null : null;
+}
+
 export function stateReplaceProgressPercent(content: string, percent: number): string | null {
   const body = stripFrontmatter(content);
   // #2177: bold `**Progress:**` takes priority over the plain `^Progress:`
@@ -83,13 +97,7 @@ export function stateReplaceProgressPercent(content: string, percent: number): s
   // same-line confinement hazard). `$` is explicit-and-inert (`[^\r\n]*`
   // never crosses line terminators) and documents that the match ends at
   // end-of-line.
-  const boldProgressPattern = /^([ \t]*\*\*Progress:\*\*[ \t]*)([^\r\n]*)$/im;
-  const plainProgressPattern = /^(Progress:[ \t]*)([^\r\n]*)/im;
-  const pattern = boldProgressPattern.test(body)
-    ? boldProgressPattern
-    : plainProgressPattern.test(body)
-      ? plainProgressPattern
-      : null;
+  const pattern = progressLinePattern(body);
   if (!pattern) return null;
   const machineSegment = /(?:\[[^\]\r\n]*\][ \t]*)?\d{1,3}%/;
   const progress = formatProgressMachineSegment(percent);
