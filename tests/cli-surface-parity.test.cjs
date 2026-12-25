@@ -32,7 +32,7 @@ const { createTempProject, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { shippedVerbCalls } = require('./helpers/shipped-verb-calls.cjs');
 
-const UNDECLARED_BASELINE = 40;// set by the P1a implementation commit to the P1a count, lowered by each later sub-PR (#6088-#6090)
+const UNDECLARED_BASELINE = 33; // set by the P1a implementation commit to the P1a count, lowered by each later sub-PR (#6088-#6090)
 const SENTINEL = '--zz-undeclared-6051';
 const USAGE = ERROR_REASON.USAGE; // src/io.cts:401 -> 'usage'
 
@@ -215,6 +215,9 @@ describe('manifest agrees with real dispatch', () => {
   let observe;
   before(() => {
     tmpProject = createTempProject();
+    // #6089: `refactor` answers "disabled" for any argv while its capability is off.
+    fs.mkdirSync(path.join(tmpProject, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(tmpProject, '.planning', 'config.json'), JSON.stringify({ refactor: { trigger_enabled: true } }));
     observe = makeObserver(tmpProject);
   });
   after(() => {
@@ -431,6 +434,146 @@ describe('#6088 verbs a router refuses on purpose', () => {
     } finally {
       cleanup(dir);
     }
+  });
+});
+
+// ─── #6089: the orchestration and gate families ────────────────────────────
+
+const HOLDS = JSON.stringify({ kind: 'command-exit-zero', command: 'true' });
+const REFACTOR_PHASE = ['--phase', '3'];
+
+// Every verb of quick-batch, claude-orchestration, refactor, graphify and check, listed by hand with a
+// call and the same call plus one word too many. A `check` gate takes up to two words, because the
+// generic dispatch passes two to any gate a hook can name; evaluation-scope and predicate take none.
+const gate = (name) => [['check', name, '3'], ['check', name, '3', '', 'zzword']];
+const ORCH_VERBS = {
+  'check.api-coverage-verify-pre': gate('api-coverage-verify-pre'),
+  'check.auto-mode': gate('auto-mode'),
+  'check.decision-coverage-plan': gate('decision-coverage-plan'),
+  'check.decision-coverage-verify': gate('decision-coverage-verify'),
+  'check.decision-format': gate('decision-format'),
+  'check.evaluation-scope': [['check', 'evaluation-scope', '--phase', '3'], ['check', 'evaluation-scope', '--phase', '3', 'zzword']],
+  'check.gap-analysis-plan-post': gate('gap-analysis-plan-post'),
+  'check.predicate': [['check', 'predicate', '--predicate', HOLDS], ['check', 'predicate', '--predicate', HOLDS, 'zzword']],
+  'check.prohibition-enforcement': gate('prohibition-enforcement'),
+  'check.tdd-red-evidence': gate('tdd-red-evidence'),
+  'check.tdd-review-checkpoint': gate('tdd-review-checkpoint'),
+  'check.ui-plan-gate': gate('ui-plan-gate'),
+  'check.ui-safety-gate': gate('ui-safety-gate'),
+  'check.verify-codebase-drift': gate('verify-codebase-drift'),
+  'check.verify-command-paths': gate('verify-command-paths'),
+  'check.verify-context-drift': gate('verify-context-drift'),
+  'check.verify-failure-directions': gate('verify-failure-directions'),
+  'check.verify-schema-drift': gate('verify-schema-drift'),
+};
+const plain = (family, verb, ...call) => [[family, verb, ...call], [family, verb, ...call, 'zzword']];
+for (const [verb, call] of Object.entries({
+  create: ['--file', 'tasks.md'],
+  update: ['--batch', 'b', '--updates', '[]'],
+  resume: ['--batch', 'b'],
+  complete: ['--batch', 'b', '--quick-id', 'q', '--description', 'd', '--date', 'd', '--commit', 'c'],
+  'effective-concurrency': ['--jobs', '2', '--task-count', '2', '--capacity', '2'],
+  'merge-eligible': ['--wave-order', '[]', '--ready', '[]'],
+  'spawn-plan': ['--eligible', '[]', '--capacity', '1', '--in-flight', '0'],
+  'filter-executed': ['--eligible', '[]', '--executed', '[]'],
+  'verification-routing': ['--status', 'passed'],
+  'merge-routing': ['--kind', 'merged'],
+  'cleanup-entry': ['--worktree-path', 'w', '--branch', 'b', '--expected-base', 'e', '--plan-content', ''],
+  'parse-args': [],
+})) ORCH_VERBS[`quick-batch.${verb}`] = plain('quick-batch', verb, ...call);
+for (const [verb, call] of Object.entries({
+  'detect-backend': [],
+  'emit-workflow': ['--waves', 'waves.json', '--run-id', 'r'],
+  'resolve-wave-dispatch': ['--waves', 'waves.json', '--run-id', 'r'],
+})) ORCH_VERBS[`claude-orchestration.${verb}`] = plain('claude-orchestration', verb, ...call);
+for (const [verb, call] of Object.entries({
+  accept: REFACTOR_PHASE,
+  decline: [...REFACTOR_PHASE, '--reason', 'r'],
+  evaluate: REFACTOR_PHASE,
+  status: [],
+})) ORCH_VERBS[`refactor.${verb}`] = plain('refactor', verb, ...call);
+Object.assign(ORCH_VERBS, {
+  'graphify.build': plain('graphify', 'build', 'snapshot'),
+  'graphify.diff': plain('graphify', 'diff'),
+  'graphify.query': plain('graphify', 'query', 'two'),
+  'graphify.status': plain('graphify', 'status'),
+});
+const ORCH_FAMILY = /^(check|claude-orchestration|graphify|quick-batch|refactor)(\.|$)/;
+const ORCH_HEADS = ['check', 'claude-orchestration', 'graphify', 'quick-batch', 'refactor'];
+const VERBATIM = {
+  'quick-batch.cleanup-entry': ['plan-content'],
+  'quick-batch.complete': ['description'],
+  'quick-batch.merge-routing': ['detail'],
+  'quick-batch.parse-args': ['text'],
+};
+
+describe('#6089 orchestration and gate families are declared', () => {
+  test('every dispatchable verb of the families is in the hand-written list', () => {
+    const unlisted = verbUniverse().filter((v) => ORCH_FAMILY.test(v) && !ORCH_HEADS.includes(v)
+      && !Object.prototype.hasOwnProperty.call(ORCH_VERBS, v));
+    assert.deepEqual(unlisted, []);
+  });
+
+  test('every listed verb is declared in CLI_SURFACE, and no other verb of the families is', () => {
+    assert.deepEqual(Object.keys(CLI_SURFACE).filter((v) => ORCH_FAMILY.test(v)).sort(), Object.keys(ORCH_VERBS).sort());
+  });
+
+  test('no verb or family head of these families is left undeclared', () => {
+    assert.deepEqual(UNDECLARED_VERBS.filter((v) => ORCH_FAMILY.test(v)), []);
+  });
+
+  test('the manifest has them, and marks the verbatim flags', () => {
+    const manifest = new Map(buildManifest().verbs.map((v) => [v.verb, v]));
+    assert.deepEqual(Object.keys(ORCH_VERBS).filter((v) => !manifest.has(v)), []);
+    const marked = [...manifest.values()].filter((v) => v.verbatim).map((v) => [v.verb, v.verbatim]);
+    assert.deepEqual(Object.fromEntries(marked), VERBATIM);
+  });
+});
+
+describe('#6089 rows 1, 2: an undeclared flag or a word too many is refused, and nothing is written', () => {
+  let dir;
+  before(() => {
+    dir = createTempProject();
+    fs.mkdirSync(path.join(dir, '.planning'), { recursive: true });
+    // Every capability on: refactor answers "disabled" for any argv while it is off (row 21).
+    fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify({
+      refactor: { trigger_enabled: true },
+      graphify: { enabled: true },
+      claude_orchestration: { enabled: true },
+    }));
+    fs.writeFileSync(path.join(dir, 'tasks.md'), '- a\n- b\n');
+    fs.writeFileSync(path.join(dir, 'waves.json'), '{"waves":[]}');
+  });
+  after(() => cleanup(dir));
+
+  /** Run a call that must be refused: reason `usage`, and every file as it was. */
+  function refused(argv) {
+    const start = filesOf(dir);
+    const r = runTools(['--json-errors', ...argv], dir);
+    assert.equal(r.exitCode, 1, `${argv.join(' ')}: ${r.stdout}`);
+    const body = lastJsonLine(r.stderr);
+    assert.equal(body?.reason, USAGE, `${argv.join(' ')}: ${r.stderr}`);
+    assert.deepEqual(filesOf(dir), start, `${argv.join(' ')} wrote`);
+    return String(body.message);
+  }
+
+  for (const [verb, [call, over]] of Object.entries(ORCH_VERBS)) {
+    test(`${verb}: an undeclared flag`, () => {
+      const message = refused([...call, SENTINEL]);
+      assert.ok(message.includes(SENTINEL), message);
+    });
+    test(`${verb}: a word too many`, () => {
+      const message = refused(over);
+      assert.ok(message.includes('unexpected positional argument "zzword"') || message.includes('unexpected positional argument "words"'), message);
+    });
+  }
+
+  test('quick-batch parse-args: a word without --, --text or --stdin (row 12)', () => {
+    assert.ok(refused(['quick-batch', 'parse-args', 'foo']).includes('unexpected positional argument "foo"'));
+  });
+
+  test('graphify query: two unquoted words (row 27)', () => {
+    assert.ok(refused(['graphify', 'query', 'two', 'words']).includes('unexpected positional argument "words"'));
   });
 });
 
@@ -893,6 +1036,11 @@ describe('#6088 the shipped-call scan', () => {
     ['two echoes in one substitution', [`${CALL} $([ a ] && echo --tdd || echo --validate)`], ['init execute-phase 1 --tdd', 'init execute-phase 1 --validate'], []],
     ['a flag that only begins like a global one', [`${CALL} \${X:+--raw-x}`], ['init execute-phase 1 --raw-x'], []],
     ['a global flag', [`${CALL} \${X:+--raw}`], [], []],
+    ['a flag and its value as two guarded expansions', [`${CALL} \${X:+--wave} \${X:+"$X"}`], ['init execute-phase 1 --wave 3'], []],
+    // Only `:+` on both sides with a quoted value adds both together for every X; otherwise the flag can stand alone.
+    ['a guarded flag beside an unquoted value', [`${CALL} \${X:+--wave} \${X:+$X}`], ['init execute-phase 1 --wave'], []],
+    ['a flag guarded by + beside a value guarded by :+', [`${CALL} \${X+--wave} \${X:+"$X"}`], ['init execute-phase 1 --wave'], []],
+    ['a value guarded by + beside a flag guarded by :+', [`${CALL} \${X:+--wave} \${X+"$X"}`], ['init execute-phase 1 --wave'], []],
   ];
   test('reads the docs and their translations, but not the records under them', () => {
     const root = createTempProject();

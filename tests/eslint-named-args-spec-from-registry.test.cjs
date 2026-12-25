@@ -8,6 +8,7 @@
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { ESLint, RuleTester } = require('eslint');
 
@@ -168,6 +169,33 @@ describe('eslint.config.mjs applies named-args-spec-from-registry to the migrate
       const config = await eslint.calculateConfigForFile(path.join(root, file));
       // Severity 2 is 'error'.
       assert.strictEqual(config?.rules?.['local/named-args-spec-from-registry']?.[0], 2, file);
+    });
+  }
+});
+
+// #6089 matrix row 26: the orchestration and gate routers, and every gate file (`src/gate-*.cts`,
+// all of which may read argv), report a hand-written flag read, and none is left in them.
+describe('eslint.config.mjs applies named-args-spec-from-registry to the routers and gates (#6089)', () => {
+  const root = path.join(__dirname, '..');
+  // With CI=true the TypeScript parser infers a single run and reads the file from disk, so it
+  // would not see the line added to the text below.
+  const eslint = new ESLint({
+    cwd: root,
+    overrideConfig: { languageOptions: { parserOptions: { disallowAutomaticSingleRunInference: true } } },
+  });
+  const RULE = 'local/named-args-spec-from-registry';
+  const MIGRATED = [
+    ...['check', 'claude-orchestration', 'graphify', 'quick-batch', 'refactor-trigger'].map((f) => `src/${f}-command-router.cts`),
+    ...fs.readdirSync(path.join(root, 'src')).filter((f) => /^gate-.*\.cts$/.test(f)).map((f) => `src/${f}`),
+  ];
+  const hits = (results) => results.flatMap((r) => r.messages.filter((m) => m.ruleId === RULE));
+
+  for (const file of MIGRATED) {
+    test(`${file}: a hand-written read is reported, and none is there`, async () => {
+      const filePath = path.join(root, file);
+      const source = fs.readFileSync(filePath, 'utf8');
+      const injected = await eslint.lintText(`${source}\ndeclare const argv6089: string[];\nargv6089.indexOf('--zz');\n`, { filePath });
+      assert.strictEqual(hits(injected).length, 1, `${file}: ${JSON.stringify(hits(injected))}`);
     });
   }
 });
