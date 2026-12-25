@@ -29370,7 +29370,7 @@ describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', ()
   ];
   for (const [value, percent, bar] of [
     ['50%', 50, '█████░░░░░'], ['999%', 100, '██████████'], ['-5%', 0, '░░░░░░░░░░'],
-    ['70-80%', 80, '████████░░'], ['words here', 0, '░░░░░░░░░░'],
+    ['70-80%', 80, '████████░░'],
   ]) {
     cases.push(
       ['12', `\`Progress\` "${value}" with nothing measured, update`, ['update', 'Progress', value], measured(percent, bar),
@@ -29382,6 +29382,17 @@ describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', ()
       ['12', `\`Progress\` "${value}" with nothing measured, patch`, ['patch', '--Progress', value], measured(percent, bar),
         patched('Progress', 'progress.total_plans', 'progress.percent'), { plans: 0 }],
     );
+  }
+
+  // #7459 row 12: words the file does not keep are not reported as written.
+  for (const args of [['update', 'Progress', 'words here'], ['patch', '--Progress', 'words here']]) {
+    test(`#7459 row 12: \`${args[0]}\` of \`Progress\` words with nothing measured -> the bytes of today, not \`updated\``, (t) => {
+      const { after, json } = run7459(t, args, { plans: 0 });
+      assert.strictEqual(after, edit7459(settled7459(), measured(0, '░░░░░░░░░░')));
+      const reason = args[0] === 'update' ? json.reason : json.reasons.Progress;
+      assert.match(reason, /shows the percent counted from the phases, here 0%/);
+      assert.ok(args[0] === 'update' ? json.updated === false : !json.updated.includes('Progress'), JSON.stringify(json));
+    });
   }
 
   for (const [row, name, args, edits, output, options = {}] of cases) {
@@ -29763,22 +29774,24 @@ describe('#7459 row promise-1: a write whose field does not reach the file is re
   }
 
   /**
-   * Of the texts normalized that differ from the file, the second is what the
-   * sync made of the write, and the third what it makes of the file alone.
-   * `sync` is applied to both, `stray` to the write's only.
+   * Of the texts normalized that differ from the file, the second is the one the
+   * check reads as the text to be saved. `sync` is applied to it and to what the
+   * sync makes of the file alone, `stray` to it only.
    */
   const strayBody = (t, stray, sync = (c) => c) => {
     const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
     const real = projection.normalizeContent;
     let seen = 0;
     t.mock.method(projection, 'normalizeContent', (file, content, options) => {
-      if (!String(file).endsWith('STATE.md') || content === options?.prior) return real(file, content, options);
+      if (!String(file).endsWith('STATE.md')) return real(file, content, options);
+      // Where the sync leaves the file as it is, its text alone is the file's own.
+      if (content === options?.prior) return real(file, seen >= 2 ? sync(content) : content, options);
       seen += 1;
-      return real(file, seen === 2 ? stray(sync(content)) : seen === 3 ? sync(content) : content, options);
+      return real(file, seen === 2 ? stray(sync(content)) : content, options);
     });
   };
   const LAST = 'Last session: 2026-01-01T00:00:00.000Z';
-  const adds = (c) => c.replace('Resume file: None', 'Resume file: None\nSynced: yes');
+  const adds = (c) => (c.includes('Synced: yes') ? c : c.replace('Resume file: None', 'Resume file: None\nSynced: yes'));
   const bodyStrays = [
     ['another line changed', (c) => c.replace('Plan: 1 of 3', 'Plan: 9 of 9'), 'Current Position', 'Session'],
     ['a line added', (c) => c.replace('Stopped at: before\nResume', 'Stopped at: before\nExtra: line\nResume'), 'Session', 'Current Position'],
@@ -30054,9 +30067,12 @@ describe('#7459 rows 17, 18 and 27: what a field command takes and reports', () 
   test('#7459 row 13: a total that is no number gives no count', (t) => {
     const state = settled7459([...BODY7459, '', 'Total Phases: 3']);
     for (const name of ['Total Phases', 'total phases']) {
-      const { after } = run7459(t, ['update', name, 'many'], { state, plans: 0 });
-      assert.doesNotMatch(after, /NaN/);
-      assert.strictEqual(Number(fmOf7459(after).progress.total_phases), 2);
+      // No phases folder: nothing is scanned, so only the stored total is left.
+      const project = project7459(t, { state, plans: 0 });
+      cleanup(path.join(project.dir, '.planning', 'phases'));
+      assert.strictEqual(cli7459(project, ['state', 'update', name, 'many']).exitCode, 0);
+      assert.doesNotMatch(project.read(), /NaN/);
+      assert.strictEqual(Number(fmOf7459(project.read()).progress.total_phases), 2);
     }
   });
 

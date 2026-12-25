@@ -19,7 +19,7 @@ import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
 import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent } from './state-document.cjs';
 import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
-import { isPlaceholderMilestoneName, isStateSectionTarget, looksLikeMilestoneName, type StateSectionTarget } from './state-document.cjs';
+import { isStateSectionTarget, looksLikeMilestoneName, type StateSectionTarget } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
@@ -1328,10 +1328,11 @@ function restoreCuratedProgress(field: string, cls: FieldClassification, ctx: Pr
  * shared executor signature every policy branch in the dispatch loop shares.
  */
 function applyPreserveIfPlaceholder(_field: string, _cls: FieldClassification, ctx: PreservationCtx): void {
+  const MILESTONE_PLACEHOLDER = 'milestone';
   const snapshotName = ctx.snapshot['milestone_name'];
   const snapshotNameIsReal = typeof snapshotName === 'string'
     && snapshotName.length > 0
-    && !isPlaceholderMilestoneName(snapshotName);
+    && snapshotName !== MILESTONE_PLACEHOLDER;
   if (looksLikeMilestoneName(ctx.postFm['milestone_name']) || !snapshotNameIsReal) return;
 
   if (ctx.postFm['milestone_name'] !== snapshotName) {
