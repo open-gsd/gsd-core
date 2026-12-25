@@ -16,6 +16,9 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 const { ERROR_REASON, formatDiagnosticToken } = io;
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import phaseId = require('./phase-id.cjs');
+const { bracketQualifiedKey, comparePhaseNum, stripProjectCodePrefix } = phaseId;
 
 // Structurally identical to io.cts's own (unexported) ErrorReasonValue type —
 // both are computed from the SAME ERROR_REASON object, so the two never
@@ -735,26 +738,54 @@ export type PhaseArgResult =
   | { ok: false; kind: 'InvalidArgs'; arg: string; reason: string; exitReason: ErrorReasonValue };
 
 /**
+ * Whether two ids name one phase: `3` and `03` do, two project codes do not.
+ * The grammar is phase-id's; its comparison drops project-code prefixes, so two
+ * ids that both carry one must also carry the same one.
+ */
+function samePhaseId(a: string, b: string): boolean {
+  const keyA = bracketQualifiedKey(a, 'bracket');
+  const keyB = bracketQualifiedKey(b, 'bracket');
+  if (keyA !== null || keyB !== null) return keyA === keyB;
+  const codeOf = (id: string): string => id.slice(0, id.length - stripProjectCodePrefix(id).length).toUpperCase();
+  const codeA = codeOf(a);
+  const codeB = codeOf(b);
+  if (codeA !== '' && codeB !== '' && codeA !== codeB) return false;
+  return comparePhaseNum(a, b) === 0;
+}
+
+/** How the word-or-`--phase` values of one call are compared, and what a refusal calls them. */
+export interface ArgComparison {
+  noun: string;
+  same(a: string, b: string): boolean;
+}
+
+const PHASE_IDS: ArgComparison = { noun: 'phases', same: samePhaseId };
+
+/**
  * The phase of a verb that takes it as a word or as `--phase`: the words from
  * `from`, and the flag's value (the last of a repeatable `--phase`, else the
- * first). Two different values are InvalidArgs, so one is never silently dropped.
+ * first). The flag's value, else the first word, is returned as typed. Two that
+ * differ are InvalidArgs, so one is never silently dropped. `init todos` takes an
+ * area this way, and passes its own comparison.
  */
-export function phaseArg(args: string[], spec: NamedArgSpec, from = 2): PhaseArgResult {
+export function phaseArg(args: string[], spec: NamedArgSpec, from = 2, compare: ArgComparison = PHASE_IDS): PhaseArgResult {
   const occurrences = indexOccurrences(args, new Set(spec.eqFlags ?? []));
   const extracted = extractValueFlag(args, spec, 'phase', occurrences.get('phase') ?? []);
   const flagged = Array.isArray(extracted) ? (extracted[extracted.length - 1] ?? null) : extracted;
   const named = [...positionalWords(args, spec, from), ...(flagged === null ? [] : [flagged])];
-  const other = named.find((value) => value !== named[0]);
-  if (other !== undefined) {
-    return {
-      ok: false,
-      kind: 'InvalidArgs',
-      arg: '--phase',
-      reason: `two different phases given: ${formatDiagnosticToken(named[0])} and ${formatDiagnosticToken(other)}`,
-      exitReason: ERROR_REASON.USAGE,
-    };
+  for (let i = 0; i < named.length; i++) {
+    const other = named.slice(i + 1).find((value) => !compare.same(named[i], value));
+    if (other !== undefined) {
+      return {
+        ok: false,
+        kind: 'InvalidArgs',
+        arg: '--phase',
+        reason: `two different ${compare.noun} given: ${formatDiagnosticToken(named[i])} and ${formatDiagnosticToken(other)}`,
+        exitReason: ERROR_REASON.USAGE,
+      };
+    }
   }
-  return { ok: true, phase: named[0] ?? null };
+  return { ok: true, phase: flagged ?? named[0] ?? null };
 }
 
 // ─── parseNamedArgs ───────────────────────────────────────────────────────────

@@ -19,7 +19,7 @@ import { INIT_SUBCOMMANDS } from './command-aliases.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeCjsCommandFamily } = cjsCommandRouterAdapter;
-import { phaseArg } from './command-arg-projection.cjs';
+import { phaseArg, type ArgComparison } from './command-arg-projection.cjs';
 import { readVerbArgs, specFor } from './cli-surface.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import quickResume = require('./quick-resume.cjs');
@@ -81,9 +81,9 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
   // #3865: the phase-taking init.* queries accept the phase as a word or as `--phase <N>` / `--phase=<N>`, so
   // a valueless --phase is a usage error naming the flag and never a silent `phase_found:false`. No phase at
   // all stays `undefined`, the commands' no-position-given input.
-  const readPhase = (verb: string): { flags: Flags; phase: string | undefined } => {
+  const readPhase = (verb: string, compare?: ArgComparison): { flags: Flags; phase: string | undefined } => {
     const { flags } = read(verb);
-    const named = phaseArg(args, specFor(verb));
+    const named = phaseArg(args, specFor(verb), 2, compare);
     if (!named.ok) {
       error(named.reason, named.exitReason);
       throw new Error(`${verb}: error() returned instead of exiting`);
@@ -204,7 +204,8 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
         const { flags, phase } = readPhase('init.discuss-phase-assumptions');
         init.cmdInitDiscussPhaseAssumptions(ctx, phase, raw, { auto: flags['auto'] });
       },
-      todos: () => init.cmdInitTodos(ctx, readPhase('init.todos').phase, raw),
+      // `init todos` takes an area, not a phase: its two values are compared as text.
+      todos: () => init.cmdInitTodos(ctx, readPhase('init.todos', { noun: 'areas', same: (a, b) => a === b }).phase, raw),
       'milestone-op': () => {
         read('init.milestone-op');
         init.cmdInitMilestoneOp(ctx, raw);
