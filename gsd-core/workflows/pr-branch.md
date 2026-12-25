@@ -325,7 +325,7 @@ else
     exit 1
   fi
   cd "$PROJECT_ROOT" || exit 1
-  MILESTONE_PHASE_DIRS=$(find .planning/milestones -mindepth 1 -maxdepth 1 -type d -name '*-phases' -exec printf '%s/\n' {} \; 2>/dev/null)
+  MILESTONE_PHASE_DIRS=$(shopt -s nullglob dotglob 2>/dev/null; setopt NULL_GLOB GLOB_DOTS 2>/dev/null; for d in .planning/milestones/*-phases/; do [ -L "${d%/}" ] || printf '%s\n' "$d"; done)
   # Appended as its own LINE, and only when non-empty so no blank entry is
   # introduced. The separator is a literal newline inside the quotes — `$(...)`
   # has already stripped the trailing one off each side.

@@ -1610,15 +1610,18 @@ describe('#6699 the workflows and agents use the history', () => {
 
   test('round 3 m1: the --auto loop carries the findings again, minus what this run fixed, and deletes the file after', () => {
     const loop = step(FIX_FLOW, 'auto_iteration_loop');
-    const respawn = loop.lastIndexOf('Agent(subagent_type="gsd-code-fixer"');
-    assert.ok(respawn !== -1);
+    // #7473: the loop fence marks where the call happens; the call itself is in a fence under it.
+    const respawn = loop.indexOf('# DISPATCH gsd-code-fixer');
+    const call = loop.lastIndexOf('Agent(subagent_type="gsd-code-fixer"');
+    assert.ok(respawn !== -1 && call > respawn);
     const before = loop.slice(0, respawn);
     assert.match(before, /CARRIED_PATH=\$\(gsd_run query review\.open-findings --phase-dir "\$PHASE_DIR" --scope "\$FIX_SCOPE" --fix-report "\$FIX_REPORT_PATH" --format carried --carried-out "\$\{PHASE_DIR\}\/\$\{PADDED_PHASE\}-REVIEW-CARRIED\.md"\) \|\| \{ gsd_run lane-evidence-clear "\$REVIEW_PATH" \|\| true; exit 1; \}/);
     assert.ok(before.includes('echo "carried_findings_path: ${CARRIED_PATH:-none}"'), 'the path is echoed where computed');
     assert.ok(before.includes('# {CARRIED_PATH}: as in spawn_fixer (none: drop both lines)'), 'the placeholder rule for `none` is stated before the spawn');
+    const prompt = loop.slice(call);
+    assert.ok(prompt.slice(0, prompt.indexOf('</required_reading>')).includes('{CARRIED_PATH}'), 'the file is required reading, by the echoed placeholder');
+    assert.ok(prompt.includes('carried_findings_path: {CARRIED_PATH}'), 'and named in the config');
     const spawn = loop.slice(respawn, loop.indexOf('# Check if fixer succeeded'));
-    assert.ok(spawn.slice(0, spawn.indexOf('</required_reading>')).includes('{CARRIED_PATH}'), 'the file is required reading, by the echoed placeholder');
-    assert.ok(spawn.includes('carried_findings_path: {CARRIED_PATH}'), 'and named in the config');
     const removal = spawn.indexOf('rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"');
     assert.ok(removal > spawn.indexOf('Wait for the subagent'), 'and deleted by its literal path once the fixer returned');
   });
@@ -1800,12 +1803,13 @@ describe('#6699 the workflows and agents use the history', () => {
         }
       });
 
-      // An Agent() call ends a shell segment (gsd_run:3-6): the prompt and everything after it run after the boundary, so a
-      // variable set before it reaches them only through output the orchestrator read.
+      // An Agent() call ends a shell segment (gsd_run:3-6): everything after it runs after the boundary, so a
+      // variable set before it reaches it only through output the orchestrator read. The loop fence marks
+      // each call with a `# DISPATCH` line (#7473).
       const segments = (block) => {
         const out = [[]];
         for (const line of block.split('\n')) {
-          if (/^\s*Agent\(/.test(line)) out.push([]);
+          if (/^\s*# DISPATCH /.test(line)) out.push([]);
           out[out.length - 1].push(line);
         }
         return out.map((ls) => ls.join('\n'));
@@ -1813,7 +1817,7 @@ describe('#6699 the workflows and agents use the history', () => {
       const echoes = (segment, v) => new RegExp(`^\\s*echo\\s+"[^"]*\\$\\{${v}[:}]`, 'm').test(segment);
 
       test('code-review-fix.md auto_iteration_loop: a variable set before an Agent() boundary and read after it is echoed where set', () => {
-        const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('Agent(subagent_type="gsd-code-reviewer"'));
+        const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('# DISPATCH gsd-code-reviewer'));
         assert.ok(loop, 'the loop fence ships');
         const segs = segments(loop);
         assert.ok(segs.length >= 3, 'the loop has a reviewer and a fixer Agent() boundary');
@@ -1827,10 +1831,12 @@ describe('#6699 the workflows and agents use the history', () => {
       });
 
       test('code-review-fix.md auto_iteration_loop: the re-review prompt consumes the echoed seed and the loop checks ids after the re-review', () => {
-        const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('Agent(subagent_type="gsd-code-reviewer"'));
-        const [, afterReviewerSpawn] = loop.split(/^\s*Agent\(subagent_type="gsd-code-reviewer"/m);
+        const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('# DISPATCH gsd-code-reviewer'));
+        const [, afterReviewerSpawn] = loop.split(/^\s*# DISPATCH gsd-code-reviewer/m);
+        const region = step(FIX_FLOW, 'auto_iteration_loop');
+        const call = region.slice(region.indexOf('Agent(subagent_type="gsd-code-reviewer"'));
         assert.ok(loop.includes('echo "id_seed: ${ID_SEED}"'));
-        assert.equal(/\$\{?ID_SEED\b/.test(afterReviewerSpawn.slice(0, afterReviewerSpawn.indexOf('</config>'))), false, 'the prompt reads no shell variable set before the boundary');
+        assert.equal(/\$\{?ID_SEED\b/.test(call.slice(0, call.indexOf('</config>'))), false, 'the prompt reads no shell variable set before the boundary');
         assert.match(afterReviewerSpawn, /^\s*gsd_run query review\.check-ids --phase-dir "\$PHASE_DIR" --raw \|\| :$/m, 'the re-review gets the same id check as the first review');
       });
 

@@ -115,16 +115,18 @@ Each entry provides `path` (required, relative to repo root) + `type` (required,
 
 ```bash
 # ADRs
-find {SCAN_PATH} -type f \( -path '*/adr/*' -o -path '*/adrs/*' -o -name 'ADR-*.md' -o -regex '.*/[0-9]\{4\}-.*\.md' \) 2>/dev/null
+# Ignored files too: the documents to ingest may be ignored by git.
+scan_docs() { { git -c core.quotePath=false ls-files -co -- {SCAN_PATH} 2>/dev/null || git -c core.quotePath=false grep --no-index -l -e '' -- {SCAN_PATH} 2>/dev/null; } | grep -E "$1" || :; }
+scan_docs '(^|/)(adr|adrs)/|(^|/)ADR-[^/]*\.md$|(^|/)[0-9]{4}-.*\.md$'
 
 # PRDs
-find {SCAN_PATH} -type f \( -path '*/prd/*' -o -path '*/prds/*' -o -name 'PRD-*.md' \) 2>/dev/null
+scan_docs '(^|/)(prd|prds)/|(^|/)PRD-[^/]*\.md$'
 
 # SPECs / RFCs
-find {SCAN_PATH} -type f \( -path '*/spec/*' -o -path '*/specs/*' -o -path '*/rfc/*' -o -path '*/rfcs/*' -o -name 'SPEC-*.md' -o -name 'RFC-*.md' \) 2>/dev/null
+scan_docs '(^|/)(spec|specs|rfc|rfcs)/|(^|/)(SPEC|RFC)-[^/]*\.md$'
 
 # Generic docs (fall-through candidates)
-find {SCAN_PATH} -type f -path '*/docs/*' -name '*.md' 2>/dev/null
+scan_docs '(^|/)docs/.*\.md$'
 ```
 
 De-duplicate the union (a file matched by multiple patterns is one doc).

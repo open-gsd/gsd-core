@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
-const { spawnSeam, requireExited } = require('./helpers/process-seam.cjs');
+const { runHook, requireExited } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
@@ -31,7 +31,7 @@ const GSD_RUN = [
 ].join('\n');
 
 /** Runs the structural pass in a phase directory with a space, against a fallow that runs `fallowBody`. */
-function runPass(t, fallowBody) {
+function runPass(t, fallowBody, scope = 'phase') {
   const dir = createTempDir('gsd-7473-fallow-');
   t.after(() => cleanup(dir));
   const phase = path.join(dir, 'phase dir');
@@ -40,13 +40,15 @@ function runPass(t, fallowBody) {
   fs.writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > "${path.join(dir, 'args')}"\n${fallowBody}\n`, { mode: 0o755 });
   const script = [
     GSD_RUN,
-    `PHASE_DIR='${phase}'; FALLOW_BIN='${bin}'; FALLOW_SCOPE=phase; FALLOW_MAX_CRAP=30; PADDED_PHASE=03`,
+    `PHASE_DIR='${phase}'; FALLOW_BIN='${bin}'; FALLOW_SCOPE=${scope}; FALLOW_MAX_CRAP=30; PADDED_PHASE=03`,
     fence('FALLOW_JSON_PATH='),
     'printf \'JSON_PATH=%s\\n\' "$FALLOW_JSON_PATH"',
   ].join('\n');
-  const result = spawnSeam('bash', ['-c', script], { cwd: dir });
+  const result = runHook('-c', [script], { interpreter: 'bash', cwd: dir });
   requireExited(result, 'structural pre-pass');
-  const args = splitLines(fs.readFileSync(path.join(dir, 'args'), 'utf8')).filter(Boolean);
+  // Empty lines stay but the last: an empty argument must show.
+  // printf ends every argument with a newline, so the split leaves one empty string after the last.
+  const args = splitLines(fs.readFileSync(path.join(dir, 'args'), 'utf8')).slice(0, -1);
   return { result, args, json: path.join(phase, 'FALLOW.json') };
 }
 
@@ -61,6 +63,12 @@ describe('#7473 structural pre-pass fences run as written', { skip: process.plat
     assert.deepEqual(args, ['audit', '--format', 'json', '--quiet', '--max-crap', '30', '--changed-since', 'abc123']);
   });
 
+  test('at repository scope no argument is added, not even an empty one', (t) => {
+    const { result, args } = runPass(t, `echo '{"verdict":"pass"}'`, 'repo');
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.deepEqual(args, ['audit', '--format', 'json', '--quiet', '--max-crap', '30']);
+  });
+
   test('a failing run gives the warning and no file', (t) => {
     const { result, json } = runPass(t, 'echo "bad flag" >&2\nexit 2');
     assert.equal(result.exitCode, 0, result.stderr);
@@ -72,7 +80,7 @@ describe('#7473 structural pre-pass fences run as written', { skip: process.plat
   test('the missing-binary message names the binary only when there is none', () => {
     const body = fence('if [ -z');
     for (const [bin, printed] of [['', true], ['/x/fallow', false]]) {
-      const result = spawnSeam('bash', ['-c', `FALLOW_BIN='${bin}'\n${body}`]);
+      const result = runHook('-c', [`FALLOW_BIN='${bin}'\n${body}`], { interpreter: 'bash' });
       requireExited(result, 'missing-binary check');
       assert.equal(result.stdout.includes('fallow is enabled but no binary was found'), printed, result.stderr);
       assert.ok(!result.stdout.includes('"'), `no literal quote reaches the message: ${result.stdout}`);

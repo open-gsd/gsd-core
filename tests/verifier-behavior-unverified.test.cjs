@@ -169,7 +169,7 @@ function verifierProbeContract(content) {
   const probeTable = findTableWithColumns(section, ['Probe', 'Command', 'Result', 'Status']);
   return {
     title: 'Step 7c: Probe Execution',
-    conventionalDiscoveryCommand: codeBlocks[0]?.split('\n').find((line) => line.startsWith('find scripts')) || null,
+    conventionalDiscoveryCommand: codeBlocks[0]?.split('\n').find((line) => line.startsWith('{ git ')) || null,
     declaredDiscoveryCommand: codeBlocks[0]?.split('\n').find((line) => line.startsWith('grep -R')) || null,
     executionCommand: codeBlocks[1] || '',
     executionSteps,
@@ -188,7 +188,10 @@ describe('bug #3321: gsd-verifier runs probes instead of trusting SUMMARY claims
     const contract = verifierProbeContract(content);
 
     assert.equal(contract.title, 'Step 7c: Probe Execution');
-    assert.equal(contract.conventionalDiscoveryCommand, "find scripts -path '*/tests/probe-*.sh' -type f 2>/dev/null | sort");
+    assert.equal(
+      contract.conventionalDiscoveryCommand,
+      "{ git -c core.quotePath=false ls-files -co --exclude-standard -- ':(glob)scripts/**/tests/probe-*.sh' 2>/dev/null || git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)scripts/**/tests/probe-*.sh' 2>/dev/null; } | sort",
+    );
     assert.equal(
       contract.declaredDiscoveryCommand,
       "grep -R -n -E 'probe-[^[:space:]]+\\.sh|scripts/.*/tests/probe-.*\\.sh' \"$PHASE_DIR\"/*-PLAN.md \"$PHASE_DIR\"/*-SUMMARY.md 2>/dev/null",

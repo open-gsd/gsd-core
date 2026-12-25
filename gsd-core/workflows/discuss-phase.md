@@ -250,7 +250,8 @@ Read at most **3** prior CONTEXT.md files (most recent 3 phases before current).
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-(find "${PLANNING_ROOT}/phases" -name "*-CONTEXT.md" 2>/dev/null || true) | sort -r
+(shopt -s nullglob dotglob 2>/dev/null; setopt NULL_GLOB GLOB_DOTS 2>/dev/null
+for f in "${PLANNING_ROOT}"/phases/*-CONTEXT.md "${PLANNING_ROOT}"/phases/*/*-CONTEXT.md; do if [ -e "$f" ]; then echo "$f"; fi; done) | sort -r
 ```
 
 For each CONTEXT.md read: extract `<decisions>` (locked preferences), `<specifics>` (particular references), and patterns (e.g., "user prefers minimal UI", "user rejected single-key shortcuts").

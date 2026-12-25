@@ -2,6 +2,7 @@
 // refuse, #4805) list the same files without it. Each snippet is taken out of the
 // shipped markdown and run in real shells with `find` refused; the expected list is
 // what the old `find` call, kept here as data, gives for the same tree.
+// docs-guard-exempt: the docs/ paths are file names in a scratch tree the test builds; no shipped docs file is read
 'use strict';
 
 const { describe, test, before, after } = require('node:test');
@@ -9,11 +10,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { shellFences } = require('../scripts/lib/shipped-markdown.cjs');
-const { spawnSeam, runGit, requireExited } = require('./helpers/process-seam.cjs');
+const { runHook, runGit, requireExited } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
 const ROOT = path.join(__dirname, '..');
-const onPath = (shell) => spawnSeam(shell, ['-c', ':']).outcome === 'exited';
+// `args[0]` is the shell's own first flag, which the seam takes as its target.
+const runShell = (shell, args, options = {}) => runHook(args[0], args.slice(1), { ...options, interpreter: shell });
+const onPath = (shell) => runShell(shell, ['-c', ':']).outcome === 'exited';
 const SHELLS = ['bash', 'zsh'].filter(onPath);
 
 /** The lines of the shipped fence that holds `from`, after `skip` lines, up to the line holding `to`. */
@@ -50,7 +53,8 @@ const ROWS = [
   },
   {
     id: 'mapper-large', files: agent('gsd-codebase-mapper'), from: 'TODO', skip: 1, to: 'head -20', fence: 'TODO',
-    old: 'find src/ -name "*.ts" -o -name "*.tsx" | xargs wc -l 2>/dev/null | sort -rn | head -20',
+    // NUL-separated: the shipped call split a name with a space into two names.
+    old: 'find src/ \\( -name "*.ts" -o -name "*.tsx" \\) -print0 | xargs -0 wc -l 2>/dev/null | sort -rn | head -20',
   },
   {
     id: 'eval-tests', files: agent('gsd-eval-auditor'), from: '# Eval/test files', to: 'head -40',
@@ -124,7 +128,8 @@ const ROWS = [
   },
   {
     id: 'milestone-stats', files: workflow('complete-milestone'), from: 'git diff --stat FIRST_COMMIT', skip: 1, to: 'wc -l',
-    old: 'find . -name "*.swift" -o -name "*.ts" -o -name "*.py" | xargs wc -l 2>/dev/null || true', drop: NODE_MODULES,
+    // NUL-separated, for the same reason; the dependency tree stays out of the statistic.
+    old: 'find . \\( -name "*.swift" -o -name "*.ts" -o -name "*.py" \\) -not -path "*/node_modules/*" -print0 | xargs -0 wc -l 2>/dev/null || true',
   },
   {
     id: 'quick-question', files: workflow('complete-milestone'), from: 'PLANNING_ROOT:?', skip: 1, to: 'QUICK_QUESTION=', fence: 'QUICK_QUESTION=',
@@ -234,6 +239,8 @@ function makeTree(dir, files, repo) {
     for (const [name, age] of [['fresh', 1], ['old', 72], ['old two', 72]]) {
       const task = path.join(dir, '.planning', 'tasks', name);
       fs.mkdirSync(task, { recursive: true });
+      // A directory is listed for the files in it, so each holds one; the age is set afterwards.
+      fs.writeFileSync(path.join(task, 'log'), 'x');
       const when = new Date(Date.now() - age * HOUR);
       fs.utimesSync(task, when, when);
     }
@@ -255,13 +262,13 @@ function runAll(shell, cwd, bodies, refuseFind) {
     ...bodies.map(([id, body]) => `printf '\\n@@%s\\n' '${id}'\n(\n${PRELUDE}\n${body}\n) </dev/null`),
   ].join('\n');
   const args = shell === 'zsh' ? ['-f', '-c', script] : ['-c', script];
-  const result = spawnSeam(shell, args, { cwd, env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(cwd) } });
+  const result = runShell(shell, args, { cwd, env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(cwd) } });
   requireExited(result, shell);
   const out = new Map();
   let id;
   for (const line of result.stdout.split('\n')) {
     if (line.startsWith('@@')) out.set(id = line.slice(2), []);
-    else if (line.trim() && id) out.get(id).push(line.trim().replace(/^\.\//, '').replace(/\/{2,}/g, '/').replace(/^(\d+)\s+/, '$1 '));
+    else if (line.trim() && id) out.get(id).push(line.trim().replace(/^\.\//, '').replace(/\/{2,}/g, '/').replace(/^(\d+)\s+(?:\.\/)?/, '$1 '));
   }
   for (const lines of out.values()) lines.sort();
   return { out, stderr: result.stderr };
@@ -351,7 +358,7 @@ describe('#7473: shipped snippets list, without find, what their find call liste
           'tr() { printf abc; }',
           body,
         ].join('\n');
-        const result = spawnSeam(shell, shell === 'zsh' ? ['-f', '-c', script] : ['-c', script], { cwd: dir });
+        const result = runShell(shell, shell === 'zsh' ? ['-f', '-c', script] : ['-c', script], { cwd: dir });
         requireExited(result, shell);
         assert.equal(result.exitCode, code, result.stderr);
       });

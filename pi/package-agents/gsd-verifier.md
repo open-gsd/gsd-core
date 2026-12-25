@@ -464,7 +464,7 @@ SUMMARY.md probe pass claims are not evidence. If a phase declares or implies pr
 
 ```bash
 # Conventional project probes
-find scripts -path '*/tests/probe-*.sh' -type f 2>/dev/null | sort
+{ git -c core.quotePath=false ls-files -co --exclude-standard -- ':(glob)scripts/**/tests/probe-*.sh' 2>/dev/null || git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)scripts/**/tests/probe-*.sh' 2>/dev/null; } | sort
 
 # Phase-declared probes
 grep -R -n -E 'probe-[^[:space:]]+\.sh|scripts/.*/tests/probe-.*\.sh' "$PHASE_DIR"/*-PLAN.md "$PHASE_DIR"/*-SUMMARY.md 2>/dev/null

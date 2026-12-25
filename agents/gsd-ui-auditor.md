@@ -497,7 +497,9 @@ Run the screenshot approach from `<screenshot_approach>`; record its outcome lin
 
 ```bash
 # Find all frontend files modified in this phase
-find src -name "*.tsx" -o -name "*.jsx" -o -name "*.css" -o -name "*.scss" 2>/dev/null
+set -- 'src/*.[jt]sx' 'src/*.css' 'src/*.scss'
+git -c core.quotePath=false ls-files -co --exclude-standard -- "$@" 2>/dev/null \
+  || git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- "$@" 2>/dev/null
 ```
 
 Build list of files to audit.

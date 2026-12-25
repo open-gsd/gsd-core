@@ -22,6 +22,7 @@ const { SURFACES, markdownFiles, shellFences, fencedBlocks, readFence } = requir
 const { BUILTINS, EXTERNAL, REFUSED } = require('./lib/shipped-shell-table.cjs');
 const { isDeclared, isUntrackedDeclaration } = require('./lib/shipped-command-scan.cjs');
 const { unreachableWorkflows } = require('./command-contract-helpers.cjs');
+const { locateFrontmatterFence } = require('../gsd-core/bin/lib/frontmatter-fence.cjs');
 
 // ── R7: shell commands ───────────────────────────────────────────────────────
 
@@ -88,8 +89,8 @@ const isTemplate = (file) => file.startsWith('commands/') || /^skills\/[^/]+\/SK
 
 function splitTemplate(raw) {
   const text = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  const match = /^---\n[\s\S]*?\n---\n/.exec(text);
-  const frontmatter = match ? match[0] : '';
+  const fence = locateFrontmatterFence(text);
+  const frontmatter = fence && fence.closed ? text.slice(0, fence.closingFenceEnd + 1) : '';
   return { frontmatter, body: text.slice(frontmatter.length), offset: frontmatter.split('\n').length - 1 };
 }
 
