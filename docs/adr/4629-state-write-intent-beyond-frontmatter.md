@@ -450,14 +450,16 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   assertion can name the key alone. A refused or failed repair never ends the resume; it is the `reason` in its output.
 - **The subject** (§8.6) of these four writes is the stored milestone. The list of pointer targets is unchanged. A field
   write that names `Plan` declares the pointer by that, because the `Plan` line is one of the pointer's values.
-- **A label the readers do not read.** The writer takes `**Field**: value`, with the colon outside the bold, and the
+- **The keys follow the written line.** The writer takes `**Field**: value`, with the colon outside the bold, and the
   readers do not, so a write reported success while the frontmatter kept the old value. The readers stay as they are:
   ADR-3180 §7.7 rejects widening `stateExtractField`, and a wider reader took the lines of archive sections. The line
-  keeps its spelling (#6922). Instead `state update` and `state patch` set the keys of the line they wrote, with the
-  value the sync derives from that line in its readable spelling. When another line gives the field's own key a
-  value, that is allowed only if the written line stands in Current Position and the other under another heading;
-  the next `state sync` then takes the other line again, as before. Otherwise the write is refused. `**Progress**:`
-  is always refused, because the sync counts and draws that field itself.
+  keeps its spelling (#6922). Instead `state update` and `state patch` compare, for any spelling, the keys the
+  sync makes of the changed file with those it makes of a copy in which the written line is readable and the only
+  source of the field's own key. Equal: nothing more to do. Different: the command sets or removes the keys, if no
+  other line gives the own key a value, or if the written line stands in Current Position and the other one does
+  not; the next `state sync` then takes the other line again, as before. Otherwise the write is refused, for example
+  `Phase` below a `Current Phase` line that keeps another number. `**Progress**:` is always refused, because the
+  sync counts and draws that field itself.
 - **Closed fences hide fields.** The frontmatter readers take no field from a line in a closed code fence, as the field
   writers already did.
 - **A placeholder is not a name.** `getMilestoneInfo` gives `name: null` for a ROADMAP heading that only holds the
