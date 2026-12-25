@@ -1097,12 +1097,6 @@ const STATE_LINE_KEYS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
   ['paused at', ['paused_at']],
 ]);
 
-/** The keys that say more about another one, and which. */
-const STATE_SECOND_KEYS: ReadonlyMap<string, string> = new Map([
-  ['current_phase_name', 'current_phase'],
-  ['last_activity_desc', 'last_activity'],
-]);
-
 /** The labels of the lines the sync reads a key from, where the key is a field's own. */
 const STATE_KEY_LABELS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
   ['current_phase', ['Current Phase', 'Phase']],
@@ -8188,20 +8182,18 @@ function applyStateWriteIntent(
           const status = named.find((a) => a.field.toLowerCase() === 'status')?.value;
           const wanted = (key: string): unknown => {
             const said = resolveFrontmatterPath(expected, key);
-            const owner = STATE_SECOND_KEYS.get(key);
-            if (owner === undefined) {
-              // A `status` that says what was written is not stale, whatever
-              // `Paused At` would derive.
-              if (key === 'status' && actual[key] === normalizeStateStatus(String(status), null)) return actual[key];
-              return said === STATE_FIELD_ABSENT && emptied.has(key) ? resolveFrontmatterPath(fm, key) : said;
-            }
-            // A second key no line names stays while its own key does. Where that
-            // one moves, a phase name goes with its number, and a description is
-            // the plain spelling's.
+            // A `status` that says what was written is not stale, whatever
+            // `Paused At` would derive.
+            if (key === 'status' && actual[key] === normalizeStateStatus(String(status), null)) return actual[key];
             if (said !== STATE_FIELD_ABSENT) return said;
-            const own = unread.lines.some((line) => line.keys.includes(owner)) ? wanted(owner) : resolveFrontmatterPath(actual, owner);
-            if (!stateFieldValuesDiffer(resolveFrontmatterPath(fm, owner), own)) return resolveFrontmatterPath(fm, key);
-            return key === 'current_phase_name' ? STATE_FIELD_ABSENT : resolveFrontmatterPath(plain(), key);
+            // A description no line names is the plain spelling's.
+            if (key === 'last_activity_desc') return resolveFrontmatterPath(plain(), key);
+            if (key !== 'current_phase_name') return emptied.has(key) ? resolveFrontmatterPath(fm, key) : said;
+            // A phase name no line names goes with its number, and stays while that does.
+            const phase = unread.lines.some((line) => line.keys.includes('current_phase'))
+              ? wanted('current_phase') : resolveFrontmatterPath(actual, 'current_phase');
+            return stateFieldValuesDiffer(resolveFrontmatterPath(fm, 'current_phase'), phase)
+              ? STATE_FIELD_ABSENT : resolveFrontmatterPath(fm, key);
           };
           for (const line of unread.lines) {
             const differ = line.keys.filter((key) =>
