@@ -68,6 +68,7 @@ module.exports = {
   "tests/code-review-fix-report-7304.process.test.cjs",
   "tests/code-review-pass-history-6699.test.cjs",
   "tests/code-review-pipeline-regression.test.cjs",
+  "tests/code-review-structural-findings.process.test.cjs",
   "tests/code-review-tier3-files-override-scoping.test.cjs",
   "tests/code-review.test.cjs",
   "tests/codex-agent-roster-emit-6158.test.cjs",
