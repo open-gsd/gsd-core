@@ -1006,8 +1006,12 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
       ? recounted.get(field)?.reason === undefined
       : persistedHoldsWritten(statePath, field, lastWritten(field)))));
     const alreadyHeld = [...held].filter((field) => !STATE_UPDATED_PROVENANCE_EXCLUSION.includes(field));
-    // The order stays the reconcile's: a held field it did not list goes last.
-    const updated = [...new Set([...reconciled, ...alreadyHeld])]
+    // The named fields whose line changed come first, also where the reader does
+    // not read the line; then the reconcile's; a field held as it was goes last.
+    const persistedBody = stripFrontmatter(platformReadSync(statePath) || '');
+    const moved = precomputed.updated.filter((field) => reconciled.includes(field) || (held.has(field) && preWriteState.body !== undefined
+      && stateWriterLineValue(preWriteState.body, field, true) !== stateWriterLineValue(persistedBody, field, true)));
+    const updated = [...new Set([...moved, ...reconciled, ...alreadyHeld])]
       .filter((field) => !fields.includes(field) || held.has(field));
     const updatedSet = new Set(updated);
     const failed = fields.filter((field) => !updatedSet.has(field));
@@ -1033,10 +1037,9 @@ function cmdStatePatch(ctx: ProjectContext, patches: Record<string, string>, raw
  * `sessionScope`, a session field's line is taken from the session section.
  */
 function stateWriterLineValue(body: string, field: string, sessionScope = false): string | null {
-  return stateTransitionMod.stateReplacedFieldValue(
-    sessionScope && stateTransitionMod.isSessionScopedBodyField(field) ? sessionFieldScope(body) : maskFences(body).masked,
-    field,
-  );
+  const lines = (sessionScope && stateTransitionMod.isSessionScopedBodyField(field)
+    ? sessionFieldScope(body) : maskFences(body).masked).split('\n');
+  return stateTransitionMod.stateReplacedFieldValue(stateLabelLines(lines, [field]).map((i) => lines[i]).join('\n'), field);
 }
 
 /**
@@ -1075,68 +1078,95 @@ function isProgressField(field: string): boolean {
  * line holds: it does not read a colon outside the bold.
  */
 function stateReadsLineForm(body: string, field: string): boolean {
-  const probed = stateReplaceField(maskFences(body).masked, field, '0%');
+  const lines = maskFences(body).masked.split('\n');
+  const probed = stateReplaceField(stateLabelLines(lines, [field]).map((i) => lines[i]).join('\n'), field, '0%');
   return probed === null || stateExtractField(maskClosedFences(probed), field) === '0%';
 }
 
-type StateSyncReadings = ReturnType<typeof readSyncBodyFields>;
-type StateLineKey = readonly [string, ReadonlyArray<(read: StateSyncReadings, ctx: ProjectContext) => string | null | undefined>];
-
-const statePhaseProse = (read: StateSyncReadings, ctx: ProjectContext): ReturnType<typeof parseProsePhaseField> =>
-  parseProsePhaseField(read.phaseLine, resolvePhaseIdConvention(ctx), phaseDirectoryOptions(ctx));
-const STATE_PHASE_KEY: StateLineKey = ['current_phase', [(read) => read.currentPhase, (read, ctx) => statePhaseProse(read, ctx).phase]];
-const STATE_PHASE_NAME_KEY: StateLineKey = ['current_phase_name', [(read) => read.currentPhaseName, (read, ctx) => statePhaseProse(read, ctx).name]];
-const STATE_DESC_KEY: StateLineKey = ['last_activity_desc', [
-  (read) => read.lastActivityDesc, (read) => parseProseLastActivityField(read.lastActivity).description,
-]];
-
-/** #7459: the frontmatter keys each field's line feeds, and every reading of the sync that gives the key a value. */
-const STATE_LINE_KEYS: ReadonlyMap<string, ReadonlyArray<StateLineKey>> = new Map<string, ReadonlyArray<StateLineKey>>([
-  ['current phase', [STATE_PHASE_KEY]],
-  ['current phase name', [STATE_PHASE_NAME_KEY]],
-  ['phase', [STATE_PHASE_KEY, STATE_PHASE_NAME_KEY]],
-  ['current plan', [['current_plan', [(read) => read.currentPlan]]]],
-  ['total phases', [['progress.total_phases', [(read) => read.totalPhases]]]],
-  ['status', [['status', [(read) => read.status]]]],
-  ['last activity', [['last_activity', [(read) => read.lastActivity]], STATE_DESC_KEY]],
-  ['last activity description', [STATE_DESC_KEY]],
-  ['stopped at', [['stopped_at', [(read) => read.stoppedAt]]]],
-  ['paused at', [['paused_at', [(read) => read.pausedAt]], ['status', [(read) => read.pausedAt]]]],
+/** #7459: the frontmatter keys each field's line feeds, its own key first. */
+const STATE_LINE_KEYS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
+  ['current phase', ['current_phase']],
+  ['current phase name', ['current_phase_name']],
+  ['phase', ['current_phase', 'current_phase_name']],
+  ['current plan', ['current_plan']],
+  ['total phases', ['progress.total_phases']],
+  ['status', ['status']],
+  ['last activity', ['last_activity', 'last_activity_desc']],
+  ['last activity description', ['last_activity_desc']],
+  ['stopped at', ['stopped_at']],
+  ['paused at', ['paused_at', 'status']],
 ]);
 
-/** The line of `body` that a field command writes for `field`, or null. */
-function stateCommandLine(body: string, field: string): number | null {
-  const session = stateTransitionMod.isSessionScopedBodyField(field) ? matchSessionSpan(body) : null;
-  const text = `\n${maskFencedLines(session?.body ?? body)}`;
-  const at = stateReplaceField(text, field, STATE_OWNER_MARK)?.indexOf(STATE_OWNER_MARK) ?? -1;
-  return at < 0 ? null : body.slice(0, (session?.bodyStart ?? 0) + at - 1).split('\n').length - 1;
+/** The labels of the lines the sync reads a key from, where the key is a field's own. */
+const STATE_KEY_LABELS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
+  ['current_phase', ['Current Phase', 'Phase']],
+  ['current_phase_name', ['Current Phase Name', 'Phase']],
+  ['current_plan', ['Current Plan']],
+  ['progress.total_phases', ['Total Phases']],
+  ['status', ['Status']],
+  ['last_activity', ['Last Activity']],
+  ['last_activity_desc', ['Last Activity Description', 'Last Activity']],
+  ['stopped_at', ['Stopped At']],
+  ['paused_at', ['Paused At']],
+]);
+
+/** The value `body` gives each of those keys, by the owners the sync asks. */
+function stateBodyKeys(body: string, ctx: ProjectContext): ReadonlyMap<string, string | null | undefined> {
+  const fields = readSyncBodyFields(body);
+  const phase = bodyCurrentPhase(body, ctx, fields);
+  const activity = bodyLastActivity(fields);
+  return new Map([
+    ['current_phase', phase.phase],
+    ['current_phase_name', phase.name],
+    ['current_plan', fields.currentPlan],
+    ['progress.total_phases', fields.totalPhases],
+    ['status', fields.status],
+    ['last_activity', activity.date],
+    ['last_activity_desc', activity.description],
+    ['stopped_at', fields.stoppedAt],
+    ['paused_at', fields.pausedAt],
+  ]);
 }
 
-/** `body` with each line outside `## Current Position` blanked, headings and the lines in `keep` aside. */
-function statePositionOnly(body: string, keep: ReadonlySet<number>): string {
-  const section = stateTransitionMod.sliceCurrentPositionSection(body);
-  if (section === null) return body;
-  const first = body.slice(0, body.indexOf(section)).split('\n').length - 1;
-  const last = first + section.split('\n').length - 1;
-  return body.split('\n')
-    .map((line, i) => ((i >= first && i <= last) || keep.has(i) || /^ {0,3}#{1,6}[ \t]/.test(line) ? line : ''))
-    .join('\n');
+/**
+ * The lines that name one of `labels` as a label: the only ones a field reader or
+ * writer can take, so a long file is not parsed once per field.
+ */
+function stateLabelLines(lines: ReadonlyArray<string>, labels: ReadonlyArray<string>): number[] {
+  const named = new RegExp(`(?:${labels.map(escapeRegex).join('|')})[ \\t]*(?::|\\*\\*|\\|)`, 'i');
+  return lines.flatMap((line, i) => (named.test(line) ? [i] : []));
 }
+
+/** The line of `body` that a field command writes for `field`, or null; `masked` is its lines, fences blanked. */
+function stateCommandLine(body: string, masked: ReadonlyArray<string>, field: string): number | null {
+  const session = stateTransitionMod.isSessionScopedBodyField(field) ? matchSessionSpan(body) : null;
+  const lines = session === null ? masked : maskFencedLines(session.body).split('\n');
+  const named = stateLabelLines(lines, [field]);
+  const text = `\n${named.map((i) => lines[i]).join('\n')}`;
+  const at = stateReplaceField(text, field, STATE_OWNER_MARK)?.indexOf(STATE_OWNER_MARK) ?? -1;
+  if (at < 0) return null;
+  const before = session === null ? 0 : body.slice(0, session.bodyStart).split('\n').length - 1;
+  return before + named[text.slice(0, at).split('\n').length - 2];
+}
+
+type StateUnreadLine = {
+  readonly field: string;
+  readonly keys: ReadonlyArray<string>;
+  /** Whether the command may set the keys: no other line gives the own one, or only one under another heading. */
+  readonly allowed: boolean;
+};
 
 type StateUnreadLines = {
-  /** Fields whose line the sync does not read while another line gives their key a value: refused. */
-  readonly shadowed: string[];
-  /** Fields whose keys the command sets itself, with those keys. */
-  readonly set: ReadonlyMap<string, ReadonlyArray<string>>;
-  /** The bodies the sync derives those keys from: the written lines readable, the other sources blank. */
+  /** The written lines whose keys the sync may not bring to what the line says. */
+  readonly lines: ReadonlyArray<StateUnreadLine>;
+  /** The bodies that say what it is: the written lines readable, every other source of an own key blank. */
   readonly preBody: string;
   readonly postBody: string;
 };
 
 /**
- * #7459: what a field command does about a written line the sync does not read
- * (`**Field**:`). The key is its to set where no other line gives it a value, or
- * only one under another heading than the written line in `## Current Position`.
+ * #7459: the lines a field command writes that the sync does not read, or that
+ * another line also answers for. A line it reads, alone, needs nothing more.
  * `Progress` is recounted and has its own rule.
  */
 function stateUnreadLines(
@@ -1145,47 +1175,71 @@ function stateUnreadLines(
   fields: ReadonlyArray<string>,
   ctx: ProjectContext,
 ): StateUnreadLines {
-  const shadowed: string[] = [];
-  const set = new Map<string, ReadonlyArray<string>>();
-  const written = new Set<number>();
-  let positionOnly = false;
-  let readable = body;
-  for (const field of fields) {
+  const none: StateUnreadLines = { lines: [], preBody, postBody: body };
+  const masked = maskFencedLines(body).split('\n');
+  const found = fields.flatMap((field) => {
     const keys = STATE_LINE_KEYS.get(field.toLowerCase());
-    const at = keys === undefined ? null : stateCommandLine(body, field);
-    if (keys === undefined || at === null) continue;
-    const lines = body.split('\n');
-    const without = lines.map((line, i) => (i === at ? '' : line)).join('\n');
-    if (readableEditedBoldLabel(without, body) === body) continue;
-    const marked = lines.map((line, i) => (i === at
-      ? stateReplaceField(`\n${line}`, field, STATE_OWNER_MARK)?.slice(1) ?? line : line)).join('\n');
-    if (Object.values(readSyncBodyFields(marked)).some((value) => value?.includes(STATE_OWNER_MARK))) continue;
-    const gives = (text: string, of: ReadonlyArray<StateLineKey>): boolean => {
-      const read = readSyncBodyFields(text);
-      return of.some(([, sources]) => sources.some((source) => Boolean(source(read, ctx))));
-    };
-    if (gives(without, keys)) {
-      const position = stateTransitionMod.sliceCurrentPositionSection(without);
-      // Whether the written line stands in Current Position.
-      const apart = position !== null && position !== stateTransitionMod.sliceCurrentPositionSection(body);
-      // Only the field's own key, the first, refuses; a second key is what the sync makes of the file.
-      const own = gives(without, keys.slice(0, 1));
-      if (own && (!apart || gives(position, keys.slice(0, 1)))) {
-        shadowed.push(field);
-        continue;
-      }
-      positionOnly ||= apart && (own || !gives(position, keys));
-    }
-    written.add(at);
-    set.set(field, keys.map(([key]) => key));
-    readable = readableEditedBoldLabel(readable.split('\n').map((line, i) => (i === at ? '' : line)).join('\n'), readable);
-  }
+    const at = keys === undefined ? null : stateCommandLine(body, masked, field);
+    return keys === undefined || at === null ? [] : [{ field, keys, at }];
+  });
+  if (found.length === 0) return none;
+  const lines = body.split('\n');
+  const written = new Set(found.map((f) => f.at));
+  const marked = [...lines];
+  found.forEach((f, n) => {
+    marked[f.at] = stateReplaceField(`\n${lines[f.at]}`, f.field, `${STATE_OWNER_MARK}${n};`)?.slice(1) ?? lines[f.at];
+  });
+  const markedRead = Object.values(readSyncBodyFields(marked.join('\n')));
+  // The other lines under a label of an own key; with none, no other line gives one.
+  const labels = [...new Set(found.flatMap((f) => STATE_KEY_LABELS.get(f.keys[0]) as ReadonlyArray<string>))];
+  const sources = new Set(stateLabelLines(lines, labels).filter((i) => !written.has(i)
+    // As a reader takes it, or as a writer does (an empty value is read by none).
+    && labels.some((label) => stateExtractField(lines[i], label) !== null
+      || stateReplaceField(`\n${lines[i]}`, label, STATE_OWNER_MARK) !== null)));
+  const others = lines.map((line, i) => (written.has(i) ? '' : line)).join('\n');
+  const otherKeys = sources.size === 0 ? null : stateBodyKeys(others, ctx);
+  const pending = found.filter((f, n) => Boolean(otherKeys?.get(f.keys[0]))
+    || !markedRead.some((value) => value?.includes(`${STATE_OWNER_MARK}${n};`)));
+  if (pending.length === 0) return none;
+  // Where `## Current Position` stands, and what the other lines there give.
+  const section = stateTransitionMod.sliceCurrentPositionSection(body);
+  const first = section === null ? -1 : body.slice(0, body.indexOf(section)).split('\n').length - 1;
+  const last = section === null ? -1 : first + section.split('\n').length - 1;
+  const position = sources.size === 0 ? null : stateTransitionMod.sliceCurrentPositionSection(others);
+  const positionKeys = position === null ? null : stateBodyKeys(position, ctx);
+  const inPosition = (at: number): boolean => at >= first && at <= last;
+  // The `Phase:` line is read from Current Position: without the heading, a line written elsewhere is read.
+  const unscoped = section !== null && pending.some((f) => f.field.toLowerCase() === 'phase' && !inPosition(f.at));
+  const heading = unscoped
+    ? lines.reduce((at, line, i) => (i <= first && /^ {0,3}#{1,6}[ \t]/.test(line) ? i : at), -1) : -1;
+  const copy = (text: string): string => text.split('\n').map((line, i) => {
+    if (written.has(i)) return readableEditedBoldLabel('', line);
+    return i === heading || sources.has(i) ? '' : line;
+  }).join('\n');
   return {
-    shadowed,
-    set,
-    preBody: positionOnly ? statePositionOnly(preBody, new Set()) : preBody,
-    postBody: positionOnly ? statePositionOnly(readable, written) : readable,
+    lines: pending.map((f) => ({
+      field: f.field,
+      keys: f.keys,
+      allowed: !otherKeys?.get(f.keys[0]) || (inPosition(f.at) && !positionKeys?.get(f.keys[0])),
+    })),
+    preBody: copy(preBody),
+    postBody: copy(body),
   };
+}
+
+/** `content` with each of `keys` set to its value in the frontmatter, or removed where that is absent. */
+function stateSetKeys(content: string, keys: ReadonlyMap<string, unknown>, statePath: string): string {
+  const fm = extractFrontmatter(content, statePath) as Record<string, unknown>;
+  for (const [key, value] of keys) {
+    const [top, leaf] = key.split('.');
+    // A counter to set goes through the sync, which composes the percent from it.
+    if (leaf !== undefined && value !== STATE_FIELD_ABSENT) continue;
+    const holder = leaf === undefined ? fm : fm[top] as Record<string, unknown> | undefined;
+    if (holder === undefined) continue;
+    if (value === STATE_FIELD_ABSENT) delete holder[leaf ?? top];
+    else holder[top] = value;
+  }
+  return `---\n${reconstructFrontmatter(fm as unknown as Frontmatter)}\n---\n\n${stripFrontmatter(content)}`;
 }
 
 /**
@@ -1401,7 +1455,9 @@ function cmdStateUpdate(ctx: ProjectContext, field: string | undefined, value: s
     // #7455: `preserved` names what kept its earlier value over a derived one; the
     // other fields this write changed are in `also_updated`, present only when non-empty.
     const split = splitRestored(statePath, preWriteState, reconciled.filter((f) => f !== field));
-    const preserved = split.preserved.filter((f) => f !== field);
+    // Its own key is not listed, under its label or, for a line no reader takes, under its name.
+    const preserved = split.preserved.filter((f) => f !== field
+      && !(transitionData['updated'] === true && f === frontmatterKeyForBodyField(field as string)));
     const alsoUpdated = split.alsoUpdated;
     const also = (names: string[]): { also_updated?: string[] } => (names.length > 0 ? { also_updated: names } : {});
 
@@ -3715,8 +3771,11 @@ function readSyncBodyFields(body: string) {
  * The current phase the body names, as the frontmatter regeneration reads it.
  * `state sync` asks the same reader which phase it is about to write (#7205).
  */
-function bodyCurrentPhase(bodyContent: string, ctx: ProjectContext | undefined): { phase: string | null; name: string | null } {
-  const fields = readSyncBodyFields(bodyContent);
+function bodyCurrentPhase(
+  bodyContent: string,
+  ctx: ProjectContext | undefined,
+  fields: ReturnType<typeof readSyncBodyFields> = readSyncBodyFields(bodyContent),
+): { phase: string | null; name: string | null } {
   const prosePhase = parseProsePhaseField(
     fields.phaseLine,
     ctx?.projectRoot ? resolvePhaseIdConvention(ctx) : null,
@@ -3726,6 +3785,12 @@ function bodyCurrentPhase(bodyContent: string, ctx: ProjectContext | undefined):
     phase: fields.currentPhase ?? prosePhase.phase,
     name: fields.currentPhaseName ?? prosePhase.name,
   };
+}
+
+/** The last activity's date and description, as the frontmatter regeneration reads them. */
+function bodyLastActivity(fields: ReturnType<typeof readSyncBodyFields>): { date: string | null; description: string | null } {
+  const prose = parseProseLastActivityField(fields.lastActivity);
+  return { date: prose.date ?? fields.lastActivity, description: fields.lastActivityDesc ?? prose.description };
 }
 
 /**
@@ -3755,14 +3820,12 @@ function buildStateFrontmatter(
   quiet?: boolean,
 ): Record<string, unknown> {
   const cwd = ctx?.projectRoot;
-  const { phase: currentPhase, name: currentPhaseName } = bodyCurrentPhase(bodyContent, ctx);
   const fields = readSyncBodyFields(bodyContent);
+  const { phase: currentPhase, name: currentPhaseName } = bodyCurrentPhase(bodyContent, ctx, fields);
   const {
     currentPlan, status, progress: progressRaw, stoppedAt, pausedAt, totalPhases: totalPhasesRaw,
   } = fields;
-  const proseLastActivity = parseProseLastActivityField(fields.lastActivity);
-  const lastActivity = proseLastActivity.date ?? fields.lastActivity;
-  const lastActivityDesc = fields.lastActivityDesc ?? proseLastActivity.description;
+  const { date: lastActivity, description: lastActivityDesc } = bodyLastActivity(fields);
 
   let milestone: string | null = null;
   let milestoneName: string | null = null;
@@ -7987,47 +8050,65 @@ function applyStateWriteIntent(
       authoritativeFm,
       readHead: () => (head ??= { sha: readGitHeadSha(ctx) }).sha,
     });
-    // #7459: a field command sets the keys of a line the sync does not read.
+    const preWriteState: StatePreWriteSnapshot = options.preWriteState ?? {};
+    // #7459: a field command brings the keys of each written line to what the line says.
     const shadowed: string[] = [];
-    const keyed: Array<readonly [string, string]> = [];
+    const keyed = new Map<string, unknown>();
+    // The sync of the changed text, where it was already run to compare; and what
+    // the same sync saw over the copy, which the report is made from.
+    let synced: string | undefined;
+    const copied: StatePreWriteSnapshot = {};
     const [first] = typeof changes === 'function' ? [] : changes;
     if (intent.expected !== undefined && first?.op === 'transition'
       && (first.transition.kind === 'patch' || first.transition.kind === 'update')) {
       const named = judged.assertions.filter((a) => a.target === undefined && a.value !== undefined && !isProgressField(a.field));
       const unread = stateUnreadLines(body, stripFrontmatter(transformed), named.map((a) => a.field), ctx);
-      shadowed.push(...unread.shadowed);
-      if (unread.set.size > 0) {
-        // The sync itself derives the keys, from copies in which it reads the written lines.
+      const written = new Set(unread.lines.map((line) => line.field));
+      judged = { ...judged, assertions: judged.assertions.map((a) => (written.has(a.field) ? { ...a, line: 'writer' as const, requirement: 'required' as const } : a)) };
+      // A command that changes no byte writes nothing, in either spelling.
+      if (unread.lines.length > 0 && transformed !== pre) {
         const copy = (content: string, copyBody: string): string =>
           content.slice(0, content.length - stripFrontmatter(content).length) + copyBody;
-        const derivedFm = extractFrontmatter(syncAndPreserveStateMd(
-          copy(read, unread.preBody), copy(transformed, unread.postBody), statePath, ctx, syncOptions(),
-        ), statePath) as Record<string, unknown>;
-        for (const a of named) {
-          // The sync keeps the earlier value over an empty one.
-          if (a.value?.trim() === '') continue;
-          for (const key of unread.set.get(a.field) ?? []) {
-            const derived = resolveFrontmatterPath(derivedFm, key);
-            const value = derived === STATE_FIELD_ABSENT ? '' : stateScalarString(derived);
-            if (value.trim() !== '') keyed.push([key, value]);
+        const keysOf = (content: string): Record<string, unknown> =>
+          extractFrontmatter(content, statePath);
+        try {
+          const sync = syncOptions();
+          synced = syncAndPreserveStateMd(pre, transformed, statePath, ctx, {
+            ...sync, divergedFields: options.divergedFields, preWriteState,
+          });
+          const actual = keysOf(synced);
+          const expected = keysOf(syncAndPreserveStateMd(
+            copy(read, unread.preBody), copy(transformed, unread.postBody), statePath, ctx,
+            { ...sync, divergedFields: [], preWriteState: copied },
+          ));
+          for (const line of unread.lines) {
+            const differ = line.keys.filter((key) =>
+              stateFieldValuesDiffer(resolveFrontmatterPath(actual, key), resolveFrontmatterPath(expected, key)));
+            if (differ.length > 0 && !line.allowed) shadowed.push(line.field);
+            else for (const key of differ) keyed.set(key, resolveFrontmatterPath(expected, key));
           }
+        } catch (err) {
+          options.onWriteFailure?.(err);
+          throw err;
         }
-        for (const [key, value] of keyed) {
-          authoritativeFm = key === 'progress.total_phases'
-            ? { ...authoritativeFm, progress: { ...(authoritativeFm?.['progress'] as Record<string, unknown> | undefined), total_phases: Number(value) } }
-            : { ...authoritativeFm, [key]: value };
+        const total = keyed.get('progress.total_phases');
+        if (total !== undefined && total !== STATE_FIELD_ABSENT) {
+          // A counter goes through the sync, so that the percent follows it.
+          authoritativeFm = { ...authoritativeFm, progress: { ...(authoritativeFm?.['progress'] as Record<string, unknown> | undefined), total_phases: Number(total) } };
+          synced = undefined;
         }
         judged = {
           ...judged,
           assertions: [
-            ...judged.assertions.map((a) => (unread.set.has(a.field) ? { ...a, line: 'writer' as const, requirement: 'required' as const } : a)),
-            ...keyed.map(([field, value]) => ({ field, value, target: 'frontmatter' as const, requirement: 'required' as const })),
+            ...judged.assertions,
+            ...[...keyed].flatMap(([field, value]) => (value === STATE_FIELD_ABSENT
+              ? [] : [{ field, value: stateScalarString(value), target: 'frontmatter' as const, requirement: 'required' as const }])),
           ],
         };
       }
     }
-    // A key still to set is a change, also where the body keeps every byte.
-    const keysStand = keyed.every(([key, value]) => sameStateValue(resolveFrontmatterPath(fm, key), value));
+    // A key still to set or remove is a change, also where the body keeps every byte.
+    const keysStand = keyed.size === 0;
     const result = (
       verification: StateWriteIntentVerification,
       written: boolean,
@@ -8084,7 +8165,6 @@ function applyStateWriteIntent(
         : refused(unchanged);
     }
 
-    const preWriteState: StatePreWriteSnapshot = options.preWriteState ?? {};
     let candidate: string;
     let normalized: string;
     let verification: StateWriteIntentVerification;
@@ -8096,11 +8176,16 @@ function applyStateWriteIntent(
         judged, typeof changes === 'function' ? [] : changes, body, stripFrontmatter(changed),
       );
       const sync = syncOptions();
-      candidate = syncAndPreserveStateMd(pre, transformed, statePath, ctx, {
+      candidate = synced ?? syncAndPreserveStateMd(pre, transformed, statePath, ctx, {
         ...sync,
         divergedFields: options.divergedFields,
         preWriteState,
       });
+      if (keyed.size > 0) candidate = stateSetKeys(candidate, keyed, statePath);
+      // The body changes are those the sync sees where it reads the written lines.
+      if (copied.bodyDeltas !== undefined) {
+        Object.assign(preWriteState, { bodyDeltas: copied.bodyDeltas, derivedFm: copied.derivedFm });
+      }
       verification = readable(verifyStateWriteIntent(judged, pre, candidate, statePath, preWriteState.bodyDeltas, phaseRead, {
         unchanged: () => syncAndPreserveStateMd(pre, pre, statePath, ctx, sync),
         changed,
@@ -8117,7 +8202,7 @@ function applyStateWriteIntent(
         && ![...stateKeysFedByWrite(body, stripFrontmatter(changed), spans)]
           .some((key) => STATE_POINTER_FRONTMATTER_KEYS.includes(key));
       moved = findStatePointerMoveMismatch(
-        intent, { fm, body }, at(changed), at(normalized), Object.keys(authoritativeFm ?? {}), transitions.write, phaseRead,
+        intent, { fm, body }, at(changed), at(normalized), [...Object.keys(authoritativeFm ?? {}), ...keyed.keys()], transitions.write, phaseRead,
       );
       if (moved !== null && !transitions.write && movedByRemovalOnly()) moved = null;
       if (verification.ok && moved === null) {

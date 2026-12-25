@@ -29592,10 +29592,14 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
       ['b: no other line', place(base, line), `**${field}**:`],
       ['c: another line under another heading', [...place(base, line), '', '## Archive', '', other], `**${field}**:`],
     ];
-    const refused = [
+    const conflicting = [
       ['d: another line in Current Position', place(base, line, other)],
       ['d: the written line outside Current Position', [...place(base, other), '', '## Decisions', '', line]],
     ];
+    // A key the sync makes the same of either line is no conflict.
+    const same = Object.keys(keys).length === 0;
+    if (same) written.push(...conflicting.map(([name, body]) => [`${name}, the key unmoved`, body, `**${field}**:`]));
+    const refused = same ? [] : conflicting;
     for (const args of [['update', field, value], ['patch', `--${field}`, value]]) {
       for (const [name, body, label] of written) {
         test(`#7459 row 9d, ${name}: ${args[0]} of \`${field}\` -> the line and its keys, exit 0`, (t) => {
@@ -29668,39 +29672,93 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     });
   }
 
-  test('#7459 row 9d: a field command is refused, or the written line and its keys agree', (t) => {
-    const read = {
-      Status: (v) => ({ status: v.toLowerCase() }),
-      'Current Phase': (v) => ({ current_phase: v }),
-      'Current Plan': (v) => ({ current_plan: v }),
-      'Last Activity': (v) => ({ last_activity: v.slice(0, 10), last_activity_desc: v.slice(13) }),
+  // The same command over the file whose only line for the field is the plain
+  // one: the keys the field feeds, and the report, a `**Field**:` line must give.
+  const FED = {
+    Status: ['Executing', ['Paused', 'Executing', 'a — b', '', '__proto__', 'constructor', 'toString'], ['status']],
+    Phase: ['1 of 2 (One)', ['2 of 2 (Two)', '2', '1 of 2 (One)', 'later', ''], ['current_phase', 'current_phase_name']],
+    'Current Phase': ['1', ['2', '1', ''], ['current_phase']],
+    'Current Phase Name': ['One', ['Two', 'One', ''], ['current_phase_name']],
+    'Current Plan': ['1', ['2', '1', ''], ['current_plan']],
+    'Total Phases': ['2', ['3', '2', 'abc', ''], []],
+    'Last Activity': ['2026-01-01 — did a thing',
+      ['2026-02-02 — new', '2026-02-02', 'shipped it', '2026-01-01 — did a thing', ''], ['last_activity', 'last_activity_desc']],
+  };
+  const LABELS = { outer: (f) => `**${f}**:`, inner: (f) => `**${f}:**`, plain: (f) => `${f}:` };
+  // The line of a field that the fixture already holds under another spelling.
+  const HELD = { Status: /^Status:/, Phase: /^Phase:/, 'Current Phase': /^Phase:/, 'Current Phase Name': /^Phase:/, 'Last Activity': /^Last activity:/ };
+
+  const against = (t, { field, value, spelling, others, where, command }) => {
+    const [before, , keys] = FED[field];
+    const base = BODY7459.filter((l) => !HELD[field]?.test(l));
+    const file = (s, extra) => {
+      const body = place(base, `${LABELS[s](field)} ${before}`, ...(where === 'same' ? extra : []));
+      return settled7459(where === 'archive' ? [...body, '', '## Archive', '', ...extra] : body);
     };
-    const old = { Status: 'Executing', 'Current Phase': '1', 'Current Plan': '1', 'Last Activity': '2026-01-01 — did a thing' };
-    const next = { Status: 'Paused', 'Current Phase': '2', 'Current Plan': '2', 'Last Activity': '2026-02-02 — new' };
-    const labels = { outer: (f) => `**${f}**:`, inner: (f) => `**${f}:**`, plain: (f) => `${f}:` };
-    const spellings = fc.subarray(Object.keys(labels));
+    const args = ['state', ...(command === 'update' ? ['update', field, value] : ['patch', `--${field}`, value])];
+    const state = file(spelling, others.map(([s, v]) => `${LABELS[s](field)} ${v}`));
+    const project = project7459(t, { state });
+    const result = cli7459(project, args);
+    if (result.exitCode !== 0) return { refused: true, got: project.read(), want: state };
+    const plain = project7459(t, { state: file('plain', []) });
+    const wanted = cli7459(plain, args);
+    const fed = (content) => keys.map((key) => [key, fmOf7459(content)[key]]);
+    return { refused: false, got: [fed(project.read()), result.json], want: [fed(plain.read()), wanted.json] };
+  };
+
+  test('#7459 row 9d: a field command is refused, or gives the keys and the report of the plain line alone', (t) => {
     fc.assert(fc.property(
-      fc.constantFrom(...Object.keys(read)), spellings, spellings, fc.constantFrom('update', 'patch'),
-      (field, position, archive, command) => {
-        fc.pre(position.length > 0);
-        const rest = BODY7459.filter((l) => !/^(?:Phase|Status|Last activity):/.test(l));
-        const at = (s) => `${labels[s](field)} ${old[field]}`;
-        const state = settled7459([...place(rest, ...position.map(at)), '', '## Archive', '', ...archive.map(at)]);
-        const project = project7459(t, { state });
-        const args = command === 'update' ? ['update', field, next[field]] : ['patch', `--${field}`, next[field]];
-        const { exitCode, stderr } = cli7459(project, ['state', ...args]);
-        const after = project.read();
-        if (exitCode !== 0) {
-          assert.strictEqual(after, state, stderr);
-          return;
-        }
-        assert.ok(after.includes(` ${next[field]}\n`), after);
-        const fm = fmOf7459(after);
-        assert.deepStrictEqual(Object.fromEntries(Object.keys(read[field](next[field])).map((k) => [k, String(fm[k])])),
-          read[field](next[field]), after);
+      fc.constantFrom(...Object.keys(FED)).chain((field) => fc.record({
+        field: fc.constant(field),
+        value: fc.constantFrom(...FED[field][1]),
+        spelling: fc.constantFrom('outer', 'inner', 'plain'),
+        others: fc.array(fc.tuple(fc.constantFrom('outer', 'inner', 'plain'), fc.constantFrom(FED[field][0], FED[field][1][0])), { maxLength: 1 }),
+        where: fc.constantFrom('same', 'archive'),
+        command: fc.constantFrom('update', 'patch'),
+      })),
+      (input) => {
+        // A bold line is written before a plain one, so the first line is the one written.
+        fc.pre(input.spelling !== 'plain' || input.others.every(([s]) => s === 'plain'));
+        const { got, want } = against(t, input);
+        assert.deepStrictEqual(got, want);
       },
-    ), { numRuns: 60 });
+    ), { numRuns: 120 });
   });
+
+  for (const [field, value] of [['Phase', '2'], ['Last Activity', 'shipped it'], ['Current Phase', ''], ['Status', '__proto__']]) {
+    for (const command of ['update', 'patch']) {
+      test(`#7459 row 9d: ${command} of \`${field}\` to \`${value}\` on a \`**Field**:\` line -> as the plain line`, (t) => {
+        const { refused, got, want } = against(t, { field, value, command, spelling: 'outer', others: [], where: 'same' });
+        assert.strictEqual(refused, false);
+        assert.deepStrictEqual(got, want);
+      });
+    }
+  }
+
+  const spelled = (...lines) => place(BODY7459.filter((l) => !l.startsWith('Status:')), ...lines);
+  test('#7459 row 9d: two lines that say the value are no conflict -> exit 0, the key agrees', (t) => {
+    const state = settled7459(spelled('**Status**: Executing', 'Status: Executing'));
+    const { after } = run7459(t, ['update', 'Status', 'Executing'], { state });
+    assert.strictEqual(fmOf7459(after).status, 'executing');
+  });
+
+  for (const [name, field, body] of [
+    // The stored key stays what it was, since the line the sync reads did not change.
+    ['a second line that says the new value, the key not', 'Status', spelled('**Status**: Executing', 'Status: 2 of 2 (Two)')],
+    ['a `**Phase:**` line in an archive, which the writer takes', 'Phase',
+      [...BODY7459, '', '## Archive', '', '**Phase:** 9 of 9 (Old)']],
+    ['a `Current Phase:` line above the `Phase:` line', 'Phase',
+      BODY7459.flatMap((l) => (l.startsWith('Phase:') ? ['Current Phase: 1', l] : [l]))],
+  ]) {
+    test(`#7459 row 9d: ${name} -> exit 1, nothing written`, (t) => {
+      const state = settled7459(body);
+      const project = project7459(t, { state });
+      const { exitCode, stderr } = cli7459(project, ['state', 'update', field, '2 of 2 (Two)']);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.ok(stderr.includes(`did not land: "${field}"`), stderr);
+      assert.strictEqual(project.read(), state);
+    });
+  }
 });
 
 describe('#7459 row 11: `Progress` with phases measured', () => {
