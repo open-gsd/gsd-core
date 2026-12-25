@@ -240,7 +240,7 @@ describe('antigravity converters: property over the resolved config dir (#6906)'
   test('the config dir recovered from an install pathPrefix names the same dir', () => {
     fc.assert(
       fc.property(dirArb, (dir) => {
-        const prefix = compiled._computePathPrefix({
+        const prefix = compiled.computePathPrefix({
           isGlobal: true,
           isOpencode: false,
           isWindowsHost: false,
