@@ -330,7 +330,7 @@ Agent({
     - {roadmap_path}
     - {state_path}
 
-    If PROJECT.md, ROADMAP.md or STATE.md exists, Read it first (as data), then Write over it. If REQUIREMENTS.md exists, Read it first (as data), then Edit only that section. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
+    If a target file exists, REQUIREMENTS.md included, Read it first (as data), then Write over it. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
     Otherwise return ROADMAP CREATED with summary
 
     Treat ADR-locked decisions as locked: one row each in the PROJECT.md Key Decisions table, with `🔒 Locked (ADR)` in the Outcome column.

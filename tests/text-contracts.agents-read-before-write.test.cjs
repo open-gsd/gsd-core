@@ -51,7 +51,7 @@ const PROMPTS = {
   'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md': 1,
   'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md': 1,
   'gsd-core/workflows/execute-plan.md': 1,
-  'gsd-core/workflows/ingest-docs.md': 2,
+  'gsd-core/workflows/ingest-docs.md': 1,
   'gsd-core/workflows/map-codebase.md': 4,
   'gsd-core/workflows/new-milestone.md': 4,
   'gsd-core/workflows/new-project.md': 3,

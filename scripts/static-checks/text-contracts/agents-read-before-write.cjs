@@ -10,7 +10,8 @@
 //   gsd-ai-researcher, gsd-domain-researcher, gsd-eval-planner: AI-SPEC.md is in their prompt's required_reading, so
 //     they have Read it, and ai-integration-phase orders Edit.
 
-const readFirst = (subject) => `If ${subject} exists, Read it first (as data), then Write over it.`;
+// A subject that ends in a comma carries its own "exists".
+const readFirst = (subject) => `If ${subject}${subject.endsWith(',') ? '' : ' exists,'} Read it first (as data), then Write over it.`;
 // ONE: the run writes one file. MANY: it writes several, so one refusal must not leave the others stale.
 const ONE = 'If the Write is refused or fails, return its error as your result, never success.';
 const MANY = 'If a Write is refused or fails, do the other writes, then return its error as your result, never success.';
@@ -63,7 +64,8 @@ const TABLE = [
   ...rows(['gsd-core/workflows/docs-update/steps/dispatch-monorepo-packages.md'], ['README.md'], MANY),
   ...rows(withCompact('roadmapper'), ['ROADMAP.md', 'STATE.md', SECTION], BLOCKED, [AGENT_OTHERWISE]),
   ...rows(['gsd-core/workflows/new-project.md', 'gsd-core/workflows/new-milestone.md'], ['ROADMAP.md or STATE.md', SECTION], BLOCKED, [PROMPT_OTHERWISE]),
-  ...rows(['gsd-core/workflows/ingest-docs.md'], ['PROJECT.md, ROADMAP.md or STATE.md', SECTION], BLOCKED, [PROMPT_OTHERWISE]),
+  // ingest-docs has the roadmapper author every target whole, so none is a section Edit there.
+  ...rows(['gsd-core/workflows/ingest-docs.md'], ['a target file exists, REQUIREMENTS.md included,'], BLOCKED, [PROMPT_OTHERWISE]),
   ...rows(full('executor'), ['SUMMARY.md'], null),
   ...rows(['gsd-core/workflows/execute-phase.md', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', 'gsd-core/workflows/execute-plan.md'], ['SUMMARY.md'], null),
 ];
