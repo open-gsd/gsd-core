@@ -2589,84 +2589,84 @@ Installing, updating and consenting to capabilities. `<spec>` is a capability so
 
 | Verb | What it does |
 | --- | --- |
-| `capability install <spec> [--integrity <sri>] [--scope global\|project] [--yes] [--shared-file <rel>]…` | Install a capability. |
-| `capability update <id> [--all] [--scope global\|project] [--yes] [--shared-file <rel>]…` | Update one installed capability, or all of them. |
-| `capability remove <id> [--purge-data] [--scope global\|project]` | Remove a capability; `--purge-data` also removes its data. |
-| `capability list [--scope global\|project] [--json]` | List installed capabilities. |
-| `capability outdated [--scope global\|project] [--json]` | List capabilities with a newer version. |
-| `capability enable <id> [--runtime <r>] [--scope <s>] [--config-dir <path>]` | Turn a capability on. |
-| `capability disable <id> [--runtime <r>] [--scope <s>] [--config-dir <path>]` | Turn a capability off. |
-| `capability trust list [--scope project] [--json]` | List the consent records for project-scope capabilities. |
-| `capability trust revoke <id> [--project <path>]` | Revoke a consent record. |
-| `capability state [--config-dir <path>] [--runtime <r>]` | Resolve each capability's install, surface and hook state. |
+| `capability install <spec> [--integrity <sri>] [--scope global\|project] [--yes] [--shared-file <rel>]…` | Install a capability; `--scope` defaults to `global` and `--integrity` is the expected hash of the source. One with executable surfaces needs `--yes`: without it the disclosure is printed, nothing is installed and the exit status is 1. Prints JSON. |
+| `capability update <id> \| --all [--scope global\|project] [--yes] [--shared-file <rel>]…` | Update one installed capability, or with `--all` every one in the scope; exactly one of the two is required, and `--scope` defaults to `global`. Prints JSON. |
+| `capability remove <id> [--purge-data] [--scope global\|project]` | Remove an installed capability; its data is kept unless `--purge-data` is given. A first-party capability with no installed copy is refused. `--scope` defaults to `global`. Prints JSON. |
+| `capability list [--scope global\|project] [--json]` | Print a JSON array of the first-party and installed capabilities. `--json` is accepted and unused. |
+| `capability outdated [--scope global\|project] [--json]` | List every installed capability with its status (`outdated`, `current`, `pinned`, `manual` or `unknown`), as a table, or as JSON with `--json` or `--raw`. Without `--scope`, both scopes. |
+| `capability enable <id> [--runtime <r>] [--scope <s>] [--config-dir <path>]` | Turn a capability on in the runtime surface (`.gsd-surface.json`); with `--runtime`, also write its skill files. `--scope` is read only with `--runtime`. |
+| `capability disable <id> [--runtime <r>] [--scope <s>] [--config-dir <path>]` | Turn a capability off; the flags are those of `capability enable`. |
+| `capability trust list [--scope project] [--json]` | Print the consent records for project-scope capabilities as a JSON array. `--json` is accepted and unused. |
+| `capability trust revoke <id> [--project <path>]` | Remove the consent record of a capability for a project, by default the current directory. Prints JSON. |
+| `capability state [--config-dir <path>] [--runtime <r>]` | Print each capability's install, surface and hook state as JSON. Writes nothing. |
 
 ### Session profiling
 
-Read-only scanning of session history and the artifacts generated from an analysis of it.
+Reading session history, and writing artifacts from an analysis of it. Session history is under `~/.claude/projects` unless `--path` names another directory.
 
 | Verb | What it does |
 | --- | --- |
-| `scan-sessions [--path <dir>] [--verbose] [--json]` | List projects and their sessions. |
-| `extract-messages <project> [--session <id>] [--limit <n>] [--path <dir>]` | Extract the user messages of one project. |
-| `profile-sample [--limit <n>] [--max-per-project <n>] [--max-chars <n>] [--path <dir>]` | Sample messages across projects, weighted to recent ones. |
-| `profile-questionnaire [--answers <list>]` | The questionnaire used when no sessions are available. |
-| `write-profile --input <analysis.json> [--output <path>] [--profile-path <path>]` | Write USER-PROFILE.md from an analysis. |
-| `generate-dev-preferences --analysis <file> [--output <path>] [--stack <text>]` | Write the dev-preferences command. |
-| `generate-claude-profile --analysis <file> [--output <path>] [--global]` | Write the Developer Profile section of CLAUDE.md. |
-| `generate-claude-md [--output <path>] [--auto] [--force]` | Write CLAUDE.md with its managed sections. |
+| `scan-sessions [--path <dir>] [--verbose] [--json]` | List projects with their session counts, sizes and last activity; `--verbose` adds the sessions, `--json` or `--raw` prints JSON. Writes nothing. |
+| `extract-messages <project> [--session <id>] [--limit <n>] [--path <dir>]` | Write the user messages of one project to `extracted-messages.jsonl` in a new temporary directory and print JSON naming the file. `--session` reads one session; `--limit` is a number of sessions, not of messages. |
+| `profile-sample [--limit <n>] [--max-per-project <n>] [--max-chars <n>] [--path <dir>]` | Write a sample of messages across projects to `profile-sample.jsonl` in a new temporary directory, taking more from sessions of the last 30 days. `--limit` is the total of messages (default 150), `--max-per-project` the sessions read per project, `--max-chars` the length kept of each message (default 500). |
+| `profile-questionnaire [--answers <list>]` | Print the profiling questions as JSON, or, with `--answers` (comma-separated, one per question), the analysis made from them. Writes nothing. |
+| `write-profile --input <analysis.json> [--output <path>] [--profile-path <path>]` | Write USER-PROFILE.md from an analysis, with sensitive text in the evidence redacted: to `--output`, else `--profile-path`, else `gsd-core/USER-PROFILE.md` in the runtime's global configuration directory. |
+| `generate-dev-preferences --analysis <file> [--output <path>] [--stack <text>]` | Write the `/gsd-dev-preferences` skill file, at `--output` when given. `--stack` is the text of its stack section and is unused when the analysis comes from the questionnaire. |
+| `generate-claude-profile --analysis <file> [--output <path>] [--global]` | Write the Developer Profile section of an instruction file: `--output`, else `claude_md_path` (default `.claude/CLAUDE.md`) or the runtime's own file. `--global` writes the one in the home directory and takes precedence over `--output`. |
+| `generate-claude-md [--output <path>] [--auto] [--force]` | Write the managed sections of the instruction file. A file without GSD markers is left unchanged unless `--force` is given; `--auto` keeps sections edited by hand. |
 
 ### Planning estimates and project checks
 
 | Verb | What it does |
 | --- | --- |
-| `estimate-check --tokens <n> [--calibrated]` | Compare an estimate with the smart-zone budget. |
-| `estimate-calibration` | Report the current correction factor and the samples behind it. |
-| `estimate-calibrate` | Rebuild the calibration document from completed phases. |
-| `gap-analysis --phase-dir <dir> [--phase-req-ids <ids>]` | Report which requirement and decision ids the phase plans do not mention. |
-| `requirements ready-ids <plan-path> <ids>…` | Read-only: the ids that are safe to mark complete now. |
-| `task is-behavior-adding <plan-path> \| --task-content <task>` | Say whether a task adds behavior. `--task-content` must come first. |
-| `docs-init` | Project context for the docs-update workflow. |
-| `git base-branch [--is-protected <branch>]` | Print the base branch, or say whether a branch is protected. `--is-protected` must come first. |
-| `run-with-timeout <seconds> [--] <command> [args…]` | Run a command with a wall-clock bound; the command's own arguments are passed through unchecked. |
-| `agent classify-failure <text>…` | Classify the failure text of an agent run. |
-| `workstream set <name> \| --clear` | Set the active workstream, or clear it. |
+| `estimate-check --tokens <n> [--calibrated]` | Compare an estimate with `workflow.smart_zone_tokens` (default 100000) and print JSON with `over_budget`; the exit status is 0 either way. The calibration factor is applied first unless `--calibrated` says it already was. |
+| `estimate-calibration` | Print the current correction factor, whether it applies, the number of samples and the confidence. Writes nothing. |
+| `estimate-calibrate` | Rebuild `.planning/estimation-calibration.json` from the estimates and actuals of completed phases. |
+| `gap-analysis --phase-dir <dir> [--phase-req-ids <ids>]` | Report which requirement ids and CONTEXT.md decision ids the phase plans do not mention, as JSON, or as a table with `--raw`. `--phase-req-ids` limits the requirements to those ids. Off when `workflow.post_planning_gaps` is `false`. |
+| `requirements ready-ids <plan-path> <ids>…` | Read-only: split the ids into `ready` and `blocked`. An id is blocked while another plan of the phase that declares it is unfinished; a gap-closure plan has none ready. |
+| `task is-behavior-adding <plan-path> \| --task-content <task>` | Print as JSON whether a task adds behavior: `tdd="true"`, a `<behavior>` block and a non-test source file in `<files>`. `--task-content` must come first. |
+| `docs-init` | Print the project context of `/gsd-docs-update` as JSON. Writes nothing. |
+| `git base-branch [--is-protected <branch>]` | Print the base branch, or `true`/`false` for whether a branch is protected (`true` when that cannot be verified). `--is-protected` must come first. |
+| `run-with-timeout <seconds> [--] <command> [args…]` | Run a command with a wall-clock bound (`0` sets none); the command's own arguments are passed through unchecked. Exits with the command's status, 124 on timeout, or 2 on a usage error. |
+| `agent classify-failure <text>…` | Print the class of an agent failure text as JSON: `quota-exceeded`, `classify-handoff-bug` or `unknown-failure`. |
+| `workstream set <name> \| --clear` | Make an existing workstream the active one, or clear it. A name that is invalid or has no workstream is reported in the JSON `error` field. |
 
 ### Intel maintenance
 
-These sit beside `intel query` and `intel api-surface`.
+These sit beside `intel query` and `intel api-surface`. With intel disabled (`intel.enabled`), each verb here but `patch-meta` and `extract-exports` reports that and does nothing.
 
 | Verb | What it does |
 | --- | --- |
-| `intel status` | Show how fresh each intel file is. |
-| `intel update` | Trigger a refresh. |
-| `intel diff` | Show entries changed since the last snapshot. |
-| `intel snapshot` | Save the current state as the diff baseline. |
-| `intel validate` | Check the structure of the intel files. |
-| `intel patch-meta <file>` | Update `_meta.updated_at` in an intel file. |
-| `intel extract-exports <file>` | Extract the exported symbols of a source file. |
+| `intel status` | Show for each intel file whether it exists, when it was updated and whether it is older than 24 hours. |
+| `intel update` | Print that a refresh is the work of the `gsd-intel-updater` agent. Writes nothing. |
+| `intel diff` | List the intel files changed, added or removed since the last snapshot. |
+| `intel snapshot` | Write the hashes of the intel files to `.planning/intel/.last-refresh.json`, the baseline of `intel diff`. |
+| `intel validate` | Report errors and warnings about the intel files: missing, not JSON, stale or incomplete entries. |
+| `intel patch-meta <file>` | Set `_meta.updated_at` of a JSON file to now and raise `_meta.version` by one. |
+| `intel extract-exports <file>` | Print the names a JavaScript file exports (CommonJS and ES module forms). |
 
 ### Broken-windows ledger
 
-The cross-phase defect register in `.planning/WINDOWS.md`. A refusal reports reason `windows_usage`.
+The cross-phase defect register in `.planning/WINDOWS.md`. A usage error reports reason `windows_usage`; other refusals report their own `windows_` reason.
 
 | Verb | What it does |
 | --- | --- |
-| `windows status` | Show the ledger. |
-| `windows append --kind <kind> --phase <n> --description <text> [--file <path>] [--line <n>]` | Record an entry; a repeated flag keeps the last value. |
-| `windows fixed <id>` | Mark an entry fixed. |
-| `windows waive <id> <reason>` | Waive an entry, with a recorded reason. |
+| `windows status` | Print the ledger as JSON; an absent file prints as an empty ledger. Writes nothing. |
+| `windows append --kind <kind> --phase <n> --description <text> [--file <path>] [--line <n>]` | Record an open entry; a repeated flag keeps the last value. Kinds: `stub`, `todo`, `fixme`, `skipped-test`, `lint-warning`, `unmet-truth`, `unrun-verify`, `deviation`. |
+| `windows fixed <id>` | Mark an open entry fixed. |
+| `windows waive <id> <reason>` | Waive an open entry, with a recorded reason. |
 
 ### Worktree cleanup and workers
 
-These sit beside the verbs under [Worktree Commands](#worktree-commands). A refusal exits 2.
+These sit beside the verbs under [Worktree Commands](#worktree-commands). A usage error exits 2.
 
 | Verb | What it does |
 | --- | --- |
-| `worktree cleanup-wave --manifest <path>` | Merge and remove the worktrees a wave manifest records. |
-| `worktree reap-orphans` | Remove worktrees left behind by dead agents. |
-| `worktree worker-record --path <worktree> --pid <n> --plan <id> --summary-path <path> [--log-file <path>] [--executor-runtime <r>]` | Record a spawned worker. |
-| `worktree worker-status [--path <worktree>] [--root <dir>]` | Report recorded workers and those needing reconciliation. |
-| `worktree worker-complete --path <worktree> --exit-code <n> [--note <text>]` | Record how a worker ended. |
+| `worktree cleanup-wave --manifest <path>` | Merge the branches a wave manifest records into the current checkout and remove their worktrees. Prints JSON; exits 1 when the cleanup is not complete. |
+| `worktree reap-orphans` | Remove locked worktrees whose owning process has ended and whose branch is merged into the default branch, and leftover directories under `.claude/worktrees` that hold nothing unrecoverable; prune stale worktree records. Prints JSON and exits 0. |
+| `worktree worker-record --path <worktree> --pid <n> --plan <id> --summary-path <path> [--log-file <path>] [--executor-runtime <r>]` | Write `<worktree>.worker.json` for a running worker. Refused with exit 1 while that record says one is running. |
+| `worktree worker-status --path <worktree> \| --root <dir>` | Print as JSON the recorded workers of a worktree or of a directory of worktrees; exactly one of the two flags is required. `needsReconciliation` marks a worker recorded as running whose process has ended. |
+| `worktree worker-complete --path <worktree> --exit-code <n> [--note <text>]` | Mark the worker's record complete with its exit status. Exits 1 when there is no record. |
 
 ---
 
