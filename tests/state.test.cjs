@@ -28002,6 +28002,125 @@ describe('#7458 C: nothing that works today is refused', () => {
     });
   }
 
+  // Removing an entry makes a line that was there before the one the sync reads.
+  const statusLines = (indent) => ['- API outage', `${indent}**Status:** open`, '- DB', `${indent}**Status:** investigating`];
+  const oldLines = [
+    ['indented Status lines', 'status: open', statusLines('  ')],
+    ['unindented Status lines', 'status: open', statusLines('')],
+    ['two Last Activity lines', 'status: unknown\nlast_activity: 2026-01-01',
+      ['- API outage', '  **Last Activity:** 2026-01-01', '- DB', '  **Last Activity:** 2026-02-02']],
+    ['two Total Phases lines', 'status: unknown\nprogress:\n  total_phases: 3',
+      ['- API outage', '  **Total Phases:** 3', '- DB', '  **Total Phases:** 4']],
+  ];
+  for (const [name, frontmatter, entries] of oldLines) {
+    for (const order of [['API', 'DB'], ['DB', 'API']]) {
+      test(`C: resolve-blocker over ${name}, ${order.join(' then ')} -> each removal is written`, (t) => {
+        const before = fm7458().replace('status: unknown', () => frontmatter)
+          + lines7458('# Project State', '', '### Blockers', '', ...entries);
+        const project = project7458(t, before);
+        for (const text of order) {
+          const result = cli7458(project, ['resolve-blocker', '--text', text]);
+          assert.strictEqual(result.exitCode, 0, result.stderr);
+          assert.ok(!project.read().includes(`- ${text}`), project.read());
+        }
+      });
+    }
+  }
+
+  // Each form of line the sync reads a progress key from, through each text an add command takes.
+  // Without `.planning/phases/` there is nothing on disk to count, so the body is read.
+  const uncounted = (t, content) => {
+    const project = project7458(t, content);
+    cleanup(path.join(project.dir, '.planning', 'phases'));
+    return project;
+  };
+  const progressForms = [
+    ['total_phases', '**Total Phases:** 77'],
+    ['total_phases', 'Total Phases: 77'],
+    ['total_phases', '| Total Phases | 77 |'],
+    ['total_phases', 'x\r**Total Phases:** 77'],
+    ['total_phases', '```\nTotal Phases: 77\n```'],
+    ['total_plans', '**Total Plans in Phase:** 77'],
+    ['percent', '**Progress:** 99%'],
+    ['percent', 'x\u2028**Progress:** 99%'],
+  ];
+  const progressCarriers = [
+    ['add-blocker --text', (line) => addArgs7458.blocker(`ops\n${line}`), '## Blockers'],
+    ['add-decision --summary', (line) => addArgs7458.decision(`x\n${line}`), '## Decisions'],
+    ['add-decision --rationale', (line) => [...addArgs7458.decision('x'), '--rationale', `y\n${line}`], '## Decisions'],
+  ];
+  for (const [index, [key, line]] of progressForms.entries()) {
+    const [carrier, args, section] = progressCarriers[index % progressCarriers.length];
+    test(`C: ${carrier} with ${JSON.stringify(line)} -> refused, frontmatter \`progress.${key}\``, (t) => {
+      const before = lines7458('# Project State', '', section, '', '- a');
+      const project = uncounted(t, before);
+      const result = cli7458(project, args(line));
+      assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+      assert.match(result.stderr, new RegExp(`frontmatter "progress\\.${key}"`));
+      assert.strictEqual(project.read(), before);
+    });
+  }
+
+  test('C: add-roadmap-evolution --after with a Progress line -> refused', (t) => {
+    const before = lines7458('# Project State', '', '## Accumulated Context', '', '### Roadmap Evolution', '', '- a');
+    const project = uncounted(t, before);
+    const result = cli7458(project, [...addArgs7458.evolution(), '--after', '2\u2028**Progress:** 99%']);
+    assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+    assert.match(result.stderr, /frontmatter "progress\.percent"/);
+  });
+
+  test('C: a Total Phases line in an entry, where the count comes from the disk -> written', (t) => {
+    const project = project7458(t, settled7458('## Blockers', '', '- a'));
+    fs.mkdirSync(path.join(project.dir, '.planning', 'phases', '01-a'), { recursive: true });
+    const result = cli7458(project, addArgs7458.blocker('ops\n**Total Phases:** 77'));
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+  });
+
+  test('C: a Progress line already in the section, redrawn by the write -> still written', (t) => {
+    const project = uncounted(t, lines7458('# Project State', '', '## Blockers', '', '- a', '  **Progress:** 99%'));
+    const result = cli7458(project, addArgs7458.blocker('plain'));
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+  });
+
+  test('C: add beside entries that hold field lines, its own line feeding -> refused', (t) => {
+    const before = settled7458('## Blockers', '', '- a', '  **Last Activity:** 2026-01-01');
+    const project = project7458(t, before);
+    const result = cli7458(project, addArgs7458.blocker('x\n**Status:** done'));
+    assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+    assert.match(result.stderr, /frontmatter "status"/);
+  });
+
+  const executing = (...lines) => fm7458().replace('status: unknown', 'status: executing') + lines7458('# Project State', '', ...lines);
+
+  test('C: an entry line that repeats the current Status and would be the one read -> refused', (t) => {
+    const before = executing(...position, '## Blockers', '', '- a').replace('Status: unknown', 'Status: In progress');
+    const real = executing('## Current Position', '', 'Status: In progress', '', '## Blockers', '', '- a');
+    for (const doc of [real, before]) {
+      const project = project7458(t, doc);
+      const result = cli7458(project, addArgs7458.blocker('x\n**Status:** In progress'));
+      assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+      assert.match(result.stderr, /frontmatter "status"/);
+      assert.strictEqual(project.read(), doc);
+    }
+  });
+
+  test('C: the same entry line below the line that is read -> written', (t) => {
+    const before = executing('## Current Position', '', '**Status:** In progress', '', '## Blockers', '', '- a');
+    const { after } = ok7458(t, before, addArgs7458.blocker('x\n**Status:** In progress'));
+    assert.ok(after.includes('- x\n'), after);
+  });
+
+  test('C: resolve-blocker keeps an entry of 130000 lines', (t) => {
+    const before = settled7458('## Blockers', '', '- zzz one', '- keep') + ' b\n'.repeat(130000);
+    const { after } = ok7458(t, before, ['resolve-blocker', '--text', 'zzz one']);
+    assert.ok(!after.includes('zzz one') && after.includes('- keep\n b\n'), after.slice(0, 500));
+  });
+
+  test('C: resolve-blocker in a section whose fence is never closed writes no `None` into it', (t) => {
+    const { after } = ok7458(t, settled7458('## Blockers', '', '- a', '', '```', 'open'), ['resolve-blocker', '--text', 'a']);
+    assert.ok(!after.includes('- a') && !after.includes('None'), after);
+  });
+
   test('C: record-metric with no frontmatter and a Paused At line already in the section -> written', (t) => {
     const before = lines7458('# Project State', '', '## Performance Metrics', '', 'Paused At: In progress', '**Paused At:** ');
     const { after } = ok7458(t, before, addArgs7458.metric());
