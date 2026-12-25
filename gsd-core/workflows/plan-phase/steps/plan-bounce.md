@@ -1,6 +1,6 @@
 # Plan Bounce (Optional External Refinement)
 
-Step 12.5 of `/gsd:plan-phase`. The spine reads this file only when bounce is activated.
+Step 12.5 of plan-phase. The spine reads this file only when bounce is activated.
 
 **Skip if:** `--skip-bounce`, `--gaps`, or bounce not activated (`--bounce` flag or `workflow.plan_bounce` config; `--skip-bounce` always wins). Requires `workflow.plan_bounce_script` set to a valid script path — warn and skip if bounce is activated with no script configured.
 
