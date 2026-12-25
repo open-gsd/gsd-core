@@ -2383,6 +2383,11 @@
         {
          "type": "command",
          "command": "bash /x/hooks/gsd-validate-commit.sh"
+        },
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
         }
        ]
       },
@@ -2452,16 +2457,6 @@
         {
          "type": "command",
          "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-secret-read-guard.js\"",
-         "timeout": 120
-        }
-       ]
-      },
-      {
-       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
          "timeout": 120
         }
        ]
@@ -10059,7 +10054,12 @@
        "hooks": [
         {
          "type": "command",
-         "command": "\"<TARGET>/hooks/gsd-validate-commit.sh\""
+         "command": "bash /x/hooks/gsd-validate-commit.sh"
+        },
+        {
+         "type": "command",
+         "command": "\"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
         }
        ]
       },
@@ -10089,7 +10089,8 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-workflow-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120
+         "timeout": 120,
+         "shell": "powershell"
         }
        ]
       },
@@ -10099,7 +10100,8 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-worktree-path-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120
+         "timeout": 120,
+         "shell": "powershell"
         }
        ]
       },
@@ -10109,7 +10111,8 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-agent-isolation-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120
+         "timeout": 120,
+         "shell": "powershell"
         }
        ]
       },
@@ -10119,7 +10122,8 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-write-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120
+         "timeout": 120,
+         "shell": "powershell"
         }
        ]
       },
@@ -10129,7 +10133,8 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-secret-read-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120
+         "timeout": 120,
+         "shell": "powershell"
         }
        ]
       }
@@ -10196,7 +10201,8 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-path-export.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 5
+         "timeout": 5,
+         "shell": "powershell"
         }
        ]
       },
@@ -10280,6 +10286,11 @@
         {
          "type": "command",
          "command": "bash /x/hooks/gsd-validate-commit.sh"
+        },
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
         }
        ]
       },
@@ -10349,16 +10360,6 @@
         {
          "type": "command",
          "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-secret-read-guard.js\"",
-         "timeout": 120
-        }
-       ]
-      },
-      {
-       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
          "timeout": 120
         }
        ]
@@ -10740,7 +10741,8 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-path-export.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 5
+         "timeout": 5,
+         "shell": "powershell"
         }
        ]
       },
@@ -10832,7 +10834,8 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-workflow-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120
+         "timeout": 120,
+         "shell": "powershell"
         }
        ]
       },
@@ -10842,7 +10845,8 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-worktree-path-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120
+         "timeout": 120,
+         "shell": "powershell"
         }
        ]
       },
@@ -10852,7 +10856,8 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-agent-isolation-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120
+         "timeout": 120,
+         "shell": "powershell"
         }
        ]
       },
@@ -10862,7 +10867,8 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-write-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120
+         "timeout": 120,
+         "shell": "powershell"
         }
        ]
       },
@@ -10872,7 +10878,8 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-secret-read-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120
+         "timeout": 120,
+         "shell": "powershell"
         }
        ]
       },
@@ -14469,6 +14476,11 @@
         {
          "type": "command",
          "command": "bash /x/hooks/gsd-validate-commit.sh"
+        },
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
         }
        ]
       },
@@ -14538,16 +14550,6 @@
         {
          "type": "command",
          "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-secret-read-guard.js\"",
-         "timeout": 120
-        }
-       ]
-      },
-      {
-       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
          "timeout": 120
         }
        ]
@@ -17888,6 +17890,11 @@
         {
          "type": "command",
          "command": "bash /x/hooks/gsd-validate-commit.sh"
+        },
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
         }
        ]
       },
@@ -17957,16 +17964,6 @@
         {
          "type": "command",
          "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-secret-read-guard.js\"",
-         "timeout": 120
-        }
-       ]
-      },
-      {
-       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
          "timeout": 120
         }
        ]
@@ -21717,6 +21714,11 @@
         {
          "type": "command",
          "command": "bash /x/hooks/gsd-validate-commit.sh"
+        },
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
         }
        ]
       },
@@ -21786,16 +21788,6 @@
         {
          "type": "command",
          "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-secret-read-guard.js\"",
-         "timeout": 120
-        }
-       ]
-      },
-      {
-       "matcher": "Bash|mcp__lean-ctx__ctx_shell|mcp__lean-ctx__ctx_execute|mcp__lean-ctx__ctx_call",
-       "hooks": [
-        {
-         "type": "command",
-         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
          "timeout": 120
         }
        ]
