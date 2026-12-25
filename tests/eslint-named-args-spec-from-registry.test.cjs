@@ -177,8 +177,13 @@ describe('eslint.config.mjs applies named-args-spec-from-registry to the migrate
 // all of which may read argv), report a hand-written flag read, and none is left in them.
 describe('eslint.config.mjs applies named-args-spec-from-registry to the routers and gates (#6089)', () => {
   const root = path.join(__dirname, '..');
-  const eslint = new ESLint({ cwd: root });
-  const RULE = 'local/named-args-spec-from-registry';
+  // With CI=true the TypeScript parser infers a single run and reads the file from disk, so it
+  // would not see the line added to the text below.
+  const eslint = new ESLint({
+    cwd: root,
+    overrideConfig: { languageOptions: { parserOptions: { disallowAutomaticSingleRunInference: true } } },
+  });
+  const RULE ='local/named-args-spec-from-registry';
   const MIGRATED = [
     ...['check', 'claude-orchestration', 'graphify', 'quick-batch', 'refactor-trigger'].map((f) => `src/${f}-command-router.cts`),
     ...fs.readdirSync(path.join(root, 'src')).filter((f) => /^gate-.*\.cts$/.test(f)).map((f) => `src/${f}`),
