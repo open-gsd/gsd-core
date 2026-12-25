@@ -212,8 +212,8 @@ and measured-`updated[]` already catch them.
   overwritten with success).
 - **Acceptance targets (C3+ migration).** #4763 (both halves), #4901, #4824.
 - **Enforced by.** `tests/state.test.cjs`, the block `#7456 (ADR-4629 §8.6): write intents name their subject
-  and expected prior`. The six section commands build an intent (#7458); the rule binds
-  every other caller as it is migrated.
+  and expected prior`. The six section commands (#7458) and the four field commands (#7459)
+  build an intent; the rule binds every other caller as it is migrated.
 
 ## Scan surface (declared — ADR-3180 Decision 4(d))
 
@@ -425,6 +425,33 @@ from the earlier value for a milestone with an open phase.
   a part of the file that the operation left alone, is the sync's change.
 - **Empty pointers.** A pointer line without a value names nothing, whether or not a space follows it, so trimming
   that space is not a pointer move.
+
+**Amendment 6 (2026-12-25) — the field commands on the verifying executor, and the placeholder name (#7459, #4316).**
+`state patch`, `state update`, `state update-progress` and the paused-status repair of `state session-resume` run
+through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blocks in `tests/state.test.cjs`,
+`tests/session-verbs.test.cjs` and `tests/roadmap-parser.test.cjs`.
+
+- **Expected values from the change itself.** `patch` and `update` write what the caller named, by rules of their
+  own (which line, which bold form). An intent with `expected: 'transition'` takes each field's expected value from
+  the result of that one change, under the lock, and compares it with the file. A field that the change did not
+  find is not asserted; the command reports it as `failed` or `updated: false`, exit 0, as before. A field that it
+  wrote and that the file does not hold afterwards is `required_assertion_missed`, exit 1. An intent without
+  the marker still has to state its values.
+- **Its scope.** The frontmatter keys such a write may change are those of its named fields, `progress.*` where a
+  named field asks for a recount, and what the sync makes of the unchanged file (Amendment 5). Any other key is out of scope (§8.3).
+- **`Progress` is best-effort.** Where phases are measured, the sync draws the measured percent over a given one. The
+  command then says so and names the measured percent.
+- **Read-then-write commands work under the lock.** `refresh-progress-line` and `clear-paused-status` test their
+  conditions and count the disk on the locked text, with the scan cache cleared. They need no prior.
+- **`target: 'frontmatter'`.** The paused repair changes the `status` key while the body `Status` line stays, so an
+  assertion can name the key alone. A refused or failed repair never ends the resume; it is the `reason` in its output.
+- **`Plan` is a pointer target** (§8.6). The subject of these four writes is the stored milestone.
+- **Closed fences hide fields.** The frontmatter readers take no field from a line in a closed code fence, as the field
+  writers already did.
+- **A placeholder is not a name.** `getMilestoneInfo` gives `name: null` for a ROADMAP heading that only holds the
+  name's place: the word `milestone`, or a template slot such as `[Name]`, with nothing but brackets, punctuation and
+  status words around it. The scope is not lowered: `phases clear` chooses an archive folder by it. A test on
+  "starts with milestone" was rejected, because it discards names such as `milestone-tracking`.
 
 ## Citation notes (symbol anchors, for the child issues)
 

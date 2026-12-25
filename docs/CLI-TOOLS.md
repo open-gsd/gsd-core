@@ -210,6 +210,16 @@ node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 
 `state patch` lists the fields it wrote under `updated` and those it did not under `failed`; when `failed` is not empty, `reasons` maps each failed field to why (for example a body-derived frontmatter key such as `stopped_at` names the body field to patch instead, #6506).
 
+**Field commands: what they check and report (#7459).** `state update`, `state patch` and `state update-progress` read the file again before they save it, and report from what it holds.
+
+- A field STATE.md does not have is not written: `updated: false` or `failed` with a reason, exit code 0. A field that is there but whose new value would not be found by the readers afterwards is refused: the reason is on stderr, the exit code is 1 and STATE.md is unchanged. Examples are a field below a code fence that is never closed, and `**Status**: x`, where the colon stands outside the bold.
+- `Progress` is counted from the phases on disk. When a given percent differs from the measured one, the field is reported as not updated, and the reason names the measured percent. A percent equal to it is reported as updated.
+- A line in a closed code fence is an example: the frontmatter and `state update-progress` never take a field from it.
+- `preserved` names a body field when STATE.md has that line, otherwise the frontmatter key (`current_phase_name`).
+- `state update-progress` counts plans and summaries while it holds the lock, so a summary added by another command just before is counted.
+
+A milestone heading in ROADMAP.md that has only a placeholder for a name (`v3.0.0 milestone (ACTIVE)`, `v3.0.0 [Name]`) no longer replaces the stored `milestone_name`. Without a stored name the key is not written, and `init progress` and `progress json` give `null`.
+
 **Section commands: what they change and report (#7458).** `state add-decision`, `state add-blocker`, `state resolve-blocker`, `state add-roadmap-evolution`, `state record-metric` and `state record-session` each declare the one section they are about, and the write is checked before it is saved.
 
 - `updated` lists what changed on disk. A section is named by its heading as the file has it (`Concerns`, `Decisions Made`); `record-session` lists field names. As for the other state commands, frontmatter values that the same write refreshed (`status`, `progress.percent`) are listed too, except `last_updated` and a key that the frontmatter did not have before (a new `gsd_state_version` is listed).

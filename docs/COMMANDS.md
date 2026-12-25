@@ -2425,7 +2425,7 @@ A custom or non-roster agent (no matching file under the bundled `agents/*.md` s
 Update a single STATE.md field.
 
 **Prerequisites:** `.planning/STATE.md` exists
-**Produces:** `{updated: true, preserved: [...]}`, or `{updated: false, reason, preserved: [...]}`. `preserved` names the fields that kept their earlier value although the write derived another one; `also_updated`, present only when not empty, names the other fields it changed.
+**Produces:** `{updated: true, preserved: [...]}`, or `{updated: false, reason, preserved: [...]}`. `preserved` names the fields that kept their earlier value although the write derived another one; `also_updated`, present only when not empty, names the other fields it changed. A field that is there but would not be read back with the new value is refused: exit code 1, the reason on stderr, STATE.md unchanged.
 
 ```bash
 node gsd-tools.cjs state update "Stopped at" "finished the migration"
