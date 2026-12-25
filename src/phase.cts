@@ -525,14 +525,13 @@ function getRoadmapModeForPhase(ctx: ProjectContext, phaseNum: string): string |
   return null;
 }
 
-function cmdPhaseMvpMode(ctx: ProjectContext, args: string[], raw: boolean): void {
+function cmdPhaseMvpMode(ctx: ProjectContext, phaseNum: string | undefined, cliFlagPresent: boolean, raw: boolean): void {
   requireProjectContext(ctx, 'cmdPhaseMvpMode');
-  const phaseNum = args[0];
   if (!phaseNum) {
     error('Usage: phase.mvp-mode <phase-number> [--cli-flag]', ERROR_REASON.USAGE);
+    return;
   }
 
-  const cliFlagPresent = args.includes('--cli-flag');
   const roadmapMode = getRoadmapModeForPhase(ctx, phaseNum);
   const config = loadConfig(ctx);
   const configMvpMode = Boolean(config.mvp_mode);
@@ -571,12 +570,12 @@ function cmdPhaseMvpMode(ctx: ProjectContext, args: string[], raw: boolean): voi
  * the project-wide `workflow.tdd_mode` config default. Mirrors
  * `cmdPhaseMvpMode`'s precedence-cascade shape immediately above.
  */
-function cmdPhaseTddApplicable(ctx: ProjectContext, args: string[], raw: boolean): void {
+function cmdPhaseTddApplicable(ctx: ProjectContext, planPath: string | undefined, cliFlagPresent: boolean, raw: boolean): void {
   requireProjectContext(ctx, 'cmdPhaseTddApplicable');
   const cwd = ctx.projectRoot;
-  const planPath = args[0];
   if (!planPath) {
     error('Usage: phase.tdd-applicable <plan-file> [--cli-flag]', ERROR_REASON.USAGE);
+    return;
   }
 
   const resolvedPath = path.isAbsolute(planPath) ? planPath : path.join(cwd, planPath);
@@ -584,7 +583,6 @@ function cmdPhaseTddApplicable(ctx: ProjectContext, args: string[], raw: boolean
     error(`Plan file not found: ${planPath}`, ERROR_REASON.PHASE_NOT_FOUND);
   }
 
-  const cliFlagPresent = args.includes('--cli-flag');
   const content = fs.readFileSync(resolvedPath, 'utf-8');
   const doc = parsePlanDocument(content, resolvedPath);
   const planType = doc.type;
@@ -2447,6 +2445,18 @@ function cmdPhaseAdd(ctx: ProjectContext, description: string, raw: boolean, cus
   publishStateContract(ctx);
 }
 
+/**
+ * #5186: `--id` is the single add's custom-phase flag, so in a batch it is a mistyped command,
+ * not a title. Refused by the naming policy before anything is written; a bracket project takes
+ * no custom id, so this returns and the flag is judged like any other.
+ */
+function refusePhaseAddBatchId(ctx: ProjectContext): void {
+  requireProjectContext(ctx, 'refusePhaseAddBatchId');
+  if (resolvePhaseIdConvention(ctx) === 'bracket') return;
+  const naming = phaseDirectoryOptions(ctx, undefined, '');
+  error(phaseLocatorMod.customPhaseNamingUsage(ctx, naming) ?? '--id is not supported by phase add-batch', naming.phaseNaming === 'custom' ? ERROR_REASON.USAGE : naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
+}
+
 function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdPhaseAddBatch');
   const cwd = ctx.projectRoot;
@@ -2462,9 +2472,8 @@ function cmdPhaseAddBatch(ctx: ProjectContext, descriptions: string[], raw: bool
   const config = loadConfig(ctx);
   const convention = resolvePhaseIdConvention(ctx);
   const naming = phaseDirectoryOptions(ctx, undefined, '');
-  if (descriptions.includes('--id') && convention !== 'bracket') {
-    error(phaseLocatorMod.customPhaseNamingUsage(ctx, naming) ?? '--id is not supported by phase add-batch', naming.phaseNaming === 'custom' ? ERROR_REASON.USAGE : naming.configError ? ERROR_REASON.CONFIG_PARSE_FAILED : ERROR_REASON.PHASE_NAMING_NOT_CUSTOM);
-  }
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6088: a check on the description values, not a flag read from argv
+  if (descriptions.includes('--id')) refusePhaseAddBatchId(ctx);
   const roadmapPath = path.join(planningDir(ctx), 'ROADMAP.md');
   if (!fs.existsSync(roadmapPath)) {
     error('ROADMAP.md not found');
@@ -8949,6 +8958,7 @@ export = {
   resolvePlanExecutorRuntime,
   cmdPhaseAdd,
   cmdPhaseAddBatch,
+  refusePhaseAddBatchId,
   cmdPhaseMvpMode,
   cmdPhaseTddApplicable,
   cmdPhaseInsert,
