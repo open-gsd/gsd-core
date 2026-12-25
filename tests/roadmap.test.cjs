@@ -9201,6 +9201,15 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         });
       }
 
+      // Pins today's answer for the one kind left: Markdown closes the lone `~~~` with the later tilde block, so the table
+      // under the comment opener is code there, and the table above it is taken.
+      test(`${name} takes the table above a lone tilde fence that a later tilde block closes`, () => {
+        const below = [...openerBlock, ...planned, '  ~~~text', 'x', '~~~', '', ...note];
+        const out = outcome(phaseDoc(true, false, exampleNine, completeStatus, ['~~~', ''], below), command);
+        assert.deepEqual(out.record, { 3: true });
+        assert.ok(out.after.includes(below.join('\n')), out.after);
+      });
+
       test(`${name} reads and writes the table below a commented one and a fence line that is never closed`, () => {
         const old = commented(plansStatus('| 3. P3 | 0/1 | Old |'));
         const out = outcome(phaseDoc(true, false, exampleNine, loneFence, old, planned), command);
