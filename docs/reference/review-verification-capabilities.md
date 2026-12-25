@@ -38,7 +38,7 @@ These keys are Capability-owned config keys. They remain valid for `.planning/co
 
 ## Activation Rules
 
-Workflows use the active hook list from the registry:
+Workflows use the active hook list from the registry. A workflow sets `GSD_WS` from its `--ws <name>` argument; in a call by hand, pass `--ws=<name>` or leave the token out.
 
 ```bash
 EXECUTE_POST_HOOKS_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
