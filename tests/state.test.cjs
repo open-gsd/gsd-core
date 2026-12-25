@@ -29515,12 +29515,13 @@ describe('#7459 row 9: the line a field is written to', () => {
       assert.match(stderr, new RegExp(`line ${before.split('\n').indexOf('```') + 1}\\b`));
     });
 
-    test(`#7459 row 9d: ${args[0]} on \`**Status**:\` -> never a success with a stale key`, (t) => {
+    test(`#7459 row 9d: ${args[0]} on \`**Status**:\` -> exit 1, nothing written`, (t) => {
       const before = settled7459(BODY7459.map((l) => (l === ST ? '**Status**: Ready to execute' : l)));
       const project = project7459(t, { state: before });
-      const { exitCode } = cli7459(project, ['state', ...args]);
-      if (exitCode === 0) assert.strictEqual(fmOf7459(project.read()).status, 'paused');
-      else assert.deepStrictEqual([exitCode, project.read()], [1, before]);
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Status"/);
+      assert.strictEqual(project.read(), before);
     });
   }
 });
@@ -29561,21 +29562,10 @@ describe('#7459 row 18: `preserved` names what the file holds', () => {
     const before = settled7459(BODY7459.slice(0, BODY7459.indexOf('## Session')))
       .replace('current_phase_name: One', 'current_phase_name: Handset').replace('status: executing', 'status: paused');
     const { after, json } = run7459(t, ['update', 'Plan', '2 of 3'], { state: before });
-    assert.ok(json.preserved.length > 0);
-    const old = fmOf7459(before);
-    const now = fmOf7459(after);
-    for (const name of json.preserved) {
-      if (Object.hasOwn(now, name) || name.includes('.')) {
-        const leaf = (fm) => name.split('.').reduce((value, key) => value?.[key], fm);
-        assert.notStrictEqual(leaf(now), undefined, `${name} is a key of the file`);
-        assert.deepStrictEqual(leaf(now), leaf(old), name);
-        continue;
-      }
-      const body = frontmatterLib.stripFrontmatter(after);
-      assert.notStrictEqual(stateDocument.stateExtractField(body, name), null, `${name} is a line of the file`);
-      assert.strictEqual(stateDocument.stateExtractField(body, name),
-        stateDocument.stateExtractField(frontmatterLib.stripFrontmatter(before), name), name);
-    }
+    // A frontmatter key and a body line.
+    assert.deepStrictEqual(json.preserved, ['current_phase_name', 'Status']);
+    assert.strictEqual(fmOf7459(after).current_phase_name, 'Handset');
+    assert.strictEqual(stateDocument.stateExtractField(frontmatterLib.stripFrontmatter(after), 'Status'), 'Ready to execute');
   });
 });
 
@@ -30000,15 +29990,14 @@ describe('#7459 row 22: `Progress` is judged by the measured percent', () => {
 
   test('#7459 row 22: words over a counted bar with nothing measured -> not `updated`, the percent named', (t) => {
     const state = bar('Progress:', 33).replace('  completed_phases: 0', '  completed_phases: 1').replace('  total_plans: 3', '  total_plans: 0');
-    const project = project7459(t, { state, plans: 0 });
+    const roadmap = `${ROADMAP7459}\n\n### Phase 3: Three\n\n**Goal**: c\n`;
+    const project = project7459(t, { state, roadmap, plans: 0 });
     fs.mkdirSync(path.join(project.dir, '.planning', 'phases'), { recursive: true });
     const { exitCode, stderr, json } = cli7459(project, ['state', 'update', 'Progress', 'words']);
     assert.strictEqual(exitCode, 0, stderr);
-    if (/^Progress: words$/m.test(project.read())) assert.strictEqual(json.updated, true);
-    else {
-      assert.strictEqual(json.updated, false, JSON.stringify(json));
-      assert.match(json.reason, /shows the percent counted from the phases, here \d+%/);
-    }
+    assert.match(project.read(), /^Progress: \[███░░░░░░░\] 33%$/m);
+    assert.strictEqual(json.updated, false, JSON.stringify(json));
+    assert.match(json.reason, /shows the percent counted from the phases, here 33%/);
   });
 
   for (const [name, args] of [['update', ['update', 'progress', '40%']], ['patch', ['patch', '--progress', '40%']]]) {
