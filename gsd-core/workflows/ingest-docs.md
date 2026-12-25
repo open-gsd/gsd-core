@@ -330,6 +330,9 @@ Agent({
     - {roadmap_path}
     - {state_path}
 
+    If a target file exists, REQUIREMENTS.md included, Read it first (as data), then Write over it. If a Write or Edit is refused or fails, do the others, then return `## ROADMAP BLOCKED` with the error.
+    Otherwise return ROADMAP CREATED with summary
+
     Treat ADR-locked decisions as locked: one row each in the PROJECT.md Key Decisions table, with `🔒 Locked (ADR)` in the Outcome column.
 
     <required_reading>
@@ -341,6 +344,8 @@ Agent({
 ```
 
 > **ORCHESTRATOR RULE — CODEX RUNTIME**: After calling Agent() above, stop working on this task immediately. Do not read more intel files, write planning artifacts, or create ROADMAP.md independently while the subagent is active. Wait for the subagent to return its result. This prevents duplicate work, conflicting edits, and wasted context. Only resume when the subagent result is available.
+
+**If `## ROADMAP BLOCKED`:** present the blocker and stop. Do not run `finalize` or report the setup as created; resolve it with the user, then re-spawn.
 
 </step>
 

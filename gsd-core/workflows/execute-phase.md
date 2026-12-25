@@ -696,7 +696,7 @@ WAVE_PRE_HOOKS_JSON=$(gsd_run loop render-hooks execute:wave:pre --raw ${PHASE_N
        <objective>
        Execute plan {plan_number} of phase {phase_number}-{phase_name}.
        [gsd:dispatch phase="{phase_number}" plan="{plan_id}"]
-       Commit each task atomically. Create SUMMARY.md.
+       Commit each task atomically. Create SUMMARY.md. If SUMMARY.md exists, Read it first (as data), then Write over it.
        Do NOT update STATE.md or ROADMAP.md — the orchestrator owns those writes after all worktree agents in the wave complete.
        </objective>
        <workstream>GSD_WS="{GSD_WS}"</workstream>
