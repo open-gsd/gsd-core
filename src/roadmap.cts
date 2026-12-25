@@ -18,6 +18,8 @@ import { randomBytes } from 'node:crypto';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, error, formatDiagnosticToken, declineNoOp } = ioMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- CJS `export =` module (#7392)
+import cliExit = require('./cli-exit.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
 const { phaseMarkdownRegexSource, stripProjectCodePrefix, OPTIONAL_PHASE_TAG_SOURCE, PHASE_NUMBER_TOKEN_SOURCE, roadmapPhaseLookupSources, phaseHeadingPrefixSrcFor, PHASE_HEADING_BASELINE, isSentinelPhaseId, scopeToPhase, foldBracketId, parsePhaseChecklistLine, BRACKET_PROJECT_CODE_SRC } = phaseIdMod;
@@ -57,7 +59,6 @@ const { loadConfig: loadConfigForScope } = configLoaderForScope;
 import scanPhasePlans = require('./plan-scan.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtils = require('./core-utils.cjs');
-const { findUnsummarizedPlans } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
 const { extractFrontmatter, frontmatterRegion, parseMustHavesBlock } = frontmatter;
@@ -1593,6 +1594,21 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   const planCount = coverageScan.planCount;
   const summaryCount = coverageScan.summaryCount;
 
+  // #7392: a directory that cannot be listed may hold open plans, so nothing is written from the counts.
+  if (coverageScan.scope !== SCOPE.COMPLETE) {
+    declineNoOp(
+      raw,
+      'updated',
+      'plan_scan_incomplete',
+      `roadmap update-plan-progress skipped — ${scanPhasePlans.unlistablePlansAdvice(phaseInfo!.directory)} ROADMAP.md was left unchanged.`,
+      { plan_count: null, summary_count: null },
+    );
+    // "Could not look" (#5170): the callers stop on a failed query, not on a new reason at exit 0.
+    // Declared after output(), which rewrites the pending-outcome cell.
+    cliExit.declareOutcome('UNAVAILABLE');
+    return;
+  }
+
   if (planCount === 0) {
     declineNoOp(
       raw,
@@ -1646,8 +1662,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   // a phase with a `status: superseded` plan (#2349) reports the same
   // counts everywhere instead of diverging between the ladder and the rest
   // of this verb's output.
-  const unsummarizedPlans = findUnsummarizedPlans(coverageScan.planFiles, coverageScan.summaryFiles);
-  const isComplete = completionResult.value.complete && unsummarizedPlans.length === 0;
+  const planCompletion = scanPhasePlans.planCompletion(phaseDir, coverageScan.planFiles, coverageScan.summaryFiles);
+  const isComplete = completionResult.value.complete && planCompletion.incompletePlans.length === 0;
   // #3057 B3: routing above is unchanged (an indeterminate staleness check
   // still routes as if nothing were stale) — this only makes the fact visible
   // to whatever reads this command's JSON output.
@@ -2095,6 +2111,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     const tickableSummaries = phaseInfo!.summaries
       .map((summaryFile) => ({ summaryFile, planId: summaryFile.replace('-SUMMARY.md', '').replace('SUMMARY.md', '') }))
       .filter(({ summaryFile, planId }) => planId !== ''
+        // #7392: a blocked SUMMARY is counted nowhere above, so it ticks no row either.
+        && planCompletion.completionSummaries.includes(summaryFile)
         && coreUtils.summaryPairsWithAnyPlan(phaseInfo!.plans, summaryFile));
     // #5483: a plan's row is ticked only in THIS phase's own scopes (its detail
     // section, then the rows under its checklist bullet, as `phase complete` does).
