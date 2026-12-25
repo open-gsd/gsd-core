@@ -521,13 +521,18 @@ describe('#7318 createEntryCounter', () => {
 
   // chmod takes no read access away on Windows or from root, so the errors are injected. The returned map says
   // which folder fails from now on, at which call and with which code; a folder is healed by deleting it.
+  // `typed` fails only the readdir that asks for entry types, and names an entry of the folder.
   const injectFailures = (t) => {
     const failing = new Map();
     for (const method of ['lstatSync', 'readdirSync']) {
       const real = fs[method];
       t.mock.method(fs, method, function injected(p, ...rest) {
         const failure = failing.get(p);
-        if (failure?.method === method) throw Object.assign(new Error(`injected ${failure.code}`), { code: failure.code });
+        const typed = failure?.method === 'typed' && method === 'readdirSync' && rest[0]?.withFileTypes === true;
+        if (failure?.method === method || typed) {
+          const at = typed ? path.join(p, 'entry-git-just-deleted') : p;
+          throw Object.assign(new Error(`injected ${failure.code}`), { code: failure.code, path: at });
+        }
         return real.call(this, p, ...rest);
       });
     }
@@ -579,6 +584,48 @@ describe('#7318 createEntryCounter', () => {
       });
     }
   }
+
+  // On a file system without entry types, a readdir with types calls lstat on every entry, and fails for one that
+  // git deletes in between; the error names that entry, not the folder. `typed` injects that failure.
+  for (const code of ['ENOENT', 'ENOTDIR', 'EACCES', 'EIO']) {
+    test(`a typed read that fails with ${code} for an entry keeps the folder's count true`, (t) => {
+      const root = tempDir(t);
+      const folder = path.join(root, 'd');
+      for (let i = 0; i < 100; i += 1) write(folder, `f${i}`);
+      injectFailures(t).fail(folder, 'typed', code);
+      const count = createEntryCounter(root);
+      let steps = 0;
+      assert.equal(count((n) => { steps = n; }), 101);
+      assert.ok(steps >= 100, `a large folder read name by name reports progress: ${steps} steps`);
+      fs.unlinkSync(path.join(folder, 'f0'));
+      assert.equal(count(), 100);
+      fs.unlinkSync(path.join(folder, 'f1'));
+      assert.equal(count(), 99);
+    });
+  }
+
+  for (const [code, total] of [['ENOENT', 6], ['ENOTDIR', 6], ['EACCES', 7], ['EIO', 7]]) {
+    test(`read name by name, an entry whose lstat fails with ${code} is ${total === 6 ? 'gone' : 'counted'}`, (t) => {
+      const { root, a } = nestedTree(t);
+      const { fail } = injectFailures(t);
+      fail(a, 'typed', 'ENOENT');
+      fail(path.join(a, 'x'), 'lstatSync', code);
+      assert.equal(createEntryCounter(root)(), total);
+    });
+  }
+
+  test('a child folder is still walked when the read of its parent has to go name by name and its lstat fails', (t) => {
+    const { root, a, b } = nestedTree(t);
+    const { fail, heal } = injectFailures(t);
+    const count = createEntryCounter(root);
+    assert.equal(count(), 7);
+    fail(a, 'typed', 'ENOENT');
+    fail(b, 'lstatSync', 'EACCES');
+    assert.equal(count(), 7);
+    heal(b);
+    fs.unlinkSync(path.join(b, 'f'));
+    assert.equal(count(), 6);
+  });
 
   test('walks that each miss another folder while files disappear give a lower number every time', (t) => {
     const root = tempDir(t);
@@ -727,7 +774,7 @@ describe('#7318 createEntryCounter', () => {
   // Before each walk: what is deleted, and which folders cannot be read in it.
   const walkPlan = fc.array(fc.record({
     deleted: fc.array(fc.nat(), { maxLength: 3 }),
-    failed: fc.array(fc.tuple(fc.nat(), fc.constantFrom('lstatSync', 'readdirSync')), { maxLength: 4 }),
+    failed: fc.array(fc.tuple(fc.nat(), fc.constantFrom('lstatSync', 'readdirSync', 'typed')), { maxLength: 4 }),
   }), { minLength: 1, maxLength: 8 });
 
   // A deletion in a folder that cannot be read shows in the first walk that reads it. So a number may fall only in
@@ -755,7 +802,8 @@ describe('#7318 createEntryCounter', () => {
           const folders = [root, ...below(root).filter((entry) => entry.folder).map((entry) => entry.full)];
           for (const [pick, method] of failed) fail(folders[pick % folders.length], method);
           const total = count();
-          const shown = [...unseen].filter((folder) => !failing.has(folder));
+          // A folder whose typed read fails is still read, name by name.
+          const shown = [...unseen].filter((folder) => (failing.get(folder)?.method ?? 'typed') === 'typed');
           if (total !== null && last !== null) {
             assert.ok(total <= last, `rose from ${last} to ${total}`);
             if (total < last) assert.ok(shown.length > 0, `fell from ${last} to ${total} with nothing deleted`);

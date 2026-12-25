@@ -113,10 +113,19 @@ function makeTimeoutStub() {
  * about the primary checkout. The fakes here model the gauntlet and the merge,
  * not that pre-check: "not already merged" plus an unreadable HEAD makes it
  * step aside. Every other call goes to the wrapped fake unchanged.
+ * #7318: before it removes or prunes, the wave reads the worktree list for a lock of its own that a killed wave
+ * left. A fake without a list answers that it cannot be read, which makes this step aside too.
  */
 function answerPrecheck(execGit) {
   return (args, opts) => {
     const key = args.join(' ');
+    if (key === 'worktree list --porcelain') {
+      try {
+        return execGit(args, opts);
+      } catch {
+        return { exitCode: 128, stdout: '', stderr: 'no worktree list in this fake' };
+      }
+    }
     if (/^merge-base --is-ancestor \S+ HEAD$/.test(key)) return { exitCode: 1, stdout: '', stderr: '' };
     if (key === 'symbolic-ref --quiet HEAD') return { exitCode: 128, stdout: '', stderr: '' };
     return execGit(args, opts);
@@ -3551,7 +3560,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const { execGit: execGitSeam } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
     const { REMOVE_STALL_MS } = require('../gsd-core/bin/lib/watched-git.cjs');
 
-    function buildWave(t, names = ['rm1'], { lock = false } = {}) {
+    function buildWave(t, names = ['rm1'], { lock = false, folderSuffix = '' } = {}) {
       const root = createTempDir('gsd-7318-');
       t.after(() => cleanup(root));
       const repo = path.join(root, 'rr');
@@ -3567,7 +3576,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       const base = git(['rev-parse', 'HEAD']).trim();
       const entries = names.map((name) => {
         const branch = `agent-${name}`;
-        const wt = path.join(root, name);
+        const wt = path.join(root, `${name}${folderSuffix}`);
         git(['worktree', 'add', '-q', '-b', branch, wt]);
         fs.writeFileSync(path.join(wt, `${name}.txt`), 'change\n');
         git(['add', '-A'], wt);
@@ -3634,8 +3643,62 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
       const message = result.entries[0].stderr;
       assert.doesNotMatch(message, /[\u200B\u202E]/);
-      assert.ok(message.includes('git branch -d agent-rm\\u202e\\u200bx'), message);
+      assert.ok(message.includes('on the branch agent-rm\\u202e\\u200bx'), message);
       assert.ok(message.includes('deleting \\u202e\nsecond line'), message);
+    });
+
+    test('a folder path with a space, or a branch with shell characters, is never part of a command to paste', (t) => {
+      const fx = buildWave(t, ['rm$(x)'], { folderSuffix: ' with a space' });
+      const rec = recordingGit(stalled());
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      const message = result.entries[0].stderr;
+      assert.ok(message.includes(fx.entries[0].worktree_path), message);
+      assert.ok(message.includes('run git worktree unlock on that folder ('), message);
+      assert.doesNotMatch(message, /git worktree unlock [^o]|git branch -d [^o]/);
+    });
+
+    const GSD_LOCK = 'GSD abandoned the removal of this worktree (#7318)';
+    const lockAsGsd = (fx) => gitFixture(['worktree', 'lock', '--reason', GSD_LOCK, fx.entries[0].worktree_path], { cwd: fx.plan.repoRoot });
+
+    // A wave that was killed between its lock and its unlock leaves GSD's own lock behind.
+    for (const [label, leftover] of [
+      ['a folder that is there', () => {}],
+      ['a folder that is already gone', (wt) => cleanup(wt)],
+      ['a half-removed folder', (wt) => fs.unlinkSync(path.join(wt, '.git'))],
+    ]) {
+      test(`a lock a killed wave left on ${label} is taken off, and the entry ends as merged_removed`, (t) => {
+        const fx = buildWave(t);
+        lockAsGsd(fx);
+        leftover(fx.entries[0].worktree_path);
+        const rec = recordingGit();
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+        assert.equal(result.entries[0].status, 'merged_removed', result.entries[0].stderr);
+        assert.equal(fx.branches().includes(fx.entries[0].branch), false);
+        const verbs = rec.verbs();
+        const teardown = verbs.includes('worktree remove') ? 'worktree remove' : 'worktree prune';
+        assert.ok(verbs.indexOf('worktree unlock') >= 0 && verbs.indexOf('worktree unlock') < verbs.indexOf(teardown), verbs.join(', '));
+        assert.ok(rec.removeCalls().length <= 1, 'no failed first removal');
+      });
+    }
+
+    test('a user\'s lock is not taken off before a teardown', (t) => {
+      const fx = buildWave(t);
+      gitFixture(['worktree', 'lock', '--reason', 'the user', fx.entries[0].worktree_path], { cwd: fx.plan.repoRoot });
+      cleanup(fx.entries[0].worktree_path);
+      const rec = recordingGit();
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.equal(result.entries[0].reason, 'branch_delete_failed');
+      assert.equal(rec.verbs().includes('worktree unlock'), false);
+      assert.match(gitFixture(['worktree', 'list', '--porcelain'], { cwd: fx.plan.repoRoot }), /^locked the user$/m);
+    });
+
+    test('a user\'s lock is not taken off before the first removal', (t) => {
+      const fx = buildWave(t);
+      gitFixture(['worktree', 'lock', '--reason', 'the user', fx.entries[0].worktree_path], { cwd: fx.plan.repoRoot });
+      const rec = recordingGit();
+      executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      // The unlock that #3707 does after a refused removal is the only one.
+      assert.ok(rec.verbs().indexOf('worktree remove') < rec.verbs().indexOf('worktree unlock'));
     });
 
     function assertStalled(fx, result, rec) {
@@ -3646,7 +3709,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       assert.ok(entry.stderr.includes(`${REMOVE_STALL_MS / 1000} seconds`), entry.stderr);
       assert.ok(entry.stderr.includes(fx.entries[0].worktree_path), entry.stderr);
       // The steps by hand, in the order to run them.
-      assert.ok(entry.stderr.includes(`git worktree unlock ${fx.entries[0].worktree_path} (it may say that the worktree is not locked), delete that folder, run git worktree prune, then git branch -d ${fx.entries[0].branch}`), entry.stderr);
+      assert.ok(entry.stderr.includes(`run git worktree unlock on that folder (it may say that the worktree is not locked), delete the folder, run git worktree prune, then git branch -d on the branch ${fx.entries[0].branch}`), entry.stderr);
       assert.ok(fx.branches().includes(fx.entries[0].branch), 'the branch is kept');
       assert.ok(fs.existsSync(fx.entries[0].worktree_path), 'no teardown deletes the folder');
       assert.equal(rec.verbs().includes('worktree prune'), false);
