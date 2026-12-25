@@ -297,6 +297,21 @@ describe('#7420 deferred item rows (real shell and jq processes: the shipped she
     ]);
   });
 
+  test('an item whose identifier is empty is reported, not passed over', () => {
+    const named = { threads: 'slug', seeds: 'seed_id', todos: 'filename', quick_tasks: 'dir' };
+    const items = emptyItems();
+    items.threads.push({ slug: '', status: 'open' }, { slug: 'ok', status: 'open' });
+    items.seeds.push({ seed_id: '', status: 'dormant' });
+    items.todos.push({ filename: '' });
+    items.quick_tasks.push({ slug: '', date: '', status: 'open' });
+    const r = run(items);
+    assert.equal(r.status, 1, r.stderr);
+    assert.deepEqual(readTable(r.rows), [['threads', 'ok', 'open', DATE, MILESTONE]]);
+    for (const [category, name] of Object.entries(named)) {
+      assert.ok(r.stderr.includes(`${category}: no ${name} could be read from {`), r.stderr);
+    }
+  });
+
   test('when every acknowledge call is refused there is no row', () => {
     const items = emptyItems();
     items.threads.push({ slug: 'a', status: 'open' }, { slug: 'b', status: 'open' });

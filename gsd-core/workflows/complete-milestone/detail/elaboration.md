@@ -25,7 +25,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    MILESTONE_VERSION="v[X.Y]"   # already known from ROADMAP.md's active milestone header — the same identifier `milestone.complete` uses in the archive_milestone step
 
    # `jq -r` without the CR that a native Windows jq.exe puts at each line end.
-   jq_r() ( set -o pipefail; jq -r "$@" | awk '{ sub(/\r$/, "") } 1' )
+   jq_r() ( set -o pipefail; jq -r "$@" | tr -d '\r' )
 
    ACK_FAILURES=0
    ACK_FAILURE_LOG=""
@@ -54,7 +54,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      while IFS= read -r item; do
        [ -z "$item" ] && continue
        slug=$(printf '%s' "$item" | jq_r '.slug')
-       [ -z "$slug" ] && continue
+       if [ -z "$slug" ]; then record_ack_failure "$cat: no slug could be read from $item"; continue; fi
        rc=0; gsd_run query audit-open acknowledge --category "$cat" --milestone "$MILESTONE_VERSION" --slug "$slug" || rc=$?
        record_call "$rc" "$cat" "$item" "$cat slug=$slug"
      done < <(printf '%s' "$AUDIT_JSON" | jq -c --arg cat "$cat" '.items[$cat][] | select(.scan_error | not)')
@@ -64,7 +64,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    while IFS= read -r item; do
      [ -z "$item" ] && continue
      seed_id=$(printf '%s' "$item" | jq_r '.seed_id')
-     [ -z "$seed_id" ] && continue
+     if [ -z "$seed_id" ]; then record_ack_failure "seeds: no seed_id could be read from $item"; continue; fi
      rc=0; gsd_run query audit-open acknowledge --category seeds --milestone "$MILESTONE_VERSION" --seed-id "$seed_id" || rc=$?
      record_call "$rc" seeds "$item" "seeds seed_id=$seed_id"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.seeds[] | select(.scan_error | not)')
@@ -74,7 +74,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    while IFS= read -r item; do
      [ -z "$item" ] && continue
      filename=$(printf '%s' "$item" | jq_r '.filename')
-     [ -z "$filename" ] && continue
+     if [ -z "$filename" ]; then record_ack_failure "todos: no filename could be read from $item"; continue; fi
      rc=0; gsd_run query audit-open acknowledge --category todos --milestone "$MILESTONE_VERSION" --filename "$filename" || rc=$?
      record_call "$rc" todos "$item" "todos filename=$filename"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.todos[] | select((.scan_error or ._remainder_count) | not)')
@@ -85,7 +85,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    while IFS= read -r item; do
      [ -z "$item" ] && continue
      dir=$(printf '%s' "$item" | jq_r 'if .date != "" then "\(.date)-\(.slug)" else .slug end')
-     [ -z "$dir" ] && continue
+     if [ -z "$dir" ]; then record_ack_failure "quick_tasks: no dir could be read from $item"; continue; fi
      rc=0; gsd_run query audit-open acknowledge --category quick_tasks --milestone "$MILESTONE_VERSION" --dir "$dir" || rc=$?
      record_call "$rc" quick_tasks "$item" "quick_tasks dir=$dir"
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.quick_tasks[] | select(.scan_error | not)')
