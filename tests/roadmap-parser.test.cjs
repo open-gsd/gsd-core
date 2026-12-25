@@ -4188,8 +4188,8 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
 
     t3('#3577: roadmap analyze counts table-declared phases', () => {
       writeRoadmap3(tmpDir, TABLE_ROADMAP);
-      const r = rgt3(['roadmap', 'analyze', 'json'], tmpDir);
-      a3.ok(r.success, `roadmap analyze json failed: ${r.error}`);
+      const r = rgt3(['roadmap', 'analyze'], tmpDir);
+      a3.ok(r.success, `roadmap analyze failed: ${r.error}`);
       const out = JSON.parse(r.output);
       a3.ok(Array.isArray(out.phases), `expected phases array; got ${r.output.slice(0, 200)}`);
       a3.strictEqual(out.phases.length, 2, `both table phases counted; got ${out.phases.length}`);
@@ -4251,7 +4251,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
         '| 1 | done |',
         '',
       ].join('\n'));
-      const r = rgt3(['roadmap', 'analyze', 'json'], tmpDir);
+      const r = rgt3(['roadmap', 'analyze'], tmpDir);
       a3.ok(r.success, `analyze failed: ${r.error}`);
       const out = JSON.parse(r.output);
       a3.strictEqual(out.phase_count, 0, `status rows are not declarations; got ${r.output}`);
@@ -4296,7 +4296,7 @@ describe('#1881 unreadable ROADMAP vs absent ROADMAP', () => {
         '| 999 | icebox row |',
         '',
       ].join('\n'));
-      const r = rgt3(['roadmap', 'analyze', 'json'], tmpDir);
+      const r = rgt3(['roadmap', 'analyze'], tmpDir);
       a3.ok(r.success, `analyze failed: ${r.error}`);
       const out = JSON.parse(r.output);
       const nums = out.phases.map((p) => p.phase_number || p.number).sort();

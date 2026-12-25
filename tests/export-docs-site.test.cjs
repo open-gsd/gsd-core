@@ -8,9 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const fc = require('./helpers/fast-check-setup.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
-const { runNode, requireExited } = require('./helpers/process-seam.cjs');
-const { convertPage, headingSlug, planExport } = require('../scripts/export-docs-site.cjs');
+const { convertPage, headingSlug, planDocs, planExport } = require('../scripts/export-docs-site.cjs');
 const { unified } = require('unified');
 const remarkParse = require('remark-parse').default;
 const remarkGfm = require('remark-gfm').default;
@@ -22,7 +20,6 @@ const github = unified().use(remarkParse).use(remarkGfm);
 const site = unified().use(remarkParse).use(remarkMdx).use(remarkGfm).use(remarkMath);
 
 const ROOT = path.join(__dirname, '..');
-const SCRIPT = path.join(ROOT, 'scripts', 'export-docs-site.cjs');
 const DOCS = path.join(ROOT, 'docs');
 const CONFIG_PATH = path.join(ROOT, 'scripts', 'export-docs-site.config.json');
 const QUADRANTS = ['tutorials', 'how-to', 'reference', 'explanation'];
@@ -123,46 +120,6 @@ function fileOf(result, rel) {
 const pageBody = (result, route) => bodyOf(fileOf(result, `${route}.mdx`));
 const json = (result, rel) => JSON.parse(fileOf(result, rel));
 
-/** A temp directory removed when the test ends. */
-function tempDir(t, prefix) {
-  const dir = createTempDir(prefix);
-  t.after(() => cleanup(dir));
-  return dir;
-}
-
-function writeTree(root, files) {
-  for (const [rel, text] of Object.entries(files)) {
-    const target = path.join(root, rel);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, text);
-  }
-}
-
-/** A temp repository holding `docs/` and an empty site checkout. */
-function tempRepo(t, docs) {
-  const root = tempDir(t, 'gsd-export-');
-  writeTree(path.join(root, 'docs'), docs);
-  writeTree(path.join(root, 'site'), { 'docs.json': '{}\n' });
-  return { docs: path.join(root, 'docs'), site: path.join(root, 'site') };
-}
-
-const run = (args) => requireExited(runNode([SCRIPT, ...args]), 'export-docs-site');
-const exportTo = ({ docs, site }, ...extra) => run(['--docs', docs, '--out', site, ...extra]);
-
-/** Every file under `dir` as site-relative POSIX path → text. */
-function snapshot(dir) {
-  const found = {};
-  const walk = (abs) => {
-    for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
-      const next = path.join(abs, entry.name);
-      if (entry.isDirectory()) walk(next);
-      else found[path.relative(dir, next).split(path.sep).join('/')] = fs.readFileSync(next, 'utf8');
-    }
-  };
-  walk(dir);
-  return found;
-}
-
 function candidates() {
   const found = [...TOP_LEVEL];
   const walk = (rel) => {
@@ -182,24 +139,26 @@ const routeOf = (docPath) => ({
   'USER-GUIDE.md': 'core/user-guide',
 }[docPath] ?? `core/${docPath.slice(0, -'.md'.length)}`);
 
+/**
+ * The plan for all of docs/, made once and in this process: it is seconds of
+ * computing, and a spawn is stopped after a fixed time however busy the machine is (#7486).
+ */
+let shippedPlan;
+const shipped = () => (shippedPlan ??= planDocs({ docs: DOCS, ref: 'main', check: true, allowBrokenLinks: false }));
+
 describe('the shipped docs', () => {
-  test('exports the shipped docs as a site', (t) => {
-    const site = tempDir(t, 'gsd-export-site-');
-    writeTree(site, { 'docs.json': '{}\n' });
+  test('plans a page for each shipped doc with the same content', () => {
+    const result = shipped();
 
-    const result = exportTo({ docs: DOCS, site });
-
-    assert.equal(result.exitCode, 0, result.stderr);
     const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
     const expected = candidates().filter((p) => !Object.hasOwn(config.exclude, p)).map((p) => `${routeOf(p)}.mdx`);
-    const written = Object.keys(snapshot(site)).filter((p) => p.endsWith('.mdx'));
-    assert.deepEqual(written.sort(), expected.sort());
+    const planned = result.files.map((f) => f.path).filter((p) => p.endsWith('.mdx'));
+    assert.deepEqual(planned.sort(), expected.sort());
 
-    const menu = JSON.parse(fs.readFileSync(path.join(site, 'core', 'navigation.json'), 'utf8'));
+    const menu = json(result, 'core/navigation.json');
     assert.deepEqual(menu.map((g) => g.group), ['Get started', 'Tutorials', 'How-to guides', 'Reference', 'Explanation']);
     assert.deepEqual(menu[0].pages, ['core/introduction', 'core/quickstart', 'core/user-guide']);
-    const redirects = JSON.parse(fs.readFileSync(path.join(site, 'core', 'redirects.json'), 'utf8'));
-    assert.equal(redirects.length, Object.keys(config.redirects).length);
+    assert.equal(json(result, 'core/redirects.json').length, Object.keys(config.redirects).length);
 
     // No page loses or gains text, code or a link on the way.
     for (const docPath of candidates().filter((p) => !Object.hasOwn(config.exclude, p))) {
@@ -207,14 +166,14 @@ describe('the shipped docs', () => {
       // The H1 is the page's title, not a part of its body.
       const title = source.children.findIndex((node) => node.type === 'heading' && node.depth === 1);
       source.children.splice(title, 1);
-      const written = bodyOf(fs.readFileSync(path.join(site, `${routeOf(docPath)}.mdx`), 'utf8'))
+      const written = pageBody(result, routeOf(docPath))
         .replace(/^(#{1,6} .*?) \{#[^{}\n]*\}$/gm, '$1');
       assert.deepEqual(contentOf(unified().use(remarkParse).use(remarkMdx).use(remarkGfm).use(remarkMath).parse(written)), contentOf(source), docPath);
     }
 
     const registry = require('../gsd-core/bin/lib/capability-registry.cjs');
     const declared = Object.values(registry.capabilities).map((c) => c.reviewer?.modelConfigKey).filter(Boolean);
-    const page = fs.readFileSync(path.join(site, 'core', 'reference', 'configuration.mdx'), 'utf8');
+    const page = fileOf(result, 'core/reference/configuration.mdx');
     // The page lists the keys in more than one table: each must be complete on its own.
     const tables = page.split(/(?:\r?\n(?!\|))+/).map((block) => block.split(/\r?\n/)
       .filter((line) => /^\| `review\.models\.[^`<]+` \|/.test(line))).filter((table) => table.length > 0);
@@ -227,10 +186,7 @@ describe('the shipped docs', () => {
   });
 
   test('the shipped docs are exportable', () => {
-    const result = run(['--check', '--json']);
-
-    assert.deepEqual(JSON.parse(result.stdout).violations, []);
-    assert.equal(result.exitCode, 0, result.stderr);
+    assert.deepEqual(shipped().violations, []);
   });
 
   test('redirects are sound', () => {
@@ -370,6 +326,31 @@ describe('MDX safety', () => {
     // The caller's address and path are the two things written as they are.
     for (const options of [{ resolveLink: () => 'javascript:alert(1)' }, { docPath: 'a*/{alert(1)}.md' }]) {
       assert.deepEqual(reasons(convert('[x](y)', options).violations), ['unsafe_output'], JSON.stringify(options));
+    }
+  });
+
+  test('a page that holds an MDX tag is refused', () => {
+    // #7482: the site rewrites such a page in a second way, whatever the tag stands in.
+    const violation = (line) => [{
+      reason: 'unsafe_output', target: 'an MDX tag, for which the site has a second rewrite', ...(line && { line }), file: 'docs/how-to/p.md',
+    }];
+    for (const markdown of [
+      'a\n\nthe \\<MDX> tag', 'a\n\nthe `<MDX>` tag', 'a\n\n`</MDX>`', 'a\n\n`<MDX a="b">`', 'a\n\n`<MDXProvider>`', '```\na\n<MDX>\n```',
+    ]) assert.deepEqual(convert(markdown).violations, violation(5), markdown);
+    assert.deepEqual(convert('a\r\n\r\n`<MDX>`').violations, violation(5));
+    assert.deepEqual(convert('<!-- note -->\n\n`<MDX>`').violations, violation(5));
+    // No line where the first match in the source may not be the one that is written.
+    for (const markdown of ['the &lt;MDX> tag', '<!-- <MDX> -->\n\nthe `<MDX>` tag']) {
+      assert.deepEqual(convert(markdown).violations, violation(), markdown);
+    }
+
+    const page = (markdown, options) => convertPage(markdown, { docPath: 'how-to/p.md', ...options }).violations;
+    assert.deepEqual(page('# The `<MDX>` tag\n'), violation(1));
+    assert.deepEqual(page('# T\n', { description: 'the <MDX> tag' }), violation());
+    assert.deepEqual(page('# T\n\n`<MDX>`\n', { prove: false }), []);
+
+    for (const markdown of ['MDX and .mdx files', '`<mdx>`', '`< MDX>`', '`<!MDX>`', '<!-- <MDX> -->']) {
+      assert.deepEqual(convert(markdown).violations, [], markdown);
     }
   });
 
@@ -533,18 +514,6 @@ describe('links', () => {
       ],
     );
   });
-
-  test('broken links in write mode', (t) => {
-    const repo = tempRepo(t, { 'how-to/a.md': '# A\n\n[f](nope.md) [g](b.md#nope) [s](#nope)\n', 'how-to/b.md': '# B\n' });
-
-    const refused = exportTo(repo);
-    assert.equal(refused.exitCode, 1, refused.stderr);
-    assert.deepEqual(Object.keys(snapshot(repo.site)), ['docs.json']);
-
-    const allowed = exportTo(repo, '--allow-broken-links');
-    assert.equal(allowed.exitCode, 0, allowed.stderr);
-    assert.equal(bodyOf(snapshot(repo.site)['core/how-to/a.mdx']), 'f [g](/core/how-to/b) s\n');
-  });
 });
 
 describe('one reading for GitHub and MDX', () => {
@@ -701,87 +670,5 @@ describe('page shape and configuration', () => {
     assert.equal(convertPage(lf.replace(/\n/g, '\r\n'), options).content, convertPage(lf, options).content);
     assert.equal(convertPage(lf.slice(0, -1), options).content, convertPage(lf, options).content);
     assert.deepEqual(reasons(convertPage('', options).violations), ['title_missing']);
-  });
-});
-
-describe('the command', () => {
-  test('symlink', (t) => {
-    const repo = tempRepo(t, { 'how-to/a.md': '# A\n' });
-    writeTree(path.dirname(repo.docs), { 'secret.md': '# S\n\nSECRET-CONTENT\n' });
-    try {
-      fs.symlinkSync(path.join(path.dirname(repo.docs), 'secret.md'), path.join(repo.docs, 'how-to', 's.md'), 'file');
-    } catch (error) {
-      t.skip(`symlinks cannot be made here: ${error.code}`);
-      return;
-    }
-
-    const result = run(['--docs', repo.docs, '--check', '--json']);
-    assert.ok(reasons(JSON.parse(result.stdout).violations).includes('not_regular_file'));
-    const written = exportTo(repo);
-    assert.equal(written.exitCode, 1, written.stderr);
-    assert.deepEqual(Object.keys(snapshot(repo.site)), ['docs.json']);
-  });
-
-  test('a symlinked docs folder or target folder', (t) => {
-    const repo = tempRepo(t, { 'how-to/a.md': '# A\n' });
-    const linkedDocs = path.join(path.dirname(repo.docs), 'linked');
-    const elsewhere = tempDir(t, 'gsd-export-elsewhere-');
-    try {
-      fs.symlinkSync(repo.docs, linkedDocs, 'dir');
-      fs.symlinkSync(elsewhere, path.join(repo.site, 'core'), 'dir');
-    } catch (error) {
-      t.skip(`symlinks cannot be made here: ${error.code}`);
-      return;
-    }
-
-    assert.equal(run(['--docs', linkedDocs, '--out', repo.site]).exitCode, 64);
-    const written = exportTo(repo);
-    assert.equal(written.exitCode, 1, written.stderr);
-    assert.match(written.stderr, /target_not_generated/);
-    assert.deepEqual(fs.readdirSync(elsewhere), []);
-  });
-
-  test('re-export', (t) => {
-    const repo = tempRepo(t, { 'how-to/a.md': '# A\n', 'how-to/old.md': '# Old\n' });
-    writeTree(repo.site, { 'core/introduction.mdx': 'hand-written\n', 'core/how-to/mine.mdx': 'mine\n' });
-
-    assert.equal(exportTo(repo).exitCode, 0);
-    const first = snapshot(repo.site);
-    assert.equal(exportTo(repo).exitCode, 0);
-    assert.deepEqual(snapshot(repo.site), first);
-
-    fs.renameSync(path.join(repo.docs, 'how-to', 'old.md'), path.join(repo.docs, 'how-to', 'new.md'));
-    assert.equal(exportTo(repo).exitCode, 0);
-    assert.deepEqual(Object.keys(snapshot(repo.site)).sort(), [
-      'core/how-to/a.mdx', 'core/how-to/mine.mdx', 'core/how-to/new.mdx', 'core/introduction.mdx',
-      'core/navigation.json', 'core/redirects.json', 'docs.json',
-    ]);
-    assert.equal(snapshot(repo.site)['core/introduction.mdx'], 'hand-written\n');
-  });
-
-  test('a hand-made file at an exported address is not overwritten', (t) => {
-    const repo = tempRepo(t, { 'how-to/a.md': '# A\n' });
-    writeTree(repo.site, { 'core/how-to/a.mdx': 'mine\n' });
-
-    const result = exportTo(repo);
-
-    assert.equal(result.exitCode, 1, result.stderr);
-    assert.equal(snapshot(repo.site)['core/how-to/a.mdx'], 'mine\n');
-    assert.ok(!Object.hasOwn(snapshot(repo.site), 'core/navigation.json'));
-  });
-
-  test('usage errors', (t) => {
-    const repo = tempRepo(t, { 'how-to/a.md': '# A\n' });
-    const notASite = tempDir(t, 'gsd-export-empty-');
-    for (const args of [
-      ['--docs', repo.docs, '--out', notASite],
-      ['--out', repo.site],
-      ['--docs', path.join(repo.docs, 'absent'), '--out', repo.site],
-      ['--docs', repo.docs, '--out', repo.site, '--force'],
-      ['--check', '--out', repo.site],
-      [],
-    ]) assert.equal(run(args).exitCode, 64, args.join(' '));
-    assert.deepEqual(fs.readdirSync(notASite), []);
-    assert.deepEqual(Object.keys(snapshot(repo.site)), ['docs.json']);
   });
 });

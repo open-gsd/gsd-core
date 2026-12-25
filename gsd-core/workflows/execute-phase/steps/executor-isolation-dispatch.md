@@ -204,13 +204,19 @@ Create the prompt file for THIS plan; the block prints its path as `PROMPT_FILE=
 #      (#3637 acceptance: resolved agent instructions as launch-level
 #      instructions + provenance of which role definition was used).
 # Resolve TDD-applicability for THIS plan (#4266/#4272) — fail closed on
-# command failure, mirroring the ISOLATION resolution above: an absent
+# command failure or an answer other than true/false, like ISOLATION above: an absent
 # verdict must never silently resolve to "not TDD" (ADR-3473 §8.4), since
 # that would silently drop a real TDD plan's RED/GREEN/REFACTOR procedure.
-_TDD_APPLICABLE_RAW=$(gsd_run query phase.tdd-applicable "{phase_dir}/{plan_file}" --pick applicable 2>/dev/null)
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+_TDD_APPLICABLE_RAW=$(gsd_run query phase.tdd-applicable "{phase_dir}/{plan_file}" --pick applicable ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)
 _TDD_APPLICABLE_RC=$?
-if [ $_TDD_APPLICABLE_RC -ne 0 ]; then
-  echo "FATAL: could not resolve TDD-applicability for plan {plan_number} — 'gsd_run query phase.tdd-applicable' failed. Refusing to guess whether this dispatch needs the TDD procedure. Halting." >&2
+if [ $_TDD_APPLICABLE_RC -ne 0 ] || { [ "$_TDD_APPLICABLE_RAW" != "true" ] && [ "$_TDD_APPLICABLE_RAW" != "false" ]; }; then
+  echo "FATAL: could not resolve TDD-applicability for plan {plan_number} — 'gsd_run query phase.tdd-applicable' failed or answered neither true nor false. Refusing to guess whether this dispatch needs the TDD procedure. Halting." >&2
   exit 1
 fi
 TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"

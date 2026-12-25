@@ -1799,7 +1799,9 @@ describe('#1264: state.patch preserves curated progress frontmatter for non-prog
       path.join(tmpDir, '.planning', 'ROADMAP.md'),
       buildRoadmap(8),
     );
+    // #7455: the disk agrees with the stored counter: six phases are complete.
     createPhasePlanOnlyDirs(path.join(tmpDir, '.planning', 'phases'), 8);
+    createPhaseDirs(path.join(tmpDir, '.planning', 'phases'), 6);
 
     const patchResult = runGsdTools([
       'query',
@@ -1817,9 +1819,10 @@ describe('#1264: state.patch preserves curated progress frontmatter for non-prog
     // suppressed via its `progress`-is-`preserve-always` classification
     // filter, regardless of whether the value actually changed, is now
     // reported at DOTTED-LEAF granularity because it actually did.
+    // #7455: a stored completed counter above the measured total (22 of 8 plans)
+    // belongs to another scope, so the derived count is taken.
     assert.deepEqual(output.updated.slice().sort(), [
       'Total Plans in Phase',
-      'progress.completed_phases',
       'progress.completed_plans',
       'progress.percent',
       'progress.total_phases',
@@ -1827,7 +1830,9 @@ describe('#1264: state.patch preserves curated progress frontmatter for non-prog
     ].sort());
 
     const progress = readPersistedProgress(statePath);
-    assert.strictEqual(progress.total_plans, 8);
+    assertProgressEquals(progress, {
+      total_phases: 8, completed_phases: 6, total_plans: 8, completed_plans: 6, percent: 75,
+    });
   });
 });
 

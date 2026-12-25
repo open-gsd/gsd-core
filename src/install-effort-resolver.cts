@@ -39,7 +39,7 @@ import planningWorkspace = require('./planning-workspace.cjs');
 const { _deepMergeConfig, globalDefaultsPath } = configLoader;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { unboundedConfigFileReason, printablePath, readConfigFileBounded } = configFileReadMod;
+const { unboundedConfigFileReason, printablePath, readConfigFileBounded, jsonErrorMessage } = configFileReadMod;
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- install-fs-adapter.cjs is an export= CommonJS module
 import installFsAdapter = require('./install-fs-adapter.cjs');
@@ -58,6 +58,21 @@ interface EffortConfig {
   default?: unknown;
   [k: string]: unknown;
 }
+
+// #7312: an install reads the same files once per agent; say each problem once per process.
+const _warnedConfigReads = new Set<string>();
+
+function _warnConfigReadOnce(absPath: string, message: string): void {
+  const key = `${absPath}\0${message}`;
+  if (_warnedConfigReads.has(key)) return;
+  _warnedConfigReads.add(key);
+  process.stderr.write(message);
+}
+
+// #6332: per invocation; an in-process caller resets it between calls.
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6332 invocation-scope.cjs is an export= CommonJS module
+import invocationScopeMod = require('./invocation-scope.cjs');
+invocationScopeMod.registerInvocationReset('install-effort-resolver.warnedConfigReads', () => { _warnedConfigReads.clear(); });
 
 /**
  * #2517 — Read a single GSD config file (defaults.json or per-project
@@ -80,19 +95,19 @@ function _readGsdConfigFile(absPath: string, label: string): Record<string, unkn
       // An injected adapter cannot give a descriptor: stat the real path first (best effort).
       const unbounded = unboundedConfigFileReason(absPath);
       if (unbounded !== null) {
-        process.stderr.write(`gsd: warning — could not read ${label} (${printablePath(absPath)}): ${unbounded}\n`);
+        _warnConfigReadOnce(absPath, `gsd: warning — could not read ${label} (${printablePath(absPath)}): ${unbounded}\n`);
         return null;
       }
       raw = installFs().readFileSync(absPath, 'utf-8');
     }
   } catch (err) {
-    process.stderr.write(`gsd: warning — could not read ${label} (${printablePath(absPath)}): ${printablePath((err as Error).message)}\n`);
+    _warnConfigReadOnce(absPath, `gsd: warning — could not read ${label} (${printablePath(absPath)}): ${printablePath((err as Error).message)}\n`);
     return null;
   }
   try {
     return JSON.parse(raw) as Record<string, unknown>;
   } catch (err) {
-    process.stderr.write(`gsd: warning — invalid JSON in ${label} (${printablePath(absPath)}): ${printablePath((err as Error).message)}\n`);
+    _warnConfigReadOnce(absPath, `gsd: warning — invalid JSON in ${label} (${printablePath(absPath)}): ${jsonErrorMessage(err, 'file')}\n`);
     return null;
   }
 }
@@ -315,4 +330,5 @@ export = {
   _getGsdEffortCatalog,
   _readGsdConfigFile,
   _findAncestorGsdConfigPath,
+  _warnConfigReadOnce,
 };
