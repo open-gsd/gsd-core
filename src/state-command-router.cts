@@ -85,6 +85,17 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
     return count;
   };
   const read = (verb: string) => readVerbArgs(args, verb, error);
+  // A verb that takes --phase reads it through phaseArg, so two different values
+  // are refused before anything is written, never one of them silently dropped.
+  const readWithPhase = (verb: string) => {
+    const { flags } = read(verb);
+    const named = phaseArg(args, specFor(verb));
+    if (!named.ok) {
+      error(named.reason, named.exitReason);
+      throw new Error(`${verb}: error() returned instead of exiting`);
+    }
+    return { flags, phase: named.phase };
+  };
 
   routeHubCommandFamily({
     family: 'state',
@@ -150,9 +161,9 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         state.cmdStateAdvancePlan(ctx, raw);
       },
       'record-metric': () => {
-        const a = read('state.record-metric').flags;
+        const { flags: a, phase } = readWithPhase('state.record-metric');
         state.cmdStateRecordMetric(ctx, {
-          phase: strArg(a, 'phase'),
+          phase,
           plan: strArg(a, 'plan'),
           duration: strArg(a, 'duration'),
           tasks: strArg(a, 'tasks'),
@@ -164,9 +175,9 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         state.cmdStateUpdateProgress(ctx, raw);
       },
       'add-decision': () => {
-        const a = read('state.add-decision').flags;
+        const { flags: a, phase } = readWithPhase('state.add-decision');
         state.cmdStateAddDecision(ctx, {
-          phase: strArg(a, 'phase'),
+          phase,
           summary: strArg(a, 'summary'),
           summary_file: strArg(a, 'summary-file'),
           rationale: strArg(a, 'rationale') || '',
@@ -178,9 +189,9 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         state.cmdStateAddBlocker(ctx, { text: strArg(a, 'text'), text_file: strArg(a, 'text-file') }, raw);
       },
       'add-roadmap-evolution': () => {
-        const a = read('state.add-roadmap-evolution').flags;
+        const { flags: a, phase } = readWithPhase('state.add-roadmap-evolution');
         state.cmdStateAddRoadmapEvolution(ctx, {
-          phase: strArg(a, 'phase'),
+          phase,
           action: strArg(a, 'action'),
           after: strArg(a, 'after'),
           note: strArg(a, 'note'),
@@ -222,24 +233,24 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         state.cmdStateSessions(ctx, { session: strArg(a, 'session'), role: strArg(a, 'role'), role_id: strArg(a, 'role-id') }, raw);
       },
       'begin-phase': () => {
-        const a = read('state.begin-phase').flags;
-        state.cmdStateBeginPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
+        const { flags: a, phase } = readWithPhase('state.begin-phase');
+        state.cmdStateBeginPhase(ctx, phase,strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
       },
       'signal-waiting': () => {
-        const a = read('state.signal-waiting').flags;
-        state.cmdSignalWaiting(ctx, strArg(a, 'type'), strArg(a, 'question'), strArg(a, 'options'), strArg(a, 'phase'), raw);
+        const { flags: a, phase } = readWithPhase('state.signal-waiting');
+        state.cmdSignalWaiting(ctx, strArg(a, 'type'), strArg(a, 'question'), strArg(a, 'options'), phase, raw);
       },
       'signal-resume': () => {
         read('state.signal-resume');
         state.cmdSignalResume(ctx, raw);
       },
       'planned-phase': () => {
-        const a = read('state.planned-phase').flags;
+        const { flags: a, phase } = readWithPhase('state.planned-phase');
         // #3395: --name was parsed here but never forwarded (the StateModule
         // signature had no channel for it), so the argument was silently
         // dropped. It now persists into the Current Position `Phase:` line and
         // the authoritative current_phase_name, mirroring begin-phase.
-        state.cmdStatePlannedPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
+        state.cmdStatePlannedPhase(ctx, phase,strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
       },
       validate: () => {
         // #3696: --strict makes the verdict gateable by exit status. The

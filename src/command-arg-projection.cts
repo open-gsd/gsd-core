@@ -776,22 +776,26 @@ export interface ArgComparison {
 const PHASE_IDS: ArgComparison = { noun: 'phases', same: samePhaseId };
 
 /**
- * The phase of a verb that takes it as a word or as `--phase`: the words from
- * `from`, and the flag's value (the last of a repeatable `--phase`, else the
- * first). The flag's value, else the first word, is returned as typed. Two that
- * differ are InvalidArgs, so one is never silently dropped. `init todos` takes an
- * area this way, and passes its own comparison.
+ * The phase of a verb that takes it as `--phase`, and, for some, as a word: the
+ * words from `from`, and every `--phase` value, whether or not the spec makes
+ * the flag repeatable. The last value of the flag, else the first word, is
+ * returned as typed. Any two that differ are InvalidArgs, so none is ever
+ * silently dropped. `init todos` takes an area this way, and passes its own
+ * comparison.
  */
 export function phaseArg(args: string[], spec: NamedArgSpec, from = 2, compare: ArgComparison = PHASE_IDS): PhaseArgResult {
-  const occurrences = indexOccurrences(args, new Set(spec.eqFlags ?? []));
-  const extracted = extractValueFlag(args, spec, 'phase', occurrences.get('phase') ?? []);
-  const flagged = Array.isArray(extracted) ? (extracted[extracted.length - 1] ?? null) : extracted;
+  const occurrences = indexOccurrences(args, new Set(spec.eqFlags ?? [])).get('phase') ?? [];
+  const values = occurrences.map((occ) => occurrenceValue(args, spec, 'phase', occ));
   const words = positionalWords(args, spec, from);
-  // An empty value beside a phase word is a flag left unfilled, not a second phase.
-  if (flagged === '' && words.length > 0) {
+  // An empty value beside a phase word, and an unfilled one among several, is a
+  // flag left unfilled, not a second phase.
+  const unfilled = values.length > 1 && values.some((value) => value === null || value === '');
+  if (unfilled || (words.length > 0 && values.includes(''))) {
     return { ok: false, kind: 'InvalidArgs', arg: '--phase', reason: '--phase requires a value', exitReason: ERROR_REASON.USAGE };
   }
-  const named = [...words, ...(flagged === null ? [] : [flagged])];
+  const given = values.filter((value): value is string => value !== null);
+  const flagged = given[given.length - 1] ?? null;
+  const named = [...words, ...given];
   for (let i = 0; i < named.length; i++) {
     const other = named.slice(i + 1).find((value) => !compare.same(named[i], value));
     if (other !== undefined) {
