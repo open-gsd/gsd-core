@@ -100,7 +100,12 @@ describe('the committed manifest', () => {
     const { expandCell } = generator();
     const manifest = committed();
     const at = (runtime, scope, prefixMode) => expandCell(manifest, { runtime, scope, profile: 'full', prefixMode });
-    assert.equal(at('claude', 'global', 'home-relative').includePrefix, '$HOME/<CONFIG_DIR>/');
+    assert.equal(at('claude', 'global', 'home-relative').includePrefix, '~/<CONFIG_DIR>/');
+    assert.equal(at('qwen', 'global', 'home-relative').includePrefix, '$HOME/<CONFIG_DIR>/');
+    assert.equal(at('kimi-code', 'global', 'home-relative').includePrefix, '~/<CONFIG_DIR>/');
+    for (const runtime of ['copilot', 'antigravity']) {
+      assert.equal(at(runtime, 'local', 'absolute').includePrefix, '<CONFIG_DIR>/', runtime);
+    }
     assert.equal(at('opencode', 'global', 'home-relative').includePrefix, '<HOME>/<CONFIG_DIR>/');
     assert.equal(at('claude', 'local', 'absolute').includePrefix, '<PROJECT_ROOT>/<CONFIG_DIR>/');
     assert.equal(at('claude', 'local', 'project-relative').includePrefix, '<CONFIG_DIR>/');
@@ -241,6 +246,34 @@ describe('one component, one registration', () => {
     assert.deepEqual(kinds(pluginProblems(plugin)), ['invalid_component']);
   });
 
+  test('a default directory or a skill that resolves outside the package is invalid', (t) => {
+    const outside = writeTree(withTmp(t), { 'gsd-out/SKILL.md': '---\nname: gsd-out\n---\n', 'a.md': 'x\n' });
+    for (const [link, target] of [['agents', outside], ['commands', outside], ['skills/gsd-out', path.join(outside, 'gsd-out')]]) {
+      const plugin = tmpPlugin(t, {});
+      const at = path.join(path.dirname(path.dirname(plugin)), link);
+      fs.mkdirSync(path.dirname(at), { recursive: true });
+      // A junction needs no privilege on Windows; elsewhere the type is ignored.
+      fs.symlinkSync(target, at, 'junction');
+      assert.deepEqual(kinds(pluginProblems(plugin)), ['invalid_component'], link);
+    }
+  });
+
+  test('skills takes "."; an agent that is not .md and a command with both or neither field are invalid', (t) => {
+    assert.deepEqual(pluginProblems(tmpPlugin(t, { skills: '.' }, { 'SKILL.md': '---\nname: gsd-root\n---\n' })), []);
+    const files = { 'other/a.txt': 'x\n', 'other/c.md': 'x\n' };
+    for (const manifest of [
+      { agents: ['./other/a.txt'] },
+      { commands: { c: { source: './other/c.md', content: 'x' } } },
+      { commands: { c: {} } },
+      { commands: { c: null } },
+    ]) {
+      assert.deepEqual(kinds(pluginProblems(tmpPlugin(t, manifest, files))), ['invalid_component'], JSON.stringify(manifest));
+    }
+    for (const c of [{ source: './other/c.md' }, { content: 'x' }]) {
+      assert.deepEqual(pluginProblems(tmpPlugin(t, { commands: { c } }, files)), [], JSON.stringify(c));
+    }
+  });
+
   test('a plugin manifest that is not a JSON object is reported, without a stack trace', (t) => {
     for (const text of ['{', '[]', 'null']) {
       const r = runGen(['--check', '--json', '--plugin-manifest', tmpPlugin(t, text)]);
@@ -279,6 +312,43 @@ describe('one component, one registration', () => {
       agent('<CONFIG_DIR>/agents/b.md', 'no frontmatter\n'),
       agent('<HOME>/other/agents/a.md', 'no frontmatter\n'),
     ]), []);
+  });
+});
+
+describe('conflicts in the planned entries', () => {
+  const meta = { configDir: '<HOME>/<CONFIG_DIR>', installs: true, includePrefix: { 'home-relative': 'x' } };
+  const agent = (file) => ({ ...copy({ dest: `<CONFIG_DIR>/agents/${file}` }), name: 'gsd-twice', hash: file });
+  const plan = () => ({
+    cells: { 'claude/global': meta },
+    entries: [
+      ...JSON.parse(fs.readFileSync(path.join(FIXTURES, 'colliding-pair.json'), 'utf8'))
+        .map((entry) => ({ ...entry, source: path.join(FIXTURES, entry.source) }))
+        .map((entry) => ({ ...entry, hash: fs.readFileSync(entry.source, 'utf8') })),
+      agent('one.md'), agent('two.md'),
+    ],
+  });
+
+  test('come out of buildManifest and of checkReport', (t) => {
+    const { buildManifest, checkReport } = generator();
+    assert.deepEqual(kinds(buildManifest({ plan: plan() }).problems), ['path_collision', 'duplicate_registration']);
+    const report = checkReport({ plan: plan(), manifestPath: path.join(withTmp(t), 'absent.json') });
+    assert.deepEqual(kinds(report.problems), ['path_collision', 'duplicate_registration', 'missing']);
+  });
+
+  test('one source staged for many cells is one problem with a count', () => {
+    const entries = ['claude/global/full', 'qwen/global/full', 'trae/global/full'].flatMap((cell) => [
+      copy({ cell, source: '<staged>/a.md' }), copy({ cell, source: '<staged>/b.md', hash: 'b' }),
+    ].map((entry) => ({ hash: 'a', ...entry })));
+    const problems = generator().findConflicts(entries);
+    assert.equal(problems.length, 1);
+    assert.equal(problems[0].cells, 3);
+  });
+
+  test('a later entry that drops the executable bit collides; one that adds it does not', () => {
+    const { findConflicts } = generator();
+    const same = reader({ a: 'x' });
+    assert.deepEqual(findConflicts([copy(), copy({ executable: true })], same), []);
+    assert.deepEqual(kinds(findConflicts([copy({ executable: true }), copy()], same)), ['path_collision']);
   });
 });
 
@@ -331,26 +401,36 @@ describe('preconditions', () => {
   test('a library that is not compiled, or older than its source, is named', (t) => {
     const root = writeTree(withTmp(t), { 'src/a.cts': 'export const a = 1;\n' });
     const { libraryProblem } = generator();
-    assert.ok(libraryProblem(root, new Set()).includes('a.cjs'));
+    assert.ok(libraryProblem(root).includes('a.cjs'));
     writeTree(root, { 'gsd-core/bin/lib/a.cjs': 'stale\n' });
     fs.utimesSync(path.join(root, 'gsd-core', 'bin', 'lib', 'a.cjs'), new Date(0), new Date(0));
-    assert.ok(libraryProblem(root, new Set()).includes('older'));
+    assert.ok(libraryProblem(root).includes('older'));
   });
 
-  test('a compiled file that is neither tracked nor compiled from a source is named', (t) => {
-    const root = writeTree(withTmp(t), { 'gsd-core/bin/lib/leftover.cjs': '\n' });
-    const { libraryProblem } = generator();
-    assert.ok(libraryProblem(root, new Set()).includes('gsd-core/bin/lib/leftover.cjs'));
-    assert.equal(libraryProblem(root, new Set(['gsd-core/bin/lib/leftover.cjs'])), null);
+  test('a planned source that git does not track is named, with the advice to add it', () => {
+    const { sourceProblem } = generator();
+    for (const rel of ['gsd-core/.DS_Store', 'gsd-core/bin/lib/leftover.cjs', 'hooks/dist/leftover.js']) {
+      const problem = sourceProblem([rel], ROOT, new Set());
+      assert.ok(problem.includes(rel), rel);
+      assert.ok(problem.includes('git add'), rel);
+    }
+    assert.ok(sourceProblem(['gsd-core/new.md'], ROOT, new Set()).includes('git add gsd-core/new.md'));
   });
 
-  test('a file in hooks/dist that the build does not produce is named', (t) => {
+  test('a tracked source, or one the build makes from a tracked file, is listed', () => {
     const { HOOKS_TO_COPY } = require('../scripts/build-hooks.js');
-    const root = writeTree(withTmp(t), { [`hooks/dist/${HOOKS_TO_COPY[0]}`]: '\n' });
-    const { hooksDistProblem } = generator();
-    assert.equal(hooksDistProblem(root), null);
-    writeTree(root, { 'hooks/dist/leftover.js': '\n' });
-    assert.ok(hooksDistProblem(root).includes('hooks/dist/leftover.js'));
+    const tracked = new Set(['gsd-core/VERSION', 'src/a.cts', `hooks/${HOOKS_TO_COPY[0]}`, 'hooks/lib/b.js']);
+    const sources = ['gsd-core/VERSION', 'gsd-core/bin/lib/a.cjs', `hooks/dist/${HOOKS_TO_COPY[0]}`, 'hooks/dist/lib/b.js'];
+    assert.equal(generator().sourceProblem(sources, ROOT, tracked), null);
+  });
+
+  test('an untracked file under gsd-core/ fails the run with exit 2', (t) => {
+    const stray = path.join(ROOT, 'gsd-core', `zz-untracked-${process.pid}.md`);
+    t.after(() => fs.rmSync(stray, { force: true }));
+    fs.writeFileSync(stray, 'x\n');
+    const r = runGen(['--check']);
+    assert.equal(r.code, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
+    assert.ok(r.stderr.includes(path.basename(stray)), r.stderr);
   });
 });
 
@@ -415,6 +495,15 @@ const HOLDS_ON_FRESH_INSTALL = {
   'windows-and-codex-hooks-feature-enabled': false,
 };
 
+// Where a runtime installs beside its config dir. The walk does not cover these.
+const OUTSIDE_THE_WALK = {
+  cline: ['<HOME>/.agents/AGENTS.md'],
+  codex: ['<HOME>/.agents/skills/'],
+  kimi: ['<HOME>/.kimi/'],
+};
+// The user store every global install but Claude's writes its defaults to.
+const USER_STORE = '<HOME>/.gsd/';
+
 describe('the manifest against the walked install-tree fixtures', () => {
   for (const { name, runtime, scope } of MANIFEST_FAMILIES) {
     test(name, () => {
@@ -426,18 +515,27 @@ describe('the manifest against the walked install-tree fixtures', () => {
         .map((root) => `${root.split('\\').join('/')}/`);
 
       const planned = new Set();
+      const named = OUTSIDE_THE_WALK[runtime] ?? [];
+      const reached = new Set();
       for (const [dest, condition] of paths) {
         if (condition !== null) {
           assert.ok(Object.hasOwn(HOLDS_ON_FRESH_INSTALL, condition), `unknown condition ${condition} on ${dest}`);
           if (!HOLDS_ON_FRESH_INSTALL[condition]) continue;
         }
         const root = walkRoots.find((candidate) => dest.startsWith(candidate));
+        if (root === undefined) {
+          const outside = [USER_STORE, ...named].find((candidate) => dest.startsWith(candidate));
+          assert.ok(outside !== undefined, `${dest} lies outside the walked roots and the named ones`);
+          reached.add(outside);
+        }
         if (root !== undefined && !isExcludedFromInstallWalk(dest.slice(root.length))) {
           planned.add(dest.slice(root.length));
         }
       }
       const walked = JSON.parse(fs.readFileSync(path.join(INSTALL_TREES, `${name}.json`), 'utf8'));
       assert.deepEqual([...planned].sort(), [...walked].sort());
+      // Only a global install writes outside its config dir.
+      if (scope === 'global') assert.deepEqual(named.filter((root) => !reached.has(root)), [], 'a named root nothing is planned into');
     });
   }
 });

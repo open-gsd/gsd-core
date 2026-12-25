@@ -409,6 +409,13 @@ describe('C: plugin.json schema validation', () => {
       }
     }
 
+    const agentPatterns = schemaProps.agents.anyOf[1].items.allOf.map((rule) => new RegExp(rule.pattern)); // allow-adhoc-regex-escape: runtime-contract-is-the-product
+    for (const agent of [manifest.agents ?? []].flat()) {
+      for (const re of agentPatterns) {
+        if (!re.test(agent)) errors.push(`"agents" entry "${agent}" must match ${re.source}`);
+      }
+    }
+
     if (errors.length > 0) {
       assert.fail(
         `plugin.json fails structural validation against ${path.relative(ROOT, SCHEMA_FIXTURE_PATH)}:\n` +
@@ -584,12 +591,12 @@ describe('C: plugin.json schema validation', () => {
 
   // ── #3751: agents/ coverage (maintainer decision 2026-09-02: options 1+3) ────
   //
-  // `claude plugin validate` auto-validates agents/ by CLI CONVENTION (the
-  // manifest does not declare it), measured live on CLI 2.1.239 in the issue.
+  // `claude plugin validate` auto-validated agents/ by CLI convention, measured on
+  // CLI 2.1.239 in the issue; since #6052 the manifest also lists the files.
   // Decision: CI provisions the claude CLI (a dedicated test.yml job), so C2 is
   // a real gate, and the fixture + C3 cover the tree everywhere else.
 
-  test('C3+#3751: the validation fixture covers agents/, the tree the CLI validates by convention', () => {
+  test('C3+#3751: the validation fixture covers agents/, the tree the manifest lists its agents from', () => {
     const pluginRoot = buildValidationPluginRoot();
     try {
       const agentsDir = path.join(pluginRoot, 'agents');
@@ -1353,6 +1360,19 @@ describe('H: skills surface projection (#1596)', () => {
     const bare = mine.filter((name) => !name.startsWith('gsd-core:gsd-'));
     assert.deepEqual(bare, [], `every workflow must appear only under its gsd-<stem> skill name: ${bare.slice(0, 5).join(', ')}`);
     assert.equal(mine.length, commandFiles.length, `each of the ${commandFiles.length} workflows must register once, got ${mine.length} entries`);
+
+    // #6052: agents. `init.agents` is already unique by name (36 with and without the twins),
+    // so only the component list of `plugin details` can show a twin loaded twice.
+    const agentCount = fs.readdirSync(path.resolve(ROOT, 'agents')).filter((f) => f.endsWith('.md') && !f.endsWith('.compact.md')).length;
+    const agents = (init.agents ?? []).filter((name) => name.startsWith('gsd-core:'));
+    assert.equal(agents.length, agentCount);
+    assert.equal(new Set(agents).size, agentCount);
+    const details = spawnSync('claude', ['--plugin-dir', ROOT, 'plugin', 'details', 'gsd-core'], { encoding: 'utf-8', timeout: CLAUDE_PLUGIN_DETAILS_TIMEOUT_MS, env, cwd: ROOT, input: '' });
+    const line = (details.stdout || '').split('\n').find((l) => l.trim().startsWith('Agents ('));
+    if (line === undefined) { t.skip(`this claude CLI did not list agents in plugin details (exit ${details.status})`); return; }
+    const listed = line.slice(line.indexOf(')') + 1).split(',').map((name) => name.trim()).filter(Boolean);
+    assert.equal(listed.length, agentCount, `each agent must load once: ${line.trim()}`);
+    assert.equal(new Set(listed).size, agentCount);
   });
 
   test('parity: one skill dir per command file (DEFECT.GENERATIVE-FIX)', () => {

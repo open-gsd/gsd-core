@@ -2,4 +2,4 @@
 type: Fixed
 pr: 0
 ---
-**The Claude Code plugin registers each agent once** — installed as a plugin, 29 agents were listed a second time under a `.compact` file name, and both files claimed one agent name. The plugin now lists only the full agent files. (#6052)
+**The Claude Code plugin lists each agent once** — `claude plugin details gsd-core` showed 65 agents, 29 of them a second time under a `.compact` file name whose frontmatter names the same agent. It now shows 36. (#6052)

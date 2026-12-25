@@ -6,6 +6,8 @@
  * profile and prefix mode, from the installer's own plan (ADR-4909 D3, #6052). Two entries
  * that cannot both be installed, and one component registered twice, fail the run.
  *
+ * Every mode rebuilds hooks/dist first: the plan lists what the build put there.
+ *
  * Usage:
  *   node scripts/gen-install-manifest.cjs                  # print the manifest to stdout
  *   node scripts/gen-install-manifest.cjs --write          # rewrite the manifest file
@@ -32,7 +34,8 @@ const BUILD_HOOKS_SCRIPT = path.join(__dirname, 'build-hooks.js');
 const WRITE_COMMAND = 'node scripts/gen-install-manifest.cjs --write';
 
 const USAGE =
-  'Usage: node scripts/gen-install-manifest.cjs [--write | --check] [--json] [--manifest-path <path>] [--plugin-manifest <path>]';
+  'Usage: node scripts/gen-install-manifest.cjs [--write | --check] [--json] [--manifest-path <path>] [--plugin-manifest <path>]\n'
+  + 'Every mode rebuilds hooks/dist (scripts/build-hooks.js) before it plans.';
 
 const SCOPES = ['global', 'local'];
 const PROFILES = ['core', 'standard', 'full'];
@@ -60,50 +63,52 @@ function filesBelow(dir) {
   });
 }
 
-function trackedLibraryFiles(root) {
-  const out = execFileSync('git', ['ls-files', '-z', '--', 'gsd-core/bin/lib'], {
+function trackedFiles(root) {
+  const out = execFileSync('git', ['ls-files', '-z'], {
     cwd: root,
     encoding: 'utf8',
+    maxBuffer: 1 << 28,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   return new Set(out.split('\0').filter(Boolean));
 }
 
-/**
- * Why the compiled library under `root` cannot be planned from, or null. The plan copies every
- * file of gsd-core/, so a leftover of another branch would enter the manifest.
- *
- * @param {string} [root]
- * @param {Set<string>} [tracked]  repo-relative paths git tracks under gsd-core/bin/lib
- */
-function libraryProblem(root = ROOT, tracked) {
+/** Why the compiled library under `root` cannot be planned from, or null. */
+function libraryProblem(root = ROOT) {
   const srcDir = path.join(root, 'src');
   const libDir = path.join(root, 'gsd-core', 'bin', 'lib');
-  const pairs = filesBelow(srcDir)
+  return staleCompileProblem(filesBelow(srcDir)
     .filter((file) => file.endsWith('.cts') && !file.endsWith('.d.cts'))
-    .map((source) => ({ source, compiled: path.join(libDir, path.relative(srcDir, source).replace(/\.cts$/, '.cjs')) }));
-  const stale = staleCompileProblem(pairs);
-  if (stale !== null) return stale;
-  const compiled = new Set(pairs.map((pair) => pair.compiled));
-  const unknown = filesBelow(libDir).filter((file) => file.endsWith('.cjs') && !compiled.has(file));
-  if (unknown.length === 0) return null;
-  const known = tracked ?? trackedLibraryFiles(root);
-  const stray = unknown.map((file) => posix(path.relative(root, file))).find((rel) => !known.has(rel));
-  return stray === undefined
-    ? null
-    : `${stray} is neither tracked nor compiled from a src/*.cts. Remove it and run \`npm run build:lib\`.`;
+    .map((source) => ({ source, compiled: path.join(libDir, path.relative(srcDir, source).replace(/\.cts$/, '.cjs')) })));
 }
 
-/** Why hooks/dist under `root` holds more than the build produces, or null. */
-function hooksDistProblem(root = ROOT) {
-  const dist = path.join(root, 'hooks', 'dist');
-  for (const file of filesBelow(dist)) {
-    const rel = posix(path.relative(dist, file));
-    const [first, second, ...deeper] = rel.split('/');
-    const produced = second === undefined
-      ? HOOKS_TO_COPY.includes(first)
-      : deeper.length === 0 && HOOKS_SUBDIRS_TO_COPY.includes(first) && fs.existsSync(path.join(root, 'hooks', first, second));
-    if (!produced) return `hooks/dist/${rel} is not produced by scripts/build-hooks.js. Remove it.`;
+/** The source file the build makes `rel` from, or undefined when the build does not make `rel`. */
+function builtFrom(rel) {
+  const lib = /^gsd-core\/bin\/lib\/(.+)\.cjs$/.exec(rel);
+  if (lib) return `src/${lib[1]}.cts`;
+  const hook = /^hooks\/dist\/(.+)$/.exec(rel);
+  if (!hook) return undefined;
+  const [first, second, ...deeper] = hook[1].split('/');
+  const made = second === undefined
+    ? HOOKS_TO_COPY.includes(first)
+    : deeper.length === 0 && HOOKS_SUBDIRS_TO_COPY.includes(first);
+  return made ? `hooks/${hook[1]}` : undefined;
+}
+
+/**
+ * Why a planned source of the checkout cannot be listed, or null. The plan copies whole
+ * directories, so a file only this machine has (a leftover, a .DS_Store) would be committed.
+ *
+ * @param {Iterable<string>} sources  repo-relative paths the plan copies from
+ * @param {string} [root]
+ * @param {Set<string>} [tracked]  repo-relative paths git tracks
+ */
+function sourceProblem(sources, root = ROOT, tracked = trackedFiles(root)) {
+  for (const rel of [...sources].sort()) {
+    const origin = builtFrom(rel);
+    if (tracked.has(rel) || tracked.has(origin)) continue;
+    return `${rel} would be installed, but git does not track it and the build does not make it from a tracked file. `
+      + `If it is new, run \`git add ${origin ?? rel}\`; otherwise remove it.`;
   }
   return null;
 }
@@ -161,6 +166,16 @@ function runtimeDescriptors() {
     .sort();
 }
 
+// Where the converters write another prefix than computePathPrefix gives: Claude's and Kimi
+// Code's global sources keep `~/`, and Copilot's and Antigravity's local output is relative in
+// both modes. Read off the @-references of real installs (#6052).
+const WRITTEN_PREFIX = Object.freeze({
+  'claude/global': { 'home-relative': `~/${CONFIG_DIR}/` },
+  'kimi-code/global': { 'home-relative': `~/${CONFIG_DIR}/` },
+  'copilot/local': { absolute: `${CONFIG_DIR}/` },
+  'antigravity/local': { absolute: `${CONFIG_DIR}/` },
+});
+
 function cellContext(runtime, scope) {
   const lib = (name) => require(path.join(ROOT, 'gsd-core', 'bin', 'lib', name));
   const { hostBehaviorsFor } = lib('runtime-name-policy.cjs');
@@ -183,9 +198,10 @@ function cellContext(runtime, scope) {
     projectRoot: PROJECT_ROOT,
     projectRelative,
   });
-  const includePrefix = global
-    ? { 'home-relative': prefix(false) }
-    : { absolute: prefix(false), 'project-relative': prefix(true) };
+  const includePrefix = {
+    ...(global ? { 'home-relative': prefix(false) } : { absolute: prefix(false), 'project-relative': prefix(true) }),
+    ...WRITTEN_PREFIX[`${runtime}/${scope}`],
+  };
 
   let hooksHomeDir;
   if (global && resolveInstallPlan(runtime).hooksSurface === 'kimi-hooks-toml') {
@@ -208,18 +224,33 @@ function cellContext(runtime, scope) {
   };
 }
 
-let planned = null;
+const isBelow = (file, dir) => file.startsWith(dir + path.sep); // allow-handrolled-containment: picks how to print a source, not a safety decision
+
+/** A source as printed and compared: never a machine temp path, the same in every cell. */
+function sourceLabel(file, stagedDirs) {
+  if (isBelow(file, ROOT)) return posix(path.relative(ROOT, file));
+  const staged = stagedDirs.find((dir) => isBelow(file, dir));
+  if (staged !== undefined) return `<staged>/${posix(path.relative(staged, file))}`;
+  // The installer's shared staging directories are not all in cleanupDirs; drop their random name.
+  if (isBelow(file, os.tmpdir())) return `<staged>/${path.relative(os.tmpdir(), file).split(path.sep).slice(1).join('/')}`;
+  return `<staged>/${path.basename(file)}`;
+}
+
+let memo = null;
 
 /**
  * The plan of every cell, as plain entries. Sources are hashed and agent names read here,
  * while the staged directories still exist.
  */
 function planCells() {
-  if (planned !== null) return planned;
-  execFileSync(process.execPath, [BUILD_HOOKS_SCRIPT], { stdio: ['ignore', 'pipe', 'pipe'] });
-  refuse(hooksDistProblem());
+  if (memo !== null) return memo;
+  try {
+    execFileSync(process.execPath, [BUILD_HOOKS_SCRIPT], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (err) {
+    refuse(`the hooks build failed:\n${err.stderr || err.message}`);
+  }
 
-  planned = withCleanEnvironment(() => {
+  const built = withCleanEnvironment(() => {
     const { createInstallPlan } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'install-file-plan.cjs'));
     const { loadSkillsManifest, resolveInstallProfile } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'install-profiles.cjs'));
     const cells = {};
@@ -229,6 +260,7 @@ function planCells() {
     const profiles = new Map(PROFILES.map((profileName) => [profileName, resolveInstallProfile({ profileName, manifest: skills })]));
     // A file of the checkout is planned by many cells and does not change during a run.
     const sources = new Map();
+    const checkoutSources = new Set();
     const readSourceFile = (file) => {
       const content = fs.readFileSync(file);
       return { hash: sha(content), content };
@@ -243,15 +275,15 @@ function planCells() {
             for (const file of files) {
               const entry = { cell: `${runtime}/${scope}/${profile}`, dest: tokenPath(file.dest), mode: file.mode };
               if (file.condition !== undefined) entry.condition = file.condition;
+              if (file.executable) entry.executable = true;
               if (file.source !== undefined) {
-                const staged = cleanupDirs.find((dir) => file.source.startsWith(dir + path.sep)); // allow-handrolled-containment: picks the staging dir to print a source relative to
-                entry.source = staged === undefined
-                  ? posix(path.relative(ROOT, file.source))
-                  : `<staged>/${posix(path.relative(staged, file.source))}`;
+                entry.source = sourceLabel(file.source, cleanupDirs);
+                const inCheckout = isBelow(file.source, ROOT);
+                if (inCheckout) checkoutSources.add(entry.source);
                 let read = sources.get(file.source);
                 if (read === undefined) {
                   read = readSourceFile(file.source);
-                  if (staged === undefined) sources.set(file.source, read);
+                  if (inCheckout) sources.set(file.source, read);
                 }
                 entry.hash = read.hash;
                 entry.transform = file.transform;
@@ -267,9 +299,11 @@ function planCells() {
         }
       }
     }
+    refuse(sourceProblem(checkoutSources));
     return { cells, entries };
   });
-  return planned;
+  memo = built;
+  return memo;
 }
 
 // ─── Conflicts ───────────────────────────────────────────────────────────────
@@ -308,6 +342,10 @@ function collect(found) {
  * Entries of one cell that install to one file and cannot both: different bytes, a different
  * transform, an entry that is not a copy, or names that differ only in case or Unicode form.
  *
+ * Entries are in install order, so the last one is what stays on disk. A later entry that adds
+ * the executable bit settles the mode (hooks/lib/*.js is written from hooks/dist and then, as
+ * 0755, from hooks/lib); a later entry without it would leave the mode to the order, and is one.
+ *
  * @param {Array<{cell: string, dest: string, mode: string, source?: string, transform?: string, hash?: string}>} entries
  * @param {{readSource?: (source: string) => (string | Buffer)}} [opts]  reads an entry that carries no hash
  */
@@ -317,7 +355,8 @@ function findConflicts(entries, { readSource = fs.readFileSync } = {}) {
   const found = [];
   for (const same of groupBy(entries, (e) => `${e.cell}\0${foldPath(e.dest)}`).values()) {
     const [first] = same;
-    const other = same.slice(1).find((entry) => entry.dest !== first.dest
+    const other = same.slice(1).find((entry, i) => entry.dest !== first.dest
+      || (!entry.executable && same.slice(0, i + 1).some((earlier) => earlier.executable))
       || entry.mode !== 'copy' || first.mode !== 'copy'
       || entry.transform !== first.transform
       || hashOf(entry) !== hashOf(first));
@@ -411,13 +450,23 @@ function pluginComponents(manifestPath) {
     dest: `${key}: ${posix(path.relative(root, file))}`,
   });
   const readName = (file) => frontmatterName(fs.readFileSync(file, 'utf8'));
-  const inside = (declared) => {
-    // Claude Code takes package paths only in the `./` form.
-    if (typeof declared !== 'string' || !declared.startsWith('./')) return null;
+  // Resolved through symlinks.
+  const contained = (candidate) => {
     const { tryWithinRoot } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'security.cjs'));
-    if (tryWithinRoot(declared, root) === null) return null;
+    return tryWithinRoot(candidate, root) !== null;
+  };
+  const inside = (declared, key) => {
+    // Claude Code takes package paths only in the `./` form; `skills` also takes ".".
+    if (typeof declared !== 'string' || !(declared.startsWith('./') || (key === 'skills' && declared === '.'))) return null;
+    if (!contained(declared)) return null;
     const full = path.resolve(root, declared);
     return fs.existsSync(full) ? full : null;
+  };
+  const escapes = (full) => {
+    const rel = posix(path.relative(root, full));
+    if (rel === '' || contained(rel)) return false;
+    invalid(rel, 'resolves outside the package');
+    return true;
   };
 
   const scan = {
@@ -428,10 +477,13 @@ function pluginComponents(manifestPath) {
     },
     skills: (target, isDir) => {
       if (!isDir) return invalid(`skills "${posix(path.relative(root, target))}"`, 'is not a directory');
-      for (const file of skillsIn(target)) add('skills', readName(file) ?? path.basename(path.dirname(file)), file);
+      for (const file of skillsIn(target)) {
+        if (!escapes(path.dirname(file)) && !escapes(file)) add('skills', readName(file) ?? path.basename(path.dirname(file)), file);
+      }
     },
     agents: (target, isDir, isDefault) => {
       if (isDir && !isDefault) return invalid(`agents "${posix(path.relative(root, target))}"`, 'is a directory; Claude Code takes agent files only');
+      if (!isDir && !target.endsWith('.md')) return invalid(`agents "${posix(path.relative(root, target))}"`, 'is not a .md file');
       for (const file of isDir ? filesBelow(target) : [target]) {
         if (file.endsWith('.md')) add('agents', markdownName(isDir ? target : path.dirname(file), file, readName(file)), file);
       }
@@ -441,20 +493,23 @@ function pluginComponents(manifestPath) {
   for (const [key, read] of Object.entries(scan)) {
     const declared = manifest[key];
     const fallback = path.join(root, key);
-    if ((declared === undefined || key === 'skills') && fs.existsSync(fallback)) read(fallback, true, true);
+    if ((declared === undefined || key === 'skills') && fs.existsSync(fallback) && !escapes(fallback)) read(fallback, true, true);
     if (declared === undefined) continue;
     if (key === 'commands' && declared !== null && typeof declared === 'object' && !Array.isArray(declared)) {
       for (const [name, command] of Object.entries(declared)) {
-        if (command && command.source !== undefined) {
-          const file = inside(command.source);
+        const sets = (field) => command !== null && typeof command === 'object' && command[field] !== undefined;
+        if (sets('source') === sets('content')) invalid(`commands.${name}`, 'must set exactly one of "source" and "content"');
+        else if (sets('content')) add('commands', name, path.resolve(manifestPath));
+        else {
+          const file = inside(command.source, key);
           if (file === null) invalid(`commands.${name}`, `has no file at "${command.source}" inside the package`);
           else add('commands', name, file);
-        } else add('commands', name, path.resolve(manifestPath));
+        }
       }
       continue;
     }
     for (const item of Array.isArray(declared) ? declared : [declared]) {
-      const target = inside(item);
+      const target = inside(item, key);
       if (target === null) invalid(`${key} ${JSON.stringify(item)}`, 'is not a path that exists inside the package');
       else if (path.resolve(target) !== path.resolve(fallback) || key !== 'skills') read(target, fs.statSync(target).isDirectory(), false);
     }
@@ -517,16 +572,17 @@ function toManifest(cells, entries) {
 }
 
 /**
- * @param {{pluginManifestPath?: string}} [opts]
+ * @param {{pluginManifestPath?: string, plan?: {cells: object, entries: object[]}}} [opts]  `plan`
+ *   replaces the installer's plan of every cell
  * @returns {{manifest: object | null, problems: object[]}} no manifest when the plugin manifest has problems
  */
-function buildManifest({ pluginManifestPath = PLUGIN_MANIFEST_PATH } = {}) {
+function buildManifest({ pluginManifestPath = PLUGIN_MANIFEST_PATH, plan } = {}) {
   refuse(libraryProblem());
   // The plugin manifest needs no plan, so its problems are reported before the slow part.
   const plugin = pluginComponents(pluginManifestPath);
   const pluginProblems = [...plugin.problems, ...findDuplicateComponents(plugin.entries)];
   if (pluginProblems.length > 0) return { manifest: null, problems: pluginProblems };
-  const { cells, entries } = planCells();
+  const { cells, entries } = plan ?? planCells();
   const problems = [...findConflicts(entries), ...findDuplicateComponents(entries)];
   return { manifest: toManifest(cells, entries), problems };
 }
@@ -608,11 +664,11 @@ function fileProblem(manifestPath, expected) {
 }
 
 /**
- * @param {{manifestPath?: string, pluginManifestPath?: string}} [opts]
+ * @param {{manifestPath?: string, pluginManifestPath?: string, plan?: object}} [opts]
  * @returns {{ok: boolean, problems: object[]}}
  */
-function checkReport({ manifestPath = MANIFEST_PATH, pluginManifestPath } = {}) {
-  const { manifest, problems } = buildManifest({ pluginManifestPath });
+function checkReport({ manifestPath = MANIFEST_PATH, pluginManifestPath, plan } = {}) {
+  const { manifest, problems } = buildManifest({ pluginManifestPath, plan });
   const file = manifest === null ? null : fileProblem(manifestPath, manifest);
   if (file !== null) problems.push(file);
   return { ok: problems.length === 0, problems };
@@ -688,7 +744,7 @@ module.exports = {
   checkReport,
   writeManifest,
   libraryProblem,
-  hooksDistProblem,
+  sourceProblem,
   toManifest,
   serialize,
   expandCell,
