@@ -676,7 +676,11 @@ function pruneSkillDirs(skillsDir: string, retainedNames: Set<string>, prefix: s
     let isDirectory: boolean;
     try {
       isDirectory = fs.statSync(entryPath).isDirectory();
-    } catch {
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      if (code !== 'ENOENT' && code !== 'ELOOP') {
+        process.stderr.write(`surface: cannot stat ${entryPath}, leaving it (${code})\n`);
+      }
       continue;
     }
     if (!isDirectory) continue;
