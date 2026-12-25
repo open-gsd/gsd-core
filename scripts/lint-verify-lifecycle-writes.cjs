@@ -39,8 +39,8 @@
  *   catches the specific phrase resurfacing without its required caveat.
  *
  * Commands are extracted with the ONE shipped-command tokenizer
- * (`tests/helpers/shipped-command-scan.cjs`'s `tokenize`) — no second
- * tokenizer is lifted into `scripts/lib` (grilling-pass finding F8).
+ * (`scripts/lib/shipped-command-scan.cjs`'s `tokenize`) — no second
+ * tokenizer (grilling-pass finding F8).
  *
  * Report-path and shared-planning-doc detection (#5105 S15) are NOT
  * re-derived here — `isVerificationReportPath` and `isSharedPlanningDoc` are
@@ -68,7 +68,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { tokenize, bareCommandName } = require('../tests/helpers/shipped-command-scan.cjs');
+const { tokenize, bareCommandName } = require('./lib/shipped-command-scan.cjs');
 const { assertWithinAllowlist } = require('./lib/allowlist-ratchet.cjs');
 const { isSharedPlanningDoc, isVerificationReportPath } = require('../gsd-core/bin/lib/verification.cjs');
 
