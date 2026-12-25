@@ -28121,6 +28121,57 @@ describe('#7458 C: nothing that works today is refused', () => {
     assert.ok(!after.includes('- a') && !after.includes('None'), after);
   });
 
+  // A comment and a block quote where a removed entry ends: what is indented under
+  // the entry goes with it, the rest stays whole.
+  const stateDocument = require('../gsd-core/bin/lib/state-document.cjs');
+  const fencedComment = ['<!--', '  ```', '  ```', '- hidden', '-->'];
+  for (const [name, under, left] of [
+    ['a comment with a fence in it', fencedComment, ['- a', '', ...fencedComment]],
+    ['an indented comment with a fence in it', fencedComment.map((l) => `  ${l}`), ['- a']],
+    ['an unclosed comment mark', ['<!--'], ['- a', '', '<!--']],
+    ['a one-line comment', ['<!-- x -->'], ['- a', '', '<!-- x -->']],
+    ['an indented one-line comment', ['  <!-- x -->'], ['- a']],
+    ['a block quote', ['> q'], ['- a', '', '> q']],
+    ['an indented block quote', ['  > q'], ['- a']],
+  ]) {
+    test(`C: resolve-blocker of an entry with ${name} directly under it`, (t) => {
+      const before = settled7458('## Blockers', '', '- a', '- foo', ...under, '- keep');
+      const { after } = ok7458(t, before, ['resolve-blocker', '--text', 'foo']);
+      assert.ok(after.includes(lines7458('## Blockers', '', ...left, '- keep')), after);
+      assert.ok(!JSON.stringify(stateDocument.readStateBlockers(after).entries).includes('hidden'), after);
+    });
+  }
+
+  for (const mark of ['> q', '<!--']) {
+    test(`C: an indented item under "${mark}" stays part of the entry that stays`, () => {
+      const before = lines7458('# P', '', '## Blockers', '', '- keep', mark, ' - foo');
+      const result = stateDocument.removeStateEntries(before,
+        { op: 'remove-entries', target: { kind: 'blockers' }, containing: 'foo' });
+      assert.strictEqual(result.content, before);
+    });
+  }
+
+  test('C (property): a removal keeps every line that is no part of a matching entry, comments whole', () => {
+    const attached = fc.constantFrom(
+      ['  more'], ['  > quoted'], ['  <!-- x -->'], ['  <!--', '  - hidden foo', '  -->'],
+      ['  <!--', '  ```', '  ```', '  -->'], ['  ```', '  <!-- no comment', '  ```'],
+    );
+    const between = fc.constantFrom(
+      [], ['> q'], ['<!-- x -->'], ['<!--', '- hidden foo', '-->'], fencedComment, ['```', '<!-- no comment', '```'],
+    );
+    const block = fc.record({ match: fc.boolean(), attached: fc.array(attached, { maxLength: 3 }), between });
+    const visible = (lines) => lines.filter((line) => line.trim() !== '' && line !== 'None');
+    fc.assert(fc.property(fc.array(block, { minLength: 1, maxLength: 6 }), fc.boolean(), (blocks, unclosed) => {
+      const entry = (b, i) => [`- ${b.match ? 'foo' : 'keep'} ${i}`, ...b.attached.flat()];
+      const tail = unclosed ? ['<!--'] : [];
+      const section = ['## Blockers', '', ...blocks.flatMap((b, i) => [...entry(b, i), ...b.between]), ...tail];
+      const expected = ['## Blockers', ...blocks.flatMap((b, i) => [...(b.match ? [] : entry(b, i)), ...b.between]), ...tail];
+      const result = stateDocument.removeStateEntries(lines7458('# P', '', ...section),
+        { op: 'remove-entries', target: { kind: 'blockers' }, containing: 'foo' });
+      assert.deepStrictEqual(visible(result.content.split('\n')), ['# P', ...expected]);
+    }), { numRuns: 500 });
+  });
+
   // A pointer read elsewhere because a removed entry held the line is no move by the write.
   const onPhase1 = (...entries) => fm7458().replace('status: unknown', 'status: unknown\ncurrent_phase: 1')
     + lines7458('# Project State', '', '## Current Position', '', 'Phase: 1 of 3 (A)', '', '### Blockers/Concerns', '', ...entries);
