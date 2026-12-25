@@ -594,6 +594,7 @@ describe('#6088 two different values of a phase flag are refused', () => {
 // their input, in the build of aa6e745aba. The two that ignored it there and are refused by ruling:
 // `phase add-batch --descriptions … --json` (a writing verb that reads `--json` as a title in its
 // word form) and `audit-uat run --json` (`audit-uat --json` was refused there).
+// `verification record-gates` is not in that build: it takes no flag, so there is no `--json` to keep.
 // `init quick` and `state patch` still read it as input, below. Every other verb ignored it, and
 // still accepts it after the subcommand.
 const REFUSES_JSON = [
@@ -607,7 +608,7 @@ const REFUSES_JSON = [
   'state.get', 'state.milestone-switch', 'state.planned-phase', 'state.prune', 'state.rebuild', 'state.record-metric',
   'state.record-session', 'state.resolve-blocker', 'state.session-resume', 'state.sessions', 'state.signal-waiting',
   'state.sync', 'state.update', 'state.validate',
-  'verification.all-summarized', 'verification.append-audit', 'verification.fingerprint',
+  'verification.all-summarized', 'verification.append-audit', 'verification.fingerprint', 'verification.record-gates',
   'verify.commits',
 ];
 // These two have a `--json` of their own that changes the output.
@@ -623,6 +624,7 @@ const ARGV = {
   'verify.plan-structure': [PLAN_FILE], 'verify.phase-completeness': ['3'], 'verify.references': [PLAN_FILE],
   'verify.artifacts': [PLAN_FILE], 'verify.key-links': [PLAN_FILE], 'verify.schema-drift': ['3'], 'verify.context-drift': ['3'],
   'verification.status': ['3'], 'verification.resolve-file': ['3'],
+  'verification.record-gates': ['.planning/phases/03-gamma'],
   'validate.context': ['--tokens-used', '1', '--context-window', '10'],
   'audit-open.acknowledge': ['--category', 'uat_gaps', '--milestone', 'v1.0', '--phase', '3', '--file', 'x.md'],
 };
