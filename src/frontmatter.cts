@@ -1010,7 +1010,8 @@ function escapeDoubleQuotedScalar(s: string): string {
  */
 function scalarNeedsDoubleQuoting(s: string): boolean {
   if (s === '') return true;
-  if (/["\\\u0000-\u001f\u007f]/.test(s)) return true;
+  // The C1 controls (except U+0085) and U+FFFE/U+FFFF are outside YAML's printable set: a bare one makes the block unparseable (#6172).
+  if (/["\\\u0000-\u001f\u007f-\u009f\ufffe\uffff]/.test(s)) return true;
   // Always-unsafe leading indicators, or leading/trailing whitespace.
   if (/^[,[\]{}#&*!|>'"%@`]/.test(s) || /^\s|\s$/.test(s)) return true;
   // `-` `?` `:` only start a plain scalar safely when NOT followed by a space.

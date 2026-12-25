@@ -49,7 +49,7 @@ import { splitLines, joinLines } from './text-lines.cjs';
 import { capCodeUnits } from './code-unit-cap.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
-import { isContainedIn, PathAcceptance } from './security.cjs';
+import { isContainedIn, sanitizeForPrompt, PathAcceptance } from './security.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { tokenizeHeadings, collectSection } from './markdown-sectionizer.cjs';
 import { parseMarkdownTable } from './markdown-table.cjs';
@@ -138,28 +138,20 @@ function assertVerificationStatus(v: unknown, where: string): asserts v is Verif
 /** The rendered raw-status token is cut to this many characters (#5118 security review). */
 const RAW_STATUS_TOKEN_LIMIT = 120;
 
-/**
- * Render an untrusted status value as one quoted, control-free token
- * (io.formatDiagnosticToken escapes C0/C1 controls, line/paragraph
- * separators, zero-width and bidi-override characters and the BOM as
- * `\uXXXX`), truncated to RAW_STATUS_TOKEN_LIMIT characters plus
- * `…(N more)` — a report is agent-written text, and its echo reaches every
- * workflow's LLM context through the error message.
- */
-function describeRawStatus(raw: unknown): string {
-  let text: string;
-  if (typeof raw === 'string') {
-    text = raw;
-  } else {
-    let json: string | undefined;
-    try {
-      json = JSON.stringify(raw);
-    } catch {
-      json = undefined;
-    }
-    text = json ?? String(raw);
+/** An untrusted status value as text: a string as written, anything else as JSON. */
+function rawStatusText(raw: unknown): string {
+  if (typeof raw === 'string') return raw;
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(raw);
+  } catch {
+    json = undefined;
   }
-  const rendered = io.formatDiagnosticToken(text);
+  return json ?? String(raw);
+}
+
+/** Cut a rendered status token to RAW_STATUS_TOKEN_LIMIT characters plus `…(N more)`. */
+function capRawStatusToken(rendered: string): string {
   if (rendered.length <= RAW_STATUS_TOKEN_LIMIT) return rendered;
   // The cut must land on a boundary: never inside a `\uXXXX` escape the
   // formatter emitted (a fragment such as `\u00` would read as a different
@@ -172,11 +164,47 @@ function describeRawStatus(raw: unknown): string {
   } else {
     cut = capCodeUnits(rendered, cut, 'head').length;
   }
+  // An astral character is escaped as two `\uXXXX`: keep both or neither.
+  if (/\\ud[89ab][0-9a-f]{2}$/i.test(rendered.slice(0, cut)) && /^\\ud[c-f]/i.test(rendered.slice(cut))) cut -= 6;
   // JSON also emits two-character escapes (`\n`, `\t`, `\"`, `\\`): an odd
   // trailing run of backslashes is the first half of one, so drop it too.
   const trailingBackslashes = /\\+$/.exec(rendered.slice(0, cut));
   if (trailingBackslashes && trailingBackslashes[0].length % 2 === 1) cut -= 1;
   return `${rendered.slice(0, cut)}…(${rendered.length - cut} more)`;
+}
+
+/**
+ * Render an untrusted status value as one quoted, control-free token
+ * (io.formatDiagnosticToken escapes C0/C1 controls, line/paragraph
+ * separators, zero-width and bidi-override characters and the BOM as
+ * `\uXXXX`), truncated to RAW_STATUS_TOKEN_LIMIT characters plus
+ * `…(N more)` — a report is agent-written text, and its echo reaches every
+ * workflow's LLM context through the error message.
+ */
+function describeRawStatus(raw: unknown): string {
+  return capRawStatusToken(io.formatDiagnosticToken(rawStatusText(raw)));
+}
+
+/**
+ * Characters that print nothing, and every space but U+0020, beyond the ones
+ * io.formatDiagnosticToken already escapes. Covers all that `sanitizeForPrompt`
+ * strips (it takes U+202F for invisible), so nothing is dropped unseen.
+ */
+const UNPRINTED_CHAR_RE = /(?! )[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Zs}\ufffe\uffff]/gu;
+
+/**
+ * `describeRawStatus` without the quotes, for a report line that already puts
+ * the status in brackets (`audit-open`'s archived out-of-set item, #6172).
+ * With no quotes around it a `"` needs no escape, and every character that
+ * prints nothing (a soft hyphen, a variation selector) or prints as an odd space
+ * (U+202F) is escaped too: `passed` with one added must not read as `passed`. Tags that mimic a prompt boundary
+ * are neutralized before the cut, so the limit holds for what is shown.
+ */
+function displayRawStatus(raw: unknown): string {
+  const escaped = io.formatDiagnosticToken(rawStatusText(raw)).slice(1, -1)
+    .replace(/\\(.)/g, (esc, ch: string) => (ch === '"' ? ch : esc))
+    .replace(UNPRINTED_CHAR_RE, (ch) => ch.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
+  return capRawStatusToken(sanitizeForPrompt(escaped));
 }
 
 /** `VerificationStatusError.code` — import this constant wherever the code is matched. */
@@ -3280,6 +3308,7 @@ const verificationModule = {
   failOnVerificationStatusError,
   firstStatusError,
   reportStatusOf,
+  displayRawStatus,
   isReportContained,
   routeResult,
   findVerificationStatusError,

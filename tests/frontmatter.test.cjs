@@ -3191,6 +3191,10 @@ describe('extractFrontmatter BOM tolerance (#2977)', () => {
       { label: 'PARAGRAPH SEPARATOR', ch: ' ', escaped: '\\P' },
       { label: 'BOM', ch: '\uFEFF', escaped: '\\uFEFF' },
       { label: 'lone high surrogate', ch: '\uD800', escaped: '\\uD800' },
+      { label: 'first C1 control', ch: '\u0080', escaped: '\\x80' },
+      { label: 'last C1 control', ch: '\u009f', escaped: '\\x9f' },
+      { label: 'noncharacter', ch: '\uFFFE', escaped: '\\uFFFE' },
+      { label: 'noncharacter', ch: '\uFFFF', escaped: '\\uFFFF' },
     ];
 
     for (const { label, ch, escaped } of cases) {

@@ -46,7 +46,7 @@ import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
 // #5118: the verification-status owner's report reader and closed enum.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
-const { reportStatusOf, VERIFICATION_STATUS, VerificationStatusError } = verificationMod;
+const { reportStatusOf, displayRawStatus, VERIFICATION_STATUS, VERIFIER_STATUSES, VerificationStatusError } = verificationMod;
 import { realClock } from './clock.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 
@@ -108,6 +108,8 @@ interface VerificationGapItem {
   status: string;
   scan_error?: boolean;
   archived_milestone?: string;
+  /** #6172: archived report whose status is outside the closed verifier set. */
+  out_of_set?: true;
 }
 
 interface ContextQuestionItem {
@@ -1126,6 +1128,20 @@ function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapIt
   return { items: results, acknowledged };
 }
 
+/**
+ * The value `audit_acknowledged.status` snapshots for a `verification_gaps`
+ * item: the raw `status:` lowercased, with a list or map (the only non-strings
+ * the frontmatter parser yields, including the `{}` of a bare `status:`) as
+ * JSON text and an absent or empty status as `unknown`. Shared by
+ * `scanVerificationGaps` (out-of-set archived reports) and
+ * `cmdAuditAcknowledge` so the writer and the scanner cannot disagree (#6172).
+ * Used only for that comparison, never for display.
+ */
+function deriveVerificationStatusSnapshotValue(rawStatus: unknown): string {
+  if (!rawStatus) return 'unknown';
+  return (typeof rawStatus === 'string' ? rawStatus : JSON.stringify(rawStatus)).toLowerCase();
+}
+
 // ─── scanVerificationGaps ─────────────────────────────────────────────────────
 
 /**
@@ -1180,11 +1196,34 @@ function scanVerificationGaps(planDir: string, ctx: ProjectContext): ScanOutcome
       const fm = extractFrontmatter(content, safeFilePath);
       // #5118: the owner's report reader judges `status` — exact match, no
       // case folding; an out-of-set value throws VerificationStatusError.
-      const status = reportStatusOf(fm, safeFilePath);
+      //
+      // #6172: that refusal (ADR-5057) belongs to the ACTIVE phases root,
+      // where the author can fix the report. An archived milestone's report
+      // is history: one stale status there must not abort the whole audit
+      // (and with it /gsd-complete-milestone's pre-close gate), so for an
+      // archived target the out-of-set value becomes ONE open item carrying
+      // the raw status as its owner renders it for display, and the scan
+      // moves on. The closed-set reader itself is unchanged.
+      let status: string | null;
+      // The acknowledgement comparison value: the closed-set status, or for an
+      // out-of-set report the lowercased raw status `cmdAuditAcknowledge`
+      // snapshots, so an acknowledged item matches on the next scan.
+      let ackValue: string | null;
+      let outOfSet = false;
+      try {
+        status = reportStatusOf(fm, safeFilePath);
+        ackValue = status;
+      } catch (err) {
+        if (!(err instanceof VerificationStatusError) || target.milestone === undefined) throw err;
+        outOfSet = true;
+        status = displayRawStatus(fm['status']);
+        ackValue = deriveVerificationStatusSnapshotValue(fm['status']);
+      }
 
-      if (status !== VERIFICATION_STATUS.GAPS_FOUND && status !== VERIFICATION_STATUS.HUMAN_NEEDED) continue;
+      if (status === null || ackValue === null) continue;
+      if (!outOfSet && status !== VERIFICATION_STATUS.GAPS_FOUND && status !== VERIFICATION_STATUS.HUMAN_NEEDED) continue;
 
-      if (isAuditItemAcknowledged(fm, { snapshotKey: 'status', currentValue: status })) {
+      if (isAuditItemAcknowledged(fm, { snapshotKey: 'status', currentValue: ackValue })) {
         acknowledged++;
         continue;
       }
@@ -1192,8 +1231,11 @@ function scanVerificationGaps(planDir: string, ctx: ProjectContext): ScanOutcome
       const item: VerificationGapItem = {
         phase: sanitizeLabel(phaseNum),
         file: sanitizeLabel(file),
-        status: sanitizeForDisplay(status),
+        // Not `sanitizeForDisplay` for a raw status: it drops a whole line that looks
+        // like a protocol marker, and this one-line value must never read as empty.
+        status: outOfSet ? status : sanitizeForDisplay(status),
       };
+      if (outOfSet) item.out_of_set = true;
       if (target.milestone !== undefined) item.archived_milestone = sanitizeLabel(target.milestone);
       results.push(item);
     }
@@ -1489,6 +1531,9 @@ function auditOpenArtifacts(ctx: ProjectContext): AuditResult {
 
 // ─── formatAuditReport ────────────────────────────────────────────────────────
 
+/** The closed verifier set as the human report names it, built from its owner (#6172). */
+const OUT_OF_SET_STATUS_LIST = [...VERIFIER_STATUSES].sort().join('/');
+
 /**
  * Format the audit result as a human-readable report.
  *
@@ -1548,7 +1593,8 @@ function formatAuditReport(auditResult: AuditResult): string {
     lines.push(`🔴 Verification Gaps (${counts.verification_gaps} unresolved${ackSuffix(acknowledged.verification_gaps)})`);
     for (const item of items.verification_gaps.filter(i => !i.scan_error)) {
       const archived = item.archived_milestone ? ` (archived ${item.archived_milestone})` : '';
-      lines.push(`   • Phase ${item.phase}${archived}: ${item.file} [${item.status}]`);
+      const outOfSet = item.out_of_set ? ` — status is not an exact ${OUT_OF_SET_STATUS_LIST}` : '';
+      lines.push(`   • Phase ${item.phase}${archived}: ${item.file} [${item.status}]${outOfSet}`);
     }
   }
 
@@ -1801,7 +1847,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       currentValue = deriveUatGapSnapshotValue(((fm.status as string) || 'unknown').toLowerCase(), normalizedContent);
     } else if (category === 'verification_gaps') {
       snapshotKey = 'status';
-      currentValue = ((fm.status as string) || 'unknown').toLowerCase();
+      currentValue = deriveVerificationStatusSnapshotValue(fm.status);
     } else {
       // context_questions — WARNING 2: snapshot a content digest of the
       // question set, not just its count (see `deriveOpenQuestionsDigest`'s
