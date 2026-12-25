@@ -2102,6 +2102,19 @@ suite('#6089 row 15a: prohibition-enforcement --json and refactor evaluate --sin
   rf('evaluate --since= empty', ['evaluate', '--phase', '3', '--since='], TRIGGERED),
 ]);
 
+// The entry point takes --raw before a router reads argv, so no verb declares it.
+suite('#6089: --raw stays accepted by the five families, wherever it stands', [
+  [['quick-batch', 'verification-routing', '--status', 'passed']],
+  [['claude-orchestration', 'detect-backend', '--runtime', 'claude'], ORCH_FILES],
+  [['refactor', 'evaluate', '--phase', '3', '--since', 'HEAD~1'], REFACTOR_FILES],
+  [['graphify', 'status'], GRAPH_FILES],
+  [['check', 'decision-format', PHASE_CONTEXT], CONTEXT_FILES],
+].flatMap(([argv, files]) => [
+  ['after', [...argv, '--raw']],
+  ['before', ['--raw', ...argv]],
+  ['through query', ['query', ...argv, '--raw']],
+].map(([where, spelled]) => lock(`${argv[0]} --raw ${where}`, spelled, ok(), { files }))));
+
 // An unset shell variable must not lift the cap of one for a mutating round without isolation.
 suite('#6089 amendment 3: --mutating with no isolation is capped at one', [
   qb('--isolation empty', [...CONCURRENCY, '--isolation', '', '--mutating'], ok({ json: { concurrency: 1 } })),
