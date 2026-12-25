@@ -144,7 +144,6 @@ function fixRun(p, { auto = true, fixer, reviewer = () => 'issues_found', interp
     const text = fixer(pass);
     if (text !== null) p.write(`${STEM}.md`, text);
   };
-  // A loop fence that exits non-zero stops the whole run: nothing after it happens.
 
   seen.spawn = sh([parts.spawn]);
   if (seen.spawn.exitCode !== 0) return seen;
@@ -173,6 +172,7 @@ function fixRun(p, { auto = true, fixer, reviewer = () => 'issues_found', interp
       dispatchFixer(iteration);
       if (!part([parts.afterFixer], iteration)) break;
     }
+    // A loop fence that exits non-zero stops the whole run: nothing after it happens.
     if (seen.halted) return seen;
     seen.tail = sh([parts.loopTail], {
       ITERATION: String(iteration), MAX_ITERATIONS: String(MAX_ITERATIONS), NO_SCOPE_LEFT: String(noScope),
@@ -296,12 +296,22 @@ describe('#7304 — a fix report of an earlier pass is not taken for the current
     assert.strictEqual(run.halted && run.halted.exitCode, 1, 'the run stops with an error');
   });
 
-  test('a tracked report that a later pass does not replace leaves a clean tree (real bash, git, node)', { skip: BASH_SKIP }, (t) => {
+  for (const [interpreter, skip] of [['bash', BASH_SKIP], ['zsh', ZSH_SKIP]]) {
+    test(`a tracked report that a later pass does not replace leaves a clean tree (real ${interpreter}, git, node)`, { skip }, (t) => {
+      const p = phase(t, { earlier: report('earlier run') });
+      fixRun(p, { interpreter, fixer: (pass) => (pass === 1 ? report('pass 1') : null) });
+      assert.deepStrictEqual(p.dirty(), []);
+      const tracked = splitLines(String(p.git('ls-files'))).filter((n) => n.endsWith(`${STEM}.md`));
+      assert.deepStrictEqual(tracked, [], 'the removal of the report is committed');
+    });
+  }
+
+  test('without --auto a report the user deleted is not committed as removed (real bash, git, node)', { skip: BASH_SKIP }, (t) => {
     const p = phase(t, { earlier: report('earlier run') });
-    fixRun(p, { fixer: (pass) => (pass === 1 ? report('pass 1') : null) });
-    assert.deepStrictEqual(p.dirty(), []);
-    const tracked = splitLines(String(p.git('ls-files'))).filter((n) => n.endsWith(`${STEM}.md`));
-    assert.deepStrictEqual(tracked, [], 'the removal of the report is committed');
+    cleanup(p.file(`${STEM}.md`));
+    fixRun(p, { auto: false, fixer: () => null });
+    const history = String(p.git('log', '--format=%s', '--', `${p.rel}/${STEM}.md`)).trim();
+    assert.strictEqual(history, 'seed', 'no commit touched the report');
   });
 
   test('no reader takes a kept earlier report for a fix report (real bash, git, node)', { skip: BASH_SKIP }, (t) => {
