@@ -79,9 +79,9 @@ function spawnGsd(args, cwd) {
 
 /**
  * Build a synthetic registry with a byLoopPoint entry for every point of the
- * loop host contract (required so resolveLoopHooks does not reject valid
- * canonical points), with a single step at `targetPoint` that activates on
- * `when` config key.
+ * loop host contract, and a single step at `targetPoint` that activates on the
+ * `when` config key. resolveLoopHooks returns no hooks for a point without an
+ * entry, and no error, so a missing entry would go unnoticed.
  */
 function buildSyntheticRegistry({ targetPoint, when, schemaDefault }) {
   const byLoopPoint = emptyByLoopPoint();
@@ -228,7 +228,7 @@ describe('discuss:post — E2E empty envelope + synthetic resolver mechanics', (
   it('[happy] discuss:post with real registry resolveLoopHooks returns activeHooks:[] (real registry, not synthetic)', () => {
     const resolved = resolveLoopHooks({ point: 'discuss:post', registry: realRegistry, config: {} });
     assert.strictEqual(resolved.point, 'discuss:post');
-    assert.strictEqual(resolved.activeHooks.length, 0, 'Real registry must have 0 hooks at discuss:post');
+    assert.strictEqual(resolved.activeHooks.length, 0, 'no hook of the real registry is active at discuss:post without config');
   });
 
   it('[bva] discuss:post with synthetic capability, schema default=false + config absent → hook absent (schema default=false suppresses hook)', () => {
@@ -730,7 +730,7 @@ describe('CLI contract — missing/invalid point argument (shared across points)
 // SECTION 8: Parametric empty-point sweep (E2E regression guard)
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('Parametric E2E sweep — 4 empty points return correct envelope shape via real registry (ship:post excluded — mempalace registers 1 step there; verify:pre excluded since #1562 added the api-coverage gate)', () => {
+describe('Parametric E2E sweep — EMPTY_POINTS have no active hook without config and return the correct envelope shape via real registry (ship:post has its own tests in SECTION 6; verify:pre carries the default-on api-coverage gate, #1562)', () => {
   const EMPTY_POINTS = [
     'discuss:pre',
     'discuss:post',
@@ -757,7 +757,7 @@ describe('Parametric E2E sweep — 4 empty points return correct envelope shape 
     it(`[parametric] ${point} — pure-function resolveLoopHooks with real registry returns 0 activeHooks`, () => {
       const resolved = resolveLoopHooks({ point, registry: realRegistry, config: {} });
       assert.strictEqual(resolved.point, point);
-      assert.strictEqual(resolved.activeHooks.length, 0, `${point}: real registry must have 0 hooks at this point`);
+      assert.strictEqual(resolved.activeHooks.length, 0, `${point}: no hook of the real registry is active here without config`);
     });
   }
 });
