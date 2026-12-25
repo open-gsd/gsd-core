@@ -323,8 +323,8 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # multi-segment (`4.1.2`), `4) Name` and `4-name` cells are not renumbered.
 # (#7521) Without `--force` it also refuses when the phase folder or its plans/ holds a summary (*SUMMARY*.md; a plan with
 # "summary" in its slug is none) or `plans` is a file or a link that leads nowhere. With or without `--force` it refuses when
-# .planning/phases, the phase folder or any folder below it cannot be listed, the phase folder is a link, or a phase it would
-# renumber is a link.
+# .planning/phases, the phase folder or any folder below it cannot be listed, the phase folder is a link, a phase it would
+# renumber is a link, or a folder or file it would have to change or read denies access.
 node gsd-tools.cjs phase remove <phase> [--force]
 
 # Mark phase complete, update state + roadmap
@@ -423,6 +423,10 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
   (also with `--force`): restore access, then retry;
 - the phase folder is a link (also with `--force`): remove the link by hand,
   then retry;
+- something it would change cannot be changed, or `ROADMAP.md` or `STATE.md`
+  cannot be read (also with `--force`): a non-empty folder under the phase
+  folder, a phase folder it would renumber, `.planning/phases` or `.planning`;
+  restore access, then retry;
 - a later phase folder that the removal would renumber is a link (also with
   `--force`): move the folder it points to into its place, or remove the link by
   hand, then retry;

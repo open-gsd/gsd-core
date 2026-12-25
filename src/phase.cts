@@ -5694,33 +5694,56 @@ function isFolderLink(linkPath: string): boolean {
   }
 }
 
+/** A path that a removal would fail on half way: refused even with `--force`. */
+type PathBlock = { blocked: string; how: 'could not be listed' | 'cannot be changed' | 'cannot be read'; code: string };
+
 type SummaryFilesAtRisk =
   | { files: string[]; uncounted: string[] }
-  /** A folder that a removal would fail on half way: refused even with `--force`. */
-  | { unlistable: string; code: string }
+  | PathBlock
   /** A `plans` entry that holds nothing to lose: `--force` removes it. */
   | { broken: string; problem: string };
 
 const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? 'unknown error';
 
-/**
- * The names directly in `dir`, once every folder below it has been listed: a delete fails half way
- * on one that cannot be. Links are not followed, because the delete removes them as links. A folder
- * that vanishes during the walk has nothing left to fail on.
- */
-function listPhaseTree(dir: string): { names: string[] } | { unlistable: string; code: string } {
+/** `target` when it does not grant `mode`; null when it does, or when it is not there. */
+function accessBlock(target: string, mode: number, how: PathBlock['how']): PathBlock | null {
+  try {
+    fs.accessSync(target, mode);
+    return null;
+  } catch (err) {
+    const code = codeOf(err);
+    return code === 'ENOENT' ? null : { blocked: target, how, code };
+  }
+}
+
+/** What a folder must grant for one of its entries to be deleted or renamed. */
+const CHANGE_ENTRIES = fs.constants.W_OK | fs.constants.X_OK;
+
+/** The entries of `dir`, once it can be listed and, if it has any, changed. An empty folder is its parent's concern. */
+function listChangeableFolder(dir: string): { entries: fs.Dirent[] } | PathBlock {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch (err) {
-    return { unlistable: dir, code: codeOf(err) };
+    return { blocked: dir, how: 'could not be listed', code: codeOf(err) };
   }
-  for (const entry of entries) {
+  return (entries.length > 0 ? accessBlock(dir, CHANGE_ENTRIES, 'cannot be changed') : null) ?? { entries };
+}
+
+/**
+ * The names directly in `dir`, once it and every folder below it can be listed and changed: a delete
+ * fails half way on one that cannot be. Links are not followed, because the delete removes them as
+ * links. A folder that vanishes during the walk has nothing left to fail on.
+ */
+function listPhaseTree(dir: string): { names: string[] } | PathBlock {
+  const folder = listChangeableFolder(dir);
+  if ('blocked' in folder) return folder;
+  for (const entry of folder.entries) {
     if (!entry.isDirectory()) continue;
     const below = listPhaseTree(path.join(dir, entry.name));
-    if ('unlistable' in below && below.code !== 'ENOENT') return below;
+    if ('blocked' in below && below.code !== 'ENOENT') return below;
   }
-  return { names: entries.map((entry) => entry.name) };
+  return { names: folder.entries.map((entry) => entry.name) };
 }
 
 /**
@@ -5732,7 +5755,7 @@ function listPhaseTree(dir: string): { names: string[] } | { unlistable: string;
  */
 function summaryFilesAtRisk(phaseDir: string): SummaryFilesAtRisk {
   const tree = listPhaseTree(phaseDir);
-  if ('unlistable' in tree) return tree;
+  if ('blocked' in tree) return tree;
   const rootNames = tree.names;
   const plansDir = path.join(phaseDir, 'plans');
   let nestedNames: string[] = [];
@@ -5742,7 +5765,7 @@ function summaryFilesAtRisk(phaseDir: string): SummaryFilesAtRisk {
     // A real `plans` folder was walked above; what fails here is a file or a link named `plans`.
     const code = codeOf(err);
     if (code === 'ENOTDIR') return { broken: plansDir, problem: 'is not a folder' };
-    if (code !== 'ENOENT') return { unlistable: plansDir, code };
+    if (code !== 'ENOENT') return { blocked: plansDir, how: 'could not be listed', code };
     // A listed `plans` that reads as missing is a link that leads nowhere (#7392), not an absent folder.
     if (rootNames.includes('plans')) return { broken: plansDir, problem: 'is a link that leads nowhere' };
   }
@@ -5771,6 +5794,9 @@ function cmdPhaseRemove(
 
   const force = options.force || false;
   const shownPath = (target: string): string => quotedName(toPosixPath(path.relative(ctx.projectRoot, target)));
+  const refuseBlocked = ({ blocked, how, code }: PathBlock): void => {
+    error(`Phase ${targetPhase}: ${shownPath(blocked)} ${how} (${code}). Nothing was changed. Restore access to it, then retry.`);
+  };
 
   // #7521: an unlisted phases folder reads as one with no phases, so the ROADMAP entry would be
   // dropped while its folder stayed. Only a phases folder that is not there is empty.
@@ -5939,11 +5965,8 @@ function cmdPhaseRemove(
 
   if (targetDir) {
     const summaries = summaryFilesAtRisk(path.join(phasesDir, targetDir));
-    if ('unlistable' in summaries) {
-      error(
-        `Phase ${targetPhase}: ${shownPath(summaries.unlistable)} could not be listed (${summaries.code}). `
-        + 'Nothing was changed. Restore access to it, then retry.',
-      );
+    if ('blocked' in summaries) {
+      refuseBlocked(summaries);
     } else if (!force) {
       if ('broken' in summaries) {
         error(
@@ -6173,6 +6196,25 @@ function cmdPhaseRemove(
     );
   }
   assertRenamesCollisionFree(phasesDir, subdirs, targetDir, renamePlan);
+
+  // #7521: whatever the delete, the renames or the rewrites would fail on is refused before the first of them.
+  const renumberedDirs = removeContext
+    ? bracketRenameCandidates(phasesDir, removeContext, bracketMapping).map(({ item }) => item.dir)
+    : renamePlan.map(({ from }) => from);
+  // The renames go on to rename files inside each renumbered folder.
+  for (const dir of renumberedDirs) {
+    const folder = listChangeableFolder(path.join(phasesDir, dir));
+    if ('blocked' in folder && folder.code !== 'ENOENT') refuseBlocked(folder);
+  }
+  const planning = planningDir(ctx);
+  const blockedPath = [
+    targetDir || renumberedDirs.length > 0 ? accessBlock(phasesDir, CHANGE_ENTRIES, 'cannot be changed') : null,
+    // The lock and the rewritten ROADMAP.md and STATE.md are new files there.
+    accessBlock(planning, CHANGE_ENTRIES, 'cannot be changed'),
+    accessBlock(roadmapPath, fs.constants.R_OK, 'cannot be read'),
+    accessBlock(path.join(planning, 'STATE.md'), fs.constants.R_OK, 'cannot be read'),
+  ].find((block) => block !== null);
+  if (blockedPath) refuseBlocked(blockedPath);
 
   if (targetDir) fs.rmSync(path.join(phasesDir, targetDir), { recursive: true, force: true });
 
