@@ -15,6 +15,7 @@ const {
   classifyConfidence,
   providerAvailability,
   planResearch,
+  PROVIDER_CONFIG_KEYS,
 } = require('../gsd-core/bin/lib/research-provider.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
@@ -352,13 +353,15 @@ describe('research-provider: keenable and webrouter are opt-in (#6563, #7005)', 
     return result.items[0].fetch.provider;
   }
 
-  test('keenable and webrouter sit after serply and immediately before websearch', () => {
+  test('keenable, webrouter and tinyfish sit after serply, in that order, immediately before websearch', () => {
     const web = PROVIDER_WATERFALL.web;
     assert.ok(web.includes('keenable'));
     assert.ok(web.includes('webrouter'));
+    assert.ok(web.includes('tinyfish'));
     assert.ok(web.indexOf('serply') < web.indexOf('keenable'));
     assert.ok(web.indexOf('keenable') < web.indexOf('webrouter'));
-    assert.equal(web.indexOf('webrouter') + 1, web.indexOf('websearch'));
+    assert.equal(web.indexOf('webrouter') + 1, web.indexOf('tinyfish'));
+    assert.equal(web.indexOf('tinyfish') + 1, web.indexOf('websearch'));
     assert.equal(web[web.length - 1], 'websearch');
   });
 
@@ -438,6 +441,70 @@ describe('research-provider: keenable and webrouter are opt-in (#6563, #7005)', 
 });
 
 // ---------------------------------------------------------------------------
+// #7186: TinyFish is an opt-in web-discovery provider (no key detection)
+// ---------------------------------------------------------------------------
+
+describe('research-provider: tinyfish is opt-in (#7186)', () => {
+  const NO_PREMIUM = {
+    exa_search: false,
+    tavily_search: false,
+    brave_search: false,
+    firecrawl: false,
+    ref_search: false,
+    perplexity: false,
+    serply_search: false,
+    keenable_search: false,
+    webrouter_search: false,
+  };
+
+  async function pickWeb(config, kind = 'web') {
+    const result = await planResearch({
+      questions: [{ text: 'current js bundler comparison', kind }],
+      ecosystem: 'npm',
+      ctx: stubProjectContext('/tmp'),
+      config,
+      store: makeFakeStore({ hit: false, stale: false }),
+    });
+    return result.items[0].fetch.provider;
+  }
+
+  test('tinyfish is not in the docs or scrape waterfalls', () => {
+    assert.ok(!PROVIDER_WATERFALL.docs.includes('tinyfish'));
+    assert.ok(!PROVIDER_WATERFALL.scrape.includes('tinyfish'));
+  });
+
+  test('tinyfish is unavailable unless tinyfish_search is truthy', () => {
+    for (const unset of [undefined, null, false, 0, '']) {
+      assert.equal(providerAvailability({ tinyfish_search: unset }).tinyfish, false);
+    }
+    assert.equal(providerAvailability(NO_PREMIUM).tinyfish, false);
+    assert.equal(providerAvailability({}).tinyfish, false);
+    assert.equal(providerAvailability().tinyfish, false);
+    assert.equal(providerAvailability({ tinyfish_search: true }).tinyfish, true);
+  });
+
+  test('unset tinyfish_search falls through to websearch (nothing sent to TinyFish) (control)', async () => {
+    assert.equal(await pickWeb(NO_PREMIUM), 'websearch');
+    assert.equal(await pickWeb({}), 'websearch');
+  });
+
+  test('only tinyfish_search enabled picks tinyfish for web questions', async () => {
+    assert.equal(await pickWeb({ ...NO_PREMIUM, tinyfish_search: true }), 'tinyfish');
+  });
+
+  test('every earlier web provider still wins over tinyfish', async () => {
+    assert.equal(await pickWeb({ ...NO_PREMIUM, exa_search: true, tinyfish_search: true }), 'exa');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, tavily_search: true, tinyfish_search: true }), 'tavily');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, perplexity: true, tinyfish_search: true }), 'perplexity');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, brave_search: true, tinyfish_search: true }), 'brave');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, serply_search: true, tinyfish_search: true }), 'serply');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, keenable_search: true, tinyfish_search: true }), 'keenable');
+    assert.equal(await pickWeb({ ...NO_PREMIUM, webrouter_search: true, tinyfish_search: true }), 'webrouter');
+  });
+
+});
+
+// ---------------------------------------------------------------------------
 // FINDING 5 REGRESSION: planResearch skips questions with missing/non-string text
 // ---------------------------------------------------------------------------
 
@@ -501,5 +568,19 @@ describe('FINDING-5: planResearch skips questions without non-empty string text'
     });
 
     assert.equal(result.items.length, 0, `all text-less questions should yield empty items`);
+  });
+});
+
+describe('PROVIDER_CONFIG_KEYS parity (#7186)', () => {
+  test('names exactly the config keys providerAvailability reads', () => {
+    const read = new Set();
+    const recorder = new Proxy({}, {
+      get(_target, key) {
+        if (typeof key === 'string') read.add(key);
+        return undefined;
+      },
+    });
+    providerAvailability(recorder);
+    assert.deepEqual([...read].sort(), [...PROVIDER_CONFIG_KEYS].sort());
   });
 });

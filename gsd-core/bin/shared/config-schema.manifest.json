@@ -20,6 +20,7 @@
     "keenable_search",
     "serply_search",
     "webrouter_search",
+    "tinyfish_search",
     "workflow.plan_check",
     "workflow.verifier",
     "workflow.auto_advance",

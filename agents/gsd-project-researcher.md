@@ -1,7 +1,7 @@
 ---
 name: gsd-project-researcher
 description: Researches domain ecosystem before roadmap creation. Produces files in .planning/research/ consumed during roadmap creation. Spawned by /gsd:new-project or /gsd:new-milestone orchestrators.
-tools: Read, Write, Bash, Grep, Glob, Skill, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_context7_context7__*, mcp__firecrawl__*, mcp__exa__*, mcp__tavily__*, mcp__ref__*, mcp__jina__*, mcp__perplexity__*, mcp__serply__*, mcp__keenable__*, mcp__webrouter__*
+tools: Read, Write, Bash, Grep, Glob, Skill, WebSearch, WebFetch, mcp__context7__*, mcp__plugin_context7_context7__*, mcp__firecrawl__*, mcp__exa__*, mcp__tavily__*, mcp__ref__*, mcp__jina__*, mcp__perplexity__*, mcp__serply__*, mcp__keenable__*, mcp__webrouter__*, mcp__tinyfish__*
 color: cyan
 # hooks:
 #   PostToolUse:
@@ -67,7 +67,6 @@ Construct a JSON file at a temp path (e.g. `/tmp/research-plan-input.json`):
 ```json
 {
   "ecosystem": "<npm|pypi|crates|...>",
-  "config": { "exa_search": true/false, "brave_search": true/false, "firecrawl": true/false, "tavily_search": true/false },
   "questions": [
     { "text": "How does X work?", "kind": "docs", "library": "x", "version": "1.2.3" },
     { "text": "Best practices for Y?", "kind": "web" }
@@ -75,7 +74,7 @@ Construct a JSON file at a temp path (e.g. `/tmp/research-plan-input.json`):
 }
 ```
 
-`config` comes from the init context (availability flags). `kind` is `"docs"` for library/API questions, `"web"` for ecosystem/community questions, `"scrape"` when you have a specific URL to extract.
+`research-plan` reads the provider flags from the project config, so leave `config` out. `kind` is `"docs"` for library/API questions, `"web"` for ecosystem/community questions, `"scrape"` when you have a specific URL to extract.
 
 ### Step B — Obtain the fetch plan
 
@@ -106,6 +105,7 @@ For each item where `fetch` is present, invoke the MCP tool matching `fetch.prov
 | `serply` | `mcp__serply__google_search` with `fetch.query` |
 | `keenable` | `mcp__keenable__search_web_pages` with `fetch.query` |
 | `webrouter` | `mcp__webrouter__search` with `fetch.query` |
+| `tinyfish` | `mcp__tinyfish__search` with `fetch.query` |
 | `firecrawl` | `mcp__firecrawl__scrape` with url (scrape kind) or `mcp__firecrawl__search` |
 | `websearch` | built-in `WebSearch` tool |
 | `webfetch` | built-in `WebFetch` tool |

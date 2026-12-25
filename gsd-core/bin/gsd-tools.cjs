@@ -1036,8 +1036,22 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error('research-plan: --input must be an object with a questions array', ERROR_REASON.USAGE);
     }
     const { ecosystem = '', config: planConfig = {}, questions } = planInput;
+    // #7186: project config supplies provider flags; the --input file's config overrides them.
+    let projectConfig = {};
+    try { projectConfig = (require('./lib/config-loader.cjs').loadConfigResolved(ctx, { persist: false }) || {}).config || {}; } catch { projectConfig = {}; }
+    const projectFlags = {};
+    for (const key of researchProvider.PROVIDER_CONFIG_KEYS) {
+      if (projectConfig[key] !== undefined && projectConfig[key] !== null) projectFlags[key] = projectConfig[key];
+    }
+    const inputFlags = {};
+    if (planConfig && typeof planConfig === 'object' && !Array.isArray(planConfig)) {
+      for (const [key, value] of Object.entries(planConfig)) {
+        if (value !== undefined && value !== null) inputFlags[key] = value;
+      }
+    }
+    const mergedConfig = { ...projectFlags, ...inputFlags };
     const homeDir = process.env.HOME || require('os').homedir();
-    const plan = researchProvider.planResearch({ questions, ecosystem, config: planConfig, ctx, homeDir });
+    const plan = researchProvider.planResearch({ questions, ecosystem, config: mergedConfig, ctx, homeDir });
     output(plan, raw);
   }
 

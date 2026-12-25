@@ -1790,6 +1790,52 @@ describe('cmdStateLoad (state load)', () => {
     assert.ok(result.output.includes('state_exists=true'), 'raw output should include state_exists=true');
     assert.ok(result.output.includes('config_exists=true'), 'raw output should include config_exists=true');
   });
+
+  test('masks provider API keys saved in config, in JSON and --raw output', () => {
+    const { PROVIDER_CONFIG_KEYS } = require('../gsd-core/bin/lib/research-provider.cjs');
+    const saved = Object.fromEntries(PROVIDER_CONFIG_KEYS.map((key) => [key, `fake-${key}-secret-${key.length}XYZ`]));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify(saved));
+
+    // --raw prints no provider fields today; this guards any added later.
+    for (const args of ['state load', 'state load --raw']) {
+      const result = runGsdTools(args, tmpDir);
+      assert.ok(result.success, `Command failed: ${result.error}`);
+      for (const value of Object.values(saved)) {
+        assert.ok(!result.output.includes(value), `${args} printed ${value}`);
+      }
+    }
+
+    const { config } = JSON.parse(runGsdTools('state load', tmpDir).output);
+    for (const key of PROVIDER_CONFIG_KEYS) {
+      assert.equal(config[key], `****${saved[key].slice(-4)}`, key);
+    }
+  });
+
+  test('masks provider flags saved as numbers, objects or arrays', () => {
+    const saved = {
+      exa_search: 12345678901,
+      tavily_search: { api_key: 'fake-object-secret-WXYZ' },
+      jina: ['fake-array-secret-QRST'],
+    };
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify(saved));
+
+    const result = runGsdTools('state load', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    for (const secret of ['12345678901', 'fake-object-secret', 'fake-array-secret']) {
+      assert.ok(!result.output.includes(secret), `state load printed ${secret}`);
+    }
+  });
+
+  test('keeps boolean provider flags readable', () => {
+    const { PROVIDER_CONFIG_KEYS } = require('../gsd-core/bin/lib/research-provider.cjs');
+    const saved = Object.fromEntries(PROVIDER_CONFIG_KEYS.map((key, i) => [key, i % 2 === 0]));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify(saved));
+
+    const result = runGsdTools('state load', tmpDir);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+    const { config } = JSON.parse(result.output);
+    for (const key of PROVIDER_CONFIG_KEYS) assert.equal(config[key], saved[key], key);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

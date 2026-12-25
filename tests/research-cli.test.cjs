@@ -556,3 +556,78 @@ describe('FINDING-4: research-store put rejects flag-as-value', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// (#7186) research-plan: provider flags come from .planning/config.json
+// ---------------------------------------------------------------------------
+
+describe('research-plan: provider flags from the project config', () => {
+  async function planWebProvider(projectConfig, inputConfig, kind = 'web') {
+    const tmpDir = makeTempDir();
+    try {
+      fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify(projectConfig));
+      const input = { ecosystem: 'npm', questions: [{ text: 'tinyfish config handoff zxcv', kind }] };
+      if (inputConfig !== undefined) input.config = inputConfig;
+      const inputFile = path.join(tmpDir, 'research-plan-input.json');
+      fs.writeFileSync(inputFile, JSON.stringify(input));
+      const result = await runGsdToolsAsync(
+        ['research-plan', '--input', inputFile],
+        tmpDir,
+        isolatedEnv({ home: tmpDir }),
+      );
+      assert.ok(result.success, `research-plan failed: ${result.error}`);
+      const after = fs.readFileSync(path.join(tmpDir, '.planning', 'config.json'), 'utf8');
+      assert.equal(after, JSON.stringify(projectConfig), 'research-plan must not rewrite config.json');
+      return JSON.parse(result.output).items[0].fetch.provider;
+    } finally {
+      cleanup(tmpDir);
+    }
+  }
+
+  test('tinyfish_search: true in config.json routes web questions to tinyfish with no input config', async () => {
+    // A legacy key makes a persisting load rewrite config.json.
+    assert.equal(await planWebProvider({ branching_strategy: 'none', tinyfish_search: true }), 'tinyfish');
+  });
+
+  test('a flag in the --input config overrides the project config', async () => {
+    assert.equal(await planWebProvider({ tinyfish_search: true }, { tinyfish_search: false }), 'websearch');
+  });
+
+  test('a null flag in the --input config does not override the project config', async () => {
+    assert.equal(await planWebProvider({ tinyfish_search: true }, { tinyfish_search: null }), 'tinyfish');
+  });
+
+  test('every other provider flag is read from the project config too', async () => {
+    assert.equal(await planWebProvider({ serply_search: true }), 'serply');
+    assert.equal(await planWebProvider({ keenable_search: true }), 'keenable');
+    assert.equal(await planWebProvider({ webrouter_search: true }), 'webrouter');
+    assert.equal(await planWebProvider({ perplexity: true }), 'perplexity');
+    assert.equal(await planWebProvider({ tavily_search: 'tvly-0123456789' }), 'tavily');
+    assert.equal(await planWebProvider({ firecrawl: true }, undefined, 'scrape'), 'firecrawl');
+    assert.equal(await planWebProvider({ jina: false }, undefined, 'scrape'), 'websearch');
+    assert.equal(await planWebProvider({}, undefined, 'scrape'), 'jina');
+  });
+
+  test('no flag anywhere keeps web questions on websearch', async () => {
+    assert.equal(await planWebProvider({}), 'websearch');
+  });
+});
+
+describe('loadConfig returns every research provider flag (#7186)', () => {
+  test('each key providerAvailability reads comes back from .planning/config.json', () => {
+    const tmpDir = makeTempDir();
+    try {
+      const { PROVIDER_CONFIG_KEYS } = require('../gsd-core/bin/lib/research-provider.cjs');
+      const { loadConfigResolved } = require('../gsd-core/bin/lib/config-loader.cjs');
+      const saved = Object.fromEntries(PROVIDER_CONFIG_KEYS.map((key) => [key, true]));
+      fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify(saved));
+      const { config } = loadConfigResolved(resolveProjectContext(tmpDir), { persist: false });
+      assert.equal(PROVIDER_CONFIG_KEYS.length, 11);
+      for (const key of PROVIDER_CONFIG_KEYS) assert.equal(config[key], true, key);
+    } finally {
+      cleanup(tmpDir);
+    }
+  });
+});
