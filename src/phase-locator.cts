@@ -328,28 +328,41 @@ function lookupPhaseInMilestone(
   return retry.matches.length > 0 ? retry.matches[0] : null;
 }
 
+/** The number a phase folder starts with; a folder without one goes by its own name. */
+function auditPhaseNumber(dir: string): string {
+  const match = dir.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i'));
+  return match ? match[1] : dir;
+}
+
 /**
- * The first target whose directory starts with exactly the `phase` token, in the
- * given archived milestone, or outside any when `archivedMilestone` is empty.
- * The caller decides the order of `targets`.
+ * Gives each audit target the `phase` the audit prints and `selectPhaseTarget`
+ * accepts back: the number, or the folder name when another target of the same
+ * milestone (or of the active scope) has that number (#7419).
+ */
+function labelPhaseTargets<T extends { dir: string; milestone?: string }>(targets: T[]): Array<T & { phase: string }> {
+  const keyOf = (target: T): string => JSON.stringify([target.milestone ?? null, auditPhaseNumber(target.dir)]);
+  const count = new Map<string, number>();
+  for (const target of targets) count.set(keyOf(target), (count.get(keyOf(target)) ?? 0) + 1);
+  return targets.map((target) => ({
+    ...target,
+    phase: (count.get(keyOf(target)) as number) > 1 ? target.dir : auditPhaseNumber(target.dir),
+  }));
+}
+
+/**
+ * The targets `phase` names in the given archived milestone, or outside any when
+ * `archivedMilestone` is empty: the folder of that name, else every folder with
+ * that number. More than one means the number does not say which (#7419).
  */
 function selectPhaseTarget<T extends { dir: string; milestone?: string }>(
   targets: T[],
   phase: string,
   archivedMilestone: string | null,
-): T | null {
-  const phaseTokenRe = new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i');
-  for (const target of targets) {
-    const phaseMatch = target.dir.match(phaseTokenRe);
-    const phaseNum = phaseMatch ? phaseMatch[1] : target.dir;
-    if (phaseNum !== phase) continue;
-    if (archivedMilestone) {
-      if (target.milestone === archivedMilestone) return target;
-    } else if (target.milestone === undefined) {
-      return target;
-    }
-  }
-  return null;
+): T[] {
+  const inScope = targets.filter((target) =>
+    archivedMilestone ? target.milestone === archivedMilestone : target.milestone === undefined);
+  const named = inScope.filter((target) => target.dir === phase);
+  return named.length > 0 ? named : inScope.filter((target) => auditPhaseNumber(target.dir) === phase);
 }
 
 // ─── Phase search helpers ─────────────────────────────────────────────────────
@@ -1298,16 +1311,24 @@ function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null): 
  * milestones tree, labeling workstream entries '<ws>/<version>' so
  * acknowledge-by-label stays unambiguous. The result does not depend on the
  * active workstream (#7419): the root is `planningDir(ctx, null)`, which
- * GSD_PROJECT still scopes. Deduped by full path (the same tree cannot be
- * reached twice, but the guard keeps the invariant explicit).
+ * GSD_PROJECT still scopes. A linked folder is read when its real path is inside
+ * that root; one that leaves it is skipped and named on stderr. Deduped by full
+ * path (the same tree cannot be reached twice, but the guard keeps the
+ * invariant explicit).
  */
 function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
   requireProjectContext(ctx, 'getAllArchivedPhaseDirs');
   const cwd = ctx.projectRoot;
+  const root = planningDir(ctx, null);
   const out: ArchivedPhaseDir[] = [];
   const seen = new Set<string>();
   const collect = (labelPrefix: string, wsOverride: string | null): void => {
+    const milestonesDir = path.join(planningDir(ctx, wsOverride), 'milestones');
+    if (!isReadableArchiveFolder(ctx, milestonesDir, root)) return;
+    reportLinkedArchives(ctx, milestonesDir, root);
     for (const archived of getArchivedPhaseDirs(ctx, wsOverride)) {
+      // A real `ws-*` folder can still hold a linked `phases/`.
+      if (!isReadableArchiveFolder(ctx, path.dirname(archived.fullPath), root)) continue;
       const rel = toPosixPath(path.relative(cwd, archived.fullPath));
       if (seen.has(rel)) continue;
       seen.add(rel);
@@ -1316,22 +1337,62 @@ function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
   };
   collect('', null);
   // The folder the workstream archives below are read from (GSD_PROJECT aware).
-  const workstreamsDir = path.join(planningDir(ctx, null), 'workstreams');
+  const workstreamsDir = path.join(root, 'workstreams');
+  if (!isReadableArchiveFolder(ctx, workstreamsDir, root)) return out;
   try {
     const wsEntries = fs.readdirSync(workstreamsDir, { withFileTypes: true })
-      .filter((e) => e.isDirectory())
+      .filter((e) => e.isDirectory() || e.isSymbolicLink())
       .map((e) => e.name)
       // planningDir throws on a name such as `a..b`, which no command can select; it must not end the walk for the rest.
       .filter(isPlanningSegment)
       .sort()
       .reverse();
     for (const ws of wsEntries) {
-      collect(`${ws}/`, ws);
+      if (isReadableArchiveFolder(ctx, path.join(workstreamsDir, ws), root)) collect(`${ws}/`, ws);
     }
   } catch {
-    /* no workstreams dir — the root pass above already ran */
+    /* unreadable workstreams dir — the root pass above already ran */
   }
   return out;
+}
+
+// One command shares one context, so each folder is named once per command.
+const reportedFolders = new WeakMap<ProjectContext, Set<string>>();
+
+/**
+ * True for a folder whose real path is inside `root`. A missing one is false and
+ * silent; one that leaves `root` is false and named on stderr.
+ */
+function isReadableArchiveFolder(ctx: ProjectContext, folder: string, root: string): boolean {
+  try {
+    if (!fs.statSync(folder).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+  if (tryWithinRoot(folder, root, PathAcceptance.AbsoluteInsideRoot) !== null) return true;
+  const reported = reportedFolders.get(ctx) ?? new Set<string>();
+  reportedFolders.set(ctx, reported);
+  if (!reported.has(folder)) {
+    reported.add(folder);
+    process.stderr.write(
+      `[gsd-tools] WARNING: not reading ${ioMod.formatDiagnosticToken(folder)}: it links outside the planning folder\n`,
+    );
+  }
+  return false;
+}
+
+/** `listArchiveVersionDirs` does not list a linked archive; one that leaves `root` is still named. */
+function reportLinkedArchives(ctx: ProjectContext, milestonesDir: string, root: string): void {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(milestonesDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isSymbolicLink() || !(FLAT_ARCHIVE_DIR_RE.test(entry.name) || /^ws-/.test(entry.name))) continue;
+    isReadableArchiveFolder(ctx, path.join(milestonesDir, entry.name), root);
+  }
 }
 
 export = {
@@ -1344,6 +1405,7 @@ export = {
   matchPhaseDirsForLookup,
   lookupPhaseInDir,
   lookupPhaseInMilestone,
+  labelPhaseTargets,
   selectPhaseTarget,
   resolvePhase,
   resolvePhaseDirectory,

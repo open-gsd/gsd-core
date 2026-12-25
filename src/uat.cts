@@ -337,7 +337,7 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
     // itself the single source of truth — no duplicate pending-todo entry
     // required.
     const deferredFile = 'deferred-items.md';
-    if (files.includes(deferredFile)) {
+    if (files.includes(deferredFile) && isReportContained(phaseDir, path.join(phaseDir, deferredFile))) {
       filesScanned++;
       const content = readNormalizedDocument(path.join(phaseDir, deferredFile));
       const items = parseDeferredItems(content);

@@ -33,15 +33,15 @@ import commandsModule = require('./commands.cjs');
 const { extractFrontmatter, frontmatterBlock, spliceFrontmatter, isFrontmatterWriteRefusal } = frontmatter;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseIdMod = require('./phase-id.cjs');
-const { PHASE_NUMBER_TOKEN_SOURCE, scopeToPhase } = phaseIdMod;
+const { scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { getAllArchivedPhaseDirs, selectPhaseTarget } = phaseLocator;
-import { requireSafePath, sanitizeForDisplay, sanitizeLabel, PathAcceptance } from './security.cjs';
+const { getAllArchivedPhaseDirs, labelPhaseTargets, selectPhaseTarget } = phaseLocator;
+import { requireSafePath, sanitizeForDisplay, sanitizeLabel, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { output, error: ioError } = io;
+const { output, error: ioError, formatDiagnosticToken } = io;
 import { parseNamedArgsOrExit, phaseFlagArg } from './command-arg-projection.cjs';
 import type { ScalarNamedArgs } from './command-arg-projection.cjs';
 import { specFor } from './cli-surface.cjs';
@@ -993,8 +993,51 @@ interface AuditPhaseTarget {
   dir: string;
   fullPath: string;
   milestone?: string;
+  /** What the audit prints as `phase` and `--phase` takes back (`labelPhaseTargets`). */
+  phase: string;
   /** The folder this target's files must stay in (#7419). */
   containedIn: string;
+}
+
+type PhaseCategory = 'uat_gaps' | 'verification_gaps' | 'context_questions' | 'deferred_items';
+
+/** The names each phase-scoped category reads out of a phase folder `dir`. */
+const PHASE_ARTIFACT_NAMES: Record<PhaseCategory, (names: string[], dir: string) => string[]> = {
+  // Scoped to THIS phase's own token (#3511) so a stray, cross-phase, or
+  // ad-hoc report cannot surface as this phase's gap.
+  uat_gaps: (names, dir) => scopeToPhase(names.filter(f => f.includes('-UAT') && f.endsWith('.md')), dir),
+  verification_gaps: (names, dir) => scopeToPhase(names.filter(f => f.includes('-VERIFICATION') && f.endsWith('.md')), dir),
+  context_questions: (names) => names.filter(f => f.includes('-CONTEXT') && f.endsWith('.md')),
+  deferred_items: (names) => names.filter(f => f === DEFERRED_ITEMS_FILENAME),
+};
+
+/**
+ * The files `category` reads from `target`, shared by the scanners and by
+ * `audit-open acknowledge`, so the writer takes no file the audit does not list
+ * (#7419). A file must resolve inside `containedIn`; an archived one also inside
+ * its own phase folder. The others are named in `linkedOutside`.
+ */
+function listPhaseArtifacts(
+  category: PhaseCategory,
+  target: AuditPhaseTarget,
+): { files: Array<{ name: string; safePath: string }>; linkedOutside: string[] } {
+  const files: Array<{ name: string; safePath: string }> = [];
+  const linkedOutside: string[] = [];
+  let names: string[];
+  try {
+    names = fs.readdirSync(target.fullPath);
+  } catch {
+    return { files, linkedOutside };
+  }
+  for (const name of PHASE_ARTIFACT_NAMES[category](names, target.dir)) {
+    const filePath = path.join(target.fullPath, name);
+    const safePath = tryWithinRoot(filePath, target.containedIn, PathAcceptance.AbsoluteInsideRoot);
+    const leavesPhase = target.milestone !== undefined
+      && tryWithinRoot(filePath, target.fullPath, PathAcceptance.AbsoluteInsideRoot) === null;
+    if (safePath === null || leavesPhase) linkedOutside.push(name);
+    else files.push({ name, safePath });
+  }
+  return { files, linkedOutside };
 }
 
 /**
@@ -1054,7 +1097,7 @@ interface AuditPhaseTarget {
  */
 function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets: AuditPhaseTarget[]; activeUnreadable: boolean } {
   requireProjectContext(ctx, 'listAuditPhaseTargets');
-  const targets: AuditPhaseTarget[] = [];
+  const targets: Array<Omit<AuditPhaseTarget, 'phase'>> = [];
   let activeUnreadable = false;
 
   const phasesDir = path.join(planDir, 'phases');
@@ -1087,10 +1130,10 @@ function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets:
     // targets were already collected. No sentinel — see docstring above.
   }
 
-  return { targets, activeUnreadable };
+  return { targets: labelPhaseTargets(targets), activeUnreadable };
 }
 
-// ─── scanUatGaps ──────────────────────────────────────────────────────────────
+// ─── scanUatGaps──────────────────────────────────────────────────────────────
 
 /**
  * Scan .planning/phases (active) and .planning/milestones/vX.Y-phases (archived)
@@ -1105,32 +1148,7 @@ function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapIt
   }
 
   for (const target of targets) {
-    const phaseMatch = target.dir.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i'));
-    const phaseNum = phaseMatch ? phaseMatch[1] : target.dir;
-
-    let files: string[];
-    try {
-      files = fs.readdirSync(target.fullPath);
-    } catch {
-      continue;
-    }
-
-    // Scoped to THIS phase's own token (#3511) so a stray, cross-phase, or
-    // ad-hoc UAT file cannot surface as this phase's gap — same fix as
-    // scanVerificationGaps below.
-    for (const file of scopeToPhase(
-      files.filter(f => f.includes('-UAT') && f.endsWith('.md')),
-      target.dir,
-    )) {
-      const filePath = path.join(target.fullPath, file);
-
-      let safeFilePath: string;
-      try {
-        safeFilePath = requireSafePath(filePath, target.containedIn, 'UAT file', PathAcceptance.AbsoluteInsideRoot);
-      } catch {
-        continue;
-      }
-
+    for (const { name: file, safePath: safeFilePath } of listPhaseArtifacts('uat_gaps', target).files) {
       // #3078-CR MEDIUM 2 (security review follow-up): normalize a lone-CR
       // document at this read boundary, same seam as `src/uat.cts`'s
       // `readNormalizedDocument` — `platformReadSync` performs no line-ending
@@ -1161,7 +1179,7 @@ function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapIt
       }
 
       const item: UatGapItem = {
-        phase: sanitizeLabel(phaseNum),
+        phase: sanitizeLabel(target.phase),
         file: sanitizeLabel(file),
         status: sanitizeForDisplay(status),
         open_scenario_count: pendingMatches,
@@ -1189,31 +1207,7 @@ function scanVerificationGaps(planDir: string, ctx: ProjectContext): ScanOutcome
   }
 
   for (const target of targets) {
-    const phaseMatch = target.dir.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i'));
-    const phaseNum = phaseMatch ? phaseMatch[1] : target.dir;
-
-    let files: string[];
-    try {
-      files = fs.readdirSync(target.fullPath);
-    } catch {
-      continue;
-    }
-
-    // Scoped to THIS phase's own token (#3511) so a stray, cross-phase, or
-    // ad-hoc VERIFICATION file cannot surface as this phase's gap.
-    for (const file of scopeToPhase(
-      files.filter(f => f.includes('-VERIFICATION') && f.endsWith('.md')),
-      target.dir,
-    )) {
-      const filePath = path.join(target.fullPath, file);
-
-      let safeFilePath: string;
-      try {
-        safeFilePath = requireSafePath(filePath, target.containedIn, 'VERIFICATION file', PathAcceptance.AbsoluteInsideRoot);
-      } catch {
-        continue;
-      }
-
+    for (const { name: file, safePath: safeFilePath } of listPhaseArtifacts('verification_gaps', target).files) {
       // #3078-CR MEDIUM 2 (security review follow-up): normalize a lone-CR
       // document at this read boundary, same seam as `src/uat.cts`'s
       // `readNormalizedDocument` — `platformReadSync` performs no line-ending
@@ -1238,7 +1232,7 @@ function scanVerificationGaps(planDir: string, ctx: ProjectContext): ScanOutcome
       }
 
       const item: VerificationGapItem = {
-        phase: sanitizeLabel(phaseNum),
+        phase: sanitizeLabel(target.phase),
         file: sanitizeLabel(file),
         status: sanitizeForDisplay(status),
       };
@@ -1265,26 +1259,7 @@ function scanContextQuestions(planDir: string, ctx: ProjectContext): ScanOutcome
   }
 
   for (const target of targets) {
-    const phaseMatch = target.dir.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i'));
-    const phaseNum = phaseMatch ? phaseMatch[1] : target.dir;
-
-    let files: string[];
-    try {
-      files = fs.readdirSync(target.fullPath);
-    } catch {
-      continue;
-    }
-
-    for (const file of files.filter(f => f.includes('-CONTEXT') && f.endsWith('.md'))) {
-      const filePath = path.join(target.fullPath, file);
-
-      let safeFilePath: string;
-      try {
-        safeFilePath = requireSafePath(filePath, target.containedIn, 'CONTEXT file', PathAcceptance.AbsoluteInsideRoot);
-      } catch {
-        continue;
-      }
-
+    for (const { name: file, safePath: safeFilePath } of listPhaseArtifacts('context_questions', target).files) {
       // #3078-CR MEDIUM 2 (security review follow-up): normalize a lone-CR
       // document at this read boundary, same seam as `src/uat.cts`'s
       // `readNormalizedDocument` — `platformReadSync` performs no line-ending
@@ -1312,7 +1287,7 @@ function scanContextQuestions(planDir: string, ctx: ProjectContext): ScanOutcome
       }
 
       const item: ContextQuestionItem = {
-        phase: sanitizeLabel(phaseNum),
+        phase: sanitizeLabel(target.phase),
         file: sanitizeLabel(file),
         question_count: questions.length,
         questions: questions.slice(0, 3).map(truncateQuestionForDisplay),
@@ -1368,18 +1343,9 @@ function scanDeferredItems(planDir: string, ctx: ProjectContext): ScanOutcome<De
   }
 
   for (const target of targets) {
-    const phaseMatch = target.dir.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i'));
-    const phaseNum = phaseMatch ? phaseMatch[1] : target.dir;
-
-    const filePath = path.join(target.fullPath, DEFERRED_ITEMS_FILENAME);
-    if (!fs.existsSync(filePath)) continue;
-
-    let safeFilePath: string;
-    try {
-      safeFilePath = requireSafePath(filePath, target.containedIn, 'deferred items file', PathAcceptance.AbsoluteInsideRoot);
-    } catch {
-      continue;
-    }
+    const [listed] = listPhaseArtifacts('deferred_items', target).files;
+    if (!listed) continue;
+    const safeFilePath = listed.safePath;
 
     // #3078-CR MEDIUM 2: normalize at this read boundary too —
     // `parseDeferredItemsWithStatus` performs no normalization of its own
@@ -1399,7 +1365,7 @@ function scanDeferredItems(planDir: string, ctx: ProjectContext): ScanOutcome<De
       }
 
       const resultItem: DeferredItem = {
-        phase: sanitizeLabel(phaseNum),
+        phase: sanitizeLabel(target.phase),
         file: sanitizeLabel(DEFERRED_ITEMS_FILENAME),
         text: sanitizeForDisplay(item.name),
       };
@@ -1695,9 +1661,10 @@ function formatAuditReport(auditResult: AuditResult): string {
  * `archivedMilestone` absent → matches the ACTIVE `.planning/phases/<dir>`
  * (a target with no `milestone`). Present → matches the archived target
  * whose `milestone` equals it exactly — the same disambiguator the audit
- * output's `archived_milestone` field carries.
+ * output's `archived_milestone` field carries. More than one match means
+ * `phase` is a number several folders share (#7419).
  */
-function resolvePhaseTargetDir(planDir: string, ctx: ProjectContext, phase: string, archivedMilestone: string | null): AuditPhaseTarget | null {
+function resolvePhaseTargets(planDir: string, ctx: ProjectContext, phase: string, archivedMilestone: string | null): AuditPhaseTarget[] {
   const { targets } = listAuditPhaseTargets(planDir, ctx);
   return selectPhaseTarget(targets, phase, archivedMilestone);
 }
@@ -1724,10 +1691,10 @@ function resolvePhaseTargetDir(planDir: string, ctx: ProjectContext, phase: stri
  * there, the marker IS the entry's own `status:` field, because a
  * deferred-items.md entry carries no OTHER meaning for that field.
  *
- * Every path this function writes is routed through `requireSafePath`, so an
- * artifact identifier that resolves outside its folder is refused before
- * any read or write is attempted. For the phase-scoped categories that folder
- * is the target's `containedIn`, and `--file` must be a bare file name.
+ * An artifact identifier that resolves outside its folder is refused before
+ * any read or write is attempted. The five flat categories route their path
+ * through `requireSafePath`; the four phase-scoped ones accept `--file` only
+ * when `listPhaseArtifacts` lists it for the category (#7419).
  */
 /**
  * #4802: splice the acknowledgement marker, surfacing `spliceFrontmatter`'s
@@ -1741,9 +1708,9 @@ function spliceAcknowledgement(content: string, fm: Parameters<typeof spliceFron
   } catch (err) {
     if (!isFrontmatterWriteRefusal(err)) throw err;
     if (err.code === 'FRONTMATTER_UNPARSEABLE') {
-      ioError(`refusing to acknowledge — the frontmatter of "${fileLabel}" is not parseable YAML (splicing would discard every other frontmatter field); fix the YAML syntax error first, then re-run`);
+      ioError(`refusing to acknowledge — the frontmatter of ${formatDiagnosticToken(fileLabel)} is not parseable YAML (splicing would discard every other frontmatter field); fix the YAML syntax error first, then re-run`);
     }
-    ioError(`refusing to acknowledge "${fileLabel}" — ${err.message}`);
+    ioError(`refusing to acknowledge ${formatDiagnosticToken(fileLabel)} — ${err.message}`);
     throw err; // unreachable — ioError throws
   }
 }
@@ -1792,19 +1759,26 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
   if (PHASE_SCOPED.has(category as string)) {
     if (!phase) ioError('--phase is required for this --category');
     if (!file) ioError('--file is required for this --category');
-    // The audit prints bare file names; a path could leave the phase directory
-    // while staying inside the planning root (#7419).
-    if (/[/\\]/.test(file as string) || file === '.' || file === '..') {
-      ioError(`--file must be a bare file name as the audit prints it, not a path: "${file as string}"`);
-    }
-    const target = resolvePhaseTargetDir(planDir, ctx, phase as string, archivedMilestone as string | null);
+    const [target, ...rivals] = resolvePhaseTargets(planDir, ctx, phase as string, archivedMilestone as string | null);
     if (!target) {
-      ioError(`no phase directory found for phase "${phase as string}"${archivedMilestone ? ` (archived-milestone "${archivedMilestone}")` : ''}`);
+      const where = archivedMilestone ? ` (archived-milestone ${formatDiagnosticToken(archivedMilestone as string)})` : '';
+      ioError(`no phase directory found for phase ${formatDiagnosticToken(phase as string)}${where}`);
       return; // unreachable — ioError throws — satisfies TS control-flow analysis
     }
-    const filePath = path.join(target.fullPath, file as string);
-    const safeFilePath = requireSafePath(filePath, target.containedIn, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
-    if (!fs.existsSync(safeFilePath)) ioError(`file not found: ${file as string}`);
+    if (rivals.length > 0) {
+      const folders = [target, ...rivals].map((t) => formatDiagnosticToken(t.dir)).join(', ');
+      ioError(`phase ${formatDiagnosticToken(phase as string)} matches ${folders}: pass the folder name as the audit prints it`);
+    }
+    // `--file` is a name the category lists, never a path (#7419).
+    const { files, linkedOutside } = listPhaseArtifacts(category as PhaseCategory, target);
+    if (linkedOutside.includes(file as string)) {
+      ioError(`refusing to acknowledge ${formatDiagnosticToken(file as string)}: it links outside the folder it must stay in`);
+    }
+    const safeFilePath = files.find((entry) => entry.name === file)?.safePath;
+    if (safeFilePath === undefined || !fs.existsSync(safeFilePath)) {
+      ioError(`file not found: ${formatDiagnosticToken(file as string)}`);
+      return; // unreachable — ioError throws
+    }
 
     if (category === 'deferred_items') {
       if (!text) ioError('--text is required for --category deferred_items');
@@ -1812,8 +1786,8 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       const uat: UatDeferredModule = require('./uat.cjs');
       const content = fs.readFileSync(safeFilePath, 'utf-8');
       const result = uat.acknowledgeDeferredItem(content, text as string);
-      if (result.status === 'not_found') ioError(`no deferred item matched --text "${text as string}"`);
-      if (result.status === 'ambiguous') ioError(`--text "${text as string}" matches more than one deferred item — text must be unique`);
+      if (result.status === 'not_found') ioError(`no deferred item matched --text ${formatDiagnosticToken(text as string)}`);
+      if (result.status === 'ambiguous') ioError(`--text ${formatDiagnosticToken(text as string)} matches more than one deferred item — text must be unique`);
       if (result.status === 'already_resolved') ioError(`deferred item is already "status: resolved" — acknowledging a resolved item is a no-op`);
       if (result.status === 'unsupported_heading_shape') {
         // #3781: heading-shaped entries are supported; the remaining refusal
@@ -1822,7 +1796,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
         ioError('this deferred item\'s span embeds a GFM table row, so the CLI writer cannot anchor a safe write to it — edit the file directly');
       }
       if (result.status === 'match_verification_failed') {
-        ioError(`internal error: matched span for --text "${text as string}" did not re-verify before write — refused rather than risk writing the wrong entry`);
+        ioError(`internal error: matched span for --text ${formatDiagnosticToken(text as string)} did not re-verify before write — refused rather than risk writing the wrong entry`);
       }
       platformWriteSync(safeFilePath, result.content);
       output({ acknowledged: true, category, phase, file, text }, raw, 'true');
