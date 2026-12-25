@@ -502,6 +502,7 @@
   "gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md",
   "gsd-core/workflows/execute-phase/steps/executor-progress-policy.md",
   "gsd-core/workflows/execute-phase/steps/gap-closure-artifacts.md",
+  "gsd-core/workflows/execute-phase/steps/inline-run-end.md",
   "gsd-core/workflows/execute-phase/steps/partial-wave.md",
   "gsd-core/workflows/execute-phase/steps/per-plan-executor-routing.md",
   "gsd-core/workflows/execute-phase/steps/per-plan-worktree-gate.md",

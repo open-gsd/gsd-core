@@ -47,7 +47,11 @@ checkpoints between tasks. The user can review, modify, or redirect work at any 
 
    e. **After plan complete:** Show results, commit, create SUMMARY.md, then present next plan.
 
-3. After all plans: proceed to verification (same as normal mode).
+3. After the last plan, read `execute-phase/steps/inline-run-end.md`: it names the plans left incomplete,
+   or goes on to verification (same as normal mode) when none is.
+
+**If the user picks "Stop", or stops in the middle of a plan:** read `execute-phase/steps/inline-run-end.md`
+at once.
 
 (The spine's own condensed text already states the handle_branching hand-off; not repeated here.)
 
