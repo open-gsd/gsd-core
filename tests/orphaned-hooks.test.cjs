@@ -698,12 +698,81 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     };
 
     for (const runner of ['node', 'node.exe', '/usr/local/bin/node', '"/usr/bin/node"', "'/usr/bin/node'",
-      '"C:/Program Files/nodejs/node.exe"', '"C:\\Program Files\\nodejs\\node.exe"']) {
+      '"C:/Program Files/nodejs/node.exe"', '"C:\\Program Files\\nodejs\\node.exe"', 'nodejs', '/usr/bin/nodejs',
+      'node20', 'node-20', '/usr/local/bin/node-20.11.1', 'bun', '"/home/u/.bun/bin/bun"', 'bun.exe']) {
       assert.match(rewrite(`${runner} ${script}`), /^"\$\(for n in /, runner);
     }
-    for (const word of ['cat', '"sha256sum"', '/usr/bin/nodemon', '"/opt/node/bin/cat"', 'bun']) {
+    for (const word of ['cat', '"sha256sum"', '/usr/bin/nodemon', '"/opt/node/bin/cat"', 'bunx']) {
       assert.strictEqual(rewrite(`${word} ${script}`), `${word} ${script}`);
     }
+  });
+
+  test('the Windows .sh reconcile takes over a bash call only', () => {
+    const expected = '"$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-validate-commit.sh';
+    const script = '"C:/Users/u/.claude/hooks/gsd-validate-commit.sh"';
+    const reconcile = (text) => {
+      const settings = { hooks: { PreToolUse: [{ hooks: [command(text)] }] } };
+      hooksSurface.reconcileManagedShellHookCommands(settings, { 'gsd-validate-commit.sh': expected },
+        { platform: 'win32', runtime: 'claude' });
+      return settings.hooks.PreToolUse[0].hooks[0].command;
+    };
+
+    for (const text of [script, `bash ${script}`, `bash.exe ${script}`, `sh ${script}`, `'/usr/bin/bash' ${script}`,
+      `"C:/Program Files/Git/bin/bash.exe" ${script}`, `& "C:\\Program Files\\Git\\bin\\bash.exe" ${script}`]) {
+      assert.strictEqual(reconcile(text), expected, text);
+    }
+    for (const word of ['cat', 'sha256sum', 'node', '"/opt/bash/bin/cat"']) {
+      assert.strictEqual(reconcile(`${word} ${script}`), `${word} ${script}`);
+    }
+  });
+
+  /** The secret read guard as this install registers it: its group, the groups that hold it, another call of it. */
+  function secretGuard(root) {
+    const groups = () => groupsOf(readJson(localPath(root)), 'PreToolUse')
+      .filter((g) => g.hooks.some((h) => h.command.includes('gsd-secret-read-guard.js')));
+    const [installed] = groups();
+    return { groups, installed, full: installed.matcher, text: installed.hooks[0].command };
+  }
+
+  const elsewhere = (text) => text.replace(/\$(?:env:)?CLAUDE_PROJECT_DIR/, '/old/project');
+
+  for (const [variant, broken] of [
+    ['with an `if`', (text) => ({ ...command(text), if: 'Bash(git *)' })],
+    ['with a dead path', (text) => command(elsewhere(text))],
+  ]) {
+    for (const [name, have] of [
+      ['the working guard is the user group and the full matcher holds one', (full, text) => [
+        { matcher: 'Bash|mcp__x', hooks: [command(text)] }, { matcher: full, hooks: [broken(text)] }]],
+      ['one is in a user group and the working guard in another', (full, text) => [
+        { matcher: 'mcp__y', hooks: [broken(text)] }, { matcher: 'Bash|mcp__x', hooks: [command(text)] }]],
+    ]) {
+      test(`a matcher repair adds one working guard: ${name} ${variant}`, (t) => {
+        const root = installedTree(t);
+        const { groups, installed, full, text } = secretGuard(root);
+        assert.notStrictEqual(elsewhere(text), text);
+        const own = have(full, text);
+        writeJson(localPath(root), { hooks: { PreToolUse: own } });
+
+        for (const round of [1, 2, 3]) {
+          reinstall(root);
+          assert.deepStrictEqual(groups(), [...own, installed], `install ${round}`);
+        }
+      });
+    }
+  }
+
+  test('a matcher repair counts a working guard that another runner spelling calls', (t) => {
+    const root = installedTree(t);
+    const { groups, full, text } = secretGuard(root);
+    // The baked node path is the part that differs between releases and machines (chain or PowerShell runner).
+    const older = text.replace(/(for n in "|@\(')[^"']*/, '$1/old/release/bin/node');
+    assert.notStrictEqual(older, text);
+    const own = [{ matcher: full, hooks: [command(older)] }];
+    writeJson(localPath(root), { hooks: { PreToolUse: own } });
+
+    reinstall(root);
+
+    assert.deepStrictEqual(groups(), own);
   });
 
   for (const { name, have, want } of [
