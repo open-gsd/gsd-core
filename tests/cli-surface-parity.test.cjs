@@ -953,20 +953,24 @@ const CODE_CALLS = [
   ['state', 'session-resume', '--handoff', 'h.md', '--session', 's', '--role-id', 'r1', '--action', 'resume'],
 ];
 // Prose that names the verb without its two required flags; the handler refused a flagless call before too.
-const NAMED_NOT_CALLED = ['validate context'];
+// `intel bogus-sub` is the unknown-subcommand example of docs/json-errors.md.
+const NAMED_NOT_CALLED = ['validate context', 'intel bogus-sub'];
+
+/** The registry key of a call: `capability trust list` has three words, most verbs two or one. */
+function registryKey(argv) {
+  return [3, 2, 1].map((n) => argv.slice(0, n).join('.')).find((key) => Object.hasOwn(CLI_SURFACE, key));
+}
 
 function refusal(argv) {
-  const dotted = `${argv[0]}.${argv[1]}`;
-  const verb = Object.hasOwn(CLI_SURFACE, dotted) ? dotted : argv[0];
-  if (!Object.hasOwn(CLI_SURFACE, verb)) return 'no declared verb';
+  const verb = registryKey(argv);
+  if (verb === undefined) return 'no declared verb';
   const result = parseNamedArgs(argv, CLI_SURFACE[verb]);
   return result.ok ? null : result.reason;
 }
 
 /** The flags of `argv` that its verb does not declare. A verb whose words are free (`rest`) takes any. */
 function unknownFlags(argv) {
-  const dotted = `${argv[0]}.${argv[1]}`;
-  const spec = CLI_SURFACE[Object.hasOwn(CLI_SURFACE, dotted) ? dotted : argv[0]];
+  const spec = CLI_SURFACE[registryKey(argv)];
   if (spec.positionals === 'rest') return [];
   const declared = ['valueFlags', 'booleanFlags', 'optionalValueFlags', 'listFlags', 'multiwordFlags', 'ignoredFlags']
     .flatMap((kind) => spec[kind] ?? []);
@@ -1094,4 +1098,258 @@ describe('#6088 the shipped-call scan', () => {
       assert.deepEqual(scanOf(lines), { variants, unresolved });
     });
   }
+});
+
+// ─── #6090: the last undeclared commands ───────────────────────────────────
+
+// One call of every verb #6090 declares: the call, and whether a word too many is refused (a verb
+// whose words are free text takes any number).
+const FREE = true;
+const LAST_VERBS = {
+  'agent.classify-failure': null, // every token is the text
+  'run-with-timeout': null, // every token belongs to the command it runs
+  'capability.disable': [['capability', 'disable', 'zz-cap']],
+  'capability.enable': [['capability', 'enable', 'zz-cap']],
+  'capability.install': [['capability', 'install', './zz-no-such-capability']],
+  'capability.list': [['capability', 'list']],
+  'capability.outdated': [['capability', 'outdated']],
+  'capability.remove': [['capability', 'remove', 'zz-cap']],
+  'capability.set': [['capability', 'set', 'ui', '--gate', 'workflow.ui_safety_gate=false']],
+  'capability.state': [['capability', 'state']],
+  'capability.trust.list': [['capability', 'trust', 'list']],
+  'capability.trust.revoke': [['capability', 'trust', 'revoke', 'zz-cap']],
+  'capability.update': [['capability', 'update', 'zz-cap']],
+  'docs-init': [['docs-init']],
+  'estimate-calibrate': [['estimate-calibrate']],
+  'estimate-calibration': [['estimate-calibration']],
+  'estimate-check': [['estimate-check', '--tokens', '5']],
+  'eval.score': [['eval', 'score', '--covered', '1', '--total', '2', '--infra', 'ok,ok,ok,ok,ok']],
+  'extract-messages': [['extract-messages', 'zz-project']],
+  'from-gsd2': [['from-gsd2', '--dry-run']],
+  'gap-analysis': [['gap-analysis', '--phase-dir', '.planning/phases/03-gamma']],
+  'generate-claude-md': [['generate-claude-md']],
+  'generate-claude-profile': [['generate-claude-profile', '--analysis', 'analysis.json']],
+  'generate-dev-preferences': [['generate-dev-preferences', '--analysis', 'analysis.json']],
+  'generate-slug': [['generate-slug', 'one']],
+  'git.base-branch': [['git', 'base-branch']],
+  'intel.api-surface': [['intel', 'api-surface']],
+  'intel.diff': [['intel', 'diff']],
+  'intel.extract-exports': [['intel', 'extract-exports', 'a.js']],
+  'intel.patch-meta': [['intel', 'patch-meta', 'a.json']],
+  'intel.query': [['intel', 'query', 'term']],
+  'intel.snapshot': [['intel', 'snapshot']],
+  'intel.status': [['intel', 'status']],
+  'intel.update': [['intel', 'update']],
+  'intel.validate': [['intel', 'validate']],
+  'planning.inspect': [['planning', 'inspect']],
+  'profile-questionnaire': [['profile-questionnaire']],
+  'profile-sample': [['profile-sample']],
+  'requirements.mark-complete': [['requirements', 'mark-complete', 'REQ-01'], FREE],
+  'requirements.ready-ids': [['requirements', 'ready-ids', PLAN_FILE, 'REQ-01'], FREE],
+  'requirements.revert-phase': [['requirements', 'revert-phase', 'REQ-01'], FREE],
+  'scan-sessions': [['scan-sessions']],
+  'skill-manifest': [['skill-manifest', '--write']],
+  'smart-entry': [['smart-entry']],
+  'task.is-behavior-adding': [['task', 'is-behavior-adding', PLAN_FILE]],
+  'task.resolve-content': [['task', 'resolve-content', '--plan', PLAN_FILE, '--task-id', 't1']],
+  'windows.append': [['windows', 'append', '--kind', 'stub', '--phase', '3', '--description', 'd']],
+  'windows.fixed': [['windows', 'fixed', '1']],
+  'windows.status': [['windows', 'status']],
+  'windows.waive': [['windows', 'waive', '1', 'reason']],
+  'worktree.base-check': [['worktree', 'base-check']],
+  'worktree.cleanup-wave': [['worktree', 'cleanup-wave', '--manifest', 'wave.json']],
+  'worktree.create': [['worktree', 'create', '--manifest', 'wave.json', '--agent-id', 'a1', '--path', 'wt/a1',
+    '--branch', 'zz-a1', '--base', 'HEAD', '--root', 'wt']],
+  'worktree.reap-orphans': [['worktree', 'reap-orphans']],
+  'worktree.record-agent': [['worktree', 'record-agent', '--manifest', 'wave.json', '--agent-id', 'a1', '--path', 'wt/a1',
+    '--branch', 'zz-a1', '--base', 'HEAD']],
+  'worktree.set-baseref': [['worktree', 'set-baseref']],
+  'worktree.worker-complete': [['worktree', 'worker-complete', '--path', 'wt/a1', '--exit-code', '0']],
+  'worktree.worker-record': [['worktree', 'worker-record', '--path', 'wt/a1', '--pid', '1', '--plan', '01',
+    '--summary-path', 's.md']],
+  'worktree.worker-status': [['worktree', 'worker-status', '--path', 'wt/a1']],
+  'write-profile': [['write-profile', '--input', 'analysis.json']],
+};
+
+/** How a family refuses: a `windows` refusal has its own reason, a `worktree` one exits 2. */
+function refusalOf(argv) {
+  return {
+    reason: argv[0] === 'windows' ? 'windows_usage' : USAGE,
+    exitCode: argv[0] === 'worktree' ? 2 : 1,
+  };
+}
+
+/**
+ * A committed project with a home directory inside it, so that what a verb writes to either shows up
+ * in `tree()`. Calls through `run` see that home.
+ */
+function lastVerbProject() {
+  let root;
+  let saved;
+  before(() => {
+    root = fs.realpathSync(createTempProject());
+    writeJsonFixture(root);
+    fs.mkdirSync(path.join(root, 'home'));
+    fs.writeFileSync(path.join(root, 'analysis.json'), '{"dimensions":{}}');
+    fs.writeFileSync(path.join(root, 'wave.json'), '{"orchestrator_root":".","worktrees":[]}');
+    saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    process.env.HOME = process.env.USERPROFILE = path.join(root, 'home');
+  });
+  after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    cleanup(root);
+  });
+  const run = (argv) => runTools(['--json-errors', ...argv], root);
+  return {
+    run,
+    tree: () => maskedTree(root),
+    /** `argv` is refused in the family's way, the message holds `named`, and nothing is written. */
+    refused(argv, named, expected = refusalOf(argv)) {
+      const start = maskedTree(root);
+      const r = run(argv);
+      const body = lastJsonLine(r.stderr);
+      assert.deepEqual(
+        { exitCode: r.exitCode, reason: body?.reason },
+        expected,
+        `${argv.join(' ')}: ${r.stderr || r.stdout}`,
+      );
+      assert.ok(String(body.message).includes(named), `${argv.join(' ')}: ${body.message}`);
+      assert.deepEqual(maskedTree(root), start, `${argv.join(' ')} wrote`);
+    },
+  };
+}
+
+/** The sub-verbs real dispatch names in its "Available:" text, as dotted names. */
+function dispatchedSubVerbs(run) {
+  const heads = [...new Set(verbUniverse().map((v) => v.split('.')[0]))].map((h) => [h]);
+  return [...heads, ['capability', 'trust']].flatMap((head) => {
+    const found = /Available:([^"\\]*)/.exec(run([...head, 'zz-nope']).stderr);
+    if (!found) return [];
+    return found[1].split(',')
+      .map((name) => name.trim().split(/[\s.]/)[0])
+      .filter(Boolean)
+      .map((name) => [...head, name].join('.'));
+  });
+}
+
+/** The sub-verbs that neither have a key of their own nor belong to a verb declared as one word. */
+function uncovered(subVerbs, keys) {
+  const declared = new Set(keys);
+  return subVerbs.filter((sub) => !declared.has(sub) && !declared.has(sub.slice(0, sub.lastIndexOf('.'))));
+}
+
+describe('#6090 every dispatched sub-verb is declared', () => {
+  const project = lastVerbProject();
+  let dispatched;
+  before(() => {
+    dispatched = dispatchedSubVerbs(project.run);
+  });
+
+  test('the registry has a key for every sub-verb real dispatch names', () => {
+    assert.ok(dispatched.includes('capability.trust.revoke') && dispatched.includes('intel.query'), dispatched.join(' '));
+    assert.deepEqual(uncovered(dispatched, Object.keys(CLI_SURFACE)), []);
+  });
+
+  test('a sub-verb taken out of the registry is reported by name', () => {
+    const without = [...Object.keys(CLI_SURFACE), ...dispatched].filter((k) => k !== 'intel.query' && k !== 'intel');
+    assert.deepEqual(uncovered(dispatched, without), ['intel.query']);
+  });
+
+  test('every verb listed for #6090 is declared, and is in the verb universe', () => {
+    assert.deepEqual(Object.keys(LAST_VERBS).filter((v) => !Object.hasOwn(CLI_SURFACE, v)), []);
+    assert.ok(verbUniverse().includes('run-with-timeout'), 'run-with-timeout is not in verbUniverse()');
+  });
+
+  test('the list of undeclared verbs is gone, from the registry and from the manifest', () => {
+    assert.equal(require('../gsd-core/bin/lib/cli-surface.cjs').UNDECLARED_VERBS, undefined);
+    assert.equal(Object.hasOwn(buildManifest(), 'undeclared'), false);
+  });
+});
+
+describe('#6090 a flag or a word a verb does not take is refused before it does anything', () => {
+  const project = lastVerbProject();
+  for (const [verb, row] of Object.entries(LAST_VERBS)) {
+    if (row === null) continue;
+    const [argv, free] = row;
+    test(`${verb} with an undeclared flag`, () => project.refused([...argv, SENTINEL], SENTINEL));
+    if (!free) test(`${verb} with one word too many`, () => project.refused([...argv, 'zzword'], 'zzword'));
+  }
+
+  test('--task-content anywhere but first', () => {
+    project.refused(['task', 'is-behavior-adding', PLAN_FILE, '--task-content', '<task/>'], '--task-content');
+  });
+
+  for (const [argv, exitCode] of [[['estimate-calibrate'], 64], [['worktree', 'set-baseref'], 2]]) {
+    test(`--exit-contract=v2: ${argv.join(' ')} with an undeclared flag exits ${exitCode}`, () => {
+      project.refused(['--exit-contract=v2', ...argv, SENTINEL], SENTINEL, { exitCode, reason: USAGE });
+    });
+  }
+});
+
+describe('#6090 a value flag given without its value is refused', () => {
+  const project = lastVerbProject();
+  // [verb, flag, a flag that follows it]
+  for (const [verb, flag, next] of [
+    ['scan-sessions', 'path', '--verbose'],
+    ['extract-messages', 'limit', '--session'],
+    ['profile-sample', 'limit', '--path'],
+    ['write-profile', 'output', '--json'],
+    ['profile-questionnaire', 'answers', '--json'],
+    ['generate-dev-preferences', 'stack', '--json'],
+    ['generate-claude-profile', 'output', '--global'],
+    ['generate-claude-md', 'output', '--force'],
+    ['worktree.record-agent', 'files', '--deletions'],
+    ['worktree.create', 'deletions', '--files'],
+    ['worktree.worker-record', 'log-file', '--executor-runtime'],
+    ['windows.append', 'file', '--line'],
+  ]) {
+    const argv = [...LAST_VERBS[verb][0], `--${flag}`];
+    test(`${verb} --${flag} last`, () => project.refused(argv, `Missing value for --${flag}`));
+    test(`${verb} --${flag} ${next}`, () => project.refused([...argv, next], `Missing value for --${flag}`));
+  }
+});
+
+describe('#6090 worktree base-check answers a bad value as a usage refusal', () => {
+  const project = lastVerbProject();
+  for (const [args, message] of [
+    [['--mode', 'bogus'], '--mode must be harness-worktree or orchestrator-worktree, got "bogus"'],
+    [['--mode'], '--mode must be harness-worktree or orchestrator-worktree, got null'],
+    [['--observed-fork-base', 'abc'], '--observed-fork-base: '],
+  ]) {
+    test(`base-check ${args.join(' ')}: the message alone, exit 2`, () => {
+      project.refused(['worktree', 'base-check', ...args], `worktree base-check: ${message}`);
+      const r = project.run(['worktree', 'base-check', ...args]);
+      assert.equal(/\n\s+at |worktree-base-ref/.test(r.stderr), false, r.stderr);
+    });
+  }
+});
+
+describe('#6090 state patch reads field and value pairs through the seam', () => {
+  // Read inside each test: the export does not exist before #6090.
+  const pairs = (args, from) => require('../gsd-core/bin/lib/command-arg-projection.cjs').fieldPairs(args, from);
+  for (const [args, expected] of [
+    [['state', 'patch'], {}],
+    [['state', 'patch', '--Status'], {}],
+    [['state', 'patch', '--Status', 'done', '--Phase'], { Status: 'done' }],
+    [['state', 'patch', 'Status', 'done'], { Status: 'done' }],
+    [['state', 'patch', '--Status', '--json', '--Phase', '7'], { Status: '--json', Phase: '7' }],
+    [['state', 'patch', '--', 'v', '--Current Plan', ''], { 'Current Plan': '' }],
+  ]) {
+    test(args.slice(2).join(' ') || '(no tokens)', () => assert.deepEqual({ ...pairs(args, 2) }, expected));
+  }
+});
+
+describe('#6090 shipped calls of the last declared commands', () => {
+  const { calls } = shippedVerbCalls(path.join(__dirname, '..'));
+  // No shipped file or doc calls these.
+  const UNCALLED = ['estimate-calibration', 'extract-messages'];
+
+  test('the scan finds a call of each command', () => {
+    const heads = new Set(calls.filter((c) => !c.mention).map((c) => c.argv[0]));
+    const expected = [...new Set(Object.keys(LAST_VERBS).map((v) => v.split('.')[0]))];
+    assert.deepEqual(expected.filter((h) => !heads.has(h) && !UNCALLED.includes(h)), []);
+  });
 });

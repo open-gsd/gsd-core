@@ -45,10 +45,27 @@ describe('named-args-spec-from-registry rule', () => {
         { code: "/^--$/.test(tok); /^foo/.test(tok); tok.match(/^-x/);" },
         { code: "['a', 'b'].includes(tok); new Set(['a', '--']).has(tok);" },
         { code: "const F = 'raw'; args.includes(F);" },
-        { code: "let F = '--raw'; args.includes(F);" },
         { code: "const F = '--raw'; other.includes(F2);" },
+        // #6090: a literal of hyphens and `>` only is a marker, not a flag.
+        { code: "line.startsWith('---'); text.includes('-->'); if (line === '---') {}" },
+        { code: "switch (line) { case '---': break; } ['-->'].includes(line);" },
+        // Only the argv receivers make a variable argument a flag read.
+        { code: 'list.includes(name); names.indexOf(name);' },
       ],
       invalid: [
+        // #6090: argv searched for a name that is not written here.
+        {
+          code: 'function f(args, name) { return args.indexOf(name); }',
+          errors: [{ messageId: 'adhocFlag', data: { literal: 'name' } }],
+        },
+        {
+          code: 'function f(argv, name) { return argv.includes(name); }',
+          errors: [{ messageId: 'adhocFlag', data: { literal: 'name' } }],
+        },
+        {
+          code: "let F = '--raw'; rest.includes(F);",
+          errors: [{ messageId: 'adhocFlag', data: { literal: 'F' } }],
+        },
         {
           code: 'parseNamedArgsOrExit(args, { flags: {} }, error);',
           errors: [{ messageId: 'inlineSpec' }],
@@ -196,6 +213,24 @@ describe('eslint.config.mjs applies named-args-spec-from-registry to the routers
       const source = fs.readFileSync(filePath, 'utf8');
       const injected = await eslint.lintText(`${source}\ndeclare const argv6089: string[];\nargv6089.indexOf('--zz');\n`, { filePath });
       assert.strictEqual(hits(injected).length, 1, `${file}: ${JSON.stringify(hits(injected))}`);
+    });
+  }
+});
+
+// #6090: the last verbs are on the registry, so the rule covers every source file and every
+// hand-written router.
+describe('eslint.config.mjs applies named-args-spec-from-registry to all of src/ (#6090)', () => {
+  const root = path.join(__dirname, '..');
+  const eslint = new ESLint({ cwd: root });
+  for (const file of [
+    'gsd-core/bin/lib/capability-command-router.cjs',
+    'gsd-core/bin/lib/profile-pipeline-command-router.cjs',
+    'src/eval.cts',
+    'src/worktree-safety.cts',
+  ]) {
+    test(`${file}: the rule is an error`, async () => {
+      const config = await eslint.calculateConfigForFile(path.join(root, file));
+      assert.strictEqual(config?.rules?.['local/named-args-spec-from-registry']?.[0], 2, file);
     });
   }
 });
