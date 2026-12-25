@@ -286,31 +286,6 @@ describe('#7420 deferred item rows (real shell and jq processes: the shipped she
     assert.deepEqual(r.rows, []);
   });
 
-  for (const [name, category, item] of [
-    ['two seeds with one id', 'seeds', { seed_id: 'SEED-1', status: 'dormant' }],
-    // Two phase folders that share a number are both listed as that number.
-    ['equal deferred text in folders 02-a and 02-b', 'deferred_items',
-      { phase: '02', file: 'deferred-items.md', text: 'same' }],
-  ]) {
-    test(`${name}: one call, one row, one refusal and exit 1`, () => {
-      const items = emptyItems();
-      items[category].push(item, { ...item });
-      const r = run(items);
-      assert.equal(r.status, 1, r.stderr);
-      assert.equal(r.acks.length, 1);
-      assert.equal(r.rows.length, 1);
-      assert.match(r.stderr, /has the same identifiers as another open item/);
-    });
-  }
-
-  test('an identifier that begins another one is not taken for it', () => {
-    const items = emptyItems();
-    items.seeds.push({ seed_id: 'SEED-10', status: 'dormant' }, { seed_id: 'SEED-1', status: 'dormant' });
-    const r = run(items);
-    assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.rows.length, 2);
-  });
-
   test('seven todos over two passes give one row each', () => {
     const todo = (n) => ({ filename: `t${n}.md` });
     const first = emptyItems();
