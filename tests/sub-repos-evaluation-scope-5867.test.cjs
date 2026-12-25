@@ -316,6 +316,18 @@ describe('#5867 plan unit across planning.sub_repos', () => {
     assert.deepEqual(scope.commits.map((c) => c.sha), [sha]);
   });
 
+  test('[independence] a `.git` directory that is itself a bare repository still resolves (#7317)', () => {
+    const ws = makeWorkspace([], { subRepos: ['main'] });
+    const seed = initRepo(path.join(ws.root, 'seed'));
+    const sha = commit(seed, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
+    const git = (...args) => gitOrThrow(args, { cwd: ws.root, env: { ...process.env, ...IDENTITY } });
+    git('clone', '-q', '--bare', 'seed', '.git');
+    git('worktree', 'add', '-q', './main', 'main');
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.commits.map((c) => c.sha), [sha]);
+  });
+
   test('[negative] a dangling `.git` link at the root is unresolvable (#7317)', { skip: process.platform === 'win32' }, () => {
     const ws = makeWorkspace(['app']);
     commit(ws.repos.app, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
@@ -352,6 +364,17 @@ describe('#5867 plan unit across planning.sub_repos', () => {
     const scope = planScope(ws, { commitsOnly: true });
     assert.equal(scope.status, 'unresolvable');
     assert.equal(scope.reason, 'workspace-root-unreadable:broken-head');
+  });
+
+  test('[boundary] an unborn branch whose ref path is a directory contributes nothing (#7317)', () => {
+    const ws = makeWorkspace(['api', 'web']);
+    commit(ws.repos.api, 'a.js', 'feat(01-01): a', 1_700_000_000);
+    ws.repos.api.git('branch', '-m', 'feature/x');
+    ws.repos.api.git('symbolic-ref', 'HEAD', 'refs/heads/feature');
+    const sha = commit(ws.repos.web, 'w.js', 'feat(01-01): w', 1_700_000_100);
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.commits.map((c) => c.sha), [sha]);
   });
 
   test('[independence] a sub-repo on an unborn branch contributes nothing (#7317)', () => {
