@@ -6,7 +6,7 @@
 
 /**
  * #7420 — a `|` (or `\`) in an acknowledged item must not break its row in STATE.md. The block
- * prints the finished rows itself, escaped as `escapeCell` does.
+ * prints one finished row per accepted acknowledge call, escaped as `escapeCell` does.
  */
 
 const { describe, test, beforeEach, afterEach } = require('node:test');
@@ -16,7 +16,7 @@ const path = require('node:path');
 
 const { createTempDir, cleanup, readFileNormalized } = require('./helpers.cjs');
 const { runHook, requireExited } = require('./helpers/process-seam.cjs');
-const { skipUnless, skipIfNoShell } = require('./helpers/bash-probe.cjs');
+const { skipUnless, skipIfNoShell, findExecutable } = require('./helpers/bash-probe.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
@@ -34,49 +34,32 @@ const HEADER = [
   '| Category | Item | Status | Deferred At | Milestone |',
   '|----------|------|--------|-------------|-----------|',
 ];
+// In the order the block makes its acknowledge calls, which is the order of the rows.
 const CATEGORIES = [
-  'debug_sessions', 'quick_tasks', 'threads', 'seeds', 'todos',
+  'debug_sessions', 'threads', 'seeds', 'todos', 'quick_tasks',
   'uat_gaps', 'verification_gaps', 'context_questions', 'deferred_items',
 ];
 const VALUES = ['a|b', 'a\\b', 'a\\|b', 'ab\\'];
 
+// A call is refused when an argument equals FAKE_FAIL (`*`: every call) or it is call number
+// FAKE_FAIL_CALL. FAKE_FIRST breaks the audit.
 const FAKE_TOOLS = `'use strict';
 const fs = require('node:fs');
 const args = process.argv.slice(2);
-const refused = (a) => process.env.FAKE_FAIL === '*' || a.includes(process.env.FAKE_FAIL);
-const flag = (a, name) => (a.includes(name) ? a[a.indexOf(name) + 1] : undefined);
-const names = (a, category, item) => flag(a, '--category') === category && [
-  ['--slug', category === 'quick_tasks' ? undefined : item.slug],
-  ['--dir', category === 'quick_tasks' ? [item.date, item.slug].filter(Boolean).join('-') : undefined],
-  ['--seed-id', item.seed_id], ['--filename', item.filename], ['--phase', item.phase],
-  ['--file', item.file], ['--text', item.text], ['--archived-milestone', item.archived_milestone],
-].every(([name, value]) => flag(a, name) === value);
-/** The audit after the acknowledge calls: without every item a call was accepted for. */
-function stillOpen(text) {
-  const sentinel = text.startsWith('@file:');
-  const doc = JSON.parse(sentinel ? fs.readFileSync(text.slice(6), 'utf8') : text);
-  const accepted = fs.readFileSync(process.env.FAKE_LOG, 'utf8').split('\\n')
-    .filter(Boolean).map((l) => JSON.parse(l)).filter((a) => !refused(a));
-  for (const [category, items] of Object.entries(doc.items)) {
-    doc.items[category] = items.filter((item) => !accepted.some((a) => names(a, category, item)));
-  }
-  if (!sentinel) return JSON.stringify(doc);
-  fs.writeFileSync(process.env.FAKE_AUDIT + '.after', JSON.stringify(doc));
-  return '@file:' + process.env.FAKE_AUDIT + '.after';
-}
 if (args[0] === 'runtime-identity') {
   process.stdout.write('{"packageName":"@opengsd/gsd-core"}');
 } else if (args[1] === 'audit-open' && args[2] === '--json') {
-  const first = fs.statSync(process.env.FAKE_SEEN).size === 0;
-  fs.appendFileSync(process.env.FAKE_SEEN, 'x');
-  const text = fs.readFileSync(process.env.FAKE_AUDIT, 'utf8');
-  if (first) process.stdout.write(text);
-  else if (process.env.FAKE_AFTER === 'exit') process.exit(1);
-  else if (process.env.FAKE_AFTER === 'garbage') process.stdout.write('not json');
-  else process.stdout.write(stillOpen(text));
+  const audit = fs.readFileSync(process.env.FAKE_AUDIT, 'utf8');
+  if (process.env.FAKE_FIRST === 'exit') process.exit(1);
+  else if (process.env.FAKE_FIRST === 'garbage') process.stdout.write('not json');
+  else if (process.env.FAKE_FIRST === 'twice') process.stdout.write(audit + audit);
+  else if (process.env.FAKE_FIRST === 'missing-list') process.stdout.write('{"items":{"threads":[]}}');
+  else process.stdout.write(audit);
 } else if (args[1] === 'audit-open' && args[2] === 'acknowledge') {
   fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(args.slice(3)) + '\\n');
-  if (refused(args.slice(3))) process.exit(1);
+  const call = fs.readFileSync(process.env.FAKE_LOG, 'utf8').split('\\n').length - 1;
+  if (process.env.FAKE_FAIL === '*' || args.includes(process.env.FAKE_FAIL)
+    || String(call) === process.env.FAKE_FAIL_CALL) process.exit(1);
   // As the real writer does: no newline at the end.
   process.stdout.write('{"acknowledged":true}');
 } else {
@@ -144,7 +127,7 @@ function readTable(rows) {
 
 const SKIP = posixBashSkip() || skipUnless('jq');
 
-describe('#7420 deferred item rows', { skip: SKIP }, () => {
+describe('#7420 deferred item rows (real shell and jq processes: the shipped shell block is the subject)', { skip: SKIP }, () => {
   let dir;
   beforeEach(() => {
     dir = createTempDir('gsd-7420-');
@@ -153,7 +136,9 @@ describe('#7420 deferred item rows', { skip: SKIP }, () => {
   });
   afterEach(() => cleanup(dir));
 
-  function run(items, { shell = 'bash', fail = '', sentinel = false, after = '' } = {}) {
+  function run(items, {
+    shell = 'bash', fail = '', failCall = '', first = '', sentinel = false, pathValue,
+  } = {}) {
     const auditFile = path.join(dir, 'audit.json');
     const json = JSON.stringify({ items });
     if (sentinel) {
@@ -165,8 +150,6 @@ describe('#7420 deferred item rows', { skip: SKIP }, () => {
     }
     const log = path.join(dir, 'ack.log');
     fs.writeFileSync(log, '');
-    const seen = path.join(dir, 'audit.seen');
-    fs.writeFileSync(seen, '');
     // `date` is a shell function here, so the rows carry a fixed day.
     const script = [
       `date() { printf '%s\\n' ${DATE}; }`,
@@ -174,13 +157,14 @@ describe('#7420 deferred item rows', { skip: SKIP }, () => {
     ].join('\n');
     const env = isolatedEnv({
       home: dir,
+      ...(pathValue === undefined ? {} : { path: pathValue }),
       override: {
         RUNTIME_DIR: dir, FAKE_AUDIT: auditFile, FAKE_LOG: log, FAKE_FAIL: fail,
-        FAKE_SEEN: seen, FAKE_AFTER: after,
+        FAKE_FAIL_CALL: failCall, FAKE_FIRST: first,
       },
     });
     delete env.CLAUDE_ENV_FILE;
-    const argv = shell === 'zsh' ? ['-f', ['-c', script]] : ['-c', [script]];
+    const argv = shell.endsWith('zsh') ? ['-f', ['-c', script]] : ['-c', [script]];
     const r = requireExited(
       runHook(argv[0], argv[1], { interpreter: shell, cwd: dir, env }),
       `${shell} <complete-milestone acknowledge block>`,
@@ -224,6 +208,16 @@ describe('#7420 deferred item rows', { skip: SKIP }, () => {
       `| debug_sessions | my-slug | investigating | ${DATE} | ${MILESTONE} |`,
       `| todos | a.md | (presence-only) | ${DATE} | ${MILESTONE} |`,
     ]);
+  });
+
+  test('the rows come in the order of the calls', () => {
+    const items = emptyItems();
+    items.quick_tasks.push({ slug: 'q', date: '2026-01-01', status: 'missing' });
+    items.deferred_items.push({ phase: '3', file: 'deferred-items.md', text: 'd' });
+    items.threads.push({ slug: 't', status: 'open' });
+    const r = run(items);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readTable(r.rows).map((row) => row[0]), ['threads', 'quick_tasks', 'deferred_items']);
   });
 
   test('the @file: form of the audit prints the same rows', () => {
@@ -271,7 +265,7 @@ describe('#7420 deferred item rows', { skip: SKIP }, () => {
     assert.deepEqual(r.rows, []);
   });
 
-  test('a refused item gets no row, every acknowledged one does, and the block exits 1', () => {
+  test('a refused item gets no row, every accepted one does, and the block exits 1', () => {
     const items = emptyItems();
     items.threads.push({ slug: 'ok', status: 'open' }, { slug: 'bad', status: 'open' }, { slug: 'ok-2', status: 'open' });
     items.seeds.push({ seed_id: 'SEED-1', status: 'dormant' });
@@ -292,16 +286,65 @@ describe('#7420 deferred item rows', { skip: SKIP }, () => {
     assert.deepEqual(r.rows, []);
   });
 
-  for (const after of ['exit', 'garbage']) {
-    test(`a second audit that fails (${after}) stops the block with a message and no row`, () => {
+  test('two identical items, both accepted, give two rows', () => {
+    const items = emptyItems();
+    items.seeds.push({ seed_id: 'SEED-1', status: 'dormant' }, { seed_id: 'SEED-1', status: 'dormant' });
+    const r = run(items);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.rows.length, 2);
+  });
+
+  test('two identical items, one refused, give one row and exit 1', () => {
+    const items = emptyItems();
+    items.seeds.push({ seed_id: 'SEED-1', status: 'dormant' }, { seed_id: 'SEED-1', status: 'dormant' });
+    const r = run(items, { failCall: '2' });
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.rows.length, 1);
+  });
+
+  test('equal deferred text in two folders, the second refused, gives the first row and exit 1', () => {
+    const items = emptyItems();
+    items.deferred_items.push(
+      { phase: '02-a', file: 'deferred-items.md', text: 'same' },
+      { phase: '02-b', file: 'deferred-items.md', text: 'same' },
+    );
+    const r = run(items, { failCall: '2' });
+    assert.equal(r.status, 1, r.stderr);
+    assert.deepEqual(readTable(r.rows), [
+      ['deferred_items', '02-a/deferred-items.md: same', 'acknowledged', DATE, MILESTONE],
+    ]);
+  });
+
+  test('line breaks and control characters in a status stay inside one cell', () => {
+    const items = emptyItems();
+    items.threads.push({ slug: 't', status: 'open\r## Heading\u001b\u0085\u2028x' });
+    const r = run(items);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.rows, [`| threads | t | open ## Heading   x | ${DATE} | ${MILESTONE} |`]);
+  });
+
+  for (const first of ['exit', 'garbage', 'twice', 'missing-list']) {
+    test(`a broken audit (${first}) stops the block before any acknowledge call`, () => {
       const items = emptyItems();
       items.threads.push({ slug: 'ok', status: 'open' });
-      const r = run(items, { after });
+      const r = run(items, { first });
       assert.equal(r.status, 1, r.stderr);
+      assert.deepEqual(r.acks, []);
       assert.deepEqual(r.rows, []);
-      assert.match(r.stderr, /audit after the acknowledge calls/);
+      assert.match(r.stderr, /the audit failed or is not the expected JSON/);
     });
   }
+
+  test('without jq the block says so and calls nothing', () => {
+    const emptyBin = path.join(dir, 'empty-bin');
+    fs.mkdirSync(emptyBin);
+    const items = emptyItems();
+    items.threads.push({ slug: 'ok', status: 'open' });
+    const r = run(items, { shell: findExecutable('bash'), pathValue: emptyBin });
+    assert.equal(r.status, 1, r.stderr);
+    assert.deepEqual(r.acks, []);
+    assert.match(r.stderr, /jq is missing/);
+  });
 
   test('the jq cell escaping agrees with escapeCell', () => {
     const def = block().split('\n').map((l) => l.trim()).find((l) => l.startsWith('def cell:'));
@@ -314,10 +357,12 @@ describe('#7420 deferred item rows', { skip: SKIP }, () => {
       assert.equal(r.exitCode, 0, r.stderr);
       assert.deepEqual(JSON.parse(r.stdout), values.map(escapeCell));
     };
-    // U+0085 and U+FEFF are left out: jq's `\s` and String#trim disagree on these two, and parity is
-    // needed for ordinary whitespace only.
-    agree([...VALUES, '', ' a ', 'a\nb', 'a\r\n\r\nb', 'a\n\n\nb', 'a\rb', '\n|\n', '\\\\|', '\u00a0a\u3000']);
-    const piece = fc.constantFrom('a', 'b', '|', '\\', ' ', '\t', '\n', '\r', '\u00a0', '\u2028', '\u3000');
+    // U+FEFF is left out: String#trim strips it and jq's `\s` does not; parity is needed for
+    // ordinary whitespace only.
+    agree([...VALUES, '', ' a ', 'a\nb', 'a\r\n\r\nb', 'a\n\n\nb', 'a\rb', '\n|\n', '\\\\|', '\u00a0a\u3000', '\u0085a\u007f', 'a\u0000b']);
+    const piece = fc.constantFrom(
+      'a', 'b', '|', '\\', ' ', '\t', '\n', '\r', '\u0000', '\u001b', '\u0085', '\u00a0', '\u2028', '\u2029', '\u3000',
+    );
     const value = fc.array(piece, { maxLength: 12 }).map((parts) => parts.join(''));
     fc.assert(fc.property(fc.array(value, { minLength: 1, maxLength: 40 }), agree), { numRuns: 30 });
   });
