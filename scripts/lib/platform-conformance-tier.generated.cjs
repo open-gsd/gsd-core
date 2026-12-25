@@ -57,6 +57,7 @@ module.exports = {
   "tests/close-phase-todos-padded-resolves.test.cjs",
   "tests/code-review-cicd.test.cjs",
   "tests/code-review-fix-pipeline-regression.process.test.cjs",
+  "tests/code-review-fix-report-7304.process.test.cjs",
   "tests/code-review-flags.test.cjs",
   "tests/code-review-necessity.test.cjs",
   "tests/code-review-pass-history-6699.test.cjs",
