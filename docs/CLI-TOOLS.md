@@ -2579,6 +2579,97 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 
 ---
 
+## Capability, Profiling, Estimation, Ledger and Worker Verbs
+
+Run each as `node gsd-tools.cjs <verb>` or `node gsd-tools.cjs query <verb>`.
+
+### Capability lifecycle
+
+Installing, updating and consenting to capabilities. `<spec>` is a capability source; `--shared-file` may be repeated.
+
+| Verb | What it does |
+| --- | --- |
+| `capability install <spec> [--integrity <sri>] [--scope global\|project] [--yes] [--shared-file <rel>]…` | Install a capability. |
+| `capability update <id> [--all] [--scope global\|project] [--yes] [--shared-file <rel>]…` | Update one installed capability, or all of them. |
+| `capability remove <id> [--purge-data] [--scope global\|project]` | Remove a capability; `--purge-data` also removes its data. |
+| `capability list [--scope global\|project] [--json]` | List installed capabilities. |
+| `capability outdated [--scope global\|project] [--json]` | List capabilities with a newer version. |
+| `capability enable <id> [--runtime <r>] [--scope <s>] [--config-dir <path>]` | Turn a capability on. |
+| `capability disable <id> [--runtime <r>] [--scope <s>] [--config-dir <path>]` | Turn a capability off. |
+| `capability trust list [--scope project] [--json]` | List the consent records for project-scope capabilities. |
+| `capability trust revoke <id> [--project <path>]` | Revoke a consent record. |
+| `capability state [--config-dir <path>] [--runtime <r>]` | Resolve each capability's install, surface and hook state. |
+
+### Session profiling
+
+Read-only scanning of session history and the artifacts generated from an analysis of it.
+
+| Verb | What it does |
+| --- | --- |
+| `scan-sessions [--path <dir>] [--verbose] [--json]` | List projects and their sessions. |
+| `extract-messages <project> [--session <id>] [--limit <n>] [--path <dir>]` | Extract the user messages of one project. |
+| `profile-sample [--limit <n>] [--max-per-project <n>] [--max-chars <n>] [--path <dir>]` | Sample messages across projects, weighted to recent ones. |
+| `profile-questionnaire [--answers <list>]` | The questionnaire used when no sessions are available. |
+| `write-profile --input <analysis.json> [--output <path>] [--profile-path <path>]` | Write USER-PROFILE.md from an analysis. |
+| `generate-dev-preferences --analysis <file> [--output <path>] [--stack <text>]` | Write the dev-preferences command. |
+| `generate-claude-profile --analysis <file> [--output <path>] [--global]` | Write the Developer Profile section of CLAUDE.md. |
+| `generate-claude-md [--output <path>] [--auto] [--force]` | Write CLAUDE.md with its managed sections. |
+
+### Planning estimates and project checks
+
+| Verb | What it does |
+| --- | --- |
+| `estimate-check --tokens <n> [--calibrated]` | Compare an estimate with the smart-zone budget. |
+| `estimate-calibration` | Report the current correction factor and the samples behind it. |
+| `estimate-calibrate` | Rebuild the calibration document from completed phases. |
+| `gap-analysis --phase-dir <dir> [--phase-req-ids <ids>]` | Report which requirement and decision ids the phase plans do not mention. |
+| `requirements ready-ids <plan-path> <ids>…` | Read-only: the ids that are safe to mark complete now. |
+| `task is-behavior-adding <plan-path> \| --task-content <task>` | Say whether a task adds behavior. `--task-content` must come first. |
+| `docs-init` | Project context for the docs-update workflow. |
+| `git base-branch [--is-protected <branch>]` | Print the base branch, or say whether a branch is protected. `--is-protected` must come first. |
+| `run-with-timeout <seconds> [--] <command> [args…]` | Run a command with a wall-clock bound; the command's own arguments are passed through unchecked. |
+| `agent classify-failure <text>…` | Classify the failure text of an agent run. |
+| `workstream set <name> \| --clear` | Set the active workstream, or clear it. |
+
+### Intel maintenance
+
+These sit beside `intel query` and `intel api-surface`.
+
+| Verb | What it does |
+| --- | --- |
+| `intel status` | Show how fresh each intel file is. |
+| `intel update` | Trigger a refresh. |
+| `intel diff` | Show entries changed since the last snapshot. |
+| `intel snapshot` | Save the current state as the diff baseline. |
+| `intel validate` | Check the structure of the intel files. |
+| `intel patch-meta <file>` | Update `_meta.updated_at` in an intel file. |
+| `intel extract-exports <file>` | Extract the exported symbols of a source file. |
+
+### Broken-windows ledger
+
+The cross-phase defect register in `.planning/WINDOWS.md`. A refusal reports reason `windows_usage`.
+
+| Verb | What it does |
+| --- | --- |
+| `windows status` | Show the ledger. |
+| `windows append --kind <kind> --phase <n> --description <text> [--file <path>] [--line <n>]` | Record an entry; a repeated flag keeps the last value. |
+| `windows fixed <id>` | Mark an entry fixed. |
+| `windows waive <id> <reason>` | Waive an entry, with a recorded reason. |
+
+### Worktree cleanup and workers
+
+These sit beside the verbs under [Worktree Commands](#worktree-commands). A refusal exits 2.
+
+| Verb | What it does |
+| --- | --- |
+| `worktree cleanup-wave --manifest <path>` | Merge and remove the worktrees a wave manifest records. |
+| `worktree reap-orphans` | Remove worktrees left behind by dead agents. |
+| `worktree worker-record --path <worktree> --pid <n> --plan <id> --summary-path <path> [--log-file <path>] [--executor-runtime <r>]` | Record a spawned worker. |
+| `worktree worker-status [--path <worktree>] [--root <dir>]` | Report recorded workers and those needing reconciliation. |
+| `worktree worker-complete --path <worktree> --exit-code <n> [--note <text>]` | Record how a worker ended. |
+
+---
+
 ## Commit Selection, Sub-repo and Reviewer-flag Verbs
 
 These verbs run as `node gsd-tools.cjs <verb>` (or `node gsd-tools.cjs query <verb>`); the [global flags](#command-flags-and-the-cli-surface-manifest) apply.
