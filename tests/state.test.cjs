@@ -839,7 +839,9 @@ None
       const result = runGsdTools(['state', 'add-decision', '--phase', '3', '--summary', 'Chosen', '--rationale-file', file], tmpDir);
 
       assert.strictEqual(result.exitCode, 0, `Command failed: ${result.error}`);
-      assert.deepStrictEqual(JSON.parse(result.output), { added: true, decision: '- [Phase 3]: Chosen' });
+      // #7458 (promise 7): `updated` is a new key beside the existing ones.
+      assert.deepStrictEqual(JSON.parse(result.output),
+        { added: true, decision: '- [Phase 3]: Chosen', updated: ['Decisions'] });
     });
 
     // Same parity for the optional field: a whitespace-only rationale, inline or
@@ -856,7 +858,9 @@ None
         const result = runGsdTools(['state', 'add-decision', '--phase', '3', '--summary', 'Chosen', ...form.argv()], tmpDir);
 
         assert.strictEqual(result.exitCode, 0, `Command failed: ${result.error}`);
-        assert.deepStrictEqual(JSON.parse(result.output), { added: true, decision: '- [Phase 3]: Chosen' });
+        // #7458 (promise 7): `updated` is a new key beside the existing ones.
+        assert.deepStrictEqual(JSON.parse(result.output),
+          { added: true, decision: '- [Phase 3]: Chosen', updated: ['Decisions'] });
       });
     }
 
@@ -909,7 +913,9 @@ None
       const result = runGsdTools(['state', 'add-decision', '--phase', '3', '--summary-file', '.planning/decision.md', '--cwd', tmpDir], outsideDir);
 
       assert.strictEqual(result.exitCode, 0, `Command failed: ${result.error}`);
-      assert.deepStrictEqual(JSON.parse(result.output), { added: true, decision: '- [Phase 3]: Relative entry.' });
+      // #7458 (promise 7): `updated` is a new key beside the existing ones.
+      assert.deepStrictEqual(JSON.parse(result.output),
+        { added: true, decision: '- [Phase 3]: Relative entry.', updated: ['Decisions'] });
     });
 
     // An unconfined path is hostile input, so the read is bounded: a file over
@@ -24915,7 +24921,7 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
       ['Blockers', '- vendor is down', ['state', 'add-blocker', '--text', 'vendor is down']],
     ];
     for (const [name, entry, argv] of verbs) {
-      // `None.` under Blockers: add-blocker leaves `yet.` behind a `None yet.` line, which the executor does not.
+      // #7458 (row 4): the command and the executor clear the same placeholder lines.
       const placeholder = EMPTY.replace('### Blockers/Concerns\n\nNone yet.', '### Blockers\n\nNone.');
       for (const [shape, doc] of [['with a placeholder', placeholder], ['without the section', WITHOUT]]) {
         test(`${name} ${shape}: the same body as the command`, () => {
@@ -27799,6 +27805,45 @@ describe('#7458 C: nothing that works today is refused', () => {
     const { after } = ok7458(t, settled7458(...nested, '', '## Notes', '', 'Kept.'), addArgs7458.evolution());
     assert.strictEqual(after, settled7458(...nested, '', '### Roadmap Evolution', '', '- Phase 2 changed: n', '',
       '## Notes', '', 'Kept.'));
+  });
+
+  test('C6b: executor, a section created inside a missing parent -> the parent heading is in scope, nothing else new', (t) => {
+    const before = settled7458('## Notes', '', 'Kept.');
+    const run = (added) => {
+      const project = project7458(t, before);
+      const assertions = [{
+        field: 'Roadmap Evolution',
+        target: 'section',
+        section: { heading: 'Roadmap Evolution', within: 'Accumulated Context' },
+        requirement: 'required',
+      }];
+      const prior = stateLib.captureStateWritePrior(before, project.statePath, assertions);
+      const intent = stateTransitionMod.createStateWriteIntent(
+        stateTransitionMod.openStateTransaction({ ...prior, resync: true }),
+        { assertions, subject: { kind: 'milestone', ref: null }, ...EXPECTED_REFRESH_7458 },
+      );
+      const result = stateLib.applyStateWriteIntent(
+        project.statePath, intent, (content) => `${content}\n${lines7458(...added)}`, resolveProjectContext(project.dir),
+      );
+      return { result, after: project.read() };
+    };
+    const created = ['## Accumulated Context', '', '### Roadmap Evolution', '', '- entry'];
+
+    const clean = run(created);
+    assert.strictEqual(clean.result.ok, true, JSON.stringify(clean.result));
+    assert.ok(clean.after.includes('### Roadmap Evolution\n\n- entry\n'), clean.after);
+
+    const stray = [
+      ['## Accumulated Context', '', 'stray line', '', '### Roadmap Evolution', '', '- entry'],
+      [...created, '', '## Stray Heading'],
+    ];
+    for (const added of stray) {
+      const refused = run(added);
+      assert.strictEqual(refused.result.ok, false, added.join('|'));
+      assert.ok(refused.result.reasons.includes(stateLib.STATE_WRITE_INTENT_FAILURE.OUT_OF_SCOPE),
+        JSON.stringify(refused.result.reasons));
+      assert.strictEqual(refused.after, before);
+    }
   });
 
   const multi = 'first line\nPhase 9 depends on it\n- a sub point';
