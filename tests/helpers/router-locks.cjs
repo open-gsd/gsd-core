@@ -7,9 +7,10 @@
  *
  * Projects: a row that declares no fixture (`files`, `pre`, `remove`), no observer (`after`, `file`)
  * and not `writes` shares one project with the other such rows of its suite. `sharedUntouched` then
- * proves that project has no changed or untracked file and no new commit, so a row that does write is
- * still found. Every other row gets its own copy. Each distinct set of `files` is committed once per
- * test file and copied from there.
+ * checks with git that the project has no changed or untracked file and no new commit. That does not
+ * find every write: not an empty directory, an ignored file, a git ref or config, a write outside the
+ * project, or a write that a later row undoes. Every other row gets its own copy. Each distinct set of
+ * `files` is committed once per test file and copied from there.
  */
 
 const { describe, test, before, after } = require('node:test');
@@ -122,10 +123,12 @@ after(() => {
 function templateFor(files) {
   const key = files ? JSON.stringify(files) : '';
   if (templates.has(key)) return templates.get(key);
+  // Before `dir` is named from templates.size: building the base adds an entry.
+  const base = files ? templateFor(null) : null;
   if (store === null) store = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-locks-templates-'));
   const dir = path.join(store, `t${templates.size}`);
   if (files) {
-    fs.cpSync(templateFor(null), dir, { recursive: true });
+    fs.cpSync(base, dir, { recursive: true });
     writeFiles(dir, files);
     commitAll(dir, 'case files');
   } else {
@@ -168,6 +171,7 @@ function tearDownSuite() {
 }
 
 let projects = 0;
+/** A copy of the template for `files`, in the scratch directory of the suite that ran setUpSuite. */
 function makeLockProject(files) {
   const template = templateFor(files);
   projects += 1;
@@ -280,10 +284,7 @@ module.exports = {
   GAMMA,
   PLAN,
   UNTOUCHED,
-  assertUntouched,
   fail,
-  git,
-  isShared,
   lastJsonLine,
   lock,
   makeLockProject,
