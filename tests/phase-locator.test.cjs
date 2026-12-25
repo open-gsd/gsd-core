@@ -2633,6 +2633,7 @@ describe('#7392: phase-plan-index completion', () => {
       ['plans_outstanding', 1, { '01-01-PLAN.md': plan }],
     ]) {
       test(`state advance-plan ${reason} names the folder under ${root}`, () => {
+        tmpDir = createTempProject('gsd-7392-workstream-');
         const base = path.join(tmpDir, ...root.split('/'));
         const phaseDir = path.join(base, 'phases', '01-demo');
         fs.mkdirSync(phaseDir, { recursive: true });
