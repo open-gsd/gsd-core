@@ -250,6 +250,7 @@ module.exports = {
   "tests/plan-count-single-owner.test.cjs",
   "tests/plan-document.test.cjs",
   "tests/plan-phase-stall-detection.test.cjs",
+  "tests/plan-phase-workstream.test.cjs",
   "tests/plan-review-convergence.test.cjs",
   "tests/planning-inspect.test.cjs",
   "tests/planning-inspect.unit.test.cjs",
