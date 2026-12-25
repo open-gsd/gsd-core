@@ -14670,7 +14670,8 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
             hooksSurface.projectPowerShellHookShell({ hooks });
             return rewritten;
           };
-          const sharedAsInstalled = structuredClone(sharedRaw.hooks);
+          // A JSON copy: structuredClone overflows the stack on a shallower value than JSON can read and write.
+          const sharedAsInstalled = JSON.parse(JSON.stringify(sharedRaw.hooks));
           rewriteAsInstalled(sharedAsInstalled);
           if (rewriteAsInstalled(localRaw.hooks)) {
             console.log(`  ${green}✓${reset} Rewrote legacy managed-hook commands to the runtime-resolving node runner (#2979/#3662)`);
