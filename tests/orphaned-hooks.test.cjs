@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const { cleanup } = require('./helpers.cjs');
 const { copyRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
+const hooksSurface = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 
 const CHECK_UPDATE_PATH = path.join(__dirname, '..', 'hooks', 'gsd-check-update.js');
 const WORKER_PATH = path.join(__dirname, '..', 'hooks', 'gsd-check-update-worker.js');
@@ -615,7 +616,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
         return scriptCount(readJson(localPath(root)), hookFile);
       });
 
-      assert.deepStrictEqual(counts, [counts[0], counts[0], counts[0]]);
+      assert.deepStrictEqual(counts, [1, 1, 1]);
     });
   }
 
@@ -660,6 +661,73 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
       assert.doesNotMatch(stdout, /Updated .* matcher/);
     }
   });
+
+  const NAMED = '"$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-write-guard.js';
+  for (const text of [
+    `sha256sum ${NAMED}`,
+    `cat ${NAMED}`,
+    'sha256sum .claude/hooks/gsd-write-guard.js',
+    'cat .claude/hooks/gsd-write-guard.js',
+  ]) {
+    test(`#338 move: \`${text}\` is not rewritten into the guard, shared or local`, (t) => {
+      const root = installedTree(t);
+      const update = gsdCommand(root, 'gsd-check-update.js');
+      const local = readJson(localPath(root));
+      local.hooks.PreToolUse.push(group(text));
+      writeJson(localPath(root), local);
+      writeJson(sharedPath(root), { hooks: {
+        SessionStart: [sessionGroup(update)],
+        PreToolUse: [group(text)],
+      } });
+
+      reinstall(root);
+
+      assert.deepStrictEqual(readJson(sharedPath(root)), { hooks: { PreToolUse: [group(text)] } });
+      assert.deepStrictEqual(markedGroups(readJson(localPath(root)), 'PreToolUse'), [shape(group(text))]);
+    });
+  }
+
+  test('every node runner an older installer wrote is still rewritten, and no other first word is', () => {
+    const script = '"/home/u/.claude/hooks/gsd-write-guard.js"';
+    const rewrite = (text) => {
+      const settings = { hooks: { PreToolUse: [{ hooks: [command(text)] }] } };
+      hooksSurface.rewriteLegacyManagedNodeHookCommands(settings, hooksSurface.buildNodeRunnerChainToken(),
+        { platform: 'darwin', runtime: 'claude' });
+      return settings.hooks.PreToolUse[0].hooks[0].command;
+    };
+
+    for (const runner of ['node', 'node.exe', '/usr/local/bin/node', '"/usr/bin/node"', "'/usr/bin/node'",
+      '"C:/Program Files/nodejs/node.exe"', '"C:\\Program Files\\nodejs\\node.exe"']) {
+      assert.match(rewrite(`${runner} ${script}`), /^"\$\(for n in /, runner);
+    }
+    for (const word of ['cat', '"sha256sum"', '/usr/bin/nodemon', '"/opt/node/bin/cat"', 'bun']) {
+      assert.strictEqual(rewrite(`${word} ${script}`), `${word} ${script}`);
+    }
+  });
+
+  for (const { name, have, want } of [
+    { name: 'a group for an extra tool', have: (full) => [full, 'mcp__fs__read_file'] },
+    { name: 'a regular expression group', have: (full) => [full, 'mcp__.*__read.*'] },
+    { name: 'a wider list', have: (full) => [`${full}|NotebookRead`] },
+    { name: 'a group for Bash and another tool', have: () => ['Bash|mcp__x'], want: (full) => ['Bash|mcp__x', full] },
+  ]) {
+    test(`a matcher repair keeps ${name}, over two installs`, (t) => {
+      const root = installedTree(t);
+      const guard = gsdCommand(root, 'gsd-secret-read-guard.js');
+      const guardGroups = (settings) => groupsOf(settings, 'PreToolUse')
+        .filter((g) => g.hooks.some((h) => h.command === guard));
+      const full = guardGroups(readJson(localPath(root)))[0].matcher;
+      writeJson(localPath(root), { hooks: { PreToolUse: have(full).map(
+        (matcher) => ({ matcher, hooks: [command(guard)] })) } });
+
+      reinstall(root);
+      const once = readJson(localPath(root));
+      assert.deepStrictEqual(guardGroups(once).map((g) => g.matcher), (want || have)(full));
+
+      reinstall(root);
+      assert.deepStrictEqual(readJson(localPath(root)), once);
+    });
+  }
 
   test('#338 move: a group of GSD commands only leaves settings.json', (t) => {
     const root = installedTree(t);
