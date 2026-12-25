@@ -7188,7 +7188,10 @@ function stateIsWrittenLine(
   written: ReadonlyArray<stateTransitionMod.StateFieldAssertion>,
   spent: Set<string>,
 ): boolean {
-  const same = (a: string, b: string): boolean => readableBoldLabels(a).trimEnd() === readableBoldLabels(b).trimEnd();
+  // Two spellings of one name write one line twice, and the writer keeps the first
+  // write's spacing after the label.
+  const spaced = (line: string): string => readableBoldLabels(line).replace(/(:\*{0,2})[ \t]+/, '$1 ').trimEnd();
+  const same = (a: string, b: string): boolean => spaced(a) === spaced(b);
   let candidate = before;
   const used: string[] = [];
   for (const { field, value = '' } of written) {
