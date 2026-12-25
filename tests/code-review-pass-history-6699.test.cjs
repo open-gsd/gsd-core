@@ -627,6 +627,12 @@ describe('#6699 review pass history', () => {
       'an empty table and a quoted table below the legend': `${REAL.replace(/^\| WR-.*\n/gm, '')}\n${HEAD}\n${EXTRA}\n`,
       'a line that starts like the legend': above(LEGEND, 'Dispositions: `open` means nobody looked.'),
       'a fenced header with rows above the table': above('| Finding |', fence(`${HEAD}\n${EXTRA}`)),
+      'a fenced legend above the legend': above(LEGEND, fence(LEGEND)),
+      'a second legend above the legend': above(LEGEND, LEGEND),
+      'a stray fence on top and a fenced title below the table': `\`\`\`\n\n${above(LEGEND, fence(TITLE))}`,
+      'a quoted frontmatter with a recorded line above the real one': `---\nphase: 07\nfindings:\n  - id: WR-50\nrecorded: x\n---\n\n${REAL}`,
+      'a frontmatter without its recorded line': REAL.replace(/^recorded: .*\n/m, ''),
+      'a title quoted above the frontmatter': `${TITLE}\n\n${REAL}`,
     };
     for (const [name, ledger] of Object.entries(SHAPES)) {
       test(`the script and review-history keep the same findings open: ${name}`, () => {

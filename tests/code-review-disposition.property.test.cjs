@@ -77,7 +77,8 @@ const BLOCK = fc.option(fc.constantFrom(
   '| CR-01 | critical | deferred | quoted |', '| BL-07 | critical | open | noted |',
   'findings:\n  - id: CR-01\n    severity: info',
   '| Finding | Severity | Disposition | Source |\n|---|---|---|---|\n| CR-01 | critical | fixed | old |',
-  '| Finding | Severity | Disposition | Source |\n|---|---|---|---|\n| CR-01 | critical | fixed | old |\n\n<legend>'
+  '| Finding | Severity | Disposition | Source |\n|---|---|---|---|\n| CR-01 | critical | fixed | old |\n\n<legend>',
+  '```\n<legend>\n```', '```', '---\nphase: 01\nrecorded: z\n---'
 ), { nil: null });
 const PLACED = fc.tuple(BLOCK, BLOCK, BLOCK, BLOCK, BLOCK);
 
@@ -479,12 +480,15 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-places-'));
       const put = (name, text) => fs.writeFileSync(path.join(dir, name), text);
       const lf = (text) => text.replace(/\r\n/g, '\n');
-      const lines = (text) => lf(text).replace(/^---\r?\nphase: [\s\S]*?\r?\n---[ \t]*\r?\n/m, '').split('\n');
+      // Without the generated frontmatter, the one block that names a review.
+      const lines = (text) => lf(text).replace(/^---\r?\nphase: \S+\r?\nreview: [\s\S]*?\r?\n---[ \t]*\r?\n/m, '').split('\n');
       const times = (list, line) => list.filter((l) => l === line).length;
-      // The frontmatter this run generated: from its first `titles: json` to the fence that closes it.
+      // A frontmatter quoted between the real one and the title is the one next to the title, so it is taken for it.
+      const taken = placed[1] !== null && placed[1].startsWith('---\nphase:');
+      // The frontmatter this run generated: from its `titles: json` to the fence that closes it.
       const generated = (text) => {
         const all = lf(text).split('\n');
-        const from = all.indexOf('titles: json');
+        const from = taken ? all.lastIndexOf('titles: json') : all.indexOf('titles: json');
         return all.slice(from, all.indexOf('---', from));
       };
       // id -> disposition, as the generated frontmatter states it.
@@ -517,9 +521,9 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
           const [, id, , disposition] = l.split('|').map((cell) => cell.trim());
           assert.ok(table.get(id) === disposition || out.stdout.includes(id), l + ' was passed over without a word');
         }
-        // A quoted ledger with rows above the frontmatter leaves no frontmatter to read: the old block stays as text.
-        const oldBlockStays = /^\| CR/m.test(notes[0]);
         const before = lines(prior), after = lines(out.ledger);
+        // Where the real frontmatter is not the one read, the old block stays as text.
+        const oldBlockStays = after.some((l) => l.startsWith('review: '));
         notes.forEach((note, place) => {
           const fenced = note.startsWith('```\n|');
           for (const line of note.split('\n')) {
@@ -529,12 +533,15 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
             if (row && !fenced && (place === 2 || place === 3)) continue;
             // A quoted header with rows above the real table is taken for the table; its two header lines are regenerated.
             if (place === 2 && /^\| CR/m.test(note) && /^\|(?: Finding |---)/.test(line)) continue;
+            if (place === 1 && taken) continue;
             if (row || oldBlockStays) assert.ok(times(after, line) >= 1, 'lost: ' + line);
             else assert.strictEqual(times(after, line), times(before, line), 'lost or doubled: ' + line);
           }
         });
-        const again = runOnce(dir, '01');
-        assert.ok(again.unchanged && again.ledger === out.ledger, 'the second run writes nothing');
+        for (const run of ['second', 'third']) {
+          const again = runOnce(dir, '01');
+          assert.ok(again.unchanged && again.ledger === out.ledger, 'the ' + run + ' run writes nothing');
+        }
       } finally {
         cleanup(dir);
       }

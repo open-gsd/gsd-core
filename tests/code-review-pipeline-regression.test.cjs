@@ -5483,6 +5483,61 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
     assert.match(out.ledger, DEFERRED);
   });
 
+  // Round 4: which legend, title and frontmatter are chosen.
+  const stable = (ledger, reviewText) => {
+    for (let i = 0; i < 2; i++) {
+      const again = run(ledger, reviewText);
+      assert.ok(again.wroteNothing && again.ledger === ledger, again.stdout);
+    }
+  };
+  const QUOTED_FM = '---\nphase: 01\ntitles: json\nfindings:\n  - id: CR-01\n    title: "RETITLED"\nrecorded: z\nNOTE1\n---';
+  const PICKED = /more than one frontmatter or legend found; used the /;
+
+  test('an unfenced legend wins over a fenced one above it', () => {
+    const prior = insert('legend', fenceIt(legend().trimEnd()));
+    const out = run(prior, SAME);
+    assert.ok(out.wroteNothing, out.stdout);
+    assert.doesNotMatch(out.stdout, PICKED);
+  });
+
+  test('a stray fence above the frontmatter and a fenced title below the table add no title', () => {
+    const prior = F + '\n\n' + insert('legend', fenceIt(TITLE));
+    const first = run(prior, MORE).ledger;
+    assert.strictEqual(count(first, TITLE), 2);
+    assert.match(first, DEFERRED);
+    stable(first, MORE);
+  });
+
+  test('of two frontmatter blocks above the title the one next to it is read, and that is said', () => {
+    const out = run(insert('top', QUOTED_FM), review('CR-01', 'WR-02').replace('finding CR-01', 'RETITLED'));
+    assert.match(out.stdout, /2 of 2 finding\(s\) open/);
+    assert.match(out.stdout, /DROPPED.*CR-01=deferred/);
+    assert.match(out.stdout, /used the frontmatter at line \d+/);
+    assert.ok(out.ledger.startsWith(QUOTED_FM + '\n\n---\nphase: 01\n'), out.ledger);
+  });
+
+  test('a frontmatter whose recorded line was removed is still read', () => {
+    const out = run(base().replace(/^recorded: .*\r?\n/m, ''), MORE);
+    assert.strictEqual(count(out.ledger, '\nfindings:\n'), 1);
+    assert.match(out.ledger, DEFERRED);
+  });
+
+  test('a second unfenced legend below the table is said, with the line that was used', () => {
+    const out = run(insert('legend', legend().trimEnd()), SAME);
+    assert.match(out.stdout, /used the legend at line \d+/);
+  });
+
+  test('ids the table states differently are named first, and three of them', () => {
+    const rows = ['BL-07', 'BL-08', 'BL-09', 'CR-01'].map((id) => `| ${id} | critical | fixed | x |`).join('\n');
+    assert.match(run(base() + '\n' + rows + '\n', SAME).stdout, /are not counted: CR-01, BL-07, BL-08, \.\.\.\)/);
+  });
+
+  test('line separators and direction controls in a row do not reach the console', () => {
+    const out = run(insert('legend', '| \u202Eabc\u2028\u2066x\u200F | y |'), SAME);
+    assert.match(out.stdout, /\?abc\?\?x\?/);
+    assert.doesNotMatch(out.stdout, /[\u2028\u2029\u202A-\u202E\u2066-\u2069\u200E\u200F]/);
+  });
+
   test('a dangling link at the ledger path is not written through', { skip: process.platform === 'win32' }, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-'));
     try {
