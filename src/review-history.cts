@@ -67,7 +67,7 @@ const LEDGER_ROW_RE = /^\|\s*((?:CR|BL|WR|IN)-\d+)\s*\|([^|]*)\|\s*([A-Za-z]+)\s
 const LEDGER_FM_ID_RE = new RegExp(`^\\s*-\\s+id:\\s*${ID_SOURCE}\\s*$`);
 const LEDGER_ROW_ID_RE = new RegExp(`^\\|\\s*${ID_SOURCE}\\s*\\|`);
 const LEDGER_TITLE_RE = /^# Phase .*: Code Review Disposition\s*$/;
-const LEDGER_LEGEND_RE = /^Dispositions: `open`/;
+const LEDGER_LEGEND_RE = /^Dispositions: `open` \(/;
 // allow-adhoc-markdown: the ledger's own header and separator, as the shipped ledger script reads them
 const LEDGER_HEADER_RE = /^\s*\|\s*Finding\s*\|\s*Severity\s*\|\s*Disposition\s*\|\s*Source\s*(\|\s*)?$/;
 /** With a `-` in the line, a table separator. */
@@ -204,45 +204,69 @@ const isLedgerRow = (line: string): boolean => {
   return m !== null && LEDGER_DISPOSITIONS.includes(m[3].toLowerCase());
 };
 
+/** The lines of `lines[from, to)` inside a fence that opens and closes there, delimiters included. */
+function closedFences(lines: string[], from: number, to: number, into: Set<number>): void {
+  for (const block of scanFencedBlocks(lines.slice(from, to))) {
+    for (let i = block.openLineIdx; block.closeLineIdx >= 0 && i <= block.closeLineIdx; i++) into.add(from + i);
+  }
+}
+
 /**
  * The lines of a disposition ledger that hold ledger data, by the rule of execute-phase/steps/code-review-disposition.md
- * (#7394). The frontmatter is the block that carries `phase:`; the table is under the ledger's four-column header; the
- * legend is the first one below it. Rows are the lines of the ledger's shape between title and legend, and the table's
- * other pipe lines; a fence counts only when it opens and closes between title and table, or between table and legend;
- * a table with a header of its own and no ledger row is a person's text. Keys are the frontmatter's, and without one,
- * those of the unfenced lines before the legend.
+ * (#7394). An unfenced line wins over a fenced one for each generated part. The frontmatter is a block that starts with
+ * `phase:`, holds a `recorded:` line and does not stand below a ledger header with rows; the table is under the ledger's
+ * four-column header, before the first legend; the legend is the first one below it. Rows are the lines of the ledger's
+ * shape between title and legend, and the table's other pipe lines; there a fence counts only when it opens and closes
+ * between title and table, or between table and legend; a table with a header of its own and no ledger row is a person's
+ * text. Keys are the frontmatter's, and without one, those of the unfenced lines before the legend.
  */
 function ledgerLines(text: string): string[] {
   const lines = text.replace(/^\uFEFF/, '').split('\n').map((line) => line.replace(/\r$/, ''));
   const find = (from: number, test: (line: string, i: number) => boolean): number =>
     lines.findIndex((line, i) => i >= from && test(line, i));
-  let top = find(0, (line, i) => /^phase: /.test(lines[i + 1] ?? '') && locateFrontmatterFence(`${line}\n`) !== null);
-  let fmEnd = -1;
-  if (top >= 0) {
-    const block = lines.slice(top).join('\n');
-    const fence = locateFrontmatterFence(block);
-    if (fence?.closed === true && !block.slice(fence.closingStart, fence.closingFenceEnd).startsWith('----')) {
-      fmEnd = top + block.slice(0, fence.closingStart).split('\n').length - 1;
-    }
-  }
-  if (fmEnd < 0) top = -1;
   const separator = (i: number): boolean => SEPARATOR_RE.test(lines[i] ?? '') && lines[i].includes('-');
   const header = (line: string, i: number): boolean => LEDGER_HEADER_RE.test(line) && separator(i + 1);
-  let title = find(fmEnd + 1, (line) => LEDGER_TITLE_RE.test(line));
+  const rowed = (line: string, i: number): boolean => header(line, i) && PIPE_RE.test(lines[i + 2] ?? '');
+  const quoted = new Set<number>();
+  closedFences(lines, 0, lines.length, quoted);
+  const bare = (test: (line: string, i: number) => boolean) => (line: string, i: number): boolean => !quoted.has(i) && test(line, i);
+  const pick = (from: number, test: (line: string, i: number) => boolean): number => {
+    const unfenced = find(from, bare(test));
+    return unfenced < 0 ? find(from, test) : unfenced;
+  };
+  /** A frontmatter fence line: the opening form, which the fence owner reads, with any trailing blanks. */
+  const delimiter = (line: string): boolean => locateFrontmatterFence(`${line.replace(/[ \t]+$/, '')}\n`) !== null;
+  const ledgerAbove = find(0, bare(rowed));
+  const top = pick(0, (line, i) => {
+    if (!/^phase: /.test(lines[i + 1] ?? '') || locateFrontmatterFence(`${line}\n`) === null) return false;
+    if (ledgerAbove >= 0 && ledgerAbove < i) return false;
+    const close = find(i + 1, delimiter);
+    return close > 0 && lines.slice(i, close).some((entry) => entry.startsWith('recorded: '));
+  });
+  const fmEnd = top < 0 ? -1 : find(top + 1, delimiter);
+  let title = pick(fmEnd + 1, (line) => LEDGER_TITLE_RE.test(line));
   // A title with the ledger's header only above it is a quoted one.
-  const above = find(fmEnd + 1, header);
+  const above = pick(fmEnd + 1, header);
   if (above >= 0 && above < title && find(title, header) < 0) title = -1;
   const start = (title < 0 ? fmEnd : title) + 1;
-  let table = find(start, (line, i) => header(line, i) && PIPE_RE.test(lines[i + 2] ?? ''));
-  if (table < 0) table = find(start, header);
-  const legend = find(table < 0 ? start : table + 2, (line) => LEDGER_LEGEND_RE.test(line));
+  const isLegend = (line: string): boolean => LEDGER_LEGEND_RE.test(line);
+  const firstLegend = pick(start, isLegend);
+  const search = (before: number): number => {
+    for (const test of [bare(rowed), bare(header), header]) {
+      const i = find(start, test);
+      if (i >= 0 && i < before) return i;
+    }
+    return -1;
+  };
+  const bound = firstLegend < 0 ? lines.length : firstLegend;
+  let table = search(bound);
+  if (table < 0 && !lines.slice(start, bound).some(isLedgerRow)) table = search(lines.length);
+  const legend = table < 0 ? firstLegend : find(table + 2, isLegend);
   const end = legend < 0 ? lines.length : legend;
   const rows = new Set<number>();
   const fenced = new Set<number>();
   const place = (from: number, to: number): void => {
-    for (const block of scanFencedBlocks(lines.slice(from, to))) {
-      for (let i = block.openLineIdx; block.closeLineIdx >= 0 && i <= block.closeLineIdx; i++) fenced.add(from + i);
-    }
+    closedFences(lines, from, to, fenced);
     const pipe = (i: number): boolean => i < to && PIPE_RE.test(lines[i]) && !fenced.has(i);
     for (let i = from, j = from; i < to; i = j + 1) {
       for (j = i; pipe(j); j++);

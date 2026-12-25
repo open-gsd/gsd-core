@@ -364,17 +364,38 @@ reported, which is exactly why the total one read as covered.
 **Before `const buf = at ? fs.readFileSync(DF) : Buffer.alloc(0);`**
 
 THE GENERATED PART IS NOT THE FILE (#7394). Frontmatter, title, table and legend are generated; every other line is a person's
-and is written back as raw slices of the old text. Each generated part is found by what only it carries, never by a fence:
-  * the frontmatter is the first `---` directly followed by `phase: `, up to the next `---` line; text above it is a person's;
-  * the title is the first one after it, unless the ledger's header stands only above that line (then the line is a quoted one);
-  * the table is under the ledger's own four-column header and a separator line; a quoted header with no row under it is
-    passed over while a later one has rows;
-  * the legend is the first "Dispositions: `open`" line below that header, with its second and third line, blank lines between
-    allowed. Nothing after it is read, and a ledger row there whose id has no row in the table is named on the console.
-A line of the ledger's shape between title and legend is a row whatever header stands above it, so no finding leaves the count
-silently; a table with a header of its own and no such line stays whole. A fence counts only when it opens and closes between
-title and table, or between table and legend. A file that is not UTF-8 is left as it is, because writing it back would replace
-bytes. `ledgerLines` in `src/review-history.cts` reads by the same rule.
+and is written back as raw slices of the old text. A line outside a closed fence wins over a fenced one for each of them.
+  * The frontmatter is a `---` directly followed by `phase: `, up to the next `---` line, with a `recorded: ` line in it,
+    that does not stand below a ledger header with rows. Text above it is a person's.
+  * The title is the first one after it, unless the ledger's header stands only above that line (then it is a quoted one).
+  * The table is under the ledger's own four-column header and a separator line, before the first legend after the title.
+    A header with no row under it is passed over while a later one there has rows. A later header is looked for only when
+    neither a header nor a ledger-shaped row stands before that legend.
+  * The legend is the first "Dispositions: `open` (" line below that header, with its second and third line, blank lines
+    between allowed. Nothing after it is read.
+A line of the ledger's shape between title and legend is a row whatever header stands above it; a table with a header of its
+own and no such line stays whole. Inside the table's surroundings a fence counts only when it opens and closes between title
+and table, or between table and legend. Text a person quoted can still be taken for the ledger (two whole ledgers cannot be
+told apart, the first wins), so the result is checked: a ledger-shaped row that was not read is named on the console when the
+old ledger had no row for its id or gave it another disposition. `ledgerLines` in `src/review-history.cts` reads by the same
+rule.
+
+A file that is not UTF-8 is left as it is, because writing it back would replace bytes. The disposition is read without
+regard to case: a hand-set `Deferred` is a decision, not an unparseable row.
+
+`_fmJson` is set when the ledger declares JSON scalars; without it they are bare. Load-bearing: a legacy title that merely
+LOOKED like JSON was parsed, lost its quotes, and flipped to open.
+
+TITLES ARE IN THE FRONTMATTER. Ids are reused across re-reviews (`--auto` renumbers), so an id alone does not identify a
+finding: driven, a prior `CR-01 fixed` rendered a brand-new CR-01 `fixed`. Not a fifth table column: the Source cell is
+already the hand-edited, pipe-escaping one.
+
+REUSED IDS. An id whose decision cannot be carried, because it now names a DIFFERENT finding, is REPORTED, not re-homed:
+rows key on the id, and two under one id is an ambiguity. The note does not claim the old row is in git, because committing
+is gated on `commit_docs`.
+
+The ledger is rewritten only on a real change. The timestamp is the one field that always differs, so stamping
+unconditionally would dirty the tree and produce a docs commit on every phase re-run with nothing to report.
 
 **Before `const prior = new Map();`**
 
@@ -913,21 +934,13 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   const unparsedNote = unparsed ? ' (' + unparsed + ' finding(s) recorded NOWHERE: ' + (shortfall ? 'the review reports ' + declaredTotal + ', but only ' + order.length + ' matched the expected heading shape \`### <CR|BL|WR|IN>-NN: <title>\`' : '') + (shortfall && prefixedIds.length ? '; ' : '') + (prefixedIds.length ? prefixedIds.length + ' heading(s) carry a prefix before the id (' + prefixedIds.slice(0, 3).join(', ') + (prefixedIds.length > 3 ? ', ...' : '') + ') and are not recognised, so write the id with no prefix' : '') + ')' : '';
   if (order.length === 0 && !unparsed && !at && fixReports.length === 0) return;
   const prior = new Map();
-  // TITLES, IN THE FRONTMATTER. Ids are reused across re-reviews (--auto renumbers), so an id alone
-  // does not identify a finding: driven, a prior 'CR-01 fixed' rendered a brand-new CR-01 'fixed'.
-  // Not a fifth table column -- the Source cell is already the hand-edited, pipe-escaping one.
   const priorTitle = new Map();
   const SEV_VOCAB = ['critical', 'warning', 'info'];
   const priorSev = new Map();
-  // Ids whose decision could not be carried: the id now names a DIFFERENT finding. REPORTED, not
-  // re-homed -- rows key on the id, and two under one id is an ambiguity. The note does NOT claim the
-  // old row is in git: committing is gated on commit_docs. See docs/features/code-review-pipeline.md.
   const reused = [], badRows = [], dupIds = [];
   var _fmId = null, _fmSec = null;
-  // Set when the ledger declares JSON scalars; without it they are bare. Load-bearing: a legacy title
-  // that merely LOOKED like JSON was parsed, lost its quotes, and flipped to open.
   var _fmJson = false;
-  // Only the frontmatter, title, table and legend are generated; other lines are the person's (#7394).
+  // Only the frontmatter, title, table and legend are generated (#7394).
   const buf = at ? fs.readFileSync(DF) : Buffer.alloc(0);
   const text = buf.toString('utf-8');
   if (!Buffer.from(text).equals(buf)) { console.log('Code review disposition skipped: ' + DF + ' is not UTF-8; it is left as it is.'); return; }
@@ -935,20 +948,50 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   const raw = old ? old.split('\n') : [];
   const txt = raw.map((l) => l.replace(/\r\$/, ''));
   const find = (a, test) => txt.findIndex((l, i) => i >= a && test(l, i));
-  let top = find(0, (l, i) => l === '---' && /^phase: /.test(txt[i + 1] || ''));
-  const fe = top < 0 ? -1 : find(top + 1, (l) => /^---[ \t]*\$/.test(l));
-  if (fe < 0) top = -1;
   const PIPE = /^\s*\|/;
   const sepAt = (i) => /^\s*\|[-:|\s]*\$/.test(txt[i] || '') && txt[i].includes('-');
   const header = (l, i) => /^\s*\|\s*Finding\s*\|\s*Severity\s*\|\s*Disposition\s*\|\s*Source\s*(\|\s*)?\$/.test(l) && sepAt(i + 1);
-  let ti = find(fe + 1, (l) => /^# Phase .*: Code Review Disposition\s*\$/.test(l));
-  // A title with the ledger's header only above it is a quoted one.
-  const h0 = find(fe + 1, header);
+  const rowed = (l, i) => header(l, i) && PIPE.test(txt[i + 2] || '');
+  const fence = (a, b, set) => {
+    let o = null;
+    for (let i = a; i < b; i++) {
+      const f = txt[i].match(/^ {0,3}(\`{3,}|~{3,})(.*)\$/);
+      if (!f) continue;
+      if (!o) { if (f[1][0] === '~' || f[2].indexOf('\`') < 0) o = { m: f[1], i: i }; }
+      else if (f[1].startsWith(o.m) && !f[2].trim()) { for (let k = o.i; k <= i; k++) set.add(k); o = null; }
+    }
+  };
+  const quote = new Set();
+  fence(0, txt.length, quote);
+  const bare = (test) => (l, i) => !quote.has(i) && test(l, i);
+  // An unfenced match wins over a fenced one.
+  const pick = (a, test) => { const i = find(a, bare(test)); return i < 0 ? find(a, test) : i; };
+  const closer = (l) => /^---[ \t]*\$/.test(l);
+  const hh = find(0, bare(rowed));
+  const top = pick(0, (l, i) => {
+    if (l !== '---' || !/^phase: /.test(txt[i + 1] || '') || (hh >= 0 && hh < i)) return false;
+    const j = find(i + 1, closer);
+    return j > 0 && txt.slice(i, j).some((x) => x.startsWith('recorded: '));
+  });
+  const fe = top < 0 ? -1 : find(top + 1, closer);
+  let ti = pick(fe + 1, (l) => /^# Phase .*: Code Review Disposition\s*\$/.test(l));
+  const h0 = pick(fe + 1, header);
   if (h0 >= 0 && h0 < ti && find(ti, header) < 0) ti = -1;
   const start = (ti < 0 ? fe : ti) + 1;
-  let hi = find(start, (l, i) => header(l, i) && PIPE.test(txt[i + 2] || ''));
-  if (hi < 0) hi = find(start, header);
-  const li = find(hi < 0 ? start : hi + 2, (l) => l.startsWith('Dispositions: \`open\`'));
+  const cells = (l) => {
+    const m = l.match(/^\|\s*((?:CR|BL|WR|IN)-\d+)\s*\|([^|]*)\|\s*([A-Za-z]+)\s*\|(.*)\$/);
+    return m && ['open', 'fixed', 'skipped', 'deferred'].indexOf(m[3].toLowerCase()) !== -1 ? m : null;
+  };
+  const isLegend = (l) => l.startsWith('Dispositions: \`open\` (');
+  const l0 = pick(start, isLegend);
+  const search = (b) => {
+    for (const test of [bare(rowed), bare(header), header]) { const i = find(start, test); if (i >= 0 && i < b) return i; }
+    return -1;
+  };
+  const z = l0 < 0 ? txt.length : l0;
+  let hi = search(z);
+  if (hi < 0 && !txt.slice(start, z).some(cells)) hi = search(txt.length);
+  const li = hi < 0 ? l0 : find(hi + 2, isLegend);
   const end = li < 0 ? txt.length : li;
   let le = li + 1;
   if (li >= 0) for (const s of ['Set \`deferred\` by hand', 'Re-running the gate keeps']) {
@@ -956,21 +999,9 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
     while (j < txt.length && !txt[j].trim()) j++;
     if ((txt[j] || '').startsWith(s)) le = j + 1;
   }
-  const cells = (l) => {
-    const m = l.match(/^\|\s*((?:CR|BL|WR|IN)-\d+)\s*\|([^|]*)\|\s*([A-Za-z]+)\s*\|(.*)\$/);
-    // The disposition is read case-insensitively: a hand-set 'Deferred' is a decision, not an unparseable row.
-    return m && ['open', 'fixed', 'skipped', 'deferred'].indexOf(m[3].toLowerCase()) !== -1 ? m : null;
-  };
-  // A fence counts within one place only.
   const taken = new Set(), fenced = new Set();
   const place = (a, b) => {
-    let o = null;
-    for (let i = a; i < b; i++) {
-      const f = txt[i].match(/^ {0,3}(\`{3,}|~{3,})(.*)\$/);
-      if (!f) continue;
-      if (!o) { if (f[1][0] === '~' || f[2].indexOf('\`') < 0) o = { m: f[1], i: i }; }
-      else if (f[1].startsWith(o.m) && !f[2].trim()) { for (let k = o.i; k <= i; k++) fenced.add(k); o = null; }
-    }
+    fence(a, b, fenced);
     const pipe = (i) => i < b && PIPE.test(txt[i]) && !fenced.has(i);
     for (let i = a, j; i < b; i = j + 1) {
       for (j = i; pipe(j); j++);
@@ -1098,10 +1129,9 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   const dupNote = dupIds.length ? ' (' + dupIds.length + ' finding id(s) have more than one ledger row, and the last row of each was used: ' + names(dupIds) + ')' : '';
   const reusedNote = reused.length ? ' (' + reused.length + ' recorded decision(s) DROPPED -- the id now names a different finding, so the decision no longer has a row: ' + reused.join(', ') + ')' : '';
   const staleNote = staleFix.length ? ' (' + staleFix.length + ' fix-report entr' + (staleFix.length === 1 ? 'y titles its' : 'ies title their') + ' finding differently from the review, so ' + (staleFix.length === 1 ? 'it was' : 'they were') + ' not reconciled -- a stale report, or a re-titled one: ' + staleFix.join(', ') + ')' : '';
-  // An unread ledger row whose id has no row is named.
-  const unread = txt.map((l, i) => { const m = !taken.has(i) && cells(l); return m && !ids.has(m[1]) ? [m[1], i] : null; }).filter(Boolean);
+  const unread = txt.map((l, i) => { const m = !taken.has(i) && cells(l); return m && prior.get(m[1])?.d !== m[3].toLowerCase() ? [m[1], i] : null; }).filter(Boolean);
   const lost = [...new Set(unread.map((u) => u[0]))];
-  const lostNote = lost.length ? ' (' + lost.length + ' finding row(s) ' + (unread.every((u) => li >= 0 && u[1] >= le) ? 'below the legend' : 'outside the ledger table') + ' are notes and are not counted: ' + names(lost.map(msk)) + ')' : '';
+  const lostNote = lost.length ? ' (' + lost.length + ' finding row(s) ' + (unread.every((u) => li >= 0 && u[1] >= le) ? 'below the legend' : 'outside the ledger table') + ' are notes and are not counted: ' + names(lost.map(msk)) + ') (compare them with the table: a row that was not read may be the current one)' : '';
   if (rows.length === 0 && !unparsed && !orphanedLeft.length && !fixPrefixed.length && !at) return;
   const escapePipes = (t) => t.replace(/\\\\.|\|/g, (m) => (m === '|' ? '\\\\|' : m));
   const table = ['| Finding | Severity | Disposition | Source |', '|---------|----------|-------------|--------|']
@@ -1137,9 +1167,6 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
     // Emitted only when there IS a shortfall, so an ordinary ledger gains no noise key and the
     // unchanged-run check below is unaffected on every review that parses cleanly.
     .concat(unparsed ? ['unparsed: ' + unparsed] : []).join('\n');
-  // Rewrite only on a real change. The timestamp is the one field that always differs, so
-  // stamping unconditionally would dirty the tree and produce a docs commit on every phase
-  // re-run with nothing to report.
   const render = (stamp) => [].concat(above, gen([head, 'recorded: ' + stamp, '---']), body).join('\n');
   const stamped = txt.slice(top, fe).find((l) => l.startsWith('recorded: ')) || '';
   const notes = staleNote + unparsedNote + reusedNote + orphanNote + prefNote + dupNote + resetNote + badNote + lostNote;
