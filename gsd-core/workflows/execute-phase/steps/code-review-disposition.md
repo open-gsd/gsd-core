@@ -358,6 +358,14 @@ the old site it was computed AFTER this return had already fired, so it could no
 one exit that discards it. Partial shortfalls (some findings parsed, some not) always
 reported, which is exactly why the total one read as covered.
 
+**Before `const old = fs.existsSync(process.env.DISPOSITION_FILE) ? fs.readFileSync(process.env.DISPOSITION_FILE, 'utf-8').replace(/^\uFEFF/, '') : '';`**
+
+THE GENERATED PART IS NOT THE FILE (#7394). Frontmatter, title, table and legend are generated; every other line is a person's
+and is written back as raw slices of the old text, so it keeps its bytes and line endings and an unchanged run compares equal.
+The generated part ends with the legend: the first one after the title outside a closed fence, with as many of its three lines
+as follow. Nothing after it is read. `ledgerLines` in `src/review-history.cts` reads by the same rule. An unclosed fence does not
+hide the legend, or every run would append another one.
+
 **Before `const prior = new Map();`**
 
 Prior rows: keep the disposition AND its source cell — the source is where a human writes
@@ -907,8 +915,36 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   // Set when the ledger declares JSON scalars; without it they are bare. Load-bearing: a legacy title
   // that merely LOOKED like JSON was parsed, lost its quotes, and flipped to open.
   var _fmJson = false;
-  if (fs.existsSync(process.env.DISPOSITION_FILE)) {
-    for (const l of norm(fs.readFileSync(process.env.DISPOSITION_FILE, 'utf-8')).split('\n')) {
+  // The ledger on disk, split once. The generated part ends with the legend; a line that is not regenerated is the person's (#7394).
+  const old = fs.existsSync(process.env.DISPOSITION_FILE) ? fs.readFileSync(process.env.DISPOSITION_FILE, 'utf-8').replace(/^\uFEFF/, '') : '';
+  const raw = old ? old.split('\n') : [];
+  const txt = raw.map((l) => l.replace(/\r\$/, ''));
+  const marks = headings(old).map((h, i) => (h.fence ? i : -1)).filter((i) => i >= 0);
+  const fenced = (i) => marks.some((m, k) => k % 2 === 0 && i >= m && i <= marks[k + 1]);   // closed fences only
+  const find = (a, re) => txt.findIndex((l, i) => i >= a && !fenced(i) && re.test(l));
+  const ti = find(0, /^# Phase .*: Code Review Disposition\s*\$/);
+  let fmStart = txt[0] === '---' ? 0 : txt.findIndex((l, i) => i < ti && l === '---' && /^phase: /.test(txt[i + 1]));
+  let fmEnd = fmStart < 0 ? -1 : txt.indexOf('---', fmStart + 1);
+  if (fmEnd < 0 || (ti >= 0 && fmEnd > ti)) fmStart = fmEnd = -1;
+  const mid = Math.max(ti, fmEnd) + 1;
+  const li = find(mid, /^Dispositions: \`open\`/);
+  const end = li < 0 ? raw.length : li;
+  let le = li < 0 ? raw.length : li + 1;
+  for (const re of [/^Set \`deferred\` by hand/, /^Re-running the gate keeps/]) if (li >= 0 && re.test(txt[le] || '')) le++;
+  const HEADER = /^\s*\|\s*Finding\s*\|\s*Severity\s*\|/, SEP = /^\s*\|[-:|\s]*-[-:|\s]*\$/, PIPE = /^\s*\|/;
+  const hi = find(mid, HEADER) < end ? find(mid, HEADER) : -1;
+  // A table with its own header and separator is not the ledger's.
+  const foreign = new Set();
+  if (hi >= 0) for (let i = 0; i < end; i++) {
+    if (!PIPE.test(txt[i]) || PIPE.test(txt[i - 1] || '') || !SEP.test(txt[i + 1] || '') || HEADER.test(txt[i]) || fenced(i)) continue;
+    for (let j = i; j < end && PIPE.test(txt[j]); j++) foreign.add(j);
+  }
+  const plain = (i) => !fenced(i) && !foreign.has(i);
+  const taken = (i) => i < end && !(i >= fmStart && i <= fmEnd) && PIPE.test(txt[i]) && plain(i) && !/^\s*\|\s*(?:Finding\s*\||[-:|\s]+\$)/.test(txt[i]);
+  const made = (i) => taken(i) || i === ti || (plain(i) && (HEADER.test(txt[i]) || (SEP.test(txt[i]) && HEADER.test(txt[i - 1] || ''))));
+  for (let i = 0; i < txt.length; i++) {
+    const l = txt[i];
+    if (taken(i)) {
       const m0 = l.match(/^\|\s*((?:CR|BL|WR|IN)-\d+)\s*\|\s*([^|]*?)\s*\|\s*([A-Za-z]+)\s*\|\s*(.*?)\s*\|?\s*\$/);
       // The disposition is read case-insensitively: a hand-set 'Deferred' is a decision, not an unparseable row.
       const m = m0 && ['open', 'fixed', 'skipped', 'deferred'].indexOf(m0[3].toLowerCase()) !== -1 ? m0 : null;
@@ -919,7 +955,10 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
         // The table wins over the frontmatter (set unconditionally here, only-if-absent below),
         // whichever order the two appear in the file.
         if (SEV_VOCAB.indexOf(m[2]) !== -1) priorSev.set(m[1], m[2]);
-      } else if (/^\s*\|/.test(l) && !/^\s*\|\s*(?:Finding\s*\||[-:|\s]+\$)/.test(l)) badRows.push(l);
+      } else badRows.push(l);
+    }
+    // Frontmatter keys come from the frontmatter the file starts with; with none, from every line up to the legend's end.
+    if (fmStart === 0 ? i < fmEnd : i < le) {
       // Frontmatter is walked in the same pass, as a SECTIONED list rather than by one line shape.
       if (/^titles: json\s*\$/.test(l)) { _fmJson = true; continue; }
       var msec = l.match(/^(findings):\s*\$/);
@@ -1021,10 +1060,26 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   const staleNote = staleFix.length ? ' (' + staleFix.length + ' fix-report entr' + (staleFix.length === 1 ? 'y titles its' : 'ies title their') + ' finding differently from the review, so ' + (staleFix.length === 1 ? 'it was' : 'they were') + ' not reconciled -- a stale report, or a re-titled one: ' + staleFix.join(', ') + ')' : '';
   if (rows.length === 0 && !unparsed && !orphanedLeft.length && !fixPrefixed.length && !fs.existsSync(process.env.DISPOSITION_FILE)) return;
   const escapePipes = (t) => t.replace(/\\\\.|\|/g, (m) => (m === '|' ? '\\\\|' : m));
-  const body = ['# Phase ' + process.env.PADDED + ': Code Review Disposition', '', '| Finding | Severity | Disposition | Source |', '|---------|----------|-------------|--------|']
+  const table = ['| Finding | Severity | Disposition | Source |', '|---------|----------|-------------|--------|']
     .concat(rows.map((r) => { const src = escapePipes(r.src || '-'); const mark = r.carried && !/\(not in the current review\)\s*\$/.test(src) ? ' (not in the current review)' : ''; return '| ' + r.id + ' | ' + r.sev + ' | ' + r.d + ' | ' + src + mark + ' |'; }))
-    .concat(keptBad)
-    .concat(['', 'Dispositions: \`open\` (recorded, not yet triaged), \`fixed\`, \`skipped\`, \`deferred\`.', 'Set \`deferred\` by hand and put the reason in the Source cell; both are preserved. A \`|\` in the reason is kept as prose and escaped on the next run.', 'Re-running the gate keeps every row it can. A row the current review no longer reports is kept and its Source cell flagged, so a finding does not leave this record silently. ONE exception: when a finding id is REUSED by a different finding, the earlier decision cannot keep a row — the id is taken — and it is dropped. A RECORDED decision (anything but \`open\`) is named on the console when that happens; a row still at \`open\` is replaced silently, because \`open\` records no decision to lose.', '']).join('\n');
+    .concat(keptBad);
+  const legend = ['Dispositions: \`open\` (recorded, not yet triaged), \`fixed\`, \`skipped\`, \`deferred\`.', 'Set \`deferred\` by hand and put the reason in the Source cell; both are preserved. A \`|\` in the reason is kept as prose and escaped on the next run.', 'Re-running the gate keeps every row it can. A row the current review no longer reports is kept and its Source cell flagged, so a finding does not leave this record silently. ONE exception: when a finding id is REUSED by a different finding, the earlier decision cannot keep a row — the id is taken — and it is dropped. A RECORDED decision (anything but \`open\`) is named on the console when that happens; a row still at \`open\` is replaced silently, because \`open\` records no decision to lose.'];
+  // The person's lines stay where they were, byte for byte; an empty place gets the one blank line.
+  const cr = /\r\$/.test(raw[Math.max(ti, 0)] || '') ? '\r' : '';
+  const gen = (a) => a.join('\n').split('\n').map((l) => l + cr);
+  const seg = (a, b, d) => { const s = raw.slice(a, b).filter((l, k) => !made(a + k)); return s.some((l) => l.trim()) ? s : d; };
+  const above = fmStart > 0 ? seg(0, fmStart, []) : [];
+  const beforeTitle = ti >= 0 ? seg(fmEnd + 1, ti, [cr]) : [cr];
+  const beforeTable = hi >= 0 ? seg(mid, hi, [cr]) : [cr];
+  const beforeLegend = seg(hi >= 0 ? hi + 1 : mid, end, [cr]);
+  if (li < 0 && beforeLegend.some((l) => l.trim())) {
+    if (beforeLegend[beforeLegend.length - 1] === '') beforeLegend.pop();
+    const z = beforeLegend.pop().replace(/\r\$/, '');
+    beforeLegend.push(z + cr);
+    if (z.trim()) beforeLegend.push(cr);
+  }
+  const after = le < raw.length ? raw.slice(le) : [''];
+  const body = [].concat(beforeTitle, gen(['# Phase ' + process.env.PADDED + ': Code Review Disposition']), beforeTable, gen(table), beforeLegend, gen(legend), after);
   // One line: the value feeds a line-oriented record a regex re-reads.
   const oneLine = (t) => String(t === undefined || t === null ? '' : t).replace(/[\r\n]+/g, ' ').trim();
   // JSON.stringify: YAML 1.2 is a JSON superset, so a colon, quote or leading '#' survives. The
@@ -1042,10 +1097,9 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   // Rewrite only on a real change. The timestamp is the one field that always differs, so
   // stamping unconditionally would dirty the tree and produce a docs commit on every phase
   // re-run with nothing to report.
-  const render = (stamp) => head + '\nrecorded: ' + stamp + '\n---\n\n' + body;
-  const stripTs = (t) => t.replace(/^recorded:.*\$/m, 'recorded:');
-  const prev = fs.existsSync(process.env.DISPOSITION_FILE) ? norm(fs.readFileSync(process.env.DISPOSITION_FILE, 'utf-8')) : '';
-  if (prev && stripTs(prev) === stripTs(render(''))) {
+  const render = (stamp) => [].concat(above, gen([head, 'recorded: ' + stamp, '---']), body).join('\n');
+  const stamped = txt.slice(fmStart, fmEnd).find((l) => l.startsWith('recorded: ')) || '';
+  if (old && norm(old) === norm(render(stamped.slice(10)))) {
     console.log('Code review disposition unchanged: ' + open + ' of ' + rows.length + ' finding(s) open' + staleNote + unparsedNote + reusedNote + orphanNote + prefNote + dupNote + resetNote + badNote);
     return;
   }
