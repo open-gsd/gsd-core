@@ -1266,7 +1266,7 @@ describe('#5759 every other rerouted reader returns on a FIFO config.json', { sk
 
   test('roadmap-upgrade applyMigration rolls back when the config turns into a FIFO during the migration', () => {
     const configPath = path.join(tmpDir, '.planning', 'config.json');
-    fs.rmSync(configPath);
+    fs.unlinkSync(configPath);
     fs.writeFileSync(configPath, '{}\n');
     // git status does not list a FIFO, so the tree stays clean.
     makeFifo(path.join(tmpDir, 'spare.fifo'));
