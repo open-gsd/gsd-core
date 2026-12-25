@@ -1214,9 +1214,16 @@ function stateUnreadLines(
   const others = lines.map((line, i) => (written.has(i) ? '' : line)).join('\n');
   const otherKeys = fed.length === 0 ? null : stateBodyKeys(others, ctx);
   const preLines = preBody.split('\n');
+  // A key of the line that the write left saying the same: the sync may keep the stored one.
+  const unmoved = (f: { keys: ReadonlyArray<string>; at: number }): boolean => {
+    if (preLines[f.at] === lines[f.at]) return true;
+    const was = stateBodyKeys(preLines[f.at] ?? '', ctx);
+    const is = stateBodyKeys(lines[f.at], ctx);
+    return f.keys.some((key) => Boolean(is.get(key)) && is.get(key) === was.get(key));
+  };
   const pending = found.filter((f, n) => f.keys.some((key) => Boolean(otherKeys?.get(key)))
     || !markedRead.some((value) => value?.includes(`${STATE_OWNER_MARK}${n};`))
-    || preLines[f.at] === lines[f.at]
+    || unmoved(f)
     || stateKeyOutlivesLine(f.keys[0])
     // The sync keeps a stored activity date over an older line (#2567).
     || (f.keys[0] === 'last_activity'
@@ -8155,13 +8162,15 @@ function applyStateWriteIntent(
             { ...sync, divergedFields: [], preWriteState: copied },
           ));
           for (const line of unread.lines) {
+            // A kept empty value leaves the stored key, whatever line answers next.
+            const wanted = (key: string): unknown => resolveFrontmatterPath(
+              keeps(line, key) && resolveFrontmatterPath(expected, key) === STATE_FIELD_ABSENT ? fm : expected, key);
             const differ = line.keys.filter((key) =>
               // A sentinel the guard never stores over a value is no answer of the line.
               !(stateTransitionMod.getFieldClassification(key)?.guard === 'non-sentinel-unknown' && expected[key] === 'unknown')
-              && !(keeps(line, key) && resolveFrontmatterPath(expected, key) === STATE_FIELD_ABSENT)
-              && stateFieldValuesDiffer(resolveFrontmatterPath(actual, key), resolveFrontmatterPath(expected, key)));
+              && stateFieldValuesDiffer(resolveFrontmatterPath(actual, key), wanted(key)));
             if (differ.length > 0 && !line.allowed) shadowed.push(line.field);
-            else for (const key of differ) keyed.set(key, resolveFrontmatterPath(expected, key));
+            else for (const key of differ) keyed.set(key, wanted(key));
           }
           derivedOrder = expected;
         } catch (err) {
