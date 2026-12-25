@@ -1,10 +1,10 @@
 'use strict';
 
 /**
- * CLI surface parity (#6087, P1a of #6051). Matrix rows T-C1..T-C4, T-D1..T-D6, T-G1..T-G5.
+ * CLI surface parity (#6087, P1a of #6051). Matrix rows T-C1, T-D1..T-D6, T-G1..T-G5.
  *
  * Registry contract (T-G1..T-G5): GLOBAL_FLAGS / CLI_SURFACE / specFor are well-formed.
- * Coverage: every dispatchable verb is declared in CLI_SURFACE or listed in UNDECLARED_VERBS.
+ * Coverage: every dispatchable verb is declared in CLI_SURFACE.
  * Dispatch: the manifest and real gsd-tools dispatch agree, in both directions (undeclared flag
  * rejected, declared flag accepted, required flag enforced). The `parityProblems` helper is pure so
  * the positive controls T-D5/T-D6 can prove it reports a disagreement.
@@ -18,7 +18,6 @@ const path = require('node:path');
 const {
   CLI_SURFACE,
   GLOBAL_FLAGS,
-  UNDECLARED_VERBS,
   specFor,
   verbUniverse,
   isCovered,
@@ -32,7 +31,6 @@ const { createTempProject, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { shippedVerbCalls } = require('./helpers/shipped-verb-calls.cjs');
 
-const UNDECLARED_BASELINE = 33; // set by the P1a implementation commit to the P1a count, lowered by each later sub-PR (#6088-#6090)
 const SENTINEL = '--zz-undeclared-6051';
 const USAGE = ERROR_REASON.USAGE; // src/io.cts:401 -> 'usage'
 
@@ -120,25 +118,26 @@ function makeObserver(cwd) {
     if (!body || body.ok !== false) return { usage: false, names: null, message: '' };
     const message = String(body.message ?? '');
     const m = /--[A-Za-z0-9][A-Za-z0-9-]*/.exec(message);
-    return { usage: body.reason === USAGE, names: m ? m[0] : null, message };
+    // A `windows` usage refusal has a reason of its own (#6090).
+    return { usage: body.reason === USAGE || body.reason === 'windows_usage', names: m ? m[0] : null, message };
   };
 }
 
-// ─── T-C: coverage and ratchet ─────────────────────────────────────────────
+// ─── T-C: coverage ─────────────────────────────────────────────────────────
 
 describe('verb universe coverage', () => {
   // Design refinement (40-design.md, coverage rule): a host key whose router switches on a subcommand
   // (e.g. 'milestone') is in the universe, but the registry declares its sub-verbs ('milestone.complete').
-  // A universe verb is covered when it is declared/undeclared itself or is the `<host>.` prefix of such a key.
-  test('T-C1: every dispatchable verb is declared or listed as undeclared', () => {
+  // A universe verb is covered when it is declared itself or is the `<host>.` prefix of such a key.
+  test('T-C1: every dispatchable verb is declared', () => {
     const universe = new Set(verbUniverse());
     const missing = [...universe].filter((v) => !isCovered(v)).sort();
-    const keys = [...Object.keys(CLI_SURFACE), ...UNDECLARED_VERBS];
+    const keys = Object.keys(CLI_SURFACE);
     const stale = keys.filter((k) => !universe.has(k) && !universe.has(k.split('.')[0])).sort();
     assert.deepEqual(
       { missingFromRegistry: missing, notDispatchable: stale },
       { missingFromRegistry: [], notDispatchable: [] },
-      `universe verbs not declared nor undeclared: ${missing.join(', ')}; registry verbs not in universe: ${stale.join(', ')}`,
+      `universe verbs not declared: ${missing.join(', ')}; registry verbs not in universe: ${stale.join(', ')}`,
     );
   });
 
@@ -146,22 +145,6 @@ describe('verb universe coverage', () => {
     const universe = new Set(verbUniverse());
     const absent = hostCommandNames().filter((n) => !universe.has(n));
     assert.deepEqual(absent, [], `host commands missing from verbUniverse(): ${absent.join(', ')}`);
-  });
-
-  test('T-C2: no verb is both declared and undeclared', () => {
-    const both = UNDECLARED_VERBS.filter((v) => Object.prototype.hasOwnProperty.call(CLI_SURFACE, v));
-    assert.deepEqual(both, []);
-  });
-
-  test('T-C3: UNDECLARED_VERBS never grows past the baseline', () => {
-    assert.ok(
-      UNDECLARED_VERBS.length <= UNDECLARED_BASELINE,
-      `UNDECLARED_VERBS has ${UNDECLARED_VERBS.length} entries, baseline ${UNDECLARED_BASELINE}`,
-    );
-  });
-
-  test('T-C4: UNDECLARED_VERBS has no duplicates', () => {
-    assert.equal(new Set(UNDECLARED_VERBS).size, UNDECLARED_VERBS.length);
   });
 });
 
@@ -356,11 +339,6 @@ describe('#6088 core command families are declared', () => {
     const missing = Object.keys(CORE_VERBS).filter((v) => !Object.prototype.hasOwnProperty.call(CLI_SURFACE, v));
     assert.deepEqual(missing, [], `not declared: ${missing.join(', ')}`);
   });
-
-  test('no verb or family head of these families is left undeclared, and the baseline is the count left', () => {
-    assert.deepEqual(UNDECLARED_VERBS.filter((v) => CORE_FAMILY.test(v)), []);
-    assert.equal(UNDECLARED_VERBS.length, UNDECLARED_BASELINE);
-  });
 });
 
 describe('#6088 an undeclared flag on a core verb is a usage rejection naming it', () => {
@@ -419,7 +397,7 @@ describe('#6088 verbs a router refuses on purpose', () => {
     assert.ok(Object.isFrozen(refused()));
   });
 
-  test('each is refused by real dispatch as an unknown subcommand, and is in neither verbUniverse() nor UNDECLARED_VERBS', () => {
+  test('each is refused by real dispatch as an unknown subcommand, and is not in verbUniverse()', () => {
     const list = refused();
     assert.ok(Array.isArray(list) && list.length > 0, 'REFUSED_VERBS is not exported');
     const dir = createTempProject();
@@ -429,7 +407,6 @@ describe('#6088 verbs a router refuses on purpose', () => {
         assert.equal(r.exitCode, 1, verb);
         assert.equal(lastJsonLine(r.stderr)?.reason, ERROR_REASON.SDK_UNKNOWN_COMMAND, `${verb}: ${r.stderr}`);
         assert.equal(verbUniverse().includes(verb), false, `${verb} is in verbUniverse()`);
-        assert.equal(UNDECLARED_VERBS.includes(verb), false, `${verb} is in UNDECLARED_VERBS`);
       }
     } finally {
       cleanup(dir);
@@ -516,10 +493,6 @@ describe('#6089 orchestration and gate families are declared', () => {
 
   test('every listed verb is declared in CLI_SURFACE, and no other verb of the families is', () => {
     assert.deepEqual(Object.keys(CLI_SURFACE).filter((v) => ORCH_FAMILY.test(v)).sort(), Object.keys(ORCH_VERBS).sort());
-  });
-
-  test('no verb or family head of these families is left undeclared', () => {
-    assert.deepEqual(UNDECLARED_VERBS.filter((v) => ORCH_FAMILY.test(v)), []);
   });
 
   test('the manifest has them, and marks the verbatim flags', () => {
@@ -645,7 +618,6 @@ describe('CLI_SURFACE registry', () => {
       assert.ok(Object.isFrozen(CLI_SURFACE[verb]), `${verb}: spec must be frozen`);
     }
     assert.ok(Object.isFrozen(CLI_SURFACE), 'CLI_SURFACE must be frozen');
-    assert.ok(Object.isFrozen(UNDECLARED_VERBS), 'UNDECLARED_VERBS must be frozen');
   });
 
   test('T-G5: agent-skills is workstream scoped', () => {

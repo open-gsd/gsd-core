@@ -1181,49 +1181,7 @@ export function withoutIgnoredFlags(args: string[]): string[] {
   return kept;
 }
 
-/**
- * Every dispatchable verb whose flags are still parsed outside this registry
- * (forwarders to `src/` routers, `_dispatchNonFamily` verbs, capability
- * families, alias canonicals). Sorted. Shrinks to `[]` across #6088-#6090; the
- * parity test (T-C3) fails if it grows.
- */
-export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
-  'agent',
-  'agent.classify-failure',
-  'capability',
-  'docs-init',
-  'estimate-calibrate',
-  'estimate-calibration',
-  'estimate-check',
-  'eval',
-  'eval.score',
-  'extract-messages',
-  'from-gsd2',
-  'gap-analysis',
-  'generate-claude-md',
-  'generate-claude-profile',
-  'generate-dev-preferences',
-  'generate-slug',
-  'git',
-  'intel',
-  'planning',
-  'profile-questionnaire',
-  'profile-sample',
-  'requirements',
-  'requirements.mark-complete',
-  'requirements.ready-ids',
-  'requirements.revert-phase',
-  'scan-sessions',
-  'skill-manifest',
-  'smart-entry',
-  'task',
-  'task.is-behavior-adding',
-  'windows',
-  'worktree',
-  'write-profile',
-] as string[]);
-
-/** Canonicals a router refuses on purpose: not dispatchable, so in neither `verbUniverse()` nor the lists above. */
+/** Canonicals a router refuses on purpose: not dispatchable, so in neither `verbUniverse()` nor `CLI_SURFACE`. */
 export const REFUSED_VERBS: readonly string[] = deepFreeze(['phase.scaffold', 'phases.archive'] as string[]);
 
 export function specFor(verb: string): VerbSpec {
@@ -1237,10 +1195,10 @@ export function specFor(verb: string): VerbSpec {
   return spec;
 }
 
-/** True when `verb` is declared or undeclared, or a declared/undeclared key is one of its sub-verbs (`verb.<sub>`). */
+/** True when `verb` is declared, or a declared key is one of its sub-verbs (`verb.<sub>`). */
 export function isCovered(verb: string): boolean {
   const prefix = `${verb}.`;
-  const keys = [...Object.keys(CLI_SURFACE), ...UNDECLARED_VERBS];
+  const keys = Object.keys(CLI_SURFACE);
   return keys.some((k) => k === verb || k.startsWith(prefix));
 }
 
