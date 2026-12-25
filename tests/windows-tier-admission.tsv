@@ -48,6 +48,7 @@ tests/ci-conformance-pr-gating.test.cjs	baseline (#6551)
 tests/ci-rebase-check.test.cjs	baseline (#6551)
 tests/ci-test-scope.test.cjs	baseline (#6551)
 tests/claude-loader-env.test.cjs	baseline (#6551)
+tests/claude-md-path.test.cjs	#7037: links a project root, a `.claude` directory inside and outside the project through directory junctions and checks the `@` imports `generate-claude-md` writes from them, path behavior only a real Windows lane proves (the file-symlink case skips itself on win32)
 tests/claude-md.test.cjs	baseline (#6551)
 tests/claude-orchestration-4747.test.cjs	baseline (#6551)
 tests/cleanup-wave-primary-precheck-6917.test.cjs	#6917: joins the tier: compares real git status paths with the primary checkout's files, so path case and separators are real OS signal

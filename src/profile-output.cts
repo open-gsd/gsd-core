@@ -379,18 +379,18 @@ function updateSection(fileContent: string, sectionName: string, newContent: str
 
 /**
  * What `--auto` does with a managed section (#7040): `edited` keeps a hand edit, `replace`
- * writes the body generated now, `current` leaves a section that already holds that body,
- * byte for byte as the write persists it under the marker written now, so the undone
- * re-spacing cannot widen the write's scope. A section is unedited when it matches one of
- * `references` (the body generated now, then the fallback body written while the source
- * was missing), after trimming and collapsing 3+ newlines, either as written or in its
- * persisted form: the reference replaces the section in the file as read and the whole
- * document is normalized as `platformWriteSync` normalizes it (`prior` from `markdownWritePrior`),
- * line endings aside. With a prior only the reference is re-spaced, so a hand edit still
- * counts, except a blank line the write added and a person removed: the scoped write keeps
- * that junction, so it counts as unedited. Without a prior (a file over 2 MiB) the section
- * on disk is re-spaced too, as the write will do, so a change only to blank lines counts
- * as unedited. Bad markers keep the comparison as written only.
+ * writes the body generated now, `current` leaves a section that already holds that body, byte
+ * for byte as the write persists it under the marker written now, so the undone re-spacing
+ * cannot widen the write's scope. A section is unedited when it matches one of `references`
+ * (the body generated now first, then the texts the caller knows an earlier run or version
+ * wrote for the section), after trimming and collapsing 3+ newlines, either as written or in
+ * its persisted form: the reference replaces the section in the file as read and the whole
+ * document is normalized as `platformWriteSync` normalizes it (`prior` from
+ * `markdownWritePrior`), line endings aside. With a prior only the reference is re-spaced, so
+ * a hand edit still counts, except a blank line the write added and a person removed: the
+ * scoped write keeps that junction, so it counts as unedited. Without a prior (a file over 2
+ * MiB) the section on disk is re-spaced too, as the write will do, so a change only to blank
+ * lines counts as unedited. Bad markers keep the comparison as written only.
  */
 function classifyAutoSection(
   fileContent: string,
@@ -1343,13 +1343,50 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
   const globalAssemblyMode = (assemblyConfig['mode'] as string) || 'embed';
   const blockModes = (assemblyConfig['blocks'] as Record<string, string>) || {};
 
+  // #7037: Claude Code resolves an `@` import from the real directory of the file
+  // that holds it, so link mode writes the path from there, and a `.claude` that
+  // is a symbolic link takes the path from its target. The output lies inside the
+  // project when one of its directory's ancestors, as written with `..` resolved,
+  // has the project's real path, so a symlinked spelling of the root still counts;
+  // an output with no such ancestor keeps the project-root-relative path.
+  const realpathOrNull = (p: string): string | null => {
+    try { return fs.realpathSync.native(p); } catch { return null; }
+  };
+  // outputPath is absolute here and is written as given, so a `..` after a link
+  // climbs from the link's target; path.resolve would climb from the link itself.
+  const outputDir = path.dirname(outputPath);
+  const realRoot = realpathOrNull(cwd);
+  let insideProject = false;
+  for (let dir = path.resolve(outputDir); realRoot !== null && !insideProject; dir = path.dirname(dir)) {
+    if (realpathOrNull(dir) === realRoot) insideProject = true;
+    else if (path.dirname(dir) === dir) break;
+  }
+  // The content is built before platformEnsureDir creates missing directories, so
+  // the real directory is the nearest existing ancestor's real path plus the rest.
+  function realDirOf(dir: string): string | null {
+    const missing: string[] = [];
+    for (let current = dir; ; current = path.dirname(current)) {
+      const real = realpathOrNull(current);
+      if (real !== null) return path.join(real, ...missing.reverse());
+      if (path.dirname(current) === current) return null;
+      missing.push(path.basename(current));
+    }
+  }
+  const realOutputDir = insideProject ? realDirOf(outputDir) : null;
+  function linkImportPath(linkPath: string): string {
+    if (realRoot === null || realOutputDir === null) return linkPath;
+    // A path that climbs out of a linked directory names real directories, and Claude
+    // Code reads an unescaped space as the end of the import.
+    return path.relative(realOutputDir, path.join(realRoot, linkPath)).split(path.sep).join('/').replace(/ /g, '\\ ');
+  }
+
   // Return the assembled content for a section, respecting link vs embed mode.
-  // "link" mode writes `@<linkPath>` when the generator has a real source file.
+  // "link" mode writes `@<import path>` when the generator has a real source file.
   // Falls back to "embed" for sections without a linkable source (workflow, fallbacks).
   function buildSectionContent(name: string, gen: SectionResult, heading: string): string {
     const effectiveMode = blockModes[name] || globalAssemblyMode;
     if (effectiveMode === 'link' && gen.linkPath && !gen.hasFallback) {
-      return buildSection(name, gen.source, `${heading}\n\n@${gen.linkPath}`);
+      return buildSection(name, gen.source, `${heading}\n\n@${linkImportPath(gen.linkPath)}`);
     }
     return buildSection(name, gen.source, `${heading}\n\n${gen.content}`);
   }
@@ -1408,20 +1445,25 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
       if (hasMarkers) {
         if (options.auto) {
           const effectiveMode = blockModes[name] || globalAssemblyMode;
-          const expectedBody = (effectiveMode === 'link' && gen.linkPath && !gen.hasFallback)
-            ? `${heading}\n\n@${gen.linkPath}`
+          const linkPath = effectiveMode === 'link' && !gen.hasFallback ? gen.linkPath : null;
+          const expectedBody = linkPath
+            ? `${heading}\n\n@${linkImportPath(linkPath)}`
             : `${heading}\n\n${gen.content}`;
+          const references = [expectedBody];
+          // #7037: a link section still holding the project-root-relative import earlier
+          // versions wrote is not a hand edit, so it is regenerated once with the import
+          // from the instruction file's directory.
+          if (linkPath) references.push(`${heading}\n\n@${linkPath}`);
           // #7040: a section still holding the fallback text this generator wrote while
           // the source was missing is not a hand edit either.
           const fallbackText = autoFallbacks[name];
-          const references = fallbackText === undefined || `${heading}\n\n${fallbackText}` === expectedBody
-            ? [expectedBody]
-            : [expectedBody, `${heading}\n\n${fallbackText}`];
+          if (fallbackText !== undefined) references.push(`${heading}\n\n${fallbackText}`);
           if (LEGACY_FALLBACKS[name]) references.push(`${heading}\n\n${LEGACY_FALLBACKS[name]}`);
           // #7219: the workflow body written just before the marker notice was added; older bodies still read as edited.
           if (name === 'workflow') references.push(`${heading}\n\n${buildClaudeMdWorkflowEnforcement(resolveRuntime(cwd), false)}`);
+          const distinctReferences = [...new Set(references)];
           const disposition = classifyAutoSection(
-            fileContent, existingContent, outputPath, name, references, `<!-- GSD:${name}-start source:${gen.source} -->`, writePrior,
+            fileContent, existingContent, outputPath, name, distinctReferences, `<!-- GSD:${name}-start source:${gen.source} -->`, writePrior,
           );
           if (disposition === 'edited') {
             sectionsSkipped.push(name);

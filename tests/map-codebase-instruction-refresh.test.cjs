@@ -210,7 +210,7 @@ describe('#7107: map-codebase fills the instruction file', () => {
 
       const content = read();
       for (const doc of DOCS) {
-        assert.equal(content.includes(`@.planning/codebase/${doc}.md`), mode === 'link', doc);
+        assert.equal(content.includes(`@../.planning/codebase/${doc}.md`), mode === 'link', doc);
         assert.equal(content.includes(`mapped-${doc}`), mode === 'embed', doc);
       }
       for (const fallback of FALLBACKS) assert.ok(!content.includes(fallback), fallback);

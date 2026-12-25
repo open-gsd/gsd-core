@@ -12,5 +12,6 @@ group: v1.36.0 Features
 - REQ-CMDPATH-03: Relative paths are resolved from the project root
 - REQ-CMDPATH-04: `generate-claude-md` never overwrites an existing instruction file that lacks GSD section markers (a hand-crafted file) unless `--force` is passed
 - REQ-CMDPATH-05: The generated file states that the text between its `GSD:` start and end marker comments is generated and gets replaced, so project text goes outside them
+- REQ-CMDPATH-06: In link mode, `generate-claude-md` writes each `@` import relative to the real directory of the instruction file (a `.claude` that is a symbolic link counts as its target; on Windows, a target on another drive gets an absolute path), so it resolves from a `claude_md_path` or `--output` inside the project, while an output outside the project keeps `@.planning/...`; `--auto` regenerates a link-mode section that still holds the project-root-relative import earlier versions wrote for the same source
 
 **Configuration:** `claude_md_path`
