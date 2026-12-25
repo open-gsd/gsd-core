@@ -55,8 +55,14 @@ describe('named-args-spec-from-registry rule', () => {
         { code: "const FLAGS = { x: 'raw' }; args.includes(FLAGS.x);" },
         { code: 'list.some(a => a === name); args.some(a => a === 1); args.some(a => a.id === name);' },
         { code: 'list.slice(1).includes(name);' },
+        { code: "const [A] = Object.freeze(['raw']); tok === A;" },
       ],
       invalid: [
+        // #6090: a constant destructured from a frozen list of flags.
+        {
+          code: "const FLAGS = Object.freeze(['--plans', '--gaps']); const [P, G] = FLAGS; tok === G;",
+          errors: [{ messageId: 'adhocFlag', data: { literal: '--gaps' } }],
+        },
         // #6090 review: a flag name held in a constant, or an argv copy searched for a name.
         {
           code: "const F = '--raw'; tok === F;",
@@ -190,6 +196,24 @@ describe('named-args-spec-from-registry rule', () => {
         },
       ],
     });
+  });
+});
+
+// #6090: the `.cts` sources write such a constant `as const`.
+test('a constant written `as const` is read as its value', () => {
+  const tsTester = new RuleTester({ languageOptions: { parser: require('typescript-eslint').parser } });
+  tsTester.run('named-args-spec-from-registry', rule, {
+    valid: [{ code: "const F = 'raw' as const; tok === F;" }],
+    invalid: [
+      {
+        code: "const F = '--raw' as const; tok === F;",
+        errors: [{ messageId: 'adhocFlag', data: { literal: '--raw' } }],
+      },
+      {
+        code: "const FLAGS = Object.freeze(['--plans'] as const); const [P] = FLAGS; tok === P;",
+        errors: [{ messageId: 'adhocFlag', data: { literal: '--plans' } }],
+      },
+    ],
   });
 });
 

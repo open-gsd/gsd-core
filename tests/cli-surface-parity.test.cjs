@@ -1327,6 +1327,47 @@ describe('#6090 a value flag given without its value is refused', () => {
   }
 });
 
+describe('#6090 the forms of the verbs that read are refused', () => {
+  const project = lastVerbProject();
+  for (const flag of ['config-dir', 'runtime']) {
+    test(`capability state --${flag} ""`, () => {
+      project.refused(['capability', 'state', `--${flag}`, ''], `Missing value for --${flag}`);
+    });
+  }
+  for (const flag of ['path', 'root']) {
+    test(`worker-status --${flag} without a value, beside the other flag`, () => {
+      const other = flag === 'path' ? 'root' : 'path';
+      project.refused(['worktree', 'worker-status', `--${flag}`, `--${other}`, 'wt'], `Missing value for --${flag}`);
+    });
+  }
+  test('task is-behavior-adding --task-content alone prints the usage', () => {
+    project.refused(['task', 'is-behavior-adding', '--task-content'], 'Usage: task.is-behavior-adding');
+  });
+  test('workstream set <name> --clear says that --clear takes no name', () => {
+    project.refused(['workstream', 'set', 'foo', '--clear'], '--clear takes no name');
+  });
+  test('windows append --zz=1 names --zz', () => {
+    project.refused(['windows', 'append', '--zz=1'], 'Unknown flag: --zz');
+    assert.doesNotMatch(project.run(['windows', 'append', '--zz=1']).stderr, /--zz=1/);
+  });
+  test('a control character from argv is shown escaped', () => {
+    project.refused(['git', 'base-branch', 'a\u001b[2Jb'], 'a\\u001b[2Jb');
+  });
+});
+
+describe('#6090 printableArg shows a value from argv', () => {
+  // Read inside each test: the export does not exist before #6090.
+  const shown = (value) => require('../gsd-core/bin/lib/io.cjs').printableArg(value);
+  for (const [name, value, expected] of [
+    ['a Windows path as it is', 'C:\\x', 'C:\\x'],
+    ['a quote as it is', 'a"b', 'a"b'],
+    ['a bidi character escaped', 'a\u202eb', 'a\\u202eb'],
+    ['a backslash beside a control character, both escaped', 'C:\\x\u001b', 'C:\\\\x\\u001b'],
+  ]) {
+    test(name, () => assert.equal(shown(value), expected));
+  }
+});
+
 describe('#6090 worktree base-check answers a bad value as a usage refusal', () => {
   const project = lastVerbProject();
   for (const [args, message] of [

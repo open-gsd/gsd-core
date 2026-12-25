@@ -168,7 +168,7 @@ suite('#6090 locks: capability', [
   cap('trust list bad scope', ['trust', 'list', '--scope', 'global'], usage('only "project" consent records exist')),
   cap('trust revoke without an id', ['trust', 'revoke'], usage('Missing <id> for: capability trust revoke <id>')),
   cap('trust revoke --project', ['trust', 'revoke', 'x', '--project', '$ROOT'], ok({ json: { status: 'revoked', id: 'x' } }), writes),
-  cap('unknown sub-command', ['zzz'], unknownSub('Unknown capability subcommand: zzz.')),
+  cap('unknown sub-command', ['zzz'], unknownSub('Unknown capability subcommand: zzz. Available: install')),
   cap('unknown trust sub-command', ['trust', 'zzz'], unknownSub('Unknown capability trust subcommand: zzz. Available: list, revoke')),
 ]);
 

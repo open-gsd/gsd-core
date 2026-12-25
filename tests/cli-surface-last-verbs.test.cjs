@@ -1,8 +1,11 @@
 'use strict';
 
 /**
- * #6090: a refused call of a verb that writes or deletes does nothing. Every destructive row has
- * something to destroy, and its control then runs the accepted call to show that it was there.
+ * #6090: a refused call of a verb that writes or deletes does nothing. Every row has something to
+ * destroy, and a control then runs the accepted call and sees it change the project.
+ *
+ * `intel update` is not here: accepted, it writes nothing. The refusals of the verbs that only read,
+ * and of every verb's undeclared flag, are in cli-surface-parity.test.cjs.
  */
 
 const { describe, test, before, after } = require('node:test');
@@ -54,7 +57,7 @@ function project(prepare = () => {}) {
   };
   const state = () => ({ files: filesOf(root), worktrees: gitDir('worktrees'), branches: gitDir('refs/heads') });
   before(() => {
-    root = fs.realpathSync(createTempProject());
+    root = fs.realpathSync.native(createTempProject());
     withHome({ after: (restore) => { restoreHome = restore; } }, path.join(root, 'home'));
     put('home/.keep', '');
     put('.planning/config.json', '{}');
@@ -73,26 +76,29 @@ function project(prepare = () => {}) {
     restoreHome();
     cleanup(root);
   });
-  return {
-    run,
-    state,
-    /** `argv` is refused, the message holds `named`, and nothing changes. */
-    refused(argv, named, expected = { exitCode: argv[0] === 'worktree' ? 2 : 1, reason: USAGE }) {
-      const start = state();
-      const r = run(argv);
-      const body = lastJsonLine(r.stderr);
-      assert.deepEqual({ exitCode: r.exitCode, reason: body?.reason }, expected, `${argv.join(' ')}: ${r.stderr || r.stdout}`);
-      assert.ok(String(body.message).includes(named), `${argv.join(' ')}: ${body.message}`);
-      assert.deepEqual(state(), start, `${argv.join(' ')} changed the project`);
-    },
-    /** The accepted call changes what the refused ones left alone. */
-    changes(argv) {
-      const start = state();
-      const r = run(argv);
-      assert.equal(r.exitCode, 0, `${argv.join(' ')}: ${r.stderr || r.stdout}`);
-      assert.notDeepEqual(state(), start, `${argv.join(' ')} changed nothing`);
-    },
-  };
+  /** `argv` is refused, the message holds `named`, and nothing changes. */
+  function refused(argv, named, expected = { exitCode: argv[0] === 'worktree' ? 2 : 1, reason: USAGE }) {
+    const start = state();
+    const r = run(argv);
+    const body = lastJsonLine(r.stderr);
+    assert.deepEqual({ exitCode: r.exitCode, reason: body?.reason }, expected, `${argv.join(' ')}: ${r.stderr || r.stdout}`);
+    assert.ok(String(body.message).includes(named), `${argv.join(' ')}: ${body.message}`);
+    assert.deepEqual(state(), start, `${argv.join(' ')} changed the project`);
+  }
+  /** The accepted call changes what the refused ones left alone. */
+  function changes(argv) {
+    const start = state();
+    const r = run(argv);
+    assert.equal(r.exitCode, 0, `${argv.join(' ')}: ${r.stderr || r.stdout}`);
+    assert.notDeepEqual(state(), start, `${argv.join(' ')} changed nothing`);
+  }
+  /** `argv` with an undeclared flag does nothing, and without it changes the project. */
+  function guarded(argv) {
+    const windows = argv[0] === 'windows';
+    refused([...argv, SENTINEL], SENTINEL, windows ? { exitCode: 1, reason: 'windows_usage' } : undefined);
+    changes(argv);
+  }
+  return { root: () => root, put, refused, changes, guarded };
 }
 
 describe('#6090 from-gsd2 refused, with a .gsd/ to import over an existing .planning/', () => {
@@ -121,10 +127,8 @@ describe('#6090 worktree cleanup-wave refused, with a manifest naming a real wor
       worktrees: [{ agent_id: 'a1', worktree_path: path.join(root(), 'wt/a1'), branch: BRANCH, expected_base: base }],
     }));
   });
-  const argv = ['worktree', 'cleanup-wave', '--manifest', 'wave.json'];
 
-  test('an undeclared flag', () => p.refused([...argv, SENTINEL], SENTINEL));
-  test('control: the accepted call merges and removes it', () => p.changes(argv));
+  test('refused, then merged and removed', () => p.guarded(['worktree', 'cleanup-wave', '--manifest', 'wave.json']));
 });
 
 describe('#6090 worktree reap-orphans refused, with a real orphan', () => {
@@ -135,41 +139,50 @@ describe('#6090 worktree reap-orphans refused, with a real orphan', () => {
     fs.utimesSync(path.join(root(), '.git/worktrees/orphan/locked'), new Date(0), new Date(0));
   });
 
-  test('an undeclared flag', () => p.refused(['worktree', 'reap-orphans', SENTINEL], SENTINEL));
-  test('control: the accepted call removes it', () => p.changes(['worktree', 'reap-orphans']));
+  test('refused, then removed', () => p.guarded(['worktree', 'reap-orphans']));
 });
 
-describe('#6090 capability remove and update refused, with one installed', () => {
-  const p = project(({ put, run }) => {
-    put('capsrc/capability.json', JSON.stringify({
-      id: 'zzcap', role: 'feature', version: '1.0.0', title: 'zzcap', description: 'd', tier: 'standard',
-      requires: [], runtimeCompat: { supported: ['*'], unsupported: [] },
-      skills: [], agents: [], hooks: [], config: {}, steps: [], contributions: [], gates: [],
-    }));
-    const installed = run(['capability', 'install', './capsrc']);
-    assert.equal(installed.exitCode, 0, installed.stderr);
-  });
+/** The source of a capability that installs: declarative, with no executable surface. */
+const capability = (version) => JSON.stringify({
+  id: 'zzcap', role: 'feature', version, title: 'zzcap', description: 'd', tier: 'standard',
+  requires: [], runtimeCompat: { supported: ['*'], unsupported: [] },
+  skills: [], agents: [], hooks: [], config: {}, steps: [], contributions: [], gates: [],
+});
 
-  test('update with an undeclared flag', () => p.refused(['capability', 'update', 'zzcap', SENTINEL], SENTINEL));
-  test('remove with an undeclared flag', () => p.refused(['capability', 'remove', 'zzcap', SENTINEL], SENTINEL));
-  for (const tail of [['--all', 'zzcap'], ['zzcap', '--all']]) {
-    test(`update ${tail.join(' ')}`, () => p.refused(['capability', 'update', ...tail], 'pass either <id> or --all, not both'));
+// The rows run in order: each control leaves what the next row works on.
+describe('#6090 capability verbs refused, with something installed', () => {
+  const p = project(({ put }) => put('capsrc/capability.json', capability('1.0.0')));
+
+  test('install', () => p.guarded(['capability', 'install', './capsrc']));
+  test('update, to a newer version at the source', () => {
+    p.put('capsrc/capability.json', capability('1.1.0'));
+    p.guarded(['capability', 'update', 'zzcap']);
+  });
+  for (const tail of [['--all', 'zzcap'], ['zzcap', '--all'], ['--all', ''], ['', '--all']]) {
+    test(`update ${JSON.stringify(tail)}`, () => p.refused(['capability', 'update', ...tail], 'pass either <id> or --all, not both'));
   }
-  test('control: the accepted remove removes it', () => p.changes(['capability', 'remove', 'zzcap']));
+  test('disable', () => p.guarded(['capability', 'disable', 'ui']));
+  test('enable, with a flag before the id', () => p.guarded(['capability', 'enable', '--scope', 'project', 'ui']));
+  test('set', () => p.guarded(['capability', 'set', 'ui', '--gate', 'workflow.ui_safety_gate=false']));
+  test('remove, with a flag before the id', () => p.guarded(['capability', 'remove', '--purge-data', 'zzcap']));
+  test('trust revoke, with a flag before the id', () => {
+    p.changes(['capability', 'install', '--scope', 'project', './capsrc']);
+    p.guarded(['capability', 'trust', 'revoke', '--project', '.', 'zzcap']);
+  });
 });
 
 describe('#6090 the other verbs that write refuse before they write', () => {
   const p = project(({ put }) => {
-    put('analysis.json', '{"dimensions":{}}');
-    put('wave.json', '{"orchestrator_root":".","worktrees":[]}');
+    put('.planning/config.json', '{"intel":{"enabled":true}}');
+    put('.planning/REQUIREMENTS.md', '# Requirements\n\n- [ ] **REQ-01**: one\n');
+    put('analysis.json', JSON.stringify({
+      profile_version: '1.0', analyzed_at: '2026-01-01T00:00:00Z', data_source: 'questionnaire',
+      projects_analyzed: [], message_count: 0, dimensions: {},
+    }));
   });
-  const WAVE = ['--manifest', 'wave.json', '--agent-id', 'a1', '--path', 'wt/a1', '--branch', BRANCH, '--base', 'HEAD'];
+
+  // In order: `windows fixed` closes the window that `windows append` adds.
   for (const argv of [
-    ['capability', 'install', './zz-no-such-capability'],
-    ['capability', 'set', 'ui', '--gate', 'workflow.ui_safety_gate=false'],
-    ['capability', 'enable', 'zz-cap'],
-    ['capability', 'disable', 'zz-cap'],
-    ['capability', 'trust', 'revoke', 'zz-cap'],
     ['estimate-calibrate'],
     ['generate-claude-md'],
     ['generate-claude-profile', '--analysis', 'analysis.json'],
@@ -177,46 +190,34 @@ describe('#6090 the other verbs that write refuse before they write', () => {
     ['write-profile', '--input', 'analysis.json'],
     ['skill-manifest', '--write'],
     ['intel', 'snapshot'],
-    ['intel', 'update'],
     ['requirements', 'mark-complete', 'REQ-01'],
     ['windows', 'append', '--kind', 'stub', '--phase', '3', '--description', 'd'],
     ['windows', 'fixed', '1'],
-    ['worktree', 'create', ...WAVE, '--root', 'wt'],
-    ['worktree', 'record-agent', ...WAVE],
-    ['worktree', 'set-baseref'],
-    ['worktree', 'worker-record', '--path', 'wt/a1', '--pid', '1', '--plan', '01', '--summary-path', 's.md'],
-    ['worktree', 'worker-complete', '--path', 'wt/a1', '--exit-code', '0'],
   ]) {
-    const reason = argv[0] === 'windows' ? 'windows_usage' : USAGE;
-    test(argv.join(' '), () => p.refused([...argv, SENTINEL], SENTINEL, { exitCode: argv[0] === 'worktree' ? 2 : 1, reason }));
+    test(argv.join(' '), () => p.guarded(argv));
   }
 
   // `--skills-dir --write` must not write the default manifest.
   for (const tail of [['--skills-dir'], ['--skills-dir', '--write']]) {
     test(`skill-manifest ${tail.join(' ')}`, () => p.refused(['skill-manifest', ...tail], 'Missing value for --skills-dir'));
   }
-  for (const flag of ['config-dir', 'runtime']) {
-    test(`capability state --${flag} ""`, () => p.refused(['capability', 'state', `--${flag}`, ''], `Missing value for --${flag}`));
-  }
-  for (const flag of ['path', 'root']) {
-    test(`worker-status --${flag} without a value, beside the other flag`, () => {
-      const other = flag === 'path' ? 'root' : 'path';
-      p.refused(['worktree', 'worker-status', `--${flag}`, `--${other}`, 'wt'], `Missing value for --${flag}`);
-    });
-  }
-  test('task is-behavior-adding --task-content alone prints the usage', () => {
-    p.refused(['task', 'is-behavior-adding', '--task-content'], 'Usage: task.is-behavior-adding');
+});
+
+describe('#6090 the worktree verbs that write refuse before they write', () => {
+  let base;
+  const p = project(({ root, git, put }) => {
+    base = git(['rev-parse', 'HEAD']).trim();
+    git(['worktree', 'add', 'wt/a2', '-b', 'agent-a2']);
+    put('wave.json', JSON.stringify({ orchestrator_root: root(), worktrees: [] }));
   });
-  test('workstream set <name> --clear says that --clear takes no name', () => {
-    p.refused(['workstream', 'set', 'foo', '--clear'], '--clear takes no name');
+  const entry = (id, dir) => ['--manifest', 'wave.json', '--agent-id', id, '--path', dir, '--branch', `agent-${id}`, '--base', base];
+  const a2 = () => path.join(p.root(), 'wt/a2');
+
+  test('create', () => p.guarded(['worktree', 'create', ...entry('a1', 'wt/a1'), '--root', 'wt']));
+  test('record-agent', () => p.guarded(['worktree', 'record-agent', ...entry('a2', a2())]));
+  test('set-baseref', () => p.guarded(['worktree', 'set-baseref']));
+  test('worker-record', () => {
+    p.guarded(['worktree', 'worker-record', '--path', a2(), '--pid', '1', '--plan', '01', '--summary-path', 's.md']);
   });
-  test('windows append --zz=1 names --zz', () => {
-    p.refused(['windows', 'append', '--zz=1'], 'Unknown flag: --zz', { exitCode: 1, reason: 'windows_usage' });
-    assert.doesNotMatch(p.run(['windows', 'append', '--zz=1']).stderr, /--zz=1/);
-  });
-  test('a control character from argv is shown escaped', () => {
-    const r = p.run(['git', 'base-branch', 'a\u001b[2Jb']);
-    assert.equal(r.exitCode, 1, r.stderr);
-    assert.ok(lastJsonLine(r.stderr).message.includes('a\\u001b[2Jb'), r.stderr);
-  });
+  test('worker-complete', () => p.guarded(['worktree', 'worker-complete', '--path', a2(), '--exit-code', '0']));
 });
