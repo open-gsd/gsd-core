@@ -248,6 +248,8 @@ import {
   stateCurrentPositionSlice,
   isSessionHeading,
   isSessionContinuityHeading,
+  stateSessionSpan,
+  sessionFieldScope,
   type OpenPhases,
   type PhasesOnRecord,
   isStateEntryHeading,
@@ -2828,20 +2830,7 @@ function matchSessionSection(body: string): string | null {
 
 /** The session section with its place in `body`. */
 function matchSessionSpan(body: string): ReturnType<typeof collectSection> {
-  return collectSection(body, isSessionHeading, { levelBounded: true })
-    ?? collectSection(body, isSessionContinuityHeading, { levelBounded: true });
-}
-
-
-/**
- * #4998: where the session fields (Stopped At, Paused At) are read from — the
- * session section, else the whole body — with fenced blocks blanked, because
- * `state record-session` writes them outside fences (`writeOutsideFences`).
- * A reader that still took a fenced example would sync it into frontmatter
- * over the field the writer just wrote.
- */
-function sessionFieldScope(body: string): string {
-  return maskFencedLines(matchSessionSection(body) ?? body);
+  return stateSessionSpan(body);
 }
 
 /**
@@ -6032,7 +6021,7 @@ type StateWriteIntentFailure = typeof STATE_WRITE_INTENT_FAILURE[keyof typeof ST
  * `order` means the body's sections were reordered (`name` is empty).
  */
 interface StateOutOfScopeRegion {
-  readonly region: 'frontmatter' | 'section' | 'preamble' | 'order';
+  readonly region: 'frontmatter' | 'section' | 'preamble' | 'order' | 'body field';
   readonly name: string;
 }
 
@@ -6817,8 +6806,14 @@ type StateBodyLabel = {
   readonly readBodyWide?: true;
   /** A command writes the label without masking fences and without first reading a value. */
   readonly unmaskedWriter?: true;
-  /** The line a command takes, where its pattern is its own and not the field reader's and writer's. */
-  readonly lineAt?: (body: string) => number | null;
+  /** With no session section, `record-session` writes the label anywhere in the body. */
+  readonly writtenBodyWide?: true;
+  /**
+   * The line a command takes, where its pattern is its own and not the field
+   * reader's and writer's. `head` is what the file holds above `body`; a line
+   * there gives a negative offset.
+   */
+  readonly lineAt?: (body: string, head: string) => number | null;
 };
 
 /** Every label a command or reader takes from the whole body of STATE.md. */
@@ -6833,12 +6828,19 @@ const STATE_BODY_LABELS: ReadonlyArray<StateBodyLabel> = [
   { label: 'Progress', keys: ['progress.percent'], unmaskedWriter: true },
   { label: 'Last Activity', keys: ['last_activity', 'last_activity_desc'], unmaskedWriter: true },
   { label: 'Last Activity Description', keys: ['last_activity_desc'], unmaskedWriter: true },
-  { label: 'Stopped At', keys: ['stopped_at'] },
+  { label: 'Stopped At', keys: ['stopped_at'], writtenBodyWide: true },
   { label: 'Paused At', keys: ['paused_at', 'status'], readBodyWide: true },
   { label: 'Plan', keys: [], unmaskedWriter: true },
   { label: 'Completed Phases', keys: [], unmaskedWriter: true },
   { label: 'State Head', keys: [] },
-  { label: 'milestone', keys: [] },
+  // The phase commands read it from the whole file, so a frontmatter line comes before a plain body line.
+  {
+    label: 'milestone', keys: [],
+    lineAt: (body, head) => {
+      const read = stateFieldRead(head + body, 'milestone');
+      return read === null ? null : read.at - head.length;
+    },
+  },
   // Phase start rewrites the bold line only, wherever it stands.
   { label: 'Current focus', keys: [], lineAt: (body) => /^[ \t]*\*\*Current focus:\*\*/im.exec(body)?.index ?? null },
   // The metrics update rewrites the first mention, at the start of a line or not.
@@ -6905,6 +6907,7 @@ function stateKeysFedByWrite(
   preBody: string,
   body: string,
   declared: ReadonlyArray<StateSectionTarget>,
+  head = '',
 ): Set<string> {
   const added = stateAddedLineSpans(preBody, body, declared);
   const outsideSession = stateAddedLineSpans(preBody, body,
@@ -6913,12 +6916,12 @@ function stateKeysFedByWrite(
   const session = matchSessionSpan(body);
   const masked = maskFencedLines(body);
   const fed = new Set<string>();
-  for (const { label, keys, readBodyWide, unmaskedWriter, lineAt } of STATE_BODY_LABELS) {
+  for (const { label, keys, readBodyWide, unmaskedWriter, writtenBodyWide, lineAt } of STATE_BODY_LABELS) {
     const sessionField = keys.some((key) => STATE_SESSION_FRONTMATTER_KEYS.has(key));
     const scope = sessionField ? session : label === 'Phase' ? position : null;
     const taken: Array<number | null> = [];
     if (lineAt !== undefined) {
-      taken.push(lineAt(body));
+      taken.push(lineAt(body, head));
     } else {
       const text = scope?.body ?? body;
       const read = stateFieldRead(sessionField ? maskFencedLines(text) : text, label);
@@ -6929,6 +6932,7 @@ function stateKeysFedByWrite(
         // masked, behind a line break (`writeOutsideFences`).
         const target = session === null ? null : stateFieldWriteTarget(`\n${maskFencedLines(session.body)}`, label);
         if (session !== null && target !== null) taken.push(session.bodyStart + target.at - 1);
+        if (session === null && writtenBodyWide === true) taken.push(stateFieldWriteTarget(masked, label)?.at ?? null);
       } else {
         // `state update` takes the first line outside fences (masking keeps the
         // offsets); a writer that does not mask them takes the first of all.
@@ -7121,9 +7125,11 @@ function verifyStateWriteIntent(
           Object.prototype.hasOwnProperty.call(FIELD_CLASSIFICATION, key)
           && resolveFrontmatterPath(preFm, key) === STATE_FIELD_ABSENT
           && resolveFrontmatterPath(postFm, key) !== STATE_FIELD_ABSENT;
-        for (const key of stateKeysFedByWrite(preBody, postBody, declaredSpans)) {
+        for (const key of stateKeysFedByWrite(preBody, postBody, declaredSpans, post.slice(0, post.length - postBody.length))) {
           if (declared(key)) continue;
-          const region: StateOutOfScopeRegion = { region: 'frontmatter', name: key };
+          // A label without a frontmatter key is named as what it is.
+          const keyless = STATE_BODY_LABELS.some((entry) => entry.keys.length === 0 && entry.label === key);
+          const region: StateOutOfScopeRegion = { region: keyless ? 'body field' : 'frontmatter', name: key };
           fedRegions.add(region);
           outOfScope.push(region);
         }

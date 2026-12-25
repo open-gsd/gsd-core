@@ -1232,6 +1232,23 @@ export function isSessionContinuityHeading(h: HeadingToken): boolean {
   return h.level === 2 && h.text.trim().toLowerCase() === 'session continuity';
 }
 
+/** The session section (`## Session`, else `## Session Continuity`) with its place in `body`. */
+export function stateSessionSpan(body: string): ReturnType<typeof collectSection> {
+  return collectSection(body, isSessionHeading, { levelBounded: true })
+    ?? collectSection(body, isSessionContinuityHeading, { levelBounded: true });
+}
+
+/**
+ * #4998: where the session fields (Stopped At, Paused At) are read from — the
+ * session section, else the whole body — with fenced blocks blanked, because
+ * `state record-session` writes them outside fences (`writeOutsideFences`).
+ * A reader that still took a fenced example would sync it into frontmatter
+ * over the field the writer just wrote.
+ */
+export function sessionFieldScope(body: string): string {
+  return maskFencedLines(stateSessionSpan(body)?.body ?? body);
+}
+
 export type StateEntryKind = 'decisions' | 'blockers';
 
 const ENTRY_HEADING_RE: Record<StateEntryKind, RegExp> = {
