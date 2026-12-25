@@ -340,7 +340,7 @@ issue:
 
    **Over budget is a WARNING, never a blocker** (ADR-2629 Decision 5). Recommend re-slicing into a tracer
    plus expansion slices; never fail the check on it. Report `estimate.confidence` alongside: `low` means
-   fewer than 3 completed phases carry actuals, so the figure is not yet calibrated for this project — say
+   fewer than 3 plans carry marked actuals, so the figure is not yet calibrated for this project — say
    so rather than presenting it as precise, and weigh the task/file thresholds above more heavily.
 
    A plan with no `estimate` block is not a defect; the field is optional and additive.
