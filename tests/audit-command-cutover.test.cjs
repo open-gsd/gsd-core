@@ -2752,6 +2752,123 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
         assertCounts(category, 0, 1, 'after acknowledge');
       });
     }
+
+    // One item per category that keys its marker on `status:`. `word` is a
+    // status the scan lists; a thread with no status needs the body heading.
+    const UAT_GAPS = ['# UAT', '', '## Gaps', '', '- truth: "something broke"', '  status: open'];
+    const CATEGORIES = {
+      debug_sessions: {
+        word: 'open', body: ['## Current Focus', 'digging'], id: (item) => item.slug,
+        rel: (name) => ['debug', `${name}.md`],
+        args: (name) => ['--category', 'debug_sessions', '--slug', name],
+      },
+      quick_tasks: {
+        word: 'needs_review', body: ['body'], id: (item) => item.slug,
+        rel: (name) => ['quick', name, `${name}-SUMMARY.md`],
+        args: (name) => ['--category', 'quick_tasks', '--dir', name],
+      },
+      threads: {
+        word: 'open', body: ['# Thread: idea', '', '## Status: OPEN'], id: (item) => item.slug,
+        rel: (name) => ['threads', `${name}.md`],
+        args: (name) => ['--category', 'threads', '--slug', name],
+      },
+      seeds: {
+        word: 'dormant', body: ['# An idea'], id: (item) => item.seed_id,
+        rel: (name) => ['seeds', `SEED-${name}.md`],
+        args: (name) => ['--category', 'seeds', '--seed-id', `SEED-${name}`],
+        itemName: (name) => `SEED-${name}`,
+      },
+      uat_gaps: {
+        word: 'gaps_found', body: UAT_GAPS, id: (item) => item.file,
+        rel: (name) => ['phases', `${name}-phase`, `${name}-UAT.md`],
+        args: (name) => ['--category', 'uat_gaps', '--phase', name, '--file', `${name}-UAT.md`],
+        itemName: (name) => `${name}-UAT.md`,
+      },
+      verification_gaps: {
+        word: 'gaps_found', body: ['# Verification'], id: (item) => item.file,
+        rel: (name) => ['phases', `${name}-phase`, `${name}-VERIFICATION.md`],
+        args: (name) => ['--category', 'verification_gaps', '--phase', name, '--file', `${name}-VERIFICATION.md`],
+        itemName: (name) => `${name}-VERIFICATION.md`,
+      },
+    };
+
+    function writeItem(spec, name, statusLines) {
+      return writePlanning(spec.rel(name), ['---', ...statusLines, '---', ...spec.body]);
+    }
+
+    function openIds(category) {
+      return audit(tmpDir).items[category].map(CATEGORIES[category].id).sort();
+    }
+
+    // A report outside the closed set makes the scan itself refuse, so
+    // verification reports have their own tests below.
+    for (const category of ['debug_sessions', 'quick_tasks', 'threads', 'seeds', 'uat_gaps']) {
+      test(`#7357: ${category} with a bare \`status:\` line is listed, and acknowledged, beside another open item`, () => {
+        const spec = CATEGORIES[category];
+        const itemName = spec.itemName || ((name) => name);
+        writeItem(spec, '01', ['status:']);
+        writeItem(spec, '02', [`status: ${spec.word}`]);
+        assert.deepEqual(openIds(category), [itemName('01'), itemName('02')], 'both are listed');
+
+        acknowledge(spec.args('01'));
+
+        assert.deepEqual(openIds(category), [itemName('02')], 'only the other item is still open');
+        assert.equal(audit(tmpDir).acknowledged[category], 1);
+      });
+    }
+
+    for (const [label, statusLine, shown] of [
+      ['a bare `status:` line', 'status:', '{}'],
+      ['a status in capitals', 'status: GAPS_FOUND', 'GAPS_FOUND'],
+      ['a status outside the closed set', 'status: done', 'done'],
+    ]) {
+      test(`#7357: acknowledging a verification report with ${label} is refused and writes nothing`, () => {
+        const spec = CATEGORIES.verification_gaps;
+        const filePath = writeItem(spec, '01', [statusLine]);
+        const before = fs.readFileSync(filePath);
+
+        const result = ack(tmpDir, [...spec.args('01'), '--milestone', 'v1.0']);
+
+        assert.equal(result.success, false, `acknowledge must fail. stdout: ${result.output}`);
+        assert.ok(result.error.includes('01-VERIFICATION.md'), `the message names the file: ${result.error}`);
+        assert.ok(result.error.includes(`has status "${shown}"`), `the message names the value: ${result.error}`);
+        assert.ok(fs.readFileSync(filePath).equals(before), 'the file is unchanged');
+      });
+    }
+
+    test('#7357 control: a verification report with no status line is acknowledged as unknown', () => {
+      const spec = CATEGORIES.verification_gaps;
+      writeItem(spec, '01', ['title: A report']);
+      assert.equal(acknowledge(spec.args('01')).status, 'unknown');
+    });
+
+    const FORMS = {
+      'a plain string': (word) => [`status: ${word}`],
+      'a padded string': (word) => [`status: " ${word} "`],
+      'capitals': (word) => [`status: ${word.toUpperCase()}`],
+      'an empty string': () => ['status: ""'],
+      'a bare line': () => ['status:'],
+      'no line': () => ['title: An item'],
+    };
+
+    // Parity between writer and scanner: whenever acknowledge succeeds, the
+    // next scan compares the value it stored, so the item is not open.
+    for (const [category, spec] of Object.entries(CATEGORIES)) {
+      for (const [form, statusLines] of Object.entries(FORMS)) {
+        test(`#7357 parity: ${category} with ${form} never stays open once acknowledged`, () => {
+          writeItem(spec, '01', statusLines(spec.word));
+          const refused = category === 'verification_gaps' && (form === 'capitals' || form === 'a bare line');
+          // A report with no status is not a gap, so the scan does not list it.
+          const listed = !(category === 'verification_gaps' && (form === 'an empty string' || form === 'no line'));
+          if (!refused) assertCounts(category, listed ? 1 : 0, 0, 'before acknowledge');
+
+          const result = ack(tmpDir, [...spec.args('01'), '--milestone', 'v1.0', '--at', '2026-08-15']);
+
+          assert.equal(result.success, !refused, `stdout: ${result.output}\nstderr: ${result.error}`);
+          if (!refused) assertCounts(category, 0, listed ? 1 : 0, 'after acknowledge');
+        });
+      }
+    }
   });
 }
 
