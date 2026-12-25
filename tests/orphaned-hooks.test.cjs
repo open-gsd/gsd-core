@@ -175,7 +175,11 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
   const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
   const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2));
   const groupsOf = (settings, event) => (settings.hooks && settings.hooks[event]) || [];
-  const markedGroups = (settings, event) => groupsOf(settings, event).filter((g) => g.note === 'team');
+  /** Matcher, mark and command texts: the installer may add `shell` to a hook it manages (Windows). */
+  const shape = (g) => ({ matcher: g.matcher, note: g.note, commands: g.hooks.map((h) => h.command) });
+  const eventShapes = (settings) => Object.fromEntries(
+    Object.entries(settings.hooks || {}).map(([event, groups]) => [event, groups.map(shape)]));
+  const markedGroups = (settings, event) => groupsOf(settings, event).filter((g) => g.note === 'team').map(shape);
   const allCommands = (settings) => Object.values(settings.hooks || {})
     .flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.command)));
   const countOf = (settings, text) => allCommands(settings).filter((c) => c === text).length;
@@ -207,7 +211,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
       const { stdout } = reinstall(root);
 
       const settings = readJson(localPath(root));
-      assert.deepStrictEqual(markedGroups(settings, event), after === null ? [] : [group(...after)]);
+      assert.deepStrictEqual(markedGroups(settings, event), after === null ? [] : [shape(group(...after))]);
       assert.strictEqual(countOf(settings, NOTIFY) + countOf(settings, INTEL), 0, 'no orphaned command may remain');
       assert.strictEqual(stdout.includes(CLEANED), cleaned, stdout);
     });
@@ -230,9 +234,9 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
 
     reinstall(root);
 
-    assert.deepStrictEqual(readJson(sharedPath(root)), { hooks: { SessionStart: [sessionGroup(USER)] } });
+    assert.deepStrictEqual(eventShapes(readJson(sharedPath(root))), { SessionStart: [shape(sessionGroup(USER))] });
     const local = readJson(localPath(root));
-    assert.deepStrictEqual(markedGroups(local, 'SessionStart'), [sessionGroup(update)]);
+    assert.deepStrictEqual(markedGroups(local, 'SessionStart'), [shape(sessionGroup(update))]);
     assert.strictEqual(countOf(local, update), 1);
     assert.strictEqual(countOf(local, USER), 0);
   });
@@ -244,7 +248,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
 
     reinstall(root);
 
-    assert.deepStrictEqual(readJson(sharedPath(root)), { hooks: { SessionStart: [sessionGroup(USER)] } });
+    assert.deepStrictEqual(eventShapes(readJson(sharedPath(root))), { SessionStart: [shape(sessionGroup(USER))] });
     const local = readJson(localPath(root));
     assert.deepStrictEqual(markedGroups(local, 'SessionStart'), []);
     assert.strictEqual(countOf(local, update), 1);
@@ -260,11 +264,149 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
 
     reinstall(root);
 
-    assert.deepStrictEqual(readJson(sharedPath(root)), { hooks: { SessionStart: [sessionGroup(USER)] } });
+    assert.deepStrictEqual(eventShapes(readJson(sharedPath(root))), { SessionStart: [shape(sessionGroup(USER))] });
     const local = readJson(localPath(root));
-    assert.deepStrictEqual(markedGroups(local, 'SessionStart'), [sessionGroup(pathExport)]);
+    assert.deepStrictEqual(markedGroups(local, 'SessionStart'), [shape(sessionGroup(pathExport))]);
     assert.strictEqual(countOf(local, update), 1);
     assert.strictEqual(countOf(local, pathExport), 1);
+  });
+
+  /** How many registered commands name one hook script, however they spell its path. */
+  const scriptCount = (settings, hookFile) => allCommands(settings).filter((c) => c.includes(hookFile)).length;
+
+  test('shared file: a retired and a current GSD hook leave a mixed group, the user command stays', (t) => {
+    const root = installedTree(t);
+    const update = gsdCommand(root, 'gsd-check-update.js');
+    fs.unlinkSync(localPath(root));
+    writeJson(sharedPath(root), { hooks: { SessionStart: [sessionGroup(NOTIFY, update, USER)] } });
+
+    reinstall(root);
+
+    assert.deepStrictEqual(eventShapes(readJson(sharedPath(root))), { SessionStart: [shape(sessionGroup(USER))] });
+    const local = readJson(localPath(root));
+    assert.strictEqual(countOf(local, NOTIFY), 0);
+    assert.strictEqual(countOf(local, update), 1);
+  });
+
+  test('shared file: a retired GSD hook goes when there is nothing to move', (t) => {
+    const root = installedTree(t);
+    writeJson(sharedPath(root), { hooks: { PreToolUse: [group(NOTIFY, USER)] } });
+
+    reinstall(root);
+
+    assert.deepStrictEqual(eventShapes(readJson(sharedPath(root))), { PreToolUse: [shape(group(USER))] });
+    assert.strictEqual(countOf(readJson(localPath(root)), NOTIFY), 0);
+  });
+
+  test('shared file: retired GSD hooks alone leave no empty event or hooks object behind', (t) => {
+    const root = installedTree(t);
+    writeJson(sharedPath(root), { myKey: true, hooks: { PreToolUse: [group(NOTIFY)] } });
+
+    reinstall(root);
+
+    assert.deepStrictEqual(readJson(sharedPath(root)), { myKey: true });
+  });
+
+  const UNTOUCHED_CASES = [
+    { name: 'without any GSD hook', settings: () => ({ hooks: { PreToolUse: [group(USER)], Stop: [] } }) },
+    { name: 'whose hooks key is an array', settings: (update) => ({ hooks: [sessionGroup(update, USER)] }) },
+  ];
+
+  for (const { name, settings } of UNTOUCHED_CASES) {
+    test(`a shared file ${name} stays byte for byte`, (t) => {
+      const root = installedTree(t);
+      const bytes = JSON.stringify(settings(gsdCommand(root, 'gsd-check-update.js')));
+      fs.writeFileSync(sharedPath(root), bytes);
+
+      const { stdout } = reinstall(root);
+
+      assert.strictEqual(fs.readFileSync(sharedPath(root), 'utf8'), bytes);
+      assert.ok(!stdout.includes('Migrated GSD hook entries'), stdout);
+    });
+  }
+
+  test('#338 move: a GSD hook the local file spells differently is not added again', (t) => {
+    const root = installedTree(t);
+    const update = gsdCommand(root, 'gsd-check-update.js');
+    const other = `node "${path.join(root, '.claude', 'hooks', 'gsd-check-update.js')}"`;
+    assert.notStrictEqual(other, update);
+    writeJson(localPath(root), { hooks: { SessionStart: [{ hooks: [command(other)] }] } });
+    writeJson(sharedPath(root), { hooks: { SessionStart: [sessionGroup(update, USER)] } });
+
+    reinstall(root);
+
+    assert.strictEqual(scriptCount(readJson(localPath(root)), 'gsd-check-update.js'), 1);
+    assert.deepStrictEqual(eventShapes(readJson(sharedPath(root))), { SessionStart: [shape(sessionGroup(USER))] });
+  });
+
+  for (const event of ['__proto__', 'constructor']) {
+    test(`#338 move: an event named ${event} does not stop the install`, (t) => {
+      const root = installedTree(t);
+      const update = gsdCommand(root, 'gsd-check-update.js');
+      fs.unlinkSync(localPath(root));
+      writeJson(sharedPath(root), { hooks: { [event]: [sessionGroup(update, USER)] } });
+
+      reinstall(root);
+
+      assert.deepStrictEqual(eventShapes(readJson(sharedPath(root))), { [event]: [shape(sessionGroup(USER))] });
+    });
+  }
+
+  test('#338 move: a local event value that is not an array is replaced by the moved hooks', (t) => {
+    const root = installedTree(t);
+    const update = gsdCommand(root, 'gsd-check-update.js');
+    writeJson(localPath(root), { hooks: { SessionStart: {} } });
+    writeJson(sharedPath(root), { hooks: { SessionStart: [sessionGroup(update, USER)] } });
+
+    reinstall(root);
+
+    assert.deepStrictEqual(markedGroups(readJson(localPath(root)), 'SessionStart'), [shape(sessionGroup(update))]);
+  });
+
+  test('a local event value that is not an array does not stop an install with nothing to move', (t) => {
+    const root = installedTree(t);
+    writeJson(localPath(root), { hooks: { SessionStart: {}, PreToolUse: 'x' } });
+
+    reinstall(root);
+
+    assert.strictEqual(scriptCount(readJson(localPath(root)), 'gsd-check-update.js'), 1);
+  });
+
+  test('#338 move: nothing moves into a local hooks value that is not an object', (t) => {
+    const root = installedTree(t);
+    const update = gsdCommand(root, 'gsd-check-update.js');
+    writeJson(localPath(root), { hooks: [] });
+    writeJson(sharedPath(root), { hooks: { SessionStart: [sessionGroup(update, USER)] } });
+
+    reinstall(root);
+
+    assert.deepStrictEqual(eventShapes(readJson(sharedPath(root))), { SessionStart: [shape(sessionGroup(update, USER))] });
+  });
+
+  test('a matcher repair leaves the user command under its own matcher, and a second install changes nothing', (t) => {
+    const root = installedTree(t);
+    const guard = gsdCommand(root, 'gsd-secret-read-guard.js');
+    const monitor = gsdCommand(root, 'gsd-context-monitor.js');
+    const fresh = readJson(localPath(root));
+    const matcherOf = (event, text) => groupsOf(fresh, event).find((g) => g.hooks.some((h) => h.command === text)).matcher;
+    writeJson(localPath(root), { hooks: {
+      PreToolUse: [{ matcher: 'Read', note: 'team', hooks: [command(guard), command(USER)] }],
+      PostToolUse: [{ note: 'team', hooks: [command(monitor), command(USER)] }],
+    } });
+
+    reinstall(root);
+
+    const once = readJson(localPath(root));
+    assert.deepStrictEqual(markedGroups(once, 'PreToolUse'), [{ matcher: 'Read', note: 'team', commands: [USER] }]);
+    assert.deepStrictEqual(markedGroups(once, 'PostToolUse'), [{ matcher: undefined, note: 'team', commands: [USER] }]);
+    for (const [event, text] of [['PreToolUse', guard], ['PostToolUse', monitor]]) {
+      const own = groupsOf(once, event).filter((g) => g.hooks.some((h) => h.command === text)).map(shape);
+      assert.deepStrictEqual(own, [{ matcher: matcherOf(event, text), note: undefined, commands: [text] }]);
+    }
+
+    reinstall(root);
+
+    assert.deepStrictEqual(readJson(localPath(root)), once);
   });
 
   test('#338 move: a group of GSD commands only leaves settings.json', (t) => {
