@@ -65,7 +65,9 @@ function filesBelow(dir) {
 
 function trackedFiles(root) {
   try {
-    const out = execFileSync('git', ['ls-files', '-z'], {
+    // A container's checkout can belong to another user. Trust this one directory, for this call only.
+    const safe = `safe.directory=${path.resolve(root).split('\\').join('/')}`;
+    const out = execFileSync('git', ['-c', safe, 'ls-files', '-z'], {
       cwd: root,
       encoding: 'utf8',
       maxBuffer: 1 << 28,

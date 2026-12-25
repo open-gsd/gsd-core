@@ -73,6 +73,11 @@ describe('the committed manifest', () => {
     assert.deepEqual(JSON.parse(r.stdout), { ok: true, problems: [] });
   });
 
+  test('--check passes in a checkout that git attributes to another user', () => {
+    const r = runGen(['--check'], { env: { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' } });
+    assert.equal(r.code, 0, `stdout=${r.stdout} stderr=${r.stderr}`);
+  });
+
   test('holds a cell for every installable runtime, scope, profile and prefix mode', () => {
     const { runtimes } = require('../gsd-core/bin/lib/capability-registry.cjs');
     const ids = Object.keys(runtimes).filter((id) => runtimes[id].runtime.configHome.kind !== 'none');
@@ -111,15 +116,19 @@ describe('the committed manifest', () => {
   });
 
   test('holds no machine path and no backslash', () => {
-    const paths = committed().groups.flatMap((group) => group.paths);
-    for (const p of paths) {
+    const manifest = committed();
+    for (const p of manifest.groups.flatMap((group) => group.paths)) {
       assert.match(p, /^<(CONFIG_DIR|HOME|PROJECT_ROOT)>\//);
-      assert.equal(p.includes('\\'), false, p);
     }
-    const text = fs.readFileSync(COMMITTED, 'utf8');
-    for (const machine of [ROOT, require('node:os').homedir(), require('node:os').tmpdir()]) {
-      assert.equal(text.includes(machine.split('\\').join('/')), false, machine);
-    }
+    // Whole path prefixes, not substrings: a short directory name (/work) is also part of `gsd-core/workflows`.
+    const machine = [require('node:os').homedir(), require('node:os').tmpdir()].map((dir) => dir.split('\\').join('/'));
+    const under = (s) => machine.some((dir) => [s, ...s.split(/[\s"'=:(]/)].some((part) => part === dir || part.startsWith(`${dir}/`)));
+    const strings = (value) => {
+      if (typeof value === 'string') return [value];
+      if (value === null || typeof value !== 'object') return [];
+      return Object.entries(value).flatMap(([key, inner]) => [key, ...strings(inner)]);
+    };
+    assert.deepEqual(strings(manifest).filter((s) => path.posix.isAbsolute(s) || /^[A-Za-z]:/.test(s) || s.includes('\\') || under(s)), []);
   });
 
   test('does not depend on HOME, a config-home or GSD_* variable, or the working directory', (t) => {
@@ -457,7 +466,8 @@ describe('preconditions', () => {
     // nothing is written into it.
     const index = path.join(withTmp(t), 'index');
     const env = { ...process.env, GIT_INDEX_FILE: index };
-    const git = (args, options) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', timeout: SEAM_DEFAULT_TIMEOUT_MS, ...options }).trim();
+    const safe = ['-c', `safe.directory=${ROOT.split('\\').join('/')}`];
+    const git = (args, options) => execFileSync('git', [...safe, ...args], { cwd: ROOT, encoding: 'utf8', timeout: SEAM_DEFAULT_TIMEOUT_MS, ...options }).trim();
     fs.copyFileSync(path.resolve(ROOT, git(['rev-parse', '--git-path', 'index'])), index);
     git(['update-index', '--force-remove', 'gsd-core/workflows/execute-plan.md'], { env });
     const r = runGen(['--check'], { env });
