@@ -382,9 +382,8 @@ function updateSection(fileContent: string, sectionName: string, newContent: str
  * writes the body generated now, `current` leaves a section that already holds that body, byte
  * for byte as the write persists it under the marker written now, so the undone re-spacing
  * cannot widen the write's scope. A section is unedited when it matches one of `references`
- * (the body generated now, then in link mode the root-relative import earlier versions wrote,
- * then the fallback body written while the source was missing), after trimming and collapsing
- * 3+ newlines, either as written or in its persisted form: the reference replaces the section
+ * (the body generated now first, then the texts the caller knows an earlier run or version
+ * wrote for the section), after trimming and collapsing 3+ newlines, either as written or in its persisted form: the reference replaces the section
  * in the file as read and the whole document is normalized as `platformWriteSync` normalizes
  * it (`prior` from `markdownWritePrior`), line endings aside. With a prior only the reference
  * is re-spaced, so a hand edit still counts, except a blank line the write added and a person
@@ -1346,9 +1345,9 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
   // #7037: Claude Code resolves an `@` import from the real directory of the file
   // that holds it, so link mode writes the path from there, and a `.claude` that
   // is a symbolic link takes the path from its target. The output lies inside the
-  // project when one of its directory's ancestors, as written, has the project's
-  // real path, so a symlinked spelling of the root still counts; an output with no
-  // such ancestor keeps the project-root-relative path.
+  // project when one of its directory's ancestors, as written with `..` resolved,
+  // has the project's real path, so a symlinked spelling of the root still counts;
+  // an output with no such ancestor keeps the project-root-relative path.
   const realpathOrNull = (p: string): string | null => {
     try { return fs.realpathSync.native(p); } catch { return null; }
   };
@@ -1357,7 +1356,7 @@ function cmdGenerateClaudeMd(ctx: ProjectContext, options: CmdGenerateClaudeMdOp
   const outputDir = path.dirname(outputPath);
   const realRoot = realpathOrNull(cwd);
   let insideProject = false;
-  for (let dir = outputDir; realRoot !== null && !insideProject; dir = path.dirname(dir)) {
+  for (let dir = path.resolve(outputDir); realRoot !== null && !insideProject; dir = path.dirname(dir)) {
     if (realpathOrNull(dir) === realRoot) insideProject = true;
     else if (path.dirname(dir) === dir) break;
   }

@@ -2492,7 +2492,7 @@ capture_thought({
 **目的：** 允许项目将其 CLAUDE.md 存储在非根位置。`claude_md_path` 配置键控制 `/gsd-profile-user` 和相关命令写入生成的 CLAUDE.md 文件的位置。
 
 **需求：**
-- REQ-CMDPATH-01：`claude_md_path` 默认为 `./CLAUDE.md`
+- REQ-CMDPATH-01：`claude_md_path` 默认为 `./.claude/CLAUDE.md`
 - REQ-CMDPATH-02：画像生成命令从配置读取路径并写入指定位置
 - REQ-CMDPATH-03：相对路径从项目根路径解析
 

@@ -553,6 +553,11 @@ describe('#7037: link-mode imports resolve from the instruction file', () => {
       const output = generate([]).claude_md_path;
       assert.strictEqual(output, path.join(sibling, 'CLAUDE.md'));
       assert.deepStrictEqual(importLines(output), ['@.planning/PROJECT.md', '@.planning/codebase/STACK.md']);
+
+      // An absolute path that leaves the project through `..` is written as given.
+      const spelled = [fs.realpathSync.native(tmpDir), '..', path.basename(sibling), 'AGENTS.md'].join(path.sep);
+      generate(['--output', spelled]);
+      assert.deepStrictEqual(importLines(path.join(sibling, 'AGENTS.md')), ['@.planning/PROJECT.md', '@.planning/codebase/STACK.md']);
     } finally {
       cleanup(elsewhere);
       cleanup(sibling);
