@@ -192,7 +192,7 @@ Calculate milestone statistics:
 ```bash
 git log --oneline --grep="feat(" | head -20
 git diff --stat FIRST_COMMIT..LAST_COMMIT | tail -1
-find . -name "*.swift" -o -name "*.ts" -o -name "*.py" | xargs wc -l 2>/dev/null || true
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)**/*.swift' ':(glob)**/*.ts' ':(glob)**/*.py' 2>/dev/null | sed 's|^|./|' | tr '\n' '\0' | xargs -0 wc -l 2>/dev/null || true
 git log --format="%ai" FIRST_COMMIT | tail -1
 git log --format="%ai" LAST_COMMIT | head -1
 ```
@@ -281,7 +281,7 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-echo "QUICK_QUESTION=$([ -n "$(find "${PLANNING_ROOT}/quick/" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)" ] && echo due || echo skip)"
+echo "QUICK_QUESTION=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; _q=skip; for d in "${PLANNING_ROOT}"/quick/*/; do [ -L "${d%/}" ] || _q=due; done; echo "$_q")"
 ```
 
 If the line above printed `QUICK_QUESTION=due`, ask:

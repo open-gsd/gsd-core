@@ -17,7 +17,7 @@ module.exports = {
 
     ctx.doc('gsd-core/workflows/execute-phase/steps/verify-phase-goal.md')
       .step('verifier_dispatch')
-      .has(/NEXT_COMMAND=[^\n]*\nVALIDATION_FILE=\$\(find [^\n]*\nif \[ "\$STATUS" = "gaps_found" \] && \[ -n "\$VALIDATION_FILE" \]; then\n\s*COMMIT_REASON=\$\(gsd_run query commit "docs\(phase-\$\{PHASE_NUMBER\}\)[^\n]*--files "\$\{VALIDATION_FILE\}" --pick reason\) \|\| COMMIT_REASON=/, 'the status-read fence must end by committing VALIDATION.md, only for gaps_found and without blocking')
+      .has(/NEXT_COMMAND=[^\n]*\nshopt [^\n]*\nVALIDATION_FILE=""\nfor f in "\$\{PHASE_DIR\}"\/\*-VALIDATION\.md; do [^\n]*\nif \[ "\$STATUS" = "gaps_found" \] && \[ -n "\$VALIDATION_FILE" \]; then\n\s*COMMIT_REASON=\$\(gsd_run query commit "docs\(phase-\$\{PHASE_NUMBER\}\)[^\n]*--files "\$\{VALIDATION_FILE\}" --pick reason\) \|\| COMMIT_REASON=/, 'the status-read fence must end by committing VALIDATION.md, only for gaps_found and without blocking')
       .has('WARNING: VALIDATION.md was not committed', 'a failed commit must be visible')
       .lacks(/query commit [^\n]*2>/, "the commit's stderr must not be redirected")
       .lacks('frontmatter.set', 'the shared step writes nothing itself');
