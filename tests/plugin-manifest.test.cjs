@@ -129,6 +129,15 @@ describe('A: .claude-plugin/plugin.json', () => {
     assert.ok(fs.readdirSync(sourceDir).some(f => f.endsWith('.md')), 'commands/gsd/ must contain at least one .md file');
   });
 
+  test('#6052: agents lists every agent once; a .compact.md twin shares its canonical name and is left out', (t) => {
+    if (!manifest) { t.skip('manifest could not be parsed'); return; }
+    // With the key absent Claude Code scans agents/ and registers both files of a pair under one name.
+    const expected = fs.readdirSync(path.join(ROOT, 'agents'))
+      .filter((file) => file.endsWith('.md') && !file.endsWith('.compact.md'))
+      .map((file) => `./agents/${file}`);
+    assert.deepEqual(manifest.agents, expected.sort());
+  });
+
   test('#3029: hooks field is ABSENT — Claude Code auto-loads hooks/hooks.json (explicit declaration caused duplicate-rejection)', (t) => {
     if (!manifest) { t.skip('manifest could not be parsed'); return; }
     assert.ok(!manifest.hooks, 'plugin.json must NOT declare hooks — Claude Code auto-loads hooks/hooks.json; an explicit declaration causes a duplicate-rejection that silently disables all hooks (#3029)');
@@ -476,8 +485,7 @@ describe('C: plugin.json schema validation', () => {
     commands: 'gsd',
     hooks: 'hooks.json',
     skills: 'gsd-add-tests',
-    // #3751: agents/ is undeclared in plugin.json (CLI-convention pickup), so
-    // the expected entry is a shipped agent file, not a manifest-declared path.
+    // #3751: the whole agents/ tree is copied; the entry is one shipped agent file.
     agents: 'gsd-executor.md',
   };
 
