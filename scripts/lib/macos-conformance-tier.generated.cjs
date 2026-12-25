@@ -261,6 +261,7 @@ module.exports = {
   "tests/precommit-alias-drift-hook.test.cjs",
   "tests/prepush-enterprise-email-hook.test.cjs",
   "tests/process-seam.process.test.cjs",
+  "tests/profile-output.test.cjs",
   "tests/profile-pipeline.test.cjs",
   "tests/project-context-cli.test.cjs",
   "tests/project-context.test.cjs",
