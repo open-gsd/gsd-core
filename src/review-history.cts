@@ -236,7 +236,12 @@ function ledgerLines(text: string): string[] {
     return unfenced < 0 ? find(from, test) : unfenced;
   };
   /** A frontmatter fence line: the opening form, which the fence owner reads, with any trailing blanks. */
-  const delimiter = (line: string): boolean => locateFrontmatterFence(`${line.replace(/[ \t]+$/, '')}\n`) !== null;
+  const delimiter = (line: string): boolean => {
+    // A loop, not `[ \t]+$`: that expression is quadratic on a long run of blanks, and `trimEnd` strips more than these two.
+    let end = line.length;
+    while (line[end - 1] === ' ' || line[end - 1] === '\t') end--;
+    return locateFrontmatterFence(`${line.slice(0, end)}\n`) !== null;
+  };
   // The frontmatter candidates, in one pass over the lines.
   const blocks: Array<[number, number]> = [];
   let open = -1;

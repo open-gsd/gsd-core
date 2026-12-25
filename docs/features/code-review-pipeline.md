@@ -143,11 +143,13 @@ A run that changes nothing rewrites nothing, so a re-executed phase does not pro
 with no content.
 
 **What is generated and what is kept (#7394).** The gate generates the frontmatter, the title, the table and the three legend lines
-under it, and rewrites them; an edit inside the frontmatter or the legend is replaced. The title is the one with that header below
+under it, and rewrites them; an edit inside the frontmatter or the legend is replaced. A bare quoted frontmatter that is the only
+block cannot be told from the real one, and is replaced too. The title is the one with that header below
 it; the frontmatter is the last block above the title that starts with `phase:` and has a `recorded:` or `titles:` line; the
 table is the one under the four-column header `Finding | Severity | Disposition | Source`; and the legend is the first
-"Dispositions: `open` (" line below that header. A line outside a closed code fence wins over a fenced one for each of them. When
-a second unfenced frontmatter or legend could be the generated one, the console says which line was used. Every other line is yours and is written back byte for byte:
+"Dispositions: `open` (" line below that header. A line outside a closed code fence wins over a fenced one for each of them. The
+console says which line was used when more than one frontmatter block stands above the title, when the one used is fenced, or
+when a second unfenced legend stands below the header. Every other line is yours and is written back byte for byte:
 above the frontmatter, above the title, between the title and the table, between the table and the legend, and after the legend.
 
 Between the title and the legend, a line in the ledger's row shape (finding id, severity, one of the four dispositions, source) is a
