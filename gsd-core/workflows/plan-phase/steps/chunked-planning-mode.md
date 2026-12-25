@@ -4,10 +4,10 @@
 
 Chunked mode splits the single planner run into a short outline run + N short per-plan
 runs (~3–5 min each), committing each plan individually for crash resilience. Rerunning
-`/gsd:plan-phase {N} --chunked` resumes from the last committed plan.
+`/gsd:plan-phase {N} --chunked ${GSD_WS}` resumes from the last committed plan.
 
 For recovering plans from a prior *non-chunked* run, use step 6's "Add more plans" or
-proceed to `/gsd:execute-phase` — don't start a fresh chunked run over them.
+proceed to `/gsd:execute-phase {N} ${GSD_WS}` — don't start a fresh chunked run over them.
 
 Set `CHUNKED_PARALLEL` from config, here rather than in `plan-phase.md`, so the two extra
 `gsd_run` calls it costs are paid only on a run that already reached this section (#3777) —
@@ -203,9 +203,14 @@ GSD_ARGS=${GSD_ARGS%$'\n'}
    If the scan reports collisions, return the structured issues to the planner to revise the
    affected uncommitted entries from this batch with distinct IDs, then scan again. Allow at
    most two revisions. If collisions remain or the scan fails, report the result and stop
-   before committing the entry.
+   before committing the entry. Wherever the snippet shows `$ARGUMENTS`, write the parent command's original argument string there (#4772).
 ```bash
-gsd_run query commit "docs(${PADDED_PHASE}): plan ${plan_id} (chunked)" --files "${PHASE_DIR}/${plan_id}-PLAN.md"
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs(${PADDED_PHASE}): plan ${plan_id} (chunked)" --files "${PHASE_DIR}/${plan_id}-PLAN.md"
 ```
 
 8. **Recovery:** any entry that did not reach `marker_received` (missing file in step 6, or

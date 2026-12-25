@@ -27,6 +27,7 @@ import { declareGateExit } from './gate-exit.cjs';
 import { partitionPredicateArgs, parsePredicateFlags } from './gate-args.cjs';
 import { evaluateDecisionCoveragePlan } from './gate-decision-coverage-plan.cjs';
 import { evaluateDecisionCoverageVerify } from './gate-decision-coverage-verify.cjs';
+import { evaluateDecisionFormat } from './gate-decision-format.cjs';
 import { evaluateEvaluationScope } from './gate-evaluation-scope.cjs';
 import { evaluateUiPlanGate, computeUiPlanGate } from './gate-ui-plan.cjs';
 import { evaluateUiSafetyGate, computeUiSafetyGate } from './gate-ui-safety.cjs';
@@ -79,6 +80,10 @@ function cmdDecisionCoveragePlan(ctx: ProjectContext, args: string[], raw: boole
 
 function cmdDecisionCoverageVerify(ctx: ProjectContext, args: string[], raw: boolean): void {
   emitGateResult(evaluateDecisionCoverageVerify({ ctx, args: args.slice(2) }), raw);
+}
+
+function cmdDecisionFormat(ctx: ProjectContext, args: string[], raw: boolean): void {
+  emitGateResult(evaluateDecisionFormat({ ctx, args: args.slice(2) }), raw);
 }
 
 function cmdEvaluationScope(ctx: ProjectContext, args: string[], raw: boolean): void {
@@ -166,6 +171,10 @@ function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckComm
     case 'decision-coverage-verify':
       cmdDecisionCoverageVerify(ctx, args, raw);
       return;
+    case 'decision-format':
+      // #4882: the write-time check discuss-phase runs on the CONTEXT.md it just wrote.
+      cmdDecisionFormat(ctx, args, raw);
+      return;
     case 'evaluation-scope':
       // ADR-5057 §4 / #5164: the one resolver for which commits and files a gate or
       // workflow step evaluates (`--phase N`, `--plan P-N` or `--quick ID`).
@@ -238,7 +247,7 @@ function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckComm
       cmdProhibitionEnforcement(ctx, args, raw);
       return;
     default:
-      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, evaluation-scope, gap-analysis-plan-post, predicate, prohibition-enforcement, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
+      error('Unknown check subcommand. Available: api-coverage-verify-pre, auto-mode, decision-coverage-plan, decision-coverage-verify, decision-format, evaluation-scope, gap-analysis-plan-post, predicate, prohibition-enforcement, tdd-red-evidence, tdd-review-checkpoint, ui-plan-gate, ui-safety-gate, verify-command-paths, verify-failure-directions, verify-schema-drift, verify-codebase-drift, verify-context-drift', ERROR_REASON.SDK_UNKNOWN_COMMAND);
   }
 }
 

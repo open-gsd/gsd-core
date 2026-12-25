@@ -1,0 +1,63 @@
+# How to export the docs to the published site
+
+This page is for maintainers. `scripts/export-docs-site.cjs` turns the user-facing pages in `docs/` into the GSD Core pages of docs.opengsd.net. The site keeps its own `introduction` and `quickstart` pages; every other GSD Core page comes from here. Running the export from the site repository automatically is tracked in [#3655](https://github.com/open-gsd/gsd-core/issues/3655) and is not live yet.
+
+## Check that the docs can be exported
+
+The script reads and writes Markdown with development dependencies. Install them once in the checkout that holds the script:
+
+```bash
+npm ci --ignore-scripts
+```
+
+```bash
+node scripts/export-docs-site.cjs --check
+```
+
+It converts every page and writes nothing. Each written page is parsed the way the site parses MDX, and refused if it holds anything that could run. It does not replace the site's own build. Exit 0 means the docs can be exported, exit 1 lists the violations, and exit 64 means the command was used wrongly. Add `--json` to get the violations as data. `npm run lint:ci` runs this check.
+
+## Export into a site checkout
+
+Export the docs of the latest release, not of `next`:
+
+```bash
+node scripts/export-docs-site.cjs --docs <gsd-core release checkout>/docs --out <site checkout>
+```
+
+`--out` must hold a `docs.json`. The export owns `core/navigation.json`, `core/redirects.json` and the pages under `core/` that carry the "Generated from" comment. It deletes a generated page whose source is gone, and it never touches a file without that comment. `--ref <name>` sets the branch or tag that links to unexported files point at; the default is `main`.
+
+If there is any violation, nothing is written.
+
+## Read a violation
+
+Each line names the file, the line number when there is one, and the kind:
+
+| Kind | What it means | What to do |
+|------|---------------|------------|
+| `link_target_missing` | A relative link names a file that does not exist | Fix the path |
+| `link_anchor_missing` | A link names a heading that does not exist, or one inside a quote, list, footnote or HTML element, which gets no anchor on the site | Point it at a heading that stands on its own, or drop the anchor |
+| `fence_unclosed` | A code fence is never closed | Close it |
+| `title_missing` | The page has no `# ` heading | Add one |
+| `title_duplicate` | The page has two `# ` headings | Make the second a `## ` heading |
+| `config_entry_stale` | The exclude or redirect list names a page that is gone (`--check` only) | Edit `scripts/export-docs-site.config.json` |
+| `not_regular_file` | A symlink or other special file is where a page should be | Replace it with a real file |
+| `route_collision` | Two pages would get the same address | Rename one |
+| `target_not_generated` | The site has a hand-made file where a page would be written, or a symlinked folder on the way to it | Move or delete the file or link in the site repository |
+| `unsafe_url` | A link or `href`/`src` uses a scheme other than `http`, `https` or `mailto` | Use one of those, or a relative path |
+| `unsafe_attribute` | An HTML tag carries an attribute that is not on the safe list, such as `style` or `onclick`, or an `id` or `name` that starts with `__` | Remove or rename the attribute |
+| `unsafe_path` | A file or folder name of a page holds characters other than letters, digits, `.`, `_` and `-` | Rename it |
+| `line_separator` | A line holds a U+2028 or U+2029 character | Delete the character |
+| `text_too_long` | A page is longer than 400,000 characters; a line is longer than 20,000, or opens more than 10 quote and list markers; or a block is longer than 60,000 characters or holds more than 2,000 brackets, `*`, `_`, `~`, `<`, `!`, addresses or quote and list markers. A block is the text between two blank lines, so a list, a table or a long code block without blank lines counts as one. One line holds at most 2,000 repeated blanks. The same limits hold for a description in `docs/README.md` | Add blank lines, or split it |
+| `unsafe_output` | The written page would not show as plain content: it would not parse, or it holds code, math or an element or attribute that is not allowed. The line is in the written page. A heading whose text holds `{#` or `{/*` is refused this way too: the site takes them for the start of the heading's id or of a comment. So is any opening or closing tag whose name starts with `MDX` in capitals, even in code: the site rewrites a page that holds one in a second way. The line is then that of the first such tag in the docs page. If no line is given, search the page for `MDX`, also after `&lt;`, and look at its entry in `docs/README.md` | Simplify the Markdown at that place; report it, because an ordinary page never causes this |
+
+## Leave a page out
+
+A new page is exported without registration. To keep a contributor-only page off the site, add it to `exclude` in `scripts/export-docs-site.config.json`, with its path under `docs/` and a one-line reason. Links to it then go to GitHub.
+
+## Allow broken links
+
+```bash
+node scripts/export-docs-site.cjs --docs <dir> --out <site> --allow-broken-links
+```
+
+This reports missing targets and anchors without failing: a dead link becomes plain text, and a dead anchor is dropped from the link. Use it only to export a release that predates this check. When the released docs pass, stop using it.
