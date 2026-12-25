@@ -136,11 +136,10 @@ describe('#6905: the installed source line defines gsd_run', { skip: process.pla
       for (const nested of ['', 'pkg']) {
         const box = sandbox({ nested });
         install(box, [...args, '--local']);
-        const opts = { cwd: box.repo, timeoutMs: GIT_FIXTURE_TIMEOUT_MS };
         const identity = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
-        gitOrThrow([...identity, 'commit', '-q', '--allow-empty', '-m', 'init'], opts);
+        gitOrThrow([...identity, 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: box.repo, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
         const worktree = path.join(box.root, 'worktree');
-        gitOrThrow(['worktree', 'add', '-q', worktree], opts);
+        gitOrThrow(['worktree', 'add', '-q', worktree], { cwd: box.repo, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
         const cwd = path.join(worktree, nested, 'sub');
         fs.mkdirSync(cwd, { recursive: true });
         assertGuardFinds(box, path.join(box.project, dir), { cwds: [worktree, cwd] });
