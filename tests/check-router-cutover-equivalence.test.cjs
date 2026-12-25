@@ -297,13 +297,11 @@ describe('R1 router export surface', () => {
     'cmdTddRedEvidence',
     'cmdCheckPredicate',
     'buildPredicateDeps',
-    'parsePredicateFlags',
-    'partitionPredicateArgs',
     'readPhaseScope',
   ];
 
-  test('there are exactly 15 exports and every one is a function', () => {
-    assert.strictEqual(EXPECTED.length, 15);
+  test('there are exactly 13 exports and every one is a function', () => {
+    assert.strictEqual(EXPECTED.length, 13);
     for (const name of EXPECTED) {
       assert.strictEqual(typeof router[name], 'function', `${name} is a function`);
     }

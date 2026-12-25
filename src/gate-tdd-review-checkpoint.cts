@@ -28,6 +28,7 @@
 import path from 'node:path';
 import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { resolvePhaseDir } from './gate-phase-context.cjs';
 import { readDirEvidence, readPlanSetEvidence, readTextEvidence } from './gate-evidence.cjs';
 import { resolveEvaluationScope, commitIsAncestor } from './gate-evaluation-scope.cjs';
@@ -172,7 +173,9 @@ function unreadableReview(phase: string, tddPlans: number, unreadable: Unreadabl
 export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
   requireProjectContext(input.ctx, 'evaluateTddReviewCheckpoint');
   const ctx = input.ctx;
-  const phase = input.args[0] || '';
+  const read = readGateArgs('tdd-review-checkpoint', input.args);
+  if ('failure' in read) return read;
+  const phase = read.words[0] ?? '';
   if (!phase) {
     return gateUsageFailure(
       GATE_FAILURE_CODE.SDK_MISSING_ARG,

@@ -434,7 +434,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 node gsd-tools.cjs graphify build
 
 # グラフで用語を検索
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>"
 
 # グラフの鮮度と統計を表示
 node gsd-tools.cjs graphify status
@@ -443,7 +443,7 @@ node gsd-tools.cjs graphify status
 node gsd-tools.cjs graphify diff
 
 # 現在のグラフの名前付きスナップショットを書き込む
-node gsd-tools.cjs graphify snapshot [name]
+node gsd-tools.cjs graphify build snapshot
 ```
 
 ユーザー向けエントリーポイント: `/gsd-graphify`（[コマンドリファレンス](COMMANDS.md#gsd-graphify) を参照）。

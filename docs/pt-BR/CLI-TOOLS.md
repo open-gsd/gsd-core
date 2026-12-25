@@ -437,7 +437,7 @@ Constrói, consulta e inspeciona o grafo de conhecimento do projeto em `.plannin
 node gsd-tools.cjs graphify build
 
 # Pesquisa um termo no grafo
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>"
 
 # Exibe atualidade e estatísticas do grafo
 node gsd-tools.cjs graphify status
@@ -446,7 +446,7 @@ node gsd-tools.cjs graphify status
 node gsd-tools.cjs graphify diff
 
 # Grava um snapshot nomeado do grafo atual
-node gsd-tools.cjs graphify snapshot [name]
+node gsd-tools.cjs graphify build snapshot
 ```
 
 Ponto de entrada para o usuário: `/gsd-graphify` (consulte a [Referência de Comandos](COMMANDS.md#gsd-graphify)).
