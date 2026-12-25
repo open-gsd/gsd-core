@@ -174,7 +174,7 @@ Write document(s) to `.planning/codebase/` using the templates below.
 3. If something is not found, use "Not detected" or "Not applicable"
 4. Always include file paths with backticks
 
-**ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation. If a document exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success.
+**ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 </step>
 
 <step name="return_confirmation">

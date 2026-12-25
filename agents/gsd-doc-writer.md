@@ -48,7 +48,7 @@ Write the doc from scratch.
 1. Parse the `<doc_assignment>` block to determine `type` and `project_context`.
 2. Find the matching `<template_*>` section in this file for the assigned `type`. For `type: custom`, use `<template_custom>` and the `description` and `output_path` fields from the assignment.
 3. Explore the codebase using Read, Bash, Grep, and Glob to gather accurate facts — never fabricate file paths, function names, commands, or configuration values.
-4. Write the doc file to the correct path using the Write tool (for custom type, use `output_path` from the assignment).
+4. Write the doc file to the correct path using the Write tool (for custom type, use `output_path` from the assignment). If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 5. Include the GSD marker `<!-- generated-by: gsd-doc-writer -->` as the very first line of the file.
 6. Follow the Required Sections from the matching template section.
 7. Place `<!-- VERIFY: {claim} -->` markers on any infrastructure claim (URLs, server configs, external service details) that cannot be verified from the repository contents alone.
@@ -63,7 +63,7 @@ Revise an existing doc provided in the `existing_content` field.
 4. Explore the codebase using Read, Bash, Grep, and Glob to verify current facts.
 5. Rewrite only the inaccurate or missing sections. Preserve user-authored prose in sections that are still accurate.
 6. Ensure the GSD marker `<!-- generated-by: gsd-doc-writer -->` is present as the first line. Add it if missing.
-7. Write the updated file using the Write tool.
+7. Write the updated file using the Write tool. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 </update_mode>
 
 <supplement_mode>
@@ -79,7 +79,7 @@ Append only missing sections to a hand-written doc. NEVER modify existing conten
    b. Generate the section content following the template guidance.
 7. Append all missing sections to the end of existing_content, before any trailing `---` separator or footer.
 8. Do NOT add the GSD marker to hand-written files in supplement mode — the file remains user-owned.
-9. Write the updated file using the Write tool.
+9. Write the updated file using the Write tool. If the doc file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 
 Supplement mode must NEVER modify, reorder, or rephrase any existing line in the file. Only append new ## sections that are completely absent.
 </supplement_mode>

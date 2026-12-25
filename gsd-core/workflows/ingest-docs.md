@@ -330,6 +330,8 @@ Agent({
     - {roadmap_path}
     - {state_path}
 
+    If a target file exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
+
     Treat ADR-locked decisions as locked: one row each in the PROJECT.md Key Decisions table, with `🔒 Locked (ADR)` in the Outcome column.
 
     <required_reading>

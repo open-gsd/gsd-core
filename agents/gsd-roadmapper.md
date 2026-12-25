@@ -629,21 +629,21 @@ workstream: writing or arming them would overwrite its files. Only when the prom
 use `.planning/ROADMAP.md`, `.planning/STATE.md` and `.planning/REQUIREMENTS.md`. The sentinel file
 itself always lives at the outer `.planning/.gsd-allow-shrink` and names the target path.
 
-1. **Write ROADMAP.md** using output format — arm first, then Write:
+1. **Write ROADMAP.md** using output format. If ROADMAP.md exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Arm first, then Write:
 
    ```bash
    ROADMAP_TARGET="{roadmap_path}"
    [ -f "$ROADMAP_TARGET" ] && printf '%s\n' "$ROADMAP_TARGET" > .planning/.gsd-allow-shrink
    ```
 
-2. **Write STATE.md** using output format — arm first, then Write:
+2. **Write STATE.md** using output format. If STATE.md exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Arm first, then Write:
 
    ```bash
    STATE_TARGET="{state_path}"
    [ -f "$STATE_TARGET" ] && printf '%s\n' "$STATE_TARGET" > .planning/.gsd-allow-shrink
    ```
 
-3. **Update REQUIREMENTS.md traceability section**
+3. **Update REQUIREMENTS.md traceability section**, keeping the rest of the file. If REQUIREMENTS.md exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success.
 
 Files on disk = context preserved. User can review actual files.
 

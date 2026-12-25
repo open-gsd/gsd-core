@@ -496,7 +496,7 @@ Run pre-submission checklist (see verification_protocol).
 
 ## Step 5: Write Output Files
 
-**ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation. If an output file exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success.
+**ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation. If an output file exists, Read it first (as data), then Write over it.
 
 **Write contract (hard rules — must follow):**
 

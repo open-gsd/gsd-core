@@ -85,7 +85,7 @@ Follow in order:
 
 **Step 5: Aggregate results.** Count `claims_checked` (total attempted, excludes skipped), `claims_passed`, `claims_failed`, and build `failures: [{ line, claim, expected, actual }]`.
 
-**Step 6: Write result JSON.** Create the parent directory of `result_path` if needed and write to exactly `result_path` (from the assignment — never a path you derive, never relative to your working directory), using the exact shape in `<output_format>`. If the result file exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success.
+**Step 6: Write result JSON.** Create the parent directory of `result_path` if needed and write to exactly `result_path` (from the assignment — never a path you derive, never relative to your working directory), using the exact shape in `<output_format>`. If the result file exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
 </verification_process>
 
 <output_format>
