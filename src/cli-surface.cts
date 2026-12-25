@@ -619,7 +619,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
 
   // phases
   // A filter needs a value: a bare one would list everything. A literal empty one still does, as
-  // a shipped call passes an unset shell variable that way.
+  // a caller may pass an unset shell variable that way.
   'phases.list': {
     positionals: 2,
     valueFlags: ['type', 'phase'],

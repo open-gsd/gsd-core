@@ -748,7 +748,7 @@ describe('#6088 --json on the verbs of the families', () => {
     [['phases', 'list', '--phase', '--include-archived'], USAGE, '--phase'],
   ]) refused(argv, reason, named);
 
-  // An empty filter value is what a shipped call passes for an unset shell variable: no filter.
+  // An empty filter value is what a caller may pass for an unset shell variable: no filter.
   for (const empty of [['--phase', ''], ['--phase='], ['--type', ''], ['--type=']]) {
     test(`phases list ${empty.join(' ') || "''"} (empty) lists as phases list does`, () => {
       const got = call(['phases', 'list', ...empty]);
