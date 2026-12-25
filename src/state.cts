@@ -56,6 +56,7 @@ import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, planningPaths, planningRoot, resolvePhaseIdConvention } = planningWorkspace;
 import { realClock } from './clock.cjs';
 import { maskConfigSecrets } from './secrets.cjs';
+import { samePhaseId } from './command-arg-projection.cjs';
 // #6796: leaf module; it imports nothing from state.cts, so there is no cycle.
 import {
   roleIdFromFlags,
@@ -1152,11 +1153,14 @@ function stateCommandLine(body: string, masked: ReadonlyArray<string>, field: st
 type StateUnreadLine = {
   readonly field: string;
   readonly keys: ReadonlyArray<string>;
-  /**
-   * Whether the command may set the keys: no other line gives the own one, or it
-   * gives the same, or only one under another heading does.
-   */
+  /** False where the written line and the line that answers over it give the own key two values. */
   readonly allowed: boolean;
+  /** The own key stays with the answering line: the written one gives no value, or the same phase spelled otherwise. */
+  readonly yields: boolean;
+  /** The written line gave its own key no value before and gives none now. */
+  readonly silent: boolean;
+  /** The keys the written line gives a value, before or after. */
+  readonly gives: ReadonlyArray<string>;
 };
 
 type StateUnreadLines = {
@@ -1176,9 +1180,9 @@ function stateKeyOutlivesLine(key: string): boolean {
   return rule?.source === 'curated' || rule?.preservation === 'preserve-always' || rule?.preservation === 'preserve-if-placeholder';
 }
 
-/** #7459: `01` and `1` are one phase. */
-function stateSamePhase(a: unknown, b: unknown, ctx: ProjectContext): boolean {
-  return phaseIdMod.comparePhaseNum(stateScalarString(a), stateScalarString(b), phaseDirectoryOptions(ctx)) === 0;
+/** #7459: `01` and `1` are one phase; only whole phase ids are read as one. */
+function stateSamePhase(a: unknown, b: unknown): boolean {
+  return samePhaseId(stateScalarString(a), stateScalarString(b));
 }
 
 /**
@@ -1229,8 +1233,12 @@ function stateUnreadLines(
     const was = stateBodyKeys(preLines[f.at] ?? '', ctx);
     const is = stateBodyKeys(lines[f.at], ctx);
     return f.keys.some((key) => Boolean(is.get(key)) && Boolean(was.get(key))
-      && (is.get(key) === was.get(key) || (key === 'current_phase' && stateSamePhase(is.get(key), was.get(key), ctx))));
+      && (is.get(key) === was.get(key) || (key === 'current_phase' && stateSamePhase(is.get(key), was.get(key)))));
   };
+  // What a written line alone gives, before and after.
+  const given = (at: number): ReadonlyArray<ReadonlyMap<string, string | null | undefined>> =>
+    [preLines[at], lines[at]].map((line) => stateBodyKeys(readableEditedBoldLabel('', line ?? ''), ctx));
+  const silent = (f: { keys: ReadonlyArray<string>; at: number }): boolean => given(f.at).every((keys) => !keys.get(f.keys[0]));
   // The lines the command emptied; of two writes to one line the last stands.
   const emptied = new Set<number>();
   for (const f of found) {
@@ -1244,6 +1252,7 @@ function stateUnreadLines(
     || !markedRead.some((value) => value?.includes(`${STATE_OWNER_MARK}${n};`))
     || unmoved(f)
     || answered(f)
+    || silent(f)
     || stateKeyOutlivesLine(f.keys[0])
     // The sync keeps a stored activity date over an older line (#2567).
     || (f.keys[0] === 'last_activity'
@@ -1278,16 +1287,29 @@ function stateUnreadLines(
   const postBody = copy(body);
   let alone: ReadonlyMap<string, string | null | undefined> | undefined;
   let read: ReadonlyMap<string, string | null | undefined> | undefined;
-  const allowed = (f: { keys: ReadonlyArray<string>; at: number }): boolean => {
+  let spelled: ReadonlyMap<string, string | null | undefined> | undefined;
+  const answers = (f: { field: string; keys: ReadonlyArray<string>; at: number }): { allowed: boolean; yields: boolean } => {
     const own = f.keys[0];
     const answer = otherKeys?.get(own);
-    if (!answer || (inPosition(f.at) && !positionKeys?.get(own))) return true;
+    if (!answer || (inPosition(f.at) && !positionKeys?.get(own))) return { allowed: true, yields: false };
     const says = (alone ??= stateBodyKeys(postBody, ctx)).get(own);
+    // A line that gives no value contradicts no line of another label.
+    if (!says && !stateLabelLines(lines, [f.field]).some((i) => !written.has(i) && Boolean(stateExtractField(lines[i], f.field)))) {
+      return { allowed: true, yields: true };
+    }
     // The other line says the same, or the sync already reads the written line over it.
-    return answer === says || (read ??= stateBodyKeys(body, ctx)).get(own) === says;
+    if (answer === says || (read ??= stateBodyKeys(body, ctx)).get(own) === says) return { allowed: true, yields: false };
+    if (own !== 'current_phase' || !stateSamePhase(answer, says)) return { allowed: false, yields: false };
+    return { allowed: true, yields: (spelled ??= stateBodyKeys(plain(body), ctx)).get(own) !== says };
   };
   return {
-    lines: pending.map((f) => ({ field: f.field, keys: f.keys, allowed: allowed(f) })),
+    lines: pending.map((f) => ({
+      field: f.field,
+      keys: f.keys,
+      ...answers(f),
+      silent: silent(f),
+      gives: f.keys.filter((key) => given(f.at).some((keys) => Boolean(keys.get(key)))),
+    })),
     preBody: copy(preBody),
     postBody,
     plainPre: plain(preBody),
@@ -8202,7 +8224,20 @@ function applyStateWriteIntent(
                 { ...sync, divergedFields: [], preWriteState: {} },
               )));
           const status = named.find((a) => a.field.toLowerCase() === 'status')?.value;
+          // A key the written lines do not decide keeps what answers it: of a yielding
+          // line the answering line's, of a silent line the stored one.
+          const held = new Map<string, unknown>();
+          const hold = (line: StateUnreadLine, key: string, first: Record<string, unknown>, then: Record<string, unknown>): void => {
+            if (held.has(key) || unread.lines.some((other) => other !== line && other.gives.includes(key))) return;
+            const value = resolveFrontmatterPath(first, key);
+            held.set(key, value === STATE_FIELD_ABSENT ? resolveFrontmatterPath(then, key) : value);
+          };
+          for (const line of unread.lines) if (line.yields) hold(line, line.keys[0], actual, fm);
+          for (const line of unread.lines) {
+            if (line.silent) for (const key of line.keys) if (!line.gives.includes(key)) hold(line, key, fm, actual);
+          }
           const wanted = (key: string): unknown => {
+            if (held.has(key)) return held.get(key);
             const said = resolveFrontmatterPath(expected, key);
             // A `status` that says what was written is not stale, whatever
             // `Paused At` would derive.
@@ -8217,7 +8252,7 @@ function applyStateWriteIntent(
             const stored = resolveFrontmatterPath(fm, 'current_phase');
             const moved = stored === STATE_FIELD_ABSENT || phase === STATE_FIELD_ABSENT
               ? stateFieldValuesDiffer(stored, phase)
-              : !stateSamePhase(stored, phase, ctx);
+              : !stateSamePhase(stored, phase);
             return moved ? STATE_FIELD_ABSENT : resolveFrontmatterPath(fm, key);
           };
           for (const line of unread.lines) {

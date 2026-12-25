@@ -767,7 +767,7 @@ function isPlainNumericPhaseId(id: string): boolean {
  * `03`). Anything else is two ids: a refusal costs a retry, a wrong match writes
  * the wrong phase.
  */
-function samePhaseId(a: string, b: string): boolean {
+export function samePhaseId(a: string, b: string): boolean {
   if (a === b) return true;
   if (!isPlainNumericPhaseId(a) || !isPlainNumericPhaseId(b)) return false;
   return normalizePhaseName(a).toUpperCase() === normalizePhaseName(b).toUpperCase();
