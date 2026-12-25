@@ -1315,30 +1315,46 @@ function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null): 
  * GSD_PROJECT still scopes. No link below that root is followed, wherever it
  * points: each is skipped and named on stderr. `.planning` itself may be a link,
  * as ADR-4908 does for the git-boundary walk, where only that link is a hop.
+ * A folder of the walk that exists and cannot be listed goes to `onUnreadable`,
+ * which throws unless the caller passes its own.
  */
-function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
+function getAllArchivedPhaseDirs(
+  ctx: ProjectContext,
+  onUnreadable: (err: unknown) => void = (err) => { throw err; },
+): ArchivedPhaseDir[] {
   requireProjectContext(ctx, 'getAllArchivedPhaseDirs');
   const out: ArchivedPhaseDir[] = [];
-  const collect = (labelPrefix: string, wsOverride: string | null): void => {
+  // A caller that records the failure still gets every folder that can be listed.
+  const attempt = (step: () => void): void => {
+    try {
+      step();
+    } catch (err) {
+      onUnreadable(err);
+    }
+  };
+  const collect = (labelPrefix: string, wsOverride: string | null): void => attempt(() => {
     const milestonesDir = path.join(planningDir(ctx, wsOverride), 'milestones');
     if (!isRealFolder(ctx, milestonesDir)) return;
     // The listings below leave links out; these calls name them.
     reportLinks(ctx, milestonesDir, (name) => FLAT_ARCHIVE_DIR_RE.test(name) || /^ws-/.test(name));
     for (const { archivePath } of listArchiveVersionDirs(ctx, wsOverride)) {
-      if (isRealFolder(ctx, archivePath)) reportLinks(ctx, archivePath, () => true);
+      attempt(() => {
+        if (isRealFolder(ctx, archivePath)) reportLinks(ctx, archivePath, () => true);
+      });
     }
     for (const archived of getArchivedPhaseDirs(ctx, wsOverride)) {
       // A real `ws-*` folder can still hold a linked `phases/`.
-      if (!isRealFolder(ctx, path.dirname(archived.fullPath))) continue;
-      out.push({ ...archived, milestone: `${labelPrefix}${archived.milestone}` });
+      attempt(() => {
+        if (isRealFolder(ctx, path.dirname(archived.fullPath))) out.push({ ...archived, milestone: `${labelPrefix}${archived.milestone}` });
+      });
     }
-  };
+  });
   collect('', null);
   // The folder the workstream archives below are read from (GSD_PROJECT aware).
-  const workstreamsDir = path.join(planningDir(ctx, null), 'workstreams');
-  if (!isRealFolder(ctx, workstreamsDir)) return out;
-  try {
-    const wsEntries = fs.readdirSync(workstreamsDir, { withFileTypes: true })
+  attempt(() => {
+    const workstreamsDir = path.join(planningDir(ctx, null), 'workstreams');
+    if (!isRealFolder(ctx, workstreamsDir)) return;
+    const wsEntries = listFolder(workstreamsDir)
       .filter((e) => e.isDirectory() || e.isSymbolicLink())
       .map((e) => e.name)
       // planningDir throws on a name such as `a..b`, which no command can select; it must not end the walk for the rest.
@@ -1346,11 +1362,11 @@ function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
       .sort()
       .reverse();
     for (const ws of wsEntries) {
-      if (isRealFolder(ctx, path.join(workstreamsDir, ws))) collect(`${ws}/`, ws);
+      attempt(() => {
+        if (isRealFolder(ctx, path.join(workstreamsDir, ws))) collect(`${ws}/`, ws);
+      });
     }
-  } catch {
-    /* unreadable workstreams dir — the root pass above already ran */
-  }
+  });
   return out;
 }
 
@@ -1380,8 +1396,29 @@ function warnLinkedOutside(ctx: ProjectContext, target: string): void {
   warnLeftOut(ctx, target, 'it links outside the folder it must stay in');
 }
 
-/** Names the links among the entries of `dir` that `include` selects, or `dir` itself when it is a dangling link. */
-function warnLinkedEntries(ctx: ProjectContext, dir: string, include: (name: string) => boolean): void {
+/**
+ * The entries of the folder `dir`: none when nothing is there. Any other failure
+ * is thrown, a folder that cannot be searched included, so that a folder which
+ * cannot be listed is never read as an empty one (#7419).
+ */
+function listFolder(dir: string): fs.Dirent[] {
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    // Without search permission the names are listed and none of them opens.
+    fs.accessSync(dir, fs.constants.X_OK);
+    return entries;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+/**
+ * Names the links among the entries of `dir` that `include` selects, or `dir`
+ * itself when it is a dangling link. With `foldersOnly`, for a folder whose
+ * files are not read, a link to a file is not named.
+ */
+function warnLinkedEntries(ctx: ProjectContext, dir: string, include: (name: string) => boolean, foldersOnly = false): void {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -1390,20 +1427,25 @@ function warnLinkedEntries(ctx: ProjectContext, dir: string, include: (name: str
     return;
   }
   for (const entry of entries) {
-    if (entry.isSymbolicLink() && include(entry.name)) warnLeftOut(ctx, path.join(dir, entry.name), 'it is a link');
+    if (!entry.isSymbolicLink() || !include(entry.name)) continue;
+    const linked = path.join(dir, entry.name);
+    if (foldersOnly && fs.existsSync(linked) && fs.statSync(linked).isFile()) continue;
+    warnLeftOut(ctx, linked, 'it is a link');
   }
 }
 
 /**
  * True for a folder that is not a link. A missing one is false and silent; a
  * link to a folder, or a dangling one, is false and named on stderr (#7419).
+ * A folder that cannot be looked at is thrown, as `listFolder` does.
  */
 function isRealFolder(ctx: ProjectContext, folder: string): boolean {
   try {
     const stats = fs.lstatSync(folder);
     if (!stats.isSymbolicLink()) return stats.isDirectory();
-  } catch {
-    return false;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
   }
   try {
     if (!fs.statSync(folder).isDirectory()) return false;
@@ -1416,13 +1458,7 @@ function isRealFolder(ctx: ProjectContext, folder: string): boolean {
 
 /** Names the links among the entries of `dir` that `include` selects. */
 function reportLinks(ctx: ProjectContext, dir: string, include: (name: string) => boolean): void {
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
+  for (const entry of listFolder(dir)) {
     if (entry.isSymbolicLink() && include(entry.name)) isRealFolder(ctx, path.join(dir, entry.name));
   }
 }
@@ -1457,6 +1493,7 @@ export = {
   assertActiveScopeInside,
   warnLinkedOutside,
   warnLinkedEntries,
+  listFolder,
   resolvePhase,
   resolvePhaseDirectory,
   findPhaseInternal,

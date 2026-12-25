@@ -284,10 +284,12 @@ Scan ALL phases for outstanding verification debt using the CLI. Milestone scopi
 DEBT_ERR=$(mktemp "${TMPDIR:-/tmp}/gsd-debt-err-XXXXXX")
 DEBT_RC=0
 DEBT=$(gsd_run query audit-uat --raw 2>"$DEBT_ERR") || DEBT_RC=$?
-if [ "$DEBT_RC" -ne 0 ] && grep -q 'No phases directory found' "$DEBT_ERR"; then
+NO_PHASES='Error: No phases directory found in planning directory'
+NO_PHASES_JSON='{"ok":false,"reason":"unknown","message":"No phases directory found in planning directory"}'
+if [ "$DEBT_RC" -ne 0 ] && grep -qxF -e "$NO_PHASES" -e "$NO_PHASES_JSON" "$DEBT_ERR"; then
   # No phase exists yet, so there is no debt to check.
   DEBT=""
-  grep -v 'No phases directory found' "$DEBT_ERR" >&2 || true
+  grep -vxF -e "$NO_PHASES" -e "$NO_PHASES_JSON" "$DEBT_ERR" >&2 || true
 else
   cat "$DEBT_ERR" >&2
   [ "$DEBT_RC" -eq 0 ] || { DEBT=""; echo "Verification debt: not checked (audit-uat failed — see the error above)" >&2; }

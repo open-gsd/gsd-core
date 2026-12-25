@@ -35,7 +35,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE, scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { listMilestonePhaseDirs, listMilestoneSymlinkedPhaseDirs, getAllArchivedPhaseDirs, assertActiveScopeInside, warnLinkedOutside, warnLinkedEntries } = phaseLocator;
+const { listMilestonePhaseDirs, listMilestoneSymlinkedPhaseDirs, getAllArchivedPhaseDirs, assertActiveScopeInside, warnLinkedOutside, warnLinkedEntries, listFolder } = phaseLocator;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import auditMod = require('./audit.cjs');
 const { isAuditItemAcknowledged, deriveUatGapSnapshotValue, deriveArtifactStatus } = auditMod;
@@ -150,6 +150,8 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
   assertActiveScopeInside(ctx);
   const cwd = ctx.projectRoot;
   const phasesDir = path.join(planningDir(ctx), 'phases');
+  // Throws for a phases/ that exists and cannot be listed; the milestone listing below answers "none" for one (#7419).
+  listFolder(phasesDir);
   const hasActivePhases = fs.existsSync(phasesDir);
 
   // #2766: on milestone completion `milestone.cts` MOVES each phase dir into
@@ -170,12 +172,10 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
   const archivedDirs = getAllArchivedPhaseDirs(ctx);
   // The listing below leaves linked phase folders out; name the ones in this milestone (#7419).
   const linkedPhases = new Set(listMilestoneSymlinkedPhaseDirs(phasesDir, { ctx }).value);
-  warnLinkedEntries(ctx, phasesDir, (name) => linkedPhases.has(name));
+  warnLinkedEntries(ctx, phasesDir, (name) => linkedPhases.has(name), true);
   if (!hasActivePhases && archivedDirs.length === 0) {
     error('No phases directory found in planning directory');
   }
-  // The listing below answers "none" for a folder it cannot read; that is an error here (#7419).
-  if (hasActivePhases) fs.accessSync(phasesDir, fs.constants.R_OK);
 
   const results: UatFileResult[] = [];
   let acknowledgedFiles = 0;
@@ -215,7 +215,7 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
   for (const { dir, phaseDir, milestone } of scanTargets) {
     const phaseMatch = dir.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i'));
     const phaseNum = phaseMatch ? phaseMatch[1] : dir;
-    const files = fs.readdirSync(phaseDir);
+    const files = listFolder(phaseDir).map((entry) => entry.name);
 
     // Process UAT files — scoped to THIS phase's own token (#3511) via
     // scopeToPhase, so a stray, cross-phase, or ad-hoc file cannot be reported

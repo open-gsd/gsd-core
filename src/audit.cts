@@ -36,7 +36,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { assertActiveScopeInside, getAllArchivedPhaseDirs, labelPhaseTargets, selectPhaseTarget, warnLinkedOutside, warnLinkedEntries } = phaseLocator;
+const { assertActiveScopeInside, getAllArchivedPhaseDirs, labelPhaseTargets, selectPhaseTarget, warnLinkedOutside, warnLinkedEntries, listFolder } = phaseLocator;
 import { requireSafePath, sanitizeForDisplay, sanitizeLabel, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -495,13 +495,11 @@ const DEBUG_KNOWLEDGE_BASE_FILENAME = 'knowledge-base.md';
  * Ignores the resolved/ subdirectory and the debugger's knowledge base.
  */
 function scanDebugSessions(debugPath: string): ScanOutcome<DebugSessionItem> {
-  if (!fs.existsSync(debugPath)) return { items: [], acknowledged: 0 };
-
   const results: DebugSessionItem[] = [];
   let acknowledged = 0;
   let files: fs.Dirent[];
   try {
-    files = fs.readdirSync(debugPath, { withFileTypes: true });
+    files = listFolder(debugPath);
   } catch {
     return { items: [{ scan_error: true, slug: '', status: '', updated: '', hypothesis: '' }], acknowledged: 0 };
   }
@@ -639,11 +637,9 @@ function scanQuickTasks(planDir: string): ScanOutcome<QuickTaskItem> {
   // #2142: routed through the shared quickDirFrom composer (planning-workspace.cts)
   // so `.planning/quick` has exactly ONE owner instead of two ad-hoc path.joins.
   const quickDir = quickDirFrom(planDir);
-  if (!fs.existsSync(quickDir)) return { items: [], acknowledged: 0 };
-
   let entries: fs.Dirent[];
   try {
-    entries = fs.readdirSync(quickDir, { withFileTypes: true });
+    entries = listFolder(quickDir);
   } catch {
     return { items: [{ scan_error: true, slug: '', date: '', status: '', description: '' }], acknowledged: 0 };
   }
@@ -732,11 +728,9 @@ function scanQuickTasks(planDir: string): ScanOutcome<QuickTaskItem> {
  */
 function scanThreads(planDir: string): ScanOutcome<ThreadItem> {
   const threadsDir = path.join(planDir, 'threads');
-  if (!fs.existsSync(threadsDir)) return { items: [], acknowledged: 0 };
-
   let files: fs.Dirent[];
   try {
-    files = fs.readdirSync(threadsDir, { withFileTypes: true });
+    files = listFolder(threadsDir);
   } catch {
     return { items: [{ scan_error: true, slug: '', status: '', updated: '', title: '' }], acknowledged: 0 };
   }
@@ -816,11 +810,9 @@ function scanThreads(planDir: string): ScanOutcome<ThreadItem> {
  */
 function scanTodos(todosBase: string): ScanOutcome<TodoItem> {
   const pendingDir = path.join(todosBase, 'pending');
-  if (!fs.existsSync(pendingDir)) return { items: [], acknowledged: 0 };
-
   let files: fs.Dirent[];
   try {
-    files = fs.readdirSync(pendingDir, { withFileTypes: true });
+    files = listFolder(pendingDir);
   } catch {
     return { items: [{ scan_error: true, filename: '', priority: '', area: '', summary: '' }], acknowledged: 0 };
   }
@@ -927,10 +919,9 @@ interface OpenSeed {
  */
 function listOpenSeeds(planDir: string): { open: OpenSeed[]; acknowledged: number; unreadable: boolean } {
   const seedsDir = path.join(planDir, 'seeds');
-  if (!fs.existsSync(seedsDir)) return { open: [], acknowledged: 0, unreadable: false };
   let unreadable = false;
 
-  const files = fs.readdirSync(seedsDir, { withFileTypes: true });
+  const files = listFolder(seedsDir);
   const unimplementedStatuses = new Set(['dormant', 'active', 'triggered']);
   const open: OpenSeed[] = [];
   let acknowledged = 0;
@@ -1058,14 +1049,14 @@ function listPhaseArtifacts(
   category: PhaseCategory,
   target: AuditPhaseTarget,
   ctx?: ProjectContext,
-): { files: Array<{ name: string; safePath: string }>; linkedOutside: string[] } {
+): { files: Array<{ name: string; safePath: string }>; linkedOutside: string[]; unreadable?: NodeJS.ErrnoException } {
   const files: Array<{ name: string; safePath: string }> = [];
   const linkedOutside: string[] = [];
   let names: string[];
   try {
-    names = fs.readdirSync(target.fullPath);
-  } catch {
-    return { files, linkedOutside };
+    names = listFolder(target.fullPath).map((entry) => entry.name);
+  } catch (err) {
+    return { files, linkedOutside, unreadable: err as NodeJS.ErrnoException };
   }
   for (const name of PHASE_ARTIFACT_NAMES[category](names, target)) {
     const filePath = path.join(target.fullPath, name);
@@ -1096,24 +1087,19 @@ function listPhaseArtifacts(
  * unresolved when a milestone closed and its phase dirs archived became
  * permanently invisible to every later audit.
  *
- * ACTIVE dirs: raw readdirSync + isDirectory filter + sort. The enumeration
- * walk itself (readdirSync + isDirectory filter + sort) is UNCHANGED from the
- * scanners' prior inline behavior; what IS new is that a failed read here no
- * longer aborts the whole scan the way each scanner's own inline
- * `if (!fs.existsSync) return []` / try-readdirSync-catch-return-sentinel
- * pair used to — see `activeUnreadable` below, which is how that signal is
- * now surfaced to callers instead. Deliberately NOT routed through
- * listMilestonePhaseDirs: these scanners are deliberately not
+ * ACTIVE dirs: listing + isDirectory filter + sort. Deliberately NOT routed
+ * through listMilestonePhaseDirs: these scanners are deliberately not
  * milestone-filtered today, and switching would silently add window/sentinel
  * filtering — a behavior change belonging to #3372, not here.
  *
  * A missing/unreadable active root does NOT short-circuit the archive walk —
  * the old `if (!fs.existsSync(phasesDir)) return []` was the whole bug in a
- * fully-archived project; it degrades to "skip the active half" only. An
- * UNREADABLE (as opposed to merely absent) active root is reported back via
- * `activeUnreadable: true` so each of the four callers can still emit the
- * `scan_error` sentinel they emitted pre-#3458 for this exact case (a real
- * I/O failure, not "verified clean") — see each scanner's own use of it.
+ * fully-archived project; it degrades to "skip the active half" only.
+ *
+ * A folder that exists and cannot be listed, active or archived, a phase folder
+ * included, is reported back as `unreadable` (the first read error), so that
+ * each scanner emits its `scan_error` sentinel beside what could be read
+ * (#7419).
  *
  * ARCHIVED dirs: sourced from `getAllArchivedPhaseDirs` (phase-locator.cjs), the
  * canonical archive-enumeration seam `uat.cts`'s `cmdAuditUat` already uses.
@@ -1126,59 +1112,57 @@ function listPhaseArtifacts(
  * archived phases belong to past milestones by definition, so filtering them
  * discards every one and silently reinstates the bug this function fixes.
  *
- * An unreadable/unresolvable ARCHIVE root does NOT get its own sentinel.
- * Pre-#3458 there was no archived read at all, so — unlike the active root —
- * there is no prior `scan_error` contract to preserve here, and no existing
- * consumer can regress. It also degrades the same way `listArchiveVersionDirs`
- * (phase-locator.cts) already treats an absent `milestones/` dir: a real
- * empty, not a failure, matching this function's existing "skip that root"
- * idiom for the missing-active-dir case above. Adding a second sentinel path
- * would let a machine consumer conflate "no milestones archived yet" (the
- * overwhelmingly common case for an active project) with an actual read
- * failure, which is a worse signal-to-noise trade than the one this
- * function's own fix removes for the active root.
+ * A MISSING archive does not get a sentinel (#3458): "no milestones archived
+ * yet" is the common case for an active project and is not a read failure.
+ * The same holds for a file where an archive folder would be.
  *
  * Same-named dirs in both roots (e.g. "01-alpha" active AND archived) are
  * DISTINCT targets — no dedupe.
  */
-function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets: AuditPhaseTarget[]; activeUnreadable: boolean } {
+function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets: AuditPhaseTarget[]; unreadable: NodeJS.ErrnoException | undefined } {
   requireProjectContext(ctx, 'listAuditPhaseTargets');
   const targets: Array<Omit<AuditPhaseTarget, 'phase'>> = [];
-  let activeUnreadable = false;
+  let unreadable: NodeJS.ErrnoException | undefined;
 
   const root = planningRoot(ctx);
   const phasesDir = path.join(planDir, 'phases');
+  const failed = (err: unknown): void => { unreadable ??= err as NodeJS.ErrnoException; };
   // The listing below leaves linked phase folders out; this names them (#7419).
-  warnLinkedEntries(ctx, phasesDir, () => true);
-  if (fs.existsSync(phasesDir)) {
-    try {
-      const dirs = fs.readdirSync(phasesDir, { withFileTypes: true })
-        .filter(e => e.isDirectory())
-        .map(e => e.name)
-        .sort();
-      for (const dir of dirs) {
-        targets.push({ dir, fullPath: path.join(phasesDir, dir), containedIn: root });
-      }
-    } catch {
-      // Unreadable active root: skip it, do not abort the archive walk, but
-      // report it so callers can emit their pre-#3458 scan_error sentinel.
-      activeUnreadable = true;
+  warnLinkedEntries(ctx, phasesDir, () => true, true);
+  try {
+    const dirs = listFolder(phasesDir)
+      .filter(e => e.isDirectory())
+      .map(e => e.name)
+      .sort();
+    for (const dir of dirs) {
+      targets.push({ dir, fullPath: path.join(phasesDir, dir), containedIn: root });
     }
+  } catch (err) {
+    // Unreadable active root: do not abort the archive walk.
+    failed(err);
   }
 
   // #3804: the audit is cross-workstream by design — the shared
   // getAllArchivedPhaseDirs helper (root + every workstream, distinct
   // '<ws>/<version>' labels) owns that walk.
   try {
-    for (const archived of getAllArchivedPhaseDirs(ctx)) {
+    for (const archived of getAllArchivedPhaseDirs(ctx, failed)) {
       targets.push({ dir: archived.name, fullPath: archived.fullPath, milestone: archived.milestone, containedIn: root });
     }
-  } catch {
-    // Unreadable/unresolvable archive root: skip it, keep whatever active
-    // targets were already collected. No sentinel — see docstring above.
+  } catch (err) {
+    failed(err);
   }
 
-  return { targets: labelPhaseTargets(targets), activeUnreadable };
+  // A phase folder that cannot be listed stays a target, so that it can be acknowledged by name.
+  for (const target of targets) {
+    try {
+      listFolder(target.fullPath);
+    } catch (err) {
+      failed(err);
+    }
+  }
+
+  return { targets: labelPhaseTargets(targets), unreadable };
 }
 
 // ─── scanUatGaps ──────────────────────────────────────────────────────────────
@@ -1190,8 +1174,8 @@ function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets:
 function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapItem> {
   const results: UatGapItem[] = [];
   let acknowledged = 0;
-  const { targets, activeUnreadable } = listAuditPhaseTargets(planDir, ctx);
-  if (activeUnreadable) {
+  const { targets, unreadable } = listAuditPhaseTargets(planDir, ctx);
+  if (unreadable !== undefined) {
     results.push({ scan_error: true, phase: '', file: '', status: '', open_scenario_count: 0 });
   }
 
@@ -1249,8 +1233,8 @@ function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapIt
 function scanVerificationGaps(planDir: string, ctx: ProjectContext): ScanOutcome<VerificationGapItem> {
   const results: VerificationGapItem[] = [];
   let acknowledged = 0;
-  const { targets, activeUnreadable } = listAuditPhaseTargets(planDir, ctx);
-  if (activeUnreadable) {
+  const { targets, unreadable } = listAuditPhaseTargets(planDir, ctx);
+  if (unreadable !== undefined) {
     results.push({ scan_error: true, phase: '', file: '', status: '' });
   }
 
@@ -1301,8 +1285,8 @@ function scanVerificationGaps(planDir: string, ctx: ProjectContext): ScanOutcome
 function scanContextQuestions(planDir: string, ctx: ProjectContext): ScanOutcome<ContextQuestionItem> {
   const results: ContextQuestionItem[] = [];
   let acknowledged = 0;
-  const { targets, activeUnreadable } = listAuditPhaseTargets(planDir, ctx);
-  if (activeUnreadable) {
+  const { targets, unreadable } = listAuditPhaseTargets(planDir, ctx);
+  if (unreadable !== undefined) {
     results.push({ scan_error: true, phase: '', file: '', question_count: 0, questions: [] });
   }
 
@@ -1379,14 +1363,14 @@ function scanContextQuestions(planDir: string, ctx: ProjectContext): ScanOutcome
  * that a route never loads the module it does not need.
  */
 function scanDeferredItems(planDir: string, ctx: ProjectContext): ScanOutcome<DeferredItem> {
-  const { targets, activeUnreadable } = listAuditPhaseTargets(planDir, ctx);
+  const { targets, unreadable } = listAuditPhaseTargets(planDir, ctx);
 
   // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-assignment
   const uat: UatDeferredModule = require('./uat.cjs');
 
   const results: DeferredItem[] = [];
   let acknowledged = 0;
-  if (activeUnreadable) {
+  if (unreadable !== undefined) {
     results.push({ scan_error: true, phase: '', file: '', text: '' });
   }
 
@@ -1437,17 +1421,22 @@ function warnLinkedFlatArtifacts(ctx: ProjectContext, planDir: string): void {
   const todosBase = todosDir(ctx);
   const quickDir = quickDirFrom(planDir);
   const markdown = (name: string): boolean => name.endsWith('.md');
-  const flat: Array<[string, string, (name: string) => boolean]> = [
+  const leaves = (dir: string, root: string): boolean =>
+    fs.existsSync(dir) && tryWithinRoot(dir, root, PathAcceptance.AbsoluteInsideRoot) === null;
+  // The last value is true where the entries are folders, so a link to a file is not one.
+  const flat: Array<[string, string, (name: string) => boolean, boolean?]> = [
     [debugPath, path.dirname(debugPath), (name) => markdown(name) && name !== DEBUG_KNOWLEDGE_BASE_FILENAME],
-    [quickDir, planDir, () => true],
+    [quickDir, planDir, () => true, true],
     [path.join(planDir, 'threads'), planDir, markdown],
     [path.join(todosBase, 'pending'), todosBase, markdown],
     [path.join(planDir, 'seeds'), planDir, (name) => name.startsWith('SEED-') && markdown(name)],
   ];
-  for (const [dir, root, include] of flat) {
-    if (fs.existsSync(dir) && tryWithinRoot(dir, root, PathAcceptance.AbsoluteInsideRoot) === null) warnLinkedOutside(ctx, dir);
-    else warnLinkedEntries(ctx, dir, include);
+  for (const [dir, root, include, foldersOnly] of flat) {
+    if (leaves(dir, root)) warnLinkedOutside(ctx, dir);
+    else warnLinkedEntries(ctx, dir, include, foldersOnly);
   }
+  // Nothing under a quick folder that links outside is listed or named.
+  if (leaves(quickDir, planDir)) return;
   // A quick task's status is read from its summary, which may itself be a link.
   try {
     for (const entry of fs.readdirSync(quickDir, { withFileTypes: true })) {
@@ -1757,8 +1746,11 @@ function formatAuditReport(auditResult: AuditResult): string {
  * `phase` is a number several folders share (#7419).
  */
 function resolvePhaseTargets(planDir: string, ctx: ProjectContext, phase: string, archivedMilestone: string | null): AuditPhaseTarget[] {
-  const { targets } = listAuditPhaseTargets(planDir, ctx);
-  return selectPhaseTarget(targets, phase, archivedMilestone);
+  const { targets, unreadable } = listAuditPhaseTargets(planDir, ctx);
+  const matches = selectPhaseTarget(targets, phase, archivedMilestone);
+  // With a folder that could not be listed, "none" is not an answer (#7419).
+  if (matches.length === 0 && unreadable !== undefined) throw unreadable;
+  return matches;
 }
 
 // ─── cmdAuditAcknowledge ────────────────────────────────────────────────────────
@@ -1863,7 +1855,8 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       ioError(`phase ${formatDiagnosticToken(phase as string)} matches ${folders}: pass the folder name as the audit prints it`);
     }
     // `--file` is a name the category lists, never a path (#7419).
-    const { files, linkedOutside } = listPhaseArtifacts(category as PhaseCategory, target);
+    const { files, linkedOutside, unreadable } = listPhaseArtifacts(category as PhaseCategory, target);
+    if (unreadable !== undefined) throw unreadable;
     if (linkedOutside.includes(file as string)) {
       ioError(`refusing to acknowledge ${formatDiagnosticToken(file as string)}: it links outside the folder it must stay in`);
     }
@@ -1976,16 +1969,12 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     // print it, (4) with no open seed, the first file by identity or stem, so that
     // acknowledging again still works.
     const seedsAckDir = path.join(planDir, 'seeds');
-    let openSeeds: OpenSeed[] = [];
-    let seedFiles: string[] = [];
-    try {
-      openSeeds = listOpenSeeds(planDir).open;
-      seedFiles = fs.readdirSync(seedsAckDir, { withFileTypes: true })
-        .filter((e) => e.isFile() && e.name.startsWith('SEED-') && e.name.endsWith('.md'))
-        .map((e) => e.name);
-    } catch {
-      /* unreadable or missing seeds folder: reported as not found below */
-    }
+    // A missing folder lists nothing and is reported as not found below; one
+    // that cannot be listed is a read error.
+    const openSeeds = listOpenSeeds(planDir).open;
+    const seedFiles = listFolder(seedsAckDir)
+      .filter((e) => e.isFile() && e.name.startsWith('SEED-') && e.name.endsWith('.md'))
+      .map((e) => e.name);
     const printing = openSeeds.filter((seed) => seed.seedId === seedId);
     let ackCandidate = printing.length === 1 ? printing[0].name : openSeeds.find((seed) => seed.name === `${seedId as string}.md`)?.name;
     if (ackCandidate === undefined && printing.length > 1) {
