@@ -2158,10 +2158,7 @@
       "positionals": "rest",
       "flags": {},
       "required": [],
-      "workstreamScoped": false,
-      "ignored": [
-        "json"
-      ]
+      "workstreamScoped": false
     },
     {
       "verb": "state.planned-phase",

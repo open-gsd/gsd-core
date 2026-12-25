@@ -656,12 +656,12 @@ function writeJsonFixture(dir) {
 const maskDates = (text) => text.replace(/\d{4}-\d\d-\d\d(T[\d:.]+Z?)?/g, 'DATE');
 
 /** Every file under `dir` but git's own, by relative path, with dates masked. */
-function filesOf(dir, sub = '') {
+function maskedTree(dir, sub = '') {
   const found = {};
   for (const entry of fs.readdirSync(path.join(dir, sub), { withFileTypes: true })) {
     const rel = sub ? `${sub}/${entry.name}` : entry.name;
     if (entry.name === '.git') continue;
-    if (entry.isDirectory()) Object.assign(found, { [`${rel}/`]: '' }, filesOf(dir, rel));
+    if (entry.isDirectory()) Object.assign(found, { [`${rel}/`]: '' }, maskedTree(dir, rel));
     else found[rel] = maskDates(fs.readFileSync(path.join(dir, rel), 'utf8')).split(dir).join('$ROOT');
   }
   return found;
@@ -690,10 +690,10 @@ describe('#6088 --json on the verbs of the families', () => {
     const r = runTools(['--json-errors', ...argv], dir);
     const text = maskDates(`${r.stdout}|${r.stderr}`.split(dir).join('$ROOT'))
       .replace(/"(\w*(?:timestamp|_at|_time|_id|cwd_repo_name))":\s*("[^"]*"|\d+)/g, '"$1":0');
-    return { exitCode: r.exitCode, text, stderr: r.stderr, stdout: r.stdout, files: filesOf(dir) };
+    return { exitCode: r.exitCode, text, stderr: r.stderr, stdout: r.stdout, files: maskedTree(dir) };
   }
 
-  const untouched = () => filesOf(path.join(root, 'template'));
+  const untouched = () => maskedTree(path.join(root, 'template'));
 
   test('the refusing list names declared verbs only', () => {
     assert.deepEqual([...REFUSES_JSON, ...OWN_JSON].filter((v) => !verbs.includes(v)), []);

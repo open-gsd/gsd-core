@@ -727,13 +727,14 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
 
 // The verbs that ignored `--json` before they declared their flags, their output being JSON
 // anyway (ADR-4909 D1.3). The list is closed: a new verb takes `--json` only if it declares it.
+// `state patch` is not on it: it reads bare pairs, so a `--json` is one of its fields or values.
 for (const verb of [
   'init.complete-milestone', 'init.docs-update', 'init.ingest-docs', 'init.list-workspaces', 'init.manager',
   'init.map-codebase', 'init.milestone-op', 'init.new-workspace', 'init.resume', 'init.todos', 'init.transition',
   'phase.mvp-mode', 'phase.next-decimal', 'phase.tdd-applicable', 'phases.clear', 'phases.list',
   'roadmap.analyze', 'roadmap.annotate-dependencies', 'roadmap.get-phase', 'roadmap.milestone-scope',
   'roadmap.update-plan-progress', 'roadmap.upgrade', 'roadmap.validate',
-  'state.advance-plan', 'state.json', 'state.load', 'state.patch', 'state.signal-resume', 'state.update-progress',
+  'state.advance-plan', 'state.json', 'state.load', 'state.signal-resume', 'state.update-progress',
   'validate.agents', 'validate.consistency', 'validate.health', 'verification.resolve-file', 'verification.status',
   'verify.artifacts', 'verify.codebase-drift', 'verify.context-drift', 'verify.key-links', 'verify.phase-completeness',
   'verify.plan-structure', 'verify.references', 'verify.schema-drift',
@@ -744,14 +745,17 @@ for (const verb of [
 export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze(DECLARED_VERBS);
 
 /**
- * `args` without the flags its verb accepts and ignores. `args[0]` is the family;
- * the subcommand is the first later token that is not `--json`.
+ * `args` without the flags its verb accepts and ignores, where dropping one cannot change what
+ * the rest means: after the subcommand (`args[1]`) and not in the value slot of a value flag.
+ * Elsewhere the token stays, for the verb to read or refuse.
  */
 export function withoutIgnoredFlags(args: string[]): string[] {
-  const dotted = `${args[0]}.${args.slice(1).find((token) => token !== '--json')}`;
-  const verb = Object.hasOwn(CLI_SURFACE, dotted) ? dotted : args[0];
-  const ignored = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb].ignoredFlags : undefined;
-  return ignored === undefined ? args : args.filter((token) => !(token.startsWith('--') && ignored.includes(token.slice(2))));
+  const verb = `${args[0]}.${args[1]}`;
+  const spec = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb] : undefined;
+  if (spec?.ignoredFlags === undefined) return args;
+  const { ignoredFlags, valueFlags = [] } = spec;
+  const named = (token: string, flags: readonly string[]) => token.startsWith('--') && flags.includes(token.slice(2));
+  return args.filter((token, i) => i < 2 || !named(token, ignoredFlags) || named(args[i - 1], valueFlags));
 }
 
 /**
