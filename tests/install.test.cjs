@@ -3779,7 +3779,7 @@ describe('bin/install.js compatibility export audit (#1559, retired by #2876)', 
       'convertAntigravityToolName',
       'rewriteStagedSkillBodies',
       'rewriteStagedCommandBodies',
-      '_computePathPrefix',
+      'computePathPrefix',
       '_stampNonClaudeRuntimeDefaults',
       'NON_CLAUDE_RUNTIMES',
     ]) {
@@ -8320,7 +8320,7 @@ describe('#607 cleanupLegacyGsdCc: exported helper unit tests', () => {
 // ---------------------------------------------------------------------------
 //
 // The unit arms in tests/install-runtime-artifacts.test.cjs pin
-// _computePathPrefix itself. This is the end-to-end proof: the prefix has to
+// computePathPrefix itself. This is the end-to-end proof: the prefix has to
 // travel from the CLI flag, through the install engine, through the rewrite
 // pass, and land in the bytes on disk. A pure-function test alone would pass
 // happily while any one of those six seams kept computing the absolute form.
