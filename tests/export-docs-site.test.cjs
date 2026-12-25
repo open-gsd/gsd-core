@@ -381,8 +381,11 @@ describe('MDX safety', () => {
     for (const markdown of [
       'a\n\nthe \\<MDX> tag', 'a\n\nthe `<MDX>` tag', 'a\n\n`</MDX>`', 'a\n\n`<MDX a="b">`', 'a\n\n`<MDXProvider>`', '```\na\n<MDX>\n```',
     ]) assert.deepEqual(convert(markdown).violations, violation(5), markdown);
-    // The source may spell the tag another way than the written page.
-    assert.deepEqual(convert('the &lt;MDX> tag').violations, violation());
+    assert.deepEqual(convert('a\r\n\r\n`<MDX>`').violations, violation(5));
+    // No line where the first match in the source may not be the one that is written.
+    for (const markdown of ['the &lt;MDX> tag', '<!-- <MDX> -->\n\nthe `<MDX>` tag']) {
+      assert.deepEqual(convert(markdown).violations, violation(), markdown);
+    }
 
     const page = (markdown, options) => convertPage(markdown, { docPath: 'how-to/p.md', ...options }).violations;
     assert.deepEqual(page('# The `<MDX>` tag\n'), violation(1));
