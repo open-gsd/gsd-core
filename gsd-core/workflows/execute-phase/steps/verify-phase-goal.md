@@ -31,7 +31,7 @@ TDD_MODE=${TDD_MODE:-$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${G
 GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 VERIFIER_SKILLS=$(gsd_run query agent-skills gsd-verifier ${GSD_WS:+--ws=${GSD_WS##* }})
 # #5984: capability rules addressed to this verifier (active `contribution` hooks, `into: verifier`, at execute:post). Advisory: any failure leaves the prompt without them and never blocks verification.
-# Hooks with kind == "contribution" reach an agent through that role's landing site: into: verifier here (#5984), into: code-reviewer in code-review.md (#4790).
+# Hooks with kind == "contribution" reach an agent through that role's landing site: into: verifier here (#5984), into: code-reviewer in the review workflows (#4790).
 VERIFIER_HOOKS_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || VERIFIER_HOOKS_JSON=""
 if [[ "$VERIFIER_HOOKS_JSON" == @file:* ]]; then VERIFIER_HOOKS_JSON=$(cat "${VERIFIER_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
 # A literal closing tag inside a fragment is escaped so third-party text cannot end the block early.
@@ -192,7 +192,17 @@ STATUS=$(printf '%s' "$VERIFICATION" | jq -r '.status')
 ROUTE=$(printf '%s' "$VERIFICATION" | jq -r '.route')
 NEXT_ACTION=$(printf '%s' "$VERIFICATION" | jq -r '.next_action')
 NEXT_COMMAND=$(printf '%s' "$VERIFICATION" | jq -r '.next_command')
+VALIDATION_FILE=$(find "${PHASE_DIR}" -maxdepth 1 -name '*-VALIDATION.md' 2>/dev/null | head -1)
+if [ "$STATUS" = "gaps_found" ] && [ -n "$VALIDATION_FILE" ]; then
+  COMMIT_REASON=$(gsd_run query commit "docs(phase-${PHASE_NUMBER}): record VALIDATION.md after gaps found" --files "${VALIDATION_FILE}" --pick reason) || COMMIT_REASON=failed
+  case "$COMMIT_REASON" in
+    committed|nothing_to_commit|skipped*) ;;
+    *) echo "WARNING: VALIDATION.md was not committed (${COMMIT_REASON})" >&2 ;;
+  esac
+fi
 ```
+
+On `gaps_found` the last lines commit the VALIDATION.md that the verifier corrected (#7233).
 
 A non-zero exit here is the write-time hard error (#5118): the report is rejected in the run that
 produced it. Present the error verbatim and stop — never read it as "no status".

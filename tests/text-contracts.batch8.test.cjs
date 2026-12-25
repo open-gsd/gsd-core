@@ -189,6 +189,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
     'gsd-core/workflows/pause-work.md',
     'gsd-core/workflows/plan-phase.md',
     'gsd-core/workflows/plan-phase/steps/auto-advance-check.md',
+    'gsd-core/workflows/plan-phase/steps/plan-post-gates.md',
     'gsd-core/workflows/plan-phase/steps/plan-pre-dispatch.md',
     'gsd-core/workflows/progress.md',
     'gsd-core/workflows/quick.md',
@@ -840,7 +841,7 @@ describe('the batch 8 contracts hold on the real files, and fail when a contract
         // ---- check-predicate-dispatch-phase-flags-4483
         ...[
           ['execute-phase/steps/verify-phase-goal.md', ['--phase-dir', '--phase-number']],
-          ['plan-phase.md', ['--phase-dir', '--phase-number', '--phase-req-ids']],
+          ['plan-phase/steps/plan-post-gates.md', ['--phase-dir', '--phase-number', '--phase-req-ids']],
           ['plan-phase/steps/plan-pre-dispatch.md', ['--phase-dir', '--phase-number', '--phase-req-ids']],
           ['ship.md', ['--phase-dir', '--phase-number']],
           ['verify-work.md', ['--phase-dir', '--phase-number']],

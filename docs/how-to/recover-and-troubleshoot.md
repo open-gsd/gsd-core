@@ -385,7 +385,7 @@ npx @opengsd/gsd-core@latest --codex --global
 Prefer the sync if you have hand-edited your `.toml` files — a reinstall regenerates them.
 
 If you are on an **API-key** account and genuinely want a pinned model, name a real Codex model id
-per agent instead — see [How to configure model profiles](configure-model-profiles.md#codex-does-not-do-tier-routing--pin-explicitly-instead).
+per agent instead — see [How to configure model profiles](configure-model-profiles.md#codex-routes-tiers-at-spawn-time-when-supported).
 
 > The check is read-only. It reports what is wrong and does not edit your files.
 

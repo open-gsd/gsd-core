@@ -26,6 +26,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const {
   formatProgressMachineSegment,
   stateReplaceProgressPercent,
+  keepStoredPercentOnUnchangedCounters,
 } = require('../gsd-core/bin/lib/state-transition.cjs');
 
 const SEGMENT_RE = /^\[(█{0,10}░{0,10})\] (\d{1,3})%$/;
@@ -94,5 +95,48 @@ describe('stateReplaceProgressPercent properties (#4213 review finding)', () => 
         assert.equal(Number(match[2]), clampToPercentRange(percent));
       }),
     );
+  });
+});
+
+describe('keepStoredPercentOnUnchangedCounters properties (#7266)', () => {
+  const KEYS = ['total_phases', 'completed_phases', 'total_plans', 'completed_plans'];
+  // A small range, so that equal and unequal counters are both frequent. Each counter is
+  // absent, a number or a string.
+  const counter = fc.option(fc.tuple(fc.integer({ min: 0, max: 2 }), fc.boolean()), { nil: null });
+  const counters = fc.tuple(counter, counter, counter, counter);
+  const block = (values) => Object.fromEntries(
+    KEYS.flatMap((key, i) => (values[i] === null ? [] : [[key, values[i][1] ? String(values[i][0]) : values[i][0]]])),
+  );
+
+  test('property: the stored percent is kept exactly when all four counters are numerically equal', () => {
+    fc.assert(
+      fc.property(counters, counters, fc.boolean(), fc.nat({ max: 100 }), fc.boolean(), (derivedValues, otherValues, same, percent, asString) => {
+        // Half of the runs compare equal counters under independent spellings.
+        const storedValues = same
+          ? derivedValues.map((v, i) => (v === null ? null : [v[0], otherValues[i] ? otherValues[i][1] : v[1]]))
+          : otherValues;
+        const stored = { ...block(storedValues), percent: asString ? String(percent) : percent };
+        const merged = block(derivedValues);
+        const kept = keepStoredPercentOnUnchangedCounters(merged, stored);
+        const equal = KEYS.every((_, i) => (derivedValues[i] ? derivedValues[i][0] : null) === (storedValues[i] ? storedValues[i][0] : null));
+        assert.strictEqual(kept, equal);
+        assert.deepStrictEqual(merged, equal ? { ...block(derivedValues), percent: stored.percent } : block(derivedValues));
+      }),
+      { seed: 7266, numRuns: 300 },
+    );
+  });
+
+  test('a block that already has a numeric percent is not changed', () => {
+    const merged = { total_plans: 2, percent: 40 };
+    keepStoredPercentOnUnchangedCounters(merged, { total_plans: 2, percent: 61 });
+    assert.deepStrictEqual(merged, { total_plans: 2, percent: 40 });
+  });
+
+  test('a stored block without a numeric percent adds none', () => {
+    for (const stored of [{ total_plans: 2 }, { total_plans: 2, percent: 'n/a' }]) {
+      const merged = { total_plans: 2 };
+      keepStoredPercentOnUnchangedCounters(merged, stored);
+      assert.deepStrictEqual(merged, { total_plans: 2 });
+    }
   });
 });
