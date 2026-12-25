@@ -766,6 +766,21 @@ export function isFlagToken(tok: string): boolean {
   return tok.startsWith('--');
 }
 
+/**
+ * The `--name value` or `name value` pairs from `args[from..]`, for a verb whose field names are the
+ * caller's own (`state patch`). The token after a name is its value whatever it starts with; a name
+ * without a value, or an empty one, is dropped.
+ */
+export function fieldPairs(args: string[], from: number): Record<string, string> {
+  const pairs: Record<string, string> = {};
+  for (let i = from; i < args.length; i += 2) {
+    const key = args[i].replace(/^--/, '');
+    const value = args[i + 1];
+    if (key && value !== undefined) pairs[key] = value;
+  }
+  return pairs;
+}
+
 // ─── Words ────────────────────────────────────────────────────────────────────
 
 /**

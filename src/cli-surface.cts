@@ -388,7 +388,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'workstream.get': { positionals: 2 },
   'workstream.list': { positionals: 2 },
   'workstream.progress': { positionals: 2 },
-  'workstream.set': { positionals: 3 },
+  'workstream.set': { positionals: 3, booleanFlags: ['clear'] },
   'workstream.status': { positionals: 3 },
   'learnings.copy': { positionals: 2 },
   'learnings.delete': { positionals: 3 },
@@ -597,7 +597,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   // Not interleaved: the value slot may look like a flag.
   'state.update': { positionals: 4 },
   // Any field name is a flag here.
-  'state.patch': { positionals: 'rest' },
+  'state.patch': { positionals: 'rest', openFields: true },
   'state.advance-plan': { positionals: 2 },
   'state.record-metric': { positionals: 2, valueFlags: ['phase', 'plan', 'duration', 'tasks', 'files'] },
   'state.update-progress': { positionals: 2 },

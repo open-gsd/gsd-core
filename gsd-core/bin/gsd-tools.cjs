@@ -4351,6 +4351,11 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           } else if (subcommand === 'complete') {
             workstream.cmdWorkstreamComplete(ctx, args[2], {}, raw);
           } else if (subcommand === 'set') {
+            // #6090: `--clear` stands where the name does; after a name it would be ignored.
+            // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: position check on a flag the seam has already read
+            if (parsed.clear && args[2] !== '--clear') {
+              error('unknown flag "--clear"; this command accepts no flags', ERROR_REASON.USAGE);
+            }
             workstream.cmdWorkstreamSet(ctx, args[2], raw);
           } else if (subcommand === 'get') {
             workstream.cmdWorkstreamGet(ctx, raw);
