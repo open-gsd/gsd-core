@@ -1292,15 +1292,20 @@ function withoutExamples(scoped: string, laid: string = scoped): { text: string;
     const lines = scoped.split('\n');
     const starts: number[] = [];
     lines.reduce((at, line) => { starts.push(at); return at + line.length + 1; }, 0);
-    // The example that holds offset `at`; -1: none.
-    const exampleAt = (at: number): number => ranges.findIndex(({ start, end }) => at >= start && at < end);
+    // The example that holds each line; -1: none. The ranges are in order, so one pass fills it.
+    const holds = new Array<number>(lines.length).fill(-1);
+    let next = 0;
+    ranges.forEach(({ start, end }, i) => {
+      while (starts[next] < start) next++;
+      for (; next < lines.length && starts[next] < end; next++) holds[next] = i;
+    });
     // The scanner the editors use.
     for (const { openLineIdx, closeLineIdx } of scanFencedBlocks(lines)) {
       // Equal: no end in an example, or both ends in the same one.
-      if (exampleAt(starts[openLineIdx]) === (closeLineIdx === -1 ? -1 : exampleAt(starts[closeLineIdx]))) continue;
+      if (holds[openLineIdx] === (closeLineIdx === -1 ? -1 : holds[closeLineIdx])) continue;
       const last = closeLineIdx === -1 ? lines.length - 1 : closeLineIdx;
       for (let line = openLineIdx; line <= last; line++) {
-        if (exampleAt(starts[line]) !== -1 || matchFenceDelimiter(lines[line]) === null) continue;
+        if (holds[line] !== -1 || matchFenceDelimiter(lines[line]) === null) continue;
         const run = /`{3,}|~{3,}/.exec(lines[line])!;
         cuts.push({ from: starts[line] + run.index, to: starts[line] + run.index + run[0].length });
       }
@@ -1357,7 +1362,8 @@ function phaseStatusHeader(text: string): number {
  * - No example names a phase table column: the slice is treated as one without a fence. The writers start at the
  *   Plans header, else at the start of the slice; the reader takes the Plans table, else `status` of phaseTableStarts.
  * - Else the first header line outside HTML comments names the table: of the first shape (a Plans column), else of
- *   phaseStatusHeader. A header line counts by its cells alone. Only inside comments: `readOnly`. None outside the
+ *   phaseStatusHeader. A header line counts by its cells alone. Only inside comments: `readOnly`.
+ *   Also `readOnly`: hiding only the lines both judgements of comments hide chooses another header. None outside the
  *   examples at all: null. A header that stands in a closed code fence
  *   (`hiddenLineStarts`) or has no delimiter row is `readOnly`: nothing is written and the record is unknown. Else the table is written to its
  *   last row. `around` says what surrounds it: for the first shape `text` from its header on, as without an example;
@@ -1371,9 +1377,11 @@ function phaseTableFor(slice: string): { text: string; restore: (edited: string)
   }
   // The view has no fence left, so the lines hidden in it are those of HTML comments.
   const view = blankFencedCode(slice);
-  const hidden = hiddenLineStarts(view);
-  const visible = view.replace(/[^\n]+/g, (line: string, at: number) => (hidden.has(at) ? line.replace(/[^\r]/g, ' ') : line));
-  const { text, shown, restore } = withoutExamples(slice, visible);
+  // Comments are judged twice, on the view and on `slice` as written (same offsets).
+  const inView = hiddenLineStarts(view);
+  const asWritten = hiddenLineStarts(slice);
+  const without = (hides: (at: number) => boolean): string => view.replace(/[^\n]+/g, (line: string, at: number) => (hides(at) ? line.replace(/[^\r]/g, ' ') : line));
+  const { text, shown, restore } = withoutExamples(slice, without((at) => inView.has(at)));
   const headers = (laid: string): { plans: number; from: number } => {
     const { plans } = phaseTableStarts(laid);
     return { plans, from: plans !== -1 ? plans : phaseStatusHeader(laid) };
@@ -1384,8 +1392,10 @@ function phaseTableFor(slice: string): { text: string; restore: (edited: string)
     const at = headers(withoutExamples(slice, view).shown).from;
     return at === -1 ? null : { text, restore, header: at, from: at, to: at, readOnly: true };
   }
+  // Hiding only what both judgements hide must choose the same header, else which table is meant is not certain.
+  const unsure = headers(withoutExamples(slice, without((at) => inView.has(at) && asWritten.has(at))).shown).from !== from;
   const fenced = hiddenLineStarts(text).has(from);
-  const readOnly = fenced || !hasDelimiterRow(shown, from);
+  const readOnly = unsure || fenced || !hasDelimiterRow(shown, from);
   const around = readOnly ? undefined : plans !== -1 ? text.slice(from) : text;
   return { text, restore, header: from, from, to: tableEnd(shown, from), around, readOnly };
 }
