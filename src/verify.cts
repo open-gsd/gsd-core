@@ -2006,18 +2006,18 @@ function cmdVerifyPhaseCompleteness(ctx: ProjectContext, phase: string, raw: boo
   const blocked = new Set(blockedPlans);
   const unsummarized = incompletePlans.filter((plan) => !blocked.has(plan));
   if (unsummarized.length > 0) {
-    errors.push(`Plans without summaries: ${unsummarized.join(', ')}`);
+    errors.push(`Plans without summaries: ${unsummarized.map(planScanMod.printableName).join(', ')}`);
   }
   if (blockedPlans.length > 0) {
     errors.push(
-      `Plans not complete, their SUMMARY says status: blocked: ${blockedPlans.join(', ')}. ` +
+      `Plans not complete, their SUMMARY says status: blocked: ${blockedPlans.map(planScanMod.printableName).join(', ')}. ` +
         'Run each plan again, or retire it with `status: superseded` in its PLAN frontmatter.',
     );
   }
 
   const orphanSummaries = findOrphanSummaries(planFiles, summaryFiles);
   if (orphanSummaries.length > 0) {
-    warnings.push(`Summaries without plans: ${orphanSummaries.join(', ')}`);
+    warnings.push(`Summaries without plans: ${orphanSummaries.map(planScanMod.printableName).join(', ')}`);
   }
 
   emitVerbVerdict(

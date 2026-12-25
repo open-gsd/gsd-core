@@ -785,7 +785,7 @@ gsd_run query state.record-session \
 - `state record-metric`: Appends to Performance Metrics table
 - `state add-decision`: Adds to Decisions section, removes placeholders
 - `state record-session`: Updates Last session timestamp and Stopped At fields
-- `roadmap update-plan-progress`: Updates ROADMAP.md progress table row with PLAN vs SUMMARY counts
+- `roadmap update-plan-progress`: Updates ROADMAP.md progress table row with plans vs completion records
 - `requirements ready-ids`: Returns safe-to-complete IDs (none for a `gap_closure: true` plan, #6698)
 - `requirements mark-complete`: Checks off requirements and updates traceability for ready IDs
 

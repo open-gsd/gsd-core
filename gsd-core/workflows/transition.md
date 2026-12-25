@@ -84,21 +84,29 @@ Note accumulated context that may need updating after transition.
 
 <step name="verify_completion">
 
-Check current phase has all plan summaries:
+Check every plan of the current phase has a completion record. `current_phase` is the number of the phase being
+transitioned: the one the caller passed, else the one STATE.md's Current Position names (read above).
 
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 (ls "${PLANNING_ROOT}"/phases/XX-current/*-PLAN.md 2>/dev/null || true) | sort
 (ls "${PLANNING_ROOT}"/phases/XX-current/*-SUMMARY.md 2>/dev/null || true) | sort
-gsd_run query phase-plan-index "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick incomplete
+# #7392: completion state. `complete` needs a call that exits 0, has no `error` and lists a plan.
+OPEN=$(gsd_run query phase-plan-index "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick incomplete) && PLANS=$(gsd_run query phase-plan-index "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans) || PLANS=''
+if [ -z "$PLANS" ]; then PHASE_STATE=$(gsd_run query phase-plan-index "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick error 2>/dev/null) || PHASE_STATE='no plans listed, or the call failed'; PHASE_STATE="unknown: $PHASE_STATE"
+elif [ -n "$OPEN" ]; then PHASE_STATE="incomplete: $OPEN"
+else PHASE_STATE=complete
+fi
+echo "$PHASE_STATE"
+# #7392: end completion state
 ```
 
-**Verification logic:**
+**Verification logic** (the last line printed):
 
-- The last command lists the incomplete plans: no SUMMARY, or one with `status: blocked`
-- If it lists none: all plans complete
-- Otherwise: incomplete (a SUMMARY file alone does not make a plan complete)
+- `complete`: all plans complete. No other answer means this
+- `incomplete: <ids>`: those plans have no SUMMARY, or one with `status: blocked` (a SUMMARY file alone does not make a plan complete)
+- `unknown: <why>`: stop and say why
 
 <config-check>
 
@@ -168,7 +176,7 @@ Present:
 Phase [X] has incomplete plans:
 - {phase}-01-SUMMARY.md ✓ Complete
 - {phase}-02-SUMMARY.md ✗ Missing
-- {phase}-03-SUMMARY.md ✗ Missing
+- {phase}-03-SUMMARY.md ✗ status: blocked
 
 ⚠️ Safety rail: Skipping plans requires confirmation (destructive action)
 
@@ -705,8 +713,8 @@ If user wants to move on but phase isn't fully complete:
 
 ```
 Phase [X] has incomplete plans:
-- {phase}-02-PLAN.md (not executed)
-- {phase}-03-PLAN.md (not executed)
+- {phase}-02-PLAN.md (no completion record)
+- {phase}-03-PLAN.md (no completion record)
 
 Options:
 1. Retire them (plans weren't needed), then mark complete
@@ -727,7 +735,7 @@ Respect user judgment — they know if work matters.
 
 Transition is complete when:
 
-- [ ] Current phase plan summaries verified (all exist or user chose to skip)
+- [ ] Current phase completion verified (`complete`, or the skipped plans retired)
 - [ ] Any stale handoffs deleted
 - [ ] ROADMAP.md updated with completion status and plan count
 - [ ] PROJECT.md evolved (requirements, decisions, description if needed)

@@ -7127,9 +7127,6 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   const planCount: number = phaseInfo['plans']
     ? (phaseInfo['plans'] as string[]).length
     : 0;
-  const summaryCount: number = phaseInfo['summaries']
-    ? (phaseInfo['summaries'] as string[]).length
-    : 0;
   let requirementsUpdated = false;
   // #3685: mirror requirementsUpdated's diff-tracking contract at the
   // writes.push({filePath, before, after}) sites below, rather than
@@ -7200,11 +7197,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   // Goodhart hole (delete a SUMMARY to raise the %) without regressing the
   // legitimate lock/recovery pattern (retire a plan instead of executing it).
   // This is evaluated BEFORE the verification-gate transaction below so a
-  // plan-coverage refusal fails fast without mutating ROADMAP/STATE. The count
-  // path (cmdPhaseComplete's own planCount/summaryCount above) is NOT superseded-
-  // aware (it comes from findPhaseInternal/phase-locator.cts); that is fine for
-  // DISPLAY (the X/Y cell) but must not be the gate — the gate needs the
-  // superseded-adjusted set so retired plans don't re-block the very phases the
+  // plan-coverage refusal fails fast without mutating ROADMAP/STATE. The gate reads
+  // the superseded-adjusted set, so a retired plan does not block the phase the
   // marker exists to unblock. Matches roadmap.cts's already-correct-but-unenforced
   // `summaryCount >= planCount` predicate, now enforced at the completion seam.
   const coverageScan = scanPhasePlans(phaseFullDir);
@@ -7234,16 +7228,13 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     coverageScan.summaryFiles,
   );
   if (unsummarizedPlans.length > 0) {
-    // Sanitize plan filenames before interpolation: they come raw from
-    // readdirSync and could carry C0 control chars / DEL (a committable filename
-    // could spoof the terminal in plain-error mode). Strip them so the message is
-    // safe to print regardless of --json-errors. Path traversal sequences are not
-    // a code-execution vector here (printed only, never reopened from the message).
-    const sanitize = (name: string): string => name.replace(/[\u0000-\u001f\u007f]/g, '?');
+    // Plan filenames are printed through `printableName`, so the message is safe
+    // regardless of --json-errors. Path traversal sequences are not a
+    // code-execution vector here (printed only, never reopened from the message).
     const blocked = new Set(blockedPlans);
     const listed = unsummarizedPlans
       .slice(0, 20)
-      .map((plan) => `${sanitize(plan)}${blocked.has(plan) ? ' (status: blocked)' : ''}`)
+      .map((plan) => `${planScanMod.printableName(plan)}${blocked.has(plan) ? ' (status: blocked)' : ''}`)
       .join(', ');
     const rerunNote = blocked.size > 0
       ? ' Run a blocked plan again.'
@@ -7269,6 +7260,9 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
       ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
     );
   }
+  // #7392: `N/M plans complete` counts the live plans that have a completion record, not SUMMARY files (a
+  // retired plan's SUMMARY stays on disk). The gate above leaves no live plan without one.
+  const summaryCount: number = planCount - unsummarizedPlans.length;
 
   try {
     const phaseFiles = fs.readdirSync(phaseFullDir);

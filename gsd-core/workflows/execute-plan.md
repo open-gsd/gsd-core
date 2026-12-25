@@ -513,7 +513,7 @@ if [ "$IS_WORKTREE" != "true" ]; then
   PROGRESS=$(gsd_run query roadmap.update-plan-progress ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") && [ -n "$PROGRESS" ] && REASON=$(jq -er '.reason//""' <<<"$PROGRESS") && [ "$REASON" != missing_phase_details ] || { echo "ERROR: ROADMAP update-plan-progress did not complete for ${PHASE}-${PLAN} (missing_phase_details decline, failed query, or jq not installed). STOP: skip this plan's completion steps." >&2; exit 1; }
 fi
 ```
-Counts PLAN vs SUMMARY files on disk. Updates progress table row with correct count and status (`In Progress` or `Complete` with date).
+Counts plans against completion records (a `status: blocked` SUMMARY is none). Updates progress table row with correct count and status (`In Progress` or `Complete` with date).
 </step>
 
 <step name="update_requirements">
@@ -579,14 +579,18 @@ gsd_run query commit "" --files .planning/codebase/*.md --amend
 <step name="offer_next">
 If `USER_SETUP_CREATED=true`: display `⚠️ USER SETUP REQUIRED` with path + env/config tasks at TOP.
 
-Get plan/summary counts for the current phase from the single owner (#3218 — LIVE
-counts, i.e. `status: superseded` plans excluded, matching this route's
-"outstanding work" question):
+Ask which plans of the current phase are still open (LIVE plans only, `status: superseded` excluded). A plan
+that just ended `status: blocked` is one of them:
 
 ```bash
-PHASE_COUNTS=$(gsd_run query find-phase "${PHASE}")
-PLAN_COUNT=$(echo "$PHASE_COUNTS" | jq -r '.plan_count // 0')
-SUMMARY_COUNT=$(echo "$PHASE_COUNTS" | jq -r '.summary_count // 0')
+# #7392: completion state. `complete` needs a call that exits 0, has no `error` and lists a plan.
+OPEN=$(gsd_run query phase-plan-index "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick incomplete) && PLANS=$(gsd_run query phase-plan-index "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans) || PLANS=''
+if [ -z "$PLANS" ]; then PHASE_STATE=$(gsd_run query phase-plan-index "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick error 2>/dev/null) || PHASE_STATE='no plans listed, or the call failed'; PHASE_STATE="unknown: $PHASE_STATE"
+elif [ -n "$OPEN" ]; then PHASE_STATE="incomplete: $OPEN"
+else PHASE_STATE=complete
+fi
+echo "$PHASE_STATE"
+# #7392: end completion state
 ```
 
 Route A (more plans), B (phase done) or C (milestone done) by the table in `~/.claude/gsd-core/references/execute-plan-offer-next.md`; read it and apply the matching action. Route C asks `milestone.next-step` for the milestone-end command.

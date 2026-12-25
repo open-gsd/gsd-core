@@ -304,11 +304,20 @@ function planCompletion(
   return { completionSummaries, incompletePlans, blockedPlans };
 }
 
+/**
+ * A plan or summary file name as a message prints it. Names come raw from readdirSync and are repository
+ * content, so a C0 control character or DEL could spoof the terminal (#2648).
+ */
+function printableName(name: string): string {
+  return name.replace(/[\u0000-\u001f\u007f]/g, '?');
+}
+
 // CJS callers do: const scanPhasePlans = require('./plan-scan.cjs')
 // and also destructure named exports — support both call styles.
 // Using export = with extra properties attached.
 export = Object.assign(scanPhasePlans, {
   planCompletion,
+  printableName,
   scheduledPlanFiles,
   scanPhasePlans,
   isRootPlanFile,

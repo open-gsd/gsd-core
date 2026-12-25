@@ -151,7 +151,8 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 # The shell alone does this: nullglob (set above) drops an unmatched glob, `[ -e ]` guards the shells that
 # keep it, and an absent directory simply matches nothing. Output is repo-relative (`.planning/...`, `./...`) as before: the resolved scope root is absolute, so the cwd prefix is stripped.
 for f in .planning/.continue-here*.md "${PLANNING_ROOT}"/*/.continue-here*.md "${PLANNING_ROOT}"/*/*/.continue-here*.md ./.continue-here*.md; do
-  if [ -e "$f" ]; then echo "${f#"$PWD"/}"; fi
+  [ -e "$f" ] || continue
+  echo "${f#"$PWD"/}"
 done 2>/dev/null || true
 
 # Outstanding async external jobs (legal external_job_waiting half-state).
@@ -159,7 +160,8 @@ done 2>/dev/null || true
 # work to redo — it is an external job awaiting reconciliation (handled by the
 # async-job branch in determine_next_action, not the incomplete-plan branch).
 for f in .planning/async-jobs/*.json; do
-  if [ -e "$f" ]; then echo "$f"; fi
+  [ -e "$f" ] || continue
+  echo "$f"
 done 2>/dev/null || true
 
 # Check for plans without summaries (incomplete execution), by the CLI's rule: a `status: blocked` SUMMARY leaves its plan open.

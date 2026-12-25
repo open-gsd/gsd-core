@@ -496,7 +496,7 @@ tokens after the phase are ignored, with or without the flag, as before.
 | Field | Set | Answers |
 |---|---|---|
 | `plan_count` | live — `status: superseded` plans excluded | "how much outstanding work is left in this phase?" (same set as `plans[]`) |
-| `summary_count` | live | same, for `summaries[]` |
+| `summary_count` | SUMMARY files on disk | "how many SUMMARY files are in this phase?" (same set as `summaries[]`) |
 | `plan_count_all` | physical — every canonically-named plan file on disk, superseded included | "what has the planner actually written to disk?" |
 
 Naming mirrors `roadmap analyze`'s existing `plan_count`/`summary_count`, and the
@@ -510,6 +510,12 @@ untouched.
 
 When the phase can't be resolved, all three fields are `null`, not `0` — a
 fabricated `0` would read identically to a genuinely empty phase.
+
+`summaries[]` and `summary_count` are files on disk, not completion records: a
+`status: blocked` SUMMARY is listed, and so may one left by a retired plan. To ask
+which plans are still open, read `phase-plan-index`'s `incomplete`; a phase counts
+as complete only when that call exits 0, has no `error`, lists at least one plan
+and `incomplete` is empty.
 
 ### Phase SUMMARY artifact check
 
