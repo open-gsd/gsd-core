@@ -1016,6 +1016,29 @@ function rescueSummaryArtifacts(
   return { rescuedRelPaths, failures };
 }
 
+type UncommittedWork =
+  | { kind: 'rescue_failed'; detail: string }
+  | { kind: 'unreadable'; stderr: string }
+  | { kind: 'read'; lines: string[] };
+
+/**
+ * The check for uncommitted work that comes before a forced removal of a worktree folder (cleanup-wave and
+ * `reap-orphans`). Uncommitted SUMMARY files are copied to the main tree first; then `status` is read in that folder,
+ * with untracked files and without ignored ones. `lines` are its porcelain lines less the copied files; the seam
+ * trims stdout, so the first line may have lost a leading space.
+ */
+function uncommittedWork(worktreePath: string, repoRoot: string, deps: WorktreeDeps): UncommittedWork {
+  const execGit = deps.execGit || execGitDefault;
+  // Safety net: the executor leaves <quick_id>-SUMMARY.md uncommitted by contract, and the orchestrator commits it.
+  // Mirrors the quick.md shell fallback (#2296, #2070, #2838, #3804).
+  const { rescuedRelPaths, failures } = rescueSummaryArtifacts(worktreePath, repoRoot, deps);
+  if (failures.length > 0) return { kind: 'rescue_failed', detail: failures.map((f) => `${f.relPath}: ${f.error}`).join('; ') };
+  const status = execGit(['-C', worktreePath, 'status', '--porcelain', '--untracked-files=all'], { cwd: repoRoot });
+  if (!gitResultOk(status)) return { kind: 'unreadable', stderr: status?.stderr || '' };
+  // porcelain v1 format: "XY path" (3-char prefix + space + path)
+  return { kind: 'read', lines: (status.stdout || '').split('\n').filter((line) => line.trim() && !rescuedRelPaths.has(line.slice(3).trim())) };
+}
+
 /**
  * #2596: advisory codes emitted by the wave-cleanup gauntlet. Frozen and
  * exported so tests assert on a code rather than on rendered prose (this repo
@@ -1858,23 +1881,12 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       worktreeHalfRemoved = true;
     }
     if (!worktreeAbsent && !worktreeHalfRemoved) {
-      // Safety net: rescue uncommitted SUMMARY.md artifacts before the dirty check.
-      // The executor leaves <quick_id>-SUMMARY.md uncommitted by contract — the
-      // orchestrator commits it.  Mirrors quick.md shell fallback (#2296, #2070, #2838, #3804).
-      //
-      // Destructured in place, not hoisted: every path that reaches the consumer
-      // below has already run this line. (An earlier cut hoisted it on the
-      // reasoning that the nested block created another route in; Codex review
-      // round 2 showed that is not so — flipping `worktreeAbsent` SKIPS the
-      // consumer rather than reaching it unassigned.)
-      const { rescuedRelPaths, failures: rescueFailures } = rescueSummaryArtifacts(entry.worktree_path, plan.repoRoot, deps);
-      if (rescueFailures.length > 0) {
-        blockEntry(result, 'summary_rescue_failed', rescueFailures.map((f) => `${f.relPath}: ${f.error}`).join('; '));
+      const work = uncommittedWork(entry.worktree_path, plan.repoRoot, deps);
+      if (work.kind === 'rescue_failed') {
+        blockEntry(result, 'summary_rescue_failed', work.detail);
         continue; // #2852: isolate
       }
-
-      const worktreeStatus = execGit(['-C', entry.worktree_path, 'status', '--porcelain', '--untracked-files=all'], { cwd: plan.repoRoot });
-      if (!gitResultOk(worktreeStatus)) {
+      if (work.kind === 'unreadable') {
         // #4415 (Codex review round 1): the harness can remove the worktree
         // between the branch read and here — while the repoRoot-side base,
         // deletion and scope checks run. `worktreeAbsent` records what was true
@@ -1893,28 +1905,14 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         // terms as the identification site, because a `status` failure is no more
         // self-explaining than a `rev-parse` failure was.
         if (!absentAndIdentified(entry.worktree_path, entry.branch)) {
-          blockEntry(result, 'worktree_dirty', worktreeStatus?.stderr || '');
+          blockEntry(result, 'worktree_dirty', work.stderr);
           continue; // #2852: isolate
         }
         worktreeAbsent = true;
         noteAcceptedAbsent(result, entry);
-      }
-      if (!worktreeAbsent) {
-        // Filter rescued SUMMARY paths out of the porcelain output before deciding dirty.
-        // A line like "?? .planning/q1-SUMMARY.md" should not block when the SUMMARY
-        // has already been rescued into the main tree.
-        const dirtyLines = (worktreeStatus.stdout || '')
-          .split('\n')
-          .filter((line) => {
-            if (!line.trim()) return false;
-            // porcelain v1 format: "XY path" (3-char prefix + space + path)
-            const filePath = line.slice(3).trim();
-            return !rescuedRelPaths.has(filePath);
-          });
-        if (dirtyLines.length > 0) {
-          blockEntry(result, 'worktree_dirty', dirtyLines.join('\n'));
-          continue; // #2852: isolate
-        }
+      } else if (work.lines.length > 0) {
+        blockEntry(result, 'worktree_dirty', work.lines.join('\n'));
+        continue; // #2852: isolate
       }
     }
 
@@ -2968,6 +2966,7 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
   const readDirSafe = deps.readDirSafe || defaultReadDirSafe;
   const readFileSafe = deps.readFileSafe || defaultReadFileSafe;
   const mtimeSafe = deps.mtimeSafe || defaultMtimeSafe;
+  const lstatSafe = deps.lstatSafe || defaultLstatSafe;
   const reapMtimeGuardMs = deps.reapMtimeGuardMs !== undefined ? deps.reapMtimeGuardMs : REAP_MTIME_GUARD_MS;
   const nowMs = deps.nowMs ?? Date.now();
 
@@ -3164,7 +3163,21 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
       continue;
     }
 
-    // 4d. Reap: unlock → remove --force.
+    // 4d. Uncommitted work (#7318): `remove --force` would delete it without a word. Checked before the unlock, so a
+    // row skipped here keeps its lock. A folder that is gone or has lost `.git` is not asked, since `git -C` would
+    // walk up and answer for the enclosing repository; `remove` refuses a folder without `.git`. A deletion that was
+    // not staged is not work here: a removal that stopped partway leaves those, and the merged branch has the files.
+    if (!dotGitConfirmedAbsent(path.join(gitKnownPath, '.git'), lstatSafe)) {
+      const work = uncommittedWork(gitKnownPath, repoRoot, deps);
+      const kept = (reason: string, why: string): void => {
+        results.push({ path: worktreePath, status: 'skipped', reason, detail: `${gitKnownPath} ${why}; its lock and branch are kept` });
+      };
+      if (work.kind === 'rescue_failed') { kept('summary_rescue_failed', `kept, a SUMMARY file could not be copied (${work.detail})`); continue; }
+      if (work.kind === 'unreadable') { kept('cannot_check_status', 'kept, it could not be checked for uncommitted work'); continue; }
+      if (work.lines.some((line) => !/^ ?D (?! )/.test(line))) { kept('worktree_dirty', 'holds uncommitted work and is kept'); continue; }
+    }
+
+    // 4e. Reap: unlock → remove --force.
     execGit(['worktree', 'unlock', gitKnownPath], { cwd: repoRoot }); // ignore failure (already unlocked)
     const removeResult = removeWorktree(execGit, [gitKnownPath, '--force'], repoRoot, gitKnownPath);
     if (removalAbandoned(removeResult)) {
