@@ -337,7 +337,7 @@ export function isManagedHookCommand(commandText: unknown, opts: { surface?: str
   const script = forwardSlashes(gsdHookCallPath(hook, reading) as string);
   // Codex writes the resolved path, also when the config folder is given as a relative one.
   return [path.join(opts.configDir, 'hooks'), path.resolve(opts.configDir, 'hooks')]
-    .some((dir) => script.startsWith(`${forwardSlashes(dir)}/`));
+    .some((dir) => script.startsWith(`${forwardSlashes(dir)}/`)); // allow-handrolled-containment: ownership matching of command text, no file access is decided here
 }
 
 /**

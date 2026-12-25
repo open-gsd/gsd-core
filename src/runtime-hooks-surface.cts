@@ -3835,7 +3835,7 @@ function hasArgs(h: Record<string, unknown>): boolean {
 function noteReliedOnEntry(entries: any[], event: string, file: string, installDir: string): void {
   const stem = hookStem(file);
   const registering = hooksOfGroups(entries).filter((h) => h && registersHook(h, stem, installDir));
-  if (registering.length > 0 && !registering.some((h) => !hasArgs(h) && callsRowScript(h as HookEntry, stem, installDir))) {
+  if (registering.length > 0 && !registering.some((h) => !hasArgs(h) && callsRowScript(h, stem, installDir))) {
     console.log(`  ${yellow}i${reset}  ${configFileRead.printablePath(event)}: a hook passes ${file} in args or url — GSD relies on that entry and registered none of its own`);
   }
 }
