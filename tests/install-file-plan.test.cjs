@@ -288,6 +288,37 @@ describe('#7472 the capability skill writers leave the user\'s files alone', () 
     assert.deepEqual(planned.map((f) => f.condition), ['skill-path-not-a-symlink', 'skill-path-not-a-symlink']);
   });
 
+  // macOS and Windows fold case, and Windows drops trailing dots and spaces, so each of
+  // these can name the user's own directory there.
+  for (const [stem, accepted] of [
+    ['dev-preferences', false],
+    ['gsd-dev-preferences', false],
+    ['Dev-Preferences', false],
+    ['DEV-PREFERENCES', false],
+    ['dev-preferences.', false],
+    ['dev-preferences ', false],
+    ['dev-preferences-extra', true],
+  ]) {
+    test(`a capability skill ${JSON.stringify(stem)} is ${accepted ? 'read' : 'refused'}`, (t) => {
+      const { registry } = capabilityHome(t, stem);
+      const { readInstalledCapabilitySkill } = require('../gsd-core/bin/lib/install-profiles.cjs');
+      assert.equal(readInstalledCapabilitySkill(stem, registry) !== null, accepted);
+    });
+  }
+
+  test('the prune keeps a marked directory whose name differs from the user\'s only in case', (t) => {
+    const { configDir, install } = capabilityHome(t, 'plan-cap-skill');
+    const { CAPABILITY_SKILL_MARKER } = require('../gsd-core/bin/lib/install-profiles.cjs');
+    const skill = path.join(configDir, 'skills', 'gsd-Dev-Preferences', 'SKILL.md');
+    fs.mkdirSync(path.dirname(skill), { recursive: true });
+    fs.writeFileSync(skill, 'mine\n');
+    fs.writeFileSync(path.join(path.dirname(skill), CAPABILITY_SKILL_MARKER), 'plan-cap\n');
+
+    install('claude');
+
+    assert.equal(fs.readFileSync(skill, 'utf8'), 'mine\n');
+  });
+
   // opencode writes the skill itself; claude goes through stageSkillsForRuntimeAsSkills.
   for (const runtime of ['opencode', 'claude']) {
     test(`${runtime}: a capability skill named dev-preferences does not replace the user's`, (t) => {
