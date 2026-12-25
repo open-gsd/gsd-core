@@ -434,7 +434,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 node gsd-tools.cjs graphify build
 
 # 그래프에서 용어 검색
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>"
 
 # 그래프 신선도 및 통계 표시
 node gsd-tools.cjs graphify status
@@ -442,8 +442,8 @@ node gsd-tools.cjs graphify status
 # 마지막 빌드 이후 변경 사항 표시
 node gsd-tools.cjs graphify diff
 
-# 현재 그래프의 명명된 스냅샷 기록
-node gsd-tools.cjs graphify snapshot [name]
+# 현재 그래프의 스냅샷 기록
+node gsd-tools.cjs graphify build snapshot
 ```
 
 사용자 대면 진입점: `/gsd-graphify` ([명령 참조](COMMANDS.md#gsd-graphify) 참조).

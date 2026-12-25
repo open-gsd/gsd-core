@@ -22,6 +22,7 @@
 import path from 'node:path';
 import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult, GateVerdict } from './gate-verdict.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { readTextEvidence, readPlanScanEvidence, statEvidence } from './gate-evidence.cjs';
 import { resolveEvaluationScope, unreadCommitsNote } from './gate-evaluation-scope.cjs';
 import { checkSchemaDrift } from './schema-detect.cjs';
@@ -174,7 +175,9 @@ export function evaluateSchemaDriftGate(input: {
 }): GateResult {
   requireProjectContext(input.ctx, 'evaluateSchemaDriftGate');
   const ctx = input.ctx;
-  const phaseArg = input.args[0] || '';
+  const read = readGateArgs('verify-schema-drift', input.args);
+  if ('failure' in read) return read;
+  const phaseArg = read.words[0] ?? '';
   if (!phaseArg) {
     // UNKNOWN: the pre-move `error('Usage…')` named no reason, and the reason is observable (#5219).
     return gateUsageFailure(GATE_FAILURE_CODE.UNKNOWN, 'Usage: verify schema-drift <phase> [--skip]');

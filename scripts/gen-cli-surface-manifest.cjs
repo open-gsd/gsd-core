@@ -152,6 +152,11 @@ function buildVerbEntry(verb, spec, aliases) {
   if ((spec.emptyValueFlags ?? []).length > 0) entry.emptyValue = sorted(spec.emptyValueFlags);
   if ((spec.emptyEqFlags ?? []).length > 0) entry.emptyEq = sorted(spec.emptyEqFlags);
   if ((spec.singleFlags ?? []).length > 0) entry.single = sorted(spec.singleFlags);
+  if ((spec.verbatimFlags ?? []).length > 0) entry.verbatim = sorted(spec.verbatimFlags);
+  // A repeatable kind hides `value-or-bare`, so the property is listed too.
+  if ((spec.bareEmptyFlags ?? []).length > 0) entry.bareEmpty = sorted(spec.bareEmptyFlags);
+  if ((spec.lastWinsFlags ?? []).length > 0) entry.lastWins = sorted(spec.lastWinsFlags);
+  if ((spec.refusedIfRepeatedFlags ?? []).length > 0) entry.refusedIfRepeated = sorted(spec.refusedIfRepeatedFlags);
   if ((spec.ignoredFlags ?? []).length > 0) entry.ignored = sorted(spec.ignoredFlags);
   if (spec.passthroughAfter) entry.passthroughAfter = spec.passthroughAfter;
   if (spec.thirdParty) entry.thirdParty = true;

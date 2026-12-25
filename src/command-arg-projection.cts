@@ -219,6 +219,15 @@ export interface NamedArgSpec {
    * wording (`Unknown flag for todo complete: {flag}`) inside the seam.
    */
   unknownFlagMessage?: string;
+  /**
+   * The next token is the value, whatever it starts with, so a free text such as
+   * a plan that opens with `---` is data; only a missing token is no value
+   * (`null`). That token is never read as a flag, a word, a list member or the
+   * `--` of a passthrough. Subset of `valueFlags`, disjoint from `eqFlags`,
+   * `optionalValueFlags`, `singleFlags` and `repeatableFlags` (`--name=value` is
+   * not the flag). Reader: quick-batch (#6089).
+   */
+  verbatimFlags?: string[];
 }
 
 export type ParsedNamedArgs = Record<string, string | boolean | null | string[]>;
@@ -298,13 +307,14 @@ function assertValidSpec(spec: unknown): asserts spec is NamedArgSpec {
     );
   }
   for (const kind of VALUE_SUBSET_KINDS) assertSubsetOf(spec, kind, 'valueFlags');
-  assertSubsetOf(spec, 'emptyValueFlags', 'nonEmptyFlags');
-  assertSubsetOf(spec, 'emptyEqFlags', 'nonEmptyFlags');
+  assertSubsetOf(spec, 'emptyValueFlags', 'nonEmptyFlags', 'repeatableFlags');
+  assertSubsetOf(spec, 'emptyEqFlags', 'nonEmptyFlags', 'repeatableFlags');
   assertSubsetOf(spec, 'emptyEqFlags', 'eqFlags');
   assertSubsetOf(spec, 'trimEqFlags', 'eqFlags');
   assertSubsetOf(spec, 'blankIsMissingFlags', 'nonEmptyFlags');
   assertSubsetOf(spec, 'everyValueFlags', 'nonEmptyFlags');
   assertEqRejectPrefix(spec);
+  assertVerbatim(spec);
   if (
     spec.missingValueMessage !== undefined &&
     (typeof spec.missingValueMessage !== 'string' || !spec.missingValueMessage.includes('{flag}'))
@@ -349,17 +359,46 @@ function assertStringArray(spec: Record<string, unknown>, kind: string): string[
   return list;
 }
 
-function assertSubsetOf(spec: Record<string, unknown>, kind: string, parent: string): void {
+function assertSubsetOf(spec: Record<string, unknown>, kind: string, ...parents: string[]): void {
   const list = assertStringArray(spec, kind);
   if (list === null) return;
-  const declared = Array.isArray(spec[parent]) ? (spec[parent] as unknown[]) : [];
+  const declared = parents.flatMap((parent) => (Array.isArray(spec[parent]) ? (spec[parent] as unknown[]) : []));
   const stray = list.filter((f) => !declared.includes(f));
   if (stray.length > 0) {
+    const names = parents.join(' or spec.');
     throw new TypeError(
-      `parseNamedArgs: spec.${kind} must be a subset of spec.${parent} — ` +
-        `not declared in ${parent}: ${stray.join(', ')}`,
+      `parseNamedArgs: spec.${kind} must be a subset of spec.${names} — ` +
+        `not declared in ${parents.join(' or ')}: ${stray.join(', ')}`,
     );
   }
+}
+
+function assertVerbatim(spec: Record<string, unknown>): void {
+  assertSubsetOf(spec, 'verbatimFlags', 'valueFlags');
+  const list = (spec.verbatimFlags as string[] | undefined) ?? [];
+  for (const other of ['eqFlags', 'optionalValueFlags', 'singleFlags', 'repeatableFlags']) {
+    const clash = list.filter((f) => Array.isArray(spec[other]) && (spec[other] as unknown[]).includes(f));
+    if (clash.length > 0) {
+      throw new TypeError(
+        `parseNamedArgs: spec.verbatimFlags must be disjoint from spec.${other} — declared in both: ${clash.join(', ')}`,
+      );
+    }
+  }
+}
+
+/**
+ * The argv positions that hold the value of a `verbatimFlags` member. Marked once,
+ * before any reader runs: a marked token is text, never a flag. Empty for a spec
+ * without the kind.
+ */
+function verbatimValues(args: string[], spec: Partial<NamedArgSpec>): ReadonlySet<number> {
+  const flags = new Set((spec.verbatimFlags ?? []).map((f) => `--${f}`));
+  const marked = new Set<number>();
+  if (flags.size === 0) return marked;
+  for (let i = 0; i + 1 < args.length; i++) {
+    if (flags.has(args[i])) marked.add(++i);
+  }
+  return marked;
 }
 
 function assertEqRejectPrefix(spec: Record<string, unknown>): void {
@@ -446,7 +485,7 @@ function lacksValue(args: string[], spec: NamedArgSpec, flag: string, occ: Occur
     return occ.inline.trim() === '' && (blankMissing || !(spec.emptyEqFlags ?? []).includes(flag));
   }
   const next = args[occ.index + 1];
-  if (next === undefined || isFlagToken(next)) return true;
+  if (next === undefined || (isFlagToken(next) && !(spec.verbatimFlags ?? []).includes(flag))) return true;
   if (blankMissing && next.trim() === '') return true;
   return next === '' && !(spec.emptyValueFlags ?? []).includes(flag);
 }
@@ -491,10 +530,10 @@ interface Occurrence {
 }
 
 /** Single pass over argv: flag name -> its occurrences in argv order. */
-function indexOccurrences(args: string[], eq: Set<string>): Map<string, Occurrence[]> {
+function indexOccurrences(args: string[], eq: Set<string>, verbatim: ReadonlySet<number>): Map<string, Occurrence[]> {
   const map = new Map<string, Occurrence[]>();
   args.forEach((tok, index) => {
-    if (!isFlagToken(tok)) return;
+    if (!isFlagToken(tok) || verbatim.has(index)) return;
     const eqAt = tok.indexOf('=');
     const eqName = eqAt > 2 ? tok.slice(2, eqAt) : null;
     const isEq = eqName !== null && eq.has(eqName);
@@ -516,7 +555,8 @@ function occurrenceValue(args: string[], spec: NamedArgSpec, flag: string, occ: 
     return inline === '' && !(spec.emptyEqFlags ?? []).includes(flag) ? null : inline;
   }
   const next = args[occ.index + 1];
-  return next !== undefined && !isFlagToken(next) ? next : null;
+  if (next === undefined) return null;
+  return !isFlagToken(next) || (spec.verbatimFlags ?? []).includes(flag) ? next : null;
 }
 
 function extractValueFlag(
@@ -526,11 +566,15 @@ function extractValueFlag(
   occs: Occurrence[],
 ): string | string[] | null {
   if ((spec.repeatableFlags ?? []).includes(flag)) {
-    // An empty or flag-shaped value contributes nothing to a repeatable flag, unless the spec makes empty a value.
+    // An empty or flag-shaped value contributes nothing to a repeatable flag, unless the spec makes empty a
+    // value; with bareEmptyFlags an occurrence without a value contributes ''.
     const keepsEmpty = (spec.emptyValueFlags ?? []).includes(flag) || (spec.emptyEqFlags ?? []).includes(flag);
-    return occs
-      .map((o) => occurrenceValue(args, spec, flag, o))
-      .filter((v): v is string => v !== null && (v !== '' || keepsEmpty));
+    const keepsBare = (spec.bareEmptyFlags ?? []).includes(flag);
+    return occs.flatMap((o) => {
+      const v = occurrenceValue(args, spec, flag, o);
+      if (v === null) return keepsBare && o.inline === null ? [''] : [];
+      return v !== '' || keepsEmpty ? [v] : [];
+    });
   }
   if (occs.length === 0) return null;
   const value = occurrenceValue(args, spec, flag, occs[0]);
@@ -542,10 +586,16 @@ function extractValueFlag(
  * Every occurrence of `--flag` starts a run of non-`--` tokens that ends at
  * the next list flag of the spec (gsd-tools.cjs `collectListFlagValues`).
  */
-function collectListValues(args: string[], flag: string, stops: Set<string>, sets: FlagSets): string[] {
+function collectListValues(
+  args: string[],
+  flag: string,
+  stops: Set<string>,
+  sets: FlagSets,
+  verbatim: ReadonlySet<number>,
+): string[] {
   const values: string[] = [];
   args.forEach((a, i) => {
-    if (a !== `--${flag}`) return;
+    if (a !== `--${flag}` || verbatim.has(i)) return;
     let j = i + 1;
     while (j < args.length) {
       const b = args[j];
@@ -567,6 +617,7 @@ function extractData(
   args: string[],
   spec: NamedArgSpec,
   occurrences: Map<string, Occurrence[]>,
+  verbatim: ReadonlySet<number>,
 ): ParsedNamedArgs {
   const data: ParsedNamedArgs = {};
   for (const flag of spec.valueFlags ?? []) {
@@ -580,8 +631,8 @@ function extractData(
   const listFlags = spec.listFlags ?? [];
   const stops = new Set(listFlags.map((f) => `--${f}`));
   const sets = buildFlagSets(spec);
-  for (const flag of listFlags) data[flag] = collectListValues(args, flag, stops, sets);
-  for (const flag of spec.multiwordFlags ?? []) data[flag] = parseMultiwordArg(args, flag);
+  for (const flag of listFlags) data[flag] = collectListValues(args, flag, stops, sets, verbatim);
+  for (const flag of spec.multiwordFlags ?? []) data[flag] = parseMultiwordArg(args, flag, verbatim);
   return data;
 }
 
@@ -592,6 +643,7 @@ interface FlagSets {
   eq: Set<string>;
   list: Set<string>;
   multiword: Set<string>;
+  verbatim: Set<string>;
   accepted: string[];
 }
 
@@ -608,6 +660,7 @@ function buildFlagSets(spec: NamedArgSpec): FlagSets {
     eq: new Set(spec.eqFlags ?? []),
     list: new Set(list),
     multiword: new Set(multiword),
+    verbatim: new Set(spec.verbatimFlags ?? []),
     accepted: [
       ...value.map((f) => `--${f} <value>`),
       ...bool.map((f) => `--${f}`),
@@ -632,6 +685,7 @@ function advanceOverFlag(args: string[], i: number, sets: FlagSets): number | nu
   // A value flag whose next token is absent or flag-shaped resolves to `null`
   // in `data` — NOT an error (#3180/behavior-lock). Advance by 1 so the
   // following flag token is validated on its own merits.
+  if (sets.verbatim.has(name)) return next === undefined ? 1 : 2;
   if (sets.value.has(name) || sets.optional.has(name)) return hasValue ? 2 : 1;
   if (sets.boolean.has(name) || sets.list.has(name)) return 1;
   if (sets.multiword.has(name)) {
@@ -700,7 +754,8 @@ function walkTokens(args: string[], spec: NamedArgSpec): NamedArgsResult | null 
 function splitPassthrough(args: string[], spec: NamedArgSpec): { head: string[]; tail: string[] } {
   if (spec.passthroughAfter === undefined) return { head: args, tail: [] };
   const from = typeof spec.positionals === 'number' ? spec.positionals : 0;
-  const at = args.indexOf(spec.passthroughAfter, from);
+  const verbatim = verbatimValues(args, spec);
+  const at = args.findIndex((tok, i) => i >= from && tok === spec.passthroughAfter && !verbatim.has(i));
   return at === -1 ? { head: args, tail: [] } : { head: args.slice(0, at), tail: args.slice(at + 1) };
 }
 
@@ -726,6 +781,7 @@ export function positionalWords(args: string[], spec: Partial<NamedArgSpec>, fro
   const eq = new Set(spec.eqFlags ?? []);
   const multiword = new Set(spec.multiwordFlags ?? []);
   const list = new Set(spec.listFlags ?? []);
+  const verbatim = new Set(spec.verbatimFlags ?? []);
   const words: string[] = [];
   let inList = false;
   for (let i = from; i < args.length; i++) {
@@ -743,7 +799,7 @@ export function positionalWords(args: string[], spec: Partial<NamedArgSpec>, fro
       continue;
     }
     const next = args[i + 1];
-    if (valued.has(name) && next !== undefined && !isFlagToken(next)) i += 1;
+    if (valued.has(name) && next !== undefined && (verbatim.has(name) || !isFlagToken(next))) i += 1;
   }
   return words;
 }
@@ -803,7 +859,7 @@ export function phaseFlagArg(args: string[], spec: NamedArgSpec, flag: string): 
 
 /** The one phase named by `words` and every `--<flag>` value, or a refusal. */
 function onePhase(args: string[], spec: NamedArgSpec, flag: string, words: string[], compare: ArgComparison): PhaseArgResult {
-  const occurrences = indexOccurrences(args, new Set(spec.eqFlags ?? [])).get(flag) ?? [];
+  const occurrences = indexOccurrences(args, new Set(spec.eqFlags ?? []), verbatimValues(args, spec)).get(flag) ?? [];
   const values = occurrences.map((occ) => occurrenceValue(args, spec, flag, occ));
   // A flag with no value (`--phase=` included) beside a phase word, or among
   // several, is a flag left unfilled, not a second phase.
@@ -851,8 +907,9 @@ export function parseNamedArgs(args: string[], spec: NamedArgSpec): NamedArgsRes
 export function parseNamedArgs(args: string[], spec: NamedArgSpec): NamedArgsResult {
   assertValidSpec(spec);
   const { head, tail } = splitPassthrough(args, spec);
-  const occurrences = indexOccurrences(head, new Set(spec.eqFlags ?? []));
-  const data = extractData(head, spec, occurrences);
+  const verbatim = verbatimValues(head, spec);
+  const occurrences = indexOccurrences(head, new Set(spec.eqFlags ?? []), verbatim);
+  const data = extractData(head, spec, occurrences, verbatim);
   if (spec.passthroughAfter !== undefined) data['--'] = tail;
 
   const invalid =
@@ -901,8 +958,8 @@ export function parseNamedArgsOrExit(
 /**
  * Collect all tokens after --flag until the next --flag or end of args.
  */
-export function parseMultiwordArg(args: string[], flag: string): string | null {
-  const idx = args.indexOf(`--${flag}`);
+export function parseMultiwordArg(args: string[], flag: string, verbatim?: ReadonlySet<number>): string | null {
+  const idx = args.findIndex((tok, i) => tok === `--${flag}` && !verbatim?.has(i));
   if (idx === -1) return null;
   const tokens: string[] = [];
   for (let i = idx + 1; i < args.length; i++) {
