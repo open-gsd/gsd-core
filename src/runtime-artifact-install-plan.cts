@@ -18,7 +18,7 @@ const { isMinimalMode } = _require('./install-profiles.cjs') as { isMinimalMode:
 
 // #2870: InstallScope is owned by install-scope.cts, not re-declared here.
 // `isGlobalScope` centralizes the `scope === 'global'` boolean projection
-// this module needs at `_computePathPrefix`'s `isGlobal: boolean` boundary
+// this module needs at `computePathPrefix`'s `isGlobal: boolean` boundary
 // (see the module-level doc comment on `isGlobalScope` for why the
 // projection is centralized rather than eliminated).
 import { isGlobalScope, type InstallScope } from './install-scope.cjs';
@@ -87,7 +87,7 @@ interface ComputePathPrefixOpts {
    *  falls back to the absolute prefix, which is the pre-#4377 behavior. */
   localDirName?: string;
   /** #4377: explicit opt-in override. Defaults to `GSD_RELATIVE_INCLUDES === '1'`
-   *  inside `_computePathPrefix`; present here so tests can drive both arms
+   *  inside `computePathPrefix`; present here so tests can drive both arms
    *  without mutating the environment. */
   projectRelative?: boolean;
 }
@@ -95,7 +95,7 @@ interface ComputePathPrefixOpts {
 interface RuntimeArtifactConversionExports {
   rewriteStagedSkillBodies: (stagedDir: string, opts: RewriteOpts) => string | void;
   rewriteStagedCommandBodies: (stagedDir: string, opts: RewriteOpts) => string | void;
-  _computePathPrefix: (opts: ComputePathPrefixOpts) => string;
+  computePathPrefix: (opts: ComputePathPrefixOpts) => string;
   _localIncludeDirName: (runtime: string) => string | undefined;
 }
 
@@ -321,13 +321,13 @@ function createRuntimeArtifactInstallPlan(args: CreateRuntimeArtifactInstallPlan
   // #2870: `scope` above is already the module-owned `InstallScope` value
   // (`layout.scope ?? 'global'`, defaulted before this point, so it is never
   // `undefined` here) — `isGlobalScope` projects it to the boolean
-  // `_computePathPrefix`'s existing `isGlobal: boolean` API requires.
+  // `computePathPrefix`'s existing `isGlobal: boolean` API requires.
   const isGlobal = isGlobalScope(scope);
   const isOpencode = hostBehaviorsFor(layout.runtime).opencodePathPrefix === true;
   const isWindowsHost = (platform ?? process.platform) === 'win32';
   // #4377: descriptor-derived local dir name, so an opted-in local install
   // emits a project-relative prefix instead of this checkout's absolute path.
-  const pathPrefix = conversionExports._computePathPrefix({ isGlobal, isOpencode, isWindowsHost, resolvedTarget, homeDir, localDirName: conversionExports._localIncludeDirName(layout.runtime) });
+  const pathPrefix = conversionExports.computePathPrefix({ isGlobal, isOpencode, isWindowsHost, resolvedTarget, homeDir, localDirName: conversionExports._localIncludeDirName(layout.runtime) });
   const attribution = resolveAttribution ? resolveAttribution(layout.runtime) : undefined;
   // #2875 Part 2 (row I1): layout.configDir IS the install root the inline
   // agent loop called `targetDir` — same value, same resolution.
