@@ -213,9 +213,10 @@ function closedFences(lines: string[], from: number, to: number, into: Set<numbe
 
 /**
  * The lines of a disposition ledger that hold ledger data, by the rule of execute-phase/steps/code-review-disposition.md
- * (#7394). An unfenced line wins over a fenced one for each generated part. The frontmatter is a block that starts with
- * `phase:`, holds a `recorded:` line and does not stand below a ledger header with rows; the table is under the ledger's
- * four-column header, before the first legend; the legend is the first one below it. Rows are the lines of the ledger's
+ * (#7394). An unfenced line wins over a fenced one for each generated part. The title is chosen first: one with a ledger
+ * header below it, or an unfenced one in a file with no ledger header. The frontmatter is the last block above it that
+ * starts with `phase:` and holds a `recorded:` or `titles:` line; the table is under the ledger's four-column header,
+ * before the first legend; the legend is the first one below it. Rows are the lines of the ledger's
  * shape between title and legend, and the table's other pipe lines; there a fence counts only when it opens and closes
  * between title and table, or between table and legend; a table with a header of its own and no ledger row is a person's
  * text. Keys are the frontmatter's, and without one, those of the unfenced lines before the legend.
@@ -236,18 +237,30 @@ function ledgerLines(text: string): string[] {
   };
   /** A frontmatter fence line: the opening form, which the fence owner reads, with any trailing blanks. */
   const delimiter = (line: string): boolean => locateFrontmatterFence(`${line.replace(/[ \t]+$/, '')}\n`) !== null;
-  const ledgerAbove = find(0, bare(rowed));
-  const top = pick(0, (line, i) => {
-    if (!/^phase: /.test(lines[i + 1] ?? '') || locateFrontmatterFence(`${line}\n`) === null) return false;
-    if (ledgerAbove >= 0 && ledgerAbove < i) return false;
-    const close = find(i + 1, delimiter);
-    return close > 0 && lines.slice(i, close).some((entry) => entry.startsWith('recorded: '));
+  // The frontmatter candidates, in one pass over the lines.
+  const blocks: Array<[number, number]> = [];
+  let open = -1;
+  let marked = false;
+  lines.forEach((line, i) => {
+    const fenceLine = delimiter(line);
+    if (open >= 0 && fenceLine) {
+      if (marked) blocks.push([open, i]);
+      open = -1;
+    }
+    if (open < 0 && fenceLine && locateFrontmatterFence(`${line}\n`) !== null && /^phase: /.test(lines[i + 1] ?? '')) {
+      open = i;
+      marked = false;
+    } else if (/^(recorded|titles): /.test(line)) marked = true;
   });
-  const fmEnd = top < 0 ? -1 : find(top + 1, delimiter);
-  let title = pick(fmEnd + 1, (line) => LEDGER_TITLE_RE.test(line));
-  // A title with the ledger's header only above it is a quoted one.
-  const above = pick(fmEnd + 1, header);
-  if (above >= 0 && above < title && find(title, header) < 0) title = -1;
+  const lastHeader = lines.reduce((last, line, i) => (header(line, i) ? i : last), -1);
+  const titled = (line: string, i: number): boolean => LEDGER_TITLE_RE.test(line) && (lastHeader < 0 ? !quoted.has(i) : i < lastHeader);
+  const firstBlock = blocks.find(([at]) => !quoted.has(at)) ?? blocks[0];
+  let title = firstBlock ? pick(firstBlock[1] + 1, titled) : -1;
+  if (title < 0) title = pick(0, titled);
+  const ledgerAbove = find(0, bare(rowed));
+  const near = blocks.filter(([, close]) => close < (title >= 0 ? title : ledgerAbove >= 0 ? ledgerAbove : lines.length));
+  const plain = near.filter(([at]) => !quoted.has(at));
+  const [top, fmEnd] = (plain.length ? plain : near).pop() ?? [-1, -1];
   const start = (title < 0 ? fmEnd : title) + 1;
   const isLegend = (line: string): boolean => LEDGER_LEGEND_RE.test(line);
   const firstLegend = pick(start, isLegend);
@@ -261,7 +274,7 @@ function ledgerLines(text: string): string[] {
   const bound = firstLegend < 0 ? lines.length : firstLegend;
   let table = search(bound);
   if (table < 0 && !lines.slice(start, bound).some(isLedgerRow)) table = search(lines.length);
-  const legend = table < 0 ? firstLegend : find(table + 2, isLegend);
+  const legend = table < 0 ? firstLegend : pick(table + 2, isLegend);
   const end = legend < 0 ? lines.length : legend;
   const rows = new Set<number>();
   const fenced = new Set<number>();

@@ -365,9 +365,11 @@ reported, which is exactly why the total one read as covered.
 
 THE GENERATED PART IS NOT THE FILE (#7394). Frontmatter, title, table and legend are generated; every other line is a person's
 and is written back as raw slices of the old text. A line outside a closed fence wins over a fenced one for each of them.
-  * The frontmatter is a `---` directly followed by `phase: `, up to the next `---` line, with a `recorded: ` line in it,
-    that does not stand below a ledger header with rows. Text above it is a person's.
-  * The title is the first one after it, unless the ledger's header stands only above that line (then it is a quoted one).
+  * The title is chosen first: one with a ledger header somewhere below it, after the first frontmatter block if one is
+    there; in a file with no ledger header, one outside a fence.
+  * The frontmatter is a `---` directly followed by `phase: `, up to the next `---` line, with a `recorded: ` or
+    `titles: ` line in it: the last such block above the title (without a title, above the first header with rows).
+    Text above it is a person's.
   * The table is under the ledger's own four-column header and a separator line, before the first legend after the title.
     A header with no row under it is passed over while a later one there has rows. A later header is looked for only when
     neither a header nor a ledger-shaped row stands before that legend.
@@ -377,8 +379,9 @@ A line of the ledger's shape between title and legend is a row whatever header s
 own and no such line stays whole. Inside the table's surroundings a fence counts only when it opens and closes between title
 and table, or between table and legend. Text a person quoted can still be taken for the ledger (two whole ledgers cannot be
 told apart, the first wins), so the result is checked: a ledger-shaped row that was not read is named on the console when the
-old ledger had no row for its id or gave it another disposition. `ledgerLines` in `src/review-history.cts` reads by the same
-rule.
+old ledger had no row for its id or gave it another disposition; ids with another disposition come first, three are named,
+then "...". A second unfenced frontmatter block above the title, or a second unfenced legend below the table header, is
+announced with the line that was used. `ledgerLines` in `src/review-history.cts` reads by the same rule.
 
 A file that is not UTF-8 is left as it is, because writing it back would replace bytes. The disposition is read without
 regard to case: a hand-set `Deferred` is a decision, not an unparseable row.
@@ -489,6 +492,10 @@ A title mismatch is the STALE-report case and must not pass silently: the id is
 reused, the finding is not, and a reader who sees the row stay 'open' has no way to
 tell that from 'the fix report never mentioned it'. Record it and say so below.
 
+THREE ARMS. An id the review does not report has no title to disagree with -- not the stale-report case, but what a finding
+looks like once acted on; the old form dropped it silently. Reuse stays closed below. The record carries the originating report
+and title.
+
 **Before `const sev = (id) => sectionSev.get(id) || (priorSev.has(id) && sameFinding(id) ? priorSev.get(id) : prefixSev(id));`**
 
 SEVERITY PRECEDENCE: the current review's SECTION (the reviewer's own statement, this run),
@@ -518,6 +525,9 @@ carried untriaged row persists across runs until decided. Both are bounded by th
 findings, both are legible from the marker, and both are strictly better than a silent delete.
 Prior rows UNION ids a fix report decided that the review no longer reports: a decision the
 ledger cannot render is a decision lost. Precedence matches row() -- applied beats recorded.
+Title precedence: the report that DECIDED it, then the prior ledger. A carried row is absent from the review, so one of those
+two is the only record of it. The test is typeof, not ||: an empty title is FALSY, and the truthy fallback discarded it --
+reading back as a pre-format ledger and reopening the leak.
 
 **Before `const reusedNote = reused.length ? ' (' + reused.length + ' recorded decision(s) DROPPED -- the id now names a different finding, so the decision no longer has a row: ' + reused.join(', ') + ')' : '';`**
 
@@ -967,16 +977,22 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   // An unfenced match wins over a fenced one.
   const pick = (a, test) => { const i = find(a, bare(test)); return i < 0 ? find(a, test) : i; };
   const closer = (l) => /^---[ \t]*\$/.test(l);
-  const hh = find(0, bare(rowed));
-  const top = pick(0, (l, i) => {
-    if (l !== '---' || !/^phase: /.test(txt[i + 1] || '') || (hh >= 0 && hh < i)) return false;
-    const j = find(i + 1, closer);
-    return j > 0 && txt.slice(i, j).some((x) => x.startsWith('recorded: '));
+  const blocks = [];
+  let open0 = -1, marked = false;
+  txt.forEach((l, i) => {
+    if (open0 >= 0 && closer(l)) { if (marked) blocks.push([open0, i]); open0 = -1; }
+    if (open0 < 0 && l === '---' && /^phase: /.test(txt[i + 1] || '')) { open0 = i; marked = false; }
+    else if (/^(recorded|titles): /.test(l)) marked = true;
   });
-  const fe = top < 0 ? -1 : find(top + 1, closer);
-  let ti = pick(fe + 1, (l) => /^# Phase .*: Code Review Disposition\s*\$/.test(l));
-  const h0 = pick(fe + 1, header);
-  if (h0 >= 0 && h0 < ti && find(ti, header) < 0) ti = -1;
+  const lastHeader = txt.findLastIndex(header);
+  const titled = (l, i) => /^# Phase .*: Code Review Disposition\s*\$/.test(l) && (lastHeader < 0 ? !quote.has(i) : i < lastHeader);
+  const block1 = blocks.find((b) => !quote.has(b[0])) || blocks[0];
+  let ti = block1 ? pick(block1[1] + 1, titled) : -1;
+  if (ti < 0) ti = pick(0, titled);
+  const hh = find(0, bare(rowed));
+  const near = blocks.filter((b) => b[1] < (ti >= 0 ? ti : hh >= 0 ? hh : txt.length));
+  const plain = near.filter((b) => !quote.has(b[0]));
+  const [top, fe] = (plain.length ? plain : near).at(-1) || [-1, -1];
   const start = (ti < 0 ? fe : ti) + 1;
   const cells = (l) => {
     const m = l.match(/^\|\s*((?:CR|BL|WR|IN)-\d+)\s*\|([^|]*)\|\s*([A-Za-z]+)\s*\|(.*)\$/);
@@ -991,7 +1007,7 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   const z = l0 < 0 ? txt.length : l0;
   let hi = search(z);
   if (hi < 0 && !txt.slice(start, z).some(cells)) hi = search(txt.length);
-  const li = hi < 0 ? l0 : find(hi + 2, isLegend);
+  const li = hi < 0 ? l0 : pick(hi + 2, isLegend);
   const end = li < 0 ? txt.length : li;
   let le = li + 1;
   if (li >= 0) for (const s of ['Set \`deferred\` by hand', 'Re-running the gate keeps']) {
@@ -1066,9 +1082,6 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
       // A finding heading under no recognised section is never lost silently (#6126): it is named on the verdict line.
       if (h.id && !sect) orphaned.push({ id: h.id, src: path.basename(fixPath) });
       if (h.id && sect && !applied.has(h.id)) {
-        // THREE ARMS. An id the review does not report has no title to disagree with -- not the
-        // stale-report case, but what a finding looks like once acted on; the old form dropped it
-        // silently. Reuse stays closed below. The record carries the originating report and title.
         var _acted = { d: sect, src: path.basename(fixPath), t: h.title };
         if (!title.has(h.id)) applied.set(h.id, _acted);
         else if (!sameTitle(title.get(h.id), h.title)) { if (staleFix.indexOf(h.id) === -1) staleFix.push(h.id); }
@@ -1105,17 +1118,13 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
     if (act && was && was.d !== 'open' && priorTitle.has(id) && !sameTitle(priorTitle.get(id), act.t) && reused.indexOf(id + '=' + was.d) === -1) reused.push(id + '=' + was.d);
     const d = act ? act.d : (was ? was.d : 'open');
     const src = act ? act.src : (was && was.src) || (d === 'open' ? '-' : 'recorded');
-    // Title precedence: the report that DECIDED it, then the prior ledger. A carried row is absent
-    // from the review, so one of those two is the only record of it.
-    // typeof, not ||: an empty title is FALSY, and the truthy fallback discarded it -- reading back
-    // as a pre-format ledger and reopening the leak.
     const kt = act && typeof act.t === 'string' ? act.t : priorTitle.get(id);
     rows.push({ id, sev: sev(id), d: d, src: src, t: kt, carried: true });
   }
   const open = rows.filter((r) => r.d === 'open').length;
   const cell0 = (l) => (l.split('|')[1] || '').trim();
   // Ledger text reaches the console: control characters are masked and the list is capped, as the prefixed ids are.
-  const msk = (x) => String(x).replace(/[\x00-\x1f\x7f-\x9f]/g, '?').slice(0, 40);
+  const msk = (x) => String(x).replace(/[\x00-\x1f\x7f-\x9f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, '?').slice(0, 40);
   const nm = (l) => msk(cell0(l)) || '?';
   const names = (a) => a.slice(0, 3).join(', ') + (a.length > 3 ? ', ...' : '');
   // A row outside the grammar whose id a regenerated row now owns is reset to open (a value outside the enum is
@@ -1130,8 +1139,10 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   const reusedNote = reused.length ? ' (' + reused.length + ' recorded decision(s) DROPPED -- the id now names a different finding, so the decision no longer has a row: ' + reused.join(', ') + ')' : '';
   const staleNote = staleFix.length ? ' (' + staleFix.length + ' fix-report entr' + (staleFix.length === 1 ? 'y titles its' : 'ies title their') + ' finding differently from the review, so ' + (staleFix.length === 1 ? 'it was' : 'they were') + ' not reconciled -- a stale report, or a re-titled one: ' + staleFix.join(', ') + ')' : '';
   const unread = txt.map((l, i) => { const m = !taken.has(i) && cells(l); return m && prior.get(m[1])?.d !== m[3].toLowerCase() ? [m[1], i] : null; }).filter(Boolean);
-  const lost = [...new Set(unread.map((u) => u[0]))];
+  const lost = [...new Set(unread.map((u) => u[0]))].sort((a, b) => prior.has(b) - prior.has(a));
   const lostNote = lost.length ? ' (' + lost.length + ' finding row(s) ' + (unread.every((u) => li >= 0 && u[1] >= le) ? 'below the legend' : 'outside the ledger table') + ' are notes and are not counted: ' + names(lost.map(msk)) + ') (compare them with the table: a row that was not read may be the current one)' : '';
+  const used = [plain.length > 1 && 'frontmatter at line ' + (top + 1), hi >= 0 && txt.filter((l, i) => i > hi && !quote.has(i) && isLegend(l)).length > 1 && 'legend at line ' + (li + 1)].filter(Boolean);
+  const twoNote = used.length ? ' (more than one frontmatter or legend found; used the ' + used.join(' and the ') + ')' : '';
   if (rows.length === 0 && !unparsed && !orphanedLeft.length && !fixPrefixed.length && !at) return;
   const escapePipes = (t) => t.replace(/\\\\.|\|/g, (m) => (m === '|' ? '\\\\|' : m));
   const table = ['| Finding | Severity | Disposition | Source |', '|---------|----------|-------------|--------|']
@@ -1169,7 +1180,7 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
     .concat(unparsed ? ['unparsed: ' + unparsed] : []).join('\n');
   const render = (stamp) => [].concat(above, gen([head, 'recorded: ' + stamp, '---']), body).join('\n');
   const stamped = txt.slice(top, fe).find((l) => l.startsWith('recorded: ')) || '';
-  const notes = staleNote + unparsedNote + reusedNote + orphanNote + prefNote + dupNote + resetNote + badNote + lostNote;
+  const notes = staleNote + unparsedNote + reusedNote + orphanNote + prefNote + dupNote + resetNote + badNote + lostNote + twoNote;
   if (old && norm(old) === norm(render(stamped.slice(10)))) {
     console.log('Code review disposition unchanged: ' + open + ' of ' + rows.length + ' finding(s) open' + notes);
     return;

@@ -2608,17 +2608,19 @@ A run that changes nothing rewrites nothing, so a re-executed phase does not pro
 with no content.
 
 **What is generated and what is kept (#7394).** The gate generates the frontmatter, the title, the table and the three legend lines
-under it, and rewrites them; an edit inside the frontmatter or the legend is replaced. The frontmatter is the block that starts with
-`phase:`, has a `recorded:` line and does not stand below the table; the table is the one under the four-column header
-`Finding | Severity | Disposition | Source`; and the legend is the first "Dispositions: `open` (" line below that header. A line
-outside a closed code fence wins over a fenced one for each of them. Every other line is yours and is written back byte for byte:
+under it, and rewrites them; an edit inside the frontmatter or the legend is replaced. The title is the one with that header below
+it; the frontmatter is the last block above the title that starts with `phase:` and has a `recorded:` or `titles:` line; the
+table is the one under the four-column header `Finding | Severity | Disposition | Source`; and the legend is the first
+"Dispositions: `open` (" line below that header. A line outside a closed code fence wins over a fenced one for each of them. When
+a second unfenced frontmatter or legend could be the generated one, the console says which line was used. Every other line is yours and is written back byte for byte:
 above the frontmatter, above the title, between the title and the table, between the table and the legend, and after the legend.
 
 Between the title and the legend, a line in the ledger's row shape (finding id, severity, one of the four dispositions, source) is a
 ledger row whatever header stands above it; a table with a header of its own and no such line stays as it is. A code fence keeps its
 lines out of the ledger only when it opens and closes between the title and the table, or between the table and the legend. A row
 below the legend is a note and is not counted. Any row in the ledger's shape that was not read is named on the console when the old
-ledger had no row for its id or gave it another disposition; compare it with the table, because it may be the current one. Two whole
+ledger had no row for its id or gave it another disposition; compare it with the table, because it may be the current one. Ids
+whose table row says something else come first, at most three are named, then "...". Two whole
 ledgers in one file cannot be told apart: the first wins, and the console names each row of the other that differs. A ledger with no
 legend keeps all its text and gets a legend after it. A ledger with mostly CRLF lines is written with CRLF. A ledger that is not
 UTF-8 is left as it is, and the console line says so.
