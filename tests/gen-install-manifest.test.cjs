@@ -10,10 +10,11 @@ const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
-const { INSTALL_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { INSTALL_TIMEOUT_MS, SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { MANIFEST_FAMILIES, extraEmitRootsFor, isExcludedFromInstallWalk } = require('./helpers/install-shared.cjs');
 
@@ -424,13 +425,17 @@ describe('preconditions', () => {
     assert.equal(generator().sourceProblem(sources, ROOT, tracked), null);
   });
 
-  test('an untracked file under gsd-core/ fails the run with exit 2', (t) => {
-    const stray = path.join(ROOT, 'gsd-core', `zz-untracked-${process.pid}.md`);
-    t.after(() => cleanup(stray));
-    fs.writeFileSync(stray, 'x\n');
-    const r = runGen(['--check']);
+  test('a planned file that git does not track fails the run with exit 2', (t) => {
+    // Git reads a copy of the index without one file: other tests install from this checkout, so
+    // nothing is written into it.
+    const index = path.join(withTmp(t), 'index');
+    const env = { ...process.env, GIT_INDEX_FILE: index };
+    const git = (args, options) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', timeout: SEAM_DEFAULT_TIMEOUT_MS, ...options }).trim();
+    fs.copyFileSync(path.resolve(ROOT, git(['rev-parse', '--git-path', 'index'])), index);
+    git(['update-index', '--force-remove', 'gsd-core/workflows/execute-plan.md'], { env });
+    const r = runGen(['--check'], { env });
     assert.equal(r.code, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
-    assert.ok(r.stderr.includes(path.basename(stray)), r.stderr);
+    assert.ok(r.stderr.includes('gsd-core/workflows/execute-plan.md'), r.stderr);
   });
 });
 
