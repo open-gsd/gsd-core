@@ -86,12 +86,12 @@ For each file to be created/modified:
 
 Search the codebase for the closest existing file with the same role and data flow:
 
-```bash
+```text
 Glob("**/controllers/**/*.{ts,js,py,go,rs}")
 Glob("**/services/**/*.{ts,js,py,go,rs}")
 Glob("**/components/**/*.{ts,tsx,jsx}")
 ```
-```bash
+```text
 Grep("class.*Controller", type: "ts")
 Grep("export.*function.*handler", type: "ts")
 Grep("router\.(get|post|put|delete)", type: "ts")

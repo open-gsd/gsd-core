@@ -772,6 +772,7 @@ Step complete when `EXTERNAL_EVIDENCE_BLOCK` is set (evidence block or empty str
 Pass archive, id seed (#6699):
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
+[ ! -L "$REVIEW_PATH" ] || { echo "Error: $REVIEW_PATH is a link. Remove the link and run again."; gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
 gsd_run query review.archive-pass --phase-dir "$PHASE_DIR" --raw >/dev/null || { echo "Error: pass not archived; reviewer not spawned." >&2; exit 1; }
 ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw) || ID_SEED=""
 echo "id_seed: ${ID_SEED}"

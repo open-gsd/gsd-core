@@ -700,7 +700,7 @@ Issue examples (pattern not referenced, shared pattern missing): `plan-checker-e
 
 **Process when a plan's numeric/factual claim conflicts with RESEARCH.md:**
 
-1. **Attempt live measurement first** with a targeted read-only command (e.g., `find . -name '*.test.*' | wc -l`). Run it. Use the result as ground truth:
+1. **Attempt live measurement first** with a targeted read-only command (e.g., `git grep --no-color --no-index --exclude-standard -l -e '' -- '*.test.*' | wc -l`). Run it. Use the result as ground truth:
    - Measurement confirms plan → WARNING: RESEARCH.md is stale; recommend updating it.
    - Measurement contradicts plan → BLOCKER: plan value is wrong; prescribe the measured value.
 
@@ -728,7 +728,7 @@ if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 
 From init JSON: `phase_dir`, `phase_number`.
 
-Orchestrator provides CONTEXT.md content in the verification prompt. If provided, parse for locked decisions, discretion areas, deferred ideas.
+If the verification prompt includes CONTEXT.md, parse it for locked decisions, discretion areas, deferred ideas.
 
 ```bash
 # #2962: nullglob in both shells (zsh aborts on an unmatched glob).
