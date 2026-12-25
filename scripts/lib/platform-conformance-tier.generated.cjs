@@ -82,6 +82,7 @@ module.exports = {
   "tests/commonjs-marker.test.cjs",
   "tests/compact-content-4139.test.cjs",
   "tests/complete-milestone-release-map-routing.test.cjs",
+  "tests/complete-milestone-security-audit-reminder.test.cjs",
   "tests/config-defaults-runtime-exclusion.test.cjs",
   "tests/config-loader-bounded-read.platform.test.cjs",
   "tests/config-loader.test.cjs",

@@ -535,6 +535,8 @@ Archive milestone, tag release.
 /gsd-complete-milestone                     # Later milestones: inferred from ROADMAP.md
 ```
 
+**Security-audit reminder (opt-in).** When `workflow.security_audit_phase` is `true` and the milestone shows no evidence of a whole-codebase security audit, the close prints an advisory, non-blocking reminder before the readiness confirmation. Off by default; see [Security Settings](CONFIGURATION.md#security-settings).
+
 **Pre-close artifact audit.** Before archiving, the workflow runs `gsd-tools audit-open` and reports every unresolved item across nine categories:
 
 | Category | Source | Open when |

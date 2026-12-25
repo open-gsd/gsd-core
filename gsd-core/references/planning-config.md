@@ -5,7 +5,7 @@ Configuration options for `.planning/` directory behavior.
 A present non-object section is an inheritance barrier. `workflow: null` removes
 every `workflow.*` default, including research, plan-checker, verifier, Nyquist validation,
 TDD, subagent timeout and security settings (`security_enforcement`, `security_asvs_level`,
-`security_block_on`); init payloads report absent gate flags as `false`. `review: null` removes the default prompt budget, so
+`security_block_on`, `security_audit_phase`); init payloads report absent gate flags as `false`. `review: null` removes the default prompt budget, so
 lanes run without default prompt trimming. `planner: null` is the documented exception:
 the assembled watchdog projection remains `true` while its raw key is absent.
 
@@ -328,6 +328,7 @@ Set via `workflow.*` namespace in config.json (e.g., `"workflow": { "research": 
 | `workflow.security_enforcement` | boolean | `true` | `true`, `false` | Enable threat-model-anchored security verification via `/gsd:secure-phase`. When `false`, security checks are skipped entirely |
 | `workflow.security_asvs_level` | number | `1` | `1`, `2`, `3` | OWASP ASVS verification level. Level 1 = opportunistic, Level 2 = standard, Level 3 = comprehensive. Scales both planner threat-disposition rigor (which threats must be mitigated vs. accepted) and auditor verification depth (grep-level → boundary-placement check → full data-flow trace). See `gsd-core/references/security-asvs-levels.md`. |
 | `workflow.security_block_on` | string | `"high"` | `"critical"`, `"high"`, `"medium"`, `"low"`, `"none"` | Minimum threat severity that blocks phase advancement. The auditor counts only open threats at or above this severity toward the blocking gate (SECURITY.md `threats_open`); `none` disables severity blocking. |
+| `workflow.security_audit_phase` | boolean | `false` | `true`, `false` | Opt-in milestone-close reminder (#6222). When `true` and the milestone shows no evidence that a security audit of the shipped code ran during it, `/gsd:complete-milestone` prints a non-blocking reminder to run one before closing. With no evidence, the step first looks for an installed audit skill or tool and prints "no audit tooling available" when there is none; the advisory reminder is tool-agnostic and suggests using whatever audit skill/tooling is installed rather than fabricating results. When `false` (default) the reminder never appears and the close is unchanged. |
 | `workflow.post_planning_gaps` | boolean | `true` | `true`, `false` | Post-planning gap report (#2493). After plans are generated, scans REQUIREMENTS.md and CONTEXT.md `<decisions>` against all PLAN.md files and emits a unified `Source \| Item \| Status` table. Non-blocking. Set to `false` to skip Step 13e of plan-phase. _Alias:_ `post_planning_gaps` is the flat-key form used in `CONFIG_DEFAULTS`; `workflow.post_planning_gaps` is the canonical namespaced form. |
 
 ### Planner Fields
