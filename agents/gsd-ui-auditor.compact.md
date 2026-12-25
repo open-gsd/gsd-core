@@ -322,8 +322,9 @@ Run `<screenshot_approach>`; record its outcome line.
 ## Step 4: Scan Implemented Files
 
 ```bash
-# Find all frontend files modified in this phase
-find src -name "*.tsx" -o -name "*.jsx" -o -name "*.css" -o -name "*.scss" 2>/dev/null
+# Find all frontend files
+set -- 'src/*.[jt]sx' 'src/*.css' 'src/*.scss'
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- "$@" 2>/dev/null
 ```
 
 Build list of files to audit.

@@ -120,7 +120,7 @@ grep -r "import.*stripe\|import.*supabase\|import.*aws\|import.*@" src/ --includ
 **For arch focus:**
 ```bash
 # Directory structure
-find . -type d -not -path '*/node_modules/*' -not -path '*/.git/*' | head -50
+git -c core.quotePath=false grep --no-color --no-index -l -e '' -- . ':(exclude,glob)**/node_modules/**' 2>/dev/null | awk -F/ 'BEGIN { print "." } !/(^|\/)node_modules\// { p = "."; for (i = 1; i < NF; i++) { p = p "/" $i; print p } }' | sort -u | head -50
 
 # Entry points
 ls src/index.* src/main.* src/app.* src/server.* app/page.* 2>/dev/null
@@ -137,7 +137,7 @@ cat .prettierrc 2>/dev/null
 
 # Test files and config
 ls jest.config.* vitest.config.* 2>/dev/null
-find . -name "*.test.*" -o -name "*.spec.*" | head -30
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' 2>/dev/null | head -30
 
 # Sample source files for convention analysis
 ls src/**/*.ts 2>/dev/null | head -10
@@ -149,7 +149,7 @@ ls src/**/*.ts 2>/dev/null | head -10
 grep -rn "TODO\|FIXME\|HACK\|XXX" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -50
 
 # Large files (potential complexity)
-find src/ -name "*.ts" -o -name "*.tsx" | xargs wc -l 2>/dev/null | sort -rn | head -20
+git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- ':(glob)src/**/*.ts' ':(glob)src/**/*.tsx' 2>/dev/null | tr '\n' '\0' | xargs -0 wc -l 2>/dev/null | sort -rn | head -20
 
 # Empty returns/stubs
 grep -rn "return null\|return \[\]\|return {}" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -30
@@ -606,7 +606,7 @@ Ready for orchestrator summary.
 
 ## TESTING.md Template (quality focus)
 
-```markdown
+````markdown
 # Testing Patterns
 
 **Analysis Date:** [YYYY-MM-DD]
@@ -712,7 +712,7 @@ Ready for orchestrator summary.
 ---
 
 *Testing analysis: [date]*
-```
+````
 
 ## CONCERNS.md Template (concerns focus)
 

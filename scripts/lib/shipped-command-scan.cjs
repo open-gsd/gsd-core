@@ -3,9 +3,10 @@
 /**
  * Extracted from tests/commit-files-pathspec.test.cjs (#2269) so the #3585
  * commit_docs guard consumes ONE shell tokenizer rather than hand-rolling a
- * second. Only the primitives BOTH guards need live here — the shell
- * tokenizer, the bare-command-name extraction, the -c payload search, and
- * the `gsd-scan-ignore:` declaration machinery.
+ * second; promoted to scripts/lib/ for lint-shipped-contract (#7473). Only the
+ * primitives the guards share live here — the shell tokenizer, the
+ * bare-command-name extraction, the -c payload search, and the
+ * `gsd-scan-ignore:` declaration machinery.
  *
  * Commit-specific logic stays in the test file and is deliberately NOT
  * moved here: `isCommitInvocation`, `hasScopedFiles`, `SYNOPSIS_TOKEN_RE`,
@@ -103,19 +104,127 @@ const bareCommandName = (t) => {
 // unscoped — the identify-structure-by-text mistake this rewrite exists to
 // remove, reintroduced one layer up. (Caught by the delimiter-generating
 // property below, on its first run.)
-const tokenize = (str) => {
+//
+// `{ shell: true }` (#7473) reads a whole script: newlines, parentheses and
+// `;;` are operators, a comment ends at its line, substitutions are lexed into
+// `token.subs`, heredoc bodies are consumed, and what never closes is listed in
+// `tokens.errors`.
+const tokenize = (str, { shell = false } = {}) => {
+  const ctx = { str, shell, errors: [], heredocs: [] };
   const tokens = [];
+  lex(ctx, 0, null, tokens);
+  if (shell) {
+    for (const doc of ctx.heredocs) ctx.errors.push({ at: doc.at, what: 'heredoc' });
+    tokens.errors = ctx.errors;
+  }
+  return tokens;
+};
+
+const KEYWORDS_BEFORE_COMMAND = new Set(['then', 'do', 'else', '{', '!']);
+const PLACEHOLDER_RE = /^<[A-Za-z][A-Za-z0-9_.:-]*(?:[| ][A-Za-z0-9_.:-]+)*>$/;
+
+// Lexes one substitution that starts at `from` into `subs`; returns the index
+// of its closing character.
+const lexSubstitution = (ctx, from, closer, subs) => {
+  const tokens = [];
+  const end = lex(ctx, from, closer, tokens);
+  subs.push(tokens);
+  if (end >= ctx.str.length) ctx.errors.push({ at: from - 1, what: closer });
+  return end;
+};
+
+// Returns the index of the character that closes a construct opened just
+// before `from`, lexing the substitutions met on the way.
+const skipBalanced = (ctx, from, opener, closer, subs) => {
+  const { str } = ctx;
+  let depth = 1;
+  for (let i = from; i < str.length; i += 1) {
+    const ch = str[i];
+    if (ch === '\\') { i += 1; continue; }
+    if (ch === "'" && closer !== '"') {
+      const end = str.indexOf("'", i + 1);
+      if (end === -1) break;
+      i = end;
+      continue;
+    }
+    if (ch === '"' && closer !== '"') { i = skipBalanced(ctx, i + 1, null, '"', subs); continue; }
+    if (ch === '`') { i = lexSubstitution(ctx, i + 1, '`', subs); continue; }
+    if (ch === '$' && str[i + 1] === '(' && str[i + 2] !== '(') { i = lexSubstitution(ctx, i + 2, ')', subs); continue; }
+    if (ch === '#' && closer === ')' && /\s/.test(str[i - 1])) {
+      const end = str.indexOf('\n', i);
+      i = end === -1 ? str.length : end;
+      continue;
+    }
+    if (ch === opener) depth += 1;
+    else if (ch === closer) {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  ctx.errors.push({ at: from - 1, what: closer });
+  return str.length;
+};
+
+// Returns the last index of the `$(…)`, `$((…))`, `${…}` or backquote
+// expansion that opens at `i`, or -1 when none does.
+const skipExpansion = (ctx, i, subs) => {
+  const { str } = ctx;
+  if (str[i] === '`') return lexSubstitution(ctx, i + 1, '`', subs);
+  if (str[i] !== '$') return -1;
+  if (str[i + 1] === '{') return skipBalanced(ctx, i + 2, '{', '}', subs);
+  if (str[i + 1] !== '(') return -1;
+  if (str[i + 2] !== '(') return lexSubstitution(ctx, i + 2, ')', subs);
+  const end = skipBalanced(ctx, i + 3, '(', ')', subs);
+  return str[end + 1] === ')' ? end + 1 : end;
+};
+
+// Consumes the bodies of the pending heredocs from `from` and returns where the
+// script resumes. An unquoted body is expanded by the shell, so its
+// substitutions are lexed; a quoted body is data.
+const readHeredocs = (ctx, from, tokens) => {
+  const { str } = ctx;
+  let pos = from;
+  while (ctx.heredocs.length) {
+    const doc = ctx.heredocs.shift();
+    const start = pos;
+    let bodyEnd = pos;
+    let closed = false;
+    while (!closed && pos < str.length) {
+      const newline = str.indexOf('\n', pos);
+      const end = newline === -1 ? str.length : newline;
+      const line = str.slice(pos, end);
+      closed = (doc.strip ? line.replace(/^\t+/, '') : line) === doc.delim;
+      if (!closed) bodyEnd = end;
+      pos = end + 1;
+    }
+    if (!closed) ctx.errors.push({ at: doc.at, what: 'heredoc' });
+    // The delimiter word keeps its body, for a reader whose command runs it.
+    doc.token.heredoc = { body: str.slice(start, bodyEnd), at: start, quoted: doc.quoted };
+    if (doc.quoted) continue;
+    const subs = [];
+    for (let i = start; i < bodyEnd; i += 1) {
+      if (str[i] === '\\') { i += 1; continue; }
+      if (str[i] === '`' || (str[i] === '$' && str[i + 1] === '(')) i = skipExpansion(ctx, i, subs);
+    }
+    tokens.push({ value: '', start, end: bodyEnd, redir: true, subs });
+  }
+  return Math.min(pos, str.length);
+};
+
+// Returns the index of `closer`, or the end of input.
+function lex(ctx, from, closer, tokens) {
+  const { str, shell } = ctx;
   let cur = '';
   let started = false;
   let start = 0;
   let quote = null;
   // A PER-CHARACTER quote mask, parallel to `cur`: '1' where the character was
-  // quoted or backslash-escaped (i.e. protected, therefore data), '0' where it
-  // was bare syntax. A per-TOKEN boolean is the obvious shape and it is wrong
-  // in the unaffordable direction — `echo "pre"$(gsd_run …)` executes, and a
-  // token-wide flag suppresses the strip on it, turning a false positive into
-  // a silent false negative.
+  // quoted or backslash-escaped (data), '0' where it was bare syntax.
   let curMask = '';
+  let subs = [];
+  let pending = null; // the redirection operator that waits for its target
+  let parens = 0;
+  let cases = 0; // open `case` words, whose pattern `)` closes nothing
   const add = (text, protectedChar) => {
     cur += text;
     curMask += (protectedChar ? '1' : '0').repeat(text.length);
@@ -123,19 +232,136 @@ const tokenize = (str) => {
   const begin = (i) => {
     if (!started) { started = true; start = i; }
   };
+  const countCase = () => {
+    if (curMask.includes('1') || (cur !== 'case' && cur !== 'esac')) return;
+    const previous = tokens[tokens.length - 1];
+    if (previous && !previous.op && !KEYWORDS_BEFORE_COMMAND.has(previous.value)) return;
+    cases += cur === 'case' ? 1 : -1;
+  };
+  const finish = (token) => {
+    if (pending) {
+      token.redir = true;
+      if (pending === '<<' || pending === '<<-') {
+        ctx.heredocs.push({ delim: cur, quoted: curMask.includes('1'), strip: pending === '<<-', at: start, token });
+      }
+      pending = null;
+    } else {
+      countCase();
+    }
+    if (subs.length) token.subs = subs;
+    subs = [];
+  };
   const flush = (end) => {
-    if (started) tokens.push({ value: cur, start, end, qmask: curMask });
+    if (started) {
+      const token = { value: cur, start, end, qmask: curMask };
+      if (shell) finish(token);
+      tokens.push(token);
+    }
     cur = '';
     curMask = '';
     started = false;
   };
-  for (let i = 0; i < str.length; i += 1) {
+  const operator = (value, i) => {
+    flush(i);
+    pending = null;
+    tokens.push({ value, start: i, end: i + value.length, op: true });
+    return i + value.length - 1;
+  };
+  // Takes `str[i..end]` into the current word.
+  const take = (i, end, protectedChar) => {
+    begin(i);
+    add(str.slice(i, end + 1), protectedChar);
+    return end;
+  };
+
+  const openParen = (i) => {
+    const arrayLiteral = started && cur.endsWith('=') && curMask.endsWith('0');
+    if (arrayLiteral) return take(i, skipBalanced(ctx, i + 1, '(', ')', subs), false);
+    if (!started && str[i + 1] === '(') {
+      const end = skipBalanced(ctx, i + 2, '(', ')', subs);
+      return take(i, str[end + 1] === ')' ? end + 1 : end, false);
+    }
+    parens += 1;
+    return operator('(', i);
+  };
+  const redirection = (i) => {
+    const ch = str[i];
+    if (str[i + 1] === '(') return take(i, lexSubstitution(ctx, i + 2, ')', subs), false);
+    // `<HIGH|MEDIUM|LOW>` in shipped text is a placeholder, not two redirects.
+    const placeholder = ch === '<' && PLACEHOLDER_RE.exec(str.slice(i, str.indexOf('>', i) + 1));
+    if (placeholder) return take(i, i + placeholder[0].length - 1, true);
+    if (started && /^[0-9]+$/.test(cur) && /^0+$/.test(curMask)) {
+      cur = '';
+      curMask = '';
+      started = false;
+    } else {
+      flush(i);
+    }
+    let end = i + 1;
+    if (str[end] === ch) end += 1;
+    if (ch === '<' && end === i + 2 && (str[end] === '<' || str[end] === '-')) end += 1;
+    else if (str[end] === '&' || str[end] === '|') end += 1;
+    pending = str.slice(i, end);
+    return end - 1;
+  };
+  // The shell-mode constructs outside quotes. Returns the last index consumed,
+  // or -1 to leave the character to the rules both modes share.
+  const shellSyntax = (i) => {
+    const ch = str[i];
+    const next = str[i + 1];
+    if (ch === '\\' && next === '\n') return i + 1;
+    const expanded = skipExpansion(ctx, i, subs);
+    if (expanded !== -1) return take(i, expanded, false);
+    if (ch === '$' && next === "'") {
+      let end = i + 2;
+      while (end < str.length && str[end] !== "'") end += str[end] === '\\' ? 2 : 1;
+      if (end >= str.length) ctx.errors.push({ at: i, what: "'" });
+      begin(i);
+      add(str.slice(i + 2, end), true);
+      return end;
+    }
+    if (ch === '\n') {
+      operator('\n', i);
+      return readHeredocs(ctx, i + 1, tokens) - 1;
+    }
+    if (ch === '#' && !started) {
+      const newline = str.indexOf('\n', i);
+      return (newline === -1 ? str.length : newline) - 1;
+    }
+    if (ch === '(') return openParen(i);
+    if (ch === ')') {
+      parens -= parens > 0 ? 1 : 0;
+      return operator(')', i);
+    }
+    if (ch === ';' && (next === ';' || next === '&')) {
+      return operator(next === ';' && str[i + 2] === '&' ? ';;&' : ch + next, i);
+    }
+    if (ch === '&' && next === '>') { flush(i); return i; }
+    if (ch === '<' || ch === '>') return redirection(i);
+    return -1;
+  };
+
+  for (let i = from; i < str.length; i += 1) {
     const ch = str[i];
     if (quote) {
+      if (shell && quote === '"') {
+        if (ch === '\\' && str[i + 1] === '\n') { i += 1; continue; }
+        const expanded = skipExpansion(ctx, i, subs);
+        if (expanded !== -1) { i = take(i, expanded, true); continue; }
+      }
       if (ch === '\\' && quote === '"' && i + 1 < str.length) { add(str[i + 1], true); i += 1; continue; }
       if (ch === quote) { quote = null; continue; }
       add(ch, true);
       continue;
+    }
+    if (shell) {
+      if (ch === closer && (ch === '`' || parens === 0)) {
+        // flush() counts `case` and `esac`, so the pending word is read first.
+        flush(i);
+        if (ch === '`' || cases <= 0) return i;
+      }
+      const consumed = shellSyntax(i);
+      if (consumed !== -1) { i = consumed; continue; }
     }
     if (ch === '\\' && i + 1 < str.length) { begin(i); add(str[i + 1], true); i += 1; continue; }
     if (ch === '"' || ch === "'") { begin(i); quote = ch; continue; }
@@ -167,14 +393,15 @@ const tokenize = (str) => {
       continue;
     }
     const pair = str.slice(i, i + 2);
-    if (pair === '&&' || pair === '||') { flush(i); tokens.push({ value: pair, start: i, end: i + 2, op: true }); i += 1; continue; }
-    if (ch === ';' || ch === '|' || ch === '&') { flush(i); tokens.push({ value: ch, start: i, end: i + 1, op: true }); continue; }
+    if (pair === '&&' || pair === '||') { i = operator(pair, i); continue; }
+    if (ch === ';' || ch === '|' || ch === '&') { operator(ch, i); continue; }
     begin(i);
     add(ch, false);
   }
+  if (quote && shell) ctx.errors.push({ at: start, what: quote });
   flush(str.length);
-  return tokens;
-};
+  return str.length;
+}
 
 // The comment portion of a line — the same rule tokenize() applies, so the
 // two cannot disagree about where the command ends: an unquoted `#` at word
@@ -225,14 +452,10 @@ const commentPortion = (line) => {
 // enforces the same rule over its own roots — it already runs in CI on every
 // shard.
 //
-// THE PREDICATE IS THAT LINT'S, MIRRORED RATHER THAN RESTATED. Its
-// ISSUE_REF_RE is `/#\d+|https?:\/\//` — `http://` counts, and `#\d+` has no
-// trailing boundary. A hand-written near-copy drifts from it in exactly those
-// details, and a contributor who satisfies one marker and not the other has
-// been given two conventions wearing one name. (Both details were found by
-// review against prose here that claimed HTTPS-only. The regex was right and
-// the sentence describing it was not, which is its own lesson.)
-const ISSUE_REF_RE = /#\d+|https?:\/\//;
+// The predicate is that lint's shape, tightened (#7473): `#` with a number from
+// 1 up, or an http(s) URL with a host. `#0` and a bare `http://` track nothing.
+// lint-unreachable-guard-drift imports it for its own marker.
+const ISSUE_REF_RE = /#0*[1-9]\d*|https?:\/\/[^\s/?#]+/;
 //
 // The reason is EXTRACTED, not pattern-matched in one shot, so that a marker
 // with no reason at all is still recognized as an ATTEMPT. A rejected
@@ -325,7 +548,8 @@ const shellDashCPayloads = (str) => {
       || NON_COMMAND_PREFIX.has(t.value);
     const gi = group.findIndex((t) => !skippable(t));
     if (gi !== -1 && SHELL_INVOKER_RE.test(bareCommandName(group[gi]))) {
-      const ci = group.findIndex((t, k) => k > gi && !t.redir && t.value === '-c');
+      // `-c` also ends an option cluster: `bash -lc "…"` (#7473).
+      const ci = group.findIndex((t, k) => k > gi && !t.redir && /^-[A-Za-z]*c$/.test(t.value));
       const payload = ci !== -1 ? group.slice(ci + 1).find((t) => !t.redir) : undefined;
       if (payload) payloads.push(payload.value);
     }

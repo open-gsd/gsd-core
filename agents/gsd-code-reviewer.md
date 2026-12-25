@@ -336,7 +336,7 @@ The `files_reviewed_list` field is REQUIRED — it preserves the exact file scop
 
 **3. Body structure:**
 
-```markdown
+````markdown
 # Phase {X}: Code Review Report
 
 **Reviewed:** {timestamp}
@@ -390,7 +390,7 @@ The `files_reviewed_list` field is REQUIRED — it preserves the exact file scop
 _Reviewed: {timestamp}_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: {depth}_
-```
+````
 
 **4. Return to orchestrator:** DO NOT commit. Orchestrator handles commit.
 </step>
