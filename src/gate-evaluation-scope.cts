@@ -41,7 +41,7 @@ import { tryWithinRoot, PathAcceptance } from './security.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 const { readScopedConfigValue } = planningWorkspaceMod;
-import { readPlanScanEvidence, statEvidence } from './gate-evidence.cjs';
+import { readPlanScanEvidence, statEvidence, lstatEvidence } from './gate-evidence.cjs';
 import { requireProjectContext, probeGitTopLevel, type ProjectContext } from './project-context.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -603,16 +603,6 @@ function realDir(dir: string): string {
   }
 }
 
-/** True unless nothing at all is at `target`: a dangling symlink counts, and so does an entry that cannot be read. */
-function entryExists(target: string): boolean {
-  try {
-    fs.lstatSync(target);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
-  }
-}
-
 /** Git's "no" for a question it answers with exit 0 or fails with 1 or 128. A timeout or a call that did not finish rethrows. */
 function gitRefuses(error: unknown): boolean {
   return error instanceof ScopeUnreadable && (error.exitCode === 1 || error.exitCode === 128);
@@ -641,7 +631,7 @@ function headIsUnborn(git: Git, dir: string): boolean {
     throw error;
   }
   if (!isSafeRefArgument(branch) || gitOrNo(git, ['rev-parse', '--verify', '--quiet', branch]) !== null) return false;
-  return !entryExists(path.resolve(dir, git(['rev-parse', '--git-path', branch])));
+  return lstatEvidence(path.resolve(dir, git(['rev-parse', '--git-path', branch]))).kind === 'none';
 }
 
 /** False when the repo lacks `ref` and so holds nothing to scope; a HEAD that is broken rather than unborn throws. */
@@ -669,7 +659,7 @@ function openSources(ctx: ProjectContext, names: readonly string[], runner: GitR
     // Exit 128 with no `.git` entry: the root is not a repo and contributes nothing, as does a bare one, which has
     // no work tree. Otherwise git refuses the repository (dubious ownership) or its `.git` is broken (#7317).
     if (!(error instanceof ScopeUnreadable && error.exitCode === 128)) throw error;
-    if (entryExists(path.join(projectDir, '.git')) && !isBareRepository(rootGit)) {
+    if (lstatEvidence(path.join(projectDir, '.git')).kind !== 'none' && !isBareRepository(rootGit)) {
       throw new ScopeUnreadable(`workspace-root-unreadable:${error.reason}`, error.exitCode);
     }
   }
