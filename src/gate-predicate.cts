@@ -24,7 +24,7 @@ import { gateVerdict, gateUsageFailure, isGateUsageFailure, GATE_FAILURE_CODE } 
 import type { GateResult } from './gate-verdict.cjs';
 import { readDirEvidence, statEvidence } from './gate-evidence.cjs';
 import { resolveContainedPath } from './gate-phase-context.cjs';
-import { parsePredicateFlags } from './gate-args.cjs';
+import { readGateArgs, lastValue } from './gate-args.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 const { extractFrontmatter } = frontmatterMod;
@@ -122,8 +122,9 @@ export function evaluateCheckPredicate(input: { ctx: ProjectContext; args: reado
   requireProjectContext(input.ctx, 'evaluateCheckPredicate');
   const ctx = input.ctx;
   const projectDir = ctx.projectRoot;
-  const flags = parsePredicateFlags(input.args);
-  const predicateJson = flags['predicate'];
+  const read = readGateArgs('predicate', input.args);
+  if ('failure' in read) return read;
+  const predicateJson = lastValue(read.flags, 'predicate');
   if (!predicateJson) {
     return gateUsageFailure(
       GATE_FAILURE_CODE.SDK_MISSING_ARG,
@@ -136,7 +137,7 @@ export function evaluateCheckPredicate(input: { ctx: ProjectContext; args: reado
   } catch {
     return gateUsageFailure(GATE_FAILURE_CODE.USAGE, 'predicate --predicate value must be valid JSON');
   }
-  const rawPhaseDir = flags['phase-dir'];
+  const rawPhaseDir = lastValue(read.flags, 'phase-dir');
   let resolvedPhaseDir: string | undefined = rawPhaseDir;
   if (typeof rawPhaseDir === 'string' && rawPhaseDir !== '') {
     const resolved = resolveContainedPath(rawPhaseDir, ctx);
@@ -145,9 +146,9 @@ export function evaluateCheckPredicate(input: { ctx: ProjectContext; args: reado
   }
   const predicateCtx = {
     cwd: projectDir,
-    phaseNumber: flags['phase-number'],
+    phaseNumber: lastValue(read.flags, 'phase-number'),
     phaseDir: resolvedPhaseDir,
-    phaseReqIds: flags['phase-req-ids'],
+    phaseReqIds: lastValue(read.flags, 'phase-req-ids'),
   };
   let result;
   try {

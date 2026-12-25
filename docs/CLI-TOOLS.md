@@ -32,7 +32,7 @@ node gsd-tools.cjs <command> [args] [--raw] [--cwd <path>]
 | `--ws <name>`       | Workstream context for `.planning/workstreams/<name>` paths |
 | `--pick <field>`    | Extract one field from a command's JSON output — see [`--pick <field>` contract](#--pick-field-contract) below |
 
-These global flags are read once, before the command runs, and are never passed on to the command. The full global set is recorded under `global` in [`CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json). Besides the flags above, it includes `--project-dir`, `--default`, `--json-errors` and `--exit-contract=<v>`. Global flags are read only before a bare `--`, so a `--cwd`, `--pick`, `--raw` or `-h` after it is passed to the command instead of being taken by gsd-tools (#4863). `--json-errors` and `--exit-contract=<v>` are the exception for most commands: they apply wherever they appear and are removed from the command's arguments, including the child argv of `run-with-timeout 30 -- <child command>`. Commands that take a whole argument list after `--` (`review-scope select … -- <review arguments>`, `review-lane explicit-from-argv`) are the exception to that: there, every token after `--` is the command's own, `--json-errors` and `--exit-contract` included.
+These global flags are read once, before the command runs, and are never passed on to the command. The full global set is recorded under `global` in [`CLI-SURFACE-MANIFEST.json`](CLI-SURFACE-MANIFEST.json). Besides the flags above, it includes `--project-dir`, `--default`, `--json-errors` and `--exit-contract=<v>`. Global flags are read only before a bare `--`, so a `--cwd`, `--pick`, `--raw` or `-h` after it is passed to the command instead of being taken by gsd-tools (#4863). `--json-errors` and `--exit-contract=<v>` are the exception for most commands: they apply wherever they appear and are removed from the command's arguments, including the child argv of `run-with-timeout 30 -- <child command>`. Commands that take a whole argument list after `--` (`review-scope select … -- <review arguments>`, `review-lane explicit-from-argv`, `quick-batch parse-args -- <arguments>`) are the exception to that: there, every token after `--` is the command's own, `--json-errors` and `--exit-contract` included. Every `--raw` before a bare `--` is read as the flag, also a repeated one and one where a value is expected, except in `run-with-timeout`, whose arguments belong to the command it runs.
 
 ---
 
@@ -59,9 +59,9 @@ Regenerate the manifest with `npm run gen:cli-surface-manifest`. `npm run lint:g
 | `list` | `--name a b c`. The values run until the command's next list flag, and repeated runs merge. |
 | `multiword` | `--name some words`. The words run until the next `--` token and are joined with spaces. |
 
-A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins, except for the flags listed under `single` (`singleFlags` in `src/cli-surface.cts`): each of those may occur once, and a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also listed under `eq`) is a usage error, even when both give the same value. A command with `passthroughAfter: "--"` does not check anything after a literal `--`.
+A flag listed under `verbatim` takes the next token as its value whatever that token starts with, so a plan that begins with `---` is a value of `quick-batch cleanup-entry --plan-content`, not an unknown flag (also `quick-batch complete --description`, `merge-routing --detail` and `parse-args --text`). A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins, except for repeatable flags (see `lastWins` and `refusedIfRepeated` below) and the flags listed under `single` (`singleFlags` in `src/cli-surface.cts`): each of those may occur once, and a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also listed under `eq`) is a usage error, even when both give the same value. A command with `passthroughAfter: "--"` does not check anything after a literal `--`. For repeatable flags the manifest also lists `lastWins` (the last value is read) or `refusedIfRepeated` (a second occurrence is refused, as for `refactor --phase`; the phase of the `init` verbs, `phase complete` and `phase list-plans` accepts a second value only when it names the same phase). A repeatable flag with neither is a list whose every value is used (`prompt-budget --plan-file`, `verification fingerprint --files`, `check evaluation-scope --pathspec`). `bareEmpty` (a bare `--name` is present and empty) is listed for plain and repeatable flags alike. `refactor evaluate --since` needs a value when it is passed; `--since=` is accepted.
 
-**`--json` where the output is JSON anyway.** `--json` is not a global flag: a command takes it only if its manifest entry lists it, under `flags` where the command declares it as its own (it changes the output of `audit-open`, `validate context` and others; some, `audit-open acknowledge` and `assumption-delta scan` among them, print the same with or without it) or under `ignored`. A command of the `init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `validate` and `verification` families that lists it under `ignored` accepts it after the subcommand and drops it before the command reads its arguments, except in the value slot of a flag that takes a value (there the call is refused), so `roadmap analyze --json` answers exactly as `roadmap analyze` does. These are the commands that ignored the flag before their flags were declared; the ones that refused it still do, as do `audit-uat run` and the `--descriptions` form of `phase add-batch`. `init quick` still reads it as part of the description, and `state patch` as a field name or value. Before the subcommand (`phases --json clear`) it is not accepted. A new command does not take `--json` unless it declares it.
+**`--json` where the output is JSON anyway.** `--json` is not a global flag: a command takes it only if its manifest entry lists it, under `flags` where the command declares it as its own (it changes the output of `audit-open`, `validate context` and others; some, `audit-open acknowledge` and `assumption-delta scan` among them, print the same with or without it) or under `ignored`. A command of the `init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `validate`, `verification`, `quick-batch`, `claude-orchestration`, `refactor`, `graphify` and `check` families that lists it under `ignored` accepts it after the subcommand and drops it before the command reads its arguments, except in the value slot of a flag that takes a value (there the call is refused), so `roadmap analyze --json` answers exactly as `roadmap analyze` does. These are the commands that ignored the flag before their flags were declared; the ones that refused it still do, as do `audit-uat run` and the `--descriptions` form of `phase add-batch`. `init quick` still reads it as part of the description, and `state patch` as a field name or value. Before the subcommand (`phases --json clear`) it is not accepted. A new command does not take `--json` unless it declares it.
 
 A declared command rejects bad arguments before it does any work. Each rejection exits non-zero with reason `usage`, which `--json-errors` reports as `reason: "usage"`:
 
@@ -73,7 +73,7 @@ A declared command rejects bad arguments before it does any work. Each rejection
 | A `single` flag given more than once | `--name given more than once` |
 | A positional word the command does not take | the word |
 
-Commands listed under `undeclared` in the manifest still parse their own flags. Their declarations land in [#6089](https://github.com/open-gsd/gsd-core/issues/6089) and [#6090](https://github.com/open-gsd/gsd-core/issues/6090); the last one removes the `undeclared` list.
+Commands listed under `undeclared` in the manifest still parse their own flags. Their declarations land in [#6090](https://github.com/open-gsd/gsd-core/issues/6090), which removes the `undeclared` list.
 
 ---
 
@@ -140,6 +140,9 @@ node gsd-tools.cjs state advance-plan
 # to pure narrative prose), declines with reason "plan_position_unreadable" plus
 # the disk-derived counts and the exact labeled lines to re-insert; STATE.md is
 # left byte-identical.
+# It does not move past the plan the position names when that plan's SUMMARY says
+# `status: blocked`: `advanced: false`, reason "plan_blocked", exit 0, STATE.md
+# unchanged. Run the plan again, or retire it with `status: superseded`.
 
 # Record execution metrics
 node gsd-tools.cjs state record-metric --phase N --plan M --duration Xmin [--tasks N] [--files N]
@@ -358,6 +361,10 @@ node gsd-tools.cjs phase remove <phase> [--force]
 # The readers count those, and also read a leading number: `3) C`, `3-setup` and `3-01. C` are phase `3`.
 # A digit-led custom id such as `2FA` is read as itself when `phase_naming` is `custom` or a `Phase 2FA` heading declares it.
 # `phase complete` adds no second row beside a row the readers count. It reports that row instead.
+#
+# Plan coverage. The command refuses, and writes nothing, while a plan has no completion record: no SUMMARY, or one
+# with `status: blocked` (a `halted` SUMMARY is a record). Run the plan again, or retire it with `status: superseded`
+# in its PLAN frontmatter.
 node gsd-tools.cjs phase complete <phase>
 
 # Evaluate HUMAN-UAT results for a phase (markdown-aware; ignores false-positive contexts)
@@ -520,7 +527,7 @@ tokens after the phase are ignored, with or without the flag, as before.
 | Field | Set | Answers |
 |---|---|---|
 | `plan_count` | live — `status: superseded` plans excluded | "how much outstanding work is left in this phase?" (same set as `plans[]`) |
-| `summary_count` | live | same, for `summaries[]` |
+| `summary_count` | SUMMARY files on disk | "how many SUMMARY files are in this phase?" (same set as `summaries[]`) |
 | `plan_count_all` | physical — every canonically-named plan file on disk, superseded included | "what has the planner actually written to disk?" |
 
 Naming mirrors `roadmap analyze`'s existing `plan_count`/`summary_count`, and the
@@ -534,6 +541,37 @@ untouched.
 
 When the phase can't be resolved, all three fields are `null`, not `0` — a
 fabricated `0` would read identically to a genuinely empty phase.
+
+`summaries[]` and `summary_count` are files on disk, not completion records: a
+`status: blocked` SUMMARY is listed, and so may one left by a retired plan. To ask
+whether a phase's plans are done, read `phase-plan-index`'s `completion`.
+
+### `phase-plan-index`: `completion` and `open_plans`
+
+`completion` is what `phase complete` would say about the phase's plans, taken from
+the same plan set (every live plan, including names this index does not schedule,
+such as a bare `PLAN.md` beside none that are canonical):
+
+| `completion` | Meaning |
+|--------------|---------|
+| `complete` | every live plan has a completion record (a SUMMARY that is not `status: blocked`) |
+| `incomplete` | at least one has none; `open_plans` lists their file names |
+| `no_plans` | the phase has no live plan: none at all, or all `status: superseded` |
+
+Both fields are absent from an `error` payload, and when the nested `plans/`
+directory cannot be listed. Read an absent or other value as unknown. `incomplete`
+(plan ids, scheduled plans only) keeps its meaning. A `depends_on` cycle is an
+error while a plan is open; in a phase that is `complete` it is reported in
+`warning`, every `blocked_by` is `[]` and the command exits 0.
+
+A nested `plans/` directory that cannot be listed (a `plans` link that leads
+nowhere included) records no completion: `phase complete` refuses, and
+`roadmap update-plan-progress`, `state advance-plan` on the last plan and
+`requirements ready-ids` leave everything as it was, with the reason
+`plan_scan_incomplete`, and say how to repair the folder: restore read access, or
+repair or remove a `plans` that is a broken link or not a directory (removing it
+drops any plans it was meant to hold). `roadmap update-plan-progress` exits `69`
+for it; `state advance-plan` and `requirements ready-ids` exit `0`.
 
 ### Phase SUMMARY artifact check
 
@@ -758,6 +796,11 @@ convention), and no checklist bullet this command can update
 (the checklist-only form) — the command declines with `updated: false` and a
 `missing_phase_details` reason instead of claiming success, and leaves
 `ROADMAP.md` byte-identical.
+
+When the phase's plan directory cannot be listed, `update-plan-progress` could not
+look: it exits `69` (`UNAVAILABLE`, [exit statuses](#gate-verb-exit-statuses-5170))
+with `updated: false` and `reason: "plan_scan_incomplete"` on stdout, and writes
+nothing. A caller that stops on a failed query stops here too.
 
 ### Checkbox conflicts (`roadmap analyze`)
 
@@ -1334,7 +1377,8 @@ node gsd-tools.cjs verify-summary <path> [--check-count N]
 # Check PLAN.md structure + tasks
 node gsd-tools.cjs verify plan-structure <file>
 
-# Check all plans have summaries
+# Check every plan has a completion record: no SUMMARY, or one with `status: blocked`, reads incomplete.
+# `incomplete_plans` names both; `summary_count` counts SUMMARY files, blocked ones included.
 node gsd-tools.cjs verify phase-completeness <phase>
 
 # Check @-refs + paths resolve
@@ -1384,6 +1428,8 @@ The exit status of a gate verb is a function of its verdict (`gateExitOutcome`, 
 |---|---|---|---|
 | Status | `phase uat-passed`, `verify artifacts`, `verify plan-structure`, `verify phase-completeness`, `verify references`, `verify commits`, `verify key-links` | stdout JSON and `$?` (`valid` / `complete` / `all_valid` / `all_passed` / `all_verified` / `passed`) | `1` negative verdict, `66` empty scope, `69` could not look |
 | Payload | every `check <verb>`, `verify schema-drift`, `verify codebase-drift`, `verify context-drift`, `check prohibition-enforcement` | stdout JSON, `.block` | only `69` (or an `error()`): the gate dispatch routes a non-zero status by `onError`, so a blocking verdict stays `0` |
+
+One verb outside the gate set uses the same status: `roadmap update-plan-progress` exits `69` when the phase's plan directory cannot be listed (`reason: "plan_scan_incomplete"` on stdout, nothing written).
 
 `phase uat-passed` exits `0` when `passed` is `true` and `1` when it is `false` with the JSON on stdout; a phase it cannot read is `error()` (exit `1`, stdout empty), so the two are told apart by whether stdout is empty. `verify commits` outside a git work tree answers `{"error":"Not a git repository"}` with `69`. `verify schema-drift` reads `files_modified` through the Frontmatter Module, so a YAML block sequence and CRLF line endings yield their files (#4562). `verify plan-structure` flags a `! grep -q 'LIT' f` negative gate whose literal also appears in the same task `<action>`, as it does for the positive form (#4541). To handle every status from a script see [Handle gate verb exit statuses](how-to/handle-gate-verb-exit-statuses.md).
 
@@ -1549,6 +1595,7 @@ signal absence, because omission is itself something callers come to depend on.
 | `active` | `phase`, `plan`, and `status` — three distinct STATE.md facts, each scoped separately |
 | `phases[]` | Per phase: completion, verification (`status`, `next_action`, and the additive `route` — see [`verification status`](#verification-status-the-verification-verdict-5118)), roadmap acceptance, UAT, `plan_count`, `summary_count`, the additive `halted_count`, plan and task rows |
 | `orphan_phase_dirs[]` | Directories under `phases/` that the current milestone window does not declare |
+| `incomplete_plans` | Plans with no completion record (no SUMMARY, or one with `status: blocked`; superseded plans left out; a `halted` SUMMARY counts as a record) over every directory under `phases/`, not only this milestone's: `files` (absolute PLAN paths), `unread_dirs` (linked or unreadable directories, not checked), and `report`, the same as `Incomplete: <path>` / `Not checked: <path>` lines |
 | `requirements[]` | Requirement rows with mapped-phase traceability |
 | `progress` | `accepted_phases`, `completed_plans` and the additive `halted_plans`, as independent fractions |
 | `diagnostics[]` | Coded reasons for every non-answer above |
@@ -1643,7 +1690,8 @@ give different answers:
 - **A PLAN with lone-CR (`\r`) line endings.** `planning inspect` normalizes
   line endings before it reads a document (#3707); `phase-plan-index` does not,
   so the two can read a different `depends_on` from the same file.
-- **A `depends_on` cycle.** `phase-plan-index` refuses the phase. `planning
+- **A `depends_on` cycle.** `phase-plan-index` refuses the phase while a plan is
+  open. `planning
   inspect` still answers: a non-halted plan in or behind the cycle gets a
   non-empty `blocked_by` naming its own direct `depends_on` plans among the
   phase's live, canonically named plans, sorted, completed ones included (a
@@ -2745,7 +2793,7 @@ Build, query, and inspect the project knowledge graph in `.planning/graphs/`. Re
 node gsd-tools.cjs graphify build
 
 # Search the graph for a term
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>" [--budget <N>]
 
 # Show graph freshness and statistics
 node gsd-tools.cjs graphify status
@@ -2753,11 +2801,130 @@ node gsd-tools.cjs graphify status
 # Show changes since the last build
 node gsd-tools.cjs graphify diff
 
-# Write a named snapshot of the current graph
-node gsd-tools.cjs graphify snapshot [name]
+# Write a snapshot of the current graph
+node gsd-tools.cjs graphify build snapshot
 ```
 
 User-facing entry point: `/gsd-graphify` (see [Command Reference](COMMANDS.md#gsd-graphify)).
+
+---
+
+## Quick-batch commands
+
+`/gsd-quick-batch` runs these. No verb takes a positional word. An optional value flag given without a value is refused (`Missing value for --name`); an empty value is read as before, and `effective-concurrency --mutating` is capped at 1 unless `--isolation` is `harness-worktree` or `orchestrator-worktree`.
+
+```bash
+# Create a batch from a task list
+node gsd-tools.cjs quick-batch create --file <path> [--base-revision <sha>] [--options <json>]
+
+# Apply item updates, record the head revision
+node gsd-tools.cjs quick-batch update --batch <id> [--updates <json>] [--head-revision <sha>]
+
+# Resume a batch
+node gsd-tools.cjs quick-batch resume --batch <id> [--current-base-revision <sha>]
+
+# Record one finished item
+node gsd-tools.cjs quick-batch complete --batch <id> --quick-id <id> --description <text> --date <date> --commit <sha> [--directory <dir>]
+
+# Concurrency for this round
+node gsd-tools.cjs quick-batch effective-concurrency --jobs <auto|N> --task-count <N> --capacity <N> --isolation <mode> [--mutating]
+
+# Which ready items may merge
+node gsd-tools.cjs quick-batch merge-eligible --wave-order <json-array> --ready <json-array>
+
+# Which items to spawn
+node gsd-tools.cjs quick-batch spawn-plan --eligible <json-array> --capacity <N> --in-flight <N> [--refused <json-array>]
+
+# Split off items that already ran
+node gsd-tools.cjs quick-batch filter-executed --eligible <json-array> --executed <json-array>
+
+# Route a verifier status
+node gsd-tools.cjs quick-batch verification-routing --status <passed|gaps_found|human_needed>
+
+# Route a merge outcome
+node gsd-tools.cjs quick-batch merge-routing --kind <merged|merge_failed|scope_violation> [--detail <text>]
+
+# Build one cleanup manifest entry
+node gsd-tools.cjs quick-batch cleanup-entry --worktree-path <path> --branch <branch> --expected-base <branch> --plan-content <text> [--agent-id <id>] [--allowed-bases <json-array>]
+
+# Parse the text a user typed
+node gsd-tools.cjs quick-batch parse-args [--stdin] [--text <text>] [-- <arguments>]
+```
+
+---
+
+## Claude orchestration commands
+
+An optional value flag of these verbs given without a value is refused; an empty value is accepted.
+
+```bash
+# Whether the Workflow backend applies
+node gsd-tools.cjs claude-orchestration detect-backend [--runtime <id>] [--agent-sdk-version <ignored>] [--no-nested-dispatch]
+
+# Emit the Workflow script for a wave manifest
+node gsd-tools.cjs claude-orchestration emit-workflow --waves <path> --run-id <id> [--phase-dir <dir>] [--budget <n>] [--executor-model <id>]
+
+# Both in one call
+node gsd-tools.cjs claude-orchestration resolve-wave-dispatch --waves <path> --run-id <id> [--runtime <id>] [--agent-sdk-version <ignored>] [--no-nested-dispatch] [--phase-dir <dir>] [--budget <n>] [--executor-model <id>]
+```
+
+---
+
+## Check commands
+
+Each `check` verb is a gate or a resolver; see [check gate modules](reference/check-gate-modules.md). A gate takes at most two positional words, because the generic gate dispatch passes a phase and its requirement ids to any gate a hook names. `evaluation-scope` and `predicate` take none; `prohibition-enforcement --json` without a value is refused; `evaluation-scope` needs exactly one of `--phase`, `--phase-dir`, `--plan` and `--quick`.
+
+```bash
+# API coverage before verification
+node gsd-tools.cjs check api-coverage-verify-pre <phase>
+
+# Whether auto mode is on
+node gsd-tools.cjs check auto-mode
+
+# Every decision is covered by a plan
+node gsd-tools.cjs check decision-coverage-plan <phase-dir> <context-path> [--context <path>]
+
+# Every decision was honored
+node gsd-tools.cjs check decision-coverage-verify <phase-dir> <context-path>
+
+# Decisions are written in the expected form
+node gsd-tools.cjs check decision-format [<context-path>] [--context <path>]
+
+# Resolve the commits and files of one unit of work
+node gsd-tools.cjs check evaluation-scope [--phase <phase>] [--phase-dir <dir>] [--plan <phase>-<plan>] [--quick <id>] [--since <rev>] [--ref <ref>] [--pathspec <spec>] [--committed-since <date>] [--max-commits <n>] [--milestone-bound] [--include-body] [--include-files] [--commits-only] [--all-branches]
+
+# Gap analysis after planning
+node gsd-tools.cjs check gap-analysis-plan-post <phase-dir> [<requirement-ids>]
+
+# Evaluate a gate predicate
+node gsd-tools.cjs check predicate --predicate <json> [--phase-dir <dir>] [--phase-number <n>] [--phase-req-ids <ids>]
+
+# Test-tier prohibition gate
+node gsd-tools.cjs check prohibition-enforcement [<request.json>] [--json <json>]
+
+# Validate a RED evidence record
+node gsd-tools.cjs check tdd-red-evidence <record.json>
+
+# Review checkpoint after TDD plans
+node gsd-tools.cjs check tdd-review-checkpoint <phase>
+
+# UI gate before planning
+node gsd-tools.cjs check ui-plan-gate <phase>
+
+# UI safety gate
+node gsd-tools.cjs check ui-safety-gate <phase>
+
+# Codebase drift
+node gsd-tools.cjs check verify-codebase-drift
+
+# Context drift
+node gsd-tools.cjs check verify-context-drift <phase>
+
+# Schema drift
+node gsd-tools.cjs check verify-schema-drift <phase>
+```
+
+`check verify-command-paths` and `check verify-failure-directions` are in the [Command Reference](COMMANDS.md#gsd-tools-check-verify-command-paths).
 
 ---
 

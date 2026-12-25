@@ -424,6 +424,8 @@ function settleMainResult(result: number | string | void): void {
 
 /** The rejection arm of runMainAsync and runMainSync: an ExitError is its code; anything else is 1, reported. */
 function settleMainError(err: unknown): void {
+  // #7392: an outcome declared before the throw is dropped, or the next run in this process takes it.
+  setPendingOutcome(undefined);
   if (err instanceof ExitError) {
     if (err.hasUserMessage && err.code !== 0) process.stderr.write(`${err.message}\n`);
     process.exitCode = err.code;

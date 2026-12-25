@@ -14,6 +14,7 @@
 
 import { gateVerdict, gateUnreadable, gateUsageFailure, isGateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { resolveContainedPath } from './gate-phase-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import gapCheckerModule = require('./gap-checker.cjs');
@@ -23,8 +24,9 @@ const { runGapAnalysis } = gapCheckerModule;
 export function evaluateGapAnalysisPlanPost(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
   requireProjectContext(input.ctx, 'evaluateGapAnalysisPlanPost');
   const ctx = input.ctx;
-  const { args } = input;
-  const phaseDir = args[0] || '';
+  const read = readGateArgs('gap-analysis-plan-post', input.args);
+  if ('failure' in read) return read;
+  const phaseDir = read.words[0] || '';
   if (!phaseDir) {
     return gateUsageFailure(
       GATE_FAILURE_CODE.SDK_MISSING_ARG,
@@ -33,7 +35,7 @@ export function evaluateGapAnalysisPlanPost(input: { ctx: ProjectContext; args: 
   }
   const resolvedPhaseDir = resolveContainedPath(phaseDir, ctx);
   if (isGateUsageFailure(resolvedPhaseDir)) return resolvedPhaseDir;
-  const phaseReqIds = args[1] ?? undefined;
+  const phaseReqIds = read.words[1] ?? undefined;
   const result = runGapAnalysis(ctx, resolvedPhaseDir, { phaseReqIds });
   // Uniform gate contract: block = false (gap-analysis is always advisory, never blocks).
   // `message` carries the human-readable gap analysis report so the dispatch's advisory branch can

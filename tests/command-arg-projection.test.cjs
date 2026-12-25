@@ -1518,3 +1518,131 @@ describe('#6088 positionalWords and the validation walk agree on what a word is'
     );
   });
 });
+
+// ─── #6089: verbatimFlags ──────────────────────────────────────────────────
+
+const VERBATIM_SPEC = {
+  valueFlags: ['plan', 'v'], verbatimFlags: ['plan'], booleanFlags: ['on'], eqFlags: ['v'], positionals: 0,
+};
+
+describe('#6089 verbatimFlags: the next token is the value, whatever it starts with', () => {
+  const read = (argv, spec = VERBATIM_SPEC) => {
+    const result = parseNamedArgs(argv, spec);
+    assert.strictEqual(result.ok, true, `${JSON.stringify(argv)}: ${result.reason}`);
+    return result.data;
+  };
+
+  for (const value of ['--on', '--plan', '--v=1', '--', '---\nfiles: [a]\n---\n', '-1', 'a=b', '']) {
+    test(`--plan ${JSON.stringify(value)}`, () => {
+      assert.deepStrictEqual(read(['--plan', value]), { plan: value, v: null, on: false });
+    });
+  }
+
+  test('a missing value is null', () => {
+    assert.strictEqual(read(['--plan']).plan, null);
+  });
+
+  test('--plan=x is not the flag', () => {
+    const result = parseNamedArgs(['--plan=x'], VERBATIM_SPEC);
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.arg, '--plan=x');
+  });
+
+  test('a flag after the value is still read', () => {
+    assert.deepStrictEqual(read(['--plan', '--x', '--on', '--v', '2']), { plan: '--x', v: '2', on: true });
+  });
+
+  test('a value that is -- does not start the passthrough', () => {
+    const spec = { valueFlags: ['text'], verbatimFlags: ['text'], booleanFlags: ['stdin'], passthroughAfter: '--', positionals: 0 };
+    assert.deepStrictEqual(read(['--text', '--', '--stdin'], spec), { text: '--', stdin: true, '--': [] });
+    assert.deepStrictEqual(read(['--', '--stdin'], spec), { text: null, stdin: false, '--': ['--stdin'] });
+  });
+
+  test('a verbatim value is neither a word, a list member nor a multiword name', () => {
+    const projection = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+    const spec = { ...VERBATIM_SPEC, listFlags: ['list'], multiwordFlags: ['name'], interleavedPositionals: true, positionals: 1 };
+    const argv = ['--plan', '--list', 'word', '--plan', '--name', 'x'];
+    assert.deepStrictEqual(projection.positionalWords(argv, spec, 0), ['word', 'x']);
+    const data = parseNamedArgs(['--plan', '--list', '--list', 'a', '--plan', '--on', 'b', '--plan', '--name'], { ...spec, positionals: 0 }).data;
+    assert.deepStrictEqual({ list: data.list, name: data.name, on: data.on }, { list: ['a', 'b'], name: null, on: false });
+  });
+});
+
+describe('#6089 the spec check of verbatimFlags', () => {
+  const base = { valueFlags: ['a'], verbatimFlags: ['a'], positionals: 0 };
+
+  test('the base spec is accepted', () => {
+    assert.strictEqual(parseNamedArgs([], base).ok, true);
+  });
+
+  for (const [name, spec] of [
+    ['outside valueFlags', { valueFlags: [], verbatimFlags: ['a'], positionals: 0 }],
+    ['with eqFlags', { ...base, eqFlags: ['a'] }],
+    ['with optionalValueFlags', { ...base, optionalValueFlags: ['a'] }],
+    ['with singleFlags', { ...base, singleFlags: ['a'] }],
+    ['with repeatableFlags', { ...base, repeatableFlags: ['a'] }],
+  ]) {
+    test(name, () => {
+      assert.throws(() => parseNamedArgs([], spec), { name: 'TypeError', message: /verbatimFlags/ });
+    });
+  }
+});
+
+describe('#6089 a repeatable flag may keep an empty occurrence', () => {
+  const spec = { valueFlags: ['p'], repeatableFlags: ['p'], emptyValueFlags: ['p'], positionals: 0 };
+
+  test('an empty value is collected, a bare occurrence is not', () => {
+    assert.deepStrictEqual(parseNamedArgs(['--p', 'a', '--p', '', '--p'], spec), { ok: true, data: { p: ['a', ''] } });
+  });
+
+  test('with bareEmptyFlags a bare occurrence contributes an empty string', () => {
+    assert.deepStrictEqual(parseNamedArgs(['--p', '--p', 'b'], { ...spec, bareEmptyFlags: ['p'] }), { ok: true, data: { p: ['', 'b'] } });
+  });
+});
+
+// Matrix row 21: a reference scanner against the three readers of the seam.
+describe('#6089 value extraction, the walk and positionalWords agree, verbatim included', () => {
+  const projection = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+  const argvs = fc.array(fc.constantFrom('--on', '--plan', '--plan=x', '--v', '--v=1', '--zz', '--', 'a', 'b', ''), { maxLength: 9 });
+  // Which of --plan is verbatim and whether --v has an `=` form.
+  const kinds = fc.record({ verbatim: fc.boolean(), eq: fc.boolean() });
+
+  function scan(argv, { verbatim, eq }) {
+    const out = { plan: undefined, v: undefined, on: false, words: [], unknown: [] };
+    for (let i = 0; i < argv.length; i += 1) {
+      const t = argv[i];
+      const next = argv[i + 1];
+      const plain = next !== undefined && !next.startsWith('--') ? next : null;
+      if (t === '--plan') {
+        const value = verbatim ? next ?? null : plain;
+        if (out.plan === undefined) out.plan = value;
+        if (value !== null) i += 1;
+      } else if (t === '--v' || (eq && t === '--v=1')) {
+        const inline = t === '--v=1';
+        const value = inline ? '1' : plain;
+        if (out.v === undefined) out.v = value;
+        if (!inline && value !== null) i += 1;
+      } else if (t === '--on') out.on = true;
+      else if (t.startsWith('--')) out.unknown.push(t);
+      else out.words.push(t);
+    }
+    return out;
+  }
+
+  test('for any argv and either kind of flag', () => {
+    fc.assert(
+      fc.property(argvs, kinds, (argv, kind) => {
+        const flags = { valueFlags: ['plan', 'v'], booleanFlags: ['on'], verbatimFlags: kind.verbatim ? ['plan'] : [], eqFlags: kind.eq ? ['v'] : [] };
+        const spec = { ...flags, interleavedPositionals: true, positionals: 100 };
+        const at = JSON.stringify([kind, argv]);
+        const expected = scan(argv, kind);
+        const { data } = parseNamedArgs(argv, { ...flags, positionals: 'rest' });
+        assert.deepStrictEqual(data, { plan: expected.plan ?? null, v: expected.v ?? null, on: expected.on }, at);
+        assert.deepStrictEqual(projection.positionalWords(argv, spec, 0), expected.words, at);
+        const walked = parseNamedArgs(argv, spec);
+        assert.strictEqual(walked.ok, expected.unknown.length === 0, at);
+        if (!walked.ok) assert.strictEqual(walked.arg, expected.unknown[0], at);
+      }),
+    );
+  });
+});

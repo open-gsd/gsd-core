@@ -81,6 +81,21 @@ interface RouteAuditOpenOptions {
   ctx?: unknown;
 }
 
+/**
+ * A file system error message holds the raw path, so it is escaped before it
+ * can reach the terminal (#7419).
+ */
+function withEscapedPathErrors(run: () => void): void {
+  try {
+    run();
+  } catch (err) {
+    if (err instanceof Error && typeof (err as NodeJS.ErrnoException).path === 'string') {
+      err.message = io.formatDiagnosticToken(err.message);
+    }
+    throw err;
+  }
+}
+
 // ─── routeAuditUat ────────────────────────────────────────────────────────────
 
 function routeAuditUat({ args, cwd, raw, error, ctx, _uat }: RouteAuditUatOptions): void {
@@ -100,7 +115,7 @@ function routeAuditUat({ args, cwd, raw, error, ctx, _uat }: RouteAuditUatOption
     subcommands: ['run'],
     defaultSubcommand: 'run',
     handlers: {
-      run: () => u.cmdAuditUat(ctx, raw),
+      run: () => withEscapedPathErrors(() => u.cmdAuditUat(ctx, raw)),
     },
     unknownMessage: (subcommand: string) =>
       `Unknown audit-uat subcommand: "${subcommand}". audit-uat takes no subcommands.`,
@@ -145,7 +160,7 @@ function routeAuditOpen({ args, cwd, raw, error, _audit, _core, ctx }: RouteAudi
       // #3458 follow-up (design point A4): `audit-open acknowledge --category
       // ... --milestone ...` writes/refreshes an `audit_acknowledged`
       // suppression marker, reading the whole argv through its spec.
-      acknowledge: () => a.cmdAuditAcknowledge(ctx, args, raw),
+      acknowledge: () => withEscapedPathErrors(() => a.cmdAuditAcknowledge(ctx, args, raw)),
     },
     unknownMessage: (subcommand: string) =>
       `Unknown audit-open subcommand: "${subcommand}". Available: run (default, use --json for JSON output), acknowledge.`,

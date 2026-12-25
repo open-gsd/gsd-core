@@ -75,7 +75,7 @@ Output: Milestone archived (roadmap + requirements), PROJECT.md evolved, git tag
 
 1. **Verify readiness:**
 
-   - Check all phases in milestone have completed plans (SUMMARY.md exists)
+   - Check all phases in milestone have completed plans (a SUMMARY.md that is not `status: blocked`)
    - Present milestone scope and stats
    - Wait for confirmation
 
@@ -139,7 +139,7 @@ Output: Milestone archived (roadmap + requirements), PROJECT.md evolved, git tag
 <critical_rules>
 
 - **Load workflow first:** Read complete-milestone.md before executing
-- **Verify completion:** All phases must have SUMMARY.md files
+- **Verify completion:** Every live plan must have a SUMMARY.md, none `status: blocked`
 - **User confirmation:** Wait for approval at verification gates
 - **Archive before deleting:** Always create archive files before updating/deleting originals
 - **One-line summary:** Collapsed milestone in ROADMAP.md should be single line with link
