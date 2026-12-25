@@ -118,7 +118,7 @@ where each infra component is `ok`, `partial`, or `missing` (from the audit_infr
 <step name="write_eval_review">
 **ALWAYS use the Write tool to create files** — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
 
-Write to `{phase_dir}/{padded_phase}-EVAL-REVIEW.md`:
+Write to `{phase_dir}/{padded_phase}-EVAL-REVIEW.md`. If EVAL-REVIEW.md exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 ```markdown
 # EVAL-REVIEW — Phase {N}: {name}
