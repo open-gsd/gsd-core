@@ -1592,6 +1592,34 @@ fs.realpathSync = Object.assign(swapAfter(real), { native: swapAfter(real.native
     });
   }
 
+  test('#7419: a seed that becomes a link after it was listed is refused', (t) => {
+    const project = newProject(t, 'gsd-7419-seedswap-');
+    const seed = '.planning/seeds/SEED-001-a.md';
+    put(project, '.planning/STATE.md', STATE);
+    // Made up front, so a system without links skips here; the command moves it over the seed.
+    if (!link(t, project, '.planning/STATE.md', '.planning/spare-link')) return;
+    put(project, seed, '---\nid: SEED-001\nstatus: dormant\n---\n# seed\n');
+    put(project, 'swap.cjs', `const fs = require('node:fs');
+const { GSD_TEST_SEED: seed, GSD_TEST_SPARE: spare } = process.env;
+const read = fs.readFileSync;
+fs.readFileSync = function (file, ...rest) {
+  const result = read.call(this, file, ...rest);
+  if (String(file).endsWith('SEED-001-a.md') && fs.existsSync(spare)) fs.renameSync(spare, seed);
+  return result;
+};
+`);
+
+    const r = run(project, ['audit-open', 'acknowledge', '--category', 'seeds', '--milestone', 'v9.0', '--seed-id', 'SEED-001'], {
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require ${JSON.stringify(at(project, 'swap.cjs'))}`,
+      GSD_TEST_SEED: at(project, seed),
+      GSD_TEST_SPARE: at(project, '.planning/spare-link'),
+    });
+    assert.ok(fs.lstatSync(at(project, seed)).isSymbolicLink(), 'the preload did not swap the seed');
+    assert.ok(!r.success, r.output);
+    assert.match(r.error, LINKED);
+    assert.equal(fs.readFileSync(at(project, '.planning/STATE.md'), 'utf-8'), STATE);
+  });
+
   test('#7419: a --slug that walks to another planning file is not found', (t) => {
     const project = newProject(t, 'gsd-7419-walk-');
     put(project, '.planning/STATE.md', STATE);
