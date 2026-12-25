@@ -335,7 +335,7 @@ For each of the 6 pillars: run audit method (grep commands from `<audit_pillars>
 Run `<registry_audit>`. Only executes if `components.json` exists AND UI-SPEC.md lists third-party registries. Results feed into UI-REVIEW.md.
 
 ## Step 7: Write UI-REVIEW.md
-Use `<output_format>`. If registry audit produced flags, add `## Registry Safety` before `## Files Audited`. Write to `$PHASE_DIR/$PADDED_PHASE-UI-REVIEW.md`.
+Use `<output_format>`. If registry audit produced flags, add `## Registry Safety` before `## Files Audited`. Write to `$PHASE_DIR/$PADDED_PHASE-UI-REVIEW.md`. If UI-REVIEW.md exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 ## Step 8: Return Structured Result
 
