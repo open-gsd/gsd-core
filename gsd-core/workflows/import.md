@@ -225,7 +225,7 @@ CHECKER_MODEL=$(gsd_run query resolve-model gsd-plan-checker --raw)
 Agent({
   subagent_type: "gsd-plan-checker",
   model: "{CHECKER_MODEL}",
-  prompt: "Validate: ${phase_dir}/{plan}-PLAN.md — check frontmatter completeness, task structure, and GSD conventions. Phase: {PHASE}. Workstream option: {GSD_WS} (assign `GSD_WS=\"\"` for root). Fresh <threat_id_issues>{THREAT_ID_ISSUES}</threat_id_issues>. Report any issues."
+  prompt: "Validate: ${phase_dir}/{plan}-PLAN.md — check frontmatter completeness, task structure, and GSD conventions. Phase: {PHASE}. Workstream option: `GSD_WS=\"{GSD_WS}\"`. Fresh <threat_id_issues>{THREAT_ID_ISSUES}</threat_id_issues>. Report any issues."
 })
 ```
 
@@ -263,7 +263,7 @@ if [[ -z "${PHASE:-}" ]]; then
   echo "BLOCKED: threat-ID scan needs a phase" >&2
   exit 1
 fi
-THREAT_SCAN=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || { echo "BLOCKED: threat-ID scan failed" >&2; exit 1; }
+THREAT_SCAN=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --skip-prior-verify-commands) || { echo "BLOCKED: threat-ID scan failed" >&2; exit 1; }
 if [[ "$THREAT_SCAN" == @file:* ]]; then THREAT_SCAN=$(cat "${THREAT_SCAN#@file:}") || { echo "BLOCKED: cannot read threat-ID scan payload" >&2; exit 1; }; fi
 THREAT_ID_ISSUES=$(THREAT_SCAN="$THREAT_SCAN" node -e 'const j=JSON.parse(process.env.THREAT_SCAN);if(j.phase_found===false)throw new Error("threat-ID scan phase not found");if(j.phase_found!==true||!Array.isArray(j.threat_id_duplicates)||j.threat_id_duplicate_count!==j.threat_id_duplicates.length)throw new Error("invalid threat-ID scan");const issues=j.threat_id_duplicates.map(d=>{if(typeof d.id!=="string"||!Array.isArray(d.plans)||d.plans.length<2)throw new Error("invalid duplicate claim");return {plan:d.plans.join(", "),dimension:"threat_id_uniqueness",severity:"blocker",required_property:"A numbered threat ID is claimed by at most one live plan in the phase.",description:d.id+" claimed by "+d.plans.join(", "),fix_hint:"Assign the colliding row a new phase threat ID and update its references."}});process.stdout.write(JSON.stringify(issues))') || { echo "BLOCKED: cannot validate threat-ID scan" >&2; exit 1; }
 if [[ "${THREAT_ID_ISSUES:-}" != "[]" ]]; then

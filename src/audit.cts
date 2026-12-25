@@ -42,7 +42,9 @@ import { platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 const { output, error: ioError } = io;
-import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
+import { parseNamedArgsOrExit, phaseFlagArg } from './command-arg-projection.cjs';
+import type { ScalarNamedArgs } from './command-arg-projection.cjs';
+import { specFor } from './cli-surface.cjs';
 // #5118: the verification-status owner's report reader and closed enum.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
@@ -1701,27 +1703,21 @@ function spliceAcknowledgement(content: string, fm: Parameters<typeof spliceFron
 
 function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdAuditAcknowledge');
-  // args already has the family + subcommand tokens stripped by the caller
-  // (audit-command-router.cts:147 passes `hubArgs.slice(2)`), so validation
-  // begins at index 0 — there is no positional this handler owns itself.
+  // args is the whole argv; the spec refuses a missing --category or --milestone.
+  const spec = specFor('audit-open.acknowledge');
   const {
     category, milestone, at: atFlag,
-    phase, file, 'archived-milestone': archivedMilestone,
+    file, 'archived-milestone': archivedMilestone,
     slug, 'seed-id': seedId, dir: quickDir, filename, text,
-  } = parseNamedArgsOrExit(args, {
-    valueFlags: [
-      'category', 'milestone', 'at',
-      'phase', 'file', 'archived-milestone',
-      'slug', 'seed-id', 'dir', 'filename', 'text',
-    ],
-    positionals: 0,
-  }, ioError);
+  } = parseNamedArgsOrExit(args, spec, ioError) as ScalarNamedArgs;
+  // Two different --phase values are refused before the marker is written.
+  const named = phaseFlagArg(args, spec, 'phase');
+  if (!named.ok) ioError(named.reason, named.exitReason);
+  const phase = named.ok ? named.phase : null;
 
-  if (!category) ioError('--category is required');
-  if (!milestone) ioError('--milestone is required');
-  // All declared flags above are value flags, so each resolves to `string |
-  // null` at runtime; the cast narrows away the `boolean` arm of
-  // ParsedNamedArgs's value type that this call site never produces.
+  // Every flag read here is a value flag, so each resolves to `string |
+  // null` at runtime; the casts narrow away the `boolean` arm of the value
+  // type that this call site never produces.
   // #4905: without --at, the operator-facing local calendar day (#2136)
   // through the clock seam, which honors the GSD_NOW_MS pin (#474).
   const at = (atFlag as string | null) || realClock.localToday();

@@ -103,8 +103,7 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 <config-check>
 
 ```bash
-CONFIG_PATH=$(gsd_run query config-path --raw ${GSD_WS:+--ws=${GSD_WS##* }})
-cat "${CONFIG_PATH}" 2>/dev/null || true
+gsd_run query config-get --all ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || true
 ```
 
 </config-check>

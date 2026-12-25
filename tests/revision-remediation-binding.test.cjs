@@ -895,7 +895,9 @@ describe('#3771 preserves everything that legitimately binds', () => {
     const importValidate = importWorkflow.split('<step name="plan_validate">')[1].split('</step>')[0];
     const importFinalize = importWorkflow.split('<step name="plan_finalize">')[1].split('</step>')[0];
 
-    assert.match(bounceDetail, /plan checker is enabled and verification was not skipped[\s\S]*threat-id-check\.md[\s\S]*THREAT_ID_ISSUES` is non-empty[^\n]*restore[^\n]*STOP without committing[\s\S]*gsd_run query commit/); // allow-test-rule: source-text-is-the-product (#5995)
+    assert.match(bounceDetail, /plan checker is enabled and verification was not skipped[\s\S]*threat-id-check\.md[\s\S]*THREAT_ID_ISSUES` is non-empty[^\n]*restore[^\n]*STOP without committing[^\n]*threat-id-check\.md` § After a bounce: commit/); // allow-test-rule: source-text-is-the-product (#5995)
+    const bounceCommit = read('gsd-core', 'workflows', 'plan-phase', 'steps', 'threat-id-check.md').split('## After a bounce: commit')[1];
+    assert.match(bounceCommit, /if \[\[ "\$\{THREAT_ID_ISSUES:-\}" != '\[\]' \]\]; then[\s\S]*exit 1[\s\S]*gsd_run query commit[^\n]*bounce plans/); // allow-test-rule: source-text-is-the-product (#5995)
     assert.match(step13d, /threat-id-check\.md[^\n]*THREAT_ID_ISSUES` is non-empty, do not run the commit block below[\s\S]*gsd_run query commit/); // allow-test-rule: source-text-is-the-product (#5995)
     assert.match(perEntry, /threat-id-check\.md[^\n]*`PHASE` and the normalized `GSD_WS`[\s\S]*stop\s+before committing[\s\S]*gsd_run query commit/); // allow-test-rule: source-text-is-the-product (#5995)
     assert.match(plannerCommit, /Skip the scan in `quick`, `quick-full`, `quick-batch`, and `quick-batch-item`[^\n]*threat-id-check\.md § Planner commit/); // allow-test-rule: source-text-is-the-product (#5995)

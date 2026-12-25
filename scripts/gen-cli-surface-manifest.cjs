@@ -143,6 +143,8 @@ function buildVerbEntry(verb, spec, aliases) {
     workstreamScoped: !!spec.workstreamScoped,
   };
   if (spec.freePositionals) entry.freePositionals = true;
+  if (spec.interleavedPositionals) entry.interleavedPositionals = true;
+  if ((spec.everyValueFlags ?? []).length > 0) entry.everyValue = sorted(spec.everyValueFlags);
   if (spec.rejectedGlobalFlags) entry.rejectedGlobalFlags = [...spec.rejectedGlobalFlags].sort();
   if (spec.rejectShortFlags) entry.rejectShortFlags = true;
   if ((spec.eqFlags ?? []).length > 0) entry.eq = sorted(spec.eqFlags);
@@ -150,6 +152,7 @@ function buildVerbEntry(verb, spec, aliases) {
   if ((spec.emptyValueFlags ?? []).length > 0) entry.emptyValue = sorted(spec.emptyValueFlags);
   if ((spec.emptyEqFlags ?? []).length > 0) entry.emptyEq = sorted(spec.emptyEqFlags);
   if ((spec.singleFlags ?? []).length > 0) entry.single = sorted(spec.singleFlags);
+  if ((spec.ignoredFlags ?? []).length > 0) entry.ignored = sorted(spec.ignoredFlags);
   if (spec.passthroughAfter) entry.passthroughAfter = spec.passthroughAfter;
   if (spec.thirdParty) entry.thirdParty = true;
   return entry;

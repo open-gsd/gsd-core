@@ -78,9 +78,19 @@ function printablePath(p: string): string {
   );
 }
 
+/**
+ * What to print for an error from reading and parsing JSON (#7417). V8's SyntaxError message quotes the
+ * source text, which in a config.json can be an API key, so a syntax error gets fixed text naming
+ * `subject`. Every other error (FIFO, too large, permission) keeps its own message.
+ */
+function jsonErrorMessage(err: unknown, subject: 'file' | 'argument'): string {
+  return err instanceof SyntaxError ? `the ${subject} is not valid JSON` : (err as Error).message;
+}
+
 export = {
   CONFIG_MAX_BYTES,
   readConfigFileBounded,
   unboundedConfigFileReason,
   printablePath,
+  jsonErrorMessage,
 };

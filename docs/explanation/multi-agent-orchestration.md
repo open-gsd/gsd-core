@@ -51,7 +51,7 @@ Orchestrator (workflow .md file)
     ├── Collect result
     │
     └── Update state
-        gsd-tools.cjs state update / state patch / state advance-plan
+        gsd-tools.cjs state update/patch/advance-plan
 ```
 
 The orchestrator is deliberately thin. It does not reason about the domain,

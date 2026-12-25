@@ -251,10 +251,10 @@ API key fields accept a string value (the key itself). They can also be set to t
 | `ref_search` | string \| boolean \| null | `null` | Ref search API key used in the docs-discovery waterfall. Masked in display |
 | `perplexity` | string \| boolean \| null | `null` | Perplexity API key used in the web-discovery waterfall. Masked in display |
 | `jina` | string \| boolean \| null | `null` | Jina API key (docs / scrape fallback). Masked in display |
-| `serply_search` | string \| boolean \| null | `null` | Serply API key used in the web-discovery waterfall |
-| `keenable_search` | string \| boolean \| null | `null` | Keenable API key used in the web-discovery waterfall |
+| `serply_search` | string \| boolean \| null | `null` | Serply API key used in the web-discovery waterfall. Masked in display |
+| `keenable_search` | string \| boolean \| null | `null` | Keenable API key used in the web-discovery waterfall. Masked in display |
 
-**Masking convention (`gsd-core/bin/lib/secrets.cjs`):** keys 8+ characters render as `****<last-4>`; shorter keys render as `****`; `null`/empty renders as `(unset)`. Plaintext is written as-is to `.planning/config.json` — that file is the security boundary — but the CLI, confirmation tables, logs, and `AskUserQuestion` descriptions never display the plaintext. This applies to the `config-set` command output itself: `config-set brave_search <key>` returns a JSON payload with the value masked.
+**Masking convention (`gsd-core/bin/lib/secrets.cjs`):** keys 8+ characters render as `****<last-4>`; shorter keys render as `****`; `null`/empty renders as `(unset)`. Plaintext is written as-is to `.planning/config.json` — that file is the security boundary — but the CLI, confirmation tables, logs, and `AskUserQuestion` descriptions never display the plaintext. This applies to the output of `config-get`, `config-set` and `state load`: `config-set brave_search <key>` returns a JSON payload with the value masked. `true`/`false` are switches, not keys, and stay readable. A key path that starts at a key field (`config-get jina.0`, `config-get brave_search.value`) is masked the same way; the same name further down a path (`agent_skills.jina`) is a normal key.
 
 ### Code-review CLI routing
 
@@ -727,6 +727,8 @@ Default-off capability for the unattended pause, `/clear` and resume cycle of a 
 The four `*_command` keys run a shell command on a session event, so they are honored only from `~/.gsd/defaults.json` and from the environment variables `GSD_AUTOPAUSE_GUARD_COMMAND`, `GSD_AUTOPAUSE_CLEAR_COMMAND`, `GSD_AUTOPAUSE_CLAIM_COMMAND` and `GSD_AUTOPAUSE_CONTEXT_COMMAND` (the environment wins). A value in a project's `.planning/config.json` is ignored, so a cloned repository cannot run a command on your session. A command is at most 4096 characters and contains no NUL byte; a blank value means unset.
 
 ### What the Stop hook does
+
+The hooks, and the context monitor for its autopause wording, read these keys from the session's current directory when it is an autopause-enabled project, else from the directory the session started in when that one is (see the [autopause contract](reference/autopause-contract.md#state-directory)).
 
 With `autopause.enabled` off the Stop hook prints nothing and writes nothing. With it on, a Stop does one of two things, never in a sub-agent and never on a hook-triggered continuation (`stop_hook_active`):
 
@@ -1238,7 +1240,7 @@ plans and shipped code (issue #2492).
 
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
-| `workflow.context_coverage_gate` | boolean | `true` | Toggle for both decision-coverage gates. When `false`, both the plan-phase translation gate and the verify-phase validation gate skip silently. Only the nested key under `workflow` is read, exactly as `config-get workflow.context_coverage_gate` answers; a top-level `context_coverage_gate` is ignored (the config loader warns about it) and the gates stay enabled. The gates read the active workstream's `config.json` when `GSD_WORKSTREAM` is set. |
+| `workflow.context_coverage_gate` | boolean | `true` | Toggle for both decision-coverage gates. When `false`, both the plan-phase translation gate and the verify-phase validation gate skip silently, and so does the [write-time format check](explanation/decision-coverage-gates.md#the-write-time-format-check) that discuss-phase runs. Only the nested key under `workflow` is read, exactly as `config-get workflow.context_coverage_gate` answers; a top-level `context_coverage_gate` is ignored (the config loader warns about it) and the gates stay enabled. The gates read the active workstream's `config.json` when `GSD_WORKSTREAM` is set. |
 
 Both gates, the deliberate blocking asymmetry, the decision-writing contract and the opt-out tags are discussed in [Decision coverage gates explained](explanation/decision-coverage-gates.md). The plan gate also runs standalone:
 

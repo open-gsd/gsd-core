@@ -22,7 +22,7 @@ if [[ -z "${PHASE:-}" ]]; then
   echo "BLOCKED: threat-ID scan needs a phase" >&2
   exit 1
 fi
-THREAT_SCAN=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || { echo "BLOCKED: threat-ID scan failed" >&2; exit 1; }
+THREAT_SCAN=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --skip-prior-verify-commands) || { echo "BLOCKED: threat-ID scan failed" >&2; exit 1; }
 if [[ "$THREAT_SCAN" == @file:* ]]; then THREAT_SCAN=$(cat "${THREAT_SCAN#@file:}") || { echo "BLOCKED: cannot read threat-ID scan payload" >&2; exit 1; }; fi
 THREAT_ID_ISSUES=$(THREAT_SCAN="$THREAT_SCAN" node -e 'const j=JSON.parse(process.env.THREAT_SCAN);if(j.phase_found===false)throw new Error("threat-ID scan phase not found");if(j.phase_found!==true||!Array.isArray(j.threat_id_duplicates)||j.threat_id_duplicate_count!==j.threat_id_duplicates.length)throw new Error("invalid threat-ID scan");const issues=j.threat_id_duplicates.map(d=>{if(typeof d.id!=="string"||!Array.isArray(d.plans)||d.plans.length<2)throw new Error("invalid duplicate claim");return {plan:d.plans.join(", "),dimension:"threat_id_uniqueness",severity:"blocker",required_property:"A numbered threat ID is claimed by at most one live plan in the phase.",description:d.id+" claimed by "+d.plans.join(", "),fix_hint:"Assign the colliding row a new phase threat ID and update its references."}});process.stdout.write(JSON.stringify(issues))') || { echo "BLOCKED: cannot validate threat-ID scan" >&2; exit 1; }
 ```
@@ -34,13 +34,17 @@ Bind `PHASE` and `GSD_WS` from the dispatch context. Scan before the agent commi
 When the scan succeeds with an empty issue list, append the fence below to the bootstrap and scan fences and run them together as one Bash invocation. Do not run this commit fence on its own or with unresolved issues.
 
 ```bash
+if [[ -z "${GSD_WS+x}" ]]; then
+  echo "BLOCKED: threat-ID scan needs explicit workstream scope" >&2
+  exit 1
+fi
 if [[ "${THREAT_ID_ISSUES:-}" != '[]' ]]; then
   echo "BLOCKED: phase commit requires a clear threat-ID scan" >&2
   exit 1
 fi
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "docs($PHASE): create phase plan" --files \
+gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs($PHASE): create phase plan" --files \
   "${PLANNING_ROOT}"/phases/"$PHASE"-*/"$PHASE"-*-PLAN.md "${PLANNING_ROOT}/ROADMAP.md"
 ```
 
@@ -75,3 +79,20 @@ On the collision-only path, `prev_issue_count` resets to `Infinity` and only the
     Options: "Proceed anyway" | "Abandon"
     If "Proceed anyway": accept current plans and continue to step 13.
     If "Abandon": stop workflow.
+
+## After a bounce: commit
+
+Plan bounce runs this after § After planning, in the same shell as the CLI bootstrap above. Bind `GSD_WS` as § After planning does, `PHASE_DIR` as the phase directory in use (init's `phase_dir`, or `expected_phase_dir` when step 2 created it), and `padded_phase` from init. Append this fence to the bootstrap and scan fences and run them together as one Bash invocation, only when the scan is clear and at least one bounced plan survives.
+
+```bash
+if [[ -z "${GSD_WS+x}" ]]; then
+  echo "BLOCKED: threat-ID scan needs explicit workstream scope" >&2
+  exit 1
+fi
+if [[ "${THREAT_ID_ISSUES:-}" != '[]' ]]; then
+  echo "BLOCKED: phase commit requires a clear threat-ID scan" >&2
+  exit 1
+fi
+: "${PHASE_DIR:?}"
+gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "refactor(${padded_phase}): bounce plans through external refinement" --files "${PHASE_DIR}"/*-PLAN.md
+```

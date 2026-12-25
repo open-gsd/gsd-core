@@ -84,7 +84,10 @@ point; `load_prompt`'s whole-file read is unchanged.
 
 The `decision-coverage-plan` and `decision-coverage-verify` gates also consume the seam (#5317): a
 decision cited only in a tracker-held task body counts, and a resolver failure blocks (plan) or
-reports unreadable (verify) rather than reading the stub as uncovered.
+reports unreadable (verify) rather than reading the stub as uncovered. So do the verify-command
+checks (#7291): `check verify-command-paths`, `check verify-failure-directions` and `init plan-phase`
+read a tracker task's `verify`, and a resolver failure or a missing resolver leaves the read
+incomplete rather than clean.
 
 ### 2. Hard-halt enforcement: Lens B — a code-side resolution seam
 

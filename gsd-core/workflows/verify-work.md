@@ -479,7 +479,7 @@ Append to UAT.md `## Deferred Follow-Ups` (create the section if absent):
   deferred_at: {today}
 ```
 
-Do NOT append to `## Gaps` — deferred follow-ups are not blocking gaps. Continue to the next test.
+Do NOT append to `## Gaps`. Continue to the next test.
 
 **If response is anything else:**
 - Treat as issue description
@@ -557,7 +557,7 @@ gsd_run query uat.complete-session "$uat_path" --message "test({phase_num}): com
 
 `changed: false` → announce that the session was already complete and nothing was written or committed. `changed: true` → the UAT file (frontmatter `status`, `updated`, `## Current Test`) was written and committed in one step.
 
-**If the UAT file has a non-empty `## Deferred Follow-Ups` section,** those items are currently visible only inside this phase's `*-UAT.md` — offer to promote them to the roadmap backlog so they stay visible at the project level (#4546; reuses `next.md`'s `prior_phase_completeness` entry mechanism):
+**If the UAT file has a non-empty `## Deferred Follow-Ups` section,** those items are currently visible only inside this phase's `*-UAT.md` — offer to promote them to the roadmap backlog (#4546; reuses `next.md`'s `prior_phase_completeness` entry mechanism):
 
 ```
 Deferred follow-ups recorded: {N}
@@ -570,7 +570,7 @@ They currently live only in {phase_num}-UAT.md. Promote them to the ROADMAP.md b
 Choice [K]:
 ```
 
-(TEXT_MODE: present this as a plain-text numbered list per the text-mode convention and wait for the typed choice.)
+(TEXT_MODE: present this as a plain-text numbered list per the text-mode convention and wait for the choice.)
 
 **If the user chooses [P]:**
 1. Compute the next backlog number: `{backlog_number}` = the smallest positive integer not already used by an existing `### Phase 999.{n}` heading in the scoped ROADMAP.md (`${PLANNING_ROOT}/ROADMAP.md`) — scan the headings; numbering may be non-contiguous. If that ROADMAP.md does not exist, create it containing only a `## Backlog` section and use `1`.
@@ -614,8 +614,7 @@ Present summary:
 **If issues > 0:** (reads `unresolved_issues` from "Count results" above, #4983 — not the raw
 `issues` count) Proceed to `diagnose_issues`
 
-**If issues == 0:** (again `unresolved_issues == 0` — including when the raw `issues` count is
-nonzero but every one is a verified gap resolution, #4983)
+**If issues == 0:** (again `unresolved_issues == 0`, not the raw `issues` count, #4983)
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
@@ -733,8 +732,7 @@ NEXT_COMMAND=$(printf '%s' "$VERIFICATION_STATUS" | jq -r '.next_command')
 Otherwise, check the shared UAT-plus-verification completion predicate before transition:
 
 ```bash
-# #5170: exit 0 and exit 1 are VERDICTS (1 = not passed) — read the JSON either way. Any other status,
-# or exit 1 with nothing on stdout (an error()), means the command could not run: abort.
+# #5170: exit codes as in the --uat-only precheck above.
 PHASE_COMPLETE=$(gsd_run phase uat-passed "{phase}" --require-verification) && PHASE_COMPLETE_EXIT=0 || PHASE_COMPLETE_EXIT=$?
 if [ "$PHASE_COMPLETE_EXIT" -gt 1 ] || { [ "$PHASE_COMPLETE_EXIT" -eq 1 ] && [ -z "$PHASE_COMPLETE" ]; }; then echo "phase uat-passed could not run (exit $PHASE_COMPLETE_EXIT) — see the error above." >&2; exit 1; fi
 PHASE_COMPLETE_PASSED=$(printf '%s' "$PHASE_COMPLETE" | jq -r '.passed' 2>/dev/null || echo "false")
