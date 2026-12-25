@@ -1439,6 +1439,7 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
   };
   const ack = (project, category, ...flags) => run(project, ['audit-open', 'acknowledge', '--category', category, '--milestone', 'v9.0', ...flags]);
   const quickAck = (project) => ack(project, 'quick_tasks', '--dir', TASK);
+  const REMEDY = /it is a link.*stays open; resolve it in the file itself, or replace the link by the file/;
   const newTask = (t, prefix) => {
     const project = newProject(t, prefix);
     put(project, '.planning/STATE.md', STATE);
@@ -1451,7 +1452,7 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
     ['to nothing', '.planning/nowhere.md', false],
     ['outside the planning folder', 'elsewhere/o.md', true],
   ]) {
-    test(`#7419: a quick task whose summary is a link ${label} is left out, named, and nothing is written`, (t) => {
+    test(`#7419: a quick task whose summary is a link ${label} stays listed, and acknowledge refuses it`, (t) => {
       const project = newTask(t, 'gsd-7419-quicklink-');
       if (seeded) put(project, target, 'precious\n');
       if (!link(t, project, target, SUMMARY)) return;
@@ -1459,31 +1460,35 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
 
       const listed = captured(project, ['audit-open', '--json']);
       assert.equal(listed.exitCode, 0, listed.stderr);
-      assert.deepEqual(JSON.parse(listed.stdout).items.quick_tasks, []);
+      assert.deepEqual(JSON.parse(listed.stdout).items.quick_tasks.map((item) => item.status), ['missing']);
       const warnings = warningsOf(listed.stderr);
       assert.equal(warnings.length, 1, listed.stderr);
       assert.ok(warnings[0].includes(`${TASK}-SUMMARY.md`), listed.stderr);
 
       const r = quickAck(project);
       assert.ok(!r.success, r.output);
-      assert.match(r.error, /it is a link/);
+      assert.match(r.error, REMEDY);
       assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
     });
   }
 
-  test('#7419: a quick task with a folder where its summary goes is left out, named, and nothing is written', (t) => {
+  test('#7419: a quick task with a folder where its summary goes stays listed, and acknowledge refuses it', (t) => {
     const project = newTask(t, 'gsd-7419-quickdir-');
     fs.mkdirSync(at(project, SUMMARY));
     const before = snapshot(project.tmpDir);
 
-    const listed = captured(project, ['audit-open', '--json']);
-    assert.equal(listed.exitCode, 0, listed.stderr);
-    assert.deepEqual(JSON.parse(listed.stdout).items.quick_tasks, []);
-    assert.equal(warningsOf(listed.stderr).length, 1, listed.stderr);
+    assert.deepEqual(openAudit(project).items.quick_tasks.map((item) => item.status), ['missing']);
     const r = quickAck(project);
     assert.ok(!r.success, r.output);
-    assert.match(r.error, /refusing to acknowledge/);
+    assert.match(r.error, /refusing to acknowledge .*stays open; write the summary as a file at that name/);
     assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+  });
+
+  test('#7419: a --dir with a trailing slash names its task', (t) => {
+    const project = newTask(t, 'gsd-7419-slash-');
+    const r = ack(project, 'quick_tasks', '--dir', `${TASK}/`);
+    assert.ok(r.success, r.error);
+    assert.match(fs.readFileSync(at(project, SUMMARY), 'utf-8'), /audit_acknowledged/);
   });
 
   test('#7419: a linked quick task folder is not written', (t) => {
@@ -1505,7 +1510,8 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
     ['todos', '.planning/todos/pending/x.md', ['--filename', 'x.md']],
     ['seeds', '.planning/seeds/SEED-001-x.md', ['--seed-id', 'SEED-001-x']],
   ]) {
-    test(`#7419: acknowledge --category ${category} does not write through a link`, (t) => {
+    const control = category === 'seeds' ? ' control:' : ':';
+    test(`#7419${control} acknowledge --category ${category} does not write through a link`, (t) => {
       const project = newProject(t, 'gsd-7419-flatwrite-');
       put(project, '.planning/STATE.md', STATE);
       if (!link(t, project, '.planning/STATE.md', rel)) return;
@@ -1529,37 +1535,93 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
     assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
   });
 
-  for (const [label, phasesRel, flags] of [
-    ['an active', '.planning/phases/01-a', []],
-    ['an archived', '.planning/milestones/v1.0-phases/01-a', ['--archived-milestone', 'v1.0']],
+  const ACTIVE = '.planning/phases/01-a';
+  const ARCHIVED = '.planning/milestones/v1.0-phases/01-a';
+  const AT_V1 = ['--archived-milestone', 'v1.0'];
+  // An active report may link to any file inside `.planning`, an archived one only inside
+  // its phase folder. audit-uat keeps an active VERIFICATION to its phase folder (#5118).
+  for (const [label, phasesRel, flags, target, open, uat] of [
+    ['an active report that is a link to STATE.md', ACTIVE, [], '.planning/STATE.md', 1, ['deferred']],
+    ['an active report that is a link to a file of its own phase', ACTIVE, [], `${ACTIVE}/notes.md`, 1, ['deferred', 'verification']],
+    ['an archived report that is a link to a file of its own phase', ARCHIVED, AT_V1, `${ARCHIVED}/notes.md`, 1, ['deferred', 'verification']],
+    ['an archived report that is a link to STATE.md', ARCHIVED, AT_V1, '.planning/STATE.md', 0, []],
   ]) {
-    for (const [where, target] of [['STATE.md', '.planning/STATE.md'], ['a file of its own phase', `${phasesRel}/notes.md`]]) {
-      test(`#7419: ${label} report that is a link to ${where} is left out, named, and not written`, (t) => {
-        const project = newProject(t, 'gsd-7419-reportlink-');
-        put(project, target, '---\nstatus: gaps_found\n---\n## Deferred Items\n\n- precious state\n');
-        if (!link(t, project, target, `${phasesRel}/deferred-items.md`)) return;
-        if (!link(t, project, target, `${phasesRel}/01-VERIFICATION.md`)) return;
-        const before = snapshot(project.tmpDir);
+    test(`#7419: ${label} is ${open ? 'listed' : 'left out and named'}, and not written`, (t) => {
+      const project = newProject(t, 'gsd-7419-reportlink-');
+      put(project, target, '---\nstatus: gaps_found\n---\n## Deferred Items\n\n- precious state\n');
+      if (!link(t, project, target, `${phasesRel}/deferred-items.md`)) return;
+      if (!link(t, project, target, `${phasesRel}/01-VERIFICATION.md`)) return;
+      const before = snapshot(project.tmpDir);
 
-        const listed = captured(project, ['audit-open', '--json']);
-        assert.equal(listed.exitCode, 0, listed.stderr);
-        const { items } = JSON.parse(listed.stdout);
-        assert.deepEqual([items.deferred_items, items.verification_gaps], [[], []]);
-        assert.equal(warningsOf(listed.stderr).length, 2, listed.stderr);
-        assert.deepEqual(runJson(project, ['query', 'audit-uat']).results, []);
+      const listed = captured(project, ['audit-open', '--json']);
+      assert.equal(listed.exitCode, 0, listed.stderr);
+      const { items } = JSON.parse(listed.stdout);
+      assert.deepEqual([items.deferred_items.length, items.verification_gaps.length], [open, open]);
+      assert.equal(warningsOf(listed.stderr).length, open ? 0 : 2, listed.stderr);
+      assert.deepEqual(runJson(project, ['query', 'audit-uat']).results.map((r) => r.type).sort(), uat);
 
-        for (const [category, file, extra] of [
-          ['deferred_items', 'deferred-items.md', ['--text', 'precious state']],
-          ['verification_gaps', '01-VERIFICATION.md', []],
-        ]) {
-          const r = ack(project, category, '--phase', '01', '--file', file, ...flags, ...extra);
-          assert.ok(!r.success, `${category}: ${r.output}`);
-          assert.match(r.error, /refusing to acknowledge/, category);
-        }
-        assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
-      });
-    }
+      for (const [category, file, extra] of [
+        ['deferred_items', 'deferred-items.md', ['--text', 'precious state']],
+        ['verification_gaps', '01-VERIFICATION.md', []],
+      ]) {
+        const r = ack(project, category, '--phase', '01', '--file', file, ...flags, ...extra);
+        assert.ok(!r.success, `${category}: ${r.output}`);
+        assert.match(r.error, open ? REMEDY : /it links outside/, category);
+      }
+      assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+    });
   }
+
+  const ESC = 'a\u001bb';
+  for (const [category, rel, flag] of [
+    ['debug_sessions', `.planning/debug/${ESC}.md`, '--slug'],
+    ['threads', `.planning/threads/${ESC}.md`, '--slug'],
+    ['todos', `.planning/todos/pending/${ESC}.md`, '--filename'],
+    ['quick_tasks', `.planning/quick/260101-${ESC}/PLAN.md`, '--dir'],
+    ['uat_gaps', `.planning/phases/01-a/01-${ESC}-UAT.md`, '--file'],
+  ]) {
+    test(`#7419: acknowledge --category ${category} takes the printed form of a name with a control character`, (t) => {
+      if (process.platform === 'win32') {
+        t.skip('Windows file names hold no control characters');
+        return;
+      }
+      const project = newProject(t, 'gsd-7419-printed-');
+      put(project, rel, '---\nstatus: testing\n---\n\n### 1. A\nexpected: x\nresult: pending\n');
+      const [item] = openAudit(project).items[category];
+      const value = { '--slug': item.slug, '--filename': item.filename, '--dir': `${item.date}-${item.slug}`, '--file': item.file }[flag];
+      assert.ok(!value.includes('\u001b'), JSON.stringify(value));
+
+      const r = ack(project, category, ...(flag === '--file' ? ['--phase', item.phase] : []), flag, value);
+      assert.ok(r.success, r.error);
+      assert.deepEqual(openAudit(project).items[category], []);
+    });
+  }
+
+  test('#7419: a printed value that names two files is refused', (t) => {
+    if (process.platform === 'win32') {
+      t.skip('Windows file names hold no control characters');
+      return;
+    }
+    const project = newProject(t, 'gsd-7419-twoprinted-');
+    put(project, `.planning/threads/${ESC}.md`, '---\nstatus: open\n---\n');
+    put(project, '.planning/threads/a\\x1bb.md', '---\nstatus: open\n---\n');
+    const before = snapshot(project.tmpDir);
+
+    const r = ack(project, 'threads', '--slug', 'a\\x1bb');
+    assert.ok(!r.success, r.output);
+    assert.match(r.error, /more than one/);
+    assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+  });
+
+  test('#7419: a quick task folder with a long name is listed and leaves the category checked', (t) => {
+    if (process.platform === 'win32') {
+      t.skip('Windows limits the whole path');
+      return;
+    }
+    const project = newProject(t, 'gsd-7419-longname-');
+    put(project, `.planning/quick/${'m'.repeat(250)}/PLAN.md`, '# plan\n');
+    assert.deepEqual(openAudit(project).items.quick_tasks.map((item) => [item.status, item.scan_error]), [['missing', undefined]]);
+  });
 
   /** True after the chmod when `folder` can be listed and searched all the same (root, Windows). */
   const stillListed = (folder, mode) => {
@@ -1615,7 +1677,9 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
       put(project, SUMMARY, content);
       put(project, '.planning/quick/260102-def-y/SUMMARY.md', '---\nstatus: partial\n---\n');
       withMode(t, project, `.planning/quick/${TASK}`, mode, () => {
-        const items = openAudit(project).items.quick_tasks;
+        const listed = captured(project, ['audit-open', '--json']);
+        const items = JSON.parse(listed.stdout).items.quick_tasks;
+        assert.ok(warningsOf(listed.stderr).some((line) => line.includes(TASK)), listed.stderr);
         assert.ok(items.some((item) => item.scan_error), JSON.stringify(items));
         assert.deepEqual(items.filter((item) => !item.scan_error).map((item) => item.status), ['partial']);
         const r = quickAck(project);
