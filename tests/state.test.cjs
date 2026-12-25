@@ -29293,6 +29293,10 @@ describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', ()
     ['  total_plans: 3', '  total_plans: 0'], ['  percent: 17', `  percent: ${percent}`], [PROGRESS, `Progress: [${bar}] ${percent}%`],
   ];
   const scopeGone = [['  percent: 17', null], [PROGRESS, 'Progress: 50%']];
+  // With no heading to read the name from, the write keeps it and re-emits it after `progress`.
+  const nameLast = [
+    [`milestone_name: ${NAME7459}`, null], ['  completed_plans: 1', `  completed_plans: 1\nmilestone_name: ${NAME7459}`],
+  ];
 
   const cases = [
     ['7b', 'outer spaces', ['update', 'Stopped at', '  x  '],
@@ -29326,7 +29330,9 @@ describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', ()
         ['Current Plan: 1', 'Current Plan: 2'], ['Current Phase: 1', 'Current Phase: 2'],
         ['Current Phase Name: One', 'Current Phase Name: Two']],
       patched('Current Plan', 'Current Phase', 'Current Phase Name'), { state: legacy() }],
-    ['16', 'a custom frontmatter key', ['patch', '--risk_level', 'high'], [['risk_level: low', 'risk_level: high']],
+    // The write re-emits a kept key that has no body source after `progress`.
+    ['16', 'a custom frontmatter key', ['patch', '--risk_level', 'high'],
+      [['risk_level: low', null], ['  percent: 17', '  percent: 17\nrisk_level: high']],
       patched('risk_level'), { state: custom() }],
     ['16', 'a frontmatter key without a body line', ['update', 'status', 'paused'], [['status: executing', 'status: paused']],
       { updated: true, wrote: 'frontmatter', preserved: [] }, { state: noStatus() }],
@@ -29345,9 +29351,9 @@ describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', ()
       [['Total Plans in Phase: 7', 'Total Plans in Phase: 8']], { updated: true, preserved: ['Status'] }, { state: totals() }],
     ['13', '`Total Phases`', ['patch', '--Total Phases', '8'], [['Total Phases: 9', 'Total Phases: 8']],
       patched('Total Phases'), { state: totals() }],
-    ['12b', '`Progress` on an incomplete scope, update', ['update', 'Progress', '50%'], scopeGone,
+    ['12b', '`Progress` on an incomplete scope, update', ['update', 'Progress', '50%'], [...scopeGone, ...nameLast],
       { updated: true, preserved: ['Status'] }, { roadmap: UNSCOPED7459 }],
-    ['12b', '`Progress` on an incomplete scope, patch', ['patch', '--Progress', '50%'], scopeGone,
+    ['12b', '`Progress` on an incomplete scope, patch', ['patch', '--Progress', '50%'], [...scopeGone, ...nameLast],
       patched('Progress', 'progress.percent'), { roadmap: UNSCOPED7459 }],
     ['26', 'unreadable frontmatter', ['patch', '--Status', 'Paused'], [[ST, 'Status: Paused']], patched('Status'),
       { state: `---\nfoo: [unclosed\n---\n${lines7459(...BODY7459)}` }],
@@ -29390,6 +29396,7 @@ describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', ()
   test('#7459 row 7b: an empty `Last Activity` -> written, exit 0', (t) => {
     const { after, json } = run7459(t, ['patch', '--Last Activity', '']);
     assert.strictEqual(after, edit7459(settled7459(), [
+      ['last_activity: 2026-01-01', null], ['  percent: 17', '  percent: 17\nlast_activity: 2026-01-01'],
       ['last_activity_desc: did a thing', null], ['Last activity: 2026-01-01 — did a thing', 'Last activity: '],
     ]));
     assert.deepStrictEqual(json, patched('Last Activity', 'last_activity', 'Last Activity Description'));
