@@ -442,7 +442,8 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
   line by line, first with the change's own result, where only the lines of its fields may differ, then with
   the text to be saved, where only the sync's own changes may be added. Anything else is out of scope (§8.3).
 - **`Progress` is best-effort.** Where phases are measured, the sync draws the measured percent over a given one. The
-  command then says so and names the measured percent.
+  command then says so and names the measured percent. On a line that the readers do not read, such as
+  `**Progress**: 50%`, nothing would be recounted, so there it is required.
 - **Read-then-write commands work under the lock.** `refresh-progress-line` and `clear-paused-status` test their
   conditions and count the disk on the locked text, with the scan cache cleared. They need no prior.
 - **`target: 'frontmatter'`.** The paused repair changes the `status` key while the body `Status` line stays, so an
@@ -453,8 +454,9 @@ through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blo
 - **A placeholder is not a name.** `getMilestoneInfo` gives `name: null` for a ROADMAP heading that only holds the
   name's place: the word `milestone`, or a template slot such as `[Name]`, with nothing but brackets, punctuation and
   status words around it. The scope is not lowered: `phases clear` chooses an archive folder by it. A test on
-  "starts with milestone" was rejected, because it discards names such as `milestone-tracking`. A stored
-  placeholder, left by an earlier write, is not kept either.
+  "starts with milestone" was rejected, because it discards names such as `milestone-tracking`. A stored name
+  is dropped only when it is the bare word `milestone`: `Milestone (Payments rewrite)` may be a name someone chose. So
+  a placeholder that an earlier write stored stays until the ROADMAP heading has a real name.
 
 ## Citation notes (symbol anchors, for the child issues)
 

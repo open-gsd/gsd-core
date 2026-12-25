@@ -218,7 +218,7 @@ node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 - `preserved` names a body field when STATE.md has that line, otherwise the frontmatter key (`current_phase_name`).
 - `state update-progress` counts plans and summaries while it holds the lock, so a summary added by another command just before is counted.
 
-A milestone heading in ROADMAP.md that has only a placeholder for a name (`v3.0.0 milestone (ACTIVE)`, `v3.0.0 [Name]`) no longer replaces the stored `milestone_name`. Without a stored name, or when the stored one is such a placeholder itself, the key is not written, and `init progress` and `progress json` give `null`.
+A milestone heading in ROADMAP.md that has only a placeholder for a name (`v3.0.0 milestone (ACTIVE)`, `v3.0.0 [Name]`) no longer replaces the stored `milestone_name`. Without a stored name the key is not written, and `init progress` and `progress json` give `null`. A placeholder that an earlier version already stored is replaced as soon as the heading has a real name.
 
 **Section commands: what they change and report (#7458).** `state add-decision`, `state add-blocker`, `state resolve-blocker`, `state add-roadmap-evolution`, `state record-metric` and `state record-session` each declare the one section they are about, and the write is checked before it is saved.
 
