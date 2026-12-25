@@ -236,6 +236,7 @@ module.exports = {
   "tests/opencode-statusline-plugin.test.cjs",
   "tests/opencode-uninstall-roundtrip.test.cjs",
   "tests/opencode-uninstall-symlinked-settings-5948.test.cjs",
+  "tests/orphaned-hooks.test.cjs",
   "tests/packaging-shipped-scripts-require-only-shipped.test.cjs",
   "tests/path-replacement.test.cjs",
   "tests/pause-work-autopause-arm.test.cjs",
