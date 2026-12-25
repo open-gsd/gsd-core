@@ -321,7 +321,9 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # Otherwise every row after the removed phase is renumbered with the headings, keeping its spelling, except the rows of
 # another milestone that has its own row for the removed number. Word-prefixed (`Phase 4: D`), letter-suffixed (`4A`),
 # multi-segment (`4.1.2`), `4) Name` and `4-name` cells are not renumbered.
-# (#7521) Without `--force` it also refuses when the phase folder or its plans/ holds a *SUMMARY*.md file or cannot be listed.
+# (#7521) Without `--force` it also refuses when the phase folder or its plans/ holds a summary (*SUMMARY*.md; a plan with
+# "summary" in its slug is none) or `plans` is a file or a link that leads nowhere. With or without `--force` it refuses when
+# .planning/phases, the phase folder or its plans/ cannot be listed, or the phase folder is a link.
 node gsd-tools.cjs phase remove <phase> [--force]
 
 # Mark phase complete, update state + roadmap
@@ -416,6 +418,13 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
 
 `phase remove` refuses, with nothing changed, when:
 
+- `.planning/phases`, the phase folder or its `plans/` cannot be listed (also
+  with `--force`): restore access, then retry;
+- the phase folder is a link (also with `--force`): remove the link by hand,
+  then retry;
+- without `--force`, the phase folder or its `plans/` holds a summary (a
+  `*SUMMARY*.md` name; a plan with "summary" in its slug is not one), or `plans`
+  is a file or a link that leads nowhere;
 - a qualified argument carries a slug that does not exactly match the
   directory for its phase number;
 - the target has neither a directory nor a live heading or checklist row in the

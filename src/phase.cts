@@ -1962,8 +1962,16 @@ function bracketIdsInContext(
   phasesDir: string,
   context: BracketWriteContext,
 ): Array<{ dir: string; id: { project: string; milestone: string; phase: string; subphase?: string }; slug: string }> {
+  return bracketIdsAmong(readSubdirectories(phasesDir, true), context);
+}
+
+/** The names among `names` that are canonical bracket ids of the context's milestone. */
+function bracketIdsAmong(
+  names: string[],
+  context: BracketWriteContext,
+): Array<{ dir: string; id: { project: string; milestone: string; phase: string; subphase?: string }; slug: string }> {
   const found: Array<{ dir: string; id: { project: string; milestone: string; phase: string; subphase?: string }; slug: string }> = [];
-  for (const dir of readSubdirectories(phasesDir, true)) {
+  for (const dir of names) {
     try {
       const id = parsePhaseId(dir) as { project: string; milestone: string; phase: string; subphase?: string };
       if (id.project !== context.project || id.milestone !== context.milestone) continue;
@@ -5657,32 +5665,64 @@ function stateCurrentPhaseAffectedByBracketRemoval(
   return sameNumber(targetId) || mapping.some(({ oldId }) => sameNumber(oldId)) ? String(current).trim() : null;
 }
 
+/** A name as a `phase remove` refusal shows it: printable, and unable to end its own quotation. */
+function quotedName(name: string): string {
+  return JSON.stringify(planScanMod.printableName(name));
+}
+
+/** At most five quoted names, then how many are left out. */
+function quotedNameList(names: string[]): string {
+  const shown = names.slice(0, 5).map(quotedName).join(', ');
+  return names.length > 5 ? `${shown} and ${names.length - 5} more` : shown;
+}
+
+/** A link to a folder, or to nothing. A link to a file is not a phase folder. */
+function isFolderLink(linkPath: string): boolean {
+  try {
+    return fs.statSync(linkPath).isDirectory();
+  } catch {
+    return true;
+  }
+}
+
+type SummaryFilesAtRisk =
+  | { files: string[]; uncounted: string[] }
+  /** A folder that a removal would fail on half way: refused even with `--force`. */
+  | { unlistable: string; code: string }
+  /** A `plans` entry that holds nothing to lose: `--force` removes it. */
+  | { broken: string; problem: string };
+
 /**
  * #7521: every summary file the `phase remove` delete guard refuses over. The guard asks whether the
  * folder holds any record of finished work, not how many plans are summarized: scanPhasePlans pairs
  * summaries with plans, so a root-style name inside `plans/` is none of its own. `uncounted` are the
- * files found by name alone. `unlistable` is the folder whose listing failed; a missing `plans/` is normal.
+ * files found by name alone. A plan whose slug says "summary" is no summary unless its name ends as
+ * one. A missing `plans/` is normal.
  */
-function summaryFilesAtRisk(phaseDir: string): { files: string[]; uncounted: string[] } | { unlistable: string } {
+function summaryFilesAtRisk(phaseDir: string): SummaryFilesAtRisk {
+  const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? 'unknown error';
   let rootNames: string[];
   try {
     rootNames = fs.readdirSync(phaseDir);
-  } catch {
-    return { unlistable: phaseDir };
+  } catch (err) {
+    return { unlistable: phaseDir, code: codeOf(err) };
   }
   const plansDir = path.join(phaseDir, 'plans');
   let nestedNames: string[] = [];
   try {
     nestedNames = fs.readdirSync(plansDir);
   } catch (err) {
+    const code = codeOf(err);
+    if (code === 'ENOTDIR') return { broken: plansDir, problem: 'is not a folder' };
+    if (code !== 'ENOENT') return { unlistable: plansDir, code };
     // A listed `plans` that reads as missing is a link that leads nowhere (#7392), not an absent folder.
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || rootNames.includes('plans')) {
-      return { unlistable: plansDir };
-    }
+    if (rootNames.includes('plans')) return { broken: plansDir, problem: 'is a link that leads nowhere' };
   }
-  const counted = scanPhasePlans(phaseDir).summaryFiles;
+  const scan = scanPhasePlans(phaseDir);
+  const counted = scan.summaryFiles;
+  const plans = new Set(scan.allPlanFiles);
   const named = rootNames.concat(nestedNames.map((name) => `plans/${name}`))
-    .filter((file) => /SUMMARY.*\.md$/i.test(file));
+    .filter((file) => /SUMMARY.*\.md$/is.test(file) && (!plans.has(file) || file.endsWith('-SUMMARY.md')));
   const files = [...new Set([...counted, ...named])];
   return { files, uncounted: files.filter((file) => !counted.includes(file)) };
 }
@@ -5702,6 +5742,24 @@ function cmdPhaseRemove(
   if (!fs.existsSync(roadmapPath)) error('ROADMAP.md not found');
 
   const force = options.force || false;
+  const shownPath = (target: string): string => quotedName(toPosixPath(path.relative(ctx.projectRoot, target)));
+
+  // #7521: an unlisted phases folder reads as one with no phases, so the ROADMAP entry would be
+  // dropped while its folder stayed. Only a phases folder that is not there is empty.
+  let phaseEntries: fs.Dirent[] = [];
+  const listing = lookupPhaseInDir(phasesDir, null, {
+    candidates: (entries) => {
+      phaseEntries = entries;
+      return [];
+    },
+  });
+  const readError: NodeJS.ErrnoException | null = listing.readError;
+  if (readError && readError.code !== 'ENOENT') {
+    error(
+      `Cannot remove phase ${targetPhase}: ${shownPath(phasesDir)} could not be listed (${readError.code}), `
+      + 'so its phase folders are not known. Restore access to it, then retry.',
+    );
+  }
   const removeConvention = resolvePhaseIdConvention(ctx);
   const removeContext = removeConvention === 'bracket'
     ? bracketWriteContext(ctx, loadConfig(ctx))
@@ -5749,15 +5807,34 @@ function cmdPhaseRemove(
     : subdirs;
   const directoryContext = phaseDirectoryOptions(ctx);
   // One pass, no bracket context, over the names listed above.
-  let { matches: phaseDirMatches } = lookupPhaseInDir(phasesDir, {
+  const dirQuery: Parameters<typeof lookupPhaseInDir>[1] = {
     normalized: removeConvention === 'bracket' ? normalized : phaseLookupQuery(targetPhase, directoryContext),
     legacyNormalized: undefined,
     convention: removeConvention === 'bracket' ? 'bracket' : undefined,
     bracketContext: undefined,
-  }, { directoryContext, candidates: candidateDirs });
+  };
+  const hasRequestedSlug = (dir: string): boolean =>
+    requestedSlug === undefined || bracketDirSlug(dir, parsePhaseId(dir)) === requestedSlug;
+
+  // #7521: a linked phase folder is listed as no folder, so only its ROADMAP entry would be removed.
+  const links = phaseEntries
+    .filter((entry) => entry.isSymbolicLink() && isFolderLink(path.join(phasesDir, entry.name)))
+    .map((entry) => entry.name);
+  const linkedMatches = lookupPhaseInDir(phasesDir, dirQuery, {
+    directoryContext,
+    candidates: removeContext ? bracketIdsAmong(links, removeContext).map(({ dir }) => dir) : links,
+  }).matches.filter(hasRequestedSlug);
+  if (linkedMatches.length > 0) {
+    const named = quotedNameList(linkedMatches.map((dir) => toPosixPath(path.relative(ctx.projectRoot, path.join(phasesDir, dir)))));
+    error(
+      `Cannot remove phase ${targetPhase}: ${named} is a link, not a phase folder. `
+      + 'Nothing was changed. Remove the link by hand, then retry.',
+    );
+  }
+
+  let { matches: phaseDirMatches } = lookupPhaseInDir(phasesDir, dirQuery, { directoryContext, candidates: candidateDirs });
   if (removeContext && requestedSlug !== undefined) {
-    phaseDirMatches = phaseDirMatches.filter((dir) =>
-      bracketDirSlug(dir, parsePhaseId(dir)) === requestedSlug);
+    phaseDirMatches = phaseDirMatches.filter(hasRequestedSlug);
     if (phaseDirMatches.length !== 1) {
       error(`Cannot remove ${targetPhase}: its slug does not exactly match a directory for phase ${normalized}.`, ERROR_REASON.USAGE);
     }
@@ -5832,19 +5909,26 @@ function cmdPhaseRemove(
     }
   }
 
-  if (targetDir && !force) {
+  if (targetDir) {
     const summaries = summaryFilesAtRisk(path.join(phasesDir, targetDir));
     if ('unlistable' in summaries) {
       error(
-        `Phase ${targetPhase}: the folder ${planScanMod.printableName(summaries.unlistable)} could not be listed, `
-        + 'so its summaries are not known. Restore read access or repair it, or use --force to remove anyway.',
+        `Phase ${targetPhase}: ${shownPath(summaries.unlistable)} could not be listed (${summaries.code}). `
+        + 'Nothing was changed. Restore access to it, then retry.',
       );
-    } else if (summaries.files.length > 0) {
-      const byName = summaries.uncounted.map((file) => `"${planScanMod.printableName(file)}"`).join(', ');
-      error(
-        `Phase ${targetPhase} has ${summaries.files.length} executed plan(s). Use --force to remove anyway.`
-        + (byName ? ` Summary files that match no plan naming: ${byName}.` : ''),
-      );
+    } else if (!force) {
+      if ('broken' in summaries) {
+        error(
+          `Phase ${targetPhase}: ${shownPath(summaries.broken)} ${summaries.problem}, so no summaries can be read `
+          + 'from it. Repair it, or use --force to remove anyway.',
+        );
+      } else if (summaries.files.length > 0) {
+        const byName = quotedNameList(summaries.uncounted);
+        error(
+          `Phase ${targetPhase} has ${summaries.files.length} executed plan(s). Use --force to remove anyway.`
+          + (byName ? ` Summary files that match no plan naming: ${byName}.` : ''),
+        );
+      }
     }
   }
 

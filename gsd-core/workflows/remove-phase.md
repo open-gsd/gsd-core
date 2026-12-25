@@ -103,7 +103,7 @@ RESULT=$(gsd_run query phase.remove ${GSD_WS:+--ws=${GSD_WS##* }} "${target}") |
 printf '%s\n' "$RESULT"
 ```
 
-If the phase has executed plans (SUMMARY.md files), the CLI will error. Use `--force` only if the user confirms:
+If a refusal offers `--force`, ask the user first and run this only on a yes. Report any other refusal:
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true

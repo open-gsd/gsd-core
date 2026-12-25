@@ -648,7 +648,7 @@ CRUD for phases in ROADMAP.md — add, insert, remove, or edit phases with a sin
 | (none) | Append a new integer phase to the end of the current milestone |
 | `--insert <N>` | Insert urgent work as a decimal phase (e.g., 3.1) after phase N. After a decimal phase N it nests by default (`15.2` → `15.2.1`); bracket phase ids refuse a nested insert after a decimal phase (use `--sibling`) |
 | `--sibling` | With `--insert`, join the parent level instead of nesting (`--insert 15.2 --sibling` → `15.3`) |
-| `--remove <N>` | Remove a future phase and renumber subsequent phases; a phase folder that holds a `*SUMMARY*.md` file (also under `plans/`) or cannot be listed is kept unless the removal is forced |
+| `--remove <N>` | Remove a future phase and renumber subsequent phases; a phase folder that holds a summary file (`*SUMMARY*.md`, also under `plans/`) is kept unless the removal is forced; a phase folder that is a link or cannot be listed is kept even then |
 | `--edit <N>` | Edit any field of an existing phase in place |
 | `--force` | Allow editing in-progress or completed phases (used with `--edit`) |
 
