@@ -2085,7 +2085,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       return commandsModule.deriveSeedIdentity(stem, fmId).seed_id === seedId || stem === seedId;
     });
     if (ackCandidate !== undefined) {
-      safeFilePath = requireSafePath(path.join(seedsAckDir, ackCandidate), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
+      safeFilePath = writablePath(path.join(seedsAckDir, ackCandidate), planDir, `seeds/${ackCandidate}`);
     } else {
       safeFilePath = requireSafePath(path.join(seedsAckDir, `${seedId as string}.md`), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
       ioError(`file not found: ${formatDiagnosticToken(`seeds/${seedId as string}.md`)}`);
