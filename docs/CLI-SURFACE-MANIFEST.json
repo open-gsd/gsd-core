@@ -1050,7 +1050,8 @@
         "dry-run": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "interleavedPositionals": true
     },
     {
       "verb": "milestone.complete",
@@ -1069,7 +1070,8 @@
         "release-map": "value-or-bare"
       },
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "interleavedPositionals": true
     },
     {
       "verb": "milestone.next-step",

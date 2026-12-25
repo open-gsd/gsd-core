@@ -260,11 +260,13 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   // `scan --terms a,b <phase>` exits sdk_unknown_command from the handler's phase check today; free words keep that reason.
   // `--json` is passed by the shipped plan-pre probe (capabilities/assumption-delta/fragments/plan-pre.md); the output is JSON either way.
   'assumption-delta.scan': { positionals: 2, freePositionals: true, valueFlags: ['terms'], booleanFlags: JSON_FLAG },
-  'milestone.archive-quick': { positionals: 3, booleanFlags: DRY_RUN },
+  // `interleavedPositionals`: a flag is checked in the version's slot too, so `complete --zz` is an unknown flag (#6088).
+  'milestone.archive-quick': { positionals: 3, interleavedPositionals: true, booleanFlags: DRY_RUN },
   // #6724: `milestone next-step <version>` routes the milestone-end step (audit | gap-closure | close); `--ws` is a global flag.
   'milestone.next-step': { positionals: 3, interleavedPositionals: true, workstreamScoped: true },
   'milestone.complete': {
     positionals: 3,
+    interleavedPositionals: true,
     // `--archive-phases` is the documented default spelled out; nothing reads it, callers pass it (milestone tests).
     booleanFlags: ['archive-phases', 'archive-quick', 'confirm', 'dry-run', 'force', 'no-archive-phases'],
     // A bare --release-map reads as '' (not null) so the handler can refuse it with today's exit reason.
