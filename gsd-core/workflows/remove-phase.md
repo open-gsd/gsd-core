@@ -126,6 +126,8 @@ The CLI handles:
 - Updating STATE.md (decrementing phase count)
 
 Extract from result: `removed`, `directory_deleted`, `renamed_directories`, `renamed_files`, `roadmap_updated`, `state_updated`.
+
+If `directory_left_behind` is present, the phase is removed but that folder is not. Ask the user to delete `directory_left_behind.path` by hand, and wait: the commit step would otherwise commit it.
 </step>
 
 <step name="commit">

@@ -324,7 +324,8 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # (#7521) Without `--force` it also refuses when the phase folder or its plans/ holds a summary (*SUMMARY*.md; a plan with
 # "summary" in its slug is none) or `plans` is a file or a link that leads nowhere. With or without `--force` it refuses when
 # .planning/phases, the phase folder or any folder below it cannot be listed, the phase folder is a link, a phase it would
-# renumber is a link, or a folder or file it would have to change or read denies access.
+# renumber is a link, ROADMAP.md or STATE.md is a folder, or a folder or file it would have to change or read denies access.
+# The phase folder is renamed aside first and deleted last. A delete that fails still exits 0, with `directory_left_behind`.
 node gsd-tools.cjs phase remove <phase> [--force]
 
 # Mark phase complete, update state + roadmap
@@ -425,8 +426,10 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
   then retry;
 - something it would change cannot be changed, or `ROADMAP.md` or `STATE.md`
   cannot be read (also with `--force`): a non-empty folder under the phase
-  folder, a phase folder it would renumber, `.planning/phases` or `.planning`;
-  restore access, then retry;
+  folder, a phase folder it would renumber that holds a file it would rename,
+  `.planning/phases` or `.planning`; restore access, then retry;
+- `ROADMAP.md` or `STATE.md` is a folder, or the phase folder cannot be renamed
+  (also with `--force`);
 - a later phase folder that the removal would renumber is a link (also with
   `--force`): move the folder it points to into its place, or remove the link by
   hand, then retry;
@@ -455,6 +458,19 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
   the current phase at a phase before the target, or, when there is none,
   clear the current-phase fields, then retry. A current phase qualified with
   another milestone (`[CK.01] 02`) does not count.
+
+Order of a `phase remove` (every convention):
+
+1. The phase folder is renamed to `.planning/.removing-<folder>`, or to the same
+   name inside `.planning/phases` when `.planning` cannot take it. A number is
+   added when the name is taken.
+2. Later phases are renumbered, then `ROADMAP.md` and `STATE.md` are written. If
+   a step fails and nothing has changed, the folder gets its name back. If
+   something has changed, the command stops and names where the folder is.
+3. The renamed folder is deleted. If that fails, the phase is still removed: the
+   command exits 0, warns on stderr, and adds
+   `directory_left_behind: { path, code }` to the JSON. Delete that folder by
+   hand before committing `.planning/`.
 
 Known limits of bracket `phase remove`, which it neither rewrites nor refuses:
 

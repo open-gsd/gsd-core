@@ -3500,41 +3500,14 @@ function renameIntegerPhases(
   for (const item of toRename) {
     const newInt = item.oldInt - 1;
     const newPadded = String(newInt).padStart(2, '0');
-    const oldPadded = String(item.oldInt).padStart(2, '0');
     const letterSuffix = item.letter || '';
     const decimalSuffix = item.decimal !== null ? `.${item.decimal}` : '';
-    const oldPrefix = `${oldPadded}${letterSuffix}${decimalSuffix}`;
     const newPrefix = `${newPadded}${letterSuffix}${decimalSuffix}`;
     const newDirName = integerRenameDirName(item);
-    // WARNING-3 (#3511 review): the directory match above accepts an
-    // UNPADDED leading number (`\d+`), so a supported rename can pair a
-    // 2-padded dir with an unpadded-numbered artifact — dir `9-slug` holding
-    // `9-VERIFICATION.md`. Renaming files by `f.startsWith(oldPrefix)` alone
-    // (oldPrefix always 2-padded) misses that file: it becomes desynced from
-    // its now-renamed directory and the phase reads `missing`. Try the
-    // UNPADDED old-prefix form as a fallback so such an artifact renames
-    // alongside its directory. A trailing-digit boundary check keeps the
-    // unpadded form from over-matching a DIFFERENT phase's file (unpadded
-    // prefix "1" must not match "10-…").
-    const oldPrefixUnpadded = `${item.oldInt}${letterSuffix}${decimalSuffix}`;
     retryRenameSync(path.join(phasesDir, item.dir), path.join(phasesDir, newDirName));
     renamedDirs.push({ from: item.dir, to: newDirName });
     for (const f of fs.readdirSync(path.join(phasesDir, newDirName))) {
-      let matchedPrefix: string | null = null;
-      if (f.startsWith(oldPrefix)) {
-        matchedPrefix = oldPrefix;
-      } else if (
-        oldPrefixUnpadded !== oldPrefix &&
-        f.startsWith(oldPrefixUnpadded) &&
-        // Token-boundary check: the character immediately after the unpadded
-        // prefix must be a separator (`-`, `.`) or end-of-name, not any
-        // non-digit. A bare `!/^\d/` test (prior form) let a LETTER through
-        // too, so unpadded prefix "2" wrongly matched "2FA-notes.md" (a
-        // wholly unrelated file whose name merely starts with the digit).
-        (f.length === oldPrefixUnpadded.length || /^[-.]/.test(f.slice(oldPrefixUnpadded.length)))
-      ) {
-        matchedPrefix = oldPrefixUnpadded;
-      }
+      const matchedPrefix = integerArtifactPrefix(item, f);
       if (matchedPrefix) {
         const newFileName = newPrefix + f.slice(matchedPrefix.length);
         const destPath = path.join(phasesDir, newDirName, newFileName);
@@ -4037,7 +4010,7 @@ function renameBracketArtifactFiles(
   const oldToken = bracketArtifactToken(oldId);
   const newToken = bracketArtifactToken(newId);
   for (const file of fs.readdirSync(phaseDir)) {
-    if (!file.startsWith(oldToken) || !/^(?:[-.]|$)/.test(file.slice(oldToken.length))) continue;
+    if (!isBracketArtifact(oldToken, file)) continue;
     const newFileName = newToken + file.slice(oldToken.length);
     const source = path.join(phaseDir, file);
     const destination = path.join(phaseDir, newFileName);
@@ -5747,6 +5720,56 @@ function listPhaseTree(dir: string): { names: string[] } | PathBlock {
 }
 
 /**
+ * #7521: `phase remove` sets the target folder aside, in one step, before it changes anything else,
+ * and deletes it last. `.planning/` is tried first, where no phase reader looks. The phases folder is
+ * the second place: for a `phases` on another filesystem, and for a folder that cannot be changed,
+ * which macOS renames only within its parent.
+ */
+function setFolderAside(folder: string, parents: string[]): { aside: string } | { code: string } {
+  const base = `.removing-${path.basename(folder)}`;
+  let code = '';
+  for (const parent of parents) {
+    try {
+      let aside = path.join(parent, base);
+      for (let n = 2; fs.lstatSync(aside, { throwIfNoEntry: false }) !== undefined; n++) aside = path.join(parent, `${base}-${n}`);
+      retryRenameSync(folder, aside);
+      return { aside };
+    } catch (err) {
+      code = codeOf(err);
+    }
+  }
+  return { code };
+}
+
+/** The sorted names inside one phase folder, or the code of the failure to list it. */
+function namesInPhaseFolder(folder: string): string[] | string {
+  try {
+    return fs.readdirSync(folder).sort();
+  } catch (err) {
+    return codeOf(err);
+  }
+}
+
+/** Whether the integer renumbering renames `file`, and by which prefix: the padded one, else the unpadded one. */
+function integerArtifactPrefix(item: RenameIntInfo, file: string): string | null {
+  const suffix = `${item.letter || ''}${item.decimal !== null ? `.${item.decimal}` : ''}`;
+  const padded = `${String(item.oldInt).padStart(2, '0')}${suffix}`;
+  if (file.startsWith(padded)) return padded;
+  // WARNING-3 (#3511 review): the directory match accepts an UNPADDED leading number (`\d+`), so a supported
+  // rename can pair a 2-padded dir with an unpadded-numbered artifact — dir `9-slug` holding `9-VERIFICATION.md`.
+  // The character after the unpadded prefix must be a separator (`-`, `.`) or end-of-name: unpadded prefix "1"
+  // must not match "10-…", nor "2" match "2FA-notes.md".
+  const unpadded = `${item.oldInt}${suffix}`;
+  return unpadded !== padded && file.startsWith(unpadded)
+    && (file.length === unpadded.length || /^[-.]/.test(file.slice(unpadded.length))) ? unpadded : null;
+}
+
+/** Whether the bracket renumbering renames `file`. */
+function isBracketArtifact(token: string, file: string): boolean {
+  return file.startsWith(token) && /^(?:[-.]|$)/.test(file.slice(token.length));
+}
+
+/**
  * #7521: every summary file the `phase remove` delete guard refuses over. The guard asks whether the
  * folder holds any record of finished work, not how many plans are summarized: scanPhasePlans pairs
  * summaries with plans, so a root-style name inside `plans/` is none of its own. `uncounted` are the
@@ -5791,12 +5814,19 @@ function cmdPhaseRemove(
   const phasesDir = path.join(planningDir(ctx), 'phases');
 
   if (!fs.existsSync(roadmapPath)) error('ROADMAP.md not found');
+  const statePath = path.join(planningDir(ctx), 'STATE.md');
 
   const force = options.force || false;
   const shownPath = (target: string): string => quotedName(toPosixPath(path.relative(ctx.projectRoot, target)));
   const refuseBlocked = ({ blocked, how, code }: PathBlock): void => {
     error(`Phase ${targetPhase}: ${shownPath(blocked)} ${how} (${code}). Nothing was changed. Restore access to it, then retry.`);
   };
+  // #7521: both are read and rewritten; a folder under either name fails that half way.
+  for (const file of [roadmapPath, statePath]) {
+    if (fs.statSync(file, { throwIfNoEntry: false })?.isDirectory()) {
+      error(`Phase ${targetPhase}: ${shownPath(file)} is a folder, not a file. Nothing was changed.`);
+    }
+  }
 
   // #7521: an unlisted phases folder reads as one with no phases, so the ROADMAP entry would be
   // dropped while its folder stayed. Only a phases folder that is not there is empty.
@@ -6169,11 +6199,17 @@ function cmdPhaseRemove(
 
   // #6643: plan every directory rename before the first delete, so a destination the renumbering cannot take
   // (a directory or file already there, or two sources onto one name) refuses with the planning tree untouched.
-  const renamePlan: { from: string; to: string }[] = removeContext || customTarget || milestoneRemoval ? [] : isDecimal
-    ? selectDecimalRenames(subdirs, parseInt(normalized.split('.')[0], 10), parseInt(normalized.split('.')[1], 10), directoryContext)
-      .map((item) => ({ from: item.dir, to: decimalRenameDirName(item) }))
-    : selectIntegerRenames(subdirs, parseInt(normalized, 10), directoryContext)
-      .map((item) => ({ from: item.dir, to: integerRenameDirName(item) }));
+  // Each entry says which files inside the folder the renumbering renames.
+  const renamePlan: { from: string; to: string; renames: (file: string) => boolean }[] =
+    removeContext || customTarget || milestoneRemoval ? [] : isDecimal
+      ? selectDecimalRenames(subdirs, parseInt(normalized.split('.')[0], 10), parseInt(normalized.split('.')[1], 10), directoryContext)
+        .map((item) => ({
+          from: item.dir,
+          to: decimalRenameDirName(item),
+          renames: (file) => file.includes(`${parseInt(normalized.split('.')[0], 10)}.${item.oldDecimal}`),
+        }))
+      : selectIntegerRenames(subdirs, parseInt(normalized, 10), directoryContext)
+        .map((item) => ({ from: item.dir, to: integerRenameDirName(item), renames: (file) => integerArtifactPrefix(item, file) !== null }));
 
   // #7521: the renames pass over a linked phase folder, so it would keep a number that is no longer its own.
   let renumberedLinks: string[] = [];
@@ -6198,25 +6234,69 @@ function cmdPhaseRemove(
   assertRenamesCollisionFree(phasesDir, subdirs, targetDir, renamePlan);
 
   // #7521: whatever the delete, the renames or the rewrites would fail on is refused before the first of them.
-  const renumberedDirs = removeContext
-    ? bracketRenameCandidates(phasesDir, removeContext, bracketMapping).map(({ item }) => item.dir)
-    : renamePlan.map(({ from }) => from);
-  // The renames go on to rename files inside each renumbered folder.
-  for (const dir of renumberedDirs) {
-    const folder = listChangeableFolder(path.join(phasesDir, dir));
-    if ('blocked' in folder && folder.code !== 'ENOENT') refuseBlocked(folder);
+  const toRenumber = removeContext
+    ? bracketRenameCandidates(phasesDir, removeContext, bracketMapping).map(({ item }) => {
+      const token = bracketArtifactToken(item.id);
+      return { from: item.dir, renames: (file: string) => isBracketArtifact(token, file) };
+    })
+    : renamePlan;
+  // A renumbered folder must be listable, and changeable only when a file inside it is renamed too.
+  for (const { from, renames } of toRenumber) {
+    const dir = path.join(phasesDir, from);
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch (err) {
+      if (codeOf(err) !== 'ENOENT') refuseBlocked({ blocked: dir, how: 'could not be listed', code: codeOf(err) });
+    }
+    const block = names.some(renames) ? accessBlock(dir, CHANGE_ENTRIES, 'cannot be changed') : null;
+    if (block) refuseBlocked(block);
   }
   const planning = planningDir(ctx);
   const blockedPath = [
-    targetDir || renumberedDirs.length > 0 ? accessBlock(phasesDir, CHANGE_ENTRIES, 'cannot be changed') : null,
-    // The lock and the rewritten ROADMAP.md and STATE.md are new files there.
+    targetDir || toRenumber.length > 0 ? accessBlock(phasesDir, CHANGE_ENTRIES, 'cannot be changed') : null,
+    // The lock, the set-aside folder and the rewritten ROADMAP.md and STATE.md are new entries there.
     accessBlock(planning, CHANGE_ENTRIES, 'cannot be changed'),
     accessBlock(roadmapPath, fs.constants.R_OK, 'cannot be read'),
-    accessBlock(path.join(planning, 'STATE.md'), fs.constants.R_OK, 'cannot be read'),
+    accessBlock(statePath, fs.constants.R_OK, 'cannot be read'),
   ].find((block) => block !== null);
   if (blockedPath) refuseBlocked(blockedPath);
 
-  if (targetDir) fs.rmSync(path.join(phasesDir, targetDir), { recursive: true, force: true });
+  let setAside: string | null = null;
+  if (targetDir) {
+    const target = path.join(phasesDir, targetDir);
+    const moved = setFolderAside(target, [planning, phasesDir]);
+    if ('aside' in moved) setAside = moved.aside;
+    else error(`Phase ${targetPhase}: ${shownPath(target)} could not be renamed (${moved.code}). Nothing was changed. Restore access to it, then retry.`);
+  }
+
+  // What the steps below change: the names inside each renumbered folder, ROADMAP.md and STATE.md.
+  const onDisk = (): string => JSON.stringify([
+    ...toRenumber.map(({ from }) => namesInPhaseFolder(path.join(phasesDir, from))),
+    ...[roadmapPath, statePath].map((file) => {
+      try { return fs.readFileSync(file, 'utf-8'); } catch (err) { return codeOf(err); }
+    }),
+  ]);
+  const before = onDisk();
+  let step = `Failed to renumber phase directories after removing phase ${targetPhase}`;
+  /** #7521: after a failed step the folder goes back if nothing else changed; otherwise it stays aside and is named. */
+  const abandon = (failure: unknown): never => {
+    let unchanged = onDisk() === before;
+    if (unchanged && setAside !== null && targetDir !== null) {
+      try {
+        retryRenameSync(setAside, path.join(phasesDir, targetDir));
+        setAside = null;
+      } catch {
+        unchanged = false;
+      }
+    }
+    const left = setAside === null ? '' : ` The removed phase's folder is at ${shownPath(setAside)}.`;
+    return error(`${step}: ${failure instanceof Error ? failure.message : String(failure)}. `
+      + (unchanged ? 'Nothing was changed.' : `The removal stopped part way.${left}`));
+  };
+  const attempt = <T,>(change: () => T): T => {
+    try { return change(); } catch (e) { return abandon(e); }
+  };
 
   let renamedDirs: { from: string; to: string }[] = [];
   let renamedFiles: { from: string; to: string }[] = [];
@@ -6260,11 +6340,11 @@ function cmdPhaseRemove(
     // ROADMAP.md's phase numbers assuming the ENTIRE renumbering succeeded,
     // permanently desyncing ROADMAP.md from the actual (partially-renamed)
     // on-disk directory names. Surface loud instead of compounding it.
-    const msg = e instanceof Error ? e.message : String(e);
-    error(`Failed to renumber phase directories after removing phase ${targetPhase}: ${msg}`);
+    abandon(e);
   }
 
-  const bracketRoadmapRewrite = removeContext
+  step = `Failed to remove phase ${targetPhase}`;
+  const bracketRoadmapRewrite = attempt(() => (removeContext
     ? updateRoadmapAfterBracketPhaseRemoval(
       roadmapPath,
       removedInt,
@@ -6273,11 +6353,11 @@ function cmdPhaseRemove(
       bracketMapping,
       ctx,
     )
-    : null;
+    : null));
   const progressWarnings: string[] = [];
   const roadmapUpdated = bracketRoadmapRewrite
     ? bracketRoadmapRewrite.updated
-    : updateRoadmapAfterPhaseRemoval(
+    : attempt(() => updateRoadmapAfterPhaseRemoval(
       roadmapPath,
       directoryContext.directoryIds?.[targetDir ?? '']
         ?? (targetDir ? phaseIdMod.customDirectoryCandidates(targetDir, directoryContext)[0] : undefined)
@@ -6288,9 +6368,8 @@ function cmdPhaseRemove(
       customTarget,
       stableIds,
       progressWarnings,
-    );
+    ));
 
-  const statePath = path.join(planningDir(ctx), 'STATE.md');
   let stateUpdated = false;
   if (fs.existsSync(statePath)) {
     // #2640: report whether STATE.md content actually changed, not just file
@@ -6299,7 +6378,7 @@ function cmdPhaseRemove(
     // (#948) doesn't skip the frontmatter resync — without that, the
     // progress.* frontmatter block stays stale when the body has no
     // 'Total Phases:' or 'of N' phrase.
-    stateUpdated = readModifyWriteStateMd(
+    stateUpdated = attempt(() => readModifyWriteStateMd(
       statePath,
       (stateContent: string) => {
         let modified = stateContent;
@@ -6364,13 +6443,28 @@ function cmdPhaseRemove(
         return modified;
       },
       ctx,
-    );
+    ));
+  }
+
+  // #7521: the delete is last. The phase is already removed, so a failure here is reported, not refused.
+  let leftBehind: { path: string; code: string } | null = null;
+  if (setAside !== null) {
+    try {
+      fs.rmSync(setAside, { recursive: true, force: true });
+    } catch (err) {
+      leftBehind = { path: toPosixPath(path.relative(ctx.projectRoot, setAside)), code: codeOf(err) };
+      process.stderr.write(
+        `Warning: phase ${targetPhase} is removed, but ${quotedName(leftBehind.path)} could not be deleted `
+        + `(${leftBehind.code}). Delete it by hand.\n`,
+      );
+    }
   }
 
   output(
     {
       removed: targetPhase,
       directory_deleted: targetDir,
+      ...(leftBehind ? { directory_left_behind: leftBehind } : {}),
       renamed_directories: renamedDirs,
       renamed_files: renamedFiles,
       renamed_file_collisions: renamedFileCollisions,
