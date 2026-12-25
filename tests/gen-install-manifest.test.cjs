@@ -141,7 +141,8 @@ describe('the committed manifest', () => {
       assert.equal(machinePath(s, ['/home/u']), true, s);
     }
     assert.equal(machinePath('<CONFIG_DIR>/gsd-core/workflows/x.md', ['/work']), false);
-    const machine = [require('node:os').homedir(), require('node:os').tmpdir()].map((dir) => dir.split('\\').join('/'));
+    // A container user without a home has `/`, and `>//` matches the prefixes.
+    const machine = [ROOT, require('node:os').homedir(), require('node:os').tmpdir()].map((dir) => dir.split('\\').join('/')).filter((dir) => dir !== '/');
     const strings = (value) => {
       if (typeof value === 'string') return [value];
       if (value === null || typeof value !== 'object') return [];
