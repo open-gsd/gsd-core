@@ -29331,10 +29331,14 @@ describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', ()
     ['7b', 'the value `---`', ['update', 'Status', '---'], status('---', '---'), plain],
     ['7b', 'a value that looks like a heading', ['update', 'Status', '# H'], status('"# H"', '# H'), plain],
     ['10', 'the value already there', ['patch', '--Status', 'Ready to execute', '--Plan', '1 of 3 in current phase'],
-      [], patched('Status', 'Plan')],
-    ['10', 'the value already there, alone in `update`', ['update', 'Status', 'Ready to execute'], [], plain],
+      // #7459 row 10: the fixture's `status: executing` is not what the line says, so the key heals.
+      [['status: executing', 'status: planned']], patched('Status', 'Plan')],
+    ['10', 'the value already there, alone in `update`', ['update', 'Status', 'Ready to execute'],
+      [['status: executing', 'status: planned']], plain],
     ['10', 'an unchanged value beside a change', ['patch', '--Status', 'Ready to execute', '--Plan', '2 of 3'],
-      [['Plan: 1 of 3 in current phase', 'Plan: 2 of 3']], patched('Plan', 'Status')],
+      [['status: executing', 'status: planned'], ['Plan: 1 of 3 in current phase', 'Plan: 2 of 3']], patched('Status', 'Plan')],
+    ['10', 'the value already there and its key already right -> no byte written', ['patch', '--Status', 'Ready to execute'],
+      [], patched('Status'), { state: settled7459().replace('status: executing', 'status: planned') }],
     ['14', '`Last Activity` as a bare date', ['update', 'Last Activity', '2026-02-02'],
       [['last_activity: 2026-01-01', 'last_activity: 2026-02-02'],
         ['Last activity: 2026-01-01 — did a thing', 'Last activity: 2026-02-02 — did a thing']],
@@ -29347,7 +29351,8 @@ describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', ()
     ['15', '`Plan`', ['patch', '--Plan', '2 of 3'], [['Plan: 1 of 3 in current phase', 'Plan: 2 of 3']], patched('Plan')],
     ['15', '`Current Plan`, `Current Phase`, `Current Phase Name`',
       ['patch', '--Current Plan', '2', '--Current Phase', '2', '--Current Phase Name', 'Two'],
-      [['current_phase: 1', 'current_phase: 2'], ['current_phase_name: One', 'current_phase_name: One\ncurrent_plan: 2'],
+      // #7459 row 15: the named `Current Phase Name` heals its key.
+      [['current_phase: 1', 'current_phase: 2'], ['current_phase_name: One', 'current_phase_name: Two\ncurrent_plan: 2'],
         ['Current Plan: 1', 'Current Plan: 2'], ['Current Phase: 1', 'Current Phase: 2'],
         ['Current Phase Name: One', 'Current Phase Name: Two']],
       patched('Current Plan', 'Current Phase', 'Current Phase Name'), { state: legacy() }],
@@ -29573,8 +29578,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     ['Status', 'Ready to execute', 'Paused', (l) => !l.startsWith('Status:'), 'Status: Old', { status: 'paused' }],
     ['Current Phase', '1', '2', withoutPhaseLine, 'Phase: 1 of 2 (One)', { current_phase: '2' }],
     ['Current Plan', '1', '2', () => true, 'Current Plan: 9', { current_plan: '2' }],
-    // The sync keeps the stored name while the `Phase:` line stands, and the stored total over the ROADMAP's.
-    ['Current Phase Name', 'One', 'Uno', withoutPhaseLine, 'Current Phase Name: Old', {}],
+    // #7459 row 9d: a named name heals its key; the stored total stays over the ROADMAP's.
+    ['Current Phase Name', 'One', 'Uno', withoutPhaseLine, 'Current Phase Name: Old', { current_phase_name: 'Uno' }],
     ['Last Activity', '2026-01-01 — did a thing', '2026-02-02 — new', (l) => !l.startsWith('Last activity:'),
       'Last activity: 2025-01-01 — old', { last_activity: '2026-02-02', last_activity_desc: 'new' }],
     ['Total Phases', '2', '3', () => true, 'Total Phases: 9', {}],
@@ -29634,7 +29639,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
         const state = settled7459(described());
         const { after } = run7459(t, args, { state });
         assert.strictEqual(bodyOf(after), bodyOf(state).replace('2026-01-01 — did a thing\n', () => `${line}\n`));
-        assert.deepStrictEqual({ ...fmOf7459(after) }, { ...fmOf7459(state), last_activity: '2026-02-02' });
+        // #7459 row 9d: the description's key heals from its own line.
+        assert.deepStrictEqual({ ...fmOf7459(after) }, { ...fmOf7459(state), last_activity: '2026-02-02', last_activity_desc: 'kept' });
       });
     }
   }
@@ -29673,16 +29679,17 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
   }
 
   // The same command over the file whose only line for the field is the plain
-  // one: the keys the field feeds, and the report, a `**Field**:` line must give.
+  // one and whose frontmatter has no old key: the keys a command must leave.
   const FED = {
-    Status: ['Executing', ['Paused', 'Executing', 'a — b', '', '__proto__', 'constructor', 'toString'], ['status']],
+    Status: ['Executing', ['Paused', 'Executing', 'a — b', '__proto__', 'constructor', 'toString'], ['status']],
     Phase: ['1 of 2 (One)', ['2 of 2 (Two)', '2', '1 of 2 (One)', 'later', ''], ['current_phase', 'current_phase_name']],
     'Current Phase': ['1', ['2', '1', ''], ['current_phase']],
-    'Current Phase Name': ['One', ['Two', 'One', ''], ['current_phase_name']],
+    // The empty values that keep a key have their own tests (row 7b).
+    'Current Phase Name': ['One', ['Two', 'One'], ['current_phase_name']],
     'Current Plan': ['1', ['2', '1', ''], ['current_plan']],
     'Total Phases': ['2', ['3', '2', 'abc', ''], []],
     'Last Activity': ['2026-01-01 — did a thing',
-      ['2026-02-02 — new', '2026-02-02', 'shipped it', '2026-01-01 — did a thing', ''], ['last_activity', 'last_activity_desc']],
+      ['2026-02-02 — new', '2026-02-02', 'shipped it', '2026-01-01 — did a thing'], ['last_activity', 'last_activity_desc']],
   };
   const LABELS = { outer: (f) => `**${f}**:`, inner: (f) => `**${f}:**`, plain: (f) => `${f}:` };
   // The line of a field that the fixture already holds under another spelling.
@@ -29700,13 +29707,14 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const project = project7459(t, { state });
     const result = cli7459(project, args);
     if (result.exitCode !== 0) return { refused: true, got: project.read(), want: state };
-    const plain = project7459(t, { state: file('plain', []) });
-    const wanted = cli7459(plain, args);
+    const unkeyed = keys.reduce((text, key) => text.replace(new RegExp(`^${key}: .*\n`, 'm'), ''), file('plain', []));
+    const plain = project7459(t, { state: unkeyed });
+    cli7459(plain, args);
     const fed = (content) => keys.map((key) => [key, fmOf7459(content)[key]]);
-    return { refused: false, got: [fed(project.read()), result.json], want: [fed(plain.read()), wanted.json] };
+    return { refused: false, got: fed(project.read()), want: fed(plain.read()) };
   };
 
-  test('#7459 row 9d: a field command is refused, or gives the keys and the report of the plain line alone', (t) => {
+  test('#7459 row 9d: a field command is refused, or leaves the keys of the plain line alone', (t) => {
     fc.assert(fc.property(
       fc.constantFrom(...Object.keys(FED)).chain((field) => fc.record({
         field: fc.constant(field),
@@ -29742,9 +29750,94 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     assert.strictEqual(fmOf7459(after).status, 'executing');
   });
 
+  test('#7459 row 9d: two lines that end up equal are no conflict -> exit 0, the key follows', (t) => {
+    const state = settled7459(spelled('**Status**: Executing', 'Status: Paused'));
+    const { after } = run7459(t, ['update', 'Status', 'Paused'], { state });
+    assert.strictEqual(fmOf7459(after).status, 'paused');
+  });
+
+  // A file whose `status` key an earlier version left behind its line.
+  const stale = (...lines) => settled7459(spelled(...lines));
+  for (const line of ['**Status**: Paused', '**Status:** Paused', 'Status: Paused']) {
+    for (const args of [['update', 'Status', 'Paused'], ['patch', '--Status', 'Paused'],
+      ['patch', '--Status', 'Paused', '--Current Plan', '2']]) {
+      test(`#7459 row 9d: \`${args.join(' ')}\` over \`${line}\` with a stale key -> the key follows, in its place`, (t) => {
+        const state = stale(line, 'Current Plan: 1');
+        const { after, project, json } = run7459(t, args, { state });
+        assert.strictEqual(fmOf7459(after).status, 'paused');
+        assert.deepStrictEqual(Object.keys(fmOf7459(after)).filter((k) => k in fmOf7459(state)), Object.keys(fmOf7459(state)));
+        assert.ok([json.updated, json.also_updated].flat().some((v) => v === true || v === 'Status'), JSON.stringify(json));
+        assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+        assert.strictEqual(fmOf7459(project.read()).status, 'paused');
+      });
+    }
+  }
+
+  test('#7459 row 9d: an empty value on a `**Status**:` line -> the key stays, as on a plain line', (t) => {
+    const { after } = run7459(t, ['update', 'Status', ''], { state: settled7459(spelled('**Status**: Executing')) });
+    assert.strictEqual(fmOf7459(after).status, 'executing');
+  });
+
+  const phased = (...lines) => BODY7459.flatMap((l) => (l.startsWith('Phase:') ? lines : [l]));
+
+  // An empty value the sync derives nothing from: the key stays where the plain
+  // spelling keeps it (`Status`, `Current Phase Name`, the activity date), and
+  // goes where it removes it (the others).
+  for (const [field, line, key, kept] of [
+    ['Current Phase Name', 'Current Phase Name: One', 'current_phase_name', 'One'],
+    ['Last Activity', null, 'last_activity', '2026-01-01'],
+    ['Current Plan', 'Current Plan: 1', 'current_plan', undefined],
+    ['Stopped at', null, 'stopped_at', undefined],
+  ]) {
+    for (const args of [['update', field, ''], ['patch', `--${field}`, '']]) {
+      test(`#7459 row 7b: ${args[0]} of \`${field}\` with an empty value -> \`${key}\` ${kept === undefined ? 'removed' : 'kept'}`, (t) => {
+        const body = line === null ? BODY7459 : place(BODY7459, line);
+        const state = settled7459(body).replace('status: executing', 'status: executing\ncurrent_plan: 1');
+        const { after } = run7459(t, args, { state });
+        assert.strictEqual(fmOf7459(after)[key] === undefined ? undefined : String(fmOf7459(after)[key]), kept);
+      });
+    }
+  }
+
+  // #2567 guards against an older line elsewhere; a named write is the newer word.
+  for (const spelling of ['Last activity:', '**Last Activity**:']) {
+    test(`#7459: an older date written to \`${spelling}\` wins, and the next write and sync keep it`, (t) => {
+      const lines = BODY7459.map((l) => l.replace(/^Last activity:/, spelling));
+      const { project } = run7459(t, ['update', 'Last Activity', '2020-05-05 — back'], { state: settled7459(lines) });
+      cli7459(project, ['state', 'update', 'Current Plan', '2']);
+      assert.strictEqual(String(fmOf7459(project.read()).last_activity), '2020-05-05');
+      // `state sync` stamps its own day on the line; it brings no older answer back.
+      cli7459(project, ['state', 'sync']);
+      assert.notStrictEqual(String(fmOf7459(project.read()).last_activity), '2026-01-01');
+    });
+  }
+  for (const [name, lines] of [
+    ['a `Phase:` line beside it', ['Phase: 1 of 2 (One)', 'Current Phase Name: One']],
+    ['a `**Field**:` spelling and no `Phase:` line', ['**Current Phase Name**: One']],
+    ['no `Phase:` line', ['Current Phase Name: One']],
+  ]) {
+    for (const args of [['update', 'Current Phase Name', 'Two'], ['patch', '--Current Phase Name', 'Two']]) {
+      test(`#7459 row 9d: ${args[0]} of \`Current Phase Name\` with ${name} -> the key follows`, (t) => {
+        const { after } = run7459(t, args, { state: settled7459(phased(...lines)) });
+        assert.strictEqual(fmOf7459(after).current_phase_name, 'Two');
+      });
+    }
+  }
+
+  test('#7459 row 9d: a `Current Phase Name:` line in an archive answers nothing for a `**Phase**:` write', (t) => {
+    const state = settled7459([...phased('**Phase**: 1 of 2 (One)'), '', '## Archive', '', 'Current Phase Name: Zed']);
+    const { after } = run7459(t, ['update', 'Phase', '2 of 2 (Two)'], { state });
+    assert.strictEqual(fmOf7459(after).current_phase_name, 'Two');
+  });
+
+  test('#7459 row 9d: a key the command leaves at its value is not reported', (t) => {
+    const state = settled7459(phased('Current Phase: 2', '**Phase**: 1 of 2 (One)')).replace('current_phase: 1', 'current_phase: 2');
+    const { json, after } = run7459(t, ['update', 'Phase', '2 of 2 (Two)'], { state });
+    assert.deepStrictEqual(json.also_updated, ['Current Phase Name']);
+    assert.strictEqual(fmOf7459(after).current_phase_name, 'Two');
+  });
+
   for (const [name, field, body] of [
-    // The stored key stays what it was, since the line the sync reads did not change.
-    ['a second line that says the new value, the key not', 'Status', spelled('**Status**: Executing', 'Status: 2 of 2 (Two)')],
     ['a `**Phase:**` line in an archive, which the writer takes', 'Phase',
       [...BODY7459, '', '## Archive', '', '**Phase:** 9 of 9 (Old)']],
     ['a `Current Phase:` line above the `Phase:` line', 'Phase',
