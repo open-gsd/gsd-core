@@ -134,10 +134,19 @@ export function findProgressPercent(line: string): { start: number; end: number;
   return null;
 }
 
-/** #7455: what a progress value reads as: its percent by the rule above, else a plain number, else null. */
+/** #7455: a percent someone wrote, rounded and held to 0..100. */
+export function holdStatedPercent(percent: number): number {
+  return Math.max(0, clampPercentFromFraction(percent / 100));
+}
+
+/**
+ * #7455: what a progress value reads as: its percent by the rule above, else the integer it starts
+ * with, rounded and held to 0..100; null when neither gives a finite number.
+ */
 export function readProgressPercent(value: string | null): number | null {
-  if (!value?.trim()) return null;
-  return findProgressPercent(value)?.percent ?? toFiniteNumber(value);
+  if (value === null) return null;
+  const percent = findProgressPercent(value)?.percent ?? Number.parseInt(value, 10);
+  return Number.isFinite(percent) ? holdStatedPercent(percent) : null;
 }
 
 /** #7455: completed and declared phases as the frontmatter scan counts them. */

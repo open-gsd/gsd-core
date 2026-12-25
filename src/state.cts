@@ -214,6 +214,7 @@ import {
   collectOpenPhases,
   findProgressPercent,
   readProgressPercent,
+  holdStatedPercent,
   computeProgressPercent,
   normalizeProgressNumbers,
   normalizeStateStatus,
@@ -4155,7 +4156,7 @@ function buildStateFrontmatter(
   if (progressPercent === null && progressRaw && !percentUnmeasured && diskScope === SCOPE.COMPLETE) {
     const found = findProgressPercent(progressRaw);
     // #7455: a percent the user wrote is held to 0-100.
-    if (found) progressPercent = Math.max(0, clampPercentFromFraction(found.percent / 100));
+    if (found) progressPercent = holdStatedPercent(found.percent);
   }
 
   let normalizedStatus = normalizeStateStatus(status, pausedAt);
