@@ -544,6 +544,29 @@ describe('#6088 two different values of a phase flag are refused', () => {
     }
   });
 
+  // The verbs that take the phase as a word or as `--phase`: an empty one beside the word is unfilled.
+  const wordOrFlag = phaseFlagVerbs().filter(({ flag, spec }) => flag === 'phase' && spec.interleavedPositionals && spec.positionals >= 3);
+
+  test('the walk for an empty flag beside a phase word reaches the verbs that take both', () => {
+    const walked = wordOrFlag.map((c) => c.verb);
+    for (const known of ['init.execute-phase', 'phase.complete', 'state.complete-phase']) {
+      assert.ok(walked.includes(known), `${known} is not walked`);
+    }
+  });
+
+  for (const { verb } of wordOrFlag) {
+    for (const empty of [['--phase='], ['--phase', '']]) {
+      test(`${verb} 3 ${empty.join(' ') || "--phase ''"} says --phase requires a value`, () => {
+        const start = filesOf(dir);
+        const r = runTools(['--json-errors', ...verb.split('.'), '3', ...empty], dir);
+        const body = lastJsonLine(r.stderr);
+        assert.equal(body?.reason, USAGE, r.stderr);
+        assert.ok(String(body.message).includes('--phase requires a value'), r.stderr);
+        assert.deepEqual(filesOf(dir), start);
+      });
+    }
+  }
+
   // Through real dispatch, so a verb that reads the flag past phaseArg turns its row red.
   for (const { verb, flag, spec } of phaseFlagVerbs()) {
     const required = (spec.requiredFlags ?? []).filter((f) => f !== flag).flatMap((f) => [`--${f}`, 'v']);
