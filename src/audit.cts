@@ -300,21 +300,13 @@ function isAuditItemAcknowledged(
 }
 
 /**
- * A frontmatter field as text. A bare line parses to `{}`, not a string. Reading
- * one as a string threw, which reduced a whole scan category to one `scan_error`;
- * a map with its own `toString` key threw where the report printed it. A
- * non-string or empty value gives `fallback`.
+ * A frontmatter field as text. A bare line parses to `{}`, not a string, and
+ * reading one as a string threw, which reduced a whole scan category to one
+ * `scan_error`. A non-string or empty value gives `fallback`.
  */
 function fmText(fm: Record<string, unknown>, field: string, fallback: string): string {
   const value = fm[field];
   return typeof value === 'string' && value ? value : fallback;
-}
-
-/** A field the report only prints: a list shows its text entries, joined; else as `fmText`. */
-function fmDisplayText(fm: Record<string, unknown>, field: string): string {
-  const value = fm[field];
-  if (!Array.isArray(value)) return fmText(fm, field, '');
-  return value.filter((entry): entry is string => typeof entry === 'string').join(', ');
 }
 
 /**
@@ -757,7 +749,7 @@ function scanThreads(planDir: string): ScanOutcome<ThreadItem> {
     }
 
     // Extract title from # Thread: heading or frontmatter title
-    let title = sanitizeForDisplay(fmDisplayText(fm, 'title'));
+    let title = sanitizeForDisplay(fm.title || '');
     if (!title) {
       const headingMatch = content.match(/^#\s*Thread:\s*(.+)$/m);
       if (headingMatch) {
@@ -861,8 +853,8 @@ function scanTodos(todosBase: string): ScanOutcome<TodoItem> {
 
     results.push({
       filename: sanitizeLabel(entry.name),
-      priority: sanitizeForDisplay(fmDisplayText(fm, 'priority')),
-      area: sanitizeForDisplay(fmDisplayText(fm, 'area')),
+      priority: sanitizeForDisplay(fm.priority || ''),
+      area: sanitizeForDisplay(fm.area || ''),
       summary,
     });
   }
