@@ -811,8 +811,8 @@ const PHASE_FORMS = [
   ['3'],
   ['--phase', '3'],
   ['--phase=3'],
-  ['--phase', '1', '--phase', '3'],
-  ['--phase=1', '--phase=3'],
+  ['--phase', '3', '--phase', '3'],
+  ['--phase=3', '--phase=3'],
   ['3', '3'],
   ['3', '--phase', '3'],
 ];
@@ -1283,6 +1283,23 @@ suite('#6088 phase add-batch keeps refusing --id among the descriptions', [
 suite('#6088 the shipped plan-progress call takes the plan id and the status word', [
   lock('update-plan-progress N plan complete', ['roadmap', 'update-plan-progress', '3', '03-01', 'complete'],
     ok({ json: { updated: true, phase: '3', complete: true }, after: { checked: ['Phase 3'] } })),
+]);
+
+suite('#6088 two --phase values that differ are refused', [
+  ...[
+    ['phase complete --phase 3 --phase 4', ['phase', 'complete', '--phase', '3', '--phase', '4']],
+    ['phase complete 4 --phase 3 --phase 4', ['phase', 'complete', '4', '--phase', '3', '--phase', '4']],
+    ['phase complete --phase=1 --phase=3', ['phase', 'complete', '--phase=1', '--phase=3']],
+    ['phase list-plans --phase 1 --phase 3', ['phase', 'list-plans', '--phase', '1', '--phase', '3']],
+    ['init execute-phase --phase=1 --phase=3', ['init', 'execute-phase', '--phase=1', '--phase=3']],
+    ['state complete-phase --phase 3 --phase 4', ['state', 'complete-phase', '--phase', '3', '--phase', '4']],
+    ['state begin-phase', ['state', 'begin-phase', '--phase', '3', '--phase', '4']],
+    ['state planned-phase', ['state', 'planned-phase', '--phase', '3', '--phase', '4']],
+    ['state signal-waiting', ['state', 'signal-waiting', '--phase', '3', '--phase', '4']],
+    ['state record-metric', ['state', 'record-metric', '--phase', '3', '--phase', '4', '--plan', '1', '--duration', '1m']],
+    ['state add-decision', ['state', 'add-decision', '--phase', '3', '--phase', '4', '--summary', 's']],
+    ['state add-roadmap-evolution', ['state', 'add-roadmap-evolution', '--phase', '3', '--phase', '4', '--action', 'added']],
+  ].map(([id, argv]) => lock(id, argv, usage('two different phases given'))),
 ]);
 
 suite('#6088 a stray word after run is refused', [

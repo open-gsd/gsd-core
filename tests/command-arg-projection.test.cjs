@@ -1355,9 +1355,23 @@ describe('#6088 phaseArg', () => {
     }
   });
 
-  test('the same phase twice is accepted, and the last --phase wins', () => {
-    for (const tail of [['3', '--phase', '3'], ['--phase=3', '3'], ['3', '3'], ['--phase', '1', '--phase', '3'], ['--phase=1', '--phase=3']]) {
+  test('the same phase twice is accepted, and the last --phase is handed on', () => {
+    for (const tail of [['3', '--phase', '3'], ['--phase=3', '3'], ['3', '3'], ['--phase', '3', '--phase', '3'], ['--phase=3', '--phase=3']]) {
       assert.deepStrictEqual(phaseArg(...tail), { ok: true, phase: '3' }, JSON.stringify(tail));
+    }
+    assert.deepStrictEqual(phaseArg('--phase', '3', '--phase=03'), { ok: true, phase: '03' });
+  });
+
+  test('every --phase value is compared, whether or not the spec repeats the flag', () => {
+    const single = { valueFlags: ['phase'], positionals: 3, interleavedPositionals: true };
+    for (const under of [spec, single]) {
+      const read = (...tail) => projection.phaseArg(['init', 'verb', ...tail], under);
+      for (const tail of [['--phase', '3', '--phase', '4'], ['4', '--phase', '3', '--phase', '4'], ['--phase', '4', '--phase', '3', '--phase', '4']]) {
+        assert.match(read(...tail).reason ?? '', /two different phases given/, JSON.stringify(tail));
+      }
+      for (const tail of [['--phase', '3', '--phase'], ['--phase', '', '--phase', '3']]) {
+        assert.strictEqual(read(...tail).reason, '--phase requires a value', JSON.stringify(tail));
+      }
     }
   });
 
