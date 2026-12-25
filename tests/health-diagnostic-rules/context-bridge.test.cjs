@@ -85,6 +85,12 @@ describe('W032 (context warnings inactive on a plugin-only Claude install)', () 
     assert.deepEqual(rule.check({ cwd }), []);
   });
 
+  test('a statusLine that only names the statusline script is not wired (#7539)', (t) => {
+    const statusLine = { type: 'command', command: 'cat /home/u/.claude/hooks/gsd-statusline.js | wc -l' };
+    const { cwd } = setup(t, { global: { ...PLUGIN, statusLine } });
+    assert.equal(rule.check({ cwd }).length, 1);
+  });
+
   test('a disabled plugin reports nothing', (t) => {
     const { cwd } = setup(t, { global: { enabledPlugins: { 'gsd-core@gsd-core': false } } });
     assert.deepEqual(rule.check({ cwd }), []);
