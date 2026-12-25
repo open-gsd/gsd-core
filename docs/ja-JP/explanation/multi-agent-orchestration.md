@@ -36,7 +36,7 @@ Orchestrator（ワークフロー .md ファイル）
     ├── 結果収集
     │
     └── 状態更新
-        gsd-tools.cjs state update / state patch / state advance-plan
+        gsd-tools.cjs state update/patch/advance-plan
 ```
 
 オーケストレーターは意図的に薄く保たれています。ドメインについて推論せず、コードを書かず、次のステップへルーティングする以上に結果を解釈しません。この境界により各レイヤーの責任が明確になり、オーケストレーターのコンテキストにドメインノイズが蓄積するのを防ぎます。

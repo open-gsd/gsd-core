@@ -85,7 +85,7 @@ including a mechanism smaller than, or different from, the one its `fix_hint` na
 plans, or apply a `fix_hint` that contradicts a constraint from Step 2.5 — that one goes to
 `## REVISION_CONFLICT` instead.
 
-**A phase plan that has run:** `gsd_run query phase-plan-index "$PHASE"` reports it with
+**A phase plan that has run:** `gsd_run query phase-plan-index ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE"` reports it with
 `has_summary: true`. It does not run again, so an edit to it changes no code. When its built work
 already follows a ruling, cite the `D-NN` in the task that built it. When a ruling or an issue
 changes that work, put the change in a task of a plan that has yet to run (add one if none is
@@ -109,7 +109,7 @@ ruled one, and name the `D-NN` and the task that makes the change.
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "fix($PHASE): revise plans based on checker feedback" --files "${PLANNING_ROOT}"/phases/$PHASE-*/$PHASE-*-PLAN.md
+gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "fix($PHASE): revise plans based on checker feedback" --files "${PLANNING_ROOT}"/phases/$PHASE-*/$PHASE-*-PLAN.md
 ```
 
 ### Step 7: Return Revision Summary

@@ -49,6 +49,14 @@ const {
   diffLiveConfig,
   formatViolations,
 } = require('./live-config-guard.cjs');
+const {
+  LEDGER_ENV: STATE_WRITE_LEDGER_ENV,
+  TEST_FILE_ENV: STATE_WRITE_TEST_FILE_ENV,
+  preloadShimSource,
+  nodeOptionsWithRequire,
+  readStateWriteLedger,
+  formatStateWriteReport,
+} = require('./raw-state-write-guard.cjs');
 
 const SUITES = ['all', 'unit', 'integration', 'install', 'security', 'slow', 'qa'];
 
@@ -2133,6 +2141,24 @@ async function main() {
   // success path; kept only long enough to read back on a timeout.
   const eventsDir = mkdtempSync(join(tmpdir(), 'gsd-run-tests-events-'));
 
+  // #5120 (ADR-4629 guard roster: no raw STATE.md write outside the seam): every
+  // chunk, and every subprocess its tests spawn that inherits NODE_OPTIONS, loads
+  // the raw STATE.md write check and appends to one ledger for the run, read after
+  // the last chunk. Created empty here so a missing ledger means the check broke,
+  // never that nothing was written (#5170). The ledger path rides inside a per-run
+  // preload shim rather than only in the environment: tests/helpers/isolated-env.cjs,
+  // the mandated child-env helper, strips every GSD_* variable but keeps NODE_OPTIONS.
+  // The shim is prepended, so a run-tests a test spawns names its own ledger before
+  // the outer run's shim does and keeps its children's writes out of the outer ledger.
+  const stateWriteLedgerPath = join(eventsDir, 'state-writes.ndjson');
+  writeFileSync(stateWriteLedgerPath, '');
+  const stateWritePreloadPath = join(eventsDir, 'raw-state-write-preload.cjs');
+  // The shim's source is the guard's own (preloadShimSource): it sets the preload marker
+  // the install sentinel records, so only a process that came through this shim counts
+  // against the chunk count below (a direct require of the guard does not).
+  writeFileSync(stateWritePreloadPath, preloadShimSource(stateWriteLedgerPath));
+  const stateWriteNodeOptions = nodeOptionsWithRequire(process.env.NODE_OPTIONS, stateWritePreloadPath);
+
   // #5071: when set, each chunk's per-file `test:summary` durations are
   // appended here (CI uploads the file per Windows shard; gen-test-timings
   // --platform turns it into the platform table). Removed from this process's
@@ -2286,6 +2312,12 @@ async function main() {
   }
 
   let firstFailureExit = 0;
+  // #5120: chunks that were actually spawned, compared with the raw STATE.md write
+  // check's install sentinels after the loop (every spawned chunk is a node process
+  // that loads the shim; a chunk skipped after a timeout abort is not counted).
+  let chunksRun = 0;
+  // #5120: the test files of those chunks.
+  const stateWriteTestFilesRun = [];
   for (let i = 0; i < chunks.length; i++) {
     if (chunks.length > 1) {
       console.error(`run-tests: chunk ${i + 1}/${chunks.length} — ${chunks[i].length} files`);
@@ -2373,6 +2405,21 @@ async function main() {
       );
       if (killedInflightText) console.error(killedInflightText);
     };
+    const chunkEnv = {
+      ...process.env,
+      GSD_RUN_TESTS_EVENTS_FILE: chunkEventsPath,
+      GSD_RUN_TESTS_LEDGER_FILE: chunkLedgerPath,
+      // #7174: process-seam writes one marker per spawn here while it runs.
+      GSD_SEAM_INFLIGHT_DIR: chunkInflightDir,
+      // #5473: lets tests/helpers/process-seam.cjs append a record for any
+      // slow or killed spawn to the same jsonl artifact CI already uploads.
+      // Absent when no export file is configured, so local runs write nothing.
+      ...(timingExportPath ? { GSD_SEAM_SPAWN_LOG_FILE: resolve(timingExportPath) } : {}),
+      [STATE_WRITE_LEDGER_ENV]: stateWriteLedgerPath,
+      NODE_OPTIONS: stateWriteNodeOptions,
+    };
+    // A run nested inside another run's test attributes its own writes.
+    delete chunkEnv[STATE_WRITE_TEST_FILE_ENV];
     const result = await runChunk(
       process.execPath,
       [
@@ -2384,23 +2431,15 @@ async function main() {
         ...chunks[i],
       ],
       {
-        env: {
-          ...process.env,
-          GSD_RUN_TESTS_EVENTS_FILE: chunkEventsPath,
-          GSD_RUN_TESTS_LEDGER_FILE: chunkLedgerPath,
-          // #7174: process-seam writes one marker per spawn here while it runs.
-          GSD_SEAM_INFLIGHT_DIR: chunkInflightDir,
-          // #5473: lets tests/helpers/process-seam.cjs append a record for any
-          // slow or killed spawn to the same jsonl artifact CI already uploads.
-          // Absent when no export file is configured, so local runs write nothing.
-          ...(timingExportPath ? { GSD_SEAM_SPAWN_LOG_FILE: resolve(timingExportPath) } : {}),
-        },
+        env: chunkEnv,
         timeoutMs: chunkTimeoutMs,
         graceMs: chunkKillGraceMs,
         onTimeout: reportChunkTimeout,
       },
     );
     const elapsedMs = Number(process.hrtime.bigint() - chunkStartedAt) / 1e6;
+    chunksRun++;
+    stateWriteTestFilesRun.push(...chunks[i]);
     // #5071: on every outcome — a failed or killed chunk's COMPLETED files
     // are still genuine measurements — and before the success path below
     // deletes the events file.
@@ -2537,6 +2576,16 @@ async function main() {
     // remaining chunk anyway: the operator sees all failures in one pass,
     // and the first non-zero exit is reported at the end.
   }
+  // #5120: read before eventsDir is removed.
+  const stateWriteReport = formatStateWriteReport(readStateWriteLedger(stateWriteLedgerPath), {
+    chunksRun,
+    testFilesRun: stateWriteTestFilesRun,
+    shimPath: stateWritePreloadPath,
+    nodeOptions: stateWriteNodeOptions,
+  });
+  for (const line of stateWriteReport.lines) console.error(line);
+  if (stateWriteReport.failed && firstFailureExit === 0) firstFailureExit = 1;
+
   // #3889: sweep any events file the per-chunk success path didn't already
   // delete (a timeout diagnostic read one but left it on disk; an aborted
   // run may leave more that were never opened). All diagnostics that needed

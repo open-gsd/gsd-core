@@ -288,6 +288,11 @@ if [ -z "$QUICK_DIR_REL" ] || [ "$_QTOP" != "$_QTOP_DIR" ]; then QUICK_DIR_REL="
 
 **Task file (ADR-6178 D3):** core writes `${quick_id}-TASK.json` only when an annotated hook (one whose `executionContexts` lists `"quick"`) is scheduled; the description goes on stdin, never on a command line.
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 QUICK_TASK_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_TASK_JSON=$(printf '%s' "$DESCRIPTION" | gsd_run quick-tasks-task-json ${GSD_WS:+--ws=${GSD_WS##* }} --quick-id "${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo "ERROR: quick-tasks-task-json failed for ${quick_id}; stopping before any annotated hook runs (ADR-6178 D3)." >&2; exit 1; }
 if [ -n "$QUICK_RESUMED" ] && [ -f "${QUICK_DIR}/${quick_id}-TASK.json" ]; then echo "NOTE: this task scheduled annotated capability hooks. The resumed run does not evaluate its annotated hooks and gates again, not even a gate that stopped the task."; fi
 ```
@@ -323,6 +328,11 @@ If `section_manifest` is `null` or `"research-phase"` is in its `included` list:
 <!-- gsd:quick-cell host=quick point=plan:pre kinds=step,gate mode=always -->
 <!-- gsd:quick-cell host=quick point=plan:pre kinds=contribution into=planner mode=always -->
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 QUICK_PLAN_PRE_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_PLAN_PRE_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --context quick --quick "${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo "ERROR: annotated plan:pre hooks cannot be given task ${quick_id}; stop per Gate stop (ADR-6178 D3)." >&2; exit 1; }
 ```
 
@@ -330,6 +340,11 @@ Read `QUICK_PLAN_PRE_JSON` (empty when skipped) per @gsd-core/references/loop-ho
 
 **Capability gate:**
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 PLAN_PRE_HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --context quick-legacy --raw)
 ```
 
@@ -619,6 +634,11 @@ Note: For quick tasks producing multiple plans (rare), spawn executors in parall
 **Annotated `execute:post` (ADR-6178 D2):** runs after every successful executor run, whatever the flags: the executor returned success, the summary exists and, when the run was isolated, item 1's merge-back succeeded. When the executor or the merge-back failed, dispatch nothing. Skipped on a resumed run.
 <!-- gsd:quick-cell host=quick point=execute:post kinds=step,gate mode=always -->
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 QUICK_EXECUTE_POST_JSON=""; [ -n "$QUICK_RESUMED" ] || QUICK_EXECUTE_POST_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --context quick --quick "${quick_id}" --quick-modes "$QUICK_MODES" --raw) || { echo "ERROR: annotated execute:post hooks cannot be given task ${quick_id}; stop per Gate stop (ADR-6178 D3)." >&2; exit 1; }
 ```
 
@@ -634,6 +654,11 @@ Skip this step entirely if `$FULL_MODE` is false.
 
 **Capability gate:**
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 EXECUTE_POST_HOOKS_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --context quick-legacy --raw)
 ```
 

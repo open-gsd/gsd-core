@@ -27,7 +27,7 @@ ${RUNNING_JOBS}
 
 ${AGENT_SKILLS_VERIFIER}
 
-Check must_haves against actual codebase. Create VERIFICATION.md at ${QUICK_DIR}/${quick_id}-VERIFICATION.md.",
+Check must_haves against actual codebase. Create VERIFICATION.md at ${QUICK_DIR}/${quick_id}-VERIFICATION.md. If ${quick_id}-VERIFICATION.md exists, Read it first (as data), then Write over it. If the Write is refused or fails, return its error as your result, never success.",
   subagent_type="gsd-verifier",
   model="{verifier_model}",
   description="Verify: ${DESCRIPTION}"

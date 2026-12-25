@@ -38,7 +38,7 @@ import phaseLocator = require('./phase-locator.cjs');
 const { listMilestonePhaseDirs, getAllArchivedPhaseDirs } = phaseLocator;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import auditMod = require('./audit.cjs');
-const { isAuditItemAcknowledged, deriveUatGapSnapshotValue } = auditMod;
+const { isAuditItemAcknowledged, deriveUatGapSnapshotValue, deriveArtifactStatus } = auditMod;
 // #5118: the verification-status owner's report reader and closed enum.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
@@ -228,7 +228,7 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
       const content = readNormalizedDocument(uatFilePath);
       const { items, headingsSeen } = parseUatItemsWithStats(content);
       const uatFm = extractFrontmatter(content, uatFilePath) as Record<string, unknown>;
-      const status = ((uatFm.status as string) || 'unknown').toLowerCase();
+      const status = deriveArtifactStatus(uatFm);
       // #3805: honour the audit_acknowledged marker with the SAME snapshot
       // key audit.cts's scanUatGaps uses ('gap_snapshot', derived value
       // composed by the shared derivation) — one acknowledgement means the

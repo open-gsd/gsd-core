@@ -676,4 +676,14 @@ describe('#6431: next, pause-work and resume agree on the pause record', () => {
     assert.match(next, /\*\*Route 8: Paused → resume\*\*\nIf this session's own handoff exists \(`state sessions --pick paused` is `true`\) or STATE\.md shows paused_at/);
     assert.match(next, /a recorded pause, Gate 0, ends the chain at `\/gsd:resume-work`/, 'the --auto chain stops at resume');
   });
+
+  // #7314: the autopause stop message can name a project that is not the current directory. The rule has to be read
+  // before the first block that resolves a path, or that block resolves it in the wrong directory.
+  test('#7314: pause-work goes to the project the stop message names before its first block', () => {
+    const pause = read('pause-work.md');
+    const preamble = pause.slice(0, pause.indexOf('```bash'));
+    assert.match(preamble, /autopause stop message names a project directory/);
+    assert.match(preamble, /with a `cd` command, run that command as it is, alone/);
+    assert.match(preamble, /When it fails, stop and write no handoff/);
+  });
 });
