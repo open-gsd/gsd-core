@@ -25890,4 +25890,10 @@ describe('#7455 state-snapshot reads progress_percent from the Progress line', (
     assert.strictEqual(JSON.parse(result.output).progress.percent, 81);
     assert.strictEqual(snapshotPercent, 81);
   });
+
+  test('the shipped template states the progress rule every phase counts by', () => {
+    const template = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'state.md'), 'utf-8');
+    assert.ok(template.includes('Progress calculation: each phase counts equally, an open phase by its share of finished plans, at most 99% until every phase is complete.'));
+    assert.ok(!template.includes('total plans across all phases'));
+  });
 });
