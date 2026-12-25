@@ -276,6 +276,14 @@ A violation is printed under that line with its kind, the fs function, the
 destination, the product file and line, and the test file whose run produced
 it (`unknown` for a child built with `isolated-env.cjs`).
 
+Missing evidence fails the run, as a violation does:
+
+- a ledger that cannot be read;
+- a ledger line that is no record (a process killed mid-record);
+- a record that could not be written, which leaves `<ledger>.lost`;
+- fewer preload sentinels than spawned chunks;
+- a test file the runner ran that no preload sentinel names.
+
 Limits:
 
 - It sees only code paths the suite executes.
@@ -283,6 +291,15 @@ Limits:
   process where the check installed, at the outermost wrapped call, whose
   destination argument is a string, a Buffer or a `URL` instance with the
   basename `STATE.md`, and whose caller is product code.
+- The wrapped functions are `writeFileSync`, `appendFileSync`, `renameSync`,
+  `copyFileSync`, `cpSync`, `writeFile`, `appendFile`, `rename`, `copyFile` and
+  `cp` on `fs`, and `writeFile`, `appendFile`, `rename`, `copyFile` and `cp` on
+  `fs.promises`.
+- Not recorded: `createWriteStream`; a write through a descriptor or file
+  handle from `open`; a link (`link`, `symlink`); a rename or copy of a
+  directory that holds a `STATE.md`.
+- Not recorded: a write whose nearest caller frame is test code, such as one
+  that passes through a test's own stub of an `fs` function.
 - Under the runner, node exits at start with `ERR_INVALID_PACKAGE_CONFIG` in a
   directory whose nearest `package.json` it rejects as a package config, and
   starts there without the preload (node v24.22.1: 10 of 12 malformed

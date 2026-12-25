@@ -383,4 +383,7 @@ The maintainer ruled on #6111 (2026-11-14) that `gsd_write_state` and the roadma
 
 @@CENSUS@@
 
-**What the census cannot see.** It sees only the writes a test makes. `write-profile --output .planning/STATE.md` (`cmdWriteProfile`, `src/profile-output.cts`) writes STATE.md through the seam without the lock; #5120 does not change it, and it is not a row here.
+**What the census cannot see.** It sees only the writes a test makes. One class it does not list is a command whose destination the user names. When the user names STATE.md, these reach it without the STATE.md lock; #5120 does not change them, and none is a row here:
+
+- `write-profile`, `generate-dev-preferences`, `generate-claude-profile` and `generate-claude-md` with `--output` (`src/profile-output.cts`) write through the seam without the lock. `generate-claude-md` leaves an existing file without GSD markers untouched unless `--force`.
+- `uat.complete-session <file>` (`cmdUatCompleteSession`, `src/uat.cts`) accepts a file inside `.planning/` and writes it raw, with `fs.writeFileSync`.
