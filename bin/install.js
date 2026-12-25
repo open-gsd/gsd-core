@@ -1459,11 +1459,11 @@ if (hasHelp) {
   process.exit(0);
 }
 
-// computePathPrefix: implementation moved to runtimeArtifactConversion._computePathPrefix
+// computePathPrefix: implementation moved to runtimeArtifactConversion.computePathPrefix
 // (ADR-1508 / #1511 Phase 2 — single owner). The const binding above re-binds
 // it here for install.js's own internal call sites only — #2876 retired the
 // module.exports entry (zero consumers found; tests import
-// runtimeArtifactConversion._computePathPrefix directly).
+// runtimeArtifactConversion.computePathPrefix directly).
 // Original doc: Compute the path prefix used for `@file` references in installed
 // command/skill markdown. For global installs under $HOME uses $HOME/... form;
 // OpenCode always uses the absolute path (#2376 Windows, #2831 macOS/Linux).
@@ -1517,7 +1517,7 @@ const filterRuntimeNotesForTarget = runtimeArtifactConversion.filterRuntimeNotes
 // used to follow — bin/install.js had no internal caller for any of them (the
 // descriptor pipeline in runtimeArtifactConversion calls them directly).
 // (All call sites are below this line → no TDZ hazard.)
-const computePathPrefix = runtimeArtifactConversion._computePathPrefix;
+const computePathPrefix = runtimeArtifactConversion.computePathPrefix;
 // #2931 (ADR-1508): the windsurf converter family is single-sourced in the
 // conversion module. install.js re-binds (does not re-define) the one member
 // it still calls internally so there is exactly one body — the
@@ -11458,7 +11458,7 @@ function rewriteInstalledIncludes({ rootDir, relPaths, runtime, isGlobal, instal
     return (fileName.endsWith('.md') || fileName.endsWith('.toml')) && fileName !== 'CHANGELOG.md';
   });
   const includePrefix = isGlobal
-    ? runtimeArtifactConversion._computePathPrefix({
+    ? runtimeArtifactConversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       resolvedTarget: path.resolve(installRoot), // a trailing slash must not make the default dir look custom

@@ -224,7 +224,7 @@ function executingPackageRoot(): string { return path.dirname(path.dirname(runti
  * skills/commands/agents pass and for the corpus pass below (#4779), so the two cannot disagree.
  */
 function opencodeFamilyPathPrefix(runtime: string, configDir: string, isGlobal: boolean): string {
-  return (runtimeArtifactConversion as any)._computePathPrefix({
+  return (runtimeArtifactConversion as any).computePathPrefix({
     isGlobal,
     isOpencode: hostBehaviorsFor(runtime).skipHomePrefixSubstitution === true,
     isWindowsHost: process.platform === 'win32',

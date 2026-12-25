@@ -312,7 +312,7 @@ export function resolveScope(input: ResolveScopeInput): ResolvedScope {
  * `runtime-artifact-install-plan.cts` and `surface.cts`) were each
  * independently re-deriving this same `scope === 'global'` comparison — four
  * copies of one rule that could silently drift apart (#2870). They exist
- * because `runtime-artifact-conversion.cts`'s `_computePathPrefix` takes
+ * because `runtime-artifact-conversion.cts`'s `computePathPrefix` takes
  * `isGlobal: boolean` at its API boundary, and that boundary is not changing
  * here, so the boolean projection cannot be eliminated — only centralized to
  * the one place below.

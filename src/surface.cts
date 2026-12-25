@@ -64,7 +64,7 @@ const {
 import { CLUSTERS } from './clusters.cjs';
 import type { ClusterMap } from './clusters.cjs';
 // #2870: `isGlobalScope` centralizes the `scope === 'global'` boolean
-// projection `applySurface` needs at `_computePathPrefix`'s `isGlobal:
+// projection `applySurface` needs at `computePathPrefix`'s `isGlobal:
 // boolean` boundary (see its doc comment in install-scope.cts for why the
 // projection is centralized rather than eliminated).
 import { isGlobalScope } from './install-scope.cjs';
@@ -495,7 +495,7 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
   // (unlike the old inline `undefined === 'global'`, which silently
   // evaluated to `false`) — the default is what makes an undefined scope
   // resolve to `'global'` here, exactly as it did before. `isGlobalScope`
-  // then projects the defaulted value to the boolean `_computePathPrefix`'s
+  // then projects the defaulted value to the boolean `computePathPrefix`'s
   // existing `isGlobal: boolean` API requires.
   const _isGlobal = isGlobalScope(layout.scope ?? 'global');
   const _isOpencode = hostBehaviorsFor(layout.runtime).opencodePathPrefix === true;
@@ -504,7 +504,7 @@ function applySurface(runtimeConfigDir: string, layout: Layout, manifest: Map<st
   // A later gsd-tools surface apply runs in another process, so it must reuse
   // the persisted, root-relative prefix the installer actually emitted.
   const _relativeIncludePrefix = readRelativeIncludePrefix(runtimeConfigDir);
-  const _pathPrefix = runtimeArtifactConversion._computePathPrefix({ isGlobal: _isGlobal, isOpencode: _isOpencode, isWindowsHost: _isWindowsHost, resolvedTarget: _resolvedTarget, homeDir: _homeDir, projectRelative: !_isGlobal && typeof _relativeIncludePrefix === 'string', projectRelativePath: _relativeIncludePrefix, localDirName: runtimeArtifactConversion._localIncludeDirName(layout.runtime) });
+  const _pathPrefix = runtimeArtifactConversion.computePathPrefix({ isGlobal: _isGlobal, isOpencode: _isOpencode, isWindowsHost: _isWindowsHost, resolvedTarget: _resolvedTarget, homeDir: _homeDir, projectRelative: !_isGlobal && typeof _relativeIncludePrefix === 'string', projectRelativePath: _relativeIncludePrefix, localDirName: runtimeArtifactConversion._localIncludeDirName(layout.runtime) });
   const _attribution = opts?.resolveAttribution ? opts.resolveAttribution(layout.runtime) : undefined;
   // #2875 Part 2 (row I1): layout.configDir is this call's install root.
   const agentCtx: AgentCtx = { runtime: layout.runtime, pathPrefix: _pathPrefix, attribution: _attribution, targetDir: layout.configDir };

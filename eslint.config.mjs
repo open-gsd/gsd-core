@@ -391,6 +391,8 @@ export default tseslint.config(
       'gsd-core/bin/lib/command-roster.cjs',
       'gsd-core/bin/lib/runtime-artifact-conversion.cjs',
       'gsd-core/bin/lib/runtime-artifact-install-plan.cjs',
+      // #7472: tsc-generated runtime artifact — lint src/install-file-plan.cts, not this.
+      'gsd-core/bin/lib/install-file-plan.cjs',
       'gsd-core/bin/lib/runtime-artifact-layout.cjs',
       'gsd-core/bin/lib/install-scope.cjs',
       'gsd-core/bin/lib/installed-surface-resolver.cjs',
