@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isFlagToken } from './command-arg-projection.cjs';
+import { specFor } from './cli-surface.cjs';
 import { quickTaskRows } from './markdown-table.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
@@ -262,17 +263,19 @@ function resolveQuickResumeOrExit(ctx: ProjectContext, slug: string): QuickResum
  * flag-shaped, matching the parser seam.
  */
 function splitQuickResumeArgs(tokens: string[]): { resumeCount: number; descriptionTokens: string[] } {
+  // The flags that name an existing task, as `init.quick` declares them.
+  const resumeFlags = (specFor('init.quick').valueFlags ?? []).map((flag) => `--${flag}`);
   let resumeCount = 0;
   const descriptionTokens: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
-    if (tok === '--resume') {
+    if (resumeFlags.includes(tok)) {
       resumeCount++;
       const next = tokens[i + 1];
       if (next !== undefined && !isFlagToken(next)) i++;
       continue;
     }
-    if (tok.startsWith('--resume=')) {
+    if (resumeFlags.some((flag) => tok.startsWith(`${flag}=`))) {
       resumeCount++;
       continue;
     }

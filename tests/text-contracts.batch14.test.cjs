@@ -19,22 +19,27 @@ const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const CONTRACT = 'plan-phase-coverage-gate';
-const PLAN = path.join('gsd-core', 'workflows', 'plan-phase.md');
+const HOST = path.join('gsd-core', 'workflows', 'plan-phase.md');
+// #7290: the gate's text lives in a step file that plan-phase.md loads.
+const PLAN = path.join('gsd-core', 'workflows', 'plan-phase', 'steps', 'requirements-coverage-gate.md');
 const SHIPPED = fs.readFileSync(path.join(ROOT, PLAN), 'utf8');
+const SHIPPED_HOST = fs.readFileSync(path.join(ROOT, HOST), 'utf8');
 // #6814's base line, the one the contract must refuse.
 const GREP_LINE = 'PLAN_REQS=$(grep -h "requirements_addressed\\|requirements:" ${PHASE_DIR}/*-PLAN.md 2>/dev/null | tr -d \'[]\' | tr \',\' \'\\n\' | sed \'s/^[[:space:]]*//\' | sort -u)';
 
-/** A tree holding this contract and plan-phase.md as `edit` leaves the shipped text. */
-function makeTree(t, edit) {
+/** A tree holding this contract, the step file and plan-phase.md, with `edit` applied to one of the two. */
+function makeTree(t, edit, target = PLAN) {
   const root = createTempDir('gsd-coverage-gate-contract-');
   t.after(() => cleanup(root));
   const dir = path.join(root, 'contracts');
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'scripts', 'static-checks', 'text-contracts', `${CONTRACT}.cjs`), path.join(dir, `${CONTRACT}.cjs`));
   fs.mkdirSync(path.dirname(path.join(root, PLAN)), { recursive: true });
-  const text = edit(SHIPPED);
-  assert.notEqual(text, SHIPPED, 'the mutation must change plan-phase.md');
-  fs.writeFileSync(path.join(root, PLAN), text);
+  for (const [rel, shipped] of [[PLAN, SHIPPED], [HOST, SHIPPED_HOST]]) {
+    const text = rel === target ? edit(shipped) : shipped;
+    if (rel === target) assert.notEqual(text, shipped, `the mutation must change ${rel}`);
+    fs.writeFileSync(path.join(root, rel), text);
+  }
   return { root, dir };
 }
 
@@ -66,11 +71,13 @@ describe('plan-phase-coverage-gate (#6814)', () => {
     ['aPathReadWithoutIfs', replaceOnce('while IFS= read -r p;', 'while read -r p;'), /read each plan path verbatim/],
     ['anotherField', replaceOnce('--field requirements', '--field requirements_addressed'), /a field the plan format does not have/],
     ['aRootPlanGlob', replaceOnce('**Step 2: Compare.**', '**Step 2: Compare** each `*-PLAN.md`.'), /must not glob root plan files/],
-    ['aMissingSectionEnd', replaceOnce('## 13a. Decision Coverage Gate', '## Decision Coverage Gate'), /closing marker/],
+    ['aMissingSectionEnd', replaceOnce('## 13a. Decision Coverage Gate', '## Decision Coverage Gate'), /closing marker/, HOST],
+    ['skippingPastStep13a', replaceOnce('Proceed to step 13a.', 'Proceed to step 14.'), /must go on with step 13a/],
+    ['droppingTheLoadLine',replaceOnce('steps/requirements-coverage-gate.md', 'steps/gone.md'), /must load the gate/, HOST],
   ];
-  for (const [name, edit, expected] of MUTATIONS) {
+  for (const [name, edit, expected, target] of MUTATIONS) {
     test(`${name} is exactly one finding`, (t) => {
-      const found = messages(makeTree(t, edit));
+      const found = messages(makeTree(t, edit, target));
       assert.equal(found.length, 1, found.join('\n'));
       assert.match(found[0], expected);
     });

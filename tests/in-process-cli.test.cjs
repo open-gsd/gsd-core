@@ -807,6 +807,7 @@ test('module-level caches are reset around every in-process call (#6332)', async
     require('../gsd-core/bin/lib/state.cjs');
     require('../gsd-core/bin/lib/model-resolver.cjs');
     require('../gsd-core/bin/lib/unusable-input.cjs');
+    require('../gsd-core/bin/lib/install-effort-resolver.cjs');
     const names = invocationResetNames();
 
     for (const name of [
@@ -815,6 +816,7 @@ test('module-level caches are reset around every in-process call (#6332)', async
       'config-loader.gitIgnoredCache',
       'model-resolver.unmappableWarnings',
       'unusable-input.warnedInputs',
+      'install-effort-resolver.warnedConfigReads',
     ]) {
       assert.ok(names.includes(name), `${name} is not registered; registered: ${names.join(', ')}`);
     }
@@ -837,6 +839,23 @@ test('module-level caches are reset around every in-process call (#6332)', async
     assert.ok(first.stderr.length > 0, 'the unknown key is warned about');
     assert.equal(second.stderr, first.stderr, 'the second call warns exactly as the first did');
     assert.equal(twiceInOneCall.stderr, first.stderr, 'two loads in one call warn once');
+  });
+
+  // #7312: the install-time config readers warn once per file and problem, also per invocation.
+  await t.test('a broken config is warned about on every call of the install-time readers', async (t2) => {
+    const { readGsdEffectiveEffortConfig } = require('../gsd-core/bin/lib/install-effort-resolver.cjs');
+    const project = tempDir(t2);
+    const env = isolatedEnv({ home: tempDir(t2) });
+    fs.mkdirSync(path.join(project, '.planning'));
+    fs.writeFileSync(path.join(project, '.planning', 'config.json'), '{"effort": {},}');
+
+    const first = await runInProcess(() => { readGsdEffectiveEffortConfig(project); }, { env });
+    const second = await runInProcess(() => { readGsdEffectiveEffortConfig(project); }, { env });
+    const twiceInOneCall = await runInProcess(() => { readGsdEffectiveEffortConfig(project); readGsdEffectiveEffortConfig(project); }, { env });
+
+    assert.ok(first.stderr.length > 0, 'the broken config is warned about');
+    assert.equal(second.stderr, first.stderr, 'the second call warns exactly as the first did');
+    assert.equal(twiceInOneCall.stderr, first.stderr, 'two reads in one call warn once');
   });
 });
 

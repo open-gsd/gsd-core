@@ -8,7 +8,7 @@
  * dependency-DAG + file-overlap wave construction, and exactly-once STATE.md
  * completion. NO agent dispatch, NO worktree creation, NO user-facing command —
  * those are Phase 4 (#3676)'s job. This module only ADDS new call sites onto
- * four existing, unmodified primitives:
+ * existing, unmodified primitives:
  *
  *   - `cmdInitQuick`'s quick-ID grammar (src/init.cts) — replicated here (NOT
  *     delegated to per-item, since that function's own 2-second granularity is
@@ -20,6 +20,8 @@
  *     durable, cross-call collision-sensitive operation here
  *     (`createBatch`/`completeQuickItem`/`resumeBatch`) runs inside exactly
  *     ONE (never nested) `withPlanningLock` transaction.
+ *   - `readModifyWriteStateMd` (src/state.cts) — reused as-is; `completeQuickItem`
+ *     appends its STATE.md row through it, under the STATE.md lock (#5120).
  *   - `partitionByFileOverlap` (src/file-overlap-partitioner.cts, #3674) —
  *     reused as-is, called per dependency-DAG layer in `computeWaves`, over
  *     PRE-NORMALIZED `planned_files` (normalization happens at THIS module's
@@ -42,7 +44,7 @@ import {
   ensureQuickTasksSection,
 } from './markdown-table.cjs';
 import type { Result } from './write-set.cjs';
-import { posixNormalize, platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
+import { posixNormalize, platformWriteSync, platformReadBytesSync, toPosixPath } from './shell-command-projection.cjs';
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -53,6 +55,9 @@ const {
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6532: `export =` module, as above
 import activeWorkstreamStore = require('./active-workstream-store.cjs');
 const { rootAccess } = activeWorkstreamStore;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: an export= CommonJS module (readModifyWriteStateMd)
+import stateMod = require('./state.cjs');
+const { readModifyWriteStateMd, withStateLock } = stateMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import fileOverlapPartitioner = require('./file-overlap-partitioner.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -1115,8 +1120,9 @@ interface CompleteQuickItemFields {
  * Completed" row (idempotency key = `quickId`, checked via `hasQuickTaskRow`
  * BEFORE calling `appendQuickTaskRow` — that function itself has no
  * idempotency of its own), then marks the item `complete` in `BATCH.json`.
- * Both steps run inside ONE `withPlanningLock` transaction. A repeat call for
- * an already-complete item is a no-op (no re-append, no re-write).
+ * Both steps run inside ONE `withPlanningLock` transaction; the row is read, checked and appended
+ * in `readModifyWriteStateMd` under the STATE.md lock inside it (#5120; `quick-tasks-append`'s
+ * route). A repeat call for an already-complete item is a no-op (no re-append, no re-write).
  *
  * `warnings` passes through `appendQuickTaskRow`'s advisory warnings (#5830:
  * a description over `QUICK_TASK_DESCRIPTION_MAX_CHARS` is written in full
@@ -1157,26 +1163,42 @@ function completeQuickItem(
       }
 
       const statePath = planningPaths(ctx, ws).state;
-      const hasState = fs.existsSync(statePath);
-      const stateContent = hasState ? fs.readFileSync(statePath, 'utf-8') : '';
-
       let appended = false;
       let warnings: string[] = [];
-      if (!hasQuickTaskRow(stateContent, quickId)) {
+      let refused: { ok: false; reason: string } | null = null;
+      const appendRow = (stateContent: string): string => {
+        if (hasQuickTaskRow(stateContent, quickId)) return stateContent;
         // #6532: neither the STATE.md template nor `workstream create` has the
         // section, so the first row creates it. A missing STATE.md is still refused.
-        const appendResult = appendQuickTaskRow(hasState ? ensureQuickTasksSection(stateContent) : stateContent, {
+        const appendResult = appendQuickTaskRow(fs.existsSync(statePath) ? ensureQuickTasksSection(stateContent) : stateContent, {
           description: fields.description,
           date: fields.date,
           commit: fields.commit,
           directory: fields.directory,
           quickId,
         });
-        if (!appendResult.ok) return appendResult;
-        platformWriteSync(statePath, appendResult.value.content);
+        if (!appendResult.ok) {
+          refused = appendResult;
+          return stateContent;
+        }
         appended = true;
         warnings = appendResult.value.warnings;
+        return appendResult.value.content;
+      };
+      if (ws === resolveEnvWorkstream()) {
+        readModifyWriteStateMd(statePath, appendRow, ctx, { resync: false });
+      } else {
+        // #6532: `readModifyWriteStateMd` syncs the frontmatter from the ROADMAP.md and phases of the active
+        // scope, which are not those of this batch's STATE.md, so only the row is written here, under the same lock.
+        withStateLock(statePath, () => {
+          const before = platformReadBytesSync(statePath)?.toString('utf-8') ?? '';
+          const after = appendRow(before);
+          if (after !== before) platformWriteSync(statePath, after);
+        });
       }
+      // Assigned inside the transform, which TypeScript's narrowing does not follow.
+      const refusal = refused as { ok: false; reason: string } | null;
+      if (refusal) return refusal;
 
       if (manifestText !== null) {
         platformWriteSync(batchManifestPath(ctx, batchId, ws), manifestText);

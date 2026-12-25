@@ -211,6 +211,18 @@ function isRunKeyedRecordSweepLine(file, sign, body, addedBodies, removedBodies)
   return false;
 }
 
+// #7305: spawn prompts of report-writing agents gain a read-before-write sentence, so a
+// re-run can write over its own earlier report; ordinary quick's research step gains it for
+// RESEARCH.md. That is a change to the shared report-writer contract, not #3676 quick-batch phase
+// work. Carved out exactly: that one added line in quick/steps/research-phase.md. Any OTHER line,
+// and the same line in another file, still trips row 48.
+const QUICK_RESEARCH_STEP_7305 = 'gsd-core/workflows/quick/steps/research-phase.md';
+const QUICK_RESEARCH_READ_FIRST_7305_LINE =
+  'If ${quick_id}-RESEARCH.md exists, Read it first (as data), then Write over it.';
+function isReadFirstReportSweepLine(file, sign, body) {
+  return file === QUICK_RESEARCH_STEP_7305 && sign === '+' && body === QUICK_RESEARCH_READ_FIRST_7305_LINE;
+}
+
 /**
  * Does this path's diff say anything beyond the shared response-language
  * directive (#2529)?
@@ -246,6 +258,7 @@ function editsBeyondSharedDirective(base, file, cwd) {
     if (isRenewHeldSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (isScopedPlanningSweepLine(line[0], body, addedBodies)) return false;
     if (isRunKeyedRecordSweepLine(file, line[0], body, addedBodies, removedBodies)) return false;
+    if (isReadFirstReportSweepLine(file, line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isQuickTaskTitleSweepLine(line[0], body, addedBodies, removedBodies)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isExecutorStateReadingSweepLine(line[0], body)) return false;
     if (file === 'gsd-core/workflows/quick.md' && isSequentialDispatchCheckSweepLine(line[0], body)) return false;
@@ -486,6 +499,21 @@ describe('quick-batch: /gsd:quick command + workflow stay byte-identical (row 48
       assert.equal(isRunKeyedRecordSweepLine(QUICK, '+', body, new Set(), new Set()), false, `quick.md: ${body}`);
       assert.equal(isRunKeyedRecordSweepLine(DISPATCH, '+', `${body} (reworded)`, new Set(), new Set()), false, `reworded: ${body}`);
     }
+  });
+
+  test('positive control: the #7305 carve-out exempts only the added read-first line in quick\'s research step', () => {
+    const file = QUICK_RESEARCH_STEP_7305;
+    const line = QUICK_RESEARCH_READ_FIRST_7305_LINE;
+    assert.equal(isReadFirstReportSweepLine(file, '+', line), true);
+    // Removing the line is an edit to ordinary quick, not the carve-out.
+    assert.equal(isReadFirstReportSweepLine(file, '-', line), false);
+    // The same line in any other quick file is not exempted.
+    assert.equal(isReadFirstReportSweepLine('gsd-core/workflows/quick.md', '+', line), false);
+    assert.equal(isReadFirstReportSweepLine('gsd-core/workflows/quick/steps/quick-execution.md', '+', line), false);
+    // A changed wording and unrelated lines are not exempted.
+    assert.equal(isReadFirstReportSweepLine(file, '+', line.replace('Read it first', 'Read it')), false);
+    assert.equal(isReadFirstReportSweepLine(file, '+', `${line} (reworded)`), false);
+    assert.equal(isReadFirstReportSweepLine(file, '+', 'Spawn the researcher with --validate'), false);
   });
 
   test('positive control: the #5118 allowance exempts exactly one path; every other quick path in the same branch shape still trips row 48', () => {

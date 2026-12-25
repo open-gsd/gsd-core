@@ -125,8 +125,8 @@ describe('#6785 total_phases across declaration forms', () => {
   test('a fenced example bullet inside the window is not counted', () => {
     writeProject(tmpDir, renderRoadmap('checklist', IDS, { fencedExample: '9: Example' }));
     assert.equal(stateTotals(tmpDir).total, 3);
-    // Pinned known difference (open-gsd/gsd-core#7265): `roadmap analyze` still counts the fenced example.
-    assert.equal(analyzeCount(tmpDir), 4);
+    // Fixed by open-gsd/gsd-core#7265: `roadmap analyze` counted the fenced example.
+    assert.equal(analyzeCount(tmpDir), 3);
   });
 
   test('stored total above the declared count is not lowered by sync (unchanged)', () => {

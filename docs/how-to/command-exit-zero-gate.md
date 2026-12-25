@@ -135,6 +135,7 @@ Once declared and the capability is active, the loop-resolver renders the gate
 at your chosen point. The workflow gate-dispatch (`execute:wave:post`,
 `execute:post`, `plan:post`, `ship:pre`, …) detects the `predicate` shape and
 dispatches the evaluator automatically — no further wiring needed.
+A workflow sets `GSD_WS` from its `--ws <name>` argument; in a call by hand, pass `--ws=<name>` or leave the token out.
 
 ```bash
 gsd_run loop render-hooks ship:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw

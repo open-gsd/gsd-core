@@ -225,14 +225,14 @@ const INSTALLED_POINTER_RE = /@(?:~|\$HOME)\/\.claude\/gsd-core\/references\/(\S
 // DERIVED from the resolved config dir — `.claude/` conventionally, but `--config-dir` makes it
 // anything. So this one cannot be enumerated the way the other three can, and the pattern matches
 // the SHAPE: one or MORE leading segments before `gsd-core`. One is not enough — a config dir nested
-// under the project root emits `@config/nested/gsd-core/…`, driven against `_computePathPrefix`, and a
+// under the project root emits `@config/nested/gsd-core/…`, driven against `computePathPrefix`, and a
 // single-segment pattern misses it. `+` also excludes the bare `@gsd-core/references/` form by
 // construction (it needs at least one segment BEFORE `gsd-core`), so the bare form stays the bare form.
 // A `.` or `..` prefix segment is refused for the same reason the NAME grammar refuses one — the
 // installer emits neither, and accepting them would let a pointer's PREFIX carry a traversal the name
 // half is careful not to.
 //
-// WHAT THIS PATTERN IS AND IS NOT. It is a SHAPE, not an enumeration of what `_computePathPrefix` can
+// WHAT THIS PATTERN IS AND IS NOT. It is a SHAPE, not an enumeration of what `computePathPrefix` can
 // emit, and the difference is the honest statement: a config dir named `config+nested` or `ümlaut`
 // emits a prefix this class does not match, because widening the class to arbitrary directory names is
 // what turns every `@scope/…` token in prose into a pointer. The trade is deliberate and the cost is
@@ -679,7 +679,7 @@ describe('#4841 gate: agent @-includes use the installed-path form', () => {
     assert.deepEqual(
       findInstalledIncludes('see @config/nested/gsd-core/references/tdd.md'),
       ['tdd.md'],
-      'a NESTED config dir resolves too — `_computePathPrefix` emits a multi-segment prefix, and a '
+      'a NESTED config dir resolves too — `computePathPrefix` emits a multi-segment prefix, and a '
         + 'single-segment pattern missed it',
     );
     assert.deepEqual(

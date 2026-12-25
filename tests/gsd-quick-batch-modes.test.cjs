@@ -32,6 +32,7 @@ const {
 } = require('./helpers/quick-batch-modes.cjs');
 const quickBatch = require('../gsd-core/bin/lib/quick-batch.cjs');
 const { parseMarkdownTable } = require('../gsd-core/bin/lib/markdown-table.cjs');
+const { stripFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
 const { collectSections, tokenizeHeadings } = require('../gsd-core/bin/lib/markdown-sectionizer.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
 
@@ -470,6 +471,11 @@ function quickTaskTables(file) {
   });
 }
 
+/** A STATE.md's text after its frontmatter, which a write in the active scope syncs. */
+function stateBody(file) {
+  return stripFrontmatter(fs.readFileSync(file, 'utf8')).trimStart();
+}
+
 /** Rows of the Quick Tasks tables that name `quickId`. */
 function rowsFor(file, quickId) {
   return quickTaskTables(file).flatMap((table) => table.rows).filter((row) => row['#'] === quickId);
@@ -501,6 +507,28 @@ describe('#6532: a batch started with --ws before the steps forwarded it', () =>
       assert.equal(rowsFor(path.join(scopeRoot(dir, home), 'STATE.md'), first).length, 1);
       assert.equal(fs.existsSync(path.join(scopeRoot(dir, 'foo'), 'quick-batches')), false, 'no second copy in foo');
       assert.deepEqual(fs.readFileSync(path.join(scopeRoot(dir, 'foo'), 'STATE.md')), fooState, 'foo has no row');
+    });
+  }
+
+  for (const [label, home] of [['the root .planning/', null], ['another workstream', 'bar']]) {
+    test(`completing it from --ws foo adds only the row to the STATE.md of ${label}`, (t) => {
+      const dir = workstreamProject(t, 'foo', 'bar');
+      const scopeFiles = (ws, version, name) => {
+        fs.writeFileSync(path.join(scopeRoot(dir, ws), 'ROADMAP.md'), `# Roadmap\n\n## Milestone ${version}: ${name}\n\n### Phase 1: A\n`);
+        fs.writeFileSync(path.join(scopeRoot(dir, ws), 'STATE.md'),
+          `---\ngsd_state_version: 1.0\nmilestone: ${version}\nmilestone_name: ${name}\nstatus: planning\n---\n\n# Project State\n\nStatus: planning\n`);
+      };
+      scopeFiles(home, 'v1.0', 'Home');
+      scopeFiles('foo', 'v9.0', 'Foo');
+      const batchId = home === null ? createRootBatch(dir) : createIn(dir, home);
+      const { items: [first] } = JSON.parse(fs.readFileSync(batchFile(dir, home, batchId), 'utf8'));
+      const state = path.join(scopeRoot(dir, home), 'STATE.md');
+      const before = fs.readFileSync(state, 'utf8');
+
+      assert.equal(okIn(dir, 'foo', completeArgs(batchId, first.quick_id)).appended, true);
+      const after = fs.readFileSync(state, 'utf8');
+      assert.ok(after.startsWith(before.trimEnd()), `the frontmatter and body stay as they were:\n${after}`);
+      assert.equal(rowsFor(state, first.quick_id).length, 1);
     });
   }
 
@@ -736,10 +764,10 @@ describe('#6532: quick-batch complete in a STATE.md without a Quick Tasks Comple
   test('the STATE.md that workstream create writes gets the section and the row', (t) => {
     const dir = workstreamProject(t, 'foo');
     const state = path.join(scopeRoot(dir, 'foo'), 'STATE.md');
-    const before = fs.readFileSync(state, 'utf8');
+    const before = stateBody(state);
     const { batchId, items } = completeFirst(dir, 'foo');
     assert.equal(rowsFor(state, items[0].quick_id).length, 1);
-    assert.ok(fs.readFileSync(state, 'utf8').startsWith(before.trimEnd()), 'the rest of STATE.md is unchanged');
+    assert.ok(stateBody(state).startsWith(before.trimEnd()), 'the rest of the body is unchanged');
 
     // The next item, and a repeat of the first, use the section that is there now.
     okIn(dir, 'foo', completeArgs(batchId, items[1].quick_id));
@@ -756,7 +784,7 @@ describe('#6532: quick-batch complete in a STATE.md without a Quick Tasks Comple
     const tail = '\n## Session Continuity\n\nStopped at: x\n';
     fs.writeFileSync(state, head + tail);
     const { items } = completeFirst(dir, 'foo');
-    const text = fs.readFileSync(state, 'utf8');
+    const text = stateBody(state);
     assert.ok(text.startsWith(head) && text.endsWith(tail));
     assert.deepEqual(tokenizeHeadings(text).map((h) => [h.level, h.text]), [
       [1, 'Project State'], [3, 'Blockers/Concerns'], [3, 'Quick Tasks Completed'], [2, 'Session Continuity'],

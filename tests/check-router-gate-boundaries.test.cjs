@@ -38,6 +38,7 @@ const BOUNDARY_RE = /(^|\/)(no-restricted-imports|no-console|no-restricted-prope
 const GATE_MODULES = [
   'gate-decision-coverage-plan',
   'gate-decision-coverage-verify',
+  'gate-decision-format',
   'gate-ui-plan',
   'gate-ui-safety',
   'gate-tdd-review-checkpoint',

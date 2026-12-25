@@ -4041,6 +4041,20 @@ describe('#3861 round 1 — the tests must run what BASH would run', () => {
       'and the mismatch must be stated, not swallowed');
   });
 
+  // #7304: the current review was written after a backup's report, so it overrules the backup.
+  for (const [label, fixText] of [
+    ['and no fix report', undefined],
+    ['and a fix report that does not name it', ['## Fixed Issues', '', '### WR-09: fixed last'].join('\n')],
+  ]) {
+    test(`#7304: a backup does not decide a finding the current review lists, ${label}`, () => {
+      const review = ['---', 'status: issues_found', '---', '', '### CR-01: listed again'].join('\n');
+      const iter = { 2: ['## Fixed Issues', '', '### CR-01: listed again', '', '### WR-02: no longer listed'].join('\n') };
+      const rows = ledgerRows(runShippedDisposition({ reviewText: review, fixText, iterFixText: iter }).ledger);
+      assert.strictEqual(rows.find((r) => r.id === 'CR-01').disposition, 'open');
+      assert.strictEqual(rows.find((r) => r.id === 'WR-02').disposition, 'fixed', 'a finding no longer listed keeps it');
+    });
+  }
+
   // ── #3861 round 5 rework — a REUSED finding id must not inherit the old finding's decision ──
   //
   // Found by the round's own adversarial review, which drove it: ids are reused across re-reviews
