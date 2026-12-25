@@ -10,7 +10,7 @@
 import { gateVerdict, gateUnreadable, isGateUsageFailure } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
 import { statEvidence, readTextEvidence } from './gate-evidence.cjs';
-import { partitionPredicateArgs } from './gate-args.cjs';
+import { readGateArgs, lastValue } from './gate-args.cjs';
 import { resolveContainedPath } from './gate-phase-context.cjs';
 import { isDecisionCoverageGateEnabled } from './gate-config.cjs';
 import { inspectDecisionFormat, type DecisionFormatInspection } from './decisions.cjs';
@@ -72,11 +72,11 @@ function failureMessage(found: DecisionFormatInspection, section: string | null)
 
 export function evaluateDecisionFormat(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
   requireProjectContext(input.ctx, 'evaluateDecisionFormat');
-  const { ctx, args } = input;
-  const { flags, positionals } = partitionPredicateArgs(args);
-  // A valueless `--context` stays a positional; a `--` token is never read as the path.
-  const positional = positionals[0] && !positionals[0].startsWith('--') ? positionals[0] : '';
-  const contextArg = flags['context'] ?? positional;
+  const { ctx } = input;
+  const argv = readGateArgs('decision-format', input.args);
+  if ('failure' in argv) return argv;
+  // A `--context` without a value falls through to the word.
+  const contextArg = lastValue(argv.flags, 'context') ?? argv.words[0] ?? '';
   let contextPath = '';
   if (contextArg) {
     const resolved = resolveContainedPath(contextArg, ctx);
