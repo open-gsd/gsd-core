@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/__main__.py b/src/unifi_scanner/__main__.py
+index ada03d8..a9406b2 100644
+--- a/src/unifi_scanner/__main__.py
++++ b/src/unifi_scanner/__main__.py
+@@ -187,7 +187,7 @@ def run_report_job() -> None:
+         since_timestamp = last_run
+     else:
+         # First run - use initial lookback
+-        since_timestamp = datetime.now(timezone.utc) - timedelta(
++        since_timestamp = datetime.now(timezone.utc) + timedelta(
+             hours=config.initial_lookback_hours
+         )
+         log.info("first_run", lookback_hours=config.initial_lookback_hours)

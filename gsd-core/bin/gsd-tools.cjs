@@ -344,7 +344,7 @@ function warnOnCliSkew(ctx) {
 }
 
 const { resolveActiveWorkstream, applyResolvedWorkstreamEnv, peekActiveWorkstream } = require('./lib/active-workstream-store.cjs');
-const { specFor, GLOBAL_FLAGS, CLI_SURFACE } = require('./lib/cli-surface.cjs');
+const { specFor, GLOBAL_FLAGS, CLI_SURFACE, withoutIgnoredFlags } = require('./lib/cli-surface.cjs');
 
 // #5865: every ./lib module below is required on first use instead of here, so
 // a command loads only the modules it runs. The requires above stay eager:
@@ -443,9 +443,9 @@ const routeVerificationCommand = lazyFn('./lib/verification-command-router.cjs',
 const routePlanningCommand = lazyFn('./lib/planning-command-router.cjs', 'routePlanningCommand');
 const verification = lazyModule('./lib/verification.cjs');
 const routeInitCommand = lazyFn('./lib/init-command-router.cjs', 'routeInitCommand');
-// Stale-bake guard (#1688): warns once when model config changed since agents
-// were last baked on static-frontmatter runtimes (codex/opencode). Invoked
-// from case 'init' below.
+// Stale-bake guard (#1688): warns once when a model config file is newer than the
+// baked agent files on static-frontmatter runtimes (codex/opencode/kilo).
+// Invoked from case 'init' below.
 const warnIfStaleBake = lazyFn('./lib/stale-bake-guard.cjs', 'warnIfStaleBake');
 const loopResolver = lazyModule('./lib/loop-resolver.cjs');
 const brokenWindows = lazyModule('./lib/broken-windows.cjs');
@@ -470,31 +470,7 @@ const cmdGitBaseBranch = lazyFn('./lib/git-base-branch.cjs', 'cmdGitBaseBranch')
 const getEffectiveAuthority = lazyFn('./lib/plan-drift-guard.cjs', 'getEffectiveAuthority');
 const classifyDriftSeverity = lazyFn('./lib/plan-drift-guard.cjs', 'classifyDriftSeverity');
 const comparePhaseStatus = lazyFn('./lib/plan-drift-guard.cjs', 'comparePhaseStatus');
-
-/**
- * Free positional words from `args[from..]` for a spec that sets `freePositionals`: every
- * non-flag token that is not the value of a declared value flag. The walk mirrors the seam's
- * own advance (a value flag takes the next token unless that is flag-shaped; an eq-form token
- * takes none), so a word is never mistaken for a flag value or the reverse. Flag names come
- * from the spec, never from literals.
- */
-function positionalWords(args, spec, from = 1) {
-  const valued = new Set([...(spec.valueFlags ?? []), ...(spec.optionalValueFlags ?? [])]);
-  const eq = new Set(spec.eqFlags ?? []);
-  const words = [];
-  for (let i = from; i < args.length; i++) {
-    const tok = args[i];
-    if (!isFlagToken(tok)) {
-      words.push(tok);
-      continue;
-    }
-    const eqAt = tok.indexOf('=');
-    if (eqAt > 2 && eq.has(tok.slice(2, eqAt))) continue;
-    const next = args[i + 1];
-    if (valued.has(tok.slice(2)) && next !== undefined && !isFlagToken(next)) i += 1;
-  }
-  return words;
-}
+const positionalWords = lazyFn('./lib/command-arg-projection.cjs', 'positionalWords');
 
 // ─── Bridge collapsed (Phase 4) ────────────────────────────────────────────────
 // Non-family commands now run through their CJS handlers directly. Keep the
@@ -911,7 +887,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     if (!handled) config.cmdConfigSetModelProfile(ctx, args[1], raw);
   }
 
-  function routeConfigGet({ args, cwd, raw, defaultValue, ctx }) {
+  function routeConfigGet({ args, cwd, raw, defaultValue, workstreamContext, ctx }) {
+    // #7417: `--all` prints the whole config with the search API keys masked. It takes no key and no default.
+    if (parseNamedArgsOrExit(args, specFor('config-get'), error).all) {
+      if (args.length !== 2 || defaultValue !== undefined) {
+        error('Usage: config-get --all (takes no key and no --default)', ERROR_REASON.USAGE);
+      }
+      config.cmdConfigGetAll(ctx, raw, workstreamContext);
+      return;
+    }
     const configGetSdkArgs = defaultValue !== undefined
       ? [args[1], '--default', defaultValue]
       : args.slice(1);
@@ -956,6 +940,16 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error(`Unexpected argument for config-new-project: ${positionals[1]}. Usage: config-new-project [choices-json] [--dry-run]`, ERROR_REASON.USAGE);
     }
     config.cmdConfigNewProject(ctx, positionals[0], raw, { dryRun: parsed['dry-run'] });
+  }
+
+  // #5681: merge the chosen settings into the global defaults store. One JSON
+  // positional, no flags — the settings workflow is the only caller.
+  function routeConfigSaveDefaults({ args, raw, ctx }) {
+    parseNamedArgsOrExit(args, specFor('config-save-defaults'), error);
+    if (args[1] === undefined) {
+      error('Usage: config-save-defaults <settings-json>', ERROR_REASON.USAGE);
+    }
+    config.cmdConfigSaveDefaults(ctx, args[1], raw);
   }
 
   function routeConfigPath({ args, cwd, raw, workstreamContext, ctx }) {
@@ -2669,6 +2663,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     // following a held degrade rather than deciding a new one, and carries the
     // held answer's own `decidedAt` (#4904). Best-effort: a
     // sentinel write failure here must never fail the wave.
+    readPromptFileArg(parsed, cwd, 'dispatch-isolation');
     const decision = resolveDispatchIsolationDecision({ parsed, cwd });
     const runtimeId = decision.runtimeId;
     let { isolation, exec, harnessFlag } = decision;
@@ -3248,7 +3243,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
               'gsd-executor', readGsdEffectiveModelOverrides(cwd), null, runtimeId);
             model = resolveDispatchModelPin('gsd-executor', pinned);
           }
-          const resolution = resolveRuntimeOrchestratorExec(runtimeId, runtimeEntry, cwdTarget, promptArg, model);
+          const resolution = resolveRuntimeOrchestratorExec(runtimeId, runtimeEntry, cwdTarget, promptArg, model, parsed['prompt-file']);
           // A host declaring orchestrator-worktree whose exec descriptor does not
           // resolve halts THIS wave's dispatch: isolation is forced to 'none' here,
           // and the EXEC_OK fail-closed halt of executor-isolation-dispatch.md treats a null exec as FATAL
@@ -3261,7 +3256,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           // degrades to "no --model" (session model fallback) rather than to
           // resolution.ok === false.
           if (resolution.ok) {
-            exec = { command: resolution.command, args: resolution.args, cwd: resolution.cwd };
+            exec = execOf(resolution);
           } else {
             isolation = 'none';
           }
@@ -3276,7 +3271,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
   }
 
   /** Resolve one runtime descriptor's `orchestratorExec` against a worktree, prompt and model (shared by the host and the #6303 foreign path). */
-  function resolveRuntimeOrchestratorExec(runtimeId, runtimeEntry, cwdTarget, promptArg, model) {
+  function resolveRuntimeOrchestratorExec(runtimeId, runtimeEntry, cwdTarget, promptArg, model, promptFile) {
     const hostIntegration = require('./lib/host-integration.cjs');
     let orchestratorExec = runtimeEntry?.runtime?.orchestratorExec;
     // eslint-disable-next-line local/named-args-spec-from-registry -- compares a runtime descriptor's cwd flag for the host process argv gsd-tools builds, not a gsd-tools CLI flag
@@ -3285,7 +3280,37 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       const ocv = require('./lib/opencode-version.cjs');
       orchestratorExec = ocv.adaptOrchestratorExecForGeneration(orchestratorExec, ocv.detectOpencodeGeneration().generation);
     }
-    return hostIntegration.resolveOrchestratorExec(orchestratorExec, cwdTarget, promptArg, model);
+    const resolution = hostIntegration.resolveOrchestratorExec(orchestratorExec, cwdTarget, promptArg, model, promptFile);
+    if (resolution.reason === 'prompt_exceeds_argv_limit') {
+      process.stderr.write(`dispatch-isolation: ${resolution.reason}: the executor prompt is ${Buffer.byteLength(promptArg)} bytes and ${runtimeId} takes it only as one argument, which Linux caps at 131071 bytes.\n`);
+    }
+    return resolution;
+  }
+
+  /** The `exec` object of an ok resolution; `stdinFile` only where the host reads the prompt from stdin. */
+  function execOf({ command, args, cwd, stdinFile }) {
+    return stdinFile ? { command, args, cwd, stdinFile } : { command, args, cwd };
+  }
+
+  /** #7147: read `--prompt-file` into `parsed.prompt` and make its path absolute, or exit with a usage error. */
+  function readPromptFileArg(parsed, cwd, verb) {
+    const given = parsed['prompt-file'];
+    if (given === null || given === undefined) return;
+    const fail = (why) => error(`${verb}: ${why}`, ERROR_REASON.USAGE);
+    if (parsed.prompt !== null && parsed.prompt !== undefined) fail('pass either --prompt or --prompt-file, not both');
+    if (given === '') fail('--prompt-file needs a path');
+    const file = require('path').resolve(cwd, given);
+    let text;
+    try {
+      // A FIFO or a device would block the read.
+      if (!require('fs').statSync(file).isFile()) throw new Error('not a regular file');
+      text = require('fs').readFileSync(file, 'utf8');
+    } catch (e) {
+      fail(`cannot read --prompt-file ${file}: ${e.message}`);
+    }
+    if (text.length === 0) fail(`--prompt-file is empty: ${file}`);
+    parsed.prompt = text;
+    parsed['prompt-file'] = file;
   }
 
   /** True when `command` is a bare name that resolves to an executable file on PATH, through the shared binary-resolution seam. */
@@ -3339,13 +3364,13 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       // Without a worktree yet (the per-plan decision is taken before it is created) the descriptor is
       // proven resolvable against the project directory and no exec is returned.
       const cwdTarget = parsed['cwd-target'] || cwd;
-      const resolution = resolveRuntimeOrchestratorExec(target, entry, cwdTarget, parsed.prompt ?? undefined, model);
+      const resolution = resolveRuntimeOrchestratorExec(target, entry, cwdTarget, parsed.prompt ?? undefined, model, parsed['prompt-file']);
       if (!resolution.ok) return degrade('descriptor_unresolved');
       return {
         executorRuntime: target,
         fallback: null,
         isolation: 'orchestrator-worktree',
-        exec: parsed['cwd-target'] ? { command: resolution.command, args: resolution.args, cwd: resolution.cwd } : null,
+        exec: parsed['cwd-target'] ? execOf(resolution) : null,
       };
     } catch {
       return none;
@@ -3396,6 +3421,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     //     caller receive a silently different answer, this verb REJECTS the
     //     recording-only knobs outright — they exist to be recorded, and a
     //     read has nothing to record.
+    readPromptFileArg(parsed, cwd, 'inspect-dispatch-isolation');
     const { runtimeId, isolation, exec, harnessFlag } = resolveDispatchIsolationDecision({ parsed, cwd });
     if (parsed.json) {
       // #6303 / #4904: the same key set as `dispatch-isolation --json`, so a consumer written against
@@ -4146,18 +4172,21 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
             if (releaseMap !== null && releaseMap.trim() === '') {
               error('--release-map requires a file path (a JSON array of release-map entries)');
             }
-            milestone.cmdMilestoneComplete(ctx, args[2], { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
+            // The version is the first word wherever the flags stand, so `--dry-run v1.0` reads too.
+            const version = positionalWords(args, specFor('milestone.complete'), 2)[0];
+            milestone.cmdMilestoneComplete(ctx, version, { name: milestoneName, archivePhases, force, dryRun, archiveQuick, confirm, releaseMap }, raw);
           } else if (subcommand === 'archive-quick') {
             // #2142 escalation: narrow archival-only entry point (does NOT
             // touch ROADMAP/REQUIREMENTS/MILESTONES.md, runs no completion
             // guards) — safe to call against an already-completed milestone,
             // unlike `milestone complete --archive-quick`.
             const parsed = parseNamedArgsOrExit(args, specFor('milestone.archive-quick'), error);
-            milestone.cmdQuickArchive(ctx, args[2], { dryRun: parsed['dry-run'] }, raw);
+            const version = positionalWords(args, specFor('milestone.archive-quick'), 2)[0];
+            milestone.cmdQuickArchive(ctx, version, { dryRun: parsed['dry-run'] }, raw);
           } else if (subcommand === 'next-step') {
             // #6724: the one milestone-end routing rule (audit | gap-closure | close).
             parseNamedArgsOrExit(args, specFor('milestone.next-step'), error);
-            milestoneNextStep.cmdMilestoneNextStep(ctx, args[2], raw);
+            milestoneNextStep.cmdMilestoneNextStep(ctx, positionalWords(args, specFor('milestone.next-step'), 2)[0], raw);
           } else if (subcommand === 'release-tags') {
             // #5705 (epic #3628 Phase 1): repository-scoped annotated release tags.
             milestoneReleaseTags.cmdMilestoneReleaseTags(ctx, args, raw);
@@ -5576,6 +5605,7 @@ const HOST_COMMAND_ROUTERS = {
   },
   'estimate-calibrate': ({ args, cwd, raw, ctx }) => estimateCli.cmdEstimateCalibrate(ctx, args.slice(1), raw),
   'config-new-project': routeConfigNewProject,
+  'config-save-defaults': routeConfigSaveDefaults,
   'config-path': routeConfigPath,
   'migrate-config': routeMigrateConfig,
   'research-store': routeResearchStore,
@@ -5998,7 +6028,7 @@ function runWithTimeout(argv) {
 const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <field>] [--cwd <path>] [--project-dir <path>] [--ws <name>] [--json-errors] [--exit-contract=<v>]\n' +
   'The config-ensure-section, config-set-model-profile and migrate-config commands reject --pick and --default.\n' +
   'Commands: agent, agent-skills, assumption-delta, audit-open, audit-uat, check, check-commit, commit, commit-docs-guard, commit-to-subrepo, pr-subrepo, project-context, ' +
-  'config-ensure-section, config-get, config-new-project, config-path, config-set, migrate-config, normalize-test-command, resolve-package-manager, ' +
+  'config-ensure-section, config-get, config-new-project, config-path, config-save-defaults, config-set, migrate-config, normalize-test-command, resolve-package-manager, ' +
   'context-predicates, current-timestamp, detect-custom-files, docs-init, drift-guard, effort, extract-messages, find-phase, ' +
   'from-gsd2, frontmatter, gap-analysis, generate-claude-md, generate-claude-profile, ' +
   'generate-dev-preferences, generate-slug, graphify, history-digest, ingest-docs, init, intel, lane-evidence-clear, lane-evidence-persist, lane-evidence-read, ' +
@@ -6441,6 +6471,9 @@ function main() {
       error(`Unknown flag: ${arg}\ngsd-tools does not accept version flags. Run "gsd-tools" with no arguments for usage.`, ERROR_REASON.USAGE);
     }
   }
+
+  // #6088: no handler sees a flag its verb accepts and ignores. The tail after `--` is literal, so it comes later.
+  args = withoutIgnoredFlags(args);
 
   // #4863: the verb's own parser sees `--` and its tail unchanged; no global-flag scan runs after this.
   args.push(...passthrough);

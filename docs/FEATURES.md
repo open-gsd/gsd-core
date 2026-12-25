@@ -1013,6 +1013,7 @@ it did before this feature existed.
 - REQ-AP-06: `autopause.*_command` keys MUST be honored only from `~/.gsd/defaults.json` and the environment, never from a project's `.planning/config.json`.
 - REQ-AP-07: `/gsd-pause-work --request-now` MUST arm a pause for the session's next stop (the Stop hook acts on it unless the context reading is missing or stale, a request was made within `request_interval_minutes`, or `guard_command` vetoes it) and write no handoff itself, and the Stop hook MUST retire that request once it acts on it, whether by asking for the pause or by writing the pending record and attempting to start `clear_command` (even if it cannot start); `--keep-session` MUST pause without the clear; with autopause off or not installed the workflow MUST print the activation hint (Claude Code) or nothing (other runtimes).
 - REQ-AP-08: While autopause is on, the context monitor MUST give one signal: WARNING says to wrap up because the pause runs at the threshold, CRITICAL says context is nearly exhausted and the pause is requested at the next stop at or past the autopause threshold.
+- REQ-AP-09: When the session's current directory is no autopause-enabled project and the directory it started in (`CLAUDE_PROJECT_DIR`) is one, both hooks MUST act on the start directory, a pause request and the resume text MUST name it, and the context monitor's autopause wording MUST follow its configuration (the monitor's `context_warnings`, thresholds, GSD-active check and STATE.md breadcrumb stay with the current directory).
 
 **See also:** the design reasons are in [ADR-7025](adr/7025-autopause-host-hooks-and-clear-handoff.md), the file contract is in [autopause-contract](reference/autopause-contract.md), and the steps to turn it on are in [Pause and resume unattended](how-to/pause-and-resume-unattended.md).
 
@@ -2539,7 +2540,9 @@ defaulting to `open`:
 
 `open` means recorded but not yet triaged, and it is the only value the gate assigns on its own.
 
-**Reconciliation and identity (the arguments are in [About the code-review pipeline's design choices](explanation/review-pipeline-design.md#how-the-disposition-ledger-reconciles-and-what-it-cannot-prove)).** The in-phase gate runs before `<NN>-REVIEW-FIX.md` exists, so every row it writes is `open`; `/gsd-code-review <N> --fix` records `fixed` and `skipped`. `--auto` iterations are reconciled from the `<NN>-REVIEW-FIX.iterN.md` backups, newest first, which are removed after the ledger has read them. With `commit_docs` on, the backups of a degraded run are committed and kept, and a later converged run commits their removal, unless a per-phase override or a gitignored `.planning` skips the commit. A decision is carried forward only while the ID still names the same finding (the ledger records each title); a reused ID is recorded `open` and the earlier decision loses its row, reported on the console (#5802).
+**Reconciliation and identity (the arguments are in [About the code-review pipeline's design choices](explanation/review-pipeline-design.md#how-the-disposition-ledger-reconciles-and-what-it-cannot-prove)).** The in-phase gate runs before `<NN>-REVIEW-FIX.md` exists, so every row it writes is `open`; `/gsd-code-review <N> --fix` records `fixed` and `skipped`. `--auto` iterations are reconciled from the `<NN>-REVIEW-FIX.iterN.md` backups, newest first, which are removed after the ledger has read them on a converged run. A backup decides only findings the current review no longer lists; a listed finding is decided by the current `<NN>-REVIEW-FIX.md`; without a decision there it keeps the one the ledger already holds for it, else it is `open` (#7304). With `commit_docs` on, the backups of a degraded run are committed and kept, and a later converged run commits their removal, unless a per-phase override or a gitignored `.planning` skips the commit. A decision is carried forward only while the ID still names the same finding (the ledger records each title); a reused ID is recorded `open` and the earlier decision loses its row, reported on the console (#5802).
+
+**Each fix pass writes its own report (#7304).** An existing `<NN>-REVIEW-FIX.md` is moved aside before the fixer runs. A pass that writes no new one stops the run with a warning. On the first pass, an earlier run's report is put back and named as such, and this run records and claims nothing from it.
 
 **Ids with a review-scoped prefix are refused loudly, never skipped (#5802).** The id grammar is
 `<CR|BL|WR|IN>-NN`. A review heading such as `### W6-CR-01: …` is not read as a finding; it is counted
@@ -2558,8 +2561,8 @@ the previous entry, so its `title:` is never attributed to another finding.
 
 Reconciliation applies an outcome only when the fix report names the **same** finding, because
 finding IDs are reused across re-reviews and a stale report would otherwise declare a brand-new
-`CR-01` already fixed. Titles are compared with runs of whitespace collapsed, so a fixer that
-re-spaces a title still reconciles. A title that differs otherwise — including one **wrapped across
+`CR-01` already fixed. The code fixer is instructed to copy each title verbatim and whole (#7064).
+Titles are compared with runs of whitespace collapsed, so a re-spaced title still reconciles. A title that differs otherwise — including one shortened despite that instruction, or **wrapped across
 lines**, since a `###` heading is one line and the continuation is a separate paragraph — leaves the
 row `open` and is reported, naming the ids it could not reconcile, rather than passing silently. The report does not claim to
 know whether such a report is stale or merely re-titled, because it cannot tell.
@@ -2998,6 +3001,7 @@ With `features.global_learnings: true`, phase completion runs the extraction for
 - REQ-CMDPATH-02: Profile generation commands read the path from config and write to the specified location
 - REQ-CMDPATH-03: Relative paths are resolved from the project root
 - REQ-CMDPATH-04: `generate-claude-md` never overwrites an existing instruction file that lacks GSD section markers (a hand-crafted file) unless `--force` is passed
+- REQ-CMDPATH-05: The generated file states that the text between its `GSD:` start and end marker comments is generated and gets replaced, so project text goes outside them
 
 **Configuration:** `claude_md_path`
 
@@ -3928,7 +3932,7 @@ A notation the checker cannot parse or evaluate is a status in `baseline_statuse
 
 **Purpose:** Refresh the default model tiers and how models are surfaced.
 
-**Behavior:** Codex/OpenAI defaults advance to the **GPT-5.6 family (Sol / Terra / Luna)** (#2122); the verbose `(1M context)` model suffix collapses to a compact `(1M)` badge (#2160). GSD warns when model config changes without re-running the installer on static-frontmatter runtimes such as Codex and OpenCode (#1688).
+**Behavior:** Codex/OpenAI defaults advance to the **GPT-5.6 family (Sol / Terra / Luna)** (#2122); the verbose `(1M context)` model suffix collapses to a compact `(1M)` badge (#2160). GSD warns on static-frontmatter runtimes (Codex, OpenCode, Kilo) when a model config file is newer than the installed agent files; only file times are compared (#1688).
 
 **Reference:** [Configuration](CONFIGURATION.md) · [Configure model profiles](how-to/configure-model-profiles.md)
 
@@ -4021,14 +4025,16 @@ See [Archiving quick tasks](how-to/handle-quick-and-fast-tasks.md#archiving-quic
 
 **Behavior:** A planner authoring a per-task `<automated>` verify command has no line of sight to whether the path it just wrote actually resolves, and `gsd-plan-checker` had no deterministic way to check — so it hand-reasoned the filesystem and, in the motivating case, prescribed two successively-wrong replacement paths (the second citing a `package.json` that did not exist). Two changes close that:
 
-1. **Prior-command inheritance.** The nearest prior phase's `<automated>` commands are surfaced to the planner as `prior_verify_commands`, **at every context window**. Cross-phase enrichment was previously gated on `context_window >= 500000`; at 200k the planner re-invented the command and got it wrong. This payload is a handful of one-liners, so it is never gated.
+1. **Prior-command inheritance.** The nearest prior phase's `<automated>` commands are surfaced to the planner as `prior_verify_commands`, **at every context window**. Each entry carries `ran`: it is true only when the command's plan completed (a readable, non-empty SUMMARY that is not `blocked`, `halted` or failed), which does not say the command passed; a command of a `tracker-id` task is always `ran: false`. `--skip-prior-verify-commands` on `init plan-phase` leaves this list out. Cross-phase enrichment was previously gated on `context_window >= 500000`; at 200k the planner re-invented the command and got it wrong. This payload is a handful of one-liners, so it is never gated.
 2. **A deterministic probe.** `gsd-tools check verify-command-paths <N>` resolves each `<automated>` command's target directory and reports whether it exists and holds the manifest the command needs. `/gsd-plan-phase` runs it before the plan-check pass and hands the JSON to the checker, which acts on `severity` instead of guessing. `/gsd-quick --validate` runs the same probe over its own plan directory via `--dir` (#4767).
+
+**What it reads (#7291).** The plans `phase-plan-index` schedules, including `PLAN.md` and `plans/PLAN-NN.md`; superseded plans are not checked (`--dir` reads them). A task with a `tracker-id` is checked from the `verify` its tracker returns; a non-blank `verify` without an `<automated>` block, and a tracker task in a code fence that is not an example (never closed, or its `<task>` tags do not balance), count as not read. An HTML comment may hide a tracker task only when both its ends lie outside every code fence or inside the same one and its `<task>` tags balance. A tracker task here is one whose `tracker-id` reads `<prefix>:<id>`; any other id leaves a plain task, checked from the plan text. When a plan or a tracker task cannot be read, `readError` says why, the check exits 69 unless a command is already `broken`, and `init plan-phase` reports it in `prior_verify_commands_read_error`.
 
 **It never executes command text.** PLAN.md is model-authored, so running it from the checker would be arbitrary code execution — and would trigger the real lint/build as a side effect. The probe only resolves paths and stats directories; a `package.json` it finds is read for script names only.
 
 The reason this is a recognizer and not a shell parser is in [Why plan verify commands are checked the way they are](explanation/plan-verify-command-checks.md).
 
-**It reports, it never prescribes.** The payload carries the target that failed and what was missing; there is deliberately no `suggestion` field. Choosing the replacement is the planner's job — and the planner now has the prior phase's proven command to reach for.
+**It reports, it never prescribes.** The payload carries the target that failed and what was missing; there is deliberately no `suggestion` field. Choosing the replacement is the planner's job — and the planner now has the prior phase's commands to reach for.
 
 **Not findings:** a target an earlier task in this phase creates (`pending_creation`), a command with no `cd`/`--prefix` at all, and the Nyquist `MISSING — Wave 0 …` sentinel, which Dimension 8 owns.
 
@@ -4139,7 +4145,7 @@ The reason `planning inspect` maps into its own flat schema rather than serializ
 - REQ-SC-04: A missing `ROADMAP.md`, a missing or unreadable `.planning/`, an unwritable target, or any other failure NEVER errors the parent command. A directory that is not a GSD project stays untouched — the publisher will not create `.planning/` in order to publish into it.
 - REQ-SC-05: The skills own the file; readers never write it. It is a derived cache — safe to delete, regenerated at the next boundary.
 
-**Composed, never re-derived.** Milestone identity comes from `getMilestoneInfo`; phase rows from `locateRoadmapProgress` (Roadmap Progress Module), the same `## Progress` locator the progress counters use, so `state.json` can never disagree with the rest of GSD about which phases are complete; the recommended action from `classifyProject`. This module introduces no second answer to any question GSD already answers.
+**Composed, never re-derived.** Milestone identity comes from `getMilestoneInfo`; phase rows from `locateRoadmapProgress` (Roadmap Progress Module), which also finds the table for the progress counters; the recommended action from `classifyProject`. This module introduces no second answer to any question GSD already answers. With several `## Progress` tables, `phases[]` lists the rows of all of them, while the counters use one.
 
 The reason the contract does not reuse `planning inspect`'s schema is in [Why the planning read surfaces have separate schemas](explanation/planning-surface-schemas.md#why-the-state-contract-does-not-reuse-planning-inspects-schema).
 
@@ -4167,6 +4173,8 @@ The reason the contract does not reuse `planning inspect`'s schema is in [Why th
 `gsd-planner` emits it; `gsd-tools check verify-failure-directions <N>` verifies it deterministically; `/gsd-plan-phase` runs the probe before the plan-check pass and hands the JSON to `gsd-plan-checker`, whose check 8f blocks on `severity`.
 
 The reason for this shape, rather than validating command shape or executing commands at plan time, is in [Why plan verify commands are checked the way they are](explanation/plan-verify-command-checks.md#why-a-stated-failing-direction-and-not-the-two-obvious-alternatives).
+
+**What it reads (#7291).** The plans `phase-plan-index` schedules, including `PLAN.md` and `plans/PLAN-NN.md`; superseded plans are not checked. A task with a `tracker-id` is checked from the `verify` its tracker returns; a non-blank `verify` without an `<automated>` block, and a tracker task in a code fence that is not an example (never closed, or its `<task>` tags do not balance), count as not read. An HTML comment may hide a tracker task only when both its ends lie outside every code fence or inside the same one and its `<task>` tags balance. A tracker task here is one whose `tracker-id` reads `<prefix>:<id>`; any other id leaves a plain task, checked from the plan text. When a plan or a tracker task cannot be read, `readError` says why and the check exits 69 unless a command already blocks.
 
 **Presence, not quality — deliberately split.** The probe is deterministic and owns the blockers: a statement is missing, blank, or a whole-value placeholder (`TBD`, `TODO`, `N/A`, `NA`, `none`, `unknown`, `TBA`, `?`, `-`). Whether the statement names the *right* signal is prose judgment, so `gsd-plan-checker` raises a vacuous statement (*"the command fails"*) as a WARNING only. Every BLOCKER stays reproducible; judgment stays advisory.
 
@@ -4260,7 +4268,10 @@ non-zero-exit `InvalidArgs` failure instead of a token quietly falling on
 the floor. A duplicate flag, a negative-number value (`--plans -1`), and a
 documented free-text tail (`init quick <description>`) are deliberately
 left alone — none of them are the defect this closes, and forbidding them
-would just break working call sites for no gain.
+would just break working call sites for no gain. (The shared parser leaves
+`--plans -1` and a repeated `--plans` alone; `state planned-phase` and
+`state begin-phase` refuse both, and any value that is not one whole number,
+#7116, #7011.)
 
 **Half two — `--pick` on an absent field answered `''` at exit 0, exactly
 like a present-but-empty one (#3365).** `--pick <field>` extracted one field
@@ -4574,6 +4585,12 @@ from the tracker at execution time instead of reading it inline out of `PLAN.md`
   the resolved `action`/`verify`/`acceptance_criteria`/`read_first`/`done` text as plan text. A
   declared resolver that fails, times out or returns ambiguous/malformed output blocks the plan
   gate and reports the verify gate unreadable. Plans without `tracker-id` are unchanged.
+- **Verify-command checks read tracker-held commands (#7291).** `check verify-command-paths`,
+  `check verify-failure-directions` and `init plan-phase` scan the resolved `verify` in place of the
+  task's inline block. A failed or missing resolver leaves the read incomplete: the checks exit 69
+  unless a command already blocks. So do a non-blank `verify` without an `<automated>` block and a
+  `tracker-id` task in a code fence that is not an example (never closed, or its `<task>` tags do not
+  balance). Every command of a `tracker-id` task is harvested with `ran: false`. An HTML comment may hide a tracker task only when both its ends lie outside every code fence or inside the same one and its `<task>` tags balance. A tracker task here is one whose `tracker-id` reads `<prefix>:<id>`; any other id leaves a plain task, checked from the plan text.
 - `execute:task` is a new dispatch shape below wave granularity, deliberately **not** one of the
   12 existing loop extension points (`discuss:pre` … `ship:post`) and not routed through
   `gsd_run loop render-hooks <point>` / `activeHooks`. It exists because the existing

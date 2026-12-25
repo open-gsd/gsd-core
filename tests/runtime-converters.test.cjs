@@ -1793,6 +1793,11 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       }
     });
 
+    // settings.md's current-value read: bare (no --default, no fallback, so absence is
+    // empty output) and aimed at the active workstream's config (#7417).
+    const SETTINGS_WT_READ =
+      'USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)';
+
     test('the isolation read is runtime-neutral — no per-runtime stamping rewrites it', () => {
       // inspect-dispatch-isolation resolves the runtime internally and fail-closes,
       // so unlike the #1521 runtime read it must survive every emit byte-identical.
@@ -1813,7 +1818,7 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
         // pre-selection rule would go dead on that runtime.
         const settingsOut = conversion._applyRuntimeRewrites(readWorkflow('settings.md'), rt, `$HOME/.${rt}/`, true, undefined);
         assert.ok(
-          settingsOut.includes('USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null)'),
+          settingsOut.includes(SETTINGS_WT_READ),
           `${rt}/settings.md: the bare tri-state worktrees read must survive per-runtime stamping byte-identical`,
         );
       }
@@ -1840,7 +1845,7 @@ test('manager.md and autonomous.md no longer contain old "not claude" background
       // "pre-select Leave unchanged only when absent" rule dead there. The bare
       // read signals absence as empty output and matches no stamp pattern.
       assert.ok(
-        src.includes('USE_WORKTREES_CURRENT=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null)'),
+        src.includes(SETTINGS_WT_READ),
         'settings.md: current worktrees value must use the bare tri-state read (empty = absent)',
       );
       assert.ok(
@@ -2841,6 +2846,37 @@ describe('#5447 — Antigravity agent tools start in agy 1.3.5', () => {
         compiled.convertClaudeAgentToAntigravityAgent(source),
         JSON.stringify(source),
       );
+    }
+  });
+
+  // #6906: the two copies must also agree on the resolved-config-dir argument (6th positional
+  // of the skill converter, 3rd of the agent and content converters).
+  test('bin/install.js and the compiled module convert identically for a resolved config dir (#6906)', () => {
+    const compiled = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+    const install = require('../bin/install.js');
+    const home = require('node:os').homedir();
+    const body = 'Read @~/.claude/gsd-core/workflows/help.md, $HOME/.claude/gsd-core/x, ~/.claude, ~/.claude/skills/s.';
+    const source = `---\nname: gsd-x\ndescription: d\ntools: Read\n---\n\n${body}\n`;
+    const dirs = [undefined, path.join(home, '.gemini', 'antigravity'), path.join(home, '.gemini', 'antigravity-cli'), '/opt/agy'];
+    for (const dir of dirs) {
+      for (const isGlobal of [true, false]) {
+        const label = `${dir} global=${isGlobal}`;
+        assert.strictEqual(
+          install.convertClaudeAgentToAntigravityAgent(source, isGlobal, dir),
+          compiled.convertClaudeAgentToAntigravityAgent(source, isGlobal, dir),
+          `agent ${label}`,
+        );
+        assert.strictEqual(
+          install.convertClaudeCommandToAntigravitySkill(source, 'gsd-x', null, null, isGlobal, dir),
+          compiled.convertClaudeCommandToAntigravitySkill(source, 'gsd-x', null, null, isGlobal, dir),
+          `skill ${label}`,
+        );
+        assert.strictEqual(
+          install.convertClaudeToAntigravityContent(source, isGlobal, dir),
+          compiled.convertClaudeToAntigravityContent(source, isGlobal, dir),
+          `content ${label}`,
+        );
+      }
     }
   });
 });

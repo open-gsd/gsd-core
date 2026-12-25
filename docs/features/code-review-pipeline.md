@@ -75,7 +75,9 @@ defaulting to `open`:
 
 `open` means recorded but not yet triaged, and it is the only value the gate assigns on its own.
 
-**Reconciliation and identity (the arguments are in [About the code-review pipeline's design choices](../explanation/review-pipeline-design.md#how-the-disposition-ledger-reconciles-and-what-it-cannot-prove)).** The in-phase gate runs before `<NN>-REVIEW-FIX.md` exists, so every row it writes is `open`; `/gsd-code-review <N> --fix` records `fixed` and `skipped`. `--auto` iterations are reconciled from the `<NN>-REVIEW-FIX.iterN.md` backups, newest first, which are removed after the ledger has read them. With `commit_docs` on, the backups of a degraded run are committed and kept, and a later converged run commits their removal, unless a per-phase override or a gitignored `.planning` skips the commit. A decision is carried forward only while the ID still names the same finding (the ledger records each title); a reused ID is recorded `open` and the earlier decision loses its row, reported on the console (#5802).
+**Reconciliation and identity (the arguments are in [About the code-review pipeline's design choices](../explanation/review-pipeline-design.md#how-the-disposition-ledger-reconciles-and-what-it-cannot-prove)).** The in-phase gate runs before `<NN>-REVIEW-FIX.md` exists, so every row it writes is `open`; `/gsd-code-review <N> --fix` records `fixed` and `skipped`. `--auto` iterations are reconciled from the `<NN>-REVIEW-FIX.iterN.md` backups, newest first, which are removed after the ledger has read them on a converged run. A backup decides only findings the current review no longer lists; a listed finding is decided by the current `<NN>-REVIEW-FIX.md`; without a decision there it keeps the one the ledger already holds for it, else it is `open` (#7304). With `commit_docs` on, the backups of a degraded run are committed and kept, and a later converged run commits their removal, unless a per-phase override or a gitignored `.planning` skips the commit. A decision is carried forward only while the ID still names the same finding (the ledger records each title); a reused ID is recorded `open` and the earlier decision loses its row, reported on the console (#5802).
+
+**Each fix pass writes its own report (#7304).** An existing `<NN>-REVIEW-FIX.md` is moved aside before the fixer runs. A pass that writes no new one stops the run with a warning. On the first pass, an earlier run's report is put back and named as such, and this run records and claims nothing from it.
 
 **Ids with a review-scoped prefix are refused loudly, never skipped (#5802).** The id grammar is
 `<CR|BL|WR|IN>-NN`. A review heading such as `### W6-CR-01: …` is not read as a finding; it is counted
@@ -94,8 +96,8 @@ the previous entry, so its `title:` is never attributed to another finding.
 
 Reconciliation applies an outcome only when the fix report names the **same** finding, because
 finding IDs are reused across re-reviews and a stale report would otherwise declare a brand-new
-`CR-01` already fixed. Titles are compared with runs of whitespace collapsed, so a fixer that
-re-spaces a title still reconciles. A title that differs otherwise — including one **wrapped across
+`CR-01` already fixed. The code fixer is instructed to copy each title verbatim and whole (#7064).
+Titles are compared with runs of whitespace collapsed, so a re-spaced title still reconciles. A title that differs otherwise — including one shortened despite that instruction, or **wrapped across
 lines**, since a `###` heading is one line and the continuation is a separate paragraph — leaves the
 row `open` and is reported, naming the ids it could not reconcile, rather than passing silently. The report does not claim to
 know whether such a report is stale or merely re-titled, because it cannot tell.

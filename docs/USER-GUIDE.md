@@ -395,7 +395,7 @@ GSD now lets the executor record, at authoring time, *how each deliverable was v
 - **Auto-passed** — a deliverable marked `human_judgment: false` whose `verification` list is non-empty and entirely `pass` is recorded as passed (`source: automated`) and never prompted.
 - **Presented** — everything else is shown to you for sign-off: anything flagged `human_judgment: true` (visual adequacy, multi-device behaviour, subjective quality), anything with no verification, anything not fully passing, and any malformed entry.
 
-The asymmetry is deliberate. The worst outcome is auto-passing something broken that UAT existed to catch, so auto-pass is the narrow, fully-proven case and *uncertainty always routes back to you*. Flipping the flag alone cannot skip a prompt — a passing test reference is also required. SUMMARYs without a `coverage:` block behave exactly as before (prose-based checkpoints), so nothing changes for existing or un-migrated phases.
+The asymmetry is deliberate. The worst outcome is auto-passing something broken that UAT existed to catch, so auto-pass is the narrow, fully-proven case and *uncertainty always routes back to you*. Flipping the flag alone cannot skip a prompt — a passing test reference is also required. A SUMMARY with no `coverage:` block still gets prose-based checkpoints, so routing is unchanged for existing or un-migrated phases; when such a SUMMARY lists `## Accomplishments` bullets, `verify-work` now reports that the block is missing (`missing_block`).
 
 ---
 
@@ -570,7 +570,7 @@ Run `/gsd-progress`. It reads all state files and tells you exactly where you ar
 
 Switch to the budget profile: `/gsd-config --profile budget`. Disable research and plan-check agents via `/gsd-settings` if the domain is familiar.
 
-To spend by phase type (Opus for planning, Sonnet for the rest), by agent, or to start cheap and escalate on failure, follow [How to configure model profiles](how-to/configure-model-profiles.md): it covers the `models` block, `model_overrides`, `dynamic_routing` and the resolution precedence. The keys are in [Per-Phase-Type Models](CONFIGURATION.md#per-phase-type-models-models--added-in-v140) and [Dynamic Routing](CONFIGURATION.md#dynamic-routing-with-failure-tier-escalation-dynamic_routing--added-in-v140).
+To spend by phase type (Opus for planning, Sonnet for the rest), by agent, or to start cheap and escalate on failure, follow [How to configure model profiles](how-to/configure-model-profiles.md): it covers the `models` block, `model_overrides`, `dynamic_routing` and the resolution precedence. The keys are in [Per-Phase-Type Models](CONFIGURATION.md#per-phase-type-models-models--added-in-v141) and [Dynamic Routing](CONFIGURATION.md#dynamic-routing-with-failure-tier-escalation-dynamic_routing--added-in-v141).
 
 Before tuning any of those, trim the MCP servers your harness has enabled: each one adds its tool schema to every turn, and the saving applies to every subagent. This is a harness setting, not a GSD setting, in `.claude/settings.json`:
 

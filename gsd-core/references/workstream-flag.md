@@ -82,20 +82,28 @@ Every workstream-scoped workflow parses the `--ws <name>` it was started with ou
 carried over between them) and sets `GSD_WS`:
 - `GSD_WS` is `--ws <name>` when the command was started with `--ws`, and empty otherwise
   (flat mode, backward compatible). It is always re-assigned, so a stale value never leaks in.
-- Every `gsd_run query agent-skills <agent>` and `gsd_run query init.*` call in those
-  workflows forwards it as the single token `${GSD_WS:+--ws=${GSD_WS##* }}`. The explicit
+- Every `gsd_run query agent-skills <agent>`, `gsd_run query init.*` and `gsd_run loop render-hooks`
+  call in those workflows forwards it as the single token `${GSD_WS:+--ws=${GSD_WS##* }}`, and in
+  `plan-phase.md` and the files under `plan-phase/` so does every other phase-scoped call: the
+  probes, the gates, the plan counts, the planning record and the commits (under a
+  `git.branching_strategy`, a commit takes the branch name from the roadmap it reads). The explicit
   flag has the highest priority above, so the workstream a command was started for wins over
   the session pointer and the shared marker. The single-token form is required because zsh
   does not word-split an unquoted `$GSD_WS`.
-- The name may be wrapped in one pair of double or single quotes (`--ws "feature"`, `--ws 'feature'`); it selects the same workstream as the bare name. A quote that is unterminated, mismatched, empty or holds a space selects no workstream, as any other value that is not a workstream name does.
+- The name may be wrapped in one pair of double or single quotes (`--ws "feature"`, `--ws 'feature'`); it selects the same workstream as the bare name. Any name, quoted or bare, starts with a letter or digit and ends at its first character outside the name set (`[A-Za-z0-9][A-Za-z0-9._-]*`), so `--ws foo/bar` selects `foo`, and `--ws "feature x"` and `--ws "feature` both select `feature`. A value that does not start with a letter or digit (a quote with no name behind it, `-x`) selects no workstream.
 - Workflows recognize the documented spelling `--ws <name>`; `--ws=<name>` is accepted by the
   CLI itself but is not parsed out of `$ARGUMENTS` by workflows.
 - Routing suggestions (`/gsd:plan-phase {X} ${GSD_WS}`) carry the same value to the next command.
 - Project and workspace lifecycle workflows (`new-project`, `new-workspace`,
   `list-workspaces`, `remove-workspace`, `update`) are root-scoped and do not forward it.
 
-`tests/agent-skills.test.cjs` scans every fenced call in `gsd-core/workflows/` so a new call
-that omits the flag fails CI.
+Three tests fail CI on a new call that omits the flag. `tests/agent-skills.test.cjs` scans the
+`agent-skills`, `init.*` and phase-writing calls in all of `gsd-core/workflows/`.
+`tests/plan-phase-workstream.test.cjs` scans every `gsd_run` call and every command suggestion
+of `plan-phase.md` and the files it loads, with an exemption list that states each reason, and
+every `gsd_run` call of the references `plan-phase.md` names, listing those without the flag.
+`tests/render-hooks-workstream-6925.test.cjs` runs every shell fence of `gsd-core/workflows/` and
+`gsd-core/references/` that calls `loop render-hooks`.
 
 This ensures workstream scope chains automatically through the workflow:
 `new-milestone → discuss-phase → plan-phase → execute-phase → transition`

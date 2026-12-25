@@ -1266,8 +1266,6 @@ export function probeTty(opts: { platform?: string } = {}): string | null {
 
 export interface ContentNormalizationOptions {
   encoding?: BufferEncoding;
-  /** Bracket ROADMAP writers preserve heading/list-shaped fenced examples. */
-  preserveFencedMarkdownStructure?: boolean;
 }
 
 /**
@@ -1290,7 +1288,7 @@ function withoutBom(line: string | undefined): string {
   return line !== undefined && line.charCodeAt(0) === 0xFEFF ? line.slice(1) : (line ?? '');
 }
 
-function _normalizeMd(content: string, prior?: string, preserveFencedStructure = false): string {
+function _normalizeMd(content: string, prior?: string): string {
   if (!content || typeof content !== 'string') return content;
   let text = content.replace(/\r\n/g, '\n');
   const lines = text.split('\n');
@@ -1311,42 +1309,36 @@ function _normalizeMd(content: string, prior?: string, preserveFencedStructure =
   // or removed from a block scalar changes the value (found while implementing #5105).
   const frontmatterLines = leadingFrontmatterLineCount(text);
   const result: string[] = [];
-  // A separating blank the rules add. In scoped mode (#5165) two rules that fire on
-  // the same junction add ONE blank: the whole-document pass collapses them in its
-  // final blank-run regex, which scoped mode must not apply to runs the write kept.
+  // A separating blank the rules add: two rules that fire on one junction add ONE blank.
   const blank = (): void => {
-    if (scope === null || result[result.length - 1] !== '') result.push('');
+    if (result[result.length - 1] !== '') result.push('');
   };
   const fenceRegex = /^```/;
+  // This column-0 toggle stays: it only places blanks outside fences, and replacing it
+  // with the shared scan below would change that spacing in existing documents.
   const insideFence = new Array<boolean>(lines.length);
-  const insideSharedFence = new Array<boolean>(lines.length).fill(false);
   let fenceOpen = false;
   for (let i = 0; i < lines.length; i++) {
-    if (i < frontmatterLines) {
-      insideFence[i] = false;
-      continue;
-    }
-    if (fenceRegex.test(lines[i].trimEnd())) {
-      if (fenceOpen) {
-        insideFence[i] = false;
-        fenceOpen = false;
-      } else {
-        insideFence[i] = false;
-        fenceOpen = true;
-      }
-    } else {
-      insideFence[i] = fenceOpen;
-    }
+    const delimiter = i >= frontmatterLines && fenceRegex.test(lines[i].trimEnd());
+    if (delimiter) fenceOpen = !fenceOpen;
+    insideFence[i] = fenceOpen && !delimiter;
   }
-  if (preserveFencedStructure) {
-    for (const block of scanFencedBlocks(lines)) {
-      const end = block.closeLineIdx === -1 ? lines.length : block.closeLineIdx;
-      for (let i = block.openLineIdx + 1; i < end; i++) insideSharedFence[i] = true;
-    }
+  // #7119: the shared CommonMark scan says which lines are fenced. They are published as given,
+  // and no blank is added after an opening or before a closing delimiter.
+  const fenced = new Array<boolean>(lines.length).fill(false);
+  const opensFence = new Array<boolean>(lines.length).fill(false);
+  const closesFence = new Array<boolean>(lines.length).fill(false);
+  const body = lines.slice(frontmatterLines);
+  if (body.length > 0) body[0] = withoutBom(body[0]);
+  for (const { openLineIdx, closeLineIdx } of scanFencedBlocks(body, { listMarkerOpeners: true })) {
+    const end = closeLineIdx === -1 ? body.length : closeLineIdx;
+    for (let i = openLineIdx + 1; i < end; i++) fenced[frontmatterLines + i] = true;
+    opensFence[frontmatterLines + openLineIdx] = true;
+    if (closeLineIdx !== -1) closesFence[frontmatterLines + closeLineIdx] = true;
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (i < frontmatterLines) {
+    if (i < frontmatterLines || fenced[i]) {
       result.push(line);
       continue;
     }
@@ -1354,8 +1346,6 @@ function _normalizeMd(content: string, prior?: string, preserveFencedStructure =
     const prevTrimmed = prev.trimEnd();
     const trimmed = line.trimEnd();
     const isFenceLine = fenceRegex.test(trimmed);
-    // Bracket writers preserve literal headings and lists inside fenced examples.
-    const normalizeStructuralLine = !preserveFencedStructure || !insideSharedFence[i];
     // A heading or fence line the write authored brings its own separation, even
     // where it replaced a prose line in place (#5165). One that replaced a heading
     // or fence (a rename, a renumber) inherits the spacing around it instead.
@@ -1365,12 +1355,11 @@ function _normalizeMd(content: string, prior?: string, preserveFencedStructure =
       && !(replacedPrior >= 0 && isStructural(priorLines[replacedPrior] ?? ''));
     const keptBefore = scope !== null && !authoredStructure && i > 0 && scope.junctionKept(i - 1);
     const keptAfter = scope !== null && !authoredStructure && i < lines.length - 1 && scope.junctionKept(i);
-    // A blank-line run is collapsed only where the write made it (#5165).
-    if (scope !== null && line === '' && result.length > 0 && result[result.length - 1] === '' && !keptBefore) continue;
-    if (normalizeStructuralLine && /^#{1,6}\s/.test(trimmed) && i > 0 && prevTrimmed !== '' && prevTrimmed !== '---' && !keptBefore) blank();
-    if (isFenceLine && i > 0 && prevTrimmed !== '' && !insideFence[i] && (i === 0 || !insideFence[i - 1] || isFenceLine) && !keptBefore) {
-      if (i === 0 || !insideFence[i - 1]) blank();
-    }
+    // A blank-line run is collapsed only where the write made it (#5165); a whole-document
+    // write collapses every run to one blank (two at the very start of the document).
+    if (line === '' && result[result.length - 1] === '' && (scope === null ? result.length >= 2 : !keptBefore)) continue;
+    if (/^#{1,6}\s/.test(trimmed) && i > 0 && prevTrimmed !== '' && prevTrimmed !== '---' && !keptBefore) blank();
+    if (isFenceLine && !closesFence[i] && i > 0 && prevTrimmed !== '' && !insideFence[i - 1] && !keptBefore) blank();
     // No "separate a list from a preceding paragraph" rule (#3854, #4725).
     // This pass re-normalizes the ENTIRE document on every .md write, so an
     // inserted blank before a bullet whose previous line is ordinary prose
@@ -1381,20 +1370,18 @@ function _normalizeMd(content: string, prior?: string, preserveFencedStructure =
     // from the after-heading rule below. The after-a-bullet rule at the end
     // of this loop is a different transition (list→prose) and is unaffected.
     result.push(line);
-    if (normalizeStructuralLine && /^#{1,6}\s/.test(trimmed) && i < lines.length - 1 && (lines[i + 1] ?? '').trimEnd() !== '' && !keptAfter) blank();
-    if (/^```\s*$/.test(trimmed) && i > 0 && insideFence[i - 1] && i < lines.length - 1 && (lines[i + 1] ?? '').trimEnd() !== '' && !keptAfter) blank();
-    if (normalizeStructuralLine && /^(\s*[-*+]\s|\s*\d+\.\s)/.test(line) && i < lines.length - 1 && !keptAfter) {
+    if (/^#{1,6}\s/.test(trimmed) && i < lines.length - 1 && (lines[i + 1] ?? '').trimEnd() !== '' && !keptAfter) blank();
+    if (/^```\s*$/.test(trimmed) && !opensFence[i] && i > 0 && insideFence[i - 1] && i < lines.length - 1 && (lines[i + 1] ?? '').trimEnd() !== '' && !keptAfter) blank();
+    if (/^(\s*[-*+]\s|\s*\d+\.\s)/.test(line) && !opensFence[i] && i < lines.length - 1 && !keptAfter) {
       const next = lines[i + 1];
       if (next !== undefined && next.trimEnd() !== '' && !/^(\s*[-*+]\s|\s*\d+\.\s)/.test(next) && !/^\s/.test(next)) blank();
     }
   }
-  // The frontmatter lines are `result`'s first entries, unchanged; the blank-run collapse
-  // applies from the line ending that closes the block onward.
-  const head = result.slice(0, frontmatterLines).join('\n');
   text = result.join('\n');
-  text = scope === null ? head + text.slice(head.length).replace(/\n{3,}/g, '\n\n') : text;
-  text = text.replace(/\n*$/, '\n');
-  return text;
+  // An index loop: /\n*$/ is quadratic on a long blank run that is not at the end.
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '\n') end--;
+  return text.slice(0, end) + '\n';
 }
 
 /**
@@ -1541,7 +1528,7 @@ export function normalizeContent(filePath: string, content: string, opts: Platfo
   const isMd = path.extname(filePath).toLowerCase() === '.md';
   let normalized: string;
   if (isMd) {
-    normalized = _normalizeMd(content, opts.prior, opts.preserveFencedMarkdownStructure === true);
+    normalized = _normalizeMd(content, opts.prior);
   } else {
     normalized = (content ?? '').replace(/\r\n/g, '\n').replace(/\n*$/, '\n');
   }
@@ -1637,6 +1624,21 @@ function atomicRenameWithRetry(tmpPath: string, filePath: string): NodeJS.ErrnoE
 export function retryRenameSync(fromPath: string, toPath: string): void {
   const err = atomicRenameWithRetry(fromPath, toPath);
   if (err !== null) throw err;
+}
+
+/**
+ * #5120: whether `oldPath` holds an entry other than the one at `current`, so a
+ * rename back would replace another writer's file. The same device and inode is
+ * the same entry (a case-only rename on a case-insensitive disk). An inode of 0
+ * on either side answers "taken": a filesystem without inode numbers cannot show
+ * that the two paths are one entry. The check and the rename are two calls, so a
+ * file created between them is still replaced.
+ */
+export function entryTakenByAnother(current: string, oldPath: string): boolean {
+  const old = fs.lstatSync(oldPath, { bigint: true, throwIfNoEntry: false });
+  if (old === undefined) return false;
+  const moved = fs.lstatSync(current, { bigint: true, throwIfNoEntry: false });
+  return moved === undefined || !old.ino || !moved.ino || moved.dev !== old.dev || moved.ino !== old.ino;
 }
 
 /**
@@ -2013,6 +2015,43 @@ function descriptorAliasFd(resolvedTarget: string): number | null {
   return m !== null && Number(m[1]) <= 2 ? Number(m[1]) : null;
 }
 
+/** What `allowSpecialTarget` writes in place: a device, a pipe or an own stdio alias. */
+function isInPlaceTarget(st: fs.Stats, resolvedTarget: string): boolean {
+  return st.isCharacterDevice() || st.isFIFO() || descriptorAliasFd(resolvedTarget) !== null;
+}
+
+/**
+ * The physical parent directory of a raw (un-normalised) path, with a /proc/<own pid> prefix
+ * folded to /proc/self so the alias patterns see one spelling. `fs.realpathSync` (JS) would
+ * collapse `..` lexically first; the native form hands the whole string to realpath(3).
+ * `unresolved` supplies the answer when realpath fails (or throws).
+ */
+function foldedParentDir<T extends string | null>(
+  rawPath: string,
+  unresolved: (err: NodeJS.ErrnoException) => T,
+): string | T {
+  let real: string;
+  try {
+    real = fs.realpathSync.native(path.dirname(rawPath));
+  } catch (err) {
+    const fallback = unresolved(err as NodeJS.ErrnoException);
+    if (typeof fallback !== 'string') return fallback;
+    real = fallback;
+  }
+  return real.replace(/^\/proc\/(\d+)\/(?=fd$|task\/)/, (m, pid) => (Number(pid) === process.pid ? '/proc/self/' : m));
+}
+
+/**
+ * True when `filePath` names a device, FIFO, socket or stdio alias: it has no prior content to
+ * read (#7129). False for a directory and for a path that cannot be stat'ed.
+ */
+export function isSpecialWriteTarget(filePath: string): boolean {
+  let st: fs.Stats;
+  try { st = fs.statSync(filePath); } catch { return false; }
+  const dir = foldedParentDir(filePath, () => path.dirname(filePath)); // unresolvable: the write refuses it
+  return st.isBlockDevice() || st.isSocket() || isInPlaceTarget(st, path.join(dir, path.basename(filePath)));
+}
+
 /** A path component that is absent (ENOENT) or is not a directory (ENOTDIR). */
 function isMissing(err: unknown): boolean {
   const code = (err as NodeJS.ErrnoException).code;
@@ -2113,21 +2152,10 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
       { code: 'ENXIO' },
     );
   };
-  // The parent directory of a raw (un-normalised) path, resolved physically by the OS, or null
-  // when a component is absent (ENOENT/ENOTDIR); any other failure refuses with ENXIO.
-  // `fs.realpathSync` (JS) would collapse `..` lexically first;
-  // the native form hands the whole string to realpath(3). A /proc/<own pid> prefix is folded to
-  // /proc/self so the alias patterns see one spelling.
-  const physicalDir = (rawPath: string): string | null => {
-    let real: string;
-    try {
-      real = fs.realpathSync.native(path.dirname(rawPath));
-    } catch (err) {
-      if (isMissing(err)) return null;
-      return refuseUnresolved((err as NodeJS.ErrnoException).code);
-    }
-    return real.replace(/^\/proc\/(\d+)\/(?=fd$|task\/)/, (m, pid) => (Number(pid) === process.pid ? '/proc/self/' : m));
-  };
+  // The physical parent directory (see foldedParentDir), or null when a component is absent
+  // (ENOENT/ENOTDIR); any other failure refuses with ENXIO.
+  const physicalDir = (rawPath: string): string | null =>
+    foldedParentDir(rawPath, (err) => (isMissing(err) ? null : refuseUnresolved(err.code)));
   // A path may reach an alias through a DIRECTORY symlink (/tmp/d -> /dev/fd, then /tmp/d/7), or
   // through `..` after one (/tmp/b -> /dev/fd, then /tmp/b/../fd/7): classify a path by its
   // physical parent directory.
@@ -2251,7 +2279,7 @@ export function platformWriteSync(filePath: string, content: string, opts: Platf
     if (special !== null && (special.isBlockDevice() || (special.isSocket() && !isDescriptorAlias))) {
       throw Object.assign(new Error(`ENXIO: cannot write ${filePath}: block devices and sockets are never written`), { code: 'ENXIO' });
     }
-    if (special !== null && (special.isCharacterDevice() || special.isFIFO() || isDescriptorAlias)) {
+    if (special !== null && isInPlaceTarget(special, resolvedTarget)) {
       const aliasFd = descriptorAliasFd(resolvedTarget);
       if (aliasFd !== null) {
         writeSpecialTargetWithBackoff(filePath, Buffer.from(normalized, encoding), opts.specialTargetWait, aliasFd);

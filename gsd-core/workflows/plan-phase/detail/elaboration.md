@@ -10,7 +10,7 @@ Elaboration deferred from the `plan-phase.md` spine under ADR-4139 (Compact Cont
 
 ## § 2401 — prior_verify_commands Is Not Context-Window Gated
 
-**#2401 — `prior_verify_commands` is NOT part of the `CONTEXT_WINDOW >= 500000` prior-phase enrichment and is never gated on `CONTEXT_WINDOW`.** It is a handful of one-line `<automated>` commands harvested from the nearest prior phase that had any; the payload is tiny and its absence at 200k is exactly what made the planner re-invent a verify command and author an unrunnable path. Surface it at every context window.
+**#2401 — `prior_verify_commands` is NOT part of the `CONTEXT_WINDOW >= 500000` prior-phase enrichment and is never gated on `CONTEXT_WINDOW`.** It is a handful of one-line `<automated>` commands harvested from the nearest prior phase that had any; the payload is tiny and its absence at 200k is exactly what made the planner re-invent a verify command and author an unrunnable path. Surface it at every context window. Each entry carries `ran` (#7131): true only when its plan completed (a readable, non-empty SUMMARY that is not `blocked`, `halted` or failed); it does not say the command passed.
 
 ## § research-only — Why Step 5 Skips When RESEARCH_ONLY Is Set
 
@@ -41,7 +41,7 @@ return cannot be read, so the receipt alone never counts as `## PLANNING COMPLET
 Offer 3 options, Retry first:
 1. **Retry planner**: re-spawn the planner with the same prompt (return to step 8)
 2. **Accept plans**: treat the plans on disk as `## PLANNING COMPLETE` and continue through step 9 `## PLANNING COMPLETE` handling
-3. **Stop**: exit; user can re-run `/gsd:plan-phase {N}` to resume
+3. **Stop**: exit; user can re-run `/gsd:plan-phase {N} ${GSD_WS}` to resume
 
 **If `DISK_PLANS` is 0 and a marker arrived on the receipt without its body:** there are no
 plans to accept and the return cannot be read. Display:
@@ -52,7 +52,7 @@ plans to accept and the return cannot be read. Display:
 
 Offer 2 options:
 1. **Retry planner**: re-spawn the planner with the same prompt (return to step 8)
-2. **Stop**: exit; user can re-run `/gsd:plan-phase {N}` to resume
+2. **Stop**: exit; user can re-run `/gsd:plan-phase {N} ${GSD_WS}` to resume
 
 **If `DISK_PLANS` > 0 and no marker arrived:** The planner wrote plans to disk but the Agent() return was empty or
 truncated (the Windows stdio hang pattern — the subagent finished but the return never
@@ -69,7 +69,7 @@ arrived). Display:
 Offer 3 options:
 1. **Accept plans** — treat as `## PLANNING COMPLETE` and continue through step 9 `## PLANNING COMPLETE` handling (so `--skip-verify` / `plan_checker_enabled=false` are honored — may skip to step 13 rather than step 10)
 2. **Retry planner** — re-spawn the planner with the same prompt (return to step 8)
-3. **Stop** — exit; user can re-run `/gsd:plan-phase {N}` to resume
+3. **Stop** — exit; user can re-run `/gsd:plan-phase {N} ${GSD_WS}` to resume
 
 **If `DISK_PLANS` is 0 and no marker:** The planner produced no output. Treat as
 `## PLANNING INCONCLUSIVE` and handle accordingly.
@@ -102,7 +102,7 @@ rest become a follow-up phase
 
 Use AskUserQuestion with these 3 options.
 
-**If "Split":** Use `/gsd:phase --insert` to create the sub-phases, then replan each.
+**If "Split":** Use `/gsd:phase --insert ${GSD_WS}` to create the sub-phases, then replan each.
 **If "Proceed":** Return to planner with instruction to attempt all items at full fidelity, accepting more plans/tasks.
 **If "Prioritize":** Use AskUserQuestion (multiSelect) to let user pick which items are "now" vs "later". Create CONTEXT.md for each sub-phase with the selected items.
 
@@ -131,7 +131,7 @@ Options:
 Use AskUserQuestion for each gap (or batch if multiple gaps).
 
 **If "Add plan":** Return to planner (step 8) with instruction to add plans covering the missing items, preserving existing plans.
-**If "Split":** Use `/gsd:phase --insert` for overflow items, then replan.
+**If "Split":** Use `/gsd:phase --insert ${GSD_WS}` for overflow items, then replan.
 **If "Defer":** Record in CONTEXT.md `## Deferred Ideas` with developer's confirmation. Proceed to step 10.
 
 ## § 11a — Filesystem Fallback (Checker)
@@ -149,7 +149,7 @@ findings cannot be read, so the receipt alone never counts as a pass or as 0 iss
 Offer 3 options, Retry first:
 1. **Retry checker**: re-spawn the checker with the same prompt (return to step 10)
 2. **Accept verification**: treat as `## VERIFICATION PASSED` and continue to step 13
-3. **Stop**: exit; user can re-run `/gsd:plan-phase {N}` to resume
+3. **Stop**: exit; user can re-run `/gsd:plan-phase {N} ${GSD_WS}` to resume
 
 **If `DISK_PLANS` > 0 and no marker arrived:** Plans exist on disk; the checker return was empty or truncated (the
 Windows stdio hang pattern — the subagent finished but the return never arrived). Display:
@@ -162,7 +162,7 @@ Windows stdio hang pattern — the subagent finished but the return never arrive
 Offer 3 options:
 1. **Accept verification** — treat as `## VERIFICATION PASSED` and continue to step 13
 2. **Retry checker** — re-spawn the checker with the same prompt (return to step 10)
-3. **Stop** — exit; user can re-run `/gsd:plan-phase {N}` to resume
+3. **Stop** — exit; user can re-run `/gsd:plan-phase {N} ${GSD_WS}` to resume
 
 **If `DISK_PLANS` is 0:** No plans on disk — something is seriously wrong. Display error and stop.
 
@@ -245,10 +245,7 @@ After the script returns, check that the bounced file still has valid YAML front
 ⚠ Bounced plan ${PLAN_FILE} failed checker validation — restoring original from pre-bounce backup.
 ```
 
-6. **Scan threat IDs and commit surviving bounced plans:** If at least one plan survived both the frontmatter validation and any checker re-run, run `plan-phase/steps/threat-id-check.md` § After planning using `PHASE` and the normalized `GSD_WS` before committing. If `THREAT_ID_ISSUES` is non-empty, restore the pre-bounce.md backups for the colliding plans and rescan; if collisions still remain (or the scan fails), display `THREAT_ID_ISSUES` and STOP without committing. Only when `THREAT_ID_ISSUES` is `[]` and at least one bounced plan still survives, commit the changes:
-```bash
-gsd_run query commit "refactor(${padded_phase}): bounce plans through external refinement" --files "${PHASE_DIR}/*-PLAN.md"
-```
+6. **Scan threat IDs and commit surviving bounced plans:** If at least one plan survived both the frontmatter validation and any checker re-run, run `plan-phase/steps/threat-id-check.md` § After planning using `PHASE` and the normalized `GSD_WS` before committing. If `THREAT_ID_ISSUES` is non-empty, restore the pre-bounce.md backups for the colliding plans and rescan; if collisions still remain (or the scan fails), display `THREAT_ID_ISSUES` and STOP without committing. Only when `THREAT_ID_ISSUES` is `[]` and at least one bounced plan still survives, commit the changes with `plan-phase/steps/threat-id-check.md` § After a bounce: commit, in the same shell as that scan.
 
 Display summary:
 ```

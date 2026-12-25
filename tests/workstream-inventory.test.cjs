@@ -9,7 +9,8 @@ const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { cleanup } = require('./helpers.cjs');
+const { cleanup, createTempProject } = require('./helpers.cjs');
+const { runGateWithStatFailure } = require('./helpers/fs-failure.cjs');
 const { createFixture, seedWorkstream } = require('./fixtures/index.cjs');
 const { buildWorkstreamInventory, isCompletedInventory, pickRollupWinners } = require('../gsd-core/bin/lib/workstream-inventory-builder.cjs');
 const { inspectWorkstream } = require('../gsd-core/bin/lib/workstream-inventory.cjs');
@@ -297,6 +298,30 @@ describe('#2562 — progress/status scoped to the current milestone (derived fro
     assert.equal(inv.progress_percent, 0);
   });
 
+  // #6643: the table rows are keyed by the Progress owner's cell reader with `leadingInteger`, so a `N-NN` cell under the
+  // default convention is phase N (as before the grammar), never dropped: `3-01. X` -> 03, `10-12: X` -> 10, `3-1 X` -> 03.
+  for (const [cell, key] of [['3-01. Create layer', '03'], ['10-12: Many digits', '10'], ['3-1 Short tail', '03']]) {
+    test(`inspectWorkstream: the default-convention Progress cell ${JSON.stringify(cell)} counts as phase ${key} in the denominator`, () => {
+      const wsName = `ws-leading-integer-${/^[\d-]+/.exec(cell)[0]}`;
+      const wsDir = seedWorkstream(tmpDir, { name: wsName });
+      fs.writeFileSync(path.join(wsDir, 'STATE.md'), 'status: executing\n');
+      fs.writeFileSync(path.join(wsDir, 'ROADMAP.md'), [
+        '# Roadmap', '', '## Phases', '', '### Phase 1: Foo', '**Goal:** foo', '',
+        '## Progress', '',
+        '| Phase | Plans Complete | Status | Completed |',
+        '| --- | --- | --- | --- |',
+        '| 1. Foo | 1/1 | Complete | - |',
+        `| ${cell} | 0/1 | Not started | - |`,
+        '',
+      ].join('\n'));
+      writeWsPhase(wsDir, '1-foo', { plans: 1, summaries: 1, verification: 'gaps_found' });
+
+      const inv = inspectWorkstream(resolveProjectContext(tmpDir), wsName, { active: null });
+      assert.ok(inv);
+      assert.equal(inv.roadmap_phase_count, 2, `the ${key} row is a phase of the denominator`);
+    });
+  }
+
   // A sub-phase inserted mid-milestone (`3.1-…`) has no Progress-table row. It
   // inherits its parent's milestone and must land on BOTH sides of the rollup:
   // numerator-only would let completed_phases exceed the denominator and cap
@@ -518,6 +543,30 @@ describe('#2562 — milestone scoping boundaries (one phase-key derivation)', ()
     assert.ok(inv);
     assert.equal(inv.roadmap_phase_count, 2, 'denominator = the two v2.0 phases, not one collapsed key');
     assert.equal(inv.completed_phases, 1);
+    assert.equal(inv.progress_percent, 50);
+  });
+
+  // #7205: the emphasis strip also removed `_`, so a custom `CORE_API` row was dropped and the
+  // workstream reported 1 of 1 (100%) with that phase still open.
+  test('#7205: a custom id with an underscore keeps its Progress row', () => {
+    const wsDir = seedWorkstream(tmpDir, { name: 'ws-custom-underscore' });
+    fs.writeFileSync(path.join(wsDir, 'config.json'), JSON.stringify({ phase_naming: 'custom' }));
+    fs.writeFileSync(path.join(wsDir, 'STATE.md'), V2_STATE);
+    fs.writeFileSync(path.join(wsDir, 'ROADMAP.md'), [
+      '# Roadmap', '', '## Phases', '',
+      '### Phase CORE_API: Api', '**Goal:** g', '', '### Phase AUTH: Login', '**Goal:** g', '',
+      '## Progress', '',
+      '| Phase | Milestone | Plans Complete | Status | Completed |',
+      '|---|---|---|---|---|',
+      '| CORE_API | v2.0 | 0/1 | In Progress | - |',
+      '| AUTH | v2.0 | 1/1 | Complete | - |', '',
+    ].join('\n'));
+    writePhase(wsDir, 'AUTH-login', { plans: 1, summaries: 1, verification: 'passed' });
+    writePhase(wsDir, 'CORE_API-x', { plans: 1, summaries: 0 });
+
+    const inv = inspectWorkstream(resolveProjectContext(tmpDir), 'ws-custom-underscore', { active: null });
+    assert.ok(inv);
+    assert.equal(inv.roadmap_phase_count, 2);
     assert.equal(inv.progress_percent, 50);
   });
 
@@ -1968,5 +2017,48 @@ describe('#3057 B3: inspectWorkstream — verification staleness-check indetermi
     assert.ok(inv);
     assert.equal(inv.completed_phases, 1);
     assert.strictEqual(calls.length, 0, 'a completed, non-stale check must not write any diagnostic');
+  });
+});
+
+// The alias cases live here, not in decisions.test.cjs, because this file is
+// already in both the Windows and macOS conformance tiers.
+describe('#5798: decision-coverage stat injection follows an alias of the phase directory', () => {
+  function runAliasedGate(t, subcommand) {
+    const tmpDir = createTempProject('gsd-5798-alias-');
+    t.after(() => cleanup(tmpDir));
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-init');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, 'CONTEXT.md'), [
+      '# Context',
+      '',
+      '<decisions>',
+      '',
+      '- **D-01: The list shows one row per contact.** Nothing else changes.',
+      '- **D-02: Contacts render as cards.** One pair, one card.',
+      '',
+      '</decisions>',
+      '',
+    ].join('\n'));
+    fs.writeFileSync(path.join(phaseDir, '01-PLAN.md'), '# Plan\n## Objective\nImplement D-01 and D-02.\n');
+    const contextPath = path.join(phaseDir, 'CONTEXT.md');
+    const alias = path.join(tmpDir, 'phase-alias');
+    fs.symlinkSync(phaseDir, alias, 'junction');
+
+    return runGateWithStatFailure(t, alias, subcommand, 'EACCES', { cwd: tmpDir, contextPath });
+  }
+
+  test('#5798: decision-coverage-plan reports stat errors through an aliased phase directory', (t) => {
+    const parsed = runAliasedGate(t, 'decision-coverage-plan');
+    assert.strictEqual(parsed.reason, 'phase directory unreadable');
+    assert.strictEqual(parsed.passed, false);
+    assert.strictEqual(parsed.covered, null);
+  });
+
+  test('#5798: decision-coverage-verify reports stat errors through an aliased phase directory', (t) => {
+    const parsed = runAliasedGate(t, 'decision-coverage-verify');
+    assert.strictEqual(parsed.reason, 'phase directory unreadable');
+    assert.strictEqual(parsed.blocking, false);
+    assert.strictEqual(parsed.honored, null);
+    assert.strictEqual(parsed.total, null);
   });
 });

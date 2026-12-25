@@ -66,10 +66,11 @@ function isHaltedStatus(status: unknown): boolean {
  * degrades to the pre-#2830 behavior ("has a SUMMARY = complete") rather
  * than breaking any caller.
  *
- * Three callers share this wrapper: `phase.cts`'s `cmdPhasePlanIndex`,
+ * Four callers share this wrapper: `phase.cts`'s `cmdPhasePlanIndex`,
  * `phase-locator.cts`'s `searchPhaseInDir` (the phase-location primitive
- * consumed by ~50 symbols across five command routers) and, since #5823,
- * `planning-inspect.cts`'s `readHalted`. The first two previously
+ * consumed by ~50 symbols across five command routers), since #5823
+ * `planning-inspect.cts`'s `readHalted`, and since #7319 `milestone.cts`'s
+ * `cmdRequirementsReadyIds`. The first two previously
  * carried a near-identical local copy (read file -> `extractFrontmatter` ->
  * `isHaltedStatus` -> swallow errors) that this module's own header comment
  * calls out as the exact "two implementations, one drifts" failure mode it
@@ -190,14 +191,44 @@ function readSummaryFrontmatterPrefix(summaryPath: string): string | null {
  * `cmdPhasePlanIndex` (read side) BOTH filter their summary lists through it,
  * so the count and the `incomplete` list cannot re-diverge on the blocked
  * rule; state.cts's `scanOutstanding` does the same for its outstanding plans.
- * Narrower uses: phase-locator.cts's `searchPhaseInDir` for its readiness
- * evidence only (its `incomplete_plans` list uses unfiltered summaries), and
- * `planning inspect` for its halt read's pairing and its `summary_count`.
+ * Narrower uses: phase-locator.cts's `searchPhaseInDir` for its readiness evidence only
+ * (its `incomplete_plans` list uses unfiltered summaries), `planning inspect` for its halt
+ * read's pairing and `summary_count`, and milestone.cts's `cmdRequirementsReadyIds` (#7319).
  */
 function isSummaryFileBlocked(summaryPath: string): boolean {
   const content = readSummaryFrontmatterPrefix(summaryPath);
   if (content === null || content.length === 0) return false;
   return isBlockedStatus(extractFrontmatter(content, summaryPath)['status']);
+}
+
+// The heading the executor appends to a SUMMARY whose self-check failed
+// (agents/gsd-executor.md, "Append result to SUMMARY.md").
+const FAILED_SELF_CHECK_RE = /^##[ \t]+Self-Check:[ \t]*FAILED\b/m;
+
+/**
+ * #7131: true only when the SUMMARY is positive evidence that its plan completed:
+ * a readable, non-empty regular file whose frontmatter `status` is not `blocked`,
+ * `halted` or `failed` and that carries no failed self-check. Unlike the two
+ * predicates above this one fails closed. The self-check is appended at the end
+ * of the file, so a SUMMARY that fills the read cap is not counted either.
+ */
+function isSummaryFileCompleted(summaryPath: string): boolean {
+  const content = readSummaryFrontmatterPrefix(summaryPath);
+  if (content === null || content.length === 0) return false;
+  if (Buffer.byteLength(content, 'utf8') >= SUMMARY_FRONTMATTER_READ_CAP) return false;
+  if (FAILED_SELF_CHECK_RE.test(content)) return false;
+  try {
+    const status = extractFrontmatter(content, summaryPath)['status'];
+    return !isBlockedStatus(status) && !isHaltedStatus(status) && !isFailedStatus(status);
+  } catch {
+    return false;
+  }
+}
+
+/** Same trailing-comment, trim and case rule as `isBlockedStatus`. */
+function isFailedStatus(status: unknown): boolean {
+  if (typeof status !== 'string') return false;
+  return status.replace(/\s+#.*$/, '').trim().toLowerCase() === 'failed';
 }
 
 interface PlanHaltNode {
@@ -347,4 +378,5 @@ export = {
   // and the read side (phase-plan-index) so the two cannot diverge.
   isBlockedStatus,
   isSummaryFileBlocked,
+  isSummaryFileCompleted,
 };

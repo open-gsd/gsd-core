@@ -17,13 +17,9 @@ const fc = require('fast-check');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { spawnSync } = require('child_process');
 const { createTempGitProject, cleanup, runGsdTools } = require('./helpers.cjs');
-const { execFileSync } = require('node:child_process');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
-// #3145: class-norm timeout, not a per-suite value — see helpers/timeouts.cjs.
-const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { runGit, runNode, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
 const { runWithTimedOutCommit } = require('./helpers/commit-timeout-probe.cjs');
 const {
   bareCommandName, tokenize, shellDashCPayloads, commentPortion,
@@ -51,7 +47,7 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
   test('commit --files does not absorb unrelated staged files', () => {
     // Developer stages a WIP file via git add (not via --files).
     fs.writeFileSync(path.join(tmpDir, 'src-wip.txt'), 'work in progress\n');
-    gitOrThrow(['add', 'src-wip.txt'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    gitOrThrow(['add', 'src-wip.txt'], { cwd: tmpDir });
 
     // GSD writes and commits a planning artifact, naming ONLY that file.
     fs.writeFileSync(path.join(tmpDir, '.planning', 'PLAN.md'), '# Plan\n');
@@ -61,10 +57,7 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
     );
 
     // The commit must contain ONLY .planning/PLAN.md.
-    const diffOutput = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], {
-      cwd: tmpDir,
-      timeoutMs: GIT_TIMEOUT_MS,
-    }).trim();
+    const diffOutput = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], { cwd: tmpDir }).trim();
     assert.strictEqual(
       diffOutput,
       '.planning/PLAN.md',
@@ -72,10 +65,7 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
     );
 
     // The WIP file must still be staged, not committed.
-    const statusOutput = gitOrThrow(['status', '--porcelain'], {
-      cwd: tmpDir,
-      timeoutMs: GIT_TIMEOUT_MS,
-    }).trim();
+    const statusOutput = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir }).trim();
     assert.ok(
       statusOutput.includes('A  src-wip.txt') || statusOutput.includes('A\tsrc-wip.txt'),
       'src-wip.txt should remain staged, not committed. Status:\n' + statusOutput,
@@ -91,10 +81,7 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
       tmpDir,
     );
 
-    const diffOutput = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], {
-      cwd: tmpDir,
-      timeoutMs: GIT_TIMEOUT_MS,
-    });
+    const diffOutput = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], { cwd: tmpDir });
     const files = diffOutput.trim().split('\n').sort();
     assert.deepEqual(
       files,
@@ -106,19 +93,16 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
   test('commit without --files still commits the entire .planning/ index (default path)', () => {
     // Write a planning artifact and stage it.
     fs.writeFileSync(path.join(tmpDir, '.planning', 'PLAN.md'), '# Plan\n');
-    gitOrThrow(['add', '.planning/PLAN.md'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '.planning/PLAN.md'], { cwd: tmpDir });
 
     // Also stage an unrelated file.
     fs.writeFileSync(path.join(tmpDir, 'extra.txt'), 'extra\n');
-    gitOrThrow(['add', 'extra.txt'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    gitOrThrow(['add', 'extra.txt'], { cwd: tmpDir });
 
     runGsdTools(['commit', 'docs: default commit'], tmpDir);
 
     // Default path (no --files) commits everything staged.
-    const diffOutput = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], {
-      cwd: tmpDir,
-      timeoutMs: GIT_TIMEOUT_MS,
-    });
+    const diffOutput = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], { cwd: tmpDir });
     const files = diffOutput.trim().split('\n').sort();
     assert.ok(
       files.includes('.planning/PLAN.md') && files.includes('extra.txt'),
@@ -129,8 +113,8 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
   test('missing tracked file in --files is still not committed as deletion (#2014 guard)', () => {
     // Create and commit STATE.md, then remove it from disk.
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '# State\n');
-    gitOrThrow(['add', '.planning/STATE.md'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
-    gitOrThrow(['commit', '-m', 'add STATE.md'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '.planning/STATE.md'], { cwd: tmpDir });
+    gitOrThrow(['commit', '-m', 'add STATE.md'], { cwd: tmpDir });
     fs.unlinkSync(path.join(tmpDir, '.planning', 'STATE.md'));
 
     // Also create a valid file to commit.
@@ -141,10 +125,7 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
       tmpDir,
     );
 
-    const diffOutput = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-status'], {
-      cwd: tmpDir,
-      timeoutMs: GIT_TIMEOUT_MS,
-    });
+    const diffOutput = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-status'], { cwd: tmpDir });
     assert.ok(
       !diffOutput.includes('D\t.planning/STATE.md'),
       'missing tracked file must not appear as a deletion, diff was:\n' + diffOutput,
@@ -158,13 +139,13 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
   test('commit --files with only missing files returns nothing_to_commit', () => {
     // Create and commit STATE.md, then remove it from disk.
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '# State\n');
-    gitOrThrow(['add', '.planning/STATE.md'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
-    gitOrThrow(['commit', '-m', 'add STATE.md'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '.planning/STATE.md'], { cwd: tmpDir });
+    gitOrThrow(['commit', '-m', 'add STATE.md'], { cwd: tmpDir });
     fs.unlinkSync(path.join(tmpDir, '.planning', 'STATE.md'));
 
     // Stage an unrelated file so the index is non-empty.
     fs.writeFileSync(path.join(tmpDir, 'extra.txt'), 'extra\n');
-    gitOrThrow(['add', 'extra.txt'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    gitOrThrow(['add', 'extra.txt'], { cwd: tmpDir });
 
     const result = runGsdTools(
       ['commit', 'docs: try', '--files', '.planning/STATE.md'],
@@ -182,10 +163,7 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
     );
 
     // The unrelated staged file must still be staged, not committed.
-    const statusOutput = gitOrThrow(['status', '--porcelain'], {
-      cwd: tmpDir,
-      timeoutMs: GIT_TIMEOUT_MS,
-    }).trim();
+    const statusOutput = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir }).trim();
     assert.ok(
       statusOutput.includes('extra.txt'),
       'extra.txt should remain staged, not absorbed into a commit',
@@ -202,8 +180,8 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
     // on a never-tracked path is a no-op with or without the skip guard.
     fs.writeFileSync(path.join(tmpDir, '.planning', 'milestone.lock'), 'a\n');
     fs.writeFileSync(path.join(tmpDir, '.planning', 'state.json'), '{}\n');
-    gitOrThrow(['add', '.planning/milestone.lock', '.planning/state.json'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
-    gitOrThrow(['commit', '-m', 'seed milestone.lock and state.json'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '.planning/milestone.lock', '.planning/state.json'], { cwd: tmpDir });
+    gitOrThrow(['commit', '-m', 'seed milestone.lock and state.json'], { cwd: tmpDir });
     fs.writeFileSync(path.join(tmpDir, '.planning', 'milestone.lock'), 'b\n');
     fs.unlinkSync(path.join(tmpDir, '.planning', 'state.json'));
 
@@ -223,14 +201,12 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
     // #2014: state.json was TRACKED and is now missing from disk — the skip
     // guard must leave its deletion unstaged, not just leave an
     // already-untracked path alone (which would prove nothing).
-    const diffNameStatus = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-status'], {
-      cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS,
-    });
+    const diffNameStatus = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-status'], { cwd: tmpDir });
     assert.ok(
       !diffNameStatus.includes('state.json'),
       `no deletion of the still-tracked-on-disk-missing file may be recorded: ${diffNameStatus}`,
     );
-    const lsTree = gitOrThrow(['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    const lsTree = gitOrThrow(['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: tmpDir });
     assert.ok(
       lsTree.includes('.planning/state.json'),
       `state.json must still be tracked at HEAD — its deletion must not have been committed: ${lsTree}`,
@@ -256,8 +232,8 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
 
   test('#4454: --files naming only missing file(s) reports nothing_to_commit with skipped_files', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '# State\n');
-    gitOrThrow(['add', '.planning/STATE.md'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
-    gitOrThrow(['commit', '-m', 'add STATE.md'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '.planning/STATE.md'], { cwd: tmpDir });
+    gitOrThrow(['commit', '-m', 'add STATE.md'], { cwd: tmpDir });
     fs.unlinkSync(path.join(tmpDir, '.planning', 'STATE.md'));
 
     const res = runGsdTools(
@@ -277,8 +253,8 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
 
   test('#4454: default mode (no --files) with a missing tracked file is unaffected — no skipped_files anywhere', () => {
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '# State\n');
-    gitOrThrow(['add', '.planning/STATE.md'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
-    gitOrThrow(['commit', '-m', 'add STATE.md'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '.planning/STATE.md'], { cwd: tmpDir });
+    gitOrThrow(['commit', '-m', 'add STATE.md'], { cwd: tmpDir });
     fs.unlinkSync(path.join(tmpDir, '.planning', 'STATE.md'));
     fs.writeFileSync(path.join(tmpDir, '.planning', 'PLAN.md'), '# Plan\n');
 
@@ -289,9 +265,7 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
     assert.ok(!('skipped_files' in parsed), `default mode never sets explicitFiles: ${res.output}`);
 
     // The deletion IS staged and committed as before — explicitFiles is false here.
-    const diffNameStatus = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-status'], {
-      cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS,
-    });
+    const diffNameStatus = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-status'], { cwd: tmpDir });
     assert.ok(
       diffNameStatus.includes('D\t.planning/STATE.md'),
       `default mode must still stage/commit the deletion: ${diffNameStatus}`,
@@ -326,7 +300,7 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
     assert.strictEqual(parsed.committed, true, `absolute path must commit, not nothing_to_commit: ${res.output}`);
 
     // The absolute path must land in the commit, normalized to repo-relative.
-    const diff = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS }).trim();
+    const diff = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], { cwd: tmpDir }).trim();
     assert.strictEqual(diff, '.planning/A.md', `absolute --files path must be committed (normalized to relative); got: ${diff}`);
   });
 
@@ -343,7 +317,7 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
     const parsed = JSON.parse(res.output);
     assert.strictEqual(parsed.committed, true, `mixed list must commit: ${res.output}`);
 
-    const diff = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS })
+    const diff = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], { cwd: tmpDir })
       .trim().split('\n').sort();
     assert.deepStrictEqual(
       diff,
@@ -398,10 +372,10 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
     assert.strictEqual(parsed.reason, 'outside_worktree', `out-of-repo: refused before staging (#6043): ${JSON.stringify(res)}`);
 
     // No new commit created (still at the single initial commit).
-    const logCount = gitOrThrow(['rev-list', '--count', 'HEAD'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS }).trim();
+    const logCount = gitOrThrow(['rev-list', '--count', 'HEAD'], { cwd: tmpDir }).trim();
     assert.strictEqual(logCount, '1', 'no new commit must be created for an out-of-repo path');
     // Index stays clean (refused before staging → nothing staged).
-    const status = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS }).trim();
+    const status = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir }).trim();
     assert.strictEqual(status, '', `index must be clean (no pollution): ${status}`);
   });
 });
@@ -446,25 +420,6 @@ describe('commit --files: pathspec honors declared scope (#2112)', () => {
  * is not subject to DEFECT.WINDOWS-TEST-PORTABILITY and runs on every
  * platform.
  */
-
-// Git plumbing (add/commit/status/rev-parse/rev-list/diff) on a small
-// mkdtemp fixture repo, for the #2608 suite below only. Kept as its own
-// local constant (distinct from the shared GIT_TIMEOUT_MS imported above)
-// per helpers/timeouts.cjs's own guidance: a call site whose class
-// genuinely differs keeps its own justified value rather than forcing a
-// shared norm that doesn't describe it — 5000ms here vs. 15000ms for the
-// shared DEFAULT_GIT_TIMEOUT_MS norm.
-const STAGING_GIT_TIMEOUT_MS = 5000;
-
-/**
- * `commitWithFailingAdd`/`subrepoCommitWithFailingAdd` below spawn
- * `process.execPath -e <script>` where the script mocks `execGit` in-process
- * (no real git subprocess runs) and calls `cmdCommit`/`cmdCommitToSubrepo`.
- * Not the same class as `PROBE_TIMEOUT_MS` (15000ms) below — kept at its
- * pre-existing, more generous value rather than lowered without a bench
- * citation proving 15000ms is safe for this harness.
- */
-const MOCKED_GIT_SPAWN_TIMEOUT_MS = 30000;
 
 const LIB = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib');
 
@@ -520,17 +475,17 @@ process.on('exit', () => {
 cmdCommit(resolveProjectContext(${JSON.stringify(cwd)}), 'docs: map existing codebase', ${JSON.stringify(files)}, false, ${JSON.stringify(amend)}, false);
 `;
 
-  const run = spawnSync(process.execPath, ['-e', script], {
-    encoding: 'utf8',
-    timeout: MOCKED_GIT_SPAWN_TIMEOUT_MS,
-    killSignal: 'SIGKILL',
-    env: { ...process.env, GSD_TEST_MODE: '1' },
-  });
+  const run = requireExited(
+    runNode(['-e', script], { env: { ...process.env, GSD_TEST_MODE: '1' } }),
+    'cmdCommit child',
+  );
 
   assert.ok(
     run.stdout && run.stdout.trim(),
-    `cmdCommit child produced no stdout (status=${run.status}): ${run.stderr}`,
+    `cmdCommit child produced no stdout (status=${run.exitCode}): ${run.stderr}`,
   );
+  // A rejected commit is reported in the JSON and still exits 0.
+  assert.strictEqual(run.exitCode, 0, `cmdCommit child failed after printing: ${run.stderr}`);
   return {
     result: JSON.parse(run.stdout),
     gitCalls: JSON.parse(fs.readFileSync(callsOut, 'utf8')),
@@ -538,11 +493,11 @@ cmdCommit(resolveProjectContext(${JSON.stringify(cwd)}), 'docs: map existing cod
 }
 
 function headCount(cwd) {
-  return Number(gitOrThrow(['rev-list', '--count', 'HEAD'], { cwd, timeoutMs: STAGING_GIT_TIMEOUT_MS }).trim());
+  return Number(gitOrThrow(['rev-list', '--count', 'HEAD'], { cwd }).trim());
 }
 
 function committedFiles(cwd) {
-  return gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], { cwd, timeoutMs: STAGING_GIT_TIMEOUT_MS })
+  return gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], { cwd })
     .trim().split('\n').filter(Boolean).sort();
 }
 
@@ -581,14 +536,13 @@ projection.execGit = (args, opts) => {
 };
 cmdCommitToSubrepo(resolveProjectContext(${JSON.stringify(cwd)}), 'feat: subrepo change', ${JSON.stringify(files)}, false);
 `;
-  const run = spawnSync(process.execPath, ['-e', script], {
-    encoding: 'utf8',
-    timeout: MOCKED_GIT_SPAWN_TIMEOUT_MS,
-    killSignal: 'SIGKILL',
-    env: { ...process.env, GSD_TEST_MODE: '1' },
-  });
+  const run = requireExited(
+    runNode(['-e', script], { env: { ...process.env, GSD_TEST_MODE: '1' } }),
+    'cmdCommitToSubrepo child',
+  );
   assert.ok(run.stdout && run.stdout.trim(),
-    `cmdCommitToSubrepo child produced no stdout (status=${run.status}): ${run.stderr}`);
+    `cmdCommitToSubrepo child produced no stdout (status=${run.exitCode}): ${run.stderr}`);
+  assert.strictEqual(run.exitCode, 0, `cmdCommitToSubrepo child failed after printing: ${run.stderr}`);
   return JSON.parse(run.stdout);
 }
 
@@ -605,11 +559,11 @@ describe('#2608: commit-to-subrepo fails closed when git add fails', () => {
     subDir = path.join(rootDir, 'backend');
     fs.mkdirSync(subDir, { recursive: true });
     for (const [cmd, args] of [['init', []], ['config', ['user.email', 'test@example.com']], ['config', ['user.name', 'Test']]]) {
-      gitOrThrow([cmd, ...args], { cwd: subDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+      gitOrThrow([cmd, ...args], { cwd: subDir });
     }
     fs.writeFileSync(path.join(subDir, 'seed.js'), '// seed\n');
-    gitOrThrow(['add', 'seed.js'], { cwd: subDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
-    gitOrThrow(['commit', '-m', 'seed'], { cwd: subDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    gitOrThrow(['add', 'seed.js'], { cwd: subDir });
+    gitOrThrow(['commit', '-m', 'seed'], { cwd: subDir });
     fs.writeFileSync(path.join(subDir, 'a.js'), '// a\n');
     fs.writeFileSync(path.join(subDir, 'b.js'), '// b\n');
   });
@@ -633,7 +587,7 @@ describe('#2608: commit-to-subrepo fails closed when git add fails', () => {
       "git's original stderr must be preserved");
     assert.equal(headCount(subDir), before, 'no partial sub-repo commit may be created');
 
-    const status = gitOrThrow(['status', '--porcelain'], { cwd: subDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    const status = gitOrThrow(['status', '--porcelain'], { cwd: subDir });
     assert.deepEqual(status.split('\n').filter((l) => /^A[ \t]/.test(l)), [],
       `the sub-repo index must be rolled back, status:\n${status}`);
   });
@@ -819,7 +773,7 @@ describe('#2608: commit --files fails closed when git add fails', () => {
   test('successful staging still commits exactly the declared scope', () => {
     const before = headCount(tmpDir);
     fs.writeFileSync(path.join(tmpDir, 'unrelated-wip.txt'), 'wip\n');
-    gitOrThrow(['add', 'unrelated-wip.txt'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    gitOrThrow(['add', 'unrelated-wip.txt'], { cwd: tmpDir });
 
     const { result } = commitWithFailingAdd({
       cwd: tmpDir,
@@ -865,7 +819,7 @@ describe('#2608: commit --files fails closed when git add fails', () => {
       failFor: ['.planning/CONCERNS.md'],
     });
 
-    const status = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    const status = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir });
     const stagedAdds = status.split('\n').filter((l) => /^A[ \t]/.test(l));
     assert.deepEqual(stagedAdds, [],
       `no path may remain staged after a staging failure, status:\n${status}`);
@@ -875,7 +829,7 @@ describe('#2608: commit --files fails closed when git add fails', () => {
     // Boundary: the reset must touch only what THIS call staged. Unstaging a
     // path the caller staged themselves would destroy their work.
     fs.writeFileSync(path.join(tmpDir, 'caller-staged.txt'), 'mine\n');
-    gitOrThrow(['add', 'caller-staged.txt'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    gitOrThrow(['add', 'caller-staged.txt'], { cwd: tmpDir });
 
     commitWithFailingAdd({
       cwd: tmpDir,
@@ -883,7 +837,7 @@ describe('#2608: commit --files fails closed when git add fails', () => {
       failFor: ['.planning/CONCERNS.md'],
     });
 
-    const status = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    const status = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir });
     assert.match(status, /^A[ \t]+caller-staged\.txt$/m,
       `the caller's own staged file must survive the rollback, status:\n${status}`);
   });
@@ -908,7 +862,7 @@ describe('#2608: commit --files fails closed when git add fails', () => {
   test('a failed default-mode git add blocks --amend too', () => {
     // --amend has no carve-out: amending on top of a failed staging would
     // rewrite the tip without the changes the caller asked for.
-    const before = gitOrThrow(['rev-parse', 'HEAD'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS }).trim();
+    const before = gitOrThrow(['rev-parse', 'HEAD'], { cwd: tmpDir }).trim();
     const { result, gitCalls } = commitWithFailingAdd({
       cwd: tmpDir,
       files: undefined,
@@ -919,7 +873,7 @@ describe('#2608: commit --files fails closed when git add fails', () => {
     assert.equal(result.reason, 'staging_failed');
     assert.ok(!gitCalls.some((a) => a[0] === 'commit'), 'git commit --amend must not run');
     assert.equal(
-      gitOrThrow(['rev-parse', 'HEAD'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS }).trim(),
+      gitOrThrow(['rev-parse', 'HEAD'], { cwd: tmpDir }).trim(),
       before,
       'HEAD must not be rewritten when staging failed',
     );
@@ -967,21 +921,22 @@ describe('#3859: an unanswered sequencer probe must not open the empty-diff guar
     const shared = path.posix.join('.planning', 'shared.md');
     fs.writeFileSync(path.join(tmpDir, shared), 'base\n');
     fs.writeFileSync(path.join(tmpDir, BYSTANDER), 'bystander\n');
-    gitOrThrow(['add', '--', shared, BYSTANDER], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
-    gitOrThrow(['commit', '-m', 'shared base'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
-    const trunk = gitOrThrow(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS }).trim();
-    gitOrThrow(['checkout', '-b', 'side'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '--', shared, BYSTANDER], { cwd: tmpDir });
+    gitOrThrow(['commit', '-m', 'shared base'], { cwd: tmpDir });
+    const trunk = gitOrThrow(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: tmpDir }).trim();
+    gitOrThrow(['checkout', '-b', 'side'], { cwd: tmpDir });
     fs.writeFileSync(path.join(tmpDir, shared), 'side\n');
-    gitOrThrow(['commit', '-am', 'side edit'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
-    gitOrThrow(['checkout', trunk], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    gitOrThrow(['commit', '-am', 'side edit'], { cwd: tmpDir });
+    gitOrThrow(['checkout', trunk], { cwd: tmpDir });
     fs.writeFileSync(path.join(tmpDir, shared), 'trunk\n');
-    gitOrThrow(['commit', '-am', 'trunk edit'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    gitOrThrow(['commit', '-am', 'trunk edit'], { cwd: tmpDir });
     // Deliberately conflicting — that is what leaves the sequencer ref behind.
-    spawnSync('git', [kind === 'merge' ? 'merge' : 'cherry-pick', 'side'], {
-      cwd: tmpDir, encoding: 'utf8', timeout: STAGING_GIT_TIMEOUT_MS,
-    });
+    requireExited(
+      runGit([kind === 'merge' ? 'merge' : 'cherry-pick', 'side'], { cwd: tmpDir }),
+      'conflicting merge/cherry-pick',
+    );
     fs.writeFileSync(path.join(tmpDir, shared), 'resolved\n');
-    gitOrThrow(['add', '--', shared], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '--', shared], { cwd: tmpDir });
   }
 
   for (const shape of ['posix', 'windows']) {
@@ -1042,14 +997,14 @@ describe('#3859: an unanswered sequencer probe must not open the empty-diff guar
     const unrelated = path.posix.join('.planning', 'unrelated.md');
     fs.writeFileSync(path.join(tmpDir, named), 'seed\n');
     fs.writeFileSync(path.join(tmpDir, unrelated), 'seed\n');
-    gitOrThrow(['add', '--', named, unrelated], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
-    gitOrThrow(['commit', '-m', 'seed'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '--', named, unrelated], { cwd: tmpDir });
+    gitOrThrow(['commit', '-m', 'seed'], { cwd: tmpDir });
 
     // A real change to the named file, and an UNRELATED file sitting staged in
     // the index — the #2112 shape a bare commit would sweep up.
     fs.writeFileSync(path.join(tmpDir, named), 'named edit\n');
     fs.writeFileSync(path.join(tmpDir, unrelated), 'unrelated edit\n');
-    gitOrThrow(['add', '--', unrelated], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '--', unrelated], { cwd: tmpDir });
 
     const { result, gitCalls } = commitWithFailingAdd({
       cwd: tmpDir,
@@ -1075,8 +1030,8 @@ describe('#3859: an unanswered sequencer probe must not open the empty-diff guar
   test('a timed-out MERGE_HEAD probe on a genuinely empty diff still reports nothing_to_commit', () => {
     const rel = path.posix.join('.planning', 'quiet.md');
     fs.writeFileSync(path.join(tmpDir, rel), 'unchanged\n');
-    gitOrThrow(['add', '--', rel], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
-    gitOrThrow(['commit', '-m', 'quiet'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '--', rel], { cwd: tmpDir });
+    gitOrThrow(['commit', '-m', 'quiet'], { cwd: tmpDir });
 
     const { result, gitCalls } = commitWithFailingAdd({
       cwd: tmpDir,
@@ -1136,7 +1091,7 @@ describe('#3859: an unanswered sequencer probe must not open the empty-diff guar
       assert.ok(fs.existsSync(path.join(tmpDir, '.git', ref)),
         `the ${kind} must still be in progress — the caller's own resolution is untouched`);
       assert.equal(
-        gitOrThrow(['diff', '--cached', '--name-only'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS }).trim(),
+        gitOrThrow(['diff', '--cached', '--name-only'], { cwd: tmpDir }).trim(),
         path.posix.join('.planning', 'shared.md'),
         'and the staged resolution is still staged, not swallowed');
     });
@@ -1175,9 +1130,9 @@ describe('#3859: an unanswered dry-run probe must not close the assume-unchanged
   function assumeUnchangedModified() {
     const rel = path.posix.join('.planning', 'assumed.md');
     fs.writeFileSync(path.join(tmpDir, rel), 'seed\n');
-    gitOrThrow(['add', '--', rel], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
-    gitOrThrow(['commit', '-m', 'seed assumed'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
-    gitOrThrow(['update-index', '--assume-unchanged', '--', rel], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '--', rel], { cwd: tmpDir });
+    gitOrThrow(['commit', '-m', 'seed assumed'], { cwd: tmpDir });
+    gitOrThrow(['update-index', '--assume-unchanged', '--', rel], { cwd: tmpDir });
     fs.writeFileSync(path.join(tmpDir, rel), 'modified under assume-unchanged\n');
     return rel;
   }
@@ -1204,7 +1159,7 @@ describe('#3859: an unanswered dry-run probe must not close the assume-unchanged
       assert.ok(gitCalls.some((a) => a[0] === 'commit' && !a.includes('--dry-run')),
         'and the guard must fall through to the real git commit');
       assert.equal(
-        gitOrThrow(['show', 'HEAD:' + rel], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS }),
+        gitOrThrow(['show', 'HEAD:' + rel], { cwd: tmpDir }),
         'modified under assume-unchanged\n',
         'and the content it records must be the working-tree content');
     });
@@ -1251,7 +1206,7 @@ describe('#3859: an unanswered dry-run probe must not close the assume-unchanged
     assert.ok(gitCalls.some((a) => a[0] === 'commit' && a.includes('--dry-run')),
       'the dry run must have run despite the unanswered ls-files read');
     assert.equal(
-      gitOrThrow(['show', 'HEAD:' + rel], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS }),
+      gitOrThrow(['show', 'HEAD:' + rel], { cwd: tmpDir }),
       'modified under assume-unchanged\n');
   });
 
@@ -1263,9 +1218,9 @@ describe('#3859: an unanswered dry-run probe must not close the assume-unchanged
   test('a timed-out dry-run probe on an unmodified assume-unchanged path still reports nothing_to_commit', () => {
     const rel = path.posix.join('.planning', 'assumed.md');
     fs.writeFileSync(path.join(tmpDir, rel), 'seed\n');
-    gitOrThrow(['add', '--', rel], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
-    gitOrThrow(['commit', '-m', 'seed assumed'], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
-    gitOrThrow(['update-index', '--assume-unchanged', '--', rel], { cwd: tmpDir, timeoutMs: STAGING_GIT_TIMEOUT_MS });
+    gitOrThrow(['add', '--', rel], { cwd: tmpDir });
+    gitOrThrow(['commit', '-m', 'seed assumed'], { cwd: tmpDir });
+    gitOrThrow(['update-index', '--assume-unchanged', '--', rel], { cwd: tmpDir });
 
     const { result, gitCalls } = commitWithFailingAdd({
       cwd: tmpDir,
@@ -3167,9 +3122,7 @@ describe('workflow call sites declare --files (#2269)', () => {
     // against the real checked-out repoRoot, whose ownership can legitimately
     // differ from the running UID inside a container-provisioned test runner
     // (git's CVE-2022-24765 dubious-ownership guard would otherwise fire).
-    const trackedMd = gitOrThrow(['-c', 'safe.directory=*', 'ls-files', '-z', '--', '*.md'], {
-      cwd: repoRoot, timeoutMs: GIT_TIMEOUT_MS,
-    }).split('\0').filter(Boolean);
+    const trackedMd = gitOrThrow(['-c', 'safe.directory=*', 'ls-files', '-z', '--', '*.md'], { cwd: repoRoot }).split('\0').filter(Boolean);
     assert.ok(trackedMd.length > 0, 'git ls-files reported no .md files at all — the walk is broken');
 
     // Generated files are excluded WITH THEIR REASON, and the reason is that a
@@ -3259,7 +3212,7 @@ describe('workflow call sites declare --files (#2269)', () => {
 
       // Unrelated staged work a parallel agent / editor left behind.
       fs.writeFileSync(path.join(tmpDir, 'unrelated.txt'), 'in flight\n');
-      gitOrThrow(['add', 'unrelated.txt'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+      gitOrThrow(['add', 'unrelated.txt'], { cwd: tmpDir });
       // And an unstaged .planning/ stray the blanket `git add .planning/`
       // used to pull in (the vector a caller cannot defend against).
       fs.writeFileSync(path.join(tmpDir, '.planning', 'scratch.md'), 'stray\n');
@@ -3274,10 +3227,7 @@ describe('workflow call sites declare --files (#2269)', () => {
         tmpDir,
       );
 
-      const files = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], {
-        cwd: tmpDir,
-        timeoutMs: GIT_TIMEOUT_MS,
-      })
+      const files = gitOrThrow(['diff', 'HEAD~1', 'HEAD', '--name-only'], { cwd: tmpDir })
         .trim()
         .split('\n');
       assert.deepEqual(
@@ -3286,10 +3236,7 @@ describe('workflow call sites declare --files (#2269)', () => {
         'the scoped workflow commit must contain only its own artifact, got:\n' + files.join('\n'),
       );
 
-      const statusOutput = gitOrThrow(['status', '--porcelain'], {
-        cwd: tmpDir,
-        timeoutMs: GIT_TIMEOUT_MS,
-      });
+      const statusOutput = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir });
       assert.ok(
         statusOutput.includes('unrelated.txt'),
         'unrelated.txt should remain staged, not committed. Status:\n' + statusOutput,
@@ -3324,16 +3271,9 @@ describe('commit timeout reporting (#3886)', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-3886-'));
     fs.mkdirSync(path.join(tmpDir, '.planning'), { recursive: true });
     fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '# State\n');
-    // `GIT_TIMEOUT_MS` (15000ms, "plumbing READS") rather than the heavier
-    // `GIT_FIXTURE_TIMEOUT_MS` (60000ms, "fixture CONSTRUCTION calls —
-    // init/config/add/commit") that helpers/git-fixture.cjs's own docstring
-    // says this exact call shape belongs to. Not reclassified: doing so would
-    // RAISE this site's bound 15000ms -> 60000ms with no bench citation
-    // proving the smaller value is unsafe here — out of scope for a
-    // rename-only migration. Flagged, not silently resolved either way.
-    execFileSync('git', ['init', '-b', 'main'], { cwd: tmpDir, timeout: GIT_TIMEOUT_MS });
-    execFileSync('git', ['config', 'user.email', 't@example.com'], { cwd: tmpDir, timeout: GIT_TIMEOUT_MS });
-    execFileSync('git', ['config', 'user.name', 'T'], { cwd: tmpDir, timeout: GIT_TIMEOUT_MS });
+    gitOrThrow(['init', '-b', 'main'], { cwd: tmpDir });
+    gitOrThrow(['config', 'user.email', 't@example.com'], { cwd: tmpDir });
+    gitOrThrow(['config', 'user.name', 'T'], { cwd: tmpDir });
   });
   afterEach(() => cleanup(tmpDir));
 
@@ -3428,6 +3368,7 @@ cmdCommit(resolveProjectContext(${JSON.stringify(tmpDir)}), 'docs: probe', ['.pl
 `;
     const run = runNode(['-e', script]);
     assert.equal(run.outcome, OUTCOME.EXITED, `probe did not exit: ${run.summary}`);
+    assert.equal(run.exitCode, 0, `probe failed after printing: ${run.stderr}`);
     const result = JSON.parse(run.stdout);
     assert.equal(result.reason, 'commit_timeout', 'the timeout gate must win over the nothing-to-commit text in partial output');
     assert.equal(result.timed_out, true);
@@ -3451,6 +3392,7 @@ cmdCommit(resolveProjectContext(${JSON.stringify(tmpDir)}), 'docs: probe', ['.pl
 `;
     const run = runNode(['-e', script]);
     assert.equal(run.outcome, OUTCOME.EXITED, `probe did not exit: ${run.summary}`);
+    assert.equal(run.exitCode, 0, `probe failed after printing: ${run.stderr}`);
     const result = JSON.parse(run.stdout);
     assert.equal(result.committed, false);
     assert.equal(result.reason, 'commit_failed');
@@ -3483,13 +3425,11 @@ cmdCommit(resolveProjectContext(${JSON.stringify(tmpDir)}), 'docs: dash path', [
 `;
     const run = runNode(['-e', script]);
     assert.equal(run.outcome, OUTCOME.EXITED, `probe did not exit: ${run.summary}`);
+    assert.equal(run.exitCode, 0, `probe failed after printing: ${run.stderr}`);
     return JSON.parse(run.stdout);
   }
 
-  const committedNames = () => gitOrThrow(['show', '--name-only', '--format=', 'HEAD'], {
-    cwd: tmpDir,
-    timeoutMs: GIT_TIMEOUT_MS,
-  }).trim().split('\n').filter(Boolean);
+  const committedNames = () => gitOrThrow(['show', '--name-only', '--format=', 'HEAD'], { cwd: tmpDir }).trim().split('\n').filter(Boolean);
 
   test('a file named -rf is committed as a path', () => {
     fs.writeFileSync(path.join(tmpDir, '-rf'), 'data\n');
@@ -3511,7 +3451,7 @@ cmdCommit(resolveProjectContext(${JSON.stringify(tmpDir)}), 'docs: dash path', [
     const result = commitDashPath('-A');
     assert.equal(result.committed, true, JSON.stringify(result));
     assert.deepEqual(committedNames(), ['-A']);
-    const status = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir, timeoutMs: GIT_TIMEOUT_MS });
+    const status = gitOrThrow(['status', '--porcelain'], { cwd: tmpDir });
     assert.match(status, /^\?\? bystander\.txt$/m, 'the undeclared file must stay untracked');
   });
 });

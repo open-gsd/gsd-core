@@ -36,8 +36,13 @@ Confirm it took:
 gsd-tools query config-get planning.pr_strict --raw
 ```
 
-`true` means every `.planning/` path will be filtered out of the generated PR branch —
-`STATE.md` and `ROADMAP.md` included, not only the per-phase artifacts.
+`true` means every path under the project's own `.planning/` will be filtered out of the generated
+PR branch — `STATE.md` and `ROADMAP.md` included, not only the per-phase artifacts. The project's
+own `.planning/` is the one of the directory the command runs for. A `.planning/` directory of
+another project in the same repository counts as ordinary files.
+
+A top-level `pr_strict: true` also selects strict mode, but this check reads only the nested key, so
+use the `Mode:` line of the run to see the result.
 
 ## 3. Do the work normally
 
@@ -52,8 +57,9 @@ branch carries the full planning history.
 ```
 
 The command creates `<your-branch>-pr` from the target branch and rebuilds the history without any
-`.planning/` path. **Push the generated `-pr` branch, never your working branch** — the working
-branch is where the planning history lives, and it is the one thing that must not reach the remote.
+path under the project's own `.planning/`. **Push the generated `-pr` branch, never your working
+branch** — the working branch is where the planning history lives, and it is the one thing that must
+not reach the remote.
 
 ```bash
 git push origin <your-branch>-pr
@@ -74,16 +80,16 @@ Mode: strict
 Planning paths in diff: 0 (allowed 0, forbidden 0 — must be 0)
 ```
 
-`forbidden` is the number that matters. In strict mode it counts every `.planning/` path that
-survived into the branch, and it must be `0`. `allowed` is always `0` in strict mode — there is no
-allowed population.
+`forbidden` is the number that matters. In strict mode it counts every path under the
+project's own `.planning/` that survived into the branch, and it must be `0`. `allowed` is always
+`0` in strict mode — there is no allowed population.
 
 ### What each outcome means
 
 | Summary line | Meaning | What to do |
 |---|---|---|
 | `Mode: strict` … `forbidden 0` | The guarantee held. | Push the `-pr` branch. |
-| `Mode: default` | `planning.pr_strict` did not resolve to `true`. | Re-run step 2; the key is read from the project's `.planning/config.json`, so check you are in the right project root. |
+| `Mode: default` | Neither `planning.pr_strict` nor a top-level `pr_strict` resolved to `true`. | Re-run step 2; the key is read from the project's `.planning/config.json`, so check you are in the right project root. |
 | `forbidden` greater than `0` | The filter did not remove everything it promised. | Do **not** push. This is a bug — report it with the listed paths. |
 | `Conflict outside the .planning/ filter` | A real content conflict between your commits and the target branch. | Resolve it on your working branch, then re-run `/gsd-pr-branch`. |
 | `Working tree has uncommitted changes` | Step 4's precondition failed. | Commit or stash, then re-run. |
@@ -95,10 +101,11 @@ mode removes those too, so the advisory never appears — if you see it, you are
 
 ## Verify it for yourself
 
-Before trusting the setup on a real review, confirm the generated branch is clean:
+Before trusting the setup on a real review, confirm the generated branch is clean. Run this from
+the project directory, the one that holds `.planning/`:
 
 ```bash
-git diff --name-only main..<your-branch>-pr | grep '^\.planning/'
+git -c core.quotePath=false diff --relative --name-only main..<your-branch>-pr | grep '^\.planning/'
 ```
 
 No output is the expected result. Any output means step 2 did not take effect, or the run reported

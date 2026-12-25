@@ -11,7 +11,8 @@
  *
  * Every payload below was captured by EXECUTING the pre-move router (`gsd-tools check decision-coverage-verify`)
  * on origin/next in a fixture project; the tests compare the deep value AND the serialized key
- * order (stdout is byte-identical only if the payload's insertion order is preserved).
+ * order (stdout is byte-identical only if the payload's insertion order is preserved). One text is
+ * newer: the note in U2h's message about commits that could not be determined (#7317).
  * `outcome`/`block` are the new GateVerdict fields; their mapping from today's payload is
  * recorded per case (see 50-test-matrix.md, API contract).
  *
@@ -117,7 +118,7 @@ const CASES = [
         total: 1,
         honored: 0,
         not_honored: [],
-        message: 'Decision coverage verify (warning): decisions could not be fully parsed — one or more `- **D-NN ...**` bullets appear malformed (missing `:` or ` — ` separator, or a phase prefix that is not a digit run). Fix the bullet format in the CONTEXT.md decisions block.',
+        message: 'Decision coverage verify (warning): decisions could not be fully parsed — one or more decision lines are not in a form the gate reads (a `- **D-NN ...**` bullet missing its `:` or ` — ` separator or with a phase prefix that is not a digit run, or a decision written as a heading, a plain, starred or numbered bullet, a bare bold line, or with a glyph before its id). Rewrite them as `- **D-NN:** text` in the CONTEXT.md decisions block.',
       };
     },
   },
@@ -209,7 +210,7 @@ const CASES = [
             category: '',
           },
         ],
-        message: '### Decision Coverage (warning)\n\n1 decision(s) not found in shipped artifacts:\n\n- **D-01** (uncategorized): Use PostgreSQL for the primary datastore layer\n\nThis is a soft warning - verification status is unchanged.',
+        message: '### Decision Coverage (warning)\n\n1 decision(s) not found in shipped artifacts:\n\n- **D-01** (uncategorized): Use PostgreSQL for the primary datastore layer\n\nThis is a soft warning - verification status is unchanged.\n\nThe phase\'s commits could not be determined (no-summary:no-phase-start-anchor), so evidence in them was not seen.',
       };
     },
   },

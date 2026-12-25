@@ -5,8 +5,9 @@
  *
  * Detection cases for the 13 text contracts of ADR-6315 item 19 batch 12 (#6654, #6337): each contract against a
  * copy of the files it reads with one phrase removed or added, the bounds of its patterns at limit - 1, the limit and
- * limit + 1, and a removed-file case. The real files are checked once, in scripts/run-static-checks.cjs. The engine and
- * the earlier contracts are in tests/text-contracts.test.cjs.
+ * limit + 1, and a removed-file case. One more contract, verifier-nyquist-after-gaps (#7233), has its removed and added
+ * phrase cases at the end of this file. The real files are checked once, in scripts/run-static-checks.cjs. The engine
+ * and the earlier contracts are in tests/text-contracts.test.cjs.
  */
 
 const { test, describe } = require('node:test');
@@ -90,6 +91,7 @@ describe('the batch 12 contracts hold on the real files, and fail when a contrac
     'gsd-core/workflows/spec-phase.md',
     'gsd-core/workflows/ui-phase.md',
     'gsd-core/workflows/verify-work.md',
+    'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md',
   ];
 
   // Files the contracts read that are too large to copy into every case; a case that needs one passes HEAVY.
@@ -398,6 +400,16 @@ describe('the batch 12 contracts hold on the real files, and fail when a contrac
         ['the TDD_APPLICABLE condition dropped from execute-phase', 'gsd-core/workflows/execute-phase.md', swap("${TDD_APPLICABLE ? '- `~/.claude/gsd-core/references/tdd.md`' : ''}", "'- `~/.claude/gsd-core/references/tdd.md`'  # when TDD_APPLICABLE"), 'tdd-single-statement', /execute-phase\.md must list tdd\.md as an embed entry conditional on TDD_APPLICABLE/],
         ['the TDD_APPLICABLE condition dropped from the isolation dispatch', 'gsd-core/workflows/execute-phase/steps/executor-isolation-dispatch.md', swap('${TDD_APPLICABLE ? "- tdd.md" : ""}', '- tdd.md  # TDD_APPLICABLE'), 'tdd-single-statement', /executor-isolation-dispatch\.md must list tdd\.md as an embed entry conditional on TDD_APPLICABLE/],
         ['the tdd.md embed entry erased from execute-phase', 'gsd-core/workflows/execute-phase.md', swap("${TDD_APPLICABLE ? '- `~/.claude/gsd-core/references/tdd.md`' : ''}", ''), 'tdd-single-statement', /execute-phase\.md must list tdd\.md as an embed entry conditional on TDD_APPLICABLE/],
+        // tdd-reference-correctness: the TDD Proceed rule names a failed commit lookup (#7317)
+        ['the failed commit lookup unnamed in the TDD Proceed rule', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', eraseAll('commits of plan <id>'), 'tdd-reference-correctness', /name a failed commit lookup/],
+        ['the remedy for a failed commit lookup erased', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', eraseAll('make git answer'), 'tdd-reference-correctness', /say what to do about a failed commit lookup/],
+        ['a failed commit lookup no longer barred from the deviation record', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', eraseAll('Write or delete no deviation entry for it'), 'tdd-reference-correctness', /neither write nor delete a deviation entry/],
+        ['the agent no longer barred from repairing the repository', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', eraseAll('run no repository maintenance and remove no git lock file'), 'tdd-reference-correctness', /the agent must not repair the repository itself/],
+        ['the timeout suggestion erased', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', eraseAll('git repack -d'), 'tdd-reference-correctness', /the timeout suggestion must be the repack/],
+        ['the repack of an unnamed repository erased', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', eraseAll('in each repository of the workspace'), 'tdd-reference-correctness', /must say where to repack/],
+        ['a broken repository may be dropped from the config', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', eraseAll('do not remove it from the config'), 'tdd-reference-correctness', /must not be dropped from planning\.sub_repos/],
+        ['the missing-git remedy erased', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', eraseAll('install git or fix PATH'), 'tdd-reference-correctness', /a missing git has its own remedy/],
+        ['git gc suggested again', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', swap('git repack -d', 'git repack -d` or `git gc'), 'tdd-reference-correctness', /must not suggest git gc/],
     ['files_modified erased from the planner', 'agents/gsd-planner.md', eraseAll('files_modified'), 'parallel-dependent-plans', /the planner must reference files_modified/],
     ['both later-wave phrasings erased from the planner', 'agents/gsd-planner.md', (text) => [eraseAll('files_modified overlap'), eraseAll('later wave')].reduce((s, f) => f(s), text), 'parallel-dependent-plans', /the planner must explicitly require a later wave when files_modified overlap exists/],
     ['overlap erased from the assign_waves step', 'agents/gsd-planner.md', within('<step name="assign_waves">', '</step>', eraseAll('overlap')), 'parallel-dependent-plans', /the assign_waves step must handle file overlap as a wave-bumping condition/],
@@ -3146,6 +3158,46 @@ describe('the batch 12 contracts hold on the real files, and fail when a contrac
       fs.unlinkSync(path.join(root, ...rel.split('/')));
       const findings = runShipped(root, [contract]);
       assert.ok(findings.some((f) => f.file === rel && /cannot read the file/.test(f.message)), JSON.stringify(findings));
+    });
+  }
+});
+
+describe('a gaps_found verdict takes back the compliance mark (#7233)', () => {
+  const ID = 'verifier-nyquist-after-gaps';
+  const VERIFIER = 'agents/gsd-verifier.md';
+  const STEP = 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md';
+
+  function copy(t) {
+    const root = tempDir(t, 'gsd-7233-contract-');
+    for (const rel of [VERIFIER, STEP]) write(root, rel, fs.readFileSync(path.join(REPO_ROOT, ...rel.split('/')), 'utf8'));
+    return root;
+  }
+  const run = (root) => textContracts.run({ root, only: [ID], minContracts: 1 });
+
+  test('the shipped verifier and verification step satisfy the contract', (t) => {
+    assert.deepEqual(run(copy(t)), []);
+  });
+
+  for (const [label, rel, edit, expected] of [
+    ['the block no longer limited to gaps_found', VERIFIER, eraseAll('only when the final status (Step 9, after 9b) is `gaps_found`'), /the compliance block must be limited to a final gaps_found/],
+    ['the remedies on ERROR gone', VERIFIER, eraseAll('On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it; else set `nyquist_compliant: false` by hand first'), /each ERROR must name its remedy/],
+    ['the mark no longer read back', VERIFIER, eraseAll('MARK=$(gsd_run query frontmatter.get'), /the mark is set, then read back/],
+    ['the fingerprint command ahead of the write', VERIFIER, swap('\n<output>\n', '\n<output>\ngsd_run query verification.fingerprint {phaseDir}\n'), /the write must come before the fingerprint command/],
+    ['the commit no longer limited to gaps_found', STEP, swap('[ "$STATUS" = "gaps_found" ] && ', ''), /the status-read fence must end by committing VALIDATION\.md/],
+    ['the failed-commit warning gone', STEP, eraseAll('WARNING: VALIDATION.md was not committed'), /a failed commit must be visible/],
+    ['the commit stderr redirected', STEP, swap('after gaps found" --files', 'after gaps found" 2>/dev/null --files'), /the commit's stderr must not be redirected/],
+    ['the step writing the mark itself', STEP, swap('<step name="verifier_dispatch">', '<step name="verifier_dispatch">\ngsd_run query frontmatter.set x'), /the shared step writes nothing itself/],
+  ]) {
+    test(`${rel}: ${label}`, (t) => {
+      const root = copy(t);
+      const abs = path.join(root, ...rel.split('/'));
+      const before = fs.readFileSync(abs, 'utf8');
+      const after = edit(before);
+      assert.notEqual(after, before, 'the edit changed the file');
+      fs.writeFileSync(abs, after);
+      const findings = run(root);
+      assert.equal(findings.length, 1, JSON.stringify(findings));
+      assert.match(findings[0].message, expected);
     });
   }
 });

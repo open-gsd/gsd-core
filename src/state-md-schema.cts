@@ -80,7 +80,7 @@ export type FieldMergeStrategy = 'progress-ratchet';
  * runtime. `normalizeStateStatus` is deliberately LENIENT: its fallback
  * returns the caller's raw, UNRECOGNIZED prose unchanged — when none of its
  * vocabulary entries recognize the whole-field input, that raw value is what
- * the function returns. A status value outside this seven-member set is not
+ * the function returns. A status value outside this eight-member set is not
  * rejected, coerced, or normalized; it passes straight through into the
  * frontmatter. `STATUS_LIFECYCLE_ENUM` is therefore the set of values the
  * normalizer maps recognized input ONTO, not a runtime-enforced closed
@@ -98,6 +98,7 @@ export const STATUS_LIFECYCLE_ENUM = Object.freeze([
   'paused',
   'executing',
   'planning',
+  'planned',
   'discussing',
   'verifying',
   'completed',

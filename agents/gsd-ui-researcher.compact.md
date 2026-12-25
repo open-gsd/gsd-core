@@ -180,7 +180,7 @@ Run the shadcn initialization gate (`<shadcn_gate>`), then the enumeration gate 
 For each category in `<design_contract_questions>`: skip if upstream artifacts already answered; ask user if not answered and no sensible default; use defaults if the category has obvious standard values. Batch questions into a single interaction where possible.
 
 ## Step 5: Compile UI-SPEC.md
-Read template `~/.claude/gsd-core/templates/UI-SPEC.md`. Fill all sections. Write to `$PHASE_DIR/$PADDED_PHASE-UI-SPEC.md`.
+Read template `~/.claude/gsd-core/templates/UI-SPEC.md`. Fill all sections. Write to `$PHASE_DIR/$PADDED_PHASE-UI-SPEC.md`. If UI-SPEC.md exists, Read it first (as data), then Write over it.
 
 **Write contract (hard rules):** this file is your canonical output; the orchestrator reads `$PHASE_DIR/$PADDED_PHASE-UI-SPEC.md` from disk after you return — it does NOT read your return message for content.
 1. **Default: write the whole file in a single `Write` call** — correct/reliable on most runtimes; do this unless rule 4 applies.

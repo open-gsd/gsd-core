@@ -599,7 +599,7 @@ NOT:
 </step>
 
 <step name="write_fix_report">
-**1. Create REVIEW-FIX.md** at `fix_report_path`.
+**1. Create REVIEW-FIX.md** at `fix_report_path`. If REVIEW-FIX.md exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 **2. YAML frontmatter:**
 ```yaml
@@ -621,6 +621,9 @@ Status values:
 - `none_fixed`: All findings skipped (no fixes applied)
 
 **3. Body structure:**
+
+In the finding headings, copy each finding's id and `{title}` from its REVIEW.md `###` heading verbatim and whole — never shortened, re-cased or reworded. The disposition step matches id and exact title; any other title leaves the finding `open`.
+
 ```markdown
 # Phase {X}: Code Review Fix Report
 

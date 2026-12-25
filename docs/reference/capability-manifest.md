@@ -42,7 +42,7 @@ Feature capabilities declare owned artefacts, lifecycle hooks, a federated confi
 
 | Sub-field | Type | Description |
 |---|---|---|
-| `skills` | string[] | Owned skill stems. Exactly one capability may own each stem across the entire merged registry (first-party ∪ overlay). |
+| `skills` | string[] | Owned skill stems. Exactly one capability may own each stem across the entire merged registry (first-party ∪ overlay). A third-party skill is staged only if its stem is one directory name: no `/`, `\`, `<`, `>`, `:`, `"`, `\|`, `?`, `*`, control character or format character (such as a zero-width one), no `~` followed by a digit, and not `.`, `..` or a spelling of `dev-preferences`. |
 | `agents` | string[] | Owned agent stems. Same uniqueness constraint as skills. |
 
 The `skills` stems declared here are disclosed by name as **instruction surfaces** in the pre-install consent summary ([ADR-2363](../adr/2363-capability-instruction-surface-trust.md)). Bodies are installed verbatim and are not content-scanned — see [the capability trust model](../explanation/capability-trust-model.md).
@@ -131,6 +131,8 @@ See [ADR-3646](../adr/3646-per-task-content-resolution-seam.md) for the full des
 [Develop a task-content resolver capability](../how-to/develop-a-task-content-resolver-capability.md)
 for the authoring walkthrough.
 
+The resolved `verify` holds `<automated>` and, where the direction is checked, `<fails_when>`, as in a plan. A non-blank `verify` without an `<automated>` block leaves the verify-command checks incomplete.
+
 | Sub-field | Type | Required | Description |
 |---|---|---|---|
 | `trackerPrefix` | string (kebab-case) | Yes | Matches the prefix of a task's `<task tracker-id="beads:GSD-42">` attribute — everything before the **first** `:`. Text after the first colon, including further colons, is passed through verbatim as the id. Must be unique across the merged first-party ∪ overlay capability set. |
@@ -209,7 +211,7 @@ Adding a key is a reviewed first-party change, which is [ADR-1016](../adr/1016-r
 
 > **History.** `hostBehaviors` went unvalidated until [#2801](https://github.com/open-gsd/gsd-core/issues/2801), and this page previously described it as a deliberate open seam sanctioned by ADR-1016. That attribution was wrong — ADR-1016 does not mention `hostBehaviors` at all. See the [ADR-1016 amendment](../adr/1016-runtime-capability-descriptor.md#amendment-2026-08-09-hostbehaviors-is-closed-2801).
 
-The vocabulary holds 79 keys: 79 are set by a shipped capability, 54 of them by exactly one. This table is not exhaustive — it lists the keys with the widest reuse so a reader can pattern-match new ones against the same shape:
+The vocabulary holds 80 keys: 80 are set by a shipped capability, 55 of them by exactly one. This table is not exhaustive — it lists the keys with the widest reuse so a reader can pattern-match new ones against the same shape:
 
 | Key | Capabilities declaring it |
 |---|---|
@@ -235,6 +237,7 @@ Install and hook code does not compare a runtime id to a literal; it reads one o
 | `omitBashRunnerOnWindows` | boolean | `claude` | Emit a shell hook as the bare script path on Windows. |
 | `powershellHooksOnWindows` | boolean | `claude` | On Windows, emit managed JS hooks as PowerShell commands with an explicit `shell: "powershell"`, whether or not Git Bash is installed. |
 | `specRootSkillPass` | boolean | `claude` | Run the global spec-root reference pass over staged skills. |
+| `embedsAgentReferences` | boolean | `claude` | Copy the text of each standalone, unfenced `gsd-core/references/` `@` line into the installed agent, because the host leaves `@` lines in agent bodies unexpanded ([#6921](https://github.com/open-gsd/gsd-core/issues/6921)). |
 | `restoreAtRefTildeInAgents` / `restoreAtRefTildeInSpecTree` | boolean | `claude` | Restore `@~/` include references in agent bodies / the spec tree. |
 | `legacyFlatSkillsCleanup`, `bareStemSkillsCleanup`, `categoryContainerCleanup` | boolean | `hermes` | The Hermes pre-nesting cleanups on install and uninstall. |
 | `opencodePathPrefix` | boolean | `opencode` | Use the OpenCode path-prefix form. |
@@ -356,7 +359,7 @@ The following invariants are enforced at **build time** by `scripts/gen-capabili
 - **`requires` exist and are acyclic.** Every `id` listed in `requires` must exist in the registry; the dependency graph must be acyclic.
 - **`requires` is tier-monotone.** A `core` capability may not require a `standard` or `full` capability. A `standard` capability may not require a `full` capability.
 - **`point` values are from the closed set.** Every `point` in `steps`, `contributions`, and `gates` must be one of the 13 identifiers above.
-- **`contribution.into` is a published agent role.** The `into` value must be an agent role declared by the host contract for that loop extension point. The published roles are **family-partitioned** (ADR-894 §3, Amendment 2026-09-14): every role belongs to exactly one of orchestration (`orchestrator`), planning (`researcher`, `planner`, `checker`) or execution (`executor`, `verifier`, `code-reviewer`), and each loop step publishes exactly one family. So `execute:*` publishes `executor`/`verifier`/`code-reviewer` and never `orchestrator`, and `discuss:*`/`verify:*`/`ship:*` publish `orchestrator` and never `executor`/`verifier`. The partition is enforced when the host contract is generated, so the role set a point publishes is stable rather than incidental. A `code-reviewer` contribution (#4790) is delivered by `code-review.md` to the built-in `gsd-code-reviewer`, exactly once, beside its `agent_skills.gsd-code-reviewer` guidance; it is read from the loop point the review step is registered at (`workflow.code_review_point`, default `execute:post`). The role is admitted by the `execute` step as a whole, so a `code-reviewer` contribution declared at another execute point installs but is not delivered. The external review lanes form a fourth family, **review** (`reviewer`), published only by the `review` step's `review:pre` (#3997); `reviewer` has no gsd agent file (the lanes are declared data, ADR-2782), so the generator's agent-presence check names it in an explicit exemption set alongside `orchestrator` instead of skipping unknown roles.
+- **`contribution.into` is a published agent role.** The `into` value must be an agent role declared by the host contract for that loop extension point. The published roles are **family-partitioned** (ADR-894 §3, Amendment 2026-09-14): every role belongs to exactly one of orchestration (`orchestrator`), planning (`researcher`, `planner`, `checker`) or execution (`executor`, `verifier`, `code-reviewer`), and each loop step publishes exactly one family. So `execute:*` publishes `executor`/`verifier`/`code-reviewer` and never `orchestrator`, and `discuss:*`/`verify:*`/`ship:*` publish `orchestrator` and never `executor`/`verifier`. The partition is enforced when the host contract is generated, so the role set a point publishes is stable rather than incidental. A `code-reviewer` contribution (#4790) is delivered to the built-in `gsd-code-reviewer` by `code-review.md` and by the `--auto` re-review in `code-review-fix.md` (#6915), exactly once per prompt, beside its `agent_skills.gsd-code-reviewer` guidance; it is read from the loop point the review step is registered at (`workflow.code_review_point`, default `execute:post`). The role is admitted by the `execute` step as a whole, so a `code-reviewer` contribution declared at another execute point installs but is not delivered. The external review lanes form a fourth family, **review** (`reviewer`), published only by the `review` step's `review:pre` (#3997); `reviewer` has no gsd agent file (the lanes are declared data, ADR-2782), so the generator's agent-presence check names it in an explicit exemption set alongside `orchestrator` instead of skipping unknown roles.
 - **Config key exclusivity.** A federated config key must be owned by exactly one capability and absent from the central `config-schema`. Presence in both is a collision; a half-migrated key fails the build gate.
 - **Artefact production uniqueness per point.** No two capability steps may `produces` the same artefact name at the same loop extension point.
 - **`engines.gsd` is a hard gate.** A capability whose `engines.gsd` range does not satisfy the installed GSD version is blocked at install and skipped (with a warning) at load time.

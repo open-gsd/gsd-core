@@ -13,7 +13,9 @@ const { cleanup, readFileNormalized, createTempDir } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { DISPATCH_STEP_PATH, createBlock, readBlock } = require('./qa/tdd-walk.cjs');
+const {
+  DISPATCH_STEP_PATH, RESOLUTION_STEP_PATH, createBlock, readBlock, extractFencedBashBlock,
+} = require('./qa/tdd-walk.cjs');
 const { substitutePlaceholders } = require('../scripts/lint-workflow-shellcheck.cjs');
 
 describe('executor-isolation-dispatch: the compose blocks run in real bash (#5531)', () => {
@@ -177,6 +179,23 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
       assert.equal(r.exitCode, 0, r.stderr);
       const [made] = fs.readdirSync(path.join(root, '.claude'));
       assert.equal(r.stdout, `PROMPT_FILE=${path.join(root, '.claude', made)}\nTDD_APPLICABLE=${verdict}\n`, `block 1 prints its file and the verdict ${verdict}`);
+    }
+  });
+
+  test('#7292: both TDD blocks halt when the query exits 0 without answering true or false', (t) => {
+    const root = path.join(tempDir(t), 'orch');
+    // The harness backend's block without its CLI bootstrap line, which would replace the stub.
+    const lines = extractFencedBashBlock(readFileNormalized(RESOLUTION_STEP_PATH), 0).split('\n');
+    const kept = lines.filter((l) => !l.startsWith('_GSD_SHIM_NAME='));
+    assert.equal(lines.length - kept.length, 1, 'exactly the bootstrap line is removed');
+    const harness = kept.join('\n')
+      .replaceAll('{phase_dir}', 'phase-dir').replaceAll('{plan_file}', 'plan.md');
+    for (const [name, block] of [['dispatch', createBlock(content)], ['harness', harness]]) {
+      for (const stub of [':', 'echo maybe']) {
+        const r = runBlock(root, `gsd_run() { ${stub}; }\n${block}`);
+        assert.equal(r.exitCode, EXIT.guard, `${name}, gsd_run() { ${stub}; }: ${r.stderr}`);
+        assert.match(r.stderr, /could not resolve TDD-applicability/, `${name}, ${stub}`);
+      }
     }
   });
 

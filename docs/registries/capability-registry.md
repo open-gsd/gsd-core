@@ -9,6 +9,7 @@ _To add your capability, see the [registry README](./README.md)._
 | Name | What it is | Latest release | GSD compat | Discussion |
 |---|---|---|---|---|
 | [Beads Lifecycle](https://github.com/davdittrich/gsd-beads) | Ties gsd-core's plan, execute, verify and ship lifecycle to Beads \(bd\) issue tracking: syncs PLAN.md tasks into bd issues under a phase epic, recalls open issues that may touch a phase before planning, closes completed tasks' issues after each wave, writes BEADS.md, and blocks /gsd-ship while blocking\_open or diverged is not 0 or BEADS.md is missing. Needs the bd binary; every step except the ship:pre gate degrades to a no-op with a STATE.md note when bd is missing, and the gate blocks /gsd-ship until bd is back or beads.ship\_gate is false. | ![release](https://img.shields.io/github/v/release/davdittrich/gsd-beads?sort=semver&include_prereleases) | `>=1.11.0` | [discuss](https://github.com/open-gsd/gsd-core/discussions/5308) |
+| [Labelore](https://github.com/whonoahexe/labelore) | Read-only web dashboard for a GSD project's .planning/ directory. The gsd-labelore command, with an optional phase, starts a local server on 127.0.0.1 with no npm or build step, adds the current project and prints its link: where the work stands, what every phase and plan contains, and where decisions, learnings and review findings live, with full-text search across the planning files. Running gsd-labelore stop stops it. A ship:post step prints the shipped phase's link and never starts or changes a server; labelore.announce turns it off. It never writes to .planning/. | ![release](https://img.shields.io/github/v/release/whonoahexe/labelore?sort=semver&include_prereleases) | `>=1.21.0` | [discuss](https://github.com/open-gsd/gsd-core/discussions/7141) |
 | [Markdown Linting](https://github.com/davdittrich/markdown-linting) | Runs rumdl over .planning/, README.md and CLAUDE.md after verify:post, writes a LINT-REPORT.md violation count, and re-measures at ship:pre to advise \(never block\) /gsd-ship when markdown violations remain. | ![release](https://img.shields.io/github/v/release/davdittrich/markdown-linting?sort=semver&include_prereleases) | `>=1.6.0` | [discuss](https://github.com/open-gsd/gsd-core/discussions/5294) |
 | [musk: a subtraction pass for GSD](https://github.com/bitcreed/gsd-musk-simplification) | Applies Musk's algorithm \(question requirements, delete, then simplify\) to GSD planning. A one-shot milestone pass and discuss:pre and plan:pre contributions challenge phases, requirements and implementation before they are built; small phases take a lean lane \(no gray-area questioning, no researcher or pattern mapper, one plan\). Every cut is logged reversibly in an append-only ledger and can be reinstated with one command. A gsd-tools musk command family and a milestone retro price the savings from the project's own Claude Code token usage and report the add-back ratio. | ![release](https://img.shields.io/github/v/release/bitcreed/gsd-musk-simplification?sort=semver&include_prereleases) | `>=1.15.0` | [discuss](https://github.com/open-gsd/gsd-core/discussions/5868) |
 | [Ponytail Everywhere](https://github.com/davdittrich/ponytail-everywhere) | Brings lazy-ladder discipline \(YAGNI, reuse before writing, stdlib and native features before dependencies, shortest working diff\) to GSD as an advisory planner contribution at plan:pre, matching executor and verifier fragments, and a plan-review proportionality checker contribution. An optional Claude Code plugin adds a subagent banner and a pre-expansion check that recommends a smaller route before scope-expanding commands. | ![release](https://img.shields.io/github/v/release/davdittrich/ponytail-everywhere?sort=semver&include_prereleases) | `>=1.13.0` | [discuss](https://github.com/open-gsd/gsd-core/discussions/5292) |
@@ -32,6 +33,23 @@ gsd capability remove beads
 - **GSD compatibility:** `>=1.11.0`
 - **License:** MIT
 - **Discussion / ranking:** https://github.com/open-gsd/gsd-core/discussions/5308
+
+## Labelore
+- **Repository:** https://github.com/whonoahexe/labelore — [latest release](https://github.com/whonoahexe/labelore/releases/latest)
+- **What it is:** Read-only web dashboard for a GSD project's .planning/ directory. The gsd-labelore command, with an optional phase, starts a local server on 127.0.0.1 with no npm or build step, adds the current project and prints its link: where the work stands, what every phase and plan contains, and where decisions, learnings and review findings live, with full-text search across the planning files. Running gsd-labelore stop stops it. A ship:post step prints the shipped phase's link and never starts or changes a server; labelore.announce turns it off. It never writes to .planning/.
+- **Author:** whonoahexe
+- **Every interaction with GSD:** Loop Extension Points: ship:post; hook kinds: step; configKeys: labelore.announce; runtimeCompat: all; consumes: .planning/
+- **Install:**
+```sh
+gsd capability install npm:labelore@2.2.0 --integrity sha512-1DnTV2EKi6lgDsPoAZ3n7JBnqqNLJDQ22TcJzFGCBJOX4qa12l1IXdIgacs4FH8Pe8063xwao2RrkpKC63BJyw== --scope global
+```
+- **Uninstall:**
+```sh
+gsd capability remove labelore
+```
+- **GSD compatibility:** `>=1.21.0`
+- **License:** MIT
+- **Discussion / ranking:** https://github.com/open-gsd/gsd-core/discussions/7141
 
 ## Markdown Linting
 - **Repository:** https://github.com/davdittrich/markdown-linting — [latest release](https://github.com/davdittrich/markdown-linting/releases/latest)

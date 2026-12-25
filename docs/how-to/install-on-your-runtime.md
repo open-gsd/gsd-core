@@ -127,7 +127,7 @@ This path is **additive** and uses the same `.claude-plugin/marketplace.json` en
 npx @opengsd/gsd-core@latest --opencode --global
 ```
 
-The installer writes four surfaces under `~/.config/opencode/` (XDG) or `~/.opencode/`: flat slash commands in `commands/` (plural — the directory OpenCode discovers slash commands from, #2329), file-based subagents in `agents/`, on-demand skills in `skills/<name>/SKILL.md`, and a native plugin in `plugins/gsd-core.js`. It converts agent frontmatter to OpenCode's schema — removing the `tools:` field and converting colour values to hex — and emits each skill with spec-compliant frontmatter (`name` matching the skill directory plus a `description`). Skills are loaded on demand via OpenCode's native skill tool; commands remain invokable as `/gsd-*`. See [Installing without Node.js — OpenCode transformations](#opencode--required-transformations) if you need to understand what changes.
+The installer writes four surfaces under `~/.config/opencode/` (XDG) or `~/.opencode/`: flat slash commands in `commands/` (plural — the directory OpenCode discovers slash commands from, #2329), file-based subagents in `agents/`, on-demand skills in `skills/<name>/SKILL.md`, and a native plugin in `plugins/gsd-core.js`. It converts agent frontmatter to OpenCode's schema — removing the `tools:` field and converting colour values to hex — and emits each skill with spec-compliant frontmatter (`name` matching the skill directory plus a `description`). Skills are loaded on demand via OpenCode's native skill tool; commands remain invokable as `/gsd-*`.
 
 **GSD safety hooks on OpenCode.** OpenCode does not register lifecycle hooks the way Claude Code does (its `hooksSurface` is `none`), so GSD's prompt-injection guard, read-before-edit guard, injection scanner, and context monitor would otherwise be inert. The bundled plugin (`plugins/gsd-core.js`) closes that gap: OpenCode auto-discovers `plugins/*.{ts,js}` files under its config directory at startup and the adapter bridges OpenCode's event bus (`tool.execute.before`/`after`, `session.created`, `file.edited`) onto GSD's existing hook scripts, spawning them as subprocesses. No `opencode.json` entry is needed — the plugin is loaded by directory auto-discovery (the config `plugin` array is for npm packages only). A blocking hook aborts the tool call; an advisory hook surfaces its message without blocking.
 
@@ -448,6 +448,8 @@ npx @opengsd/gsd-core@latest --antigravity --global
 
 The installer auto-detects the Antigravity config directory (`~/.gemini/antigravity`, `~/.gemini/antigravity-ide`, or `~/.gemini/antigravity-cli`). Uses Gemini-compatible settings policy. Global skills and agents install under `~/.gemini/config/skills/` and `~/.gemini/config/agents/` — the directories Antigravity scans for machine-local discovery (#3738); the config directory above holds settings and GSD's runtime files.
 
+Hooks are registered in Antigravity's native `hooks.json`: `~/.gemini/config/hooks.json` for a global install, `.agents/hooks.json` in the project for a local one. GSD owns only its `gsd-*` entries there. Antigravity never loads `settings.json` `hooks`, so reinstalling removes the GSD entries an earlier version wrote there. On Windows the commands run `node` from your `PATH`, and the `.sh` hooks are registered only when Git Bash is found. Antigravity documents no message field for `PostToolUse`, so GSD's post-tool advisories do not reach the agent.
+
 **Override the install directory:**
 
 ```bash
@@ -653,7 +655,7 @@ npx @opengsd/gsd-core@latest --opencode --global
 # Then copy ~/.config/opencode/agents/ to the Windows machine
 ```
 
-**Option B — Manually transform the source files.** The agent source files live in `agents/` in the GSD Core repository and are in Claude Code's native frontmatter format. Each runtime expects a different shape. For the exact field transformations per runtime, see [Manual install / no-Node.js setup](../USER-GUIDE.md#manual-install--no-nodejs-setup) in the User Guide, which covers the OpenCode transformations in full detail and points to the installer's `convert*Frontmatter` functions for other runtimes.
+**Option B — Manually transform the source files.** The agent source files live in `agents/` in the GSD Core repository and are in Claude Code's native frontmatter format. Each runtime expects a different shape. For the exact field transformations per runtime, read the installer's converter functions in [`src/runtime-artifact-conversion.cts`](../../src/runtime-artifact-conversion.cts): `convertClaudeToOpencodeFrontmatter` for OpenCode, `convertClaudeToKiloFrontmatter` for Kilo, and the `convertClaudeAgentTo…Agent` functions for runtimes such as Codex, Copilot and Cursor.
 
 ---
 

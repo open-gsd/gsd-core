@@ -31,6 +31,9 @@ const { resolveLoopHooks } = require('../gsd-core/bin/lib/loop-resolver.cjs');
 const { isValidConfigKey } = require('../gsd-core/bin/lib/config-schema.cjs');
 const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { emptyByLoopPoint } = require('./helpers/loop-points.cjs');
+// The generator's list is typed separately from the generated contract.
+const { CANONICAL_POINTS: GENERATOR_POINTS } = require('../scripts/gen-loop-host-contract.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -49,20 +52,13 @@ const UI_VERIFY_PATH = path.join(
 );
 const MANIFEST_PATH = path.join(REPO_ROOT, 'capabilities', CAP_ID, 'capability.json');
 
-const CANONICAL_POINTS = [
-  'discuss:pre', 'discuss:post', 'plan:pre', 'plan:post',
-  'execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post',
-  'verify:pre', 'verify:post', 'ship:pre', 'ship:post',
-];
-
 /**
  * Synthetic registry carrying our real step declaration at execute:wave:post.
  * Mirrors the fixture shape in tests/loop-hooks-empty-points-e2e.test.cjs so the
  * resolver sees the same envelope production hands it.
  */
 function buildRegistry() {
-  const byLoopPoint = {};
-  for (const p of CANONICAL_POINTS) byLoopPoint[p] = { steps: [], contributions: [], gates: [] };
+  const byLoopPoint = emptyByLoopPoint();
   byLoopPoint[POINT] = {
     steps: [{
       capId: CAP_ID,
@@ -180,6 +176,10 @@ describe('live-dom-uat: capability manifest and registry projection', () => {
     assert.ok(realRegistry.byAgent[AGENT], 'registry must index the agent');
     const steps = realRegistry.byLoopPoint[POINT].steps;
     assert.ok(steps.some((s) => s.capId === CAP_ID), `registry must carry a ${CAP_ID} step at ${POINT}`);
+  });
+
+  test('live-dom-uat: fixture covers every loop point', () => {
+    assert.deepStrictEqual(Object.keys(buildRegistry().byLoopPoint), GENERATOR_POINTS);
   });
 
   test('exactlyOneCapabilityOwnsTheKey', () => {

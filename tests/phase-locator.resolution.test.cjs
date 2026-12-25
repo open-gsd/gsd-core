@@ -25,6 +25,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const phaseLocator = require('../gsd-core/bin/lib/phase-locator.cjs');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+const { mockListing, listAs, failListing } = require('./helpers/listing-mock.cjs');
 
 const { resolvePhase, resolvePhaseDirectory, findPhaseInternal } = phaseLocator;
 
@@ -639,5 +640,185 @@ describe('#7252 writers never act on the project root for an ambiguous phase', (
     const result = runGsdTools(['phase', 'complete', '1'], tmpDir);
     assert.equal(result.success, false, 'phase complete must refuse');
     assert.equal(fs.readFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), 'utf-8'), before);
+  });
+});
+
+describe('#7254 lookup seams in the phase locator', () => {
+  function project(t, names) {
+    const root = createTempProject('gsd-7254-');
+    t.after(() => cleanup(root));
+    activeDirs(root, names);
+    return { root, ctx: stubProjectContext(root), phasesDir: path.join(root, '.planning', 'phases') };
+  }
+
+  function lookup(ctx, phasesDir, phase, opts = {}) {
+    const directoryContext = phaseLocator.phaseDirectoryOptions(ctx);
+    const query = phaseLocator.resolvePhaseDirectoryLookup(ctx, phase, undefined, directoryContext);
+    return phaseLocator.lookupPhaseInDir(phasesDir, query, { directoryContext, ...opts });
+  }
+
+  const BRACKET_QUERY = Object.freeze({
+    normalized: '01.01',
+    legacyNormalized: '01.1',
+    convention: 'bracket',
+    bracketContext: { project: 'CK', milestone: '02' },
+  });
+
+  test('lookupPhaseInDir finds the one directory a token names', (t) => {
+    const { ctx, phasesDir } = project(t, ['05-alpha', '15-beta']);
+    const found = lookup(ctx, phasesDir, '5');
+    assert.deepEqual(found.matches, ['05-alpha']);
+    assert.equal(found.readError, null);
+  });
+
+  test('lookupPhaseInDir keeps the listed order and never reorders', (t) => {
+    const { ctx, phasesDir } = project(t, ['05-80-20-a', '05-90-till-late']);
+    listAs(t, phasesDir, ['05-90-till-late', '05-80-20-a']);
+    assert.deepEqual(lookup(ctx, phasesDir, '5').matches, ['05-90-till-late', '05-80-20-a']);
+  });
+
+  test('lookupPhaseInDir lets the caller choose which names may answer', (t) => {
+    const { ctx, phasesDir } = project(t, ['05-80-20-a', '05-90-till-late', '05-80-30-c']);
+    const found = lookup(ctx, phasesDir, '5', {
+      candidates: () => ['05-90-till-late', '05-80-70-added', '05-80-20-a'],
+    });
+    assert.deepEqual(found.candidates, ['05-90-till-late', '05-80-70-added', '05-80-20-a']);
+    assert.deepEqual(found.matches, ['05-90-till-late', '05-80-70-added', '05-80-20-a']);
+  });
+
+  test('lookupPhaseInDir answers with directories unless the caller says otherwise', (t) => {
+    const { ctx, phasesDir } = project(t, []);
+    fs.writeFileSync(path.join(phasesDir, '07-notes'), 'a file\n');
+    const byDefault = lookup(ctx, phasesDir, '7');
+    assert.deepEqual(byDefault.matches, []);
+    assert.deepEqual(byDefault.candidates, []);
+    const withFiles = lookup(ctx, phasesDir, '7', { candidates: (entries) => entries.map((e) => e.name) });
+    assert.deepEqual(withFiles.matches, ['07-notes']);
+  });
+
+  test('lookupPhaseInDir with no phase named returns the candidates alone', (t) => {
+    const { phasesDir } = project(t, ['01-a', '02-b']);
+    listAs(t, phasesDir, ['02-b', '01-a']);
+    const found = phaseLocator.lookupPhaseInDir(phasesDir, null, {});
+    assert.deepEqual(found.matches, []);
+    assert.deepEqual(found.candidates, ['02-b', '01-a']);
+    assert.equal(found.readError, null);
+  });
+
+  test('lookupPhaseInDir matches a phase key by equality', (t) => {
+    const { phasesDir } = project(t, ['05-alpha', '15-beta', '05-80-20-a']);
+    const equal = phaseLocator.lookupPhaseInDir(phasesDir, { key: '05', convention: undefined }, {});
+    assert.deepEqual(equal.matches, ['05-alpha']);
+    const unequal = phaseLocator.lookupPhaseInDir(phasesDir, { key: '06', convention: undefined }, {});
+    assert.deepEqual(unequal.matches, []);
+  });
+
+  test('lookupPhaseInDir reports why it could not list (absent)', (t) => {
+    const { ctx, root } = project(t, []);
+    const found = lookup(ctx, path.join(root, '.planning', 'no-such-dir'), '5');
+    assert.deepEqual(found.matches, []);
+    assert.deepEqual(found.candidates, []);
+    assert.equal(found.readError.code, 'ENOENT');
+  });
+
+  test('lookupPhaseInDir reports why it could not list (unreadable)', (t) => {
+    const { ctx, phasesDir } = project(t, ['05-alpha']);
+    failListing(t, phasesDir, 'EACCES');
+    const found = lookup(ctx, phasesDir, '5');
+    assert.deepEqual(found.matches, []);
+    assert.deepEqual(found.candidates, []);
+    assert.equal(found.readError.code, 'EACCES');
+  });
+
+  test('lookupPhaseInDir matches an array of candidates without listing the directory', (t) => {
+    const { ctx, phasesDir } = project(t, []);
+    let listed = 0;
+    mockListing(t, phasesDir, () => {
+      listed += 1;
+      throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    });
+    const found = lookup(ctx, phasesDir, '5', { candidates: ['05-alpha', '15-beta'] });
+    assert.equal(listed, 0);
+    assert.deepEqual(found.matches, ['05-alpha']);
+    assert.deepEqual(found.candidates, ['05-alpha', '15-beta']);
+    assert.equal(found.readError, null);
+  });
+
+  test('lookupPhaseInDir looks nowhere but the directory it is given', (t) => {
+    const { ctx, root, phasesDir } = project(t, ['01-other']);
+    archiveDirs(root, 'v1.0', ['05-archived']);
+    assert.deepEqual(lookup(ctx, phasesDir, '5').matches, []);
+  });
+
+  test('lookupPhaseInDir tries the legacy spelling only when the query carries one', (t) => {
+    const { phasesDir } = project(t, ['01.1-legacy']);
+    const on = phaseLocator.lookupPhaseInDir(phasesDir, BRACKET_QUERY, {});
+    assert.deepEqual(on.matches, ['01.1-legacy']);
+    const off = phaseLocator.lookupPhaseInDir(phasesDir, { ...BRACKET_QUERY, legacyNormalized: undefined }, {});
+    assert.deepEqual(off.matches, []);
+  });
+
+  test('lookupPhaseInDir filters and never reorders (fast-check, pinned seed)', (t) => {
+    const { ctx, phasesDir } = project(t, []);
+    const name = fc
+      .tuple(fc.constantFrom('04', '05', '15'), fc.constantFrom('alpha', 'beta', 'gamma'))
+      .map(([num, slug]) => `${num}-${slug}`);
+    fc.assert(fc.property(fc.uniqueArray(name, { maxLength: 9 }), (names) => {
+      const found = lookup(ctx, phasesDir, '5', { candidates: () => names });
+      assert.deepEqual(found.candidates, names);
+      assert.deepEqual(found.matches, names.filter((n) => n.startsWith('05-')));
+    }));
+  });
+
+  function bracketWindowProject(t) {
+    const made = project(t, ['CK.01-05-old', 'CK.02-05-new']);
+    writePlanning(made.root, 'config.json', JSON.stringify({ phase_id_convention: 'bracket' }));
+    writePlanning(made.root, 'STATE.md', ['---', 'milestone: v2.0', '---', '', '# State', ''].join('\n'));
+    writePlanning(made.root, 'ROADMAP.md', ['# Roadmap', '', '## [CK.02] v2.0 — Current', '', '### [CK.02] 05: Five', ''].join('\n'));
+    return made;
+  }
+
+  function inMilestone(ctx, phasesDir, query, phaseIdConvention) {
+    const directoryContext = phaseLocator.phaseDirectoryOptions(ctx);
+    return phaseLocator.lookupPhaseInMilestone(ctx, phasesDir, query, { directoryContext, phaseIdConvention });
+  }
+
+  const BRACKET_FIVE = Object.freeze({
+    normalized: '05', legacyNormalized: undefined, convention: 'bracket', bracketContext: undefined,
+  });
+  const PLAIN_FIVE = Object.freeze({
+    normalized: '05', legacyNormalized: undefined, convention: undefined, bracketContext: undefined,
+  });
+
+  test('lookupPhaseInMilestone prefers the current milestone', (t) => {
+    const { ctx, phasesDir } = bracketWindowProject(t);
+    assert.equal(inMilestone(ctx, phasesDir, BRACKET_FIVE, 'bracket'), 'CK.02-05-new');
+  });
+
+  test('lookupPhaseInMilestone falls back to the whole directory, else null', (t) => {
+    const { root, ctx, phasesDir } = project(t, ['05-outside']);
+    writePlanning(root, 'ROADMAP.md', ['# Roadmap', '', '## v2.0 Current', '', '### Phase 1: One', ''].join('\n'));
+    assert.equal(inMilestone(ctx, phasesDir, PLAIN_FIVE, null), '05-outside');
+    assert.equal(inMilestone(ctx, phasesDir, { ...PLAIN_FIVE, normalized: '09' }, null), null);
+  });
+
+  test('lookupPhaseInMilestone is null when the directory is unreadable', (t) => {
+    const { ctx, phasesDir } = project(t, ['05-alpha']);
+    failListing(t, phasesDir, 'EACCES');
+    assert.equal(inMilestone(ctx, phasesDir, PLAIN_FIVE, null), null);
+  });
+
+  test('selectPhaseTarget honours the milestone exactly', () => {
+    const archived = { dir: '01-alpha', milestone: 'v1.0', fullPath: '/x/v1.0/01-alpha' };
+    const later = { dir: '01-alpha', milestone: 'v1.1', fullPath: '/x/v1.1/01-alpha' };
+    const active = { dir: '01-alpha', fullPath: '/x/phases/01-alpha' };
+    const sibling = { dir: '01-beta', fullPath: '/x/phases/01-beta' };
+    const targets = [archived, later, active, sibling];
+    const select = (phase, milestone) => phaseLocator.selectPhaseTarget(targets, phase, milestone);
+    assert.equal(select('01', null), active);
+    assert.equal(select('01', 'v1.1'), later);
+    assert.equal(select('01', 'v9.9'), null);
+    assert.equal(select('1', null), null);
+    assert.equal(phaseLocator.selectPhaseTarget([archived], '01', null), null);
   });
 });

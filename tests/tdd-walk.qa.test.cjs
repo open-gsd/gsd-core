@@ -14,7 +14,13 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { TddWalk, DISPATCH_STEP_PATH, TDD_EMBED_TERNARY } = require('./qa/tdd-walk.cjs');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const {
+  TddWalk, buildBackendScript, executeBackendScript, extractFencedBashBlockContaining,
+  DISPATCH_STEP_PATH, REPO_ROOT, TDD_EMBED_TERNARY,
+} = require('./qa/tdd-walk.cjs');
 const { readFileNormalized } = require('./helpers.cjs');
 
 const TDD_TYPE_PLAN = `---
@@ -146,6 +152,48 @@ describe('tdd-walk harness', () => {
     const plainResult = plainWalk.resolveViaBackend('harness');
     assert.equal(plainResult.success, true, plainResult.stderr);
     assert.equal(plainResult.value, 'false');
+  });
+});
+
+describe('#7292: the TDD decision of execute-phase reads the workstream --ws names', () => {
+  // Only workstream B has tdd_mode true, and the plan carries no tdd marker of its own.
+  function walkWithWorkstreamB(t, { bTddMode }) {
+    const walk = TddWalk.create();
+    t.after(() => walk.cleanup());
+    walk.writePlan(PLAIN_PLAN);
+    const planning = path.join(walk.dir, '.planning');
+    const b = path.join(planning, 'workstreams', 'B');
+    fs.mkdirSync(b, { recursive: true });
+    fs.writeFileSync(path.join(b, 'STATE.md'), '# State\n');
+    fs.writeFileSync(path.join(planning, 'config.json'), JSON.stringify({ workflow: { tdd_mode: false } }));
+    fs.writeFileSync(path.join(b, 'config.json'), JSON.stringify({ workflow: { tdd_mode: bTddMode } }));
+    return walk;
+  }
+
+  for (const backend of ['harness', 'worktree']) {
+    test(`${backend} backend: applicable with --ws B, not applicable without --ws`, (t) => {
+      const walk = walkWithWorkstreamB(t, { bTddMode: true });
+      for (const [args, expected] of [['1 --ws B', 'true'], ['1', 'false']]) {
+        const result = walk.resolveViaBackend(backend, { args });
+        assert.equal(result.success, true, result.stderr);
+        assert.equal(result.value, expected, args);
+      }
+    });
+  }
+
+  test('plan-phase --tdd --ws B makes execute-phase --ws B resolve the plan as TDD', (t) => {
+    const walk = walkWithWorkstreamB(t, { bTddMode: false });
+    const planPhase = readFileNormalized(path.join(REPO_ROOT, 'gsd-core', 'workflows', 'plan-phase.md'));
+    const block = extractFencedBashBlockContaining(planPhase, 'config-set workflow.tdd_mode true')
+      .replace('$ARGUMENTS', () => '3 --ws B --tdd');
+    // A subshell: each shipped block runs in its own shell.
+    const write = `( gsd_run() { node "$RUNTIME_DIR/gsd-core/bin/gsd-tools.cjs" "$@"; }\n${block}\n) || exit 1\n`;
+    const resolve = buildBackendScript('harness', {
+      phaseDir: walk.phaseDir, planFile: walk.planFileName, planNumber: walk.planNumber, args: '3 --ws B',
+    });
+    const result = executeBackendScript(`${write}${resolve}`, walk.dir);
+    assert.equal(result.success, true, result.stderr);
+    assert.equal(result.value, 'true');
   });
 });
 

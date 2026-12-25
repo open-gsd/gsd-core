@@ -10,8 +10,8 @@
  * {ok,data|kind}; the two never mix (different modules).
  */
 
-import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice } from './markdown-sectionizer.cjs';
-import type { HeadingToken, Section } from './markdown-sectionizer.cjs';
+import { collectSection, collectSections, replaceSection, tokenizeHeadings, headingSliceRange, editHeadingSlice, scanFencedBlocks, matchFenceDelimiter, listFenceStart } from './markdown-sectionizer.cjs';
+import type { HeadingToken, Section, FenceDelimiter } from './markdown-sectionizer.cjs';
 import type { Result } from './write-set.cjs';
 import { STATE_MD_ENTRY_MAX_CHARS } from './state-md-schema.cjs';
 export type { Result } from './write-set.cjs';
@@ -194,11 +194,8 @@ export function parseMarkdownTable(sectionText: string): Result<MarkdownTable> {
       };
     }
 
-    const row: Record<string, string> = {};
-    columns.forEach((col, idx) => {
-      row[col] = cells[idx];
-    });
-    rows.push(row);
+    // Own properties whatever the header says: assigning `__proto__` would set the prototype instead.
+    rows.push(Object.fromEntries(columns.map((col, idx) => [col, cells[idx]])));
   }
 
   return { ok: true, value: { columns, rows } };
@@ -1168,26 +1165,16 @@ const REQUIREMENT_ID_HEADER_RE = /^(?:requirement(?:[-\t ]*id)?|req[-\t ]?id|req
 const WEAK_ID_HEADER_RE = /^(?:#|key)$/i;
 
 /**
- * Per-line "inside fenced code" flags (``` or ~~~ fences; the closer uses the
- * same character and is at least as long as the opener). A table inside a fence
- * is example text, never a document table.
+ * Per-line "inside fenced code" flags, over the sectionizer's one fence grammar
+ * (`scanFencedBlocks`, the one `tokenizeHeadings` applies): a line of inline code
+ * such as ` ```npm test``` ` opens nothing. A table inside a fence is example
+ * text, never a document table. An unclosed fence runs to the end of the text.
+ * Exported for the parity test.
  */
-function fencedLineFlags(lines: LineOffset[]): boolean[] {
-  const flags: boolean[] = [];
-  let open: { ch: string; len: number } | null = null;
-  for (const { line } of lines) {
-    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (open === null) {
-      if (m !== null) {
-        open = { ch: m[1][0], len: m[1].length };
-        flags.push(true);
-      } else {
-        flags.push(false);
-      }
-    } else {
-      flags.push(true);
-      if (m !== null && m[1][0] === open.ch && m[1].length >= open.len && /^ {0,3}[`~]+[ \t]*$/.test(line)) open = null;
-    }
+export function fencedLineFlags(lines: LineOffset[]): boolean[] {
+  const flags = lines.map(() => false);
+  for (const { openLineIdx, closeLineIdx } of scanFencedBlocks(lines.map((l) => l.line))) {
+    flags.fill(true, openLineIdx, closeLineIdx === -1 ? lines.length : closeLineIdx + 1);
   }
   return flags;
 }
@@ -1205,23 +1192,166 @@ function htmlCommentLineFlags(lines: LineOffset[], fenced: boolean[]): boolean[]
   const flags: boolean[] = [];
   let inComment = false;
   for (let i = 0; i < lines.length; i++) {
-    const { line } = lines[i];
     if (fenced[i]) {
       flags.push(false);
       continue;
     }
-    const commentLine = inComment || line.trim().startsWith('<!--');
-    flags.push(commentLine);
-    if (!commentLine) continue;
-    let pos = 0;
-    while (pos < line.length) {
-      const at = line.indexOf(inComment ? '-->' : '<!--', pos);
-      if (at === -1) break;
-      inComment = !inComment;
-      pos = at + (inComment ? 4 : 3);
-    }
+    const step = scanCommentLine(lines[i].line, inComment);
+    flags.push(step.commentLine);
+    inComment = step.inComment;
   }
   return flags;
+}
+
+/**
+ * The comment rule for one line outside a fence: whether it is a comment line, and whether a comment is still open
+ * after it. Shared by `htmlCommentLineFlags` and `hiddenLineStarts`.
+ */
+function scanCommentLine(line: string, inComment: boolean): { commentLine: boolean; inComment: boolean } {
+  const commentLine = inComment || line.trim().startsWith('<!--');
+  if (!commentLine) return { commentLine, inComment };
+  let open = inComment;
+  let pos = 0;
+  while (pos < line.length) {
+    const at = line.indexOf(open ? '-->' : '<!--', pos);
+    if (at === -1) break;
+    open = !open;
+    pos = at + (open ? 4 : 3);
+  }
+  return { commentLine, inComment: open };
+}
+
+/**
+ * #6643: the start offset of every line of `text` that is inside an HTML comment or a CLOSED code fence: example or
+ * removed text. One pass, so a fence delimiter inside a comment and a comment marker inside a fence mean nothing.
+ * A stray opener must not hide a real table below it: an unclosed fence ends the pass, and a comment that is never
+ * closed covers its own line only, so closed fences below it still count.
+ */
+export function hiddenLineStarts(text: string): Set<number> {
+  return readHiddenLines(text).hidden;
+}
+
+/**
+ * #7265: `hiddenLineStarts`, and whether the pass ended at a fence line outside comments that no line closes.
+ * `listMarkerOpeners`: a fence may also open after a list marker, as in `scanFencedBlocks`.
+ */
+export function readHiddenLines(text: string, { listMarkerOpeners = false }: { listMarkerOpeners?: boolean } = {}): { hidden: Set<number>; openFence: boolean } {
+  const lines = splitLinesWithOffsets(text);
+  const hidden = new Set<number>();
+  let inComment = false;
+  const lastCommentEnd = lines.reduce((last, { line }, i) => (line.includes('-->') ? i : last), -1);
+  for (let i = 0; i < lines.length; i++) {
+    const step = scanCommentLine(lines[i].line, inComment);
+    inComment = step.inComment && i < lastCommentEnd;
+    if (step.commentLine) {
+      hidden.add(lines[i].start);
+      continue;
+    }
+    const width = listMarkerOpeners ? listFenceStart(lines[i].line, null) : 0;
+    const opener = matchFenceDelimiter(lines[i].line.slice(width));
+    if (opener === null || !opener.canOpen) continue;
+    const closes = (line: string): boolean => matchFenceDelimiter(line.slice(listFenceStart(line, width)))?.closes(opener) === true;
+    let close = i + 1;
+    while (close < lines.length && !closes(lines[close].line)) close++;
+    if (close === lines.length) return { hidden, openFence: true };
+    for (; i < close; i++) hidden.add(lines[i].start);
+    hidden.add(lines[close].start);
+  }
+  return { hidden, openFence: false };
+}
+
+/**
+ * #7265: the view that `roadmap analyze` reads; the phase-table writers (`roadmap update-plan-progress`,
+ * `phase complete`, `phase add`, `phase add-batch`, `phase insert`) pass over the same examples (`exampleRanges`). A copy of `content` of the same length in which the lines of each
+ * example (see `exampleCloser`) are spaces and every other fence delimiter run is the letter `x`; `\r` and `\n` stay,
+ * so an offset in the view is an offset in `content`. No delimiter is left, so the heading reader hides nothing on
+ * the view. Only the run of a stray delimiter is replaced, so a `-->` or `<!--` beside it stays, and not by spaces,
+ * so the text after it does not become a heading, a list entry or a table row.
+ */
+export function blankFencedCode(content: string): string {
+  return typeof content === 'string' ? scanExamples(content).view : '';
+}
+
+/** The character range of each example in `content`, in order: from the opener's line to the end of the closer's. */
+export function exampleRanges(content: string): { start: number; end: number }[] {
+  const lines = content.split('\n');
+  const starts: number[] = [];
+  lines.reduce((at, line) => { starts.push(at); return at + line.length + 1; }, 0);
+  // The closer's line break (`\r\n` or `\n`) is not part of the range.
+  return scanExamples(content).examples.map(([first, last]) => ({ start: starts[first], end: starts[last] + lines[last].replace(/\r$/, '').length }));
+}
+
+/** The one scan for examples: the view, and the first and last line of each example. */
+function scanExamples(content: string): { view: string; examples: [number, number][] } {
+  const lines = content.split('\n');
+  const examples: [number, number][] = [];
+  const blank = (text: string): string => text.replace(/[^\r]/g, ' ');
+  const lastCommentEnd = lines.reduce((last, line, i) => (line.includes('-->') ? i : last), -1);
+  const fences: FenceLine[] = lines.flatMap((text, line) => {
+    const delimiter = matchFenceDelimiter(text);
+    return delimiter === null ? [] : [{ line, indent: text.search(/\S/), delimiter }];
+  });
+  const commentEndAfter = firstLineAfter(lines, (line) => line.includes('-->'));
+  // One finder per indent an opener has: the next line that starts left of it.
+  const dedentAfter = new Map<number, (at: number) => number>();
+  let inComment = false;
+  let k = 0;
+  for (let i = 0; i < lines.length; i++) {
+    while (k < fences.length && fences[k].line < i) k++;
+    const fence = fences[k]?.line === i ? fences[k] : null;
+    let close = -1;
+    if (fence?.delimiter.canOpen && !(inComment && lines[i].includes('-->'))) {
+      const { indent } = fence;
+      let dedent = dedentAfter.get(indent);
+      if (dedent === undefined) {
+        dedent = firstLineAfter(lines, (line) => { const left = line.search(/\S/); return left !== -1 && left < indent; });
+        dedentAfter.set(indent, dedent);
+      }
+      close = exampleCloser(fences, k, Math.min(dedent(i), inComment ? commentEndAfter(i) : lines.length));
+    }
+    if (close === -1) {
+      inComment = scanCommentLine(lines[i], inComment).inComment && i < lastCommentEnd;
+      if (fence !== null) lines[i] = lines[i].replace(/`{3,}|~{3,}/, (run) => 'x'.repeat(run.length));
+      continue;
+    }
+    examples.push([i, close]);
+    // Comment markers inside an example mean nothing, so `inComment` stands.
+    for (; i < close; i++) lines[i] = blank(lines[i]);
+    lines[close] = blank(lines[close]);
+  }
+  return { view: lines.join('\n'), examples };
+}
+
+/**
+ * #7265, what an example is: a pair of delimiter lines that is one block beyond doubt. The opener is indented 0 to
+ * 3 spaces; the closer is the next line that closes it at the same indent; no non-blank line between them starts
+ * left of that indent, and none is an opener with an info string of the same character and at least the same
+ * length. Both are outside HTML comments, or both inside the same one. In doubt (-1) the opener is no opener.
+ */
+function exampleCloser(fences: FenceLine[], k: number, stop: number): number {
+  const { indent, delimiter: opener } = fences[k];
+  // Only delimiter lines are looked at; `stop` is the first line left of the indent or, in a comment, ending it.
+  for (let j = k + 1; j < fences.length && fences[j].line < stop; j++) {
+    const { line, indent: left, delimiter } = fences[j];
+    if (left === indent && delimiter.closes(opener)) return line;
+    if (delimiter.canOpen && delimiter.trailing.trim() !== '' && delimiter.char === opener.char && delimiter.len >= opener.len) return -1;
+  }
+  return -1;
+}
+
+/** A delimiter line of a fence: its index, the column it starts at, and the delimiter. */
+interface FenceLine { line: number; indent: number; delimiter: FenceDelimiter }
+
+/** The first index after `at` whose line `matches`, else the line count. `at` must not decrease between calls. */
+function firstLineAfter(lines: string[], matches: (line: string) => boolean): (at: number) => number {
+  let found = -1;
+  return (at) => {
+    if (found <= at) {
+      found = at + 1;
+      while (found < lines.length && !matches(lines[found])) found++;
+    }
+    return found;
+  };
 }
 
 /** A requirement ID cell: one token with a digit (`REQ-02`, `AUTH-1`, `R2.1`), never a sentence. */

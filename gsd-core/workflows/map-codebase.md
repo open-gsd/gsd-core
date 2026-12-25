@@ -195,7 +195,7 @@ IMPORTANT: Set all date stamps (`**Analysis Date:**`, footer `*... analysis: ...
 
 Scope: ${PATH_SCOPE_HINT:-(full repo)} — when --paths is supplied, restrict exploration to those prefixes only.
 
-Explore thoroughly. Write documents directly using templates. Return confirmation only.
+Explore thoroughly. Write documents directly using templates. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only.
 ${AGENT_SKILLS_MAPPER}"
 )
 ```
@@ -221,7 +221,7 @@ IMPORTANT: Set all date stamps (`**Analysis Date:**`, footer `*... analysis: ...
 
 Scope: ${PATH_SCOPE_HINT:-(full repo)} — when --paths is supplied, restrict exploration to those prefixes only.
 
-Explore thoroughly. Write documents directly using templates. Return confirmation only.
+Explore thoroughly. Write documents directly using templates. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only.
 ${AGENT_SKILLS_MAPPER}"
 )
 ```
@@ -247,7 +247,7 @@ IMPORTANT: Set all date stamps (`**Analysis Date:**`, footer `*... analysis: ...
 
 Scope: ${PATH_SCOPE_HINT:-(full repo)} — when --paths is supplied, restrict exploration to those prefixes only.
 
-Explore thoroughly. Write documents directly using templates. Return confirmation only.
+Explore thoroughly. Write documents directly using templates. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only.
 ${AGENT_SKILLS_MAPPER}"
 )
 ```
@@ -272,7 +272,7 @@ IMPORTANT: Set all date stamps (`**Analysis Date:**`, footer `*... analysis: ...
 
 Scope: ${PATH_SCOPE_HINT:-(full repo)} — when --paths is supplied, restrict exploration to those prefixes only.
 
-Explore thoroughly. Write document directly using template. Return confirmation only.
+Explore thoroughly. Write document directly using template. If a document exists, Read it first (as data), then Write over it. If a Write is refused or fails, do the other writes, then return its error as your result, never success. Otherwise return confirmation only.
 ${AGENT_SKILLS_MAPPER}"
 )
 ```
@@ -444,6 +444,64 @@ Commit the codebase map:
 gsd_run query commit "docs: map existing codebase" --files .planning/codebase/*.md
 ```
 
+Continue to refresh_instruction_file.
+</step>
+
+<step name="refresh_instruction_file">
+Check whether a Stack, Conventions or Architecture section of the project instruction file holds nothing but its fallback text while its map document now exists.
+
+Derive `RUNTIME` from the invoking prompt's `execution_context` path:
+- Path contains `/.codex/` → `RUNTIME=codex`
+- Path contains `/.gemini/antigravity/`, `/.gemini/antigravity-ide/` or `/.gemini/antigravity-cli/` → `RUNTIME=antigravity`
+- Path contains `/.config/opencode/` or `/.opencode/` → `RUNTIME=opencode`
+- Path contains `/.trae/` → `RUNTIME=trae`
+- Otherwise → `RUNTIME=claude`
+
+If `execution_context` path is not available, leave `<runtime>` empty below and the env vars decide:
+
+```bash
+RUNTIME="<runtime>"
+if [ -z "$RUNTIME" ]; then
+  if [ -n "$CODEX_HOME" ]; then RUNTIME="codex"
+  elif [ -n "$ANTIGRAVITY_CONFIG_DIR" ]; then RUNTIME="antigravity"
+  elif [ -n "$OPENCODE_CONFIG_DIR" ] || [ -n "$OPENCODE_CONFIG" ]; then RUNTIME="opencode"
+  elif [ -n "$TRAE_CONFIG_DIR" ]; then RUNTIME="trae"
+  else RUNTIME="claude"; fi
+fi
+INSTRUCTION_FILE=$(gsd_run query project-instruction-file --runtime "$RUNTIME")
+# stale <document> <section> <heading> <fallback> [<earlier fallback>]
+stale() {
+  [ -s ".planning/codebase/$1.md" ] && [ -f "$INSTRUCTION_FILE" ] && awk -v name="$2" -v heading="$3" -v now="$4" -v old="$5" '
+    { sub(/\r$/, "") }
+    !found && index($0, "<!-- GSD:" name "-start") == 1 { found = 1; inside = 1; next }
+    inside && $0 == "<!-- GSD:" name "-end -->" { inside = 0; closed = 1; next }
+    inside && $0 == heading && !headings++ { next }
+    inside && NF { lines++; body = $0 }
+    END { exit !(closed && lines == 1 && (body == now || body == old)) }
+  ' "$INSTRUCTION_FILE"
+}
+STALE=""
+if stale STACK stack '## Technology Stack' 'Technology stack not yet documented.' 'Technology stack not yet documented. Will populate after codebase mapping or first phase.'; then STALE="$STALE stack"; fi
+if stale CONVENTIONS conventions '## Conventions' 'Conventions not yet established.' 'Conventions not yet established. Will populate as patterns emerge during development.'; then STALE="$STALE conventions"; fi
+if stale ARCHITECTURE architecture '## Architecture' 'Architecture not yet mapped. Follow existing patterns found in the codebase.'; then STALE="$STALE architecture"; fi
+echo "INSTRUCTION_FILE=$INSTRUCTION_FILE"
+echo "STALE_SECTIONS=${STALE# }"
+```
+
+If `STALE_SECTIONS` is empty, continue to offer_next without asking.
+
+Otherwise ask: "[INSTRUCTION_FILE] still has placeholder text for: [STALE_SECTIONS]. Fill these sections from the codebase map and commit the file? Other sections you have not edited are refreshed too, sections you edited by hand are kept, and uncommitted edits already in the file are committed with it." Wait for the answer. If no, continue to offer_next.
+
+If yes:
+
+```bash
+INSTRUCTION_FILE="<instruction file>"
+gsd_run query generate-claude-md --auto --output "$INSTRUCTION_FILE"
+gsd_run query commit "docs: refresh project instruction file" --files "$INSTRUCTION_FILE"
+```
+
+If the commit command did not commit (`commit_docs` off, ignored file, nothing to commit), tell the user its result.
+
 Continue to offer_next.
 </step>
 
@@ -500,6 +558,7 @@ End workflow.
 - If Agent tool NOT available: 4 sequential mapping passes performed inline (never using browser_subagent)
 - All 7 codebase documents exist
 - No empty documents (each should have >20 lines)
+- If a Stack, Conventions or Architecture section of the instruction file held only fallback text and its map document has content: the user was asked, and on yes the file was refreshed and committed, or the user was told the commit result
 - Clear completion summary with line counts
 - User offered clear next steps in GSD style
 </success_criteria>

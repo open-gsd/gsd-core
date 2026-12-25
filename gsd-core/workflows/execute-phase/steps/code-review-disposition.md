@@ -425,9 +425,9 @@ what had to go, not the strip itself.
 
 TITLE COMPARISON, and its FALSE-POSITIVE mode, which was previously unacknowledged.
 The strict instinct is right -- ids are reused across re-reviews, so a stale REVIEW-FIX.md
-must not mark a brand-new CR-01 as already fixed -- but gsd-code-fixer.md writes
-'### {finding_id}: {title}' under no contract that the title is copied byte-for-byte from
-REVIEW.md. A fixer that REFLOWS a long title produced a spurious stale note, left a
+must not mark a brand-new CR-01 as already fixed. gsd-code-fixer.md is told to copy the title
+into '### {finding_id}: {title}' verbatim and whole (#7064); that is an instruction to a model,
+not a guarantee. A fixer that REFLOWS a long title produced a spurious stale note, left a
 genuinely-fixed row 'open', and told the reader the fix report named a different finding.
 Runs of whitespace are collapsed because re-spacing carries no information. The BOUND, stated
 because it is easy to over-read this: a title WRAPPED across lines is NOT reconciled. A '###'
@@ -437,7 +437,7 @@ Not widened -- absorbing whatever follows a heading into the title would swallow
 prose and make this very check meaningless. Case changes and truncation stay strict too --
 they are the shapes a genuinely different finding actually takes, and widening to them would
 trade this false positive for the silent false NEGATIVE the strict match exists to prevent.
-Residual, stated: a fixer that re-cases or truncates still produces a spurious note. That is
+Residual, stated: a fixer that re-cases or truncates anyway still produces a spurious note. That is
 the safe direction (a visible note, not a silent wrong 'fixed'), and the note's wording below
 no longer asserts which of the two it is.
 
@@ -867,6 +867,8 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   // THE FIX REPORTS THIS RUN MAY RECONCILE AGAINST. --auto overwrites REVIEW-FIX.md each iteration
   // and the re-review drops what was fixed, so an iteration-1 fix is in NEITHER final artifact.
   // Read the backups too, newest first.
+  // #7304: a backup decides only a finding the current review no longer lists. A re-review follows each backup,
+  // so of the fix reports only the current one decides a listed finding; row() then keeps an earlier ledger decision.
   const FIX_FINAL = process.env.FIX_REPORT_FILE;
   const fixStem = path.basename(FIX_FINAL).slice(0, -3);        // '<NN>-REVIEW-FIX'
   const iterMarker = fixStem + '.iter';
@@ -958,8 +960,8 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
         // silently. Reuse stays closed below. The record carries the originating report and title.
         var _acted = { d: sect, src: path.basename(fixPath), t: h.title };
         if (!title.has(h.id)) applied.set(h.id, _acted);
-        else if (sameTitle(title.get(h.id), h.title)) applied.set(h.id, _acted);
-        else if (staleFix.indexOf(h.id) === -1) staleFix.push(h.id);
+        else if (!sameTitle(title.get(h.id), h.title)) { if (staleFix.indexOf(h.id) === -1) staleFix.push(h.id); }
+        else if (fixPath === FIX_FINAL) applied.set(h.id, _acted);
       }
     }
   }
