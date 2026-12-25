@@ -22,6 +22,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { escapeRegex } from './pattern.cjs';
+import { isPlaceholderMilestoneName } from './state-document.cjs';
 import { matchFenceDelimiter } from './markdown-sectionizer.cjs';
 import { PHASE_ENTRY_BOLD_CLOSE_SRC, phaseEntryPrefixSrc, phaseEntryRegExp, phaseEntrySplitRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -2795,12 +2796,14 @@ function extractMilestoneHeadingName(
 /**
  * #3216 review Finding 2: `getMilestoneInfo`'s `{ value, scope }` return shape
  * was hand-built as an inline object literal at every return point — factored
- * out once so the shape itself cannot drift between call sites. Purely a
- * literal-shape constructor: does not decide, validate, or alter any value or
- * scope — every per-branch rationale comment stays exactly where it was.
+ * out once so the shape itself cannot drift between call sites.
+ *
+ * #7459 (#4316): the one place a placeholder name becomes `name: null`. The
+ * scope is left as the branch chose it: callers pick an archive folder by it.
  */
 function scoped(value: MilestoneInfo | null, scope: Scope): { value: MilestoneInfo | null; scope: Scope } {
-  return { value, scope };
+  const placeholder = value !== null && value.name !== null && isPlaceholderMilestoneName(value.name);
+  return { value: placeholder ? { ...value, name: null } : value, scope };
 }
 
 function getMilestoneInfo(ctx?: ProjectContext): { value: MilestoneInfo | null; scope: Scope } {

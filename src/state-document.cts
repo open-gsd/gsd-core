@@ -21,6 +21,39 @@ import planningScopeMod = require('./planning-scope.cjs');
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
 
+/** `text` without its closed bracketed groups, nested ones included. An unclosed bracket stays with its text. */
+function withoutBracketedGroups(text: string): string {
+  const out: string[] = [];
+  const open: number[] = [];
+  for (const ch of text) {
+    if (ch === '(' || ch === '[' || ch === '{') open.push(out.length);
+    const start = ch === ')' || ch === ']' || ch === '}' ? open.pop() : undefined;
+    if (start === undefined) out.push(ch);
+    else out.length = start;
+  }
+  return out.join('');
+}
+
+/**
+ * #7459 (#4316): true when a milestone name only holds the name's place: the word
+ * `milestone` or an unfilled template slot, with nothing but emphasis, status
+ * markers, bracketed groups, punctuation and status words around it.
+ */
+export function isPlaceholderMilestoneName(name: string): boolean {
+  const plain = name.replace(/[*`✅📋🚧]|(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])/gu, '').trim();
+  const head = /^[Mm][Ii][Ll][Ee][Ss][Tt][Oo][Nn][Ee](?![\p{L}\p{N}_-])/u.exec(plain)
+    ?? /^(?:\[(?:Milestone )?Name\]|\{(?:Milestone )?Name\}|\{\{MILESTONE_NAME\}\})/.exec(plain);
+  if (head === null) return false;
+  const rest = withoutBracketedGroups(plain.slice(head[0].length))
+    .replace(/(?<![\p{L}\p{N}])(?:ACTIVE|CURRENT|NEXT|PLANNED|IN[\s-]+PROGRESS|CLOSED|COMPLETE|SHIPPED)(?![\p{L}\p{N}])/giu, '');
+  return !/[\p{L}\p{N}]/u.test(rest);
+}
+
+/** True when a derived `milestone_name` may replace a stored one: not empty, not punctuation-led, not a placeholder. */
+export function looksLikeMilestoneName(value: unknown): boolean {
+  return typeof value === 'string' && value.length > 0 && !/^[\s—–:-]/.test(value) && !isPlaceholderMilestoneName(value);
+}
+
 /**
  * Coerce an arbitrary frontmatter scalar to a finite number, or `null` if it
  * is not one. Exported per ADR-3473 §8.6: `state-transition.cts`'s
@@ -700,6 +733,19 @@ export function maskFencedLines(content: string, scope: FenceScope = {}): string
   const lines = content.split('\n');
   const masked = maskedLineFlags(lines, scope);
   return lines.map((line, i) => (masked[i] ? line.replace(/[^\r]/g, ' ') : line)).join('\n');
+}
+
+/**
+ * #7459: a body with the lines of its closed fenced blocks blanked, for the
+ * frontmatter readers: an example line is not the field. A fence that is never
+ * closed hides nothing here; the field writers refuse it on their own.
+ */
+export function maskClosedFences(body: string): string {
+  const lines = body.split('\n');
+  for (const block of markdownFencedBlocks(lines, {})) {
+    for (let i = block.openLineIdx; i <= block.closeLineIdx; i++) lines[i] = lines[i].replace(/[^\r]/g, ' ');
+  }
+  return lines.join('\n');
 }
 
 /**

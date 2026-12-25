@@ -19,7 +19,7 @@ import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
 import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent } from './state-document.cjs';
 import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
-import { isStateSectionTarget, type StateSectionTarget } from './state-document.cjs';
+import { isStateSectionTarget, looksLikeMilestoneName, type StateSectionTarget } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
@@ -596,7 +596,7 @@ export type StateMutationScope = 'narrow' | 'broad';
  * whole body section by its heading text (e.g. `Blockers/Concerns`), because
  * §8.2 verifies body/section writes and a section is not a `Label:` line.
  */
-export type StateAssertionTarget = 'field' | 'section';
+export type StateAssertionTarget = 'field' | 'section' | 'frontmatter';
 
 /** One declared post-state assertion: a frontmatter field or a body section. */
 export type StateFieldAssertion = {
@@ -639,6 +639,7 @@ export const STATE_POINTER_TARGETS: ReadonlyArray<string> = Object.freeze([
   'Current Phase',
   'Current Phase Name',
   'Current Plan',
+  'Plan',
   'current_phase',
   'current_phase_name',
   'current_plan',
@@ -660,6 +661,12 @@ export type StateWriteIntentInit = {
    * leaves it on the unchanged file is the sync's change, not the caller's.
    */
   readonly syncRefresh?: 'expected';
+  /**
+   * #7459: `'transition'`: the change's own result under the lock gives each
+   * assertion's expected value, and an assertion it did not write is dropped.
+   * Session fields are then read in the session section.
+   */
+  readonly expected?: 'transition';
 };
 
 function stateWriteIntentError(code: string, message: string): Error & { code: string } {
@@ -720,6 +727,7 @@ export type StateWriteIntent = StateTransaction & {
   readonly subject?: StateWriteSubject;
   readonly pointerMove?: StatePointerMove;
   readonly syncRefresh?: 'expected';
+  readonly expected?: 'transition';
 };
 
 /**
@@ -766,10 +774,10 @@ export function createStateWriteIntent(
   // C2 (ADR-4629 §8.2): an unknown `target` is a construction error, never a
   // silent fall-back to field semantics (a JS caller passing `'sections'`).
   for (const a of init.assertions ?? []) {
-    if (a.target !== undefined && a.target !== 'field' && a.target !== 'section') {
+    if (a.target !== undefined && a.target !== 'field' && a.target !== 'section' && a.target !== 'frontmatter') {
       const err = new Error(
         `createStateWriteIntent: assertion ${JSON.stringify(a.field)} has unknown target ` +
-        `${JSON.stringify(a.target)}; expected 'field' or 'section' (ADR-4629 §8.2).`,
+        `${JSON.stringify(a.target)}; expected 'field', 'section' or 'frontmatter' (ADR-4629 §8.2).`,
       ) as Error & { code: string };
       err.code = 'STATE_WRITE_INTENT_TARGET_INVALID';
       throw err;
@@ -793,6 +801,12 @@ export function createStateWriteIntent(
       `unknown syncRefresh ${JSON.stringify(init.syncRefresh)}; expected 'expected'`,
     );
   }
+  if (init.expected !== undefined && init.expected !== 'transition') {
+    throw stateWriteIntentError(
+      'STATE_WRITE_INTENT_EXPECTED_INVALID',
+      `unknown expected ${JSON.stringify(init.expected)}; expected 'transition'`,
+    );
+  }
   // C2 (ADR-4629 §8.2): `target` / `value` are copied only when the caller set
   // them, so a C1-shaped assertion stays exactly `{ field, requirement }`.
   const assertions: ReadonlyArray<StateFieldAssertion> = Object.freeze(
@@ -811,6 +825,7 @@ export function createStateWriteIntent(
     assertions,
     scope: init.scope ?? 'narrow',
     ...(init.syncRefresh !== undefined ? { syncRefresh: init.syncRefresh } : {}),
+    ...(init.expected !== undefined ? { expected: init.expected } : {}),
     ...stateWriteSubjectParts(transaction.kind, init),
   });
 }
@@ -1314,16 +1329,11 @@ function restoreCuratedProgress(field: string, cls: FieldClassification, ctx: Pr
  */
 function applyPreserveIfPlaceholder(_field: string, _cls: FieldClassification, ctx: PreservationCtx): void {
   const MILESTONE_PLACEHOLDER = 'milestone';
-  const derivedName = ctx.postFm['milestone_name'];
-  const derivedLooksLikeName = typeof derivedName === 'string'
-    && derivedName.length > 0
-    && derivedName !== MILESTONE_PLACEHOLDER
-    && !/^[\s—–:-]/.test(derivedName);
   const snapshotName = ctx.snapshot['milestone_name'];
   const snapshotNameIsReal = typeof snapshotName === 'string'
     && snapshotName.length > 0
     && snapshotName !== MILESTONE_PLACEHOLDER;
-  if (derivedLooksLikeName || !snapshotNameIsReal) return;
+  if (looksLikeMilestoneName(ctx.postFm['milestone_name']) || !snapshotNameIsReal) return;
 
   if (ctx.postFm['milestone_name'] !== snapshotName) {
     ctx.postFm['milestone_name'] = snapshotName;
