@@ -723,18 +723,45 @@ describe('#6088 --json on the verbs of the families', () => {
   }
 
   // A `--json` in the value slot of a flag, or before the subcommand, is not dropped.
-  for (const argv of [
-    ['phases', 'clear', '--archive-version', '--json', 'v1.0', '--confirm'],
-    ['roadmap', 'upgrade', '--convention', '--json', 'bracket', '--apply'],
-    ['phases', '--json', 'clear', '--confirm'],
-    ['roadmap', '--json', 'upgrade', '--convention', 'milestone-prefixed', '--apply'],
-    ['phase', 'add-batch', '--descriptions', '["x"]', '--json'],
-    ['audit-uat', 'run', '--json'],
-  ]) {
+  const refused = (argv, reason, named) => {
     test(`${argv.join(' ')} is refused and writes nothing`, () => {
       const got = call(argv);
       assert.notEqual(got.exitCode, 0, got.text);
+      const body = lastJsonLine(got.stderr);
+      assert.equal(body?.reason, reason, got.stderr);
+      assert.ok(String(body.message).includes(named), got.stderr);
       assert.deepEqual(got.files, untouched());
+    });
+  };
+  for (const [argv, reason, named] of [
+    [['phases', 'clear', '--archive-version', '--json', 'v1.0', '--confirm'], USAGE, '"v1.0"'],
+    [['roadmap', 'upgrade', '--convention', '--json', 'milestone-prefixed', '--apply'], USAGE, '"milestone-prefixed"'],
+    [['phases', '--json', 'clear', '--confirm'], 'sdk_unknown_command', 'Unknown phases subcommand'],
+    [['roadmap', '--json', 'upgrade', '--convention', 'milestone-prefixed', '--apply'], 'sdk_unknown_command', 'Unknown roadmap subcommand'],
+    [['phase', 'add-batch', '--descriptions', '["x"]', '--json'], USAGE, '--json'],
+    [['audit-uat', 'run', '--json'], USAGE, '--json'],
+    // A `phases list` filter with no value used to read as "no filter" once the `--json` was dropped.
+    [['phases', 'list', '--phase'], USAGE, '--phase'],
+    [['phases', 'list', '--type'], USAGE, '--type'],
+    [['phases', 'list', '--phase', '--json'], USAGE, '--phase'],
+    [['phases', 'list', '--type', '--json'], USAGE, '--type'],
+    [['phases', 'list', '--phase', '--include-archived'], USAGE, '--phase'],
+  ]) refused(argv, reason, named);
+
+  // An empty filter value is what a shipped call passes for an unset shell variable: no filter.
+  for (const empty of [['--phase', ''], ['--phase='], ['--type', ''], ['--type=']]) {
+    test(`phases list ${empty.join(' ') || "''"} (empty) lists as phases list does`, () => {
+      const got = call(['phases', 'list', ...empty]);
+      assert.equal(got.exitCode, 0, got.stderr);
+      assert.equal(got.text, call(['phases', 'list']).text);
+    });
+  }
+
+  for (const [flag, value] of [['--phase', '3'], ['--type', 'plans']]) {
+    test(`phases list ${flag}=${value} filters as ${flag} ${value} does`, () => {
+      const got = call(['phases', 'list', `${flag}=${value}`]);
+      assert.equal(got.exitCode, 0, got.stderr);
+      assert.equal(got.text, call(['phases', 'list', flag, value]).text);
     });
   }
 
