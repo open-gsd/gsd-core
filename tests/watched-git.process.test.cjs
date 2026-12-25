@@ -112,12 +112,15 @@ describe('#7318 runWatchedGit in real processes: the monitor, the looker and the
       `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(holder.pid));`,
       'setInterval(() => {}, 1000);',
     ].join('\n'));
-    const result = runWatchedGit([script], { cwd: root, program: process.execPath, watch: { dir: watched, lookMs: 500, stallMs: 3000 } });
+    // The window is wide, so that the monitor's own looker has reported a total long before it ends, also on a
+    // loaded machine.
+    const result = runWatchedGit([script], { cwd: root, program: process.execPath, watch: { dir: watched, lookMs: 500, stallMs: 20_000 } });
 
     // The program that holds the pipes is not git's to kill; end it here, before the folder is removed.
     try { process.kill(Number(fs.readFileSync(pidFile, 'utf8'))); } catch { /* never started, or gone */ }
 
     assert.equal(result.stalled, true, result.stderr);
+    assert.equal(result.counted, true, 'the monitor heard a total from the looker it started');
     assert.notEqual(result.exitCode, 0);
     assert.ok(fs.existsSync(watched));
   });

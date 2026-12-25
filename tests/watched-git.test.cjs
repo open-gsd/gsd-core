@@ -13,7 +13,7 @@ const { EventEmitter } = require('node:events');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 
-const { monitorGit, countEntries, runWatchedGit, REMOVE_STALL_MS, REMOVE_LOOK_MS } = require('../gsd-core/bin/lib/watched-git.cjs');
+const { monitorGit, createEntryCounter, runWatchedGit, REMOVE_STALL_MS, REMOVE_LOOK_MS } = require('../gsd-core/bin/lib/watched-git.cjs');
 
 // Small windows for the fake clock: a look every 100 ms, stalled after 600.
 const WINDOWS = { stallMs: 600, lookMs: 100 };
@@ -239,84 +239,70 @@ describe('#7318 monitorGit: progress and stall', () => {
     });
   }
 
-  // A walk that could not read a folder has a falsely low total; its `unread` value names the folders.
-  test('one walk that could not read a folder does not become the total to get below', () => {
+  // The counter's number is below zero once folders found late are deleted.
+  test('a number below zero is a total like any other: lower goes on, equal stalls', async () => {
     const run = startMonitor();
     run.advance(WINDOWS.lookMs);
-    run.looker().say({ total: 100 });
-    run.advance(WINDOWS.lookMs);
-    run.looker().say({ total: 3, unread: 'a' });
-    for (let total = 99; total > 80; total -= 1) {
-      run.advance(WINDOWS.lookMs);
+    for (const total of [1, -1, -2]) {
       run.looker().say({ total });
+      run.advance(WINDOWS.stallMs - 1);
     }
     assert.deepEqual(run.git.kills, []);
+    // A walk that advances keeps the silence rule out of it.
+    run.looker().say({ walking: 1 });
+    run.advance(1);
+    run.looker().say({ total: -2 });
+    assert.deepEqual(run.git.kills, ['SIGKILL']);
+    run.git.exit(null, 'SIGKILL');
+    assert.equal((await run.settled()).counted, true);
   });
 
-  for (const [label, earlier] of [['from the first walk', []], ['after a walk that read everything', [{ total: 100 }]]]) {
-    test(`a folder unreadable ${label} on: a shrinking total goes on, an unchanging one stalls`, () => {
-      const run = startMonitor();
+  // A total of 10 at 100 ms, then the looker dies; its successor has started at 200 ms and the window ends at 700.
+  const lookerReplacedAfterATotalOfTen = () => {
+    const run = startMonitor();
+    run.advance(WINDOWS.lookMs);
+    run.looker().say({ total: 10 });
+    run.looker().exit(1);
+    run.advance(WINDOWS.lookMs);
+    assert.equal(run.lookers.length, 2);
+    // A walk that advances keeps the silence rule out of it.
+    run.looker().say({ walking: 1 });
+    return run;
+  };
+
+  for (const [label, total] of [['a lower', 9], ['an equal', 10], ['a higher', 11]]) {
+    for (const [when, at] of [['one millisecond before', 699], ['at', 700], ['one millisecond after', 701]]) {
+      const stalls = total >= 10 && at >= 700;
+      test(`a new looker's first total: ${label} one ${when} the end of the window ${stalls ? 'stalls' : 'goes on'}`, () => {
+        const run = lookerReplacedAfterATotalOfTen();
+        run.advance(at - 200);
+        run.looker().say({ total });
+        assert.deepEqual(run.git.kills, stalls ? ['SIGKILL'] : []);
+      });
+    }
+
+    // Said at 300 ms. One less than it, at 400 ms, is below the total to get below and starts the window again.
+    test(`a new looker's first total, ${label} one, is the total to get below`, () => {
+      const run = lookerReplacedAfterATotalOfTen();
       run.advance(WINDOWS.lookMs);
-      for (const message of earlier) run.looker().say(message);
-      for (let total = 50; total > 30; total -= 1) {
-        run.looker().say({ total, unread: 'a' });
-        run.advance(WINDOWS.lookMs);
-      }
-      assert.deepEqual(run.git.kills, []);
-      // The last progress was one look ago.
-      run.advance(WINDOWS.stallMs - WINDOWS.lookMs - 1);
-      run.looker().say({ total: 31, unread: 'a' });
+      run.looker().say({ total });
+      run.advance(WINDOWS.lookMs);
+      run.looker().say({ total: total - 1 });
+      run.advance(WINDOWS.stallMs - 1);
+      run.looker().say({ total: total - 1 });
       assert.deepEqual(run.git.kills, []);
       run.advance(1);
-      run.looker().say({ total: 31, unread: 'a' });
+      run.looker().say({ total: total - 1 });
       assert.deepEqual(run.git.kills, ['SIGKILL']);
     });
   }
 
-  // A total of 10 at 100 ms, so the window has passed at 700 ms; a walk at 200 ms keeps the silence rule out of it.
-  const windowPassedAfterATotalOfTen = () => {
+  test('lookers that die after every walk end as stalled', () => {
     const run = startMonitor();
     run.advance(WINDOWS.lookMs);
-    run.looker().say({ total: 10 });
-    run.advance(WINDOWS.lookMs);
-    run.looker().say({ walking: 1 });
-    run.advance(WINDOWS.stallMs - WINDOWS.lookMs);
-    assert.deepEqual(run.git.kills, []);
-    return run;
-  };
-
-  test('the first total of other unread folders after the window does not end git, and the next one decides', () => {
-    const run = windowPassedAfterATotalOfTen();
-    run.looker().say({ total: 3, unread: 'a' });
-    assert.deepEqual(run.git.kills, []);
-    run.looker().say({ total: 10 });
-    assert.deepEqual(run.git.kills, ['SIGKILL']);
-  });
-
-  test('two first totals of other unread folders in a row after the window end as stalled', () => {
-    const run = windowPassedAfterATotalOfTen();
-    run.looker().say({ total: 3, unread: 'a' });
-    assert.deepEqual(run.git.kills, []);
-    run.looker().say({ total: 2, unread: 'b' });
-    assert.deepEqual(run.git.kills, ['SIGKILL']);
-  });
-
-  test('a lower total after an excused one is progress, and a later walk can be excused again', () => {
-    const run = windowPassedAfterATotalOfTen();
-    run.looker().say({ total: 3, unread: 'a' });
-    run.looker().say({ total: 9 });
-    run.advance(WINDOWS.lookMs);
-    run.looker().say({ walking: 1 });
-    run.advance(WINDOWS.stallMs - WINDOWS.lookMs);
-    run.looker().say({ total: 2, unread: 'b' });
-    assert.deepEqual(run.git.kills, []);
-  });
-
-  test('a hung git whose walks alternate between two sets of unread folders ends as stalled', () => {
-    const run = startMonitor();
-    run.advance(WINDOWS.lookMs);
-    for (let walk = 0; walk < WINDOWS.stallMs / WINDOWS.lookMs; walk += 1) {
-      run.looker().say(walk % 2 === 0 ? { total: 10 } : { total: 7, unread: 'a' });
+    for (let at = WINDOWS.lookMs; at <= WINDOWS.stallMs; at += WINDOWS.lookMs) {
+      run.looker().say({ total: 10 });
+      run.looker().exit(1);
       run.advance(WINDOWS.lookMs);
     }
     assert.deepEqual(run.git.kills, []);
@@ -444,11 +430,11 @@ describe('#7318 runWatchedGit: a monitor that fails', () => {
   }
 });
 
-describe('#7318 countEntries', () => {
+describe('#7318 createEntryCounter', () => {
   test('a folder that is gone counts as 0', (t) => {
     const root = createTempDir('gsd-7318-count-');
     t.after(() => cleanup(root));
-    assert.deepEqual(countEntries(path.join(root, 'gone')), { total: 0, unread: [] });
+    assert.equal(createEntryCounter(path.join(root, 'gone'))(), 0);
   });
 
   const tempDir = (t) => {
@@ -459,11 +445,10 @@ describe('#7318 countEntries', () => {
   // Runs `onFirstStep` when the top folder has been read and nothing below it yet.
   const walk = (dir, onFirstStep = () => {}) => {
     const steps = [];
-    const { total: count, unread } = countEntries(dir, (n) => {
+    const count = createEntryCounter(dir)((n) => {
       steps.push(n);
       if (n === 1) onFirstStep();
     });
-    assert.deepEqual(unread, [], 'a folder that is gone or is no folder is not unread');
     assert.deepEqual(steps, steps.map((_, i) => i + 1), 'the reported number rises by one');
     return { count, steps: steps.length };
   };
@@ -504,49 +489,173 @@ describe('#7318 countEntries', () => {
     fs.symlinkSync(outside, link, 'junction');
     const file = path.join(root, 'file');
     fs.writeFileSync(file, '');
-    assert.deepEqual(countEntries(link), { total: 0, unread: [] });
-    assert.deepEqual(countEntries(file), { total: 0, unread: [] });
+    assert.equal(createEntryCounter(link)(), 0);
+    assert.equal(createEntryCounter(file)(), 0);
   });
 
-  // chmod takes no read access away on Windows or from root, so the errors are injected.
-  const failOn = (t, method, target, code) => {
-    const real = fs[method];
-    t.mock.method(fs, method, function injected(p, ...rest) {
-      if (p === target) throw Object.assign(new Error(`injected ${code}`), { code });
-      return real.call(this, p, ...rest);
-    });
+  // chmod takes no read access away on Windows or from root, so the errors are injected. The returned map says
+  // which folder fails from now on, at which call and with which code; a folder is healed by deleting it.
+  const injectFailures = (t) => {
+    const failing = new Map();
+    for (const method of ['lstatSync', 'readdirSync']) {
+      const real = fs[method];
+      t.mock.method(fs, method, function injected(p, ...rest) {
+        const failure = failing.get(p);
+        if (failure?.method === method) throw Object.assign(new Error(`injected ${failure.code}`), { code: failure.code });
+        return real.call(this, p, ...rest);
+      });
+    }
+    const fail = (folder, method = 'readdirSync', code = 'EIO') => failing.set(folder, { method, code });
+    return { failing, fail, heal: (folder) => failing.delete(folder) };
   };
-  // `a/b` with one file; `a` is the folder that fails.
-  const oneFailingFolder = (t) => {
+  const write = (...parts) => {
+    const file = path.join(...parts);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+    return file;
+  };
+  // `a` holds two files and the folder `b` with three. Eight entries: a, x, y, b, and b's three.
+  const nestedTree = (t) => {
     const root = tempDir(t);
     const a = path.join(root, 'a');
-    fs.mkdirSync(path.join(a, 'b'), { recursive: true });
-    fs.writeFileSync(path.join(a, 'b', 'f'), '');
-    return { root, a };
+    const b = path.join(a, 'b');
+    for (const name of ['x', 'y']) write(a, name);
+    for (const name of ['f', 'g', 'h']) write(b, name);
+    return { root, a, b };
   };
 
   for (const method of ['lstatSync', 'readdirSync']) {
     for (const code of ['EIO', 'EBUSY', 'EACCES']) {
-      test(`a folder where ${method} fails with ${code} is named as unread`, (t) => {
-        const { root, a } = oneFailingFolder(t);
-        failOn(t, method, a, code);
-        assert.deepEqual(countEntries(root), { total: 1, unread: ['a'] });
+      test(`a folder where ${method} fails with ${code} after a good read keeps its count, and its children are walked`, (t) => {
+        const { root, a, b } = nestedTree(t);
+        const { fail, heal } = injectFailures(t);
+        const count = createEntryCounter(root);
+        assert.equal(count(), 7);
+        fail(a, method, code);
+        assert.equal(count(), 7);
+        fs.unlinkSync(path.join(b, 'f'));
+        assert.equal(count(), 6, 'a child of the folder that failed is still walked');
+        // What is deleted directly in the failed folder shows when it can be read again.
+        fs.unlinkSync(path.join(a, 'x'));
+        assert.equal(count(), 6);
+        heal(a);
+        assert.equal(count(), 5);
       });
     }
     for (const code of ['ENOENT', 'ENOTDIR']) {
-      test(`a folder where ${method} fails with ${code} is gone, not unread`, (t) => {
-        const { root, a } = oneFailingFolder(t);
-        failOn(t, method, a, code);
-        assert.deepEqual(countEntries(root), { total: 1, unread: [] });
+      test(`a folder where ${method} fails with ${code} is gone, although it was read before`, (t) => {
+        const { root, a } = nestedTree(t);
+        const { fail } = injectFailures(t);
+        const count = createEntryCounter(root);
+        assert.equal(count(), 7);
+        fail(a, method, code);
+        assert.equal(count(), 1);
       });
     }
   }
 
-  test("a top folder that cannot be read is named as ''", (t) => {
-    const { root } = oneFailingFolder(t);
-    failOn(t, 'readdirSync', root, 'EACCES');
-    assert.deepEqual(countEntries(root), { total: 0, unread: [''] });
+  test('walks that each miss another folder while files disappear give a lower number every time', (t) => {
+    const root = tempDir(t);
+    const folders = [];
+    for (let i = 0; i < 8; i += 1) {
+      folders.push(path.join(root, `d${i}`));
+      for (const name of ['f', 'g', 'h', 'i', 'j']) write(folders[i], name);
+    }
+    const { fail, heal } = injectFailures(t);
+    const count = createEntryCounter(root);
+    let last = count();
+    assert.equal(last, 48);
+    for (let walk = 1; walk <= 30; walk += 1) {
+      heal(folders[(walk - 1) % 8]);
+      fail(folders[walk % 8]);
+      // One file a walk, always from a folder that this walk can read.
+      const folder = folders[(walk + 1) % 8];
+      fs.unlinkSync(path.join(folder, fs.readdirSync(folder)[0]));
+      const next = count();
+      assert.ok(next < last, `walk ${walk}: ${next} is not below ${last}`);
+      last = next;
+    }
   });
+
+  test('a folder that can never be read does not keep the number from falling', (t) => {
+    const { root } = nestedTree(t);
+    const locked = path.join(root, 'locked');
+    write(locked, 'hidden');
+    for (const name of ['r', 's', 't']) write(root, name);
+    injectFailures(t).fail(locked);
+    const count = createEntryCounter(root);
+    assert.equal(count(), 11);
+    for (const [i, name] of ['r', 's', 't'].entries()) {
+      fs.unlinkSync(path.join(root, name));
+      assert.equal(count(), 10 - i);
+    }
+  });
+
+  test('a folder missed by the first walk and read later changes nothing; deletions in it then lower the number', (t) => {
+    const { root, a, b } = nestedTree(t);
+    const { fail, heal } = injectFailures(t);
+    fail(a);
+    fail(b);
+    const count = createEntryCounter(root);
+    assert.equal(count(), 1);
+    // `a` is read first; `b`, below it, only later.
+    heal(a);
+    assert.equal(count(), 1);
+    heal(b);
+    assert.equal(count(), 1);
+    fs.unlinkSync(path.join(b, 'f'));
+    assert.equal(count(), 0);
+    fs.unlinkSync(path.join(a, 'x'));
+    assert.equal(count(), -1);
+    cleanup(a);
+    assert.equal(count(), -6, 'the six entries found late are taken off although they are gone: below zero');
+  });
+
+  test('a folder that appears after the first walk counts when it is read, also if it could not be read before', (t) => {
+    const { root } = nestedTree(t);
+    const { fail, heal } = injectFailures(t);
+    const count = createEntryCounter(root);
+    assert.equal(count(), 7);
+    const late = path.join(root, 'late');
+    for (const name of ['1', '2', '3']) write(late, name);
+    fail(late);
+    assert.equal(count(), 8);
+    heal(late);
+    assert.equal(count(), 11);
+  });
+
+  test('a folder that disappears while its parent cannot be read takes its contents out of the number', (t) => {
+    const { root, a, b } = nestedTree(t);
+    const { fail, heal } = injectFailures(t);
+    const count = createEntryCounter(root);
+    assert.equal(count(), 7);
+    fail(a);
+    cleanup(b);
+    // `b` itself is still in the remembered listing of `a`.
+    assert.equal(count(), 4);
+    assert.equal(count(), 4);
+    heal(a);
+    assert.equal(count(), 3);
+  });
+
+  for (const method of ['lstatSync', 'readdirSync']) {
+    test(`a top folder that ${method} never read gives no number, and the first good read is the first number`, (t) => {
+      const { root, a } = nestedTree(t);
+      const { fail, heal } = injectFailures(t);
+      fail(root, method);
+      const count = createEntryCounter(root);
+      assert.equal(count(), null);
+      assert.equal(count(), null);
+      heal(root);
+      fail(a);
+      // The walk that gives the first number is the first walk: what it missed is no new file later.
+      assert.equal(count(), 1);
+      heal(a);
+      assert.equal(count(), 1);
+      fail(root, method);
+      assert.equal(count(), 1, 'the top folder is remembered like any other');
+    });
+  }
 
   // A tree is a list of paths of directory names; each ends in one file.
   const segment = fc.constantFrom('a', 'b', 'c');
@@ -582,6 +691,59 @@ describe('#7318 countEntries', () => {
         cleanup(root);
       }
     }), { numRuns: 25 });
+  });
+
+  // Every folder and file below `dir`.
+  const below = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? [{ full, folder: true }, ...below(full)] : [{ full, folder: false }];
+  });
+  // Before each walk: what is deleted, and which folders cannot be read in it.
+  const walkPlan = fc.array(fc.record({
+    deleted: fc.array(fc.nat(), { maxLength: 3 }),
+    failed: fc.array(fc.tuple(fc.nat(), fc.constantFrom('lstatSync', 'readdirSync')), { maxLength: 4 }),
+  }), { minLength: 1, maxLength: 8 });
+
+  // A deletion in a folder that cannot be read shows in the first walk that reads it. So a number may fall only in
+  // a walk that reads a folder with a deletion not shown yet, or finds such a folder gone.
+  test('property: without other writers the number never rises, and falls only for a deletion', (t) => {
+    const { failing, fail } = injectFailures(t);
+
+    fc.assert(fc.property(tree, walkPlan, (paths, plan) => {
+      const root = createTempDir('gsd-7318-walks-');
+      try {
+        for (const parts of paths) write(root, ...parts, 'f');
+        const count = createEntryCounter(root);
+        const unseen = new Set();
+        let last = null;
+        for (const { deleted, failed } of plan) {
+          failing.clear();
+          for (const pick of deleted) {
+            const entries = below(root);
+            if (entries.length === 0) break;
+            const { full, folder } = entries[pick % entries.length];
+            unseen.add(path.dirname(full));
+            if (folder) unseen.add(full);
+            cleanup(full);
+          }
+          const folders = [root, ...below(root).filter((entry) => entry.folder).map((entry) => entry.full)];
+          for (const [pick, method] of failed) fail(folders[pick % folders.length], method);
+          const total = count();
+          const shown = [...unseen].filter((folder) => !failing.has(folder));
+          if (total !== null && last !== null) {
+            assert.ok(total <= last, `rose from ${last} to ${total}`);
+            if (total < last) assert.ok(shown.length > 0, `fell from ${last} to ${total} with nothing deleted`);
+          }
+          if (total !== null) {
+            last = total;
+            for (const folder of shown) unseen.delete(folder);
+          }
+        }
+      } finally {
+        failing.clear();
+        cleanup(root);
+      }
+    }), { numRuns: 100 });
   });
 });
 

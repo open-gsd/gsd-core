@@ -3645,8 +3645,8 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       assert.equal(entry.reason, 'worktree_remove_stalled');
       assert.ok(entry.stderr.includes(`${REMOVE_STALL_MS / 1000} seconds`), entry.stderr);
       assert.ok(entry.stderr.includes(fx.entries[0].worktree_path), entry.stderr);
-      assert.ok(entry.stderr.includes('git worktree prune'), entry.stderr);
-      assert.ok(entry.stderr.includes(`git branch -d ${fx.entries[0].branch}`), entry.stderr);
+      // The steps by hand, in the order to run them.
+      assert.ok(entry.stderr.includes(`git worktree unlock ${fx.entries[0].worktree_path} (it may say that the worktree is not locked), delete that folder, run git worktree prune, then git branch -d ${fx.entries[0].branch}`), entry.stderr);
       assert.ok(fx.branches().includes(fx.entries[0].branch), 'the branch is kept');
       assert.ok(fs.existsSync(fx.entries[0].worktree_path), 'no teardown deletes the folder');
       assert.equal(rec.verbs().includes('worktree prune'), false);
@@ -3747,6 +3747,47 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       assert.doesNotMatch(registration(fx.entries[0]), /^locked/m);
       assert.notEqual(registration(fx.entries[0]), '');
     });
+
+    const failedGit = (extra) => ({ exitCode: 1, stdout: '', stderr: '', timedOut: false, signal: null, error: null, ...extra });
+
+    for (const [label, end] of [['timed out', { timedOut: true, signal: 'SIGTERM' }], ['was killed by a signal', { signal: 'SIGKILL' }]]) {
+      test(`a lock call that ${label} after it wrote the lock is unlocked all the same`, (t) => {
+        const { fx, rec, registration } = abandonedThenAbsent(t);
+        const execGit = (args, opts) => {
+          const real = rec.execGit(args, opts);
+          return args[1] === 'lock' ? failedGit(end) : real;
+        };
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+        assert.ok(rec.verbs().includes('worktree unlock'));
+        assert.doesNotMatch(registration(fx.entries[0]), /^locked/m);
+        assert.doesNotMatch(result.entries[0].stderr, /be locked|still locked/);
+      });
+    }
+
+    test('a lock refused with an exit code is somebody else\'s lock: it is not taken off', (t) => {
+      const { fx, rec, registration } = abandonedThenAbsent(t);
+      gitFixture(['worktree', 'lock', '--reason', 'the user', fx.entries[0].worktree_path], { cwd: fx.plan.repoRoot });
+      executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.ok(rec.verbs().includes('worktree lock'));
+      assert.equal(rec.verbs().includes('worktree unlock'), false);
+      assert.match(registration(fx.entries[0]), /^locked the user$/m);
+    });
+
+    for (const [label, lockEnd, says] of [
+      ['a lock that was taken', null, /This worktree is still locked/],
+      ['a lock call that timed out', { timedOut: true, signal: 'SIGTERM' }, /This worktree may still be locked/],
+    ]) {
+      test(`an unlock that fails after ${label} is said in the abandoned entry's message`, (t) => {
+        const { fx, rec } = abandonedThenAbsent(t);
+        const execGit = (args, opts) => {
+          if (args[1] === 'unlock') return failedGit({ exitCode: 128, stderr: 'fatal: no' });
+          const real = rec.execGit(args, opts);
+          return args[1] === 'lock' && lockEnd ? failedGit(lockEnd) : real;
+        };
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+        assert.match(result.entries[0].stderr, says);
+      });
+    }
 
     test('a locked worktree is unlocked and removed at the second call, and a stall there is reported', (t) => {
       const fx = buildWave(t, ['rm1'], { lock: true });
