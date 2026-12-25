@@ -29680,23 +29680,29 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
 
   // The same command over the file whose only line for the field is the plain
   // one and whose frontmatter has no old key: the keys a command must leave.
+  // #7459: a second key the value says nothing about stays stored there too.
+  const SILENT = new Set(['2', 'later', '', '1', '1 — COMPLETE', '2026-02-02', 'shipped it', '2026-01-01']);
+  // Lines without a name or a description, beside the frontmatter's own.
+  const BARE = { Phase: ['1', '1 — COMPLETE'], 'Last Activity': ['2026-01-01'] };
+  const befores = (field) => [FED[field][0], ...(BARE[field] ?? [])];
   const FED = {
     Status: ['Executing', ['Paused', 'Executing', 'a — b', '__proto__', 'constructor', 'toString'], ['status']],
-    Phase: ['1 of 2 (One)', ['2 of 2 (Two)', '2', '1 of 2 (One)', 'later', ''], ['current_phase', 'current_phase_name']],
+    Phase: ['1 of 2 (One)', ['2 of 2 (Two)', '2', '1 of 2 (One)', 'later', '', '1', '1 — COMPLETE'], ['current_phase', 'current_phase_name']],
     'Current Phase': ['1', ['2', '1', ''], ['current_phase']],
     // The empty values that keep a key have their own tests (row 7b).
     'Current Phase Name': ['One', ['Two', 'One'], ['current_phase_name']],
     'Current Plan': ['1', ['2', '1', ''], ['current_plan']],
     'Total Phases': ['2', ['3', '2', 'abc', ''], []],
     'Last Activity': ['2026-01-01 — did a thing',
-      ['2026-02-02 — new', '2026-02-02', 'shipped it', '2026-01-01 — did a thing'], ['last_activity', 'last_activity_desc']],
+      ['2026-02-02 — new', '2026-02-02', 'shipped it', '2026-01-01 — did a thing', '2026-01-01'],
+      ['last_activity', 'last_activity_desc']],
   };
   const LABELS = { outer: (f) => `**${f}**:`, inner: (f) => `**${f}:**`, plain: (f) => `${f}:` };
   // The line of a field that the fixture already holds under another spelling.
   const HELD = { Status: /^Status:/, Phase: /^Phase:/, 'Current Phase': /^Phase:/, 'Current Phase Name': /^Phase:/, 'Last Activity': /^Last activity:/ };
 
-  const against = (t, { field, value, spelling, others, where, command }) => {
-    const [before, , keys] = FED[field];
+  const against = (t, { field, value, spelling, others, where, command, before = FED[field][0] }) => {
+    const [, , keys] = FED[field];
     const base = BODY7459.filter((l) => !HELD[field]?.test(l));
     const file = (s, extra) => {
       const body = place(base, `${LABELS[s](field)} ${before}`, ...(where === 'same' ? extra : []));
@@ -29707,31 +29713,120 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const project = project7459(t, { state });
     const result = cli7459(project, args);
     if (result.exitCode !== 0) return { refused: true, got: project.read(), want: state };
-    const unkeyed = keys.reduce((text, key) => text.replace(new RegExp(`^${key}: .*\n`, 'm'), ''), file('plain', []));
+    const dropped = SILENT.has(value) ? keys.slice(0, 1) : keys;
+    const unkeyed = dropped.reduce((text, key) => text.replace(new RegExp(`^${key}: .*\n`, 'm'), ''), file('plain', []));
     const plain = project7459(t, { state: unkeyed });
     cli7459(plain, args);
     const fed = (content) => keys.map((key) => [key, fmOf7459(content)[key]]);
     return { refused: false, got: fed(project.read()), want: fed(plain.read()) };
   };
 
+  const commands = fc.constantFrom(...Object.keys(FED)).chain((field) => fc.record({
+    field: fc.constant(field),
+    before: fc.constantFrom(...befores(field)),
+    value: fc.constantFrom(...FED[field][1]),
+    spelling: fc.constantFrom('outer', 'inner', 'plain'),
+    others: fc.array(fc.tuple(fc.constantFrom('outer', 'inner', 'plain'), fc.constantFrom(FED[field][0], FED[field][1][0])), { maxLength: 1 }),
+    where: fc.constantFrom('same', 'archive'),
+    command: fc.constantFrom('update', 'patch'),
+  // A bold line is written before a plain one, so the first line is the one written.
+  })).filter((input) => input.spelling !== 'plain' || input.others.every(([s]) => s === 'plain'));
+
   test('#7459 row 9d: a field command is refused, or leaves the keys of the plain line alone', (t) => {
-    fc.assert(fc.property(
-      fc.constantFrom(...Object.keys(FED)).chain((field) => fc.record({
-        field: fc.constant(field),
-        value: fc.constantFrom(...FED[field][1]),
-        spelling: fc.constantFrom('outer', 'inner', 'plain'),
-        others: fc.array(fc.tuple(fc.constantFrom('outer', 'inner', 'plain'), fc.constantFrom(FED[field][0], FED[field][1][0])), { maxLength: 1 }),
-        where: fc.constantFrom('same', 'archive'),
-        command: fc.constantFrom('update', 'patch'),
-      })),
-      (input) => {
-        // A bold line is written before a plain one, so the first line is the one written.
-        fc.pre(input.spelling !== 'plain' || input.others.every(([s]) => s === 'plain'));
-        const { got, want } = against(t, input);
-        assert.deepStrictEqual(got, want);
-      },
-    ), { numRuns: 120 });
+    fc.assert(fc.property(commands, (input) => {
+      const { got, want } = against(t, input);
+      assert.deepStrictEqual(got, want);
+    }), { numRuns: 120 });
   });
+
+  test('#7459: a repeated field command changes no byte', (t) => {
+    fc.assert(fc.property(commands, ({ field, before, value, spelling, others, where, command }) => {
+      const base = BODY7459.filter((l) => !HELD[field]?.test(l));
+      const extra = others.map(([s, v]) => `${LABELS[s](field)} ${v}`);
+      const body = place(base, `${LABELS[spelling](field)} ${before}`, ...(where === 'same' ? extra : []));
+      const state = settled7459(where === 'archive' ? [...body, '', '## Archive', '', ...extra] : body);
+      const args = ['state', ...(command === 'update' ? ['update', field, value] : ['patch', `--${field}`, value])];
+      const project = project7459(t, { state });
+      cli7459(project, args);
+      const once = project.read();
+      cli7459(project, args);
+      assert.strictEqual(project.read(), once);
+    }), { numRuns: 120 });
+  });
+
+  // #7459 row 9d: a second key the written line says nothing about is what the
+  // plain spelling leaves; one it does say heals.
+  const LINE_OF = { Phase: /^Phase: .*$/m, 'Last activity': /^Last activity: .*$/m };
+  const second = (field, stored, edit = (s) => s) => (spelling) => edit(settled7459()
+    .replace(LINE_OF[field], () => `${LABELS[spelling](field)} ${stored}`));
+  const stored = (key, value) => (s) => s.replace(new RegExp(`^${key}: .*$`, 'm'), () => `${key}: ${value}`);
+  for (const [name, field, make, value, key, want] of [
+    ['a completed `Phase` written again', 'Phase', second('Phase', '1 — COMPLETE'), '1 — COMPLETE', 'current_phase_name', 'One'],
+    ['a bare `Phase` written again', 'Phase', second('Phase', '1'), '1', 'current_phase_name', 'One'],
+    ['a bare date written again', 'Last activity', second('Last activity', '2026-01-01'), '2026-01-01', 'last_activity_desc', 'did a thing'],
+    ['a bare date moved', 'Last activity', second('Last activity', '2026-01-01'), '2026-02-02', 'last_activity_desc', 'did a thing'],
+    ['a phase moved without a name', 'Phase', second('Phase', '1 of 2 (One)'), '2', 'current_phase_name', undefined],
+    ['a stale name the line contradicts', 'Phase', second('Phase', '1 of 2 (One)', stored('current_phase_name', 'Old')),
+      '1 of 2 (One)', 'current_phase_name', 'One'],
+    ['a stale description the line contradicts', 'Last activity',
+      second('Last activity', '2026-01-01 — did a thing', stored('last_activity_desc', 'old')),
+      '2026-01-01 — did a thing', 'last_activity_desc', 'did a thing'],
+  ]) {
+    for (const spelling of Object.keys(LABELS)) {
+      for (const command of ['update', 'patch']) {
+        test(`#7459 row 9d: ${command}, ${name} on \`${LABELS[spelling](field)}\` -> \`${key}\` ${want}, the repeat changes nothing`, (t) => {
+          const args = command === 'update' ? ['update', field, value] : ['patch', `--${field}`, value];
+          const state = make(spelling);
+          const { after, json, project } = run7459(t, args, { state });
+          assert.strictEqual(fmOf7459(after)[key], want);
+          const label = key === 'current_phase_name' ? 'Current Phase Name' : 'Last Activity Description';
+          if (fmOf7459(state)[key] === want) assert.ok(![json.also_updated].flat().includes(label), JSON.stringify(json));
+          assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  for (const [name, first, field, line, key, want] of [
+    ['complete-phase', ['complete-phase', '--phase', '1'], 'Phase', /^Phase: (.*)$/m, 'current_phase_name', 'One'],
+    ['sync', ['sync'], 'Last activity', /^Last activity: (.*)$/m, 'last_activity_desc', 'did a thing'],
+  ]) {
+    test(`#7459 row 9d: \`state ${name}\`, then its \`${field}\` line written again -> \`${key}\` stays, nothing changes`, (t) => {
+      const { project, after } = run7459(t, first);
+      assert.strictEqual(fmOf7459(after)[key], want);
+      const value = after.match(line)[1];
+      assert.strictEqual(cli7459(project, ['state', 'update', field, value]).exitCode, 0);
+      assert.strictEqual(project.read(), after);
+    });
+  }
+
+  // #7459: `Paused At` feeds only its own key; the status is what the sync makes
+  // of the file.
+  const pausing = (spelling, ...status) => settled7459(place(BODY7459.filter((l) => !l.startsWith('Status:')), ...status)
+    .flatMap((l) => (l.startsWith('Stopped at:') ? [l, `${LABELS[spelling]('Paused At')} None`] : [l])));
+  for (const spelling of Object.keys(LABELS)) {
+    test(`#7459: \`Status\` and \`Paused At\` in turn over \`${LABELS[spelling]('Paused At')}\` -> the status stays`, (t) => {
+      const project = project7459(t, { state: pausing(spelling, 'Status: Executing') });
+      for (const [field, value] of [['Status', 'Executing'], ['Paused At', 'None']]) {
+        for (let run = 0; run < 2; run += 1) assert.strictEqual(cli7459(project, ['state', 'update', field, value]).exitCode, 0);
+      }
+      const settledOnce = project.read();
+      for (const [field, value] of [['Status', 'Executing'], ['Paused At', 'None']]) {
+        cli7459(project, ['state', 'update', field, value]);
+      }
+      assert.strictEqual(fmOf7459(settledOnce).status, 'executing');
+      assert.strictEqual(project.read(), settledOnce);
+    });
+
+    test(`#7459: \`Paused At\` given twice over \`${LABELS[spelling]('Paused At')}\` with no \`Status\` line -> one status, no change on the repeat`, (t) => {
+      const project = project7459(t, { state: pausing(spelling) });
+      cli7459(project, ['state', 'update', 'Paused At', 'Phase 1']);
+      const once = project.read();
+      cli7459(project, ['state', 'update', 'Paused At', 'Phase 1']);
+      assert.strictEqual(project.read(), once);
+    });
+  }
 
   for (const [field, value] of [['Phase', '2'], ['Last Activity', 'shipped it'], ['Current Phase', ''], ['Status', '__proto__']]) {
     for (const command of ['update', 'patch']) {
