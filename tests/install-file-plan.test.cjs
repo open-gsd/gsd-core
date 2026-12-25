@@ -354,6 +354,21 @@ describe('#7472 the capability skill writers leave the user\'s files alone', () 
     assert.equal(warnings.filter((w) => w.includes(path.dirname(mine)) && w.includes('plan-cap')).length, 1);
   });
 
+  test('a dangling link among the skills does not stop a surface apply from pruning', { skip: process.platform === 'win32' && 'needs directory symlinks' }, (t) => {
+    const { home, configDir } = capabilityHome(t, 'plan-cap-skill');
+    const orphan = markedSkill(configDir, 'gsd-orphan-cap-skill', 'orphan-cap');
+    const dangling = path.join(configDir, 'skills', 'aaa-dangling');
+    fs.symlinkSync(path.join(home, 'gone'), dangling);
+    const staged = path.join(home, 'staged');
+    fs.mkdirSync(staged);
+    const { _syncGsdDir } = require('../gsd-core/bin/lib/surface.cjs');
+
+    _syncGsdDir(staged, path.join(configDir, 'skills'), { kind: 'skills', prefix: 'gsd-' }, new Map());
+
+    assert.equal(fs.existsSync(path.dirname(orphan)), false);
+    assert.equal(fs.lstatSync(dangling).isSymbolicLink(), true);
+  });
+
   // hermes reaches it through the cleanup of its old flat skills/ layout.
   for (const runtime of ['opencode', 'claude', 'hermes']) {
     test(`${runtime}: the install names the user's marked directory`, (t) => {
