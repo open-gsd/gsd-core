@@ -25841,3 +25841,44 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     assert.ok(!divergedFields.includes('progress'), JSON.stringify(divergedFields));
   });
 });
+
+describe('#7455 state-snapshot reads progress_percent from the Progress line', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = createFixture();
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  function percentOfSnapshot(content) {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), content);
+    const result = runGsdTools(['state-snapshot'], tmpDir);
+    assert.ok(result.success, `state-snapshot failed: ${result.error}`);
+    return JSON.parse(result.output).progress_percent;
+  }
+  const doc = (...lines) => ['# Project State', '', ...lines, ''].join('\n');
+
+  test('the shipped template file reads as 0', () => {
+    const template = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'state.md'), 'utf-8');
+    assert.strictEqual(percentOfSnapshot(template), 0);
+  });
+
+  for (const [line, percent] of [
+    ['Progress: [####] 40%', 40],
+    ['**Progress:** 45%', 45],
+    ['Progress: 45', 45],
+    ['Progress: blocked on vendor', null],
+  ]) {
+    test(`"${line}" reads as ${percent}`, () => {
+      assert.strictEqual(percentOfSnapshot(doc(line)), percent);
+    });
+  }
+
+  test('the body line is read, not progress.percent in the frontmatter', () => {
+    const content = ['---', 'progress:', '  percent: 50', '---', '', doc('Progress: [####] 40%')].join('\n');
+    assert.strictEqual(percentOfSnapshot(content), 40);
+  });
+});
