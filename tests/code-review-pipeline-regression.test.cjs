@@ -1650,16 +1650,13 @@ describe('#3829 review round — frontmatter scoping, section anchoring, ledger 
     );
   });
 
-  test('docs-parity: the ledger is rewritten only on a real change, timestamp excluded', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes("const stripTs = (t) => t.replace(/^recorded:.*\\$/m, 'recorded:');"),
-      'the gate must compare ignoring the timestamp so an unchanged run writes nothing'
-    );
-    assert.ok(
-      src.includes('Code review disposition unchanged: '),
-      'an unchanged run must say so rather than producing an empty docs commit'
-    );
+  test('the ledger is rewritten only on a real change, timestamp excluded', () => {
+    const reviewText = ['---', 'status: issues_found', '---', '', '### WR-01: b'].join('\n');
+    const first = runShippedDisposition({ reviewText }).ledger;
+    const earlier = first.replace(/^recorded: .*$/m, 'recorded: 2026-01-01T00:00:00.000Z');
+    const second = runShippedDisposition({ reviewText, priorText: earlier });
+    assert.ok(second.wroteNothing, 'an unchanged run says so rather than producing an empty docs commit');
+    assert.strictEqual(second.ledger, earlier, 'and leaves the older timestamp in place');
   });
 
   test('docs-parity: section headings are anchored whole and the prior source cell is captured', () => {
