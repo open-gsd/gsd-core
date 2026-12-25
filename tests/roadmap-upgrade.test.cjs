@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
-const { createTempDir, cleanup } = require('./helpers.cjs');
+const { createTempDir, cleanup, runGsdTools } = require('./helpers.cjs');
 
 const { computeMigrationPlan, applyMigration, rewriteRoadmapLines } = require('../gsd-core/bin/lib/roadmap-upgrade.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -1321,5 +1321,177 @@ describe('roadmap-upgrade clean-tree failure reports its cause (#5048)', () => {
   test('a non-zero exit with no stderr falls back to the exit code', (t) => {
     const thrown = statusFailureThrows(t, { status: 2, stdout: '', stderr: '', signal: null, error: null });
     assert.match(thrown.message, /^git status failed: git exited 2$/);
+  });
+});
+
+// #7517: a config.json the migration cannot read as an object was replaced by one holding only the convention.
+describe('roadmap upgrade with a config.json it cannot use (#7517)', () => {
+  const CONVENTIONS = ['milestone-prefixed', 'bracket'];
+  const BROKEN = [
+    ['broken by a trailing comma', '{"project_code":"GSD",}\n'],
+    ['cut off', '{"project_code":'],
+    ['empty', ''],
+    ['preceded by a BOM', '\uFEFF{"project_code":"GSD"}\n'],
+    ['a JSON array', '["GSD"]\n'],
+    ['a JSON string', '"GSD"\n'],
+    ['JSON null', 'null\n'],
+    ['a JSON number', '7\n'],
+  ];
+  const VALID = '{"project_code":"GSD","model_profile":"quality","my_own_key":{"a":[1,2]}}\n';
+  const CANNOT_UPDATE = /config\.json cannot be updated: .*config\.json/;
+
+  /** A committed project with one legacy phase. `config` null means no config.json. */
+  function project(t, config) {
+    const dir = createTempDir('gsd-7517-');
+    t.after(() => cleanup(dir));
+    const planning = path.join(dir, '.planning');
+    fs.mkdirSync(path.join(planning, 'phases', '01-alpha'), { recursive: true });
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n## v1.0: First\n\n### Phase 1: Alpha\n');
+    fs.writeFileSync(path.join(planning, 'STATE.md'), '---\nmilestone: v1.0\n---\n# State\n');
+    fs.writeFileSync(path.join(planning, 'phases', '01-alpha', '01-01-PLAN.md'), '# Plan\n');
+    if (config !== null) fs.writeFileSync(path.join(planning, 'config.json'), config);
+    makeGitignoredPlanningRepo(dir);
+    return { dir, planning, configPath: path.join(planning, 'config.json') };
+  }
+
+  /** Every folder and file under `root`, files with their bytes. */
+  function tree(root, rel = '') {
+    return fs.readdirSync(path.join(root, rel), { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .flatMap((entry) => {
+        const child = path.join(rel, entry.name);
+        return entry.isDirectory()
+          ? [[child, null], ...tree(root, child)]
+          : [[child, fs.readFileSync(path.join(root, child)).toString('base64')]];
+      });
+  }
+
+  const upgrade = (dir, convention, ...rest) =>
+    runGsdTools(['roadmap', 'upgrade', '--convention', convention, ...rest], dir);
+
+  function failOpenOfConfig(t) {
+    const realOpen = fs.openSync;
+    const openMock = mock.method(fs, 'openSync', function (file, ...rest) {
+      if (String(file).endsWith(path.join('.planning', 'config.json'))) {
+        throw Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' });
+      }
+      return realOpen.call(this, file, ...rest);
+    });
+    t.after(() => openMock.mock.restore());
+    return openMock;
+  }
+
+  for (const convention of CONVENTIONS) {
+    for (const [label, text] of BROKEN) {
+      for (const [mode, args] of [['--apply', ['--apply']], ['a dry run', []]]) {
+        test(`${convention}: ${mode} refuses a config.json that is ${label}`, (t) => {
+          const { dir, planning } = project(t, text);
+          const before = tree(planning);
+
+          const result = upgrade(dir, convention, ...args);
+
+          assert.equal(result.success, false, result.output);
+          assert.match(result.error, CANNOT_UPDATE);
+          assert.deepEqual(tree(planning), before);
+        });
+      }
+    }
+
+    test(`${convention}: refuses a config.json that cannot be read`, (t) => {
+      const { dir, planning } = project(t, VALID);
+      const before = tree(planning);
+
+      for (const args of [[], ['--apply']]) {
+        const openMock = failOpenOfConfig(t);
+        const result = upgrade(dir, convention, ...args);
+        openMock.mock.restore();
+
+        assert.equal(result.success, false, result.output);
+        assert.match(result.error, CANNOT_UPDATE);
+        assert.match(result.error, /EACCES/);
+        assert.deepEqual(tree(planning), before);
+      }
+    });
+
+    test(`${convention}: --apply keeps every key of a valid config.json`, (t) => {
+      const { dir, configPath } = project(t, VALID);
+
+      const result = upgrade(dir, convention, '--apply');
+
+      assert.equal(result.success, true, result.error);
+      assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), { ...JSON.parse(VALID), phase_id_convention: convention });
+    });
+  }
+
+  test('a missing config.json migrates and is created', (t) => {
+    const { dir, configPath } = project(t, null);
+
+    const result = upgrade(dir, 'milestone-prefixed', '--apply');
+
+    assert.equal(result.success, true, result.error);
+    assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), { phase_id_convention: 'milestone-prefixed' });
+  });
+
+  test('applyMigration refuses before the first rename when config.json broke after the plan was made', (t) => {
+    const { dir, planning, configPath } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    fs.writeFileSync(configPath, '{');
+    const before = tree(planning);
+
+    assert.throws(
+      () => applyMigration(stubProjectContext(dir), plan, { dryRun: false }),
+      (err) => err.message.startsWith('config.json cannot be updated: ') && err.message.includes(configPath),
+    );
+    assert.deepEqual(tree(planning), before);
+  });
+
+  test('applyMigration refuses before the first rename when config.json cannot be read', (t) => {
+    const { dir, planning } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    const before = tree(planning);
+    const openMock = failOpenOfConfig(t);
+
+    assert.throws(() => applyMigration(stubProjectContext(dir), plan, { dryRun: false }), /^Error: config\.json cannot be updated: .*EACCES/);
+    openMock.mock.restore();
+    assert.deepEqual(tree(planning), before);
+  });
+
+  /** Runs `write` once, right after the migration's first phase-directory rename. */
+  function afterFirstRename(t, write) {
+    const realRename = fs.renameSync;
+    let done = false;
+    const renameMock = mock.method(fs, 'renameSync', function (from, to, ...rest) {
+      const result = realRename.call(this, from, to, ...rest);
+      if (!done && path.basename(String(from)) === '01-alpha') {
+        done = true;
+        write();
+      }
+      return result;
+    });
+    t.after(() => renameMock.mock.restore());
+  }
+
+  test('a key saved while the migration runs is kept', (t) => {
+    const { dir, configPath } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    afterFirstRename(t, () => fs.writeFileSync(configPath, '{"saved_meanwhile":true}\n'));
+
+    applyMigration(stubProjectContext(dir), plan, { dryRun: false });
+
+    assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), { saved_meanwhile: true, phase_id_convention: 'milestone-prefixed' });
+  });
+
+  test('a config.json broken while the migration runs rolls the migration back and is left as found', (t) => {
+    const { dir, planning, configPath } = project(t, VALID);
+    const plan = computeMigrationPlan(stubProjectContext(dir));
+    const before = tree(planning);
+    afterFirstRename(t, () => fs.writeFileSync(configPath, '{'));
+
+    assert.throws(
+      () => applyMigration(stubProjectContext(dir), plan, { dryRun: false }),
+      /^Error: Migration failed and rolled back: config\.json cannot be updated: /,
+    );
+    assert.equal(fs.readFileSync(configPath, 'utf8'), '{');
+    assert.deepEqual(tree(planning).filter(([file]) => file !== 'config.json'), before.filter(([file]) => file !== 'config.json'));
   });
 });
