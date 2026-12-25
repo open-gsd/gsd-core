@@ -643,7 +643,8 @@ describe('#6699 review pass history', () => {
         put('07-REVIEW-DISPOSITION.md', ledger);
         const read = open().findings.map((f) => f.id);
         runLedger();
-        assert.deepEqual(open().findings.map((f) => f.id).sort(), ['IN-09', ...read].sort());
+        // IN-09 is in the current review, so review-history never lists it; the older findings must all stay.
+        assert.deepEqual(open().findings.map((f) => f.id).sort(), read.sort());
       });
     }
 

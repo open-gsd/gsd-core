@@ -5331,7 +5331,8 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
 
   test('a line of the ledger shape in a table with its own header is a ledger row, and the duplicate is named', () => {
     const out = run(insert('legend', '| Finding | Severity | Was | Why |\n|---|---|---|---|\n| CR-01 | critical | open | history |'), MORE);
-    assert.match(out.ledger, /^\| CR-01 \| critical \| open \| history \|$/m);
+    // The last row wins. It says `open`, which records no decision, so its Source is written anew.
+    assert.match(out.ledger, /^\| CR-01 \| critical \| open \| - \|$/m);
     assert.match(out.stdout, /more than one ledger row.*CR-01/);
   });
 
