@@ -180,8 +180,8 @@ When `parallelization` is false, plans within a wave execute sequentially.
 **Runtime detection for Copilot:**
 Detect Copilot by the `@gsd-executor` agent pattern or absence of the `Agent()` subagent API.
 Under Copilot, force sequential inline execution regardless of the `parallelization` setting
-(see `<runtime_compatibility>`): set `COPILOT_SEQUENTIAL=true` internally and skip the
-`execute_waves` step in favor of `check_interactive_mode`'s inline path for each plan.
+(see `<runtime_compatibility>`): set `COPILOT_SEQUENTIAL=true` and skip
+`execute_waves` for `check_interactive_mode`'s inline path per plan, then `execute-phase/steps/inline-run-end.md`.
 
 **REQUIRED — Sync chain flag with intent.** If user invoked manually (no `--auto`), clear the ephemeral chain flag from any previous interrupted `--auto` chain. This prevents stale `_auto_chain_active: true` from causing unwanted auto-advance. This does NOT touch `workflow.auto_advance` (the user's persistent settings preference). You MUST execute this bash block before any config reads.
 

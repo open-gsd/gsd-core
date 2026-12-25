@@ -1,6 +1,6 @@
 # End of an inline run (#7387)
 
-Read and follow this fragment from `execute-phase.md` `check_interactive_mode`, in a run with
+Read and follow this fragment from `execute-phase.md` (`check_interactive_mode` or `initialize`), in a run with
 `--interactive` or with `COPILOT_SEQUENTIAL`: after the last plan, and at once when the user picks Stop or
 stops in the middle of a plan. Start no further plan here and ask the user nothing new.
 

@@ -396,6 +396,8 @@ Verify plan produced output — re-run `init phase-op` and check `has_plans`. If
 
 **3c. Execute**
 
+If execute-phase, run by 3a, 3b or 3c, stopped before verification (`Execution Stopped`, stuck or waiting): go to handle_blocker with that report, 3c failed; no rerun, 3c.5 or 3d.
+
 **If `INTERACTIVE` is set:** Wait for the plan agent to complete (if not already) and verify plans exist; if it printed `PLANNING STOPPED`, go to handle_blocker with that line instead of executing its plans. Same rule as the plan dispatch above (#1708): run **inline** unless `dispatch-should-flatten` returns `false`. Resolve first:
 
 ```bash

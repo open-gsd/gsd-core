@@ -388,6 +388,8 @@ Then loop back to dashboard step.
   {brief summary from agent result}
 ```
 
+Display `⚠` in place of `✓` when an execute-phase result is headed `Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors: the run stopped before verification.
+
 3. Loop back to dashboard step.
 
 **If the agent reported an error or blocker:**
