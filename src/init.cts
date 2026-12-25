@@ -1095,8 +1095,8 @@ function cmdInitExecutePhase(
     threat_id_duplicate_count: threatIdDuplicates.length,
 
     // #2830: the halt-aware view, forwarded from the shared computation in
-    // phase-locator. Additive — `incomplete_plans`/`incomplete_count` above keep
-    // their exact name, type and semantics. Without this passthrough the shared
+    // phase-locator. Additive — `incomplete_plans`/`incomplete_count` above list
+    // the plans with no completion record, halted or not. Without this passthrough the shared
     // truth is computed and then dropped at this consumer, which is the path the
     // issue reports as regressed.
     halted_plans: phaseInfo?.['halted_plans'] || [],
