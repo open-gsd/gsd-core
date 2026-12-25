@@ -7744,6 +7744,7 @@ function revertNonClaudeDefaults(runtime) {
 }
 
 // #7312: one warning per run for a defaults.json that is left alone, not one per runtime.
+// (A repaired file needs no such memory: the next runtime reads a valid one.)
 const _warnedDefaultsProblems = new Set();
 
 /**
@@ -7752,7 +7753,8 @@ const _warnedDefaultsProblems = new Set();
  * agent files: installCodexConfig reads the file (#2834), and the stale-bake guard
  * takes a newer one for a later edit (#7312). No-op for Claude runtimes. Keeps an
  * explicit `true` and existing values, so the stored `runtime` is the first
- * non-Claude one. A file that is not a JSON object is left alone (#7312).
+ * non-Claude one. A file that is not a JSON object is copied, then written fresh
+ * (#1657); one that cannot be read, or copied, is left alone (#7312).
  * Returns the take-back of the runtime's first claim in the provenance file, for a
  * failed install, else null. So a failed re-install keeps what it wrote (also
  * "omit" over a user's `false`): the older install uses the keys. Known limit: when
@@ -7780,7 +7782,15 @@ function writeNonClaudeDefaults(runtime) {
     releaseLock = acquireInstallMigrationLock(gsdDir);
     const claimedBefore = claims();
     mtimeBefore = mtimeSecondsOf(defaultsPath);
-    const { defaults, problem } = readDefaultsForWrite(defaultsPath);
+    let { defaults, problem, broken } = readDefaultsForWrite(defaultsPath);
+    let copyPath = null;
+    if (broken) {
+      try {
+        copyPath = copyBrokenDefaults(defaultsPath);
+      } catch (e) {
+        problem = `is not a valid JSON object and could not be copied (${e.code || e.message})`;
+      }
+    }
     if (problem) {
       const warned = `${defaultsPath}\0${problem}`;
       if (_warnedDefaultsProblems.has(warned)) return null;
@@ -7804,6 +7814,9 @@ function writeNonClaudeDefaults(runtime) {
     if (applied.length > 0) {
       atomicWriteFileSync(defaultsPath, JSON.stringify(defaults, null, 2) + '\n', 'utf8');
       for (const message of applied) console.log(`  ${green}✓${reset} ${message}`);
+    }
+    if (copyPath) {
+      console.log(`  ${yellow}⚠${reset} ${defaultsPath} was not a valid JSON object. A copy is at ${copyPath}. Model settings in it are no longer in effect until you move them back.`);
     }
     recordDefaultsProvenance(gsdDir, runtime, defaults, {
       resolve_model_ids: shouldDefaultToOmit,
@@ -7829,23 +7842,55 @@ function writeNonClaudeDefaults(runtime) {
 }
 
 /**
- * The object that defaults.json holds, {} for a missing or blank file. Anything
- * else is the user's to repair: writing over it would lose their settings.
+ * What defaults.json holds: `defaults` ({} for a missing or blank file, and with
+ * `broken` for text that is not a JSON object), or `problem` when it cannot be
+ * read. The bounded reader also refuses a FIFO and a file over 1 MiB (#5759).
  */
 function readDefaultsForWrite(defaultsPath) {
   let text;
   try {
-    text = fs.readFileSync(defaultsPath, 'utf8');
+    text = readConfigFileBounded(defaultsPath);
   } catch (e) {
-    return e.code === 'ENOENT' ? { defaults: {} } : { problem: `could not be read (${e.code})` };
+    return { problem: `could not be read (${e.code})` };
   }
-  if (text.trim() === '') return { defaults: {} };
+  if (text === null || text.trim() === '') return { defaults: {} };
   let parsed = null;
-  try { parsed = JSON.parse(text); } catch { /* reported below */ }
+  try { parsed = JSON.parse(text); } catch { /* broken */ }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { problem: 'is not a valid JSON object' };
+    return { defaults: {}, broken: true };
   }
   return { defaults: parsed };
+}
+
+/**
+ * #7312: keep the bytes of a broken defaults.json before it is written fresh, as
+ * `.bak`, `.bak.1`, `.bak.2`, … Created exclusively, so an earlier copy stays,
+ * and with the mode of the original, as the file can hold keys. Returns the path.
+ */
+function copyBrokenDefaults(defaultsPath) {
+  const bytes = fs.readFileSync(defaultsPath);
+  const mode = fs.statSync(defaultsPath).mode & 0o777;
+  for (let n = 0; ; n += 1) {
+    const copyPath = n === 0 ? `${defaultsPath}.bak` : `${defaultsPath}.bak.${n}`;
+    let fd;
+    try {
+      fd = fs.openSync(copyPath, 'wx', mode);
+    } catch (e) {
+      if (e.code === 'EEXIST') continue;
+      throw e;
+    }
+    try {
+      fs.fchmodSync(fd, mode); // the umask may have narrowed it
+      fs.writeFileSync(fd, bytes);
+      fs.fsyncSync(fd);
+    } catch (e) {
+      fs.rmSync(copyPath, { force: true }); // a partial copy, made just now
+      throw e;
+    } finally {
+      fs.closeSync(fd);
+    }
+    return copyPath;
+  }
 }
 
 /** Modification time in seconds, or null when the file is not there. */
