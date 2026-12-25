@@ -212,6 +212,8 @@ ls ${phase_dir}/*-CONTEXT.md 2>/dev/null || true
 
 **If doesn't exist:**
 
+If `ls ${phase_dir}/*-CONTEXT-DRAFT.md` lists a draft, first follow **Draft** in `$HOME/.claude/gsd-core/references/decision-format-check.md`.
+
 Check for an interrupted discussion checkpoint:
 ```bash
 ls ${phase_dir}/*-DISCUSS-CHECKPOINT.json 2>/dev/null || true
@@ -416,7 +418,7 @@ The template documents variable substitutions and conditional sections. Substitu
 - Do NOT duplicate requirements text from SPEC.md into `<decisions>` — agents read SPEC.md directly.
 - The `<decisions>` section contains only implementation decisions from this discussion.
 
-Write the file.
+Write the file. Then, before any hook or commit, read `$HOME/.claude/gsd-core/references/decision-format-check.md` and follow it.
 </step>
 
 <step name="dispatch_discuss_post_hooks">

@@ -89,6 +89,7 @@ const DOCS_GUARD_EXEMPT_BASELINE = [
   'security-prompt-injection.security.test.cjs',
   'shipped-find-replacements.test.cjs',
   'shipped-reference-cites.test.cjs',
+  'state-write-path-drift-guard.test.cjs',
   'state.test.cjs',
   'verification-status.test.cjs',
   'worktree-safety.test.cjs',
@@ -247,6 +248,11 @@ const DOCS_GUARD_EXEMPT_DOCS_PATHS = {
     'docs/private/ADR-2.md', 'docs/rfc/r', 'docs/spec/s.md',
   ],
   'shipped-reference-cites.test.cjs': [],
+  // #5279: both are ADR citations in the module docstring; every file this test
+  // reads is the guard itself or a throwaway fixture tree.
+  'state-write-path-drift-guard.test.cjs': [
+    'docs/adr/3408-state-write-path-preservation.md', 'docs/adr/3473-enforcement-by-construction.md',
+  ],
   // #4186: the record-session usage-contract test cites the documented
   // signature in docs/CLI-TOOLS.md in its explanatory comment.
   'state.test.cjs': ['docs/CLI-TOOLS.md', 'docs/CONFIGURATION.md', 'docs/reference/state-md.md'],
