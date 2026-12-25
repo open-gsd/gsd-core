@@ -1395,7 +1395,7 @@ const resolveBashRunner = hooksSurface.resolveBashRunner;
 // install() and finishInstall() (ADR-857 phase 5f-1b).
 const referencesHook = hooksSurface.referencesHook;
 const gsdHookCallFile = hooksSurface.gsdHookCallFile;
-const hasCoveringHook = hooksSurface.hasCoveringHook;
+const indexHooks = hooksSurface.indexHooks;
 // applySettingsJsonHooks: mutates settings.hooks.* in place with all GSD-managed
 // hook registrations for settings.json-surface runtimes (ADR-857 phase 5f-1b).
 const applySettingsJsonHooks = hooksSurface.applySettingsJsonHooks;
@@ -1747,6 +1747,7 @@ function pruneManagedSettingsHooks(settings, isOurs = isManagedSettingsHook) {
 function mergeSharedGsdHooks(sharedHooks, localHooks) {
   for (const [eventName, entries] of Object.entries(sharedHooks)) {
     if (!Array.isArray(entries)) continue;
+    let held; // the local hooks of this event, with those moved so far
     for (const entry of entries) {
       if (!entry || !Array.isArray(entry.hooks)) continue;
       const gsdHooks = entry.hooks.filter(isSharedGsdHook);
@@ -1756,9 +1757,12 @@ function mergeSharedGsdHooks(sharedHooks, localHooks) {
         Object.defineProperty(localHooks, eventName, { value: [], writable: true, enumerable: true, configurable: true });
       }
       // A hook goes unless the local file, or a group moved before it, holds that very hook under a covering matcher.
+      held ??= indexHooks(localHooks[eventName]);
       const moved = { ...entry, hooks: [] };
       for (const h of gsdHooks) {
-        if (!hasCoveringHook([...localHooks[eventName], moved], h, entry.matcher)) moved.hooks.push(h);
+        if (held.covers(entry.matcher, h)) continue;
+        held.add(entry.matcher, h);
+        moved.hooks.push(h);
       }
       if (moved.hooks.length > 0) localHooks[eventName].push(moved);
     }

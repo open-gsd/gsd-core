@@ -3806,23 +3806,47 @@ function sortedKeys(value: unknown): string {
     ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
 }
 
-/** A hook by every field but `timeout` and `statusMessage`. */
-function hookIdentity(h: HookEntry): string {
-  return sortedKeys({ ...h, timeout: undefined, statusMessage: undefined });
+/** The key of a value: its sorted JSON, or `self` when it is nested too deeply to serialize, so it equals no other. */
+function keyOf(value: unknown, self: unknown = value): unknown {
+  try {
+    return sortedKeys(value);
+  } catch {
+    return self;
+  }
 }
 
-/** The identities of the hooks `groups` hold under a matcher that covers `matcher`. */
-function coveredHooks(groups: any[], matcher: unknown): Set<string> {
-  return new Set(groups.filter((group) => group && Array.isArray(group.hooks) && matcherCovers(group.matcher, matcher))
-    .flatMap((group) => (group.hooks as HookEntry[]).map(hookIdentity)));
+/** A hook by every field but `timeout` and `statusMessage`. */
+function hookIdentity(h: HookEntry): unknown {
+  return keyOf({ ...h, timeout: undefined, statusMessage: undefined }, h);
 }
 
 /**
- * #7329: whether `groups` already hold this very hook under a matcher that covers `matcher`. Another spelling of the same
- * script is another hook.
+ * #7329: the hooks of one event, each identity with the matchers that hold it and how often, so that asking whether a
+ * hook is held does not search every group again. Another spelling of the same script is another hook.
  */
-function hasCoveringHook(groups: any[], hook: HookEntry, matcher: unknown): boolean {
-  return coveredHooks(groups, matcher).has(hookIdentity(hook));
+function indexHooks(groups: any[]) {
+  const held = new Map<unknown, Map<unknown, number>>();
+  const count = (matcher: unknown, h: HookEntry, by: number): void => {
+    const identity = hookIdentity(h);
+    const matchers = held.get(identity) ?? new Map<unknown, number>();
+    held.set(identity, matchers);
+    const left = (matchers.get(matcher) ?? 0) + by;
+    if (left > 0) matchers.set(matcher, left);
+    else matchers.delete(matcher);
+  };
+  const index = {
+    add: (matcher: unknown, h: HookEntry): void => count(matcher, h, 1),
+    remove: (matcher: unknown, h: HookEntry): void => count(matcher, h, -1),
+    /** Whether this very hook is held under a matcher that covers `matcher`. */
+    covers: (matcher: unknown, h: HookEntry): boolean => {
+      for (const have of held.get(hookIdentity(h))?.keys() ?? []) if (matcherCovers(have, matcher)) return true;
+      return false;
+    },
+  };
+  for (const group of groups) {
+    if (group && Array.isArray(group.hooks)) for (const h of group.hooks as HookEntry[]) index.add(group.matcher, h);
+  }
+  return index;
 }
 
 /** Hook fields under which a hook does not run, or does not block, every time its group matches. */
@@ -3859,16 +3883,19 @@ function callsRowScript(h: HookEntry, stem: string): boolean {
  * already stands under that matcher elsewhere in the event is removed instead of being registered twice. A command
  * that does more than call the script is left where it is. Returns whether anything changed.
  */
-function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string | undefined): boolean {
+function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string | undefined,
+  indexOfEntries: () => ReturnType<typeof indexHooks>): boolean {
   const mine: HookEntry[] = entry.hooks.filter((h: HookEntry) => callsRowScript(h, stem));
   if (mine.length === 0) return false;
   const rest = entry.hooks.filter((h: HookEntry) => !mine.includes(h));
-  const have = coveredHooks(entries.filter((e) => e !== entry), matcher);
+  const index = indexOfEntries();
+  // The group's own hooks do not count as held elsewhere; what stays is put back.
+  for (const h of entry.hooks as HookEntry[]) index.remove(entry.matcher, h);
+  for (const h of rest as HookEntry[]) index.add(entry.matcher, h);
   const moved = { matcher, hooks: [] as HookEntry[] };
   for (const h of mine) {
-    const identity = hookIdentity(h);
-    if (have.has(identity)) continue;
-    have.add(identity);
+    if (index.covers(matcher, h)) continue;
+    index.add(matcher, h);
     moved.hooks.push(h);
   }
   if (rest.length === 0 && moved.hooks.length > 0) {
@@ -3886,6 +3913,9 @@ function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string
 function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command: string | null, projectDir: string | null): void {
   const present = row.onPresent;
   if (!present) return;
+  // Built at the first matcher change, after the rewrite below, and kept up to date by setGsdMatcher.
+  let index: ReturnType<typeof indexHooks> | undefined;
+  const held = () => (index ??= indexHooks(entries));
   if (present.kind === 'repair-matcher') {
     const stem = hookStem(row.file);
     let repaired = false;
@@ -3910,7 +3940,7 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
     for (const entry of [...entries]) {
       if (!entry || !Array.isArray(entry.hooks) || matcherCovers(entry.matcher, row.matcher)
         || !matcherCovers(row.matcher, entry.matcher)) continue;
-      if (setGsdMatcher(entries, entry, stem, row.matcher)) repaired = true;
+      if (setGsdMatcher(entries, entry, stem, row.matcher, held)) repaired = true;
     }
     // Otherwise the row is unguarded (a user's matcher, a condition, another install's path): add what a fresh
     // install adds. A command this cannot read back (a `$` in the home folder name) is left alone, as before.
@@ -3940,7 +3970,7 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
         migrated = true;
       }
     }
-    if (!entry.matcher && setGsdMatcher(entries, entry, stem, row.matcher)) migrated = true;
+    if (!entry.matcher && setGsdMatcher(entries, entry, stem, row.matcher, held)) migrated = true;
     if (migrated) console.log(`  ${green}✓${reset} ${present.message}`);
   }
 }
@@ -3959,16 +3989,18 @@ function pushHookGroup(entries: any[], matcher: string | undefined, command: str
 function dropRepeatedGsdHooks(hooks: Record<string, unknown>): void {
   for (const entries of Object.values(hooks)) {
     if (!Array.isArray(entries)) continue;
-    const seen = new Set<string>();
+    const seen = new Map<unknown, Set<unknown>>();
     for (const entry of [...entries]) {
       if (!entry || !Array.isArray(entry.hooks)) continue;
-      // No matcher gives no JSON text at all, so it is not the same as `null` or `""`.
-      const matcher = entry.matcher === undefined ? '' : sortedKeys(entry.matcher);
+      // No matcher gives no JSON text at all (undefined), so it is not the same as `null` or `""`.
+      const matcher = keyOf(entry.matcher);
+      const under = seen.get(matcher) ?? new Set<unknown>();
+      seen.set(matcher, under);
       const kept = (entry.hooks as HookEntry[]).filter((h) => {
         if (!h || gsdHookCallFile(h) === null) return true;
-        const key = `${matcher}\n${sortedKeys(h)}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
+        const key = keyOf(h);
+        if (under.has(key)) return false;
+        under.add(key);
         return true;
       });
       if (kept.length === entry.hooks.length) continue;
@@ -4779,7 +4811,7 @@ export = {
   rewriteLegacyManagedNodeHookCommands,
   reconcileManagedShellHookCommands,
   gsdHookCallFile,
-  hasCoveringHook,
+  indexHooks,
   normalizeNodePath,
   resolveNodeRunner,
   buildNodeRunnerChainToken,
