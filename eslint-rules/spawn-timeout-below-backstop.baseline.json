@@ -163,7 +163,6 @@
   "tests/worktree-base-ref.test.cjs": 1,
   "tests/worktree-baseref-install.test.cjs": 1,
   "tests/worktree-cleanup.test.cjs": 3,
-  "tests/worktree-safety-reap.test.cjs": 3,
   "tests/worktree-safety.test.cjs": 13,
   "tests/worktree-subdir-effective-root-4885.test.cjs": 2,
   "tests/worktree.test.cjs": 11
