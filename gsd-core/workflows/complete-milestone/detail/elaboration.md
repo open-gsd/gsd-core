@@ -38,22 +38,9 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 "
    }
    # ack_item <category> <item JSON> <label for the failure log> <flags...>
-   # The calls of this pass, one `%q` line each: a second item with the same
-   # category and flags cannot be named on its own, so it gets no call.
-   SEEN_CALLS="
-"
    ack_item() {
-     local category="$1" item="$2" label="$3" call
+     local category="$1" item="$2" label="$3"
      shift 3
-     call=$(printf '%q ' "$category" "$@")
-     if [[ "$SEEN_CALLS" == *"
-$call
-"* ]]; then
-       record_ack_failure "$label has the same identifiers as another open item: only one of them can be named, rename one"
-       return
-     fi
-     SEEN_CALLS="${SEEN_CALLS}${call}
-"
      if gsd_run query audit-open acknowledge --category "$category" --milestone "$MILESTONE_VERSION" "$@"; then
        record_ack "$category" "$item"
      else
@@ -176,7 +163,7 @@ $call
    | deferred_items | {phase}/{file}: {text} | acknowledged | {date} | {milestone} |
    ```
    One row per accepted call in step 2. Never inject raw file content into STATE.md.
-4. Set `closeout_type=override_closeout` and record in the MILESTONES.md entry: `Known verification overrides: {N} newly acknowledged, {M} carried forward from a prior close (see STATE.md Deferred Items)` — `{N}` is the number of rows written to STATE.md for this close, over all passes, also those before a halt, and `{M}` is `acknowledged.total` of the LAST audit minus `{N}`.
+4. Set `closeout_type=override_closeout` and record in the MILESTONES.md entry: `Known verification overrides: {N} newly acknowledged, {M} carried forward from a prior close (see STATE.md Deferred Items)` — `{N}` is the number of rows written to STATE.md for this close, over all passes, also those before a halt, and `{M}` is `acknowledged.total` of the LAST audit minus `{N}`, never below 0.
 5. Proceed with milestone close.
 
 Acknowledging is verdict-preserving and self-invalidating: it never rewrites the artifact's own `status:` field (except `deferred_items`, whose entry has no other meaning for that field), and the suppression it grants lapses automatically the moment the artifact's observed state changes again — a reopened debug session, an edited UAT gap, a re-triggered seed, etc. resurfaces on its own at the next audit and must be acknowledged again.
