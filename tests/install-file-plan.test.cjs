@@ -142,6 +142,7 @@ describe('#7472 createInstallPlan', () => {
     t.mock.method(fs, 'rmSync', (dir, options) => {
       asked.push(dir);
       if (asked.length === 1) throw new Error('EBUSY');
+      // eslint-disable-next-line local/no-raw-rmsync-in-tests -- #7472: the pass-through of the mocked rmSync, which cleanup() would re-enter; goes with this test
       return realRm(dir, options);
     });
     const ctx = { ...symbolicCtx('kimi', 'global'), hooksHomeDir: undefined };
