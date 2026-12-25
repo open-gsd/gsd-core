@@ -1,10 +1,10 @@
 'use strict';
 
 /**
- * CLI surface parity (#6087, P1a of #6051). Matrix rows T-C1..T-C4, T-D1..T-D6, T-G1..T-G5.
+ * CLI surface parity (#6087, P1a of #6051). Matrix rows T-C1, T-D1..T-D6, T-G1..T-G5.
  *
  * Registry contract (T-G1..T-G5): GLOBAL_FLAGS / CLI_SURFACE / specFor are well-formed.
- * Coverage: every dispatchable verb is declared in CLI_SURFACE or listed in UNDECLARED_VERBS.
+ * Coverage: every dispatchable verb is declared in CLI_SURFACE.
  * Dispatch: the manifest and real gsd-tools dispatch agree, in both directions (undeclared flag
  * rejected, declared flag accepted, required flag enforced). The `parityProblems` helper is pure so
  * the positive controls T-D5/T-D6 can prove it reports a disagreement.
@@ -18,7 +18,6 @@ const path = require('node:path');
 const {
   CLI_SURFACE,
   GLOBAL_FLAGS,
-  UNDECLARED_VERBS,
   specFor,
   verbUniverse,
   isCovered,
@@ -30,11 +29,13 @@ const { buildManifest } = require('../scripts/gen-cli-surface-manifest.cjs');
 const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { withHome } = require('./helpers/isolated-env.cjs');
 const { shippedVerbCalls } = require('./helpers/shipped-verb-calls.cjs');
 
-const UNDECLARED_BASELINE = 33; // set by the P1a implementation commit to the P1a count, lowered by each later sub-PR (#6088-#6090)
 const SENTINEL = '--zz-undeclared-6051';
 const USAGE = ERROR_REASON.USAGE; // src/io.cts:401 -> 'usage'
+// Verbs whose flag is refused anywhere but directly after the verb (#6090).
+const FIRST_AND_ALONE = { 'task.is-behavior-adding': 'task-content' };
 
 // ─── pure parity logic ─────────────────────────────────────────────────────
 
@@ -74,10 +75,17 @@ function parityProblems(mv, observe) {
       problems.push(`${mv.verb}: undeclared ${SENTINEL} not rejected as usage naming it (got usage=${d1.usage} names=${d1.names})`);
     }
     // T-D2: each declared flag is accepted (the sentinel after it is what gets named).
+    // A verbatim flag takes the next token whatever it looks like, so it gets a value here even when
+    // it may also stand bare: without one it would take the sentinel. A flag that must come first and
+    // alone (`--task-content`) is placed right after the verb, with no filler word.
+    // For `git.base-branch` and `task.is-behavior-adding` this proves that the flag and its value are
+    // read, and that an undeclared flag after them is still refused by name.
     for (const [flag, kind] of Object.entries(mv.flags)) {
       if (mv.required.includes(flag)) continue;
-      const tokens = kind === 'value' ? [`--${flag}`, 'v'] : [`--${flag}`];
-      const d2 = observe([...argv, ...tokens, SENTINEL]);
+      const takesValue = kind === 'value' || (mv.verbatim ?? []).includes(flag);
+      const tokens = takesValue ? [`--${flag}`, 'v'] : [`--${flag}`];
+      const lead = FIRST_AND_ALONE[mv.verb] === flag ? mv.verb.split('.') : argv;
+      const d2 = observe([...lead, ...tokens, SENTINEL]);
       if (!d2.usage || d2.names !== SENTINEL) {
         problems.push(`${mv.verb}: declared --${flag} not accepted (rejection named ${d2.names})`);
       }
@@ -120,25 +128,26 @@ function makeObserver(cwd) {
     if (!body || body.ok !== false) return { usage: false, names: null, message: '' };
     const message = String(body.message ?? '');
     const m = /--[A-Za-z0-9][A-Za-z0-9-]*/.exec(message);
-    return { usage: body.reason === USAGE, names: m ? m[0] : null, message };
+    // A `windows` usage refusal has a reason of its own (#6090).
+    return { usage: body.reason === USAGE || body.reason === 'windows_usage', names: m ? m[0] : null, message };
   };
 }
 
-// ─── T-C: coverage and ratchet ─────────────────────────────────────────────
+// ─── T-C: coverage ─────────────────────────────────────────────────────────
 
 describe('verb universe coverage', () => {
   // Design refinement (40-design.md, coverage rule): a host key whose router switches on a subcommand
   // (e.g. 'milestone') is in the universe, but the registry declares its sub-verbs ('milestone.complete').
-  // A universe verb is covered when it is declared/undeclared itself or is the `<host>.` prefix of such a key.
-  test('T-C1: every dispatchable verb is declared or listed as undeclared', () => {
+  // A universe verb is covered when it is declared itself or is the `<host>.` prefix of such a key.
+  test('T-C1: every dispatchable verb is declared', () => {
     const universe = new Set(verbUniverse());
     const missing = [...universe].filter((v) => !isCovered(v)).sort();
-    const keys = [...Object.keys(CLI_SURFACE), ...UNDECLARED_VERBS];
+    const keys = Object.keys(CLI_SURFACE);
     const stale = keys.filter((k) => !universe.has(k) && !universe.has(k.split('.')[0])).sort();
     assert.deepEqual(
       { missingFromRegistry: missing, notDispatchable: stale },
       { missingFromRegistry: [], notDispatchable: [] },
-      `universe verbs not declared nor undeclared: ${missing.join(', ')}; registry verbs not in universe: ${stale.join(', ')}`,
+      `universe verbs not declared: ${missing.join(', ')}; registry verbs not in universe: ${stale.join(', ')}`,
     );
   });
 
@@ -146,22 +155,6 @@ describe('verb universe coverage', () => {
     const universe = new Set(verbUniverse());
     const absent = hostCommandNames().filter((n) => !universe.has(n));
     assert.deepEqual(absent, [], `host commands missing from verbUniverse(): ${absent.join(', ')}`);
-  });
-
-  test('T-C2: no verb is both declared and undeclared', () => {
-    const both = UNDECLARED_VERBS.filter((v) => Object.prototype.hasOwnProperty.call(CLI_SURFACE, v));
-    assert.deepEqual(both, []);
-  });
-
-  test('T-C3: UNDECLARED_VERBS never grows past the baseline', () => {
-    assert.ok(
-      UNDECLARED_VERBS.length <= UNDECLARED_BASELINE,
-      `UNDECLARED_VERBS has ${UNDECLARED_VERBS.length} entries, baseline ${UNDECLARED_BASELINE}`,
-    );
-  });
-
-  test('T-C4: UNDECLARED_VERBS has no duplicates', () => {
-    assert.equal(new Set(UNDECLARED_VERBS).size, UNDECLARED_VERBS.length);
   });
 });
 
@@ -356,11 +349,6 @@ describe('#6088 core command families are declared', () => {
     const missing = Object.keys(CORE_VERBS).filter((v) => !Object.prototype.hasOwnProperty.call(CLI_SURFACE, v));
     assert.deepEqual(missing, [], `not declared: ${missing.join(', ')}`);
   });
-
-  test('no verb or family head of these families is left undeclared, and the baseline is the count left', () => {
-    assert.deepEqual(UNDECLARED_VERBS.filter((v) => CORE_FAMILY.test(v)), []);
-    assert.equal(UNDECLARED_VERBS.length, UNDECLARED_BASELINE);
-  });
 });
 
 describe('#6088 an undeclared flag on a core verb is a usage rejection naming it', () => {
@@ -419,7 +407,7 @@ describe('#6088 verbs a router refuses on purpose', () => {
     assert.ok(Object.isFrozen(refused()));
   });
 
-  test('each is refused by real dispatch as an unknown subcommand, and is in neither verbUniverse() nor UNDECLARED_VERBS', () => {
+  test('each is refused by real dispatch as an unknown subcommand, and is not in verbUniverse()', () => {
     const list = refused();
     assert.ok(Array.isArray(list) && list.length > 0, 'REFUSED_VERBS is not exported');
     const dir = createTempProject();
@@ -429,7 +417,6 @@ describe('#6088 verbs a router refuses on purpose', () => {
         assert.equal(r.exitCode, 1, verb);
         assert.equal(lastJsonLine(r.stderr)?.reason, ERROR_REASON.SDK_UNKNOWN_COMMAND, `${verb}: ${r.stderr}`);
         assert.equal(verbUniverse().includes(verb), false, `${verb} is in verbUniverse()`);
-        assert.equal(UNDECLARED_VERBS.includes(verb), false, `${verb} is in UNDECLARED_VERBS`);
       }
     } finally {
       cleanup(dir);
@@ -505,6 +492,13 @@ const VERBATIM = {
   'quick-batch.complete': ['description'],
   'quick-batch.merge-routing': ['detail'],
   'quick-batch.parse-args': ['text'],
+  // #6090: values that are the caller's own text, or (`worktree`) take the next token whatever it looks like.
+  'git.base-branch': ['is-protected'],
+  'task.is-behavior-adding': ['task-content'],
+  'worktree.create': ['deletions', 'files'],
+  'worktree.record-agent': ['deletions', 'files'],
+  'worktree.worker-complete': ['note'],
+  'worktree.worker-record': ['executor-runtime', 'log-file'],
 };
 
 describe('#6089 orchestration and gate families are declared', () => {
@@ -516,10 +510,6 @@ describe('#6089 orchestration and gate families are declared', () => {
 
   test('every listed verb is declared in CLI_SURFACE, and no other verb of the families is', () => {
     assert.deepEqual(Object.keys(CLI_SURFACE).filter((v) => ORCH_FAMILY.test(v)).sort(), Object.keys(ORCH_VERBS).sort());
-  });
-
-  test('no verb or family head of these families is left undeclared', () => {
-    assert.deepEqual(UNDECLARED_VERBS.filter((v) => ORCH_FAMILY.test(v)), []);
   });
 
   test('the manifest has them, and marks the verbatim flags', () => {
@@ -645,7 +635,6 @@ describe('CLI_SURFACE registry', () => {
       assert.ok(Object.isFrozen(CLI_SURFACE[verb]), `${verb}: spec must be frozen`);
     }
     assert.ok(Object.isFrozen(CLI_SURFACE), 'CLI_SURFACE must be frozen');
-    assert.ok(Object.isFrozen(UNDECLARED_VERBS), 'UNDECLARED_VERBS must be frozen');
   });
 
   test('T-G5: agent-skills is workstream scoped', () => {
@@ -953,20 +942,24 @@ const CODE_CALLS = [
   ['state', 'session-resume', '--handoff', 'h.md', '--session', 's', '--role-id', 'r1', '--action', 'resume'],
 ];
 // Prose that names the verb without its two required flags; the handler refused a flagless call before too.
-const NAMED_NOT_CALLED = ['validate context'];
+// `intel bogus-sub` is the unknown-subcommand example of docs/json-errors.md.
+const NAMED_NOT_CALLED = ['validate context', 'intel bogus-sub'];
+
+/** The registry key of a call: `capability trust list` has three words, most verbs two or one. */
+function registryKey(argv) {
+  return [3, 2, 1].map((n) => argv.slice(0, n).join('.')).find((key) => Object.hasOwn(CLI_SURFACE, key));
+}
 
 function refusal(argv) {
-  const dotted = `${argv[0]}.${argv[1]}`;
-  const verb = Object.hasOwn(CLI_SURFACE, dotted) ? dotted : argv[0];
-  if (!Object.hasOwn(CLI_SURFACE, verb)) return 'no declared verb';
+  const verb = registryKey(argv);
+  if (verb === undefined) return 'no declared verb';
   const result = parseNamedArgs(argv, CLI_SURFACE[verb]);
   return result.ok ? null : result.reason;
 }
 
 /** The flags of `argv` that its verb does not declare. A verb whose words are free (`rest`) takes any. */
 function unknownFlags(argv) {
-  const dotted = `${argv[0]}.${argv[1]}`;
-  const spec = CLI_SURFACE[Object.hasOwn(CLI_SURFACE, dotted) ? dotted : argv[0]];
+  const spec = CLI_SURFACE[registryKey(argv)];
   if (spec.positionals === 'rest') return [];
   const declared = ['valueFlags', 'booleanFlags', 'optionalValueFlags', 'listFlags', 'multiwordFlags', 'ignoredFlags']
     .flatMap((kind) => spec[kind] ?? []);
@@ -1077,6 +1070,18 @@ describe('#6088 the shipped-call scan', () => {
     }
   });
 
+  // A table cell writes a pipe as `\|`; it renders as `|`, so a usage form there is read as anywhere else.
+  test('a usage form in a table cell passes both flags of an escaped choice', () => {
+    const root = createTempProject();
+    try {
+      fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'docs', 'a.md'), '| x | `gsd-tools capability set <id> [--on\\|--off]` |\n');
+      assert.deepEqual(shippedVerbCalls(root).calls.map((c) => c.argv.join(' ')), ['capability set 3 --on --off']);
+    } finally {
+      cleanup(root);
+    }
+  });
+
   test('a family named without a verb, or with a placeholder for it, is not a call', () => {
     const lines = ['gsd-tools init', 'gsd-tools init <workflow> <phase>', 'gsd-tools state <update|patch>'];
     const root = createTempProject();
@@ -1094,4 +1099,326 @@ describe('#6088 the shipped-call scan', () => {
       assert.deepEqual(scanOf(lines), { variants, unresolved });
     });
   }
+});
+
+// ─── #6090: the last undeclared commands ───────────────────────────────────
+
+// One call of every verb #6090 declares: the call, and whether a word too many is refused (a verb
+// whose words are free text takes any number).
+const FREE = true;
+const LAST_VERBS = {
+  'agent.classify-failure': null, // every token is the text
+  'run-with-timeout': null, // every token belongs to the command it runs
+  'capability.disable': [['capability', 'disable', 'zz-cap']],
+  'capability.enable': [['capability', 'enable', 'zz-cap']],
+  'capability.install': [['capability', 'install', './zz-no-such-capability']],
+  'capability.list': [['capability', 'list']],
+  'capability.outdated': [['capability', 'outdated']],
+  'capability.remove': [['capability', 'remove', 'zz-cap']],
+  'capability.set': [['capability', 'set', 'ui', '--gate', 'workflow.ui_safety_gate=false']],
+  'capability.state': [['capability', 'state']],
+  'capability.trust.list': [['capability', 'trust', 'list']],
+  'capability.trust.revoke': [['capability', 'trust', 'revoke', 'zz-cap']],
+  'capability.update': [['capability', 'update', 'zz-cap']],
+  'docs-init': [['docs-init']],
+  'estimate-calibrate': [['estimate-calibrate']],
+  'estimate-calibration': [['estimate-calibration']],
+  'estimate-check': [['estimate-check', '--tokens', '5']],
+  'eval.score': [['eval', 'score', '--covered', '1', '--total', '2', '--infra', 'ok,ok,ok,ok,ok']],
+  'extract-messages': [['extract-messages', 'zz-project']],
+  'from-gsd2': [['from-gsd2', '--dry-run']],
+  'gap-analysis': [['gap-analysis', '--phase-dir', '.planning/phases/03-gamma']],
+  'generate-claude-md': [['generate-claude-md']],
+  'generate-claude-profile': [['generate-claude-profile', '--analysis', 'analysis.json']],
+  'generate-dev-preferences': [['generate-dev-preferences', '--analysis', 'analysis.json']],
+  'generate-slug': [['generate-slug', 'one']],
+  'git.base-branch': [['git', 'base-branch']],
+  'intel.api-surface': [['intel', 'api-surface']],
+  'intel.diff': [['intel', 'diff']],
+  'intel.extract-exports': [['intel', 'extract-exports', 'a.js']],
+  'intel.patch-meta': [['intel', 'patch-meta', 'a.json']],
+  'intel.query': [['intel', 'query', 'term']],
+  'intel.snapshot': [['intel', 'snapshot']],
+  'intel.status': [['intel', 'status']],
+  'intel.update': [['intel', 'update']],
+  'intel.validate': [['intel', 'validate']],
+  'planning.inspect': [['planning', 'inspect']],
+  'profile-questionnaire': [['profile-questionnaire']],
+  'profile-sample': [['profile-sample']],
+  'requirements.mark-complete': [['requirements', 'mark-complete', 'REQ-01'], FREE],
+  'requirements.ready-ids': [['requirements', 'ready-ids', PLAN_FILE, 'REQ-01'], FREE],
+  'requirements.revert-phase': [['requirements', 'revert-phase', 'REQ-01'], FREE],
+  'scan-sessions': [['scan-sessions']],
+  'skill-manifest': [['skill-manifest', '--write']],
+  'smart-entry': [['smart-entry']],
+  'task.is-behavior-adding': [['task', 'is-behavior-adding', PLAN_FILE]],
+  'task.resolve-content': [['task', 'resolve-content', '--plan', PLAN_FILE, '--task-id', 't1']],
+  'windows.append': [['windows', 'append', '--kind', 'stub', '--phase', '3', '--description', 'd']],
+  'windows.fixed': [['windows', 'fixed', '1']],
+  'windows.status': [['windows', 'status']],
+  'windows.waive': [['windows', 'waive', '1', 'reason']],
+  'worktree.base-check': [['worktree', 'base-check']],
+  'worktree.cleanup-wave': [['worktree', 'cleanup-wave', '--manifest', 'wave.json']],
+  'worktree.create': [['worktree', 'create', '--manifest', 'wave.json', '--agent-id', 'a1', '--path', 'wt/a1',
+    '--branch', 'zz-a1', '--base', 'HEAD', '--root', 'wt']],
+  'worktree.reap-orphans': [['worktree', 'reap-orphans']],
+  'worktree.record-agent': [['worktree', 'record-agent', '--manifest', 'wave.json', '--agent-id', 'a1', '--path', 'wt/a1',
+    '--branch', 'zz-a1', '--base', 'HEAD']],
+  'worktree.set-baseref': [['worktree', 'set-baseref']],
+  'worktree.worker-complete': [['worktree', 'worker-complete', '--path', 'wt/a1', '--exit-code', '0']],
+  'worktree.worker-record': [['worktree', 'worker-record', '--path', 'wt/a1', '--pid', '1', '--plan', '01',
+    '--summary-path', 's.md']],
+  'worktree.worker-status': [['worktree', 'worker-status', '--path', 'wt/a1']],
+  'write-profile': [['write-profile', '--input', 'analysis.json']],
+};
+
+/** How a family refuses: a `windows` refusal has its own reason, a `worktree` one exits 2. */
+function refusalOf(argv) {
+  return {
+    reason: argv[0] === 'windows' ? 'windows_usage' : USAGE,
+    exitCode: argv[0] === 'worktree' ? 2 : 1,
+  };
+}
+
+/**
+ * A committed project with a home directory inside it, so that what a verb writes to either shows up
+ * in `tree()`. Calls through `run` see that home.
+ */
+function lastVerbProject() {
+  let root;
+  let restoreHome;
+  before(() => {
+    root = fs.realpathSync(createTempProject());
+    writeJsonFixture(root);
+    fs.mkdirSync(path.join(root, 'home'));
+    fs.writeFileSync(path.join(root, 'analysis.json'), '{"dimensions":{}}');
+    fs.writeFileSync(path.join(root, 'wave.json'), '{"orchestrator_root":".","worktrees":[]}');
+    withHome({ after: (restore) => { restoreHome = restore; } }, path.join(root, 'home'));
+  });
+  after(() => {
+    restoreHome();
+    cleanup(root);
+  });
+  const run = (argv) => runTools(['--json-errors', ...argv], root);
+  return {
+    run,
+    tree: () => maskedTree(root),
+    /** `argv` is refused in the family's way, the message holds `named`, and nothing is written. */
+    refused(argv, named, expected = refusalOf(argv)) {
+      const start = maskedTree(root);
+      const r = run(argv);
+      const body = lastJsonLine(r.stderr);
+      assert.deepEqual(
+        { exitCode: r.exitCode, reason: body?.reason },
+        expected,
+        `${argv.join(' ')}: ${r.stderr || r.stdout}`,
+      );
+      assert.ok(String(body.message).includes(named), `${argv.join(' ')}: ${body.message}`);
+      assert.deepEqual(maskedTree(root), start, `${argv.join(' ')} wrote`);
+    },
+  };
+}
+
+// Heads that list their sub-verbs in a usage line instead of an "Available:" text.
+const PIPE_LIST = /<([a-z]+(?:[-|][a-z]+)+)>/g;
+const USAGE_LISTS = {
+  'claude-orchestration': PIPE_LIST,
+  review: PIPE_LIST,
+  'review-lane': PIPE_LIST,
+  'review-scope': /(?:review-scope <| \| )([a-z]+) --/g,
+};
+// The word after these heads is an output format, not a sub-verb.
+const FORMAT_HEADS = new Set(['progress', 'stats']);
+
+/**
+ * The sub-verbs real dispatch names when it refuses an unknown one, as dotted names. A head with
+ * declared sub-verbs that names none fails here, so the check cannot pass on an empty list.
+ */
+function dispatchedSubVerbs(run, keys = Object.keys(CLI_SURFACE)) {
+  const heads = [...new Set(verbUniverse().map((v) => v.split('.')[0]))].map((h) => [h]);
+  return [...heads, ['capability', 'trust']].flatMap((head) => {
+    const name = head.join('.');
+    if (FORMAT_HEADS.has(name)) return [];
+    const { stderr } = run([...head, 'zz-nope']);
+    const available = /Available:([^"\\]*)/.exec(stderr);
+    const listed = available
+      // `run (default, …)` is the head itself, called without a sub-verb.
+      ? available[1].replace(/\w+ \(default[^)]*\)/g, '').split(',')
+      : [...stderr.matchAll(USAGE_LISTS[name] ?? /(?!)/g)].flatMap((m) => m[1].split('|'));
+    const subs = listed.map((sub) => sub.trim().split(/[\s.]/)[0]).filter(Boolean);
+    assert.ok(
+      subs.length > 0 || !keys.some((k) => k.startsWith(`${name}.`)),
+      `${name} has declared sub-verbs and names none when it refuses an unknown one: ${stderr}`,
+    );
+    return subs.map((sub) => `${name}.${sub}`);
+  });
+}
+
+/**
+ * The sub-verbs that neither have a key of their own nor belong to a verb declared as one word. A
+ * declared verb that has declared sub-verbs covers only those.
+ */
+function uncovered(subVerbs, keys) {
+  const declared = new Set(keys);
+  const oneWord = (verb) => declared.has(verb) && !keys.some((k) => k.startsWith(`${verb}.`));
+  return subVerbs.filter((sub) => !declared.has(sub) && !oneWord(sub.slice(0, sub.lastIndexOf('.'))));
+}
+
+describe('#6090 every dispatched sub-verb is declared', () => {
+  const project = lastVerbProject();
+  let dispatched;
+  before(() => {
+    dispatched = dispatchedSubVerbs(project.run);
+  });
+
+  test('the registry has a key for every sub-verb real dispatch names', () => {
+    assert.ok(dispatched.includes('capability.trust.revoke') && dispatched.includes('intel.query'), dispatched.join(' '));
+    assert.deepEqual(uncovered(dispatched, Object.keys(CLI_SURFACE)), []);
+  });
+
+  test('a sub-verb taken out of the registry is reported by name', () => {
+    const without = [...Object.keys(CLI_SURFACE), ...dispatched].filter((k) => k !== 'intel.query' && k !== 'intel');
+    assert.deepEqual(uncovered(dispatched, without), ['intel.query']);
+  });
+
+  test('a declared parent does not cover a sub-verb beside its declared ones', () => {
+    assert.deepEqual(uncovered(['capability.trust.zz'], Object.keys(CLI_SURFACE)), ['capability.trust.zz']);
+  });
+
+  test('a family whose refusal names no sub-verb fails the check', () => {
+    assert.throws(() => dispatchedSubVerbs(() => ({ stderr: 'Unknown subcommand' })), /names none/);
+  });
+
+  test('every verb listed for #6090 is declared, and is in the verb universe', () => {
+    assert.deepEqual(Object.keys(LAST_VERBS).filter((v) => !Object.hasOwn(CLI_SURFACE, v)), []);
+    assert.ok(verbUniverse().includes('run-with-timeout'), 'run-with-timeout is not in verbUniverse()');
+  });
+
+  test('the list of undeclared verbs is gone, from the registry and from the manifest', () => {
+    assert.equal(require('../gsd-core/bin/lib/cli-surface.cjs').UNDECLARED_VERBS, undefined);
+    assert.equal(Object.hasOwn(buildManifest(), 'undeclared'), false);
+  });
+});
+
+describe('#6090 a flag or a word a verb does not take is refused before it does anything', () => {
+  const project = lastVerbProject();
+  for (const [verb, row] of Object.entries(LAST_VERBS)) {
+    if (row === null) continue;
+    const [argv, free] = row;
+    test(`${verb} with an undeclared flag`, () => project.refused([...argv, SENTINEL], SENTINEL));
+    if (!free) test(`${verb} with one word too many`, () => project.refused([...argv, 'zzword'], 'zzword'));
+  }
+
+  test('--task-content anywhere but first', () => {
+    project.refused(['task', 'is-behavior-adding', PLAN_FILE, '--task-content', '<task/>'], '--task-content');
+  });
+
+  for (const [argv, exitCode] of [[['estimate-calibrate'], 64], [['worktree', 'set-baseref'], 2]]) {
+    test(`--exit-contract=v2: ${argv.join(' ')} with an undeclared flag exits ${exitCode}`, () => {
+      project.refused(['--exit-contract=v2', ...argv, SENTINEL], SENTINEL, { exitCode, reason: USAGE });
+    });
+  }
+});
+
+describe('#6090 a value flag given without its value is refused', () => {
+  const project = lastVerbProject();
+  // [verb, flag, a flag that follows it]
+  for (const [verb, flag, next] of [
+    ['scan-sessions', 'path', '--verbose'],
+    ['extract-messages', 'limit', '--session'],
+    ['profile-sample', 'limit', '--path'],
+    ['write-profile', 'output', '--json'],
+    ['profile-questionnaire', 'answers', '--json'],
+    ['generate-dev-preferences', 'stack', '--json'],
+    ['generate-claude-profile', 'output', '--global'],
+    ['generate-claude-md', 'output', '--force'],
+    ['windows.append', 'file', '--line'],
+  ]) {
+    const argv = [...LAST_VERBS[verb][0], `--${flag}`];
+    test(`${verb} --${flag} last`, () => project.refused(argv, `Missing value for --${flag}`));
+    test(`${verb} --${flag} ${next}`, () => project.refused([...argv, next], `Missing value for --${flag}`));
+  }
+});
+
+describe('#6090 the forms of the verbs that read are refused', () => {
+  const project = lastVerbProject();
+  for (const flag of ['config-dir', 'runtime']) {
+    test(`capability state --${flag} ""`, () => {
+      project.refused(['capability', 'state', `--${flag}`, ''], `Missing value for --${flag}`);
+    });
+  }
+  for (const flag of ['path', 'root']) {
+    test(`worker-status --${flag} without a value, beside the other flag`, () => {
+      const other = flag === 'path' ? 'root' : 'path';
+      project.refused(['worktree', 'worker-status', `--${flag}`, `--${other}`, 'wt'], `Missing value for --${flag}`);
+    });
+  }
+  test('task is-behavior-adding --task-content alone prints the usage', () => {
+    project.refused(['task', 'is-behavior-adding', '--task-content'], 'Usage: task.is-behavior-adding');
+  });
+  test('workstream set <name> --clear says that --clear takes no name', () => {
+    project.refused(['workstream', 'set', 'foo', '--clear'], '--clear takes no name');
+  });
+  test('windows append --zz=1 names --zz', () => {
+    project.refused(['windows', 'append', '--zz=1'], 'Unknown flag: --zz');
+    assert.doesNotMatch(project.run(['windows', 'append', '--zz=1']).stderr, /--zz=1/);
+  });
+  test('a control character from argv is shown escaped', () => {
+    project.refused(['git', 'base-branch', 'a\u001b[2Jb'], 'a\\u001b[2Jb');
+  });
+});
+
+describe('#6090 printableArg shows a value from argv', () => {
+  // Read inside each test: the export does not exist before #6090.
+  const shown = (value) => require('../gsd-core/bin/lib/io.cjs').printableArg(value);
+  for (const [name, value, expected] of [
+    ['a Windows path as it is', 'C:\\x', 'C:\\x'],
+    ['a quote as it is', 'a"b', 'a"b'],
+    ['a bidi character escaped', 'a\u202eb', 'a\\u202eb'],
+    ['a backslash beside a control character, both escaped', 'C:\\x\u001b', 'C:\\\\x\\u001b'],
+  ]) {
+    test(name, () => assert.equal(shown(value), expected));
+  }
+});
+
+describe('#6090 worktree base-check answers a bad value as a usage refusal', () => {
+  const project = lastVerbProject();
+  for (const [args, message] of [
+    [['--mode', 'bogus'], '--mode must be harness-worktree or orchestrator-worktree, got "bogus"'],
+    [['--mode'], '--mode must be harness-worktree or orchestrator-worktree, got null'],
+    [['--observed-fork-base', 'abc'], '--observed-fork-base: '],
+  ]) {
+    test(`base-check ${args.join(' ')}: the message alone, exit 2`, () => {
+      project.refused(['worktree', 'base-check', ...args], `worktree base-check: ${message}`);
+      const r = project.run(['worktree', 'base-check', ...args]);
+      assert.equal(/\n\s+at |worktree-base-ref/.test(r.stderr), false, r.stderr);
+    });
+  }
+});
+
+describe('#6090 state patch reads field and value pairs through the seam', () => {
+  // Read inside each test: the export does not exist before #6090.
+  const pairs = (args, from) => require('../gsd-core/bin/lib/command-arg-projection.cjs').fieldPairs(args, from);
+  for (const [args, expected] of [
+    [['state', 'patch'], {}],
+    [['state', 'patch', '--Status'], {}],
+    [['state', 'patch', '--Status', 'done', '--Phase'], { Status: 'done' }],
+    [['state', 'patch', 'Status', 'done'], { Status: 'done' }],
+    [['state', 'patch', '--Status', '--json', '--Phase', '7'], { Status: '--json', Phase: '7' }],
+    [['state', 'patch', '--', 'v', '--Current Plan', ''], { 'Current Plan': '' }],
+  ]) {
+    test(args.slice(2).join(' ') || '(no tokens)', () => assert.deepEqual({ ...pairs(args, 2) }, expected));
+  }
+});
+
+describe('#6090 shipped calls of the last declared commands', () => {
+  const { calls } = shippedVerbCalls(path.join(__dirname, '..'));
+  // No shipped file or doc calls these.
+  const UNCALLED = ['estimate-calibration', 'extract-messages'];
+
+  test('the scan finds a call of each command', () => {
+    const heads = new Set(calls.filter((c) => !c.mention).map((c) => c.argv[0]));
+    const expected = [...new Set(Object.keys(LAST_VERBS).map((v) => v.split('.')[0]))];
+    assert.deepEqual(expected.filter((h) => !heads.has(h) && !UNCALLED.includes(h)), []);
+  });
 });
