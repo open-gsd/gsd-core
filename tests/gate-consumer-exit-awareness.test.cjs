@@ -609,14 +609,16 @@ describe('#7419: a failed audit-uat is not read as "no findings"', { skip: SKIP 
     t.after(() => cleanup(bare));
     fs.mkdirSync(path.join(bare, '.planning'));
 
-    const r = runBash(debtLines(), { stdout: '', rc: 0 }, {
-      preamble: ['cd "$BARE_DIR"', 'gsd_run() { "$STUB_NODE" "$GSD_BIN" "$@"; }'],
-      probe: 'echo CONTINUED',
-      env: isolatedEnv({ home: bare, override: { BARE_DIR: bare, GSD_BIN: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs') } }),
-    });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^CONTINUED$/m);
-    assert.doesNotMatch(r.stderr, /not checked|No phases directory/);
+    for (const jsonErrors of ['0', '1']) {
+      const r = runBash(debtLines(), { stdout: '', rc: 0 }, {
+        preamble: ['cd "$BARE_DIR"', 'gsd_run() { "$STUB_NODE" "$GSD_BIN" "$@"; }'],
+        probe: 'echo CONTINUED',
+        env: isolatedEnv({ home: bare, override: { BARE_DIR: bare, GSD_JSON_ERRORS: jsonErrors, GSD_BIN: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs') } }),
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^CONTINUED$/m);
+      assert.doesNotMatch(r.stderr, /not checked|No phases directory/, `GSD_JSON_ERRORS=${jsonErrors}`);
+    }
   });
 
   test('progress.md still says a failure whose text holds the no-phases message', (t) => {

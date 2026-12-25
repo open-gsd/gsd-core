@@ -906,12 +906,11 @@ describe('audit-open — output shape (#2911)', () => {
     }
   });
 
-  test('an unreadable archived root does not prevent the active half from being scanned (no sentinel for the archive half — see docstring)', () => {
+  test('a file in place of the milestones folder stays silent and leaves the active half scanned', () => {
     const activePhaseDir = path.join(tmpDir, '.planning', 'phases', '01-alpha');
     writePhaseArtifacts(activePhaseDir, '01', UNRESOLVED_ARTIFACTS);
 
-    // Make `.planning/milestones` an unreadable FILE instead of a directory so
-    // getArchivedPhaseDirs's readdirSync throws (ENOTDIR).
+    // A FILE where `.planning/milestones` would be.
     fs.writeFileSync(path.join(tmpDir, '.planning', 'milestones'), 'not a directory');
 
     const result = runGsdTools(['audit-open', '--json'], tmpDir);
@@ -924,13 +923,12 @@ describe('audit-open — output shape (#2911)', () => {
     assert.equal(parsed.counts.context_questions, 1, `context_questions: expected 1, got ${parsed.counts.context_questions}`);
     assert.equal(parsed.counts.deferred_items, 1, `deferred_items: expected 1, got ${parsed.counts.deferred_items}`);
 
-    // Pinned decision: an unreadable archive root does NOT get a scan_error
-    // sentinel (no pre-#3458 contract to preserve for it — see the
-    // listAuditPhaseTargets docstring).
+    // A file where the milestones folder would be holds no archive, so it stays
+    // silent. A folder there that cannot be listed is said (#7419).
     for (const category of ['uat_gaps', 'verification_gaps', 'context_questions', 'deferred_items']) {
       const hasSentinel = parsed.items[category].some(i => i.scan_error === true);
       assert.strictEqual(hasSentinel, false,
-        `${category}: an unreadable archive root must not produce a scan_error sentinel; got: ${JSON.stringify(parsed.items[category])}`);
+        `${category}: a file in place of the archive root must not produce a scan_error sentinel; got: ${JSON.stringify(parsed.items[category])}`);
     }
   });
 
