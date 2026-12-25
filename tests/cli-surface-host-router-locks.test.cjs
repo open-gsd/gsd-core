@@ -21,7 +21,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { runGit, runNode } = require('./helpers/process-seam.cjs');
+const { runGit, runHook, runNode } = require('./helpers/process-seam.cjs');
 
 const { runTools, TOOLS_PATH } = require('./helpers/gsd-tools-cli.cjs');
 const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
@@ -1877,7 +1877,7 @@ const EXCLUDES = [':(icase)*.test.*', ':(glob,icase)**/test_*.py'].flatMap((p) =
 const UNIT = ['check', 'evaluation-scope', '--plan', '03-01'];
 const SHIPPED_GATES_AND_FAMILIES = [
   [0, 'check evaluation-scope --phase 3'],
-  [1, 'check tdd-red-evidence'],
+  [1, 'check tdd-red-evidence', 'sdk_missing_arg', 'requires a record path'],
   [0, 'check tdd-red-evidence rec.json'],
   [69, 'check verify-command-paths'],
   [0, 'check verify-command-paths 3'],
@@ -1890,17 +1890,17 @@ const SHIPPED_GATES_AND_FAMILIES = [
   [0, `check decision-coverage-verify 3 ${PHASE_CONTEXT}`],
   [0, `check decision-format ${PHASE_CONTEXT}`],
   [0, `check decision-format --context ${PHASE_CONTEXT}`],
-  [1, 'check prohibition-enforcement 3'],
+  [1, 'check prohibition-enforcement 3', 'sdk_missing_arg', 'requires a JSON request'],
   [69, 'check ui-safety-gate 99'],
   [0, 'check ui-plan-gate 3'],
   [0, 'check auto-mode'],
-  [1, 'check predicate'],
+  [1, 'check predicate', 'sdk_missing_arg', 'predicate requires --predicate <json>'],
   [0, ['check', 'predicate', '--predicate', HOLDS, '--phase-dir', GAMMA, '--phase-number', '03']],
   [0, ['check', 'predicate', '--predicate', HOLDS, '--phase-dir', GAMMA, '--phase-number', '3', '--phase-req-ids', 'R1']],
   [0, ['check', 'predicate', '--predicate', HOLDS, '--phase-dir', '--phase-number', '--phase-req-ids']],
-  [1, 'check evaluation-scope'],
+  [1, 'check evaluation-scope', 'usage', 'exactly one of --phase <phase>'],
   [0, 'check evaluation-scope --phase 3 --since HEAD'],
-  [1, 'check evaluation-scope --phase 3 --since'],
+  [1, 'check evaluation-scope --phase 3 --since', 'usage', '--since requires a value'],
   [0, 'check evaluation-scope --plan 03-01'],
   [0, 'check evaluation-scope --quick abc --include-files'],
   [0, `check evaluation-scope --phase-dir ${GAMMA}`],
@@ -1911,7 +1911,7 @@ const SHIPPED_GATES_AND_FAMILIES = [
   [0, [...UNIT, '--all-branches', '--commits-only', '--committed-since', '2020-01-01']],
   [0, 'graphify status'],
   [0, 'graphify query auth'],
-  [1, 'graphify query'],
+  [1, 'graphify query', 'usage', 'Usage: gsd-tools graphify query <term>'],
   [0, 'graphify query auth --budget 1500'],
   [0, 'graphify query auth --budget 2000'],
   [0, 'graphify diff'],
@@ -1920,23 +1920,23 @@ const SHIPPED_GATES_AND_FAMILIES = [
   [0, `claude-orchestration resolve-wave-dispatch --waves waves.json --run-id r --runtime claude --phase-dir ${GAMMA}`],
   [0, 'claude-orchestration detect-backend'],
   [0, `claude-orchestration emit-workflow --waves waves.json --run-id phase-01-foo --phase-dir ${GAMMA}`],
-  [1, 'claude-orchestration emit-workflow'],
-  [1, 'claude-orchestration resolve-wave-dispatch'],
+  [1, 'claude-orchestration emit-workflow', 'unknown', 'emit-workflow requires --waves <path>'],
+  [1, 'claude-orchestration resolve-wave-dispatch', 'unknown', 'resolve-wave-dispatch requires --waves <path>'],
   [0, 'refactor evaluate --phase 3'],
   [0, 'refactor evaluate --phase 3 --since HEAD'],
-  [1, 'refactor evaluate'],
+  [1, 'refactor evaluate', 'refactor_usage', 'Usage: gsd-tools refactor evaluate'],
   [0, 'refactor status'],
   [0, 'refactor status --phase 3'],
   [0, 'refactor accept --phase 3'],
   [0, ['refactor', 'decline', '--phase', '3', '--reason', 'flat dispatch table, not a real hotspot']],
   [0, 'quick-batch parse-args --stdin'],
   [0, 'quick-batch create --file tasks.md --base-revision abc'],
-  [1, 'quick-batch complete --batch x --quick-id q --description d --date 2026-01-01 --commit abc --directory dd'],
-  [1, 'quick-batch update --batch x --head-revision abc'],
-  [1, ['quick-batch', 'update', '--batch', 'x', '--updates', '[{"quickId":"x","dispatchedWorktree":null}]']],
-  [1, 'quick-batch resume --batch'],
-  [1, 'quick-batch resume --batch x'],
-  [1, 'quick-batch resume --batch x --current-base-revision abc'],
+  [1, 'quick-batch complete --batch x --quick-id q --description d --date 2026-01-01 --commit abc --directory dd', 'usage', 'no BATCH.json found for batch x'],
+  [1, 'quick-batch update --batch x --head-revision abc', 'usage', 'no BATCH.json found for batch x'],
+  [1, ['quick-batch', 'update', '--batch', 'x', '--updates', '[{"quickId":"x","dispatchedWorktree":null}]'], 'usage', 'no BATCH.json found for batch x'],
+  [1, 'quick-batch resume --batch', 'usage', 'Usage: gsd-tools quick-batch resume'],
+  [1, 'quick-batch resume --batch x', 'usage', 'no BATCH.json found for batch x'],
+  [1, 'quick-batch resume --batch x --current-base-revision abc', 'usage', 'no BATCH.json found for batch x'],
   [0, ['quick-batch', 'merge-eligible', '--wave-order', '["a"]', '--ready', '["a"]']],
   [0, ['quick-batch', 'cleanup-entry', '--agent-id', 'agent-3', '--worktree-path', '/tmp/w', '--branch', 'b', '--expected-base', 'abc',
     '--allowed-bases', '["abc"]', '--plan-content', '---\nfiles_modified: [a]\n---\n']],
@@ -1950,9 +1950,9 @@ const SHIPPED_GATES_AND_FAMILIES = [
 // `accept` and `decline` need a proposal to act on.
 const needsProposal = (argv) => argv[0] === 'refactor' && ['accept', 'decline'].includes(argv[1]);
 
-suite('#6089 row 3: shipped calls of the five families exit as before', SHIPPED_GATES_AND_FAMILIES.map(([exit, form]) => {
+suite('#6089 row 3: shipped calls of the five families exit as before', SHIPPED_GATES_AND_FAMILIES.map(([exit, form, reason, message]) => {
   const argv = typeof form === 'string' ? form.split(' ') : form;
-  return lock(argv.join(' '), argv, { exit }, { files: SHIPPED_FILES, pre: needsProposal(argv) ? EVALUATED : [] });
+  return lock(argv.join(' '), argv, exit === 1 ? { exit, reason, message } : { exit }, { files: SHIPPED_FILES, pre: needsProposal(argv) ? EVALUATED : [] });
 }));
 
 // ─── #6089: the behavior the migration changes ─────────────────────────────
@@ -2003,3 +2003,140 @@ suite('#6089 rows 38, 39: evaluation-scope words and a flag-shaped value', [
   ck('evaluation-scope --since before a flag', ['evaluation-scope', '--plan', '03-01', '--since', '--plan'],
     usageText('check evaluation-scope: --since requires a value')),
 ]);
+
+// ─── #6089 after review ────────────────────────────────────────────────────
+
+// `--json` was ignored by these verbs before they declared their flags, so it stays accepted.
+suite('#6089 amendment 1: a trailing --json stays accepted', [
+  qb('verification-routing --json', ['verification-routing', '--status', 'gaps_found', '--json'], ok({ json: { action: 'fail' } })),
+  qb('parse-args --text --json is the text', ['parse-args', '--text', '--json'], ok()),
+  co('detect-backend --json', ['detect-backend', '--runtime', 'claude', '--json'], ok(), { files: ORCH_FILES }),
+  rf('status --json', ['status', '--json'], ok()),
+  rf('evaluate --since HEAD~1 --json', ['evaluate', '--phase', '3', '--since', 'HEAD~1', '--json'], TRIGGERED),
+  gf('query term --json', ['query', 'term', '--json'], ok({ json: { term: 'term' } })),
+  ck('ui-plan-gate --json', ['ui-plan-gate', '3', '--json'], ok({ json: BLOCKS_NOTHING })),
+  ck('ui.plan-gate --json', ['ui.plan-gate', '3', '--json'], ok({ json: BLOCKS_NOTHING })),
+  lock('check.ui-plan-gate --json', ['check.ui-plan-gate', '3', '--json'], ok({ json: BLOCKS_NOTHING })),
+  ck('gap-analysis-plan-post --json', ['gap-analysis-plan-post', GAMMA, '--json'], ok()),
+  ck('evaluation-scope --json was refused and still is', ['evaluation-scope', '--phase', '3', '--json'],
+    usageText('check evaluation-scope: unknown argument: --json')),
+  qb('cleanup-entry --plan-content --json keeps the text', [...CLEANUP, '--plan-content', '--json'], cleanupEntry([])),
+  qb('--detail --json keeps the text', ['merge-routing', '--kind', 'merge_failed', '--detail', '--json'],
+    ok({ json: { failureReason: 'merge_failed: --json' } })),
+  qb('a verbatim value that names a value flag opens no value slot', ['merge-routing', '--kind', 'merge_failed', '--detail', '--kind', '--json'],
+    ok({ json: { failureReason: 'merge_failed: --kind' } })),
+]);
+
+describe('#6089 amendment 1: the words after -- are left alone', () => {
+  const { withoutIgnoredFlags } = require('../gsd-core/bin/lib/cli-surface.cjs');
+  test('--json after -- stays, before it goes', () => {
+    assert.deepEqual(withoutIgnoredFlags(['quick-batch', 'parse-args', '--json', '--', '--json']),
+      ['quick-batch', 'parse-args', '--', '--json']);
+  });
+  test('the value slot of a repeatable flag is left alone', () => {
+    const argv = ['check', 'decision-coverage-plan', '3', '--context', '--json'];
+    assert.deepEqual(withoutIgnoredFlags(argv), argv);
+  });
+});
+
+// An optional value flag given without a value is refused; `''` (an unset variable) is read as before.
+const missing = (flag) => usageText(`Missing value for --${flag}`);
+const bareAndBeforeFlag = (make, id, argv, flag, next) => [
+  make(`${id} --${flag} last`, [...argv, `--${flag}`], missing(flag)),
+  make(`${id} --${flag} before a flag`, [...argv, `--${flag}`, ...next], missing(flag)),
+];
+const RESUME = ['resume', '--batch', 'zz'];
+const COMPLETE = ['complete', '--batch', 'zz', '--quick-id', 'q', '--description', 'd', '--date', '2026-01-01', '--commit', 'abc'];
+const CREATE = ['create', '--file', 'tasks.md'];
+const SPAWN = ['spawn-plan', '--eligible', '["a"]', '--capacity', '2', '--in-flight', '0'];
+const CONCURRENCY = ['effective-concurrency', '--jobs', '2', '--task-count', '4', '--capacity', '8'];
+
+suite('#6089 row 15a: an optional quick-batch value flag without a value is refused', [
+  ...bareAndBeforeFlag(qb, 'create', CREATE, 'base-revision', ['--options', '{}']),
+  ...bareAndBeforeFlag(qb, 'create', CREATE, 'options', ['--base-revision', 'abc']),
+  ...bareAndBeforeFlag(qb, 'resume', RESUME, 'current-base-revision', ['--batch', 'zz']),
+  ...bareAndBeforeFlag(qb, 'complete', COMPLETE, 'directory', ['--batch', 'zz']),
+  ...bareAndBeforeFlag(qb, 'spawn-plan', SPAWN, 'refused', ['--capacity', '2']),
+  ...bareAndBeforeFlag(qb, 'cleanup-entry', [...CLEANUP, '--plan-content', 'p'], 'allowed-bases', ['--branch', 'b']),
+  ...bareAndBeforeFlag(qb, 'cleanup-entry', [...CLEANUP, '--plan-content', 'p'], 'agent-id', ['--branch', 'b']),
+  ...bareAndBeforeFlag(qb, 'effective-concurrency', CONCURRENCY, 'isolation', ['--mutating']),
+  qb('merge-routing --detail last', ['merge-routing', '--kind', 'merged', '--detail'], missing('detail')),
+  qb('parse-args --text last', ['parse-args', '--text'], missing('text')),
+]);
+
+suite('#6089 row 15a: an empty quick-batch value is read as before', [
+  qb('create --base-revision empty', [...CREATE, '--base-revision', ''], ok({ after: { clean: false } }), { files: BATCH_FILES }),
+  qb('create --options empty', [...CREATE, '--options', ''], usageText('--options is not valid JSON'), { files: BATCH_FILES }),
+  qb('resume --current-base-revision empty', [...RESUME, '--current-base-revision', ''], usageText('no BATCH.json found for batch zz')),
+  qb('complete --directory empty', [...COMPLETE, '--directory', ''], usageText('no BATCH.json found for batch zz')),
+  qb('spawn-plan --refused empty', [...SPAWN, '--refused', ''], usageText('--refused is not valid JSON')),
+  qb('cleanup-entry --allowed-bases empty', [...CLEANUP, '--plan-content', 'p', '--allowed-bases', ''], usageText('--allowed-bases is not valid JSON')),
+  qb('cleanup-entry --agent-id empty', [...CLEANUP, '--plan-content', 'p', '--agent-id', ''], ok({ json: { agent_id: '' } })),
+  qb('merge-routing --detail empty', ['merge-routing', '--kind', 'merged', '--detail', ''], ok()),
+]);
+
+const ORCH_OPTIONAL = [
+  ['detect-backend', ['detect-backend'], ['runtime', 'agent-sdk-version']],
+  ['emit-workflow', EMIT, ['phase-dir', 'budget', 'executor-model']],
+  ['resolve-wave-dispatch', ['resolve-wave-dispatch', '--waves', 'waves.json', '--run-id', 'r1'],
+    ['runtime', 'agent-sdk-version', 'phase-dir', 'budget', 'executor-model']],
+];
+const coFiles = (id, argv, expect) => co(id, argv, expect, { files: ORCH_FILES });
+
+suite('#6089 row 15a: claude-orchestration optional value flags', ORCH_OPTIONAL.flatMap(([verb, argv, flags]) =>
+  flags.flatMap((flag) => [
+    ...bareAndBeforeFlag(coFiles, verb, argv, flag, [`--${flags.find((f) => f !== flag)}`, 'x']),
+    coFiles(`${verb} --${flag} empty`, [...argv, `--${flag}`, ''], ok()),
+  ])));
+
+suite('#6089 row 15a: prohibition-enforcement --json and refactor evaluate --since', [
+  ck('prohibition-enforcement --json last', ['prohibition-enforcement', '--json'], missing('json')),
+  ck('prohibition-enforcement --json before a flag', ['prohibition-enforcement', '--json', '--json', '{}'], missing('json')),
+  ck('prohibition-enforcement --json empty', ['prohibition-enforcement', '--json', ''], { exit: 1, reason: 'sdk_missing_arg', message: 'requires a JSON request' }),
+  rf('evaluate --since last', ['evaluate', '--phase', '3', '--since'], { exit: 1, reason: 'refactor_usage', message: 'Missing value for --since' }),
+  rf('evaluate --since before a flag', ['evaluate', '--since', '--phase', '3'], { exit: 1, reason: 'refactor_usage', message: 'Missing value for --since' }),
+  rf('evaluate --since empty', ['evaluate', '--phase', '3', '--since', ''], TRIGGERED),
+  rf('evaluate --since= empty', ['evaluate', '--phase', '3', '--since='], TRIGGERED),
+]);
+
+// An unset shell variable must not lift the cap of one for a mutating round without isolation.
+suite('#6089 amendment 3: --mutating with no isolation is capped at one', [
+  qb('--isolation empty', [...CONCURRENCY, '--isolation', '', '--mutating'], ok({ json: { concurrency: 1 } })),
+  qb('no --isolation', [...CONCURRENCY, '--mutating'], ok({ json: { concurrency: 1 } })),
+  qb('no --isolation, not mutating', CONCURRENCY, ok({ json: { concurrency: 2 } })),
+]);
+
+describe('#6089 amendment 3: computeEffectiveConcurrency', () => {
+  const { computeEffectiveConcurrency } = require('../gsd-core/bin/lib/quick-batch-dispatch.cjs');
+  const input = { jobs: 'auto', taskCount: 4, capacity: 8, mutating: true };
+  test('a missing or empty isolation counts as none', () => {
+    for (const isolation of ['', undefined, 'none']) assert.equal(computeEffectiveConcurrency({ ...input, isolation }), 1);
+    assert.equal(computeEffectiveConcurrency({ ...input, isolation: 'worktree' }), 8);
+  });
+});
+
+describe('#6089: a gate refuses --__proto__ like any other unknown flag', () => {
+  const { readGateArgs } = require('../gsd-core/bin/lib/gate-args.cjs');
+  test('readGateArgs', () => {
+    const read = readGateArgs('ui-plan-gate', ['3', '--__proto__', 'x']);
+    assert.match(read.failure.message, /unknown flag "--__proto__"/);
+  });
+});
+
+describe('#6089 amendment 4: the graphify command reads the term as data', () => {
+  test('a term with $(…) reaches gsd-tools as typed and runs nothing', { skip: process.platform === 'win32' }, () => {
+    const command = fs.readFileSync(path.join(__dirname, '..', 'commands', 'gsd', 'graphify.md'), 'utf8');
+    const block = command.split('### Step 2a -- Query')[1].split('```bash\n')[1].split('\n```')[0];
+    const script = block.split('\n').filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    const root = makeProject();
+    try {
+      const term = 'a "b" $(touch pwned) `touch pwned`';
+      const r = runHook('-c', [`gsd_run() { printf '%s\\n' "$@"; }\n${script.replace('<term>', () => term)}`], { interpreter: 'bash', cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+      assert.equal(r.exitCode, 0, r.summary);
+      assert.deepEqual(r.stdout.split('\n').slice(0, 3), ['graphify', 'query', term]);
+      assert.equal(fs.existsSync(path.join(root, 'pwned')), false);
+    } finally {
+      cleanup(root);
+    }
+  });
+});
