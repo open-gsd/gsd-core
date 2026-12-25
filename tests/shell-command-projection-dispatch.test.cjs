@@ -3341,3 +3341,18 @@ describe('shellSingleQuote (#4039)', () => {
     );
   });
 });
+
+describe('entryTakenByAnother: whether a rename back would replace another entry (#5120)', () => {
+  const { entryTakenByAnother } = require(path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'shell-command-projection.cjs'));
+
+  afterEach(() => mock.restoreAll());
+
+  test('two existing paths with the same device and inode are one entry, but not when the inode is 0', () => {
+    // A filesystem without inode numbers reports 0 for every file.
+    for (const [ino, taken] of [[7n, false], [0n, true]]) {
+      mock.method(fs, 'lstatSync', () => ({ dev: 1n, ino }));
+      assert.equal(entryTakenByAnother('/moved', '/old'), taken, `inode ${ino}`);
+      mock.restoreAll();
+    }
+  });
+});

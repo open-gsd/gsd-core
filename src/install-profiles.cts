@@ -160,8 +160,11 @@ function parseRequires(content: string): string[] {
  * real agent files. Returns all unique `gsd-*` stems found in the body.
  *
  * The caller is responsible for filtering by which agents actually exist —
- * this function returns all syntactically valid `gsd-*` matches.
+ * this function returns all syntactically valid `gsd-*` matches, except the
+ * package and CLI names: the `gsd_run` resolver snippet carries both, and a
+ * skill that only holds that snippet spawns no agent (#7417).
  */
+const NOT_AGENT_NAMES = new Set(['gsd-core', 'gsd-tools']);
 function parseCallsAgents(content: string): string[] {
   // Match word-boundary gsd-<stem> patterns; stems are lowercase letters and hyphens.
   // We use a regex that matches `gsd-` followed by one or more lowercase-alpha-or-hyphen chars.
@@ -169,7 +172,7 @@ function parseCallsAgents(content: string): string[] {
   const matches = content.match(/\bgsd-[a-z][a-z-]*/g);
   if (!matches) return [];
   // Deduplicate
-  return [...new Set(matches)];
+  return [...new Set(matches)].filter((name) => !NOT_AGENT_NAMES.has(name));
 }
 
 /**
