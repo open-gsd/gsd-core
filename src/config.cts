@@ -22,7 +22,8 @@ const {
   CONFIG_DEFAULTS, CONFIG_KEY_ALIASES, NESTED_TWINS, TEMPLATE_FLAT_KEYS, FLAT_WRITTEN_TWIN_KEYS, resolvePlannerStallDetectionEnabled,
   _getGlobalTwinValue, _getConfigNested, isUnreadGlobalDefault,
 } = configLoader;
-import { platformWriteSync, platformEnsureDir, retryRenameSync, openExclusiveTempSync } from './shell-command-projection.cjs';
+import { platformWriteSync, platformEnsureDir, toPosixPath, retryRenameSync, openExclusiveTempSync } from './shell-command-projection.cjs';
+import { ignoreInTree } from './git-info-exclude.cjs';
 import { resolveGsdHome } from './runtime-homes.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5681 installer-migrations.cts is an `export =` module, which only `import x = require` can name
 import installerMigrations = require('./installer-migrations.cjs');
@@ -846,6 +847,17 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     platformWriteSync(configPath, JSON.stringify(config, null, 2));
   } catch (err) {
     error('Failed to write config.json: ' + (err as Error).message);
+  }
+  // #5505: state.json is a derived cache that never belongs in a commit. A project that keeps
+  // planning in git ships the ignore rule from its first commit (new-project.md commits the file
+  // with config.json); with commit_docs false the whole directory is ignored already.
+  if (configLoader.resolveCommitDocsTiers(undefined, config['commit_docs'], () => configLoader.isGitIgnored(ctx, '.planning/')).resolved) {
+    ignoreInTree(planningBase, 'state.json');
+    // The workstream copies' rule sits at the project's planning root, not in the active workstream's directory; the
+    // sub-path comes from the layout owner, like the publish globs (STATE_JSON_SCOPES).
+    const projectBase = planningDir(ctx, null);
+    ignoreInTree(projectBase, 'state.json');
+    ignoreInTree(projectBase, 'state.json', `${toPosixPath(path.relative(projectBase, planningDir(ctx, '*')))}/`);
   }
   // The user defaults rewrite follows the config it was planned for: a
   // creation that fails before here leaves the defaults file as it was.

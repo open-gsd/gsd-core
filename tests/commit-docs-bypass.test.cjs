@@ -845,15 +845,16 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const fc = require('./helpers/fast-check-setup.cjs');
-const { cleanup, createTempGitProject, captureFdSync, isolateGitConfigEnv } = require('./helpers.cjs');
+const { cleanup, createTempGitProject, withTempGitProject, captureFdSync, isolateGitConfigEnv } = require('./helpers.cjs');
 const { seedPhase } = require('./fixtures/index.cjs');
-const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { gitOrThrow, interceptGit, failedGit, fakeGit, excludeFile, excludeSize, isIgnored } = require('./helpers/git-fixture.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
 const commands = require('../gsd-core/bin/lib/commands.cjs');
 const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
 const configCli = require('../gsd-core/bin/lib/config.cjs');
-const { loadConfigResolved, CONFIG_DEFAULTS } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { loadConfig, loadConfigResolved, isGitIgnored, CONFIG_DEFAULTS } = require('../gsd-core/bin/lib/config-loader.cjs');
+const { publishStateContract } = require('../gsd-core/bin/lib/state-contract.cjs');
 const io = require('../gsd-core/bin/lib/io.cjs');
 const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE } = require('../gsd-core/bin/lib/phase-id.cjs');
@@ -1296,6 +1297,70 @@ describe('#3587 per-phase commit_docs override', () => {
           },
         ),
       );
+    });
+
+    // The state-contract publisher's exclude gate is the commit policy's answer for every config shape (#5505):
+    // commit_docs, then an ignored .planning/; and `quiet` changes only stderr, never the value.
+    test('F2: stateContractExcludeGateEqualsCommitPolicy — the publisher appends to the exclude file exactly when resolveCommitDocsPolicy resolves true', (t) => {
+      t.after(isolateGitConfigEnv());
+      const valueArb = fc.oneof(fc.constant(undefined), fc.boolean(), fc.string({ maxLength: 4 }), fc.integer({ min: -1, max: 2 }));
+      fc.assert(
+        fc.property(valueArb, valueArb, fc.boolean(), fc.boolean(), (flat, nested, hasConfig, ignored) => withTempGitProject((cwd) => {
+          if (hasConfig) {
+            const cfg = {};
+            if (flat !== undefined) cfg.commit_docs = flat;
+            if (nested !== undefined) cfg.planning = { commit_docs: nested };
+            fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), JSON.stringify(cfg));
+          }
+          if (ignored) fs.appendFileSync(excludeFile(cwd), '.planning\n');
+          const config = loadConfig(stubProjectContext(cwd), { persist: false });
+          const expected = resolveCommitDocsPolicy(config, null, () => isGitIgnored(stubProjectContext(cwd), '.planning')).resolved;
+          assert.deepStrictEqual(loadConfig(stubProjectContext(cwd), { persist: false, quiet: true }).commit_docs, config.commit_docs);
+          const before = excludeSize(cwd);
+          assert.strictEqual(publishStateContract(stubProjectContext(cwd)).published, true);
+          assert.strictEqual(excludeSize(cwd) > before, Boolean(expected));
+          if (expected) assert.ok(isIgnored(cwd, '.planning/state.json'));
+        })),
+        { numRuns: 30, seed: 5505 },
+      );
+    });
+
+  });
+
+  // ── G: the `commit --files` skip of the derived state.json (#5505) ─────
+  describe('G: commit --files skip of the derived state.json', () => {
+    // The skip branch of `--files` asks `check-ignore` before `git add`. A tracked state.json must never reach it:
+    // `check-ignore` exits 1 for a tracked path. The add is failed through the git seam (ADR-3574: no chmod, which root bypasses).
+    // On Windows `git add state.json/` exits 0 without staging: the untracked, ignored path is skipped before the add runs.
+    test('G1: untrackedIgnoredStateJsonIsSkippedBeforeGitAdd — an ignored, untracked state.json is skipped even when git add exits 0 without staging', (t) => {
+      withTempGitProject((cwd) => {
+        const rel = '.planning/state.json';
+        fs.writeFileSync(path.join(cwd, rel), '{}\n');
+        fs.appendFileSync(excludeFile(cwd), '/.planning/state.json\n');
+        interceptGit(t, (args, _opts, fn) => (fn === 'spawnSync' && args[0] === 'add' ? fakeGit() : undefined));
+        const out = runCommit(cwd, 'docs: n', [rel]);
+        t.mock.restoreAll();
+        assert.deepStrictEqual(out.skipped_files, [rel]);
+      });
+    });
+
+    test('G2: trackedIgnoredStateJsonFailsClosed — a failing add of a tracked, ignored state.json fails closed and is never skipped', (t) => {
+      withTempGitProject((cwd) => {
+        const rel = '.planning/state.json';
+        fs.writeFileSync(path.join(cwd, rel), '{}\n');
+        git(['add', '-f', '--', rel], cwd);
+        git(['commit', '-q', '-m', 'track'], cwd);
+        fs.appendFileSync(excludeFile(cwd), '/.planning/state.json\n');
+        fs.appendFileSync(path.join(cwd, rel), '\n');
+        interceptGit(t, (args, _opts, fn) => (fn === 'spawnSync' && args[0] === 'add'
+          ? failedGit('fatal: index busy')
+          : undefined));
+        const out = runCommit(cwd, 'docs: n', [rel]);
+        t.mock.restoreAll();
+        assert.strictEqual(out.committed, false);
+        assert.strictEqual(out.reason, 'staging_failed');
+        assert.strictEqual(out.skipped_files, undefined);
+      });
     });
   });
 });

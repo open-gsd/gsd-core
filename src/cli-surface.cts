@@ -220,7 +220,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   commit: {
     positionals: 1,
     freePositionals: true,
-    booleanFlags: ['amend', 'no-verify'],
+    booleanFlags: ['amend', 'no-verify', 'staged-migration'],
     listFlags: ['files', 'files-removed'],
   },
   'check-commit': { positionals: 1 },

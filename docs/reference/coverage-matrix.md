@@ -136,7 +136,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `claude-orchestration.detect-backend` | [CLI-TOOLS.md#claude-orchestration-commands](../CLI-TOOLS.md#claude-orchestration-commands) | Reference | 3/3 | — |
 | `claude-orchestration.emit-workflow` | [CLI-TOOLS.md#claude-orchestration-commands](../CLI-TOOLS.md#claude-orchestration-commands) | Reference | 5/5 | — |
 | `claude-orchestration.resolve-wave-dispatch` | [CLI-TOOLS.md#claude-orchestration-commands](../CLI-TOOLS.md#claude-orchestration-commands) | Reference | 8/8 | — |
-| `commit` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 4/4 | — |
+| `commit` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 5/5 | — |
 | `commit-docs-guard.disable` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |
 | `commit-docs-guard.enable` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |
 | `commit-to-subrepo` | [CLI-TOOLS.md#commit-to-subrepo-message---files-path](../CLI-TOOLS.md#commit-to-subrepo-message---files-path) | Reference | 1/1 | — |
