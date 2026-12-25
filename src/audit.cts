@@ -300,6 +300,15 @@ function isAuditItemAcknowledged(
 }
 
 /**
+ * A frontmatter `status:` as text. A bare `status:` line parses to `{}`, not a
+ * string; reading one as a string threw, which reduced a whole scan category to
+ * one `scan_error`. A non-string or empty status gives `fallback`.
+ */
+function statusText(fm: Record<string, unknown>, fallback: string): string {
+  return typeof fm.status === 'string' && fm.status ? fm.status : fallback;
+}
+
+/**
  * Derive a THREAD file's effective status: frontmatter `status:` when
  * present, else the `## Status: OPEN|IN PROGRESS` body fallback — the same
  * two-step derivation `scanThreads` already performed inline. Extracted so
@@ -308,7 +317,7 @@ function isAuditItemAcknowledged(
  * instead of a second hand-derivation that could silently drift from it.
  */
 function deriveThreadStatus(fm: Record<string, unknown>, content: string): string {
-  let status = ((fm.status as string) || '').toLowerCase().trim();
+  let status = statusText(fm, '').toLowerCase().trim();
   if (!status) {
     const bodyStatusMatch = content.match(/##\s*Status:\s*(OPEN|IN PROGRESS|IN_PROGRESS)/i);
     if (bodyStatusMatch) {
@@ -323,11 +332,8 @@ function deriveThreadStatus(fm: Record<string, unknown>, content: string): strin
  * `cmdAuditAcknowledge`, so the marker records the value the scanner compares.
  */
 function deriveSeedStatus(fm: Record<string, unknown>): string {
-  // #4647: a bare `status:` line parses to `{}`, not a string. Reading it as one threw, and the throw
-  // degraded the WHOLE seeds category to a single scan_error, hiding every other open seed. A
-  // non-string status is a missing status, read as `dormant` like `cmdListSeeds` reads it.
-  const rawStatus = typeof fm.status === 'string' ? fm.status.trim() : '';
-  return (rawStatus || 'dormant').toLowerCase();
+  // #4647: a non-string status is a missing status, read as `dormant` like `cmdListSeeds` reads it.
+  return (statusText(fm, '').trim() || 'dormant').toLowerCase();
 }
 
 /**
@@ -499,7 +505,7 @@ function scanDebugSessions(debugPath: string): ScanOutcome<DebugSessionItem> {
     const content = normalizeLineEndings(rawContent);
 
     const fm = extractFrontmatter(content, safeFilePath);
-    const status = ((fm.status as string) || 'unknown').toLowerCase();
+    const status = statusText(fm, 'unknown').toLowerCase();
     if (status === 'resolved' || status === 'complete') continue;
 
     if (isAuditItemAcknowledged(fm, { snapshotKey: 'status', currentValue: status })) {
@@ -647,7 +653,7 @@ function scanQuickTasks(planDir: string): ScanOutcome<QuickTaskItem> {
       } else {
         const content = normalizeLineEndings(rawContent);
         fm = extractFrontmatter(content, safeSum);
-        status = ((fm.status as string) || 'unknown').toLowerCase();
+        status = statusText(fm, 'unknown').toLowerCase();
       }
     }
 
@@ -1103,7 +1109,7 @@ function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapIt
       const content = normalizeLineEndings(rawContent);
 
       const fm = extractFrontmatter(content, safeFilePath);
-      const status = ((fm.status as string) || 'unknown').toLowerCase();
+      const status = statusText(fm, 'unknown').toLowerCase();
       const result = ((fm.result as string) || '').toLowerCase();
 
       // Also accept `result: all_pass` as a fallback when status is absent
@@ -1806,11 +1812,12 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       // pending scenarios added under the same status — snapshot the
       // composite `deriveUatGapSnapshotValue` instead (see its doc comment).
       snapshotKey = 'gap_snapshot';
-      currentValue = deriveUatGapSnapshotValue(((fm.status as string) || 'unknown').toLowerCase(), normalizedContent);
+      currentValue = deriveUatGapSnapshotValue(statusText(fm, 'unknown').toLowerCase(), normalizedContent);
     } else if (category === 'verification_gaps') {
       snapshotKey = 'status';
-      // Trimmed as `reportStatusOf` trims it for the scan; a padded marker never matches.
-      currentValue = ((fm.status as string) || 'unknown').trim().toLowerCase();
+      // The scan's own reader: a status it refuses can never match a marker, so
+      // it throws here, before the write. A report with none is 'unknown'.
+      currentValue = reportStatusOf(fm, safeFilePath) ?? 'unknown';
     } else {
       // context_questions — WARNING 2: snapshot a content digest of the
       // question set, not just its count (see `deriveOpenQuestionsDigest`'s
@@ -1844,7 +1851,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     safeFilePath = requireSafePath(path.join(planDir, 'debug', `${slug as string}.md`), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
     if (!fs.existsSync(safeFilePath)) ioError(`file not found: debug/${slug as string}.md`);
     const content = fs.readFileSync(safeFilePath, 'utf-8');
-    currentValue = ((extractFrontmatter(content, safeFilePath).status as string) || 'unknown').toLowerCase();
+    currentValue = statusText(extractFrontmatter(content, safeFilePath), 'unknown').toLowerCase();
   } else if (category === 'threads') {
     if (!slug) ioError('--slug is required for --category threads');
     safeFilePath = requireSafePath(path.join(planDir, 'threads', `${slug as string}.md`), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
@@ -1913,7 +1920,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     if (resolvedSummaryPath) {
       safeFilePath = requireSafePath(resolvedSummaryPath, planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
       const content = fs.readFileSync(safeFilePath, 'utf-8');
-      currentValue = ((extractFrontmatter(content, safeFilePath).status as string) || 'unknown').toLowerCase();
+      currentValue = statusText(extractFrontmatter(content, safeFilePath), 'unknown').toLowerCase();
     } else {
       // No SUMMARY.md at all — the audit's own observed status is 'missing'.
       // There is nowhere to carry the marker, so create the canonical
