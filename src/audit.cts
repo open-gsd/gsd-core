@@ -1135,7 +1135,7 @@ function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapIt
 
       const fm = extractFrontmatter(content, safeFilePath);
       const status = deriveArtifactStatus(fm);
-      const result =fmText(fm, 'result', '').toLowerCase();
+      const result = fmText(fm, 'result', '').toLowerCase();
 
       // Also accept `result: all_pass` as a fallback when status is absent
       // — covers UATs that omit `status:`.
