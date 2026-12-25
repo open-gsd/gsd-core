@@ -2552,6 +2552,8 @@ describe('#7392: phase-plan-index completion', () => {
     const gate = runTools(['--json-errors', 'phase', 'complete', '1'], tmpDir, { preload });
     assert.notStrictEqual(gate.exitCode, 0, gate.stdout);
     assert.strictEqual(JSON.parse(gate.stderr).reason, 'phase_plan_coverage_incomplete', gate.stderr);
+    assert.ok(JSON.parse(gate.stderr).message.includes(
+      require('../gsd-core/bin/lib/plan-scan.cjs').unlistablePlansAdvice('.planning/phases/01-demo')), gate.stderr);
     assert.strictEqual(fs.readFileSync(path.join(planning, 'ROADMAP.md'), 'utf8'), roadmap);
   });
 
@@ -2589,16 +2591,33 @@ describe('#7392: phase-plan-index completion', () => {
     return { planning, run: (args) => runTools(args, tmpDir, { preload }) };
   }
 
-  for (const [label, args, file] of [
-    ['roadmap update-plan-progress', ['roadmap', 'update-plan-progress', '1'], 'ROADMAP.md'],
-    ['state advance-plan on the last plan', ['state', 'advance-plan'], 'STATE.md'],
+  // The one text every refusal for an unlistable plan directory carries.
+  const advice = () => require('../gsd-core/bin/lib/plan-scan.cjs').unlistablePlansAdvice('.planning/phases/01-demo');
+
+  test('the unlistable-plans advice names the folder and says how to repair it', () => {
+    const { unlistablePlansAdvice } = require('../gsd-core/bin/lib/plan-scan.cjs');
+    assert.ok(advice().includes('.planning/phases/01-demo'), advice());
+    assert.match(advice(), /Restore read access/);
+    assert.match(advice(), /broken link or not a directory, repair or remove it/);
+    assert.match(advice(), /removing it drops any plans it was meant to hold/);
+    assert.ok(unlistablePlansAdvice('a\u202eb').includes('a\\u202eb'));
+  });
+
+  // `update-plan-progress` exits UNAVAILABLE: its callers read exit 0 with another reason as recorded.
+  for (const [label, args, file, exitCode] of [
+    ['roadmap update-plan-progress', ['roadmap', 'update-plan-progress', '1'], 'ROADMAP.md', 69],
+    ['query roadmap.update-plan-progress', ['query', 'roadmap.update-plan-progress', '1'], 'ROADMAP.md', 69],
+    ['state advance-plan on the last plan', ['state', 'advance-plan'], 'STATE.md', 0],
   ]) {
     test(`${label} writes nothing when the plans cannot be listed`, () => {
       const { planning, run } = unlistableProject();
       const before = fs.readFileSync(path.join(planning, file), 'utf8');
       const result = run(args);
-      assert.strictEqual(result.exitCode, 0, result.stderr);
-      assert.strictEqual(JSON.parse(result.stdout).reason, 'plan_scan_incomplete', result.stdout);
+      assert.strictEqual(result.exitCode, exitCode, result.stderr);
+      const data = JSON.parse(result.stdout);
+      assert.strictEqual(data.reason, 'plan_scan_incomplete', result.stdout);
+      if (file === 'STATE.md') assert.strictEqual(data.phase_dir, '01-demo');
+      assert.ok(result.stderr.includes(advice()), result.stderr);
       assert.strictEqual(fs.readFileSync(path.join(planning, file), 'utf8'), before);
     });
   }
@@ -2609,6 +2628,7 @@ describe('#7392: phase-plan-index completion', () => {
     assert.strictEqual(result.exitCode, 0, result.stderr);
     const data = JSON.parse(result.stdout);
     assert.deepEqual([data.ready, data.blocked, data.reason], [[], ['REQ-01'], 'plan_scan_incomplete']);
+    assert.ok(result.stderr.includes(advice()), result.stderr);
   });
 
   test('an error payload has no completion', () => {
