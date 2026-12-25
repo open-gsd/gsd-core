@@ -8849,7 +8849,13 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
     return dispatch.js ? dispatch.js(source, ctx) : null;
   };
 
-  applyPlannedFiles(files, {
+  // Without a script converter only .md text changes, so a script is copied without being read.
+  const convertsScripts = Boolean(RUNTIME_CONTENT_DISPATCH[runtime]?.js);
+  const applied = convertsScripts
+    ? files
+    : files.map((file) => (file.source.endsWith('.md') ? file : { ...file, transform: 'none' }));
+
+  applyPlannedFiles(applied, {
     rootDir: confinementRoot,
     transforms: { 'spec-tree': rewriteSpecTreeFile },
     symlinkRefusal: copyWithPathReplacementSymlinkRefusalMessage,

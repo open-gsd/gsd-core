@@ -569,6 +569,21 @@ describe('#7472 applyPlannedFiles', () => {
     assert.deepEqual(fs.readdirSync(outside), []);
   });
 
+  test('refuses a linked file in a directory an earlier entry of the same copy already passed', { skip: process.platform === 'win32' && 'needs file symlinks' }, (t) => {
+    const { applyPlannedFiles } = load();
+    const { copyWithPathReplacementSymlinkRefusalMessage } = require('../gsd-core/bin/lib/runtime-artifact-install-plan.cjs');
+    const { root, outside, source } = sandbox(t);
+    fs.symlinkSync(path.join(outside, 'target'), path.join(root, 'linked'));
+    assert.throws(
+      () => applyPlannedFiles([entry(source, path.join(root, 'first')), entry(source, path.join(root, 'linked'))], {
+        rootDir: root,
+        symlinkRefusal: copyWithPathReplacementSymlinkRefusalMessage,
+      }),
+      (err) => err.message === copyWithPathReplacementSymlinkRefusalMessage(root, root),
+    );
+    assert.deepEqual(fs.readdirSync(outside), []);
+  });
+
   test('skips a source that vanished between plan and copy when the section says so (#3333)', (t) => {
     const { applyPlannedFiles } = load();
     const { root, source } = sandbox(t);

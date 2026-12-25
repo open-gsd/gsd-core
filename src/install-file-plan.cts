@@ -57,7 +57,10 @@ const { isPathConfined } = _require('./external-descriptor-trust.cjs') as {
   isPathConfined: (target: string, root: string) => boolean;
 };
 const { installFs } = _require('./install-fs-adapter.cjs') as {
-  installFs: () => ApplyFs & { readdirSync(p: string, opts: { withFileTypes: true }): DirEntry[] };
+  installFs: () => ApplyFs & {
+    readdirSync(p: string, opts: { withFileTypes: true }): DirEntry[];
+    lstatSync(p: string): { isSymbolicLink(): boolean };
+  };
 };
 
 const { hostBehaviorsFor, runtimeFlags } = _require('./runtime-name-policy.cjs') as typeof import('./runtime-name-policy.cjs');
@@ -1189,7 +1192,8 @@ function createInstallPlan(ctx: PlanContext): { files: PlannedFile[]; cleanupDir
   }
 }
 
-function refuseUntrustedSymlink(dest: string, opts: ApplyOptions): void {
+/** `clearDirs` holds the directories one copy has already walked, so each is walked once. */
+function refuseUntrustedSymlink(dest: string, opts: ApplyOptions, clearDirs: Set<string>): void {
   if (!opts.symlinkRefusal) return;
   // Required here, not at load: install-engine sits above the plan modules.
   const { hasExistingSymlinkBetween, isSymlinkedDestOptIn } = _require('./install-engine.cjs') as {
@@ -1197,26 +1201,42 @@ function refuseUntrustedSymlink(dest: string, opts: ApplyOptions): void {
     isSymlinkedDestOptIn: () => boolean;
   };
   // #2393: honor GSD_ALLOW_SYMLINKED_DEST for intentional user-owned symlink layouts.
-  if (hasExistingSymlinkBetween(path.resolve(opts.rootDir), dest, { allowOptInFollow: isSymlinkedDestOptIn() })) {
-    throw new Error(opts.symlinkRefusal(path.dirname(dest), opts.rootDir));
+  const root = path.resolve(opts.rootDir);
+  const dir = path.dirname(dest);
+  const refused = (target: string): boolean =>
+    hasExistingSymlinkBetween(root, target, { allowOptInFollow: isSymlinkedDestOptIn() });
+  if (!clearDirs.has(dir)) {
+    if (refused(dir)) throw new Error(opts.symlinkRefusal(dir, opts.rootDir));
+    clearDirs.add(dir);
   }
+  let linked = false;
+  try {
+    linked = installFs().lstatSync(dest).isSymbolicLink();
+  } catch { /* nothing there yet */ }
+  if (linked && refused(dest)) throw new Error(opts.symlinkRefusal(dir, opts.rootDir));
 }
 
 function applyPlannedFiles(files: PlannedFile[], opts: ApplyOptions): void {
   const io: ApplyFs = opts.fs ?? fs;
+  const clearDirs = new Set<string>();
+  const madeDirs = new Set<string>();
   for (const file of files) {
     if (file.mode !== 'copy' || file.source === undefined) {
       throw new Error(`applyPlannedFiles: "${file.dest}" is not a copy entry`);
     }
     // ADR-1239 Phase B write-confinement, per entry.
     const dest = assertDestWithinConfigHome(opts.rootDir, file.dest);
-    refuseUntrustedSymlink(dest, opts);
+    refuseUntrustedSymlink(dest, opts, clearDirs);
     if (opts.trees) continue; // copied below, with its tree
     // #3333: a filesystem is not transactional — a file named by a listing can
     // vanish before this read. Skip it, never crash the whole install.
     if (opts.skipVanishedSource && !io.existsSync(file.source)) continue;
 
-    io.mkdirSync(path.dirname(dest), { recursive: true });
+    const parent = path.dirname(dest);
+    if (!madeDirs.has(parent)) {
+      io.mkdirSync(parent, { recursive: true });
+      madeDirs.add(parent);
+    }
     let content: string | null = null;
     // A `staged` source already holds its installed content.
     if (file.transform !== undefined && file.transform !== 'none' && file.transform !== 'staged') {
