@@ -28,10 +28,10 @@ PROJECT_ROOT=$(gsd_run query planning.inspect --pick generated_from.cwd)
 PHASE_REL=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE_NUMBER}" --pick directory)
 PHASE_DIR="${PROJECT_ROOT}/${PHASE_REL}"
 [ -n "$PHASE_REL" ] && [ -d "$PHASE_DIR" ] || { echo "ERROR: phase ${PHASE_NUMBER} does not resolve to exactly one phase directory; check the phase number with: gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* } }${PHASE_NUMBER}" >&2; exit 1; }
-# Find all VERIFICATION.md files from prior phases in current milestone. Entries are NUL-separated so a newline in a
-# directory name cannot split it; each directory is searched best-effort, and `|| :` keeps the last one's status from
-# deciding this block's exit status, which only the lookups above may fail.
-PRIOR_VERIFICATIONS=$(find -H "${PLANNING_ROOT}/phases" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | while IFS= read -rd '' _d; do [ "$_d" -ef "$PHASE_DIR" ] || find -H "$_d" -name "*-VERIFICATION.md" 2>/dev/null; done || :)
+# Find all VERIFICATION.md files from prior phases in current milestone. The shell expands the pattern, so no name is
+# split, and `|| :` keeps the search's status from deciding this block's exit status, which only the lookups above may
+# fail.
+PRIOR_VERIFICATIONS=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS; for f in "${PLANNING_ROOT}"/phases/*-VERIFICATION.md "${PLANNING_ROOT}"/phases/*/*-VERIFICATION.md; do if [ -e "$f" ] && ! [ "${f%/*}" -ef "$PHASE_DIR" ]; then printf '%s\n' "$f"; fi; done || :)
 ```
 
 If this block exits non-zero, HALT: the regression set could not be determined, which is not "no prior phases". Do not proceed to verification.

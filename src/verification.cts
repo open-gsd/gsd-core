@@ -53,7 +53,9 @@ import { isContainedIn, PathAcceptance } from './security.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { tokenizeHeadings, collectSection } from './markdown-sectionizer.cjs';
 import { parseMarkdownTable } from './markdown-table.cjs';
-import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
+import { parseNamedArgs, parseNamedArgsOrExit, positionalWords } from './command-arg-projection.cjs';
+import type { ErrorReasonValue } from './command-arg-projection.cjs';
+import { specFor } from './cli-surface.cjs';
 
 const { output, error } = io;
 const { extractPhaseToken, normalizePhaseName, scopeToPhase } = phaseId;
@@ -1731,6 +1733,16 @@ function locatePhaseReport(phaseDir: string, fsImpl: FsLike, convention?: string
 }
 
 /**
+ * #7455: whether this phase's own report says `passed`, stale or not.
+ * `readVerificationStatus` answers `stale` for some `gaps_found` and
+ * `human_needed` reports too, so `stale` alone does not say the phase passed.
+ */
+function phaseReportSaysPassed(phaseDir: string, convention?: string | null): boolean {
+  const located = locatePhaseReport(phaseDir, defaultFsImpl, convention);
+  return located.kind === 'status' && located.status === VERIFICATION_STATUS.PASSED;
+}
+
+/**
  * #5118 (ADR-5057 Phase 4, "no write before the error"): the first report
  * among `phaseDirs` whose `status` is outside the closed set, or `null`.
  * Frontmatter-only (the same locator `readVerificationStatus` runs), so a
@@ -2683,23 +2695,23 @@ function planIndexSkipFacts(planIndex: unknown): { blockedSkip: boolean; notRead
  * already decides. A `--phase-marked` value other than `true` (including an empty one: `jq` prints nothing for an
  * unknown phase) is not marked. An unknown token is an error, never ignored.
  */
-function parseAllSummarizedFacts(tokens: readonly string[]): AllSummarizedFacts | { error: string } {
-  const facts: AllSummarizedFacts = { filterActive: false, blockedSkip: false, notReadySkip: false, phaseMarked: false };
-  let planIndexArg: string | undefined;
-  for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i];
-    if (token === '--filter-active') {
-      facts.filterActive = true;
-    } else if (token === '--phase-marked' || token === '--plan-index') {
-      const value = tokens[i + 1];
-      if (value === undefined || (value.startsWith('--') && token === '--phase-marked')) return { error: `${token} needs a value` };
-      if (token === '--phase-marked') facts.phaseMarked = value === 'true';
-      else planIndexArg = value;
-      i += 1;
-    } else {
-      return { error: `unknown option ${io.formatDiagnosticToken(token)}` };
-    }
-  }
+function parseAllSummarizedFacts(
+  tokens: readonly string[],
+): AllSummarizedFacts | { error: string; exitReason?: ErrorReasonValue } {
+  const parsed = parseNamedArgs([...tokens], specFor('verification.all-summarized'));
+  if (!parsed.ok) return { error: parsed.reason, exitReason: parsed.exitReason };
+  // The last occurrence of a repeated flag wins.
+  const last = (flag: string): string | undefined => {
+    const values = parsed.data[flag] as string[];
+    return values[values.length - 1];
+  };
+  const facts: AllSummarizedFacts = {
+    filterActive: parsed.data['filter-active'] === true,
+    blockedSkip: false,
+    notReadySkip: false,
+    phaseMarked: last('phase-marked') === 'true',
+  };
+  const planIndexArg = last('plan-index');
   if (planIndexArg === undefined) {
     return facts.filterActive ? facts : { error: '--plan-index is required unless --filter-active is given' };
   }
@@ -2719,14 +2731,16 @@ function parseAllSummarizedFacts(tokens: readonly string[]): AllSummarizedFacts 
  * result when the decision needed it, so a caller can `--pick decision` and, for `present-route`, read
  * `next_action` / `next_command` from the same call. The three plan-index exits never read the report.
  */
-function cmdVerificationAllSummarized(ctx: ProjectContext, phaseDirArg: string | undefined, tokens: string[], raw: boolean): void {
-  if (!phaseDirArg) {
+function cmdVerificationAllSummarized(ctx: ProjectContext, args: string[], raw: boolean): void {
+  const facts = parseAllSummarizedFacts(args);
+  // The phase directory is the first word after the verb, wherever the flags are.
+  const [phaseDirArg] = positionalWords(args, specFor('verification.all-summarized'), 2);
+  if (!phaseDirArg && !('error' in facts && facts.exitReason !== undefined)) {
     error('phase directory required for verification.all-summarized');
     return;
   }
-  const facts = parseAllSummarizedFacts(tokens);
   if ('error' in facts) {
-    error(`verification.all-summarized: ${facts.error}`);
+    error(`verification.all-summarized: ${facts.error}`, facts.exitReason);
     return;
   }
   if (facts.filterActive || facts.blockedSkip || facts.notReadySkip) {
@@ -2797,9 +2811,9 @@ function cmdVerificationResolveFile(ctx: ProjectContext, phaseDirArg: string | u
 }
 
 /**
- * #4623: parse the argv tokens after `verification.fingerprint <phaseDir>`
- * into a covered-file list. The router hands over a raw positional slice,
- * so every `--files`-style form other `gsd-tools` verbs accept (`commit
+ * #4623: parse the argv tokens after `verification.fingerprint` into a
+ * covered-file list: the words first, then the `--files` values. A list of
+ * covered files is a set (the digest canonicalizes it), so every `--files`-style form other `gsd-tools` verbs accept (`commit
  * --files a b`, `docs/CLI-TOOLS.md`) used to reach `computeCoveredDigest`
  * with the literal token `--files` — or an unsplit `"a,b"` — as a covered
  * path, and the whole command failed closed with "a covered file is
@@ -2819,39 +2833,25 @@ function cmdVerificationResolveFile(ctx: ProjectContext, phaseDirArg: string | u
  * a mis-typed flag must not fail as "file missing" again. (`--raw` never
  * reaches here; the CLI entry point splices it out before routing.)
  */
-function parseFingerprintFileArgs(tokens: readonly string[]): { files: string[] } | { error: string } {
-  const files: string[] = [];
-  const EMPTY_VALUE = '--files requires at least one path for verification.fingerprint (a path, or a comma-separated list)';
-  const splitList = (value: string): string[] =>
-    value
+function parseFingerprintFileArgs(
+  tokens: readonly string[],
+): { files: string[] } | { error: string; exitReason?: ErrorReasonValue } {
+  const spec = specFor('verification.fingerprint');
+  const parsed = parseNamedArgs([...tokens], spec);
+  if (!parsed.ok) return { error: parsed.reason, exitReason: parsed.exitReason };
+  const files = positionalWords([...tokens], spec, 0);
+  for (const value of parsed.data['files'] as string[]) {
+    const list = value
       .split(',')
       .map((s) => s.trim())
       .filter((s) => s.length > 0);
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    if (token === '--files') {
-      const value = tokens[i + 1];
-      if (value === undefined || value.startsWith('--')) {
-        return { error: '--files requires a value for verification.fingerprint (a path, or a comma-separated list)' };
-      }
-      const list = splitList(value);
-      // An empty or all-comma value is a usage error, never a silent no-op —
-      // the caller would otherwise meet the generic zero-files error and go
-      // looking for a missing path.
-      if (list.length === 0) return { error: EMPTY_VALUE };
-      files.push(...list);
-      i++;
-    } else if (token.startsWith('--files=')) {
-      const list = splitList(token.slice('--files='.length));
-      if (list.length === 0) return { error: EMPTY_VALUE };
-      files.push(...list);
-    } else if (token.startsWith('--')) {
-      return {
-        error: `unknown flag ${token} for verification.fingerprint (covered files are bare positionals or --files <a[,b]>, repeatable)`,
-      };
-    } else {
-      files.push(token);
+    // An empty or all-comma value is a usage error, never a silent no-op —
+    // the caller would otherwise meet the generic zero-files error and go
+    // looking for a missing path.
+    if (list.length === 0) {
+      return { error: '--files requires at least one path for verification.fingerprint (a path, or a comma-separated list)' };
     }
+    files.push(...list);
   }
   return { files };
 }
@@ -2875,9 +2875,9 @@ function parseFingerprintFileArgs(tokens: readonly string[]): { files: string[] 
  *                       phase dir omitted, the first covered file used to be
  *                       taken as the phase dir and the rest hashed — a
  *                       plausible digest over the wrong set, at exit 0.
- * @param fileArgs    - The argv tokens after the phase dir, parsed by
- *                       `parseFingerprintFileArgs`: covered-input paths
- *                       relative to the project root, bare or via `--files`.
+ * @param args        - The command's argv. After the verb: the phase dir, then
+ *                       covered-input paths relative to the project root, bare
+ *                       or via `--files` (`parseFingerprintFileArgs`).
  * @param raw         - Whether to emit raw (non-JSON) output: just the
  *                       `covered_digest` string, so `VAR=$(gsd_run query
  *                       verification.fingerprint "$PHASE_DIR" ... --raw)` is
@@ -2892,12 +2892,14 @@ function parseFingerprintFileArgs(tokens: readonly string[]): { files: string[] 
  *                       plans/summaries) alongside the raw digest still
  *                       matches — the checker adds the identical union.
  */
-function cmdVerificationFingerprint(
-  ctx: ProjectContext,
-  phaseDirArg: string | undefined,
-  fileArgs: readonly string[],
-  raw: boolean,
-): void {
+function cmdVerificationFingerprint(ctx: ProjectContext, args: string[], raw: boolean): void {
+  const parsed = parseFingerprintFileArgs(args.slice(2));
+  // A refused flag is reported before the directory is looked at.
+  if ('error' in parsed && parsed.exitReason !== undefined) {
+    error(parsed.error, parsed.exitReason);
+    return;
+  }
+  const [phaseDirArg] = positionalWords(args, specFor('verification.fingerprint'), 2);
   if (!phaseDirArg) {
     error('phase directory required for verification.fingerprint');
     return;
@@ -2915,12 +2917,12 @@ function cmdVerificationFingerprint(
     );
     return;
   }
-  const parsed = parseFingerprintFileArgs(fileArgs);
   if ('error' in parsed) {
     error(parsed.error);
     return;
   }
-  const files = parsed.files;
+  // The first word is the phase directory, so it is not a covered file.
+  const files = parsed.files.slice(1);
   if (files.length === 0) {
     error('at least one covered file required for verification.fingerprint');
     return;
@@ -3193,27 +3195,12 @@ function isAllowedAuditTargetBasenameCI(basename: string): boolean {
  * `*-VALIDATION.md` file — the only two artifact kinds this command may
  * mutate.
  */
-function cmdVerificationAppendAudit(
-  ctx: ProjectContext,
-  fileArg: string | undefined,
-  argTokens: readonly string[],
-  raw: boolean,
-): void {
+function cmdVerificationAppendAudit(ctx: ProjectContext, args: string[], raw: boolean): void {
+  const spec = specFor('verification.append-audit');
+  const { heading, rows: rowsArg, date: dateArg } = parseNamedArgsOrExit(args, spec, error);
+  const [fileArg] = positionalWords(args, spec, 2);
   if (!fileArg) {
     error('file required for verification.append-audit');
-    return;
-  }
-  const { heading, rows: rowsArg, date: dateArg } = parseNamedArgsOrExit(
-    argTokens as string[],
-    { valueFlags: ['heading', 'rows', 'date'], positionals: 0 },
-    error,
-  );
-  if (!heading) {
-    error('--heading required for verification.append-audit');
-    return;
-  }
-  if (!rowsArg) {
-    error('--rows required for verification.append-audit');
     return;
   }
   let rows: Record<string, unknown>;
@@ -3282,6 +3269,7 @@ const verificationModule = {
   findStaleVerificationSummary,
   readVerificationStatus,
   isPhaseComplete,
+  phaseReportSaysPassed,
   cmdVerificationStatus,
   ALL_SUMMARIZED_DECISION,
   decideAllSummarized,

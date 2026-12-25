@@ -224,10 +224,10 @@ node gsd-tools.cjs validate consistency
 node gsd-tools.cjs validate health [--repair]
 
 # 探测上下文窗口利用率（用于状态行/钩子调用方）（v1.40.0）
-node gsd-tools.cjs validate context
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n>
 
 # 以类型化 JSON 接口输出上下文利用率（#455）
-node gsd-tools.cjs validate context --json
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n> --json
 ```
 
 `validate context` 输出包含 `utilization`、`status`（在 60% / 70% 阈值处分别为 `ok` / `warn` / `critical`）以及 `suggestion` 字符串的结构化信封。相同数据支撑 `/gsd-health --context`。
@@ -434,7 +434,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 node gsd-tools.cjs graphify build
 
 # 在图谱中搜索某个词
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>"
 
 # 显示图谱新鲜度和统计数据
 node gsd-tools.cjs graphify status
@@ -442,8 +442,8 @@ node gsd-tools.cjs graphify status
 # 显示自上次构建以来的变更
 node gsd-tools.cjs graphify diff
 
-# 写入当前图谱的命名快照
-node gsd-tools.cjs graphify snapshot [name]
+# 写入当前图谱的快照
+node gsd-tools.cjs graphify build snapshot
 ```
 
 用户入口：`/gsd-graphify`（参见[命令参考](COMMANDS.md#gsd-graphify)）。

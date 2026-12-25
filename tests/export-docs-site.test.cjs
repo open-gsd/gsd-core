@@ -193,7 +193,8 @@ describe('the shipped docs', () => {
     const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
     const routes = new Set(candidates().filter((p) => !Object.hasOwn(config.exclude, p)).map(routeOf));
 
-    assert.equal(Object.keys(config.redirects).length, 19);
+    // It began with 19. A renamed page adds one; taking one out breaks an old address.
+    assert.ok(Object.keys(config.redirects).length >= 19);
     // The old code review guide told readers how to run a review: the command reference does.
     assert.equal(config.redirects['/core/guides/code-review'], 'COMMANDS.md');
     for (const [source, docPath] of Object.entries(config.redirects)) {
@@ -350,6 +351,41 @@ describe('MDX safety', () => {
     assert.deepEqual(page('# T\n\n`<MDX>`\n', { prove: false }), []);
 
     for (const markdown of ['MDX and .mdx files', '`<mdx>`', '`< MDX>`', '`<!MDX>`', '<!-- <MDX> -->']) {
+      assert.deepEqual(convert(markdown).violations, [], markdown);
+    }
+  });
+
+  test('a line separator written as a character reference is refused', () => {
+    // #7503: the source holds the reference, the written page the character.
+    const refused = [{ reason: 'line_separator', target: 'a character reference such as &#x2028;', file: 'docs/how-to/p.md' }];
+    for (const markdown of [
+      'a &#x2028; b', 'a &#8233; b', 'a &#13; b', '[a](https://x.test "b &#x2028; c")', '<b title="a &#x2028; b">c</b>',
+    ]) assert.deepEqual(convert(markdown).violations, refused, markdown);
+    const page = (markdown, options) => convertPage(markdown, { docPath: 'how-to/p.md', ...options }).violations;
+    assert.deepEqual(page('# T &#x2028; U\n'), refused);
+    assert.deepEqual(page('# T\n', { description: 'a \u2029 b' }), refused);
+    assert.deepEqual(page('# T\n\na &#13; b\n', { prove: false }), []);
+    // A character that stands in the source is reported once, with its line.
+    assert.deepEqual(convert('a \u2028 b').violations, [{ reason: 'line_separator', line: 3, file: 'docs/how-to/p.md' }]);
+    same('`&#x2028;`');
+    same('```\n&#13;\n```');
+  });
+
+  test('a line that the site would rewrite as a heading is refused', () => {
+    // #7503: the site rewrites such a line before it parses, in code as well.
+    const target = 'line the site would rewrite as a heading';
+    for (const [markdown, line] of [
+      ['````md\n## ``` {#x}\n````', 4],
+      ['```md\n ##  ~~~ a { #x } \n```', 4],
+      // After a hard break the writer keeps the blank, and does not see a heading to escape.
+      ['a  \n&nbsp;## y {#a}', 4],
+      ['a\\\n&#x3000;### y {b} { #a}', 4],
+    ]) {
+      const { violations } = convert(markdown);
+      assert.deepEqual(violations.map((v) => [v.reason, v.target, v.line]), [['unsafe_output', target, line]], markdown);
+    }
+    same('```md\n## y {#a}\n### `z` { #b }\n```');
+    for (const markdown of ['```md\n## ``` {x}\n```', '```md\n## ``` {#}\n```', 'a  \n&nbsp;## y {#}','## `a` {x}\n\n## b\n\ntext {#c}']) {
       assert.deepEqual(convert(markdown).violations, [], markdown);
     }
   });

@@ -772,6 +772,7 @@ Step complete when `EXTERNAL_EVIDENCE_BLOCK` is set (evidence block or empty str
 Pass archive, id seed (#6699):
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
+[ ! -L "$REVIEW_PATH" ] || { echo "Error: $REVIEW_PATH is a link. Remove the link and run again."; gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
 gsd_run query review.archive-pass --phase-dir "$PHASE_DIR" --raw >/dev/null || { echo "Error: pass not archived; reviewer not spawned." >&2; exit 1; }
 ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw) || ID_SEED=""
 echo "id_seed: ${ID_SEED}"
@@ -823,9 +824,14 @@ if [ -n "$FALLOW_JSON_PATH" ] && [ -f "$FALLOW_JSON_PATH" ]; then
   " 2>/dev/null && FALLOW_EMBED_PATH="$FALLOW_NORMALIZED_PATH" || FALLOW_EMBED_PATH="$FALLOW_JSON_PATH"
   FALLOW_JSON_SIZE=$(wc -c < "$FALLOW_EMBED_PATH" | tr -d '[:space:]')
   if [ "$FALLOW_JSON_SIZE" -le "$MAX_FINDINGS_SIZE" ]; then
-    # Escape any literal closing tag before embedding; the closing tag literal is escaped to prevent prompt-structure breakage if a fallow finding's file path or message contains the sequence.
-    SAFE_FALLOW_JSON=$(sed 's#</structural_findings>#<\/structural_findings>#g' "$FALLOW_EMBED_PATH")
-    STRUCTURAL_FINDINGS_BLOCK=$(printf '<structural_findings>\n%s\n</structural_findings>\n' "$SAFE_FALLOW_JSON")
+    # Escape closing tags, in any case, with blanks or non-ASCII around the slash. LC_ALL=C accepts non-UTF-8 bytes.
+    # The backslash comes from printf: Git Bash started by Node halves a doubled one.
+    BACKSLASH=$(printf '\134')
+    if SAFE_FALLOW_JSON=$(LC_ALL=C sed -E "s#<([^[:alnum:][:punct:]]*)/([^[:alnum:][:punct:]]*structural_findings)#<\1${BACKSLASH}${BACKSLASH}/\2#gI" "$FALLOW_EMBED_PATH"); then
+      STRUCTURAL_FINDINGS_BLOCK=$(printf '<structural_findings>\n%s\n</structural_findings>\n' "$SAFE_FALLOW_JSON")
+    else
+      echo "Warning: skipping structural findings embed (the report could not be escaped)."
+    fi
   else
     echo "Warning: skipping structural findings embed (${FALLOW_JSON_SIZE} bytes > ${MAX_FINDINGS_SIZE} bytes). Re-run with narrower scope/profile if needed."
   fi

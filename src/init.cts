@@ -164,7 +164,8 @@ const {
   worktreesOptedOut,
 } = planningWorkspace;
 
-const { extractFrontmatter, frontmatterBlock } = frontmatterMod;
+const { extractFrontmatter, frontmatterBlock, stripFrontmatter } = frontmatterMod;
+import { sessionFieldScope, stateExtractField } from './state-document.cjs';
 const { isPhaseComplete, resolveVerificationFile, resolveUatFile, VERIFICATION_STATUS, VerificationStatusError } = verificationMod;
 type VerificationStatus = verificationMod.VerificationStatus;
 type VerificationStatusResult = verificationMod.VerificationStatusResult;
@@ -1094,8 +1095,8 @@ function cmdInitExecutePhase(
     threat_id_duplicate_count: threatIdDuplicates.length,
 
     // #2830: the halt-aware view, forwarded from the shared computation in
-    // phase-locator. Additive — `incomplete_plans`/`incomplete_count` above keep
-    // their exact name, type and semantics. Without this passthrough the shared
+    // phase-locator. Additive — `incomplete_plans`/`incomplete_count` above list
+    // the plans with no completion record, halted or not. Without this passthrough the shared
     // truth is computed and then dropped at this consumer, which is the path the
     // issue reports as regressed.
     halted_plans: phaseInfo?.['halted_plans'] || [],
@@ -4039,8 +4040,8 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   let pausedAt: string | null = null;
   const state = platformReadSync(path.join(planningDir(ctx), 'STATE.md'));
   if (state !== null) {
-    const pauseMatch = state.match(/\*\*Paused At:\*\*\s*(.+)/);
-    if (pauseMatch) pausedAt = pauseMatch[1].trim();
+    // Read as the sync reads it, so a mention in other text is not a pause.
+    pausedAt = stateExtractField(sessionFieldScope(stripFrontmatter(state)), 'Paused At') || null;
   }
 
   // #2994: the CURRENT phase's number, used both to expose `phase_mvp_mode`

@@ -24,7 +24,7 @@ const error: typeof io.error = io.error;
 import { isGateUsageFailure, gateVerdict } from './gate-verdict.cjs';
 import type { GateResult, GateUsageFailure } from './gate-verdict.cjs';
 import { declareGateExit } from './gate-exit.cjs';
-import { partitionPredicateArgs, parsePredicateFlags } from './gate-args.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { evaluateDecisionCoveragePlan } from './gate-decision-coverage-plan.cjs';
 import { evaluateDecisionCoverageVerify } from './gate-decision-coverage-verify.cjs';
 import { evaluateDecisionFormat } from './gate-decision-format.cjs';
@@ -70,7 +70,12 @@ function emitGateResult(result: GateResult, raw: boolean): void {
 
 // ─── Thin wrappers: argv[0]='check', argv[1]=verb — a gate takes the argv AFTER the verb ──────────
 
-function cmdAutoMode(ctx: ProjectContext, raw: boolean): void {
+function cmdAutoMode(ctx: ProjectContext, args: string[], raw: boolean): void {
+  // No gate module reads this verb's argv, so it is judged here.
+  const read = readGateArgs('auto-mode', args.slice(2));
+  if ('failure' in read) {
+    failGate(read);
+  }
   emitGateResult(gateVerdict('pass', false, { ...readAutoModeState(ctx) }), raw);
 }
 
@@ -163,7 +168,7 @@ function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckComm
   const subcommand = typeof rawSubcommand === 'string' ? rawSubcommand.replace(/\./g, '-') : rawSubcommand;
   switch (subcommand) {
     case 'auto-mode':
-      cmdAutoMode(ctx, raw);
+      cmdAutoMode(ctx, args, raw);
       return;
     case 'decision-coverage-plan':
       cmdDecisionCoveragePlan(ctx, args, raw);
@@ -234,8 +239,8 @@ function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckComm
       // passing the predicate object as --predicate '<json>'. NOTE: unlike the
       // `check.query` subcommands above (which take positional phase args), this
       // subcommand is flag-driven. `decision-coverage-plan` above now ALSO accepts
-      // `--context <path>` (its positionals still work) — both share
-      // partitionPredicateArgs, the one flag parser.
+      // `--context <path>` (its positionals still work) — every gate reads its argv
+      // through readGateArgs.
       cmdCheckPredicate(ctx, args, raw);
       return;
     case 'prohibition-enforcement':
@@ -264,8 +269,6 @@ export = {
   cmdTddRedEvidence,
   cmdCheckPredicate,
   buildPredicateDeps,
-  parsePredicateFlags,
-  partitionPredicateArgs,
   // Fail-closed phase-scope reader for the api-coverage gate — exported for
   // in-process failure-injection tests (#2365 review).
   readPhaseScope,

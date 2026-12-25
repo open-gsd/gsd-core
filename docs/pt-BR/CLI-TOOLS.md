@@ -224,10 +224,10 @@ node gsd-tools.cjs validate consistency
 node gsd-tools.cjs validate health [--repair]
 
 # Verifica utilização da janela de contexto para linha de status / chamadores de hook (v1.40.0)
-node gsd-tools.cjs validate context
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n>
 
 # Utilização de contexto como superfície JSON tipada (#455)
-node gsd-tools.cjs validate context --json
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n> --json
 ```
 
 `validate context` emite um envelope estruturado com `utilization`, `status`
@@ -437,7 +437,7 @@ Constrói, consulta e inspeciona o grafo de conhecimento do projeto em `.plannin
 node gsd-tools.cjs graphify build
 
 # Pesquisa um termo no grafo
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>"
 
 # Exibe atualidade e estatísticas do grafo
 node gsd-tools.cjs graphify status
@@ -445,8 +445,8 @@ node gsd-tools.cjs graphify status
 # Exibe alterações desde a última construção
 node gsd-tools.cjs graphify diff
 
-# Grava um snapshot nomeado do grafo atual
-node gsd-tools.cjs graphify snapshot [name]
+# Grava um snapshot do grafo atual
+node gsd-tools.cjs graphify build snapshot
 ```
 
 Ponto de entrada para o usuário: `/gsd-graphify` (consulte a [Referência de Comandos](COMMANDS.md#gsd-graphify)).

@@ -75,7 +75,9 @@ defaulting to `open`:
 
 `open` means recorded but not yet triaged, and it is the only value the gate assigns on its own.
 
-**Reconciliation and identity (the arguments are in [About the code-review pipeline's design choices](../explanation/review-pipeline-design.md#how-the-disposition-ledger-reconciles-and-what-it-cannot-prove)).** The in-phase gate runs before `<NN>-REVIEW-FIX.md` exists, so every row it writes is `open`; `/gsd-code-review <N> --fix` records `fixed` and `skipped`. `--auto` iterations are reconciled from the `<NN>-REVIEW-FIX.iterN.md` backups, newest first, which are removed after the ledger has read them. With `commit_docs` on, the backups of a degraded run are committed and kept, and a later converged run commits their removal, unless a per-phase override or a gitignored `.planning` skips the commit. A decision is carried forward only while the ID still names the same finding (the ledger records each title); a reused ID is recorded `open` and the earlier decision loses its row, reported on the console (#5802).
+**Reconciliation and identity (the arguments are in [About the code-review pipeline's design choices](../explanation/review-pipeline-design.md#how-the-disposition-ledger-reconciles-and-what-it-cannot-prove)).** The in-phase gate runs before `<NN>-REVIEW-FIX.md` exists, so every row it writes is `open`; `/gsd-code-review <N> --fix` records `fixed` and `skipped`. `--auto` iterations are reconciled from the `<NN>-REVIEW-FIX.iterN.md` backups, newest first, which are removed after the ledger has read them on a converged run. A backup decides only findings the current review no longer lists; a listed finding is decided by the current `<NN>-REVIEW-FIX.md`; without a decision there it keeps the one the ledger already holds for it, else it is `open` (#7304). With `commit_docs` on, the backups of a degraded run are committed and kept, and a later converged run commits their removal, unless a per-phase override or a gitignored `.planning` skips the commit. A decision is carried forward only while the ID still names the same finding (the ledger records each title); a reused ID is recorded `open` and the earlier decision loses its row, reported on the console (#5802).
+
+**Each fix pass writes its own report (#7304).** An existing `<NN>-REVIEW-FIX.md` is moved aside before the fixer runs. A pass that writes no new one stops the run with a warning. On the first pass, an earlier run's report is put back and named as such, and this run records and claims nothing from it.
 
 **Ids with a review-scoped prefix are refused loudly, never skipped (#5802).** The id grammar is
 `<CR|BL|WR|IN>-NN`. A review heading such as `### W6-CR-01: …` is not read as a finding; it is counted
@@ -139,6 +141,28 @@ that it was never answered, which is the trace this ledger exists to keep. The c
 renumbered finding shows under both IDs until the old row is decided; the marker makes that legible.
 A run that changes nothing rewrites nothing, so a re-executed phase does not produce a docs commit
 with no content.
+
+**What is generated and what is kept (#7394).** The gate generates the frontmatter, the title, the table and the three legend lines
+under it, and rewrites them; an edit inside the frontmatter or the legend is replaced. Text in the Source cell of an `open`
+row is replaced by `-` while the current review reports the finding, because `open` records no decision. A bare quoted frontmatter that is the only
+block cannot be told from the real one, and is replaced too. The title is the one with that header below
+it; the frontmatter is the last block above the title that starts with `phase:` and has a `recorded:` or `titles:` line; the
+table is the one under the four-column header `Finding | Severity | Disposition | Source`; and the legend is the first
+"Dispositions: `open` (" line below that header. A line outside a closed code fence wins over a fenced one for each of them. The
+console says which line was used when the file holds more than one frontmatter block, when the one used is fenced, or when a
+second unfenced legend stands below the header; it also says when no block was used because
+none stands above the title. Every other line is yours and is written back byte for byte:
+above the frontmatter, above the title, between the title and the table, between the table and the legend, and after the legend.
+
+Between the title and the legend, a line in the ledger's row shape (finding id, severity, one of the four dispositions, source) is a
+ledger row whatever header stands above it; a table with a header of its own and no such line stays as it is. A code fence keeps its
+lines out of the ledger only when it opens and closes between the title and the table, or between the table and the legend. A row
+below the legend is a note and is not counted. Any row in the ledger's shape that was not read is named on the console when the old
+ledger had no row for its id or gave it another disposition; compare it with the table, because it may be the current one. Ids
+whose table row says something else come first, at most three are named, then "...". Two whole
+ledgers in one file cannot be told apart: the first wins, and the console names each row of the other that differs. A ledger with no
+legend keeps all its text and gets a legend after it. A ledger with mostly CRLF lines is written with CRLF. A ledger that is not
+UTF-8 is left as it is, and the console line says so.
 
 The ledger is read, rebuilt and written whole with no lock, so two overlapping writers could lose an update; no lost update has been reproduced. It is not the Review Dispositions Ledger of reviews-mode planning ([ADR-3806](../adr/3806-review-dispositions-ledger.md)).
 
