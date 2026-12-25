@@ -185,13 +185,16 @@ const SCOPES = [
   { name: 'GSD_WORKSTREAM=foo', args: [], env: { GSD_WORKSTREAM: 'foo' }, activePhase: '06' },
 ];
 
+// audit-uat lists a VERIFICATION report only when it names a gap or a human check.
+const GAPS_FOUND = '---\nstatus: gaps_found\ngaps:\n  - truth: "it boots"\n    status: failed\n---\n';
+
 function phaseArtifacts(phase, tag) {
   return {
     [`${phase}-UAT.md`]: [
       '---', 'status: testing', '---', '', '## Tests', '',
       `### 1. Boot ${tag}`, 'expected: boots', 'result: pending', '',
     ].join('\n'),
-    [`${phase}-VERIFICATION.md`]: `---\nstatus: gaps_found\n---\n# Verification ${tag}\n`,
+    [`${phase}-VERIFICATION.md`]: `${GAPS_FOUND}# Verification ${tag}\n`,
     [`${phase}-CONTEXT.md`]: `## Open Questions\n\n- Which way for ${tag}?\n`,
     'deferred-items.md': `## Deferred Items\n\n- deferred note ${tag}\n`,
   };
@@ -1083,7 +1086,7 @@ describe('#7419: acknowledge writes a seed only when the id names one file', () 
 
   for (const [label, twin] of [
     ['closed', ['status: implemented']],
-    ['already acknowledged', ['status: dormant', 'audit_acknowledged:', '  milestone: v8.0', '  status: dormant']],
+    ['already acknowledged', ['status: dormant', 'audit_acknowledged:', '  milestone: v8.0', '  at: 2026-01-01', '  status: dormant']],
   ]) {
     test(`#7419: a twin that is ${label} does not block the open seed`, (t) => {
       const project = newProject(t, 'gsd-7419-seedtwin-');
@@ -1554,43 +1557,66 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
     assert.equal(fs.readFileSync(at(project, 'elsewhere/o.md'), 'utf-8'), 'precious\n');
   });
 
-  // Preloaded into the command: the link becomes a real file right after it is first resolved.
-  const SWAP = `const fs = require('node:fs');
-const { GSD_TEST_LINK: link, GSD_TEST_TAIL: tail } = process.env;
-fs.writeFileSync(process.env.GSD_TEST_LOADED, '');
-const real = fs.realpathSync;
-let done = false;
-const swapAfter = (resolve) => function (file, ...rest) {
-  const result = resolve.call(this, file, ...rest);
-  if (!done && String(file).endsWith(tail)) {
-    done = true;
-    fs.rmSync(link);
-    fs.writeFileSync(link, '---\\nstatus: open\\n---\\n');
-  }
-  return result;
-};
-fs.realpathSync = Object.assign(swapAfter(real), { native: swapAfter(real.native) });
-`;
-  for (const [category, rel, flags] of [
-    ['threads', '.planning/threads/t.md', ['--slug', 't']],
-    ['uat_gaps', '.planning/phases/01-a/01-UAT.md', ['--phase', '01', '--file', '01-UAT.md']],
-  ]) {
-    test(`#7419: acknowledge --category ${category} never writes to the old target of a link replaced meanwhile`, (t) => {
-      const project = newProject(t, 'gsd-7419-swap-');
-      put(project, '.planning/STATE.md', STATE);
-      if (!link(t, project, '.planning/STATE.md', rel)) return;
-      put(project, 'swap.cjs', SWAP);
+  // The command runs in this process, so a replaced `fs` method is one it calls.
+  test('#7419: acknowledge --category uat_gaps never writes to the old target of a link replaced meanwhile', (t) => {
+    const project = newProject(t, 'gsd-7419-swap-');
+    const rel = '.planning/phases/01-a/01-UAT.md';
+    put(project, '.planning/STATE.md', STATE);
+    if (!link(t, project, '.planning/STATE.md', rel)) return;
+    const tail = rel.split('/').slice(-2).join(path.sep);
+    const realpath = fs.realpathSync;
+    let done = false;
+    // The link becomes a real file right after it is first resolved.
+    const swapAfter = (resolve) => function (file, ...rest) {
+      const result = resolve.call(this, file, ...rest);
+      if (!done && String(file).endsWith(tail)) {
+        done = true;
+        fs.unlinkSync(at(project, rel));
+        fs.writeFileSync(at(project, rel), '---\nstatus: open\n---\n');
+      }
+      return result;
+    };
 
-      run(project, ['audit-open', 'acknowledge', '--category', category, '--milestone', 'v9.0', ...flags], {
-        NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require ${JSON.stringify(at(project, 'swap.cjs'))}`,
-        GSD_TEST_LINK: at(project, rel),
-        GSD_TEST_TAIL: rel.split('/').slice(-2).join(path.sep),
-        GSD_TEST_LOADED: at(project, 'loaded'),
-      });
-      assert.ok(fs.existsSync(at(project, 'loaded')), 'the preload did not run');
-      assert.equal(fs.readFileSync(at(project, '.planning/STATE.md'), 'utf-8'), STATE);
-    });
-  }
+    try {
+      fs.realpathSync = Object.assign(swapAfter(realpath), { native: swapAfter(realpath.native) });
+      ack(project, 'uat_gaps', '--phase', '01', '--file', '01-UAT.md');
+    } finally {
+      fs.realpathSync = realpath;
+    }
+    assert.ok(!fs.lstatSync(at(project, rel)).isSymbolicLink(), 'the link was not swapped');
+    assert.equal(fs.readFileSync(at(project, '.planning/STATE.md'), 'utf-8'), STATE);
+  });
+
+  // A linked thread is refused from the folder listing, so this swap goes the other way.
+  test('#7419: a thread that becomes a link after it was listed is refused', (t) => {
+    const project = newProject(t, 'gsd-7419-threadswap-');
+    const thread = '.planning/threads/t.md';
+    put(project, '.planning/STATE.md', STATE);
+    // Made up front, so a system without links skips here; the listing moves it over the thread.
+    if (!link(t, project, '.planning/STATE.md', '.planning/spare-link')) return;
+    put(project, thread, '---\nstatus: open\n---\n');
+    const readdir = fs.readdirSync;
+    let done = false;
+    let r;
+
+    try {
+      fs.readdirSync = function (dir, ...rest) {
+        const result = readdir.call(this, dir, ...rest);
+        if (!done && path.basename(String(dir)) === 'threads') {
+          done = true;
+          fs.renameSync(at(project, '.planning/spare-link'), at(project, thread));
+        }
+        return result;
+      };
+      r = ack(project, 'threads', '--slug', 't');
+    } finally {
+      fs.readdirSync = readdir;
+    }
+    assert.ok(fs.lstatSync(at(project, thread)).isSymbolicLink(), 'the thread was not swapped');
+    assert.ok(!r.success, r.output);
+    assert.match(r.error, LINKED);
+    assert.equal(fs.readFileSync(at(project, '.planning/STATE.md'), 'utf-8'), STATE);
+  });
 
   test('#7419: a seed that becomes a link after it was listed is refused', (t) => {
     const project = newProject(t, 'gsd-7419-seedswap-');
@@ -1599,22 +1625,21 @@ fs.realpathSync = Object.assign(swapAfter(real), { native: swapAfter(real.native
     // Made up front, so a system without links skips here; the command moves it over the seed.
     if (!link(t, project, '.planning/STATE.md', '.planning/spare-link')) return;
     put(project, seed, '---\nid: SEED-001\nstatus: dormant\n---\n# seed\n');
-    put(project, 'swap.cjs', `const fs = require('node:fs');
-const { GSD_TEST_SEED: seed, GSD_TEST_SPARE: spare } = process.env;
-const read = fs.readFileSync;
-fs.readFileSync = function (file, ...rest) {
-  const result = read.call(this, file, ...rest);
-  if (String(file).endsWith('SEED-001-a.md') && fs.existsSync(spare)) fs.renameSync(spare, seed);
-  return result;
-};
-`);
+    const spare = at(project, '.planning/spare-link');
+    const read = fs.readFileSync;
+    let r;
 
-    const r = run(project, ['audit-open', 'acknowledge', '--category', 'seeds', '--milestone', 'v9.0', '--seed-id', 'SEED-001'], {
-      NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require ${JSON.stringify(at(project, 'swap.cjs'))}`,
-      GSD_TEST_SEED: at(project, seed),
-      GSD_TEST_SPARE: at(project, '.planning/spare-link'),
-    });
-    assert.ok(fs.lstatSync(at(project, seed)).isSymbolicLink(), 'the preload did not swap the seed');
+    try {
+      fs.readFileSync = function (file, ...rest) {
+        const result = read.call(this, file, ...rest);
+        if (String(file).endsWith('SEED-001-a.md') && fs.existsSync(spare)) fs.renameSync(spare, at(project, seed));
+        return result;
+      };
+      r = ack(project, 'seeds', '--seed-id', 'SEED-001');
+    } finally {
+      fs.readFileSync = read;
+    }
+    assert.ok(fs.lstatSync(at(project, seed)).isSymbolicLink(), 'the seed was not swapped');
     assert.ok(!r.success, r.output);
     assert.match(r.error, LINKED);
     assert.equal(fs.readFileSync(at(project, '.planning/STATE.md'), 'utf-8'), STATE);
@@ -1646,7 +1671,7 @@ fs.readFileSync = function (file, ...rest) {
     const control = open ? ':' : ' control:';
     test(`#7419${control} ${label} is ${open ? 'listed' : 'left out and named'}, and not written`, (t) => {
       const project = newProject(t, 'gsd-7419-reportlink-');
-      put(project, target, '---\nstatus: gaps_found\n---\n## Deferred Items\n\n- precious state\n');
+      put(project, target, `${GAPS_FOUND}## Deferred Items\n\n- precious state\n`);
       if (!link(t, project, target, `${phasesRel}/deferred-items.md`)) return;
       if (!link(t, project, target, `${phasesRel}/01-VERIFICATION.md`)) return;
       const before = snapshot(project.tmpDir);
@@ -1684,9 +1709,12 @@ fs.readFileSync = function (file, ...rest) {
         return;
       }
       const project = newProject(t, 'gsd-7419-printed-');
-      put(project, rel, '---\nstatus: testing\n---\n\n### 1. A\nexpected: x\nresult: pending\n');
+      // `open` is a status every one of these categories lists; a thread marked `testing` is not open.
+      put(project, rel, '---\nstatus: open\n---\n\n### 1. A\nexpected: x\nresult: pending\n');
       const [item] = openAudit(project).items[category];
-      const value = { '--slug': item.slug, '--filename': item.filename, '--dir': `${item.date}-${item.slug}`, '--file': item.file }[flag];
+      // A quick task folder dated YYMMDD prints no `date`; its `slug` is then the whole folder name.
+      const dir = item.date ? `${item.date}-${item.slug}` : item.slug;
+      const value = { '--slug': item.slug, '--filename': item.filename, '--dir': dir, '--file': item.file }[flag];
       assert.ok(!value.includes('\u001b'), JSON.stringify(value));
 
       const r = ack(project, category, ...(flag === '--file' ? ['--phase', item.phase] : []), flag, value);
