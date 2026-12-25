@@ -27,7 +27,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const phaseLocator = require('../gsd-core/bin/lib/phase-locator.cjs');
 const planDependencyGraph = require('../gsd-core/bin/lib/plan-dependency-graph.cjs');
 const {
-  runGsdTools, createTempProject, createTempDir, cleanup, isolateWorkstreamEnv, restoreWorkstreamEnv,
+  runGsdTools, runGsdToolsCaptured, createTempProject, createTempDir, cleanup,isolateWorkstreamEnv, restoreWorkstreamEnv,
   captureFdSync,
 } = require('./helpers.cjs');
 const driftGuard = require('../scripts/lint-phase-enumeration-drift.cjs');
@@ -2215,4 +2215,134 @@ describe('#7392: a blocked plan stays incomplete', () => {
     assert.deepEqual(init().incomplete_plans, files('01-01', '01-02', '01-03'));
     assert.strictEqual(beginPhasePosition(), 'Plan: 1 of 3');
   });
+
+  // The completion gates: `phase complete`, `verify phase-completeness` and
+  // `roadmap update-plan-progress`, on a phase whose verification passed.
+  const planningFile = (name) => path.join(tmpDir, '.planning', name);
+  const phaseFile = (name) => path.join(tmpDir, '.planning', 'phases', '01-demo', name);
+  const read = (name) => fs.readFileSync(planningFile(name), 'utf8');
+
+  function gateFixture(statuses) {
+    fixture(statuses);
+    fs.writeFileSync(planningFile('ROADMAP.md'), [
+      '# Roadmap', '',
+      '- [ ] **Phase 1: Demo**', '',
+      '## Phase Details', '',
+      '### Phase 1: Demo',
+      '**Goal**: demo',
+      '**Plans:** 3 plans', '',
+      'Plans:',
+      '- [ ] 01-01-PLAN.md',
+      '- [ ] 01-02-PLAN.md',
+      '- [ ] 01-03-PLAN.md', '',
+      '## Progress', '',
+      '| Phase | Plans Complete | Status | Completed |',
+      '|-------|----------------|--------|-----------|',
+      '| 1. Demo | 0/3 | Not started | - |', '',
+    ].join('\n'));
+    passVerification();
+  }
+
+  // Rewritten after any later edit of a plan or SUMMARY, so the report never reads as stale.
+  const passVerification = () => fs.writeFileSync(phaseFile('01-VERIFICATION.md'), '---\nstatus: passed\n---\n');
+  const phaseComplete = () => runGsdTools(['--json-errors', 'phase', 'complete', '1'], tmpDir);
+  function verifyCompleteness() {
+    const result = runGsdTools(['verify', 'phase-completeness', '1'], tmpDir);
+    assert.ok(result.exitCode === 0 || result.exitCode === 1, `no verdict: ${result.error}`);
+    return JSON.parse(result.output);
+  }
+  const updateProgress = () => JSON.parse(query(['roadmap', 'update-plan-progress', '1']));
+  const inspectIncomplete = () => query(['planning', 'inspect', '--pick', 'incomplete_plans.files'])
+    .trim().split(',').filter(Boolean).map((f) => path.basename(f));
+
+  test('phase complete refuses a blocked plan, names it and the way out, and writes nothing', () => {
+    gateFixture(['complete', 'blocked', 'complete']);
+    const before = [read('ROADMAP.md'), read('STATE.md')];
+    const result = phaseComplete();
+    assert.strictEqual(result.success, false, 'a blocked plan has no completion record');
+    const error = JSON.parse(result.error);
+    assert.strictEqual(error.reason, 'phase_plan_coverage_incomplete');
+    assert.match(error.message, /1 plan\(s\) have no completion record/);
+    assert.match(error.message, /01-02-PLAN\.md \(status: blocked\)/);
+    assert.match(error.message, /status: superseded/);
+    assert.deepEqual([read('ROADMAP.md'), read('STATE.md')], before);
+  });
+
+  test('phase complete passes once the blocked plan has run', () => {
+    gateFixture(['complete', 'blocked', 'complete']);
+    assert.strictEqual(phaseComplete().success, false);
+    writeSummary(path.dirname(phaseFile('x')), '01-02-SUMMARY.md', 'complete');
+    passVerification();
+    const result = phaseComplete();
+    assert.ok(result.success, result.error);
+  });
+
+  test('phase complete passes once the blocked plan is retired with status: superseded', () => {
+    gateFixture(['complete', 'blocked', 'complete']);
+    writePlan(path.dirname(phaseFile('x')), '01-02-PLAN.md', ['status: superseded']);
+    passVerification();
+    const result = phaseComplete();
+    assert.ok(result.success, result.error);
+  });
+
+  test('state advance-plan declines for a blocked plan without saying it has no SUMMARY', () => {
+    fixture(['complete', 'blocked', 'complete']);
+    const statePath = path.join(tmpDir, '.planning', 'STATE.md');
+    fs.writeFileSync(statePath, fs.readFileSync(statePath, 'utf8').replace('Plan: 1 of 3', 'Plan: 3 of 3'));
+    const result = runGsdToolsCaptured(['state', 'advance-plan'], tmpDir);
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.match(result.stdout, /plans_outstanding/);
+    assert.match(result.stderr, /no completion record \(no SUMMARY\.md, or one with status: blocked\) \(01-02-PLAN\.md\)/);
+  });
+
+  test('verify phase-completeness reports a blocked plan as incomplete, as blocked and not as missing', () => {
+    gateFixture(['complete', 'blocked', 'complete']);
+    const data = verifyCompleteness();
+    assert.strictEqual(data.complete, false);
+    assert.deepEqual(data.incomplete_plans, files('01-02'));
+    assert.strictEqual(data.summary_count, 3, 'summary_count counts SUMMARY files, blocked ones included');
+    assert.strictEqual(data.errors.length, 1);
+    assert.match(data.errors[0], /status: blocked.*01-02-PLAN\.md.*status: superseded/);
+  });
+
+  test('roadmap update-plan-progress does not tick a blocked plan or its phase', () => {
+    gateFixture(['complete', 'blocked', 'complete']);
+    const data = updateProgress();
+    assert.strictEqual(data.complete, false);
+    assert.strictEqual(data.summary_count, 2);
+    const roadmap = read('ROADMAP.md');
+    assert.match(roadmap, /- \[ \] \*\*Phase 1: Demo\*\*/);
+    assert.match(roadmap, /\| 1\. Demo \| 2\/3 \| In Progress/);
+    assert.match(roadmap, /- \[x\] 01-01-PLAN\.md/);
+    assert.match(roadmap, /- \[ \] 01-02-PLAN\.md/);
+    assert.match(roadmap, /- \[x\] 01-03-PLAN\.md/);
+  });
+
+  test('a halted plan passes all three gates', () => {
+    gateFixture(['complete', 'halted', 'complete']);
+    assert.strictEqual(verifyCompleteness().complete, true);
+    assert.strictEqual(updateProgress().complete, true);
+    assert.match(read('ROADMAP.md'), /- \[x\] 01-02-PLAN\.md/);
+    const result = phaseComplete();
+    assert.ok(result.success, result.error);
+  });
+
+  for (const [label, status] of [
+    ['no SUMMARY', null],
+    ['status: complete', 'complete'],
+    ['status: blocked', 'blocked'],
+    ['status: halted', 'halted'],
+    ['status: Blocked with a comment', 'Blocked  # note'],
+  ]) {
+    test(`parity: every completion reader agrees on a plan with ${label}`, () => {
+      gateFixture(['complete', status, 'complete']);
+      const expected = files(...planIndex().incomplete);
+      assert.deepEqual(init().incomplete_plans, expected, 'init execute-phase');
+      assert.deepEqual(inspectIncomplete(), expected, 'planning inspect');
+      assert.deepEqual(verifyCompleteness().incomplete_plans, expected, 'verify phase-completeness');
+      assert.strictEqual(beginPhasePosition(), expected.length ? 'Plan: 2 of 3' : 'Plan: 1 of 3', 'state begin-phase');
+      assert.strictEqual(updateProgress().complete, expected.length === 0, 'roadmap update-plan-progress');
+      assert.strictEqual(phaseComplete().success, expected.length === 0, 'phase complete');
+    });
+  }
 });
