@@ -18,7 +18,7 @@ import io = require('./io.cjs');
 const { ERROR_REASON, formatDiagnosticToken } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6088: phase-id.cjs is an export= CommonJS module
 import phaseId = require('./phase-id.cjs');
-const { phaseIdentityKey } = phaseId;
+const { isCustomPhaseId, normalizePhaseName } = phaseId;
 
 // Structurally identical to io.cts's own (unexported) ErrorReasonValue type —
 // both are computed from the SAME ERROR_REASON object, so the two never
@@ -698,10 +698,9 @@ function splitPassthrough(args: string[], spec: NamedArgSpec): { head: string[];
   return at === -1 ? { head: args, tail: [] } : { head: args.slice(0, at), tail: args.slice(at + 1) };
 }
 
-// Single predicate reused for both extraction (a value beginning with a
-// single `-` is a value, not a flag) and validation (negative space N5).
-// Exported for gsd-tools.cjs, whose routers ask whether an argv slot holds a
-// word or a flag.
+// Single predicate for both extraction (a value beginning with a single `-` is
+// a value, not a flag) and validation (negative space N5). Exported so code that
+// asks whether an argv slot holds a word or a flag answers as the seam does.
 export function isFlagToken(tok: string): boolean {
   return tok.startsWith('--');
 }
@@ -748,14 +747,24 @@ export type PhaseArgResult =
   | { ok: false; kind: 'InvalidArgs'; arg: string; reason: string; exitReason: ErrorReasonValue };
 
 /**
- * Whether two ids name one phase: the same text, or two spellings of one id that
- * phase-id's grammars match in full (`3` and `03`, `CK-01` and `CK-1`). Anything
- * else is two ids: a refusal costs a retry, a wrong match writes the wrong phase.
+ * A numeric id with nothing else to it: `N`, an optional letter, optional `.N`
+ * parts. No project code and no `-`, which custom naming can use to tell two
+ * phases apart by their zeros.
+ */
+function isPlainNumericPhaseId(id: string): boolean {
+  return !id.startsWith('[') && !id.includes('-') && !isCustomPhaseId(id);
+}
+
+/**
+ * Whether two ids name one phase: the same text, or two plain numeric ids that
+ * differ only in the padding phase-id gives them and in letter case (`3` and
+ * `03`). Anything else is two ids: a refusal costs a retry, a wrong match writes
+ * the wrong phase.
  */
 function samePhaseId(a: string, b: string): boolean {
   if (a === b) return true;
-  const key = phaseIdentityKey(a);
-  return key !== null && key === phaseIdentityKey(b);
+  if (!isPlainNumericPhaseId(a) || !isPlainNumericPhaseId(b)) return false;
+  return normalizePhaseName(a).toUpperCase() === normalizePhaseName(b).toUpperCase();
 }
 
 /** How the word-or-`--phase` values of one call are compared, and what a refusal calls them. */

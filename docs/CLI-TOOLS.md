@@ -715,6 +715,8 @@ node gsd-tools.cjs roadmap analyze
 
 # Update progress table row from disk
 node gsd-tools.cjs roadmap update-plan-progress <N>
+# A plan id and a status word may follow <N> (execute-phase passes `<plan-id> complete`);
+# both are ignored, because the progress counts are read from the files on disk
 
 # Write wave notes and cross-cutting constraints under the phase's plan list, from
 # PLAN.md frontmatter (an unchanged result writes nothing)
@@ -1847,7 +1849,7 @@ node gsd-tools.cjs init execute-phase <phase> --ws <name>
 node gsd-tools.cjs init plan-phase <phase> --ws <name>
 ```
 
-**Flags and the remaining verbs.** Each phase verb takes `<phase>` as a word or as `--phase <N>` / `--phase=<N>`. Naming two different phases in one call is refused; two spellings of one phase (`3` and `03`, `CK-01` and `CK-1`) are accepted (other ids, such as `2FA` and `2FB`, or `AUTH-3` and `3`, are two phases unless their text is equal), and the value handed on is the last `--phase`, else the word, as typed. `init todos` takes an area the same way, compared as text. Most of the other flags only select sections of the workflow's `section_manifest`.
+**Flags and the remaining verbs.** Each phase verb takes `<phase>` as a word or as `--phase <N>` / `--phase=<N>`. Naming two different phases in one call is refused; two spellings of one plain numeric phase (`3` and `03`, `3.1` and `03.1`, `12a` and `12A`) are accepted (every other pair, `CK-01` and `CK-1` or `3.1` and `3.01` included, is two phases unless the text is equal), and the value handed on is the last `--phase`, else the word, as typed. `init todos` takes an area the same way, compared as text. Most of the other flags only select sections of the workflow's `section_manifest`.
 
 | Command | What it does |
 |---|---|

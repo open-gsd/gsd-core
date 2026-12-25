@@ -510,8 +510,14 @@ describe('CLI_SURFACE registry', () => {
 
 // ─── every shipped call of the #6088 families parses ───────────────────────
 
-/** Calls the scan of the shipped markdown found when this floor was set; fewer means the scan went blind. */
-const SHIPPED_CALL_FLOOR = 354;
+/**
+ * A scan that finds fewer calls than this has gone blind. It sits below the 354 found when it was
+ * set, so that removing a documented call or two does not turn the test red.
+ */
+const SHIPPED_CALL_FLOOR = 320;
+// `file variable` pairs whose flags the scan cannot know: a flag bundle the document never
+// assigns a literal value. A new pair fails the test, so its flags get checked by hand.
+const UNRESOLVED_BUNDLES = [];
 // The calls that code makes (hooks/), in the form they pass.
 const CODE_CALLS = [
   ['state', 'record-session', '--stopped-at', 'here', '--session', 's', '--role', 'r', '--role-id', 'r1'],
@@ -529,13 +535,18 @@ function refusal(argv) {
 }
 
 describe('#6088 shipped calls of the declared families', () => {
-  const calls = shippedVerbCalls(path.join(__dirname, '..'));
+  const { calls, unresolved } = shippedVerbCalls(path.join(__dirname, '..'));
 
   test(`the scan finds at least ${SHIPPED_CALL_FLOOR} calls`, () => {
-    assert.ok(calls.length >= SHIPPED_CALL_FLOOR, `found ${calls.length}`);
+    const written = calls.filter((c) => !c.variant).length;
+    assert.ok(written >= SHIPPED_CALL_FLOOR, `found ${written}`);
   });
 
-  test('none is refused by the declared spec', () => {
+  test('every flag bundle has a literal value to check', () => {
+    assert.deepEqual(unresolved, UNRESOLVED_BUNDLES);
+  });
+
+  test('none is refused by the declared spec, with each optional flag left off or written out', () => {
     const refused = calls
       .filter((c) => !NAMED_NOT_CALLED.includes(c.argv.join(' ')))
       .map((c) => ({ at: `${c.file}:${c.line}`, argv: c.argv.join(' '), why: refusal(c.argv) }))

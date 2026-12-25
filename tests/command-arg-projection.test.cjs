@@ -1380,11 +1380,11 @@ describe('#6088 phaseArg', () => {
       [['3.1', '--phase=03.1'], '03.1'],
       [['03.1', '3.1'], '03.1'],
       [['12a', '--phase', '12A'], '12A'],
-      [['CK-01', '--phase', 'CK-1'], 'CK-1'],
+      [['CK-01', '--phase', 'CK-01'], 'CK-01'],
       [['2FA', '--phase', '2FA'], '2FA'],
       [['2-FACTOR-AUTH', '2-FACTOR-AUTH'], '2-FACTOR-AUTH'],
       [['AUTH-101', '--phase', 'AUTH-101'], 'AUTH-101'],
-      [['GSD.01-03', '--phase', 'gsd.01-3'], 'gsd.01-3'],
+      [['GSD.01-03', '--phase', 'GSD.01-03'], 'GSD.01-03'],
     ]) {
       assert.deepStrictEqual(phaseArg(...tail), { ok: true, phase }, JSON.stringify(tail));
     }
@@ -1405,22 +1405,48 @@ describe('#6088 phaseArg', () => {
       // A project code on one side only: the parser does not know the project's naming.
       ['AUTH-3', '3'],
       ['CK-01', '--phase', '1'],
+      // Padding that custom naming can tell apart: each pair can name two phases.
+      ['3.1', '--phase', '3.01'],
+      ['AUTH-3', 'AUTH-03'],
+      ['3-1A', '3-01A'],
+      ['CK-01', 'CK-1'],
+      ['GSD.01-3', 'GSD.01-03'],
+      ['GSD.01-03', 'gsd.01-3'],
     ]) {
       assert.strictEqual(phaseArg(...tail).ok, false, JSON.stringify(tail));
     }
   });
 
-  test('two custom ids that differ in text are always two different phases', () => {
+  // Small ranges and optional zeros, so that two generated ids often name one phase.
+  const digits = fc.tuple(fc.constantFrom('', '0'), fc.nat(3)).map(([zero, n]) => `${zero}${n}`);
+  const plainId = fc
+    .tuple(digits, fc.constantFrom('', 'a', 'A'), fc.array(digits, { maxLength: 2 }))
+    .map(([head, letter, parts]) => `${head}${letter}${parts.map((p) => `.${p}`).join('')}`);
+
+  test('two plain numeric ids are one phase exactly when phase-id reads them as one', () => {
+    const { normalizePhaseName, phaseTokenMatches } = require('../gsd-core/bin/lib/phase-id.cjs');
+    fc.assert(
+      fc.property(plainId, plainId, (a, b) => {
+        const one = normalizePhaseName(a).toUpperCase() === normalizePhaseName(b).toUpperCase();
+        assert.strictEqual(phaseArg(a, b).ok, one, `${a} ${b}`);
+        assert.strictEqual(phaseTokenMatches(`${normalizePhaseName(a)}-slug`, normalizePhaseName(b)), one, `${a} ${b}`);
+      }),
+    );
+  });
+
+  test('any other two ids are one phase only when their text is equal', () => {
     const letters = fc.array(fc.constantFrom('A', 'B', 'F', 'x'), { minLength: 2, maxLength: 4 }).map((a) => a.join(''));
-    const customId = fc.oneof(
-      fc.tuple(fc.nat(30), letters).map(([n, a]) => `${n}${a}`),
-      fc.tuple(fc.nat(30), letters, letters).map(([n, a, b]) => `${n}-${a}-${b}`),
+    const otherId = fc.oneof(
+      fc.tuple(digits, letters).map(([n, a]) => `${n}${a}`),
+      fc.tuple(digits, digits).map(([n, m]) => `${n}-${m}`),
+      fc.tuple(fc.constantFrom('CK', 'ck'), digits).map(([code, n]) => `${code}-${n}`),
+      fc.tuple(digits, digits).map(([n, m]) => `GSD.${n}-${m}`),
       fc.tuple(letters, letters).map(([a, b]) => `${a}-${b}`),
     );
     fc.assert(
-      fc.property(customId, customId, (a, b) => {
-        fc.pre(a !== b);
-        assert.strictEqual(phaseArg(a, b).ok, false, `${a} ${b}`);
+      fc.property(otherId, fc.oneof(otherId, plainId), (a, b) => {
+        assert.strictEqual(phaseArg(a, b).ok, a === b, `${a} ${b}`);
+        assert.strictEqual(phaseArg(b, a).ok, a === b, `${b} ${a}`);
       }),
     );
   });

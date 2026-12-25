@@ -84,7 +84,7 @@ interface RouteAuditOpenOptions {
 // ─── routeAuditUat ────────────────────────────────────────────────────────────
 
 function routeAuditUat({ args, cwd, raw, error, ctx, _uat }: RouteAuditUatOptions): void {
-  // The verb takes no flag; words stay free so the Hub still names an unknown subcommand.
+  // The verb takes no flag; its one word is the subcommand, so the Hub still names an unknown one.
   readVerbArgs(args, 'audit-uat', error, 1);
   // eslint-disable-next-line @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-assignment
   const u: UatModule = _uat ?? require('./uat.cjs');

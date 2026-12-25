@@ -149,24 +149,89 @@ function routerArgv(argv) {
   return out;
 }
 
-/** @returns {{file: string, line: number, argv: string[], source: string}[]} */
+/** The non-empty values the document itself assigns to a variable, those computed by a command left out. */
+function literalValues(document, name) {
+  const assignment = new RegExp(`(?:^|[\\s;&|(\`])${name}=(?:"([^"]*)"|'([^']*)'|([^\\s;&|)\`]*))`, 'gm');
+  return [...new Set([...document.matchAll(assignment)].map((m) => m[1] ?? m[2] ?? m[3]))]
+    .filter((value) => value !== '' && !value.includes('$('));
+}
+
+/**
+ * The segment once per optional flag it can add, each with that one flag written out:
+ * `${X:+--flag}`, `$(… && echo --flag)`, and a flag-bundle variable with each literal
+ * value the document assigns it. A bundle variable with no literal value is returned
+ * in `unresolved`, because its flags cannot be checked.
+ */
+function flagVariants(source, document) {
+  const variants = [];
+  const unresolved = [];
+  const put = (from, to, flags) => variants.push(source.slice(0, from) + flags + source.slice(to));
+  for (let i = 0; i < source.length; i++) {
+    const pair = source.slice(i, i + 2);
+    if (pair !== '$(' && pair !== '${') continue;
+    const end = closing(source, i + 1, source[i + 1], pair === '$(' ? ')' : '}');
+    if (end === -1) continue;
+    const body = source.slice(i + 2, end);
+    const flags = pair === '$('
+      ? /\becho\s+["']?(--[A-Za-z][\w-]*)/.exec(body)?.[1]
+      : /^[A-Za-z_]\w*:?\+(--[\s\S]*)$/.exec(body)?.[1];
+    // A global flag is consumed by main() before any spec sees it, and `${GSD_WS:+--ws}`
+    // spells only half of its pair, the value being a second construct.
+    if (flags && !/^--(?:ws|cwd|project-dir|exit-contract|pick|default|raw|json-errors)\b/.test(flags)) put(i, end + 1, flags);
+  }
+  for (const token of tokenize(source.replace(/<[A-Za-z][A-Za-z0-9 _./|-]*>/g, (m) => NEUTRAL.padEnd(m.length)))) {
+    if (token.op || token.redir) continue;
+    const written = source.slice(token.start, token.end);
+    if (!FLAG_BUNDLE_RE.test(written)) continue;
+    const name = written.replace(/[${}]/g, '');
+    const values = literalValues(document, name);
+    if (values.length === 0) unresolved.push(name);
+    for (const value of values) put(token.start, token.end, value);
+  }
+  return { variants, unresolved };
+}
+
+/** The family calls one segment makes. */
+function callsIn(source) {
+  const found = [];
+  for (const text of commandLines(source)) {
+    const tokens = tokenize(text);
+    tokens.forEach((token, at) => {
+      if (token.op || token.redir || !BINARY_RE.test(bareCommandName(token))) return;
+      const argv = routerArgv(argvAfter(text, tokens, at));
+      // `init *` in prose names a family of calls, not a call.
+      if (argv.length === 0 || !FAMILIES.has(argv[0]) || argv[1] === '*') return;
+      found.push({ argv, source: text.trim() });
+    });
+  }
+  return found;
+}
+
+/**
+ * `calls`: every call as written with its optional flags left off, then, marked
+ * `variant`, the same call with each optional flag written out. `unresolved`: the
+ * `file variable` pairs of bundle variables whose flags the scan cannot know.
+ *
+ * @returns {{calls: {file: string, line: number, argv: string[], source: string, variant: boolean}[], unresolved: string[]}}
+ */
 function shippedVerbCalls(root) {
   const calls = [];
-  for (const file of markdownFiles(root)) {
-    for (const segment of segments(fs.readFileSync(file, 'utf8'))) {
-      for (const text of commandLines(segment.text)) {
-        const tokens = tokenize(text);
-        tokens.forEach((token, at) => {
-          if (token.op || token.redir || !BINARY_RE.test(bareCommandName(token))) return;
-          const argv = routerArgv(argvAfter(text, tokens, at));
-          // `init *` in prose names a family of calls, not a call.
-          if (argv.length === 0 || !FAMILIES.has(argv[0]) || argv[1] === '*') return;
-          calls.push({ file: path.relative(root, file).replace(/\\/g, '/'), line: segment.line, argv, source: text.trim() });
-        });
+  const unresolved = new Set();
+  for (const path_ of markdownFiles(root)) {
+    const file = path.relative(root, path_).replace(/\\/g, '/');
+    const document = fs.readFileSync(path_, 'utf8');
+    for (const segment of segments(document)) {
+      const base = callsIn(segment.text);
+      if (base.length === 0) continue;
+      calls.push(...base.map((c) => ({ file, line: segment.line, ...c, variant: false })));
+      const optional = flagVariants(segment.text, document);
+      for (const name of optional.unresolved) unresolved.add(`${file} ${name}`);
+      for (const text of optional.variants) {
+        calls.push(...callsIn(text).map((c) => ({ file, line: segment.line, ...c, variant: true })));
       }
     }
   }
-  return calls;
+  return { calls, unresolved: [...unresolved].sort() };
 }
 
 module.exports = { shippedVerbCalls, segments, routerArgv };
