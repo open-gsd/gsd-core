@@ -41,10 +41,10 @@ const POSIX_ONLY = process.platform === 'win32' ? 'POSIX bash step' : false;
 // ─── 1. vocabulary ──────────────────────────────────────────────────────────
 
 describe('#3997 loop-point vocabulary: one list, every mirror agrees', () => {
-  test('the contract publishes 13 distinct points with review:pre last', () => {
-    assert.equal(generator.CANONICAL_POINTS.length, 13);
-    assert.equal(new Set(generator.CANONICAL_POINTS).size, 13);
-    assert.equal(generator.CANONICAL_POINTS[12], POINT);
+  test('the contract publishes 14 distinct points with review:pre last', () => {
+    assert.equal(generator.CANONICAL_POINTS.length, 14);
+    assert.equal(new Set(generator.CANONICAL_POINTS).size, 14);
+    assert.equal(generator.CANONICAL_POINTS[13], POINT);
   });
 
   test('parity: generator, resolver, resolver fallback and registry-schema list the same ordered points', () => {

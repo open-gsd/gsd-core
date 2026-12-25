@@ -1099,10 +1099,47 @@ describe('normalizeLineEndings', () => {
   });
 });
 
+// ─── #5745 code-review:post ──────────────────────────────────────────────────
+
+describe('#5745 code-review:post', () => {
+  const demo = (engine) => {
+    const step = (point) => ({ point, ref: { command: 'demo sync' }, produces: [], consumes: ['REVIEW-DISPOSITION.md'], onError: 'skip' });
+    return {
+      ...UI_CAP, id: 'demo', engines: { gsd: engine }, skills: [], agents: [], config: {},
+      steps: [step('code-review:post'), step('ship:pre')], contributions: [], gates: [],
+    };
+  };
+  const load = (t, engine) => {
+    const dir = makeTempCapDir({ demo: demo(engine) });
+    t.after(() => cleanup(dir));
+    return loadAndValidate(new Set(), dir);
+  };
+
+  test('a step at the point loads once the engine floor admits it; ship:pre may consume the ledger', (t) => {
+    const { capMap, errors } = load(t, '>=1.26.0');
+    assert.deepEqual(errors, []);
+    assert.strictEqual(buildRegistry(capMap).byLoopPoint['code-review:post'].steps.length, 1);
+  });
+
+  test('an engine range that admits cores without the point is rejected', (t) => {
+    const { errors } = load(t, '>=1.25.0');
+    // The >=1.26.0 case above loads clean, so this one error is the floor's.
+    assert.strictEqual(errors.length, 1, JSON.stringify(errors));
+  });
+
+  test('the host workflow wires step hooks only; a gate there fails the registry build', () => {
+    const { getWiredKinds } = require('../scripts/gen-loop-host-contract.cjs');
+    const wired = getWiredKinds(ROOT);
+    assert.deepEqual([...wired.get('code-review:post')], ['step']);
+    const gateCap = { id: 'test-cap', role: 'feature', steps: [], contributions: [], gates: [{ point: 'code-review:post', check: { query: 'test-query' }, blocking: false, onError: 'skip' }], config: {} };
+    assert.notDeepEqual(validateHooksWired(gateCap, wired), [], 'a gate at code-review:post must be rejected');
+  });
+});
+
 // ─── 5. Registry shape from multiple capabilities ────────────────────────────
 
 describe('registry structure', () => {
-  test('byLoopPoint contains all 13 valid points', () => {
+  test('byLoopPoint contains every valid point', () => {
     const capDir = makeTempCapDir({ ui: UI_CAP });
     const { capMap } = loadAndValidate(new Set(), capDir);
     const registry = buildRegistry(capMap);
@@ -1112,6 +1149,7 @@ describe('registry structure', () => {
       'plan:pre', 'plan:post',
       'execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post',
       'verify:pre', 'verify:post',
+      'code-review:post',
       'ship:pre', 'ship:post',
       'review:pre',
     ];
@@ -1190,13 +1228,13 @@ describe('#3778 — plan:pre contribution set feeding the quick.md planner dispa
     );
 
     const contract = buildContract();
-    assert.strictEqual(STEP_WORKFLOWS.length, 6, 'canonical step rows are the five lifecycle steps plus review (#3997)');
-    assert.strictEqual(contract.length, 6, 'serialized contract has six entries');
+    assert.strictEqual(STEP_WORKFLOWS.length, 7, 'canonical step rows are the five lifecycle steps plus review (#3997) and code-review (#5745)');
+    assert.strictEqual(contract.length, 7, 'serialized contract has seven entries');
     assert.deepEqual(contract, LOOP_HOST_CONTRACT, 'auxiliary and required-dispatch metadata must not be serialized');
 
     const points = contract.flatMap((entry) => entry.points);
-    assert.strictEqual(points.length, 13, 'serialized contract is 13 points');
-    assert.strictEqual(new Set(points).size, 13, 'serialized lifecycle points must remain unique');
+    assert.strictEqual(points.length, 14, 'serialized contract is 14 points');
+    assert.strictEqual(new Set(points).size, 14, 'serialized lifecycle points must remain unique');
   });
 });
 
@@ -5665,8 +5703,9 @@ describe('#1196 — discuss loop wiring + wired-point guard', () => {
     test('every workflow file carrying a gsd:loop-host marker is present in STEP_WORKFLOWS', () => {
       const workflowsDir = path.join(ROOT, 'gsd-core', 'workflows');
 
-      // Find all .md files in workflows dir (non-recursive — top-level only, subdirs are mode files)
-      const allMdFiles = fs.readdirSync(workflowsDir)
+      // Every .md file under the workflows dir, nested step files included (#5745)
+      const allMdFiles = fs.readdirSync(workflowsDir, { recursive: true })
+        .map((f) => f.split(path.sep).join('/'))
         .filter((f) => f.endsWith('.md'))
         .sort();
 
@@ -5716,7 +5755,7 @@ describe('#1196 — discuss loop wiring + wired-point guard', () => {
 
   describe('Property: scanWiredPoints is a correct extractor', () => {
     test('fc: scanWiredPoints(text) returns exactly the set of points whose call sites appear in text', () => {
-      // The canonical 12 points from CANONICAL_POINTS
+      // The canonical points from CANONICAL_POINTS
       const allPoints = [...CANONICAL_POINTS];
 
       fc.assert(

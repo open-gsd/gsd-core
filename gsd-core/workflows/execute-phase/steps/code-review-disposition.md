@@ -1,9 +1,17 @@
 Apply response_language to all user-facing prose — narration between tool calls, status updates, progress notes, and findings included; preserve code, paths, and identifiers.
 
+<!-- gsd:loop-host
+step: code-review
+points: code-review:post
+agent-roles: orchestrator
+produces: REVIEW-DISPOSITION.md
+consumes: REVIEW.md
+-->
+
 # `code_review_gate` — report the review and record a per-finding disposition
 
 Read and executed by the `code_review_gate` step of `execute-phase/steps/verify-phase-goal.md` (the shared verification action `execute-phase.md`'s `verify_phase_goal` runs), immediately after code review
-returns. It consumes `PHASE_DIR` and `PHASE_NUMBER` and derives everything else.
+returns. It consumes `PHASE_DIR`, `PHASE_NUMBER` and, when the caller set it, `GSD_WS`, and derives everything else.
 
 It lives here rather than inline in the parent because `execute-phase.md` sits against two size
 ceilings — the XL hard cap in `tests/workflow-size-budget.test.cjs` and the frozen ADR-857
@@ -801,7 +809,7 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 # Built before the command for READABILITY, not as a fix. ShellCheck's SC2097/SC2098 here is a FALSE
 # POSITIVE: prefix assignments take effect left to right (driven, bash and dash).
 FIX_REPORT_FILE="${_pd}/${PADDED}-REVIEW-FIX.md"
-REVIEW_FILE="${REVIEW_FILE}" DISPOSITION_FILE="${DISPOSITION_FILE}" PADDED="${PADDED}" \
+_CRD_OUT=$(REVIEW_FILE="${REVIEW_FILE}" DISPOSITION_FILE="${DISPOSITION_FILE}" PADDED="${PADDED}" \
 REVIEW_TOTAL="${REVIEW_TOTAL}" \
 FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   (function main() {
@@ -1050,7 +1058,17 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   fs.writeFileSync(process.env.DISPOSITION_FILE, render(new Date().toISOString()));
   console.log('Code review disposition recorded: ' + open + ' of ' + rows.length + ' finding(s) open' + staleNote + unparsedNote + reusedNote + orphanNote + prefNote + dupNote + resetNote + badNote + ' — ' + process.env.DISPOSITION_FILE);
   })();
-" || echo "Code review disposition record skipped (non-blocking)."
+" || echo "Code review disposition record skipped (non-blocking).")
+[ -z "$_CRD_OUT" ] || printf '%s\n' "$_CRD_OUT"
+# code-review:post (#5745): rendered only when this run wrote the ledger, so two callers never dispatch one ledger state twice.
+if printf '%s\n' "$_CRD_OUT" | LC_ALL=C grep -q '^Code review disposition recorded:'; then
+  CODE_REVIEW_POST_HOOKS_JSON=$(gsd_run loop render-hooks code-review:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw 2>/dev/null) || { CODE_REVIEW_POST_HOOKS_JSON=""; echo "Warning: code-review:post hooks could not be rendered (non-blocking)." >&2; }
+  if [[ "$CODE_REVIEW_POST_HOOKS_JSON" == @file:* ]]; then CODE_REVIEW_POST_HOOKS_JSON=$(cat "${CODE_REVIEW_POST_HOOKS_JSON#@file:}" 2>/dev/null || true); fi
+  # An envelope with no active hook dispatches nothing, so it is not printed.
+  if [ -n "$CODE_REVIEW_POST_HOOKS_JSON" ] && ! printf '%s' "$CODE_REVIEW_POST_HOOKS_JSON" | tr -d '[:space:]' | LC_ALL=C grep -qF '"activeHooks":[]'; then
+    printf 'CODE_REVIEW_POST_HOOKS_JSON=%s\n' "$CODE_REVIEW_POST_HOOKS_JSON"
+  fi
+fi
 
 COMMIT_DOCS=$(gsd_run query config-get commit_docs --raw 2>/dev/null || echo "true")
 # `-f` FOLLOWS a symlink, so this could hand the commit helper a link the script above just
@@ -1059,3 +1077,5 @@ if [ "$COMMIT_DOCS" = "true" ] && [ -f "${DISPOSITION_FILE}" ] && [ ! -L "${DISP
   gsd_run query commit "docs(${PADDED}): record code review disposition" --files "${DISPOSITION_FILE}" || true
 fi
 ```
+
+**`code-review:post` (#5745).** When the block above printed a `CODE_REVIEW_POST_HOOKS_JSON=` line, read its `activeHooks` in-context and dispatch each `kind == "step"` hook per @gsd-core/references/loop-hook-dispatch.md, with these argument forms instead of the reference's: `ref.skill` takes `args="${PHASE_NUMBER} --phase-dir ${PHASE_DIR}${GSD_WS:+ ${GSD_WS}}"`; `ref.command` runs as `gsd_run ${ref.command} --phase "${PHASE_NUMBER}" --phase-dir "${PHASE_DIR}" ${GSD_WS:+--ws=${GSD_WS##* }} --raw`; a `ref.agent` prompt names both values. With no such line, dispatch nothing: the ledger did not change, no hook is active, or the render failed. A failing hook records a warning and this step continues, whatever its `onError`.

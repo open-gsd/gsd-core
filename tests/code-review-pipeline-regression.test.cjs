@@ -27,9 +27,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const fc = require('fast-check');
-const { runHook, runNode, OUTCOME } = require('./helpers/process-seam.cjs');
+const { runHook, runNode, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
 const { toLegacyResult, gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { skipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
 const { createTempDir, createTempGitProject, cleanup, readFileNormalized } = require('./helpers.cjs');
 const { findShellFencedMatches } = require('./helpers/shell-doc-scan.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
@@ -3383,6 +3384,61 @@ describe('#3861 round 11 — a malformed report does not read as clean in the co
     } finally {
       cleanup(dir);
     }
+  });
+
+  test('block 2 renders code-review:post once per ledger write and never blocks (#5745)', {
+    skip: process.platform === 'win32' ? platformSkip('the fence is POSIX bash') : skipUnless('bash'),
+  }, (t) => {
+    const fence = bashFences(fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8'))[1];
+    const dir = createTempDir('gsd-5745-post-');
+    t.after(() => cleanup(dir));
+    const renderLog = path.join(dir, 'render.log');
+    // The stub replaces the shim line: every post render logs whether the ledger exists, then prints or fails; config-get answers false.
+    const runBlock2 = (render) => {
+      const stub = 'gsd_run() { case "$1 $2 $3" in "loop render-hooks code-review:post") ' +
+        'if [ -f "$PHASE_DIR/01-REVIEW-DISPOSITION.md" ]; then printf y; else printf n; fi >> "$PHASE_DIR/render.log"; ' + render +
+        ' ;; "query config-get commit_docs") echo false ;; esac; }';
+      return requireExited(runHook('-c', ['set -euo pipefail\n' + fence.replace(/^_GSD_SHIM_NAME=.*$/m, () => stub) + '\n'], {
+        interpreter: 'bash',
+        env: isolatedEnv({ home: dir, override: { PHASE_DIR: dir, PHASE_NUMBER: '1' } }),
+      }), 'block 2');
+    };
+    // The envelope is the parse-able JSON after the marker the dispatch prose looks for; null when none is printed.
+    const marker = 'CODE_REVIEW_POST_HOOKS_JSON=';
+    const envelope = (res) => {
+      assert.strictEqual(res.exitCode, 0);
+      const [, tail] = res.stdout.split(marker);
+      return tail === undefined ? null : JSON.parse(tail);
+    };
+    const hooks = [{ kind: 'step', ref: { skill: 'x' } }];
+    const json = JSON.stringify({ point: 'code-review:post', activeHooks: hooks }, null, 2);
+    fs.writeFileSync(path.join(dir, 'envelope.json'), json);
+    const inline = 'cat "$PHASE_DIR/envelope.json"';
+    const ledger = path.join(dir, '01-REVIEW-DISPOSITION.md');
+    const review = (body) => fs.writeFileSync(path.join(dir, '01-REVIEW.md'), ['---', 'phase: 01', 'status: issues_found', '---', body].join('\n'));
+    const log = () => fs.readFileSync(renderLog, 'utf8');
+    fs.writeFileSync(renderLog, '');
+
+    review('no finding headings');
+    assert.strictEqual(runBlock2(inline).exitCode, 0);
+    assert.strictEqual(log(), '', 'nothing to record renders nothing');
+    review('### CR-01: a finding');
+    const written = runBlock2(inline);
+    assert.strictEqual(written.exitCode, 0);
+    assert.deepEqual(envelope(written).activeHooks, hooks);
+    assert.strictEqual(log(), 'y', 'a ledger write renders once, after the ledger exists');
+    assert.strictEqual(envelope(runBlock2(inline)), null);
+    assert.strictEqual(log(), 'y', 'an unchanged ledger renders nothing');
+    fs.unlinkSync(ledger);
+    assert.deepEqual(envelope(runBlock2('echo "@file:$PHASE_DIR/envelope.json"')).activeHooks, hooks, 'an @file: overflow is unwrapped');
+    fs.unlinkSync(ledger);
+    assert.strictEqual(envelope(runBlock2('echo \'{"point":"code-review:post","activeHooks":[]}\'')), null, 'no active hook prints no envelope');
+    fs.unlinkSync(ledger);
+    const failed = runBlock2('return 1');
+    assert.strictEqual(failed.exitCode, 0, 'a failing render never blocks');
+    assert.strictEqual(envelope(failed), null);
+    assert.strictEqual(fs.existsSync(ledger), true, 'the ledger survives a failing render');
+    assert.strictEqual(log(), 'yyyy');
   });
 });
 

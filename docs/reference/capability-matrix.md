@@ -153,7 +153,7 @@ fields described below, with `source` = `third-party`.
 | **role** | `feature`, `runtime`, or `reviewer`, as declared. |
 | **tier** | `core`, `standard`, or `full`, as declared. |
 | **engines.gsd** | Range from `capability.json`; verified at install and at each load. |
-| **extension points** | The loop points the capability registers into, validated against the known 12 identifiers. |
+| **extension points** | The loop points the capability registers into, validated against the known identifiers. |
 | **hook kinds** | `step`, `contribution`, and/or `gate` as declared. Disclosed in the consent summary at install. |
 | **source** | `third-party` |
 
@@ -187,6 +187,6 @@ and the [capability manifest reference](capability-manifest.md).
 
 - [ADR-1244 — Capability Ecosystem](../adr/1244-capability-ecosystem.md)
 - [The capability trust model](../explanation/capability-trust-model.md) — why the trust rules are structured as they are
-- [The phase loop](../explanation/the-phase-loop.md) — the 12 loop extension points in context
+- [The phase loop](../explanation/the-phase-loop.md) — the loop extension points in context
 - [Capability manifest reference](capability-manifest.md) — the full `capability.json` schema
 - [ADR-857](../adr/857-capability-system.md) — the original capability architecture (D7/D8 extended by ADR-1244)

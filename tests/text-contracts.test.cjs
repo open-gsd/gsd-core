@@ -545,7 +545,7 @@ const SHIPPED = [
   'verifier-harvest-recorded-verdict', 'workflow-step-tag-balance', 'dependency-advisory-floors', 'extraction-discipline-consistency',
   'ci-durations-upload-nonfatal', 'reachability-check', 'review-timeout-guidance', 'quick-planner-scope-guard',
   'roadmapper-contract-guard', 'untrusted-input-isolation', 'verifier-spotcheck-test-discipline',
-  'advisor-prefilter', 'review-lane-declared-flags', 'reviewer-lane-docs',
+  'advisor-prefilter', 'review-lane-declared-flags', 'reviewer-lane-docs', 'code-review-post-hooks',
 ];
 
 describe('the shipped contracts hold on the real files, and fail when a contracted phrase goes', () => {
@@ -591,6 +591,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     'docs/CONFIGURATION.md', 'docs/explanation/capability-trust-model.md', 'docs/how-to/fix-a-refused-reviewer-lane.md',
     'docs/how-to/list-your-reviewer-lane.md', 'docs/how-to/set-up-cross-ai-review.md', 'docs/how-to/ship-a-reviewer-lane.md',
     'docs/reference/capability-manifest.md', 'docs/reference/capability-matrix.md', 'docs/registries/README.md',
+    'gsd-core/workflows/execute-phase/steps/code-review-disposition.md',
   ];
 
   function copyOfRepoFiles(t) {
@@ -611,6 +612,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
     ['gsd-core/workflows/next.md', 'PLAN_STRATEGY="converge"', 'adr-15-progress-converge'],
     ['commands/gsd/progress.md', '--cross-ai', 'adr-15-progress-converge'],
     ['gsd-core/workflows/autonomous/steps/converge-fail-fast.md', 'OVERRIDES the `workflow.plan_review_convergence` config gate', 'autonomous-converge'],
+    ['gsd-core/workflows/execute-phase/steps/code-review-disposition.md', '--phase-dir "${PHASE_DIR}"', 'code-review-post-hooks'],
   ]) {
     test(`removing ${JSON.stringify(phrase)} from ${rel} fails ${contract}`, (t) => {
       const root = copyOfRepoFiles(t);

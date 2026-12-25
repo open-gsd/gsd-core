@@ -8,13 +8,13 @@
  * plan-phase.md/execute-phase.md shrink to the irreducible five steps.")
  *
  * Verified contracts:
- *   B1. All 12 canonical loop points return activeHooks:[] when every
+ *   B1. All canonical loop points return activeHooks:[] when every
  *       capability when-key is explicitly false (real registry, all-caps-off config).
  *   B2. The CLI `loop render-hooks <point>` exits 0 and emits activeHooks:[],
  *       placeholder rendered for representative points with all-caps-off config.
  *   B3. Init bundles for the 5-step loop's entry seam (plan-phase, execute-phase,
  *       verify-work) resolve with exit 0 and valid JSON when capabilities are off.
- *   B4. An EMPTY registry (byLoopPoint:{}) at all 12 points → activeHooks:[]
+ *   B4. An EMPTY registry (byLoopPoint:{}) at all points → activeHooks:[]
  *       (loop tolerates a capability-less install).
  *   B5. [BVA] Exactly one capability ON (tdd_mode) → that capability's points
  *       non-empty, all OTHER points still empty (caps are additive; core is baseline).
@@ -53,10 +53,10 @@ const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs')
 // ── Config fixtures ───────────────────────────────────────────────────────────
 
 /**
- * All 12 canonical loop points. Derived from the exported constant so the
+ * All canonical loop points. Derived from the exported constant so the
  * assertion set cannot drift from the resolver's own authoritative list.
  */
-const ALL_12_POINTS = [...CANONICAL_POINTS];
+const ALL_POINTS = [...CANONICAL_POINTS];
 
 /**
  * All when-keys discovered from the real registry, set to false.
@@ -85,7 +85,7 @@ function setNestedFalse(obj, dottedKey) {
 
 function buildAllFalseConfig() {
   const config = {};
-  for (const point of ALL_12_POINTS) {
+  for (const point of ALL_POINTS) {
     const entry = realRegistry.byLoopPoint[point];
     if (!entry) continue;
     for (const kind of ['steps', 'contributions', 'gates']) {
@@ -164,13 +164,13 @@ function removeTmp(dir) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// B1. [happy/aggregate] All 12 points → activeHooks:[] with all-caps-off config
+// B1. [happy/aggregate] All points → activeHooks:[] with all-caps-off config
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('B1 — real registry, all-caps-off config: every canonical point resolves to activeHooks:[]', () => {
-  test('all 12 CANONICAL_POINTS return activeHooks:[] simultaneously when every capability when-key is false', () => {
+  test('all CANONICAL_POINTS return activeHooks:[] simultaneously when every capability when-key is false', () => {
     const failures = [];
-    for (const point of ALL_12_POINTS) {
+    for (const point of ALL_POINTS) {
       const result = resolveLoopHooks({
         point,
         registry: realRegistry,
@@ -195,30 +195,31 @@ describe('B1 — real registry, all-caps-off config: every canonical point resol
     assert.deepStrictEqual(
       failures,
       [],
-      `Expected zero active hooks at all 12 points with all-caps-off config but got: ${JSON.stringify(failures)}`,
+      `Expected zero active hooks at all points with all-caps-off config but got: ${JSON.stringify(failures)}`,
     );
   });
 
-  test('CANONICAL_POINTS exports exactly 13 points', () => {
+  test('CANONICAL_POINTS exports exactly 14 points', () => {
     assert.strictEqual(
-      ALL_12_POINTS.length,
-      13,
-      `CANONICAL_POINTS must have 13 entries (ADR-857's twelve plus review:pre, #3997), got ${ALL_12_POINTS.length}`,
+      ALL_POINTS.length,
+      14,
+      `CANONICAL_POINTS must have 14 entries (ADR-857's twelve plus review:pre #3997 and code-review:post #5745), got ${ALL_POINTS.length}`,
     );
   });
 
-  test('each of the 13 known point names is present in CANONICAL_POINTS', () => {
+  test('each known point name is present in CANONICAL_POINTS', () => {
     const expected = [
       'discuss:pre', 'discuss:post',
       'plan:pre', 'plan:post',
       'execute:pre', 'execute:wave:pre', 'execute:wave:post', 'execute:post',
       'verify:pre', 'verify:post',
+      'code-review:post',
       'ship:pre', 'ship:post',
       'review:pre',
     ];
     for (const p of expected) {
       assert.ok(
-        ALL_12_POINTS.includes(p),
+        ALL_POINTS.includes(p),
         `Expected canonical point "${p}" to be in CANONICAL_POINTS`,
       );
     }
@@ -407,10 +408,10 @@ describe('B3 — init bundles for 5-step loop entry seam: exit 0 and valid JSON 
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// B4. [negative] Empty registry → activeHooks:[] at all 12 points
+// B4. [negative] Empty registry → activeHooks:[] at all points
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('B4 — empty registry (byLoopPoint:{}) at all 12 points → activeHooks:[]', () => {
+describe('B4 — empty registry (byLoopPoint:{}) at all points → activeHooks:[]', () => {
   const EMPTY_REGISTRY = {
     byLoopPoint: {},
     capabilities: {},
@@ -419,9 +420,9 @@ describe('B4 — empty registry (byLoopPoint:{}) at all 12 points → activeHook
     commandFamilies: {},
   };
 
-  test('loop tolerates a capability-less install: all 12 points return activeHooks:[]', () => {
+  test('loop tolerates a capability-less install: all points return activeHooks:[]', () => {
     const failures = [];
-    for (const point of ALL_12_POINTS) {
+    for (const point of ALL_POINTS) {
       const result = resolveLoopHooks({
         point,
         registry: EMPTY_REGISTRY,
@@ -446,12 +447,12 @@ describe('B4 — empty registry (byLoopPoint:{}) at all 12 points → activeHook
     assert.deepStrictEqual(
       failures,
       [],
-      `Empty registry: expected zero active hooks at all 12 points, got non-empty at: ${JSON.stringify(failures)}`,
+      `Empty registry: expected zero active hooks at all points, got non-empty at: ${JSON.stringify(failures)}`,
     );
   });
 
-  test('empty registry does not throw for any of the 12 canonical points', () => {
-    for (const point of ALL_12_POINTS) {
+  test('empty registry does not throw for any of the canonical points', () => {
+    for (const point of ALL_POINTS) {
       assert.doesNotThrow(
         () => resolveLoopHooks({ point, registry: EMPTY_REGISTRY, config: {} }),
         `resolveLoopHooks must not throw for empty registry at point "${point}"`,
@@ -475,13 +476,13 @@ describe('B4 — empty registry (byLoopPoint:{}) at all 12 points → activeHook
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// B5. [BVA] One capability ON (tdd_mode) → its 2 points non-empty, 10 others empty
+// B5. [BVA] One capability ON (tdd_mode) → its 2 points non-empty, all others empty
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('B5 — BVA: tdd_mode ON, all other caps OFF → additive: only tdd points active', () => {
   // tdd contributes at plan:pre and execute:post (verified from capability registry)
   const TDD_ACTIVE_POINTS = ['plan:pre', 'execute:post'];
-  const TDD_INACTIVE_POINTS = ALL_12_POINTS.filter(p => !TDD_ACTIVE_POINTS.includes(p));
+  const TDD_INACTIVE_POINTS = ALL_POINTS.filter(p => !TDD_ACTIVE_POINTS.includes(p));
   const TDD_ON_CONFIG = buildTddOnlyConfig();
 
   test('plan:pre has exactly 1 active hook and it belongs to tdd', () => {
@@ -522,7 +523,7 @@ describe('B5 — BVA: tdd_mode ON, all other caps OFF → additive: only tdd poi
     );
   });
 
-  test('all 10 non-tdd points return activeHooks:[] even with tdd_mode ON', () => {
+  test('all non-tdd points return activeHooks:[] even with tdd_mode ON', () => {
     const failures = [];
     for (const point of TDD_INACTIVE_POINTS) {
       const result = resolveLoopHooks({
@@ -542,7 +543,7 @@ describe('B5 — BVA: tdd_mode ON, all other caps OFF → additive: only tdd poi
     assert.deepStrictEqual(
       failures,
       [],
-      `Expected 10 non-tdd points to be empty with tdd_mode ON, got non-zero at: ${JSON.stringify(failures)}`,
+      `Expected the non-tdd points to be empty with tdd_mode ON, got non-zero at: ${JSON.stringify(failures)}`,
     );
   });
 
