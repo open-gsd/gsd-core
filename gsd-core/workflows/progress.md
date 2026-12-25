@@ -196,7 +196,7 @@ Before any current-phase-scoped counting, scan ALL phases for incomplete executi
 
 **Skip if `--no-resume` or `--force` is present in `$ARGUMENTS`.**
 
-Scan all phases via the `$ROADMAP` JSON already loaded in `analyze_roadmap`. For each phase entry, compare `plans` length to `summaries` length using the same plans-without-summaries predicate as `determine_next_action` Route 4 (`plans.length > summaries.length`). Stop at the first (lowest-numbered) phase where the predicate is true. Record its phase number as `INCOMPLETE_PHASE`.
+Scan all phases via the `$ROADMAP` JSON already loaded in `analyze_roadmap`. For each phase entry, look for plans without a completion record: `plan_count > summary_count`, where `summary_count` counts completion records only, so a plan whose SUMMARY says `status: blocked` keeps its phase incomplete (as in `determine_next_action` Route 4). Stop at the first (lowest-numbered) phase where the predicate is true. Record its phase number as `INCOMPLETE_PHASE`.
 
 If `$ROADMAP` is empty or the query failed, surface a warning rather than silently proceeding:
 
@@ -236,7 +236,7 @@ fi
 
 `/gsd:execute-phase ${INCOMPLETE_PHASE} ${GSD_WS}`
 
-(plans without summaries detected; use --no-resume to skip this check and route by current_phase instead; --force to skip all gates)
+(plans without a completion record detected; use --no-resume to skip this check and route by current_phase instead; --force to skip all gates)
 
 ---
 ```
@@ -247,19 +247,21 @@ Then exit the route step. Do NOT run Steps 1 through Routes A-F.
 
 **Step 1: Count plans, summaries, and issues in current phase**
 
-Get plan/summary counts for the current phase from the single owner (#3218 — LIVE
-counts, i.e. `status: superseded` plans excluded, matching "outstanding work"):
+Get the current phase's plan count from the single owner (#3218 — LIVE, i.e. `status: superseded` plans
+excluded) and its completion state from `phase-plan-index`. A SUMMARY file is not enough: one with
+`status: blocked` leaves its plan open.
 
 ```bash
-PHASE_COUNTS=$(gsd_run query find-phase "${CURRENT_PHASE}")
+PHASE_COUNTS=$(gsd_run query find-phase "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
 X=$(echo "$PHASE_COUNTS" | jq -r '.plan_count // 0')
-Y=$(echo "$PHASE_COUNTS" | jq -r '.summary_count // 0')
+PHASE_STATE=$(gsd_run query phase-plan-index "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
+echo "$PHASE_STATE"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 (ls -1 "${PLANNING_ROOT}"/phases/[current-phase-dir]/*-UAT.md 2>/dev/null || true) | wc -l
 ```
 
-State: "This phase has {X} plans, {Y} summaries."
+State: "This phase has {X} plans; completion: {PHASE_STATE}."
 
 **Step 1.5: Check for unaddressed UAT gaps**
 
@@ -322,7 +324,7 @@ The unparsed row comes from `results` entries with `parse_gap: true` (`summary.p
 
 **Step 1.7: Check verification status for the current phase**
 
-A phase whose verification is anything but `passed` is NOT complete, even when every PLAN.md has a matching SUMMARY.md. The count-based status (`roadmap.analyze`) only sees plans/summaries, so without this check such a phase is reported complete and routing skips straight to the next phase. When the phase appears count-complete (`summaries = plans AND plans > 0`), consult the verification report (the same `verification.status` gate `ship` and `execute-phase` use, from #651), on the phase directory the locator resolved (a workstream project does not keep its phases under `.planning/phases/`):
+A phase whose verification is anything but `passed` is NOT complete, even when every PLAN.md has a completion record. The count-based status (`roadmap.analyze`) only sees plans and records, so without this check such a phase is reported complete and routing skips straight to the next phase. When `PHASE_STATE` is `complete`, consult the verification report (the same `verification.status` gate `ship` and `execute-phase` use, from #651), on the phase directory the locator resolved (a workstream project does not keep its phases under `.planning/phases/`):
 
 ```bash
 PHASE_DIR=$(gsd_run query find-phase "${CURRENT_PHASE}" --pick directory)
@@ -340,12 +342,13 @@ Track: `verification_status` — the `.status` field of the closed set (#5118); 
 |-----------|---------|--------|
 | uat_partial > 0 | UAT testing incomplete | Go to **Route E.2** |
 | uat_with_gaps > 0 | UAT gaps need fix plans | Go to **Route E** |
-| summaries < plans | Unexecuted plans exist | Go to **Route A** |
-| summaries = plans AND plans > 0 AND verification_status = gaps_found | Phase executed; verification found gaps | Go to **Route V.gaps** |
-| summaries = plans AND plans > 0 AND verification_status = human_needed | Phase executed; awaiting human verification | Go to **Route V.human** |
-| summaries = plans AND plans > 0 AND verification_status ≠ passed | Phase executed; verification not passed | Go to **Route V** |
-| summaries = plans AND plans > 0 AND verification_status = passed | Phase complete (verification passed) | Go to Step 3 |
-| plans = 0 | Phase not yet planned | Go to **Route B** |
+| PHASE_STATE = `incomplete` | Plans without a completion record | Go to **Route A** |
+| PHASE_STATE = `complete` AND verification_status = gaps_found | Phase executed; verification found gaps | Go to **Route V.gaps** |
+| PHASE_STATE = `complete` AND verification_status = human_needed | Phase executed; awaiting human verification | Go to **Route V.human** |
+| PHASE_STATE = `complete` AND verification_status ≠ passed | Phase executed; verification not passed | Go to **Route V** |
+| PHASE_STATE = `complete` AND verification_status = passed | Phase complete (verification passed) | Go to Step 3 |
+| PHASE_STATE = `no_plans` | Phase not yet planned | Go to **Route B** |
+| any other PHASE_STATE, or none | Completion cannot be read | Run the query again without `--pick`, show its output and stop |
 
 Rows are evaluated top to bottom; the first matching row wins. The `verification_status` rows must precede the passed row so non-`passed` verification is not reported as complete.
 
@@ -353,8 +356,8 @@ Rows are evaluated top to bottom; the first matching row wins. The `verification
 
 **Route A: Unexecuted plan exists**
 
-Find the first PLAN.md without matching SUMMARY.md.
-Read its `<objective>` section.
+Run the query again with `--pick open_plans` and take the first plan it lists (no SUMMARY.md, or one with `status: blocked`).
+Read its `<objective>` section. If its SUMMARY says `status: blocked`, show the recorded blocker with it: the way out is to clear it and run the plan again, or retire the plan with `status: superseded`.
 
 ```
 ---
@@ -501,14 +504,14 @@ UAT.md exists with `status: partial` — testing session ended before all items 
 
 **Route V: verification not passed**
 
-All plans have summaries, but canonical verification has not passed (`missing`, `stale`, `unparseable`, `phase_dir_not_found` — the owner's closed set, #5118). The phase is implementation-complete, not phase-complete. Present the owner's answer; never name a command of your own for these statuses:
+All plans have a completion record, but canonical verification has not passed (`missing`, `stale`, `unparseable`, `phase_dir_not_found` — the owner's closed set, #5118). The phase is implementation-complete, not phase-complete. Present the owner's answer; never name a command of your own for these statuses:
 
 ```
 ---
 
 ## Verification Not Passed
 
-**Phase {phase}** has all plans summarized, but verification reads `${VERIFICATION_STATUS}`. ${VERIFICATION_NEXT_ACTION}
+**Phase {phase}** has a completion record for every plan, but verification reads `${VERIFICATION_STATUS}`. ${VERIFICATION_NEXT_ACTION}
 
 `/clear` then:
 

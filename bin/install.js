@@ -1396,6 +1396,8 @@ const resolveBashRunner = hooksSurface.resolveBashRunner;
 // referencesHook: pure predicate over hook entry objects, shared between
 // install() and finishInstall() (ADR-857 phase 5f-1b).
 const referencesHook = hooksSurface.referencesHook;
+const gsdHookCallFile = hooksSurface.gsdHookCallFile;
+const indexHooks = hooksSurface.indexHooks;
 // applySettingsJsonHooks: mutates settings.hooks.* in place with all GSD-managed
 // hook registrations for settings.json-surface runtimes (ADR-857 phase 5f-1b).
 const applySettingsJsonHooks = hooksSurface.applySettingsJsonHooks;
@@ -1695,13 +1697,26 @@ function writeSettings(settingsPath, settings) {
   atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8');
 }
 
+/** A settings hook whose command names a managed GSD script. */
+function isManagedSettingsHook(h) {
+  return Boolean(h) && typeof h.command === 'string' && isManagedHookCommand(h.command, { surface: 'settings-json' });
+}
+
 /**
- * #6648: remove the GSD-managed entries from a settings object's `hooks` (an Antigravity install of an earlier
- * version registered them there, a key Antigravity never loads). Entries and hooks that are not GSD's keep their
- * place and bytes; an event that ends empty is dropped, and so is `hooks` when it ends empty. Returns whether
- * anything was removed.
+ * #7329: what the #338 move takes out of the shared file: a managed hook that does nothing but call its script.
+ * `sha256sum hooks/gsd-write-guard.js` is the team's own and stays.
  */
-function pruneManagedSettingsHooks(settings) {
+function isSharedGsdHook(h) {
+  return isManagedSettingsHook(h) && gsdHookCallFile(h) !== null;
+}
+
+/**
+ * #6648: remove the GSD-managed commands from a settings object's `hooks` (an Antigravity install of an earlier
+ * version registered them there, a key Antigravity never loads; the #338 migration moves them out of the shared
+ * settings.json). Groups and hooks that are not GSD's keep their place and bytes; a group or event that this empties
+ * is dropped, and so is `hooks` when it ends empty. Returns whether anything was removed.
+ */
+function pruneManagedSettingsHooks(settings, isOurs = isManagedSettingsHook) {
   const hooks = settings && settings.hooks;
   if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return false;
   let changed = false;
@@ -1712,8 +1727,7 @@ function pruneManagedSettingsHooks(settings) {
     let eventChanged = false;
     for (const entry of entries) {
       if (!entry || typeof entry !== 'object' || !Array.isArray(entry.hooks)) { kept.push(entry); continue; }
-      const remaining = entry.hooks.filter((h) => !(h && typeof h.command === 'string'
-        && isManagedHookCommand(h.command, { surface: 'settings-json' })));
+      const remaining = entry.hooks.filter((h) => !isOurs(h));
       if (remaining.length === entry.hooks.length) { kept.push(entry); continue; }
       eventChanged = true;
       if (remaining.length > 0) kept.push({ ...entry, hooks: remaining });
@@ -1725,6 +1739,36 @@ function pruneManagedSettingsHooks(settings) {
   }
   if (changed && Object.keys(hooks).length === 0) delete settings.hooks;
   return changed;
+}
+
+/**
+ * #338: add the GSD commands of the shared settings' `hooks` to the local `hooks` object, which is mutated. Every
+ * hook isSharedGsdHook selects, which the move then prunes from the shared file, is in the local one under a matcher that
+ * covers its own. #7329: a group can also hold user commands; those stay in the shared file.
+ */
+function mergeSharedGsdHooks(sharedHooks, localHooks) {
+  for (const [eventName, entries] of Object.entries(sharedHooks)) {
+    if (!Array.isArray(entries)) continue;
+    let held; // the local hooks of this event, with those moved so far
+    for (const entry of entries) {
+      if (!entry || !Array.isArray(entry.hooks)) continue;
+      const gsdHooks = entry.hooks.filter(isSharedGsdHook);
+      if (gsdHooks.length === 0) continue;
+      // An own array, also for an event named `__proto__` or `constructor`.
+      if (!Object.hasOwn(localHooks, eventName) || !Array.isArray(localHooks[eventName])) {
+        Object.defineProperty(localHooks, eventName, { value: [], writable: true, enumerable: true, configurable: true });
+      }
+      // A hook goes unless the local file, or a group moved before it, holds that very hook under a covering matcher.
+      held ??= indexHooks(localHooks[eventName]);
+      const moved = { ...entry, hooks: [] };
+      for (const h of gsdHooks) {
+        if (held.covers(entry.matcher, h)) continue;
+        held.add(entry.matcher, h);
+        moved.hooks.push(h);
+      }
+      if (moved.hooks.length > 0) localHooks[eventName].push(moved);
+    }
+  }
 }
 
 /**
@@ -8995,7 +9039,7 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
 /**
  * Clean up orphaned hook registrations from settings.json
  */
-function cleanupOrphanedHooks(settings) {
+function cleanupOrphanedHooks(settings, { shared = false } = {}) {
   const orphanedHookPatterns = [
     'gsd-notify.sh',  // Removed in v1.6.x
     'hooks/statusline.js',  // Renamed to gsd-statusline.js in v1.9.0
@@ -9003,6 +9047,12 @@ function cleanupOrphanedHooks(settings) {
     'gsd-intel-session.js',  // Removed in v1.9.2
     'gsd-intel-prune.js',  // Removed in v1.9.2
   ];
+  // #7329: the shared settings.json is the team's file. Only a hook that does nothing but call a retired `gsd-*`
+  // file is GSD's to remove there, its statusLine is not rewritten, and the caller reports the removal once the file
+  // is written.
+  const isOrphaned = (h) => (shared
+    ? orphanedHookPatterns.includes(gsdHookCallFile(h))
+    : orphanedHookPatterns.some(pattern => h.command.includes(pattern)));
 
   let cleanedHooks = false;
 
@@ -9011,24 +9061,24 @@ function cleanupOrphanedHooks(settings) {
     for (const eventType of Object.keys(settings.hooks)) {
       const hookEntries = settings.hooks[eventType];
       if (Array.isArray(hookEntries)) {
-        // Filter out entries that contain orphaned hooks
-        const filtered = hookEntries.filter(entry => {
-          if (entry.hooks && Array.isArray(entry.hooks)) {
-            // Check if any hook in this entry matches orphaned patterns
-            const hasOrphaned = entry.hooks.some(h =>
-              h.command && orphanedHookPatterns.some(pattern => h.command.includes(pattern))
-            );
-            if (hasOrphaned) {
-              cleanedHooks = true;
-              return false;  // Remove this entry
-            }
-          }
-          return true;  // Keep this entry
-        });
-        settings.hooks[eventType] = filtered;
+        // Remove the orphaned commands only; a group goes when this leaves it empty (#7329).
+        const kept = [];
+        for (const entry of hookEntries) {
+          if (!entry || !Array.isArray(entry.hooks)) { kept.push(entry); continue; }
+          const remaining = entry.hooks.filter(h => !(h && typeof h.command === 'string'
+            && isOrphaned(h)));
+          if (remaining.length === entry.hooks.length) { kept.push(entry); continue; }
+          cleanedHooks = true;
+          if (remaining.length > 0) kept.push({ ...entry, hooks: remaining });
+        }
+        if (kept.length === 0 && hookEntries.length > 0) delete settings.hooks[eventType];
+        else settings.hooks[eventType] = kept;
       }
     }
+    if (cleanedHooks && Object.keys(settings.hooks).length === 0) delete settings.hooks;
   }
+
+  if (shared) return settings;
 
   if (cleanedHooks) {
     console.log(`  ${green}✓${reset} Removed orphaned hook registrations`);
@@ -9062,6 +9112,7 @@ function cleanupOrphanedHooks(settings) {
  *   - agent hooks require a "prompt" field
  *   - command hooks require a "command" field
  *   - entries must have a valid "hooks" array (non-array/missing is removed)
+ *   - null or non-object entries and hooks are removed
  *
  * @param {object} settings - The settings object (mutated in place)
  * @returns {object} The same settings object
@@ -9078,14 +9129,18 @@ function validateHookFields(settings) {
     // Pass 1: validate each entry, building a new array without mutation
     const validated = [];
     for (const entry of hookEntries) {
-      // Entries without a hooks sub-array are structurally invalid — remove them
-      if (!entry.hooks || !Array.isArray(entry.hooks)) {
+      // Null entries and entries without a hooks sub-array are structurally invalid — remove them
+      if (!entry || !Array.isArray(entry.hooks)) {
         fixedHooks = true;
         continue;
       }
 
       // Filter invalid hooks within the entry
       const validHooks = entry.hooks.filter(h => {
+        if (!h || typeof h !== 'object') {
+          fixedHooks = true;
+          return false;
+        }
         if (h.type === 'agent' && !h.prompt) {
           fixedHooks = true;
           return false;
@@ -14705,11 +14760,14 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     const sharedSettingsPath = path.join(targetDir, 'settings.json');
     const sharedRaw = readSettings(sharedSettingsPath);
     if (sharedRaw && typeof sharedRaw === 'object') {
-      const hasGsdHooks = sharedRaw.hooks && Object.values(sharedRaw.hooks).some(
+      const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+      // #7329: retired hooks go first; the move below does not know their names.
+      const sharedBefore = JSON.stringify(sharedRaw);
+      cleanupOrphanedHooks(sharedRaw, { shared: true });
+      const cleanedShared = JSON.stringify(sharedRaw) !== sharedBefore;
+      const hasGsdHooks = isPlainObject(sharedRaw.hooks) && Object.values(sharedRaw.hooks).some(
         entries => Array.isArray(entries) && entries.some(
-          entry => entry && entry.hooks && Array.isArray(entry.hooks) && entry.hooks.some(
-            h => h && typeof h.command === 'string' && isManagedHookCommand(h.command, { surface: 'settings-json' })
-          )
+          entry => entry && entry.hooks && Array.isArray(entry.hooks) && entry.hooks.some(isSharedGsdHook)
         )
       );
       const hasGsdStatusline = sharedRaw.statusLine && sharedRaw.statusLine.command &&
@@ -14722,9 +14780,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // relocating them. Leaving both files untouched lets the migration retry
       // once the user repairs the local file.
       const localRaw = needsMigration ? readSettings(settingsPath) : null;
-      if (needsMigration && localRaw === null) {
+      // #7329: hooks added to a local `hooks` value that is not an object would be lost.
+      const badLocalHooks = hasGsdHooks && localRaw && localRaw.hooks && !isPlainObject(localRaw.hooks);
+      if (needsMigration && (localRaw === null || badLocalHooks)) {
         console.log('  ' + yellow + 'i' + reset + '  Skipping #338 migration — ' + settingsFileName +
-          ' could not be parsed. Your existing settings are preserved.');
+          (badLocalHooks ? ' has a `hooks` value that is not an object.' : ' could not be parsed.') +
+          ' Your existing settings are preserved.');
       } else if (needsMigration) {
         // Merge GSD entries into settings.local.json
         if (hasGsdStatusline && !localRaw.statusLine) {
@@ -14732,26 +14793,30 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
         }
         if (hasGsdHooks) {
           if (!localRaw.hooks) localRaw.hooks = {};
-          for (const [eventName, entries] of Object.entries(sharedRaw.hooks || {})) {
-            if (!Array.isArray(entries)) continue;
-            const gsdEntries = entries.filter(
-              entry => entry && entry.hooks && Array.isArray(entry.hooks) && entry.hooks.some(
-                h => h && typeof h.command === 'string' && isManagedHookCommand(h.command, { surface: 'settings-json' })
-              )
-            );
-            if (gsdEntries.length > 0) {
-              if (!localRaw.hooks[eventName]) localRaw.hooks[eventName] = [];
-              // Only merge entries not already present in local
-              for (const entry of gsdEntries) {
-                const alreadyPresent = localRaw.hooks[eventName].some(
-                  le => le && le.hooks && Array.isArray(le.hooks) && le.hooks.some(
-                    lh => lh && entry.hooks.some(eh => eh && eh.command === lh.command)
-                  )
-                );
-                if (!alreadyPresent) localRaw.hooks[eventName].push(entry);
-              }
-            }
+          // #7329: both sides are compared as this install writes local hooks, or a bare shared command that comes
+          // back (a checkout) is added again each time. The shared file is only pruned: the copy is what is rewritten.
+          const runner = buildNodeRunnerChainToken();
+          const bashRunner = resolveBashRunner({ platform: process.platform });
+          const localPrefix = projectLocalHookPrefix({ runtime, dirName, hookPathStyle: hostBehaviorsFor(runtime).hookPathStyle });
+          const shellCommands = Object.fromEntries(hooksSurface.SETTINGS_JSON_HOOK_ROWS
+            .filter(row => row.command.build === 'sh')
+            .map(({ file }) => [file, buildLocalShellHookCommand({
+              localPrefix, hookFile: file, bashRunner, runtime, platform: process.platform,
+            })]));
+          const rewriteAsInstalled = (hooks) => {
+            const opts = { platform: process.platform, runtime };
+            const rewritten = Boolean(runner) && rewriteLegacyManagedNodeHookCommands({ hooks }, runner, opts);
+            hooksSurface.reconcileManagedShellHookCommands({ hooks }, shellCommands, opts);
+            hooksSurface.projectPowerShellHookShell({ hooks });
+            return rewritten;
+          };
+          // A JSON copy: structuredClone overflows the stack on a shallower value than JSON can read and write.
+          const sharedAsInstalled = JSON.parse(JSON.stringify(sharedRaw.hooks));
+          rewriteAsInstalled(sharedAsInstalled);
+          if (rewriteAsInstalled(localRaw.hooks)) {
+            console.log(`  ${green}✓${reset} Rewrote legacy managed-hook commands to the runtime-resolving node runner (#2979/#3662)`);
           }
+          mergeSharedGsdHooks(sharedAsInstalled, localRaw.hooks);
         }
         // #5037: read-only preflight of both destinations, so a refused symlink fires before either file is written.
         resolveSettingsWriteTarget(sharedSettingsPath);
@@ -14759,28 +14824,25 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
         fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
         writeSettings(settingsPath, localRaw);
 
-        // Remove GSD entries from shared settings.json
+        // Remove GSD's commands and statusLine from shared settings.json
         if (hasGsdStatusline) {
           delete sharedRaw.statusLine;
         }
         if (hasGsdHooks) {
-          for (const [eventName, entries] of Object.entries(sharedRaw.hooks || {})) {
-            if (!Array.isArray(entries)) continue;
-            sharedRaw.hooks[eventName] = entries.filter(
-              entry => !(entry && entry.hooks && Array.isArray(entry.hooks) && entry.hooks.some(
-                h => h && typeof h.command === 'string' && isManagedHookCommand(h.command, { surface: 'settings-json' })
-              ))
-            );
-            if (sharedRaw.hooks[eventName].length === 0) {
-              delete sharedRaw.hooks[eventName];
-            }
-          }
-          if (sharedRaw.hooks && Object.keys(sharedRaw.hooks).length === 0) {
-            delete sharedRaw.hooks;
-          }
+          pruneManagedSettingsHooks(sharedRaw, isSharedGsdHook);
         }
         writeSettings(sharedSettingsPath, sharedRaw);
+        if (cleanedShared) console.log(`  ${green}✓${reset} Removed orphaned hook registrations`);
         console.log(`  ${green}✓${reset} Migrated GSD hook entries from settings.json to settings.local.json (#338)`);
+      } else if (cleanedShared) {
+        // Cleaning is the only work here, so a refused symlink does not stop the install.
+        try {
+          writeSettings(sharedSettingsPath, sharedRaw);
+          console.log(`  ${green}✓${reset} Removed orphaned hook registrations`);
+        } catch (err) {
+          if (!Object.values(SETTINGS_SYMLINK_REFUSAL).includes(err.code)) throw err;
+          console.warn(`  ${yellow}⚠${reset}  Retired hooks stay in settings.json: ${err.message}`);
+        }
       }
     }
   }
@@ -16406,6 +16468,10 @@ module.exports = {
     saveLocalPatches,
     reportLocalPatches,
     validateHookFields,
+    cleanupOrphanedHooks,
+    pruneManagedSettingsHooks,
+    mergeSharedGsdHooks,
+    isSharedGsdHook,
     populatePristineDir,
     describeBaselineCoverage,
     _resolveUserArtifactStagingRoot,
