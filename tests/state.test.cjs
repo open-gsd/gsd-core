@@ -29974,6 +29974,12 @@ describe('#7459 rows 17, 18 and 27: what a field command takes and reports', () 
     });
   }
 
+  test('#7459 row 27: two spellings, the first value padded -> the line is written, both `updated`', (t) => {
+    const { after, json } = run7459(t, ['patch', '--plan', '  x  ', '--Plan', '100%']);
+    assert.match(after, /^Plan: +100%$/m);
+    assert.deepStrictEqual(json.failed, [], JSON.stringify(json));
+  });
+
   test('#7459 row 27: a field nothing holds the value of is not `updated`', (t) => {
     const { json } = run7459(t, ['patch', '--Phase', '2 of 2 (Two)', '--Current Phase', '1']);
     assert.ok(json.updated.includes('Phase') && !json.updated.includes('Current Phase'), JSON.stringify(json));
