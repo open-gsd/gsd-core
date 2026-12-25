@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 246 | 246 | 246 | 0 | 0 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 307 | 263 | 261 | 44 | 2 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 33 | 33 | 33 | 0 | 0 |
@@ -109,10 +109,23 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Item | Documented in | Type | Options | Missing |
 |------|---------------|------|--------:|---------|
 | `agent-skills` | [CLI-TOOLS.md#agent-skills](../CLI-TOOLS.md#agent-skills) | Reference | 2/2 | — |
+| `agent.classify-failure` | — | — | n/a | — |
 | `assumption-delta.scan` | [CLI-TOOLS.md#assumption-delta](../CLI-TOOLS.md#assumption-delta) | Reference | 2/2 | — |
 | `audit-open` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 1/1 | — |
 | `audit-open.acknowledge` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 12/12 | — |
 | `audit-uat` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
+| `capability.disable` | — | — | 0/3 | `--config-dir`, `--runtime`, `--scope` |
+| `capability.enable` | — | — | 0/3 | `--config-dir`, `--runtime`, `--scope` |
+| `capability.install` | — | — | 0/4 | `--integrity`, `--scope`, `--shared-file`, `--yes` |
+| `capability.list` | — | — | 0/2 | `--json`, `--scope` |
+| `capability.outdated` | — | — | 0/2 | `--json`, `--scope` |
+| `capability.remove` | — | — | 0/2 | `--purge-data`, `--scope` |
+| `capability.set` | [CLI-TOOLS.md#capability-set](../CLI-TOOLS.md#capability-set) | Reference | 8/8 | — |
+| `capability.state` | [CLI-TOOLS.md#capability-state](../CLI-TOOLS.md#capability-state) | Reference | 1/2 | `--runtime` |
+| `capability.trust` | — | — | n/a | — |
+| `capability.trust.list` | — | — | 0/2 | `--json`, `--scope` |
+| `capability.trust.revoke` | — | — | 0/1 | `--project` |
+| `capability.update` | — | — | 0/4 | `--all`, `--scope`, `--shared-file`, `--yes` |
 | `check-commit` | [CLI-TOOLS.md#commit-guard](../CLI-TOOLS.md#commit-guard) | Reference | n/a | — |
 | `check.api-coverage-verify-pre` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
 | `check.auto-mode` | [CLI-TOOLS.md#check-commands](../CLI-TOOLS.md#check-commands) | Reference | n/a | — |
@@ -153,15 +166,28 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `dispatch-capacity` | [CLI-TOOLS.md#dispatch](../CLI-TOOLS.md#dispatch) | Reference | 1/1 | — |
 | `dispatch-isolation` | [CLI-TOOLS.md#executor-routing-and-dispatch-identity](../CLI-TOOLS.md#executor-routing-and-dispatch-identity) | Reference | 8/8 | — |
 | `dispatch-should-flatten` | [CLI-TOOLS.md#dispatch](../CLI-TOOLS.md#dispatch) | Reference | 1/1 | — |
+| `docs-init` | — | — | n/a | — |
 | `drift-guard.authority` | [CLI-TOOLS.md#drift-guard-authority](../CLI-TOOLS.md#drift-guard-authority) | Reference | n/a | — |
 | `drift-guard.phase-status` | [CLI-TOOLS.md#drift-guard-phase-status---phase-n](../CLI-TOOLS.md#drift-guard-phase-status---phase-n) | Reference | 1/1 | — |
 | `drift-guard.severity` | [CLI-TOOLS.md#drift-guard-severity---status-status---authority-authority](../CLI-TOOLS.md#drift-guard-severity---status-status---authority-authority) | Reference | 2/2 | — |
 | `effort.sync` | [COMMANDS.md#effort-sync](../COMMANDS.md#effort-sync) | Reference | 4/4 | — |
+| `estimate-calibrate` | — | — | n/a | — |
+| `estimate-calibration` | — | — | n/a | — |
+| `estimate-check` | — | — | 0/2 | `--calibrated`, `--tokens` |
+| `eval.score` | [CLI-TOOLS.md#query-evalscore](../CLI-TOOLS.md#query-evalscore) | Reference | 3/3 | — |
+| `extract-messages` | — | — | 0/3 | `--limit`, `--path`, `--session` |
 | `find-phase` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
+| `from-gsd2` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 3/3 | — |
 | `frontmatter.get` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
 | `frontmatter.merge` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
 | `frontmatter.set` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 2/2 | — |
 | `frontmatter.validate` | [CLI-TOOLS.md#frontmatter-commands](../CLI-TOOLS.md#frontmatter-commands) | Reference | 1/1 | — |
+| `gap-analysis` | — | — | 0/2 | `--phase-dir`, `--phase-req-ids` |
+| `generate-claude-md` | — | — | 0/3 | `--auto`, `--force`, `--output` |
+| `generate-claude-profile` | — | — | 0/3 | `--analysis`, `--global`, `--output` |
+| `generate-dev-preferences` | — | — | 0/3 | `--analysis`, `--output`, `--stack` |
+| `generate-slug` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
+| `git.base-branch` | — | — | 0/1 | `--is-protected` |
 | `graphify.build` | [CLI-TOOLS.md#graphify](../CLI-TOOLS.md#graphify) | Reference | n/a | — |
 | `graphify.diff` | [CLI-TOOLS.md#graphify](../CLI-TOOLS.md#graphify) | Reference | n/a | — |
 | `graphify.query` | [CLI-TOOLS.md#graphify](../CLI-TOOLS.md#graphify) | Reference | 1/1 | — |
@@ -197,6 +223,15 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `init.update` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
 | `init.verify-work` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
 | `inspect-dispatch-isolation` | [CLI-TOOLS.md#executor-routing-and-dispatch-identity](../CLI-TOOLS.md#executor-routing-and-dispatch-identity) | Reference | 7/7 | — |
+| `intel.api-surface` | [COMMANDS.md#gsd-tools-intel-api-surface](../COMMANDS.md#gsd-tools-intel-api-surface) | Reference | n/a | — |
+| `intel.diff` | — | — | n/a | — |
+| `intel.extract-exports` | — | — | n/a | — |
+| `intel.patch-meta` | — | — | n/a | — |
+| `intel.query` | [CLI-TOOLS.md#intel-commands](../CLI-TOOLS.md#intel-commands) | Reference | n/a | — |
+| `intel.snapshot` | — | — | n/a | — |
+| `intel.status` | — | — | n/a | — |
+| `intel.update` | — | — | n/a | — |
+| `intel.validate` | — | — | n/a | — |
 | `lane-evidence-clear` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | 1/1 | — |
 | `lane-evidence-persist` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | n/a | — |
 | `lane-evidence-read` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | n/a | — |
@@ -228,7 +263,10 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `phase.uat-passed` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 2/2 | — |
 | `phases.clear` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 3/3 | — |
 | `phases.list` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 3/3 | — |
+| `planning.inspect` | [CLI-TOOLS.md#planning-inspect](../CLI-TOOLS.md#planning-inspect) | Reference | n/a | — |
 | `pr-subrepo` | [CLI-TOOLS.md#pr-subrepo-message---repo-path---branch-name](../CLI-TOOLS.md#pr-subrepo-message---repo-path---branch-name) | Reference | 2/2 | — |
+| `profile-questionnaire` | — | — | 0/1 | `--answers` |
+| `profile-sample` | — | — | 0/4 | `--limit`, `--max-chars`, `--max-per-project`, `--path` |
 | `progress.bar` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `project-context` | [COMMANDS.md#gsd-tools-query-project-context](../COMMANDS.md#gsd-tools-query-project-context) | Reference | n/a | — |
 | `project-instruction-file` | [CLI-TOOLS.md#project-instruction-file---runtime-id](../CLI-TOOLS.md#project-instruction-file---runtime-id) | Reference | 1/1 | — |
@@ -252,6 +290,9 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `refactor.decline` | [COMMANDS.md#gsd-tools-refactor](../COMMANDS.md#gsd-tools-refactor) | Reference | 2/2 | — |
 | `refactor.evaluate` | [COMMANDS.md#gsd-tools-refactor](../COMMANDS.md#gsd-tools-refactor) | Reference | 2/2 | — |
 | `refactor.status` | [COMMANDS.md#gsd-tools-refactor](../COMMANDS.md#gsd-tools-refactor) | Reference | 1/1 | — |
+| `requirements.mark-complete` | [CLI-TOOLS.md#milestone-commands](../CLI-TOOLS.md#milestone-commands) | Reference | n/a | — |
+| `requirements.ready-ids` | — | — | n/a | — |
+| `requirements.revert-phase` | [CLI-TOOLS.md#milestone-commands](../CLI-TOOLS.md#milestone-commands) | Reference | n/a | — |
 | `research-plan` | [CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache](../CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache) | Reference | 1/1 | — |
 | `research-store.get` | [CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache](../CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache) | Reference | 1/1 | — |
 | `research-store.put` | [CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache](../CLI-TOOLS.md#research-plan-research-store-get-research-store-put--the-research-cache) | Reference | 5/5 | — |
@@ -283,10 +324,14 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `roadmap.update-plan-progress` | [CLI-TOOLS.md#roadmap-commands](../CLI-TOOLS.md#roadmap-commands) | Reference | n/a | — |
 | `roadmap.upgrade` | [COMMANDS.md#roadmap-upgrade---convention-target](../COMMANDS.md#roadmap-upgrade---convention-target) | Reference | 2/2 | — |
 | `roadmap.validate` | [COMMANDS.md#roadmap-validate](../COMMANDS.md#roadmap-validate) | Reference | n/a | — |
+| `run-with-timeout` | — | — | n/a | — |
 | `runtime-identity` | [COMMANDS.md#runtime-identity](../COMMANDS.md#runtime-identity) | Reference | n/a | — |
 | `scaffold` | [CLI-TOOLS.md#scaffold-commands](../CLI-TOOLS.md#scaffold-commands) | Reference | 2/2 | — |
+| `scan-sessions` | — | — | 0/3 | `--json`, `--path`, `--verbose` |
 | `select-revert-commits` | [CLI-TOOLS.md#select-revert-commits---range-git-range---phase-id----plan-id](../CLI-TOOLS.md#select-revert-commits---range-git-range---phase-id----plan-id) | Reference | 3/3 | — |
+| `skill-manifest` | [CLI-TOOLS.md#skill-manifest](../CLI-TOOLS.md#skill-manifest) | Reference | 2/2 | — |
 | `skills-root` | [CLI-TOOLS.md#environment-and-codebase-map-helpers](../CLI-TOOLS.md#environment-and-codebase-map-helpers) | Reference | n/a | — |
+| `smart-entry` | [CLI-TOOLS.md#smart-entry](../CLI-TOOLS.md#smart-entry) | Reference | 1/1 | — |
 | `stamp-codebase-map` | [CLI-TOOLS.md#environment-and-codebase-map-helpers](../CLI-TOOLS.md#environment-and-codebase-map-helpers) | Reference | 1/1 | — |
 | `state-snapshot` | [CLI-TOOLS.md#state-snapshot](../CLI-TOOLS.md#state-snapshot) | Reference | n/a | — |
 | `state.add-blocker` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 2/2 | — |
@@ -316,6 +361,8 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `state.validate` | [COMMANDS.md#state-validate](../COMMANDS.md#state-validate) | Reference | 1/1 | — |
 | `stats.json` | [CLI-TOOLS.md#stats-json](../CLI-TOOLS.md#stats-json) | Reference | n/a | — |
 | `summary-extract` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 1/1 | — |
+| `task.is-behavior-adding` | — | — | 0/1 | `--task-content` |
+| `task.resolve-content` | [COMMANDS.md#task-resolve-content---plan-path---task-id-id---raw](../COMMANDS.md#task-resolve-content---plan-path---task-id-id---raw) | Reference | 2/2 | — |
 | `teams-status` | [CLI-TOOLS.md#query-teams-status](../CLI-TOOLS.md#query-teams-status) | Reference | 1/1 | — |
 | `template.fill` | [CLI-TOOLS.md#template-commands](../CLI-TOOLS.md#template-commands) | Reference | 6/6 | — |
 | `template.select` | [CLI-TOOLS.md#template-commands](../CLI-TOOLS.md#template-commands) | Reference | n/a | — |
@@ -347,13 +394,27 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `verify.references` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | n/a | — |
 | `verify.schema-drift` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | 1/1 | — |
 | `websearch` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 2/2 | — |
+| `windows.append` | — | — | 0/5 | `--description`, `--file`, `--kind`, `--line`, `--phase` |
+| `windows.fixed` | — | — | n/a | — |
+| `windows.status` | — | — | n/a | — |
+| `windows.waive` | — | — | n/a | — |
 | `workstream.complete` | [CLI-TOOLS.md#workstream-complete-name](../CLI-TOOLS.md#workstream-complete-name) | Reference | n/a | — |
 | `workstream.create` | [CLI-TOOLS.md#workstreams](../CLI-TOOLS.md#workstreams) | Reference | 2/2 | — |
 | `workstream.get` | [CLI-TOOLS.md#workstreams](../CLI-TOOLS.md#workstreams) | Reference | n/a | — |
 | `workstream.list` | [CLI-TOOLS.md#workstreams](../CLI-TOOLS.md#workstreams) | Reference | n/a | — |
 | `workstream.progress` | [CLI-TOOLS.md#workstreams](../CLI-TOOLS.md#workstreams) | Reference | n/a | — |
-| `workstream.set` | [CLI-TOOLS.md#workstreams](../CLI-TOOLS.md#workstreams) | Reference | n/a | — |
+| `workstream.set` | [CLI-TOOLS.md#workstreams](../CLI-TOOLS.md#workstreams) | Reference | 0/1 | `--clear` |
 | `workstream.status` | [CLI-TOOLS.md#workstream-status-name](../CLI-TOOLS.md#workstream-status-name) | Reference | n/a | — |
+| `worktree.base-check` | [CLI-TOOLS.md#worktree-commands](../CLI-TOOLS.md#worktree-commands) | Reference | 2/2 | — |
+| `worktree.cleanup-wave` | — | — | 0/1 | `--manifest` |
+| `worktree.create` | [CLI-TOOLS.md#worktree-creation](../CLI-TOOLS.md#worktree-creation) | Reference | 8/8 | — |
+| `worktree.reap-orphans` | — | — | n/a | — |
+| `worktree.record-agent` | [CLI-TOOLS.md#wave-manifest-recording](../CLI-TOOLS.md#wave-manifest-recording) | Reference | 7/7 | — |
+| `worktree.set-baseref` | [CLI-TOOLS.md#worktree-commands](../CLI-TOOLS.md#worktree-commands) | Reference | n/a | — |
+| `worktree.worker-complete` | — | — | 0/3 | `--exit-code`, `--note`, `--path` |
+| `worktree.worker-record` | — | — | 0/6 | `--executor-runtime`, `--log-file`, `--path`, `--pid`, `--plan`, `--summary-path` |
+| `worktree.worker-status` | — | — | 0/2 | `--path`, `--root` |
+| `write-profile` | — | — | 0/3 | `--input`, `--output`, `--profile-path` |
 
 ## Config keys
 
