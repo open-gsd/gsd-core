@@ -6410,12 +6410,12 @@ function stripPlaceholderLines(body: string): string {
   const unfenced = maskFencedLines(body).split('\n');
   const child = unfenced.findIndex((line) => /^ {0,3}#{1,6}\s/.test(line));
   const end = child < 0 ? lines.length : child;
-  if (unfenced.slice(0, end).some((line) => STATE_LIST_ITEM_OR_TABLE_ROW_RE.test(line))) return body;
+  // What the readers see: a line inside a block comment is no entry and no placeholder.
+  const visible = blankBlockComments([...unfenced], new Map(tokenizeHeadings(body).map((h) => [h.line, h])));
+  if (visible.slice(0, end).some((line) => STATE_LIST_ITEM_OR_TABLE_ROW_RE.test(line))) return body;
   const blank = (i: number): boolean => i < 0 || i >= end || lines[i].trim() === '';
   const answers = (i: number): boolean => !/yet[\s()_*.]*$/i.test(lines[i])
     && /[:?][*_]*$/.test(lines.slice(0, i).join('\n').trimEnd());
-  // What the readers see: a line inside a block comment is no placeholder.
-  const visible = blankBlockComments([...unfenced], new Map(tokenizeHeadings(body).map((h) => [h.line, h])));
   return lines
     .filter((_, i) => !(i < end && isNothingWording(visible[i].trim()) && blank(i - 1) && blank(i + 1) && !answers(i)))
     .join('\n');
