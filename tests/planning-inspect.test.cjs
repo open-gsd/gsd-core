@@ -431,16 +431,13 @@ describe('planning inspect — dispatch and usage', () => {
     const tmpDir = createTempProject();
     t.after(() => cleanup(tmpDir));
     buildHealthyFixture(tmpDir);
-    // Row 13: `--raw --raw` — v1 takes no flags, so `--raw` (recognized by
-    // other query commands) is itself rejected by this command's own usage
-    // check. The row's contract is "no crash; deterministic", which this
-    // proves by running twice and asserting the two failures are identical.
+    // Row 13: `--raw --raw` — the entry point takes every `--raw` before a bare `--` (#6089), so a
+    // repeated one is the same command. The row's contract is "no crash; deterministic".
     const first = runInspect(tmpDir, ['--raw', '--raw']);
     const second = runInspect(tmpDir, ['--raw', '--raw']);
-    assert.strictEqual(first.success, false);
-    assert.strictEqual(second.success, false);
-    assert.strictEqual(first.error, second.error);
-    assert.strictEqual(/\n\s*at\s/.test(first.error), false, `stderr must not carry a stack trace: ${first.error}`);
+    assert.strictEqual(first.success, true, first.error);
+    assert.strictEqual(second.success, true, second.error);
+    assert.strictEqual(first.output, second.output);
   });
 
   test('rejectsFlagShapedValueWithoutStackTrace', (t) => {

@@ -7,7 +7,8 @@
  *   $ARGUMENTS
  *   GSD_ARGS_END
  *
- * and `/gsd-quick-batch` feeds `parse-args` through the same shape with `GSD_QUICK_BATCH_ARGS_END`.
+ * and `/gsd-quick-batch` feeds `parse-args` through the same shape with `GSD_QUICK_BATCH_ARGS_END`,
+ * `/gsd-graphify query` its term with `GSD_TERM_END` (#6089).
  * The harness replaces `$ARGUMENTS` with the typed text before the shell parses the fence, so typed
  * text with a terminator line of its own closes the heredoc early and the lines after it run as
  * shell. A literal in a shipped file cannot be made unforgeable, so each install replaces it with
@@ -20,7 +21,7 @@ import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** The canonical terminators the shipped workflows and commands carry. */
-export const ARGS_TERMINATORS: readonly string[] = Object.freeze(['GSD_ARGS_END', 'GSD_QUICK_BATCH_ARGS_END']);
+export const ARGS_TERMINATORS: readonly string[] = Object.freeze(['GSD_ARGS_END', 'GSD_QUICK_BATCH_ARGS_END', 'GSD_TERM_END']);
 
 /** The terminator every workflow carries. */
 export const ARGS_TERMINATOR = 'GSD_ARGS_END';

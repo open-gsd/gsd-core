@@ -19,6 +19,7 @@ tests/agent-skills.test.cjs	baseline (#6551)
 tests/antigravity-hooks-json-6648.test.cjs	#6648: joins the tier: runs the real installer and hook adapter as child processes, so command quoting and home paths are real OS signal
 tests/api-coverage.test.cjs	baseline (#6551)
 tests/args-terminator-nonce.test.cjs	baseline (#6551)
+tests/audit-workstream-layouts.test.cjs	#7419: joins the tier: its archived reports are file links to outside the planning root, and the containment check resolves real paths, which differ per OS
 tests/autopause-cli.test.cjs	baseline (#6551)
 tests/blocking-guard-budget-parity.test.cjs	baseline (#6551)
 tests/broken-windows.test.cjs	baseline (#6551)
@@ -55,6 +56,7 @@ tests/claude-orchestration-4747.test.cjs	baseline (#6551)
 tests/cleanup-wave-primary-precheck-6917.test.cjs	#6917: joins the tier: compares real git status paths with the primary checkout's files, so path case and separators are real OS signal
 tests/cli-parity.process.test.cjs	baseline (#6551)
 tests/cli-surface-host-router-locks.test.cjs	#6088: joins the tier: its cases run the CLI against projects under the resolved temp directory, which on macOS is a /var to /private/var link
+tests/cli-surface-orchestration-gate-locks.test.cjs	#6089: joins the tier: runs the shipped graphify query fence under zsh, and the CLI against projects under the resolved tmpdir (/var -> /private/var)
 tests/cli-surface-parity.test.cjs	#6088: joins the tier: its --json cases compare CLI output and files under the resolved temp directory, which on macOS is a /var to /private/var link
 tests/cline-install.test.cjs	baseline (#6551)
 tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
@@ -62,6 +64,7 @@ tests/code-review-fix-pipeline-regression.process.test.cjs	#6991: bash, zsh and 
 tests/code-review-fix-report-7304.process.test.cjs	#7304: joins the tier: it runs the shipped fix and ledger fences with real git and the macOS mv and awk, under bash and under zsh (the zsh rows run on darwin only)
 tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows and realpath comparisons of the carried file are real macOS signal (the temp directory is a /var to /private/var link), and the commit_review glob fence runs under zsh, the macOS default shell, where an unmatched glob is an error
 tests/code-review-pipeline-regression.test.cjs	baseline (#6551)
+tests/code-review-structural-findings.process.test.cjs	#7422: runs the shipped structural findings block with the macOS BSD sed, which refuses a byte that is not UTF-8 in a UTF-8 locale, under bash and zsh
 tests/code-review-tier3-files-override-scoping.test.cjs	baseline (#6551)
 tests/code-review.test.cjs	baseline (#6551)
 tests/codex-agent-roster-emit-6158.test.cjs	baseline (#6551)
@@ -93,6 +96,7 @@ tests/custom-phase-readers.test.cjs	baseline (#6551)
 tests/custom-phase-review-round7.test.cjs	baseline (#6551)
 tests/decisions.test.cjs	#5798: canonical-tmpdir routes it to the real macOS tier
 tests/default-flip-documentation-lint.test.cjs	baseline (#6551)
+tests/deferred-items-table-rows.process.test.cjs	#7420: joins the tier: runs the shipped milestone-close block in bash and zsh with the system jq
 tests/dispatch-isolation-derived-executor.test.cjs	baseline (#6551)
 tests/docs-update.test.cjs	baseline (#6551)
 tests/drift-whole-change-set.test.cjs	baseline (#6551)

@@ -16,6 +16,7 @@ tests/agent-install-check.test.cjs	baseline (#6551)
 tests/agent-skills.test.cjs	baseline (#6551)
 tests/antigravity-hooks-json-6648.test.cjs	#6648: joins the tier: runs the real installer and hook adapter as child processes, so command quoting and home paths are real OS signal
 tests/args-terminator-nonce.test.cjs	baseline (#6551)
+tests/audit-workstream-layouts.test.cjs	#7419: joins the tier: its archived reports are file links to outside the planning root, and the containment check resolves real paths, which differ per OS
 tests/autopause-cli.test.cjs	baseline (#6551)
 tests/blocking-guard-budget-parity.test.cjs	baseline (#6551)
 tests/broken-windows.test.cjs	baseline (#6551)
@@ -51,6 +52,7 @@ tests/claude-md.test.cjs	baseline (#6551)
 tests/claude-orchestration-4747.test.cjs	baseline (#6551)
 tests/cleanup-wave-primary-precheck-6917.test.cjs	#6917: joins the tier: compares real git status paths with the primary checkout's files, so path case and separators are real OS signal
 tests/cli-surface-host-router-locks.test.cjs	baseline (#6551)
+tests/cli-surface-orchestration-gate-locks.test.cjs	#6089: joins the tier: runs the CLI against git projects whose printed paths differ on Windows, and branches on process.platform for rows that cannot run on win32
 tests/cline-install.test.cjs	baseline (#6551)
 tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
 tests/close-phase-todos-padded-resolves.test.cjs	baseline (#6551)
@@ -61,6 +63,7 @@ tests/code-review-flags.test.cjs	#6237: joins the tier: it runs the shipped code
 tests/code-review-necessity.test.cjs	baseline (#6551)
 tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows need symlink creation (privileged on Windows, so those rows skip without it), its read-only phase directory row is a POSIX chmod case that carries the win32 skip, and the shipped workflow fences run under bash (Git Bash on win32) through the process seam
 tests/code-review-pipeline-regression.test.cjs	baseline (#6551)
+tests/code-review-structural-findings.process.test.cjs	#7422: runs the shipped structural findings block under Git Bash with native temp paths, and puts a stand-in sed first on that shell PATH
 tests/code-review-tier3-files-override-scoping.test.cjs	baseline (#6551)
 tests/code-review.test.cjs	baseline (#6551)
 tests/code-reviewer-contribution.test.cjs	baseline (#6551)
