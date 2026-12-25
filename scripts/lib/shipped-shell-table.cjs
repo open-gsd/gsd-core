@@ -12,7 +12,7 @@ const BUILTINS = Object.freeze([
   'complete', 'continue', 'declare', 'dirs', 'disown', 'echo', 'enable', 'eval', 'exec', 'exit',
   'export', 'false', 'fc', 'fg', 'getopts', 'hash', 'help', 'history', 'jobs', 'kill', 'let',
   'local', 'logout', 'mapfile', 'popd', 'printf', 'pushd', 'pwd', 'read', 'readarray', 'readonly',
-  'return', 'set', 'setopt', 'shift', 'shopt', 'source', 'suspend', 'test', 'times', 'trap', 'true',
+  'return', 'set', 'setopt', 'shift', 'shopt', 'source', 'suspend', 'test', 'time', 'times', 'trap', 'true',
   'type', 'typeset', 'ulimit', 'umask', 'unalias', 'unset', 'unsetopt', 'wait',
 ]);
 
@@ -49,9 +49,12 @@ const NO_TIMEOUT = 'stock macOS has no GNU timeout (#2351); use gsd_run run-with
 
 const REFUSED = Object.freeze({
   find: 'agent shells refuse it (#4805); use a guarded glob loop for a known shallow directory, '
-    + 'or git ls-files -co --exclude-standard (with git grep --no-index -l as the fallback) for the project',
+    + "or git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- <pathspec> for the project",
   timeout: NO_TIMEOUT,
   gtimeout: NO_TIMEOUT,
 });
 
-module.exports = { BUILTINS, EXTERNAL, REFUSED };
+// Other spellings of a row above: judged by that row.
+const ALIASES = Object.freeze({ egrep: 'grep', fgrep: 'grep' });
+
+module.exports = { ALIASES, BUILTINS, EXTERNAL, REFUSED };

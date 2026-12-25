@@ -18,8 +18,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { ExitError, runMain } = require('./lib/cli-exit.cjs');
-const { SURFACES, markdownFiles, shellFences, fencedBlocks, readFence } = require('./lib/shipped-markdown.cjs');
-const { BUILTINS, EXTERNAL, REFUSED } = require('./lib/shipped-shell-table.cjs');
+const { SURFACES, markdownFiles, shellFences, fencedBlocks, readFence, refusedCallsOfUntagged } = require('./lib/shipped-markdown.cjs');
+const { ALIASES, BUILTINS, EXTERNAL, REFUSED } = require('./lib/shipped-shell-table.cjs');
 const { isDeclared, isUntrackedDeclaration } = require('./lib/shipped-command-scan.cjs');
 const { unreachableWorkflows } = require('./command-contract-helpers.cjs');
 const { locateFrontmatterFence } = require('../gsd-core/bin/lib/frontmatter-fence.cjs');
@@ -38,8 +38,9 @@ function bannedFlag(args, banned) {
 
 function judgeCall({ name, args }, defined) {
   if (Object.hasOwn(REFUSED, name)) return { reason: 'disallowed_command', detail: `${name}: ${REFUSED[name]}` };
-  if (Object.hasOwn(EXTERNAL, name)) {
-    const { bannedFlags = [], why } = EXTERNAL[name];
+  const row = Object.hasOwn(ALIASES, name) ? ALIASES[name] : name;
+  if (Object.hasOwn(EXTERNAL, row)) {
+    const { bannedFlags = [], why } = EXTERNAL[row];
     const flag = bannedFlag(args, bannedFlags);
     return flag ? { reason: 'disallowed_flag', detail: `${name} ${flag}: ${why}` } : null;
   }
@@ -47,25 +48,32 @@ function judgeCall({ name, args }, defined) {
   return { reason: 'disallowed_command', detail: `${name}: not in scripts/lib/shipped-shell-table.cjs` };
 }
 
-// Findings of one file's shell fences, `untracked_ignore` included.
+// An untracked declaration is a finding on every line, in a fence or not.
+function untrackedDeclarations(text) {
+  return text.split(/\r\n?|\n/).flatMap((source, index) =>
+    (isUntrackedDeclaration(source) ? [{ reason: 'untracked_ignore', line: index + 1, detail: source.trim() }] : []));
+}
+
+// A fence with no language is checked for refused commands only.
+function judgeUntagged(text) {
+  return fencedBlocks(text)
+    .filter((block) => block.language === '')
+    .flatMap(refusedCallsOfUntagged)
+    .map((call) => ({ ...judgeCall(call, new Set()), line: call.line }));
+}
+
+// Findings of one file's shell fences.
 function judgeShell(text) {
   const fences = shellFences(text);
   const readings = fences.map(readFence);
   const defined = new Set(readings.flatMap((r) => [...r.definitions]));
-  const findings = readings.flatMap((reading) => [
+  return readings.flatMap((reading) => [
     ...reading.problems,
     ...reading.calls.flatMap((call) => {
       const verdict = judgeCall(call, defined);
       return verdict ? [{ ...verdict, line: call.line }] : [];
     }),
   ]);
-  for (const fence of fences) {
-    fence.raw.forEach((source, index) => {
-      if (!isUntrackedDeclaration(source)) return;
-      findings.push({ reason: 'untracked_ignore', line: fence.startLine + 1 + index, detail: source.trim() });
-    });
-  }
-  return findings;
 }
 
 function unterminatedFences(text) {
@@ -76,7 +84,8 @@ function unterminatedFences(text) {
 
 const checkShell = ({ files }) =>
   files.flatMap(({ file, text }) =>
-    [...unterminatedFences(text), ...judgeShell(text)].map((finding) => ({ file, ...finding })));
+    [...unterminatedFences(text), ...judgeShell(text), ...judgeUntagged(text), ...untrackedDeclarations(text)]
+      .map((finding) => ({ file, ...finding })));
 
 // ── R8: the labeled arguments block ──────────────────────────────────────────
 

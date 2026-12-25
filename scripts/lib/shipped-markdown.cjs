@@ -4,6 +4,9 @@
  * Reads shipped markdown for lint-shipped-contract (ADR-4909 D4, #7473): the
  * files of the five authored surfaces, their shell fences, and the command
  * words those fences run.
+ *
+ * Limits of the reader: a command name built at run time is not followed, and a
+ * script piped into a shell (`echo '…' | sh`) is not read.
  */
 
 const fs = require('node:fs');
@@ -11,6 +14,7 @@ const path = require('node:path');
 
 const { tokenize, bareCommandName, shellDashCPayloads, SHELL_INVOKER_RE } = require('./shipped-command-scan.cjs');
 const { scanFencedBlocks } = require('../../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { REFUSED } = require('./shipped-shell-table.cjs');
 
 const SURFACES = Object.freeze(['gsd-core/workflows', 'gsd-core/references', 'agents', 'commands', 'skills']);
 const SHELL_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh']);
@@ -117,7 +121,7 @@ const bare = (token) => !token.qmask.includes('1');
 const isWord = (token, value) => Boolean(token) && !token.op && !token.redir && bare(token) && token.value === value;
 const isOp = (token, value) => Boolean(token) && token.op === true && token.value === value;
 
-const KEYWORDS = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}', 'fi', 'done', 'time']);
+const KEYWORDS = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}', 'fi', 'done']);
 const CASE_BREAKS = new Set([';;', ';&', ';;&']);
 const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/;
 const isAssignment = (token) =>
@@ -167,19 +171,57 @@ function simpleCommand(tokens, at) {
   return { words, end };
 }
 
-// Records `words` as a call, then whatever it wraps or passes to `-c`.
-function emit(reading, words, deep) {
+// The refused command a literal path names (`/usr/bin/find`), or null.
+function refusedByPath(head) {
+  if (head.subs || /[$`{<*]/.test(head.value)) return null;
+  const base = head.value.slice(head.value.lastIndexOf('/') + 1);
+  return Object.hasOwn(REFUSED, base) ? base : null;
+}
+
+// Records the refused calls of a script the reader only partly trusts: a text
+// that may not be shell reports nothing when it does not parse.
+function readRefused(reading, source, lineAt, { strict = false, deep = true } = {}) {
+  const inner = { calls: [], definitions: new Set(), problems: [], source: '', lineAt: null };
+  readScript(inner, source, lineAt, deep);
+  if (strict && inner.problems.length) return;
+  reading.calls.push(...inner.calls.filter((call) => Object.hasOwn(REFUSED, call.name)));
+}
+
+// Records `words` as a call, then whatever it wraps or runs as a script.
+function emit(reading, words, heredocs) {
   const [head] = words;
+  const push = (name) => reading.calls.push({ name, args: words.slice(1).map((w) => w.value), line: reading.lineAt(head.start) });
+  let name;
   if (isDynamic(head)) {
-    // A shell named by path still runs its `-c` payload.
-    if (!head.subs && SHELL_INVOKER_RE.test(head.value)) readPayloads(reading, words);
-    return;
+    const refused = refusedByPath(head);
+    if (refused) push(refused);
+    // A shell named by path still runs its script.
+    if (head.subs || !SHELL_INVOKER_RE.test(head.value)) return;
+    readPayloads(reading, words);
+    name = head.value;
+  } else {
+    name = bareCommandName(head);
+    push(name);
+    const inner = wrappedIndex(words);
+    if (inner !== -1) emit(reading, words.slice(inner), heredocs);
+    if (SHELL_INVOKER_RE.test(name)) readPayloads(reading, words);
   }
-  const name = bareCommandName(head);
-  reading.calls.push({ name, args: words.slice(1).map((w) => w.value), line: reading.lineAt(head.start) });
-  const inner = wrappedIndex(words);
-  if (inner !== -1) emit(reading, words.slice(inner), deep);
-  if (SHELL_INVOKER_RE.test(name)) readPayloads(reading, words);
+  if (name === 'eval') {
+    const args = words.slice(1);
+    // Substitutions inside the words are read with the words.
+    if (args.length && !args.some((w) => w.subs)) {
+      const line = reading.lineAt(args[0].start);
+      readRefused(reading, args.map((w) => w.value).join(' '), () => line);
+    }
+  }
+  // A shell given only options reads its script from the heredoc.
+  if (SHELL_INVOKER_RE.test(name) && words.slice(1).every((w) => w.value.startsWith('-'))) {
+    for (const { body, at, quoted } of heredocs) {
+      const first = reading.lineAt(at);
+      // Substitutions of an unquoted body are read with the outer script.
+      readRefused(reading, body, (offset) => first + body.slice(0, offset).split('\n').length - 1, { deep: quoted });
+    }
+  }
 }
 
 // `bash -c '…'`: the payload is a script of its own.
@@ -220,6 +262,8 @@ function readCommand(reading, tokens, at, state) {
   const token = tokens[at];
   const value = bare(token) ? token.value : null;
   if (KEYWORDS.has(value) || isAssignment(token)) return at;
+  // `time { …; }` and `time ( … )` time a group: the group is read on its own.
+  if (value === 'time' && (isOp(tokens[at + 1], '(') || isWord(tokens[at + 1], '{'))) return at;
   state.command = false;
   if (value === '[[') return seek(tokens, at + 1, (t) => isWord(t, ']]'));
   if (value === 'for' || value === 'select') return seek(tokens, at + 1, (t) => t.op) - 1;
@@ -249,7 +293,7 @@ function readCommand(reading, tokens, at, state) {
     return afterParen(tokens, at + 1) - 1;
   }
   const { words, end } = simpleCommand(tokens, at);
-  emit(reading, words, state.deep);
+  emit(reading, words, tokens.slice(at, end).filter((t) => t.heredoc).map((t) => t.heredoc));
   return end - 1;
 }
 
@@ -299,6 +343,13 @@ function readFence(fence) {
 
 const commandCalls = (fence) => readFence(fence).calls;
 
+/** The refused commands a fence with no language would run, if it is shell. */
+function refusedCallsOfUntagged(fence) {
+  const reading = { calls: [] };
+  readRefused(reading, fence.body, lineMap(fence), { strict: true });
+  return reading.calls;
+}
+
 module.exports = {
   SURFACES,
   markdownFiles,
@@ -308,4 +359,5 @@ module.exports = {
   logicalLines,
   readFence,
   commandCalls,
+  refusedCallsOfUntagged,
 };

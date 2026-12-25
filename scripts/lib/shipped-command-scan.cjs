@@ -198,6 +198,8 @@ const readHeredocs = (ctx, from, tokens) => {
       pos = end + 1;
     }
     if (!closed) ctx.errors.push({ at: doc.at, what: 'heredoc' });
+    // The delimiter word keeps its body, for a reader whose command runs it.
+    doc.token.heredoc = { body: str.slice(start, bodyEnd), at: start, quoted: doc.quoted };
     if (doc.quoted) continue;
     const subs = [];
     for (let i = start; i < bodyEnd; i += 1) {
@@ -240,7 +242,7 @@ function lex(ctx, from, closer, tokens) {
     if (pending) {
       token.redir = true;
       if (pending === '<<' || pending === '<<-') {
-        ctx.heredocs.push({ delim: cur, quoted: curMask.includes('1'), strip: pending === '<<-', at: start });
+        ctx.heredocs.push({ delim: cur, quoted: curMask.includes('1'), strip: pending === '<<-', at: start, token });
       }
       pending = null;
     } else {
@@ -450,14 +452,9 @@ const commentPortion = (line) => {
 // enforces the same rule over its own roots — it already runs in CI on every
 // shard.
 //
-// THE PREDICATE IS THAT LINT'S, MIRRORED RATHER THAN RESTATED. Its
-// ISSUE_REF_RE is `/#\d+|https?:\/\//` — `http://` counts, and `#\d+` has no
-// trailing boundary. A hand-written near-copy drifts from it in exactly those
-// details, and a contributor who satisfies one marker and not the other has
-// been given two conventions wearing one name. (Both details were found by
-// review against prose here that claimed HTTPS-only. The regex was right and
-// the sentence describing it was not, which is its own lesson.)
-const ISSUE_REF_RE = /#\d+|https?:\/\//;
+// The predicate is that lint's shape, tightened (#7473): `#` with a number from
+// 1 up, or an http(s) URL with a host. `#0` and a bare `http://` track nothing.
+const ISSUE_REF_RE = /#0*[1-9]\d*|https?:\/\/[^\s/?#]+/;
 //
 // The reason is EXTRACTED, not pattern-matched in one shot, so that a marker
 // with no reason at all is still recognized as an ATTEMPT. A rejected

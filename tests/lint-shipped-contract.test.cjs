@@ -68,6 +68,17 @@ describe('#7473 the CLI on fixture roots (rows 1-3, 5)', () => {
     assert.equal(exitCode, 0);
   });
 
+  test('a tracked declaration exempts its line, and no other', (t) => {
+    const { report } = runJson(t, {
+      ...CLEAN(),
+      'agents/a.md': '```bash\nfind . # gsd-scan-ignore: #4805\nfind . # gsd-scan-ignore: #0\n```\n',
+    });
+    assert.deepEqual(short(report.findings), [
+      'R7 disallowed_command agents/a.md:3',
+      'R7 untracked_ignore agents/a.md:3',
+    ]);
+  });
+
   test('row 1: the pre-#4805 find fence drives R7 red (regression #4805)', (t) => {
     const { exitCode, report } = runJson(t, { ...CLEAN(), 'gsd-core/references/old.md': fixture('find-4805.md') });
     assert.equal(exitCode, 1);
@@ -201,7 +212,11 @@ describe('#7473 CLI contract (rows 22, 24, 25)', () => {
 
 describe('#7473 the table (row 11)', () => {
   test('no name is both permitted and refused', () => {
-    const { BUILTINS, EXTERNAL, REFUSED } = table();
+    const { ALIASES, BUILTINS, EXTERNAL, REFUSED } = table();
+    assert.ok(Object.isFrozen(ALIASES));
+    for (const [alias, row] of Object.entries(ALIASES)) {
+      assert.ok(Object.hasOwn(EXTERNAL, row) && !Object.hasOwn(EXTERNAL, alias), alias);
+    }
     const permitted = [...BUILTINS, ...Object.keys(EXTERNAL)];
     assert.deepEqual(Object.keys(REFUSED).filter((n) => permitted.includes(n)), []);
     assert.deepEqual(Object.keys(EXTERNAL).filter((n) => BUILTINS.includes(n)), []);
@@ -222,8 +237,10 @@ describe('#7473 the table (row 11)', () => {
   test('every banned flag drives a finding', () => {
     const rule = lint().RULES.find((r) => r.id === 'R7');
     let checked = 0;
-    for (const [name, entry] of Object.entries(table().EXTERNAL)) {
-      for (const flag of entry.bannedFlags || []) {
+    const { ALIASES, EXTERNAL } = table();
+    const spellings = [...Object.keys(EXTERNAL).map((name) => [name, name]), ...Object.entries(ALIASES)];
+    for (const [name, row] of spellings) {
+      for (const flag of EXTERNAL[row].bannedFlags || []) {
         const file = { file: 'agents/a.md', text: `\`\`\`bash\n${name} ${flag} x\n\`\`\`\n` };
         assert.deepEqual(rule.check({ files: [file], gsdFiles: new Map() }).map((f) => f.reason), ['disallowed_flag'], `${name} ${flag}`);
         checked += 1;

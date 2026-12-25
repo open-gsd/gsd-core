@@ -52,7 +52,7 @@ describe('#7473 shell fences (rows 1-4)', () => {
     assert.equal(finding.file, FILE);
     assert.equal(finding.line, 2);
     assert.ok(finding.detail.startsWith('find'), finding.detail);
-    assert.ok(finding.detail.includes('git ls-files'), finding.detail);
+    assert.ok(finding.detail.includes('grep --no-index --exclude-standard'), finding.detail);
     assert.ok(finding.detail.includes('glob loop'), finding.detail);
   });
 
@@ -173,14 +173,46 @@ describe('#7473 what is not shell or not scanned (rows 13-15, 23)', () => {
   });
 
   test('row 14: other fences, prose and inline code are not scanned', () => {
-    const text = `${fenced('find .', 'js')}${fenced('find .', 'json')}${fenced('find .', 'text')}${fenced('find .', '')}Run \`find .\` now.\nfind .\n\n\`\`\`\`markdown\n\`\`\`bash\nfind .\n\`\`\`\n\`\`\`\`\n`;
+    const text = `${fenced('find .', 'js')}${fenced('find .', 'json')}${fenced('find .', 'text')}Run \`find .\` now.\nfind .\n\n\`\`\`\`markdown\n\`\`\`bash\nfind .\n\`\`\`\n\`\`\`\`\n`;
     assert.deepEqual(brief(text), []);
   });
 
-  test('row 15: a tracked declaration exempts its line; an untracked one is a finding', () => {
-    assert.deepEqual(brief(fenced('find . # gsd-scan-ignore: #4805')), []);
+  // The exemption of a tracked declaration belongs to the whole lint, not to one
+  // rule: tests/lint-shipped-contract.test.cjs drives it through the CLI.
+  test('row 15: an untracked declaration is a finding, in a fence and on any other line', () => {
     assert.deepEqual(brief(fenced('find . # gsd-scan-ignore: because')), ['disallowed_command:2', 'untracked_ignore:2']);
+    assert.deepEqual(brief(fenced('find . # gsd-scan-ignore: #0')), ['disallowed_command:2', 'untracked_ignore:2']);
+    assert.deepEqual(brief('text\n<!-- # gsd-scan-ignore: nope -->\n'), ['untracked_ignore:2']);
+    assert.deepEqual(brief(fenced('ls # gsd-scan-ignore: http://', 'js')), ['untracked_ignore:2']);
     assert.deepEqual(brief(fenced('echo "gsd-scan-ignore: #1"; find .')), ['disallowed_command:2']);
+  });
+
+  const refused = [
+    ['a literal path', fenced('/usr/bin/find .'), 2],
+    ['a literal eval string', fenced('eval "find ."'), 2],
+    ['a quoted heredoc fed to a shell', fenced("bash <<'EOT'\nfind .\nEOT"), 3],
+    ['an unquoted heredoc fed to a shell', fenced('bash <<EOT\nx=$(find .)\nEOT'), 3],
+    ['a fence with no language', fenced('find . -name x', ''), 2],
+    ['a timed group', fenced('time { find .; }'), 2],
+    ['time with an option', fenced('time -p find .'), 2],
+  ];
+  for (const [label, text, line] of refused) {
+    test(`a refused command is found once in ${label}`, () => {
+      assert.deepEqual(brief(text), [`disallowed_command:${line}`]);
+    });
+  }
+
+  test('what only looks like a refused command is not one', () => {
+    for (const text of [
+      fenced('time -p ls'),
+      fenced('eval "$CMD"'),
+      fenced("cat <<'EOT'\nfind .\nEOT"),
+      fenced("bash x.sh <<'EOT'\nfind .\nEOT"),
+      fenced('src/\n  find.ts\nAgent(x)', ''),
+      fenced("don't find (this)", ''),
+    ]) {
+      assert.deepEqual(brief(text), [], text);
+    }
   });
 
   for (const [label, text, line] of [
