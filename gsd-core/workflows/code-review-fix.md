@@ -83,6 +83,10 @@ Compute review and fix report paths:
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
 FIX_REPORT_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW-FIX.md"
+for _s in REVIEW REVIEW-FIX REVIEW-FIX.previous REVIEW-CARRIED REVIEW.iter2 REVIEW.iter3 REVIEW-FIX.iter2 REVIEW-FIX.iter3; do
+  _f="${PHASE_DIR}/${PADDED_PHASE}-$_s.md"
+  [ ! -L "$_f" ] || { echo "Error: $_f is a link. Remove the link and run again."; gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
+done
 ```
 </step>
 
@@ -294,11 +298,17 @@ Only runs if AUTO_MODE is true. If AUTO_MODE is false, skip this step entirely.
 First read and execute `gsd-core/workflows/code-review/steps/reviewer-rules.md`: it sets
 `REVIEWER_CONTRIBUTIONS`, which every re-review prompt below ends with when it is not empty (#6915).
 
+The loop is not one shell command: it exits 70 at each `DISPATCH` line. Make that `Agent()` call
+(under the fence), then run the lines after it, keeping the `if`, `while` and `break` conditions.
+Each run is a new shell: set the current `ITERATION`, `MAX_ITERATIONS`, `NO_SCOPE_LEFT` and
+`REVIEW_FILES_ARRAY` first. The zero-scope check needs no shell function.
+
+ORCHESTRATOR RULE — CODEX RUNTIME: after either `Agent()` call, stop working on this task until the
+subagent returns its result: read no more files, edit no code, run no related tests.
+
 ```bash
 if [ "$AUTO_MODE" = "true" ]; then
-  # Iteration semantics: the initial fix pass (step 5) is iteration 1.
-  # This loop runs iterations 2..MAX_ITERATIONS (re-review + re-fix cycles).
-  # Total fix passes = MAX_ITERATIONS. Loop uses -lt (not -le) intentionally.
+  # The initial fix pass is iteration 1; MAX_ITERATIONS counts all passes (-lt).
   ITERATION=1
   MAX_ITERATIONS=3
   # #3190: `cleanup_iteration_backups` owns backup removal (keep/remove from the final REVIEW.md status).
@@ -316,6 +326,7 @@ if [ "$AUTO_MODE" = "true" ]; then
     echo "Warning: Iteration 1 fixer failed to produce fix report. Stopping auto-loop."
   fi
 
+  # shellcheck disable=SC2317 # DISPATCH exits on purpose
   while [ "$NO_SCOPE_LEFT" = false ] && [ $ITERATION -lt $MAX_ITERATIONS ]; do
     ITERATION=$((ITERATION + 1))
     
@@ -325,10 +336,8 @@ if [ "$AUTO_MODE" = "true" ]; then
     echo "═══════════════════════════════════════════════════════"
     echo ""
     
-    # Re-review using same depth and file scope as original review
     echo "Re-reviewing phase ${PHASE_ARG} at ${REVIEW_DEPTH} depth..."
     
-    # Backup previous REVIEW.md and REVIEW-FIX.md before overwriting
     if [ -f "${REVIEW_PATH}" ]; then
       cp "${REVIEW_PATH}" "${REVIEW_PATH%.md}.iter${ITERATION}.md" 2>/dev/null || true
     fi
@@ -336,7 +345,6 @@ if [ "$AUTO_MODE" = "true" ]; then
       cp "${FIX_REPORT_PATH}" "${FIX_REPORT_PATH%.md}.iter${ITERATION}.md" 2>/dev/null || true
     fi
     
-    # If original review had explicit file list, pass it safely to re-review agent
     FILES_CONFIG=""
     if [ ${#REVIEW_FILES_ARRAY[@]} -gt 0 ]; then
       FILES_CONFIG="files:"
@@ -350,28 +358,13 @@ if [ "$AUTO_MODE" = "true" ]; then
     ID_SEED=$(gsd_run query review.id-seed --phase-dir "$PHASE_DIR" --raw) || ID_SEED=""
     echo "id_seed: ${ID_SEED}"
     # Spawn gsd-code-reviewer agent to re-review (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)
-    # (This overwrites REVIEW_PATH with latest review state)
     # #5019: re-surface the lane evidence code-review.md persisted; absent => prompt unchanged.
     LANE_EVIDENCE=$(gsd_run lane-evidence-read "$REVIEW_PATH" || true)
     # The prompt below starts with exactly what this prints (nothing: no evidence).
     printf '%s' "$LANE_EVIDENCE"
     EXTERNAL_EVIDENCE_BLOCK=""
     [ -n "$LANE_EVIDENCE" ] && EXTERNAL_EVIDENCE_BLOCK="$LANE_EVIDENCE"$'\n\n'
-    Agent(subagent_type="gsd-code-reviewer", model="{REVIEWER_MODEL}", prompt="
-${EXTERNAL_EVIDENCE_BLOCK}<config>
-depth: ${REVIEW_DEPTH}
-phase_dir: ${PHASE_DIR}
-review_path: ${REVIEW_PATH}
-id_seed: {the id_seed echoed above; omit this line when empty}
-${FILES_CONFIG}
-</config>
-
-Re-review the phase at ${REVIEW_DEPTH} depth. Write findings to ${REVIEW_PATH}.
-Do NOT commit the output — the orchestrator handles that.
-${AGENT_SKILLS_REVIEWER}${REVIEWER_CONTRIBUTIONS:+
-
-${REVIEWER_CONTRIBUTIONS}}")
-    # ORCHESTRATOR RULE — CODEX RUNTIME: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result before proceeding.
+    echo "DISPATCH gsd-code-reviewer" >&2; exit 70
     
     # Check new REVIEW.md status
     NEW_STATUS=$(REVIEW_PATH="${REVIEW_PATH}" node -e "
@@ -407,25 +400,7 @@ ${REVIEWER_CONTRIBUTIONS}}")
       gsd_run lane-evidence-clear "$REVIEW_PATH" || true
       exit 1
     fi
-    Agent(subagent_type="gsd-code-fixer", model="{FIXER_MODEL}", prompt="
-<required_reading>
-${REVIEW_PATH}
-{CARRIED_PATH}
-</required_reading>
-
-<config>
-phase_dir: ${PHASE_DIR}
-padded_phase: ${PADDED_PHASE}
-review_path: ${REVIEW_PATH}
-carried_findings_path: {CARRIED_PATH}
-fix_scope: ${FIX_SCOPE}
-fix_report_path: ${FIX_REPORT_PATH}
-iteration: ${ITERATION}
-</config>
-
-Read REVIEW.md findings, apply fixes, commit each atomically, write REVIEW-FIX.md. Do NOT commit REVIEW-FIX.md.
-${AGENT_SKILLS_FIXER}")
-    # ORCHESTRATOR RULE — CODEX RUNTIME: After calling Agent() above, stop working on this task immediately. Do not read more files, edit code, or run tests related to this task while the subagent is active. Wait for the subagent to return its result before proceeding.
+    echo "DISPATCH gsd-code-fixer" >&2; exit 70
     [ -n "${PHASE_DIR}" ] && [ -n "${PADDED_PHASE}" ] && rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"
     
     # Check if fixer succeeded
@@ -460,6 +435,48 @@ ${AGENT_SKILLS_FIXER}")
     fi
   fi
 fi
+```
+
+**Re-review dispatch** (every iteration):
+
+```text
+Agent(subagent_type="gsd-code-reviewer", model="{REVIEWER_MODEL}", prompt="
+${EXTERNAL_EVIDENCE_BLOCK}<config>
+depth: ${REVIEW_DEPTH}
+phase_dir: ${PHASE_DIR}
+review_path: ${REVIEW_PATH}
+id_seed: {the id_seed echoed above; omit this line when empty}
+${FILES_CONFIG}
+</config>
+
+Re-review the phase at ${REVIEW_DEPTH} depth. Write findings to ${REVIEW_PATH}.
+Do NOT commit the output — the orchestrator handles that.
+${AGENT_SKILLS_REVIEWER}${REVIEWER_CONTRIBUTIONS:+
+
+${REVIEWER_CONTRIBUTIONS}}")
+```
+
+**Re-fix dispatch** (`{CARRIED_PATH}` = the echoed path; `none`: drop its two lines):
+
+```text
+Agent(subagent_type="gsd-code-fixer", model="{FIXER_MODEL}", prompt="
+<required_reading>
+${REVIEW_PATH}
+{CARRIED_PATH}
+</required_reading>
+
+<config>
+phase_dir: ${PHASE_DIR}
+padded_phase: ${PADDED_PHASE}
+review_path: ${REVIEW_PATH}
+carried_findings_path: {CARRIED_PATH}
+fix_scope: ${FIX_SCOPE}
+fix_report_path: ${FIX_REPORT_PATH}
+iteration: ${ITERATION}
+</config>
+
+Read REVIEW.md findings, apply fixes, commit each atomically, write REVIEW-FIX.md. Do NOT commit REVIEW-FIX.md.
+${AGENT_SKILLS_FIXER}")
 ```
 
 Key design decisions for --auto:

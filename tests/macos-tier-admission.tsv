@@ -64,6 +64,7 @@ tests/code-review-fix-pipeline-regression.process.test.cjs	#6991: bash, zsh and 
 tests/code-review-fix-report-7304.process.test.cjs	#7304: joins the tier: it runs the shipped fix and ledger fences with real git and the macOS mv and awk, under bash and under zsh (the zsh rows run on darwin only)
 tests/code-review-pass-history-6699.test.cjs	#6699: joins the tier: its symlinked review-artifact refusal rows and realpath comparisons of the carried file are real macOS signal (the temp directory is a /var to /private/var link), and the commit_review glob fence runs under zsh, the macOS default shell, where an unmatched glob is an error
 tests/code-review-pipeline-regression.test.cjs	baseline (#6551)
+tests/code-review-structural-findings.process.test.cjs	#7422: runs the shipped structural findings block with the macOS BSD sed, which refuses a byte that is not UTF-8 in a UTF-8 locale, under bash and zsh
 tests/code-review-tier3-files-override-scoping.test.cjs	baseline (#6551)
 tests/code-review.test.cjs	baseline (#6551)
 tests/codex-agent-roster-emit-6158.test.cjs	baseline (#6551)
@@ -95,6 +96,7 @@ tests/custom-phase-readers.test.cjs	baseline (#6551)
 tests/custom-phase-review-round7.test.cjs	baseline (#6551)
 tests/decisions.test.cjs	#5798: canonical-tmpdir routes it to the real macOS tier
 tests/default-flip-documentation-lint.test.cjs	baseline (#6551)
+tests/deferred-items-table-rows.process.test.cjs	#7420: joins the tier: runs the shipped milestone-close block in bash and zsh with the system jq
 tests/dispatch-isolation-derived-executor.test.cjs	baseline (#6551)
 tests/docs-update.test.cjs	baseline (#6551)
 tests/drift-whole-change-set.test.cjs	baseline (#6551)
@@ -327,6 +329,8 @@ tests/shared-hooks-dir-resolution.test.cjs	baseline (#6551)
 tests/shared-install-fixture.test.cjs	baseline (#6551)
 tests/shell-command-projection-dispatch.test.cjs	baseline (#6551)
 tests/shell-command-projection-md-normalize.test.cjs	baseline (#6551)
+tests/shipped-find-replacements.test.cjs	#7473: joins the tier: it runs the shipped file-listing snippets under real bash and zsh against real git trees with symlinks, shell, git and path behavior only a real macOS lane proves
+tests/shipped-markdown.test.cjs	#7473: the reader behind lint-shipped-contract splits shipped markdown and shell text, and the tier sweep puts it on a real macOS lane
 tests/shipped-reference-cites.test.cjs	baseline (#6551)
 tests/skill-manifest.test.cjs	baseline (#6551)
 tests/skip-root-resolution-invoking-dir.test.cjs	#6898: joins the tier: it creates a real linked git worktree and runs the file-path verbs and research-store from it, git behavior only a real macOS lane proves
@@ -338,6 +342,7 @@ tests/state-transition.test.cjs	baseline (#6551)
 tests/state-write-path-drift-guard.test.cjs	#5279: symlink-keyword and realpath match fs method names in fixture source text; no link is created or resolved and only node is spawned; the classifier has no per-file release and takes over-inclusion as safe (ADR-4641)
 tests/state.platform.test.cjs	baseline (#6551)
 tests/state.test.cjs	baseline (#6551)
+tests/structural-pre-pass-fence.test.cjs	#7473: runs the shipped structural pre-pass fence under a real `bash` (runHook interpreter), the signal the tier exists for
 tests/sub-repos-evaluation-scope-5867.test.cjs	baseline (#6551)
 tests/tdd-gate-model-overrides.test.cjs	baseline (#6551)
 tests/text-contracts.test.cjs	baseline (#6551)
