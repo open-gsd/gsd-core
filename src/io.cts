@@ -737,6 +737,7 @@ export = {
   error,
   writeUsageRefusal,
   formatDiagnosticToken,
+  INVISIBLE_OR_BIDI_RE,
   captureStdoutSyncWrites,
   captureStdoutMaybeSync,
   resolveAtFileOutput,

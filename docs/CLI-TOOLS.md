@@ -148,6 +148,9 @@ node gsd-tools.cjs state update-progress
 node gsd-tools.cjs state add-decision --summary "..." [--phase N] [--rationale "..."]
 # Or from files:
 node gsd-tools.cjs state add-decision --summary-file path [--rationale-file path]
+# Text with line breaks is stored over several lines. STATE.md gets a blank line after
+# the first, so state-snapshot reads the first line only (and indented lines under it);
+# a later line of a decision or blocker that starts with "- " reads as an entry of its own.
 # Text-file inputs (--summary-file, --rationale-file, --text-file, --note-file) are
 # read once and copied into STATE.md, so any readable regular file of up to 256 KiB is
 # accepted, including one in a temp/scratch directory outside the project; a relative
@@ -290,7 +293,15 @@ Structured parse of the full STATE.md:
 node gsd-tools.cjs state-snapshot
 ```
 
-Returns JSON with: current position, phase, plan, status, decisions, blockers, metrics, last activity.
+Returns JSON with: current position, phase, plan, status, progress, last activity, decisions, blockers, paused-at, and session continuity.
+
+`decisions` is a list of `{ phase, summary, rationale }` strings and `blockers` a list of strings. They are read from every matching section, in document order: level 2 or 3 headings `Decisions` or `Accumulated … Decisions` and `Decisions Made` at any level (decisions), and level 2 or 3 headings `Blockers`, `Blockers/Concerns` or `Concerns` (blockers), in any case. A section ends at the next level 1, 2 or 3 heading (a level 4 to 6 `Decisions Made` section also ends at a heading of its own level or higher); a blockers section also ends at a `Decisions Made` heading of any level. A deeper subheading that is none of the headings above (`####` under a `##` or `###` heading) does not end a section: what is under it belongs to the section, so a table under `## Blockers` and `####` gives `S010` when no blocker is read. Two headings also read on past a subheading that does end their section (`###` under `##`), up to the next heading of the same or a higher level as their own: `-`, `*` and `+` items under such a subheading of a level 2 `Blockers` section, and the rows of a table under a subheading of any depth of a `Decisions Made` section when it is the section's first table. Other content under a subheading that ends the section is ignored, and a subheading that is itself one of the headings above starts its own section. Entries under a `###` subheading of the other level 2 headings (`Decisions`, `Accumulated … Decisions`, `Blockers/Concerns`, `Concerns`) are not read and not reported. Headings are found as the writers find them; a fence that starts inside a comment still hides the headings after it.
+
+An entry is a `-`, `*` or `+` list item. A following line that is not a list item, heading, table row or rule, or a numbered item that starts at 1 (`1.` or `1)`), belongs to it, as does an indented paragraph after a blank line. A list item that is indented deeper than the entry above it continues that entry (`- a` with `  - b` below it is one entry, `a b`). A placeholder item goes on only over an indented line right below it that is not a list item, and is then an entry. A decisions section may also hold table rows with at least three filled cells (phase, decision, rationale); the first three filled cells of a row count. A decision is written `[Phase N]: summary — rationale`; the label and the rationale are optional.
+
+These are not entries: `None`, `None yet`, `None active`, `N/A`, `Nothing`, `No blockers`, `No blockers yet`, `No decisions` and `No decisions yet` (any case, with an optional period and surrounding `()`, `_` or `*`); the instructions that the STATE.md template and the GSD-2 importer put there; table rows made only of those, `-` or `—`; fenced examples; HTML comments that start a line, through the line that closes them; a line that is only `-->`; and a line that is only `<!--` when a `-->` follows later in the document. A comment inside a line is part of the entry or table cell, and an entry that is one comment is a placeholder; a `<!--` with no closing `-->` before the next heading is text. Lines end at LF or CRLF only.
+
+`state validate` reports `S010` when a section holds other content that is not an entry and no entry of that kind was read.
 
 ### Smart Entry
 
