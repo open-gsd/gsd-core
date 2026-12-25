@@ -693,6 +693,15 @@ suite('#6088 two different phases in one call', [
 suite('#6088 init execute-phase reads the phase after a flag', [['--tdd', '3'], ['--wave', '2', '3']].map((form) =>
   lock(`init execute-phase ${form.join(' ')}`, ['init', 'execute-phase', ...form], ok({ json: { phase_number: '03', plan_count: 1 } }))));
 
+suite('#6088 a rejected call keeps its text and carries reason usage', [
+  ...Object.keys(PHASE_VERBS).flatMap((verb) => ['--phase', '--phase='].map((form) =>
+    lock(`init ${verb} ${form}`, ['init', verb, form], refusedAs(PHASE_REQUIRED)))),
+  ...[
+    ['add', []], ['remove', ['4']], ['complete', []], ['uat-passed', ['3']], ['list-plans', []],
+  ].map(([verb, words]) => lock(`phase ${verb} --zz`, ['phase', verb, ...words, '--zz'], refusedAs(`phase ${verb} does not support --zz`))),
+  lock('phase insert --dry-run', ['phase', 'insert', '3', 'text', '--dry-run'], refusedAs('phase insert does not support --dry-run')),
+]);
+
 // ─── row 28: shipped call forms ────────────────────────────────────────────
 
 // One argv per verb and per flag that shipped workflows, agents, commands, docs and tests pass
