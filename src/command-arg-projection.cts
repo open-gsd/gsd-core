@@ -24,7 +24,7 @@ const { ERROR_REASON, formatDiagnosticToken } = io;
 // directly: a `fail` parameter typed with a bare `string` second argument
 // fails TypeScript's contravariant function-parameter check against a
 // callback whose real signature narrows that argument to ErrorReasonValue.
-type ErrorReasonValue = (typeof ERROR_REASON)[keyof typeof ERROR_REASON];
+export type ErrorReasonValue = (typeof ERROR_REASON)[keyof typeof ERROR_REASON];
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -185,6 +185,19 @@ export interface NamedArgSpec {
    */
   freePositionals?: true;
   /**
+   * `positionals` is then the most words (verb tokens included) that may stand
+   * anywhere among the flags, and every flag-shaped token is checked, the word
+   * slots included. Read the words with `positionalWords`. Not combinable with
+   * `positionals` 'rest' or `freePositionals`. Reader: the core command families.
+   */
+  interleavedPositionals?: true;
+  /**
+   * Every occurrence must carry a value, not only the one `nonEmptyFlags`
+   * checks (the first, or the last of a repeatable flag). Subset of
+   * `nonEmptyFlags`. Reader: init `--phase`, verification `--files`.
+   */
+  everyValueFlags?: string[];
+  /**
    * A token matching `/^-[A-Za-z]/` past the positional boundary is a flag
    * token; short flags are never declared, so it is an unknown flag. `-1` and
    * `-` stay ordinary tokens. For verbs where an accepted-but-ignored short
@@ -253,6 +266,15 @@ function assertValidSpec(spec: unknown): asserts spec is NamedArgSpec {
         `— received freePositionals ${JSON.stringify(spec.freePositionals)} with positionals ${JSON.stringify(positionals)}.`,
     );
   }
+  if (
+    spec.interleavedPositionals !== undefined &&
+    (spec.interleavedPositionals !== true || positionals === 'rest' || spec.freePositionals !== undefined)
+  ) {
+    throw new TypeError(
+      'parseNamedArgs: spec.interleavedPositionals must be true and cannot be combined with positionals "rest" or freePositionals ' +
+        `— received ${JSON.stringify(spec.interleavedPositionals)} with positionals ${JSON.stringify(positionals)}.`,
+    );
+  }
   if (spec.rejectShortFlags !== undefined && spec.rejectShortFlags !== true) {
     throw new TypeError(
       `parseNamedArgs: spec.rejectShortFlags must be true — received ${JSON.stringify(spec.rejectShortFlags)}.`,
@@ -272,6 +294,7 @@ function assertValidSpec(spec: unknown): asserts spec is NamedArgSpec {
   assertSubsetOf(spec, 'emptyEqFlags', 'eqFlags');
   assertSubsetOf(spec, 'trimEqFlags', 'eqFlags');
   assertSubsetOf(spec, 'blankIsMissingFlags', 'nonEmptyFlags');
+  assertSubsetOf(spec, 'everyValueFlags', 'nonEmptyFlags');
   assertEqRejectPrefix(spec);
   if (
     spec.missingValueMessage !== undefined &&
@@ -433,8 +456,9 @@ function missingValue(
   for (const flag of spec.nonEmptyFlags ?? []) {
     const occs = occurrences.get(flag);
     if (occs === undefined) continue;
-    const occ = (spec.repeatableFlags ?? []).includes(flag) ? occs[occs.length - 1] : occs[0];
-    if (lacksValue(args, spec, flag, occ)) {
+    const one = (spec.repeatableFlags ?? []).includes(flag) ? occs[occs.length - 1] : occs[0];
+    const checked = (spec.everyValueFlags ?? []).includes(flag) ? occs : [one];
+    if (checked.some((occ) => lacksValue(args, spec, flag, occ))) {
       return {
         ok: false,
         kind: 'InvalidArgs',
@@ -493,10 +517,11 @@ function extractValueFlag(
   occs: Occurrence[],
 ): string | string[] | null {
   if ((spec.repeatableFlags ?? []).includes(flag)) {
-    // An empty or flag-shaped value contributes nothing to a repeatable flag.
+    // An empty or flag-shaped value contributes nothing to a repeatable flag, unless the spec makes empty a value.
+    const keepsEmpty = (spec.emptyValueFlags ?? []).includes(flag) || (spec.emptyEqFlags ?? []).includes(flag);
     return occs
       .map((o) => occurrenceValue(args, spec, flag, o))
-      .filter((v): v is string => v !== null && v !== '');
+      .filter((v): v is string => v !== null && (v !== '' || keepsEmpty));
   }
   if (occs.length === 0) return null;
   const value = occurrenceValue(args, spec, flag, occs[0]);
@@ -628,7 +653,10 @@ function unknownFlag(tok: string, sets: FlagSets, spec: NamedArgSpec): NamedArgs
 function walkTokens(args: string[], spec: NamedArgSpec): NamedArgsResult | null {
   const sets = buildFlagSets(spec);
   let inListRun = false;
-  let i = spec.positionals === 'rest' ? args.length : spec.positionals;
+  // interleavedPositionals: walk from the start and count the words instead of skipping the slots.
+  const wordCap = spec.interleavedPositionals === true && spec.positionals !== 'rest' ? spec.positionals : null;
+  let words = 0;
+  let i = spec.positionals === 'rest' ? args.length : wordCap !== null ? 0 : spec.positionals;
   while (i < args.length) {
     const tok = args[i];
     if (spec.rejectShortFlags === true && SHORT_FLAG_RE.test(tok)) return unknownFlag(tok, sets, spec);
@@ -644,7 +672,8 @@ function walkTokens(args: string[], spec: NamedArgSpec): NamedArgsResult | null 
       i += advance;
       continue;
     }
-    if (!inListRun && spec.freePositionals !== true) {
+    const stray = wordCap === null ? spec.freePositionals !== true : ++words > wordCap;
+    if (!inListRun && stray) {
       return {
         ok: false,
         kind: 'InvalidArgs',
@@ -673,6 +702,59 @@ function splitPassthrough(args: string[], spec: NamedArgSpec): { head: string[];
 // phase positional or a flag token.
 export function isFlagToken(tok: string): boolean {
   return tok.startsWith('--');
+}
+
+// ─── Words ────────────────────────────────────────────────────────────────────
+
+/**
+ * Positional words from `args[from..]`: every non-flag token that is not the
+ * value of a declared value flag. The walk mirrors the seam's own advance (a
+ * value flag takes the next token unless that is flag-shaped; an eq-form token
+ * takes none), so a word is never mistaken for a flag value or the reverse.
+ */
+export function positionalWords(args: string[], spec: Partial<NamedArgSpec>, from = 1): string[] {
+  const valued = new Set([...(spec.valueFlags ?? []), ...(spec.optionalValueFlags ?? [])]);
+  const eq = new Set(spec.eqFlags ?? []);
+  const words: string[] = [];
+  for (let i = from; i < args.length; i++) {
+    const tok = args[i];
+    if (!isFlagToken(tok)) {
+      words.push(tok);
+      continue;
+    }
+    const eqAt = tok.indexOf('=');
+    if (eqAt > 2 && eq.has(tok.slice(2, eqAt))) continue;
+    const next = args[i + 1];
+    if (valued.has(tok.slice(2)) && next !== undefined && !isFlagToken(next)) i += 1;
+  }
+  return words;
+}
+
+export type PhaseArgResult =
+  | { ok: true; phase: string | null }
+  | { ok: false; kind: 'InvalidArgs'; arg: string; reason: string; exitReason: ErrorReasonValue };
+
+/**
+ * The phase of a verb that takes it as a word or as `--phase`: the words from
+ * `from`, and the flag's value (the last of a repeatable `--phase`, else the
+ * first). Two different values are InvalidArgs, so one is never silently dropped.
+ */
+export function phaseArg(args: string[], spec: NamedArgSpec, from = 2): PhaseArgResult {
+  const occurrences = indexOccurrences(args, new Set(spec.eqFlags ?? []));
+  const extracted = extractValueFlag(args, spec, 'phase', occurrences.get('phase') ?? []);
+  const flagged = Array.isArray(extracted) ? (extracted[extracted.length - 1] ?? null) : extracted;
+  const named = [...positionalWords(args, spec, from), ...(flagged === null ? [] : [flagged])];
+  const other = named.find((value) => value !== named[0]);
+  if (other !== undefined) {
+    return {
+      ok: false,
+      kind: 'InvalidArgs',
+      arg: '--phase',
+      reason: `two different phases given: ${formatDiagnosticToken(named[0])} and ${formatDiagnosticToken(other)}`,
+      exitReason: ERROR_REASON.USAGE,
+    };
+  }
+  return { ok: true, phase: named[0] ?? null };
 }
 
 // ─── parseNamedArgs ───────────────────────────────────────────────────────────

@@ -15,6 +15,8 @@ import { PHASES_SUBCOMMANDS } from './command-aliases.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeCjsCommandFamily } = cjsCommandRouterAdapter;
+import { readVerbArgs } from './cli-surface.cjs';
+import type { ScalarNamedArgs } from './command-arg-projection.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -29,7 +31,7 @@ interface PhaseModule {
 }
 
 interface MilestoneModule {
-  cmdPhasesClear(ctx: unknown, raw: boolean, args: string[]): void;
+  cmdPhasesClear(ctx: unknown, raw: boolean, flags: ScalarNamedArgs): void;
 }
 
 interface RoutePhasesCommandOptions {
@@ -54,16 +56,15 @@ function routePhasesCommand({ phase, milestone, args, raw, error, ctx }: RoutePh
     unknownMessage: (_subcommand: string, available: string[]) => `Unknown phases subcommand. Available: ${available.join(', ')}`,
     handlers: {
       list: () => {
-        const typeIndex = args.indexOf('--type');
-        const phaseIndex = args.indexOf('--phase');
+        const { flags } = readVerbArgs(args, 'phases.list', error);
         const options: PhaseListOptions = {
-          type: typeIndex !== -1 ? args[typeIndex + 1] : null,
-          phase: phaseIndex !== -1 ? args[phaseIndex + 1] : null,
-          includeArchived: args.includes('--include-archived'),
+          type: flags['type'] as string | null,
+          phase: flags['phase'] as string | null,
+          includeArchived: flags['include-archived'] === true,
         };
         phase.cmdPhasesList(ctx, options, raw);
       },
-      clear: () => milestone.cmdPhasesClear(ctx, raw, args.slice(2)),
+      clear: () => milestone.cmdPhasesClear(ctx, raw, readVerbArgs(args, 'phases.clear', error).flags as ScalarNamedArgs),
     },
   });
 }

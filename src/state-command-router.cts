@@ -15,8 +15,8 @@ import { STATE_SUBCOMMANDS } from './command-aliases.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeHubCommandFamily } = cjsCommandRouterAdapter;
-import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
-import { specFor } from './cli-surface.cjs';
+import { phaseArg } from './command-arg-projection.cjs';
+import { readVerbArgs, specFor } from './cli-surface.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6542 io.cjs is a CommonJS module
 import ioMod = require('./io.cjs');
 const { ERROR_REASON } = ioMod;
@@ -24,7 +24,7 @@ const { ERROR_REASON } = ioMod;
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 // Helper: extract string-only named arg value (value flags never return boolean).
-// A registry spec may declare a repeatable flag (a list), which no state verb uses: undefined, like a switch.
+// A repeatable flag is a list (only `state prune --keep-recent`, read directly): undefined, like a switch.
 function strArg(opts: Record<string, string | boolean | string[] | null>, key: string): string | null | undefined {
   const v = opts[key];
   if (typeof v === 'boolean' || Array.isArray(v)) return undefined;
@@ -84,14 +84,7 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
     }
     return count;
   };
-  // #7011: the two phase verbs refuse a repeated or valueless --plans; other verbs' parsing is unchanged.
-  const phaseSpec = {
-    valueFlags: ['phase', 'name', 'plans'],
-    singleFlags: ['plans'],
-    nonEmptyFlags: ['plans'],
-    missingValueMessage: 'Invalid {flag} value. Expected a non-negative integer.',
-    positionals: 2,
-  };
+  const read = (verb: string) => readVerbArgs(args, verb, error);
 
   routeHubCommandFamily({
     family: 'state',
@@ -107,19 +100,18 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
     raw,
     unknownMessage: (subcommand: string, available: string[]) => `Unknown state subcommand: "${subcommand}". Available: ${available.join(', ')}`,
     handlers: {
-      load: () => state.cmdStateLoad(ctx, raw),
-      json: () => state.cmdStateJson(ctx, raw),
-      // ADR-3473 §8.4 / #3358 gap: these two read args[2]/args[3] positionally
-      // without ever calling parseNamedArgsOrExit, so an unrecognized flag or
-      // stray positional was silently dropped instead of rejected. No flags
-      // are declared — none are documented for these subcommands
-      // (docs/CLI-TOOLS.md:86,89) and no shipped workflow passes any.
-      get: () => {
-        parseNamedArgsOrExit(args, { positionals: 3 }, error);
-        state.cmdStateGet(ctx, args[2], raw);
+      // A verb that takes no flag is still read, so a flag or stray word is refused (ADR-3473 §8.4).
+      load: () => {
+        read('state.load');
+        state.cmdStateLoad(ctx, raw);
       },
+      json: () => {
+        read('state.json');
+        state.cmdStateJson(ctx, raw);
+      },
+      get: () => state.cmdStateGet(ctx, read('state.get').words[0], raw),
       update: () => {
-        parseNamedArgsOrExit(args, { positionals: 4 }, error);
+        read('state.update');
         state.cmdStateUpdate(ctx, args[2], args[3]);
       },
       patch: () => {
@@ -153,9 +145,12 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         }
         state.cmdStatePatch(ctx, patches, raw);
       },
-      'advance-plan': () => state.cmdStateAdvancePlan(ctx, raw),
+      'advance-plan': () => {
+        read('state.advance-plan');
+        state.cmdStateAdvancePlan(ctx, raw);
+      },
       'record-metric': () => {
-        const a = parseNamedArgsOrExit(args, { valueFlags: ['phase', 'plan', 'duration', 'tasks', 'files'], positionals: 2 }, error);
+        const a = read('state.record-metric').flags;
         state.cmdStateRecordMetric(ctx, {
           phase: strArg(a, 'phase'),
           plan: strArg(a, 'plan'),
@@ -164,9 +159,12 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
           files: strArg(a, 'files'),
         }, raw);
       },
-      'update-progress': () => state.cmdStateUpdateProgress(ctx, raw),
+      'update-progress': () => {
+        read('state.update-progress');
+        state.cmdStateUpdateProgress(ctx, raw);
+      },
       'add-decision': () => {
-        const a = parseNamedArgsOrExit(args, { valueFlags: ['phase', 'summary', 'summary-file', 'rationale', 'rationale-file'], positionals: 2 }, error);
+        const a = read('state.add-decision').flags;
         state.cmdStateAddDecision(ctx, {
           phase: strArg(a, 'phase'),
           summary: strArg(a, 'summary'),
@@ -176,11 +174,11 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         }, raw);
       },
       'add-blocker': () => {
-        const a = parseNamedArgsOrExit(args, { valueFlags: ['text', 'text-file'], positionals: 2 }, error);
+        const a = read('state.add-blocker').flags;
         state.cmdStateAddBlocker(ctx, { text: strArg(a, 'text'), text_file: strArg(a, 'text-file') }, raw);
       },
       'add-roadmap-evolution': () => {
-        const a = parseNamedArgsOrExit(args, { valueFlags: ['phase', 'action', 'after', 'note', 'note-file'], booleanFlags: ['urgent'], positionals: 2 }, error);
+        const a = read('state.add-roadmap-evolution').flags;
         state.cmdStateAddRoadmapEvolution(ctx, {
           phase: strArg(a, 'phase'),
           action: strArg(a, 'action'),
@@ -190,9 +188,9 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
           urgent: a['urgent'] === true,
         }, raw);
       },
-      'resolve-blocker': () => state.cmdStateResolveBlocker(ctx, strArg(parseNamedArgsOrExit(args, { valueFlags: ['text'], positionals: 2 }, error), 'text'), raw),
+      'resolve-blocker': () => state.cmdStateResolveBlocker(ctx, strArg(read('state.resolve-blocker').flags, 'text'), raw),
       'record-session': () => {
-        const a = parseNamedArgsOrExit(args, { valueFlags: ['stopped-at', 'resume-file', 'session', 'role', 'role-id'], positionals: 2 }, error);
+        const a = read('state.record-session').flags;
         // Pass resume_file as-is (undefined when --resume-file was not provided) so
         // cmdStateRecordSession can distinguish "caller explicitly passed a value" from
         // "option was not supplied" and apply the template-default-only replacement guard.
@@ -209,7 +207,7 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
       // #6796 (ADR-4962): per-session pause. The session id comes from --session or a
       // runtime key, never a terminal token; with neither, both verbs write and delete nothing.
       'session-resume': () => {
-        const a = parseNamedArgsOrExit(args, specFor('state.session-resume'), error);
+        const a = read('state.session-resume').flags;
         state.cmdStateSessionResume(ctx, {
           session: strArg(a, 'session'),
           role: strArg(a, 'role'),
@@ -220,20 +218,23 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         }, raw);
       },
       sessions: () => {
-        const a = parseNamedArgsOrExit(args, specFor('state.sessions'), error);
+        const a = read('state.sessions').flags;
         state.cmdStateSessions(ctx, { session: strArg(a, 'session'), role: strArg(a, 'role'), role_id: strArg(a, 'role-id') }, raw);
       },
       'begin-phase': () => {
-        const a = parseNamedArgsOrExit(args, phaseSpec, error);
+        const a = read('state.begin-phase').flags;
         state.cmdStateBeginPhase(ctx, strArg(a, 'phase'), strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
       },
       'signal-waiting': () => {
-        const a = parseNamedArgsOrExit(args, { valueFlags: ['type', 'question', 'options', 'phase'], positionals: 2 }, error);
+        const a = read('state.signal-waiting').flags;
         state.cmdSignalWaiting(ctx, strArg(a, 'type'), strArg(a, 'question'), strArg(a, 'options'), strArg(a, 'phase'), raw);
       },
-      'signal-resume': () => state.cmdSignalResume(ctx, raw),
+      'signal-resume': () => {
+        read('state.signal-resume');
+        state.cmdSignalResume(ctx, raw);
+      },
       'planned-phase': () => {
-        const a = parseNamedArgsOrExit(args, phaseSpec, error);
+        const a = read('state.planned-phase').flags;
         // #3395: --name was parsed here but never forwarded (the StateModule
         // signature had no channel for it), so the argument was silently
         // dropped. It now persists into the Current Position `Phase:` line and
@@ -244,26 +245,22 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         // #3696: --strict makes the verdict gateable by exit status. The
         // default stays exit 0 — the exit code is Tier-2 observable output
         // reaching unenumerable downstream consumers (ADR-3180 Decision 3).
-        const a = parseNamedArgsOrExit(args, { booleanFlags: ['strict'], positionals: 2 }, error);
+        const a = read('state.validate').flags;
         state.cmdStateValidate(ctx, raw, { strict: a['strict'] === true });
       },
       sync: () => {
-        const a = parseNamedArgsOrExit(args, { booleanFlags: ['verify'], positionals: 2 }, error);
-        state.cmdStateSync(ctx, { verify: a['verify'] }, raw);
+        const a = read('state.sync').flags;
+        state.cmdStateSync(ctx, { verify: a['verify'] as boolean }, raw);
       },
       prune: () => {
-        const a = parseNamedArgsOrExit(
-          args,
-          { valueFlags: ['keep-recent'], nonEmptyFlags: ['keep-recent'], booleanFlags: ['dry-run'], positionals: 2 },
-          error,
-        );
+        const a = read('state.prune').flags;
         // #6542: --keep-recent is a whole number >= 0 in ASCII digits (0 keeps no recent phase). Anything else,
         // and a repeated flag, is a usage error; an absent flag keeps the default of 3. The rule has one owner,
         // `state.parseKeepRecent`, which `cmdStatePrune` applies again for programmatic callers: its TypeError is
         // reported here as a usage error before anything is read or written.
-        const keepRecent = strArg(a, 'keep-recent');
-        if (keepRecent !== null && keepRecent !== undefined) {
-          if (args.slice(2).filter((t) => t === '--keep-recent').length > 1) {
+        const [keepRecent, ...more] = a['keep-recent'] as string[];
+        if (keepRecent !== undefined) {
+          if (more.length > 0) {
             error('state prune: --keep-recent was given more than once', ERROR_REASON.USAGE);
             return;
           }
@@ -277,32 +274,22 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         state.cmdStatePrune(ctx, { keepRecent: keepRecent ?? '3', dryRun: a['dry-run'] === true }, raw);
       },
       rebuild: () => {
-        const a = parseNamedArgsOrExit(args, { booleanFlags: ['dry-run', 'verbose'], positionals: 2 }, error);
+        const a = read('state.rebuild').flags;
         state.cmdStateRebuild(ctx, { dryRun: a['dry-run'] === true, verbose: a['verbose'] === true }, raw);
       },
-      // complete-phase: CJS-only — no SDK counterpart. Supports two shapes:
-      // the documented `--phase N` flag (docs/COMMANDS.md:2207) and an
-      // undocumented-but-preserved bare positional `state complete-phase N`
-      // (N3). A single static `positionals` count cannot represent both: if
-      // args[2] is the flag `--phase`, the boundary must be 2 so the generic
-      // flag/value walk (which starts at the boundary) recognizes `--phase`
-      // and consumes its value; only when args[2] is itself a bare, non-flag
-      // token does the boundary widen to 3 to accept it as the positional
-      // phase. Getting this wrong either breaks the documented flag form
-      // (boundary 3 treats `--phase`'s value as an unexpected trailing
-      // positional) or silently re-admits unknown flags (a static boundary
-      // of 3 with an empty args[2] never validates anything past it).
+      // complete-phase: CJS-only — no SDK counterpart. The documented `--phase N`
+      // (docs/COMMANDS.md) and the bare `state complete-phase N` (N3) both name the phase.
       'complete-phase': () => {
-        const bareTrailingPositional = args[2] !== undefined && !args[2].startsWith('--');
-        const a = parseNamedArgsOrExit(
-          args,
-          { valueFlags: ['phase'], positionals: bareTrailingPositional ? 3 : 2 },
-          error,
-        );
-        state.cmdStateCompletePhase(ctx, raw, strArg(a, 'phase') || args[2]);
+        read('state.complete-phase');
+        const named = phaseArg(args, specFor('state.complete-phase'));
+        if (!named.ok) {
+          error(named.reason, named.exitReason);
+          return;
+        }
+        state.cmdStateCompletePhase(ctx, raw, named.phase ?? undefined);
       },
       'milestone-switch': () => {
-        const a = parseNamedArgsOrExit(args, { valueFlags: ['milestone', 'name'], positionals: 2 }, error);
+        const a = read('state.milestone-switch').flags;
         state.cmdStateMilestoneSwitch(ctx, strArg(a, 'milestone'), strArg(a, 'name'), raw);
       },
     },

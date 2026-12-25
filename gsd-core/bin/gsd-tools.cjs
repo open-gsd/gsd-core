@@ -470,31 +470,7 @@ const cmdGitBaseBranch = lazyFn('./lib/git-base-branch.cjs', 'cmdGitBaseBranch')
 const getEffectiveAuthority = lazyFn('./lib/plan-drift-guard.cjs', 'getEffectiveAuthority');
 const classifyDriftSeverity = lazyFn('./lib/plan-drift-guard.cjs', 'classifyDriftSeverity');
 const comparePhaseStatus = lazyFn('./lib/plan-drift-guard.cjs', 'comparePhaseStatus');
-
-/**
- * Free positional words from `args[from..]` for a spec that sets `freePositionals`: every
- * non-flag token that is not the value of a declared value flag. The walk mirrors the seam's
- * own advance (a value flag takes the next token unless that is flag-shaped; an eq-form token
- * takes none), so a word is never mistaken for a flag value or the reverse. Flag names come
- * from the spec, never from literals.
- */
-function positionalWords(args, spec, from = 1) {
-  const valued = new Set([...(spec.valueFlags ?? []), ...(spec.optionalValueFlags ?? [])]);
-  const eq = new Set(spec.eqFlags ?? []);
-  const words = [];
-  for (let i = from; i < args.length; i++) {
-    const tok = args[i];
-    if (!isFlagToken(tok)) {
-      words.push(tok);
-      continue;
-    }
-    const eqAt = tok.indexOf('=');
-    if (eqAt > 2 && eq.has(tok.slice(2, eqAt))) continue;
-    const next = args[i + 1];
-    if (valued.has(tok.slice(2)) && next !== undefined && !isFlagToken(next)) i += 1;
-  }
-  return words;
-}
+const positionalWords = lazyFn('./lib/command-arg-projection.cjs', 'positionalWords');
 
 // ─── Bridge collapsed (Phase 4) ────────────────────────────────────────────────
 // Non-family commands now run through their CJS handlers directly. Keep the
@@ -4199,7 +4175,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
           } else if (subcommand === 'next-step') {
             // #6724: the one milestone-end routing rule (audit | gap-closure | close).
             parseNamedArgsOrExit(args, specFor('milestone.next-step'), error);
-            milestoneNextStep.cmdMilestoneNextStep(ctx, args[2], raw);
+            milestoneNextStep.cmdMilestoneNextStep(ctx, positionalWords(args, specFor('milestone.next-step'), 2)[0], raw);
           } else if (subcommand === 'release-tags') {
             // #5705 (epic #3628 Phase 1): repository-scoped annotated release tags.
             milestoneReleaseTags.cmdMilestoneReleaseTags(ctx, args, raw);
