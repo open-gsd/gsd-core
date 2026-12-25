@@ -29,8 +29,7 @@
  * ADR-3408 Amendment 4 places this write in section 8.3.
  * The first such write also loads state.cjs, which registers its process exit
  * handler for held locks. Every other destination is still written exactly
- * as given. `configHome` write-confinement (ADR-1239 Phase B / #1679)
- * applies to the filesystem path.
+ * as given.
  *
  * Minimal seam: the host-backend protocol is fixed when a real non-filesystem
  * host lands (Phase 5 / #1682).
@@ -70,9 +69,10 @@ export interface CreateStateIOOptions {
  * write seam (ADR-3408 Amendment 4; see the module header). `statePath` is the
  * confined STATE.md location (its final component unresolved), `requested` the
  * caller's spelling, and `name` how errors refer to it: an MCP client is never
- * shown a resolved absolute path (#6146).
+ * shown a resolved absolute path (#6146). `confineAgain` is the confinement of
+ * `requested`, run once more under the lock.
  */
-function writeStateMdThroughSeam(statePath: string, requested: string, name: string, content: string): void {
+function writeStateMdThroughSeam(statePath: string, requested: string, name: string, content: string, confineAgain: () => void): void {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: loaded on first STATE.md write (see above)
   const { withStateLock } = require('./state.cjs') as { withStateLock: <T>(statePath: string, fn: () => T) => T };
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5120: loaded on first STATE.md write (see above)
@@ -80,10 +80,40 @@ function writeStateMdThroughSeam(statePath: string, requested: string, name: str
   refuseUnwritableStateMdPath(statePath, requested, name);
   // A symlink is refused before the lock too, so no lock file is made beside a link.
   if (fs.lstatSync(statePath, { throwIfNoEntry: false })?.isSymbolicLink()) refuseNonRegularStateMd(statePath, name);
+  const parentDir = nodePath.dirname(nodePath.basename(requested) === 'STATE.md' ? requested : statePath);
+  const before = parentIdentity(parentDir);
   withStateLock(statePath, () => {
+    // The re-check covers the write, not the lock file, which is created O_EXCL and removed at once.
+    refuseMovedStateMdParent(parentDir, before, name, confineAgain);
     refuseNonRegularStateMd(statePath, name);
     platformWriteSync(statePath, content);
   });
+}
+
+/** Which directory `dir` is now: its real path, device and inode. */
+function parentIdentity(dir: string): string {
+  const real = fs.realpathSync(dir);
+  const { dev, ino } = fs.statSync(real, { bigint: true });
+  return JSON.stringify([real, String(dev), String(ino)]);
+}
+
+/**
+ * #5120: the lock wait can be long, and STATE.md's directory can be replaced
+ * meanwhile, by a link out of the root among others. Refuse unless confinement
+ * still holds and the parent is the directory that was checked before the wait.
+ */
+function refuseMovedStateMdParent(dir: string, before: string, name: string, confineAgain: () => void): void {
+  let code = 'ESTALE';
+  try {
+    confineAgain();
+    if (parentIdentity(dir) === before) return;
+  } catch (err) {
+    code = (err as NodeJS.ErrnoException).code ?? code;
+  }
+  throw Object.assign(
+    new Error(`${code}: cannot write ${name}: its directory was replaced or left the root while the STATE.md lock was awaited`),
+    { code },
+  );
 }
 
 /**
@@ -209,7 +239,7 @@ export function createStateIO(
         const relative = nodePath.relative(resolveRoot(root), statePath).split(nodePath.sep);
         const name = relative[0] === '..' ? 'STATE.md' : [nodePath.basename(root), ...relative].join('/');
         try {
-          writeStateMdThroughSeam(statePath, path, name, content);
+          writeStateMdThroughSeam(statePath, path, name, content, () => { confine(path); });
         } catch (err) {
           throw withoutRootPath(err, root);
         }
