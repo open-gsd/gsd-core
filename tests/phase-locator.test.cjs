@@ -2555,6 +2555,78 @@ describe('#7392: phase-plan-index completion', () => {
     assert.strictEqual(fs.readFileSync(path.join(planning, 'ROADMAP.md'), 'utf8'), roadmap);
   });
 
+  test('a cycle reported as a warning names no plan as blocked', () => {
+    project({ ...cycle, '01-01-SUMMARY.md': summary('complete'), '01-02-SUMMARY.md': summary('complete') });
+    assert.deepEqual(index().plans.map((p) => p.blocked_by), [[], []]);
+  });
+
+  test('the cycle error and the naming warning print file names with printable characters', () => {
+    project({ '01-01-a\u202e-PLAN.md': dependsOn('01-02'), '01-02-PLAN.md': dependsOn('01-01') });
+    const cycleResult = runGsdTools(['phase-plan-index', '1', '--json'], tmpDir);
+    assert.strictEqual(cycleResult.success, false);
+    assert.ok(cycleResult.error.includes('01-01-a\\u202e'), cycleResult.error);
+    assert.ok(!cycleResult.error.includes('\u202e'), 'no raw bidi override');
+    cleanup(tmpDir);
+    project({ '01-PLAN-01-a\u202e.md': plan });
+    const { warning } = index();
+    assert.ok(warning.includes('01-PLAN-01-a\\u202e.md'), warning);
+    assert.ok(!warning.includes('\u202e'), 'no raw bidi override');
+  });
+
+  // A finished root plan beside a nested `plans/` directory that cannot be listed: the plan set is not
+  // known, so no writer records a completion.
+  function unlistableProject() {
+    project({
+      '01-01-PLAN.md': '---\nwave: 1\nrequirements: [REQ-01]\n---\n', '01-01-SUMMARY.md': summary('complete'),
+    });
+    const planning = path.join(tmpDir, '.planning');
+    fs.mkdirSync(path.join(planning, 'phases', '01-demo', 'plans'));
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'),
+      '# Roadmap\n\n- [ ] **Phase 1: Demo**\n\n## Phase Details\n\n### Phase 1: Demo\n**Goal**: demo\n**Plans:** 1 plans\n\nPlans:\n- [ ] 01-01-PLAN.md\n');
+    fs.writeFileSync(path.join(planning, 'STATE.md'),
+      '---\nstatus: executing\n---\n\n# Project State\n\n## Current Position\n\nPhase: 1\nPlan: 1 of 1\nStatus: Executing\nLast activity: 2026-01-01\n');
+    const preload = writeMethodFailurePreload(tmpDir, 'readdirSync', path.join('01-demo', 'plans'));
+    return { planning, run: (args) => runTools(args, tmpDir, { preload }) };
+  }
+
+  for (const [label, args, file] of [
+    ['roadmap update-plan-progress', ['roadmap', 'update-plan-progress', '1'], 'ROADMAP.md'],
+    ['state advance-plan on the last plan', ['state', 'advance-plan'], 'STATE.md'],
+  ]) {
+    test(`${label} writes nothing when the plans cannot be listed`, () => {
+      const { planning, run } = unlistableProject();
+      const before = fs.readFileSync(path.join(planning, file), 'utf8');
+      const result = run(args);
+      assert.strictEqual(result.exitCode, 0, result.stderr);
+      assert.strictEqual(JSON.parse(result.stdout).reason, 'plan_scan_incomplete', result.stdout);
+      assert.strictEqual(fs.readFileSync(path.join(planning, file), 'utf8'), before);
+    });
+  }
+
+  test('requirements ready-ids marks nothing ready when the plans cannot be listed', () => {
+    const { run } = unlistableProject();
+    const result = run(['requirements', 'ready-ids', path.join('.planning', 'phases', '01-demo', '01-01-PLAN.md'), 'REQ-01']);
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    const data = JSON.parse(result.stdout);
+    assert.deepEqual([data.ready, data.blocked, data.reason], [[], ['REQ-01'], 'plan_scan_incomplete']);
+  });
+
+  test('a plans link that leads nowhere is a directory that cannot be listed', (t) => {
+    project({ '01-01-PLAN.md': plan, '01-01-SUMMARY.md': summary('complete') });
+    const link = path.join(tmpDir, '.planning', 'phases', '01-demo', 'plans');
+    try {
+      // A junction needs no privilege on Windows; the type is ignored elsewhere.
+      fs.symlinkSync(path.join(tmpDir, 'gone'), link, 'junction');
+    } catch (err) {
+      if (err.code === 'EPERM' || err.code === 'ENOSYS') { t.skip('symlinks unavailable'); return; }
+      throw err;
+    }
+    assert.strictEqual(Object.hasOwn(index(), 'completion'), false);
+    const gate = runGsdTools(['--json-errors', 'phase', 'complete', '1'], tmpDir);
+    assert.strictEqual(gate.success, false);
+    assert.strictEqual(JSON.parse(gate.error).reason, 'phase_plan_coverage_incomplete', gate.error);
+  });
+
   test('an error payload has no completion', () => {
     project({});
     const data = index('9');
@@ -2579,6 +2651,16 @@ describe('#7392: phase-plan-index completion', () => {
     for (const code of ['00ad', '061c', '180e', '2060', '2064', '206a', '206f', 'fff9', 'fffb']) {
       assert.strictEqual(printableName(`a${String.fromCharCode(parseInt(code, 16))}b`), `a\\u${code}b`);
     }
+    for (const code of ['034f', '115f', '1160', '180b', '180f', '2065', '3164', 'ffa0']) {
+      assert.strictEqual(printableName(`a${String.fromCharCode(parseInt(code, 16))}b`), `a\\u${code}b`);
+    }
+    for (const [point, escaped] of [
+      [0x1d173, '\\ud834\\udd73'], [0x1d17a, '\\ud834\\udd7a'], [0xe0100, '\\udb40\\udd00'], [0xe01ef, '\\udb40\\uddef'],
+    ]) {
+      assert.strictEqual(printableName(`a${String.fromCodePoint(point)}b`), `a${escaped}b`);
+    }
+    // The emoji variation selectors and the blank Braille pattern stay.
+    assert.strictEqual(printableName('a\ufe00\ufe0f\u2800b'), 'a\ufe00\ufe0f\u2800b');
     // The tag characters are outside the BMP: both halves of the pair are written.
     assert.strictEqual(printableName('a\u{e0000}\u{e0001}\u{e007f}b'), 'a\\udb40\\udc00\\udb40\\udc01\\udb40\\udc7fb');
     assert.strictEqual(require('../gsd-core/bin/lib/io.cjs').formatDiagnosticToken('a\u{e0001}b'), '"a\\udb40\\udc01b"');
