@@ -2583,7 +2583,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 
 Run each as `node gsd-tools.cjs <verb>` or `node gsd-tools.cjs query <verb>`.
 
-A value flag of these verbs given without its value is refused with `Missing value for --name`, with these exceptions, which answer in the command's own words: a flag the command requires, the flags of `estimate-check`, `eval score`, `gap-analysis` and `worktree base-check`, `capability set --gate`, `task is-behavior-adding --task-content`, and the optional flags of `worktree` `create`, `record-agent`, `worker-record` and `worker-complete` (`--files`, `--deletions`, `--log-file`, `--executor-runtime`, `--note`), which take the next argument whatever it looks like and count as not given when they are the last one.
+A value flag of these verbs given without its value is refused with `Missing value for --name`, with these exceptions, which answer in the command's own words: a flag the command requires, the flags of `estimate-check`, `eval score`, `gap-analysis` and `worktree base-check`, `capability set --gate` and `task is-behavior-adding --task-content`. These are not refused when bare: `git base-branch --is-protected`, which warns and reads an empty branch name; and `--files`, `--deletions`, `--log-file`, `--executor-runtime` and `--note` of `worktree` `create`, `record-agent`, `worker-record` and `worker-complete`, which count as not given when they are the last argument. Those five take the next argument whatever it looks like, so a mistyped flag right after one of them is read as its value.
 
 ### Capability lifecycle
 

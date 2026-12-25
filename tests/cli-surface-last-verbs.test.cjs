@@ -154,13 +154,14 @@ describe('#6090 capability verbs refused, with something installed', () => {
   const p = project(({ put }) => put('capsrc/capability.json', capability('1.0.0')));
 
   test('install', () => p.guarded(['capability', 'install', './capsrc']));
-  test('update, to a newer version at the source', () => {
-    p.put('capsrc/capability.json', capability('1.1.0'));
-    p.guarded(['capability', 'update', 'zzcap']);
-  });
+  // A newer version waits at the source, so an update that ran would change the project.
   for (const tail of [['--all', 'zzcap'], ['zzcap', '--all'], ['--all', ''], ['', '--all']]) {
-    test(`update ${JSON.stringify(tail)}`, () => p.refused(['capability', 'update', ...tail], 'pass either <id> or --all, not both'));
+    test(`update ${JSON.stringify(tail)}`, () => {
+      p.put('capsrc/capability.json', capability('1.1.0'));
+      p.refused(['capability', 'update', ...tail], 'pass either <id> or --all, not both');
+    });
   }
+  test('update, to a newer version at the source', () => p.guarded(['capability', 'update', 'zzcap']));
   test('disable', () => p.guarded(['capability', 'disable', 'ui']));
   test('enable, with a flag before the id', () => p.guarded(['capability', 'enable', '--scope', 'project', 'ui']));
   test('set', () => p.guarded(['capability', 'set', 'ui', '--gate', 'workflow.ui_safety_gate=false']));
@@ -181,6 +182,11 @@ describe('#6090 the other verbs that write refuse before they write', () => {
     }));
   });
 
+  // `--skills-dir --write` must not write the default manifest; before the control writes it.
+  for (const tail of [['--skills-dir'], ['--skills-dir', '--write']]) {
+    test(`skill-manifest ${tail.join(' ')}`, () => p.refused(['skill-manifest', ...tail], 'Missing value for --skills-dir'));
+  }
+
   // In order: `windows fixed` closes the window that `windows append` adds.
   for (const argv of [
     ['estimate-calibrate'],
@@ -195,11 +201,6 @@ describe('#6090 the other verbs that write refuse before they write', () => {
     ['windows', 'fixed', '1'],
   ]) {
     test(argv.join(' '), () => p.guarded(argv));
-  }
-
-  // `--skills-dir --write` must not write the default manifest.
-  for (const tail of [['--skills-dir'], ['--skills-dir', '--write']]) {
-    test(`skill-manifest ${tail.join(' ')}`, () => p.refused(['skill-manifest', ...tail], 'Missing value for --skills-dir'));
   }
 });
 
@@ -228,9 +229,20 @@ describe('#6090 the worktree verbs that write refuse before they write', () => {
     });
   }
   // A record is refused while one is running, so each row completes what it recorded.
-  for (const tail of [['--log-file'], ['--executor-runtime'], ['--log-file', '--x.log'], ['--executor-runtime', '--x']]) {
+  // [tail, the log file and executor runtime the record then holds]
+  for (const [tail, logFile, executorRuntime] of [
+    [['--log-file'], null, undefined],
+    [['--executor-runtime'], null, undefined],
+    [['--log-file', '--x.log'], '--x.log', undefined],
+    [['--executor-runtime', '--x'], null, '--x'],
+  ]) {
     test(`worker-record ${tail.join(' ')}`, () => {
       p.changes(['worktree', 'worker-record', '--path', a2(), '--pid', '2', '--plan', '01', '--summary-path', 's.md', ...tail]);
+      const record = JSON.parse(fs.readFileSync(`${a2()}.worker.json`, 'utf8'));
+      assert.deepEqual(
+        { logFile: record.logFile, executorRuntime: record.executorRuntime },
+        { logFile: logFile === null ? '' : path.join(p.root(), logFile), executorRuntime },
+      );
       p.changes(['worktree', 'worker-complete', '--path', a2(), '--exit-code', '0']);
     });
   }
