@@ -1094,7 +1094,7 @@ const STATE_LINE_KEYS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
   ['last activity', ['last_activity', 'last_activity_desc']],
   ['last activity description', ['last_activity_desc']],
   ['stopped at', ['stopped_at']],
-  ['paused at', ['paused_at', 'status']],
+  ['paused at', ['paused_at']],
 ]);
 
 /** The labels of the lines the sync reads a key from, where the key is a field's own. */
@@ -1157,6 +1157,8 @@ type StateUnreadLine = {
    * gives the same, or only one under another heading does.
    */
   readonly allowed: boolean;
+  /** The value the written line by itself gives each key. */
+  readonly says: ReadonlyMap<string, string | null | undefined>;
 };
 
 type StateUnreadLines = {
@@ -1165,6 +1167,9 @@ type StateUnreadLines = {
   /** The bodies that say what it is: the written lines readable, every other source of an own key blank. */
   readonly preBody: string;
   readonly postBody: string;
+  /** The bodies as the plain spelling of the command has them: the written lines readable. */
+  readonly plainPre: string;
+  readonly plainPost: string;
 };
 
 /** Whether a preservation rule of `key` can keep its stored value over a changed line. */
@@ -1187,7 +1192,7 @@ function stateUnreadLines(
   storedFm: Record<string, unknown>,
   ctx: ProjectContext,
 ): StateUnreadLines {
-  const none: StateUnreadLines = { lines: [], preBody, postBody: body };
+  const none: StateUnreadLines = { lines: [], preBody, postBody: body, plainPre: preBody, plainPost: body };
   const masked = maskFencedLines(body).split('\n');
   const found = fields.flatMap((field) => {
     const keys = STATE_LINE_KEYS.get(field.toLowerCase());
@@ -1246,10 +1251,10 @@ function stateUnreadLines(
   const unscoped = section !== null && pending.some((f) => f.field.toLowerCase() === 'phase' && !inPosition(f.at));
   const heading = unscoped
     ? lines.reduce((at, line, i) => (i <= first && /^ {0,3}#{1,6}[ \t]/.test(line) ? i : at), -1) : -1;
-  const copy = (text: string): string => text.split('\n').map((line, i) => {
-    if (written.has(i)) return readableEditedBoldLabel('', line);
-    return i === heading || blanked.has(i) ? '' : line;
-  }).join('\n');
+  const plain = (text: string): string => text.split('\n')
+    .map((line, i) => (written.has(i) ? readableEditedBoldLabel('', line) : line)).join('\n');
+  const copy = (text: string): string => plain(text).split('\n')
+    .map((line, i) => (i === heading || blanked.has(i) ? '' : line)).join('\n');
   const postBody = copy(body);
   let alone: ReadonlyMap<string, string | null | undefined> | undefined;
   let read: ReadonlyMap<string, string | null | undefined> | undefined;
@@ -1262,9 +1267,16 @@ function stateUnreadLines(
     return answer === says || (read ??= stateBodyKeys(body, ctx)).get(own) === says;
   };
   return {
-    lines: pending.map((f) => ({ field: f.field, keys: f.keys, allowed: allowed(f) })),
+    lines: pending.map((f) => ({
+      field: f.field,
+      keys: f.keys,
+      allowed: allowed(f),
+      says: stateBodyKeys(readableEditedBoldLabel('', lines[f.at]), ctx),
+    })),
     preBody: copy(preBody),
     postBody,
+    plainPre: plain(preBody),
+    plainPost: plain(body),
   };
 }
 
@@ -8161,10 +8173,28 @@ function applyStateWriteIntent(
             copy(read, unread.preBody), copy(transformed, unread.postBody), statePath, ctx,
             { ...sync, divergedFields: [], preWriteState: copied },
           ));
+          // What the plain spelling leaves, with every stored key in place. With no
+          // byte changed it writes nothing, and on a plain line `synced` is it.
+          const head = (content: string): string => content.slice(0, content.length - stripFrontmatter(content).length);
+          let spelled: Record<string, unknown> | undefined;
+          const plain = (): Record<string, unknown> => spelled ??= (
+            transformed === pre || (unread.plainPre === body && unread.plainPost === stripFrontmatter(transformed))
+              ? actual
+              : keysOf(syncAndPreserveStateMd(
+                head(read) + unread.plainPre, head(transformed) + unread.plainPost, statePath, ctx,
+                { ...sync, divergedFields: [], preWriteState: {} },
+              )));
           for (const line of unread.lines) {
-            // A kept empty value leaves the stored key, whatever line answers next.
-            const wanted = (key: string): unknown => resolveFrontmatterPath(
-              keeps(line, key) && resolveFrontmatterPath(expected, key) === STATE_FIELD_ABSENT ? fm : expected, key);
+            // A second key the line gives no value for is the plain spelling's. A
+            // kept empty value leaves the stored key, whatever line answers next.
+            const wanted = (key: string): unknown => {
+              if (key !== line.keys[0] && !line.says.get(key)) return resolveFrontmatterPath(plain(), key);
+              // A `status` that says what its line says is not stale, whatever
+              // `Paused At` would derive.
+              if (key === 'status' && actual[key] === normalizeStateStatus(line.says.get(key), null)) return actual[key];
+              return resolveFrontmatterPath(
+                keeps(line, key) && resolveFrontmatterPath(expected, key) === STATE_FIELD_ABSENT ? fm : expected, key);
+            };
             const differ = line.keys.filter((key) =>
               // A sentinel the guard never stores over a value is no answer of the line.
               !(stateTransitionMod.getFieldClassification(key)?.guard === 'non-sentinel-unknown' && expected[key] === 'unknown')
