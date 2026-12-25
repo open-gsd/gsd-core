@@ -56,7 +56,7 @@ const { flags, words } = readVerbArgs(args, 'roadmap.get-phase', error);
 
 A handler that reports refusals itself calls `readHandlerFlags(args, verb)`, where `args` are the tokens after the verb; it returns `{ flags }` or `{ refusal }`.
 
-Then read the value from `flags` (`flags['dry-run']`, `flags.name`). Do not read `args` for a flag. The ESLint rule `local/named-args-spec-from-registry` rejects `args.indexOf('--x')`, `args.includes('--x')`, `args.includes(name)`, `tok === '--x'` and inline specs in `gsd-tools.cjs`, in every `src/**/*.cts` file and in the hand-written capability and profile routers. A read that is not a `gsd-tools` flag, such as another program's command line, carries an `eslint-disable-next-line` comment that names an issue and gives the reason.
+Then read the value from `flags` (`flags['dry-run']`, `flags.name`). Do not read `args` for a flag. The ESLint rule `local/named-args-spec-from-registry` rejects `args.indexOf('--x')`, `args.includes('--x')`, `args.includes(name)`, `args.slice(2).includes(name)`, `args.some(a => a === name)`, `tok === '--x'` (also with the flag name held in a `const`, or in a property of a `const` object) and inline specs in `gsd-tools.cjs`, in every `src/**/*.cts` file and in the hand-written capability and profile routers. A read that is not a `gsd-tools` flag, such as another program's command line, carries an `eslint-disable-next-line` comment that names an issue and gives the reason.
 
 ## 3. Regenerate the manifest
 
@@ -72,6 +72,6 @@ Commit `docs/CLI-SURFACE-MANIFEST.json` with the change. `npm run lint:generated
 
 ## Adding a new command
 
-Add the router to `HOST_COMMAND_ROUTERS` and its entry to `CLI_SURFACE`. The parity test fails for a dispatchable command or sub-command that has no entry in `CLI_SURFACE`.
+Add the router to `HOST_COMMAND_ROUTERS` and its entry to `CLI_SURFACE`. The parity test fails for a dispatchable command that has no entry in `CLI_SURFACE`, and for a sub-command without one that the router names when it refuses an unknown sub-command (its `Available:` text, or its usage line). An entry for a parent does not cover a sub-command beside its declared ones, and a command that has declared sub-commands but names none fails the test.
 
 `REFUSED_VERBS` is for a name a router knows and refuses on purpose, such as `phase scaffold`, which lives under the top-level `scaffold` command. Add a name there only when the router answers it with an error and never runs it; it needs no `CLI_SURFACE` entry.

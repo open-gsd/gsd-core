@@ -19,7 +19,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const io = require('./io.cjs');
-const { output, error, ERROR_REASON } = io;
+const { output, error, ERROR_REASON, printableArg } = io;
 const { ExitError } = require('./cli-exit.cjs');
 const capabilityState = require('./capability-state.cjs');
 const capabilityWriter = require('./capability-writer.cjs');
@@ -49,7 +49,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
   const capResolveScope = (scope) => {
     const s = scope || 'global';
     if (s !== 'global' && s !== 'project') {
-      error(`Invalid --scope "${s}": expected global or project`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error(`Invalid --scope "${printableArg(s)}": expected global or project`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     if (s === 'project') return { scope: 'project', runtimeDir: cwd };
     const os = require('node:os');
@@ -143,7 +143,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     const resolvedConfigDir = configDir ? path.resolve(configDir) : null;
     // --runtime <r> (#2003): explicit runtime override so the config-dir
     // resolution bypasses the persisted-runtime fallback. `--runtime X` or `--runtime=X`.
-    const stateRuntime = flags.runtime === null ? undefined : flags.runtime.trim();
+    const stateRuntime = flags.runtime ?? undefined;
     capabilityState.cmdCapabilityState(ctx, resolvedConfigDir, raw, { runtime: stateRuntime });
   } else if (capSubcommand === 'set') {
     // capability set <id> [--on|--off|--enable|--disable] [--gate <key>=<bool>]... [--config-dir <dir>] [--runtime <r>] [--scope <s>]
@@ -173,12 +173,12 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       }
       const eqIdx = gateVal.indexOf('=');
       if (eqIdx === -1) {
-        error(`Malformed --gate value "${gateVal}": expected <key>=<true|false>`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+        error(`Malformed --gate value "${printableArg(gateVal)}": expected <key>=<true|false>`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       }
       const gateKey = gateVal.slice(0, eqIdx);
       const gateBoolStr = gateVal.slice(eqIdx + 1);
       if (gateBoolStr !== 'true' && gateBoolStr !== 'false') {
-        error(`Malformed --gate value "${gateVal}": bool must be true or false`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+        error(`Malformed --gate value "${printableArg(gateVal)}": bool must be true or false`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       }
       setGates[gateKey] = gateBoolStr === 'true';
     }
@@ -260,9 +260,10 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     }
   } else if (capSubcommand === 'update') {
     // capability update [<id> | --all] [--scope global|project] [--yes] [--shared-file <rel>]…
-    const flags = capFlags('capability.update');
+    // The id is the word the registry parse finds, wherever it stands: beside --all it is refused.
+    const { flags, words } = readVerbArgs(args, 'capability.update', error);
     const all = flags.all;
-    const id = args[2] && !args[2].startsWith('--') ? args[2] : undefined;
+    const id = words[0];
     if (!all && !id) {
       error('capability update requires <id> or --all', ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
@@ -354,7 +355,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       if (r.status === 'upgraded') {
         output({ status: 'upgraded', id: r.id, fromVersion: r.fromVersion, toVersion: r.toVersion, scope, disclosure: r.disclosure }, raw);
       } else if (r.status === 'not_installed') {
-        error(`capability "${id}" is not installed in ${scope} scope; use: capability install`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+        error(`capability "${printableArg(id)}" is not installed in ${scope} scope; use: capability install`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       } else if (r.status === 'aborted') {
         // 'aborted' always means "needs consent" (see install) — handle it independently of the
         // requiresConsent flag so it never falls through to the generic blocked arm.
@@ -423,7 +424,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
         consentRevokeWarning: res.consentRevokeWarning || undefined,
       }, raw);
     } else if (res.status === 'not_installed') {
-      error(`capability "${id}" is not installed in ${scope} scope`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error(`capability "${printableArg(id)}" is not installed in ${scope} scope`,ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     } else {
       error(`capability remove blocked: ${(res.blockReasons || ['unknown reason']).join('; ')}`, ERROR_REASON ? ERROR_REASON.SDK_FAIL_FAST : undefined);
     }
@@ -440,7 +441,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     const listScopeArg = flags.scope;
     // Validate --scope if provided.
     if (listScopeArg && listScopeArg !== 'global' && listScopeArg !== 'project') {
-      error(`Invalid --scope "${listScopeArg}": must be "global" or "project"`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error(`Invalid --scope "${printableArg(listScopeArg)}": must be "global" or "project"`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     // First-party capabilities are always included (they have no scope concept).
     const base = loader.loadRegistry();
@@ -578,7 +579,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
     const lifecycle = require('./capability-lifecycle.cjs');
     const outdatedScopeArg = flags.scope;
     if (outdatedScopeArg && outdatedScopeArg !== 'global' && outdatedScopeArg !== 'project') {
-      error(`Invalid --scope "${outdatedScopeArg}": must be "global" or "project"`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+      error(`Invalid --scope "${printableArg(outdatedScopeArg)}": must be "global" or "project"`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
     }
     // Honor --scope (read only that scope's ledger); default sweeps both, mirroring `list`.
     const outdatedScopes = outdatedScopeArg ? [outdatedScopeArg] : ['global', 'project'];
@@ -615,7 +616,7 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       const flags = capFlags('capability.trust.list');
       const listScope = flags.scope;
       if (listScope && listScope !== 'project') {
-        error(`Invalid --scope "${listScope}" for trust list: only "project" consent records exist`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
+        error(`Invalid --scope "${printableArg(listScope)}" for trust list: only "project" consent records exist`, ERROR_REASON ? ERROR_REASON.USAGE : undefined);
       }
       const store = consentMod.readConsentStore(capConsentHome());
       const rows = Object.keys(store.records).map((k) => {
@@ -658,13 +659,13 @@ async function routeCapabilityCommand({ args, cwd, raw, ctx }) {
       output({ status: 'revoked', id, projectRoot, scope: 'project' }, raw);
     } else {
       error(
-        `Unknown capability trust subcommand: ${trustSub}. Available: list, revoke`,
+        `Unknown capability trust subcommand: ${printableArg(String(trustSub))}.Available: list, revoke`,
         ERROR_REASON ? ERROR_REASON.SDK_UNKNOWN_COMMAND : undefined,
       );
     }
   } else {
     error(
-      `Unknown capability subcommand: ${capSubcommand}. Available: install, update, remove, list, outdated, trust, disable, enable, state, set`,
+      `Unknown capability subcommand: ${printableArg(String(capSubcommand))}.Available: install, update, remove, list, outdated, trust, disable, enable, state, set`,
       ERROR_REASON ? ERROR_REASON.SDK_UNKNOWN_COMMAND : undefined,
     );
   }

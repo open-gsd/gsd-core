@@ -24,6 +24,11 @@
  *      `const` in scope binds to a string Literal (#6090: the flag name arrives
  *      at run time, e.g. as a parameter of a local helper)
  *
+ *    - `===`, `startsWith` and `case` with a `const` name, or a property of a
+ *      `const` object, that holds a `--x` string (also for the searches above)
+ *    - `args.slice(n).includes(x)` and `args.some(a => a === x)` with a name
+ *      given at run time
+ *
  * Not reported: the literal exactly `--` (end-of-options), the generic shape test
  * `startsWith('--')`, and a literal made only of `-` and `>` (a text marker such
  * as `---` or `-->`, a trailing line break included).
@@ -130,20 +135,60 @@ const rule = {
       return isSpecForCall(constInit(sourceCode.getScope(node), node));
     }
 
+    /** The string a `const` name, or a property of a `const` object, is written as. */
+    function constString(node) {
+      if (!node) return null;
+      if (node.type === 'MemberExpression' && !node.computed && node.object.type === 'Identifier') {
+        let init = constInit(sourceCode.getScope(node), node.object);
+        // Object.freeze({ ... })
+        if (init?.type === 'CallExpression' && calleeName(init.callee) === 'freeze') init = init.arguments[0];
+        if (init?.type !== 'ObjectExpression') return null;
+        const property = init.properties.find((p) => p.type === 'Property' && !p.computed
+          && (p.key.name ?? p.key.value) === node.property.name);
+        return literalString(property?.value);
+      }
+      return literalString(constInit(sourceCode.getScope(node), node));
+    }
+
     function flagBoundTo(node) {
-      const init = constInit(sourceCode.getScope(node), node);
-      const text = literalString(init);
+      const text = constString(node);
       return isFlagText(text) ? text : null;
+    }
+
+    /** A flag written out here, or held in a constant. */
+    function flagOf(node) {
+      const text = literalString(node);
+      if (text !== null) return isFlagText(text) ? text : null;
+      return flagBoundTo(node);
+    }
+
+    /** `args`, `argv` or `rest`, or a `.slice(...)` of one. */
+    function isArgv(node) {
+      if (node.type === 'CallExpression' && calleeName(node.callee) === 'slice' && node.callee.type === 'MemberExpression') {
+        return isArgv(node.callee.object);
+      }
+      return node.type === 'Identifier' && ARGV_NAMES.has(node.name);
+    }
+
+    /** A name that no `const` string spells out. */
+    function isRuntimeName(node) {
+      return node?.type === 'Identifier' && constString(node) === null;
     }
 
     /** `args.indexOf(x)` with a name no `const` string spells out. */
     function isRuntimeArgvSearch(node, method) {
-      const receiver = node.callee.object;
-      const first = node.arguments[0];
-      return ARGV_SEARCH_METHODS.has(method)
-        && receiver.type === 'Identifier' && ARGV_NAMES.has(receiver.name)
-        && first?.type === 'Identifier'
-        && literalString(constInit(sourceCode.getScope(first), first)) === null;
+      return ARGV_SEARCH_METHODS.has(method) && isArgv(node.callee.object) && isRuntimeName(node.arguments[0]);
+    }
+
+    /** The name in `args.some(a => a === name)`, else null. */
+    function searchedBySome(node) {
+      const test = node.arguments[0];
+      if (!isArgv(node.callee.object) || test?.type !== 'ArrowFunctionExpression') return null;
+      const [param] = test.params;
+      const { body } = test;
+      if (param?.type !== 'Identifier' || body.type !== 'BinaryExpression' || !['===', '=='].includes(body.operator)) return null;
+      const [own, other] = body.left.name === param.name ? [body.left, body.right] : [body.right, body.left];
+      return own.name === param.name && isRuntimeName(other) ? other.name : null;
     }
 
     function checkRegexLiteral(regexNode, usage) {
@@ -185,8 +230,11 @@ const rule = {
           if (bound !== null) reportAdhoc(node, bound);
           else if (isRuntimeArgvSearch(node, name)) reportAdhoc(node, first.name);
         } else if (name === 'startsWith') {
-          const text = literalString(first);
-          if (isFlagText(text)) reportAdhoc(node, text);
+          const text = flagOf(first);
+          if (text !== null) reportAdhoc(node, text);
+        } else if (name === 'some') {
+          const searched = searchedBySome(node);
+          if (searched !== null) reportAdhoc(node, searched);
         }
       },
 
@@ -197,15 +245,15 @@ const rule = {
       },
 
       SwitchCase(node) {
-        const text = literalString(node.test);
-        if (isFlagText(text)) reportAdhoc(node, text);
+        const text = flagOf(node.test);
+        if (text !== null) reportAdhoc(node, text);
       },
 
       BinaryExpression(node) {
         if (!EQUALITY_OPS.has(node.operator)) return;
         for (const side of [node.left, node.right]) {
-          const text = literalString(side);
-          if (isFlagText(text)) {
+          const text = flagOf(side);
+          if (text !== null) {
             reportAdhoc(node, text);
             return;
           }

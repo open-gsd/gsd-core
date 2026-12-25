@@ -26,6 +26,8 @@ import valueResolver = require('./config-value-resolver.cjs');
 const { resolveConfigValue } = valueResolver;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is CommonJS, named as the other routers name it
 import cliSurface = require('./cli-surface.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: io.cts is CommonJS
+import io = require('./io.cjs');
 
 /** A call of `base-check` or `set-baseref` that is refused: the CLI answers it as a usage error (exit 2). */
 export class BaseRefUsageError extends Error {}
@@ -356,7 +358,7 @@ export function cmdWorktreeBaseCheck(
   const mode = flags['mode'] as string | null;
   if (mode !== null) {
     if (!isBaseCheckIsolationMode(mode)) {
-      throw new BaseRefUsageError(`worktree base-check: --mode must be ${BASE_CHECK_ISOLATION_MODES.join(' or ')}, got ${JSON.stringify(mode || null)}`);
+      throw new BaseRefUsageError(`worktree base-check: --mode must be ${BASE_CHECK_ISOLATION_MODES.join(' or ')}, got ${mode ? io.formatDiagnosticToken(mode) : 'null'}`);
     }
     isolationMode = mode;
   }
@@ -369,7 +371,7 @@ export function cmdWorktreeBaseCheck(
   const observed = flags['observed-fork-base'] as string | null;
   if (observed !== null) {
     if (!FULL_SHA_RE.test(observed.trim().toLowerCase())) {
-      throw new BaseRefUsageError(`worktree base-check: --observed-fork-base: ${MSG_OBSERVED_FORK_BASE_INVALID}, got ${JSON.stringify(observed || null)}`);
+      throw new BaseRefUsageError(`worktree base-check: --observed-fork-base: ${MSG_OBSERVED_FORK_BASE_INVALID}, got ${observed ? io.formatDiagnosticToken(observed) : 'null'}`);
     }
     observedForkBase = observed.trim().toLowerCase();
   }

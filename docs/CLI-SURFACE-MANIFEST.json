@@ -256,10 +256,6 @@
       "nonEmpty": [
         "config-dir",
         "runtime"
-      ],
-      "emptyValue": [
-        "config-dir",
-        "runtime"
       ]
     },
     {
@@ -1114,12 +1110,12 @@
       "flags": {
         "dry-run": "boolean",
         "force": "boolean",
-        "path": "value-or-bare"
+        "path": "value"
       },
       "required": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
-      "bareEmpty": [
+      "nonEmpty": [
         "path"
       ]
     },
@@ -1273,12 +1269,15 @@
       "aliases": [],
       "positionals": 2,
       "flags": {
-        "is-protected": "value"
+        "is-protected": "value-or-bare"
       },
       "required": [],
       "workstreamScoped": false,
       "freePositionals": true,
       "verbatim": [
+        "is-protected"
+      ],
+      "bareEmpty": [
         "is-protected"
       ]
     },
@@ -3557,13 +3556,16 @@
       "aliases": [],
       "positionals": 1,
       "flags": {
-        "skills-dir": "value-or-bare",
+        "skills-dir": "value",
         "write": "boolean"
       },
       "required": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
-      "bareEmpty": [
+      "nonEmpty": [
+        "skills-dir"
+      ],
+      "emptyValue": [
         "skills-dir"
       ]
     },
@@ -3994,12 +3996,15 @@
       ],
       "positionals": 3,
       "flags": {
-        "task-content": "value"
+        "task-content": "value-or-bare"
       },
       "required": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
       "verbatim": [
+        "task-content"
+      ],
+      "bareEmpty": [
         "task-content"
       ]
     },
@@ -4801,7 +4806,15 @@
       },
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "path",
+        "root"
+      ],
+      "emptyValue": [
+        "path",
+        "root"
+      ]
     },
     {
       "verb": "write-profile",

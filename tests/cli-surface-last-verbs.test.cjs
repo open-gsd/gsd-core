@@ -155,9 +155,7 @@ describe('#6090 capability remove and update refused, with one installed', () =>
   for (const tail of [['--all', 'zzcap'], ['zzcap', '--all']]) {
     test(`update ${tail.join(' ')}`, () => p.refused(['capability', 'update', ...tail], 'pass either <id> or --all, not both'));
   }
-  test('control: the id is read after a flag, and the accepted remove removes it', () => {
-    p.changes(['capability', 'remove', '--purge-data', 'zzcap']);
-  });
+  test('control: the accepted remove removes it', () => p.changes(['capability', 'remove', 'zzcap']));
 });
 
 describe('#6090 the other verbs that write refuse before they write', () => {

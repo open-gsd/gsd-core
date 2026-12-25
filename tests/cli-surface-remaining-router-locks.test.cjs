@@ -6,7 +6,10 @@
  * requirements, git, planning and gap-analysis families. The fixture and the rule for which rows
  * share a project are in tests/helpers/router-locks.cjs.
  *
- * Each row pins the result on the code as it stood BEFORE the migration (ADR-4909 D1, P1d of #6051).
+ * Each row pins the result on the code as it stood BEFORE the migration (ADR-4909 D1, P1d of #6051),
+ * except a row under a `#6090:` comment: it pins behavior that #6090 changed (the two `from-gsd2 --path`
+ * rows, `skill-manifest --skills-dir bare`, `extract-messages with a flag for the project` and
+ * `is-behavior-adding --task-content`).
  * A call that needs the network or a remote source is pinned only up to its first refusal.
  */
 
@@ -59,8 +62,9 @@ suite('#6090 locks: single-word commands', [
   lock('estimate-check --tokens not a number', ['estimate-check', '--tokens', 'x'], usage('Invalid --tokens "x"')),
   lock('from-gsd2 without a .gsd directory', ['from-gsd2'], ok({ json: { success: false } })),
   lock('from-gsd2 --path, --dry-run', ['from-gsd2', '--path', 'sub', '--dry-run'], ok({ json: { success: true, dryRun: true } }), { files: GSD2 }),
-  lock('from-gsd2 --path bare reads the project root', ['from-gsd2', '--path'], ok({ json: { success: false } })),
-  lock('from-gsd2 --path empty reads the project root', ['from-gsd2', '--path', '', '--force'], ok({ json: { success: false } })),
+  // #6090: --path without a directory is refused; it read the project root.
+  lock('from-gsd2 --path bare', ['from-gsd2', '--path'], usage('Missing value for --path')),
+  lock('from-gsd2 --path empty', ['from-gsd2', '--path', '', '--force'], usage('Missing value for --path')),
   lock('gap-analysis --phase-dir', ['gap-analysis', '--phase-dir', GAMMA_DIR], ok({ json: { rows: [] } })),
   lock('gap-analysis --phase-req-ids', ['gap-analysis', '--phase-dir', GAMMA_DIR, '--phase-req-ids', 'REQ-01'],
     ok({ json: { rows: [{ source: 'REQUIREMENTS.md', item: 'REQ-01', status: 'Missing from REQUIREMENTS.md' }] } })),
@@ -72,7 +76,8 @@ suite('#6090 locks: single-word commands', [
   lock('generate-slug without a text', ['generate-slug'], fail('text required for slug generation', { reason: 'unknown' })),
   lock('generate-slug of an empty text', ['generate-slug', ''], fail('text required for slug generation', { reason: 'unknown' })),
   lock('skill-manifest', ['skill-manifest'], ok({ json: { skills: [] } })),
-  lock('skill-manifest --skills-dir bare', ['skill-manifest', '--skills-dir'], ok({ json: { skills: [] } })),
+  // #6090: --skills-dir without a directory is refused; it read the default roots.
+  lock('skill-manifest --skills-dir bare', ['skill-manifest', '--skills-dir'], usage('Missing value for --skills-dir')),
   lock('skill-manifest --skills-dir empty', ['skill-manifest', '--skills-dir', ''], ok({ json: { skills: [] } })),
   lock('skill-manifest --skills-dir, --write', ['skill-manifest', '--skills-dir', 'nope', '--write'], ok({ json: { skills: [] } }), writes),
   lock('smart-entry', ['smart-entry'], ok()),

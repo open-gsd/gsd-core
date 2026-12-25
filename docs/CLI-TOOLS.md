@@ -2590,7 +2590,7 @@ Installing, updating and consenting to capabilities. `<spec>` is a capability so
 | Verb | What it does |
 | --- | --- |
 | `capability install <spec> [--integrity <sri>] [--scope global\|project] [--yes] [--shared-file <rel>]…` | Install a capability; `--scope` defaults to `global` and `--integrity` is the expected hash of the source. One with executable surfaces needs `--yes`: without it the disclosure is printed, nothing is installed and the exit status is 1. Prints JSON. |
-| `capability update <id> \| --all [--scope global\|project] [--yes] [--shared-file <rel>]…` | Update one installed capability, or with `--all` every one in the scope; exactly one of the two is required, and `--scope` defaults to `global`. Prints JSON. |
+| `capability update (<id> \| --all) [--scope global\|project] [--yes] [--shared-file <rel>]…` | Update one installed capability, or with `--all` every one in the scope; exactly one of the two is required, and `--scope` defaults to `global`. Prints JSON. |
 | `capability remove <id> [--purge-data] [--scope global\|project]` | Remove an installed capability; its data is kept unless `--purge-data` is given. A first-party capability with no installed copy is refused. `--scope` defaults to `global`. Prints JSON. |
 | `capability list [--scope global\|project] [--json]` | Print a JSON array of the first-party and installed capabilities. `--json` is accepted and unused. |
 | `capability outdated [--scope global\|project] [--json]` | List every installed capability with its status (`outdated`, `current`, `pinned`, `manual` or `unknown`), as a table, or as JSON with `--json` or `--raw`. Without `--scope`, both scopes. |
@@ -2627,7 +2627,7 @@ Reading session history, and writing artifacts from an analysis of it. Session h
 | `task is-behavior-adding <plan-path> \| --task-content <task>` | Print as JSON whether a task adds behavior: `tdd="true"`, a `<behavior>` block and a non-test source file in `<files>`. `--task-content` must come first. |
 | `docs-init` | Print the project context of `/gsd-docs-update` as JSON. Writes nothing. |
 | `git base-branch [--is-protected <branch>]` | Print the base branch, or `true`/`false` for whether a branch is protected (`true` when that cannot be verified). `--is-protected` must come first. |
-| `run-with-timeout <seconds> [--] <command> [args…]` | Run a command with a wall-clock bound (`0` sets none); the command's own arguments are passed through unchecked. Exits with the command's status, 124 on timeout, or 2 on a usage error. |
+| `run-with-timeout <seconds> [--] <command> [args…]` | Run a command with a wall-clock bound (`0` sets none); the command's own arguments are passed through unchecked. `--json-errors` and `--exit-contract=<v>` are the exception: gsd-tools takes them even after `--`, and the command does not receive them. Exits with the command's status, 124 on timeout, or 2 on a usage error. |
 | `agent classify-failure <text>…` | Print the class of an agent failure text as JSON: `quota-exceeded`, `classify-handoff-bug` or `unknown-failure`. |
 | `workstream set <name> \| --clear` | Make an existing workstream the active one, or clear it. A name that is invalid or has no workstream is reported in the JSON `error` field. |
 
@@ -2665,7 +2665,7 @@ These sit beside the verbs under [Worktree Commands](#worktree-commands). A usag
 | `worktree cleanup-wave --manifest <path>` | Merge the branches a wave manifest records into the current checkout and remove their worktrees. Prints JSON; exits 1 when the cleanup is not complete. |
 | `worktree reap-orphans` | Remove locked worktrees whose owning process has ended and whose branch is merged into the default branch, and leftover directories under `.claude/worktrees` that hold nothing unrecoverable; prune stale worktree records. Prints JSON and exits 0. |
 | `worktree worker-record --path <worktree> --pid <n> --plan <id> --summary-path <path> [--log-file <path>] [--executor-runtime <r>]` | Write `<worktree>.worker.json` for a running worker. Refused with exit 1 while that record says one is running. |
-| `worktree worker-status --path <worktree> \| --root <dir>` | Print as JSON the recorded workers of a worktree or of a directory of worktrees; exactly one of the two flags is required. `needsReconciliation` marks a worker recorded as running whose process has ended. |
+| `worktree worker-status (--path <worktree> \| --root <dir>)` | Print as JSON the recorded workers of a worktree or of a directory of worktrees; exactly one of `--path` and `--root` is required, and either one without a value is refused. `needsReconciliation` marks a worker recorded as running whose process has ended. |
 | `worktree worker-complete --path <worktree> --exit-code <n> [--note <text>]` | Mark the worker's record complete with its exit status. Exits 1 when there is no record. |
 
 ---

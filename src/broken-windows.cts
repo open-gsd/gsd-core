@@ -1421,7 +1421,8 @@ function parseIdOrThrow(raw: string | undefined): number {
  */
 function readArgs(args: string[], verb: string): { values: Record<string, string | undefined>; positionals: string[] } {
   const read = cliSurface.readVerbArgs(['windows', verb, ...args], `windows.${verb}`, (message) => {
-    throw new WindowsError(REASON.WINDOWS_USAGE, message);
+    // An unknown flag given as --f=value is named --f, as before.
+    throw new WindowsError(REASON.WINDOWS_USAGE, message.replace(/^(Unknown flag: [^=]*)=.*$/s, '$1'));
   });
   const values: Record<string, string | undefined> = {};
   // The last occurrence wins.

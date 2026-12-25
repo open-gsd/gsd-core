@@ -12,7 +12,7 @@ import { tryWithinRootLexical } from './security.cjs';
 import { isTestFilePath } from './tdd-test-files.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { output, error, ERROR_REASON } = ioMod;
+const { output, error, ERROR_REASON, printableArg } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is CommonJS, named as the other routers name it
 import cliSurface = require('./cli-surface.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -225,11 +225,11 @@ function routeTaskCommand({ args, ctx, raw }: RouteTaskCommandOptions): void {
     // so resolvedTaskPath must still be computed identically on the rejected path.
     const contained = tryWithinRootLexical(requestedPath, projectRoot);
     if (contained === null) {
-      error(`Task file is outside project scope: ${requestedPath}`, ERROR_REASON.USAGE);
+      error(`Task file is outside project scope: ${printableArg(requestedPath)}`, ERROR_REASON.USAGE);
     }
     const resolvedTaskPath = contained ?? path.resolve(projectRoot, requestedPath);
     if (!fs.existsSync(resolvedTaskPath)) {
-      error(`Task file not found: ${requestedPath}`, ERROR_REASON.USAGE);
+      error(`Task file not found: ${printableArg(requestedPath)}`, ERROR_REASON.USAGE);
     }
     content = fs.readFileSync(resolvedTaskPath, 'utf-8');
   }

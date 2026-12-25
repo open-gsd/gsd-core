@@ -923,7 +923,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'estimate-calibration': oneWord({}),
   // A bare --tokens reads as '' so the handler words it as it always has.
   'estimate-check': oneWord({ valueFlags: ['tokens'], booleanFlags: ['calibrated'], bareEmptyFlags: ['tokens'] }),
-  'from-gsd2': oneWord({ booleanFlags: ['force', 'dry-run'], valueFlags: ['path'], bareEmptyFlags: ['path'] }),
+  // An empty --path (`--path "$UNSET" --force`) would import into the current project.
+  'from-gsd2': oneWord({ booleanFlags: ['force', 'dry-run'], valueFlags: ['path'], nonEmptyFlags: ['path'] }),
   'gap-analysis': oneWord({
     valueFlags: ['phase-dir', 'phase-req-ids'],
     bareEmptyFlags: ['phase-dir', 'phase-req-ids'],
@@ -934,7 +935,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   // Every token belongs to the command it runs. `passthroughAfter` is not declared on purpose: it
   // would move main()'s argv split, and --json-errors and --exit-contract after `--` would reach the child.
   'run-with-timeout': { positionals: 'rest' },
-  'skill-manifest': oneWord({ valueFlags: ['skills-dir'], booleanFlags: ['write'], bareEmptyFlags: ['skills-dir'] }),
+  'skill-manifest': oneWord({ valueFlags: ['skills-dir'], booleanFlags: ['write'], ...valueIfGiven(['skills-dir']) }),
   'smart-entry': oneWord({ booleanFlags: ['json'] }),
 
   // ─── #6090: the profile pipeline ────────────────────────────────────────────
@@ -986,7 +987,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     valueFlags: ['config-dir', 'runtime'],
     eqFlags: ['runtime'],
     trimEqFlags: ['runtime'],
-    ...valueIfGiven(['config-dir', 'runtime']),
+    nonEmptyFlags: ['config-dir', 'runtime'],
   }),
   // Every --gate occurrence surfaces, a bare one as '', so the router words its refusal itself.
   'capability.set': capabilityIdVerb({
@@ -1053,7 +1054,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     handlerRequiredFlags: ['path', 'pid', 'plan', 'summary-path'],
   }),
   // One of the two: the handler checks.
-  'worktree.worker-status': noWord({ valueFlags: ['path', 'root'] }),
+  'worktree.worker-status': noWord({ valueFlags: ['path', 'root'], ...valueIfGiven(['path', 'root']) }),
 
   // ─── #6090: windows ─────────────────────────────────────────────────────────
   // Each flag takes `--f v` or `--f=v`; the last occurrence wins.
@@ -1095,6 +1096,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     valueFlags: ['task-content'],
     // The task's XML is the user's own text.
     verbatimFlags: ['task-content'],
+    // Bare, it reads as '' and the handler answers with its usage.
+    bareEmptyFlags: ['task-content'],
   },
   'task.resolve-content': noWord({
     ...lastWins(['plan', 'task-id']),
@@ -1110,6 +1113,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     freePositionals: true,
     valueFlags: ['is-protected'],
     verbatimFlags: ['is-protected'],
+    // Bare, it reads as ''; the handler tells that from an empty value and says so.
+    bareEmptyFlags: ['is-protected'],
     unknownFlagMessage: 'Unknown flag for git.base-branch: {flag}',
   },
   // Declared only: the router already refuses anything after the subcommand, in words of its own.
