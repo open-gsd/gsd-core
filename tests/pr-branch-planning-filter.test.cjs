@@ -62,7 +62,10 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const {
   cleanup, createTempProject, runGsdTools, readFileNormalized,
 } = require('./helpers.cjs');
-const { gitOrThrow, GIT_FIXTURE_TIMEOUT_MS } = require('./helpers/git-fixture.cjs');
+const {
+  gitOrThrow, gitOrThrowAsync, toLegacyResult, GIT_FIXTURE_TIMEOUT_MS,
+} = require('./helpers/git-fixture.cjs');
+const { runSeamAsync, requireExited } = require('./helpers/process-seam.cjs');
 const { SEAM_DEFAULT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const {
   WORKFLOW_PATH,
@@ -88,7 +91,7 @@ const CONFIG_SCHEMA_MANIFEST_PATH = path.join(
 );
 
 /**
- * The cherry-pick recipe below runs the REAL create_pr_branch loop
+ * The L7 scripts below run the REAL create_pr_branch fences
  * extracted from pr-branch.md against a real git fixture (rev-list,
  * checkout, cherry-pick) -- genuine git work, not a mocked/trivial
  * operation. Pre-existing value, unchanged by this migration (#4514).
@@ -100,7 +103,14 @@ const CHERRY_PICK_RECIPE_TIMEOUT_MS = 30000;
 const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs').split(path.sep).join('/');
 const GSD_RUN = `gsd_run() { "${process.execPath.split(path.sep).join('/')}" "${GSD_TOOLS}" "$@"; }`;
 
-// ── Shared git-fixture primitives (L2 + L4) ────────────────────────────────
+// ── Shared git-fixture primitives (L2, L4, L7, L8) ─────────────────────────
+
+const INIT_REPO_COMMANDS = [
+  ['-c', 'init.defaultBranch=main', 'init', '-q'],
+  ['config', 'user.email', 'test@example.com'],
+  ['config', 'user.name', 'Test User'],
+  ['config', 'commit.gpgsign', 'false'],
+];
 
 function git(args, cwd) {
   return gitOrThrow(args, { cwd, timeoutMs: GIT_FIXTURE_TIMEOUT_MS });
@@ -108,10 +118,22 @@ function git(args, cwd) {
 
 function initRepo(dir) {
   fs.mkdirSync(dir, { recursive: true });
-  git(['-c', 'init.defaultBranch=main', 'init', '-q'], dir);
-  git(['config', 'user.email', 'test@example.com'], dir);
-  git(['config', 'user.name', 'Test User'], dir);
-  git(['config', 'commit.gpgsign', 'false'], dir);
+  for (const args of INIT_REPO_COMMANDS) git(args, dir);
+}
+
+// The L2 forms of git / initRepo / commitAll: no kill bound (#7387).
+function gitAsync(args, cwd) {
+  return gitOrThrowAsync(args, { cwd });
+}
+
+async function initRepoAsync(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  for (const args of INIT_REPO_COMMANDS) await gitAsync(args, dir);
+}
+
+async function commitAllAsync(dir, message) {
+  await gitAsync(['add', '-A'], dir);
+  await gitAsync(['commit', '-q', '-m', message], dir);
 }
 
 function writeFile(dir, relPath, content) {
@@ -334,38 +356,38 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
      *   prbranch: checked out from main (or from main + a conflicting extra
      *            commit on main, when conflict is true).
      */
-    function buildFixture({ noPlanning = false, conflict = false, planningOnlySecondCommit = false } = {}) {
+    async function buildFixture({ noPlanning = false, conflict = false, planningOnlySecondCommit = false } = {}) {
       const dir = trackDir(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-prbranch-')));
-      initRepo(dir);
+      await initRepoAsync(dir);
       writeFile(dir, 'code.txt', 'line1\n');
       if (!noPlanning) {
         writeFile(dir, '.planning/STATE.md', 'state v1\n');
         writeFile(dir, '.planning/phases/old.md', 'old plan\n');
       }
-      commitAll(dir, 'chore: base');
-      git(['branch', 'feature'], dir);
+      await commitAllAsync(dir, 'chore: base');
+      await gitAsync(['branch', 'feature'], dir);
 
-      git(['checkout', '-q', 'feature'], dir);
+      await gitAsync(['checkout', '-q', 'feature'], dir);
       writeFile(dir, 'code.txt', 'line1-c1\n');
       writeFile(dir, '.planning/STATE.md', 'state v2\n');
       writeFile(dir, '.planning/phases/new.md', 'new plan v1\n');
-      commitAll(dir, 'feat: c1');
+      await commitAllAsync(dir, 'feat: c1');
 
       if (planningOnlySecondCommit) {
         writeFile(dir, '.planning/phases/new.md', 'new plan v2\n');
-        commitAll(dir, 'docs: c2 planning-only');
+        await commitAllAsync(dir, 'docs: c2 planning-only');
       } else {
         writeFile(dir, 'code.txt', 'line1-c1\nline2\n');
         writeFile(dir, '.planning/phases/new.md', 'new plan v2\n');
-        commitAll(dir, 'feat: c2');
+        await commitAllAsync(dir, 'feat: c2');
       }
 
-      git(['checkout', '-q', 'main'], dir);
+      await gitAsync(['checkout', '-q', 'main'], dir);
       if (conflict) {
         writeFile(dir, 'code.txt', 'line1-main\n');
-        commitAll(dir, 'chore: main conflicting edit');
+        await commitAllAsync(dir, 'chore: main conflicting edit');
       }
-      git(['checkout', '-q', '-b', 'prbranch', 'main'], dir);
+      await gitAsync(['checkout', '-q', '-b', 'prbranch', 'main'], dir);
       return dir;
     }
 
@@ -403,28 +425,22 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       ].join('\n');
     }
 
-    function runFilterLoop(repoDir, { strict, transientDirs }) {
+    // No kill bound (#7387). A child that did not run to completion throws, so
+    // test 25's non-zero exit is always the recipe's own.
+    async function runFilterLoop(repoDir, { strict, transientDirs }) {
       const filterPaths = strict ? ['.planning/'] : transientDirs.map((d) => `.planning/${d}/`);
       const script = buildRecipeScript(filterPaths);
-      try {
-        const stdout = execFileSync('sh', ['-c', script], { cwd: repoDir, encoding: 'utf8', timeout: CHERRY_PICK_RECIPE_TIMEOUT_MS });
-        return { status: 0, stdout, stderr: '' };
-      } catch (err) {
-        return {
-          status: typeof err.status === 'number' ? err.status : 1,
-          stdout: err.stdout || '',
-          stderr: err.stderr || '',
-        };
-      }
+      const result = await runSeamAsync('sh', ['-c', script], { cwd: repoDir });
+      return toLegacyResult(requireExited(result, 'filter loop'));
     }
 
-    test('19: REGRESSION default — old.md is never staged as deleted', () => {
+    test('19: REGRESSION default — old.md is never staged as deleted', async () => {
       const transientDirs = currentTransientDirs();
-      const dir = buildFixture();
-      const result = runFilterLoop(dir, { strict: false, transientDirs });
+      const dir = await buildFixture();
+      const result = await runFilterLoop(dir, { strict: false, transientDirs });
       try {
         assert.strictEqual(result.status, 0, `filter loop failed: ${result.stderr}`);
-        const lines = git(['diff', '--name-status', 'main..prbranch'], dir)
+        const lines = (await gitAsync(['diff', '--name-status', 'main..prbranch'], dir))
           .split('\n').map((s) => s.trim()).filter(Boolean);
         const deletedOld = lines.some((l) => l.startsWith('D') && l.includes('.planning/phases/old.md'));
         assert.strictEqual(deletedOld, false, `old.md must never be deleted; diff lines: ${lines.join(' | ')}`);
@@ -433,13 +449,13 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       }
     });
 
-    test('20: REGRESSION strict — base planning tree is never deleted', () => {
+    test('20: REGRESSION strict — base planning tree is never deleted', async () => {
       const transientDirs = currentTransientDirs();
-      const dir = buildFixture();
+      const dir = await buildFixture();
       try {
-        const result = runFilterLoop(dir, { strict: true, transientDirs });
+        const result = await runFilterLoop(dir, { strict: true, transientDirs });
         assert.strictEqual(result.status, 0, `filter loop failed: ${result.stderr}`);
-        const tree = git(['ls-tree', '-r', '--name-only', 'prbranch', '--', '.planning'], dir)
+        const tree = (await gitAsync(['ls-tree', '-r', '--name-only', 'prbranch', '--', '.planning'], dir))
           .split('\n').map((s) => s.trim()).filter(Boolean);
         assert.ok(tree.includes('.planning/STATE.md'), `expected .planning/STATE.md in ${tree.join(', ')}`);
         assert.ok(tree.includes('.planning/phases/old.md'), `expected .planning/phases/old.md in ${tree.join(', ')}`);
@@ -448,13 +464,13 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       }
     });
 
-    test('21: REGRESSION default — both c1 and c2 land', () => {
+    test('21: REGRESSION default — both c1 and c2 land', async () => {
       const transientDirs = currentTransientDirs();
-      const dir = buildFixture();
+      const dir = await buildFixture();
       try {
-        const result = runFilterLoop(dir, { strict: false, transientDirs });
+        const result = await runFilterLoop(dir, { strict: false, transientDirs });
         assert.strictEqual(result.status, 0, `filter loop failed: ${result.stderr}`);
-        const count = parseInt(git(['rev-list', '--count', 'main..prbranch'], dir).trim(), 10);
+        const count = parseInt((await gitAsync(['rev-list', '--count', 'main..prbranch'], dir)).trim(), 10);
         assert.strictEqual(count, 2, 'both c1 and c2 must land as commits on prbranch');
         const codeContent = fs.readFileSync(path.join(dir, 'code.txt'), 'utf-8');
         assert.ok(codeContent.includes('line2'), `expected c2's line in code.txt, got: ${codeContent}`);
@@ -463,13 +479,13 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       }
     });
 
-    test('22: REGRESSION strict — both c1 and c2 land', () => {
+    test('22: REGRESSION strict — both c1 and c2 land', async () => {
       const transientDirs = currentTransientDirs();
-      const dir = buildFixture();
+      const dir = await buildFixture();
       try {
-        const result = runFilterLoop(dir, { strict: true, transientDirs });
+        const result = await runFilterLoop(dir, { strict: true, transientDirs });
         assert.strictEqual(result.status, 0, `filter loop failed: ${result.stderr}`);
-        const count = parseInt(git(['rev-list', '--count', 'main..prbranch'], dir).trim(), 10);
+        const count = parseInt((await gitAsync(['rev-list', '--count', 'main..prbranch'], dir)).trim(), 10);
         assert.strictEqual(count, 2, 'both c1 and c2 must land as commits on prbranch');
         const codeContent = fs.readFileSync(path.join(dir, 'code.txt'), 'utf-8');
         assert.ok(codeContent.includes('line2'), `expected c2's line in code.txt, got: ${codeContent}`);
@@ -478,13 +494,13 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       }
     });
 
-    test('23: default end-to-end — diff carries code + STATE.md, nothing forbidden-default', () => {
+    test('23: default end-to-end — diff carries code + STATE.md, nothing forbidden-default', async () => {
       const transientDirs = currentTransientDirs();
-      const dir = buildFixture();
+      const dir = await buildFixture();
       try {
-        const result = runFilterLoop(dir, { strict: false, transientDirs });
+        const result = await runFilterLoop(dir, { strict: false, transientDirs });
         assert.strictEqual(result.status, 0, `filter loop failed: ${result.stderr}`);
-        const files = git(['diff', '--name-only', 'main..prbranch'], dir)
+        const files = (await gitAsync(['diff', '--name-only', 'main..prbranch'], dir))
           .split('\n').map((s) => s.trim()).filter(Boolean);
         assert.ok(files.includes('code.txt'), `expected code.txt in ${files.join(', ')}`);
         assert.ok(files.includes('.planning/STATE.md'), `expected .planning/STATE.md in ${files.join(', ')}`);
@@ -495,13 +511,13 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       }
     });
 
-    test('24: strict end-to-end — diff carries code, nothing under .planning/', () => {
+    test('24: strict end-to-end — diff carries code, nothing under .planning/', async () => {
       const transientDirs = currentTransientDirs();
-      const dir = buildFixture();
+      const dir = await buildFixture();
       try {
-        const result = runFilterLoop(dir, { strict: true, transientDirs });
+        const result = await runFilterLoop(dir, { strict: true, transientDirs });
         assert.strictEqual(result.status, 0, `filter loop failed: ${result.stderr}`);
-        const files = git(['diff', '--name-only', 'main..prbranch'], dir)
+        const files = (await gitAsync(['diff', '--name-only', 'main..prbranch'], dir))
           .split('\n').map((s) => s.trim()).filter(Boolean);
         assert.ok(files.includes('code.txt'), `expected code.txt in ${files.join(', ')}`);
         assert.deepStrictEqual(files.filter((f) => f.startsWith('.planning/')), []);
@@ -510,23 +526,23 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       }
     });
 
-    test('25: NEGATIVE — a real code conflict is not swallowed by the filter, and the halt path fully unwinds the partial prbranch', () => {
+    test('25: NEGATIVE — a real code conflict is not swallowed by the filter, and the halt path fully unwinds the partial prbranch', async () => {
       const transientDirs = currentTransientDirs();
-      const dir = buildFixture({ conflict: true });
+      const dir = await buildFixture({ conflict: true });
       try {
-        const result = runFilterLoop(dir, { strict: false, transientDirs });
+        const result = await runFilterLoop(dir, { strict: false, transientDirs });
         assert.notStrictEqual(result.status, 0, 'a genuine code conflict must not exit 0');
         assert.ok(
           result.stderr.includes('Conflict outside the .planning/ filter'),
           `expected the real halt message in stderr, got: ${result.stderr}`,
         );
-        const currentBranch = git(['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim();
+        const currentBranch = (await gitAsync(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim();
         assert.strictEqual(
           currentBranch, 'feature',
           `expected the halt path to restore CURRENT_BRANCH (feature), got: ${currentBranch}`,
         );
-        assert.throws(
-          () => git(['rev-parse', '--verify', 'prbranch'], dir),
+        await assert.rejects(
+          () => gitAsync(['rev-parse', '--verify', 'prbranch'], dir),
           /.*/,
           'expected the partial prbranch to be deleted by the halt path, not left stranded mid cherry-pick',
         );
@@ -535,26 +551,26 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
       }
     });
 
-    test('26: BOUNDARY — main tracks no .planning/ at all; loop still exits 0, both commits land', () => {
+    test('26: BOUNDARY — main tracks no .planning/ at all; loop still exits 0, both commits land', async () => {
       const transientDirs = currentTransientDirs();
-      const dir = buildFixture({ noPlanning: true });
+      const dir = await buildFixture({ noPlanning: true });
       try {
-        const result = runFilterLoop(dir, { strict: false, transientDirs });
+        const result = await runFilterLoop(dir, { strict: false, transientDirs });
         assert.strictEqual(result.status, 0, `filter loop failed: ${result.stderr}`);
-        const count = parseInt(git(['rev-list', '--count', 'main..prbranch'], dir).trim(), 10);
+        const count = parseInt((await gitAsync(['rev-list', '--count', 'main..prbranch'], dir)).trim(), 10);
         assert.strictEqual(count, 2);
       } finally {
         teardown();
       }
     });
 
-    test('27: BOUNDARY strict — a planning-only c2 is excluded, only c1 lands', () => {
+    test('27: BOUNDARY strict — a planning-only c2 is excluded, only c1 lands', async () => {
       const transientDirs = currentTransientDirs();
-      const dir = buildFixture({ planningOnlySecondCommit: true });
+      const dir = await buildFixture({ planningOnlySecondCommit: true });
       try {
-        const result = runFilterLoop(dir, { strict: true, transientDirs });
+        const result = await runFilterLoop(dir, { strict: true, transientDirs });
         assert.strictEqual(result.status, 0, `filter loop failed: ${result.stderr}`);
-        const count = parseInt(git(['rev-list', '--count', 'main..prbranch'], dir).trim(), 10);
+        const count = parseInt((await gitAsync(['rev-list', '--count', 'main..prbranch'], dir)).trim(), 10);
         assert.strictEqual(count, 1, 'a commit touching only .planning/ must not land under strict mode');
       } finally {
         teardown();
