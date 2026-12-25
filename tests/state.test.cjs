@@ -27270,14 +27270,22 @@ describe('#7455 state-snapshot reads progress_percent from the Progress line', (
   test('state update Progress with a percent too long to be finite names none', () => {
     cleanup(path.join(tmpDir, '.planning', 'phases'));
     const statePath = path.join(tmpDir, '.planning', 'STATE.md');
-    fs.writeFileSync(statePath, ['---', 'progress:', '  percent: 61', '---', '', doc('Progress: 61%')].join('\n'));
     const stated = `${'9'.repeat(400)}%`;
-    const update = runGsdTools(['state', 'update', 'Progress', stated], tmpDir);
-    assert.ok(update.success, `state update failed: ${update.error}`);
-    const content = fs.readFileSync(statePath, 'utf-8');
+    const percentOnly = ['  percent: 61'];
+    const counters = ['  total_phases: 1', '  completed_phases: 0', '  total_plans: 1', '  completed_plans: 0', ...percentOnly];
+    const written = (block, value) => {
+      fs.writeFileSync(statePath, ['---', 'progress:', ...block, '---', '', doc('Progress: 61%')].join('\n'));
+      const update = runGsdTools(['state', 'update', 'Progress', value], tmpDir);
+      assert.ok(update.success, `state update failed: ${update.error}`);
+      const content = fs.readFileSync(statePath, 'utf-8');
+      return { content, progress: frontmatterLib.extractFrontmatter(content, statePath).progress };
+    };
     // The stored percent stays and the body keeps the text, as for a value without a percent.
-    assert.strictEqual(Number(frontmatterLib.extractFrontmatter(content, statePath).progress.percent), 61);
-    assert.ok(content.includes(`\nProgress: ${stated}\n`), content);
+    const nines = written(counters, stated);
+    assert.strictEqual(Number(nines.progress.percent), 61);
+    assert.ok(nines.content.includes(`\nProgress: ${stated}\n`), nines.content);
+    assert.deepStrictEqual(nines.progress, written(counters, 'blocked').progress);
+    assert.deepStrictEqual(written(percentOnly, stated).progress, written(percentOnly, 'blocked').progress);
   });
 
   test('state-snapshot and state json give one percent when the disk scan yields none', () => {
