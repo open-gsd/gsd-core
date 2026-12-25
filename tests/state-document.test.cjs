@@ -4143,3 +4143,17 @@ describe('#7456: blankBlockComments', () => {
     });
   }
 });
+
+describe('#5320: recordedPhaseField', () => {
+  const { recordedPhaseField } = require('../gsd-core/bin/lib/state-document.cjs');
+  for (const [name, fm, body, section, expected] of [
+    ['frontmatter wins over the body', { current_phase: '7' }, 'Current Phase: 3\n', 'Phase: 9\n', { value: '7', prose: false }],
+    ['the body Current Phase line', {}, 'Current Phase: 3\n', 'Phase: 9\n', { value: '3', prose: false }],
+    ['the Current Position Phase line, as prose', {}, 'Phase: 1\n', 'Phase: 9 (Name)\n', { value: '9 (Name)', prose: true }],
+    ['no Current Position section', {}, 'Phase: 1\n', null, { value: null, prose: true }],
+  ]) {
+    test(name, () => {
+      assert.deepStrictEqual(recordedPhaseField(fm, body, section), expected);
+    });
+  }
+});
