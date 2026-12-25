@@ -1431,7 +1431,7 @@ records the override in STATE.md so verify-phase can re-surface it.
 
 ## 13b. Record Planning Completion in STATE.md
 
-Read and execute `gsd-core/workflows/plan-phase/steps/record-planning.md`, which holds 13b and 13c (sets `PHASE_NUMBER`, `PHASE_NAME`, `PLAN_COUNT`); if it exits 1, surface the error and stop.
+Read and execute `gsd-core/workflows/plan-phase/steps/record-planning.md`, which holds 13b and 13c (sets `PHASE_NUMBER`, `PHASE_NAME`, `PLAN_COUNT`); on error 13b writes nothing: stop, report it, have the user fix it and rerun `/gsd:plan-phase {X} ${GSD_WS}`.
 
 ## 13c. Annotate ROADMAP with Wave Dependencies and Cross-cutting Constraints
 

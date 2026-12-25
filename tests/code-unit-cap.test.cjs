@@ -3,8 +3,7 @@
 /**
  * Behaviour of the shared surrogate-safe UTF-16 cap (#5639).
  *
- * `capCodeUnits` in `src/code-unit-cap.cts` serves `prefixedCap` (gate-predicate-evaluator),
- * the Pi description cap (runtime-artifact-conversion) and the raw-status token cut (verification).
+ * The CONTEXT.md "Code Unit Cap Module" entry lists the consumers of `capCodeUnits` (`src/code-unit-cap.cts`).
  * Caller behaviour is covered by tests/verification-status.test.cjs, tests/pi-workflow-handoff.test.cjs
  * and tests/install-runtime-artifacts.test.cjs.
  */

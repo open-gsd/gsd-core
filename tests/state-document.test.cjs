@@ -3283,7 +3283,7 @@ describe('#7130 a planned phase is not reported as executing', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
-  const { STATUS_EXACT_TOKENS, STATUS_ANCHORED_PATTERNS, normalizeStateStatus } = require('../gsd-core/bin/lib/state-document.cjs');
+  const { STATUS_EXACT_TOKENS, STATUS_ANCHORED_PATTERNS, normalizeStateStatus, stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
   const { STATUS_LIFECYCLE_ENUM } = require('../gsd-core/bin/lib/state-md-schema.cjs');
   const { classify } = require('../gsd-core/bin/lib/smart-entry.cjs');
   const { parseStateMd, formatGsdState, formatGsdStateCompact } = require('../hooks/gsd-statusline.js');
@@ -3319,6 +3319,17 @@ describe('#7130 a planned phase is not reported as executing', () => {
     assert.strictEqual(field('status'), 'planned');
     assert.strictEqual(field('completed_plans'), '0');
   });
+
+  // `2/3` has no space after the digits; `1/3` is the limit of the begun-work test.
+  for (const [plan, status] of [['1/3', 'Ready to execute'], ['2/3', 'In progress']]) {
+    test(`re-planning at plan \`${plan}\` turns a bare Ready into ${status}`, () => {
+      write('STATE.md', stateDoc('planned', 'Ready\n**Total Plans in Phase:** 3')
+        .replace('— PLANNING\nPlan: Not started', `— EXECUTING\nPlan: ${plan}`));
+      planBeta();
+      const body = stripFrontmatter(state());
+      assert.strictEqual(stateExtractField(body, 'Status'), status);
+    });
+  }
 
   test('begin-phase after planned-phase reads executing', () => {
     planBeta();
@@ -4129,6 +4140,20 @@ describe('#7456: blankBlockComments', () => {
       const result = blankBlockComments(lines, new Map(headings.map((line) => [line, true])));
       assert.strictEqual(result, lines, 'the lines are blanked in place');
       assert.deepStrictEqual(result, expected);
+    });
+  }
+});
+
+describe('#5320: recordedPhaseField', () => {
+  const { recordedPhaseField } = require('../gsd-core/bin/lib/state-document.cjs');
+  for (const [name, fm, body, section, expected] of [
+    ['frontmatter wins over the body', { current_phase: '7' }, 'Current Phase: 3\n', 'Phase: 9\n', { value: '7', prose: false }],
+    ['the body Current Phase line', {}, 'Current Phase: 3\n', 'Phase: 9\n', { value: '3', prose: false }],
+    ['the Current Position Phase line, as prose', {}, 'Phase: 1\n', 'Phase: 9 (Name)\n', { value: '9 (Name)', prose: true }],
+    ['no Current Position section', {}, 'Phase: 1\n', null, { value: null, prose: true }],
+  ]) {
+    test(name, () => {
+      assert.deepStrictEqual(recordedPhaseField(fm, body, section), expected);
     });
   }
 });

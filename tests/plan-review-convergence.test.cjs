@@ -33,7 +33,9 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('node:child_process');
 const { readFileNormalized, readWorkflowCombined, createTempDir, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { runHook, requireExited, OUTCOME } = require('./helpers/process-seam.cjs');
+const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { QUICK_SPAWN_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('fast-check');
 
@@ -2799,10 +2801,8 @@ describe('#3899 REVIEWS.md path resolution is path-safe and fails closed', () =>
 });
 
 // ─── #6122 — the converged branch records the LIVE plan count ────────────────
-describe('plan-review-convergence workflow: converged planned-phase records the live plan count (#6122)', () => {
+describe('plan-review-convergence workflow: converged planned-phase records the live plan count (#6122)', { skip: skipUnless('bash') }, () => {
   const { splitLines: splitWorkflowLines } = require('../gsd-core/bin/lib/text-lines.cjs');
-
-  const JQ_SHIM = 'jq() { node -e "let s=\'\';process.stdin.on(\'data\',d=>s+=d).on(\'end\',()=>{const k=process.argv[1].replace(/^\\./,\'\').replace(/ \\/\\/ 0$/,\'\');const v=JSON.parse(s)[k];process.stdout.write(String(v??0))})" "$2"; }';
 
   function convergedFence() {
     const lines = splitWorkflowLines(fs.readFileSync(WORKFLOW_PATH, 'utf8'));
@@ -2815,16 +2815,16 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
   }
 
   // the run as the orchestrator has it: the stale pre-loop physical count, the phase, the real find-phase, and a
-  // recording stand-in for the state writer (the state writer itself is out of scope). `jq` is a test-local reader
-  // of the one `.field // 0` expression the fence uses, because the bench image carries no jq.
+  // recording stand-in for the state writer (the state writer itself is out of scope).
   function runConverged(project, staleCount) {
     const script = [
       'gsd_run() { if [ "$1" = state ]; then printf "STATE:%s\\n" "$*"; else node "$GSD_TOOLS_PATH" "$@"; fi; }',
-      JQ_SHIM,
       `PHASE='08'; phase_name='demo'; PLAN_COUNT='${staleCount}'`,
       convergedFence(),
     ].join('\n');
-    return execFileSync('bash', ['-c', script], { cwd: project, encoding: 'utf8', env: { ...process.env, GSD_TOOLS_PATH }, timeout: NESTED_BASH_GSD_TOOLS_TIMEOUT_MS }).trim();
+    const r = requireExited(runHook('-c', [script], { interpreter: 'bash', cwd: project, env: isolatedEnv({ home: project, override: { GSD_TOOLS_PATH } }) }), 'the converged branch');
+    assert.equal(r.exitCode, 0);
+    return r.stdout.trim();
   }
 
   function phaseProject(t, planSpecs) {
@@ -2846,6 +2846,15 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
     assert.equal(runConverged(added, 2), 'STATE:state planned-phase --phase 08 --name demo --plans 3', 'an added plan with nothing superseded');
     const physicalOnly = phaseProject(t, [['08-01-PLAN.md', null], ['08-02-PLAN.md', 'superseded']]);
     assert.equal(runConverged(physicalOnly, 2), 'STATE:state planned-phase --phase 08 --name demo --plans 1', 'the stale value 2 counted the superseded plan');
+  });
+
+  test('a failed live-count read stops the converged branch before it records anything', (t) => {
+    const project = phaseProject(t, [['08-01-PLAN.md', null]]);
+    const calls = path.join(project, 'calls.log');
+    const script = [`gsd_run() { if [ "$1" = state ]; then printf "%s\\n" "$*" >> '${calls}'; else node "$GSD_TOOLS_PATH" "$@"; fi; }`, 'PHASE=99; phase_name=demo', convergedFence()].join('\n');
+    const r = requireExited(runHook('-c', [script], { interpreter: 'bash', cwd: project, env: isolatedEnv({ home: project, override: { GSD_TOOLS_PATH } }) }), 'the converged branch');
+    assert.equal(r.exitCode, 1);
+    assert.equal(fs.existsSync(calls), false, 'no state call was made: no --plans 0 is recorded for a phase find-phase cannot read');
   });
 
   test('a run that changed no plan records the same count as before', (t) => {
@@ -2877,6 +2886,8 @@ describe('plan-review-convergence workflow: converged planned-phase records the 
     const out = execFileSync('bash', ['-c', script], { cwd: project, encoding: 'utf8', env: { ...process.env, GSD_TOOLS_PATH }, timeout: NESTED_BASH_GSD_TOOLS_TIMEOUT_MS }).trim();
     assert.equal(out, 'STATE:state.planned-phase --phase 08 --name Demo --plans 2');
   });
+
+  const JQ_SHIM = 'jq() { node -e "let s=\'\';process.stdin.on(\'data\',d=>s+=d).on(\'end\',()=>{const k=process.argv[1].replace(/^\\./,\'\').replace(/ \\/\\/ 0$/,\'\');const v=JSON.parse(s)[k];process.stdout.write(String(v??0))})" "$2"; }';
 
   function initialCountFence() {
     const lines = splitWorkflowLines(fs.readFileSync(WORKFLOW_PATH, 'utf8'));
