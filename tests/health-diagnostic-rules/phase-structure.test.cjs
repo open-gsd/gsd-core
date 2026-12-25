@@ -190,7 +190,7 @@ describe('I001 — unsummarized plans', () => {
       diagnostics.map((d) => d.code),
       ['I001'],
     );
-    assert.match(diagnostics[0].message, /Phase 01-foo has 1 plan\(s\) without a matching summary/);
+    assert.match(diagnostics[0].message, /Phase 01-foo has 1 plan\(s\) without a completion record \(no SUMMARY\.md, or status: blocked\)/);
     assert.equal(diagnostics[0].severity, 'info');
   });
 

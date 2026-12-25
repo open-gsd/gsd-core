@@ -27,7 +27,7 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const phaseLocator = require('../gsd-core/bin/lib/phase-locator.cjs');
 const planDependencyGraph = require('../gsd-core/bin/lib/plan-dependency-graph.cjs');
 const {
-  runGsdTools, runGsdToolsCaptured, createTempProject, createTempDir, cleanup,isolateWorkstreamEnv, restoreWorkstreamEnv,
+  runGsdTools, runGsdToolsCaptured, createTempProject, createTempDir, cleanup, isolateWorkstreamEnv, restoreWorkstreamEnv,
   captureFdSync,
 } = require('./helpers.cjs');
 const driftGuard = require('../scripts/lint-phase-enumeration-drift.cjs');
@@ -2345,4 +2345,52 @@ describe('#7392: a blocked plan stays incomplete', () => {
       assert.strictEqual(phaseComplete().success, expected.length === 0, 'phase complete');
     });
   }
+
+  test('parity: every completion reader agrees once the blocked plan is retired with status: superseded', () => {
+    gateFixture(['complete', 'blocked', 'complete']);
+    writePlan(path.dirname(phaseFile('x')), '01-02-PLAN.md', ['status: superseded']);
+    passVerification();
+    assert.deepEqual(planIndex().incomplete, []);
+    assert.deepEqual(init().incomplete_plans, [], 'init execute-phase');
+    assert.deepEqual(inspectIncomplete(), [], 'planning inspect');
+    assert.deepEqual(verifyCompleteness().incomplete_plans, [], 'verify phase-completeness');
+    assert.strictEqual(updateProgress().complete, true, 'roadmap update-plan-progress');
+    assert.strictEqual(phaseComplete().success, true, 'phase complete');
+  });
+
+  // The retired plan's SUMMARY stays on disk; it is not one of the plans that ran.
+  test('phase complete counts the live plans with a completion record, not the SUMMARY files', () => {
+    gateFixture(['complete', 'complete', 'blocked']);
+    writePlan(path.dirname(phaseFile('x')), '01-03-PLAN.md', ['status: superseded']);
+    passVerification();
+    const result = phaseComplete();
+    assert.ok(result.success, result.error);
+    assert.strictEqual(JSON.parse(result.output).plans_executed, '2/2');
+    const roadmap = read('ROADMAP.md');
+    assert.match(roadmap, /\*\*Plans:\*\* 2\/2 plans complete/);
+    assert.match(roadmap, /\| 1\. Demo \| 2\/2 \|/);
+    assert.doesNotMatch(roadmap, /3\/2/);
+  });
+
+  // A file name is repository content; a control character in it must not reach a message.
+  test('gate messages replace control characters in plan and summary file names', { skip: process.platform === 'win32' }, () => {
+    fixture(['complete', 'complete', 'complete']);
+    const phaseDir = path.dirname(phaseFile('x'));
+    writePlan(phaseDir, '01-04-a\u001bb-PLAN.md', ['wave: 4']);
+    writeSummary(phaseDir, '01-04-a\u001bb-SUMMARY.md', 'blocked');
+    writePlan(phaseDir, '01-05-c\u001bd-PLAN.md', ['wave: 5']);
+    writeSummary(phaseDir, '01-09-e\u001bf-SUMMARY.md', 'complete');
+    const data = verifyCompleteness();
+    const messages = [...data.errors, ...data.warnings].join('\n');
+    assert.match(messages, /01-04-a\?b-PLAN\.md/);
+    assert.match(messages, /01-05-c\?d-PLAN\.md/);
+    assert.match(messages, /01-09-e\?f-SUMMARY\.md/);
+    assert.ok(!messages.includes('\u001b'), messages);
+
+    const statePath = planningFile('STATE.md');
+    fs.writeFileSync(statePath, read('STATE.md').replace('Plan: 1 of 3', 'Plan: 3 of 3'));
+    const advance = runGsdToolsCaptured(['state', 'advance-plan'], tmpDir);
+    assert.match(advance.stderr, /01-04-a\?b-PLAN\.md/);
+    assert.ok(!advance.stderr.includes('\u001b'), advance.stderr);
+  });
 });
