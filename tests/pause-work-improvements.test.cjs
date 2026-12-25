@@ -687,3 +687,112 @@ describe('#6431: next, pause-work and resume agree on the pause record', () => {
     assert.match(preamble, /When it fails, stop and write no handoff/);
   });
 });
+
+// ─── #7392: the resume check takes the open plans from the CLI, so a `status: blocked` SUMMARY leaves its plan open ──
+describe('#7392: resume-project lists the open plans by the CLI rule', () => {
+  const { runHook, requireExited } = require('./helpers/process-seam.cjs');
+  const { createTempDir, cleanup } = require('./helpers.cjs');
+  const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+  const { span } = require('./helpers/doc-bash-span.cjs');
+  const TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
+  // The shipped check, run against the real CLI.
+  const CHECK = span('gsd-core/workflows/resume-project.md', '# #2962: zsh aborts the block', '# Check for interrupted agents');
+  const REAL_GSD_RUN = 'gsd_run() { "$NODE_BIN" "$GSD_TOOLS" "$@"; }';
+  const hasShell = (name) => runHook(name, [], { interpreter: 'which' }).exitCode === 0;
+
+  function project(t, plans, { root = ['.planning'] } = {}) {
+    const dir = createTempDir('gsd-7392-resume-');
+    t.after(() => cleanup(dir));
+    const planning = path.join(dir, ...root);
+    const phaseDir = path.join(planning, 'phases', '01-x');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n## Phase Details\n\n### Phase 1: X\n**Goal**: x\n');
+    for (const [id, { plan = '', summary = null }] of Object.entries(plans)) {
+      fs.writeFileSync(path.join(phaseDir, `${id}-PLAN.md`), `---\n${plan}wave: 1\n---\n`);
+      if (summary !== null) {
+        fs.writeFileSync(path.join(phaseDir, `${id}-SUMMARY.md`), `---\nstatus: ${summary}\n---\n`);
+      }
+    }
+    return { dir, phaseDir };
+  }
+
+  function check(dir, { shell = 'bash', gsdRun = REAL_GSD_RUN, env = {} } = {}) {
+    const args = shell === 'zsh' ? ['-o', 'nomatch', '-c'] : ['-c'];
+    const r = requireExited(
+      runHook(args[0], [...args.slice(1), [gsdRun, ...CHECK].join('\n')], {
+        interpreter: shell,
+        cwd: dir,
+        env: isolatedEnv({
+          home: dir,
+          override: { NODE_BIN: process.execPath, GSD_TOOLS: TOOLS, has_interrupted_agent: 'false', ...env },
+        }),
+      }),
+      'check_incomplete_work',
+    );
+    return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr };
+  }
+
+  // The PLAN ids of the `Incomplete:` lines.
+  const open = (stdout) => stdout.split('\n')
+    .filter((line) => line.startsWith('Incomplete: '))
+    .map((line) => line.replace(/^.*\/phases\/[^/]+\//, '').replace(/-PLAN\.md$/, ''));
+
+  const CHAIN = { '01-01': { summary: 'complete' }, '01-02': { summary: 'blocked' }, '01-03': {} };
+
+  for (const shell of ['bash', 'zsh']) {
+    test(`${shell}: lists the blocked plan and the unrun one`, { skip: !hasShell(shell) }, (t) => {
+      const { dir } = project(t, CHAIN);
+      const r = check(dir, { shell });
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(open(r.stdout), ['01-02', '01-03']);
+      assert.match(r.stdout, /^Incomplete: .*\/\.planning\/phases\/01-x\/01-02-PLAN\.md$/m);
+    });
+  }
+
+  test('a halted plan stays summarized', (t) => {
+    const { dir } = project(t, { ...CHAIN, '01-02': { summary: 'halted' } });
+    assert.deepEqual(open(check(dir).stdout), ['01-03']);
+  });
+
+  test('a superseded plan without SUMMARY is not listed', (t) => {
+    const { dir } = project(t, { '01-01': { plan: 'status: superseded\n' }, '01-02': {} });
+    assert.deepEqual(open(check(dir).stdout), ['01-02']);
+  });
+
+  test('a phase directory the roadmap does not declare is still checked', (t) => {
+    const { dir } = project(t, CHAIN);
+    const orphan = path.join(dir, '.planning', 'phases', '09-orphan');
+    fs.mkdirSync(orphan, { recursive: true });
+    fs.writeFileSync(path.join(orphan, '09-01-PLAN.md'), '---\nwave: 1\n---\n');
+    assert.deepEqual(open(check(dir).stdout), ['01-02', '01-03', '09-01']);
+  });
+
+  test('a phase directory that is a link is reported as not checked', { skip: process.platform === 'win32' }, (t) => {
+    const { dir } = project(t, { '01-01': { summary: 'complete' } });
+    const target = createTempDir('gsd-7392-linked-');
+    t.after(() => cleanup(target));
+    fs.symlinkSync(target, path.join(dir, '.planning', 'phases', '02-linked'));
+    assert.match(check(dir).stdout, /^Not checked: .*\/phases\/02-linked$/m);
+  });
+
+  test('with a workstream the check reads that workstream\'s phases', (t) => {
+    const { dir } = project(t, CHAIN, { root: ['.planning', 'workstreams', 'alpha'] });
+    const r = check(dir, { env: { GSD_WS: '--ws alpha' } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(open(r.stdout), ['01-02', '01-03']);
+    assert.match(r.stdout, /^Incomplete: .*\/workstreams\/alpha\/phases\/01-x\/01-02-PLAN\.md$/m);
+  });
+
+  test('a failed CLI call is reported, not shown as nothing open', (t) => {
+    const { dir } = project(t, CHAIN);
+    const gsdRun = [
+      'gsd_run() {',
+      '  case "$*" in *incomplete_plans*) echo boom >&2; return 1;; esac',
+      '  "$NODE_BIN" "$GSD_TOOLS" "$@"',
+      '}',
+    ].join('\n');
+    const r = check(dir, { gsdRun });
+    assert.deepEqual(open(r.stdout), []);
+    assert.match(r.stdout, /^Incomplete-plan check FAILED/m);
+  });
+});

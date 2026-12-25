@@ -2128,3 +2128,91 @@ describe('phase-plan-index: readiness fail-closed edges (#4628)', () => {
     assert.deepEqual([...cli.ready_plans].sort(), ['11-02']);
   });
 });
+
+// #7392: a plan whose SUMMARY says `status: blocked` is incomplete for the locator's readers, as it
+// already is for phase-plan-index.
+describe('#7392: a blocked plan stays incomplete', () => {
+  let tmpDir;
+  afterEach(() => { if (tmpDir) { cleanup(tmpDir); tmpDir = null; } });
+
+  const writePlan = (dir, name, frontmatter) =>
+    fs.writeFileSync(path.join(dir, name), ['---', ...frontmatter, '---', ''].join('\n'));
+  const writeSummary = (dir, name, status) =>
+    fs.writeFileSync(path.join(dir, name), `---\nstatus: ${status}\n---\n`);
+
+  // 01-01, 01-02 (depends on 01-01) and 01-03 (depends on 01-02); `statuses` gives each plan's SUMMARY
+  // status, null for no SUMMARY.
+  function fixture(statuses) {
+    tmpDir = createTempProject('gsd-7392-');
+    const planning = path.join(tmpDir, '.planning');
+    const phaseDir = path.join(planning, 'phases', '01-demo');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n\n## Phase Details\n\n### Phase 1: Demo\n**Goal**: demo\n');
+    fs.writeFileSync(
+      path.join(planning, 'STATE.md'),
+      '---\nstatus: executing\n---\n\n# Project State\n\n## Current Position\n\nPhase: 1\nPlan: 1 of 3\nStatus: Executing\nLast activity: 2026-01-01\n',
+    );
+    statuses.forEach((status, i) => {
+      const id = `01-0${i + 1}`;
+      writePlan(phaseDir, `${id}-PLAN.md`, [
+        `wave: ${i + 1}`, 'objective: demo', 'autonomous: true',
+        ...(i === 0 ? [] : ['depends_on:', `  - 01-0${i}`]),
+      ]);
+      if (status !== null) writeSummary(phaseDir, `${id}-SUMMARY.md`, status);
+    });
+    return tmpDir;
+  }
+
+  function query(args) {
+    const result = runGsdTools(args, tmpDir);
+    assert.ok(result.success, `${args.join(' ')} should succeed: ${result.error}`);
+    return result.output;
+  }
+  const init = () => JSON.parse(query(['init', 'execute-phase', '1']));
+  const planIndex = () => JSON.parse(query(['phase-plan-index', '1', '--json']));
+  const beginPhasePosition = () => {
+    query(['state', 'begin-phase', '--phase', '1', '--name', 'Demo', '--plans', '3']);
+    return fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8').match(/^Plan:.*$/m)[0];
+  };
+  const files = (...ids) => ids.map((id) => `${id}-PLAN.md`);
+
+  test('init execute-phase lists the blocked plan as incomplete, runnable and ready', () => {
+    fixture(['complete', 'blocked', null]);
+    const data = init();
+    assert.deepEqual(data.incomplete_plans, files('01-02', '01-03'));
+    assert.deepEqual(data.runnable_plans, files('01-02', '01-03'));
+    assert.strictEqual(data.incomplete_count, 2);
+    assert.deepEqual(phaseLocator.findPhaseInternal(stubProjectContext(tmpDir), '1').ready_plans, files('01-02'));
+    assert.deepEqual(data.summaries, ['01-01-SUMMARY.md', '01-02-SUMMARY.md'], 'summaries keeps every SUMMARY file');
+  });
+
+  test('state begin-phase starts at the blocked plan', () => {
+    fixture(['complete', 'blocked', null]);
+    assert.strictEqual(beginPhasePosition(), 'Plan: 2 of 3');
+  });
+
+  for (const [label, status] of [
+    ['no SUMMARY', null],
+    ['status: complete', 'complete'],
+    ['status: blocked', 'blocked'],
+    ['status: halted', 'halted'],
+    ['status: Blocked with a comment', 'Blocked  # note'],
+  ]) {
+    test(`parity: init execute-phase and phase-plan-index agree on a plan with ${label}`, () => {
+      fixture(['complete', status, null]);
+      assert.deepEqual(init().incomplete_plans, files(...planIndex().incomplete));
+    });
+  }
+
+  test('a halted plan stays summarized', () => {
+    fixture(['complete', 'halted', null]);
+    assert.deepEqual(init().incomplete_plans, files('01-03'));
+    assert.strictEqual(beginPhasePosition(), 'Plan: 3 of 3');
+  });
+
+  test('a blocked first plan with nothing else run leaves every plan incomplete and starts at 1', () => {
+    fixture(['blocked', null, null]);
+    assert.deepEqual(init().incomplete_plans, files('01-01', '01-02', '01-03'));
+    assert.strictEqual(beginPhasePosition(), 'Plan: 1 of 3');
+  });
+});
