@@ -618,7 +618,18 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   },
 
   // phases
-  'phases.list': { positionals: 2, valueFlags: ['type', 'phase'], booleanFlags: ['include-archived'] },
+  // A filter needs a value: a bare one would list everything. A literal empty one still does, as
+  // a shipped call passes an unset shell variable that way.
+  'phases.list': {
+    positionals: 2,
+    valueFlags: ['type', 'phase'],
+    eqFlags: ['type', 'phase'],
+    nonEmptyFlags: ['type', 'phase'],
+    emptyValueFlags: ['type', 'phase'],
+    emptyEqFlags: ['type', 'phase'],
+    booleanFlags: ['include-archived'],
+    missingValueMessage: '{flag} requires a value',
+  },
   'phases.clear': {
     positionals: 2,
     booleanFlags: ['confirm', 'force'],
@@ -725,8 +736,11 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   },
 };
 
-// The verbs that ignored `--json` before they declared their flags, their output being JSON
-// anyway (ADR-4909 D1.3). The list is closed: a new verb takes `--json` only if it declares it.
+// The verbs that ignored a trailing `--json` before they declared their flags, their output being
+// JSON anyway (ADR-4909 D1.3). A `--json` in a word slot was read there (`roadmap
+// annotate-dependencies --json 3` and `roadmap update-plan-progress --json 3` took it as the phase
+// and failed); it is dropped now, so those work on phase 3.
+// The list is closed: a new verb takes `--json` only if it declares it.
 // `state patch` is not on it: it reads bare pairs, so a `--json` is one of its fields or values.
 for (const verb of [
   'init.complete-milestone', 'init.docs-update', 'init.ingest-docs', 'init.list-workspaces', 'init.manager',
@@ -745,9 +759,11 @@ for (const verb of [
 export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze(DECLARED_VERBS);
 
 /**
- * `args` without the flags its verb accepts and ignores, where dropping one cannot change what
- * the rest means: after the subcommand (`args[1]`) and not in the value slot of a value flag.
- * Elsewhere the token stays, for the verb to read or refuse.
+ * `args` without the flags its verb accepts and ignores, dropped after the subcommand (`args[1]`)
+ * unless it sits in the value slot of a `valueFlags` member; elsewhere the token stays, for the
+ * verb to read or refuse. A dropped token in a word slot moves the later words up.
+ * The value-slot check does not cover `listFlags`, `multiwordFlags` or `optionalValueFlags`: no
+ * verb on the list has one, and a later verb with one must extend it.
  */
 export function withoutIgnoredFlags(args: string[]): string[] {
   const verb = `${args[0]}.${args[1]}`;

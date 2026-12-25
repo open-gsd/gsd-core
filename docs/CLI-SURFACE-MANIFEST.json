@@ -1367,6 +1367,22 @@
       },
       "required": [],
       "workstreamScoped": false,
+      "eq": [
+        "phase",
+        "type"
+      ],
+      "nonEmpty": [
+        "phase",
+        "type"
+      ],
+      "emptyValue": [
+        "phase",
+        "type"
+      ],
+      "emptyEq": [
+        "phase",
+        "type"
+      ],
       "ignored": [
         "json"
       ]
