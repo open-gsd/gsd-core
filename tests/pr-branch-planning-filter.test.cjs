@@ -95,6 +95,11 @@ const CONFIG_SCHEMA_MANIFEST_PATH = path.join(
  */
 const CHERRY_PICK_RECIPE_TIMEOUT_MS = 30000;
 
+// The workflow's `gsd_run`, for the fences that run under `sh`: forward slashes
+// so that Git Bash reads the same paths on Windows.
+const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs').split(path.sep).join('/');
+const GSD_RUN = `gsd_run() { "${process.execPath.split(path.sep).join('/')}" "${GSD_TOOLS}" "$@"; }`;
+
 // ── Shared git-fixture primitives (L2 + L4) ────────────────────────────────
 
 function git(args, cwd) {
@@ -674,6 +679,42 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
         teardown();
       }
     });
+
+    // #7311: the loader reads a top-level `pr_strict`, so the workflow's own
+    // mode block must too. It runs as shipped, against the real config-get.
+    for (const [label, config, mode, strict] of [
+      ['no config', null, 'default', 'false'],
+      ['nested true', { planning: { pr_strict: true } }, 'strict', 'true'],
+      ['nested false', { planning: { pr_strict: false } }, 'default', 'false'],
+      ['flat true', { pr_strict: true }, 'strict', 'true'],
+      ['flat false', { pr_strict: false }, 'default', 'false'],
+      ['flat false, nested true', { pr_strict: false, planning: { pr_strict: true } }, 'strict', 'true'],
+      ['flat true, nested false', { pr_strict: true, planning: { pr_strict: false } }, 'strict', 'true'],
+      ['flat "yes"', { pr_strict: 'yes' }, 'default', 'false'],
+    ]) {
+      test(`#7311 mode block, ${label} -> ${mode}`, () => {
+        const dir = trackDir(createTempProject());
+        const home = trackDir(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-prbranch-7311-home-')));
+        const tmp = trackDir(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-prbranch-7311-sh-')));
+        try {
+          if (config) fs.writeFileSync(path.join(dir, '.planning', 'config.json'), JSON.stringify(config));
+          const file = path.join(tmp, 'mode.sh');
+          fs.writeFileSync(file, [
+            GSD_RUN,
+            extractBashBlockContaining(fs.readFileSync(WORKFLOW_PATH, 'utf-8'), 'config-get planning.pr_strict'),
+            'printf \'%s %s\' "$PR_MODE" "$PR_STRICT"',
+          ].join('\n'));
+          const out = execFileSync('sh', [file], {
+            // The hang backstop only: completion decides.
+            cwd: dir, encoding: 'utf8', timeout: SEAM_DEFAULT_TIMEOUT_MS,
+            env: { ...process.env, GSD_HOME: home, GSD_PROJECT: '', GSD_WORKSTREAM: '' },
+          });
+          assert.strictEqual(out, `${mode} ${strict}`);
+        } finally {
+          teardown();
+        }
+      });
+    }
   });
 
   // ── L4: the issue's load-bearing worktree claim, EXECUTED not asserted ──
@@ -1093,9 +1134,6 @@ describe('#2971 — pr-branch.md planning.pr_strict filter (failing-first)', () 
     function teardown() {
       while (activeDirs.length) cleanup(activeDirs.pop());
     }
-
-    const GSD_TOOLS = path.join(REPO_ROOT, 'gsd-core', 'bin', 'gsd-tools.cjs').split(path.sep).join('/');
-    const GSD_RUN = `gsd_run() { "${process.execPath.split(path.sep).join('/')}" "${GSD_TOOLS}" "$@"; }`;
 
     function fence(marker) {
       return extractBashBlockContaining(fs.readFileSync(WORKFLOW_PATH, 'utf-8'), marker);
