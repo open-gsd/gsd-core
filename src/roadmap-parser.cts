@@ -22,7 +22,6 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { escapeRegex } from './pattern.cjs';
-import { isPlaceholderMilestoneName } from './state-document.cjs';
 import { matchFenceDelimiter } from './markdown-sectionizer.cjs';
 import { PHASE_ENTRY_BOLD_CLOSE_SRC, phaseEntryPrefixSrc, phaseEntryRegExp, phaseEntrySplitRegExp, stripInsertedMarker } from './phase-entry-grammar.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -2699,6 +2698,40 @@ function hasNameableContent(s: string): boolean {
   return /[\p{L}\p{N}]/u.test(s);
 }
 
+/** `text` without its closed bracketed groups, nested ones included. An unclosed bracket stays with its text. */
+function withoutBracketedGroups(text: string): string {
+  const out: string[] = [];
+  const open: number[] = [];
+  for (const ch of text) {
+    if (ch === '(' || ch === '[' || ch === '{') open.push(out.length);
+    const start = ch === ')' || ch === ']' || ch === '}' ? open.pop() : undefined;
+    if (start === undefined) out.push(ch);
+    else out.length = start;
+  }
+  return out.join('');
+}
+
+/**
+ * #7459 (#4316): true when a milestone name only holds the name's place: the word
+ * `milestone` or an unfilled template slot, with nothing but emphasis, status
+ * markers, bracketed groups, punctuation and status words around it.
+ */
+function isPlaceholderMilestoneName(name: string): boolean {
+  const plain = name.replace(/[*`✅📋🚧]|(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])/gu, '').trim();
+  const head = /^[Mm][Ii][Ll][Ee][Ss][Tt][Oo][Nn][Ee](?![\p{L}\p{N}_-])/u.exec(plain)
+    ?? /^(?:\[(?:Milestone )?Name\]|\{(?:Milestone )?Name\}|\{\{MILESTONE_NAME\}\})/.exec(plain);
+  if (head === null) return false;
+  const rest = withoutBracketedGroups(plain.slice(head[0].length))
+    // phase-id-owner: whole-word boundaries around status words, not a test of whether a name has content
+    .replace(/(?<![\p{L}\p{N}])(?:ACTIVE|CURRENT|NEXT|PLANNED|IN[\s-]+PROGRESS|CLOSED|COMPLETE|SHIPPED)(?![\p{L}\p{N}])/giu, '');
+  return !hasNameableContent(rest);
+}
+
+/** True when a derived `milestone_name` may replace a stored one: not empty, not punctuation-led, not a placeholder. */
+function looksLikeMilestoneName(value: unknown): boolean {
+  return typeof value === 'string' && value.length > 0 && !/^[\s—–:-]/.test(value) && !isPlaceholderMilestoneName(value);
+}
+
 /**
  * #3216 (ADR-3180 §7.2's "Name extraction — pinned rule"): the sole "milestone
  * heading text → version + curated name" rule. Strips everything through the
@@ -3609,6 +3642,7 @@ export = {
   maskArchivedDetails,
   getRoadmapPhaseInternal,
   getMilestoneInfo,
+  looksLikeMilestoneName,
   classifyMilestoneScalar,
   readStateMilestoneScalar,
   sameMilestoneVersion,

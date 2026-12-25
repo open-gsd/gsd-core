@@ -19,7 +19,10 @@ import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
 import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent } from './state-document.cjs';
 import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
-import { isStateSectionTarget, looksLikeMilestoneName, type StateSectionTarget } from './state-document.cjs';
+import { isStateSectionTarget, type StateSectionTarget } from './state-document.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7459: roadmap-parser.cjs is an export= CommonJS module
+import roadmapParserMod = require('./roadmap-parser.cjs');
+const { looksLikeMilestoneName } = roadmapParserMod;
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
@@ -58,7 +61,10 @@ function progressLinePattern(body: string): RegExp | null {
   const boldProgressPattern = /^([ \t]*\*\*Progress:\*\*[ \t]*)([^\r\n]*)$/im;
   const plainProgressPattern = /^(Progress:[ \t]*)([^\r\n]*)/im;
   if (boldProgressPattern.test(body)) return boldProgressPattern;
-  return plainProgressPattern.test(body) ? plainProgressPattern : null;
+  if (plainProgressPattern.test(body)) return plainProgressPattern;
+  // `**Progress**:`, read where neither form above stands.
+  const outerColonPattern = /^([ \t]*\*\*Progress\*\*:[ \t]*)([^\r\n]*)$/im;
+  return outerColonPattern.test(body) ? outerColonPattern : null;
 }
 
 /** An offset on the line `stateReplaceProgressPercent` redraws in `body`, or null. */

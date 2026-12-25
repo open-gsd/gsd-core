@@ -10,7 +10,7 @@ import type { PhaseDirectoryContext } from './phase-id.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { escapeRegex } from './pattern.cjs';
-import { looksLikeMilestoneName, maskClosedFences } from './state-document.cjs';
+import { maskClosedFences } from './state-document.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output, error, declineNoOp, formatDiagnosticToken, ERROR_REASON, INVISIBLE_OR_BIDI_RE } = ioMod;
@@ -49,7 +49,7 @@ const { renderBracketPhaseDisplay } = phaseIdDisplayMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
 // #3642: hasMilestoneSectioning no longer consumed here — its >=2 semantics answered sibling conflation, but this branch asks asserted-vs-section (>=1). It stays exported from roadmap-parser.cjs for its unit pins.
-const { getMilestoneInfo, extractCurrentMilestoneScoped, isMilestoneBoundedInRoadmap, hasAnyMilestoneSection, classifyMilestoneScalar, describeUnscopedMilestone } = roadmapParserMod;
+const { getMilestoneInfo, extractCurrentMilestoneScoped, isMilestoneBoundedInRoadmap, hasAnyMilestoneSection, classifyMilestoneScalar, describeUnscopedMilestone, looksLikeMilestoneName } = roadmapParserMod;
 import { platformWriteSync, platformReadSync, platformEnsureDir, retryRenameSync, toPosixPath, execGit, normalizeContent, platformRestoreFileSync, platformReadBytesSync, type FileIdentity } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -1071,10 +1071,10 @@ function isProgressField(field: string): boolean {
 }
 
 /**
- * Whether the reader reads the line the writer takes for `field`, whatever that
- * line holds: it does not read a colon outside the bold.
+ * Whether the reader and the writer take the same line for `field`. They do not
+ * where `**Field**:` stands beside a form the reader reads first.
  */
-function stateReadsLineForm(body: string, field: string): boolean {
+function stateReaderTakesWriterLine(body: string, field: string): boolean {
   const probed = stateReplaceField(maskFences(body).masked, field, '0%');
   return probed === null || stateExtractField(maskClosedFences(probed), field) === '0%';
 }
@@ -6170,16 +6170,14 @@ function readAssertedTarget(
   }
   const writerLine = (): string | null => stateWriterLineValue(body, a.field, sessionScope);
   // The field reader takes no empty value, so one is read from the line the writer takes.
-  if (a.value !== undefined && a.value.trim() === '' && (!isProgressField(a.field) || stateReadsLineForm(body, a.field))) {
+  if (a.value !== undefined && a.value.trim() === '') {
     const line = writerLine();
     if (line !== null) return line;
   }
   const read = readStateTarget(fm, body, a.field, isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS, sessionScope);
-  // #7459: the writer takes line forms the reader does not (`**Plan**:`). Where no
-  // frontmatter key is derived from the field, the writer's own line decides.
-  // `Progress` feeds the progress block, so its line must be one the reader reads.
-  return read === null && sessionScope && frontmatterKeyForBodyField(a.field) === null && !isProgressField(a.field)
-    ? writerLine() : read;
+  // #7459: the reader reads no empty line. Where no frontmatter key is derived
+  // from the field, the writer's own line decides.
+  return read === null && sessionScope && frontmatterKeyForBodyField(a.field) === null ? writerLine() : read;
 }
 
 /** `stateTargetChanged` for one assertion, by the same reading of its target. */
@@ -6791,10 +6789,10 @@ function resolveExpectedAssertions(
     const value = written.get(a.field.toLowerCase());
     if (value !== undefined) {
       if (data['wroteFrontmatter'] !== true) {
-        // A named `Progress` may be recounted over. Where the reader does not read
-        // the line the writer wrote, nothing counts it, so it has to land.
+        // A named `Progress` may be recounted over. Where the reader takes another
+        // line than the writer did, nothing counts that line, so it has to land.
         const unread = change.op === 'transition' && isProgressField(a.field)
-          && !stateReadsLineForm(changedBody, a.field);
+          && !stateReaderTakesWriterLine(changedBody, a.field);
         return [{ ...a, value, ...(unread ? { requirement: 'required' as const } : {}) }];
       }
       // The sync keeps the earlier value over an empty one, and the command says so.
