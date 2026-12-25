@@ -82,6 +82,11 @@ function execGitDefault(args: string[], opts: { cwd?: string; env?: Record<strin
   return execGitSeam(args, { ...opts, timeout: opts.timeout ?? DEFAULT_GIT_TIMEOUT_MS });
 }
 
+/** #7318: every `git worktree remove` of this module runs here, under the removal budget. */
+function removeWorktree(execGit: ExecGitFn, removeArgs: string[], cwd: string, timeoutMs: number): GitResult {
+  return execGit(['worktree', 'remove', ...removeArgs], { cwd, timeout: timeoutMs });
+}
+
 interface WorktreeBranchEntry {
   path: string;
   branch: string;
@@ -184,6 +189,8 @@ interface WorktreeDeps {
    * git call in the wave keeps the module default.
    */
   mergeTimeoutMs?: number;
+  /** #7318: budget for every `git worktree remove`. Defaults to DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS. */
+  removeTimeoutMs?: number;
 }
 
 function readWorktreeList(repoRoot: string, deps: WorktreeDeps = {}): WorktreeListResult {
@@ -1985,13 +1992,27 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         continue; // #2852: isolate — the merge already landed on repoRoot
       }
     } else {
-      let remove = execGit(['worktree', 'remove', entry.worktree_path, '--force'], { cwd: plan.repoRoot });
-      if (!gitResultOk(remove)) {
+      const removeTimeoutMs = deps.removeTimeoutMs ?? DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS;
+      const removeEntry = (): GitResult =>
+        removeWorktree(execGit, [entry.worktree_path, '--force'], plan.repoRoot, removeTimeoutMs);
+      let remove = removeEntry();
+      if (!gitResultOk(remove) && !remove.timedOut) {
         // Locked worktrees require unlock before remove (or --force --force).
         // Attempt: git worktree unlock <path> (ignore failure — already unlocked is ok)
         // then retry git worktree remove --force.  (#3707)
         execGit(['worktree', 'unlock', entry.worktree_path], { cwd: plan.repoRoot });
-        remove = execGit(['worktree', 'remove', entry.worktree_path, '--force'], { cwd: plan.repoRoot });
+        remove = removeEntry();
+      }
+      if (remove.timedOut) {
+        // #7318: the kill leaves the folder partly deleted. No retry, teardown, prune or
+        // branch delete: each would delete more on a disk that is slow or stalled.
+        const partial = (remove.stderr || remove.stdout || '').trim();
+        blockEntry(
+          result,
+          'worktree_remove_timed_out',
+          `git worktree remove did not finish within ${removeTimeoutMs} ms and was killed. The merge landed, and ${entry.worktree_path} may be partly deleted. To finish by hand: delete that folder, run git worktree prune, then git branch -d ${entry.branch}${partial ? `; output before the kill: ${partial}` : ''}`,
+        );
+        continue; // #2852: isolate
       }
       if (!gitResultOk(remove)) {
         // #4415: a remove that fails only because the path is already gone ("is
@@ -2554,9 +2575,14 @@ interface WorktreeCreateResult {
  * swallowed: this is best-effort cleanup, never a new source of truth, and
  * must never mask or block the caller's own degraded-but-honest return.
  */
-function rollbackPartialWorktree(execGit: ExecGitFn, worktreePath: string, repoRoot: string): void {
+function rollbackPartialWorktree(
+  execGit: ExecGitFn,
+  worktreePath: string,
+  repoRoot: string,
+  removeTimeoutMs: number = DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS,
+): void {
   try {
-    execGit(['worktree', 'remove', '--force', worktreePath], { cwd: repoRoot });
+    removeWorktree(execGit, ['--force', worktreePath], repoRoot, removeTimeoutMs);
   } catch {
     // best-effort only — a throwing rollback must never mask the original failure.
   }
@@ -2595,7 +2621,7 @@ function executeWorktreeCreatePlan(plan: WorktreeCreatePlan, repoRoot: string, d
   const addResult = execGit(['worktree', 'add', '-b', branch, worktreePath, base], { cwd: repoRoot });
   if (addResult.timedOut) {
     // #2584 FIX 3: a SIGTERM'd `add` can leave a partial worktree on disk.
-    rollbackPartialWorktree(execGit, worktreePath, repoRoot);
+    rollbackPartialWorktree(execGit, worktreePath, repoRoot, deps.removeTimeoutMs);
     return { ok: false, reason: 'git_timeout', worktree_path: normalizedPath, branch, base };
   }
   if (addResult.exitCode !== 0) {
@@ -2841,7 +2867,7 @@ function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: Recor
     writeFile(resolved, manifestToWrite);
   } catch (err) {
     const execGit = deps.execGit || execGitDefault;
-    rollbackPartialWorktree(execGit, plan.entry.worktree_path, cwd);
+    rollbackPartialWorktree(execGit, plan.entry.worktree_path, cwd, deps.removeTimeoutMs);
     const hint = `The worktree was created but the manifest write failed (${(err as Error).message}); rolled back the worktree via a best-effort 'git worktree remove --force'.`;
     writeErr(`[gsd] worktree.create: manifest_write_failed — ${hint}\n`);
     write(`${JSON.stringify({ ok: false, reason: 'manifest_write_failed', hint, error: (err as Error).message }, null, 2)}\n`);
@@ -2866,6 +2892,8 @@ interface ReapResult {
   reason: string;
   /** ADR-5812 D6: the top-level names a removed residue directory held. */
   contents?: string[];
+  /** #7318: on a `remove_timed_out` row only, the budget the removal exceeded. */
+  detail?: string;
 }
 
 /**
@@ -3075,7 +3103,17 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
 
     // 4d. Reap: unlock → remove --force.
     execGit(['worktree', 'unlock', gitKnownPath], { cwd: repoRoot }); // ignore failure (already unlocked)
-    const removeResult = execGit(['worktree', 'remove', gitKnownPath, '--force'], { cwd: repoRoot });
+    const removeTimeoutMs = deps.removeTimeoutMs ?? DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS;
+    const removeResult = removeWorktree(execGit, [gitKnownPath, '--force'], repoRoot, removeTimeoutMs);
+    if (removeResult.timedOut) {
+      results.push({
+        path: worktreePath,
+        status: 'skipped',
+        reason: 'remove_timed_out',
+        detail: `git worktree remove did not finish within ${removeTimeoutMs} ms and was killed; the folder may be partly deleted`,
+      });
+      continue;
+    }
     if (!gitResultOk(removeResult)) {
       results.push({ path: worktreePath, status: 'skipped', reason: 'remove_failed' });
       continue;
@@ -4240,6 +4278,7 @@ export = {
   parseNameStatusZ,
   WAVE_CLEANUP_WARNING,
   DEFAULT_MERGE_TIMEOUT_MS,
+  DEFAULT_WORKTREE_REMOVE_TIMEOUT_MS,
   planWaveScopeConformance,
   isSummaryArtifactRelPath,
   cmdWorktreeCleanupWave,
