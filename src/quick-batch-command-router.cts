@@ -35,6 +35,10 @@ import commandRoutingHub = require('./command-routing-hub.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 import { safeJsonParse } from './security.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6089: command-arg-projection.cts is an export= CommonJS module
+import projection = require('./command-arg-projection.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6089: cli-surface.cts is an export= CommonJS module
+import cliSurface = require('./cli-surface.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import nodeFs = require('node:fs');
 // #5118: the writer set is owned by src/verification.cts.
@@ -45,6 +49,8 @@ const { output, ERROR_REASON } = io;
 const { VERIFIER_STATUSES } = verificationMod;
 const { makeInvalidArgs } = commandRoutingHub;
 const { routeHubCommandFamily } = cjsCommandRouterAdapter;
+const { parseNamedArgsOrExit } = projection;
+const { specFor } = cliSurface;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -89,11 +95,9 @@ function readProcessStdin(): string {
 
 // ─── Small arg-parsing helpers (local — no new shared convention needed) ────
 
-/** `--flag value` lookup; undefined when the flag is absent. */
-function argValue(args: string[], flag: string): string | undefined {
-  const idx = args.indexOf(flag);
-  if (idx === -1) return undefined;
-  return args[idx + 1];
+/** A value flag's value; undefined when the flag is absent or carries none. */
+function given(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
 }
 
 function parseJsonArg<T>(raw: string | undefined, label: string): { ok: true; value: T } | { ok: false; reason: string } {
@@ -112,6 +116,9 @@ function parseJsonArg<T>(raw: string | undefined, label: string): { ok: true; va
 function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatchDispatch, _readStdin, ctx }: RouteQuickBatchCommandOptions): void {
   const qb: QuickBatchModule = _quickBatch ?? (quickBatch as unknown as QuickBatchModule);
   const dispatch: QuickBatchDispatchModule = _quickBatchDispatch ?? (quickBatchDispatch as unknown as QuickBatchDispatchModule);
+
+  /** The flags of one verb, read through its declared spec (#6089); a rejected call goes to `error`. */
+  const read = (verb: string) => parseNamedArgsOrExit(args, specFor(`quick-batch.${verb}`), error);
 
   /** Forward a `Result<T>` from either module straight to output()/error(). */
   function emit(result: unknown): void {
@@ -147,7 +154,8 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
     handlers: {
       // `quick-batch create --file <path> [--base-revision <sha>] [--options <json>]`
       create: () => {
-        const filePath = argValue(args, '--file');
+        const flags = read('create');
+        const filePath = given(flags['file']);
         if (!filePath) {
           return makeInvalidArgs('--file', 'Usage: gsd-tools quick-batch create --file <path> [--base-revision <sha>] [--options <json>]', ERROR_REASON.USAGE);
         }
@@ -155,8 +163,8 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
         if (!parsed.ok) {
           return makeInvalidArgs('--file', parsed.reason ?? 'unable to parse task list', ERROR_REASON.USAGE);
         }
-        const baseRevision = argValue(args, '--base-revision');
-        const optionsRaw = argValue(args, '--options');
+        const baseRevision = given(flags['base-revision']);
+        const optionsRaw = given(flags['options']);
         let batchOptions: Record<string, unknown> | undefined;
         if (optionsRaw !== undefined) {
           const optResult = parseJsonArg<Record<string, unknown>>(optionsRaw, '--options');
@@ -178,16 +186,18 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
       // `--head-revision` records the HEAD the batch itself left behind (#6203);
       // `--updates` defaults to `[]` when only a head revision is recorded.
       update: () => {
-        const batchId = argValue(args, '--batch');
-        const headRaw = argValue(args, '--head-revision');
-        // A following flag (`--head-revision --updates ...`) is not a revision.
-        const headRevision = headRaw !== undefined && !headRaw.startsWith('--') ? headRaw : undefined;
-        if (!batchId || (args.includes('--head-revision') && !headRevision)) {
+        const flags = read('update');
+        const batchId = given(flags['batch']);
+        // '' is a --head-revision given without a revision (bare, or before a flag).
+        const headRaw = given(flags['head-revision']);
+        const headRevision = headRaw || undefined;
+        if (!batchId || (headRaw !== undefined && !headRevision)) {
           return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch update --batch <id> [--updates <json>] [--head-revision <sha>]', ERROR_REASON.USAGE);
         }
         let updates: unknown[] = [];
-        if (args.includes('--updates') || headRevision === undefined) {
-          const updatesResult = parseJsonArg<unknown[]>(argValue(args, '--updates'), '--updates');
+        const updatesRaw = given(flags['updates']);
+        if (updatesRaw !== undefined || headRevision === undefined) {
+          const updatesResult = parseJsonArg<unknown[]>(updatesRaw, '--updates');
           if (!updatesResult.ok) return makeInvalidArgs('--updates', updatesResult.reason, ERROR_REASON.USAGE);
           updates = updatesResult.value;
         }
@@ -197,20 +207,22 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
       },
       // `quick-batch resume --batch <id> [--current-base-revision <sha>]`
       resume: () => {
-        const batchId = argValue(args, '--batch');
+        const flags = read('resume');
+        const batchId = given(flags['batch']);
         if (!batchId) {
           return makeInvalidArgs('--batch', 'Usage: gsd-tools quick-batch resume --batch <id> [--current-base-revision <sha>]', ERROR_REASON.USAGE);
         }
-        const currentBaseRevision = argValue(args, '--current-base-revision');
+        const currentBaseRevision = given(flags['current-base-revision']);
         emit(qb.resumeBatch(ctx, batchId, currentBaseRevision !== undefined ? { currentBaseRevision } : {}));
       },
       // `quick-batch complete --batch <id> --quick-id <id> --description <t> --date <d> --commit <sha> [--directory <dir>]`
       complete: () => {
-        const batchId = argValue(args, '--batch');
-        const quickId = argValue(args, '--quick-id');
-        const description = argValue(args, '--description');
-        const date = argValue(args, '--date');
-        const commit = argValue(args, '--commit');
+        const flags = read('complete');
+        const batchId = given(flags['batch']);
+        const quickId = given(flags['quick-id']);
+        const description = given(flags['description']);
+        const date = given(flags['date']);
+        const commit = given(flags['commit']);
         if (!batchId || !quickId || !description || !date || !commit) {
           return makeInvalidArgs(
             '--batch/--quick-id/--description/--date/--commit',
@@ -218,15 +230,16 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
             ERROR_REASON.USAGE,
           );
         }
-        const directory = argValue(args, '--directory');
+        const directory = given(flags['directory']);
         emit(qb.completeQuickItem(ctx, batchId, quickId, { description, date, commit, directory }));
       },
       // `quick-batch effective-concurrency --jobs <auto|N> --task-count <N> --capacity <N> --isolation <str> [--mutating]`
       'effective-concurrency': () => {
-        const jobsRaw = argValue(args, '--jobs');
-        const taskCount = Number(argValue(args, '--task-count'));
-        const capacity = Number(argValue(args, '--capacity'));
-        const isolation = argValue(args, '--isolation') ?? '';
+        const flags = read('effective-concurrency');
+        const jobsRaw = given(flags['jobs']);
+        const taskCount = Number(given(flags['task-count']));
+        const capacity = Number(given(flags['capacity']));
+        const isolation = given(flags['isolation']) ?? '';
         if (jobsRaw === undefined || !Number.isFinite(taskCount) || !Number.isFinite(capacity)) {
           return makeInvalidArgs(
             '--jobs/--task-count/--capacity',
@@ -235,16 +248,17 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
           );
         }
         const jobs: 'auto' | number = jobsRaw === 'auto' ? 'auto' : Number(jobsRaw);
-        const mutating = args.includes('--mutating');
+        const mutating = flags['mutating'] === true;
         output({
           concurrency: dispatch.computeEffectiveConcurrency({ jobs, taskCount, capacity, isolation, mutating }),
         }, raw);
       },
       // `quick-batch merge-eligible --wave-order <json-array> --ready <json-array>`
       'merge-eligible': () => {
-        const waveOrderResult = parseJsonArg<string[]>(argValue(args, '--wave-order'), '--wave-order');
+        const flags = read('merge-eligible');
+        const waveOrderResult = parseJsonArg<string[]>(given(flags['wave-order']), '--wave-order');
         if (!waveOrderResult.ok) return makeInvalidArgs('--wave-order', waveOrderResult.reason, ERROR_REASON.USAGE);
-        const readyResult = parseJsonArg<string[]>(argValue(args, '--ready'), '--ready');
+        const readyResult = parseJsonArg<string[]>(given(flags['ready']), '--ready');
         if (!readyResult.ok) return makeInvalidArgs('--ready', readyResult.reason, ERROR_REASON.USAGE);
         output({
           mergeable: dispatch.computeMergeOrder(waveOrderResult.value, new Set(readyResult.value)),
@@ -252,10 +266,11 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
       },
       // `quick-batch spawn-plan --eligible <json-array> --capacity <N> --in-flight <N> [--refused <json-array>]`
       'spawn-plan': () => {
-        const eligibleResult = parseJsonArg<string[]>(argValue(args, '--eligible'), '--eligible');
+        const flags = read('spawn-plan');
+        const eligibleResult = parseJsonArg<string[]>(given(flags['eligible']), '--eligible');
         if (!eligibleResult.ok) return makeInvalidArgs('--eligible', eligibleResult.reason, ERROR_REASON.USAGE);
-        const capacity = Number(argValue(args, '--capacity'));
-        const currentInFlight = Number(argValue(args, '--in-flight'));
+        const capacity = Number(given(flags['capacity']));
+        const currentInFlight = Number(given(flags['in-flight']));
         if (!Number.isFinite(capacity) || !Number.isFinite(currentInFlight)) {
           return makeInvalidArgs(
             '--capacity/--in-flight',
@@ -264,7 +279,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
           );
         }
         let refused: string[] = [];
-        const refusedRaw = argValue(args, '--refused');
+        const refusedRaw = given(flags['refused']);
         if (refusedRaw !== undefined) {
           const refusedResult = parseJsonArg<string[]>(refusedRaw, '--refused');
           if (!refusedResult.ok) return makeInvalidArgs('--refused', refusedResult.reason, ERROR_REASON.USAGE);
@@ -279,15 +294,16 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
       // determines this via its own filesystem check; NEVER re-dispatch
       // these — merge-wave.md's own on-disk criterion picks them up).
       'filter-executed': () => {
-        const eligibleResult = parseJsonArg<string[]>(argValue(args, '--eligible'), '--eligible');
+        const flags = read('filter-executed');
+        const eligibleResult = parseJsonArg<string[]>(given(flags['eligible']), '--eligible');
         if (!eligibleResult.ok) return makeInvalidArgs('--eligible', eligibleResult.reason, ERROR_REASON.USAGE);
-        const executedResult = parseJsonArg<string[]>(argValue(args, '--executed'), '--executed');
+        const executedResult = parseJsonArg<string[]>(given(flags['executed']), '--executed');
         if (!executedResult.ok) return makeInvalidArgs('--executed', executedResult.reason, ERROR_REASON.USAGE);
         output(dispatch.filterAlreadyExecuted(eligibleResult.value, executedResult.value), raw);
       },
       // `quick-batch verification-routing --status <passed|gaps_found|human_needed>`
       'verification-routing': () => {
-        const status = argValue(args, '--status');
+        const status = given(read('verification-routing')['status']);
         if (typeof status !== 'string' || !(VERIFIER_STATUSES as ReadonlySet<string>).has(status)) {
           return makeInvalidArgs(
             '--status',
@@ -299,7 +315,8 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
       },
       // `quick-batch merge-routing --kind <merged|merge_failed|scope_violation> [--detail <text>]`
       'merge-routing': () => {
-        const kind = argValue(args, '--kind');
+        const flags = read('merge-routing');
+        const kind = given(flags['kind']);
         if (kind !== 'merged' && kind !== 'merge_failed' && kind !== 'scope_violation') {
           return makeInvalidArgs(
             '--kind',
@@ -307,16 +324,17 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
             ERROR_REASON.USAGE,
           );
         }
-        const detail = argValue(args, '--detail');
+        const detail = given(flags['detail']);
         output(dispatch.routeMergeOutcome(detail !== undefined ? { kind, detail } : { kind }), raw);
       },
       // `quick-batch cleanup-entry --agent-id <id|null> --worktree-path <p> --branch <b> --expected-base <b> [--allowed-bases <json-array>] --plan-content <text>`
       'cleanup-entry': () => {
-        const agentIdRaw = argValue(args, '--agent-id');
-        const worktreePath = argValue(args, '--worktree-path');
-        const branch = argValue(args, '--branch');
-        const expectedBase = argValue(args, '--expected-base');
-        const planContent = argValue(args, '--plan-content');
+        const flags = read('cleanup-entry');
+        const agentIdRaw = given(flags['agent-id']);
+        const worktreePath = given(flags['worktree-path']);
+        const branch = given(flags['branch']);
+        const expectedBase = given(flags['expected-base']);
+        const planContent = given(flags['plan-content']);
         if (!worktreePath || !branch || !expectedBase || planContent === undefined) {
           return makeInvalidArgs(
             '--worktree-path/--branch/--expected-base/--plan-content',
@@ -325,7 +343,7 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
           );
         }
         let allowedBases: string[] | undefined;
-        const allowedBasesRaw = argValue(args, '--allowed-bases');
+        const allowedBasesRaw = given(flags['allowed-bases']);
         if (allowedBasesRaw !== undefined) {
           const allowedResult = parseJsonArg<string[]>(allowedBasesRaw, '--allowed-bases');
           if (!allowedResult.ok) return makeInvalidArgs('--allowed-bases', allowedResult.reason, ERROR_REASON.USAGE);
@@ -355,7 +373,8 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
       // form — still supported for a caller that already has a real argv
       // array with no shell splitting involved, e.g. a test harness).
       'parse-args': () => {
-        if (args.includes('--stdin')) {
+        const flags = read('parse-args');
+        if (flags['stdin'] === true) {
           let stdinText: string;
           try {
             stdinText = (_readStdin ?? readProcessStdin)();
@@ -370,15 +389,13 @@ function routeQuickBatchCommand({ args, cwd, raw, error, _quickBatch, _quickBatc
           emit(dispatch.parseQuickBatchArgs(stdinTokens));
           return;
         }
-        const textArg = argValue(args, '--text');
+        const textArg = given(flags['text']);
         if (textArg !== undefined) {
           const rawArgs = textArg.trim().length === 0 ? [] : textArg.trim().split(/\s+/);
           emit(dispatch.parseQuickBatchArgs(rawArgs));
           return;
         }
-        const sepIdx = args.indexOf('--');
-        const rawArgs = sepIdx === -1 ? [] : args.slice(sepIdx + 1);
-        emit(dispatch.parseQuickBatchArgs(rawArgs));
+        emit(dispatch.parseQuickBatchArgs(flags['--'] as string[]));
       },
     },
     unknownMessage: (subcommand: string, available: string[]) =>

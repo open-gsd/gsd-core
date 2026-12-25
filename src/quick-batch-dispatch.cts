@@ -28,6 +28,7 @@
 
 import type { Result } from './write-set.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
+import { isBaseCheckIsolationMode } from './dispatch-isolation.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import type verificationTypes = require('./verification.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -107,12 +108,12 @@ interface EffectiveConcurrencyInput {
   taskCount: number;
   /** Resolved capacity ceiling (from `dispatch-capacity`). */
   capacity: number;
-  /** Resolved isolation mode (from `dispatch-isolation`). Only `'none'` is special-cased here. */
+  /** Resolved isolation mode (from `dispatch-isolation`): `dispatch-isolation.cts` names the modes. */
   isolation: string;
   /**
    * Whether the wave being scheduled performs a mutation (worktree
-   * create/executor/merge). `isolation === 'none'` forces concurrency to 1
-   * ONLY for a mutating wave (row 6) — a non-mutating (research-only) stage
+   * create/executor/merge). Without a mode that isolates, concurrency is forced
+   * to 1 ONLY for a mutating wave (row 6) — a non-mutating (research-only) stage
    * is NOT subject to that cap (row 12).
    */
   mutating: boolean;
@@ -120,15 +121,17 @@ interface EffectiveConcurrencyInput {
 
 /**
  * `--jobs auto` (or omitted) → capacity alone (rows 3,10). `--jobs N` →
- * `min(taskCount, N, capacity)` (row 4). When `isolation === 'none'` and the
- * wave is `mutating`, concurrency is forced to 1 regardless of `--jobs`/
- * capacity (row 6) — a non-mutating wave is unaffected (row 12).
+ * `min(taskCount, N, capacity)` (row 4). When the isolation is not one of the
+ * modes that isolate and the wave is `mutating`, concurrency is forced to 1
+ * regardless of `--jobs`/capacity (row 6) — a non-mutating wave is unaffected
+ * (row 12).
  */
 function computeEffectiveConcurrency(input: EffectiveConcurrencyInput): number {
   let concurrency = input.jobs === 'auto'
     ? input.capacity
     : Math.min(input.taskCount, input.jobs, input.capacity);
-  if (input.isolation === 'none' && input.mutating) {
+  // #6089: only a mode that isolates lifts the cap: an unset shell variable or an unknown value must not.
+  if (!isBaseCheckIsolationMode(input.isolation) && input.mutating) {
     concurrency = Math.min(concurrency, 1);
   }
   return Math.max(concurrency, 0);
