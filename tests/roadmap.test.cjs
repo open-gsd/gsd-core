@@ -9182,6 +9182,33 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         });
       }
 
+      // The file read as written, going on past a fence line that is never closed, must choose the same header.
+      const loneFence = ['```', ''];
+      const tildeBlock = ['  ~~~text', ...planned.slice(0, 3), '~~~', ''];
+      const nest = ['````markdown', '```markdown', ...planned.slice(0, 3), '```', '````', ''];
+      const completeStatus = table('| Phase | Status |', '| 3. P3 | Complete |');
+      for (const [shape, ticked, blocks] of [
+        ['a fence line that is never closed above a tilde block with a table', false, [exampleNine, loneFence, tildeBlock]],
+        ['a block that holds a comment opener above the only table and a fence line that is never closed', true, [exampleNine, openerBlock, planned, loneFence, note]],
+        ['that table below a complete one', false, [exampleNine, completeStatus, openerBlock, planned, loneFence, note]],
+        ['a fence line that is never closed above a nest and a block with a table', false, [exampleNine, loneFence, nest, inText]],
+      ]) {
+        test(`${name} writes no table and roadmap_record is unknown for ${shape}`, () => {
+          const out = outcome(phaseDoc(true, ticked, ...blocks), command);
+          assert.equal(out.record, null);
+          assert.equal(out.recordAfter, null);
+          assert.ok(out.after.includes(blocks.flat().join('\n')), out.after);
+        });
+      }
+
+      test(`${name} reads and writes the table below a commented one and a fence line that is never closed`, () => {
+        const old = commented(plansStatus('| 3. P3 | 0/1 | Old |'));
+        const out = outcome(phaseDoc(true, false, exampleNine, loneFence, old, planned), command);
+        assert.deepEqual(out.record, { 3: false });
+        assert.match(out.after, /^\| (4\. New \||3\. P3 \| 1\/1 )/m);
+        assert.ok(out.after.includes([...exampleNine, ...loneFence, ...old].join('\n')), out.after);
+      });
+
       for (const [shape, ticked, blocks, untouched] of [
         ['above a block that holds a comment opener', true, [versionExample, planned, openerBlock, note], [versionExample, openerBlock, note]],
         ['below a comment that holds a fence line and a table', false, [versionExample, hiddenTable, planned], [versionExample, hiddenTable]],
@@ -9250,9 +9277,9 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       const fc = require('./helpers/fast-check-setup.cjs');
       const { editProgressTableSlice } = require('../gsd-core/bin/lib/roadmap.cjs');
       const note = ['<!-- note -->', ''];
-      const tableOf = ({ plans, done, kind }) => {
+      const tableOf = ({ plans, done, kind, fence }) => {
         // A fence line that nothing closes on purpose: it hides nothing.
-        if (kind === 'stray') return ['```', ''];
+        if (kind === 'stray') return [fence, ''];
         const status = done ? 'Complete' : 'Planned';
         const rows = table(plans ? '| Phase | Plans Complete | Status |' : '| Phase | Status |', plans ? `| 3. P3 | 0/1 | ${status} |` : `| 3. P3 | ${status} |`, kind !== 'broken');
         if (kind === 'fenced') return ['  ```text', ...rows.slice(0, -1), '```', ''];
@@ -9272,10 +9299,19 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       };
       const block = (kind) => fc.record({ plans: fc.boolean(), done: fc.boolean(), kind });
 
-      fc.assert(fc.property(fc.array(block(fc.constantFrom('complete', 'broken', 'fenced', 'commented', 'opener', 'stray')), { maxLength: 4 }), (blocks) => {
+      const tables = fc.constantFrom('complete', 'broken', 'fenced', 'commented', 'opener');
+      const claim = (blocks) => {
         const { real, roadmap, record, written, realWritten } = observe(blocks);
         if (record !== null) assert.deepEqual(record, real ? { 3: real.done } : {}, roadmap);
         assert.ok(written === roadmap || written === realWritten, roadmap);
+      };
+      // Every fence closed.
+      fc.assert(fc.property(fc.array(block(tables), { maxLength: 4 }), claim), { numRuns: 100 });
+      // Exactly one fence line that is never closed, anywhere. Two of them around a table are a code block.
+      const lone = fc.record({ kind: fc.constant('stray'), fence: fc.constantFrom('```', '~~~') });
+      fc.assert(fc.property(fc.array(block(tables), { maxLength: 3 }), lone, fc.nat(), (blocks, stray, at) => {
+        const i = at % (blocks.length + 1);
+        claim([...blocks.slice(0, i), stray, ...blocks.slice(i)]);
       }), { numRuns: 100 });
 
       // Answering unknown everywhere would satisfy the claim above: plain tables are read and written.
