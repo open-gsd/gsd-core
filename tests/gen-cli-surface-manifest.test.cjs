@@ -12,7 +12,7 @@ const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { runNode, OUTCOME } = require('./helpers/process-seam.cjs');
 const { GENERATOR_SCRIPT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
-const { CLI_SURFACE, UNDECLARED_VERBS, specFor } = require('../gsd-core/bin/lib/cli-surface.cjs');
+const { CLI_SURFACE, specFor } = require('../gsd-core/bin/lib/cli-surface.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'gen-cli-surface-manifest.cjs');
@@ -79,9 +79,14 @@ describe('gen-cli-surface-manifest.cjs --check / --write', () => {
     }
   });
 
-  test('T-M6: undeclared equals the sorted UNDECLARED_VERBS', () => {
+  test('T-M6: the flags a handler checks itself, and open fields, have keys of their own', () => {
     const manifest = JSON.parse(fs.readFileSync(COMMITTED, 'utf8'));
-    assert.deepEqual(manifest.undeclared, [...UNDECLARED_VERBS].sort());
+    for (const entry of manifest.verbs) {
+      const spec = specFor(entry.verb);
+      assert.deepEqual(entry.requiredByHandler ?? [], [...(spec.handlerRequiredFlags ?? [])].sort(), entry.verb);
+      assert.equal(entry.openFields ?? false, spec.openFields ?? false, entry.verb);
+    }
+    assert.equal(Object.hasOwn(manifest, 'undeclared'), false);
   });
 
   test('T-M7: an unknown argument exits 2', () => {

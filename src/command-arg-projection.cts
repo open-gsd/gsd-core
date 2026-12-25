@@ -15,7 +15,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { ERROR_REASON, formatDiagnosticToken } = io;
+const { ERROR_REASON, formatDiagnosticToken, printableArg } = io;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6088: phase-id.cjs is an export= CommonJS module
 import phaseId = require('./phase-id.cjs');
 const { isCustomPhaseId, normalizePhaseName } = phaseId;
@@ -700,7 +700,7 @@ function unknownFlag(tok: string, sets: FlagSets, spec: NamedArgSpec): NamedArgs
   const template = spec.unknownFlagMessage;
   const reason =
     template !== undefined
-      ? template.split('{flag}').join(formatDiagnosticToken(tok).slice(1, -1))
+      ? template.split('{flag}').join(printableArg(tok))
       : sets.accepted.length > 0
       ? `unknown flag ${formatDiagnosticToken(tok)}; accepted: ${sets.accepted.join(', ')}`
       : `unknown flag ${formatDiagnosticToken(tok)}; this command accepts no flags`;
@@ -764,6 +764,21 @@ function splitPassthrough(args: string[], spec: NamedArgSpec): { head: string[];
 // asks whether an argv slot holds a word or a flag answers as the seam does.
 export function isFlagToken(tok: string): boolean {
   return tok.startsWith('--');
+}
+
+/**
+ * The `--name value` or `name value` pairs from `args[from..]`, for a verb whose field names are the
+ * caller's own (`state patch`). The token after a name is its value whatever it starts with; a name
+ * without a value, or an empty one, is dropped.
+ */
+export function fieldPairs(args: string[], from: number): Record<string, string> {
+  const pairs: Record<string, string> = {};
+  for (let i = from; i < args.length; i += 2) {
+    const key = args[i].replace(/^--/, '');
+    const value = args[i + 1];
+    if (key && value !== undefined) pairs[key] = value;
+  }
+  return pairs;
 }
 
 // ─── Words ────────────────────────────────────────────────────────────────────
@@ -947,6 +962,7 @@ export function parseNamedArgsOrExit(
   spec: NamedArgSpec,
   fail: (message: string, exitReason?: ErrorReasonValue) => void,
 ): ParsedNamedArgs {
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the seam itself: the spec is its caller's
   const result = parseNamedArgs(args, spec);
   if (!result.ok) {
     fail(result.reason, result.exitReason);

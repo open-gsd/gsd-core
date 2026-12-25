@@ -13,11 +13,13 @@
     "cli-surface": {
       "files": [
         "cli-surface-host-router-locks.test.cjs",
+        "cli-surface-last-verbs.test.cjs",
         "cli-surface-orchestration-gate-locks.test.cjs",
-        "cli-surface-parity.test.cjs"
+        "cli-surface-parity.test.cjs",
+        "cli-surface-remaining-router-locks.test.cjs"
       ],
-      "issue": "6089",
-      "justification": "The behavior locks of the #6089 families are their own file because the runner packs whole files into chunks with a wall-clock limit: one file holding them beside the other router locks was killed at 600 s on the Windows shard of the merge queue."
+      "issue": "6090",
+      "justification": "The locks of the #6090 verbs are a file of their own for the same reason. The behavior locks of the #6089 families are their own file because the runner packs whole files into chunks with a wall-clock limit: one file holding them beside the other router locks was killed at 600 s on the Windows shard of the merge queue."
     },
     "config": {
       "files": [
