@@ -69,9 +69,9 @@ So a CLI surface manifest cannot be generated from what exists. The declarations
 - runtime;
 - profile (`core`, `standard`, `full`);
 - scope (`global`, `local`);
-- prefix mode: the form `computePathPrefix` (`src/runtime-artifact-conversion.cts:3454`) gives `@`-refs, which is home-relative for global and absolute or project-relative (`--relative-includes`) for local. Where a converter writes another form (Claude and Kimi Code global keep `~/`; Copilot and Antigravity local are relative in both modes), the manifest holds the written one.
+- prefix mode: the form `computePathPrefix` (`src/runtime-artifact-conversion.cts:3454`) gives `@`-refs, which is home-relative for global and absolute or project-relative (`--relative-includes`) for local. Converters spell the config dir differently within one install: `~/`, `$HOME/` or the absolute home, and, for Copilot and Antigravity local, relative to the project in both modes. These are spellings of one root. A reader of the manifest (R5, #6053) therefore runs the installer's own rewrite on a reference, reads `~/`, `$HOME/` and `<HOME>/` as one root and a relative path from `<PROJECT_ROOT>`, and only then looks the path up.
 
-Each cell is the set of every path an installed artifact can address, including the `@`-ref target form that cell's rewrite produces. The prefix mode changes only that form, not the path set.
+Each cell is the set of every path an installed artifact can address, and names the prefix `computePathPrefix` gives `@`-refs in each mode, not every spelling a converter writes. The prefix mode changes only that prefix, not the path set.
 
 The committed file, `docs/INSTALL-MANIFEST.json`, lists paths in groups: each group names the runtime/scope/profile cells that write its paths and the condition under which they do (`null` when always). Read a cell through `expandCell(manifest, { runtime, scope, profile, prefixMode })`, not through the layout of the file.
 

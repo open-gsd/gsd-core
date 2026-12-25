@@ -17,7 +17,7 @@
       "configDir": "<PROJECT_ROOT>/<CONFIG_DIR>",
       "installs": true,
       "includePrefix": {
-        "absolute": "<CONFIG_DIR>/",
+        "absolute": "<PROJECT_ROOT>/<CONFIG_DIR>/",
         "project-relative": "<CONFIG_DIR>/"
       }
     },
@@ -40,7 +40,7 @@
       "configDir": "<HOME>/<CONFIG_DIR>",
       "installs": true,
       "includePrefix": {
-        "home-relative": "~/<CONFIG_DIR>/"
+        "home-relative": "$HOME/<CONFIG_DIR>/"
       }
     },
     "claude/local": {
@@ -107,7 +107,7 @@
       "configDir": "<PROJECT_ROOT>/<CONFIG_DIR>",
       "installs": true,
       "includePrefix": {
-        "absolute": "<CONFIG_DIR>/",
+        "absolute": "<PROJECT_ROOT>/<CONFIG_DIR>/",
         "project-relative": "<CONFIG_DIR>/"
       }
     },
@@ -160,7 +160,7 @@
       "configDir": "<HOME>/<CONFIG_DIR>",
       "installs": true,
       "includePrefix": {
-        "home-relative": "~/<CONFIG_DIR>/"
+        "home-relative": "$HOME/<CONFIG_DIR>/"
       }
     },
     "kimi-code/local": {

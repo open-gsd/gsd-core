@@ -166,16 +166,6 @@ function runtimeDescriptors() {
     .sort();
 }
 
-// Where the converters write another prefix than computePathPrefix gives: Claude's and Kimi
-// Code's global sources keep `~/`, and Copilot's and Antigravity's local output is relative in
-// both modes. Read off the @-references of real installs (#6052).
-const WRITTEN_PREFIX = Object.freeze({
-  'claude/global': { 'home-relative': `~/${CONFIG_DIR}/` },
-  'kimi-code/global': { 'home-relative': `~/${CONFIG_DIR}/` },
-  'copilot/local': { absolute: `${CONFIG_DIR}/` },
-  'antigravity/local': { absolute: `${CONFIG_DIR}/` },
-});
-
 function cellContext(runtime, scope) {
   const lib = (name) => require(path.join(ROOT, 'gsd-core', 'bin', 'lib', name));
   const { hostBehaviorsFor } = lib('runtime-name-policy.cjs');
@@ -198,10 +188,9 @@ function cellContext(runtime, scope) {
     projectRoot: PROJECT_ROOT,
     projectRelative,
   });
-  const includePrefix = {
-    ...(global ? { 'home-relative': prefix(false) } : { absolute: prefix(false), 'project-relative': prefix(true) }),
-    ...WRITTEN_PREFIX[`${runtime}/${scope}`],
-  };
+  const includePrefix = global
+    ? { 'home-relative': prefix(false) }
+    : { absolute: prefix(false), 'project-relative': prefix(true) };
 
   let hooksHomeDir;
   if (global && resolveInstallPlan(runtime).hooksSurface === 'kimi-hooks-toml') {

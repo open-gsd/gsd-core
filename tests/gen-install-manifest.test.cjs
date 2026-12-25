@@ -101,12 +101,7 @@ describe('the committed manifest', () => {
     const { expandCell } = generator();
     const manifest = committed();
     const at = (runtime, scope, prefixMode) => expandCell(manifest, { runtime, scope, profile: 'full', prefixMode });
-    assert.equal(at('claude', 'global', 'home-relative').includePrefix, '~/<CONFIG_DIR>/');
-    assert.equal(at('qwen', 'global', 'home-relative').includePrefix, '$HOME/<CONFIG_DIR>/');
-    assert.equal(at('kimi-code', 'global', 'home-relative').includePrefix, '~/<CONFIG_DIR>/');
-    for (const runtime of ['copilot', 'antigravity']) {
-      assert.equal(at(runtime, 'local', 'absolute').includePrefix, '<CONFIG_DIR>/', runtime);
-    }
+    assert.equal(at('claude', 'global', 'home-relative').includePrefix, '$HOME/<CONFIG_DIR>/');
     assert.equal(at('opencode', 'global', 'home-relative').includePrefix, '<HOME>/<CONFIG_DIR>/');
     assert.equal(at('claude', 'local', 'absolute').includePrefix, '<PROJECT_ROOT>/<CONFIG_DIR>/');
     assert.equal(at('claude', 'local', 'project-relative').includePrefix, '<CONFIG_DIR>/');
