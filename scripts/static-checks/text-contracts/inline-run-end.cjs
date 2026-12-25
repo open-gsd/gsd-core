@@ -87,6 +87,8 @@ module.exports = {
       .has('the `## Wave {WAVE_FILTER} Complete` report of `handle_partial_wave_execution`', 'a finished wave with other plans open must stop with the wave report')
       .has("do not run that file's index read", 'a wave run must be decided from the workstream-scoped list above')
       .has('leave the phase open', 'the wave stop must not verify or complete the phase')
+      .has('Both commands of that report get the flags this run had (`--interactive`, `--gaps-only`, `--cross-ai`/`--no-cross-ai`)', 'the next run must stay inline, gap-only and cross-AI as this one was')
+      .has('also when `execute-phase.md` says to read it after `aggregate_results`', 'a run that goes on must not read partial-wave.md')
       .has('A block that fails ends the run', 'a failed read must end the run')
       .has('with the error as the reason', 'a failed read must be reported under the Execution Stopped heading')
       .has('go on to `aggregate_results`', 'a run with nothing left must go on to aggregate_results and verification');

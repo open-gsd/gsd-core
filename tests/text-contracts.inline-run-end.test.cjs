@@ -88,6 +88,8 @@ describe('inline-run-end contract (#7387)', () => {
     [STEP, 'the `## Wave {WAVE_FILTER} Complete` report of `handle_partial_wave_execution`'],
     [STEP, "do not run that file's index read"],
     [STEP, 'leave the phase open'],
+    [STEP, 'Both commands of that report get the flags this run had (`--interactive`, `--gaps-only`, `--cross-ai`/`--no-cross-ai`)'],
+    [STEP, 'also when `execute-phase.md` says to read it after `aggregate_results`'],
     [STEP, 'A block that fails ends the run'],
     [STEP, 'with the error as the reason'],
     [HOST, '**abort** (inline run: then read `execute-phase/steps/inline-run-end.md`)'],
