@@ -580,8 +580,41 @@ describe('#6532: a batch with stored modes belongs to the scope it was created i
     const payload = errorPayload(inScope(dir, 'support', ['query', 'init.quick-batch', '--validate']));
     assert.equal(payload.reason, 'usage');
     assert.deepEqual(payload.available_workstreams, ['bar', 'foo']);
+    assert.deepEqual(payload.searched_directories, ['.planning/workstreams']);
     assert.deepEqual(planningSnapshot(dir), before);
     okIn(dir, 'foo', ['query', 'init.quick-batch', '--validate']);
+  });
+
+  test('with GSD_PROJECT init accepts a workstream that `workstream create` made, and the run stays in one place', (t) => {
+    const dir = workstreamProject(t);
+    const env = { GSD_PROJECT: 'app' };
+    okIn(dir, null, ['workstream', 'create', 'beta', '--no-migrate'], env);
+    const listed = okIn(dir, null, ['workstream', 'list'], env).workstreams.map((ws) => ws.name);
+    assert.deepEqual(listed, ['beta'], 'the product reports it as existing');
+
+    const init = okIn(dir, 'beta', ['query', 'init.quick-batch', '--validate'], env);
+    const { batchId } = okIn(dir, 'beta', [
+      'quick-batch', 'create', '--file', writeTasks(dir), '--base-revision', HEAD_A, '--options', '{"modes":["validate"]}',
+    ], env);
+    assert.ok(fs.existsSync(path.join(init.quick_batches_dir, batchId, 'BATCH.json')), 'create writes where init said');
+    assert.deepEqual(okIn(dir, 'beta', ['query', 'init.quick-batch', '--resume', batchId], env).modes, ['validate']);
+    assert.equal(okIn(dir, 'beta', ['quick-batch', 'resume', '--batch', batchId], env).manifest.batch_id, batchId);
+  });
+
+  test('with GSD_PROJECT init refuses a name that is in neither place, and names both places and what they hold', (t) => {
+    const dir = workstreamProject(t);
+    const env = { GSD_PROJECT: 'app' };
+    okIn(dir, null, ['workstream', 'create', 'beta', '--no-migrate'], env);
+    for (const name of ['beta', 'foo']) {
+      fs.mkdirSync(path.join(dir, '.planning', 'app', 'workstreams', name), { recursive: true });
+    }
+    const before = planningSnapshot(dir);
+    const payload = errorPayload(inScope(dir, 'support', ['query', 'init.quick-batch', '--validate'], env));
+    assert.equal(payload.reason, 'usage');
+    assert.deepEqual(payload.available_workstreams, ['beta', 'foo'], 'each name once');
+    assert.deepEqual(payload.searched_directories, ['.planning/workstreams', '.planning/app/workstreams']);
+    assert.deepEqual(planningSnapshot(dir), before);
+    okIn(dir, 'foo', ['query', 'init.quick-batch', '--validate'], env);
   });
 
   /** Does what a refusal's `root_access` says; returns the environment to run in. */
