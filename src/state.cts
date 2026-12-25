@@ -6044,7 +6044,10 @@ function statePhaseId(spelling: StatePhaseSpelling): string {
 
 const STATE_POINTER_FRONTMATTER_KEYS = Object.freeze(['current_phase', 'current_phase_name', 'current_plan']);
 
-/** Every value that says where the pointer is. `Status` and `Last activity` are not among them. */
+/**
+ * Every value that says where the pointer is. `Status` and `Last activity` are not
+ * among them. An empty value names nothing, as an absent one does.
+ */
 function statePointerValues(fm: Record<string, unknown>, body: string): Array<string | null> {
   const position = sliceCurrentPositionSection(body) ?? '';
   return [
@@ -6054,7 +6057,7 @@ function statePointerValues(fm: Record<string, unknown>, body: string): Array<st
       const value = resolveFrontmatterPath(fm, key);
       return value === STATE_FIELD_ABSENT ? null : stateScalarString(value);
     }),
-  ].map((value) => (value === null ? null : String(value).trim()));
+  ].map((value) => (value === null ? null : String(value).trim() || null));
 }
 
 function declaresStatePointer(names: ReadonlyArray<string>): boolean {

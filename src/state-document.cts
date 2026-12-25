@@ -1116,7 +1116,7 @@ const SHIPPED_ENTRY_SECTION_TEXTS: ReadonlySet<string> = new Set([
 
 /** The one list of "nothing here" wordings, for readers and writers. */
 export const NOTHING_WORDINGS: ReadonlySet<string> = new Set([
-  'none','none yet', 'none active', 'n/a', 'nothing', 'no blockers', 'no blockers yet', 'no decisions', 'no decisions yet',
+  'none', 'none yet','none active', 'n/a', 'nothing', 'no blockers', 'no blockers yet', 'no decisions', 'no decisions yet',
 ]);
 
 /** A "nothing here" wording, with an optional period and `()`, `_` or `*` around it. By index: linear. */

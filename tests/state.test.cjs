@@ -24329,6 +24329,15 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
       const result = apply(intentFor({ assertions: activity }), [{ op: 'set-field', field: 'Status', value: 'Verifying' }]);
       assert.strictEqual(result.ok, true, JSON.stringify(result));
     });
+    for (const subject of [PHASE_3, { kind: 'milestone', ref: 'v1.0' }]) {
+      test(`emptying a filled Current Plan is a pointer move: refused for a ${subject.kind} subject`, () => {
+        const before = read();
+        const result = apply(intentFor({ subject }), (c) => c.replace('Current Plan: 1', 'Current Plan:'));
+        assert.ok(result.reasons.includes(STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH), JSON.stringify(result));
+        assert.strictEqual(result.written, false);
+        assert.strictEqual(read(), before);
+      });
+    }
   });
 
   describe('every entry line of a labelled append carries the label', () => {
@@ -27845,6 +27854,23 @@ describe('#7458 C: nothing that works today is refused', () => {
       assert.strictEqual(refused.after, before);
     }
   });
+
+  // An empty value names no pointer, so a write that trims its trailing space moves nothing.
+  // With no session section, `record-session` writes its new one after the line.
+  const emptyPlan = [
+    ['add-blocker', ['## Blockers', '', '- old'], addArgs7458.blocker(), '- X'],
+    ['record-session', ['## Session', '', 'Stopped at: before'], ['record-session', '--stopped-at', 'mine'], 'mine'],
+    ['record-session with no session section', ['## Notes', ''], ['record-session', '--stopped-at', 'mine'], 'mine'],
+  ];
+  for (const [name, section, args, added] of emptyPlan) {
+    for (const [eolName, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+      test(`C: ${name} beside an empty \`**Current Plan:** \`, ${eolName} -> exit 0, entry added`, (t) => {
+        const before = settled7458(...section, '**Current Plan:** ').replace(/\n/g, eol);
+        const { after } = ok7458(t, before, args);
+        assert.ok(after.includes(added), after);
+      });
+    }
+  }
 
   const multi = 'first line\nPhase 9 depends on it\n- a sub point';
   const stored = ['first line', '', 'Phase 9 depends on it', '- a sub point'];
