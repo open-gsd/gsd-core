@@ -9,7 +9,8 @@
  *   no progress: no finished count lower than every one before it, decided when a walk finishes.
  * The looker remembers what it read, so a folder it cannot read for a while does not change its count
  * (`createEntryCounter`). A looker that is started again remembers nothing: its first count replaces the one to
- * get below, and restarts the window only when it is lower.
+ * get below and never restarts the window. With the window passed it does not end git, and the next count decides;
+ * only one such first count is waited out until a looker reports a lower count than it did before.
  * A monitor that started and is lost leaves git with nobody to end it: the result says it may still run.
  */
 
@@ -123,6 +124,8 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
     let newLooker = true;
     /** `stallMs` have passed since the last finished count that was a new lowest (or the first one). */
     let windowPassed = false;
+    /** A new looker's first total has already been waited out since the last progress. */
+    let excused = false;
     let furthest = 0;
 
     const git = deps.spawnGit();
@@ -175,12 +178,22 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
       if (typeof message?.total === 'number' && Number.isFinite(message.total)) {
         heard();
         furthest = 0;
-        const lower = lowest === null || message.total < lowest;
-        // A new looker's numbers cannot be compared with the old ones, so its first total replaces them.
-        if (lower || newLooker) lowest = message.total;
+        // A looker started again cannot be compared with the one before it: its first total replaces the one to
+        // get below and proves nothing. With the window passed, one such total is waited out until progress.
+        const startedAgain = newLooker && lowest !== null;
         newLooker = false;
-        if (lower) startWindow();
-        else if (windowPassed) onStall();
+        if (startedAgain) {
+          lowest = message.total;
+          if (!windowPassed) return;
+          if (excused) onStall();
+          excused = true;
+        } else if (lowest === null || message.total < lowest) {
+          lowest = message.total;
+          excused = false;
+          startWindow();
+        } else if (windowPassed) {
+          onStall();
+        }
       } else if (typeof message?.walking === 'number' && message.walking > furthest) {
         furthest = message.walking;
         heard();
@@ -254,13 +267,13 @@ interface Listing {
  * the first walk could not read, or one below it, is no new file when it is read at last: what is found in it then
  * is taken off the number from there on, which can put the number below zero. A folder that appears later counts
  * like any new file. The result is null while `dir` itself has never been read.
- *
- * A folder is read only when lstat says, right before, that it is a real directory, so a symlink or junction
- * listed as one, `dir` itself included, is not followed. lstat checks only the last part of a path: a parent
- * swapped for a link after its children were listed is still followed (only a count leaves the looker). `onStep`
- * gets a number that rises by one for every entry and for every folder of a walk, so a walk over empty or
- * vanishing folders is heard too. One folder is read in one call and is silent for that long: reading it in parts
- * would hold a handle open, which on Windows can make git's rmdir of a parent fail.
+ * Deletions in a folder that stays unreadable do not show, which is accepted: git has to list a folder to delete
+ * in it, as the same user, so a folder git works in for a whole stall window is readable here too.
+ * A folder is read only when lstat says, right before, that it is a real directory, so no symlink or junction,
+ * `dir` itself included, is followed; lstat checks only the last part of a path, so a parent swapped for a link
+ * after its children were listed is (only a count leaves the looker). `onStep` gets a number that rises by one for
+ * every entry and folder of a walk, so a walk over empty or vanishing folders is heard too. One folder is read in
+ * one call: reading it in parts would hold a handle open, which on Windows can make git's rmdir of a parent fail.
  */
 export function createEntryCounter(dir: string): (onStep?: (steps: number) => void) => number | null {
   let listings = new Map<string, Listing>();

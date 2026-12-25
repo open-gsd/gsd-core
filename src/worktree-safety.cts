@@ -1632,26 +1632,38 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
 
   // #7318: git may still be working on an abandoned removal. When that folder has already lost `.git`, the
   // repository-wide `prune` of a later entry would forget its registration, so every prune of this wave locks
-  // the abandoned paths first. Only a lock this call took, or may have taken, is taken off again: a lock call that
-  // timed out or was killed may have written the lock, one that git refused with an exit code left somebody else's
-  // lock or no registration. A lock that stays is said in the abandoned entry's message.
+  // the abandoned paths first. Only GSD's own lock is taken off again. A lock git refused with an exit code is
+  // somebody else's, or there is no registration. A lock call that timed out or was killed may or may not have
+  // written the lock, so the worktree list says whose lock is there. A lock that may stay is said in the abandoned
+  // entry's message.
+  const abandonLockReason = 'GSD abandoned the removal of this worktree (#7318)';
   const abandoned: { folder: string; result: WaveCleanupEntryResult; noted?: boolean }[] = [];
+  // Whether the worktree of `branch` carries GSD's lock; null when the list does not tell. Matched by branch, so
+  // that the folder, which may sit on a disk that stopped answering, is not touched.
+  const carriesAbandonLock = (branch: string): boolean | null => {
+    const listed = readWorktreeList(plan.repoRoot, { execGit });
+    if (!listed.ok) return null;
+    const block = listed.porcelain.split('\n\n').map((b) => b.split('\n'))
+      .find((lines) => lines.includes(`branch refs/heads/${branch}`));
+    return block ? block.includes(`locked ${abandonLockReason}`) : null;
+  };
   const pruneWave = (): GitResult => {
     const locks = abandoned.map((left) => {
-      const lock = execGit(
-        ['worktree', 'lock', '--reason', 'GSD abandoned the removal of this worktree (#7318)', left.folder],
-        { cwd: plan.repoRoot },
-      );
-      return { left, taken: gitResultOk(lock), unsure: !!(lock.timedOut || lock.signal) };
+      const lock = execGit(['worktree', 'lock', '--reason', abandonLockReason, left.folder], { cwd: plan.repoRoot });
+      const unclean = !!(lock.timedOut || lock.signal);
+      return { left, ours: unclean ? carriesAbandonLock(left.result.branch) : gitResultOk(lock) };
     });
     try {
       return execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
     } finally {
-      for (const { left, taken, unsure } of locks) {
-        if (!taken && !unsure) continue;
-        if (gitResultOk(execGit(['worktree', 'unlock', left.folder], { cwd: plan.repoRoot })) || left.noted) continue;
+      for (const { left, ours } of locks) {
+        if (ours === false) continue;
+        if (ours && gitResultOk(execGit(['worktree', 'unlock', left.folder], { cwd: plan.repoRoot }))) continue;
+        if (left.noted) continue;
         left.noted = true;
-        left.result.stderr += `\nGSD could not take its lock off after a later prune. This worktree ${taken ? 'is still' : 'may still be'} locked.`;
+        left.result.stderr += ours
+          ? '\nGSD could not take its lock off after a later prune. This worktree is still locked.'
+          : '\nGSD could not tell whether its lock from a later prune is in place. This worktree may be locked.';
       }
     }
   };
