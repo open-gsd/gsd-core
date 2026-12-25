@@ -56,8 +56,10 @@ tests/claude-orchestration-4747.test.cjs	baseline (#6551)
 tests/cleanup-wave-primary-precheck-6917.test.cjs	#6917: joins the tier: compares real git status paths with the primary checkout's files, so path case and separators are real OS signal
 tests/cli-parity.process.test.cjs	baseline (#6551)
 tests/cli-surface-host-router-locks.test.cjs	#6088: joins the tier: its cases run the CLI against projects under the resolved temp directory, which on macOS is a /var to /private/var link
+tests/cli-surface-last-verbs.test.cjs	#6090: joins the tier: runs the CLI against git projects with worktrees under the resolved temp directory, which on macOS is a /var to /private/var link
 tests/cli-surface-orchestration-gate-locks.test.cjs	#6089: joins the tier: runs the shipped graphify query fence under zsh, and the CLI against projects under the resolved tmpdir (/var -> /private/var)
 tests/cli-surface-parity.test.cjs	#6088: joins the tier: its --json cases compare CLI output and files under the resolved temp directory, which on macOS is a /var to /private/var link
+tests/cli-surface-remaining-router-locks.test.cjs	#6090: joins the tier: runs the CLI against git projects under the resolved temp directory, and branches on process.platform for rows that run echo
 tests/cline-install.test.cjs	baseline (#6551)
 tests/cline-uninstall-symlinked-agents-md.test.cjs	baseline (#6551)
 tests/code-review-fix-pipeline-regression.process.test.cjs	#6991: bash, zsh and git fences of the code-review-fix pipeline, moved from the unit file

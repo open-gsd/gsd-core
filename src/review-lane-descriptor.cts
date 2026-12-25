@@ -1105,6 +1105,7 @@ export interface DocsParityInput {
  * arm would fire on correct documentation — the gate failing on a doc that is right is the fastest
  * way to get a gate deleted.
  */
+// eslint-disable-next-line local/named-args-spec-from-registry -- #6090: a documented flag of the review command, not argv
 const NON_LANE_SIGNATURE_FLAGS: ReadonlySet<string> = new Set(['--all']);
 
 /**
