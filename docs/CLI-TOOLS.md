@@ -44,6 +44,7 @@ Each command declares its flags in one place, `src/cli-surface.cts` ([ADR-4909](
 - each flag and its kind;
 - the flags it requires;
 - the global value flags it refuses before they are consumed (`rejectedGlobalFlags`), for the commands that declare any;
+- the flags it accepts and ignores (`ignored`), for the commands that declare any;
 - whether the command reads the active workstream.
 
 Regenerate the manifest with `npm run gen:cli-surface-manifest`. `npm run lint:generated-sync` fails when it is stale.
@@ -59,6 +60,8 @@ Regenerate the manifest with `npm run gen:cli-surface-manifest`. `npm run lint:g
 | `multiword` | `--name some words`. The words run until the next `--` token and are joined with spaces. |
 
 A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins, except for the flags listed under `single` (`singleFlags` in `src/cli-surface.cts`): each of those may occur once, and a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also listed under `eq`) is a usage error, even when both give the same value. A command with `passthroughAfter: "--"` does not check anything after a literal `--`.
+
+**`--json` where the output is JSON anyway.** `--json` is not a global flag: a command takes it only if its manifest entry lists it, under `flags` where it changes the output (`audit-open`, `validate context` and others) or under `ignored`. A command of the `init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `validate` and `verification` families that lists it under `ignored` accepts it after the family name and drops it before the command reads its arguments, so `roadmap analyze --json` answers exactly as `roadmap analyze` does. These are the commands that ignored the flag before their flags were declared; the ones that refused it still do, and `init quick` still reads it as part of the description. A new command does not take `--json` unless it declares it.
 
 A declared command rejects bad arguments before it does any work. Each rejection exits non-zero with reason `usage`, which `--json-errors` reports as `reason: "usage"`:
 

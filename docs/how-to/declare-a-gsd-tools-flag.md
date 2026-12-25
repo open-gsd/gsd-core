@@ -10,6 +10,7 @@ Open `src/cli-surface.cts` and find the command's entry in `CLI_SURFACE`. The ke
 | --- | --- |
 | takes one value | `valueFlags` |
 | is a switch | `booleanFlags` |
+| is a switch callers already pass that changes nothing | `ignoredFlags`: the command accepts it, never sees it, and does not list it as accepted. For `--json`, the commands that ignored it before their flags were declared are one closed list at the end of `src/cli-surface.cts`; do not add a new command to it |
 | must be given | `requiredFlags`, as well as `valueFlags` |
 | must have a value whenever it is passed | `nonEmptyFlags`, as well as `valueFlags` (`emptyValueFlags` / `emptyEqFlags` let a literal empty `''` / `--name=` through) |
 | may also be written `--name=value` | `eqFlags`, as well as `valueFlags` |
