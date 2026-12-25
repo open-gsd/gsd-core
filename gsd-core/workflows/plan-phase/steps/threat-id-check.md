@@ -34,13 +34,17 @@ Bind `PHASE` and `GSD_WS` from the dispatch context. Scan before the agent commi
 When the scan succeeds with an empty issue list, append the fence below to the bootstrap and scan fences and run them together as one Bash invocation. Do not run this commit fence on its own or with unresolved issues.
 
 ```bash
+if [[ -z "${GSD_WS+x}" ]]; then
+  echo "BLOCKED: threat-ID scan needs explicit workstream scope" >&2
+  exit 1
+fi
 if [[ "${THREAT_ID_ISSUES:-}" != '[]' ]]; then
   echo "BLOCKED: phase commit requires a clear threat-ID scan" >&2
   exit 1
 fi
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-gsd_run query commit "docs($PHASE): create phase plan" --files \
+gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs($PHASE): create phase plan" --files \
   "${PLANNING_ROOT}"/phases/"$PHASE"-*/"$PHASE"-*-PLAN.md "${PLANNING_ROOT}/ROADMAP.md"
 ```
 
@@ -75,3 +79,20 @@ On the collision-only path, `prev_issue_count` resets to `Infinity` and only the
     Options: "Proceed anyway" | "Abandon"
     If "Proceed anyway": accept current plans and continue to step 13.
     If "Abandon": stop workflow.
+
+## After a bounce: commit
+
+Plan bounce runs this after § After planning, in the same shell as the CLI bootstrap above. Bind `GSD_WS` as § After planning does, `PHASE_DIR` as the phase directory in use (init's `phase_dir`, or `expected_phase_dir` when step 2 created it), and `padded_phase` from init. Append this fence to the bootstrap and scan fences and run them together as one Bash invocation, only when the scan is clear and at least one bounced plan survives.
+
+```bash
+if [[ -z "${GSD_WS+x}" ]]; then
+  echo "BLOCKED: threat-ID scan needs explicit workstream scope" >&2
+  exit 1
+fi
+if [[ "${THREAT_ID_ISSUES:-}" != '[]' ]]; then
+  echo "BLOCKED: phase commit requires a clear threat-ID scan" >&2
+  exit 1
+fi
+: "${PHASE_DIR:?}"
+gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "refactor(${padded_phase}): bounce plans through external refinement" --files "${PHASE_DIR}"/*-PLAN.md
+```

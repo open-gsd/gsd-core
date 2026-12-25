@@ -151,11 +151,11 @@ CONTEXT: [✓ if has_context | - if not]
 
 ## Key Decisions Made
 - [extract from $STATE.decisions[]]
-- [e.g. jq -r '.decisions[].decision' from state-snapshot]
+- [e.g. jq -r '.decisions[].summary' from state-snapshot]
 
 ## Blockers/Concerns
 - [extract from $STATE.blockers[]]
-- [e.g. jq -r '.blockers[].text' from state-snapshot]
+- [e.g. jq -r '.blockers[]' from state-snapshot]
 
 ## Pending Todos
 - [count] pending — /gsd:capture --list to review

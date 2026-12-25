@@ -1680,5 +1680,8 @@ describe('#6943: the consumer workflows carry the owner\'s answer', () => {
     for (const [, message] of messages) {
       assert.doesNotMatch(message, /passed/, 'a skipped phase is closed too');
     }
+    // A skipped phase has no report to point at, so the line that fills the placeholders names its directory.
+    const fill = gate.split('\n').find((line) => line.includes('{…}'));
+    assert.ok(fill && fill.includes('`verification_path`') && fill.includes('`phase_dir`'), fill);
   });
 });
