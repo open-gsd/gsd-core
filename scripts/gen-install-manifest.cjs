@@ -176,7 +176,7 @@ function cellContext(runtime, scope) {
 
   const prefix = (projectRelative) => computePathPrefix({
     isGlobal: global,
-    isOpencode: behaviors.opencodePathPrefix === true,
+    isOpencode: behaviors.skipHomePrefixSubstitution === true,
     resolvedTarget: configDir,
     homeDir: HOME,
     localDirName: _localIncludeDirName(runtime),
@@ -216,34 +216,47 @@ let planned = null;
  */
 function planCells() {
   if (planned !== null) return planned;
-  refuse(libraryProblem());
   execFileSync(process.execPath, [BUILD_HOOKS_SCRIPT], { stdio: ['ignore', 'pipe', 'pipe'] });
   refuse(hooksDistProblem());
 
   planned = withCleanEnvironment(() => {
     const { createInstallPlan } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'install-file-plan.cjs'));
+    const { loadSkillsManifest, resolveInstallProfile } = require(path.join(ROOT, 'gsd-core', 'bin', 'lib', 'install-profiles.cjs'));
     const cells = {};
     const entries = [];
+    // Resolved once: left to the plan, every cell reads the whole commands manifest again.
+    const skills = loadSkillsManifest(path.join(ROOT, 'commands', 'gsd'));
+    const profiles = new Map(PROFILES.map((profileName) => [profileName, resolveInstallProfile({ profileName, manifest: skills })]));
+    // A file of the checkout is planned by many cells and does not change during a run.
+    const sources = new Map();
+    const readSourceFile = (file) => {
+      const content = fs.readFileSync(file);
+      return { hash: sha(content), content };
+    };
     for (const runtime of runtimeDescriptors()) {
       for (const scope of SCOPES) {
         const { meta, context } = cellContext(runtime, scope);
         cells[`${runtime}/${scope}`] = meta;
         for (const profile of PROFILES) {
-          const { files, cleanupDirs } = createInstallPlan({ ...context, profile });
+          const { files, cleanupDirs } = createInstallPlan({ ...context, profile, resolvedProfile: profiles.get(profile) });
           try {
             for (const file of files) {
               const entry = { cell: `${runtime}/${scope}/${profile}`, dest: tokenPath(file.dest), mode: file.mode };
               if (file.condition !== undefined) entry.condition = file.condition;
               if (file.source !== undefined) {
-                const content = fs.readFileSync(file.source);
                 const staged = cleanupDirs.find((dir) => file.source.startsWith(dir + path.sep)); // allow-handrolled-containment: picks the staging dir to print a source relative to
                 entry.source = staged === undefined
                   ? posix(path.relative(ROOT, file.source))
                   : `<staged>/${posix(path.relative(staged, file.source))}`;
-                entry.hash = sha(content);
+                let read = sources.get(file.source);
+                if (read === undefined) {
+                  read = readSourceFile(file.source);
+                  if (staged === undefined) sources.set(file.source, read);
+                }
+                entry.hash = read.hash;
                 entry.transform = file.transform;
                 if (isInstalledAgent(entry.dest)) {
-                  entry.name = frontmatterName(content.toString('utf8')) ?? path.posix.basename(entry.dest, '.md');
+                  entry.name = frontmatterName(read.content.toString('utf8')) ?? path.posix.basename(entry.dest, '.md');
                 }
               }
               entries.push(entry);
@@ -505,17 +518,16 @@ function toManifest(cells, entries) {
 
 /**
  * @param {{pluginManifestPath?: string}} [opts]
- * @returns {{manifest: object, problems: object[]}} the planned manifest and its conflicts
+ * @returns {{manifest: object | null, problems: object[]}} no manifest when the plugin manifest has problems
  */
 function buildManifest({ pluginManifestPath = PLUGIN_MANIFEST_PATH } = {}) {
-  const { cells, entries } = planCells();
+  refuse(libraryProblem());
+  // The plugin manifest needs no plan, so its problems are reported before the slow part.
   const plugin = pluginComponents(pluginManifestPath);
-  const problems = [
-    ...findConflicts(entries),
-    ...findDuplicateComponents(entries),
-    ...plugin.problems,
-    ...findDuplicateComponents(plugin.entries),
-  ];
+  const pluginProblems = [...plugin.problems, ...findDuplicateComponents(plugin.entries)];
+  if (pluginProblems.length > 0) return { manifest: null, problems: pluginProblems };
+  const { cells, entries } = planCells();
+  const problems = [...findConflicts(entries), ...findDuplicateComponents(entries)];
   return { manifest: toManifest(cells, entries), problems };
 }
 
@@ -601,7 +613,7 @@ function fileProblem(manifestPath, expected) {
  */
 function checkReport({ manifestPath = MANIFEST_PATH, pluginManifestPath } = {}) {
   const { manifest, problems } = buildManifest({ pluginManifestPath });
-  const file = fileProblem(manifestPath, manifest);
+  const file = manifest === null ? null : fileProblem(manifestPath, manifest);
   if (file !== null) problems.push(file);
   return { ok: problems.length === 0, problems };
 }
@@ -657,6 +669,7 @@ function main() {
   const built = buildManifest({ pluginManifestPath });
   if (opts.write) {
     const report = writeManifest(manifestPath, built);
+    if (!report.ok) return finish(report, opts.json, '');
     const paths = new Set(built.manifest.groups.flatMap((group) => group.paths));
     const cells = Object.values(built.manifest.cells).reduce((n, cell) => n + Object.keys(cell.includePrefix).length, 0) * PROFILES.length;
     return finish(report, opts.json, `Wrote ${manifestPath} - ${cells} cell(s), ${paths.size} path(s).`);

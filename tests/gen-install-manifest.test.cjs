@@ -2,8 +2,8 @@
 
 /**
  * gen-install-manifest.cjs (#6052): the manifest is current and plans what a real install
- * writes, two files that cannot both be installed fail, one component registered twice fails. The generator is loaded inside each
- * test so that each promise fails on its own.
+ * writes, two files that cannot both be installed fail, and one component registered twice
+ * fails. The generator is loaded inside each test so that each promise fails on its own.
  */
 
 const { describe, test } = require('node:test');
@@ -121,12 +121,16 @@ describe('the committed manifest', () => {
     }
   });
 
-  test('does not depend on the user store, GSD_* variables, HOME or the working directory', (t) => {
-    const dir = writeTree(withTmp(t), {
-      'store/capabilities/fake/skills/gsd-fake/SKILL.md': '---\nname: gsd-fake\n---\n',
-    });
+  test('does not depend on HOME, a config-home or GSD_* variable, or the working directory', (t) => {
+    // An installed capability cannot reach the plan: the generator passes no capability registry.
+    const { runtimes } = require('../gsd-core/bin/lib/capability-registry.cjs');
+    const names = Object.values(runtimes).flatMap(({ runtime }) => [
+      ...(runtime.configHome.env ?? []), ...(runtime.configHome.skillsHome?.env ?? []),
+    ]);
+    const dir = withTmp(t);
     const out = path.join(dir, 'm.json');
-    const env = { ...isolatedEnv({ home: dir }), GSD_HOME: path.join(dir, 'store'), GSD_RELATIVE_INCLUDES: '1' };
+    const env = { ...isolatedEnv({ home: dir }), GSD_HOME: dir, GSD_AGENTS_DIR: dir, GSD_RELATIVE_INCLUDES: '1' };
+    for (const name of [...names, 'APPDATA', 'KIMI_SHARE_DIR', 'KIMI_CODE_HOME']) env[name] = path.join(dir, name);
     const r = runGen(['--write', '--manifest-path', out], { cwd: dir, env });
     assert.equal(r.code, 0, `stdout=${r.stdout} stderr=${r.stderr}`);
     assert.equal(fs.readFileSync(out, 'utf8'), fs.readFileSync(COMMITTED, 'utf8'));
