@@ -254,14 +254,8 @@ excluded) and its completion state from `phase-plan-index`. A SUMMARY file is no
 ```bash
 PHASE_COUNTS=$(gsd_run query find-phase "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
 X=$(echo "$PHASE_COUNTS" | jq -r '.plan_count // 0')
-# #7392: completion state. `complete` needs a call that exits 0, has no `error` and lists a plan.
-OPEN=$(gsd_run query phase-plan-index "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick incomplete) && PLANS=$(gsd_run query phase-plan-index "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans) || PLANS=''
-if [ -z "$PLANS" ]; then PHASE_STATE=$(gsd_run query phase-plan-index "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick error 2>/dev/null) || PHASE_STATE='no plans listed, or the call failed'; PHASE_STATE="unknown: $PHASE_STATE"
-elif [ -n "$OPEN" ]; then PHASE_STATE="incomplete: $OPEN"
-else PHASE_STATE=complete
-fi
+PHASE_STATE=$(gsd_run query phase-plan-index "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
 echo "$PHASE_STATE"
-# #7392: end completion state
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 (ls -1 "${PLANNING_ROOT}"/phases/[current-phase-dir]/*-UAT.md 2>/dev/null || true) | wc -l
@@ -348,13 +342,13 @@ Track: `verification_status` — the `.status` field of the closed set (#5118); 
 |-----------|---------|--------|
 | uat_partial > 0 | UAT testing incomplete | Go to **Route E.2** |
 | uat_with_gaps > 0 | UAT gaps need fix plans | Go to **Route E** |
-| PHASE_STATE = `incomplete: …` | Plans without a completion record | Go to **Route A** |
+| PHASE_STATE = `incomplete` | Plans without a completion record | Go to **Route A** |
 | PHASE_STATE = `complete` AND verification_status = gaps_found | Phase executed; verification found gaps | Go to **Route V.gaps** |
 | PHASE_STATE = `complete` AND verification_status = human_needed | Phase executed; awaiting human verification | Go to **Route V.human** |
 | PHASE_STATE = `complete` AND verification_status ≠ passed | Phase executed; verification not passed | Go to **Route V** |
 | PHASE_STATE = `complete` AND verification_status = passed | Phase complete (verification passed) | Go to Step 3 |
-| plans = 0 | Phase not yet planned | Go to **Route B** |
-| PHASE_STATE = `unknown: …` | Completion cannot be read | Stop and say why |
+| PHASE_STATE = `no_plans` | Phase not yet planned | Go to **Route B** |
+| any other PHASE_STATE, or none | Completion cannot be read | Run the query again without `--pick`, show its output and stop |
 
 Rows are evaluated top to bottom; the first matching row wins. The `verification_status` rows must precede the passed row so non-`passed` verification is not reported as complete.
 
@@ -362,8 +356,8 @@ Rows are evaluated top to bottom; the first matching row wins. The `verification
 
 **Route A: Unexecuted plan exists**
 
-Take the first plan id `PHASE_STATE` lists as incomplete (no SUMMARY.md, or one with `status: blocked`).
-Read its PLAN.md `<objective>` section. If its SUMMARY says `status: blocked`, show the recorded blocker with it: the way out is to clear it and run the plan again, or retire the plan with `status: superseded`.
+Run the query again with `--pick open_plans` and take the first plan it lists (no SUMMARY.md, or one with `status: blocked`).
+Read its `<objective>` section. If its SUMMARY says `status: blocked`, show the recorded blocker with it: the way out is to clear it and run the plan again, or retire the plan with `status: superseded`.
 
 ```
 ---

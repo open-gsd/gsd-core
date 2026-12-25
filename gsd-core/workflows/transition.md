@@ -92,21 +92,16 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 : "${PLANNING_ROOT:?}"
 (ls "${PLANNING_ROOT}"/phases/XX-current/*-PLAN.md 2>/dev/null || true) | sort
 (ls "${PLANNING_ROOT}"/phases/XX-current/*-SUMMARY.md 2>/dev/null || true) | sort
-# #7392: completion state. `complete` needs a call that exits 0, has no `error` and lists a plan.
-OPEN=$(gsd_run query phase-plan-index "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick incomplete) && PLANS=$(gsd_run query phase-plan-index "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans) || PLANS=''
-if [ -z "$PLANS" ]; then PHASE_STATE=$(gsd_run query phase-plan-index "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick error 2>/dev/null) || PHASE_STATE='no plans listed, or the call failed'; PHASE_STATE="unknown: $PHASE_STATE"
-elif [ -n "$OPEN" ]; then PHASE_STATE="incomplete: $OPEN"
-else PHASE_STATE=complete
-fi
+PHASE_STATE=$(gsd_run query phase-plan-index "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
 echo "$PHASE_STATE"
-# #7392: end completion state
 ```
 
-**Verification logic** (the last line printed):
+**Verification logic** (the last line printed). Delete nothing before this is known.
 
-- `complete`: all plans complete. No other answer means this
-- `incomplete: <ids>`: those plans have no SUMMARY, or one with `status: blocked` (a SUMMARY file alone does not make a plan complete)
-- `unknown: <why>`: stop and say why
+- `complete`: all plans complete
+- `incomplete`: a plan has no SUMMARY, or one with `status: blocked`. Run the query again with `--pick open_plans` and show the plans it lists
+- `no_plans`: the phase has no live plan. Say so and go on as for complete plans; `phase complete` decides
+- anything else, or nothing: unknown. Run the query again without `--pick`, show its output and stop
 
 <config-check>
 

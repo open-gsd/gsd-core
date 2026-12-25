@@ -21,6 +21,9 @@ const { SCOPE } = planningScopeMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
 const { isSummaryFileBlocked } = planDependencyGraphMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7392: CommonJS import of the shared escape set
+import ioMod = require('./io.cjs');
+const { INVISIBLE_OR_BIDI_RE } = ioMod;
 
 // Excluded derivative files
 const PLAN_OUTLINE_RE = /-OUTLINE\.md$/i;
@@ -305,11 +308,25 @@ function planCompletion(
 }
 
 /**
- * A plan or summary file name as a message prints it. Names come raw from readdirSync and are repository
- * content, so a C0 control character or DEL could spoof the terminal (#2648).
+ * A file or directory name as a message prints it. Names come raw from readdirSync and are repository
+ * content: a C0 control or DEL could spoof the terminal (#2648) and reads `?`; a C1 control, line or
+ * paragraph separator, or invisible or bidi mark could hide or reorder the text and reads `\uXXXX`.
  */
 function printableName(name: string): string {
-  return name.replace(/[\u0000-\u001f\u007f]/g, '?');
+  return name
+    .replace(/[\u0000-\u001f\u007f]/g, '?')
+    .replace(INVISIBLE_OR_BIDI_RE, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/**
+ * The plan number a plan file name carries, the one `## Current Position` counts in: `01-02-PLAN.md`,
+ * `01-PLAN-02-slug.md` and `plans/PLAN-02.md` are all 2. `null` for a name that carries none.
+ */
+function planFileNumber(planFile: string): number | null {
+  const base = planFile.slice(planFile.lastIndexOf('/') + 1);
+  const match = /^(?:\d+[A-Z]?(?:\.\d+)*-)?PLAN-(\d+)/i.exec(base)
+    ?? /(?:^|-)(\d+)$/.exec(coreUtils.extractCanonicalPlanId(base));
+  return match ? Number(match[1]) : null;
 }
 
 // CJS callers do: const scanPhasePlans = require('./plan-scan.cjs')
@@ -317,6 +334,7 @@ function printableName(name: string): string {
 // Using export = with extra properties attached.
 export = Object.assign(scanPhasePlans, {
   planCompletion,
+  planFileNumber,
   printableName,
   scheduledPlanFiles,
   scanPhasePlans,

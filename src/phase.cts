@@ -1116,7 +1116,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     output(
       {
         phase: normalized,
-        error: `Phase ${normalized} is ambiguous: ${ambiguousMatches.length} directories match (${ambiguousMatches.map((m) => `"${m}"`).join(', ')}).`,
+        error: `Phase ${normalized} is ambiguous: ${ambiguousMatches.length} directories match (${ambiguousMatches.map((m) => `"${planScanMod.printableName(m)}"`).join(', ')}).`,
         ambiguous_matches: ambiguousMatches,
         plans: [], waves: {}, incomplete: [], runnable: [], ready_plans: [], has_checkpoints: false,
       },
@@ -1179,9 +1179,15 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   // `status: halted` stays summarized (#2830 designed stop). summaryFileByPlanId
   // below still indexes EVERY summary on disk because the halted lookup is a
   // file resolution for reading status, not a completion pairing.
-  const unsummarizedPlanFiles = new Set(
-    planScanMod.planCompletion(phaseDir, planFiles, summaryFiles).incompletePlans,
-  );
+  //
+  // Paired over every live plan, the set `phase complete` gates on, so `completion` also sees a loosely
+  // named plan (a bare `PLAN.md` beside no canonical one) that this index does not schedule.
+  const { incompletePlans } = planScanMod.planCompletion(phaseDir, phaseScan.planFiles, summaryFiles);
+  const unsummarizedPlanFiles = new Set(incompletePlans);
+  // Left out when the nested `plans/` directory cannot be listed: the plan set is not known.
+  const completion = phaseScan.scope !== SCOPE.COMPLETE
+    ? undefined
+    : phaseScan.planFiles.length === 0 ? 'no_plans' : incompletePlans.length > 0 ? 'incomplete' : 'complete';
   // #2830: reverse lookup from a completed plan's id (exact or canonical) to
   // the actual summary filename, so a plan's own SUMMARY frontmatter can be
   // read for its `status`. Shared builder (also used by phase-locator.cts's
@@ -1431,6 +1437,7 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     runnable,
     ready_plans: readyPlans,
     has_checkpoints: hasCheckpoints,
+    ...(completion === undefined ? {} : { completion, open_plans: incompletePlans.map(planScanMod.printableName) }),
   };
   if (planNamingWarning) result['warning'] = planNamingWarning;
   if (warnings.length > 0) result['warnings'] = warnings;

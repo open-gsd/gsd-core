@@ -1345,22 +1345,24 @@ function stateReplaceFieldWithFallback(content: string, primary: string, fallbac
  * repair values are computed from the SAME set `outstanding` was, and can
  * never disagree with a count-based decision either.
  */
-function scanOutstanding(phasesDir: string, dir: string): { dir: string; outstanding: string[]; planCount: number; summaryCount: number } | null {
+type PhaseDiskAnswer = { dir: string; outstanding: string[]; blocked: string[]; planCount: number; summaryCount: number };
+
+function scanOutstanding(phasesDir: string, dir: string): PhaseDiskAnswer | null {
   const phaseDirPath = path.join(phasesDir, dir);
   const scan = scanPhasePlans(phaseDirPath);
   if (scan.scope !== SCOPE.COMPLETE) return null;
   // Blocked summaries (#3345) are left out by the same rule scanPhasePlans counts
   // with, so the named outstanding list can never disagree with a count-based decision.
-  const { completionSummaries, incompletePlans: outstanding } = scanPhasePlans.planCompletion(
+  const { completionSummaries, incompletePlans: outstanding, blockedPlans: blocked } = scanPhasePlans.planCompletion(
     phaseDirPath, scan.planFiles, scan.summaryFiles,
   );
-  return { dir, outstanding, planCount: scan.planFiles.length, summaryCount: completionSummaries.length };
+  return { dir, outstanding, blocked, planCount: scan.planFiles.length, summaryCount: completionSummaries.length };
 }
 
 function unsummarizedPlansForPositionPhase(
   ctx: ProjectContext,
   positionPhase: string,
-): { dir: string; outstanding: string[]; planCount: number; summaryCount: number } | null {
+): PhaseDiskAnswer | null {
   const phasesDir = planningPaths(ctx).phases;
   // The current-milestone window comes first so an archived milestone's stale
   // `01-*` directory cannot shadow the live one (#3185).
@@ -1429,7 +1431,9 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   // named here so the post-lock output path can report it without re-deriving.
   // Holder (not a bare let) so TypeScript's closure-unaware narrowing cannot
   // collapse the post-lock read to `never` — the callback assigns it.
-  const outstandingRef: { value: { dir: string; outstanding: string[]; planCount: number; summaryCount: number } | null } = { value: null };
+  const outstandingRef: { value: PhaseDiskAnswer | null } = { value: null };
+  // #7392: set when the plan the position names ended with a blocked SUMMARY, so the position stays.
+  const blockedRef: { value: { dir: string; plans: string[] } | null } = { value: null };
   // #4093: the position phase token the callback resolved (Current Position
   // `Phase:` line first, frontmatter `current_phase` as fallback), carried out
   // so the generic parse-failure decline can derive recovery facts from disk
@@ -1485,10 +1489,39 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
         return content;
       }
     }
+    // #7392: a plan that ran and ended `status: blocked` has no completion record, so the position does
+    // not move past it. A plan with no SUMMARY at all advances as before (wave-parallel execution).
+    if (result.data?.['advanced'] === true && positionPhase !== null) {
+      const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase);
+      const stuck = diskAnswer?.blocked.filter((p) => scanPhasePlans.planFileNumber(p) === result.data?.['previous_plan']) ?? [];
+      if (diskAnswer && stuck.length > 0) {
+        blockedRef.value = { dir: diskAnswer.dir, plans: stuck };
+        resultData = result.data;
+        precomputedUpdated = [];
+        return content;
+      }
+    }
     resultData = result.data;
     precomputedUpdated = result.updated;
     return result.content;
   }, ctx, { divergedFields, preWriteState });
+
+  const planBlocked = blockedRef.value;
+  if (planBlocked !== null) {
+    declineNoOp(
+      raw,
+      'advanced',
+      'plan_blocked',
+      `state advance-plan skipped — the current plan ended blocked: ${planBlocked.plans.map(scanPhasePlans.printableName).join(', ')} in .planning/phases/${scanPhasePlans.printableName(planBlocked.dir)} has a SUMMARY with status: blocked. STATE.md was left unchanged; run the plan again, or retire it with \`status: superseded\` frontmatter.`,
+      {
+        advanced: false,
+        phase_dir: planBlocked.dir,
+        outstanding_plans: planBlocked.plans,
+        milestone_conflict: milestoneConflict,
+      },
+    );
+    return;
+  }
 
   // #4067 decline path: plans remain unexecuted on disk. Shaped like the
   // existing `last_plan` decline (advanced:false + machine-readable reason,
@@ -1501,7 +1534,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
       raw,
       'advanced',
       'plans_outstanding',
-      `state advance-plan skipped — phase-complete declined: ${plansOutstanding.outstanding.length} plan(s) in .planning/phases/${plansOutstanding.dir} have no completion record (no SUMMARY.md, or one with status: blocked) (${plansOutstanding.outstanding.map(scanPhasePlans.printableName).join(', ')}). STATE.md was left unchanged; re-run once every plan has executed and written its summary.`,
+      `state advance-plan skipped — phase-complete declined: ${plansOutstanding.outstanding.length} plan(s) in .planning/phases/${scanPhasePlans.printableName(plansOutstanding.dir)} have no completion record (no SUMMARY.md, or one with status: blocked) (${plansOutstanding.outstanding.map(scanPhasePlans.printableName).join(', ')}). STATE.md was left unchanged; re-run once every plan has executed and written its summary, or retire a dropped plan with \`status: superseded\` frontmatter.`,
       {
         advanced: false,
         phase_dir: plansOutstanding.dir,

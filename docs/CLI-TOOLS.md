@@ -140,6 +140,9 @@ node gsd-tools.cjs state advance-plan
 # to pure narrative prose), declines with reason "plan_position_unreadable" plus
 # the disk-derived counts and the exact labeled lines to re-insert; STATE.md is
 # left byte-identical.
+# It does not move past the plan the position names when that plan's SUMMARY says
+# `status: blocked`: `advanced: false`, reason "plan_blocked", exit 0, STATE.md
+# unchanged. Run the plan again, or retire it with `status: superseded`.
 
 # Record execution metrics
 node gsd-tools.cjs state record-metric --phase N --plan M --duration Xmin [--tasks N] [--files N]
@@ -532,9 +535,23 @@ fabricated `0` would read identically to a genuinely empty phase.
 
 `summaries[]` and `summary_count` are files on disk, not completion records: a
 `status: blocked` SUMMARY is listed, and so may one left by a retired plan. To ask
-which plans are still open, read `phase-plan-index`'s `incomplete`; a phase counts
-as complete only when that call exits 0, has no `error`, lists at least one plan
-and `incomplete` is empty.
+whether a phase's plans are done, read `phase-plan-index`'s `completion`.
+
+### `phase-plan-index`: `completion` and `open_plans`
+
+`completion` is what `phase complete` would say about the phase's plans, taken from
+the same plan set (every live plan, including names this index does not schedule,
+such as a bare `PLAN.md` beside none that are canonical):
+
+| `completion` | Meaning |
+|--------------|---------|
+| `complete` | every live plan has a completion record (a SUMMARY that is not `status: blocked`) |
+| `incomplete` | at least one has none; `open_plans` lists their file names |
+| `no_plans` | the phase has no live plan: none at all, or all `status: superseded` |
+
+Both fields are absent from an `error` payload, and when the nested `plans/`
+directory cannot be listed. Read an absent or other value as unknown. `incomplete`
+(plan ids, scheduled plans only) keeps its meaning.
 
 ### Phase SUMMARY artifact check
 

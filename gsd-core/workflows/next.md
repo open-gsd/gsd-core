@@ -111,7 +111,7 @@ This catches the common failure mode where a session died mid-execution (hang, t
 
 **Why Route 0 runs here (after Gates 1-3, before the prior-phase defer prompt):** This step is a hard invariant independent of `current_phase`'s value — it must run before any routing rule that reads `current_phase`. Gates 1-3 are cheap repo/state validity checks that must always run before any advancement (Gate 0 only diverts a recorded pause to `/gsd:resume-work`, which advances nothing) — skipping them on the resume path would risk advancing into a broken-state project. The prior-phase completeness-scan DEFER PROMPT, however, must NOT run in the default (no-flag) case when Route 0 is about to resume the phase automatically: that would force a double-decision (prompt first, then resume anyway), overriding the user's choice. Route 0 placed here means: default = resume silently (no defer prompt); `--no-resume` = skip Route 0 and fall through to the prior-phase defer prompt in `prior_phase_completeness`; `--force` = jump straight to `determine_next_action` at `safety_gates` (never reaches Route 0 or `prior_phase_completeness` at all).
 
-Scan ALL phases in ROADMAP order (lowest-numbered to highest) for incomplete-execution state. Use `gsd_run query roadmap.analyze` to get the phase list, then ask `gsd_run query phase-plan-index <N>` about each phase that has plans. A phase is **incomplete-execution** when its `incomplete` lists a plan. A call that fails, returns an `error` or lists no plan leaves the phase unknown: if the block prints `STOP`, show that line and stop without routing.
+Scan ALL phases in ROADMAP order (lowest-numbered to highest) for incomplete-execution state. Use `gsd_run query roadmap.analyze` to get the phase list, then ask `gsd_run query phase-plan-index <N>` about each phase that has plans. A phase is **incomplete-execution** when its `completion` is `incomplete`; `complete` and `no_plans` go on. Anything else is unknown: if the block prints `STOP`, run the query for that phase again without `--pick`, show its output and stop without routing.
 
 Stop at the first such phase. Record its phase number as `INCOMPLETE_PHASE`. This is the lowest-numbered phase that needs continued execution.
 
@@ -139,18 +139,12 @@ elif [ "$ROADMAP_SCOPE" != "complete" ]; then
 else
   # A phase with no plans (`plan_count` 0) has nothing to resume.
   for PHASE_NUM in $(echo "$ROADMAP_JSON" | jq -r '.phases[] | select(.plan_count != 0) | (.number // .phase_number // empty)'); do
-    # #7392: completion state. `complete` needs a call that exits 0, has no `error` and lists a plan.
-    OPEN=$(gsd_run query phase-plan-index "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick incomplete) && PLANS=$(gsd_run query phase-plan-index "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans) || PLANS=''
-    if [ -z "$PLANS" ]; then PHASE_STATE=$(gsd_run query phase-plan-index "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick error 2>/dev/null) || PHASE_STATE='no plans listed, or the call failed'; PHASE_STATE="unknown: $PHASE_STATE"
-    elif [ -n "$OPEN" ]; then PHASE_STATE="incomplete: $OPEN"
-    else PHASE_STATE=complete
-    fi
+    PHASE_STATE=$(gsd_run query phase-plan-index "$PHASE_NUM" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
     case "$PHASE_STATE" in
-      complete) ;;
-      incomplete:*) INCOMPLETE_PHASE="$PHASE_NUM"; break ;;
-      *) echo "⚠ STOP: phase $PHASE_NUM is $PHASE_STATE"; break ;;
+      complete|no_plans) ;;
+      incomplete) INCOMPLETE_PHASE="$PHASE_NUM"; break ;;
+      *) echo "⚠ STOP: phase $PHASE_NUM completion is unknown"; break ;;
     esac
-    # #7392: end completion state
   done
 fi
 ```
@@ -172,10 +166,10 @@ Then invoke via SlashCommand. Do not continue to subsequent steps.
 **Prior-phase completeness scan (runs when `--no-resume` was passed and Route 0 was skipped, or when Route 0 found no incomplete-execution phases in the default case). NOT reached under `--force` — that flag jumps directly to `determine_next_action` at `safety_gates`.**
 
 **Prior-phase completeness scan:**
-Scan all phases that precede the current phase in ROADMAP.md order for incomplete work. For each prior phase number `N`, use `gsd_run query phase-plan-index <N> ${GSD_WS:+--ws=${GSD_WS##* }}` JSON (`incomplete`) to inspect that phase. For a phase with PLAN.md files, a call that fails, returns an `error` or lists no plan leaves it unknown: stop and say why.
+Scan all phases that precede the current phase in ROADMAP.md order for incomplete work. For each prior phase number `N`, use `gsd_run query phase-plan-index <N> ${GSD_WS:+--ws=${GSD_WS##* }}` JSON (`completion`, `open_plans`) to inspect that phase. A call that fails or has no `completion` leaves it unknown: show its output and stop.
 
 Detect three categories of incomplete work:
-1. **Plans without summaries** — a plan in `incomplete`: no matching SUMMARY.md, or one with `status: blocked`.
+1. **Plans without summaries, or with a blocked one** — a plan in `open_plans`: no matching SUMMARY.md, or one with `status: blocked`.
 2. **Verification failures not overridden** — a prior phase has a VERIFICATION.md with `FAIL` items that have no override annotation.
 3. **CONTEXT.md without plans** — a prior phase directory has a CONTEXT.md but no PLAN.md files (discussion happened, planning never ran).
 
@@ -267,13 +261,13 @@ If the current phase has CONTEXT.md (or RESEARCH.md) but no PLAN.md files:
 For Routes 4 and 5, ask `gsd_run query phase-plan-index <current-phase> ${GSD_WS:+--ws=${GSD_WS##* }}` when the current phase has plans.
 
 **Route 4: Phase has incomplete plans → execute**
-If its `incomplete` lists a plan (no SUMMARY.md, or one with `status: blocked`):
+If its `completion` is `incomplete` (a plan has no SUMMARY.md, or one with `status: blocked`):
 → Next action: `/gsd:execute-phase <current-phase>`
 
 **Route 5: All plans have a completion record → verify and complete**
-If the call exits 0, has no `error`, lists at least one plan and `incomplete` is empty:
+If its `completion` is `complete`:
 → Next action: `/gsd:verify-work`
-Anything else from the call is unknown: stop and say why.
+A failed call or no `completion` is unknown: show the output and stop.
 
 **Route 6: Phase complete, next phase exists → advance**
 If the current phase is complete and the next phase exists in ROADMAP:
@@ -364,6 +358,7 @@ Do not ask for confirmation — the whole point of `/gsd:progress --next` is zer
 **If `--auto` was passed:** after the determined command completes, automatically re-invoke `/gsd:progress --next --auto` (forwarding `--converge`/`--cross-ai` and any reviewer flags if they were originally passed) to continue chaining to the next step. Repeat until one of:
 - A milestone completes (`/gsd:complete-milestone` is reached)
 - A blocking decision is required (safety gate triggers, prior-phase completeness prompt, user input needed)
+- A plan the chain resumed ends `status: blocked` again: show its blocker and do not re-invoke
 - Route 7 returns `gap-closure` (the audit found gaps: show its `next_action` and stop; the user chooses where closure phases go)
 - An error or paused state is detected (a recorded pause, Gate 0, ends the chain at `/gsd:resume-work`)
 - A command in the chain printed `PLANNING STOPPED` (a research question needs a user ruling; `gsd-core/references/revision-loop.md`, Resolve): its plans stay on disk and are not executed, so do not re-invoke
@@ -388,7 +383,7 @@ Resume with: `/gsd:progress --next --auto` once resolved.
 - [ ] `--force`: everything skipped (Gates, Route 0, prior_phase_completeness) → straight to `determine_next_action`
 - [ ] Scan uses `gsd_run` (canonical resolver form); errors are surfaced rather than suppressed
 - [ ] A `roadmap.analyze` result whose `scope` is not `complete` is treated as scan-failed (warn + fall through), never as a clean empty scan (#3184/#3165)
-- [ ] Predicate is `phase-plan-index`'s `incomplete` (plans without a completion record) — consistent with `determine_next_action` Route 4
+- [ ] Predicate is `phase-plan-index`'s `completion` (plans without a completion record) — consistent with `determine_next_action` Route 4
 - [ ] Next action correctly determined from routing rules
 - [ ] Command invoked immediately without user confirmation
 - [ ] Clear status shown before invoking

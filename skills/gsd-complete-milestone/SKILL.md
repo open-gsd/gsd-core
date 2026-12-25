@@ -138,7 +138,7 @@ Output: Milestone archived (roadmap + requirements), PROJECT.md evolved, git tag
 <critical_rules>
 
 - **Load workflow first:** Read complete-milestone.md before executing
-- **Verify completion:** Every plan must have a SUMMARY.md, none `status: blocked`
+- **Verify completion:** Every live plan must have a SUMMARY.md, none `status: blocked`
 - **User confirmation:** Wait for approval at verification gates
 - **Archive before deleting:** Always create archive files before updating/deleting originals
 - **One-line summary:** Collapsed milestone in ROADMAP.md should be single line with link

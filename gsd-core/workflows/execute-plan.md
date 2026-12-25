@@ -483,6 +483,8 @@ gsd_run query state.add-blocker ${GSD_WS:+--ws=${GSD_WS##* }} --text-file "${BLO
 <step name="update_session_continuity">
 Update session info using gsd_run query (or legacy gsd-tools):
 
+Write `Blocked at` for `Completed` when this plan's SUMMARY says `status: blocked`.
+
 ```bash
 gsd_run query state.record-session ${GSD_WS:+--ws=${GSD_WS##* }} \
   --stopped-at "Completed ${PHASE}-${PLAN}-PLAN.md" \
@@ -583,14 +585,8 @@ Ask which plans of the current phase are still open (LIVE plans only, `status: s
 that just ended `status: blocked` is one of them:
 
 ```bash
-# #7392: completion state. `complete` needs a call that exits 0, has no `error` and lists a plan.
-OPEN=$(gsd_run query phase-plan-index "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick incomplete) && PLANS=$(gsd_run query phase-plan-index "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans) || PLANS=''
-if [ -z "$PLANS" ]; then PHASE_STATE=$(gsd_run query phase-plan-index "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick error 2>/dev/null) || PHASE_STATE='no plans listed, or the call failed'; PHASE_STATE="unknown: $PHASE_STATE"
-elif [ -n "$OPEN" ]; then PHASE_STATE="incomplete: $OPEN"
-else PHASE_STATE=complete
-fi
+PHASE_STATE=$(gsd_run query phase-plan-index "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
 echo "$PHASE_STATE"
-# #7392: end completion state
 ```
 
 Route A (more plans), B (phase done) or C (milestone done) by the table in `~/.claude/gsd-core/references/execute-plan-offer-next.md`; read it and apply the matching action. Route C asks `milestone.next-step` for the milestone-end command.
