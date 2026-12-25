@@ -5839,9 +5839,9 @@ describe('state planned-phase command', () => {
 
   test('#5320: planned-phase reads and writes the plan line of ## Current Position, not one outside it', () => {
     const statePath = path.join(tmpDir, '.planning', 'STATE.md');
-    for (const [from, to] of [
-      ['# Project State\n', '# Project State\n\nPlan: 1 of 4\n'],
-      ['gsd_state_version: 1.0\n', 'gsd_state_version: 1.0\nPlan: 1 of 4\n'],
+    for (const [from, to, outside] of [
+      ['# Project State\n', '# Project State\n\nPlan: 1 of 4\n', (s) => fieldAt('Plan', s.slice(0, s.indexOf('## Current Position')))],
+      ['gsd_state_version: 1.0\n', 'gsd_state_version: 1.0\nPlan: 1 of 4\n', (s) => frontmatterLib.extractFrontmatter(s).Plan],
     ]) {
       writeTbdPlanFixture(['Phase: 19', 'Plan: 2 of 4 in current phase', 'Status: Ready']);
       fs.writeFileSync(statePath, fs.readFileSync(statePath, 'utf8').replace(from, to));
@@ -5849,7 +5849,7 @@ describe('state planned-phase command', () => {
       assert.ok(r.success, r.error);
       const after = fs.readFileSync(statePath, 'utf8');
       assert.strictEqual(fieldAt('Plan', after.slice(after.indexOf('## Current Position'))), '2 of 6 in current phase', `STATE.md was:\n${after}`);
-      assert.match(after, /^Plan: 1 of 4$/m, 'the line outside the section stays as written');
+      assert.strictEqual(outside(after), '1 of 4', 'the line outside the section stays as written');
     }
   });
 
