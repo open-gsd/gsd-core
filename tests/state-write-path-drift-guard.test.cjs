@@ -1398,23 +1398,24 @@ lineRows('H16: a write function, however it is bound', [
 ]);
 
 describe('H17: joined paths against path.posix', () => {
+  const parts = ["'STATE.md'", "'x'", "'..'", "'a/..'", "'STATE.md/x'", "'../STATE.md'", 'name', 'statePath'];
+  // Every list of 1 to 4 parts, depth first, a list before its children.
+  const build = (list = []) => [
+    ...(list.length > 0 ? [list] : []),
+    ...(list.length < 4 ? parts.flatMap((part) => build([...list, part])) : []),
+  ];
+  const target = (list) => `path.join(${['d', ...list].join(', ')})`;
+  // What `path.posix` makes of the join: a quoted part is a literal, `d` is '/r/q'.
+  const joined = (list, name) => path.posix.join('/r/q', ...list.map((part) => part === 'name' ? name : part === 'statePath' ? '/r/p/STATE.md' : part.slice(1, -1)));
+
   test('no join of up to 4 parts that names STATE.md is missed', () => {
-    const parts = ["'STATE.md'", "'x'", "'..'", "'a/..'", "'STATE.md/x'", "'../STATE.md'", 'name', 'statePath'];
-    const joins = [];
-    const build = (list) => {
-      if (list.length > 0) joins.push(`path.join(${['d', ...list].join(', ')})`);
-      if (list.length < 4) for (const part of parts) build([...list, part]);
-    };
-    build([]);
-    const isState = (target) => {
-      const real = new Function('path', 'd', 'name', 'statePath', `return ${target}`)(path.posix, '/r/q', 'foo', '/r/p/STATE.md');
-      return path.posix.basename(real) === 'STATE.md';
-    };
+    const joins = build();
+    const isState = (list) => path.posix.basename(joined(list, 'foo')) === 'STATE.md';
     const found = [];
     for (let at = 0; at < joins.length; at += 500) {
       const some = joins.slice(at, at + 500);
-      const lines = new Set(flagged(lf(...some.map(call))));
-      found.push(...some.filter((target, i) => isState(target) && !lines.has(i + 1)));
+      const lines = new Set(flagged(lf(...some.map(target).map(call))));
+      found.push(...some.filter((list, i) => isState(list) && !lines.has(i + 1)).map(target));
     }
     assert.deepStrictEqual(found.slice(0, 5), []);
   });
@@ -1422,13 +1423,7 @@ describe('H17: joined paths against path.posix', () => {
   // A report for a join that cannot name STATE.md is allowed only where a `..`
   // cancels a part nobody knows, or a STATE.md part.
   test('a join is reported wrongly only where `..` cancels an unknown or a STATE.md part', () => {
-    const parts = ["'STATE.md'", "'x'", "'..'", "'a/..'", "'STATE.md/x'", "'../STATE.md'", 'name', 'statePath'];
-    const joins = [];
-    const build = (list) => {
-      if (list.length > 0) joins.push(list);
-      if (list.length < 4) for (const part of parts) build([...list, part]);
-    };
-    build([]);
+    const joins = build();
     const cancels = (list) => {
       const stack = ['unknown']; // `d`
       for (const part of list) {
@@ -1440,11 +1435,7 @@ describe('H17: joined paths against path.posix', () => {
       }
       return false;
     };
-    const target = (list) => `path.join(${['d', ...list].join(', ')})`;
-    const canBeState = (list) => ['foo', 'STATE.md'].some((name) => {
-      const real = new Function('path', 'd', 'name', 'statePath', `return ${target(list)}`)(path.posix, '/r/q', name, '/r/p/STATE.md');
-      return path.posix.basename(real) === 'STATE.md';
-    });
+    const canBeState = (list) => ['foo', 'STATE.md'].some((name) => path.posix.basename(joined(list, name)) === 'STATE.md');
     const found = [];
     for (let at = 0; at < joins.length; at += 500) {
       const some = joins.slice(at, at + 500);
