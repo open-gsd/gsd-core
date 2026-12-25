@@ -325,7 +325,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     });
   }
 
-  test('#338 move: a GSD hook the local file spells differently is not added again', (t) => {
+  test('#338 move: a second spelling of a GSD hook is a second hook, and both stay', (t) => {
     const root = installedTree(t);
     const update = gsdCommand(root, 'gsd-check-update.js');
     const other = `node "${path.join(root, '.claude', 'hooks', 'gsd-check-update.js')}"`;
@@ -335,7 +335,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
 
     reinstall(root);
 
-    assert.strictEqual(scriptCount(readJson(localPath(root)), 'gsd-check-update.js'), 1);
+    assert.strictEqual(scriptCount(readJson(localPath(root)), 'gsd-check-update.js'), 2);
     assert.deepStrictEqual(eventShapes(readJson(sharedPath(root))), { SessionStart: [shape(sessionGroup(USER))] });
   });
 
@@ -518,6 +518,85 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     assert.deepStrictEqual(readJson(localPath(root)), once);
     assert.doesNotMatch(stdout, /Updated .* matcher/);
   });
+
+  test('#338 move: a local command for a dead path does not replace the shared guard', (t) => {
+    const root = installedTree(t);
+    const guard = gsdCommand(root, 'gsd-write-guard.js');
+    const dead = 'node /old/project/.claude/hooks/gsd-write-guard.js';
+    writeJson(localPath(root), { hooks: { PreToolUse: [{ matcher: 'Write', hooks: [command(dead)] }] } });
+    writeJson(sharedPath(root), { hooks: { PreToolUse: [{ matcher: 'Write', hooks: [command(guard)] }] } });
+
+    reinstall(root);
+
+    assert.strictEqual(countOf(readJson(localPath(root)), guard), 1);
+  });
+
+  test('#338 move: two entries of one group that differ in `if` both move', (t) => {
+    const root = installedTree(t);
+    const guard = gsdCommand(root, 'gsd-write-guard.js');
+    const conditions = ['Write(*.ts)', 'Write(*.md)'];
+    fs.unlinkSync(localPath(root));
+    writeJson(sharedPath(root), { hooks: { PreToolUse: [
+      { matcher: 'Write', hooks: conditions.map((condition) => ({ ...command(guard), if: condition })) },
+    ] } });
+
+    reinstall(root);
+
+    const moved = groupsOf(readJson(localPath(root)), 'PreToolUse').flatMap((g) => g.hooks).filter((h) => h.if);
+    assert.deepStrictEqual(moved.map((h) => h.if), conditions);
+  });
+
+  for (const { name, shared, localMatcher, expected } of [
+    { name: 'a local list that holds every shared tool covers it', shared: 'Write', localMatcher: 'Edit|Write', expected: 1 },
+    { name: 'a local regex does not cover a shared tool', shared: 'Write', localMatcher: 'Wri.*', expected: 2 },
+  ]) {
+    test(`#338 move: ${name}`, (t) => {
+      const root = installedTree(t);
+      const guard = gsdCommand(root, 'gsd-write-guard.js');
+      writeJson(localPath(root), { hooks: { PreToolUse: [{ matcher: localMatcher, hooks: [command(guard)] }] } });
+      writeJson(sharedPath(root), { hooks: { PreToolUse: [{ matcher: shared, hooks: [command(guard)] }] } });
+
+      reinstall(root);
+
+      assert.strictEqual(countOf(readJson(localPath(root)), guard), expected);
+    });
+  }
+
+  for (const { name, spelled, expected } of [
+    { name: 'the installed command', spelled: (root, installed) => installed, expected: 1 },
+    { name: 'another spelling', spelled: (root) => `node "${path.join(root, '.claude', 'hooks', 'gsd-context-monitor.js')}"`, expected: 2 },
+  ]) {
+    test(`a context monitor without a matcher, ${name}, put back twice stays at ${expected}`, (t) => {
+      const root = installedTree(t);
+      const text = spelled(root, gsdCommand(root, 'gsd-context-monitor.js'));
+      for (const round of [1, 2]) {
+        const settings = readJson(localPath(root));
+        settings.hooks.PostToolUse.push({ hooks: [command(text)] });
+        writeJson(localPath(root), settings);
+
+        reinstall(root);
+
+        const after = readJson(localPath(root));
+        assert.strictEqual(scriptCount(after, 'gsd-context-monitor.js'), expected, `after install ${round}`);
+      }
+    });
+  }
+
+  for (const text of [
+    'rm -f .claude/hooks/gsd-notify.sh',
+    'test -f .claude/hooks/gsd-notify.sh || team-audit',
+    'bash .claude/hooks/gsd-notify.sh && team-audit',
+  ]) {
+    test(`shared file: \`${text}\` stays`, (t) => {
+      const root = installedTree(t);
+      const bytes = JSON.stringify({ hooks: { PreToolUse: [group(text)] } });
+      fs.writeFileSync(sharedPath(root), bytes);
+
+      reinstall(root);
+
+      assert.strictEqual(fs.readFileSync(sharedPath(root), 'utf8'), bytes);
+    });
+  }
 
   test('#338 move: a group of GSD commands only leaves settings.json', (t) => {
     const root = installedTree(t);

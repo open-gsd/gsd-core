@@ -15,7 +15,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { cleanup } = require('./helpers.cjs');
 const { copyRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
+const { isDeepStrictEqual } = require('node:util');
 const fc = require('./helpers/fast-check-setup.cjs');
+const {
+  gsdHookCallFile, buildNodeRunnerChainToken, buildPowerShellHookCommand,
+} = require('../gsd-core/bin/lib/runtime-hooks-surface.cjs');
 const {
   validateHookFields, mergeSharedGsdHooks, pruneManagedSettingsHooks, cleanupOrphanedHooks,
 } = require('../bin/install.js');
@@ -428,60 +432,107 @@ describe('#338 move: every hook that leaves settings.json is in settings.local.j
   const RETIRED = 'bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-notify.sh';
   const FILES = ['gsd-write-guard.js', 'gsd-read-guard.js'];
   const EVENTS = ['PreToolUse', 'PostToolUse'];
+  /** The tools each generated matcher runs on; null is all of them. */
+  const TOOLS = new Map([[undefined, null], ['*', null], ['Write', ['Write']], ['Write|Edit', ['Write', 'Edit']]]);
 
-  // `script` is set by the generator for a command that only calls that script; the oracle never parses a command.
-  const call = fc.record({
-    script: fc.constantFrom(...FILES),
-    root: fc.constantFrom('"$CLAUDE_PROJECT_DIR"', '/srv/other'),
-  }).map(({ script, root }) => ({ script, command: `node ${root}/.claude/hooks/${script}` }));
-  const other = fc.oneof(
-    fc.constantFrom(...FILES).map((file) => ({ command: `sha256sum .claude/hooks/${file} >> audit.log` })),
-    fc.constantFrom({ command: 'team-audit' }, { command: RETIRED }),
+  const text = fc.oneof(
+    fc.record({
+      file: fc.constantFrom(...FILES),
+      root: fc.constantFrom('"$CLAUDE_PROJECT_DIR"', '/srv/other'),
+    }).map(({ file, root }) => `node ${root}/.claude/hooks/${file}`),
+    fc.constantFrom(...FILES).map((file) => `sha256sum .claude/hooks/${file} >> audit.log`),
+    fc.constantFrom('team-audit', RETIRED),
   );
+  const hook = fc.record({
+    command: text,
+    args: fc.constantFrom(undefined, ['--strict']),
+    if: fc.constantFrom(undefined, 'Write(*.ts)'),
+    timeout: fc.constantFrom(undefined, 5, 60),
+  });
   const group = fc.record({
-    matcher: fc.constantFrom(undefined, 'Write', 'Write|Edit'),
-    hooks: fc.array(fc.oneof(call, other), { minLength: 1, maxLength: 3 }),
+    matcher: fc.constantFrom(...TOOLS.keys()),
+    hooks: fc.array(hook, { minLength: 1, maxLength: 3 }),
   });
   const file = fc.record(Object.fromEntries(EVENTS.map((event) => [event, fc.array(group, { maxLength: 3 })])));
 
-  const toSettings = (model) => ({
+  /** The settings object a file holds: absent fields are absent, not undefined. */
+  const toSettings = (model) => JSON.parse(JSON.stringify({
     hooks: Object.fromEntries(EVENTS.map((event) => [event, model[event].map((g) => ({
-      ...(g.matcher === undefined ? {} : { matcher: g.matcher }),
-      hooks: g.hooks.map((h) => ({ type: 'command', command: h.command })),
+      matcher: g.matcher,
+      hooks: g.hooks.map((h) => ({ type: 'command', ...h })),
     }))])),
-  });
+  }));
   const registered = (settings, event) => ((settings.hooks || {})[event] || [])
-    .flatMap((g) => g.hooks.map((h) => ({ command: h.command, matcher: g.matcher })));
+    .flatMap((g) => g.hooks.map((h) => ({ hook: h, matcher: g.matcher })));
+  const identity = ({ timeout: _timeout, ...rest }) => rest;
+  const covers = (have, need) => TOOLS.get(have) === null || have === need
+    || (TOOLS.get(need) !== null && TOOLS.get(need).every((tool) => TOOLS.get(have).includes(tool)));
 
-  test('property: nothing but a retired hook is lost, and no local hook changes', () => {
+  test('property: nothing but a retired hook is lost, no local hook changes and a second move adds nothing', () => {
     fc.assert(fc.property(file, file, (sharedModel, localModel) => {
-      const scripts = new Map([sharedModel, localModel]
-        .flatMap((model) => EVENTS.flatMap((event) => model[event].flatMap((g) => g.hooks)))
-        .map((h) => [h.command, h.script]));
       const shared = toSettings(sharedModel);
       const local = toSettings(localModel);
       const before = toSettings(sharedModel);
       const localBefore = toSettings(localModel);
 
       cleanupOrphanedHooks(shared, { shared: true });
+      const cleaned = structuredClone(shared.hooks || {});
       mergeSharedGsdHooks(shared.hooks || {}, local.hooks);
       pruneManagedSettingsHooks(shared);
+      const once = structuredClone(local);
+      mergeSharedGsdHooks(cleaned, local.hooks);
 
+      assert.deepStrictEqual(local, once);
       for (const event of EVENTS) {
         const after = registered(local, event);
         const stayed = registered(shared, event);
         for (const left of registered(before, event)) {
-          if (left.command === RETIRED) continue;
-          if (stayed.some((s) => s.command === left.command && s.matcher === left.matcher)) continue;
-          const kept = after.some((k) => (k.command === left.command && (k.matcher === undefined || k.matcher === left.matcher))
-            || (scripts.get(left.command) !== undefined && scripts.get(k.command) === scripts.get(left.command)
-              && k.matcher === left.matcher));
-          assert.ok(kept, `${event}: lost ${left.command} under ${left.matcher}`);
+          if (left.hook.command === RETIRED) continue;
+          const has = (list, matches) => list.some((k) => isDeepStrictEqual(identity(k.hook), identity(left.hook))
+            && matches(k.matcher));
+          assert.ok(has(stayed, (m) => m === left.matcher) || has(after, (m) => covers(m, left.matcher)),
+            `${event}: lost ${JSON.stringify(left)}`);
         }
         const had = registered(localBefore, event);
         assert.deepStrictEqual(after.slice(0, had.length), had);
-        assert.ok(after.every((k) => k.command !== RETIRED || had.some((h) => h.command === RETIRED)));
       }
     }));
   });
+});
+
+// ─── Which commands only call a GSD hook (#7329) ────────────────────────────
+
+describe('gsdHookCallFile — a call of a GSD hook and nothing else (#7329)', () => {
+  const PATH = '/h/.claude/hooks/gsd-write-guard.js';
+  const POWERSHELL = { platform: 'win32', runtime: 'claude', execPath: '/n/node.exe' };
+  const call = (command) => gsdHookCallFile({ type: 'command', command });
+  const chain = buildNodeRunnerChainToken({ execPath: '/n/node' });
+
+  test('reads the runner chain as the installer builds it', () => {
+    assert.strictEqual(call(`${chain} "${PATH}"`), 'gsd-write-guard.js');
+  });
+
+  for (const command of [
+    `${chain.replace('/usr/bin/node', '/usr/bin/node; team-audit')} "${PATH}"`,
+    `${chain.replace('"/n/node"', '"$(team-audit)"')} "${PATH}"`,
+    `"$(team-audit)/node" "${PATH}"`,
+    `"\`team-audit\`/node" "${PATH}"`,
+    `bash "/h/gsd-node-runner.sh" "$(team-audit)" "${PATH}"`,
+  ]) {
+    test(`refuses ${command.slice(0, 60)}`, () => assert.strictEqual(call(command), null));
+  }
+
+  test('reads the Windows form for a config path that holds a `$`', () => {
+    const command = buildPowerShellHookCommand("'C:/a$b/hooks/gsd-write-guard.js'", POWERSHELL);
+    assert.strictEqual(call(command), 'gsd-write-guard.js');
+  });
+
+  for (const [length, expected] of [[8191, 'gsd-write-guard.js'], [8192, 'gsd-write-guard.js'], [8193, null]]) {
+    test(`a PowerShell command of ${length} characters reads as ${expected}`, () => {
+      const build = (padding) => buildPowerShellHookCommand(`'/${padding}/hooks/gsd-write-guard.js'`, POWERSHELL);
+      const command = build('a'.repeat(length - build('').length));
+      assert.strictEqual(command.length, length);
+      assert.strictEqual(call(command), expected);
+    });
+  }
 });
