@@ -325,7 +325,8 @@ describe('taking a defaults.json claim back (#7312)', () => {
 const TRAILING_COMMA = '{"model_overrides": {"gsd-executor": "openai/gpt-5"},}\n';
 
 const count = (text, part) => text.split(part).length - 1;
-const NOT_AN_OBJECT = 'was not a valid JSON object';
+const NOT_AN_OBJECT = 'was not a valid JSON object, so its settings were not in effect';
+const NOT_UTF8 = Buffer.from([0x7b, 0x22, 0xff, 0xfe, 0x22, 0x2c, 0x7d]); // {"<two bytes no decoder keeps>",}
 const FRESH = { resolve_model_ids: 'omit', runtime: 'opencode' };
 const copyFile = (home, suffix = '') => `${defaultsFile(home)}.bak${suffix}`;
 
@@ -337,14 +338,14 @@ function seedDefaultsFile(t, content) {
 }
 
 describe('a defaults.json that is not a JSON object is copied and written fresh (#7312)', () => {
-  for (const [label, content] of [['a trailing comma', TRAILING_COMMA], ['a JSON array', '["opencode"]\n'], ['null', 'null']]) {
+  for (const [label, content] of [['a trailing comma', TRAILING_COMMA], ['a JSON array', '["opencode"]\n'], ['null', 'null'], ['bytes that are not UTF-8', NOT_UTF8]]) {
     test(`${label}: a fresh file, a copy byte for byte with the same mode, one message`, (t) => {
       const home = seedDefaultsFile(t, content);
       fs.chmodSync(defaultsFile(home), 0o600);
       const result = runInstaller(home, ['--opencode', '--kilo', '--global']);
       assert.equal(result.exitCode, 0, result.stderr);
       assert.deepEqual(readJson(defaultsFile(home)), FRESH);
-      assert.equal(fs.readFileSync(copyFile(home), 'utf8'), content);
+      assert.deepEqual(fs.readFileSync(copyFile(home)), Buffer.from(content));
       if (process.platform !== 'win32') assert.equal(fs.statSync(copyFile(home)).mode & 0o777, 0o600);
       assert.equal(count(result.stdout, NOT_AN_OBJECT), 1, result.stdout);
       assert.ok(result.stdout.includes(copyFile(home)), `the message names the copy: ${result.stdout}`);
@@ -375,6 +376,25 @@ describe('a defaults.json that is not a JSON object is copied and written fresh 
     assert.equal(count(printed, 'could not be copied (ENOSPC)'), 1, printed);
     assert.equal(fs.readFileSync(defaultsFile(home), 'utf8'), TRAILING_COMMA);
     assert.equal(fs.existsSync(provenanceFile(home)), false);
+  });
+
+  test('a fresh file that cannot be written leaves the original and no copy', (t) => {
+    const home = seedDefaultsFile(t, TRAILING_COMMA);
+    const { writeFileSync } = fs;
+    t.mock.method(fs, 'writeFileSync', (file, ...rest) => {
+      // The temp file of the atomic write of defaults.json.
+      if (String(file).startsWith(`${defaultsFile(home)}.tmp-`)) throw Object.assign(new Error('read-only'), { code: 'EPERM' });
+      return writeFileSync.call(fs, file, ...rest);
+    });
+    const log = t.mock.method(console, 'log', () => {});
+    assert.equal(writeDefaultsIn(home, 'opencode'), null);
+    assert.equal(writeDefaultsIn(home, 'codex'), null);
+    const printed = log.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+    log.mock.restore();
+    assert.equal(count(printed, 'Could not write'), 2, printed);
+    assert.equal(count(printed, 'A copy is at'), 0, printed);
+    assert.deepEqual(fs.readdirSync(path.join(home, '.gsd')).filter((name) => name.includes('.bak')), []);
+    assert.equal(fs.readFileSync(defaultsFile(home), 'utf8'), TRAILING_COMMA);
   });
 
   test('a failed install after a repair takes its keys back and keeps the copy', (t) => {

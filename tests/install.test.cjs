@@ -4910,7 +4910,7 @@ describe('Bug #410: defaults writer for a non-Claude runtime + GSD_TEST_MODE sid
   });
 });
 
-// Bug #1569 folded here (sibling on the SAME finishInstall resolve_model_ids block):
+// Bug #1569 folded here (sibling on the SAME defaults-writer resolve_model_ids block):
 // the #1156 default-to-"omit" step keyed its write on `!== "omit"`, so an explicit
 // `resolve_model_ids: true` opt-in (resolveModelInternal returns full materialized
 // model IDs) was silently clobbered across all 14 non-Claude runtimes. The fix
