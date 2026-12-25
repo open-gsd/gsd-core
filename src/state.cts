@@ -3191,7 +3191,8 @@ function cmdStateSnapshot(ctx: ProjectContext, raw: boolean): void {
   // Parse numeric fields
   const totalPhases = totalPhasesRaw ? parseInt(totalPhasesRaw, 10) : null;
   const totalPlansInPhase = totalPlansRaw ? parseInt(totalPlansRaw, 10) : null;
-  const progressPercent = progressRaw ? parseInt(progressRaw.replace('%', ''), 10) : null;
+  // #7455: the writers' rule reads the percent; a value without one may be a plain number.
+  const progressPercent = progressRaw ? findProgressPercent(progressRaw)?.percent ?? toFiniteNumber(progressRaw) : null;
 
   const decisions = readStateDecisions(body).entries;
   const blockers = readStateBlockers(body).entries;
