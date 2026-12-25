@@ -1756,13 +1756,6 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     const branchCheck = noGitEntry
       ? undefined
       : execGit(['-C', entry.worktree_path, 'rev-parse', '--abbrev-ref', 'HEAD'], { cwd: plan.repoRoot });
-    // #4853: record merge evidence in the manifest before tearing down the
-    // worktree and branch so a subsequent retry can distinguish an already-merged
-    // entry from one that never existed or was deleted without merging.
-    if (typeof deps.onEntryMerged === 'function') {
-      deps.onEntryMerged(entry);
-    }
-
     if (worktreeHalfRemoved) {
       // Identified above; no in-folder read ran.
     } else if (!gitResultOk(branchCheck)) {

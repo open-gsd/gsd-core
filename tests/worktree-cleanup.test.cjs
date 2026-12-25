@@ -2311,7 +2311,7 @@ ${sweep}
       }],
     }, null, 2));
 
-    const resA = runNode([GSD_TOOLS, 'query', 'worktree.cleanup-wave', '--manifest', manifestA], { cwd: repo });
+    const resA = runNodeFile([GSD_TOOLS, 'query', 'worktree.cleanup-wave', '--manifest', manifestA], { cwd: repo });
     assert.notEqual(resA.status, 0, 'Case A: cleanup-wave must block unmarked missing entry');
     const jsonA = JSON.parse(resA.stdout);
     assert.equal(jsonA.ok, false);
@@ -2320,7 +2320,7 @@ ${sweep}
     assert.ok(gitOrThrow(['branch', '--list', 'worktree-agent-real'], { cwd: repo }).trim(), 'Case A: real branch untouched');
 
     const tailA = runCleanupTail(root, repo, manifestA, cleanupTailBash);
-    assert.notEqual(tailA.status, 0, 'Case A: cleanup-tail must block unmarked missing entry');
+    assert.notEqual(tailA.status, 0, `Case A: cleanup-tail must block unmarked missing entry. stdout: ${tailA.stdout} stderr: ${tailA.stderr}`);
     assert.ok(fs.existsSync(manifestA), 'Case A: cleanup-tail must preserve manifest');
     fs.unlinkSync(manifestA);
 
@@ -2342,7 +2342,7 @@ ${sweep}
     gitOrThrow(['worktree', 'remove', '--force', deletedWt], { cwd: repo });
     gitOrThrow(['branch', '-D', 'worktree-agent-deleted'], { cwd: repo });
 
-    const resB = runNode([GSD_TOOLS, 'query', 'worktree.cleanup-wave', '--manifest', manifestB], { cwd: repo });
+    const resB = runNodeFile([GSD_TOOLS, 'query', 'worktree.cleanup-wave', '--manifest', manifestB], { cwd: repo });
     assert.notEqual(resB.status, 0, 'Case B: cleanup-wave must block manually deleted unmerged branch');
     const jsonB = JSON.parse(resB.stdout);
     assert.equal(jsonB.ok, false);
@@ -2372,7 +2372,7 @@ ${sweep}
       ],
     }, null, 2));
 
-    const firstPass = runNode([GSD_TOOLS, 'query', 'worktree.cleanup-wave', '--manifest', manifestRetry], { cwd: repo });
+    const firstPass = runNodeFile([GSD_TOOLS, 'query', 'worktree.cleanup-wave', '--manifest', manifestRetry], { cwd: repo });
     assert.notEqual(firstPass.status, 0, 'first pass must block on dirty second worktree');
     assert.ok(fs.existsSync(manifestRetry), 'manifest preserved after partial wave');
     const persisted = JSON.parse(fs.readFileSync(manifestRetry, 'utf8'));
@@ -2380,7 +2380,7 @@ ${sweep}
     assert.notEqual(persisted.worktrees[1].merged, true, 'blocked second entry must not be marked merged');
 
     fs.unlinkSync(path.join(wt2, 'dirty.tmp'));
-    const secondPass = runNode([GSD_TOOLS, 'query', 'worktree.cleanup-wave', '--manifest', manifestRetry], { cwd: repo });
+    const secondPass = runNodeFile([GSD_TOOLS, 'query', 'worktree.cleanup-wave', '--manifest', manifestRetry], { cwd: repo });
     assert.equal(secondPass.status, 0, `retry must succeed: ${secondPass.stderr}`);
     const retryJson = JSON.parse(secondPass.stdout);
     assert.equal(retryJson.ok, true);
