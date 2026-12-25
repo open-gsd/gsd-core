@@ -7,6 +7,8 @@
 // validation script and the TDD Gate Compliance contract appear in full only in tdd.md. Was
 // tests/tdd-reference-correctness.test.cjs. A section with no end marker is a finding where the test read to the
 // end of the file.
+// #7317: the TDD Proceed rule names a failed commit lookup among the unreadable sources and says what to do about it
+// (the user makes git answer), with no repository maintenance, no removal of a lock file and no deviation entry.
 
 const CITED_SECTIONS = [
   ['"Red-Green-Refactor Cycle"', 'the commit-scope contract must cite "Red-Green-Refactor Cycle"'],
@@ -65,6 +67,17 @@ module.exports = {
       .has(/Unexpected GREEN in RED phase/, 'tdd.md must carry the fail-fast rule')
       .has(/git log --oneline -E --grep/, 'tdd.md must carry the git-log gate validation script')
       .has(/## TDD Gate Compliance/, 'tdd.md must carry the TDD Gate Compliance SUMMARY.md contract');
+    ctx.doc('gsd-core/workflows/execute-phase/steps/verify-phase-goal.md')
+      .slice('**Proceed rule:**', '</step>')
+      .has('commits of plan <id>', 'the Proceed rule must name a failed commit lookup among the unreadable sources (#7317)')
+      .has('make git answer', 'the Proceed rule must say what to do about a failed commit lookup (#7317)')
+      .has('run no repository maintenance and remove no git lock file', 'the agent must not repair the repository itself (#7317)')
+      .has('git repack -d', 'the timeout suggestion must be the repack that deletes no unreachable object (#7317)')
+      .has('in each repository of the workspace', 'a timeout that names no repository must say where to repack (#7317)')
+      .has('do not remove it from the config', 'a broken repository must not be dropped from planning.sub_repos (#7317)')
+      .has('install git or fix PATH', 'a missing git has its own remedy (#7317)')
+      .lacks('git gc', 'the Proceed rule must not suggest git gc: it can delete unreachable work (#7317)')
+      .has('Write or delete no deviation entry for it', 'a failed commit lookup must neither write nor delete a deviation entry (#7317)');
     ctx.doc('agents/gsd-executor.md')
       .lacks(/git log --oneline -E --grep/, 'gsd-executor.md must not restate the git-log gate validation script: it lives only in tdd.md')
       .lacks(/If a test passes unexpectedly during RED, STOP/, 'gsd-executor.md must not restate the fail-fast rule prose: it lives only in tdd.md');
