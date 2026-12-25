@@ -82,7 +82,7 @@ describe('#7318 monitorGit: progress and stall', () => {
     assert.deepEqual(run.looker().kills, ['SIGKILL']);
   });
 
-  test('stalled at the window, not one millisecond earlier', async () => {
+  test('silence from the start of git is stalled at the window, not one millisecond earlier', async () => {
     const run = startMonitor();
     run.advance(WINDOWS.stallMs - 1);
     assert.deepEqual(run.git.kills, []);
@@ -108,32 +108,70 @@ describe('#7318 monitorGit: progress and stall', () => {
     assert.deepEqual(run.git.kills, ['SIGKILL']);
   });
 
-  test('walks and totals that only repeat end as stalled', async () => {
+  // One whole walk of an unchanging folder of 10 entries.
+  const walkOfTen = (run) => {
+    run.looker().say({ walking: 5 });
+    run.looker().say({ walking: 8 });
+    run.looker().say({ total: 10 });
+  };
+
+  test('walks and totals that only repeat end as stalled at the first equal total after the window', async () => {
     const run = startMonitor();
     run.advance(WINDOWS.lookMs);
-    // Each walk passes 5 and 8 entries and ends at 10. The last progress is in the second walk.
-    const walk = () => {
-      run.looker().say({ walking: 5 });
-      run.looker().say({ walking: 8 });
-      run.looker().say({ total: 10 });
+    walkOfTen(run); // The baseline, at 100 ms: the window passes at 700.
+    for (let at = 200; at <= 600; at += WINDOWS.lookMs) {
       run.advance(WINDOWS.lookMs);
-    };
-    walk();
-    walk();
-    for (let i = 0; i < 5; i += 1) walk();
+      walkOfTen(run);
+    }
+    run.advance(WINDOWS.lookMs);
+    assert.deepEqual(run.git.kills, [], 'the window has passed, but no walk has finished since');
+    walkOfTen(run);
+    assert.deepEqual(run.git.kills, ['SIGKILL']);
+    run.git.exit(null, 'SIGKILL');
+    assert.equal((await run.settled()).stalled, true);
+  });
+
+  test('equal totals do not stall one millisecond before the window has passed', async () => {
+    const run = startMonitor();
+    run.advance(WINDOWS.lookMs);
+    run.looker().say({ total: 10 });
+    run.advance(WINDOWS.stallMs - 1);
+    run.looker().say({ total: 10 });
+    assert.deepEqual(run.git.kills, []);
+    run.advance(1);
+    run.looker().say({ total: 10 });
     assert.deepEqual(run.git.kills, ['SIGKILL']);
   });
 
-  test('once two totals are equal, a long walk of the unchanged folder gives no more progress', async () => {
+  // Two equal totals, then one walk that advances for five windows.
+  const longWalkAfterEqualTotals = () => {
     const run = startMonitor();
     run.advance(WINDOWS.lookMs);
     run.looker().say({ total: 10 });
+    run.advance(WINDOWS.lookMs);
     run.looker().say({ total: 10 });
-    for (let walking = 1; walking <= 6; walking += 1) {
+    for (let walking = 1; walking <= 30; walking += 1) {
       run.looker().say({ walking });
       run.advance(WINDOWS.lookMs);
     }
-    assert.deepEqual(run.git.kills, ['SIGKILL'], 'stalled 600 ms after the start, whatever the walk said');
+    assert.deepEqual(run.git.kills, [], 'a walk that advances is not cut off');
+    return run;
+  };
+
+  test('a walk longer than the window after two equal totals goes on when its total differs', () => {
+    const run = longWalkAfterEqualTotals();
+    run.looker().say({ total: 9 });
+    assert.deepEqual(run.git.kills, []);
+    // The changed total started the window again.
+    run.advance(WINDOWS.lookMs);
+    run.looker().say({ total: 9 });
+    assert.deepEqual(run.git.kills, []);
+  });
+
+  test('a walk longer than the window with an equal total stalls when it finishes', () => {
+    const run = longWalkAfterEqualTotals();
+    run.looker().say({ total: 10 });
+    assert.deepEqual(run.git.kills, ['SIGKILL']);
   });
 
   for (const [label, totals] of [['the first walk', []], ['a walk after a changed total', [20, 19]]]) {
@@ -162,6 +200,22 @@ describe('#7318 monitorGit: progress and stall', () => {
     assert.deepEqual(run.git.kills, []);
     // Progress was at 100 ms, so the stall is at 700 ms; the clock is at 200.
     run.advance(WINDOWS.stallMs - WINDOWS.lookMs - 1);
+    assert.deepEqual(run.git.kills, []);
+    run.advance(1);
+    assert.deepEqual(run.git.kills, ['SIGKILL']);
+  });
+
+  test('a looker that crashes in a loop ends as stalled by silence', () => {
+    const run = startMonitor();
+    run.advance(WINDOWS.lookMs);
+    // Every looker gets to 5 entries and dies. Only the first one, at 100 ms, gets further than any before it.
+    for (let at = WINDOWS.lookMs; at < WINDOWS.stallMs; at += WINDOWS.lookMs) {
+      run.looker().say({ walking: 5 });
+      run.looker().exit(1);
+      run.advance(WINDOWS.lookMs);
+    }
+    assert.equal(run.lookers.length, 6);
+    run.advance(WINDOWS.lookMs - 1);
     assert.deepEqual(run.git.kills, []);
     run.advance(1);
     assert.deepEqual(run.git.kills, ['SIGKILL']);

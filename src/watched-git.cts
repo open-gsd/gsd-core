@@ -6,9 +6,11 @@
  * `--monitor`), which runs git on pipes of its own and starts a looker process (`--look`) that counts the
  * entries in the folder. The monitor makes no file system call on that folder, so a hung disk cannot hold it.
  *
- * Progress rule: a finished count that differs from the one before it, or a walk that passes the furthest
- * count seen since the last finished one. Once two finished counts are equal, walking counts for nothing until
- * a count differs, so a folder that stopped changing gives at most two more walks of progress.
+ * Git is stalled on either of two conditions, both over `stallMs`:
+ *   silence: no finished count and no walk passing the furthest count since the last finished one, counted
+ *            from the start of git (a dead disk, or no looker that can run);
+ *   unchanged: a finished count equals the one before it and the last change is that long ago. The first
+ *            finished count is the baseline. Decided only when a walk finishes, so a long walk is not cut off.
  */
 
 import childProcess from 'node:child_process';
@@ -113,7 +115,8 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
     let exited = false;
     let looker: WatchedChild | null = null;
     let lastTotal: number | null = null;
-    let unchanged = false;
+    /** `stallMs` have passed since the last finished count that differed (or the first one). */
+    let windowPassed = false;
     let furthest = 0;
 
     const git = deps.spawnGit();
@@ -142,13 +145,21 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
       // Git that has already exited is not stalled; its exit event ends the run.
       if (git.exitCode !== null || git.signalCode !== null) return;
       stalled = true;
+      cancel('silence');
+      cancel('window');
       stopLooker();
       git.kill('SIGKILL');
       later('kill', windows.lookMs, () => finish(null, null, { stillRunning: true }));
     };
-    const progress = (): void => later('stall', windows.stallMs, onStall);
+    const heard = (): void => later('silence', windows.stallMs, onStall);
+    const startWindow = (): void => {
+      windowPassed = false;
+      later('window', windows.stallMs, () => { windowPassed = true; });
+    };
 
     const onLine = (line: string): void => {
+      // Lines can follow, in the same chunk, the one that declared the stall.
+      if (stalled) return;
       let message: { walking?: unknown; total?: unknown };
       try {
         message = JSON.parse(line) as typeof message;
@@ -156,14 +167,17 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
         return;
       }
       if (typeof message?.total === 'number') {
-        const changed = lastTotal !== null && message.total !== lastTotal;
-        unchanged = lastTotal !== null && !changed;
-        lastTotal = message.total;
+        heard();
         furthest = 0;
-        if (changed) progress();
+        if (message.total !== lastTotal) {
+          lastTotal = message.total;
+          startWindow();
+        } else if (windowPassed) {
+          onStall();
+        }
       } else if (typeof message?.walking === 'number' && message.walking > furthest) {
         furthest = message.walking;
-        if (!unchanged) progress();
+        heard();
       }
     };
 
@@ -203,7 +217,8 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
       exited = true;
       // Git that exits by itself wins over a stall declared a moment before.
       if (stalled && signal === null) stalled = false;
-      cancel('stall');
+      cancel('silence');
+      cancel('window');
       cancel('kill');
       stopLooker();
       if (stalled) finish(code, signal);
@@ -214,7 +229,7 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
       if (exited) finish(code, signal);
     });
 
-    progress();
+    heard();
     later('look', windows.lookMs, startLooker);
   });
 }
@@ -228,19 +243,17 @@ export function countEntries(dir: string, onEntry: (count: number) => void = () 
   let count = 0;
   while (stack.length > 0) {
     const current = stack.pop() as string;
+    let entries: fs.Dirent[];
     try {
-      const handle = fs.opendirSync(current);
-      try {
-        for (let entry = handle.readSync(); entry !== null; entry = handle.readSync()) {
-          count += 1;
-          if (entry.isDirectory()) stack.push(path.join(current, entry.name));
-          onEntry(count);
-        }
-      } finally {
-        handle.closeSync();
-      }
+      // One call, no handle held while counting: on Windows an open handle can make git's rmdir of a parent fail.
+      entries = fs.readdirSync(current, { withFileTypes: true });
     } catch {
-      // Removed or unreadable while the walk was on it.
+      continue; // Removed or unreadable while the walk was on it.
+    }
+    for (const entry of entries) {
+      count += 1;
+      if (entry.isDirectory()) stack.push(path.join(current, entry.name));
+      onEntry(count);
     }
   }
   return count;

@@ -2784,7 +2784,7 @@ Known limit: the kill terminates `git`, not the hook process it spawned. A hook 
 
 **Worktree removal and a removal that stalls (#7318)**
 
-`git worktree remove` deletes every file in the checkout, so its time grows with the checkout, build output included. It has no time limit. In `cleanup-wave`, in `reap-orphans` and in the rollback of `worktree create` it is watched instead: every 10 seconds the entries left in the folder are counted, and git is stopped only after 60 seconds without any change. A large checkout takes as long as it takes.
+`git worktree remove` deletes every file in the checkout, so its time grows with the checkout, build output included. It has no time limit. In `cleanup-wave`, in `reap-orphans` and in the rollback of `worktree create` it is watched instead: every 10 seconds the entries left in the folder are counted, and git is stopped only after 60 seconds without any change (a folder that cannot be counted for that long counts as unchanged). A large checkout takes as long as it takes.
 
 In `cleanup-wave`, a stalled removal blocks the entry on `reason: "worktree_remove_stalled"`. The message names the folder and the seconds without change, and says if git could not be stopped and may still be running. The merge has landed. Nothing else is done for that entry: no unlock or second removal, no prune, and the branch is kept, because the folder may be partly deleted. The rest of the wave is processed. To finish by hand, delete the folder, run `git worktree prune`, then `git branch -d <branch>`. A removal that git refuses, or that a signal from outside ends, is still unlocked and retried, and reports `worktree_remove_failed` if it keeps failing.
 
