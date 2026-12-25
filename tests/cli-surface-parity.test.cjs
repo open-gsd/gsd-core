@@ -12,6 +12,7 @@
 
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 
 const {
   CLI_SURFACE,
@@ -27,6 +28,7 @@ const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { buildManifest } = require('../scripts/gen-cli-surface-manifest.cjs');
 const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
+const { shippedVerbCalls } = require('./helpers/shipped-verb-calls.cjs');
 
 const UNDECLARED_BASELINE = 41; // set by the P1a implementation commit to the P1a count, lowered by each later sub-PR (#6088-#6090)
 const SENTINEL = '--zz-undeclared-6051';
@@ -503,5 +505,45 @@ describe('CLI_SURFACE registry', () => {
 
   test('T-G5: agent-skills is workstream scoped', () => {
     assert.equal(CLI_SURFACE['agent-skills'].workstreamScoped, true);
+  });
+});
+
+// ─── every shipped call of the #6088 families parses ───────────────────────
+
+/** Calls the scan of the shipped markdown found when this floor was set; fewer means the scan went blind. */
+const SHIPPED_CALL_FLOOR = 354;
+// The calls that code makes (hooks/), in the form they pass.
+const CODE_CALLS = [
+  ['state', 'record-session', '--stopped-at', 'here', '--session', 's', '--role', 'r', '--role-id', 'r1'],
+  ['state', 'session-resume', '--handoff', 'h.md', '--session', 's', '--role-id', 'r1', '--action', 'resume'],
+];
+// Prose that names the verb without its two required flags; the handler refused a flagless call before too.
+const NAMED_NOT_CALLED = ['validate context'];
+
+function refusal(argv) {
+  const dotted = `${argv[0]}.${argv[1]}`;
+  const verb = Object.hasOwn(CLI_SURFACE, dotted) ? dotted : argv[0];
+  if (!Object.hasOwn(CLI_SURFACE, verb)) return 'no declared verb';
+  const result = parseNamedArgs(argv, CLI_SURFACE[verb]);
+  return result.ok ? null : result.reason;
+}
+
+describe('#6088 shipped calls of the declared families', () => {
+  const calls = shippedVerbCalls(path.join(__dirname, '..'));
+
+  test(`the scan finds at least ${SHIPPED_CALL_FLOOR} calls`, () => {
+    assert.ok(calls.length >= SHIPPED_CALL_FLOOR, `found ${calls.length}`);
+  });
+
+  test('none is refused by the declared spec', () => {
+    const refused = calls
+      .filter((c) => !NAMED_NOT_CALLED.includes(c.argv.join(' ')))
+      .map((c) => ({ at: `${c.file}:${c.line}`, argv: c.argv.join(' '), why: refusal(c.argv) }))
+      .filter((c) => c.why !== null);
+    assert.deepEqual(refused, []);
+  });
+
+  test('the calls made from code are not refused', () => {
+    assert.deepEqual(CODE_CALLS.map(refusal), CODE_CALLS.map(() => null));
   });
 });

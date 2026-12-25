@@ -1380,7 +1380,9 @@ describe('#6088 phaseArg', () => {
       [['3.1', '--phase=03.1'], '03.1'],
       [['03.1', '3.1'], '03.1'],
       [['12a', '--phase', '12A'], '12A'],
-      [['CK-01', '--phase', '1'], '1'],
+      [['CK-01', '--phase', 'CK-1'], 'CK-1'],
+      [['2FA', '--phase', '2FA'], '2FA'],
+      [['2-FACTOR-AUTH', '2-FACTOR-AUTH'], '2-FACTOR-AUTH'],
       [['AUTH-101', '--phase', 'AUTH-101'], 'AUTH-101'],
       [['GSD.01-03', '--phase', 'gsd.01-3'], 'gsd.01-3'],
     ]) {
@@ -1397,8 +1399,66 @@ describe('#6088 phaseArg', () => {
       ['AUTH-101', '--phase', 'API-101'],
       ['1', 'CK-01', '--phase', 'AB-01'],
       ['GSD.01-03', '--phase', 'GSD.02-03'],
+      // Two ids that the numeric comparison alone reads as one.
+      ['2FA', '2FB'],
+      ['2-FACTOR-AUTH', '2-FACTOR-SMS'],
+      // A project code on one side only: the parser does not know the project's naming.
+      ['AUTH-3', '3'],
+      ['CK-01', '--phase', '1'],
     ]) {
       assert.strictEqual(phaseArg(...tail).ok, false, JSON.stringify(tail));
     }
+  });
+
+  test('two custom ids that differ in text are always two different phases', () => {
+    const letters = fc.array(fc.constantFrom('A', 'B', 'F', 'x'), { minLength: 2, maxLength: 4 }).map((a) => a.join(''));
+    const customId = fc.oneof(
+      fc.tuple(fc.nat(30), letters).map(([n, a]) => `${n}${a}`),
+      fc.tuple(fc.nat(30), letters, letters).map(([n, a, b]) => `${n}-${a}-${b}`),
+      fc.tuple(letters, letters).map(([a, b]) => `${a}-${b}`),
+    );
+    fc.assert(
+      fc.property(customId, customId, (a, b) => {
+        fc.pre(a !== b);
+        assert.strictEqual(phaseArg(a, b).ok, false, `${a} ${b}`);
+      }),
+    );
+  });
+
+  test('a --phase without a value beside a phase word says the flag needs one', () => {
+    for (const tail of [['3', '--phase='], ['3', '--phase', '']]) {
+      const result = phaseArg(...tail);
+      assert.strictEqual(result.ok, false, JSON.stringify(tail));
+      assert.strictEqual(result.reason, '--phase requires a value', JSON.stringify(tail));
+    }
+  });
+});
+
+describe('#6088 an unknown-flag template shows control characters escaped', () => {
+  const spec = { positionals: 0, unknownFlagMessage: 'no {flag} here' };
+
+  test('an ordinary flag is shown as typed; a control character is escaped', () => {
+    assert.strictEqual(parseNamedArgs(['--zz'], spec).reason, 'no --zz here');
+    assert.strictEqual(parseNamedArgs(['--a\u001b[31m'], spec).reason, 'no --a\\u001b[31m here');
+  });
+});
+
+describe('#6088 positionalWords and the validation walk agree on what a word is', () => {
+  const projection = require('../gsd-core/bin/lib/command-arg-projection.cjs');
+  const spec = {
+    booleanFlags: ['on'], valueFlags: ['v'], optionalValueFlags: ['o'], eqFlags: ['v'], listFlags: ['list'], multiwordFlags: ['name'],
+    positionals: 0, interleavedPositionals: true,
+  };
+  const token = fc.constantFrom('--on', '--v', '--v=1', '--o', '--list', '--name', 'a', 'b', 'c');
+
+  test('the first word the walk refuses is the first word positionalWords returns', () => {
+    fc.assert(
+      fc.property(fc.array(token, { maxLength: 8 }), (argv) => {
+        const words = projection.positionalWords(argv, spec, 0);
+        const result = parseNamedArgs(argv, spec);
+        if (words.length === 0) assert.strictEqual(result.ok, true, JSON.stringify(argv));
+        else assert.strictEqual(result.arg, words[0], JSON.stringify(argv));
+      }),
+    );
   });
 });

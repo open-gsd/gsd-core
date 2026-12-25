@@ -1258,6 +1258,65 @@ suite('audit-open acknowledge without both flags it needs', [
 ].map(([f, missing]) => lock(`audit-open acknowledge --${f}`, ['audit-open', 'acknowledge', ...`--${f}`.split(' ')],
   refusedAs(`missing required flag --${missing} <value>`))));
 
+// ─── review findings of the migration ──────────────────────────────────────
+
+const usage = (message) => ({ exit: 1, reason: 'usage', message, after: { clean: true } });
+
+suite('#6088 two different custom ids are two phases', [
+  lock('phase complete 2FA 2FB', ['phase', 'complete', '2FA', '2FB'], usage('two different phases')),
+]);
+
+suite('#6088 a repeated flag of a writing verb is refused, not dropped', [
+  lock('phases clear two --archive-version',
+    ['phases', 'clear', '--confirm', '--archive-version', 'v1.0', '--archive-version', 'v2.0'],
+    usage('--archive-version given more than once')),
+  lock('phase add-batch two --descriptions',
+    ['phase', 'add-batch', '--descriptions', '["One"]', '--descriptions', '["Two"]'],
+    usage('--descriptions given more than once')),
+]);
+
+suite('#6088 phase add-batch keeps refusing --id among the descriptions', [
+  lock('phase add-batch --descriptions with --id', ['phase', 'add-batch', '--descriptions', '["--id","X"]'],
+    { exit: 1, reason: 'phase_naming_not_custom', after: { clean: true } }),
+]);
+
+suite('#6088 the shipped plan-progress call takes the plan id and the status word', [
+  lock('update-plan-progress N plan complete', ['roadmap', 'update-plan-progress', '3', '03-01', 'complete'],
+    ok({ json: { updated: true, phase: '3', complete: true }, after: { checked: ['Phase 3'] } })),
+]);
+
+suite('#6088 a stray word after run is refused', [
+  lock('audit-open run extra', ['audit-open', 'run', 'extra'], usage('unexpected positional argument "extra"')),
+  lock('audit-uat run extra', ['audit-uat', 'run', 'extra'], usage('unexpected positional argument "extra"')),
+]);
+
+suite('#6088 an empty --phase beside a phase word says the flag needs a value', [
+  lock('phase complete 3 --phase=', ['phase', 'complete', '3', '--phase='], usage('--phase requires a value')),
+]);
+
+describe('#6088 the milestone version is read wherever the flags stand', () => {
+  before(setUpSuite);
+  after(tearDownSuite);
+
+  for (const [name, flagFirst, versionFirst] of [
+    ['archive-quick --dry-run', ['milestone', 'archive-quick', '--dry-run', 'v1.0'], ['milestone', 'archive-quick', 'v1.0', '--dry-run']],
+    ['complete --dry-run', ['milestone', 'complete', '--dry-run', 'v1.0'], ['milestone', 'complete', 'v1.0', '--dry-run']],
+  ]) {
+    test(name, () => {
+      const root = makeProject();
+      try {
+        const expected = run(root, versionFirst);
+        const actual = run(root, flagFirst);
+        assert.equal(expected.exitCode, 0, expected.stderr);
+        assert.equal(actual.exitCode, 0, actual.stderr);
+        assert.equal(actual.stdout, expected.stdout);
+      } finally {
+        cleanup(root);
+      }
+    });
+  }
+});
+
 // ─── row 28: shipped call forms ────────────────────────────────────────────
 
 // One argv per verb and per flag that shipped workflows, agents, commands, docs and tests pass
