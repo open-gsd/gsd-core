@@ -41,7 +41,7 @@ const { stripShippedMilestones, extractCurrentMilestone, extractCurrentMilestone
 /** Every phase-list entry line, any phase: the rows between two of them belong to the first. */
 const ANY_PHASE_ENTRY_LINE = phaseEntryRegExp('Phase[ \\t][^\\r\\n]*$', 'gi');
 import { tokenizeHeadings, iterateBullets, stripFencedCode, updateBullet, scanFencedBlocks, matchFenceDelimiter } from './markdown-sectionizer.cjs';
-import { blankFencedCode, exampleRanges, hiddenLineStarts, commentLineStarts, findTableWithColumns, isDelimiterRow, parseMarkdownTable, splitTableRow, updateTableCell } from './markdown-table.cjs';
+import { blankFencedCode, exampleRanges, hiddenLineStarts, findTableWithColumns, isDelimiterRow, parseMarkdownTable, splitTableRow, updateTableCell } from './markdown-table.cjs';
 import { clampPercent } from './phase-lifecycle.cjs';
 import { normalizeMilestoneToken, editRoadmapProgress, parseProgressPhaseCell, progressPhaseCellRe, milestoneRowMatch } from './roadmap-progress.cjs';
 import { platformWriteSync, contentChangedAfterNormalize } from './shell-command-projection.cjs';
@@ -1357,27 +1357,33 @@ function phaseStatusHeader(text: string): number {
  * - No example names a phase table column: the slice is treated as one without a fence. The writers start at the
  *   Plans header, else at the start of the slice; the reader takes the Plans table, else `status` of phaseTableStarts.
  * - Else the first header line outside HTML comments names the table: of the first shape (a Plans column), else of
- *   phaseStatusHeader; null: no such line. It counts by its cells alone. A header that stands in a closed code fence
+ *   phaseStatusHeader. A header line counts by its cells alone. Only inside comments: `readOnly`. None outside the
+ *   examples at all: null. A header that stands in a closed code fence
  *   (`hiddenLineStarts`) or has no delimiter row is `readOnly`: nothing is written and the record is unknown. Else the table is written to its
  *   last row. `around` says what surrounds it: for the first shape `text` from its header on, as without an example;
  *   for the other the whole `text`.
  */
 function phaseTableFor(slice: string): { text: string; restore: (edited: string) => string; header: number; from: number; to: number; around?: string; readOnly?: boolean } | null {
-  const examples = exampleRanges(slice);
-  if (!examples.some(({ start, end }) => namesPhaseColumn(slice.slice(start, end)))) {
+  if (!exampleRanges(slice).some(({ start, end }) => namesPhaseColumn(slice.slice(start, end)))) {
     const { text, restore } = withoutExamples(slice);
     const { plans, status } = phaseTableStarts(text);
     return { text, restore, header: plans !== -1 ? plans : status, from: Math.max(plans, 0), to: text.length };
   }
-  // Comments are read on `slice` without its examples (same offsets): the view has no fence left, so a `<!--` in a
-  // closed code block would open a comment there.
+  // The view has no fence left, so the lines hidden in it are those of HTML comments.
   const view = blankFencedCode(slice);
-  const hidden = commentLineStarts(examples.reduce((rest, { start, end }) => rest.slice(0, start) + rest.slice(start, end).replace(/[^\r\n]/g, ' ') + rest.slice(end), slice));
+  const hidden = hiddenLineStarts(view);
   const visible = view.replace(/[^\n]+/g, (line: string, at: number) => (hidden.has(at) ? line.replace(/[^\r]/g, ' ') : line));
   const { text, shown, restore } = withoutExamples(slice, visible);
-  const { plans } = phaseTableStarts(shown);
-  const from = plans !== -1 ? plans : phaseStatusHeader(shown);
-  if (from === -1) return null;
+  const headers = (laid: string): { plans: number; from: number } => {
+    const { plans } = phaseTableStarts(laid);
+    return { plans, from: plans !== -1 ? plans : phaseStatusHeader(laid) };
+  };
+  const { plans, from } = headers(shown);
+  if (from === -1) {
+    // Every header outside the examples is hidden: unknown, never the checklist, however the comments were judged.
+    const at = headers(withoutExamples(slice, view).shown).from;
+    return at === -1 ? null : { text, restore, header: at, from: at, to: at, readOnly: true };
+  }
   const fenced = hiddenLineStarts(text).has(from);
   const readOnly = fenced || !hasDelimiterRow(shown, from);
   const around = readOnly ? undefined : plans !== -1 ? text.slice(from) : text;
