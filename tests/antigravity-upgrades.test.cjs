@@ -247,7 +247,6 @@ for (const [name, configure, fileName, before] of [
   ['configureAntigravityPermissions', configureAntigravityPermissions, 'settings.json', { permissions: 'x' }],
   ['configureAntigravityPermissions', configureAntigravityPermissions, 'settings.json', { permissions: { allow: 'x' } }],
   ['configureKiloPermissions', configureKiloPermissions, 'kilo.json', { permission: 'allow' }],
-  ['configureOpencodePermissions', configureOpencodePermissions, 'opencode.json', { permission: 7 }],
 ]) {
   test(`${name} leaves ${JSON.stringify(before)} as it is`, (t) => {
     const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'gsd-7517-section-'));
@@ -301,6 +300,12 @@ test('mergeClaudePermissions keeps an allow and a deny that are no lists', () =>
   const settings = { permissions: { allow: 'Bash', deny: { a: 1 } } };
   mergeClaudePermissions(settings);
   assert.deepEqual(settings, { permissions: { allow: 'Bash', deny: { a: 1 } } });
+});
+
+test('mergeClaudePermissions still retires a legacy deny rule beside an allow that is no list', () => {
+  const settings = { permissions: { allow: 'Bash', deny: ['Read(.env)', 'WebSearch'] } };
+  mergeClaudePermissions(settings);
+  assert.deepEqual(settings, { permissions: { allow: 'Bash', deny: ['WebSearch'] } });
 });
 
 // AC-style proof: the companion mcp_config.json points at (bin/gsd-mcp-server.js)

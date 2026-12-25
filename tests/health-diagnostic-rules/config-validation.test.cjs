@@ -177,6 +177,25 @@ describe('E005 — config.json invalid JSON', () => {
   });
 
   // #7517: a file that cannot be read is not a parse error, and is named by its error code only.
+  // #7517: under GSD_PROJECT the repair writes the project's file (#3749), so that file is the one diagnosed.
+  test('diagnoses the config.json of the GSD_PROJECT project, not the root one', (t) => {
+    const cwd = createTempDir('gsd-7517-project-');
+    const previous = process.env.GSD_PROJECT;
+    t.after(() => {
+      if (previous === undefined) delete process.env.GSD_PROJECT;
+      else process.env.GSD_PROJECT = previous;
+      cleanup(cwd);
+    });
+    writeConfig(cwd, {});
+    fs.mkdirSync(path.join(planningDirOf(cwd), 'second'));
+    fs.writeFileSync(path.join(planningDirOf(cwd), 'second', 'config.json'), '{');
+    process.env.GSD_PROJECT = 'second';
+
+    const [diagnostic] = ruleFor('E005').check(buildPlanningSnapshot(resolveProjectContext(cwd)));
+
+    assert.equal(diagnostic.message, 'config.json: JSON parse error');
+  });
+
   test('says a config.json that is a folder could not be read', (t) => {
     const cwd = createTempDir('gsd-7517-e005-dir-');
     t.after(() => cleanup(cwd));

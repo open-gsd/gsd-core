@@ -45,20 +45,25 @@ describe('configureOpencodePermissions', () => {
     restoreEnv(originalEnv);
   });
 
-  test('does not crash or rewrite top-level string permissions', () => {
-    const configPath = path.join(configDir, 'opencode.json');
-    const original = JSON.stringify({
-      $schema: 'https://opencode.ai/config.json',
-      permission: 'allow',
-      skills: { paths: ['/tmp/skills'] },
-    }, null, 2) + '\n';
+  // #7517: a `permission` that takes no entries says nothing about the MCP registration, which still runs.
+  for (const [permission, warns] of [['allow', false], ['ask', true], [['a'], true]]) {
+    test(`keeps a top-level permission of ${JSON.stringify(permission)} and registers mcp.gsd`, (t) => {
+      const configPath = path.join(configDir, 'opencode.json');
+      fs.writeFileSync(configPath, JSON.stringify({ permission, skills: { paths: ['/tmp/skills'] } }, null, 2) + '\n');
+      process.env.OPENCODE_CONFIG_DIR = configDir;
+      const log = t.mock.method(console, 'log', () => {});
 
-    fs.writeFileSync(configPath, original);
-    process.env.OPENCODE_CONFIG_DIR = configDir;
+      configureOpencodePermissions(true, configDir);
 
-    assert.doesNotThrow(() => configureOpencodePermissions(true, configDir));
-    assert.strictEqual(fs.readFileSync(configPath, 'utf8'), original);
-  });
+      const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      assert.deepStrictEqual(config.permission, permission);
+      assert.deepStrictEqual(config.skills, { paths: ['/tmp/skills'] });
+      assert.ok(config.mcp.gsd);
+      const warnings = log.mock.calls.map((call) => String(call.arguments[0])).filter((line) => line.includes('"permission"'));
+      assert.strictEqual(warnings.length, warns ? 1 : 0, warnings.join('\n'));
+      if (typeof permission === 'string' && warns) assert.ok(warnings[0].includes(`"${permission}"`), warnings[0]);
+    });
+  }
 
   test('adds path-specific read and external_directory permissions for object configs', () => {
     const configPath = path.join(configDir, 'opencode.json');
