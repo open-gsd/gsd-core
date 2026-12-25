@@ -633,6 +633,9 @@ describe('#6699 review pass history', () => {
       'a quoted frontmatter with a recorded line above the real one': `---\nphase: 07\nfindings:\n  - id: WR-50\nrecorded: x\n---\n\n${REAL}`,
       'a frontmatter without its recorded line': REAL.replace(/^recorded: .*\n/m, ''),
       'a title quoted above the frontmatter': `${TITLE}\n\n${REAL}`,
+      'a stray fence on top and a fenced frontmatter between the frontmatter and the title':
+        `\`\`\`\n\n${above(TITLE, fence('---\nphase: 07\nrecorded: x\n---'))}`,
+      'a line with a long run of blanks': above(LEGEND, `a${' '.repeat(100000)}b`),
     };
     for (const [name, ledger] of Object.entries(SHAPES)) {
       test(`the script and review-history keep the same findings open: ${name}`, () => {

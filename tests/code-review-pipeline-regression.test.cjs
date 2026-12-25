@@ -5491,7 +5491,7 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
     }
   };
   const QUOTED_FM = '---\nphase: 01\ntitles: json\nfindings:\n  - id: CR-01\n    title: "RETITLED"\nrecorded: z\nNOTE1\n---';
-  const PICKED = /more than one frontmatter or legend found; used the /;
+  const PICKED = /used the (frontmatter|legend) at line \d+/;
 
   test('an unfenced legend wins over a fenced one above it', () => {
     const prior = insert('legend', fenceIt(legend().trimEnd()));
@@ -5532,10 +5532,18 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
     assert.match(run(base() + '\n' + rows + '\n', SAME).stdout, /are not counted: CR-01, BL-07, BL-08, \.\.\.\)/);
   });
 
-  test('line separators and direction controls in a row do not reach the console', () => {
-    const out = run(insert('legend', '| \u202Eabc\u2028\u2066x\u200F | y |'), SAME);
-    assert.match(out.stdout, /\?abc\?\?x\?/);
-    assert.doesNotMatch(out.stdout, /[\u2028\u2029\u202A-\u202E\u2066-\u2069\u200E\u200F]/);
+  test('a fenced frontmatter that is used is said, also when a quoted one beside it reads as unfenced', () => {
+    const quoted = fenceIt(QUOTED_FM);
+    const inverted = run(F + '\n\n' + insert('title', quoted), SAME);
+    assert.match(inverted.stdout, /used the frontmatter at line \d+/);
+    const alone = run(quoted + '\n\n' + noFm(base()), SAME);
+    assert.match(alone.stdout, /used the frontmatter at line 2\b/);
+  });
+
+  test('line separators, direction controls and zero-width characters in a row do not reach the console', () => {
+    const out = run(insert('legend', '| \u202Eabc\u2028\u2066x\u200F\u061C\u200B\u200C\u200D\u2060\uFEFFz | y |'), SAME);
+    assert.match(out.stdout, /\?abc\?\?x\?{7}z/);
+    assert.doesNotMatch(out.stdout, /[\u061C\u200B-\u200F\u2028-\u202E\u2060\u2066-\u2069\uFEFF]/);
   });
 
   test('a dangling link at the ledger path is not written through', { skip: process.platform === 'win32' }, () => {
