@@ -445,7 +445,7 @@ node gsd-tools.cjs graphify status
 # Exibe alterações desde a última construção
 node gsd-tools.cjs graphify diff
 
-# Grava um snapshot nomeado do grafo atual
+# Grava um snapshot do grafo atual
 node gsd-tools.cjs graphify build snapshot
 ```
 

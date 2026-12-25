@@ -128,7 +128,8 @@ function computeEffectiveConcurrency(input: EffectiveConcurrencyInput): number {
   let concurrency = input.jobs === 'auto'
     ? input.capacity
     : Math.min(input.taskCount, input.jobs, input.capacity);
-  if (input.isolation === 'none' && input.mutating) {
+  // #6089: an empty or missing isolation is `none`: an unset shell variable must not lift the cap.
+  if ((input.isolation === 'none' || !input.isolation) && input.mutating) {
     concurrency = Math.min(concurrency, 1);
   }
   return Math.max(concurrency, 0);

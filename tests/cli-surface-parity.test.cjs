@@ -215,6 +215,9 @@ describe('manifest agrees with real dispatch', () => {
   let observe;
   before(() => {
     tmpProject = createTempProject();
+    // #6089: `refactor` answers "disabled" for any argv while its capability is off.
+    fs.mkdirSync(path.join(tmpProject, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(tmpProject, '.planning', 'config.json'), JSON.stringify({ refactor: { trigger_enabled: true } }));
     observe = makeObserver(tmpProject);
   });
   after(() => {
@@ -1033,6 +1036,7 @@ describe('#6088 the shipped-call scan', () => {
     ['two echoes in one substitution', [`${CALL} $([ a ] && echo --tdd || echo --validate)`], ['init execute-phase 1 --tdd', 'init execute-phase 1 --validate'], []],
     ['a flag that only begins like a global one', [`${CALL} \${X:+--raw-x}`], ['init execute-phase 1 --raw-x'], []],
     ['a global flag', [`${CALL} \${X:+--raw}`], [], []],
+    ['a flag and its value as two guarded expansions', [`${CALL} \${X:+--wave} \${X:+"$X"}`], ['init execute-phase 1 --wave 3'], []],
   ];
   test('reads the docs and their translations, but not the records under them', () => {
     const root = createTempProject();

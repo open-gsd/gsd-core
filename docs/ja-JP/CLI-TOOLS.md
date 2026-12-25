@@ -442,7 +442,7 @@ node gsd-tools.cjs graphify status
 # 前回のビルドからの変更を表示
 node gsd-tools.cjs graphify diff
 
-# 現在のグラフの名前付きスナップショットを書き込む
+# 現在のグラフのスナップショットを書き込む
 node gsd-tools.cjs graphify build snapshot
 ```
 

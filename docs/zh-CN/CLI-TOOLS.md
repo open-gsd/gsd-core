@@ -442,7 +442,7 @@ node gsd-tools.cjs graphify status
 # 显示自上次构建以来的变更
 node gsd-tools.cjs graphify diff
 
-# 写入当前图谱的命名快照
+# 写入当前图谱的快照
 node gsd-tools.cjs graphify build snapshot
 ```
 

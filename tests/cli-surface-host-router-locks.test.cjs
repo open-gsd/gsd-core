@@ -2124,6 +2124,9 @@ describe('#6089: a gate refuses --__proto__ like any other unknown flag', () => 
 });
 
 describe('#6089 amendment 4: the graphify command reads the term as data', () => {
+  before(setUpSuite);
+  after(tearDownSuite);
+
   test('a term with $(…) reaches gsd-tools as typed and runs nothing', { skip: process.platform === 'win32' }, () => {
     const command = fs.readFileSync(path.join(__dirname, '..', 'commands', 'gsd', 'graphify.md'), 'utf8');
     const block = command.split('### Step 2a -- Query')[1].split('```bash\n')[1].split('\n```')[0];

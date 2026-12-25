@@ -1603,20 +1603,23 @@ describe('#6089 a repeatable flag may keep an empty occurrence', () => {
 // Matrix row 21: a reference scanner against the three readers of the seam.
 describe('#6089 value extraction, the walk and positionalWords agree, verbatim included', () => {
   const projection = require('../gsd-core/bin/lib/command-arg-projection.cjs');
-  const spec = { ...VERBATIM_SPEC, interleavedPositionals: true, positionals: 100 };
   const argvs = fc.array(fc.constantFrom('--on', '--plan', '--plan=x', '--v', '--v=1', '--zz', '--', 'a', 'b', ''), { maxLength: 9 });
+  // Which of --plan is verbatim and whether --v has an `=` form.
+  const kinds = fc.record({ verbatim: fc.boolean(), eq: fc.boolean() });
 
-  function scan(argv) {
+  function scan(argv, { verbatim, eq }) {
     const out = { plan: undefined, v: undefined, on: false, words: [], unknown: [] };
     for (let i = 0; i < argv.length; i += 1) {
       const t = argv[i];
       const next = argv[i + 1];
+      const plain = next !== undefined && !next.startsWith('--') ? next : null;
       if (t === '--plan') {
-        if (out.plan === undefined) out.plan = next ?? null;
-        if (next !== undefined) i += 1;
-      } else if (t === '--v' || t === '--v=1') {
+        const value = verbatim ? next ?? null : plain;
+        if (out.plan === undefined) out.plan = value;
+        if (value !== null) i += 1;
+      } else if (t === '--v' || (eq && t === '--v=1')) {
         const inline = t === '--v=1';
-        const value = inline ? '1' : next !== undefined && !next.startsWith('--') ? next : null;
+        const value = inline ? '1' : plain;
         if (out.v === undefined) out.v = value;
         if (!inline && value !== null) i += 1;
       } else if (t === '--on') out.on = true;
@@ -1626,12 +1629,14 @@ describe('#6089 value extraction, the walk and positionalWords agree, verbatim i
     return out;
   }
 
-  test('for any argv', () => {
+  test('for any argv and either kind of flag', () => {
     fc.assert(
-      fc.property(argvs, (argv) => {
-        const at = JSON.stringify(argv);
-        const expected = scan(argv);
-        const { data } = parseNamedArgs(argv, { ...VERBATIM_SPEC, positionals: 'rest' });
+      fc.property(argvs, kinds, (argv, kind) => {
+        const flags = { valueFlags: ['plan', 'v'], booleanFlags: ['on'], verbatimFlags: kind.verbatim ? ['plan'] : [], eqFlags: kind.eq ? ['v'] : [] };
+        const spec = { ...flags, interleavedPositionals: true, positionals: 100 };
+        const at = JSON.stringify([kind, argv]);
+        const expected = scan(argv, kind);
+        const { data } = parseNamedArgs(argv, { ...flags, positionals: 'rest' });
         assert.deepStrictEqual(data, { plan: expected.plan ?? null, v: expected.v ?? null, on: expected.on }, at);
         assert.deepStrictEqual(projection.positionalWords(argv, spec, 0), expected.words, at);
         const walked = parseNamedArgs(argv, spec);

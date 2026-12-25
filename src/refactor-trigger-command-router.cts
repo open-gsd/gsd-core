@@ -51,6 +51,8 @@ import configLoaderMod = require('./config-loader.cjs');
 import phaseLocatorMod = require('./phase-locator.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspaceMod = require('./planning-workspace.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6089: command-arg-projection.cts is an export= CommonJS module
+import projection = require('./command-arg-projection.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6089: cli-surface.cts is an export= CommonJS module
 import cliSurface = require('./cli-surface.cjs');
 
@@ -986,6 +988,13 @@ function routeRefactorTriggerCommand({ args, ctx, raw, error, _complexity, _git,
       evaluate: () => withActiveComplexity(ctx, raw, c, _complexity, (complexity) => {
         // eslint-disable-next-line @typescript-eslint/no-require-imports
         const git: GitModule = _git ?? (require('./git-base-branch.cjs') as GitModule);
+        // A declared value-if-given flag without its value takes the handler's reason code, not the seam's.
+        const spec = cliSurface.specFor('refactor.evaluate');
+        const parsed = projection.parseNamedArgs(args, spec);
+        const needValue = (spec.nonEmptyFlags ?? []).map((flag) => `--${flag}`);
+        if (!parsed.ok && needValue.includes(parsed.arg)) {
+          return makeInvalidArgs(parsed.arg.slice(2), parsed.reason, complexity.REASON.REFACTOR_USAGE);
+        }
         return handleEvaluate(read('evaluate'), ctx, raw, c, complexity, git, _windows);
       }),
       status: () => withActiveComplexity(ctx, raw, c, _complexity, (complexity) => handleStatus(read('status'), ctx, raw, c, complexity)),

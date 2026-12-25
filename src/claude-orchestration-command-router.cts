@@ -127,7 +127,7 @@ function resolveFlatClaudeOrchestrationConfig(ctx: ProjectContext): Record<strin
  * both `detect-backend` and `resolve-wave-dispatch` pass to the pure detection
  * seam. `--agent-sdk-version` / GSD_AGENT_SDK_VERSION are ignored (#4747).
  */
-function resolveDetectionArgs(flags: projection.ParsedNamedArgs, ctx: ProjectContext):{ runtimeId: string; hostIntegration: { dispatch: { nested: boolean; background: boolean } }; workflowAvailability: unknown } {
+function resolveDetectionArgs(flags: projection.ParsedNamedArgs, ctx: ProjectContext): { runtimeId: string; hostIntegration: { dispatch: { nested: boolean; background: boolean } }; workflowAvailability: unknown } {
   const cwd = ctx.projectRoot;
   // #2590: the old fallback chain was `--runtime > GSD_RUNTIME > 'unknown'`,
   // diverging from the canonical `GSD_RUNTIME > config.runtime > 'claude'` used

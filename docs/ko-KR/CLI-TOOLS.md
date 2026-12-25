@@ -442,7 +442,7 @@ node gsd-tools.cjs graphify status
 # 마지막 빌드 이후 변경 사항 표시
 node gsd-tools.cjs graphify diff
 
-# 현재 그래프의 명명된 스냅샷 기록
+# 현재 그래프의 스냅샷 기록
 node gsd-tools.cjs graphify build snapshot
 ```
 

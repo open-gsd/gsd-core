@@ -36,6 +36,9 @@
  * code: the record path used to be read uncontained, and a path escaping the
  * project directory is now the usage failure every sibling gate raises.
  *
+ * `prohibition-enforcement-json-flag-without-value` was changed by #6089: a
+ * `--json` without a value is refused as `Missing value for --json`.
+ *
  * The E10 phase-number arm migrates to the ADR-2008 environment contract (#5318);
  * its successful payload remains identical to the captured pre-move result.
  *
