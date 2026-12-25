@@ -30,7 +30,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { isDeepStrictEqual } from 'node:util';
 import { hostBehaviorsFor } from './runtime-name-policy.cjs';
 // #2544: the single source of truth for the CommonJS module-type marker. The
 // two helpers below are thin boolean-returning shims over these — see the
@@ -3801,14 +3800,29 @@ function matcherCovers(have: unknown, need: unknown): boolean {
   return narrow.split('|').every((tool) => tools.has(tool));
 }
 
+/** A value as JSON with its object keys sorted, so that two equal hooks give one string. */
+function sortedKeys(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+}
+
+/** A hook by every field but `timeout` and `statusMessage`. */
+function hookIdentity(h: HookEntry): string {
+  return sortedKeys({ ...h, timeout: undefined, statusMessage: undefined });
+}
+
+/** The identities of the hooks `groups` hold under a matcher that covers `matcher`. */
+function coveredHooks(groups: any[], matcher: unknown): Set<string> {
+  return new Set(groups.filter((group) => group && Array.isArray(group.hooks) && matcherCovers(group.matcher, matcher))
+    .flatMap((group) => (group.hooks as HookEntry[]).map(hookIdentity)));
+}
+
 /**
- * #7329: whether `groups` already hold this very hook (every field but `timeout` and `statusMessage`) under a matcher
- * that covers `matcher`. Another spelling of the same script is another hook.
+ * #7329: whether `groups` already hold this very hook under a matcher that covers `matcher`. Another spelling of the same
+ * script is another hook.
  */
 function hasCoveringHook(groups: any[], hook: HookEntry, matcher: unknown): boolean {
-  const identity = (h: HookEntry) => ({ ...h, timeout: undefined, statusMessage: undefined });
-  return groups.some((group) => group && Array.isArray(group.hooks) && matcherCovers(group.matcher, matcher)
-    && group.hooks.some((h: HookEntry) => isDeepStrictEqual(identity(h), identity(hook))));
+  return coveredHooks(groups, matcher).has(hookIdentity(hook));
 }
 
 /** Hook fields under which a hook does not run, or does not block, every time its group matches. */
@@ -3821,8 +3835,9 @@ function runsEveryTime(h: HookEntry): boolean {
 }
 
 /**
- * #7329: where a script is, loosely: it only picks the calls that are rewritten to the command this install writes, so
- * two spellings taken for one cost nothing. `projectDir` is set for a local install, whose paths are then relative.
+ * #7329: where a script is, loosely: it only picks the calls that are rewritten to the command this install writes, so a
+ * wrong match replaces that call with this install's working command. `projectDir` is set for a local install, whose
+ * paths are then relative.
  */
 function looseScriptPath(scriptPath: string, projectDir: string | null): string {
   const slashed = (text: string) => text.replace(/["']/g, '').replace(/\\/g, '/');
@@ -3830,7 +3845,7 @@ function looseScriptPath(scriptPath: string, projectDir: string | null): string 
   if (projectDir === null) return full;
   const root = `${slashed(projectDir)}/`;
   const relative = full.startsWith(root) ? full.slice(root.length) : full;
-  return path.posix.normalize(relative.replace(/^(?:\$\{?CLAUDE_PROJECT_DIR\}?|\$env:CLAUDE_PROJECT_DIR|%CLAUDE_PROJECT_DIR%)\//, ''));
+  return path.posix.normalize(relative.replace(/^\$\{?CLAUDE_PROJECT_DIR\}?\//, ''));
 }
 
 /** #7329: whether a hook is nothing but a call of the row's script. */
@@ -3848,10 +3863,13 @@ function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string
   const mine: HookEntry[] = entry.hooks.filter((h: HookEntry) => callsRowScript(h, stem));
   if (mine.length === 0) return false;
   const rest = entry.hooks.filter((h: HookEntry) => !mine.includes(h));
-  const others = entries.filter((e) => e !== entry);
+  const have = coveredHooks(entries.filter((e) => e !== entry), matcher);
   const moved = { matcher, hooks: [] as HookEntry[] };
   for (const h of mine) {
-    if (!hasCoveringHook([...others, moved], h, matcher)) moved.hooks.push(h);
+    const identity = hookIdentity(h);
+    if (have.has(identity)) continue;
+    have.add(identity);
+    moved.hooks.push(h);
   }
   if (rest.length === 0 && moved.hooks.length > 0) {
     entry.matcher = matcher;
@@ -3936,17 +3954,21 @@ function pushHookGroup(entries: any[], matcher: string | undefined, command: str
 /**
  * #7329: of several identical GSD calls under one event and matcher, leave one. Widening a matcher and then rewriting an
  * old command can produce such a pair. A hook that differs in any field stays, and so does everything of the user's.
+ * Two that differ only in `timeout` both stay on purpose: dropping one could keep the shorter timeout.
  */
 function dropRepeatedGsdHooks(hooks: Record<string, unknown>): void {
   for (const entries of Object.values(hooks)) {
     if (!Array.isArray(entries)) continue;
-    const seen: { matcher: unknown; h: HookEntry }[] = [];
+    const seen = new Set<string>();
     for (const entry of [...entries]) {
       if (!entry || !Array.isArray(entry.hooks)) continue;
+      // No matcher gives no JSON text at all, so it is not the same as `null` or `""`.
+      const matcher = entry.matcher === undefined ? '' : sortedKeys(entry.matcher);
       const kept = (entry.hooks as HookEntry[]).filter((h) => {
         if (!h || gsdHookCallFile(h) === null) return true;
-        if (seen.some((s) => s.matcher === entry.matcher && isDeepStrictEqual(s.h, h))) return false;
-        seen.push({ matcher: entry.matcher, h });
+        const key = `${matcher}\n${sortedKeys(h)}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
         return true;
       });
       if (kept.length === entry.hooks.length) continue;
