@@ -500,10 +500,11 @@ describe('decision format check: a large payload is read and the workstream is p
   });
 });
 
-describe('roadmap.update-plan-progress: only a missing_phase_details decline stops the plan\'s completion step (#5221)', { skip: SKIP }, () => {
+describe('roadmap.update-plan-progress: a missing_phase_details decline or a failed query stops the plan\'s completion step (#5221)', { skip: SKIP }, () => {
   const marker = 'PROGRESS=$(gsd_run query roadmap.update-plan-progress';
   for (const [name, file] of [
     ['gsd-executor', 'agents/gsd-executor.md'],
+    ['gsd-executor (pi copy)', 'pi/package-agents/gsd-executor.md'],
     ['execute-plan', EXECUTE_PLAN],
     ['execute-phase wave tracking', EXECUTE_PHASE],
   ]) {
@@ -533,6 +534,13 @@ describe('roadmap.update-plan-progress: only a missing_phase_details decline sto
 
     test(`${name}: a failed query (exit 69) stops too`, () => {
       const r = run('', 69);
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /ERROR/);
+      assert.ok(!/CONTINUED/.test(r.stdout));
+    });
+
+    test(`${name}: exit 69 with a plan_scan_incomplete decline on stdout stops (#7392)`, () => {
+      const r = run('{"updated":false,"plan_count":null,"summary_count":null,"reason":"plan_scan_incomplete"}', 69);
       assert.equal(r.status, 1);
       assert.match(r.stderr, /ERROR/);
       assert.ok(!/CONTINUED/.test(r.stdout));

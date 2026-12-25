@@ -23,19 +23,13 @@ import { readPlanBounded, MAX_PLAN_BYTES, closedFrontmatter as closedFrontmatter
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4863 CJS interop import, as in the sibling modules
 import io = require('./io.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4863 CJS interop import, as in the sibling modules
-import coreUtils = require('./core-utils.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- #4863 CJS interop import, as in the sibling modules
 import planDocument = require('./plan-document.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- #4863 CJS interop import, as in the sibling modules
-import planDependencyGraph = require('./plan-dependency-graph.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #4863 CJS interop import, as in the sibling modules
 import planningScope = require('./planning-scope.cjs');
 
 const { formatDiagnosticToken } = io;
 const { isPlanningSegment } = planningWorkspace;
-const { findUnsummarizedPlans } = coreUtils;
 const { planIdFromFile } = planDocument;
-const { isSummaryFileBlocked } = planDependencyGraph;
 const { SCOPE } = planningScope;
 
 export const PRIOR_REVIEW_BEGIN = '<!-- gsd:prior-review:begin -->';
@@ -412,8 +406,7 @@ export function collectReviewPlanCandidates(
     }
     // The same rule as phase-plan-index (cmdPhasePlanIndex): canonical live plans, countable summaries.
     const planFiles = scan.planFiles.filter(planScan.isCanonicalPlanFile).sort();
-    const countable = scan.summaryFiles.filter((f) => !isSummaryFileBlocked(path.join(phaseDir, f)));
-    const unsummarized = new Set(findUnsummarizedPlans(planFiles, countable));
+    const unsummarized = new Set(planScan.planCompletion(phaseDir, planFiles, scan.summaryFiles).incompletePlans);
     const root = fs.realpathSync(phaseDir);
     // `detail` names what is wrong with the plan; the caller names the plan.
     const refuse = (file: string, why: string): CollectReviewPlanCandidatesResult => ({
