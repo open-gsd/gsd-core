@@ -90,7 +90,8 @@ suite('#6090 locks: profile pipeline', [
   lock('extract-messages with every flag', ['extract-messages', 'proj1', '--path', 'sess', '--limit', '5', '--session', SESSION],
     ok({ json: { project: 'proj1', sessions_processed: 1, messages_extracted: 1 } }), { files: SESSIONS }),
   lock('extract-messages without a project', ['extract-messages'], usage('Usage: gsd-tools extract-messages <project>')),
-  lock('extract-messages with a flag for the project', ['extract-messages', '--session'], usage('Usage: gsd-tools extract-messages <project>')),
+  // #6090: a value flag given bare is refused before the project is checked.
+  lock('extract-messages with a flag for the project', ['extract-messages', '--session'], usage('Missing value for --session')),
   lock('profile-sample with every flag', ['profile-sample', '--path', 'sess', '--limit', '5', '--max-per-project', '2', '--max-chars', '50'],
     ok({ json: { projects_sampled: 1, messages_sampled: 1, per_project_cap: 2, message_char_limit: 50 } }), { files: SESSIONS }),
   lock('profile-sample --json is not read', ['profile-sample', '--path', 'sess', '--json'],

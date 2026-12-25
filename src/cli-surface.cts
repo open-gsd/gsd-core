@@ -931,6 +931,50 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'run-with-timeout': { positionals: 'rest' },
   'skill-manifest': oneWord({ valueFlags: ['skills-dir'], booleanFlags: ['write'], bareEmptyFlags: ['skills-dir'] }),
   'smart-entry': oneWord({ booleanFlags: ['json'] }),
+
+  // ─── #6090: the profile pipeline ────────────────────────────────────────────
+  // The profile workflow passes `--json` to verbs that answer in JSON either way, so six of them
+  // accept and ignore it. A required flag given bare reads as '', which the router words itself.
+  'scan-sessions': oneWord({ valueFlags: ['path'], booleanFlags: ['verbose', 'json'], ...valueIfGiven(['path']) }),
+  // Two words: the project, which the router requires and checks.
+  'extract-messages': {
+    positionals: 2,
+    interleavedPositionals: true,
+    valueFlags: ['session', 'limit', 'path'],
+    ...valueIfGiven(['session', 'limit', 'path']),
+  },
+  'profile-sample': oneWord({
+    valueFlags: ['path', 'limit', 'max-per-project', 'max-chars'],
+    ...valueIfGiven(['path', 'limit', 'max-per-project', 'max-chars']),
+    ignoredFlags: JSON_FLAG,
+  }),
+  'write-profile': oneWord({
+    valueFlags: ['input', 'output', 'profile-path'],
+    bareEmptyFlags: ['input', 'profile-path'],
+    ...valueIfGiven(['output']),
+    handlerRequiredFlags: ['input'],
+    ignoredFlags: JSON_FLAG,
+  }),
+  'profile-questionnaire': oneWord({ valueFlags: ['answers'], ...valueIfGiven(['answers']), ignoredFlags: JSON_FLAG }),
+  'generate-dev-preferences': oneWord({
+    valueFlags: ['analysis', 'output', 'stack'],
+    ...valueIfGiven(['output', 'stack']),
+    handlerRequiredFlags: ['analysis'],
+    ignoredFlags: JSON_FLAG,
+  }),
+  'generate-claude-profile': oneWord({
+    valueFlags: ['analysis', 'output'],
+    booleanFlags: ['global'],
+    ...valueIfGiven(['output']),
+    handlerRequiredFlags: ['analysis'],
+    ignoredFlags: JSON_FLAG,
+  }),
+  'generate-claude-md': oneWord({
+    valueFlags: ['output'],
+    booleanFlags: ['auto', 'force'],
+    ...valueIfGiven(['output']),
+    ignoredFlags: JSON_FLAG,
+  }),
 };
 
 // The verbs that ignored a trailing `--json` before they declared their flags, their output being
