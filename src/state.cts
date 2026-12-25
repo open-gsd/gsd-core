@@ -12,7 +12,7 @@ import path from 'node:path';
 import { escapeRegex } from './pattern.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { output, error, declineNoOp, formatDiagnosticToken, ERROR_REASON } = ioMod;
+const { output, error, declineNoOp, formatDiagnosticToken, ERROR_REASON, INVISIBLE_OR_BIDI_RE } = ioMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitModule = require('./cli-exit.cjs');
 const { ExitError } = cliExitModule;
@@ -244,10 +244,13 @@ import {
   isSessionContinuityHeading,
   type OpenPhases,
   type PhasesOnRecord,
+  isStateEntryHeading,
+  readStateDecisions,
+  readStateBlockers,
 } from './state-document.cjs';
 import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode, maskFences } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { parseMarkdownTable, updateTableCell, deleteTableRow, insertTableRow, splitTableRow, isDelimiterRow } from './markdown-table.cjs';
+import { updateTableCell, deleteTableRow, insertTableRow, splitTableRow, isDelimiterRow } from './markdown-table.cjs';
 import { textEncodingError } from './validate.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import healthDiagnosticTypesMod = require('./health-diagnostic-types.cjs');
@@ -2008,12 +2011,9 @@ function cmdStateAddDecision(ctx: ProjectContext, options: StateAddDecisionOptio
 
   readModifyWriteStateMd(statePath, (content) => {
     // ADR-1372 T6: find Decisions section via tokenizeHeadings; stop at level 2 or 3.
-    // Mirrors /(###?\s*(?:Decisions|Decisions Made|Accumulated.*Decisions)\s*\n)([\s\S]*?)(?=\n###?|\n##[^#]|$)/i
-    const decisionsPred = (lv: number, text: string): boolean =>
-      (lv === 2 || lv === 3) && /^(?:Decisions|Decisions Made|Accumulated.*Decisions)$/i.test(text);
     const sectionBody = (() => {
       const hs = tokenizeHeadings(content);
-      const i = hs.findIndex(h => decisionsPred(h.level, h.text));
+      const i = hs.findIndex(h => isStateEntryHeading('decisions', h));
       if (i === -1) return null;
       const h = hs[i];
       const ls = content.split('\n');
@@ -2072,12 +2072,9 @@ function cmdStateAddBlocker(ctx: ProjectContext, text: string | StateAddBlockerO
 
   readModifyWriteStateMd(statePath, (content) => {
     // ADR-1372 T6: find Blockers/Concerns section via tokenizeHeadings; stop at level 2 or 3.
-    // Mirrors /(###?\s*(?:Blockers|Blockers\/Concerns|Concerns)\s*\n)([\s\S]*?)(?=\n###?|\n##[^#]|$)/i
-    const blockersPred = (lv: number, text: string): boolean =>
-      (lv === 2 || lv === 3) && /^(?:Blockers|Blockers\/Concerns|Concerns)$/i.test(text);
     const sectionSpan = (() => {
       const hs = tokenizeHeadings(content);
-      const i = hs.findIndex(h => blockersPred(h.level, h.text));
+      const i = hs.findIndex(h => isStateEntryHeading('blockers', h));
       if (i === -1) return null;
       const h = hs[i];
       const ls = content.split('\n');
@@ -2274,9 +2271,8 @@ function cmdStateResolveBlocker(ctx: ProjectContext, text: string, raw: boolean)
 
   readModifyWriteStateMd(statePath, (content) => {
     // ADR-1372 T6: find Blockers/Concerns section via tokenizeHeadings; stop at level 2 or 3.
-    // Mirrors /(###?\s*(?:Blockers|Blockers\/Concerns|Concerns)\s*\n)([\s\S]*?)(?=\n###?|\n##[^#]|$)/i
     const hs = tokenizeHeadings(content);
-    const i = hs.findIndex(h => (h.level === 2 || h.level === 3) && /^(?:Blockers|Blockers\/Concerns|Concerns)$/i.test(h.text));
+    const i = hs.findIndex(h => isStateEntryHeading('blockers', h));
     if (i === -1) return content;
 
     sectionFound = true;
@@ -3197,34 +3193,8 @@ function cmdStateSnapshot(ctx: ProjectContext, raw: boolean): void {
   const totalPlansInPhase = totalPlansRaw ? parseInt(totalPlansRaw, 10) : null;
   const progressPercent = progressRaw ? parseInt(progressRaw.replace('%', ''), 10) : null;
 
-  // Extract decisions table — via the markdown-sectionizer/markdown-table
-  // seams (ADR-2143 §7), cells addressed by column NAME rather than a
-  // hand-rolled section+table regex.
-  const decisions: Array<{ phase: string; summary: string; rationale: string }> = [];
-  const decisionsSection = collectSection(body, (h) => /^decisions made$/i.test(h.text.trim()));
-  const decisionsTable = decisionsSection ? parseMarkdownTable(decisionsSection.body) : null;
-  if (decisionsTable && decisionsTable.ok) {
-    for (const row of decisionsTable.value.rows) {
-      const cells = decisionsTable.value.columns.map((c) => (row[c] ?? '').trim()).filter(Boolean);
-      if (cells.length >= 3) {
-        decisions.push({
-          phase: cells[0],
-          summary: cells[1],
-          rationale: cells[2],
-        });
-      }
-    }
-  }
-
-  // Extract blockers list
-  const blockers: string[] = [];
-  const blockersSection = collectSection(body, (h) => h.level === 2 && h.text.trim().toLowerCase() === 'blockers', { levelBounded: true });
-  if (blockersSection) {
-    const items = blockersSection.body.match(/^-\s+(.+)$/gm) || [];
-    for (const item of items) {
-      blockers.push(item.replace(/^-\s+/, '').trim());
-    }
-  }
+  const decisions = readStateDecisions(body).entries;
+  const blockers = readStateBlockers(body).entries;
 
   // Extract session info
   const session: StateSnapshotSession = {
@@ -7407,6 +7377,19 @@ function cmdStateValidate(ctx: ProjectContext, raw: boolean, opts: { strict?: bo
   // diagnostic rather than reported under a content digest.
   const { fm, body, scope: initialScope } = readStateFrontmatterScoped(content, statePath);
   const scope: planningScopeMod.Scope = initialScope;
+
+  // Before the phase checks, so their early returns report it too.
+  for (const { unreadable } of [readStateDecisions(body), readStateBlockers(body)]) {
+    if (unreadable === null) continue;
+    const chars = Array.from(unreadable.replace(/\p{Cc}/gu, '').replace(INVISIBLE_OR_BIDI_RE, ''));
+    const heading = chars.length > 80 ? `${chars.slice(0, 80).join('')}…` : chars.join('');
+    warnings.push(stateDiagnostic(
+      'S010',
+      SEVERITY.WARNING,
+      `"${heading}" section has content that no reader can use`,
+      'Write each entry as a "- " list item ("- [Phase N]: summary — rationale" for a decision), or as a Phase/Decision/Rationale table row for a decision; write "None yet." when there is nothing',
+    ));
+  }
 
   const status = stateFieldValue(fm, body, 'status', 'Status').value || '';
   const directoryContext = phaseDirectoryOptions(ctx);

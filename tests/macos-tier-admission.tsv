@@ -105,6 +105,7 @@ tests/executed-plan.test.cjs	baseline (#6551)
 tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a real linked git worktree and a symlinked directory, path behavior only a real macOS lane proves
 tests/executor-mvp-tdd-section.test.cjs	baseline (#6551)
 tests/executor-sequential-linked-worktree.test.cjs	baseline (#6551)
+tests/export-docs-site.test.cjs	#7449: joins the tier: exports real folders and refuses symlinks inside them
 tests/external-job.test.cjs	baseline (#6551)
 tests/failing-direction.test.cjs	baseline (#6551)
 tests/feat-2483-review-claude-mds-guard.test.cjs	baseline (#6551)
@@ -346,6 +347,7 @@ tests/user-artifact-staging.test.cjs	baseline (#6551)
 tests/verification-append-audit.test.cjs	baseline (#6551)
 tests/verification-status.test.cjs	baseline (#6551)
 tests/verify-command-grounding.test.cjs	baseline (#6551)
+tests/verify-lifecycle-writes-e2e.test.cjs	#7233: joins the tier: runs the verifier and execute-phase shell fences as shipped, in bash against the real CLI and git
 tests/verify.test.cjs	baseline (#6551)
 tests/windows-powershell-hook-runner.test.cjs	baseline (#6551)
 tests/windsurf-hooks-bridge.test.cjs	baseline (#6551)
