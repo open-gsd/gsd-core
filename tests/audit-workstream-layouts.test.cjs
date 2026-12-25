@@ -392,6 +392,20 @@ describe('#7419: audit-open lists the same archives whichever workstream is acti
     for (const scope of SCOPES.slice(1)) assert.deepEqual(archived(scope), baseline, scope.name);
   });
 
+  test('#7419: a workstream folder with an unusable name does not hide the archives of the others', (t) => {
+    const project = seedMatrix(t, 'gsd-7419-badname-');
+    // The walk goes from the last name to the first, so `z..z` comes before foo and bar.
+    seedPhase(project.tmpDir, { phase: '10', rel: '.planning/workstreams/z..z/milestones/v1.0-phases/10-bad' });
+    const { items } = openAudit(project);
+    for (const category of CATEGORIES) {
+      assert.deepEqual(
+        archivedOnly(items[category]).map((i) => i.archived_milestone).sort(),
+        ARCHIVES.map((a) => a.label).sort(),
+        category,
+      );
+    }
+  });
+
   test('#7419 control: phases list --include-archived stays scoped to the active workstream', (t) => {
     const project = seedMatrix(t, 'gsd-7419-phases-');
     const { directories } = runJson(project, ['phases', 'list', '--include-archived', '--ws', 'foo']);

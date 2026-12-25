@@ -59,7 +59,7 @@ import coreUtilsModule = require('./core-utils.cjs');
 const { readSubdirectories, getPhaseFileStats, extractCanonicalPlanId, toPosixPath, findUnsummarizedPlans } = coreUtilsModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { planningDir, resolvePhaseIdConvention } = planningWorkspace;
+const { planningDir, isPlanningSegment, resolvePhaseIdConvention } = planningWorkspace;
 // Naming readers and writers share the loader's scoped-key precedence and defaults.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderModule = require('./config-loader.cjs');
@@ -1321,6 +1321,8 @@ function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
     const wsEntries = fs.readdirSync(workstreamsDir, { withFileTypes: true })
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
+      // planningDir throws on a name such as `a..b`, which no command can select; it must not end the walk for the rest.
+      .filter(isPlanningSegment)
       .sort()
       .reverse();
     for (const ws of wsEntries) {
