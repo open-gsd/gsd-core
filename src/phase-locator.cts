@@ -1276,7 +1276,7 @@ function listAllPhaseDirs(
 }
 
 /** The archived phase directories of ONE scope; `wsOverride` as in `planningDir` (undefined: the active workstream, null: the root). */
-function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null): ArchivedPhaseDir[] {
+function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null, everyVersion = false): ArchivedPhaseDir[] {
   requireProjectContext(ctx, 'getArchivedPhaseDirs');
   const cwd = ctx.projectRoot;
   // #2855: same workstream-scoped resolution as findPhaseInternal above, via
@@ -1286,8 +1286,9 @@ function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null): 
   const results: ArchivedPhaseDir[] = [];
 
   for (const { version, archivePath, layout } of listArchiveVersionDirs(ctx, wsOverride)) {
-    // #7253 widened the flat grammar for resolution only; this enumeration keeps the numeric versions it always listed.
-    if (layout === 'flat' && !/^v[\d.]+$/.test(version)) continue;
+    // #7253 widened the flat grammar for resolution; `phases list` keeps the numeric
+    // versions it always listed, and the audit walk takes every one (#7419).
+    if (!everyVersion && layout === 'flat' && !/^v[\d.]+$/.test(version)) continue;
     const dirs = readSubdirectories(archivePath, true);
 
     for (const dir of dirs) {
@@ -1342,7 +1343,7 @@ function getAllArchivedPhaseDirs(
         if (isRealFolder(ctx, archivePath)) reportLinks(ctx, archivePath, () => true);
       });
     }
-    for (const archived of getArchivedPhaseDirs(ctx, wsOverride)) {
+    for (const archived of getArchivedPhaseDirs(ctx, wsOverride, true)) {
       // A real `ws-*` folder can still hold a linked `phases/`.
       attempt(() => {
         if (isRealFolder(ctx, path.dirname(archived.fullPath))) out.push({ ...archived, milestone: `${labelPrefix}${archived.milestone}` });
@@ -1394,6 +1395,20 @@ function warnLeftOut(ctx: ProjectContext, target: string, why: string): void {
 /** The warning for a path that resolves outside the folder it must stay in. */
 function warnLinkedOutside(ctx: ProjectContext, target: string): void {
   warnLeftOut(ctx, target, 'it links outside the folder it must stay in');
+}
+
+/**
+ * True when the report `file` is a link: such a report is neither read nor
+ * written, so that nothing is written through it (#7419). Named with a `ctx`.
+ */
+function leftOutAsLink(ctx: ProjectContext | undefined, file: string): boolean {
+  try {
+    if (!fs.lstatSync(file).isSymbolicLink()) return false;
+  } catch {
+    return false;
+  }
+  if (ctx !== undefined) warnLeftOut(ctx, file, 'it is a link');
+  return true;
 }
 
 /**
@@ -1491,8 +1506,10 @@ export = {
   labelPhaseTargets,
   selectPhaseTarget,
   assertActiveScopeInside,
+  warnLeftOut,
   warnLinkedOutside,
   warnLinkedEntries,
+  leftOutAsLink,
   listFolder,
   resolvePhase,
   resolvePhaseDirectory,
