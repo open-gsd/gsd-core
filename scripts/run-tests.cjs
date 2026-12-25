@@ -2576,12 +2576,6 @@ async function main() {
     // remaining chunk anyway: the operator sees all failures in one pass,
     // and the first non-zero exit is reported at the end.
   }
-  // #3889: sweep any events file the per-chunk success path didn't already
-  // delete (a timeout diagnostic read one but left it on disk; an aborted
-  // run may leave more that were never opened). All diagnostics that needed
-  // these files have already been printed above, so this is unconditional —
-  // best-effort, since a failure to remove a tmp dir must never mask the
-  // real chunk-loop exit code.
   // #5120: read before eventsDir is removed.
   const stateWriteReport = formatStateWriteReport(readStateWriteLedger(stateWriteLedgerPath), {
     chunksRun,
@@ -2592,6 +2586,12 @@ async function main() {
   for (const line of stateWriteReport.lines) console.error(line);
   if (stateWriteReport.failed && firstFailureExit === 0) firstFailureExit = 1;
 
+  // #3889: sweep any events file the per-chunk success path didn't already
+  // delete (a timeout diagnostic read one but left it on disk; an aborted
+  // run may leave more that were never opened). All diagnostics that needed
+  // these files have already been printed above, so this is unconditional —
+  // best-effort, since a failure to remove a tmp dir must never mask the
+  // real chunk-loop exit code.
   try {
     rmSync(eventsDir, { recursive: true, force: true });
   } catch {
