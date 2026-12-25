@@ -121,6 +121,7 @@ describe('#7472 a real install against its plan', () => {
       assert.ok(writes.some((w) => w.path === legacy), 'the restore was not recorded');
       const planned = new Set(files.map((f) => path.resolve(f.dest)));
       assert.deepEqual([...new Set(writes.map((w) => w.path).filter((p) => !planned.has(p)))], [], 'written but not planned');
+      assert.equal(fs.readFileSync(path.join(path.dirname(configDir), 'outside.md'), 'utf8'), 'theirs\n');
     });
   }
 });

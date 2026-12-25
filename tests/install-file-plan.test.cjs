@@ -508,6 +508,36 @@ describe('#7472 the dev-preferences skill a migration writes is planned', () => 
   }
 });
 
+describe('#7472 the plan says which scripts are rewritten', () => {
+  for (const [runtime, expected] of [['claude', 'none'], ['copilot', 'spec-tree']]) {
+    test(`${runtime}: a .cjs file is planned as ${expected}, a .md file as spec-tree`, (t) => {
+      const { planSpecTree } = load();
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7472-'));
+      t.after(() => cleanup(dir));
+      fs.writeFileSync(path.join(dir, 'a.cjs'), 'x\n');
+      fs.writeFileSync(path.join(dir, 'b.md'), 'x\n');
+      const { files } = planSpecTree(dir, path.join(dir, 'out'), 'payload', { runtime });
+      assert.deepEqual(
+        Object.fromEntries(files.map((f) => [path.basename(f.source), f.transform])),
+        { 'a.cjs': expected, 'b.md': 'spec-tree' },
+      );
+    });
+  }
+
+  test('the runtimes the plan names are the ones the installer has a script converter for', (t) => {
+    const { SCRIPT_CONVERTING_RUNTIMES } = load();
+    const saved = process.env.GSD_TEST_MODE;
+    process.env.GSD_TEST_MODE = '1';
+    t.after(() => {
+      if (saved === undefined) delete process.env.GSD_TEST_MODE;
+      else process.env.GSD_TEST_MODE = saved;
+    });
+    const { RUNTIME_CONTENT_DISPATCH } = require('../bin/install.js');
+    const converting = Object.keys(RUNTIME_CONTENT_DISPATCH).filter((r) => RUNTIME_CONTENT_DISPATCH[r].js);
+    assert.deepEqual([...SCRIPT_CONVERTING_RUNTIMES].sort(), converting.sort());
+  });
+});
+
 describe('#7472 applyPlannedFiles', () => {
   function sandbox(t) {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7472-')));

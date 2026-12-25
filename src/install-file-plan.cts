@@ -199,15 +199,21 @@ const SHARED_PAYLOAD_FILES = [
   'runtime-aliases.manifest.json',
 ];
 
+/** The runtimes whose installer rewrites `.js`/`.cjs` text; every other copies scripts verbatim. */
+const SCRIPT_CONVERTING_RUNTIMES: ReadonlySet<string> = new Set([
+  'antigravity', 'cline', 'copilot', 'cursor', 'hermes', 'qwen', 'trae', 'windsurf',
+]);
+
 /**
  * A content tree (`gsd-core/`, command bodies) mirrored under `destDir`. `dirs` lists every
- * sub-directory, so an empty source directory is still created.
+ * sub-directory, so an empty source directory is still created. Without `runtime`, scripts
+ * count as rewritten.
  */
 function planSpecTree(
   srcDir: string,
   destDir: string,
   section: SectionId,
-  opts: { commandTomlRename?: boolean } = {},
+  opts: { commandTomlRename?: boolean; runtime?: string } = {},
 ): { files: PlannedFile[]; dirs: string[] } {
   const files: PlannedFile[] = [];
   const dirs: string[] = [];
@@ -223,7 +229,9 @@ function planSpecTree(
     // #3333: the file readdirSync named can vanish before this check (a concurrent
     // process writing inside this same real directory). Benign: skip it.
     if (!fs.existsSync(source)) continue;
-    const rewritten = entry.name.endsWith('.md') || entry.name.endsWith('.cjs') || entry.name.endsWith('.js');
+    const script = entry.name.endsWith('.cjs') || entry.name.endsWith('.js');
+    const rewritten = entry.name.endsWith('.md')
+      || (script && (opts.runtime === undefined || SCRIPT_CONVERTING_RUNTIMES.has(opts.runtime)));
     files.push({
       section,
       root: 'config',
@@ -1120,7 +1128,7 @@ const PLANNERS: Partial<Record<SectionId, Planner>> = {
   scripts: (ctx) => Object.values(planScripts(ctx)).flat(),
 
   payload: (ctx) => [
-    ...planSpecTree(path.join(ctx.packageRoot, 'gsd-core'), path.join(ctx.configDir, 'gsd-core'), 'payload').files,
+    ...planSpecTree(path.join(ctx.packageRoot, 'gsd-core'), path.join(ctx.configDir, 'gsd-core'), 'payload', ctx).files,
     ...planPreservedUserFiles(ctx.configDir),
   ],
 
@@ -1192,7 +1200,10 @@ function createInstallPlan(ctx: PlanContext): { files: PlannedFile[]; cleanupDir
   }
 }
 
-/** `clearDirs` holds the directories one copy has already walked, so each is walked once. */
+/**
+ * `clearDirs` holds the directories one copy has already walked, so each is walked once. A
+ * directory another process swaps for a link during that copy is not noticed for its later files.
+ */
 function refuseUntrustedSymlink(dest: string, opts: ApplyOptions, clearDirs: Set<string>): void {
   if (!opts.symlinkRefusal) return;
   // Required here, not at load: install-engine sits above the plan modules.
@@ -1262,6 +1273,7 @@ function applyPlannedFiles(files: PlannedFile[], opts: ApplyOptions): void {
 export = {
   INSTALL_SECTIONS,
   SHARED_PAYLOAD_FILES,
+  SCRIPT_CONVERTING_RUNTIMES,
   GSD_HOOK_LIB_FILES,
   SHARED_HOOKS_DIR_DEFAULT,
   resolveSharedHooksDirName,

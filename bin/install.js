@@ -8715,6 +8715,7 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
   // symlink checks per file and skips a source that vanished after the listing (#3333).
   const { files, dirs } = planSpecTree(srcDir, destDir, isCommand ? 'command-bodies' : 'payload', {
     commandTomlRename: isCommand && Boolean(RUNTIME_CONTENT_DISPATCH[runtime]?.mdTomlRenameOnCommand),
+    runtime,
   });
   for (const dir of dirs) fs.mkdirSync(dir, { recursive: true });
 
@@ -8849,13 +8850,7 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
     return dispatch.js ? dispatch.js(source, ctx) : null;
   };
 
-  // Without a script converter only .md text changes, so a script is copied without being read.
-  const convertsScripts = Boolean(RUNTIME_CONTENT_DISPATCH[runtime]?.js);
-  const applied = convertsScripts
-    ? files
-    : files.map((file) => (file.source.endsWith('.md') ? file : { ...file, transform: 'none' }));
-
-  applyPlannedFiles(applied, {
+  applyPlannedFiles(files, {
     rootDir: confinementRoot,
     transforms: { 'spec-tree': rewriteSpecTreeFile },
     symlinkRefusal: copyWithPathReplacementSymlinkRefusalMessage,
@@ -16297,6 +16292,7 @@ module.exports = {
     writeNonClaudeDefaults,
     stripJsonComments,
     copyWithPathReplacement,
+    RUNTIME_CONTENT_DISPATCH,
     isDefaultGlobalInstallRoot,
     retargetProfileWorkflowToInstallRoot,
   };
