@@ -1388,16 +1388,19 @@ function loadConfigJson(ctx: ProjectContext, namedPath?: string): Record<string,
   const name = namedPath === undefined ? '' : `${printablePath(namedPath)}: `;
   let config: Record<string, unknown> = {};
   try {
-    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized file throws.
-    const raw = configLoader.readConfigFileBounded(configPath);
+    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized file throws, and so does one that is
+    // not valid UTF-8 (#7517).
+    const raw = configFileRead.readConfigFileForWrite(configPath);
     if (raw !== null) {
       config = JSON.parse(raw) as Record<string, unknown>;
     }
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    // A read error's own message repeats the path unescaped, so a named file gets the code instead.
-    const why = name && code ? `the file could not be read (${code})` : jsonErrorMessage(err, 'file');
-    error(`Failed to read config.json: ${name}${why}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+    // A read error's own message repeats the path unescaped, so it is named by its path, escaped, and its code.
+    const why = code
+      ? `${printablePath(configPath)}: the file could not be read (${code})`
+      : `${name}${jsonErrorMessage(err, 'file')}`;
+    error(`Failed to read config.json: ${why}`, ERROR_REASON.CONFIG_PARSE_FAILED);
   }
   // #7517: after the try, so the refusal is not caught and reported twice.
   const shapeError = configShapeError(config);
@@ -2147,9 +2150,8 @@ function cmdConfigGetAll(ctx: ProjectContext, _raw: boolean, workstreamContext: 
     error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
   }
   // A bare string or array has no key names to mask by, so it is never printed.
-  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
-    error('Failed to read config.json: the file does not hold a JSON object', ERROR_REASON.CONFIG_PARSE_FAILED);
-  }
+  const shapeError = configShapeError(config);
+  if (shapeError !== null) error(`Failed to read config.json: ${shapeError}`, ERROR_REASON.CONFIG_PARSE_FAILED);
   const masked = maskConfigSecrets(config as Record<string, unknown>);
   // Always the JSON itself: a large payload would become an `@file:` path (io.cts), which the
   // workflows that print this do not follow.
@@ -2305,6 +2307,15 @@ function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
   // GSD_PROJECT scopes the write; migrateOnDisk itself cannot (see its
   // configPathOverride note).
   const scopedConfigPath = planningWorkspace.projectConfigPath(ctx, ws || undefined);
+  // #7517: migrateOnDisk would write U+FFFD over bytes that are not UTF-8, so those are refused before it. Every other
+  // unusable file is left to the read after it.
+  try {
+    configFileRead.readConfigFileForWrite(scopedConfigPath);
+  } catch (err) {
+    if ((err as Error).message === configFileRead.NOT_UTF8) {
+      error(`Failed to read config.json: ${printablePath(scopedConfigPath)}: ${configFileRead.NOT_UTF8}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+    }
+  }
   const report = migrateOnDisk(ctx, scopedConfigPath);
   // #7517: migrateOnDisk reports a file it cannot use as nothing to migrate; this read refuses it. Not before the
   // migration: that one reads past a leading BOM and writes the file without it, which repairs it.

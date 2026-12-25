@@ -39,7 +39,15 @@ import scanPhasePlans = require('./plan-scan.cjs');
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileBounded } = configFileReadMod;
+const { readConfigFileBounded, configShapeError } = configFileReadMod;
+
+/** `shapeError` is set when the file parses but holds no JSON object; `value` is then null. */
+interface ConfigField {
+  value: Record<string, unknown> | null;
+  scope: Scope;
+  exists: boolean;
+  shapeError?: string;
+}
 // #612: `resolvePhaseIdConvention` is the federated (workstream -> root)
 // `phase_id_convention` reader, from the same §7 owner module `planningPaths`
 // comes from. Resolved once in `buildPlanningSnapshot` — see the
@@ -170,7 +178,7 @@ interface PlanningSnapshot {
   // mistake them for §7 derivations) but are exposed here anyway so every
   // rule's `check(snapshot)` signature stays the single object §8.1 rule 1
   // names, "the snapshot".
-  config: { value: Record<string, unknown> | null; scope: Scope; exists: boolean };
+  config: ConfigField;
   agentInstall: { value: ReturnType<typeof checkAgentsInstalled>; scope: Scope };
   worktreeHealth: { value: ReturnType<typeof inspectWorktreeHealth>['findings']; scope: Scope; reason: string };
   // ─── #3586 (Phase 2, epic #2292) addition ──────────────────────────────────
@@ -526,7 +534,7 @@ function buildStateFields(statePath: string): StateFields {
  * `.planning/workstreams/<ws>/` instead) — see verify.cts's own
  * rootBase-vs-wsBase split at cmdValidateHealth's top.
  */
-function buildConfigField(ctx: ProjectContext): { value: Record<string, unknown> | null; scope: Scope; exists: boolean } {
+function buildConfigField(ctx: ProjectContext): ConfigField {
   const configPath = planningWorkspace.rootConfigPath(ctx);
   try {
     // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one throws and is
@@ -534,6 +542,9 @@ function buildConfigField(ctx: ProjectContext): { value: Record<string, unknown>
     const raw = readConfigFileBounded(configPath);
     if (raw === null) return { value: null, scope: SCOPE.UNREADABLE, exists: false };
     const parsed = JSON.parse(raw) as Record<string, unknown>;
+    // #7517: valid JSON that is not an object has no settings to read; E005 says so.
+    const shapeError = configShapeError(parsed);
+    if (shapeError !== null) return { value: null, scope: SCOPE.UNREADABLE, exists: true, shapeError };
     return { value: parsed, scope: SCOPE.COMPLETE, exists: true };
   } catch {
     warnUnusableInput({ reason: UNUSABLE_REASON.CONFIG_UNREADABLE, source: configPath });

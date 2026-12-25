@@ -86,16 +86,18 @@ function checkW003(snapshot: PlanningSnapshot): Diagnostic[] {
 // ─── E005 — config.json JSON parse error (verify.cts:1825-1834) ────────────
 //
 // `exists: true, value: null` is exactly `buildConfigField`'s "present but
-// unparseable" contract (planning-snapshot.cts:268-281) — the same
-// discriminator that separates this from W003's "absent" case.
+// unusable" contract (planning-snapshot.cts) — the same
+// discriminator that separates this from W003's "absent" case. `shapeError`
+// is set when the file parsed but holds no JSON object (#7517).
 
 function checkE005(snapshot: PlanningSnapshot): Diagnostic[] {
   if (!snapshot.config.exists || snapshot.config.value !== null) return [];
+  const { shapeError } = snapshot.config;
   return [
     {
       code: 'E005',
       severity: SEVERITY.ERROR,
-      message: 'config.json: JSON parse error',
+      message: `config.json: ${shapeError ?? 'JSON parse error'}`,
       remedy: { action: REMEDY_ACTION.RESET_CONFIG, risk: REMEDY_RISK.DESTRUCTIVE, args: {} },
     },
   ];

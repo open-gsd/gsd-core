@@ -10659,6 +10659,18 @@ function writeJsoncConfig(configPath, originalText, config, edits) {
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n');
 }
 
+/** #7517: why parsed settings cannot take GSD's entries, or null when they are a JSON object. */
+function settingsShapeError(value) {
+  return require(path.join(_gsdLibDir, 'config-file-read.cjs')).configShapeError(value);
+}
+
+/** #7517: `value` when it is a JSON object; otherwise throws, so a writer skips the file as for a syntax error. */
+function requireJsonObject(value) {
+  const shapeError = settingsShapeError(value);
+  if (shapeError !== null) throw new Error(shapeError);
+  return value;
+}
+
 /**
  * Configure OpenCode permissions to allow reading GSD reference docs
  * This prevents permission prompts when GSD accesses the gsd-core directory
@@ -10683,7 +10695,7 @@ function configureOpencodePermissions(isGlobal = true, configDir = null) {
     try {
       const content = fs.readFileSync(configPath, 'utf8');
       originalText = content;
-      config = parseJsonc(content);
+      config = requireJsonObject(parseJsonc(content));
     } catch (e) {
       // Cannot parse - DO NOT overwrite user's config
       const configFile = path.basename(configPath);
@@ -10788,7 +10800,7 @@ function configureKiloPermissions(isGlobal = true, configDir = null) {
     try {
       const content = fs.readFileSync(configPath, 'utf8');
       originalText = content;
-      config = parseJsonc(content);
+      config = requireJsonObject(parseJsonc(content));
     } catch (e) {
       // Cannot parse - DO NOT overwrite user's config
       const configFile = path.basename(configPath);
@@ -10943,6 +10955,13 @@ function configureAntigravityPermissions(isGlobal = true, configDir = null) {
     // Cannot parse — DO NOT overwrite user's config (readSettings already warned).
     return;
   }
+  // #7517: rules added to anything but an object never reach the file.
+  const shapeError = settingsShapeError(config);
+  if (shapeError !== null) {
+    console.log(`  ${yellow}⚠${reset} Skipping permission config: ${shapeError} (settings.json)`);
+    console.log(`    ${dim}Your config was NOT modified.${reset}`);
+    return;
+  }
 
   // Ensure permission structure exists
   if (!config.permissions || typeof config.permissions !== 'object' || Array.isArray(config.permissions)) {
@@ -11019,8 +11038,7 @@ function configureAntigravityMcpConfig(isGlobal = true, configDir = null) {
   let config = {};
   if (fs.existsSync(configPath)) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-      config = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+      config = requireJsonObject(JSON.parse(fs.readFileSync(configPath, 'utf8')));
     } catch (e) {
       // Cannot parse - DO NOT overwrite user's config
       console.log(`  ${yellow}⚠${reset} Could not parse mcp_config.json - skipping MCP companion config`);

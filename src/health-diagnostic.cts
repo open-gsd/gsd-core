@@ -144,7 +144,7 @@ import configLoaderMod = require('./config-loader.cjs');
 const { CONFIG_DEFAULTS } = configLoaderMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7417: config-file-read exports through `export =`
 import configFileReadMod = require('./config-file-read.cjs');
-const { jsonErrorMessage } = configFileReadMod;
+const { jsonErrorMessage, configShapeError } = configFileReadMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserMod = require('./roadmap-parser.cjs');
 const { getMilestoneInfo } = roadmapParserMod;
@@ -416,8 +416,9 @@ function runRepairAction(
     case REMEDY_ACTION.ADD_NYQUIST_KEY:
     case REMEDY_ACTION.ADD_AI_INTEGRATION_PHASE_KEY: {
       const key = action === REMEDY_ACTION.ADD_NYQUIST_KEY ? 'nyquist_validation' : 'ai_integration_phase';
-      // Bounded read (#5759): a FIFO/device/oversized config throws (the repair fails, never blocks).
-      const configRaw = configLoaderMod.readConfigFileBounded(configPath);
+      // Bounded read (#5759): a FIFO/device/oversized config throws (the repair fails, never blocks), and so does
+      // one that is not valid UTF-8 (#7517).
+      const configRaw = configFileReadMod.readConfigFileForWrite(configPath);
       if (configRaw === null) {
         throw Object.assign(new Error(`ENOENT: no such file or directory, open '${configPath}'`), { code: 'ENOENT' });
       }
@@ -427,6 +428,9 @@ function runRepairAction(
       } catch (err) {
         return { success: false, error: jsonErrorMessage(err, 'file') };
       }
+      // #7517: only a JSON object keeps the key.
+      const shapeError = configShapeError(configParsed);
+      if (shapeError !== null) return { success: false, error: shapeError };
       if (!configParsed['workflow']) configParsed['workflow'] = {};
       const wf = configParsed['workflow'] as Record<string, unknown>;
       if (wf[key] === undefined) {

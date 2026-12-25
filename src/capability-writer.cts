@@ -53,7 +53,7 @@ const { setConfigValues } = configMod;
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileBounded, jsonErrorMessage, configShapeError } = configFileReadMod;
+const { readConfigFileForWrite, jsonErrorMessage, configShapeError, NOT_UTF8 } = configFileReadMod;
 
 import { runtimeCommand } from './runtime-slash.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -287,7 +287,7 @@ function setCapabilityState(
       const configJsonPath = planningWorkspaceMod.projectConfigPath(ctx);
       // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one throws to the
       // outer catch below ("cannot read the file path — not an error").
-      const raw = readConfigFileBounded(configJsonPath);
+      const raw = readConfigFileForWrite(configJsonPath);
       if (raw !== null) {
         try {
           // #7517: valid JSON that is not an object loses the gate or cannot take it.
@@ -297,8 +297,10 @@ function setCapabilityState(
           errors.push(`config.json is malformed: ${jsonErrorMessage(parseErr, 'file')}`);
         }
       }
-    } catch {
-      // Cannot read the file path — not an error (e.g. planningDir env-var issue); let setConfigValues handle it
+    } catch (readErr) {
+      // #7517: bytes that are not UTF-8 are refused here, before any write. Any other read failure is left to
+      // setConfigValues (e.g. planningDir env-var issue).
+      if ((readErr as Error).message === NOT_UTF8) errors.push(`config.json is malformed: ${NOT_UTF8}`);
     }
   }
 

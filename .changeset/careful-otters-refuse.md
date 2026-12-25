@@ -2,4 +2,4 @@
 type: Fixed
 pr: 0
 ---
-**GSD no longer overwrites or waves through a `config.json` it cannot use** — `roadmap upgrade --apply` replaced one with a syntax error and lost every setting, `config-set` and `capability set --gate` lost the key on one that is not a JSON object, and `migrate-config` called either "already canonical"; all now fail with the reason and leave the file as it is, `roadmap upgrade`'s dry run included.
+**GSD no longer overwrites or waves through a settings file it cannot keep** — `roadmap upgrade --apply` replaced a `config.json` with a syntax error and lost every setting, and `config-set`, `capability set --gate`, `migrate-config`, `health --repair` and the OpenCode, Kilo and Antigravity installers lost a change, rewrote bytes or reported success on a file that is not a JSON object (or, for `config.json`, not valid UTF-8); they now say why and leave it as it is, `roadmap upgrade`'s dry run included, and `roadmap upgrade --apply` writes `config.json` under the planning lock so a concurrent `config-set` is not lost.

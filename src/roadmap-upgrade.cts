@@ -13,7 +13,7 @@ import { execGit, retryRenameSync, platformReadBytesSync, platformRestoreFileSyn
 import { phaseEntryPrefixSrc, stripInsertedMarker } from './phase-entry-grammar.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileBounded, printablePath, jsonErrorMessage, configShapeError } = configFileReadMod;
+const { readConfigFileForWrite, printablePath, jsonErrorMessage, configShapeError } = configFileReadMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1227,23 +1227,22 @@ function computeBracketCrossRefs(
 }
 
 /**
- * The one reader of config.json for the migration (#7517). A missing file is `{}`. A file that cannot be read, does
- * not parse or does not hold a JSON object throws, so the stamp never replaces settings it could not read. #5759: a
- * FIFO, folder or oversized file is `{}` to a planner (`'absent'`) and refused by the apply (`'refuse'`). A leading
- * BOM does not parse, as in the config loader.
+ * The one reader of config.json for the migration (#7517). A missing file is `{}`. A file that cannot be read, is not
+ * valid UTF-8, does not parse or does not hold a JSON object throws, in the planners and the apply alike, so the stamp
+ * never replaces settings it could not read. #5759: a FIFO, folder or oversized file is refused without being read.
+ * A leading BOM does not parse, as in the config loader.
  */
-function readMigrationConfig(configPath: string, notRegular: 'absent' | 'refuse'): Record<string, unknown> {
+function readMigrationConfig(configPath: string): Record<string, unknown> {
   const refuse = (why: string): Error => new Error(`config.json cannot be updated: ${why}`);
   let parsed: unknown;
   try {
     // Bounded read (#5759): null is an absent file.
-    const raw = readConfigFileBounded(configPath);
+    const raw = readConfigFileForWrite(configPath);
     if (raw === null) return {};
     parsed = JSON.parse(raw);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENXIO' || code === 'EISDIR' || code === 'EFBIG') {
-      if (notRegular === 'absent') return {};
       throw refuse(`it is not a regular file within the size limit (${code})`);
     }
     // A read error is named by its code, since its message repeats the path unescaped. A parse error has no code and
@@ -1270,7 +1269,7 @@ function computeBracketPlan(ctx: ProjectContext): MigrationPlan {
     targetConvention: 'bracket',
   };
 
-  const configData = readMigrationConfig(configPath, 'absent');
+  const configData = readMigrationConfig(configPath);
 
   const projectCode = typeof configData['project_code'] === 'string' && configData['project_code'].length > 0
     ? configData['project_code']
@@ -2067,7 +2066,7 @@ function computeMigrationPlan(ctx: ProjectContext, options: Record<string, unkno
   const phasesDir = path.join(pDir, 'phases');
 
   // ── Check config for existing convention ─────────────────────────────────
-  const configData = readMigrationConfig(configPath, 'absent');
+  const configData = readMigrationConfig(configPath);
 
   if (configData['phase_id_convention'] === 'milestone-prefixed') {
     return { alreadyMigrated: true, phases: [], roadmapEdits: [], crossRefEdits: [] };
@@ -2464,7 +2463,7 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
   // Step 4 stamps config.json only when the plan converted something.
   const writesConfig = plan.phases.length > 0 || plan.roadmapEdits.length > 0;
   // #7517: a config.json the stamp cannot keep is refused before the first rename or write.
-  if (writesConfig) readMigrationConfig(configPath, 'refuse');
+  if (writesConfig) readMigrationConfig(configPath);
 
   const renamedDirs: string[] = [];
   const editedFiles: string[] = [];
@@ -2497,7 +2496,13 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
     if (fileBackups.has(filePath)) return;
     try {
       fileBackups.set(filePath, { existed: true, content: fs.readFileSync(filePath) });
-    } catch {
+    } catch (err) {
+      // #7517: only an absent file is recorded as absent, since the rollback deletes those. Any other read error
+      // stops the migration before the write.
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT') {
+        throw new Error(`${toPosixPath(path.relative(pDir, filePath))} could not be read (${code ?? 'unknown'}), so it is not rewritten`);
+      }
       fileBackups.set(filePath, { existed: false, content: Buffer.alloc(0) });
     }
   };
@@ -2655,19 +2660,22 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
     // — legacy (milestone-prefixed) plans omit targetConvention and retain
     // the historical default.
     if (writesConfig) {
-      // Read again: the file may have changed since the check before the renames (#7517).
-      const configData = readMigrationConfig(configPath, 'refuse');
-      configData['phase_id_convention'] = plan.targetConvention ?? 'milestone-prefixed';
-      snapshotFile(configPath);
-      const configText = JSON.stringify(configData, null, 2) + '\n';
-      writeInFlight.add(configPath);
-      try {
-        fs.writeFileSync(configPath, configText, 'utf8');
-        writeInFlight.delete(configPath);
-        migrationWrote.set(configPath, Buffer.from(configText, 'utf8'));
-      } catch (err) {
-        throw new Error(`config.json write phase failed: ${(err as Error).message}`);
-      }
+      // #7517: read and written under the lock config-set holds, so neither drops the other's write.
+      planningWorkspace.withPlanningLock(ctx, () => {
+        // Read again: the file may have changed since the check before the renames (#7517).
+        const configData = readMigrationConfig(configPath);
+        configData['phase_id_convention'] = plan.targetConvention ?? 'milestone-prefixed';
+        snapshotFile(configPath);
+        const configText = JSON.stringify(configData, null, 2) + '\n';
+        writeInFlight.add(configPath);
+        try {
+          fs.writeFileSync(configPath, configText, 'utf8');
+          writeInFlight.delete(configPath);
+          migrationWrote.set(configPath, Buffer.from(configText, 'utf8'));
+        } catch (err) {
+          throw new Error(`config.json write phase failed: ${(err as Error).message}`);
+        }
+      });
       editedFiles.push('config.json');
     }
 
@@ -2766,19 +2774,29 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
       }
       const movedTo = stillMoved(filePath);
       if (movedTo !== null) { restoreFailed.push(`${planningName(movedTo.where)} (${movedTo.reason})`); continue; }
-      const { current, readFailure } = readNow(filePath);
-      if (backup.existed ? current !== null && current.equals(backup.content) : readFailure === 'removed') continue;
-      const wrote = migrationWrote.get(filePath);
-      const torn = writeInFlight.has(filePath);
-      if (!torn && (current === null || wrote === undefined || !current.equals(wrote))) {
-        notRestored.push(`${planningName(filePath)} (${readFailure ?? 'modified'})`);
-        continue;
-      }
+      if (holdsBackup(filePath, backup)) continue;
+      const restore = (): void => {
+        const { current, readFailure } = readNow(filePath);
+        const wrote = migrationWrote.get(filePath);
+        const torn = writeInFlight.has(filePath);
+        if (!torn && (current === null || wrote === undefined || !current.equals(wrote))) {
+          notRestored.push(`${planningName(filePath)} (${readFailure ?? 'modified'})`);
+          return;
+        }
+        try {
+          if (backup.existed) fs.writeFileSync(filePath, backup.content);
+          else if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        } catch { /* checked below */ }
+        if (!holdsBackup(filePath, backup)) restoreFailed.push(`${planningName(filePath)} (the restore failed)`);
+      };
+      // #7517: config.json is checked and restored under the planning lock, as it was written. Step 4 has released
+      // the lock by the time its error arrives here.
+      if (filePath !== configPath) { restore(); continue; }
       try {
-        if (backup.existed) fs.writeFileSync(filePath, backup.content);
-        else if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-      } catch { /* checked below */ }
-      if (!holdsBackup(filePath, backup)) restoreFailed.push(`${planningName(filePath)} (the restore failed)`);
+        planningWorkspace.withPlanningLock(ctx, restore);
+      } catch {
+        restoreFailed.push(`${planningName(filePath)} (the restore failed)`);
+      }
     }
     const conflicts = (notRestored.length > 0
       ? `. NOT restored (changed by another writer after the migration wrote them, left as found): ${notRestored.join(', ')}`

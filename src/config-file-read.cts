@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import capabilityLedgerMod = require('./capability-ledger.cjs');
-const { readSmallRegularFile } = capabilityLedgerMod;
+const { readSmallRegularFile, readSmallRegularFileBuffer } = capabilityLedgerMod;
 
 /**
  * Largest config.json any reader will read (#5759). Real configs are a few KB; 1 MiB
@@ -34,6 +34,24 @@ const CONFIG_MAX_BYTES = 1024 * 1024;
  */
 function readConfigFileBounded(filePath: string): string | null {
   return readSmallRegularFile(filePath, CONFIG_MAX_BYTES);
+}
+
+const NOT_UTF8 = 'the file is not valid UTF-8';
+
+/**
+ * #7517: `readConfigFileBounded` for a caller that writes the file back. Bytes that are not UTF-8 decode to U+FFFD,
+ * which the write would put in their place, so they are refused with an Error that says `NOT_UTF8` and carries no
+ * `code`. A leading BOM stays in the text, as `readConfigFileBounded` leaves it.
+ */
+function readConfigFileForWrite(filePath: string): string | null {
+  const bytes = readSmallRegularFileBuffer(filePath, CONFIG_MAX_BYTES);
+  if (bytes === null) return null;
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(NOT_UTF8);
+  }
+  return bytes.toString('utf8');
 }
 
 /**
@@ -103,7 +121,9 @@ export = {
   CONFIG_MAX_BYTES,
   configShapeError,
   NOT_A_JSON_OBJECT,
+  NOT_UTF8,
   readConfigFileBounded,
+  readConfigFileForWrite,
   unboundedConfigFileReason,
   printablePath,
   jsonErrorMessage,
