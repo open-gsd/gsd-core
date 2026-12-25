@@ -2736,7 +2736,7 @@ Build, query, and inspect the project knowledge graph in `.planning/graphs/`. Re
 node gsd-tools.cjs graphify build
 
 # Search the graph for a term
-node gsd-tools.cjs graphify query "<term>"
+node gsd-tools.cjs graphify query "<term>" [--budget <N>]
 
 # Show graph freshness and statistics
 node gsd-tools.cjs graphify status
@@ -2749,6 +2749,123 @@ node gsd-tools.cjs graphify build snapshot
 ```
 
 User-facing entry point: `/gsd-graphify` (see [Command Reference](COMMANDS.md#gsd-graphify)).
+
+---
+
+## Quick-batch commands
+
+`/gsd-quick-batch` runs these. No verb takes a positional word.
+
+```bash
+# Create a batch from a task list
+node gsd-tools.cjs quick-batch create --file <path> [--base-revision <sha>] [--options <json>]
+
+# Apply item updates, record the head revision
+node gsd-tools.cjs quick-batch update --batch <id> [--updates <json>] [--head-revision <sha>]
+
+# Resume a batch
+node gsd-tools.cjs quick-batch resume --batch <id> [--current-base-revision <sha>]
+
+# Record one finished item
+node gsd-tools.cjs quick-batch complete --batch <id> --quick-id <id> --description <text> --date <date> --commit <sha> [--directory <dir>]
+
+# Concurrency for this round
+node gsd-tools.cjs quick-batch effective-concurrency --jobs <auto|N> --task-count <N> --capacity <N> --isolation <mode> [--mutating]
+
+# Which ready items may merge
+node gsd-tools.cjs quick-batch merge-eligible --wave-order <json-array> --ready <json-array>
+
+# Which items to spawn
+node gsd-tools.cjs quick-batch spawn-plan --eligible <json-array> --capacity <N> --in-flight <N> [--refused <json-array>]
+
+# Split off items that already ran
+node gsd-tools.cjs quick-batch filter-executed --eligible <json-array> --executed <json-array>
+
+# Route a verifier status
+node gsd-tools.cjs quick-batch verification-routing --status <passed|gaps_found|human_needed>
+
+# Route a merge outcome
+node gsd-tools.cjs quick-batch merge-routing --kind <merged|merge_failed|scope_violation> [--detail <text>]
+
+# Build one cleanup manifest entry
+node gsd-tools.cjs quick-batch cleanup-entry --worktree-path <path> --branch <branch> --expected-base <branch> --plan-content <text> [--agent-id <id>] [--allowed-bases <json-array>]
+
+# Parse the text a user typed
+node gsd-tools.cjs quick-batch parse-args [--stdin] [--text <text>] [-- <arguments>]
+```
+
+---
+
+## Claude orchestration commands
+
+```bash
+# Whether the Workflow backend applies
+node gsd-tools.cjs claude-orchestration detect-backend [--runtime <id>] [--agent-sdk-version <ignored>] [--no-nested-dispatch]
+
+# Emit the Workflow script for a wave manifest
+node gsd-tools.cjs claude-orchestration emit-workflow --waves <path> --run-id <id> [--phase-dir <dir>] [--budget <n>] [--executor-model <id>]
+
+# Both in one call
+node gsd-tools.cjs claude-orchestration resolve-wave-dispatch --waves <path> --run-id <id> [--runtime <id>] [--agent-sdk-version <ignored>] [--no-nested-dispatch] [--phase-dir <dir>] [--budget <n>] [--executor-model <id>]
+```
+
+---
+
+## Check commands
+
+Each `check` verb is a gate or a resolver; see [check gate modules](reference/check-gate-modules.md). A gate takes at most two positional words, because the generic gate dispatch passes a phase and its requirement ids to any gate a hook names. `evaluation-scope` and `predicate` take none; `evaluation-scope` needs exactly one of `--phase`, `--phase-dir`, `--plan` and `--quick`.
+
+```bash
+# API coverage before verification
+node gsd-tools.cjs check api-coverage-verify-pre <phase>
+
+# Whether auto mode is on
+node gsd-tools.cjs check auto-mode
+
+# Every decision is covered by a plan
+node gsd-tools.cjs check decision-coverage-plan <phase-dir> <context-path> [--context <path>]
+
+# Every decision was honored
+node gsd-tools.cjs check decision-coverage-verify <phase-dir> <context-path>
+
+# Decisions are written in the expected form
+node gsd-tools.cjs check decision-format [<context-path>] [--context <path>]
+
+# Resolve the commits and files of one unit of work
+node gsd-tools.cjs check evaluation-scope [--phase <phase>] [--phase-dir <dir>] [--plan <phase>-<plan>] [--quick <id>] [--since <rev>] [--ref <ref>] [--pathspec <spec>] [--committed-since <date>] [--max-commits <n>] [--milestone-bound] [--include-body] [--include-files] [--commits-only] [--all-branches]
+
+# Gap analysis after planning
+node gsd-tools.cjs check gap-analysis-plan-post <phase-dir> [<requirement-ids>]
+
+# Evaluate a gate predicate
+node gsd-tools.cjs check predicate --predicate <json> [--phase-dir <dir>] [--phase-number <n>] [--phase-req-ids <ids>]
+
+# Test-tier prohibition gate
+node gsd-tools.cjs check prohibition-enforcement [<request.json>] [--json <json>]
+
+# Validate a RED evidence record
+node gsd-tools.cjs check tdd-red-evidence <record.json>
+
+# Review checkpoint after TDD plans
+node gsd-tools.cjs check tdd-review-checkpoint <phase>
+
+# UI gate before planning
+node gsd-tools.cjs check ui-plan-gate <phase>
+
+# UI safety gate
+node gsd-tools.cjs check ui-safety-gate <phase>
+
+# Codebase drift
+node gsd-tools.cjs check verify-codebase-drift
+
+# Context drift
+node gsd-tools.cjs check verify-context-drift <phase>
+
+# Schema drift
+node gsd-tools.cjs check verify-schema-drift <phase>
+```
+
+`check verify-command-paths` and `check verify-failure-directions` are in the [Command Reference](COMMANDS.md#gsd-tools-check-verify-command-paths).
 
 ---
 

@@ -24,7 +24,7 @@ const path = require('node:path');
 const { runGit, runNode } = require('./helpers/process-seam.cjs');
 
 const { runTools, TOOLS_PATH } = require('./helpers/gsd-tools-cli.cjs');
-const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
+const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 
 const CASES = [
@@ -1518,7 +1518,7 @@ describe('#6089 row 9: parse-args --stdin reads stdin, and wins over --text', ()
     test(name, () => {
       const root = makeProject();
       try {
-        const r = runNode([TOOLS_PATH, 'quick-batch', 'parse-args', ...argv], { cwd: root, input: '--jobs 3 --research', timeoutMs: GIT_TIMEOUT_MS });
+        const r = runNode([TOOLS_PATH, 'quick-batch', 'parse-args', ...argv], { cwd: root, input: '--jobs 3 --research', timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
         assert.equal(r.exitCode, 0, r.summary);
         assert.deepEqual(JSON.parse(r.stdout), parsed(3, false, true));
       } finally {
@@ -1968,7 +1968,7 @@ describe('#6089 rows 7, 11: a user text that names --stdin does not read stdin',
       const root = makeProject();
       try {
         // stdin would parse to jobs 9: a result of "auto" shows it was not read.
-        const r = runNode([TOOLS_PATH, 'quick-batch', 'parse-args', ...argv], { cwd: root, input: '--jobs 9', timeoutMs: GIT_TIMEOUT_MS });
+        const r = runNode([TOOLS_PATH, 'quick-batch', 'parse-args', ...argv], { cwd: root, input: '--jobs 9', timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
         assert.equal(r.exitCode, 0, r.summary);
         assert.deepEqual(JSON.parse(r.stdout), parsed('auto', false, false));
       } finally {
