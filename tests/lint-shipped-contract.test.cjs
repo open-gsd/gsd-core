@@ -98,6 +98,21 @@ describe('#7473 the CLI on fixture roots (rows 1-3, 5)', () => {
   });
 });
 
+describe('#7473 the real tree (row 4)', () => {
+  test('row 4: the shipped tree has no finding, and the run read enough of it to mean that', () => {
+    const r = run(['--json']);
+    const report = JSON.parse(r.stdout);
+    assert.deepEqual(short(report.findings), []);
+    assert.equal(r.exitCode, 0);
+    assert.ok(report.files >= 500, `expected at least 500 shipped files, read ${report.files}`);
+    const { shippedFiles, shellFences, readFence } = reader();
+    const calls = shippedFiles(ROOT)
+      .flatMap((file) => shellFences(fs.readFileSync(path.join(ROOT, file), 'utf8')))
+      .reduce((sum, fence) => sum + readFence(fence).calls.length, 0);
+    assert.ok(calls >= 1000, `expected at least 1000 shell calls, read ${calls}`);
+  });
+});
+
 describe('#7473 arguments block (rows 16-20)', () => {
   const clean = () => fixture('clean-command.md');
   const BLOCK = '<arguments>$ARGUMENTS</arguments>';

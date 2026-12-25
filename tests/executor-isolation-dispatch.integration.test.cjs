@@ -185,7 +185,8 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     // The directory halt and the later mktemp halt share exit 69: a stubbed mktemp leaves a mark, so a halt before it shows the directory guard fired.
     const cases = {
       mkdir: [(root) => fs.writeFileSync(path.join(root, '.claude'), 'a file where the directory should be'), 'mktemp() { : > "$MARK"; return 1; }\n'],
-      leftover: [() => {}, 'find() { return 1; }\n'],
+      // The removals run in node: a failing node stands in for a removal that fails, also as root.
+      leftover: [() => {}, 'node() { return 1; }\nmktemp() { : > "$MARK"; return 1; }\n'],
       symlink: [(root) => fs.symlinkSync(path.join(root, 'nowhere'), path.join(root, '.claude')), 'mktemp() { : > "$MARK"; return 1; }\n'],
       mktemp: [() => {}, 'mktemp() { return 1; }\n'],
     };
@@ -356,6 +357,44 @@ describe('executor-isolation-dispatch: the compose blocks run in real bash (#553
     create(root);
     assert.ok(!fs.existsSync(over), 'a file one minute over the limit is swept');
     assert.ok([atLimit, under, fresh].every((f) => fs.existsSync(f)), 'a file at the limit, one minute under it and a fresh one stay');
+  });
+
+  // #7473: the removals were `find` calls, which agent shells refuse. What they delete must not grow.
+  test('#7473: with find refused, block 1 removes exactly what the old find removals did: old entries of the prefix of any type, this plan\'s regular leftover, and no near miss', (t) => {
+    const dir = tempDir(t);
+    const outside = path.join(dir, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'kept'), 'x');
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    const build = (root) => {
+      const at = (name) => path.join(root, '.claude', name);
+      const age = (name) => fs.utimesSync(at(name), twoDaysAgo, twoDaysAgo);
+      const other = `${PREFIX}-gsd-worktree-wave-oLd111-1-1`;
+      for (const name of [`${other}-abcdef`, `${PREFIX}-`, PREFIX, `x${PREFIX}-old`, `${PREFIX}_old`, `${STEM}-abcdef`, `${STEM}-abcde`, `${STEM}-abcdefg`, `${STEM}-fresh1`, `${other}-new123`]) place(root, name, 'x');
+      for (const name of [`${other}-dir`, `${STEM}-dirdir`]) { fs.mkdirSync(at(name)); fs.writeFileSync(path.join(at(name), 'inner'), 'x'); }
+      fs.symlinkSync(outside, at(`${other}-link`), 'dir');
+      fs.symlinkSync(path.join(outside, 'kept'), at(`${STEM}-linkfl`));
+      // A link's own age is what counts.
+      fs.lutimesSync(at(`${other}-link`), twoDaysAgo, twoDaysAgo);
+      for (const name of [`${other}-abcdef`, `${PREFIX}-`, PREFIX, `x${PREFIX}-old`, `${PREFIX}_old`, `${other}-dir`]) age(name);
+    };
+    const before = path.join(dir, 'old');
+    const after = path.join(dir, 'new');
+    build(before);
+    build(after);
+    const oldRemovals = [
+      `find -H "$ORCH_ROOT/.claude" -maxdepth 1 -name '${PREFIX}-*' -mmin +1440 -exec rm -rf -- {} +`,
+      `find -H "$ORCH_ROOT/.claude" -maxdepth 1 -type f -name '${STEM}-??????' -exec rm -rf -- {} +`,
+    ].join('\n');
+    assert.equal(runBlock(before, oldRemovals).exitCode, 0);
+    const r = runBlock(after, `find() { return 126; }\ngsd_run() { echo false; }\n${createBlock(content)}`);
+    assert.equal(r.exitCode, 0, r.stderr);
+    const made = path.basename(r.stdout.split('\n')[0].slice('PROMPT_FILE='.length));
+    assert.deepEqual(fs.readdirSync(path.join(after, '.claude')).filter((n) => n !== made).sort(), fs.readdirSync(path.join(before, '.claude')).sort());
+    for (const name of [PREFIX, `x${PREFIX}-old`, `${PREFIX}_old`, `${STEM}-abcde`, `${STEM}-abcdefg`, `${STEM}-linkfl`]) {
+      assert.ok(fs.lstatSync(path.join(after, '.claude', name)), `${name} is a near miss and stays`);
+    }
+    assert.ok(fs.existsSync(path.join(outside, 'kept')), 'no link target is touched');
   });
 
   test('#5531: a none or two match halt removes the matches through a .claude that is a symlink', (t) => {

@@ -103,14 +103,15 @@ describe('plant-seed id contract (#4378)', () => {
       'generate-seed-id must assemble SEED-<date>-<suffix>'
     );
 
-    // Same-day regen guard — as a find existence test, never `ls <glob>`
+    // Same-day regen guard — as a guarded glob loop, never `ls <glob>`
     // (under a stray nullglob that shape silently degenerates: #3409 drift
-    // guard, Detector B) — with a loud terminal failure if the retry also
-    // collides.
+    // guard, Detector B) and not `find`, which agent shells refuse (#4805) —
+    // with a loud terminal failure if the retry also collides. The run itself
+    // is in shipped-find-replacements.test.cjs.
     assert.match(
       block,
-      /find \.planning\/seeds -maxdepth 1 -name "\$\{SEED_ID\}-\*\.md"/,
-      'generate-seed-id must check the freshly drawn id against existing same-day seeds via find'
+      /for _f in \.planning\/seeds\/"\$\{SEED_ID\}"-\*\.md; do/,
+      'generate-seed-id must check the freshly drawn id against existing same-day seeds'
     );
     assert.match(
       block,
