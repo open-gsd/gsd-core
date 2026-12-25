@@ -598,7 +598,8 @@ describe('the plan-authoring contract text (#3172)', () => {
 
   test('row 32 — plan-phase dispatches the failing-direction probe', () => {
     const workflow = read('gsd-core/workflows/plan-phase.md');
-    assert.match(workflow, /check verify-failure-directions/);
+    assert.match(workflow, /plan-phase\/steps\/verify-command-probes\.md/);
+    assert.match(read('gsd-core/workflows/plan-phase/steps/verify-command-probes.md'), /check verify-failure-directions/);
     assert.match(workflow, /failing_direction_probe/);
   });
 });
