@@ -159,7 +159,6 @@
   "tests/verify.test.cjs": 20,
   "tests/windsurf-hooks-bridge.test.cjs": 1,
   "tests/workflow-guard.test.cjs": 1,
-  "tests/workspace.test.cjs": 16,
   "tests/worktree-base-ref.test.cjs": 1,
   "tests/worktree-baseref-install.test.cjs": 1,
   "tests/worktree-cleanup.test.cjs": 3,
