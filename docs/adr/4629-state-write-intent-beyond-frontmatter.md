@@ -336,7 +336,8 @@ Reviews of #7456 added these rules to the same block.
 
 **Amendment 3 (2026-12-24): a run-time guard pairs with the Axis-2 lint (#5120).** The Axis-2 lint's roster row
 was guarded only by `findRawStateWrites`, which reads the syntax tree of one authored file at a time (#5279): it
-does not follow a value passed into a function or read from another file (its header lists what it does not follow).
+does not follow a value passed into a function or read from another file. Its header gives examples of what it does
+not follow, not all of it: a path used as a `Map` key and written through `for (const [k, v] of m)` is missed too.
 The roster row added beside it (maintainer ruling on #6111, 2026-11-14) checks values instead: during
 `npm test`, a write it records (the shapes `docs/TESTING-SUITES.md` lists) from product code whose destination
 basename is `STATE.md` fails the run unless the write seam makes it or it is a rename or copy from a file named

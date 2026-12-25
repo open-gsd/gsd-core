@@ -261,8 +261,10 @@ Decision 5).
 The check exists because the Axis-2 lint guard
 (`scripts/lint-state-write-path-drift.cjs`) judges source text: it reads the
 syntax tree of one file at a time (#5279), so a path passed into a function or
-read from another file is not followed (#5120; its header lists what it does
-not follow). ADR-4629's guard roster lists the two guards as a pair.
+read from another file is not followed (#5120). Its header gives examples of
+what it does not follow, not all of it: a path used as a `Map` key and written
+through `for (const [k, v] of m)` is missed too. ADR-4629's guard roster lists
+the two guards as a pair.
 
 After the last chunk the runner prints one line:
 
