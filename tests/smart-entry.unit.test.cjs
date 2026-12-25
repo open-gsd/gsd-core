@@ -1780,3 +1780,25 @@ describe('#6176 — Awaiting next milestone classifies as complete', () => {
     assert.equal(stateJson.next.command, '/gsd-new-milestone');
   });
 });
+
+describe('#7455 smart-entry reads progress from the Progress line', () => {
+  afterEach(removeAll);
+
+  const progressOf = (stateMd) => detectSignals(stubProjectContext(track(makeProject({ state: stateMd })))).progress;
+  const doc = (...lines) => ['# Project State', '', ...lines, ''].join('\n');
+
+  test('the shipped template file reads as 0', () => {
+    const template = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'state.md'), 'utf-8');
+    assert.equal(progressOf(template), 0);
+  });
+
+  for (const [name, stateMd, progress] of [
+    ['a barred line', doc('Progress: [####] 40%'), 40],
+    ['frontmatter progress.percent beside a different body line', ['---', 'progress:', '  percent: 57', '---', '', doc('Progress: [####] 40%')].join('\n'), 57],
+    ['text without a number', doc('Progress: blocked on vendor'), null],
+  ]) {
+    test(`${name} reads as ${progress}`, () => {
+      assert.equal(progressOf(stateMd), progress);
+    });
+  }
+});

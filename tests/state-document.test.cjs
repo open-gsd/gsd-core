@@ -4040,3 +4040,26 @@ describe('STATE.md entry readers, in process (#7457)', () => {
     );
   });
 });
+
+describe('readProgressPercent — table (#7455)', () => {
+  const { readProgressPercent } = require('../gsd-core/bin/lib/state-document.cjs');
+
+  for (const [name, value, expected] of [
+    ['a percent with a bar', '[####] 40%', 40],
+    ['a zero percent with a bar', '[░░░░░░░░░░] 0%', 0],
+    ['a plain number', '45', 45],
+    ['a decimal percent', '80.5%', 80.5],
+    ['a plain decimal', '45.5', 45.5],
+    ['a range', '70-80%', 80],
+    ['text', 'blocked on vendor', null],
+    ['text with a number and no percent', '45 of 50', null],
+    ['empty', '', null],
+    ['spaces only', '   ', null],
+    ['null', null, null],
+    ['not a finite number', 'Infinity', null],
+  ]) {
+    test(name, () => {
+      assert.strictEqual(readProgressPercent(value), expected);
+    });
+  }
+});
