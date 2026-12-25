@@ -44,7 +44,7 @@ declared-intent path. The interface-balloon cost ADR-1769 weighed is now outweig
 
 **2. `StateWriteIntent` EXTENDS `StateTransaction`; not a parallel type.** `src/state-transition.cts:432`
 already carries a frozen transaction (`snapshot`, `bodyDeltas`, `resync`, `explicitProgressField`,
-`deriveProgressKeys`). Body/section intent and required-vs-best-effort assertions extend that type.
+`explicitPercentRefresh`, `deriveProgressKeys`). Body/section intent and required-vs-best-effort assertions extend that type.
 
 **3. Bounded mutation is a first-class verified property, checked against a DECLARED intent scope.** #4551
 and #4419 are collateral-damage defects: the intended field/section changed; damage is elsewhere. Only a
@@ -65,8 +65,12 @@ same helper.
 **5. Enforcement by construction — no re-introduced ratchet; the scan surface is declared.** A seeded
 `local/no-adhoc-state-write` allowlist is rejected (Alternatives). Enforcement rides the type system
 (`writeStateMd` requiring a `StateTransaction`) plus the existing terminal Axis-2 guard
-(`findRawStateWrites` / `targetsStatePath` / `RAW_WRITE_CALL_START_RE`, `scripts/lint-state-write-path-drift.cjs`),
-extended. Its scan surface is declared (§ Scan surface).
+(`findRawStateWrites` / `targetsStatePath`, `scripts/lint-state-write-path-drift.cjs`),
+extended. Its scan surface is declared (§ Scan surface). Axis 2 reads the syntax tree (#5279,
+`scripts/raw-state-write/`, outside `scripts/lib/` because that folder is shipped to users): a target whose value is known is judged by that value, a target that is
+unknown on some path is reported when the call as written names the state path, a file it cannot parse or finish
+is reported, and what it does not follow is listed in the guard's header: a value that comes out of any call
+or operation the header does not name is unknown, and once it is in a variable a write to it is not reported.
 
 **6. The completion-ratio composition + the write-side aggregates get an owner — scoped, not wholesale.**
 `progress.*` is NOT claimed wholesale: ADR-3180 §7.6 already owns the rounding kernel and scope discriminator,
@@ -107,7 +111,7 @@ and measured-`updated[]` already catch them.
   bucket question recurring for body/section writes. It is **decided in Phase 3 and recorded as an amendment
   here** — not resolved silently in a PR.
 
-**§8.5 Completion-ratio composition — *Required — Phase N***
+**§8.5 Completion-ratio composition — *Enforced (Amendment 4)***
 - **Question.** How do plan-level and phase-level completion compose into one reported milestone percentage?
 - **Owner.** The composition entry point — `computeProgressPercent` (`src/state-document.cts`) — under
   ADR-3180 §7.6's owner. §7.6 rules 1–4 remain in force and are not restated; this adds the composition §7.6
@@ -132,8 +136,36 @@ and measured-`updated[]` already catch them.
   `computeProgressPercent(11, 11, 1, 3, 'complete') === 33` — phase 1's plans all complete, phases 2–3
   declared with no plan files (#4210 case C, the direct test of (a)). Reads 33 today; MUST still read 33
   after any composition change.
+- **Composition (Amendment 4).** `percent = round(100 × (completed + reopened + Σ fractions) / total_phases)`,
+  from what the disk and the ROADMAP show. A phase is complete when either says so, counted once by phase
+  key; where the ROADMAP is not trusted (withheld counts, unusable scope) only the disk counts. A ROADMAP
+  mark counts only for a phase that the text giving the declared total declares, or that has a scanned folder
+  of this milestone; a phase with more than one row naming it is complete only when all of them are. A
+  reopened phase is one not complete whose own report says `passed` and is only stale. Every other scanned
+  phase adds `min(1, summaries / plans)`; a folder with no plan and no `passed` report is no evidence.
+  The stored `completed_phases` gives no credit beside this evidence; with no folder or mark that counts,
+  or withheld counts, the percent is `completed_phases / total_phases`. A finished phase whose folder is
+  gone and that has no ROADMAP mark gives no credit once the disk or the ROADMAP shows anything about
+  another phase. The value is capped at 99 while the stored `completed_phases` is below
+  `total_phases` or a phase with a folder is still open, and is never above 100. The percent then falls only
+  when plans are added to an open phase, a report finds gaps, a ROADMAP mark or folder is taken away, or the
+  milestone gets more phases. `completed_phases` itself is written as before and a reopened phase is not
+  counted there anew, so a file written by an older version may hold more than the percent suggests until
+  `state sync`. With no phase data the percent is the plan fraction; with neither it is null, as it is for a
+  scope that is not COMPLETE. A phase folder that cannot be listed leaves the walk no evidence: the scope is
+  not COMPLETE, so no percent is composed and the stored counts stand. On a write that names a progress
+  field, a stored completed count above the total the walk just measured (a total above 0) belongs to another
+  scope, so the measured count replaces it; any other write keeps it, and it gives the percent no credit. With
+  the phase folders in the milestone's archive the walk measured no plans, so no percent is composed and the
+  stored one stays while the counters are unchanged; where the ROADMAP then declares no phase either, the
+  stored totals and counts stay with it, except on `state sync`. A Progress-table cell is a plan row only when
+  a dash and a digit follow the convention's longest phase id, so under milestone-prefixed ids `1-01` is a
+  phase. `state sync` writes one percent: the rebuild's; on a COMPLETE scope
+  the command's own scan where the rebuild gives none, misses folders under bracket, or had nothing to count;
+  on any other scope none, and it names the reason. Every path that writes the percent passes the same
+  evidence to `computeProgressPercent`; the evidence is never written to STATE.md.
 
-**§8.6 Declared subject and expected prior — *Required — Phase 2b* (Amendment 1)**
+**§8.6 Declared subject and expected prior — *Enforced* (Amendments 1 and 2)**
 - **Question.** Which phase or milestone is a write *about*, and what did the caller believe was on disk
   when it decided to write?
 - **Owner.** `StateWriteIntent` (`src/state-transition.cts`) and the verifying executor
@@ -143,19 +175,32 @@ and measured-`updated[]` already catch them.
      about. The subject comes from the caller (its argument, its plan, its working phase), never from
      STATE.md's global position (`current_phase`, `Current Position`). An intent that writes per-phase
      content and declares no subject is a construction failure, like an absent `snapshot` (ADR-3473 §8.6).
+     A milestone subject with `ref: null` is legal: it says that no milestone is resolved.
   2. **Content is labelled from the declared subject.** A write that records something about a phase (a
      decision, a blocker, a session record) labels it with the declared subject. A subject that differs from
      the global pointer is **not** a refusal for these writes: parallel multi-phase execution is a supported
      state, and refusing on every mismatch would block it.
   3. **Refusal applies only when the subject is the pointer being written.** A write whose target is the
      global pointer itself (`advance-plan`, a `current_phase` / `Current Position` transition) and whose
-     declared subject is not the phase that pointer names is refused, naming both.
+     declared subject is not the phase that pointer names is refused, naming both. A write that *enters* a
+     phase says so (`pointerMove: 'enter'`): it is not compared before the change, and the pointer must name
+     the subject after it. A write that *leaves* a phase says so (`pointerMove: 'leave'`): the subject must
+     be the phase the pointer names before the change, and every spelling must name one and the same phase
+     after it. A transition that names a phase (`beginPhase`, `completePhase`, `plannedPhase`) needs a phase
+     subject, and that phase; otherwise it is `subject_mismatch` before anything is applied, whatever the
+     intent declares.
   4. **The caller's snapshot is the expected prior, compared within the declared scope.** The executor
      compares the caller's pre-write view (the frontmatter `snapshot`, and each declared section's
      `bodyDeltas[…].pre`) with the copy it reads under the lock, **limited to the intent's declared scope
      (§8.3)**. A mismatch inside the scope refuses the write and names the field or section that differs and
      both values. A difference outside the scope is not a conflict: a whole-document compare would refuse
-     every write that races an unrelated one on a shared `.planning/`.
+     every write that races an unrelated one on a shared `.planning/`. Nor is a declared field's frontmatter
+     twin that was absent from the caller's `snapshot` and that another writer's sync derived from the body
+     value the caller read. Broad scope compares every frontmatter key but the provenance keys, keys that a
+     sync added included: a whole-file write refused for one reads again and is written on the second try. A
+     declared section that is only appended to needs no prior, because an append replaces nothing; a section
+     that is replaced without a prior is a construction failure. A declared body field with no prior was
+     absent when the caller read.
   5. **The landed subject is verified.** §8.2's achieved == intended check includes the subject: content the
      write labelled must name the declared subject on re-read.
 - **Not covered.** A subject resolved wrongly *upstream* of the intent (e.g. #4854's slug-for-name minted in
@@ -165,6 +210,8 @@ and measured-`updated[]` already catch them.
   write that silently replaces a record the caller never saw (#4763: a concurrent session's "Stopped at"
   overwritten with success).
 - **Acceptance targets (C3+ migration).** #4763 (both halves), #4901, #4824.
+- **Enforced by.** `tests/state.test.cjs`, the block `#7456 (ADR-4629 §8.6): write intents name their subject
+  and expected prior`. No command builds an intent yet; the rule binds each caller as it is migrated.
 
 ## Scan surface (declared — ADR-3180 Decision 4(d))
 
@@ -177,11 +224,12 @@ inflates the "N found by the guard" census, so it is **excluded**.
 
 | Concern | Owner | Guard | Scan surface | Status |
 |---|---|---|---|---|
-| No raw STATE.md write outside the seam | `writeStateMd` requires `StateTransaction` (type) | `findRawStateWrites` (Axis 2, terminal), `targetsStatePath`, `RAW_WRITE_CALL_START_RE` in `scripts/lint-state-write-path-drift.cjs` | authored (above) | Enforced (extended here) |
+| No raw STATE.md write outside the seam | `writeStateMd` requires `StateTransaction` (type) | `findRawStateWrites` (Axis 2, terminal), `targetsStatePath` in `scripts/lint-state-write-path-drift.cjs`; analysis in `scripts/raw-state-write/` | authored (above) | Enforced (extended here) |
+| No raw or unlocked STATE.md write (values, at run time; pairs with the row above, Amendment 3) | the write seam (`platformWriteSync`, `platformRestoreFileSync`) under the STATE.md lock | `classifyStateWrite` in `scripts/raw-state-write-guard.cjs`, loaded into every `npm test` chunk by `scripts/run-tests.cjs` (#5120) | code paths the suite executes | Enforced |
 | Composition not re-assembled | `syncAndPreserveStateMd` | `findCompositionBypasses` (terminal, #3871) | `src/**` | Enforced |
 | Completion-ratio re-derivation | ADR-3180 §7.6 kernel/discriminator | `lint-completion-ratio-drift.cjs` (**inherited**; §7.6 rules 1–2) | `src/**` | Enforced |
 | Bounded mutation (declared scope) | verifying executor | positive-control test (drives it red) | n/a (test) | Required — Phase 2 |
-| §8.5 composition (a)/(b)/(c) | `computeProgressPercent` | literal-output tests (pinned control above) | n/a (test) | Required — Phase N |
+| §8.5 composition (a)/(b)/(c) | `computeProgressPercent` | literal-output tests (pinned control above) | n/a (test) | Enforced |
 
 ## Migration order (guard/type first; phased; blast radius CRITICAL)
 
@@ -260,6 +308,75 @@ the caller's snapshot is the expected prior within the declared scope. No new fi
 because every `StateWriteIntent` already carries the caller's `snapshot` and `bodyDeltas`, which the executor
 previously ignored by re-snapshotting under the lock. Phase 2b lands between C2 (the verifying executor) and
 C3+ (caller migration), so no residual caller migrates twice.
+
+**Amendment 2 (2026-12-24) — §8.6 as built (#7456).** Three cases that Amendment 1 did not decide, now part
+of §8.6 and enforced by the `#7456` block in `tests/state.test.cjs`:
+
+- **The entering move.** A write that moves the pointer to a new phase is about a phase the pointer does not
+  name yet, so rule 3 alone would refuse it. It declares `pointerMove: 'enter'` and is verified on the result
+  (`entering a phase is verified on the result`).
+- **`ref: null`.** A milestone subject may carry `ref: null` (`a milestone subject with ref null is legal`).
+  A `labelled` assertion under such a subject cannot be verified and is refused as `subject_not_landed`.
+- **Appends without a prior.** A section that is only appended to needs no prior, so parallel appends both
+  land (`parallel appends built from the same text both land, in order`). A prior that is given is compared
+  (`an appended section with a differing prior is refused`).
+
+Reviews of #7456 added these rules to the same block.
+
+- **Pointer writes.** A pointer write is recognised by what the changes move, not only by the targets the
+  intent names: a phase subject must be the phase the pointer named before and names after, and a milestone
+  subject must declare a pointer target (`a pointer write is recognised by what it changes`). `advancePlan`,
+  `beginPhase` and `completePhase` are pointer writes by their kind, also when no pointer value moves
+  (`STATE_TRANSITION_POINTER_WRITES`, typed over every kind). `advancePlan` names no phase: a milestone
+  subject that declares no pointer target is refused before anything is applied.
+- **Every spelling.** The pointer check reads `Phase` in Current Position, `Current Phase` and
+  `current_phase`, and refuses when one of them names another phase. `Current Phase Name` is the caller's to
+  assert.
+- **Comparing phase ids.** Two spellings that are both bare hyphenated ids as written (`11-01`, `11-01 of
+  12`) are the same phase when all their parts are equal, leading zeros aside. A bare id ends at the end of
+  the value or at any character that is not a letter, a digit or a hyphen; a `.` before a letter or a digit
+  does not end it (`11-02: Login` and `11-02.` are `11-02`; `11-02-login` is a slug, and `11-02.1` is not
+  `11-02`). In every other case the shared parser's phase key decides, so the `current_phase: 11` that sync
+  writes for `11-01` is no conflict.
+- **Leaving.** `pointerMove: 'leave'` takes a phase subject, and needs a pointer to leave.
+- **Labels.** Every line of a list entry, new or old, needs that entry's label, and the first phase label in
+  a line is the one that counts. A milestone label must stand in the entry line.
+  A line outside a list that names another phase first is refused.
+- **Appends.** A placeholder line goes when it is a paragraph of its own and there is no list item and no
+  table row before the section's first child heading. A placeholder line is a "nothing here" wording
+  (`isNothingWording`, the readers' list). An append removes only those wordings, while readers also skip the
+  template's description lines. A description paragraph or a comment stays, and so does a wording that answers
+  a line ending in `:` or `?`, or one in a code fence. A wording ending in `yet` never answers: it is always a
+  placeholder. A wording inside a block comment is no placeholder, as for the readers (`blankBlockComments`).
+  An append needs no prior when every other line that was there is still there, in order. Headings follow the
+  shared rule `isStateEntryHeading`; readers also take `Decisions Made` at any level. A writer still ends a
+  section at level 2 or 3, as the commands do, until #7458. An append writes to the first heading of any alias
+  at level 2 or 3, while the assertion and `set-section` look for the exact name, so an intent that declares
+  another name than the file's heading is refused with nothing written; #7458 declares the heading found in
+  the file.
+- **Transitions.** `STATE_TRANSITION_POINTER_WRITES` says for every kind whether it is a pointer write and
+  which phase it names. A transition that names a phase (`beginPhase`, `completePhase`, `plannedPhase`) needs
+  a phase subject, and that phase; otherwise it is `subject_mismatch` before anything is applied, whatever
+  the intent declares, `enter` and `leave` included.
+- **Added fields.** In the scope check, a declared body field that was absent may stand as one new line, with
+  all other text of that section as the declared changes leave it (`plannedPhase` recording `Also planned:`,
+  #6509).
+
+**Amendment 3 (2026-12-24): a run-time guard pairs with the Axis-2 lint (#5120).** The Axis-2 lint's roster row
+was guarded only by `findRawStateWrites`, which reads the syntax tree of one authored file at a time (#5279): it
+does not follow a value passed into a function or read from another file. Its header gives examples of what it does
+not follow, not all of it: a path used as a `Map` key and written through `for (const [k, v] of m)` is missed too.
+The roster row added beside it (maintainer ruling on #6111, 2026-11-14) checks values instead: during
+`npm test`, a write it records (the shapes `docs/TESTING-SUITES.md` lists) from product code whose destination
+basename is `STATE.md` fails the run unless the write seam makes it or it is a rename or copy from a file named
+STATE.md, and unless the process holds the STATE.md lock (on both ends, for a relocation). The lint judges the
+authored source it scans (the scan surface above), whether or not that code runs; the run-time check sees values
+on the paths the suite executes.
+
+**Amendment 4 (2026-12-24) — §8.5 composition formula (#7455).** The rule's three properties are unchanged. The
+composition that satisfies them replaces `min(planFraction, phaseFraction)`: every declared phase counts
+equally and an open phase earns credit for each finished plan. A reported percentage can therefore differ
+from the earlier value for a milestone with an open phase.
 
 ## Citation notes (symbol anchors, for the child issues)
 

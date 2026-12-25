@@ -224,10 +224,10 @@ node gsd-tools.cjs validate consistency
 node gsd-tools.cjs validate health [--repair]
 
 # 상태 표시줄 / 훅 호출자를 위한 컨텍스트 창 사용률 조회 (v1.40.0)
-node gsd-tools.cjs validate context
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n>
 
 # 타입이 지정된 JSON 인터페이스로서의 컨텍스트 사용률 (#455)
-node gsd-tools.cjs validate context --json
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n> --json
 ```
 
 `validate context`는 `utilization`, `status`(60% / 70% 임계값에서 `ok` / `warn` / `critical`), `suggestion` 문자열을 포함한 구조화된 봉투를 출력합니다. 동일한 데이터가 `/gsd-health --context`를 지원합니다.
@@ -493,7 +493,7 @@ node gsd-tools.cjs config-set review.models.claude   ""   # clear — fall back 
 
 ## 시크릿 처리
 
-`/gsd-settings`(`brave_search`, `firecrawl`, `exa_search`)를 통해 설정된 API 키는 `.planning/config.json`에 일반 텍스트로 기록되지만 모든 `config-set` / `config-get` 출력, 확인 테이블, 대화형 프롬프트에서 마스킹(`****<last-4>`)됩니다. 마스킹 구현은 `gsd-core/bin/lib/secrets.cjs`를 참조하세요. `config.json` 파일 자체가 보안 경계입니다 — 파일시스템 권한으로 보호하고 git에서 제외하세요(`.planning/`는 기본적으로 gitignore됩니다).
+검색 API 키(`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`, `jina`, `serply_search`, `keenable_search`)는 `config-set`으로 설정합니다. `/gsd-config --integrations`는 `brave_search`, `firecrawl`, `exa_search`를 묻습니다. 이 키들은 `.planning/config.json`에 일반 텍스트로 기록되지만 모든 `config-set` / `config-get` 출력, 확인 테이블, 대화형 프롬프트에서 마스킹(`****<last-4>`)됩니다. 마스킹 구현은 `gsd-core/bin/lib/secrets.cjs`를 참조하세요. `config.json` 파일 자체가 보안 경계입니다 — 파일시스템 권한으로 보호하고 git에서 제외하세요(`.planning/`는 기본적으로 gitignore됩니다).
 
 ---
 

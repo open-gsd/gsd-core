@@ -4545,6 +4545,23 @@ describe('ADR-3473 §8.6 matrix rows 13-17 (+10/11 pinned): the measured-vs-unme
   });
 });
 
+describe('#7455: a named write replaces a stored completed count above the measured total', () => {
+  // Frontmatter counters arrive as strings; they are read as numbers.
+  test('string counters are numbers', () => {
+    const tx = openStateTransaction({
+      snapshot: { progress: { total_phases: '18', completed_phases: '11', total_plans: '150', completed_plans: '150' } },
+      resync: true,
+      explicitProgressField: true,
+      bodyDeltas: neutralBodyDeltasForMatrix(),
+    });
+    const { postFm } = applyStatePreservation({
+      transaction: tx,
+      postFm: { progress: { total_phases: '2', completed_phases: '0', total_plans: '1', completed_plans: '0' } },
+    });
+    assert.deepStrictEqual(postFm.progress, { total_phases: '2', completed_phases: '0', total_plans: '1', completed_plans: '0' });
+  });
+});
+
 describe('ADR-3473 §8.6 matrix row 36: property — preservation never drops a curated key the derived block lacks', () => {
   // Scoped to `progress`, the one preserve-always/progress-ratchet field
   // this phase's centerpiece logic governs (this file's other property test,
@@ -4704,17 +4721,24 @@ describe('#4129: resyncing measured write ratchets the progress block', () => {
     assert.ok(!('percent' in changed.postFm.progress), 'a changed counter removes the percent');
   });
 
-  test('explicitProgressFieldStillWholesaleReplacesOnMeasuredScan', () => {
-    // #3242/#3871 contract, unchanged by #4129: when the caller NAMED a
-    // progress field, the resync they asked for wins outright — the escape
-    // hatch for deliberate downward correction stays open.
+  test('explicitProgressFieldDoesNotLowerCompletedCountersOnMeasuredScan', () => {
+    // #7455: naming a progress field resyncs the totals, but a completed
+    // counter still never moves down.
     const r = resyncMerge(
       { total_phases: 18, completed_phases: 3, percent: 17 },
       { total_phases: 18, completed_phases: 2, percent: 11 },
       { explicitProgressField: true },
     );
-    assert.strictEqual(r.mutated, false, 'explicit progress write: the derived block stands untouched');
-    assert.deepStrictEqual(r.postFm.progress, { total_phases: 18, completed_phases: 2, percent: 11 });
+    assert.deepStrictEqual(r.postFm.progress, { total_phases: 18, completed_phases: 3, percent: 17 });
+  });
+
+  test('a named percent stands when nothing is measured (#7455)', () => {
+    const r = resyncMerge(
+      { total_phases: 18, completed_phases: 3, percent: 17 },
+      { percent: 80 },
+      { explicitProgressField: true, namedPercent: 80 },
+    );
+    assert.deepStrictEqual(r.postFm.progress, { total_phases: 18, completed_phases: 3, percent: 80 });
   });
 });
 
@@ -4934,7 +4958,10 @@ describe('stateReplaceProgressPercent — anchored bold form leaves prose lookal
 // §8.1's caller-side rule is Required — Phase 2); C2+ consume it. Frozen like its
 // base so a transaction cannot be mutated after construction.
 describe('C1 (ADR-4629 §8.1): StateWriteIntent type surface', () => {
-  const { createStateWriteIntent } = require('../gsd-core/bin/lib/state-transition.cjs');
+  const transition = require('../gsd-core/bin/lib/state-transition.cjs');
+  // #7456 (ADR-4629 §8.6): an open intent names its subject.
+  const createStateWriteIntent = (tx, init) => transition.createStateWriteIntent(
+    tx, { subject: { kind: 'phase', ref: '1' }, ...init });
 
   test('createStateWriteIntent extends a StateTransaction with assertions + declared scope', () => {
     const base = openStateTransaction({ snapshot: {} });
@@ -6154,9 +6181,16 @@ describe('#7266: stored percent survives a derivation that withheld one', () => 
     assert.strictEqual(result.mutated, true);
   });
 
-  test('a named progress field that lowers a counter leaves no percent', () => {
+  // #4314 / #7455: a named field does not lower a completed counter that the total still holds.
+  test('a named progress field that derives a lower completed counter keeps the stored one', () => {
     const block = merge(namedOtherField, { ...derived, completed_plans: 1 });
-    assert.strictEqual(block.completed_plans, 1);
+    assert.strictEqual(block.completed_plans, 150);
+    assert.strictEqual(block.percent, 61);
+  });
+
+  test('a named progress field that lowers a total leaves no percent', () => {
+    const block = merge(namedOtherField, { ...derived, total_plans: 100, completed_plans: 90 });
+    assert.deepStrictEqual([block.total_plans, block.completed_plans], [100, 90]);
     assert.ok(!('percent' in block), JSON.stringify(block));
   });
 

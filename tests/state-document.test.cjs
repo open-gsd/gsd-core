@@ -31,6 +31,9 @@ const {
   writeOutsideFences,
   markdownFencedBlocks,
   fieldContinuationEnd,
+  computeProgressPercent,
+  collectOpenPhases,
+  findProgressPercent,
 } = require('../gsd-core/bin/lib/state-document.cjs');
 const { extractFrontmatter, stripFrontmatter } = require('../gsd-core/bin/lib/frontmatter.cjs');
 const { SCOPE } = require('../gsd-core/bin/lib/planning-scope.cjs');
@@ -3485,4 +3488,658 @@ describe('#7130 a planned phase is not reported as executing', () => {
     write('STATE.md', `${state().replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')}\nTotal Phases: 2\n`);
     assert.match(JSON.parse(run('smart-entry', '--json')).summary, / · planned$/, 'body-only `Ready to execute`');
   });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+// #7455 — the milestone percentage (ADR-4629 §8.5): every phase counts
+// equally, an open phase earns credit per finished plan.
+// ═════════════════════════════════════════════════════════════════════════
+
+const evidence = (completed, openFractions = [], reopened = 0) => ({ completed, openFractions, reopened });
+
+describe('computeProgressPercent — table', () => {
+  // [name, completedPlans, totalPlans, completedPhases, totalPhases, openPhases, expected]
+  const ROWS = [
+    ['no data', null, null, null, null, undefined, null],
+    ['all zero', 0, 0, 0, 0, undefined, null],
+    ['zero plan total, no phases', 0, 0, null, null, undefined, null],
+    ['zero phase total, no plans', null, null, 0, 0, undefined, null],
+    ['plan total without a count', null, 5, null, null, undefined, null],
+    ['plan count without a total', 1, null, null, null, undefined, null],
+    ['phase total without a count', null, null, null, 4, undefined, null],
+    ['phase count without a total', null, null, 1, null, undefined, null],
+    ['evidence without any data', null, null, null, null, evidence(0), null],
+    ['plans only', 1, 2, null, null, undefined, 50],
+    ['plans only, rounded', 2, 3, null, null, undefined, 67],
+    ['plans only, none done', 0, 4, null, null, undefined, 0],
+    ['plans only, over-counted', 7, 5, null, null, undefined, 100],
+    ['plans only beside a zero phase total', 1, 2, 0, 0, undefined, 50],
+    ['plans only beside evidence', 1, 2, null, null, evidence(0), 50],
+    ['stored count alone', null, null, 1, 4, undefined, 25],
+    ['stored count beats the plan ratio', 1, 1, 1, 4, undefined, 25],
+    ['pinned control', 11, 11, 1, 3, undefined, 33],
+    ['no plan files, stored count', 0, 0, 2, 3, undefined, 67],
+    ['no plan files, no evidence', 0, 0, 2, 3, evidence(0), 67],
+    ['200 of 200 less one stays at 99', 200, 200, 199, 200, undefined, 99],
+    ['every phase', 200, 200, 200, 200, undefined, 100],
+    ['more phases than declared', 1, 1, 3, 2, undefined, 100],
+    ['open fractions add to the finished phases', 17, 30, 2, 3, evidence(1, [0.2, 0.5]), 57],
+    ['the stored count adds nothing beside evidence', 17, 30, 3, 3, evidence(1, [0.2, 0.5]), 57],
+    ['an open fraction alone', 1, 2, 1, 2, evidence(0, [0.5]), 25],
+    ['open phases without a plan done', 0, 0, 2, 2, evidence(0, [0, 0]), 0],
+    ['an open folder keeps 99 whatever is stored', 2, 2, 3, 3, evidence(2, [1]), 99],
+    ['evidence above a low stored count', 1, 1, 1, 3, evidence(2), 67],
+    ['evidence below a full stored count', 1, 1, 3, 3, evidence(1), 33],
+    ['every phase finished, stored count behind', 1, 1, 2, 3, evidence(3), 99],
+    ['every phase finished and counted', 1, 1, 3, 3, evidence(3), 100],
+    ['more finished than declared', 1, 1, 2, 2, evidence(5), 100],
+    ['a reopened phase keeps its credit', 1, 2, 3, 3, evidence(0, [], 1), 33],
+    ['reopened and complete add up', 1, 2, 3, 3, evidence(1, [], 1), 67],
+    ['reopened only, stored count behind', 1, 2, 0, 1, evidence(0, [], 1), 99],
+    ['reopened left out', 1, 2, 0, 2, { completed: 1, openFractions: [] }, 50],
+    ['a fraction above 1 counts 1', 3, 1, 0, 2, evidence(0, [3]), 50],
+    ['a fraction below 0 counts 0', 1, 2, 0, 2, evidence(0, [-1, 0.5]), 25],
+  ];
+  for (const [name, completedPlans, totalPlans, completedPhases, totalPhases, openPhases, expected] of ROWS) {
+    test(name, () => {
+      assert.strictEqual(computeProgressPercent(
+        completedPlans, totalPlans, completedPhases, totalPhases, SCOPE.COMPLETE, openPhases), expected);
+    });
+  }
+
+  for (const scope of [SCOPE.TRUNCATED, SCOPE.UNSCOPED, SCOPE.UNREADABLE]) {
+    test(`a ${scope} scope withholds the percent`, () => {
+      assert.strictEqual(computeProgressPercent(1, 1, 1, 1, scope), null);
+      assert.strictEqual(computeProgressPercent(1, 2, 0, 1, scope, evidence(0, [0.5])), null);
+    });
+  }
+});
+
+describe('collectOpenPhases — table', () => {
+  const folder = (key, complete = false, fraction = 0, reopened) => (
+    { key, complete, fraction, ...(reopened === undefined ? {} : { reopened }) });
+  const found = (completed, openFractions, reopened, phaseFolders) => ({ completed, openFractions, reopened, phaseFolders });
+  // [name, folders, roadmapCompleteKeys, declaredKeys, expected]
+  const ROWS = [
+    ['nothing', [], [], null, found(0, [], 0, 0)],
+    ['open folders', [folder('4'), folder('5', false, 0.5)], [], null, found(0, [0, 0.5], 0, 2)],
+    ['a complete folder', [folder('4', true, 1)], [], null, found(1, [], 0, 1)],
+    ['a complete folder with its mark counts once', [folder('4', true, 1)], ['4'], null, found(1, [], 0, 1)],
+    ['a mark for an open folder', [folder('4'), folder('5', false, 0.5)], ['1', '4'], null, found(1, [0.5], 0, 2)],
+    ['marks without folder or declaration', [folder('4')], ['1', '2'], null, found(0, [0], 0, 1)],
+    ['a mark for a declared phase without folder', [], ['1', '9'], new Set(['1', '2']), found(1, [], 0, 0)],
+    ['a mark for a scanned folder beside a declaration', [folder('7')], ['7'], new Set(['1']), found(1, [], 0, 1)],
+    ['a repeated mark counts once', [], ['1', '1'], new Set(['1']), found(1, [], 0, 0)],
+    ['a reopened folder', [folder('4', false, 0.5, true)], [], null, found(0, [], 1, 1)],
+    ['a reopened folder with its mark is complete', [folder('4', false, 0.5, true)], ['4'], null, found(1, [], 0, 1)],
+    ['a complete folder is not also reopened', [folder('4', true, 1, true)], [], null, found(1, [], 0, 1)],
+    ['two folders of one phase', [folder('4', true, 1), folder('4')], [], null, found(1, [], 0, 2)],
+    ['folders without a plan give no fraction', [folder('4', false, null), folder('5', false, null)], [], null, found(0, [], 0, 2)],
+    ['one folder without a plan beside an open plan', [folder('4', false, null), folder('5')], [], null, found(0, [0], 0, 2)],
+    ['a passed report without a plan still completes', [folder('4', true, null)], [], null, found(1, [], 0, 1)],
+  ];
+  for (const [name, folders, marks, declared, expected] of ROWS) {
+    test(name, () => {
+      assert.deepStrictEqual(collectOpenPhases(folders, marks, declared), expected);
+    });
+  }
+
+  test('without named phases the declaration defaults to none', () => {
+    assert.deepStrictEqual(collectOpenPhases([folder('4')], ['1']), found(0, [0], 0, 1));
+  });
+});
+
+const PHASE_ARB = fc.record({
+  plans: fc.integer({ min: 0, max: 8 }),
+  summaries: fc.integer({ min: 0, max: 10 }),
+  complete: fc.boolean(),
+});
+const PHASES_ARB = fc.array(PHASE_ARB, { minLength: 1, maxLength: 6 });
+
+/** The percent for these phases, with the evidence the disk scan reports for them. */
+function composeFrom(phases, completed = phases.filter((p) => p.complete).length) {
+  const totalPlans = phases.reduce((n, p) => n + p.plans, 0);
+  const completedPlans = phases.reduce((n, p) => n + Math.min(p.plans, p.summaries), 0);
+  const openFractions = phases.filter((p) => !p.complete).map((p) => (p.plans > 0 ? p.summaries / p.plans : 0));
+  return computeProgressPercent(completedPlans, totalPlans, completed, phases.length, SCOPE.COMPLETE,
+    { completed: phases.filter((p) => p.complete).length, openFractions });
+}
+
+/** Every way a declared phase can show up to the scan and to the ROADMAP. */
+const MIXED_ARB = fc.array(fc.record({
+  kind: fc.constantFrom('disk', 'diskAndRoadmap', 'open', 'roadmapOpenFolder', 'roadmapNoFolder', 'notStarted'),
+  fraction: fc.integer({ min: 0, max: 13 }).map((n) => n / 13),
+}), { minLength: 1, maxLength: 8 });
+
+/** The evidence a scan and a ROADMAP give for these phases. */
+function evidenceOf(phases) {
+  const declared = new Set(phases.map((_, i) => `${i + 1}`));
+  const disk = phases.flatMap((p, i) => (['roadmapNoFolder', 'notStarted'].includes(p.kind) ? [] : [{
+    key: `${i + 1}`, complete: p.kind.startsWith('disk'), fraction: p.fraction,
+  }]));
+  const roadmap = phases.flatMap((p, i) => (
+    ['diskAndRoadmap', 'roadmapOpenFolder', 'roadmapNoFolder'].includes(p.kind) ? [`${i + 1}`] : []));
+  return collectOpenPhases(disk, roadmap, declared);
+}
+
+function percentOf(phases) {
+  const found = evidenceOf(phases);
+  return computeProgressPercent(1, 2, found.completed, phases.length, SCOPE.COMPLETE, found);
+}
+
+describe('computeProgressPercent and collectOpenPhases — properties (ADR-4629 §8.5)', () => {
+  test('composition invariants', () => {
+    fc.assert(fc.property(PHASES_ARB, fc.nat(), fc.integer({ min: 0, max: 20 }), (phases, pick, otherPlans) => {
+      const percent = composeFrom(phases);
+      assert.ok(percent >= 0 && percent <= 100);
+      assert.strictEqual(percent === 100, phases.every((p) => p.complete));
+      const i = pick % phases.length;
+      const moreWork = phases.map((p, j) => (j === i ? { ...p, summaries: p.summaries + 1 } : p));
+      assert.ok(composeFrom(moreWork) >= percent, 'finishing a plan never lowers the percent');
+      const moreDone = phases.map((p, j) => (j === i ? { ...p, complete: true } : p));
+      assert.ok(composeFrom(moreDone) >= percent, 'completing a phase never lowers the percent');
+      const otherCounts = phases.map((p) => (p.complete ? { ...p, plans: otherPlans } : p));
+      assert.strictEqual(composeFrom(otherCounts), percent, 'a complete phase keeps its credit whatever its plan count');
+    }));
+  });
+
+  test('0..100 for any counts, and 99 at most while a phase is uncounted or open', () => {
+    const count = fc.integer({ min: 0, max: 40 });
+    const fraction = fc.integer({ min: -13, max: 26 }).map((n) => n / 13);
+    fc.assert(fc.property(count, count, count, fc.integer({ min: 1, max: 40 }), count,
+      fc.array(fraction, { maxLength: 5 }), count, (cp, tp, done, total, completed, openFractions, reopened) => {
+        const percent = computeProgressPercent(cp, tp, done, total, SCOPE.COMPLETE, { completed, openFractions, reopened });
+        assert.ok(Number.isInteger(percent) && percent >= 0 && percent <= 100, `${percent}`);
+        if (done < total || openFractions.length > 0) assert.ok(percent <= 99, `${percent}`);
+      }));
+  });
+
+  test('a phase is complete when the disk or the ROADMAP says so', () => {
+    fc.assert(fc.property(MIXED_ARB, (phases) => {
+      const open = phases.filter((p) => p.kind === 'open');
+      const done = phases.filter((p) => !['open', 'notStarted'].includes(p.kind)).length;
+      const credit = open.reduce((n, p) => n + p.fraction, 0);
+      const whole = Math.round((100 * (done + credit)) / phases.length);
+      assert.strictEqual(evidenceOf(phases).completed, done);
+      assert.strictEqual(percentOf(phases), done < phases.length ? Math.min(99, whole) : 100);
+    }));
+  });
+
+  test('finishing or ticking a phase never lowers the percent', () => {
+    fc.assert(fc.property(MIXED_ARB, (phases) => {
+      const before = percentOf(phases);
+      phases.forEach((phase, i) => {
+        const kind = { open: 'disk', disk: 'diskAndRoadmap' }[phase.kind];
+        if (kind) assert.ok(percentOf(phases.with(i, { ...phase, kind })) >= before);
+      });
+    }));
+  });
+
+  test('rows of phases the milestone does not declare never change the count or the percent', () => {
+    fc.assert(fc.property(MIXED_ARB, fc.array(fc.integer({ min: 100, max: 120 }), { maxLength: 5 }), (phases, foreign) => {
+      const declared = new Set(phases.map((_, i) => `${i + 1}`));
+      const disk = phases.flatMap((p, i) => (['roadmapNoFolder', 'notStarted'].includes(p.kind) ? [] : [{
+        key: `${i + 1}`, complete: p.kind.startsWith('disk'), fraction: p.fraction,
+      }]));
+      const rows = phases.flatMap((p, i) => (p.kind === 'roadmapNoFolder' ? [`${i + 1}`] : []));
+      const without = collectOpenPhases(disk, rows, declared);
+      const withForeign = collectOpenPhases(disk, [...rows, ...foreign.map(String)], declared);
+      assert.deepStrictEqual(withForeign, without);
+    }));
+  });
+
+  test('finishing, verifying and marking never lower the percent, whatever counter is stored', () => {
+    const PHASE = fc.record({
+      plans: fc.integer({ min: 1, max: 6 }),
+      summaries: fc.integer({ min: 0, max: 6 }),
+      status: fc.constantFrom('verified', 'reopened', 'open', 'gaps'),
+      marked: fc.boolean(),
+    });
+    const STEP = fc.record({ kind: fc.constantFrom('finish', 'addPlan', 'verify', 'gaps', 'mark'), pick: fc.nat() });
+    fc.assert(fc.property(fc.array(PHASE, { minLength: 1, maxLength: 5 }), fc.array(STEP, { maxLength: 12 }), fc.nat(),
+      (start, steps, seed) => {
+        const phases = start.map((p) => ({ ...p, summaries: Math.min(p.plans, p.summaries) }));
+        const declared = new Set(phases.map((_, i) => `${i + 1}`));
+        let counter = seed % (phases.length + 1);
+        // One ordinary write: the completed counter never falls.
+        const write = () => {
+          const found = collectOpenPhases(phases.map((p, i) => ({
+            key: `${i + 1}`, complete: p.status === 'verified', reopened: p.status === 'reopened', fraction: p.summaries / p.plans,
+          })), phases.flatMap((p, i) => (p.marked ? [`${i + 1}`] : [])), declared);
+          counter = Math.max(counter, found.completed);
+          const at = (stored) => computeProgressPercent(1, 2, stored, phases.length, SCOPE.COMPLETE, found);
+          const percent = at(counter);
+          assert.strictEqual(Math.min(99, percent), Math.min(99, at(phases.length)), 'an inflated counter adds nothing');
+          if (counter < phases.length || found.openFractions.length > 0) assert.ok(percent < 100);
+          return percent;
+        };
+        let percent = write();
+        for (const step of steps) {
+          const phase = phases[step.pick % phases.length];
+          let rises = false;
+          if (step.kind === 'finish' && phase.summaries < phase.plans) {
+            phase.summaries++;
+            if (phase.status === 'verified') phase.status = 'reopened';
+            rises = true;
+          } else if (step.kind === 'addPlan') {
+            phase.plans++;
+          } else if (step.kind === 'verify') {
+            phase.status = 'verified';
+            rises = true;
+          } else if (step.kind === 'gaps') {
+            phase.status = 'gaps';
+          } else if (step.kind === 'mark') {
+            phase.marked = true;
+            rises = true;
+          }
+          const next = write();
+          if (rises) assert.ok(next >= percent, `${step.kind}: ${next} < ${percent}`);
+          percent = next;
+        }
+      }));
+  });
+
+  test('an open phase earns credit per finished plan', () => {
+    const at = (summaries) => composeFrom([
+      { plans: 13, summaries: 13, complete: true },
+      { plans: 13, summaries: 13, complete: true },
+      { plans: 13, summaries, complete: false },
+    ]);
+    assert.deepStrictEqual([0, 1, 7, 12, 13].map(at), [67, 69, 85, 97, 99]);
+  });
+});
+
+describe('findProgressPercent — table', () => {
+  // [line, the text the bar replaces, the percent it names]
+  const ROWS = [
+    ['80%', '80%', 80],
+    ['80.5%', '80.5%', 80.5],
+    ['80,5%', '80,5%', 80.5],
+    ['.5%', '.5%', 0.5],
+    ['-5%', '-5%', -5],
+    ['+40%', '+40%', 40],
+    ['70-80%', '70-80%', 80],
+    ['1000%', '1000%', 1000],
+    ['1.2.3%', '1.2.3%', 2.3],
+    ['[████] 81%', '[████] 81%', 81],
+    ['80.[████] 81%', '80.[████] 81%', 81],
+    ['80,[██] 5% (note 30%)', '80,[██] 5%', 5],
+    ['v1.2-50% (100% tested)', '50%', 50],
+    ['v1-[██] 40%', '[██] 40%', 40],
+    ['was 30% now 60%', '30%', 30],
+    ['done,75%', '75%', 75],
+    ['3/4 75%', '75%', 75],
+    ['[bar 50%] 60%', '[bar 50%] 60%', 60],
+  ];
+  for (const [line, segment, percent] of ROWS) {
+    test(JSON.stringify(line), () => {
+      const found = findProgressPercent(line);
+      assert.deepStrictEqual([line.slice(found.start, found.end), found.percent], [segment, percent]);
+    });
+  }
+
+  for (const [name, line] of [
+    ['no percent', 'blocked'],
+    ['a space before the sign', '50 %'],
+    ['a long digit run', '9'.repeat(80000)],
+    ['many open brackets', '['.repeat(60000)],
+    ['many comma-joined digits', '1,,'.repeat(20000)],
+    ['a long version run', `v${'1-'.repeat(20000)}`],
+    ['a long sign run after a letter', `a${'-'.repeat(60000)}`],
+    ['a long dotted run after a letter', `v${'1.-'.repeat(20000)}`],
+    ['many comma-sign pairs', ',-'.repeat(30000)],
+  ]) {
+    test(`no percent: ${name}`, () => {
+      assert.strictEqual(findProgressPercent(line), null);
+    });
+  }
+});
+
+describe('STATE.md entry readers, in process (#7457)', () => {
+  const {
+    readStateDecisions,
+    readStateBlockers,
+    isStateEntryHeading,
+  } = require('../gsd-core/bin/lib/state-document.cjs');
+  const fcShared = require('./helpers/fast-check-setup.cjs');
+
+  const d = (phase, summary, rationale = '') => ({ phase, summary, rationale });
+  const found = (entries, unreadable = null) => ({ entries, unreadable });
+  // A row is [label, lines, decisions, blockers]; a reader with no expectation given finds nothing.
+  const check = (lines, decisions = found([]), blockers = found([])) => {
+    const body = lines.join('\n');
+    assert.deepStrictEqual(
+      { decisions: readStateDecisions(body), blockers: readStateBlockers(body) },
+      { decisions, blockers },
+    );
+  };
+  const rows = (table) => {
+    for (const [label, lines, decisions, blockers] of table) {
+      test(label, () => check(lines, decisions, blockers));
+    }
+  };
+  const D = (...entries) => found(entries);
+  const B = D;
+  const stray = (heading) => found([], heading);
+  const head = ['| Phase | Decision | Rationale |', '|---|---|---|'];
+  const tableOf = (name) => [...head, `| 1 | ${name} | r |`];
+
+  test('which headings hold entries: level 2 or 3, the whole text, any case', () => {
+    const names = {
+      decisions: ['Decisions', 'decisions made', 'Accumulated Decisions', 'ACCUMULATED CONTEXT DECISIONS'],
+      blockers: ['Blockers', 'blockers/concerns', 'CONCERNS'],
+    };
+    const near = {
+      decisions: ['Old Decisions', 'Decisions log', 'Old Decisions Made', 'Old Accumulated Decisions', 'Accumulated Decisions log', 'Concerns'],
+      blockers: ['Old Blockers', 'Blockers resolved', 'Old Blockers/Concerns', 'Old Concerns', 'Concerns raised', 'Decisions'],
+    };
+    for (const kind of ['decisions', 'blockers']) {
+      for (const text of names[kind]) {
+        assert.deepStrictEqual(
+          [1, 2, 3, 4].map((level) => isStateEntryHeading(kind, { level, text })),
+          [false, true, true, false],
+          `${kind}: ${text}`,
+        );
+      }
+      for (const text of near[kind]) {
+        assert.strictEqual(isStateEntryHeading(kind, { level: 2, text }), false, `${kind}: ${text}`);
+      }
+    }
+  });
+
+  describe('where a section starts and ends', () => {
+    rows([
+      ['Decisions Made is read at level 1, for decisions only', ['# Decisions Made', '- a'], D(d('', 'a'))],
+      ['Decisions Made is read at level 4', ['#### decisions made', '- a'], D(d('', 'a'))],
+      ['a level 1 heading that only contains Decisions Made', ['# Old Decisions Made', '- a', '# Decisions Made later', '- b']],
+      ['a level 2 section takes in a level 4 subheading', ['## Concerns', '#### More', '- a'], undefined, B('a')],
+      ['a level 2 section ends at level 1', ['## Concerns', '- a', '# Next', '- b'], undefined, B('a')],
+      ['a level 4 section ends at level 4', ['#### Decisions Made', '- a', '#### Next', '- b', ...tableOf('t')], D(d('', 'a'))],
+      ['a level 4 section takes in a level 5 subheading', ['#### Decisions Made', '##### Sub', '- a'], D(d('', 'a'))],
+      ['a deeper heading of the other kind ends a section', ['## Blockers', '- a', '#### Decisions Made', '- b'], D(d('', 'b')), B('a')],
+      ['under a decisions subheading of Blockers, later subheadings are decisions', ['## Blockers', '### Decisions', '#### Sub', '- a'], D(d('', 'a'))],
+      ['a level 3 heading ends that decisions subheading', ['## Blockers', '### Decisions', '### More', '- a'], undefined, B('a')],
+      [
+        'a Decisions Made heading ends a Blockers subheading of its own section',
+        ['## Decisions Made', '### Blockers', '#### Decisions Made', '#### Later', ...tableOf('t')],
+        D(d('1', 't', 'r')),
+      ],
+      ['only the Blockers heading itself takes subheadings in', ['## Old Blockers', '### Sub', '- a', '## Blockers resolved', '### Sub', '- b']],
+      ['only the Decisions Made heading itself takes subheadings in', ['## Old Decisions Made', '### Sub', ...tableOf('a'), '## Decisions Made log', '### Sub', ...tableOf('b')]],
+      ['a heading ends the Blockers section and its subheadings', ['## Blockers', '### Sub', '- a', '## Other', '- b', '### Sub', '- c'], undefined, B('a')],
+    ]);
+  });
+
+  describe('tables', () => {
+    rows([
+      ['two tables of one section', ['## Decisions', ...tableOf('a'), '', ...tableOf('b')], D(d('1', 'a', 'r'), d('1', 'b', 'r'))],
+      ['a bullet, then a table', ['## Decisions', '- a', ...tableOf('t')], D(d('', 'a'), d('1', 't', 'r'))],
+      ['a table ends the bullet above it', ['## Decisions', '- a', ...tableOf('t'), '  more'], D(d('', 'a'), d('1', 't', 'r'))],
+      ['a heading ends a table', ['## Decisions', ...tableOf('a'), '## Concerns', '- b'], D(d('1', 'a', 'r')), B('b')],
+      ['the first three filled cells of a row', ['## Decisions', '| A | B | C | D |', '|---|---|---|---|', '| 1 |  | b | c |', '| 2 | d | e | f |'], D(d('1', 'b', 'c'), d('2', 'd', 'e'))],
+      ['a row with two filled cells', ['## Decisions', ...head, '| 1 | a |'], stray('Decisions')],
+      ['a dash beside text is a row', ['## Decisions', ...head, '| - | a | — |'], D(d('-', 'a', '—'))],
+      ['a table of placeholders', ['## Decisions', ...head, '| - | — | None |'], undefined, undefined],
+      ['a blank line after a table of placeholders', ['## Decisions', ...head, '| - | - | - |', '']],
+      ['a lone pipe line',['## Concerns', '| a |'], undefined, stray('Concerns')],
+      ['a table under Blockers', ['## Blockers', ...tableOf('a')], undefined, stray('Blockers')],
+      [
+        'a table below a Blockers subheading',
+        ['## Blockers', ...head, '| - | - | - |', '#### Sub', ...tableOf('a')],
+        undefined,
+        stray('Blockers'),
+      ],
+      [
+        'Decisions Made: its own table, not the one under a subheading',
+        ['## Decisions Made', ...tableOf('a'), '### Sub', ...tableOf('b')],
+        D(d('1', 'a', 'r')),
+      ],
+      [
+        'Decisions Made: with no table of its own, the first under a subheading, whole',
+        ['## Decisions Made', '### One', ...tableOf('a'), '| 2 | b | r |', '', ...tableOf('c'), '### Two', ...tableOf('e')],
+        D(d('1', 'a', 'r'), d('2', 'b', 'r')),
+      ],
+      [
+        'each Decisions Made section has its own first table',
+        ['## Decisions Made', ...tableOf('a'), '## Decisions Made', '### Sub', ...tableOf('b')],
+        D(d('1', 'a', 'r'), d('1', 'b', 'r')),
+      ],
+      [
+        'Decisions Made: the first table of a section wins, a later one below a deeper subheading is skipped',
+        ['## Decisions Made', ...tableOf('a'), '#### Sub', ...tableOf('b')],
+        D(d('1', 'a', 'r')),
+      ],
+      [
+        'a Decisions heading under Decisions Made is a section of its own',
+        ['## Decisions Made', ...tableOf('a'), '### Decisions', ...tableOf('b')],
+        D(d('1', 'a', 'r'), d('1', 'b', 'r')),
+      ],
+      [
+        'a table that is skipped still ends the bullet above it',
+        ['## Decisions Made', ...tableOf('a'), '#### Sub', '- x', ...tableOf('b'), '  more'],
+        D(d('1', 'a', 'r'), d('', 'x')),
+      ],
+      ['two tables right in a Decisions Made section', ['## Decisions Made', ...tableOf('a'), '', ...tableOf('b')], D(d('1', 'a', 'r'), d('1', 'b', 'r'))],
+      ['a row with an empty cell has two filled ones', ['## Decisions', ...head, '| 1 |  | a |'], stray('Decisions')],
+      ['a line that only ends with a pipe is no table', ['## Concerns', '- run a |'], undefined, B('run a |')],
+      ['a table under a Blockers subheading is not reported', ['## Blockers', '### Sub', ...tableOf('a')]],
+      ['a bullet under a subheading of Decisions Made is no decision', ['## Decisions Made', '### Sub', '- x']],
+      ['a Blockers subheading of Decisions Made holds no decisions', ['## Decisions Made', '### Blockers', ...tableOf('a')], undefined, stray('Blockers')],
+      ['a level 3 Blockers heading takes no subheadings in', ['### Blockers', '#### Decisions Made', '#### Sub', '- a']],
+    ]);
+  });
+
+  describe('labels and the rationale dash', () => {
+    const one = (label, text, entry) => [label, ['## Decisions', `- ${text}`], D(entry)];
+    rows([
+      one('any case, spaces around the number and before the colon', '[phase  7 ] :  a  —  b', d('7', 'a', 'b')),
+      one('a label after other text', 'see [Phase 1]: a', d('', 'see [Phase 1]: a')),
+      one('a longer word than Phase', '[Phases]: a', d('', '[Phases]: a')),
+      one('a label without a colon', '[Phase 1] a', d('', '[Phase 1] a')),
+      one('a label that never closes', '[Phase 1:', d('', '[Phase 1:')),
+      one('a dash without space before it', 'a— b', d('', 'a— b')),
+      one('a dash without space after it', 'a —b', d('', 'a —b')),
+      one('a dash at the end', 'a —', d('', 'a —')),
+      one('a dash with only spaces after it', 'a —   ', d('', 'a —')),
+      one('a dash right after the label', '[Phase 1]: — why', d('1', '— why')),
+      one('a colon first', ': a', d('', ': a')),
+      one('a colon after a first word', 'db: locked', d('', 'db: locked')),
+    ]);
+  });
+
+  describe('which lines belong to an entry', () => {
+    const block = (label, lines, ...entries) => [label, ['## Blockers', ...lines], undefined, B(...entries)];
+    rows([
+      block('indented and unindented lines, joined by one space', ['- a   ', '  b  ', 'c'], 'a b c'),
+      block('an indented line after a blank line, and what follows it', ['- a', '', '  b', 'c'], 'a b c'),
+      block('an unindented line with spaces after a blank line', ['- a', '', 'b c d'], 'a'),
+      block('a deeper bullet joins its parent', ['- a', '  - b'], 'a b'),
+      block('a bullet at the same or a smaller indent does not', ['  - a', '  - b', '- c'], 'a', 'b', 'c'),
+      block('text on the line after an empty mark', ['-', '  a'], 'a'),
+      block('a mark without a space is no bullet', ['- a', '-b'], 'a -b'),
+      block('a dash inside a line is no bullet', ['- a', 'b - c'], 'a b - c'),
+      block('a placeholder bullet with trailing space', ['- a', '- None  ', 'b'], 'a'),
+      block('a placeholder wording that went on is an entry', ['- None', '  but', 'see #1'], 'None but see #1'),
+      ['a placeholder bullet, a blank line, an indented line', ['## Blockers', '- None', '', '  b'], undefined, stray('Blockers')],
+      ['the first unreadable section is named', ['## Concerns', 'a', '## Blockers', 'b'], undefined, stray('Concerns')],
+      block('breaks of each mark end the entry', ['- a', '- - -', '  x', '- b', '***', '- c', '_  _  _', '- e', '----'], 'a', 'b', 'c', 'e'),
+      block('lines that are no break', ['- a', '--', '-*-', 'x ---', '--- x'], 'a -- -*- x --- --- x'),
+      block('a numbered item that starts at 1', ['- a', '  001. x', '- b', '1)'], 'a', 'b'),
+      block('lines that are no numbered item', ['- a', '11. x', 'see 1. y', '1.z'], 'a 11. x see 1. y 1.z'),
+    ]);
+  });
+
+  describe('placeholders', () => {
+    const shipped = [
+      'Decisions are logged in PROJECT.md Key Decisions table.',
+      'Recent decisions affecting current work:',
+      '[Phase X]: [Decision summary]',
+      '[Phase Y]: [Decision summary]',
+      '[Issues that affect future work]',
+      'Migrated from GSD-2. Review PROJECT.md for key decisions.',
+    ];
+    const nothing = [
+      'none', 'None yet', 'none active', 'N/A', 'nothing', 'no blockers', 'no blockers yet', 'no decisions', 'no decisions yet',
+      '(none)', '_none_', '*none*', ')none(', '**None**.',
+    ];
+    for (const text of [...shipped, ...nothing, '<!-- a -->', '<!-->']) {
+      test(`"${text}" as a line and as a bullet`, () => {
+        check(['## Decisions', text, '', `- ${text}`, '## Blockers', text, '', `- ${text}`]);
+      });
+    }
+    for (const text of ['.none', 'none!', 'see -->', '<!-- a --> b <!-- c -->', '<!-- a', 'x [Phase X]: [Decision summary]']) {
+      test(`"${text}" is an entry`, () => {
+        check(['## Blockers', `- ${text}`], undefined, B(text));
+      });
+    }
+  });
+
+  describe('comments', () => {
+    const block = (label, lines, ...entries) => [label, ['## Blockers', ...lines], undefined, B(...entries)];
+    rows([
+      block('a second comment after an entry', ['<!-- x -->', '- a', '  <!--', '- hidden', '-->', '- b'], 'a', 'b'),
+      block('after a comment, later comments are still found', ['<!--', '-->', '- a', '<!--', '- hidden', '-->'], 'a'),
+      block('a one-line comment takes its whole line', ['- a', '<!-- x --> tail'], 'a'),
+      block('the mark inside a line opens nothing', ['- a <!--', '- b', '-->'], 'a <!--', 'b'),
+      block('a heading on the closing line', ['<!--', '- a', '## Other -->'], 'a'),
+      block('an opening mark before a heading, its closing mark after', ['- a', '<!--', '- b', '## Other', '-->'], 'a', 'b'),
+      block('a comment after a line that holds a closing mark', ['- see -->', '<!--', '- hidden', '-->', '- b'], 'see -->', 'b'),
+      block('a comment right under the heading', ['<!--', '- hidden', '-->', '- a'], 'a'),
+      block('an opening mark that never closes is text', ['- a', '<!-- open'], 'a <!-- open'),
+      block('a bare opening mark that never closes is text', ['- a', '<!--', 'b'], 'a <!-- b'),
+      block('an empty nested mark adds nothing', ['- a', '  -'], 'a'),
+    ]);
+  });
+
+  test('property: entries come back in order, whatever prose and fences stand around and between them, LF or CRLF', () => {
+    const word = fcShared.stringMatching(/^[a-z]{1,8}$/).map((w) => `w${w}`);
+    const words = fcShared.array(word, { minLength: 1, maxLength: 4 }).map((w) => w.join(' '));
+    const decision = fcShared.record({
+      // An empty phase is a decision written without a label.
+      phase: fcShared.option(fcShared.stringMatching(/^[1-9][0-9]?$/), { nil: '' }),
+      summary: words,
+      rationale: fcShared.option(words, { nil: '' }),
+    }).map((x) => ({ ...x }));
+    const noise = fcShared.constantFrom('', 'Some prose.', '```\n- fenced\n```', '~~~\n## Blockers\n- fenced\n~~~', '<!--\n- hidden\n-->');
+    const around = fcShared.array(noise, { maxLength: 4 });
+    // What stands before each entry but the first: unindented, after a blank line, so never part of an entry.
+    const between = fcShared.array(noise, { minLength: 5, maxLength: 5 });
+    const apart = (entryLines, gaps) => entryLines.flatMap((line, i) => (i === 0 ? [line] : ['', gaps[i], '', line]));
+    fcShared.assert(
+      fcShared.property(
+        fcShared.array(decision, { maxLength: 5 }),
+        fcShared.array(words, { maxLength: 5 }),
+        around,
+        around,
+        between,
+        (decisions, blockers, before, after, gaps) => {
+          const body = [
+            '## Notes', '- not an entry', ...before,
+            '## Decisions', '',
+            ...apart(decisions.map((x) => `- ${x.phase && `[Phase ${x.phase}]: `}${x.summary}${x.rationale && ` — ${x.rationale}`}`), gaps),
+            '## Blockers', '',
+            ...apart(blockers.map((x) => `- ${x}`), gaps),
+            '', '## Later', ...after, '- not an entry',
+          ].join('\n');
+          for (const text of [body, body.replace(/\n/g, '\r\n')]) {
+            assert.deepStrictEqual(readStateDecisions(text), found(decisions));
+            assert.deepStrictEqual(readStateBlockers(text), found(blockers));
+          }
+        },
+      ),
+      { numRuns: 50 },
+    );
+  });
+});
+
+describe('readProgressPercent — table (#7455)', () => {
+  const { readProgressPercent } = require('../gsd-core/bin/lib/state-document.cjs');
+
+  for (const [name, value, expected] of [
+    ['a percent with a bar', '[####] 40%', 40],
+    ['a zero percent with a bar', '[░░░░░░░░░░] 0%', 0],
+    ['a plain number', '45', 45],
+    ['a decimal percent is rounded', '80.5%', 81],
+    ['a decimal comma percent is rounded', '45,5%', 46],
+    ['a plain number ends at a decimal comma', '45,5', 45],
+    ['a range reads as its end', '70-80%', 80],
+    ['a space before the sign', '45 %', 45],
+    ['a no-break space before the sign', '45\u00a0%', 45],
+    ['a note after the number', '40 (est)', 40],
+    ['a number and more text', '45 of 50', 45],
+    ['an exponent is not read', '1e3', 1],
+    ['a hexadecimal is not read', '0x10', 0],
+    ['below zero', '-5%', 0],
+    ['above a hundred', '150%', 100],
+    ['the first of two percents', '10% -> 50%', 10],
+    ['a percent before a count', '45% (9/20)', 45],
+    ['text', 'blocked on vendor', null],
+    ['empty', '', null],
+    ['spaces only', '   ', null],
+    ['null', null, null],
+    ['not a finite number', 'Infinity', null],
+    ['a percent too long to be finite', `${'9'.repeat(400)}%`, null],
+  ]) {
+    test(name, () => {
+      assert.strictEqual(readProgressPercent(value), expected);
+    });
+  }
+});
+
+describe('holdStatedPercent (#7455)', () => {
+  const { holdStatedPercent } = require('../gsd-core/bin/lib/state-document.cjs');
+
+  test('a number that is not finite is no percent', () => {
+    assert.deepStrictEqual([Infinity, -Infinity, NaN].map(holdStatedPercent), [null, null, null]);
+  });
+});
+
+describe('#7456: isNothingWording', () => {
+  const { isNothingWording } = require('../gsd-core/bin/lib/state-document.cjs');
+  for (const [text, expected] of [
+    ['none', true], ['none yet', true], ['none active', true], ['n/a', true], ['nothing', true],
+    ['no blockers', true], ['no blockers yet', true], ['no decisions', true], ['no decisions yet', true],
+    ['NoNe YeT', true],
+    // Trailing `(`, `)`, `_`, `*` and `.` come off; so do leading ones, the period excepted.
+    ['none(', true], ['none)', true], ['none_', true], ['none*', true], ['none.', true], ['none...', true],
+    ['(none', true], [')none', true], ['_none', true], ['*none', true], ['.none', false],
+    ['(None)', true], ['*None yet.*', true], ['_N/A_', true], ['**none**.', true],
+    ['', false], ['.', false], ['()_*.', false],
+    // Nothing else is trimmed, and the whole text must be a wording.
+    [' none', false], ['none ', false], ['none!', false], ['-none', false], ['nones', false], ['non', false],
+    ['none yet here', false],
+  ]) {
+    test(`${JSON.stringify(text)} -> ${expected}`, () => {
+      assert.strictEqual(isNothingWording(text), expected);
+    });
+  }
+});
+
+describe('#7456: blankBlockComments', () => {
+  const { blankBlockComments } = require('../gsd-core/bin/lib/state-document.cjs');
+  // `headings` holds 1-based line numbers, as the tokenizer gives them.
+  for (const [name, input, headings, expected] of [
+    ['a one-line comment', ['<!-- x -->', 'a'], [], ['', 'a']],
+    ['an indented mark', [' \t<!-- x -->'], [], ['']],
+    ['text after the close goes with its line', ['<!-- x --> a', 'b'], [], ['', 'b']],
+    ['`<!-->` closes itself', ['<!-->', 'a', '-->'], [], ['', 'a', '-->']],
+    ['a mark inside a line', ['a <!-- x -->', 'b'], [], ['a <!-- x -->', 'b']],
+    ['a comment over several lines', ['<!--', '- x', '-->', 'b'], [], ['', '', '', 'b']],
+    ['a close on the last line', ['a', '<!--', '-->'], [], ['a', '', '']],
+    ['a mark that never closes', ['<!--', 'a'], [], ['<!--', 'a']],
+    ['a heading before the close', ['<!--', '## h', '-->'], [2], ['<!--', '## h', '-->']],
+    ['a heading that is the closing line', ['<!--', '## h -->'], [2], ['<!--', '## h -->']],
+    ['a heading right after the close', ['<!--', 'a', '-->', '## h'], [4], ['', '', '', '## h']],
+    ['two comments', ['<!--', '-->', 'x', '<!--', '-->'], [], ['', '', 'x', '', '']],
+    ['a mark on a closing line opens nothing', ['<!--', '--> <!--', 'a', '-->'], [], ['', '', 'a', '-->']],
+    ['a later comment after a refused one', ['<!-- a', '## h', '<!-- b', 'c -->'], [2], ['<!-- a', '## h', '', '']],
+    ['a second mark below a heading that the first ran into', ['<!--', '<!--', '## h', 'a', '-->'], [3], ['<!--', '<!--', '## h', 'a', '-->']],
+  ]) {
+    test(name, () => {
+      const lines = [...input];
+      const result = blankBlockComments(lines, new Map(headings.map((line) => [line, true])));
+      assert.strictEqual(result, lines, 'the lines are blanked in place');
+      assert.deepStrictEqual(result, expected);
+    });
+  }
 });

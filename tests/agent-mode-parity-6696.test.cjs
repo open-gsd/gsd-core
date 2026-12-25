@@ -1160,6 +1160,11 @@ describe('#6696 delegation parser', () => {
     ]);
   });
 
+  test('a choice whose first name is `if` is not read as a condition', () => {
+    assert.deepEqual(modeLines('**Mode:** {if | a}'), ['if', 'a']);
+    assert.deepEqual(modeLines('**Mode:** {if|a}'), ['if', 'a']);
+  });
+
   test('property: a choice placeholder of any kebab-case names yields exactly those names, in order', () => {
     const modeName = fc.stringMatching(/^[a-z][a-z0-9_-]{0,12}$/);
     fc.assert(

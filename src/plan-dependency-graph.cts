@@ -66,10 +66,11 @@ function isHaltedStatus(status: unknown): boolean {
  * degrades to the pre-#2830 behavior ("has a SUMMARY = complete") rather
  * than breaking any caller.
  *
- * Three callers share this wrapper: `phase.cts`'s `cmdPhasePlanIndex`,
+ * Four callers share this wrapper: `phase.cts`'s `cmdPhasePlanIndex`,
  * `phase-locator.cts`'s `searchPhaseInDir` (the phase-location primitive
- * consumed by ~50 symbols across five command routers) and, since #5823,
- * `planning-inspect.cts`'s `readHalted`. The first two previously
+ * consumed by ~50 symbols across five command routers), since #5823
+ * `planning-inspect.cts`'s `readHalted`, and since #7319 `milestone.cts`'s
+ * `cmdRequirementsReadyIds`. The first two previously
  * carried a near-identical local copy (read file -> `extractFrontmatter` ->
  * `isHaltedStatus` -> swallow errors) that this module's own header comment
  * calls out as the exact "two implementations, one drifts" failure mode it
@@ -190,9 +191,9 @@ function readSummaryFrontmatterPrefix(summaryPath: string): string | null {
  * `cmdPhasePlanIndex` (read side) BOTH filter their summary lists through it,
  * so the count and the `incomplete` list cannot re-diverge on the blocked
  * rule; state.cts's `scanOutstanding` does the same for its outstanding plans.
- * Narrower uses: phase-locator.cts's `searchPhaseInDir` for its readiness
- * evidence only (its `incomplete_plans` list uses unfiltered summaries), and
- * `planning inspect` for its halt read's pairing and its `summary_count`.
+ * Narrower uses: phase-locator.cts's `searchPhaseInDir` for its readiness evidence only
+ * (its `incomplete_plans` list uses unfiltered summaries), `planning inspect` for its halt
+ * read's pairing and `summary_count`, and milestone.cts's `cmdRequirementsReadyIds` (#7319).
  */
 function isSummaryFileBlocked(summaryPath: string): boolean {
   const content = readSummaryFrontmatterPrefix(summaryPath);

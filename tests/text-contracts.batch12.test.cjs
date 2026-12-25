@@ -5,8 +5,9 @@
  *
  * Detection cases for the 13 text contracts of ADR-6315 item 19 batch 12 (#6654, #6337): each contract against a
  * copy of the files it reads with one phrase removed or added, the bounds of its patterns at limit - 1, the limit and
- * limit + 1, and a removed-file case. The real files are checked once, in scripts/run-static-checks.cjs. The engine and
- * the earlier contracts are in tests/text-contracts.test.cjs.
+ * limit + 1, and a removed-file case. One more contract, verifier-nyquist-after-gaps (#7233), has its removed and added
+ * phrase cases at the end of this file. The real files are checked once, in scripts/run-static-checks.cjs. The engine
+ * and the earlier contracts are in tests/text-contracts.test.cjs.
  */
 
 const { test, describe } = require('node:test');
@@ -90,6 +91,7 @@ describe('the batch 12 contracts hold on the real files, and fail when a contrac
     'gsd-core/workflows/spec-phase.md',
     'gsd-core/workflows/ui-phase.md',
     'gsd-core/workflows/verify-work.md',
+    'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md',
   ];
 
   // Files the contracts read that are too large to copy into every case; a case that needs one passes HEAVY.
@@ -3146,6 +3148,46 @@ describe('the batch 12 contracts hold on the real files, and fail when a contrac
       fs.unlinkSync(path.join(root, ...rel.split('/')));
       const findings = runShipped(root, [contract]);
       assert.ok(findings.some((f) => f.file === rel && /cannot read the file/.test(f.message)), JSON.stringify(findings));
+    });
+  }
+});
+
+describe('a gaps_found verdict takes back the compliance mark (#7233)', () => {
+  const ID = 'verifier-nyquist-after-gaps';
+  const VERIFIER = 'agents/gsd-verifier.md';
+  const STEP = 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md';
+
+  function copy(t) {
+    const root = tempDir(t, 'gsd-7233-contract-');
+    for (const rel of [VERIFIER, STEP]) write(root, rel, fs.readFileSync(path.join(REPO_ROOT, ...rel.split('/')), 'utf8'));
+    return root;
+  }
+  const run = (root) => textContracts.run({ root, only: [ID], minContracts: 1 });
+
+  test('the shipped verifier and verification step satisfy the contract', (t) => {
+    assert.deepEqual(run(copy(t)), []);
+  });
+
+  for (const [label, rel, edit, expected] of [
+    ['the block no longer limited to gaps_found', VERIFIER, eraseAll('only when the final status (Step 9, after 9b) is `gaps_found`'), /the compliance block must be limited to a final gaps_found/],
+    ['the remedies on ERROR gone', VERIFIER, eraseAll('On `ERROR`: if `PHASE_DIR` is wrong, set it and rerun it; else set `nyquist_compliant: false` by hand first'), /each ERROR must name its remedy/],
+    ['the mark no longer read back', VERIFIER, eraseAll('MARK=$(gsd_run query frontmatter.get'), /the mark is set, then read back/],
+    ['the fingerprint command ahead of the write', VERIFIER, swap('\n<output>\n', '\n<output>\ngsd_run query verification.fingerprint {phaseDir}\n'), /the write must come before the fingerprint command/],
+    ['the commit no longer limited to gaps_found', STEP, swap('[ "$STATUS" = "gaps_found" ] && ', ''), /the status-read fence must end by committing VALIDATION\.md/],
+    ['the failed-commit warning gone', STEP, eraseAll('WARNING: VALIDATION.md was not committed'), /a failed commit must be visible/],
+    ['the commit stderr redirected', STEP, swap('after gaps found" --files', 'after gaps found" 2>/dev/null --files'), /the commit's stderr must not be redirected/],
+    ['the step writing the mark itself', STEP, swap('<step name="verifier_dispatch">', '<step name="verifier_dispatch">\ngsd_run query frontmatter.set x'), /the shared step writes nothing itself/],
+  ]) {
+    test(`${rel}: ${label}`, (t) => {
+      const root = copy(t);
+      const abs = path.join(root, ...rel.split('/'));
+      const before = fs.readFileSync(abs, 'utf8');
+      const after = edit(before);
+      assert.notEqual(after, before, 'the edit changed the file');
+      fs.writeFileSync(abs, after);
+      const findings = run(root);
+      assert.equal(findings.length, 1, JSON.stringify(findings));
+      assert.match(findings[0].message, expected);
     });
   }
 });

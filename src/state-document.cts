@@ -7,9 +7,9 @@
  * from the prior hand-written .cjs; only types are added.
  */
 
-import { splitTableRow } from './markdown-table.cjs';
+import { splitTableRow, parseMarkdownTable } from './markdown-table.cjs';
 import { clampPercentFromFraction } from './phase-lifecycle.cjs';
-import { collectSection, withSection, scanFencedBlocks } from './markdown-sectionizer.cjs';
+import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { escapeRegex } from './pattern.cjs';
 import { parsePlanningDoc, FIELD_LINE_BREAK_RE } from './planning-document.cjs';
@@ -33,6 +33,151 @@ type Scope = planningScopeMod.Scope;
 export function toFiniteNumber(value: unknown): number | null {
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
+}
+
+/** What a disk scan and the ROADMAP say about which phases are complete. */
+export interface OpenPhases {
+  /** Phases the disk or the ROADMAP calls complete, each counted once. */
+  completed: number;
+  /** Plan fraction of every folder whose phase is not among them. */
+  openFractions: readonly number[];
+  /** Folders finished and then reopened, not counted in `completed`: they give no fraction. */
+  reopened: number;
+  /** How many phase folders the scan saw; 0 or absent: none. */
+  phaseFolders?: number;
+}
+
+/**
+ * Join the scanned folders and the ROADMAP's completed phases, one phase at a
+ * time: a phase is complete when either side says so. Both sides name a phase by
+ * the same key. A complete phase gives no fraction. A ROADMAP key counts when
+ * the milestone declares it or has a folder for it, so a shipped milestone's row
+ * does not; with no declared phases named, only a folder's key counts.
+ * An open folder without a plan (`fraction` null) is no evidence.
+ */
+export function collectOpenPhases(
+  folders: readonly { key: string; complete: boolean; reopened?: boolean; fraction: number | null }[],
+  roadmapCompleteKeys: Iterable<string>,
+  declaredKeys: ReadonlySet<string> | null = null
+): OpenPhases {
+  const scanned = new Set(folders.map((f) => f.key));
+  const completed = new Set([...roadmapCompleteKeys]
+    .filter((key) => declaredKeys?.has(key) === true || scanned.has(key)));
+  for (const f of folders) if (f.complete) completed.add(f.key);
+  const open = folders.filter((f) => !completed.has(f.key));
+  return {
+    completed: completed.size,
+    openFractions: open.flatMap((f) => (f.reopened || f.fraction === null ? [] : [f.fraction])),
+    reopened: open.filter((f) => f.reopened).length,
+    phaseFolders: folders.length,
+  };
+}
+
+// #7455: the percent of a line: an optional bar, then the number before `%` (a decimal
+// comma counts). A version run such as `v1.2-` is not part of it. The line is scanned once;
+// each character is visited a constant number of times.
+const PERCENT_NUMBER_RE = /(?:(?<![^ \t\]])-)?(?:(?<!\d)\d+(?:[.,]\d+)?|[.,]\d+)(?=%$)/;
+const isDigit = (c: string | undefined): boolean => c !== undefined && c >= '0' && c <= '9';
+const isNumberRun = (c: string | undefined): boolean => isDigit(c) || c === '-' || c === '+' || c === '.' || c === ',';
+
+function runEndFrom(line: string, from: number): number {
+  let i = from;
+  while (isNumberRun(line[i])) i++;
+  return i;
+}
+
+/** The end of the percent that the run ending at `at` leads to, through a `[bar]` if one is there; -1 without. */
+function percentEnd(line: string, from: number, at: number): number {
+  if (line[at] !== '[') return at > from && isDigit(line[at - 1]) && line[at] === '%' ? at + 1 : -1;
+  let close = at + 1;
+  while (close < line.length && !'[]\r\n'.includes(line[close])) close++;
+  if (line[close] !== ']') return -1;
+  let after = close + 1;
+  while (line[after] === ' ' || line[after] === '\t') after++;
+  const end = runEndFrom(line, after);
+  return end > after && isDigit(line[end - 1]) && line[end] === '%' ? end + 1 : -1;
+}
+
+/** Where the replaced span begins within the run `[from, at]`; -1 when none of it can begin one. */
+function percentStart(line: string, from: number, at: number): number {
+  const begins = (i: number): boolean => line[i] === '-' || line[i] === '+' || line[i] === '['
+    || isDigit(line[i]) || (line[i] === '.' && isDigit(line[i + 1]));
+  // After a letter, the signed run is a version: the span begins after its last usable sign.
+  if (/\p{L}$/u.test(line.slice(Math.max(0, from - 2), from))) {
+    for (let i = at; i > from; i--) {
+      if ((line[i - 1] === '-' || line[i - 1] === '+') && begins(i)) return i;
+    }
+  }
+  for (let i = from; i <= at; i++) {
+    const before = line[i - 1];
+    const inside = isDigit(before) || before === '-' || before === '+' || before === '.'
+      || (before === ',' && (isDigit(line[i - 2]) || line[i - 2] === ','));
+    if (!inside && begins(i)) return i;
+  }
+  return -1;
+}
+
+/** The span a progress bar replaces in `line`, and the percent it names; null without one. */
+export function findProgressPercent(line: string): { start: number; end: number; percent: number } | null {
+  for (let from = 0; from < line.length; from++) {
+    if (line[from] !== '[' && !isNumberRun(line[from])) continue;
+    const at = runEndFrom(line, from);
+    const end = percentEnd(line, from, at);
+    const start = end < 0 ? -1 : percentStart(line, from, at);
+    if (start >= 0) {
+      const number = PERCENT_NUMBER_RE.exec(line.slice(start, end)) as RegExpExecArray;
+      return { start, end, percent: Number(number[0].replace(',', '.')) };
+    }
+    // Go on at the character after the run; a `[` there is read on its own.
+    if (at > from) from = at - 1;
+  }
+  return null;
+}
+
+/** #7455: a percent someone wrote, rounded and held to 0..100; null when it is not finite. */
+export function holdStatedPercent(percent: number): number | null {
+  return Number.isFinite(percent) ? Math.max(0, clampPercentFromFraction(percent / 100)) : null;
+}
+
+/**
+ * #7455: what a progress value reads as: its percent by the rule above, else the integer it starts
+ * with, rounded and held to 0..100; null when neither gives a finite number.
+ */
+export function readProgressPercent(value: string | null): number | null {
+  if (value === null) return null;
+  const percent = findProgressPercent(value)?.percent ?? Number.parseInt(value, 10);
+  return holdStatedPercent(percent);
+}
+
+/** #7455: completed and declared phases as the frontmatter scan counts them. */
+export interface PhasesOnRecord {
+  completed: number;
+  total: number;
+  /** The completed count holds only declared phases, so it replaces the table's. */
+  named: boolean;
+}
+
+/**
+ * The counts a transition writes: the ROADMAP table's, or the record's when the
+ * disk knows a completed phase the table does not. The record brings its own
+ * declared total, as that table may lack the row.
+ */
+export function raiseToRecord(
+  completed: number,
+  total: number | null,
+  record: PhasesOnRecord | null | undefined
+): { completed: number; total: number | null } {
+  if (!record || !(record.completed > completed)) return { completed, total };
+  return { completed: record.completed, total: Math.max(total ?? 0, record.total) };
+}
+
+/** #7455: a record that names its phases replaces the table's counts; any other can only raise them. */
+export function countsToWrite(
+  completed: number,
+  total: number | null,
+  record: PhasesOnRecord | null | undefined
+): { completed: number; total: number | null } {
+  return record?.named ? { completed: record.completed, total: record.total } : raiseToRecord(completed, total, record);
 }
 
 interface ProgressRecord {
@@ -1087,6 +1232,249 @@ export function isSessionContinuityHeading(h: HeadingToken): boolean {
   return h.level === 2 && h.text.trim().toLowerCase() === 'session continuity';
 }
 
+export type StateEntryKind = 'decisions' | 'blockers';
+
+const ENTRY_HEADING_RE: Record<StateEntryKind, RegExp> = {
+  decisions: /^(?:Decisions|Decisions Made|Accumulated.*Decisions)$/i,
+  blockers: /^(?:Blockers|Blockers\/Concerns|Concerns)$/i,
+};
+
+/** The headings that hold decisions or blockers, for readers and writers alike. */
+export function isStateEntryHeading(kind: StateEntryKind, h: HeadingToken): boolean {
+  return (h.level === 2 || h.level === 3) && ENTRY_HEADING_RE[kind].test(h.text);
+}
+
+/** Where the readers end such a section: at a level 1-3 heading, or one of its own level or higher. */
+function endsStateEntrySection(sectionLevel: number, headingLevel: number): boolean {
+  return headingLevel <= Math.max(3, sectionLevel);
+}
+
+/** Readers also take `Decisions Made` at any level, as they always have; writers do not. */
+function isReadEntryHeading(kind: StateEntryKind, h: HeadingToken): boolean {
+  return isStateEntryHeading(kind, h) || (kind === 'decisions' && /^Decisions Made$/i.test(h.text));
+}
+
+export interface StateDecision {
+  phase: string;
+  summary: string;
+  rationale: string;
+}
+
+export interface StateSectionEntries<T> {
+  /** In document order, over every section of the kind. */
+  entries: T[];
+  /** When nothing was read: the heading of the first section with content that is not a placeholder. */
+  unreadable: string | null;
+}
+
+/** What `templates/state.md` and the GSD-2 importer put under these headings. */
+const SHIPPED_ENTRY_SECTION_TEXTS: ReadonlySet<string> = new Set([
+  'Decisions are logged in PROJECT.md Key Decisions table.',
+  'Recent decisions affecting current work:',
+  '[Phase X]: [Decision summary]',
+  '[Phase Y]: [Decision summary]',
+  '[Issues that affect future work]',
+  'Migrated from GSD-2. Review PROJECT.md for key decisions.',
+]);
+
+const NOTHING_WORDINGS: ReadonlySet<string> = new Set([
+  'none', 'none yet', 'none active', 'n/a', 'nothing', 'no blockers', 'no blockers yet', 'no decisions', 'no decisions yet',
+]);
+
+/** A "nothing here" wording, with an optional period and `()`, `_` or `*` around it. By index: linear. */
+export function isNothingWording(text: string): boolean {
+  let start = 0;
+  let end = text.length;
+  while (end > start && '()_*.'.includes(text[end - 1])) end--;
+  while (start < end && '()_*'.includes(text[start])) start++;
+  return NOTHING_WORDINGS.has(text.slice(start, end).toLowerCase());
+}
+
+function isEntryPlaceholder(text: string): boolean {
+  if (SHIPPED_ENTRY_SECTION_TEXTS.has(text)) return true;
+  // A text that is one comment and nothing else.
+  if (text.startsWith('<!--') && text.indexOf('-->', 2) === text.length - 3) return true;
+  return isNothingWording(text);
+}
+
+/**
+ * Blanks block comments: a line that starts with `<!--`, through the line that
+ * holds the next `-->`. With a heading before that `-->`, or none at all, the
+ * mark is text, and so is one inside a line. Linear.
+ */
+export function blankBlockComments(lines: string[], headings: ReadonlyMap<number, unknown>): string[] {
+  let close = 0;
+  let heading = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^[ \t]*<!--/.test(lines[i])) continue;
+    let end = i;
+    if (!lines[i].includes('-->', lines[i].indexOf('<!--') + 2)) {
+      close = Math.max(close, i + 1);
+      while (close < lines.length && !lines[close].includes('-->')) close++;
+      end = close;
+    }
+    heading = Math.max(heading, i + 1);
+    while (heading < lines.length && !headings.has(heading + 1)) heading++;
+    if (end >= lines.length || heading <= end) continue;
+    lines.fill('', i, end + 1);
+    i = end;
+  }
+  return lines;
+}
+
+/** The dash between a decision's summary and its rationale. Entry text is trimmed, so a space after it means a rationale follows. */
+const RATIONALE_DASH_RE = /\s—\s/;
+
+function readStateSectionEntries<T>(
+  body: string,
+  kind: StateEntryKind,
+  fromItem: (text: string) => T,
+  fromRow: (cells: string[]) => T | null,
+): StateSectionEntries<T> {
+  // Headings come from the raw text, as in the writers. Fences are masked first, so a comment
+  // mark in one is text; both keep the line numbers.
+  const headings = new Map(tokenizeHeadings(body).map((h) => [h.line, h]));
+  const masked = maskFencedLines(body).split('\n');
+  const lastClose = masked.map((line) => line.includes('-->')).lastIndexOf(true);
+  const visible = blankBlockComments(masked, headings);
+  const otherKind: StateEntryKind = kind === 'decisions' ? 'blockers' : 'decisions';
+  const entries: T[] = [];
+  let unreadable: string | null = null;
+  let section: HeadingToken | null = null;
+  let other: HeadingToken | null = null;
+  let outer: HeadingToken | null = null;
+  let item: { indent: number; parts: string[]; gap: boolean; placeholder: boolean } | null = null;
+  let table: string[] = [];
+  let inTable = false;
+  let skipTable = false;
+  let hadTable = false;
+  // A subheading of `outer` has been passed.
+  let under = false;
+
+  const stray = (): void => { unreadable ??= section?.text ?? null; };
+  const flush = (): void => {
+    if (item !== null) {
+      const text = item.parts.map((part) => part.trim()).filter(Boolean).join(' ');
+      if (text && !isEntryPlaceholder(text)) entries.push(fromItem(text));
+      item = null;
+    }
+    if (table.length > 0) {
+      const parsed = parseMarkdownTable(table.join('\n'));
+      if (!parsed.ok) stray();
+      else {
+        for (const row of parsed.value.rows) {
+          const cells = parsed.value.columns.map((c) => (row[c] ?? '').trim()).filter(Boolean);
+          if (cells.every((c) => c === '-' || c === '—' || isEntryPlaceholder(c))) continue;
+          const entry = fromRow(cells);
+          if (entry !== null) entries.push(entry);
+          else stray();
+        }
+      }
+      table = [];
+    }
+  };
+
+  visible.forEach((line, index) => {
+    const text = line.trim();
+    const heading = headings.get(index + 1);
+    if (heading) {
+      flush();
+      inTable = false;
+      if (outer && heading.level <= outer.level) outer = null;
+      if (section && (endsStateEntrySection(section.level, heading.level) || isReadEntryHeading(otherKind, heading))) section = null;
+      if (other && (endsStateEntrySection(other.level, heading.level) || isReadEntryHeading(kind, heading))) other = null;
+      if (!section && isReadEntryHeading(kind, heading)) section = heading;
+      if (!other && isReadEntryHeading(otherKind, heading)) other = heading;
+      if (outer) under = true;
+      // Level-2 `Blockers` takes its subheadings in; so does `Decisions Made`, at any level.
+      else if (kind === 'decisions' ? /^Decisions Made$/i.test(heading.text) : heading.level === 2 && /^Blockers$/i.test(heading.text)) {
+        outer = heading;
+        under = false;
+        hadTable = false;
+      }
+      return;
+    }
+    // Under a subheading of `outer` that is no decisions or blockers heading.
+    const carried = !section && !other && outer !== null;
+    const pipe = text.startsWith('|');
+    if (pipe && !inTable) {
+      // Under a subheading, `Decisions Made` reads a table only as the section's first.
+      skipTable = kind === 'decisions' && hadTable && under && (carried || section === outer);
+      hadTable = true;
+    }
+    inTable = pipe;
+    // Carried content never counts as unreadable: `section` is null there.
+    if (!section && !carried) return;
+    if (pipe) {
+      if (item !== null) flush();
+      if (!skipTable) table.push(text);
+      return;
+    }
+    if (table.length > 0) flush();
+    if (carried && kind === 'decisions') return;
+    if (!text) {
+      // A blank line: only an indented line can still continue the entry.
+      if (item !== null) item.gap = true;
+      return;
+    }
+    // A thematic break, or a mark of a comment that closes after a heading.
+    if (text === '-->' || (text === '<!--' && index < lastClose) || /^([-*_])(?:[ \t]*\1){2,}$/.test(text)) {
+      flush();
+      return;
+    }
+    // As in CommonMark, only a numbered list that starts at 1 interrupts.
+    if (/^[ \t]*0{0,8}1[.)](?:\s|$)/.test(line)) {
+      flush();
+      stray();
+      return;
+    }
+    // Any whitespace may follow the mark; `[\s\S]` keeps U+2028 and a lone CR in the entry.
+    const bullet = /^([ \t]*)[-*+](?:\s+([\s\S]*))?$/.exec(line);
+    const indented = /^[ \t]/.test(line);
+    if (bullet && !(item && !item.placeholder && bullet[1].length > item.indent)) {
+      flush();
+      const first = bullet[2] ?? '';
+      item = { indent: bullet[1].length, parts: [first], gap: false, placeholder: isEntryPlaceholder(first.trim()) };
+    } else if (item && (item.placeholder ? indented && !item.gap : indented || !item.gap)) {
+      // A placeholder wording that goes on over an indented line is an entry.
+      item.parts.push(bullet ? bullet[2] ?? '' : text);
+      item.gap = false;
+      item.placeholder = false;
+    } else {
+      flush();
+      if (!isEntryPlaceholder(text)) stray();
+    }
+  });
+  flush();
+
+  return { entries, unreadable: entries.length === 0 ? unreadable : null };
+}
+
+/** A leading `[Phase N]:`, found by index: a pattern for it backtracks over long runs. */
+function splitPhaseLabel(text: string): { phase: string; rest: string } {
+  const close = /^\[Phase\s/i.test(text) ? text.indexOf(']') : -1;
+  const after = close === -1 ? '' : text.slice(close + 1).trimStart();
+  if (!after.startsWith(':')) return { phase: '', rest: text };
+  return { phase: text.slice('[Phase'.length, close).trim(), rest: after.slice(1).trimStart() };
+}
+
+/** `- [Phase N]: summary — rationale` bullets (label and rationale optional) and three-column table rows. */
+export function readStateDecisions(body: string): StateSectionEntries<StateDecision> {
+  return readStateSectionEntries<StateDecision>(body, 'decisions', (text) => {
+    const { phase, rest } = splitPhaseLabel(text);
+    const dash = RATIONALE_DASH_RE.exec(rest);
+    return {
+      phase,
+      summary: (dash ? rest.slice(0, dash.index) : rest).trim(),
+      rationale: dash ? rest.slice(dash.index + dash[0].length).trim() : '',
+    };
+  }, (cells) => (cells.length >= 3 ? { phase: cells[0], summary: cells[1], rationale: cells[2] } : null));
+}
+
+export function readStateBlockers(body: string): StateSectionEntries<string> {
+  return readStateSectionEntries<string>(body, 'blockers', (text) => text, () => null);
+}
+
 /**
  * #4186: the DECLARED raw-status vocabulary `normalizeStateStatus` recognizes.
  * Keys are whole-field values, compared against the caller's input after
@@ -1214,19 +1602,24 @@ export function normalizeStateStatus(status: string | null | undefined, pausedAt
  * ADR-3180 §7.6 rule 4 (#3217): `scope` is the `listMilestonePhaseDirs`-owner
  * discriminator for the phase/plan set these four counts were derived from.
  * A caller that cannot vouch for `scope === SCOPE.COMPLETE` must pass the
- * scope it actually has — this function refuses to compose a percentage
- * from counts whose scope says they are not a trustworthy answer, returning
- * `null` (never `0`; see the module's already-existing "no data" `null`
- * below, which this generalizes) exactly like its pre-existing "no data"
- * case. `scope` is REQUIRED (no default) so a caller cannot silently opt out
- * of rule 4 by omission.
+ * scope it actually has: an untrusted scope returns `null` (never `0`), like
+ * the "no data" case below. `scope` is REQUIRED (no default) so a caller
+ * cannot silently opt out of rule 4 by omission.
+ *
+ * ADR-4629 §8.5 (#7455): every phase counts equally. `openPhases` is what disk
+ * and ROADMAP show about each phase; where they show anything, the percent comes
+ * from that alone and `completedPhases` gives no credit (a phase finished and
+ * then reopened counts as finished). Where they show nothing, the stored count
+ * decides. At most 99 while `completedPhases` is below the total or a phase is
+ * open. Without phase data the plan fraction is used. Only this composes it.
  */
 export function computeProgressPercent(
   completedPlans: number | null,
   totalPlans: number | null,
   completedPhases: number | null,
   totalPhases: number | null,
-  scope: Scope
+  scope: Scope,
+  openPhases?: OpenPhases
 ): number | null {
   if (scope !== SCOPE.COMPLETE) return null;
   const hasPlanData = totalPlans !== null && totalPlans > 0 && completedPlans !== null;
@@ -1235,9 +1628,17 @@ export function computeProgressPercent(
     return null;
   // Use nullish coalescing to avoid non-null assertion operators (flow narrowing
   // cannot track through intermediate boolean variables).
-  const planFraction = hasPlanData ? (completedPlans ?? 0) / (totalPlans ?? 1) : 1;
-  const phaseFraction = hasPhaseData ? (completedPhases ?? 0) / (totalPhases ?? 1) : 1;
-  return clampPercentFromFraction(Math.min(planFraction, phaseFraction));
+  if (!hasPhaseData) return clampPercentFromFraction((completedPlans ?? 0) / (totalPlans ?? 1));
+  const done = completedPhases ?? 0;
+  const total = totalPhases ?? 1;
+  const fractions = openPhases?.openFractions ?? [];
+  const finished = openPhases ? openPhases.completed + (openPhases.reopened ?? 0) : 0;
+  // With no folder and no counted mark there is no evidence, only the counter.
+  const earned = finished + fractions.length > 0
+    ? finished + fractions.reduce((sum, f) => sum + Math.min(1, Math.max(0, f)), 0)
+    : done;
+  const percent = clampPercentFromFraction(earned / total);
+  return done < total || fractions.length > 0 ? Math.min(99, percent) : percent;
 }
 
 export function shouldPreserveExistingProgress(existingProgress: unknown, derivedProgress: unknown): boolean {

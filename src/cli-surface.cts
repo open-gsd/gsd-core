@@ -65,8 +65,50 @@ export const GLOBAL_FLAGS: GlobalFlags = deepFreeze({
 const DRY_RUN = ['dry-run'];
 const JSON_FLAG = ['json'];
 const RUN_LANE_COMMON = ['run-dir', 'repo-root', 'selected'];
+// One word after the verb tokens (`roadmap get-phase <n>`).
+const WORD_SLOT: VerbSpec = { positionals: 3, interleavedPositionals: true };
+// `state begin-phase` / `planned-phase` refuse a repeated or valueless --plans (#7011).
+const STATE_PHASE_START: VerbSpec = {
+  positionals: 2,
+  valueFlags: ['phase', 'name', 'plans'],
+  singleFlags: ['plans'],
+  nonEmptyFlags: ['plans'],
+  missingValueMessage: 'Invalid {flag} value. Expected a non-negative integer.',
+};
 
-export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
+/** An `init` verb that takes its phase as a word or as `--phase` (#3865). */
+function initPhaseVerb(more: Partial<VerbSpec>): VerbSpec {
+  return {
+    positionals: 3,
+    interleavedPositionals: true,
+    ...more,
+    valueFlags: ['phase', ...(more.valueFlags ?? [])],
+    eqFlags: ['phase'],
+    repeatableFlags: ['phase'],
+    nonEmptyFlags: ['phase'],
+    everyValueFlags: ['phase'],
+    emptyValueFlags: ['phase'],
+    missingValueMessage: '{flag} requires a value: use --phase <N> (or the positional form <N>)',
+  };
+}
+
+/** `phase complete` / `list-plans` (#2201). Two words are allowed so two phases are named as such. */
+function phaseNumberVerb(sub: string): VerbSpec {
+  return {
+    positionals: 4,
+    interleavedPositionals: true,
+    valueFlags: ['phase'],
+    eqFlags: ['phase'],
+    repeatableFlags: ['phase'],
+    nonEmptyFlags: ['phase'],
+    everyValueFlags: ['phase'],
+    emptyEqFlags: ['phase'],
+    missingValueMessage: '{flag} requires a value',
+    unknownFlagMessage: `phase ${sub} does not support {flag}`,
+  };
+}
+
+const DECLARED_VERBS: Record<string, VerbSpec> = {
   // ─── resolve / config ──────────────────────────────────────────────────────
   // #6213: `--fallback-agent` resolves a hinted agent with no model_overrides entry and no catalog tier as that agent.
   // A flag without a value (last token, flag-shaped next token, or an empty value) is `Missing value`, never ignored.
@@ -100,6 +142,8 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   },
   // The settings JSON is the one positional (#5681); a second one is refused.
   'config-save-defaults': { positionals: 2 },
+  // #7417: only `--all` is read here; the key and any other token stay as config-get always took them.
+  'config-get': { positionals: 'rest', booleanFlags: ['all'] },
   'config-path': { positionals: 1 },
   'config-ensure-section': { positionals: 1, rejectShortFlags: true, unknownFlagMessage: 'Unknown flag for config-ensure-section: {flag}', rejectedGlobalFlags: ['pick', 'default'] },
   'config-set-model-profile': { positionals: 2, rejectShortFlags: true, unknownFlagMessage: 'Unknown flag for config-set-model-profile: {flag}', rejectedGlobalFlags: ['pick', 'default'] },
@@ -218,11 +262,13 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
   // `scan --terms a,b <phase>` exits sdk_unknown_command from the handler's phase check today; free words keep that reason.
   // `--json` is passed by the shipped plan-pre probe (capabilities/assumption-delta/fragments/plan-pre.md); the output is JSON either way.
   'assumption-delta.scan': { positionals: 2, freePositionals: true, valueFlags: ['terms'], booleanFlags: JSON_FLAG },
-  'milestone.archive-quick': { positionals: 3, booleanFlags: DRY_RUN },
+  // `interleavedPositionals`: a flag is checked in the version's slot too, so `complete --zz` is an unknown flag (#6088).
+  'milestone.archive-quick': { positionals: 3, interleavedPositionals: true, booleanFlags: DRY_RUN },
   // #6724: `milestone next-step <version>` routes the milestone-end step (audit | gap-closure | close); `--ws` is a global flag.
-  'milestone.next-step': { positionals: 3, workstreamScoped: true },
+  'milestone.next-step': { positionals: 3, interleavedPositionals: true, workstreamScoped: true },
   'milestone.complete': {
     positionals: 3,
+    interleavedPositionals: true,
     // `--archive-phases` is the documented default spelled out; nothing reads it, callers pass it (milestone tests).
     booleanFlags: ['archive-phases', 'archive-quick', 'confirm', 'dry-run', 'force', 'no-archive-phases'],
     // A bare --release-map reads as '' (not null) so the handler can refuse it with today's exit reason.
@@ -435,7 +481,300 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
     booleanFlags: ['keep-handoff'],
   },
   'state.sessions': { positionals: 2, valueFlags: ['session', 'role', 'role-id'] },
-});
+
+  // ─── core command families (#6088) ─────────────────────────────────
+  // A verb that owns word slots sets interleavedPositionals, so a flag is checked wherever it stands.
+
+  // init: the phase verbs take the phase as a word or as --phase (`phaseArg`).
+  'init.execute-phase': initPhaseVerb({ booleanFlags: ['validate', 'tdd'], optionalValueFlags: ['wave'] }),
+  'init.plan-phase': initPhaseVerb({
+    valueFlags: ['granularity', 'prd', 'ingest', 'research-phase'],
+    booleanFlags: ['validate', 'tdd', 'reviews', 'chunked', 'skip-prior-verify-commands'],
+  }),
+  'init.verify-work': initPhaseVerb({}),
+  'init.phase-op': initPhaseVerb({}),
+  'init.code-review': initPhaseVerb({ booleanFlags: ['fix'] }),
+  'init.review': initPhaseVerb({}),
+  'init.discuss-phase-assumptions': initPhaseVerb({ booleanFlags: ['auto'] }),
+  'init.todos': initPhaseVerb({}),
+  'init.new-project': { positionals: 2, booleanFlags: ['auto'] },
+  'init.new-milestone': { positionals: 2, booleanFlags: ['reset-phase-numbers'] },
+  'init.onboard': { positionals: 2, booleanFlags: ['fast', 'text'] },
+  // Everything after `init quick` is a free-text description (#3180), so no token there is an unknown flag.
+  'init.quick': {
+    positionals: 'rest',
+    valueFlags: ['resume'],
+    eqFlags: ['resume'],
+    nonEmptyFlags: ['resume'],
+    blankIsMissingFlags: ['resume'],
+    booleanFlags: ['discuss', 'research', 'validate', 'full'],
+  },
+  'init.quick-batch': { positionals: 2, booleanFlags: ['research', 'validate'] },
+  'init.ingest-docs': { positionals: 2 },
+  'init.resume': { positionals: 2 },
+  'init.milestone-op': { positionals: 2 },
+  'init.map-codebase': { positionals: 2 },
+  'init.progress': { positionals: 2, booleanFlags: ['forensic'] },
+  'init.manager': { positionals: 2 },
+  'init.complete-milestone': { positionals: 2 },
+  'init.autonomous': { positionals: 2, booleanFlags: ['converge', 'cross-ai'] },
+  'init.docs-update': { positionals: 2 },
+  'init.update': { positionals: 2, booleanFlags: ['next', 'rc'] },
+  'init.transition': { positionals: 2 },
+  'init.debug': { positionals: 2, booleanFlags: ['diagnose'] },
+  'init.new-workspace': { positionals: 2 },
+  'init.list-workspaces': { positionals: 2 },
+  'init.remove-workspace': WORD_SLOT,
+
+  // state
+  'state.load': { positionals: 2 },
+  'state.json': { positionals: 2 },
+  'state.get': WORD_SLOT,
+  // Not interleaved: the value slot may look like a flag.
+  'state.update': { positionals: 4 },
+  // Any field name is a flag here.
+  'state.patch': { positionals: 'rest' },
+  'state.advance-plan': { positionals: 2 },
+  'state.record-metric': { positionals: 2, valueFlags: ['phase', 'plan', 'duration', 'tasks', 'files'] },
+  'state.update-progress': { positionals: 2 },
+  'state.add-decision': { positionals: 2, valueFlags: ['phase', 'summary', 'summary-file', 'rationale', 'rationale-file'] },
+  'state.add-blocker': { positionals: 2, valueFlags: ['text', 'text-file'] },
+  'state.add-roadmap-evolution': {
+    positionals: 2,
+    valueFlags: ['phase', 'action', 'after', 'note', 'note-file'],
+    booleanFlags: ['urgent'],
+  },
+  'state.resolve-blocker': { positionals: 2, valueFlags: ['text'] },
+  'state.record-session': { positionals: 2, valueFlags: ['stopped-at', 'resume-file', 'session', 'role', 'role-id'] },
+  'state.begin-phase': STATE_PHASE_START,
+  'state.planned-phase': STATE_PHASE_START,
+  'state.signal-waiting': { positionals: 2, valueFlags: ['type', 'question', 'options', 'phase'] },
+  'state.signal-resume': { positionals: 2 },
+  'state.validate': { positionals: 2, booleanFlags: ['strict'] },
+  'state.sync': { positionals: 2, booleanFlags: ['verify'] },
+  // Repeatable so the router can refuse a second --keep-recent in its own words (#6542).
+  'state.prune': {
+    positionals: 2,
+    valueFlags: ['keep-recent'],
+    repeatableFlags: ['keep-recent'],
+    nonEmptyFlags: ['keep-recent'],
+    everyValueFlags: ['keep-recent'],
+    booleanFlags: DRY_RUN,
+  },
+  'state.rebuild': { positionals: 2, booleanFlags: ['dry-run', 'verbose'] },
+  // `complete-phase <N>` and `--phase <N>` (`phaseArg`); two words are allowed so two phases are named as such.
+  'state.complete-phase': {
+    positionals: 4,
+    interleavedPositionals: true,
+    valueFlags: ['phase'],
+    eqFlags: ['phase'],
+    nonEmptyFlags: ['phase'],
+    missingValueMessage: '{flag} requires a value',
+  },
+  'state.milestone-switch': { positionals: 2, valueFlags: ['milestone', 'name'] },
+
+  // phase
+  'phase.mvp-mode': { positionals: 3, interleavedPositionals: true, booleanFlags: ['cli-flag'] },
+  'phase.tdd-applicable': { positionals: 3, interleavedPositionals: true, booleanFlags: ['cli-flag'] },
+  'phase.next-decimal': WORD_SLOT,
+  // The description is any number of words.
+  'phase.add': {
+    positionals: 0,
+    freePositionals: true,
+    valueFlags: ['id'],
+    repeatableFlags: ['id'],
+    nonEmptyFlags: ['id'],
+    everyValueFlags: ['id'],
+    missingValueMessage: '{flag} requires a value',
+    unknownFlagMessage: 'phase add does not support {flag}',
+  },
+  'phase.add-batch': {
+    positionals: 0,
+    freePositionals: true,
+    valueFlags: ['descriptions'],
+    singleFlags: ['descriptions'],
+    nonEmptyFlags: ['descriptions'],
+    missingValueMessage: '{flag} must be a JSON array',
+    unknownFlagMessage: 'phase add-batch does not support {flag}',
+  },
+  'phase.insert': {
+    positionals: 0,
+    freePositionals: true,
+    booleanFlags: ['sibling'],
+    unknownFlagMessage: 'phase insert does not support {flag}',
+  },
+  // The router refuses zero or two phase numbers in its own words.
+  'phase.remove': {
+    positionals: 0,
+    freePositionals: true,
+    booleanFlags: ['force'],
+    unknownFlagMessage: 'phase remove does not support {flag}',
+  },
+  'phase.complete': phaseNumberVerb('complete'),
+  'phase.list-plans': phaseNumberVerb('list-plans'),
+  'phase.uat-passed': {
+    positionals: 3,
+    interleavedPositionals: true,
+    booleanFlags: ['require-verification', 'uat-only'],
+    unknownFlagMessage: 'phase uat-passed does not support {flag}',
+  },
+
+  // phases
+  // A filter needs a value: a bare one would list everything. A literal empty one still does, as
+  // a caller may pass an unset shell variable that way.
+  'phases.list': {
+    positionals: 2,
+    valueFlags: ['type', 'phase'],
+    eqFlags: ['type', 'phase'],
+    nonEmptyFlags: ['type', 'phase'],
+    emptyValueFlags: ['type', 'phase'],
+    emptyEqFlags: ['type', 'phase'],
+    booleanFlags: ['include-archived'],
+    missingValueMessage: '{flag} requires a value',
+  },
+  'phases.clear': {
+    positionals: 2,
+    booleanFlags: ['confirm', 'force'],
+    valueFlags: ['archive-version'],
+    singleFlags: ['archive-version'],
+    nonEmptyFlags: ['archive-version'],
+    blankIsMissingFlags: ['archive-version'],
+    missingValueMessage: '{flag} requires a value (a milestone version token, e.g. v1.0)',
+  },
+
+  // roadmap
+  'roadmap.get-phase': WORD_SLOT,
+  'roadmap.analyze': { positionals: 2 },
+  'roadmap.milestone-scope': { positionals: 2 },
+  // execute-phase.md passes the phase, the plan id and `complete`; only the phase is read.
+  'roadmap.update-plan-progress': { positionals: 5, interleavedPositionals: true },
+  'roadmap.annotate-dependencies': WORD_SLOT,
+  'roadmap.validate': { positionals: 2 },
+  // A --convention without a usable value is refused, never read as the default.
+  'roadmap.upgrade': {
+    positionals: 2,
+    booleanFlags: ['apply'],
+    valueFlags: ['convention'],
+    eqFlags: ['convention'],
+    nonEmptyFlags: ['convention'],
+    missingValueMessage: 'Only {flag} milestone-prefixed or bracket is supported',
+  },
+
+  // verify
+  'verify.plan-structure': { positionals: 3, interleavedPositionals: true, booleanFlags: ['replay'] },
+  'verify.phase-completeness': WORD_SLOT,
+  'verify.references': WORD_SLOT,
+  'verify.commits': { positionals: 0, freePositionals: true },
+  'verify.artifacts': WORD_SLOT,
+  'verify.key-links': WORD_SLOT,
+  'verify.schema-drift': { positionals: 3, interleavedPositionals: true, booleanFlags: ['skip'] },
+  'verify.codebase-drift': { positionals: 2 },
+  'verify.context-drift': WORD_SLOT,
+
+  // validate
+  'validate.consistency': { positionals: 2 },
+  'validate.health': { positionals: 2, booleanFlags: ['repair', 'backfill'] },
+  'validate.agents': { positionals: 2 },
+  'validate.context': {
+    positionals: 2,
+    valueFlags: ['tokens-used', 'context-window'],
+    requiredFlags: ['tokens-used', 'context-window'],
+    booleanFlags: JSON_FLAG,
+  },
+
+  // verification
+  'verification.status': WORD_SLOT,
+  'verification.resolve-file': WORD_SLOT,
+  // An empty value is a value: `jq` prints nothing for an unknown phase, which reads as not marked.
+  'verification.all-summarized': {
+    positionals: 3,
+    interleavedPositionals: true,
+    booleanFlags: ['filter-active'],
+    valueFlags: ['plan-index', 'phase-marked'],
+    repeatableFlags: ['plan-index', 'phase-marked'],
+    nonEmptyFlags: ['plan-index', 'phase-marked'],
+    everyValueFlags: ['plan-index', 'phase-marked'],
+    emptyValueFlags: ['plan-index', 'phase-marked'],
+    missingValueMessage: '{flag} needs a value',
+  },
+  // The phase directory, then covered files as words or comma-separated --files values (#4623).
+  'verification.fingerprint': {
+    positionals: 0,
+    freePositionals: true,
+    valueFlags: ['files'],
+    eqFlags: ['files'],
+    repeatableFlags: ['files'],
+    nonEmptyFlags: ['files'],
+    everyValueFlags: ['files'],
+    emptyValueFlags: ['files'],
+    emptyEqFlags: ['files'],
+    missingValueMessage: '{flag} requires a value for verification.fingerprint (a path, or a comma-separated list)',
+    unknownFlagMessage:
+      'unknown flag {flag} for verification.fingerprint (covered files are bare positionals or --files <a[,b]>, repeatable)',
+  },
+  'verification.append-audit': {
+    positionals: 3,
+    interleavedPositionals: true,
+    valueFlags: ['heading', 'rows', 'date'],
+    requiredFlags: ['heading', 'rows'],
+  },
+
+  // milestone (complete, archive-quick and next-step are declared above)
+  'milestone.release-tags': { positionals: 2, valueFlags: ['map'], requiredFlags: ['map'], booleanFlags: DRY_RUN },
+
+  // audit: the one word is the subcommand, so the hub still names an unknown one; a second is stray.
+  'audit-uat': { positionals: 2, interleavedPositionals: true },
+  'audit-open': { positionals: 2, interleavedPositionals: true, booleanFlags: JSON_FLAG },
+  'audit-open.acknowledge': {
+    positionals: 2,
+    interleavedPositionals: true,
+    booleanFlags: JSON_FLAG,
+    valueFlags: [
+      'category', 'milestone', 'at',
+      'phase', 'file', 'archived-milestone',
+      'slug', 'seed-id', 'dir', 'filename', 'text',
+    ],
+    requiredFlags: ['category', 'milestone'],
+  },
+};
+
+// The verbs that ignored a trailing `--json` before they declared their flags, their output being
+// JSON anyway (ADR-4909 D1.3). A `--json` in a word slot was read there (`roadmap
+// annotate-dependencies --json 3` and `roadmap update-plan-progress --json 3` took it as the phase
+// and failed); it is dropped now, so those work on phase 3.
+// The list is closed: a new verb takes `--json` only if it declares it.
+// `state patch` is not on it: it reads bare pairs, so a `--json` is one of its fields or values.
+for (const verb of [
+  'init.complete-milestone', 'init.docs-update', 'init.ingest-docs', 'init.list-workspaces', 'init.manager',
+  'init.map-codebase', 'init.milestone-op', 'init.new-workspace', 'init.resume', 'init.todos', 'init.transition',
+  'phase.mvp-mode', 'phase.next-decimal', 'phase.tdd-applicable', 'phases.clear', 'phases.list',
+  'roadmap.analyze', 'roadmap.annotate-dependencies', 'roadmap.get-phase', 'roadmap.milestone-scope',
+  'roadmap.update-plan-progress', 'roadmap.upgrade', 'roadmap.validate',
+  'state.advance-plan', 'state.json', 'state.load', 'state.signal-resume', 'state.update-progress',
+  'validate.agents', 'validate.consistency', 'validate.health', 'verification.resolve-file', 'verification.status',
+  'verify.artifacts', 'verify.codebase-drift', 'verify.context-drift', 'verify.key-links', 'verify.phase-completeness',
+  'verify.plan-structure', 'verify.references', 'verify.schema-drift',
+]) {
+  DECLARED_VERBS[verb] = { ...DECLARED_VERBS[verb], ignoredFlags: JSON_FLAG };
+}
+
+export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze(DECLARED_VERBS);
+
+/**
+ * `args` without the flags its verb accepts and ignores, dropped after the subcommand (`args[1]`)
+ * unless it sits in the value slot of a `valueFlags` member; elsewhere the token stays, for the
+ * verb to read or refuse. A dropped token in a word slot moves the later words up.
+ * The value-slot check does not cover `listFlags`, `multiwordFlags` or `optionalValueFlags`: no
+ * verb on the list has one, and a later verb with one must extend it.
+ */
+export function withoutIgnoredFlags(args: string[]): string[] {
+  const verb = `${args[0]}.${args[1]}`;
+  const spec = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb] : undefined;
+  if (spec?.ignoredFlags === undefined) return args;
+  const { ignoredFlags, valueFlags = [] } = spec;
+  const named = (token: string, flags: readonly string[]) => token.startsWith('--') && flags.includes(token.slice(2));
+  return args.filter((token, i) => i < 2 || !named(token, ignoredFlags) || named(args[i - 1], valueFlags));
+}
 
 /**
  * Every dispatchable verb whose flags are still parsed outside this registry
@@ -446,14 +785,11 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
 export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
   'agent',
   'agent.classify-failure',
-  'audit-open',
-  'audit-uat',
   'capability',
   'check',
   'check.decision-coverage-plan',
   'check.decision-coverage-verify',
   'claude-orchestration',
-  'config-get',
   'docs-init',
   'estimate-calibrate',
   'estimate-calibration',
@@ -469,52 +805,7 @@ export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
   'generate-slug',
   'git',
   'graphify',
-  'init',
-  'init.autonomous',
-  'init.code-review',
-  'init.complete-milestone',
-  'init.debug',
-  'init.discuss-phase-assumptions',
-  'init.docs-update',
-  'init.execute-phase',
-  'init.ingest-docs',
-  'init.list-workspaces',
-  'init.manager',
-  'init.map-codebase',
-  'init.milestone-op',
-  'init.new-milestone',
-  'init.new-project',
-  'init.new-workspace',
-  'init.onboard',
-  'init.phase-op',
-  'init.plan-phase',
-  'init.progress',
-  'init.quick',
-  'init.quick-batch',
-  'init.remove-workspace',
-  'init.resume',
-  'init.review',
-  'init.todos',
-  'init.transition',
-  'init.update',
-  'init.verify-work',
   'intel',
-  'milestone.release-tags',
-  'phase',
-  'phase.add',
-  'phase.add-batch',
-  'phase.complete',
-  'phase.insert',
-  'phase.list-plans',
-  'phase.mvp-mode',
-  'phase.next-decimal',
-  'phase.remove',
-  'phase.scaffold',
-  'phase.uat-passed',
-  'phases',
-  'phases.archive',
-  'phases.clear',
-  'phases.list',
   'planning',
   'profile-questionnaire',
   'profile-sample',
@@ -524,62 +815,18 @@ export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
   'requirements.mark-complete',
   'requirements.ready-ids',
   'requirements.revert-phase',
-  'roadmap',
-  'roadmap.analyze',
-  'roadmap.annotate-dependencies',
-  'roadmap.get-phase',
-  'roadmap.milestone-scope',
-  'roadmap.update-plan-progress',
-  'roadmap.upgrade',
-  'roadmap.validate',
   'scan-sessions',
   'skill-manifest',
   'smart-entry',
-  'state',
-  'state.add-blocker',
-  'state.add-decision',
-  'state.add-roadmap-evolution',
-  'state.advance-plan',
-  'state.begin-phase',
-  'state.get',
-  'state.json',
-  'state.load',
-  'state.milestone-switch',
-  'state.patch',
-  'state.planned-phase',
-  'state.prune',
-  'state.rebuild',
-  'state.record-metric',
-  'state.record-session',
-  'state.resolve-blocker',
-  'state.signal-resume',
-  'state.signal-waiting',
-  'state.sync',
-  'state.update',
-  'state.update-progress',
-  'state.validate',
   'task',
   'task.is-behavior-adding',
-  'validate',
-  'validate.agents',
-  'validate.consistency',
-  'validate.context',
-  'validate.health',
-  'verification',
-  'verify',
-  'verify.artifacts',
-  'verify.codebase-drift',
-  'verify.commits',
-  'verify.context-drift',
-  'verify.key-links',
-  'verify.phase-completeness',
-  'verify.plan-structure',
-  'verify.references',
-  'verify.schema-drift',
   'windows',
   'worktree',
   'write-profile',
 ] as string[]);
+
+/** Canonicals a router refuses on purpose: not dispatchable, so in neither `verbUniverse()` nor the lists above. */
+export const REFUSED_VERBS: readonly string[] = deepFreeze(['phase.scaffold', 'phases.archive'] as string[]);
 
 export function specFor(verb: string): VerbSpec {
   const spec = Object.prototype.hasOwnProperty.call(CLI_SURFACE, verb) ? CLI_SURFACE[verb] : undefined;
@@ -620,5 +867,20 @@ export function verbUniverse(): string[] {
       if (typeof entry.canonical === 'string') universe.add(entry.canonical);
     }
   }
-  return [...universe].sort();
+  return [...universe].filter((verb) => !REFUSED_VERBS.includes(verb)).sort();
+}
+
+/**
+ * A declared verb's flags and its positional words from `args[from..]` (`from`
+ * 2 skips the family and subcommand tokens). A rejected call goes to `fail`.
+ */
+export function readVerbArgs(
+  args: string[],
+  verb: string,
+  fail: Parameters<typeof projection.parseNamedArgsOrExit>[2],
+  from = 2,
+): { flags: projection.ParsedNamedArgs; words: string[] } {
+  const spec = specFor(verb);
+  const flags = projection.parseNamedArgsOrExit(args, spec, fail);
+  return { flags, words: projection.positionalWords(args, spec, from) };
 }

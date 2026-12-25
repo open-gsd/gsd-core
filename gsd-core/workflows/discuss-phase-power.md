@@ -46,6 +46,8 @@ Do NOT ask the user anything at this stage. Capture everything internally, then 
 </step>
 
 <step name="generate_json">
+First, if `{phase_dir}` has a `*-CONTEXT-DRAFT.md` and no CONTEXT.md, follow **Draft** in `$HOME/.claude/gsd-core/references/decision-format-check.md`.
+
 Write all questions to:
 
 ```
@@ -280,14 +282,16 @@ Process all answered questions from the JSON file and generate CONTEXT.md.
    - `<code_context>` section with reusable assets found during analysis
    - `<canonical_refs>` section (MANDATORY — paths to relevant specs/docs)
 
-6. If fewer than 50% of questions were answered, warn the user:
+6. Check the decision format: before the completion message and any commit or auto-advance, read `$HOME/.claude/gsd-core/references/decision-format-check.md` and follow it.
+
+7. If fewer than 50% of questions were answered, warn the user:
 ```
 Warning: Only {answered}/{total} questions answered ({pct}%).
 CONTEXT.md generated with available decisions. Unanswered questions listed as deferred.
 Consider running /gsd:discuss-phase {N} again to refine before planning.
 ```
 
-7. Print completion message:
+8. Print completion message:
 ```
 CONTEXT.md written: {phase_dir}/{padded_phase}-CONTEXT.md
 

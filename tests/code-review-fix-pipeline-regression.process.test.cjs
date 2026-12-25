@@ -1170,20 +1170,20 @@ describe('#5019 — --auto re-review keeps the external reviewer lane evidence',
 // findings were all out of scope (Info, or Necessity without --all) never reaches clean, so the
 // loop re-spawned the fixer with zero in-scope findings until MAX_ITERATIONS and printed the
 // degradation warning over a run that had nothing left to do. The fixer's own `findings_in_scope`
-// is the scope authority; `_gsd_fix_scope_empty` reads it strictly — only a frontmatter value of 0
+// is the scope authority; the loop reads it strictly — only a frontmatter value of 0
 // proves zero scope, and anything unusable keeps the old behavior.
 // ---------------------------------------------------------------------------
 describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
   const fc = require('./helpers/fast-check-setup.cjs');
 
-  function scopeHelper() {
+  // The check is written out at both places, because no shell function survives an Agent() call.
+  function scopeCheck() {
     const src = fs.readFileSync(WORKFLOW_PATH, 'utf8');
-    const lines = stepRegion(src, 'auto_iteration_loop').replace(/\r\n/g, '\n').split('\n');
-    const start = lines.findIndex((l) => l === '  _gsd_fix_scope_empty() {');
-    assert.notStrictEqual(start, -1, '_gsd_fix_scope_empty helper must exist in auto_iteration_loop');
-    const end = lines.findIndex((l, i) => i > start && l === '  }');
-    assert.notStrictEqual(end, -1, '_gsd_fix_scope_empty helper must close');
-    return lines.slice(start, end + 1).join('\n');
+    const checks = splitLines(stepRegion(src, 'auto_iteration_loop')).map((l) => l.trim())
+      .filter((l) => l.startsWith('if awk ') && l.includes('findings_in_scope'));
+    assert.strictEqual(checks.length, 2, 'one check before the loop and one after the fixer');
+    assert.strictEqual(checks[1], checks[0], 'both places apply the same rule');
+    return checks[0];
   }
 
   function probe(reportBody, { name = '01-REVIEW-FIX.md', write = true } = {}) {
@@ -1193,13 +1193,12 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
       if (write) fs.writeFileSync(report, reportBody);
       const script = [
         'set -euo pipefail',
-        scopeHelper(),
-        'if _gsd_fix_scope_empty "$P"; then echo yes; else echo no; fi',
+        `${scopeCheck()} echo yes; else echo no; fi`,
       ].join('\n');
       const res = runHook('-c', [script], {
-        interpreter: 'bash', env: isolatedEnv({ home: dir, override: { P: report } }),
+        interpreter: 'bash', env: isolatedEnv({ home: dir, override: { FIX_REPORT_PATH: report } }),
       });
-      assertSeamExit(assert, res, 0, 'the helper must never abort the loop');
+      assertSeamExit(assert, res, 0, 'the check must never abort the loop');
       return { verdict: res.stdout.trim(), pwned: fs.existsSync(path.join(dir, 'pwned')) };
     } finally { cleanup(dir); }
   }
@@ -1220,6 +1219,10 @@ describe('#4100 — code-review-fix --auto zero-scope convergence', () => {
   test('never proves zero from unusable input (real bash, node)', { skip: BASH_SKIP }, () => {
     assert.strictEqual(probe(report('')).verdict, 'no', 'blank value');
     assert.strictEqual(probe(report('none')).verdict, 'no', 'non-numeric value');
+    assert.strictEqual(probe(report('"0"')).verdict, 'no', 'a quoted value is not the number 0');
+    assert.strictEqual(probe(['---', 'findings_in_scope: 3', 'findings_in_scope: 0', '---'].join('\n')).verdict, 'no',
+      'the first count decides');
+    assert.strictEqual(probe('---\nfindings_in_scope: 0\n').verdict, 'no', 'an unclosed frontmatter');
     assert.strictEqual(probe(['---', 'status: all_fixed', '---'].join('\n')).verdict, 'no', 'absent key');
     assert.strictEqual(probe('findings_in_scope: 0\n').verdict, 'no', 'no frontmatter');
     assert.strictEqual(probe(['---', 'status: partial', '---', 'findings_in_scope: 0'].join('\n')).verdict, 'no',

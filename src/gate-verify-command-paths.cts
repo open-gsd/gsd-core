@@ -3,9 +3,10 @@
  * #2401): it returns a `GateResult`; the command router formats it. Imports no io module and
  * performs no direct console/stdout/stderr write (ESLint-enforced).
  *
- * Probes every `<automated>` verify command declared in a phase's `-PLAN.md` files against the
- * filesystem WITHOUT executing anything — see `verify-command-grounding.cts` for the recognizer
- * contract.
+ * Probes every `<automated>` verify command of a phase's scheduled plans, tracker-held tasks
+ * included, against the filesystem WITHOUT executing any of them — see
+ * `verify-command-grounding.cts` for the recognizer contract. A plan or tracker task that could not
+ * be read makes the verdict unreadable, unless a command already blocks (#7291).
  *
  * Argv after the verb: `<phase>` | `--dir <plan-dir>`.
  *
@@ -35,8 +36,11 @@ import { partitionPredicateArgs } from './gate-args.cjs';
 import { resolveContainedPath, resolvePhaseDir, unresolvableProbeVerdict as unresolvable } from './gate-phase-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verifyCommandGroundingMod = require('./verify-command-grounding.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7291: task-content-resolution.cjs is an export= CommonJS module
+import taskContentResolutionMod = require('./task-content-resolution.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { probePhaseVerifyCommands } = verifyCommandGroundingMod;
+const { createTrackerResolver } = taskContentResolutionMod;
 
 export function evaluateVerifyCommandPaths(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
   requireProjectContext(input.ctx, 'evaluateVerifyCommandPaths');
@@ -74,7 +78,8 @@ export function evaluateVerifyCommandPaths(input: { ctx: ProjectContext; args: r
   }
 
   // #6045 (ADR-4908 section 4): the command executes in the worktree, so its targets are contained against `ctx.worktreeRoot`.
-  const probed = probePhaseVerifyCommands({ phaseDir, projectRoot: projectDir, worktreeRoot: ctx.worktreeRoot });
+  // #7291: `--dir` names a plan its caller runs by name, so a superseded one is read too.
+  const probed = probePhaseVerifyCommands({ phaseDir, projectRoot: projectDir, worktreeRoot: ctx.worktreeRoot, tracker: createTrackerResolver(ctx), includeSuperseded: dirFlag !== '' });
   const blocked = probed.counts.blocker > 0;
   // A probe that could not look (`unresolvable`) is `unreadable`: never a pass, exit UNAVAILABLE (#5170).
   if (!blocked && probed.status === 'unresolvable') return gateUnreadable(false, { ...probed });

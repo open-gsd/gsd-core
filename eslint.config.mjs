@@ -196,6 +196,7 @@ export default tseslint.config(
       'gsd-core/bin/lib/gate-config.cjs',
       'gsd-core/bin/lib/gate-decision-coverage-plan.cjs',
       'gsd-core/bin/lib/gate-decision-coverage-verify.cjs',
+      'gsd-core/bin/lib/gate-decision-format.cjs',
       // #5164 (epic #5056 Phase 7): the evaluation-scope resolver, a gate support module.
       'gsd-core/bin/lib/gate-evaluation-scope.cjs',
       // #5170 (epic #5056 Phase 8): typed gate evidence and the verdict-to-exit mapping.
@@ -391,6 +392,8 @@ export default tseslint.config(
       'gsd-core/bin/lib/command-roster.cjs',
       'gsd-core/bin/lib/runtime-artifact-conversion.cjs',
       'gsd-core/bin/lib/runtime-artifact-install-plan.cjs',
+      // #7472: tsc-generated runtime artifact — lint src/install-file-plan.cts, not this.
+      'gsd-core/bin/lib/install-file-plan.cjs',
       'gsd-core/bin/lib/runtime-artifact-layout.cjs',
       'gsd-core/bin/lib/install-scope.cjs',
       'gsd-core/bin/lib/installed-surface-resolver.cjs',
@@ -1154,10 +1157,14 @@ export default tseslint.config(
   // ── #6087 (ADR-4909 D1, P1a of #6051): flag declarations come only from the CLI surface registry ──
   // Every gsd-tools host router reads its flags through `parseNamedArgsOrExit(args, specFor('<verb>'),
   // error)` (src/cli-surface.cts); an inline spec or a hand-written flag read (`indexOf('--x')`,
-  // `=== '--x'`, `startsWith('--x')`) is a lint error. The rule widens to `src/` routers as each
-  // later sub-PR (#6088-#6090) migrates them.
+  // `=== '--x'`, `startsWith('--x')`) is a lint error. #6088 added the core command families' routers
+  // and handlers; the rule widens to the rest as each later sub-PR (#6089-#6090) migrates them.
   {
-    files: ['gsd-core/bin/gsd-tools.cjs'],
+    files: [
+      'gsd-core/bin/gsd-tools.cjs',
+      'src/{audit,init,phase,phases,roadmap,state,validate,verification,verify}-command-router.cts',
+      'src/{quick-resume,verification,audit,milestone,milestone-release-tags,phase}.cts',
+    ],
     rules: { 'local/named-args-spec-from-registry': 'error' },
   },
 
