@@ -59,7 +59,7 @@ import coreUtilsModule = require('./core-utils.cjs');
 const { readSubdirectories, getPhaseFileStats, extractCanonicalPlanId, toPosixPath, findUnsummarizedPlans } = coreUtilsModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { planningDir, planningRoot, resolvePhaseIdConvention } = planningWorkspace;
+const { planningDir, resolvePhaseIdConvention } = planningWorkspace;
 // Naming readers and writers share the loader's scoped-key precedence and defaults.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderModule = require('./config-loader.cjs');
@@ -389,9 +389,11 @@ const FLAT_ARCHIVE_DIR_RE = /^v\d.*-phases$/;
 
 function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null): ArchiveVersionDir[] {
   const cwd = ctx.projectRoot;
-  // #3804: enumerate BOTH archive shapes under the CURRENT SCOPE's milestones
-  // tree (planningDir — GSD_WORKSTREAM/GSD_PROJECT-aware, exactly the
-  // #2855 scoping findPhaseInternal and getArchivedPhaseDirs rely on):
+  // #3804: enumerate BOTH archive shapes under ONE scope's milestones tree.
+  // planningDir picks the scope and GSD_PROJECT applies to every choice.
+  // #7419: `wsOverride` reaches it unchanged, because it tells the two empty
+  // values apart: undefined is the environment's workstream (the #2855 scoping
+  // findPhaseInternal and getArchivedPhaseDirs rely on), null is the root.
   //   flat:               <scope>/milestones/vX.Y-phases/<phase-dir>/
   //   workstream archive: <scope>/milestones/ws-<slug>-<date>/phases/<phase-dir>/
   // Pre-#3804 only the flat shape matched, so workstream-archived milestones
@@ -403,11 +405,10 @@ function listArchiveVersionDirs(ctx: ProjectContext, wsOverride?: string | null)
   // Version labels: flat keeps the bare vX.Y; ws-* shapes carry the dir name
   // (no numeric version). Flat-newest-first (compareArchiveVersionDesc), then
   // ws dirs by name descending — deterministic. The AUDIT's cross-workstream
-  // enumeration (audit.cts listAuditPhaseTargets) calls this helper once per
-  // tree (root + each workstream) rather than widening this scope — the
-  // #2855 no-leak contract for findPhaseInternal/getArchivedPhaseDirs is
-  // preserved untouched.
-  const milestonesDir = path.join(planningDir(ctx, wsOverride ?? undefined), 'milestones');
+  // enumeration (getAllArchivedPhaseDirs) calls this helper once per tree
+  // (root + each workstream) rather than widening this scope — the #2855
+  // no-leak contract for findPhaseInternal/getArchivedPhaseDirs is preserved.
+  const milestonesDir = path.join(planningDir(ctx, wsOverride), 'milestones');
   const out: ArchiveVersionDir[] = [];
   const seen = new Set<string>();
   const pushVersion = (version: string, archivePath: string, layout: ArchiveVersionDir['layout']): void => {
@@ -1260,6 +1261,7 @@ function listAllPhaseDirs(
   return { value, scope: SCOPE.COMPLETE };
 }
 
+/** The archived phase directories of ONE scope; `wsOverride` as in `planningDir` (undefined: the active workstream, null: the root). */
 function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null): ArchivedPhaseDir[] {
   requireProjectContext(ctx, 'getArchivedPhaseDirs');
   const cwd = ctx.projectRoot;
@@ -1292,10 +1294,12 @@ function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null): 
  * getArchivedPhaseDirs above is deliberately #2855-SCOPED (an ambient
  * workstream must not leak other trees' phases to findPhaseInternal), but
  * audit-uat's charter (#2766: outstanding items do not stop mattering) is
- * cross-workstream: enumerate the project root plus every workstream's own
+ * cross-workstream: enumerate the planning root plus every workstream's own
  * milestones tree, labeling workstream entries '<ws>/<version>' so
- * acknowledge-by-label stays unambiguous. Deduped by full path (the same
- * tree cannot be reached twice, but the guard keeps the invariant explicit).
+ * acknowledge-by-label stays unambiguous. The result does not depend on the
+ * active workstream (#7419): the root is `planningDir(ctx, null)`, which
+ * GSD_PROJECT still scopes. Deduped by full path (the same tree cannot be
+ * reached twice, but the guard keeps the invariant explicit).
  */
 function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
   requireProjectContext(ctx, 'getAllArchivedPhaseDirs');
@@ -1311,7 +1315,8 @@ function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
     }
   };
   collect('', null);
-  const workstreamsDir = path.join(planningRoot(ctx), 'workstreams');
+  // The folder the workstream archives below are read from (GSD_PROJECT aware).
+  const workstreamsDir = path.join(planningDir(ctx, null), 'workstreams');
   try {
     const wsEntries = fs.readdirSync(workstreamsDir, { withFileTypes: true })
       .filter((e) => e.isDirectory())

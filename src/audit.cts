@@ -993,6 +993,8 @@ interface AuditPhaseTarget {
   dir: string;
   fullPath: string;
   milestone?: string;
+  /** The folder this target's files must stay in (#7419). */
+  containedIn: string;
 }
 
 /**
@@ -1023,8 +1025,12 @@ interface AuditPhaseTarget {
  * `scan_error` sentinel they emitted pre-#3458 for this exact case (a real
  * I/O failure, not "verified clean") — see each scanner's own use of it.
  *
- * ARCHIVED dirs: sourced from `getArchivedPhaseDirs` (phase-locator.cjs), the
+ * ARCHIVED dirs: sourced from `getAllArchivedPhaseDirs` (phase-locator.cjs), the
  * canonical archive-enumeration seam `uat.cts`'s `cmdAuditUat` already uses.
+ * They are the same whichever workstream is active (#7419), so their files are
+ * contained in the planning root (`planningDir(ctx, null)`), while active ones
+ * are contained in the active scope's folder (`planDir`). `containedIn` carries
+ * that rule to every reader and writer of a target.
  * Archived dirs are deliberately NOT milestone-filtered either — see the
  * comment at src/uat.cts:107-111: listMilestonePhaseDirs derives the CURRENT
  * milestone's phase dirs (window + sentinel filtered) from ROADMAP.md, and
@@ -1059,7 +1065,7 @@ function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets:
         .map(e => e.name)
         .sort();
       for (const dir of dirs) {
-        targets.push({ dir, fullPath: path.join(phasesDir, dir) });
+        targets.push({ dir, fullPath: path.join(phasesDir, dir), containedIn: planDir });
       }
     } catch {
       // Unreadable active root: skip it, do not abort the archive walk, but
@@ -1072,8 +1078,9 @@ function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets:
   // getAllArchivedPhaseDirs helper (root + every workstream, distinct
   // '<ws>/<version>' labels) owns that walk.
   try {
+    const rootDir = planningDir(ctx, null);
     for (const archived of getAllArchivedPhaseDirs(ctx)) {
-      targets.push({ dir: archived.name, fullPath: archived.fullPath, milestone: archived.milestone });
+      targets.push({ dir: archived.name, fullPath: archived.fullPath, milestone: archived.milestone, containedIn: rootDir });
     }
   } catch {
     // Unreadable/unresolvable archive root: skip it, keep whatever active
@@ -1119,7 +1126,7 @@ function scanUatGaps(planDir: string, ctx: ProjectContext): ScanOutcome<UatGapIt
 
       let safeFilePath: string;
       try {
-        safeFilePath = requireSafePath(filePath, planDir, 'UAT file', PathAcceptance.AbsoluteInsideRoot);
+        safeFilePath = requireSafePath(filePath, target.containedIn, 'UAT file', PathAcceptance.AbsoluteInsideRoot);
       } catch {
         continue;
       }
@@ -1202,7 +1209,7 @@ function scanVerificationGaps(planDir: string, ctx: ProjectContext): ScanOutcome
 
       let safeFilePath: string;
       try {
-        safeFilePath = requireSafePath(filePath, planDir, 'VERIFICATION file', PathAcceptance.AbsoluteInsideRoot);
+        safeFilePath = requireSafePath(filePath, target.containedIn, 'VERIFICATION file', PathAcceptance.AbsoluteInsideRoot);
       } catch {
         continue;
       }
@@ -1273,7 +1280,7 @@ function scanContextQuestions(planDir: string, ctx: ProjectContext): ScanOutcome
 
       let safeFilePath: string;
       try {
-        safeFilePath = requireSafePath(filePath, planDir, 'CONTEXT file', PathAcceptance.AbsoluteInsideRoot);
+        safeFilePath = requireSafePath(filePath, target.containedIn, 'CONTEXT file', PathAcceptance.AbsoluteInsideRoot);
       } catch {
         continue;
       }
@@ -1369,7 +1376,7 @@ function scanDeferredItems(planDir: string, ctx: ProjectContext): ScanOutcome<De
 
     let safeFilePath: string;
     try {
-      safeFilePath = requireSafePath(filePath, planDir, 'deferred items file', PathAcceptance.AbsoluteInsideRoot);
+      safeFilePath = requireSafePath(filePath, target.containedIn, 'deferred items file', PathAcceptance.AbsoluteInsideRoot);
     } catch {
       continue;
     }
@@ -1678,7 +1685,7 @@ function formatAuditReport(auditResult: AuditResult): string {
 // ─── resolvePhaseTargetDir ─────────────────────────────────────────────────────
 
 /**
- * Resolve ONE phase directory (active or archived) by its phase token, for
+ * Resolve ONE phase target (active or archived) by its phase token, for
  * `cmdAuditAcknowledge`'s `--phase [--archived-milestone]` identification of
  * a uat_gaps/verification_gaps/context_questions/deferred_items item. Built
  * on `listAuditPhaseTargets` — the same enumeration the four phase-scoped
@@ -1690,9 +1697,9 @@ function formatAuditReport(auditResult: AuditResult): string {
  * whose `milestone` equals it exactly — the same disambiguator the audit
  * output's `archived_milestone` field carries.
  */
-function resolvePhaseTargetDir(planDir: string, ctx: ProjectContext, phase: string, archivedMilestone: string | null): string | null {
+function resolvePhaseTargetDir(planDir: string, ctx: ProjectContext, phase: string, archivedMilestone: string | null): AuditPhaseTarget | null {
   const { targets } = listAuditPhaseTargets(planDir, ctx);
-  return selectPhaseTarget(targets, phase, archivedMilestone)?.fullPath ?? null;
+  return selectPhaseTarget(targets, phase, archivedMilestone);
 }
 
 // ─── cmdAuditAcknowledge ────────────────────────────────────────────────────────
@@ -1718,8 +1725,9 @@ function resolvePhaseTargetDir(planDir: string, ctx: ProjectContext, phase: stri
  * deferred-items.md entry carries no OTHER meaning for that field.
  *
  * Every path this function writes is routed through `requireSafePath`, so an
- * artifact identifier that resolves outside the project is refused before
- * any read or write is attempted.
+ * artifact identifier that resolves outside its folder is refused before
+ * any read or write is attempted. For the phase-scoped categories that folder
+ * is the target's `containedIn`, and `--file` must be a bare file name.
  */
 /**
  * #4802: splice the acknowledgement marker, surfacing `spliceFrontmatter`'s
@@ -1784,12 +1792,18 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
   if (PHASE_SCOPED.has(category as string)) {
     if (!phase) ioError('--phase is required for this --category');
     if (!file) ioError('--file is required for this --category');
-    const targetDir = resolvePhaseTargetDir(planDir, ctx, phase as string, archivedMilestone as string | null);
-    if (!targetDir) {
-      ioError(`no phase directory found for phase "${phase as string}"${archivedMilestone ? ` (archived-milestone "${archivedMilestone}")` : ''}`);
+    // The audit prints bare file names; a path could leave the phase directory
+    // while staying inside the planning root (#7419).
+    if (/[/\\]/.test(file as string) || file === '.' || file === '..') {
+      ioError(`--file must be a bare file name as the audit prints it, not a path: "${file as string}"`);
     }
-    const filePath = path.join(targetDir as string, file as string);
-    const safeFilePath = requireSafePath(filePath, planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
+    const target = resolvePhaseTargetDir(planDir, ctx, phase as string, archivedMilestone as string | null);
+    if (!target) {
+      ioError(`no phase directory found for phase "${phase as string}"${archivedMilestone ? ` (archived-milestone "${archivedMilestone}")` : ''}`);
+      return; // unreachable — ioError throws — satisfies TS control-flow analysis
+    }
+    const filePath = path.join(target.fullPath, file as string);
+    const safeFilePath = requireSafePath(filePath, target.containedIn, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
     if (!fs.existsSync(safeFilePath)) ioError(`file not found: ${file as string}`);
 
     if (category === 'deferred_items') {
