@@ -357,6 +357,21 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     });
   }
 
+  test('#338 move: a shared guard with a very deeply nested field does not stop the install', (t) => {
+    const root = installedTree(t);
+    const guard = gsdCommand(root, 'gsd-write-guard.js');
+    fs.unlinkSync(localPath(root));
+    // Deeper than structuredClone can copy, shallower than JSON can read and write.
+    const depth = 4500;
+    const nested = `${'['.repeat(depth)}${']'.repeat(depth)}`;
+    const settings = JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Write', hooks: [{ ...command(guard), extra: 0 }] }] } });
+    fs.writeFileSync(sharedPath(root), settings.replace('"extra":0', `"extra":${nested}`));
+
+    reinstall(root);
+
+    assert.ok(allCommands(readJson(localPath(root))).includes(guard), 'the installed guard must be in settings.local.json');
+  });
+
   test('#338 move: a local event value that is not an array is replaced by the moved hooks', (t) => {
     const root = installedTree(t);
     const update = gsdCommand(root, 'gsd-check-update.js');
