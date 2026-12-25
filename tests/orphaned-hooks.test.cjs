@@ -15,6 +15,8 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { cleanup } = require('./helpers.cjs');
+const { copyRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
 
 const CHECK_UPDATE_PATH = path.join(__dirname, '..', 'hooks', 'gsd-check-update.js');
 const WORKER_PATH = path.join(__dirname, '..', 'hooks', 'gsd-check-update-worker.js');
@@ -154,5 +156,126 @@ describe('orphaned hooks stale detection (#1750)', () => {
         }
       }
     }
+  });
+});
+
+// A real local Claude install over a settings file in which one group holds both a GSD command and a user command.
+describe('a user hook that shares a group with a GSD hook survives an install (#7329)', () => {
+  const NOTIFY = 'bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-notify.sh';
+  const INTEL = 'node "$CLAUDE_PROJECT_DIR"/.claude/hooks/gsd-intel-index.js';
+  const USER = 'team-audit';
+  const USER_2 = 'team-lint';
+  const CLEANED = 'Removed orphaned hook registrations';
+  const command = (text) => ({ type: 'command', command: text });
+  /** A group carrying a field of the user's own, which also marks it in the installed file. */
+  const group = (...commands) => ({ matcher: 'Bash', note: 'team', hooks: commands.map(command) });
+
+  const localPath = (root) => path.join(root, '.claude', 'settings.local.json');
+  const sharedPath = (root) => path.join(root, '.claude', 'settings.json');
+  const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2));
+  const groupsOf = (settings, event) => (settings.hooks && settings.hooks[event]) || [];
+  const markedGroups = (settings, event) => groupsOf(settings, event).filter((g) => g.note === 'team');
+  const allCommands = (settings) => Object.values(settings.hooks || {})
+    .flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.command)));
+  const countOf = (settings, text) => allCommands(settings).filter((c) => c === text).length;
+
+  /** A private tree as a local install leaves it. */
+  function installedTree(t) {
+    const fixture = copyRuntimeFixture({ runtime: 'claude', scope: 'local' });
+    t.after(() => cleanup(fixture.root));
+    return fixture.root;
+  }
+
+  const reinstall = (root) => runMinimalInstall({ runtime: 'claude', scope: 'local', root, extraArgs: ['--no-sdk'] });
+
+  const CLEANUP_CASES = [
+    { name: 'orphan before the user command', event: 'PreToolUse', before: [NOTIFY, USER], after: [USER], cleaned: true },
+    { name: 'orphan after the user command', event: 'PreToolUse', before: [USER, NOTIFY], after: [USER], cleaned: true },
+    { name: 'one orphan between two user commands', event: 'PreToolUse', before: [USER, NOTIFY, USER_2], after: [USER, USER_2], cleaned: true },
+    { name: 'a group of one orphan goes', event: 'PreToolUse', before: [NOTIFY], after: null, cleaned: true },
+    { name: 'a group of two orphans goes', event: 'PreToolUse', before: [NOTIFY, INTEL], after: null, cleaned: true },
+    { name: 'a group without an orphan is unchanged', event: 'PreToolUse', before: [USER, USER_2], after: [USER, USER_2], cleaned: false },
+    { name: 'a user command under another event', event: 'UserPromptSubmit', before: [NOTIFY, USER], after: [USER], cleaned: true },
+  ];
+
+  for (const { name, event, before, after, cleaned } of CLEANUP_CASES) {
+    test(`orphan cleanup: ${name}`, (t) => {
+      const root = installedTree(t);
+      writeJson(localPath(root), { hooks: { [event]: [group(...before)] } });
+
+      const { stdout } = reinstall(root);
+
+      const settings = readJson(localPath(root));
+      assert.deepStrictEqual(markedGroups(settings, event), after === null ? [] : [group(...after)]);
+      assert.strictEqual(countOf(settings, NOTIFY) + countOf(settings, INTEL), 0, 'no orphaned command may remain');
+      assert.strictEqual(stdout.includes(CLEANED), cleaned, stdout);
+    });
+  }
+
+  /** The command the install registered for one GSD hook, in the form this install wrote it. */
+  function gsdCommand(root, hookFile) {
+    const found = allCommands(readJson(localPath(root))).find((c) => c.includes(hookFile));
+    assert.ok(found, `the install must register ${hookFile}`);
+    return found;
+  }
+
+  const sessionGroup = (...commands) => ({ ...group(...commands), matcher: 'startup' });
+
+  test('#338 move: the user command stays in settings.json and only the GSD command moves', (t) => {
+    const root = installedTree(t);
+    const update = gsdCommand(root, 'gsd-check-update.js');
+    fs.unlinkSync(localPath(root));
+    writeJson(sharedPath(root), { hooks: { SessionStart: [sessionGroup(update, USER)] } });
+
+    reinstall(root);
+
+    assert.deepStrictEqual(readJson(sharedPath(root)), { hooks: { SessionStart: [sessionGroup(USER)] } });
+    const local = readJson(localPath(root));
+    assert.deepStrictEqual(markedGroups(local, 'SessionStart'), [sessionGroup(update)]);
+    assert.strictEqual(countOf(local, update), 1);
+    assert.strictEqual(countOf(local, USER), 0);
+  });
+
+  test('#338 move: with the GSD command already local, the user command stays and nothing is added twice', (t) => {
+    const root = installedTree(t);
+    const update = gsdCommand(root, 'gsd-check-update.js');
+    writeJson(sharedPath(root), { hooks: { SessionStart: [sessionGroup(update, USER)] } });
+
+    reinstall(root);
+
+    assert.deepStrictEqual(readJson(sharedPath(root)), { hooks: { SessionStart: [sessionGroup(USER)] } });
+    const local = readJson(localPath(root));
+    assert.deepStrictEqual(markedGroups(local, 'SessionStart'), []);
+    assert.strictEqual(countOf(local, update), 1);
+    assert.strictEqual(countOf(local, USER), 0);
+  });
+
+  test('#338 move: of two GSD commands in a group, only the one the local file lacks is added', (t) => {
+    const root = installedTree(t);
+    const update = gsdCommand(root, 'gsd-check-update.js');
+    const pathExport = gsdCommand(root, 'gsd-path-export.js');
+    writeJson(localPath(root), { hooks: { SessionStart: [{ hooks: [command(update)] }] } });
+    writeJson(sharedPath(root), { hooks: { SessionStart: [sessionGroup(update, pathExport, USER)] } });
+
+    reinstall(root);
+
+    assert.deepStrictEqual(readJson(sharedPath(root)), { hooks: { SessionStart: [sessionGroup(USER)] } });
+    const local = readJson(localPath(root));
+    assert.deepStrictEqual(markedGroups(local, 'SessionStart'), [sessionGroup(pathExport)]);
+    assert.strictEqual(countOf(local, update), 1);
+    assert.strictEqual(countOf(local, pathExport), 1);
+  });
+
+  test('#338 move: a group of GSD commands only leaves settings.json', (t) => {
+    const root = installedTree(t);
+    const update = gsdCommand(root, 'gsd-check-update.js');
+    fs.unlinkSync(localPath(root));
+    writeJson(sharedPath(root), { myKey: true, hooks: { SessionStart: [sessionGroup(update)] } });
+
+    reinstall(root);
+
+    assert.deepStrictEqual(readJson(sharedPath(root)), { myKey: true });
+    assert.strictEqual(countOf(readJson(localPath(root)), update), 1);
   });
 });
