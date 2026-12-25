@@ -133,7 +133,8 @@ function refuse(problem) {
  */
 function withCleanEnvironment(fn) {
   const temp = ['TMPDIR', 'TEMP', 'TMP'];
-  const saved = Object.entries(process.env).filter(([key]) => key.startsWith('GSD_') || temp.includes(key));
+  // Windows ignores the case of a variable's name, so a `Temp` there is the TEMP set below.
+  const saved = Object.entries(process.env).filter(([key]) => key.startsWith('GSD_') || temp.includes(key.toUpperCase()));
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-manifest-scratch-'));
   try {
     for (const [key] of saved) delete process.env[key];
@@ -278,9 +279,10 @@ function planCells() {
           const { files, cleanupDirs } = createInstallPlan({ ...context, profile, resolvedProfile: profiles.get(profile) });
           try {
             for (const file of files) {
+              const dest = tokenPath(file.dest);
               // With TMPDIR under a tree the plan copies whole, the plan walks over its own staging.
-              if (file.dest.includes(path.basename(scratch))) continue;
-              const entry = { cell: `${runtime}/${scope}/${profile}`, dest: tokenPath(file.dest), mode: file.mode };
+              if (dest.includes(path.basename(scratch))) continue;
+              const entry = { cell: `${runtime}/${scope}/${profile}`, dest, mode: file.mode };
               if (file.condition !== undefined) entry.condition = file.condition;
               if (file.executable) entry.executable = true;
               if (file.source !== undefined) {
