@@ -139,10 +139,12 @@ export interface EvaluationScope {
 
 /**
  * The sentence a phase-scoped gate adds to a finding made without the phase's commits (#7317): its
- * verdict stands, but what only a commit could show was not seen.
+ * verdict stands, but what only a commit could show was not seen. "Could not be determined" covers
+ * both a failed git call and a phase whose history has no start point (`…:no-phase-start-anchor`),
+ * where git did answer.
  */
 export function unreadCommitsNote(reason: string): string {
-  return `The phase's commits could not be read (${reason}), so evidence in them was not seen.`;
+  return `The phase's commits could not be determined (${reason}), so evidence in them was not seen.`;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────

@@ -325,8 +325,8 @@ describe('tdd-review-checkpoint: a failed commit lookup is unreadable, never "no
   });
 });
 
-describe('decision-coverage-verify says when the phase\'s commits could not be read (#7317)', () => {
-  const NOTE = 'The phase\'s commits could not be read (git-timeout), so evidence in them was not seen.';
+describe('decision-coverage-verify says when the phase\'s commits could not be determined (#7317)', () => {
+  const NOTE = 'The phase\'s commits could not be determined (git-timeout), so evidence in them was not seen.';
 
   function verify(decision, fails) {
     const repo = makeRepo();
@@ -347,13 +347,13 @@ describe('decision-coverage-verify says when the phase\'s commits could not be r
   test('[control] a decision not found in a readable repository has no note', () => {
     const result = verify('Ship a walrus dashboard', () => false);
     assert.equal(result.payload.not_honored.length, 1);
-    assert.ok(!result.payload.message.includes('could not be read'), result.payload.message);
+    assert.ok(!result.payload.message.includes('could not be determined'), result.payload.message);
   });
 
   test('[control] decisions found elsewhere pass without a note while git times out', () => {
     const result = verify('Cache zebra rows in sqlite', everyCall);
     assert.equal(result.outcome, 'pass', JSON.stringify(result.payload));
-    assert.ok(!result.payload.message.includes('could not be read'), result.payload.message);
+    assert.ok(!result.payload.message.includes('could not be determined'), result.payload.message);
   });
 });
 
