@@ -64,7 +64,9 @@ function segments(text) {
       pending += `${raw.slice(0, -1)} `;
       return;
     }
-    const line = pending + raw;
+    // In a table row `\|` is how markdown writes a pipe that does not end the cell.
+    const joined = pending + raw;
+    const line = !fenced && /^\s*\|/.test(joined) ? joined.replace(/\\\|/g, '|') : joined;
     pending = '';
     const spans = line.split('`');
     if (fenced) spans.forEach((s) => out.push({ text: s, line: first }));

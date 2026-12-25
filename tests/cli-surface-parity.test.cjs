@@ -1053,6 +1053,18 @@ describe('#6088 the shipped-call scan', () => {
     }
   });
 
+  // A table cell writes a pipe as `\|`; it renders as `|`, so a usage form there is read as anywhere else.
+  test('a usage form in a table cell passes both flags of an escaped choice', () => {
+    const root = createTempProject();
+    try {
+      fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'docs', 'a.md'), '| x | `gsd-tools capability set <id> [--on\\|--off]` |\n');
+      assert.deepEqual(shippedVerbCalls(root).calls.map((c) => c.argv.join(' ')), ['capability set 3 --on --off']);
+    } finally {
+      cleanup(root);
+    }
+  });
+
   test('a family named without a verb, or with a placeholder for it, is not a call', () => {
     const lines = ['gsd-tools init', 'gsd-tools init <workflow> <phase>', 'gsd-tools state <update|patch>'];
     const root = createTempProject();
