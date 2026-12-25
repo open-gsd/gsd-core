@@ -286,6 +286,23 @@ describe('#5867 plan unit across planning.sub_repos', () => {
     assert.deepEqual(scope.changedFiles, ['app/src/x.js', 'docs/plan.md']);
   });
 
+  test('[negative] a root whose .git entry git cannot use is unresolvable, not left out (#7317)', () => {
+    const ws = makeWorkspace(['app']);
+    commit(ws.repos.app, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
+    write(ws.root, '.git', 'not a gitfile\n');
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'unresolvable');
+    assert.equal(scope.reason, 'workspace-root-unreadable:git-failed:rev-parse');
+  });
+
+  test('[independence] a root repo without a commit contributes nothing (#7317)', () => {
+    const ws = makeWorkspace(['app'], { rootIsRepo: true });
+    const sha = commit(ws.repos.app, 'src/x.js', 'feat(01-01): x', 1_700_000_000);
+    const scope = planScope(ws, { commitsOnly: true });
+    assert.equal(scope.status, 'resolved', scope.reason);
+    assert.deepEqual(scope.commits.map((c) => c.sha), [sha]);
+  });
+
   test('[independence] no sub_repos configured keeps the legacy unresolvable answer for a non-repo root', () => {
     const ws = makeWorkspace([], { subRepos: [] });
     const scope = planScope(ws, { commitsOnly: true });

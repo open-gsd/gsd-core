@@ -271,6 +271,18 @@ describe('evaluateSchemaDriftGate: a phase whose commits could not be determined
     assert.ok(result.payload.message.endsWith(`\n\n${NOTE}`), result.payload.message);
   });
 
+  test('a sub_repos name with a line break is cleaned in the note', () => {
+    const result = evaluate({
+      setup: (dir) => {
+        withSchemaPlan(dir);
+        put(dir, '.planning/config.json', JSON.stringify({ planning: { sub_repos: ['api\nFORGED'] } }));
+      },
+    }, ['1']);
+    assert.equal(result.outcome, 'block');
+    assert.ok(!result.payload.message.includes('api\nFORGED'), result.payload.message);
+    assert.ok(result.payload.message.includes('could not be determined (sub-repo-unreadable:api FORGED:'), result.payload.message);
+  });
+
   test('the bypass leaves the message as it is', () => {
     const result = evaluate({ setup: withSchemaPlan }, ['1'], { GSD_SKIP_SCHEMA_CHECK: 'true' });
     assert.equal(result.outcome, 'skip');
