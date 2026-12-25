@@ -156,7 +156,8 @@ const ROWS = [
   },
   {
     id: 'stale-tasks', files: workflow('health'), from: 'STALE_COUNT=$(', to: 'STALE_COUNT=$(',
-    post: 'echo $STALE_COUNT', old: 'echo $( (find "$TASKS_DIR" -maxdepth 1 -type d -mtime +1 2>/dev/null || true) | wc -l )',
+    // Not the old `-mtime +1`, which started at 48 hours: the step says 24, so the data here is `-mmin +1440`.
+    post: 'echo $STALE_COUNT', old: 'echo $( (find "$TASKS_DIR" -maxdepth 1 -type d -mmin +1440 2>/dev/null || true) | wc -l )',
   },
   {
     id: 'ingest-conventions', files: workflow('ingest-docs'), from: '# ADRs', fence: '# ADRs',
@@ -313,6 +314,22 @@ describe('#7473: shipped snippets list, without find, what their find call liste
   }
 
   for (const shell of SHELLS) {
+    test(`${shell}: a task directory counts as stale one minute over 24 hours and not one minute under`, (t) => {
+      const body = snippet('gsd-core/workflows/health.md', { from: 'STALE_COUNT=$(', to: 'STALE_COUNT=$(' });
+      const count = (minutes) => {
+        const dir = createTempDir('gsd-7473-stale-');
+        t.after(() => cleanup(dir));
+        const task = path.join(dir, 'tasks', 'one');
+        fs.mkdirSync(task, { recursive: true });
+        const when = new Date(Date.now() - minutes * 60 * 1000);
+        fs.utimesSync(task, when, when);
+        const { out } = runAll(shell, dir, [['count', `TASKS_DIR="$PWD/tasks"\n${body}\necho $STALE_COUNT`]], true);
+        return out.get('count');
+      };
+      assert.deepEqual(count(24 * 60 - 1), ['0']);
+      assert.deepEqual(count(24 * 60 + 1), ['1']);
+    });
+
     test(`${shell}: the phase archive moves the directories the old command moved, hidden ones too, and no file or link`, (t) => {
       const body = snippet('gsd-core/workflows/new-milestone/steps/reset-phase-safety.md', { from: 'mkdir -p "${phase_archive_path}"' });
       const old = 'mkdir -p "${phase_archive_path}"\nfind "${phases_dir}" -mindepth 1 -maxdepth 1 -type d -exec mv {} "${phase_archive_path}/" \\;';
