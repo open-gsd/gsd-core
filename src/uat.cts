@@ -35,7 +35,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE, scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { listMilestonePhaseDirs, getAllArchivedPhaseDirs, assertActiveScopeInside, warnLinkedOutside } = phaseLocator;
+const { listMilestonePhaseDirs, listMilestoneSymlinkedPhaseDirs, getAllArchivedPhaseDirs, assertActiveScopeInside, warnLinkedOutside, warnLinkedEntries } = phaseLocator;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import auditMod = require('./audit.cjs');
 const { isAuditItemAcknowledged, deriveUatGapSnapshotValue, deriveArtifactStatus } = auditMod;
@@ -168,9 +168,14 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
   // a project whose only phases live in workstream milestone trees is a
   // fully-populated audit, not a broken install.
   const archivedDirs = getAllArchivedPhaseDirs(ctx);
+  // The listing below leaves linked phase folders out; name the ones in this milestone (#7419).
+  const linkedPhases = new Set(listMilestoneSymlinkedPhaseDirs(phasesDir, { ctx }).value);
+  warnLinkedEntries(ctx, phasesDir, (name) => linkedPhases.has(name));
   if (!hasActivePhases && archivedDirs.length === 0) {
     error('No phases directory found in planning directory');
   }
+  // The listing below answers "none" for a folder it cannot read; that is an error here (#7419).
+  if (hasActivePhases) fs.accessSync(phasesDir, fs.constants.R_OK);
 
   const results: UatFileResult[] = [];
   let acknowledgedFiles = 0;
@@ -211,10 +216,6 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
     const phaseMatch = dir.match(new RegExp(`^(${PHASE_NUMBER_TOKEN_SOURCE})`, 'i'));
     const phaseNum = phaseMatch ? phaseMatch[1] : dir;
     const files = fs.readdirSync(phaseDir);
-    // An active report that exists and is not read is said on stderr (#7419); a missing one is not.
-    const sayLeftOut = (file: string): void => {
-      if (milestone === undefined && fs.existsSync(file)) warnLinkedOutside(ctx, file);
-    };
 
     // Process UAT files — scoped to THIS phase's own token (#3511) via
     // scopeToPhase, so a stray, cross-phase, or ad-hoc file cannot be reported
@@ -229,7 +230,7 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
       // `### N. <name>` and `expected:` text it points at never reaches the
       // audit output.
       if (!isReportContained(phaseDir, uatFilePath)) {
-        sayLeftOut(uatFilePath);
+        warnLinkedOutside(ctx, uatFilePath);
         continue;
       }
       filesScanned++;
@@ -306,7 +307,7 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
       // #5118 security review (S1): containment BEFORE the read — an escaping
       // report reads `missing` and never reaches `reportStatusOf`'s message.
       if (!isReportContained(phaseDir, verificationFilePath)) {
-        sayLeftOut(verificationFilePath);
+        warnLinkedOutside(ctx, verificationFilePath);
         continue;
       }
       filesScanned++;
@@ -354,7 +355,7 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
     const deferredInside = fs.existsSync(deferredPath) && (milestone !== undefined
       ? isReportContained(phaseDir, deferredPath)
       : tryWithinRoot(deferredPath, planningRoot(ctx), PathAcceptance.AbsoluteInsideRoot) !== null);
-    if (!deferredInside) sayLeftOut(deferredPath);
+    if (!deferredInside) warnLinkedOutside(ctx, deferredPath);
     if (deferredInside) {
       filesScanned++;
       const content = readNormalizedDocument(deferredPath);

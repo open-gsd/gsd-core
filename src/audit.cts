@@ -36,7 +36,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { assertActiveScopeInside, getAllArchivedPhaseDirs, labelPhaseTargets, selectPhaseTarget, warnLinkedOutside } = phaseLocator;
+const { assertActiveScopeInside, getAllArchivedPhaseDirs, labelPhaseTargets, selectPhaseTarget, warnLinkedOutside, warnLinkedEntries } = phaseLocator;
 import { requireSafePath, sanitizeForDisplay, sanitizeLabel, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -602,18 +602,23 @@ function resolveQuickTaskPlanFile(taskDir: string, dirName: string): string | nu
   return resolveQuickTaskArtifactFile(taskDir, dirName, 'PLAN.md');
 }
 
+/** A quick task's artifact name: `<artifact>` or `*-<artifact>`. */
+function isQuickTaskArtifactName(name: string, artifact: 'PLAN.md' | 'SUMMARY.md'): boolean {
+  return name === artifact || name.endsWith(`-${artifact}`);
+}
+
 /**
- * The one file rule behind both finders above: `<artifact>` or `*-<artifact>`
- * (regular files only), preferring `${dirName}-<artifact>`, then any
- * `*-<artifact>`, then the bare name. Null (never throws) on an unreadable
- * `taskDir` or when no such file exists.
+ * The one file rule behind both finders above: an artifact name (regular files
+ * only), preferring `${dirName}-<artifact>`, then any `*-<artifact>`, then the
+ * bare name. Null (never throws) on an unreadable `taskDir` or when no such
+ * file exists.
  */
 function resolveQuickTaskArtifactFile(taskDir: string, dirName: string, artifact: 'PLAN.md' | 'SUMMARY.md'): string | null {
   const suffix = `-${artifact}`;
   let files: fs.Dirent[];
   try {
     files = fs.readdirSync(taskDir, { withFileTypes: true })
-      .filter(e => e.isFile() && (e.name === artifact || e.name.endsWith(suffix)));
+      .filter(e => e.isFile() && isQuickTaskArtifactName(e.name, artifact));
   } catch {
     return null;
   }
@@ -1037,8 +1042,9 @@ const PHASE_ARTIFACT_NAMES: Record<PhaseCategory, (names: string[], target: Audi
   verification_gaps: (names, { dir }) => scopeToPhase(names.filter(f => f.includes('-VERIFICATION') && f.endsWith('.md')), dir),
   context_questions: (names) => names.filter(f => f.includes('-CONTEXT') && f.endsWith('.md')),
   // Asked of the disk, not of the listing: one that ignores case answers for `DEFERRED-ITEMS.md`.
+  // A dangling link counts as an entry, so that a scanner names it.
   deferred_items: (_names, { fullPath }) =>
-    fs.existsSync(path.join(fullPath, DEFERRED_ITEMS_FILENAME)) ? [DEFERRED_ITEMS_FILENAME] : [],
+    fs.lstatSync(path.join(fullPath, DEFERRED_ITEMS_FILENAME), { throwIfNoEntry: false }) ? [DEFERRED_ITEMS_FILENAME] : [],
 };
 
 /**
@@ -1046,7 +1052,7 @@ const PHASE_ARTIFACT_NAMES: Record<PhaseCategory, (names: string[], target: Audi
  * `audit-open acknowledge`, so the writer takes no file the audit does not list
  * (#7419). A file must resolve inside `containedIn`; an archived one also inside
  * its own phase folder. The others are named in `linkedOutside`; a scanner
- * passes `ctx` so that the active ones are also said on stderr.
+ * passes `ctx` so that what a link leaves out is also said on stderr.
  */
 function listPhaseArtifacts(
   category: PhaseCategory,
@@ -1063,13 +1069,17 @@ function listPhaseArtifacts(
   }
   for (const name of PHASE_ARTIFACT_NAMES[category](names, target)) {
     const filePath = path.join(target.fullPath, name);
-    if (!fs.existsSync(filePath)) continue; // a dangling link holds nothing
+    if (!fs.existsSync(filePath)) {
+      // A dangling link holds nothing to read.
+      if (ctx !== undefined) warnLinkedOutside(ctx, filePath);
+      continue;
+    }
     const safePath = tryWithinRoot(filePath, target.containedIn, PathAcceptance.AbsoluteInsideRoot);
     const leavesPhase = target.milestone !== undefined
       && tryWithinRoot(filePath, target.fullPath, PathAcceptance.AbsoluteInsideRoot) === null;
     if (safePath === null || leavesPhase) {
       linkedOutside.push(name);
-      if (ctx !== undefined && target.milestone === undefined) warnLinkedOutside(ctx, filePath);
+      if (ctx !== undefined) warnLinkedOutside(ctx, filePath);
     } else {
       files.push({ name, safePath });
     }
@@ -1138,6 +1148,8 @@ function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets:
 
   const root = planningRoot(ctx);
   const phasesDir = path.join(planDir, 'phases');
+  // The listing below leaves linked phase folders out; this names them (#7419).
+  warnLinkedEntries(ctx, phasesDir, () => true);
   if (fs.existsSync(phasesDir)) {
     try {
       const dirs = fs.readdirSync(phasesDir, { withFileTypes: true })
@@ -1413,6 +1425,39 @@ function scanDeferredItems(planDir: string, ctx: ProjectContext): ScanOutcome<De
   return { items: results, acknowledged };
 }
 
+// ─── warnLinkedFlatArtifacts ──────────────────────────────────────────────────
+
+/**
+ * The flat scanners take regular files and folders that resolve inside their
+ * root. This names what a link keeps from them (#7419): a folder that links
+ * outside that root, or a linked entry of a folder that does not.
+ */
+function warnLinkedFlatArtifacts(ctx: ProjectContext, planDir: string): void {
+  const debugPath = debugDir(ctx);
+  const todosBase = todosDir(ctx);
+  const quickDir = quickDirFrom(planDir);
+  const markdown = (name: string): boolean => name.endsWith('.md');
+  const flat: Array<[string, string, (name: string) => boolean]> = [
+    [debugPath, path.dirname(debugPath), (name) => markdown(name) && name !== DEBUG_KNOWLEDGE_BASE_FILENAME],
+    [quickDir, planDir, () => true],
+    [path.join(planDir, 'threads'), planDir, markdown],
+    [path.join(todosBase, 'pending'), todosBase, markdown],
+    [path.join(planDir, 'seeds'), planDir, (name) => name.startsWith('SEED-') && markdown(name)],
+  ];
+  for (const [dir, root, include] of flat) {
+    if (fs.existsSync(dir) && tryWithinRoot(dir, root, PathAcceptance.AbsoluteInsideRoot) === null) warnLinkedOutside(ctx, dir);
+    else warnLinkedEntries(ctx, dir, include);
+  }
+  // A quick task's status is read from its summary, which may itself be a link.
+  try {
+    for (const entry of fs.readdirSync(quickDir, { withFileTypes: true })) {
+      if (entry.isDirectory()) warnLinkedEntries(ctx, path.join(quickDir, entry.name), (name) => isQuickTaskArtifactName(name, 'SUMMARY.md'));
+    }
+  } catch {
+    // Missing or unreadable: the scanner reports that.
+  }
+}
+
 // ─── auditOpenArtifacts ───────────────────────────────────────────────────────
 
 /**
@@ -1425,6 +1470,7 @@ function auditOpenArtifacts(ctx: ProjectContext): AuditResult {
   requireProjectContext(ctx, 'auditOpenArtifacts');
   assertActiveScopeInside(ctx);
   const planDir = planningDir(ctx);
+  warnLinkedFlatArtifacts(ctx, planDir);
 
   const debugSessions = (() => {
     // #5042: debug sessions are shared project state; workflow writers use

@@ -281,7 +281,18 @@ Track:
 Scan ALL phases for outstanding verification debt using the CLI. Milestone scoping note (#3782): the audit milestone-filters the ACTIVE phase tree (`getMilestonePhaseFilter`), and deliberately adds ARCHIVED milestone trees unfiltered — each archived result carries an `archived_milestone` stamp. `summary.total_items` spans BOTH populations, so never read it as current-milestone debt.
 
 ```bash
-DEBT=$(gsd_run query audit-uat --raw) || { DEBT="" DEBT_FAILED=1; echo "Verification debt: not checked (audit-uat failed — see the error above)" >&2; }
+DEBT_ERR=$(mktemp "${TMPDIR:-/tmp}/gsd-debt-err-XXXXXX")
+DEBT_RC=0
+DEBT=$(gsd_run query audit-uat --raw 2>"$DEBT_ERR") || DEBT_RC=$?
+if [ "$DEBT_RC" -ne 0 ] && grep -q 'No phases directory found' "$DEBT_ERR"; then
+  # No phase exists yet, so there is no debt to check.
+  DEBT=""
+  grep -v 'No phases directory found' "$DEBT_ERR" >&2 || true
+else
+  cat "$DEBT_ERR" >&2
+  [ "$DEBT_RC" -eq 0 ] || { DEBT=""; echo "Verification debt: not checked (audit-uat failed — see the error above)" >&2; }
+fi
+rm -f "$DEBT_ERR"
 # A cross-population audit is exactly the payload that can exceed the CLI's
 # ~50KB stdout budget (io.cjs swaps in an `@file:<tmp>` pointer) — unwrap it
 # before jq, the same pattern Step 1's INIT fetch uses, or every counter

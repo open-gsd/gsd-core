@@ -1313,8 +1313,8 @@ function getArchivedPhaseDirs(ctx: ProjectContext, wsOverride?: string | null): 
  * acknowledge-by-label stays unambiguous. The result does not depend on the
  * active workstream (#7419): the root is `planningDir(ctx, null)`, which
  * GSD_PROJECT still scopes. No link below that root is followed, wherever it
- * points: each is skipped and named on stderr. `.planning` itself may be a link
- * (ADR-4908).
+ * points: each is skipped and named on stderr. `.planning` itself may be a link,
+ * as ADR-4908 does for the git-boundary walk, where only that link is a hop.
  */
 function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
   requireProjectContext(ctx, 'getAllArchivedPhaseDirs');
@@ -1357,18 +1357,41 @@ function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
 // One command shares one context, so each path is named once per command.
 const reportedPaths = new WeakMap<ProjectContext, Set<string>>();
 
-/** Names on stderr, once per command, a path the audit leaves out (#7419). */
-function warnNotRead(ctx: ProjectContext, target: string, why: string): void {
+/**
+ * Names on stderr, once per command, a path the audit leaves out because of a
+ * link (#7419). A path with nothing there is silent; a dangling link is named.
+ */
+function warnLeftOut(ctx: ProjectContext, target: string, why: string): void {
+  try {
+    fs.lstatSync(target);
+  } catch {
+    return;
+  }
   const reported = reportedPaths.get(ctx) ?? new Set<string>();
   reportedPaths.set(ctx, reported);
   if (reported.has(target)) return;
   reported.add(target);
-  process.stderr.write(`[gsd-tools] WARNING: not reading ${ioMod.formatDiagnosticToken(target)}: ${why}\n`);
+  const reason = fs.existsSync(target) ? why : 'it is a link';
+  process.stderr.write(`[gsd-tools] WARNING: not reading ${ioMod.formatDiagnosticToken(target)}: ${reason}\n`);
 }
 
-/** The warning for a report file that resolves outside the folder it must stay in. */
-function warnLinkedOutside(ctx: ProjectContext, file: string): void {
-  warnNotRead(ctx, file, 'it links outside the folder it must stay in');
+/** The warning for a path that resolves outside the folder it must stay in. */
+function warnLinkedOutside(ctx: ProjectContext, target: string): void {
+  warnLeftOut(ctx, target, 'it links outside the folder it must stay in');
+}
+
+/** Names the links among the entries of `dir` that `include` selects, or `dir` itself when it is a dangling link. */
+function warnLinkedEntries(ctx: ProjectContext, dir: string, include: (name: string) => boolean): void {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    if (!fs.existsSync(dir)) warnLeftOut(ctx, dir, 'it is a link');
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.isSymbolicLink() && include(entry.name)) warnLeftOut(ctx, path.join(dir, entry.name), 'it is a link');
+  }
 }
 
 /**
@@ -1387,7 +1410,7 @@ function isRealFolder(ctx: ProjectContext, folder: string): boolean {
   } catch {
     /* dangling: named below */
   }
-  warnNotRead(ctx, folder, 'it is a link');
+  warnLeftOut(ctx, folder, 'it is a link');
   return false;
 }
 
@@ -1407,8 +1430,8 @@ function reportLinks(ctx: ProjectContext, dir: string, include: (name: string) =
 /**
  * The audit commands' one entry check (#7419): the active planning scope, the
  * project folder above it and its `phases/`, where they exist, resolve inside
- * `.planning`, which may itself be a link (ADR-4908). Otherwise the command
- * ends here: nothing is read, listed or written.
+ * `.planning`, which may itself be a link. Otherwise the command ends here:
+ * nothing is read, listed or written.
  */
 function assertActiveScopeInside(ctx: ProjectContext): void {
   const scope = planningDir(ctx);
@@ -1433,6 +1456,7 @@ export = {
   selectPhaseTarget,
   assertActiveScopeInside,
   warnLinkedOutside,
+  warnLinkedEntries,
   resolvePhase,
   resolvePhaseDirectory,
   findPhaseInternal,
