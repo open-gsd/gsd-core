@@ -381,7 +381,7 @@ The maintainer ruled on #6111 (2026-11-14) that `gsd_write_state` and the roadma
 
 **How the list was derived (the census).** One full `npm test` run on 2026-11-22, on the head of the branch #6111 proposed, recorded in the guard's ledger the caller of each STATE.md write the guard observed. Its distinct callers of `platformWriteSync` and `platformRestoreFileSync` onto STATE.md were `readModifyWriteStateMd`, `writeStateMd`, `applyStateWriteIntent`, `writePlanningFileSet` (`cmdPhaseComplete`'s envelope), `cmdMilestoneComplete`, and the seven writes listed above.
 
-@@CENSUS@@
+**Checked again on 2026-12-24,** when the branch was ported to the current `next`: each caller named above still calls one of the two functions. That was read from the call graph; the ledger was not collected a second time.
 
 **What the census cannot see.** It sees only the writes a test makes. One class it does not list is a command whose destination the user names. When the user names STATE.md, these reach it without the STATE.md lock; #5120 does not change them, and none is a row here:
 
