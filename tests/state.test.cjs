@@ -25881,4 +25881,13 @@ describe('#7455 state-snapshot reads progress_percent from the Progress line', (
     const content = ['---', 'progress:', '  percent: 50', '---', '', doc('Progress: [####] 40%')].join('\n');
     assert.strictEqual(percentOfSnapshot(content), 40);
   });
+
+  test('state-snapshot and state json give one percent when the disk scan yields none', () => {
+    cleanup(path.join(tmpDir, '.planning', 'phases'));
+    const snapshotPercent = percentOfSnapshot(doc('Progress: 80.5%'));
+    const result = runGsdTools(['state', 'json'], tmpDir);
+    assert.ok(result.success, `state json failed: ${result.error}`);
+    assert.strictEqual(JSON.parse(result.output).progress.percent, 81);
+    assert.strictEqual(snapshotPercent, 81);
+  });
 });

@@ -1801,4 +1801,10 @@ describe('#7455 smart-entry reads progress from the Progress line', () => {
       assert.equal(progressOf(stateMd), progress);
     });
   }
+
+  test('the summary line shows the percent of a barred line without a frontmatter percent', () => {
+    const stateMd = doc('**Status:** executing', '**Total Phases:** 5', 'Phase: 2', 'Progress: [####] 40%');
+    const result = classifyProject(stubProjectContext(track(makeProject({ state: stateMd, roadmap: true }))));
+    assert.equal(result.summary, 'Phase 2 of 5 · 40% · executing');
+  });
 });
