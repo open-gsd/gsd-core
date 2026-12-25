@@ -23,6 +23,10 @@
  *   check still blocks, but the error note says so" — same dangling-symlink
  *   fault injection as the test above, opposite (blocked) branch
  *   (process-platform, win32-darwin-literal, symlink-keyword).
+ * - "phase remove: summary files stop the delete (#7521)": the line-break and
+ *   quote names are skip-gated on `process.platform === 'win32'`; the dead
+ *   `plans` link and the linked phase folders are junctions on Windows
+ *   (process-platform, win32-darwin-literal, symlink-keyword).
  */
 
 const { test, describe, beforeEach, afterEach } = require('node:test');
@@ -531,6 +535,123 @@ describe('phase remove renumbering a file whose destination is a dangling symlin
         const aside = path.join(moved, variant === 'free' ? `${to}.orphaned` : `${to}.orphaned.2`);
         assert.ok(fs.lstatSync(aside).isSymbolicLink(), 'the displaced dangling symlink is kept, not overwritten');
         if (variant === 'occupied') assert.ok(fs.lstatSync(path.join(moved, `${to}.orphaned`)).isSymbolicLink(), 'the symlink already at .orphaned is untouched');
+      });
+    }
+  }
+});
+
+describe('phase remove: summary files stop the delete (#7521)', () => {
+  let tmpDir;
+  let planning;
+  let phaseDir;
+
+  beforeEach(() => {
+    tmpDir = createTempProject();
+    planning = path.join(tmpDir, '.planning');
+    fs.writeFileSync(
+      path.join(planning, 'ROADMAP.md'),
+      '# Roadmap\n### Phase 1: Alpha\n**Goal:** a\n### Phase 2: Beta\n**Goal:** b\n'
+    );
+    fs.writeFileSync(path.join(planning, 'STATE.md'), '# State\n\nPhase: 1 of 2\n');
+    fs.mkdirSync(path.join(planning, 'phases', '01-alpha'), { recursive: true });
+    phaseDir = path.join(planning, 'phases', '02-beta');
+    fs.mkdirSync(path.join(phaseDir), { recursive: true });
+  });
+
+  afterEach(() => {
+    cleanup(tmpDir);
+  });
+
+  /** Every entry under `dir`, with the bytes of each file and the target of each link. */
+  function snapshot(dir = planning, prefix = '') {
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .flatMap((entry) => {
+        const full = path.join(dir, entry.name);
+        const name = `${prefix}${entry.name}`;
+        if (entry.isSymbolicLink()) return [[name, `link:${fs.readlinkSync(full)}`]];
+        if (entry.isDirectory()) return [[`${name}/`, ''], ...snapshot(full, `${name}/`)];
+        return [[name, fs.readFileSync(full, 'base64')]];
+      });
+  }
+
+  function assertRefused(args) {
+    const before = snapshot();
+    const result = runGsdTools(args, tmpDir);
+    assert.ok(!result.success, `should refuse, got: ${result.output}`);
+    assert.deepStrictEqual(snapshot(), before, 'a refusal must write nothing');
+    return result.error.trim();
+  }
+
+  function writePlansFile(name) {
+    fs.mkdirSync(path.join(phaseDir, 'plans'), { recursive: true });
+    fs.writeFileSync(path.join(phaseDir, 'plans', name), 'done\n');
+  }
+
+  test('a line break in a name does not hide the summary', {
+    skip: process.platform === 'win32' && 'Windows cannot create a file name with a line break',
+  }, () => {
+    writePlansFile('SUMMARY\nx.md');
+    const error = assertRefused('phase remove 2');
+    assert.ok(error.includes('Phase 2 has 1 executed plan(s).'), error);
+    assert.ok(error.includes('"plans/SUMMARY?x.md"'), error);
+  });
+
+  test('a quote in a name does not end the quotation', {
+    skip: process.platform === 'win32' && 'Windows cannot create a file name with a quote',
+  }, () => {
+    writePlansFile('SUMMARY".md');
+    const error = assertRefused('phase remove 2');
+    assert.ok(error.includes(JSON.stringify('plans/SUMMARY".md')), error);
+  });
+
+  test('refuses when plans is a link that leads nowhere, and --force removes only the link', () => {
+    const target = path.join(tmpDir, 'gone');
+    fs.symlinkSync(target, path.join(phaseDir, 'plans'), 'junction');
+    const error = assertRefused('phase remove 2');
+    assert.ok(error.includes('".planning/phases/02-beta/plans" is a link that leads nowhere'), error);
+    assert.ok(error.includes('use --force'), error);
+    const forced = runGsdTools('phase remove 2 --force', tmpDir);
+    assert.ok(forced.success, forced.error);
+    assert.ok(!fs.existsSync(phaseDir));
+    assert.ok(!fs.existsSync(target));
+  });
+
+  const bracketProject = () => {
+    fs.writeFileSync(path.join(planning, 'config.json'), JSON.stringify({ project_code: 'CK', phase_id_convention: 'bracket' }));
+    fs.writeFileSync(path.join(planning, 'STATE.md'), '---\nmilestone: v2.0\n---\n\n# State\n');
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'),
+      '# Roadmap\n\n## [CK.02] v2.0 — Current\n\n### [CK.02] 01: One\n**Goal:** a\n\n### [CK.02] 02: Two\n**Goal:** b\n');
+  };
+  const milestoneProject = () => {
+    fs.writeFileSync(path.join(planning, 'config.json'), JSON.stringify({ phase_id_convention: 'milestone-prefixed' }));
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'), '# Roadmap\n### Phase 1-02: Beta\n**Goal:** b\n');
+  };
+
+  for (const [label, dir, arg, setup] of [
+    ['legacy', '02-beta', '2', () => {}],
+    ['milestone-prefixed', '01-02-beta', '1-02', milestoneProject],
+    ['bracket', 'CK.02-02-two', '2', bracketProject],
+  ]) {
+    for (const [kind, exists] of [['a folder', true], ['nothing', false]]) {
+      test(`refuses with and without --force when the ${label} phase folder is a link to ${kind}`, () => {
+        setup();
+        cleanup(phaseDir);
+        const target = path.join(tmpDir, 'elsewhere');
+        if (exists) {
+          fs.mkdirSync(target);
+          fs.writeFileSync(path.join(target, '02-01-SUMMARY.md'), 'done\n');
+        }
+        const link = path.join(planning, 'phases', dir);
+        fs.symlinkSync(target, link, 'junction');
+        const error = assertRefused(`phase remove ${arg}`);
+        assert.strictEqual(assertRefused(`phase remove ${arg} --force`), error);
+        assert.ok(error.includes(`".planning/phases/${dir}" is a link`), error);
+        assert.ok(error.includes('Remove the link by hand, then retry.'), error);
+        assert.ok(!error.includes('--force'), error);
+        assert.ok(fs.lstatSync(link).isSymbolicLink());
+        if (exists) assert.deepStrictEqual(snapshot(target), [['02-01-SUMMARY.md', Buffer.from('done\n').toString('base64')]]);
+        else assert.ok(!fs.existsSync(target));
       });
     }
   }
