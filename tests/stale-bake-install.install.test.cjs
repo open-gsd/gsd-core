@@ -43,8 +43,8 @@ const SEEDED_AT_MS = Date.parse('2026-01-01T00:00:00Z');
  * take-back, as a failing install did not reach the write: the failed first
  * install, next to an earlier one, the re-install, before the first finalize,
  * the exit after `failures`, the later --codex. So do the Kilo finalize (only
- * OpenCode reached the write) and the stored runtime that stays. So do the
- * failed installs over an unusable defaults.json, and the blank one.
+ * OpenCode reached the write) and the stored runtime that stays, and the blank
+ * defaults.json.
  */
 
 const setMtime = (file, ms) => fs.utimesSync(file, new Date(ms), new Date(ms));
@@ -360,6 +360,18 @@ describe('a defaults.json that is not a JSON object is left alone (#7312)', () =
     assert.equal(result.exitCode, 0, result.stderr);
     assert.ok(result.stdout.includes(`${defaultsFile(home)} could not be read (EISDIR)`), result.stdout);
     assert.equal(fs.existsSync(provenanceFile(home)), false);
+  });
+
+  test('a Codex install over a trailing comma prints each warning of the config readers once', (t) => {
+    const home = tmpHome(t);
+    fs.mkdirSync(path.join(home, '.gsd'), { recursive: true });
+    fs.writeFileSync(defaultsFile(home), TRAILING_COMMA);
+    const result = runInstaller(home, ['--opencode', '--kilo', '--codex', '--global']);
+    assert.equal(result.exitCode, 0, result.stderr);
+    const count = (text, part) => text.split(part).length - 1;
+    assert.equal(count(result.stderr, 'invalid JSON in global defaults'), 1, result.stderr);
+    assert.equal(count(result.stderr, 'invalid JSON in ~/.gsd/defaults.json'), 1, result.stderr);
+    assert.equal(count(result.stdout, 'is not a valid JSON object'), 1, result.stdout);
   });
 
   test('a blank defaults.json is written like a missing one', (t) => {
