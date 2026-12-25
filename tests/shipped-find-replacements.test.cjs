@@ -350,9 +350,9 @@ describe('#7473: shipped snippets list, without find, what their find call liste
           const { out } = runAll(shell, dir, [['route', `api_route='${route}'\n${body}\necho "$route_file"`]], true);
           assert.deepEqual(out.get('route'), [file]);
         }
-        const other = repoTree(t, ['src-old/api/users.ts']);
+        const other = repoTree(t, ['src-old/api/users.ts', 'src/myapi/users.ts', 'src/app/myapi/users.ts']);
         const { out } = runAll(shell, other, [['route', `api_route='${route}'\n${body}\necho "$route_file"`]], true);
-        assert.deepEqual(out.get('route'), [], 'a sibling of src/ is not searched');
+        assert.deepEqual(out.get('route'), [], 'no sibling of src/ and no name that only ends like the route');
       });
     }
 
@@ -383,7 +383,8 @@ describe('#7473: shipped snippets list, without find, what their find call liste
 
     // Windows has no file name with a double quote in it.
     test(`${shell}: a Python file git quotes in its output is compiled by its own name`, { skip: process.platform === 'win32' }, (t) => {
-      const dir = repoTree(t, ['a.py', 'q"x.py']);
+      // A name with a newline reads as two paths that do not exist: the gate drops both.
+      const dir = repoTree(t, ['a.py', 'q"x.py', 'new\nline.py']);
       const gate = snippet('gsd-core/workflows/execute-phase/steps/post-merge-gate.md', { from: 'python -m py_compile', to: 'python -m py_compile' });
       const { out, stderr } = runAll(shell, dir, [['gate', `${gate}\neval "printf '%s\\n' \${BUILD_CMD#python -m py_compile }"`]], true);
       assert.deepEqual(out.get('gate'), ['a.py', 'q"x.py'], stderr);

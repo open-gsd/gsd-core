@@ -197,6 +197,7 @@ describe('#7473 what is not shell or not scanned (rows 13-15, 23)', () => {
     ['time with an option', fenced('time -p find .'), 2],
     ['time with an assignment', fenced('time A=1 find .'), 2],
     ['time with an option and an assignment', fenced('time -p A=1 find .'), 2],
+    ['a fence with no language beside pseudo code', fenced('Agent(x)\nfind src -name x', ''), 3],
   ];
   for (const [label, text, line] of refused) {
     test(`a refused command is found once in ${label}`, () => {
@@ -212,6 +213,7 @@ describe('#7473 what is not shell or not scanned (rows 13-15, 23)', () => {
       fenced("bash x.sh <<'EOT'\nfind .\nEOT"),
       fenced('src/\n  find.ts\nAgent(x)', ''),
       fenced("don't find (this)", ''),
+      fenced("don't\nfind the file\nAgent(x)", ''),
     ]) {
       assert.deepEqual(brief(text), [], text);
     }

@@ -54,12 +54,16 @@ function untrackedDeclarations(text) {
     (isUntrackedDeclaration(source) ? [{ reason: 'untracked_ignore', line: index + 1, detail: source.trim() }] : []));
 }
 
-// A fence with no language is checked for refused commands only.
+// A fence with no language is checked for refused commands and flags, not for
+// commands the table has no row for.
 function judgeUntagged(text) {
   return fencedBlocks(text)
     .filter((block) => block.language === '')
     .flatMap(refusedCallsOfUntagged)
-    .map((call) => ({ ...judgeCall(call, new Set()), line: call.line }));
+    .flatMap((call) => {
+      const verdict = judgeCall(call, new Set());
+      return verdict ? [{ ...verdict, line: call.line }] : [];
+    });
 }
 
 // Findings of one file's shell fences.

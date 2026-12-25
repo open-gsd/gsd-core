@@ -100,7 +100,7 @@ if [ -z "$BUILD_CMD" ]; then
   elif [ -f "go.mod" ]; then
     BUILD_CMD="go build ./..."
   elif [ -f "pyproject.toml" ] || [ -f "requirements.txt" ]; then
-    BUILD_CMD="python -m py_compile $(git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -z -e '' -- ':(glob)**/*.py' ':(exclude,glob).planning/**' ':(exclude,glob)node_modules/**' 2>/dev/null | tr '\0' '\n' | sed 's|^|./|' | head -20 | sed "s/'/'\\\\''/g; s/.*/'&'/" | tr '\n' ' ')"
+    BUILD_CMD="python -m py_compile $(git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -z -e '' -- ':(glob)**/*.py' ':(exclude,glob).planning/**' ':(exclude,glob)node_modules/**' 2>/dev/null | tr '\0' '\n' | while IFS= read -r f; do if [ -f "$f" ]; then printf '%s\n' "$f"; fi; done | sed 's|^|./|' | head -20 | sed "s/'/'\\\\''/g; s/.*/'&'/" | tr '\n' ' ')"
   elif [ -f "package.json" ] && grep -q '"build"' package.json; then
     # #5346: the project's own package manager (packageManager field, then lockfile), npm if unresolved.
     BUILD_CMD=$(gsd_run query resolve-package-manager build --cwd . 2>/dev/null || echo "npm run build")

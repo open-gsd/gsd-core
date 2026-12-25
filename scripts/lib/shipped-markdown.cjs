@@ -200,7 +200,7 @@ function readsStdin(args) {
   for (let i = 0; i < args.length; i += 1) {
     const { value } = args[i];
     if (/^-[a-zA-Z]*s[a-zA-Z]*$/.test(value)) return true;
-    if (/^[-+][a-zA-Z]*[oO]$/.test(value)) i += 1;
+    if (/^[-+][a-zA-Z]*[oO]$/.test(value) || value === '--rcfile' || value === '--init-file') i += 1;
     else if (!/^[-+]/.test(value)) return false;
   }
   return true;
@@ -368,16 +368,29 @@ function refusedCallsOfUntagged(fence) {
   const reading = { calls: [] };
   const lineAt = lineMap(fence);
   const problems = readJudged(reading, fence.body, lineAt, { strict: true });
-  // One unbalanced quote (`echo don't`) hides every line: read them one by one.
-  if (problems.some((problem) => problem.reason === 'unparsed_shell')) {
+  // One unbalanced quote (`echo don't`) or pseudo code (`Agent(y)`) hides every
+  // line: read them one by one. Such a fence may hold prose, so a refused
+  // command counts only with arguments that fit it.
+  if (problems.length) {
     let start = 0;
     for (const line of fence.body.split('\n')) {
       const at = start;
-      readJudged(reading, line, () => lineAt(at), { strict: true });
+      const read = { calls: [] };
+      readJudged(read, line, () => lineAt(at), { strict: true });
+      reading.calls.push(...read.calls.filter(argumentsFit));
       start += line.length + 1;
     }
   }
   return reading.calls;
+}
+
+// Whether `args` are what the refused command takes: for find a path or an
+// option, for timeout a duration (or a variable holding one) or an option
+// first. A call of any other command fits.
+function argumentsFit({ name, args }) {
+  if (name === 'find') return args.some((arg) => /^[-./~$]/.test(arg));
+  if (name === 'timeout' || name === 'gtimeout') return /^(-|\$|\d+(\.\d+)?[smhd]?$)/.test(args[0] ?? '');
+  return true;
 }
 
 module.exports = {

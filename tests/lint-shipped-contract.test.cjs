@@ -261,15 +261,15 @@ describe('#7473 wiring (row 12)', () => {
 });
 
 describe('#7473 parity with the older lints (row 13)', () => {
-  const rows = (text, language = 'bash') => {
+  const findings = (text, language = 'bash') => {
     const rule = lint().RULES.find((r) => r.id === 'R7');
     const file = { file: 'agents/a.md', text: `\`\`\`${language}\n${text}\n\`\`\`\n` };
-    // The specimens quote commands this table has no row for; parity is about
-    // the two things the older lints refuse.
-    return rule
-      .check({ files: [file], gsdFiles: new Map() })
-      .filter((f) => f.reason === 'disallowed_flag' || /^g?timeout\b/.test(f.detail));
+    return rule.check({ files: [file], gsdFiles: new Map() });
   };
+  // The bad specimens quote commands this table has no row for; parity is about
+  // the two things the older lints refuse. A good specimen has no finding at all.
+  const rows = (text, language) => findings(text, language)
+    .filter((f) => f.reason === 'disallowed_flag' || /^g?timeout\b/.test(f.detail));
 
   const BAD = [
     'timeout 300 bash -c "$BUILD_CMD" 2>&1',
@@ -299,17 +299,23 @@ describe('#7473 parity with the older lints (row 13)', () => {
     "bash -s -- a <<'E'\ntimeout 5 x\nE",
     '/usr/bin/env timeout 5 x',
     '/usr/bin/grep -P x',
+    "bash --rcfile f <<'E'\ntimeout 5 x\nE",
+    "bash --init-file f <<'E'\ntimeout 5 x\nE",
   ];
   // The same things in a fence with no language.
   const BAD_UNTAGGED = [
     "grep -oP 'x'",
     "echo don't\ntimeout 30 bash x",
     "echo don't\ngrep -oP 'x'",
+    'timeout 5 x\nAgent(y)',
+    'Agent(y)\ntimeout "$T" x',
   ];
   const GOOD_UNTAGGED = [
     "grep -o 'x'",
     "echo don't\ngrep -o 'x'",
     "echo don't\necho 'timeout 5'",
+    "echo don't\ntimeout is 5 minutes",
+    'Agent(y)\ntimeout is 5 minutes',
   ];
   const GOOD = [
     'gsd_run run-with-timeout 300 -- bash -c "$BUILD_CMD"',
@@ -320,11 +326,11 @@ describe('#7473 parity with the older lints (row 13)', () => {
     'echo "test gate timed out after ${TEST_GATE_TIMEOUT}s"',
     '# bound the build with a 5-minute timeout',
     '# we replaced timeout 300 with the run-with-timeout verb',
-    'sometimeout 30',
+    'sometimeout() { :; }\nsometimeout 30',
     "grep -o 'x'",
     "grep -E 'x'",
-    "some-cmd --path /foo | grep -o 'x'",
-    "foo -P | grep -o 'x'",
+    "some-cmd() { :; }\nsome-cmd --path /foo | grep -o 'x'",
+    "foo() { :; }\nfoo -P | grep -o 'x'",
     "bash script.sh <<'E'\ntimeout 5 x\nE",
     "bash -c 'echo ok' <<'E'\ntimeout 5 x\nE",
   ];
@@ -333,12 +339,12 @@ describe('#7473 parity with the older lints (row 13)', () => {
     test(`bad there, bad here: ${specimen}`, () => assert.equal(rows(specimen).length, 1));
   }
   for (const specimen of GOOD) {
-    test(`good there, good here: ${specimen}`, () => assert.deepEqual(rows(specimen), []));
+    test(`good there, good here: ${specimen}`, () => assert.deepEqual(findings(specimen), []));
   }
   for (const specimen of BAD_UNTAGGED) {
     test(`bad there, bad in an untagged fence: ${specimen}`, () => assert.equal(rows(specimen, '').length, 1));
   }
   for (const specimen of GOOD_UNTAGGED) {
-    test(`good there, good in an untagged fence: ${specimen}`, () => assert.deepEqual(rows(specimen, ''), []));
+    test(`good there, good in an untagged fence: ${specimen}`, () => assert.deepEqual(findings(specimen, ''), []));
   }
 });

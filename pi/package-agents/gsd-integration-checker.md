@@ -304,7 +304,7 @@ verify_data_flow() {
   fi
 
   # Step 5: API route exists and returns data
-  local route_file=$(git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- "src/*${api_route#/}*.ts" 2>/dev/null | head -1)
+  local route_file=$(git -c core.quotePath=false grep --no-color --no-index --exclude-standard -l -e '' -- "src/${api_route#/}*.ts" "src/*/${api_route#/}*.ts" 2>/dev/null | head -1)
   [ -n "$route_file" ] && echo "✓ API route: $route_file" || echo "✗ API route: MISSING"
 
   if [ -n "$route_file" ]; then
