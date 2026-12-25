@@ -2602,7 +2602,12 @@ function cmdStateRecordSession(ctx: ProjectContext, options: StateRecordSessionO
   // preservation restored that this transform never touched (#3345's
   // direction).
   // #4998 review: read back where the fields were written — the session section.
-  const reconciledUpdated = reconcileReportedFields(statePath, preWriteState, updated, divergedFields, NO_SECTION_TARGETS, true);
+  const ownUpdated = reconcileReportedFields(statePath, preWriteState, updated, divergedFields, NO_SECTION_TARGETS, true);
+  // Where the call recorded something, `updated` also lists what the sync alone changed.
+  const reconciledUpdated = ownUpdated.length === 0 || preWriteState.fm === undefined ? ownUpdated : [...new Set([
+    ...ownUpdated,
+    ...stateFrontmatterDifference(preWriteState.fm, extractFrontmatter(platformReadSync(statePath) || '', statePath)),
+  ])];
 
   // #6796: an explicit --session also writes the per-session record, after the STATE.md
   // transaction so a failed STATE write never leaves a record claiming a stop STATE.md
@@ -3537,8 +3542,8 @@ function bodyPhaseLine(body: string): string | null {
 
 /**
  * Every body line the frontmatter regeneration reads a key from, as it reads it.
- * The write check asks here too: a key the sync takes from a line that is not
- * listed would go unjudged.
+ * The write check judges these labels from its own list, `STATE_BODY_LABELS`: a
+ * label read here is listed there with its keys, or a key would go unjudged.
  */
 function readSyncBodyFields(body: string) {
   // #2444 / #2567: the session fields are read from the ## Session section (#1101:
@@ -5772,6 +5777,26 @@ function computeChangedFrontmatterFields(
 }
 
 /**
+ * Every value the file's frontmatter held that now differs or is gone, a declared
+ * parent by its leaves, as `updated` names them; `last_updated` does not count.
+ * A key the file only gains is the sync catching it up, not this write's change.
+ */
+function stateFrontmatterDifference(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): string[] {
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter((key) => !STATE_UPDATED_PROVENANCE_EXCLUSION.includes(key));
+  return keys.flatMap((key) => {
+    const leaves = declaredLeavesOf(key);
+    return (leaves.length > 0 ? leaves : [key])
+      .filter((name) => resolveFrontmatterPath(before, name) !== STATE_FIELD_ABSENT
+        && stateFieldValuesDiffer(resolveFrontmatterPath(before, name), resolveFrontmatterPath(after, name)))
+      .map((name) => bodyLabelFor(name));
+  });
+}
+
+/**
  * ADR-3473 §8.7 (issue #3872): the transaction diff. `updated` is derived
  * by comparing PERSISTED frontmatter against the transaction's pre-write
  * SNAPSHOT — replacing the prior comparison of the transform's own OUTPUT
@@ -6394,14 +6419,15 @@ const STATE_ANY_PHASE_LABEL_RE = /(?<![A-Za-z0-9])Phase [A-Za-z0-9_-]*\d/;
 
 /**
  * What makes two lines the same line across a write: it drops blanks at a line
- * end, and the sync draws the bar and percent of a `Progress` line.
+ * end, and the sync draws the bar and percent of a `Progress` line, an empty one
+ * included.
  */
 function stateLineIdentity(line: string): string {
   // The span the sync's redraw replaces (`stateReplaceProgressPercent`).
   const found = /^[ \t]*(\*\*Progress:\*\*|Progress:)/i.test(line) ? findProgressPercent(line) : null;
   const drawn = found === null
     ? line.replace(/\[[█░]+\] /, '')
-    : `${line.slice(0, found.start)}%${line.slice(found.end)}`;
+    : `${line.slice(0, found.start)}${line.slice(found.end)}`;
   return drawn.trimEnd();
 }
 
@@ -6783,20 +6809,40 @@ function stateFieldLine(text: string, field: string): string | null {
   return at < 0 ? null : text.split('\n')[text.slice(0, at).split('\n').length - 1];
 }
 
-/** Each label `readSyncBodyFields` reads, with the frontmatter keys read from it. */
-const STATE_SYNC_LABELS: ReadonlyArray<readonly [label: string, ...keys: string[]]> = [
-  ['Current Phase', 'current_phase'],
-  ['Current Phase Name', 'current_phase_name'],
-  ['Phase', 'current_phase', 'current_phase_name'],
-  ['Current Plan', 'current_plan'],
-  ['Total Phases', 'progress.total_phases'],
-  ['Total Plans in Phase', 'progress.total_plans'],
-  ['Status', 'status'],
-  ['Progress', 'progress.percent'],
-  ['Last Activity', 'last_activity', 'last_activity_desc'],
-  ['Last Activity Description', 'last_activity_desc'],
-  ['Stopped At', 'stopped_at'],
-  ['Paused At', 'paused_at', 'status'],
+type StateBodyLabel = {
+  readonly label: string;
+  /** The frontmatter keys `readSyncBodyFields` reads from the label; none for any other label. */
+  readonly keys: readonly string[];
+  /** A reader takes the label from the whole body, beside the section the sync reads it in. */
+  readonly readBodyWide?: true;
+  /** A command writes the label without masking fences and without first reading a value. */
+  readonly unmaskedWriter?: true;
+  /** The line a command takes, where its pattern is its own and not the field reader's and writer's. */
+  readonly lineAt?: (body: string) => number | null;
+};
+
+/** Every label a command or reader takes from the whole body of STATE.md. */
+const STATE_BODY_LABELS: ReadonlyArray<StateBodyLabel> = [
+  { label: 'Current Phase', keys: ['current_phase'], unmaskedWriter: true },
+  { label: 'Current Phase Name', keys: ['current_phase_name'], unmaskedWriter: true },
+  { label: 'Phase', keys: ['current_phase', 'current_phase_name'], readBodyWide: true, unmaskedWriter: true },
+  { label: 'Current Plan', keys: ['current_plan'], unmaskedWriter: true },
+  { label: 'Total Phases', keys: ['progress.total_phases'] },
+  { label: 'Total Plans in Phase', keys: ['progress.total_plans'], unmaskedWriter: true },
+  { label: 'Status', keys: ['status'], unmaskedWriter: true },
+  { label: 'Progress', keys: ['progress.percent'], unmaskedWriter: true },
+  { label: 'Last Activity', keys: ['last_activity', 'last_activity_desc'], unmaskedWriter: true },
+  { label: 'Last Activity Description', keys: ['last_activity_desc'], unmaskedWriter: true },
+  { label: 'Stopped At', keys: ['stopped_at'] },
+  { label: 'Paused At', keys: ['paused_at', 'status'], readBodyWide: true },
+  { label: 'Plan', keys: [], unmaskedWriter: true },
+  { label: 'Completed Phases', keys: [], unmaskedWriter: true },
+  { label: 'State Head', keys: [] },
+  { label: 'milestone', keys: [] },
+  // Phase start rewrites the bold line only, wherever it stands.
+  { label: 'Current focus', keys: [], lineAt: (body) => /^[ \t]*\*\*Current focus:\*\*/im.exec(body)?.index ?? null },
+  // The metrics update rewrites the first mention, at the start of a line or not.
+  { label: 'Total plans completed', keys: [], lineAt: (body) => /Total plans completed:\s*(\d+|\[N\])/.exec(body)?.index ?? null },
 ];
 
 /** A written session field is the session section's own, so it is not held against that section. */
@@ -6849,11 +6895,11 @@ function stateAddedLineSpans(
 }
 
 /**
- * The frontmatter keys whose label this write claims: the line the sync's reader
- * takes for it, or the line the field writer or the progress bar would replace
- * for it, is one the write added to a declared section. By position, whatever
- * the value and whatever else would win over the line today. A session field in
- * the session section is that section's own.
+ * The frontmatter keys, or for a label without one the label itself, that this
+ * write claims: a line a command reads or writes for a listed label is one the
+ * write added to a declared section. By position, whatever the value and
+ * whatever else would win over the line today. A session field in the session
+ * section is that section's own.
  */
 function stateKeysFedByWrite(
   preBody: string,
@@ -6865,25 +6911,35 @@ function stateKeysFedByWrite(
     declared.filter((t) => !('kind' in t && t.kind === 'session')));
   const position = stateCurrentPositionSection(body);
   const session = matchSessionSpan(body);
+  const masked = maskFencedLines(body);
   const fed = new Set<string>();
-  for (const [label, ...keys] of STATE_SYNC_LABELS) {
+  for (const { label, keys, readBodyWide, unmaskedWriter, lineAt } of STATE_BODY_LABELS) {
     const sessionField = keys.some((key) => STATE_SESSION_FRONTMATTER_KEYS.has(key));
     const scope = sessionField ? session : label === 'Phase' ? position : null;
-    const text = scope?.body ?? body;
-    const read = stateFieldRead(sessionField ? maskFencedLines(text) : text, label);
-    const taken = [read === null ? null : (scope?.bodyStart ?? 0) + read.at];
-    if (sessionField) {
-      // `state update` writes a session field in the session section only, fences
-      // masked, behind a line break (`writeOutsideFences`).
-      const target = session === null ? null : stateFieldWriteTarget(`\n${maskFencedLines(session.body)}`, label);
-      if (session !== null && target !== null) taken.push(session.bodyStart + target.at - 1);
+    const taken: Array<number | null> = [];
+    if (lineAt !== undefined) {
+      taken.push(lineAt(body));
     } else {
-      taken.push(stateFieldWriteTarget(body, label)?.at ?? null);
-      if (label === 'Progress') taken.push(stateTransitionMod.stateProgressLineAt(body));
+      const text = scope?.body ?? body;
+      const read = stateFieldRead(sessionField ? maskFencedLines(text) : text, label);
+      taken.push(read === null ? null : (scope?.bodyStart ?? 0) + read.at);
+      if (readBodyWide === true) taken.push(stateFieldRead(body, label)?.at ?? null);
+      if (sessionField) {
+        // `state update` writes a session field in the session section only, fences
+        // masked, behind a line break (`writeOutsideFences`).
+        const target = session === null ? null : stateFieldWriteTarget(`\n${maskFencedLines(session.body)}`, label);
+        if (session !== null && target !== null) taken.push(session.bodyStart + target.at - 1);
+      } else {
+        // `state update` takes the first line outside fences (masking keeps the
+        // offsets); a writer that does not mask them takes the first of all.
+        taken.push(stateFieldWriteTarget(masked, label)?.at ?? null);
+        if (unmaskedWriter === true) taken.push(stateFieldWriteTarget(body, label)?.at ?? null);
+        if (label === 'Progress') taken.push(stateTransitionMod.stateProgressLineAt(body));
+      }
     }
     const spans = sessionField ? outsideSession : added;
     if (taken.some((at) => at !== null && spans.some(([from, to]) => at >= from && at <= to))) {
-      for (const key of keys) fed.add(key);
+      for (const name of keys.length > 0 ? keys : [label]) fed.add(name);
     }
   }
   return fed;
@@ -7503,14 +7559,16 @@ function applyStateWriteIntent(
       if (span !== null && assertedTargetChanged({ fm, body }, written, a)) headings.push(span.heading);
     }
     const sectionTargets = new Set(named.filter(isSectionAssertion).map((a) => a.field));
+    // A frontmatter key is listed for what the two files hold, not for a body line
+    // that moved under a value that stayed, so no body delta is handed on.
     const reconciled = reconcileReportedFields(
       statePath,
-      preWriteState,
+      { ...preWriteState, bodyDeltas: undefined },
       [...named.map((a) => a.field), ...applied.updated],
       [],
       sectionTargets,
     );
-    const updated = [...new Set([...headings, ...reconciled])];
+    const updated = [...new Set([...headings, ...reconciled, ...stateFrontmatterDifference(fm, written.fm)])];
     return result(verification, true, Object.freeze(updated), null, leftAlone(written));
   } finally {
     releaseStateLock(lockPath);
@@ -10140,6 +10198,9 @@ export = {
   STATE_WRITE_OPTION_HOMES,
   _verifyStateWriteIntent: verifyStateWriteIntent,
   STATE_WRITE_INTENT_FAILURE,
+  // For the test that the sync's labels and the write check's are one set.
+  _readSyncBodyFields: readSyncBodyFields,
+  _STATE_BODY_LABELS: STATE_BODY_LABELS,
   // Test seam (audit M1): inject a deterministic isPidAlive so the liveness-gated
   // steal decision is exercised without real pids. Mirrors capability-lock.cts.
   _setLockProbes(probes: Partial<{ isPidAlive: (pid: number) => boolean }>): void {
