@@ -269,27 +269,44 @@ function formatStateWriteReport(
   return { failed: violations.length > 0 || neverLoaded || unguarded.length > 0 || tornLines > 0 || lost, lines };
 }
 
+/** V8's structured callsites above `below`, nearest first; empty when they cannot be read. */
+function callSites(below) {
+  const savedPrepare = Error.prepareStackTrace;
+  const savedLimit = Error.stackTraceLimit;
+  try {
+    Error.stackTraceLimit = 30;
+    Error.prepareStackTrace = (_err, sites) => sites;
+    const holder = {};
+    Error.captureStackTrace(holder, below);
+    return Array.isArray(holder.stack) ? holder.stack : [];
+  } catch {
+    return [];
+  } finally {
+    Error.prepareStackTrace = savedPrepare;
+    Error.stackTraceLimit = savedLimit;
+  }
+}
+
+// Where node's own cp implementation lives.
+const NODE_CP_MODULE = 'node:internal/fs/cp/';
+
+/**
+ * Whether the nearest frame outside this file is node's cp module (#5120). On a node version that
+ * names that module otherwise this answers false, and cp's own copy is recorded as a second entry,
+ * which is better than a hidden write.
+ */
+function calledByNodeCp() {
+  const site = callSites(calledByNodeCp).find((s) => s.getFileName() !== __filename);
+  return String(site && site.getFileName()).startsWith(NODE_CP_MODULE);
+}
+
 /**
  * The nearest caller frame outside node internals, this file and the seam module, from V8's
  * structured callsites, and whether one of the seam's write functions sits between that frame and
  * the fs call.
  */
 function callerFrame() {
-  const savedPrepare = Error.prepareStackTrace;
-  const savedLimit = Error.stackTraceLimit;
-  let sites = [];
-  try {
-    Error.stackTraceLimit = 30;
-    Error.prepareStackTrace = (_err, callsites) => callsites;
-    const holder = {};
-    Error.captureStackTrace(holder, callerFrame);
-    sites = Array.isArray(holder.stack) ? holder.stack : [];
-  } catch {
-    sites = [];
-  } finally {
-    Error.prepareStackTrace = savedPrepare;
-    Error.stackTraceLimit = savedLimit;
-  }
+  const sites = callSites(callerFrame);
   let caller = null;
   let viaSeam = false;
   for (const site of sites) {
@@ -425,7 +442,8 @@ function install(ledger) {
   // earlier hands back a stand-in for `fs/promises`.
   let promisesWrapped = false;
   // fs.promises.cp copies through fs.promises.copyFile; while a cp onto a STATE.md runs, its copy
-  // onto that same destination is the write already recorded, not a second one (#5120).
+  // onto that same destination is the write already recorded, not a second one (#5120). Only the
+  // copy node's cp module makes is that write: one a filter or a later callback makes is its own.
   let cpDestinations = null;
   const resolved = (p) => {
     try { return path.resolve(asPath(p)); } catch { return null; }
@@ -438,7 +456,7 @@ function install(ledger) {
       if (typeof original !== 'function') continue;
       promises[name] = function rawStateWriteGuard(...args) {
         const running = cpDestinations && cpDestinations.getStore();
-        if (name === 'copyFile' && running && resolved(args[index]) === running) return original.apply(this, args);
+        if (name === 'copyFile' && running && resolved(args[index]) === running && calledByNodeCp()) return original.apply(this, args);
         if (depth === 0) observe(`promises.${name}`, args[index], args[0]);
         const destination = name === 'cp' ? resolved(args[index]) : null;
         if (destination === null || path.basename(destination) !== 'STATE.md') return original.apply(this, args);
