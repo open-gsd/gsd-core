@@ -234,7 +234,7 @@ function checkReport({ manifestPath = MANIFEST_PATH } = {}) {
     if (added.length) parts.push(`missing verbs: ${added.join(', ')}`);
     if (removed.length) parts.push(`removed verbs: ${removed.join(', ')}`);
     if (changed.length) parts.push(`changed verbs: ${changed.join(', ')}`);
-    if (!parts.length) parts.push('global/undeclared sections or formatting differ');
+    if (!parts.length) parts.push('global sections or formatting differ');
     const subject = [...added, ...removed, ...changed][0] ?? 'global';
     problems.push({
       kind: 'stale',

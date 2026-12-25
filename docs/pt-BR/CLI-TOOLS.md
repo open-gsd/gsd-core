@@ -360,11 +360,14 @@ A flag `--json` retorna um objeto IR tipado adequado para consumo estruturado e 
 Pré-computa e armazena em cache a descoberta de habilidades para carregamento mais rápido de comandos.
 
 ```bash
-# Gera manifesto de habilidades (grava em .claude/skill-manifest.json)
+# Imprime o manifesto de habilidades
 node gsd-tools.cjs skill-manifest
 
-# Gera com caminho de saída personalizado
-node gsd-tools.cjs skill-manifest --output <path>
+# Também grava em skill-manifest.json no diretório de planejamento
+node gsd-tools.cjs skill-manifest --write
+
+# Lista apenas um diretório
+node gsd-tools.cjs skill-manifest --skills-dir <path>
 ```
 
 Retorna mapeamento JSON de todas as habilidades GSD disponíveis com seus metadados (nome, descrição, caminho de arquivo, dicas de argumentos). Usado pelo instalador e hooks de início de sessão para evitar varreduras repetidas do sistema de arquivos.

@@ -42,7 +42,8 @@ Each command declares its flags in one place, `src/cli-surface.cts` ([ADR-4909](
 - the command name and its aliases;
 - how many positional words it takes, and whether further words may appear among the flags (`freePositionals`), and whether a short flag such as `-n` is refused instead of read as a word (`rejectShortFlags`);
 - each flag and its kind;
-- the flags it requires;
+- the flags it requires, and the flags its handler refuses to run without in words of its own (`requiredByHandler`);
+- whether any `--name` is a field of the caller's own (`openFields`, for `state patch`);
 - the global value flags it refuses before they are consumed (`rejectedGlobalFlags`), for the commands that declare any;
 - the flags it accepts and ignores (`ignored`), for the commands that declare any;
 - whether the command reads the active workstream.
@@ -73,7 +74,9 @@ A declared command rejects bad arguments before it does any work. Each rejection
 | A `single` flag given more than once | `--name given more than once` |
 | A positional word the command does not take | the word |
 
-Commands listed under `undeclared` in the manifest still parse their own flags. Their declarations land in [#6090](https://github.com/open-gsd/gsd-core/issues/6090), which removes the `undeclared` list.
+Every command declares its flags. Three families answer a rejection their own way: `windows` reports reason `windows_usage`, a `worktree` command exits 2, and `eval score` exits 1. An overlay capability's commands belong to their author: they are not declared and not in the manifest.
+
+`profile-questionnaire`, `profile-sample`, `write-profile`, `generate-dev-preferences`, `generate-claude-md` and `generate-claude-profile` accept `--json` and ignore it.
 
 ---
 
