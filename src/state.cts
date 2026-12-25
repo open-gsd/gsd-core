@@ -1071,10 +1071,18 @@ function isProgressField(field: string): boolean {
 }
 
 /**
- * #7459: whether a `Progress` write reached the file. With phases measured only
- * the frontmatter's percent counts: the named one has to equal it, whatever the
- * body line says. Without, the written text stands, as does a percent the line
- * already shows. Otherwise `reason` says what the file holds.
+ * Whether the reader reads the line the writer takes for `field`, whatever that
+ * line holds: it does not read a colon outside the bold.
+ */
+function stateReadsLineForm(body: string, field: string): boolean {
+  const probed = stateReplaceField(maskFences(body).masked, field, '0%');
+  return probed === null || stateExtractField(maskClosedFences(probed), field) === '0%';
+}
+
+/**
+ * #7459: whether a `Progress` write reached the file, judged by what the file
+ * holds. It did when the named percent is the frontmatter's, or when the line is
+ * the text written and names no other percent than the frontmatter's.
  */
 function judgeProgressWrite(statePath: string, field: string, written: string): { reason?: string } {
   const persisted = platformReadSync(statePath) || '';
@@ -1082,18 +1090,13 @@ function judgeProgressWrite(statePath: string, field: string, written: string): 
   const progress = fm['progress'] as Record<string, unknown> | undefined;
   const percent = toFiniteNumber(progress?.['percent']);
   const named = namedProgressPercent({ [field]: written });
-  if ((toFiniteNumber(progress?.['total_plans']) ?? 0) > 0 && percent !== null) {
-    return named === percent ? {} : {
-      reason: `Field "${field}" is recounted from the phases on disk: the measured percent is ${percent}%, not the value given.`,
-    };
-  }
-  if (persistedHoldsWritten(statePath, field, written)) return {};
-  const line = stateTransitionMod.stateReplacedFieldValue(maskFences(stripFrontmatter(persisted)).masked, field);
-  const shown = findProgressPercent(line ?? '')?.percent ?? percent;
-  if (named !== undefined && named === shown) return {};
+  if (named !== undefined && named === percent) return {};
+  const line = stateWriterLineValue(stripFrontmatter(persisted), field);
+  const otherPercent = named !== undefined && percent !== null && named !== percent;
+  if (line?.trim() === written.trim() && !otherPercent) return {};
   return {
-    reason: shown === null ? explainUpdateFailure(field)
-      : `Field "${field}" was not kept: the line shows the percent counted from the phases, here ${shown}%.`,
+    reason: percent === null ? explainUpdateFailure(field)
+      : `Field "${field}" is recounted from the phases and shows ${percent}%, not the value given.`,
   };
 }
 
@@ -6167,7 +6170,7 @@ function readAssertedTarget(
   }
   const writerLine = (): string | null => stateWriterLineValue(body, a.field, sessionScope);
   // The field reader takes no empty value, so one is read from the line the writer takes.
-  if (a.value !== undefined && a.value.trim() === '') {
+  if (a.value !== undefined && a.value.trim() === '' && (!isProgressField(a.field) || stateReadsLineForm(body, a.field))) {
     const line = writerLine();
     if (line !== null) return line;
   }
@@ -6790,8 +6793,8 @@ function resolveExpectedAssertions(
       if (data['wroteFrontmatter'] !== true) {
         // A named `Progress` may be recounted over. Where the reader does not read
         // the line the writer wrote, nothing counts it, so it has to land.
-        const unread = change.op === 'transition' && isProgressField(a.field) && value.trim() !== ''
-          && stateExtractField(maskClosedFences(changedBody), a.field) !== value.trim();
+        const unread = change.op === 'transition' && isProgressField(a.field)
+          && !stateReadsLineForm(changedBody, a.field);
         return [{ ...a, value, ...(unread ? { requirement: 'required' as const } : {}) }];
       }
       // The sync keeps the earlier value over an empty one, and the command says so.
@@ -7235,9 +7238,18 @@ function stateIsWrittenLine(
   return true;
 }
 
+/** A body line; `drawn` marks the one Progress line the sync draws. */
+type StateBodyLine = { text: string; at: number; drawn?: true };
+
+/** What two lines are compared by: the drawn line by its place, not by its text. */
+function stateLineKey(line: StateBodyLine | undefined): string | undefined {
+  if (line === undefined) return undefined;
+  return line.drawn ? 'drawn' : `text ${line.text}`;
+}
+
 /** The non-blank lines of `body`: normalizing adds and drops blank ones, which hold nothing. */
-function stateBodyLines(body: string): Array<{ text: string; at: number }> {
-  const lines: Array<{ text: string; at: number }> = [];
+function stateBodyLines(body: string): StateBodyLine[] {
+  const lines: StateBodyLine[] = [];
   let at = 0;
   for (const text of body.split('\n')) {
     if (text.trim() !== '') lines.push({ text, at });
@@ -7288,11 +7300,11 @@ function stateUnboundedLines(
   }
 
   // The one line the sync draws is held to its place, not to its text.
-  const drawn = (body: string): Array<{ text: string; at: number }> => {
+  const drawn = (body: string): StateBodyLine[] => {
     const lines = stateBodyLines(body);
     const at = stateTransitionMod.stateProgressLineAt(maskClosedFences(body));
     const index = at === null ? -1 : lines.filter((line) => line.at <= at).length - 1;
-    if (index >= 0) lines[index] = { ...lines[index], text: '\u0000Progress' };
+    if (index >= 0) lines[index] = { ...lines[index], drawn: true };
     return lines;
   };
   const toSave = drawn(postBody);
@@ -7305,21 +7317,26 @@ function stateUnboundedLines(
   let expectedBody = changedBody;
   let expected = operated;
   if (other !== null) {
-    const numbered = (lines: ReadonlyArray<{ text: string }>): string[] => {
+    const numbered = (lines: ReadonlyArray<StateBodyLine>): string[] => {
       const seen = new Map<string, number>();
-      return lines.map(({ text }) => {
-        const n = (seen.get(text) ?? 0) + 1;
-        seen.set(text, n);
-        return `${n} ${text}`;
+      return lines.map((line) => {
+        const key = stateLineKey(line) as string;
+        const n = (seen.get(key) ?? 0) + 1;
+        seen.set(key, n);
+        return `${n} ${key}`;
       });
     };
     const before = drawn(preBody);
     const rewritten = new Map(numbered(before).flatMap((id, i) => (
-      operated[i] === undefined || operated[i].text === before[i].text ? [] : [[id, operated[i].text] as const])));
+      stateLineKey(operated[i]) === undefined || stateLineKey(operated[i]) === stateLineKey(before[i])
+        ? [] : [[id, operated[i]] as const])));
     const alone = drawn(other);
     const ids = numbered(alone);
     expectedBody = other;
-    expected = alone.map((line, i) => ({ ...line, text: rewritten.get(ids[i]) ?? line.text }));
+    expected = alone.map((line, i) => {
+      const now = rewritten.get(ids[i]);
+      return now === undefined ? line : { ...now, at: line.at };
+    });
   }
   stateStrayLines(expected, toSave,
     (line) => add(expectedBody, line.at),
@@ -7327,9 +7344,9 @@ function stateUnboundedLines(
   return [...stray.values()];
 }
 
-/** Whether two line lists hold the same texts in the same order. */
-function stateSameLines(a: ReadonlyArray<{ text: string }>, b: ReadonlyArray<{ text: string }>): boolean {
-  return a.length === b.length && a.every((line, i) => line.text === b[i].text);
+/** Whether two line lists hold the same lines in the same order. */
+function stateSameLines(a: ReadonlyArray<StateBodyLine>, b: ReadonlyArray<StateBodyLine>): boolean {
+  return a.length === b.length && a.every((line, i) => stateLineKey(line) === stateLineKey(b[i]));
 }
 
 /**
@@ -7337,29 +7354,30 @@ function stateSameLines(a: ReadonlyArray<{ text: string }>, b: ReadonlyArray<{ t
  * difference the two are matched again at the nearest line, so one added or
  * dropped line does not count against the lines behind it.
  */
-function stateStrayLines<T extends { text: string }>(
-  expected: ReadonlyArray<T>,
-  found: ReadonlyArray<T>,
-  missing: (line: T) => void,
-  extra: (line: T) => void,
+function stateStrayLines(
+  expected: ReadonlyArray<StateBodyLine>,
+  found: ReadonlyArray<StateBodyLine>,
+  missing: (line: StateBodyLine) => void,
+  extra: (line: StateBodyLine) => void,
 ): void {
   const REACH = 50;
+  const same = (a: StateBodyLine | undefined, b: StateBodyLine | undefined): boolean => stateLineKey(a) === stateLineKey(b);
   let i = 0;
   let j = 0;
   while (i < expected.length || j < found.length) {
-    if (expected[i]?.text === found[j]?.text) {
+    if (same(expected[i], found[j])) {
       i++;
       j++;
       continue;
     }
     let k = 1;
     for (; k <= REACH; k++) {
-      if (expected[i] !== undefined && found[j + k]?.text === expected[i].text) {
+      if (expected[i] !== undefined && same(found[j + k], expected[i])) {
         for (const line of found.slice(j, j + k)) extra(line);
         j += k;
         break;
       }
-      if (found[j] !== undefined && expected[i + k]?.text === found[j].text) {
+      if (found[j] !== undefined && same(expected[i + k], found[j])) {
         for (const line of expected.slice(i, i + k)) missing(line);
         i += k;
         break;
