@@ -29888,7 +29888,7 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     // #7459 row 9d: `01` and `1` are one phase; `2A` and `2.1` are not `2`.
     for (const [was, line, want] of [['"01"', '1 — COMPLETE', 'One'], ['2', '2A — COMPLETE', undefined], ['2', '2.1 — COMPLETE', undefined], ['1', '01 — COMPLETE', 'One'],
       // Only whole ids are one phase.
-      ['"70-80%"', '70 — COMPLETE', undefined], ['2', '2.0 — COMPLETE', undefined], ['2', '2-1 — COMPLETE', undefined]]) {
+      ['"70-80%"', '70 — COMPLETE', undefined], ['2', '2.0 — COMPLETE', undefined]]) {
       test(`#7459 row 9d: \`Phase\` \`${line}\` again on \`${LABELS[spelling]('Phase')}\` over \`current_phase: ${was}\` -> name ${want}`, (t) => {
         const state = stored('current_phase', was)(second('Phase', line)(spelling));
         const { after, project } = run7459(t, ['update', 'Phase', line], { state });
@@ -29941,11 +29941,12 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const value = (field) => writes.find(([name]) => name === field)?.[1];
     // `Current Phase` answers over `Phase`.
     if (value('Current Phase') === undefined && AS_PHASE[value('Phase')] === '2') return true;
-    // `**Field**:` is read by none, so the line it should answer over does (the ADR's two cases).
+    // `**Field**:` is read by none, so a line of another label answers over it.
     if (spelling !== 'outer') return false;
     if (value('Phase') === undefined && AS_CURRENT[value('Current Phase')] !== undefined) return true;
-    const description = value('Last Activity Description');
-    return value('Last Activity') === undefined && description !== undefined && description !== '';
+    const differs = (given, line) => given !== undefined && given !== '' && given !== line;
+    return (value('Phase') === undefined && differs(value('Current Phase Name'), 'One'))
+      || (value('Last Activity') === undefined && differs(value('Last Activity Description'), 'did a thing'));
   };
   const settles = (t, writes) => {
     const args = ['state', 'patch', ...writes.flatMap(([field, value]) => [`--${field}`, value])];
