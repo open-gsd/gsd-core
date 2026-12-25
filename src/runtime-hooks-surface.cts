@@ -924,6 +924,9 @@ interface RewriteOpts {
 // works in every environment sharing the config root.
 const CHAIN_RUNNER_COMMAND = /^"\$\(for n in [\s\S]*?printf '%s' "\$n" && break; done\)"\s+\S/;
 const RESOLVER_RUNNER_COMMAND = /^(?:"[^"]*bash(\.exe)?"|bash)\s+"[^"]*gsd-node-runner\.sh"\s+"[^"]*"\s+\S/;
+// #7329: the first word of a `<runner> <script>` command an older installer wrote for a JS hook. Any other word
+// (`sha256sum hooks/gsd-write-guard.js`) is a command of the user's own.
+const LEGACY_NODE_RUNNER = /(?:^|\/)node(?:\.exe)?$/i;
 
 function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: string, opts?: RewriteOpts): boolean {
   if (!settings || !settings.hooks || !runnerToken) return false;
@@ -1015,11 +1018,13 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
           scriptToken = m[1];
           scriptPath = m[2] || m[3] || m[4] || '';
         } else {
+          const runner = m[2] || m[3] || m[4] || '';
+          if (substitutes(runner) || !LEGACY_NODE_RUNNER.test(runner.replace(/\\/g, '/'))) continue;
           // #3662: the pre-fix two-token shape baked an absolute node path at
           // install time. A foreign-but-stable runner (valid in the
           // environment that wrote it, absent here) used to be SKIPPED — the
           // exact mechanism behind the mixed state where no environment can
-          // run all hooks. Every two-token managed entry now re-projects onto
+          // run all hooks. Every two-token node entry now re-projects onto
           // the runtime-resolving runner, whatever environment baked it.
           scriptToken = m[5];
           scriptPath = m[6] || m[7] || m[8] || '';
@@ -3794,10 +3799,20 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[]): void {
     const stem = hookStem(row.file);
     let repaired = false;
     // #7329: each call is judged by its own group; a copy elsewhere under the full matcher may be conditional or dead.
-    // A copy: setGsdMatcher removes and appends groups.
+    // Only a group that runs on part of the row's tools is outdated. One that names other tools, or is a regular
+    // expression, is the user's. A copy: setGsdMatcher removes and appends groups.
     for (const entry of [...entries]) {
-      if (!entry || !Array.isArray(entry.hooks) || matcherCovers(entry.matcher, row.matcher)) continue;
+      if (!entry || !Array.isArray(entry.hooks) || matcherCovers(entry.matcher, row.matcher)
+        || !matcherCovers(row.matcher, entry.matcher)) continue;
       if (setGsdMatcher(entries, entry, stem, row.matcher)) repaired = true;
+    }
+    // Calls that stand only in such groups do not run for the row's tools: add one that does.
+    const calls = entries.flatMap((entry) => ((entry && Array.isArray(entry.hooks) ? entry.hooks : []) as HookEntry[])
+      .filter((h: HookEntry) => callsRowScript(h, stem))
+      .map((h: HookEntry) => ({ h, covers: matcherCovers(entry.matcher, row.matcher) })));
+    if (calls.length > 0 && !calls.some((call) => call.covers)) {
+      entries.push({ matcher: row.matcher, hooks: [{ ...calls[0].h }] });
+      repaired = true;
     }
     if (repaired) console.log(`  ${green}✓${reset} ${present.message}`);
     return;

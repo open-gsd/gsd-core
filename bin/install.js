@@ -1695,13 +1695,26 @@ function writeSettings(settingsPath, settings) {
   atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8');
 }
 
+/** A settings hook whose command names a managed GSD script. */
+function isManagedSettingsHook(h) {
+  return Boolean(h) && typeof h.command === 'string' && isManagedHookCommand(h.command, { surface: 'settings-json' });
+}
+
+/**
+ * #7329: what the #338 move takes out of the shared file: a managed hook that does nothing but call its script.
+ * `sha256sum hooks/gsd-write-guard.js` is the team's own and stays.
+ */
+function isSharedGsdHook(h) {
+  return isManagedSettingsHook(h) && gsdHookCallFile(h) !== null;
+}
+
 /**
  * #6648: remove the GSD-managed commands from a settings object's `hooks` (an Antigravity install of an earlier
  * version registered them there, a key Antigravity never loads; the #338 migration moves them out of the shared
  * settings.json). Groups and hooks that are not GSD's keep their place and bytes; a group or event that this empties
  * is dropped, and so is `hooks` when it ends empty. Returns whether anything was removed.
  */
-function pruneManagedSettingsHooks(settings) {
+function pruneManagedSettingsHooks(settings, isOurs = isManagedSettingsHook) {
   const hooks = settings && settings.hooks;
   if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return false;
   let changed = false;
@@ -1712,8 +1725,7 @@ function pruneManagedSettingsHooks(settings) {
     let eventChanged = false;
     for (const entry of entries) {
       if (!entry || typeof entry !== 'object' || !Array.isArray(entry.hooks)) { kept.push(entry); continue; }
-      const remaining = entry.hooks.filter((h) => !(h && typeof h.command === 'string'
-        && isManagedHookCommand(h.command, { surface: 'settings-json' })));
+      const remaining = entry.hooks.filter((h) => !isOurs(h));
       if (remaining.length === entry.hooks.length) { kept.push(entry); continue; }
       eventChanged = true;
       if (remaining.length > 0) kept.push({ ...entry, hooks: remaining });
@@ -1729,7 +1741,7 @@ function pruneManagedSettingsHooks(settings) {
 
 /**
  * #338: add the GSD commands of the shared settings' `hooks` to the local `hooks` object, which is mutated. Every
- * command pruneManagedSettingsHooks takes out of the shared file is then in the local one, under a matcher that
+ * hook isSharedGsdHook selects, which the move then prunes from the shared file, is in the local one under a matcher that
  * covers its own. #7329: a group can also hold user commands; those stay in the shared file.
  */
 function mergeSharedGsdHooks(sharedHooks, localHooks) {
@@ -1737,9 +1749,7 @@ function mergeSharedGsdHooks(sharedHooks, localHooks) {
     if (!Array.isArray(entries)) continue;
     for (const entry of entries) {
       if (!entry || !Array.isArray(entry.hooks)) continue;
-      const gsdHooks = entry.hooks.filter(
-        h => h && typeof h.command === 'string' && isManagedHookCommand(h.command, { surface: 'settings-json' })
-      );
+      const gsdHooks = entry.hooks.filter(isSharedGsdHook);
       if (gsdHooks.length === 0) continue;
       // An own array, also for an event named `__proto__` or `constructor`.
       if (!Object.hasOwn(localHooks, eventName) || !Array.isArray(localHooks[eventName])) {
@@ -14613,9 +14623,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       const cleanedShared = JSON.stringify(sharedRaw) !== sharedBefore;
       const hasGsdHooks = isPlainObject(sharedRaw.hooks) && Object.values(sharedRaw.hooks).some(
         entries => Array.isArray(entries) && entries.some(
-          entry => entry && entry.hooks && Array.isArray(entry.hooks) && entry.hooks.some(
-            h => h && typeof h.command === 'string' && isManagedHookCommand(h.command, { surface: 'settings-json' })
-          )
+          entry => entry && entry.hooks && Array.isArray(entry.hooks) && entry.hooks.some(isSharedGsdHook)
         )
       );
       const hasGsdStatusline = sharedRaw.statusLine && sharedRaw.statusLine.command &&
@@ -14676,7 +14684,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
           delete sharedRaw.statusLine;
         }
         if (hasGsdHooks) {
-          pruneManagedSettingsHooks(sharedRaw);
+          pruneManagedSettingsHooks(sharedRaw, isSharedGsdHook);
         }
         writeSettings(sharedSettingsPath, sharedRaw);
         if (cleanedShared) console.log(`  ${green}✓${reset} Removed orphaned hook registrations`);
