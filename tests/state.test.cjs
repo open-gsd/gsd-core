@@ -29390,7 +29390,7 @@ describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', ()
       const { after, json } = run7459(t, args, { plans: 0 });
       assert.strictEqual(after, edit7459(settled7459(), measured(0, '░░░░░░░░░░')));
       const reason = args[0] === 'update' ? json.reason : json.reasons.Progress;
-      assert.match(reason, /shows the percent counted from the phases, here 0%/);
+      assert.match(reason, /is recounted from the phases and shows 0%, not the value given/);
       assert.ok(args[0] === 'update' ? json.updated === false : !json.updated.includes('Progress'), JSON.stringify(json));
     });
   }
@@ -29424,7 +29424,7 @@ describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', ()
     assert.deepStrictEqual(json, {
       updated: [],
       failed: ['Progress'],
-      reasons: { Progress: 'Field "Progress" is recounted from the phases on disk: the measured percent is 17%, not the value given.' },
+      reasons: { Progress: 'Field "Progress" is recounted from the phases and shows 17%, not the value given.' },
     });
   });
 });
@@ -29789,6 +29789,7 @@ describe('#7459 row promise-1: a write whose field does not reach the file is re
     ['two lines swapped', (c) => c.replace(`${LAST}\nStopped at: before`, `Stopped at: before\n${LAST}`), 'Session', 'Current Position'],
     ['a line overwritten by a copy of another', (c) => c.replace('Resume file: None', 'Stopped at: before'), 'Session', 'Current Position'],
     ['a line duplicated', (c) => c.replace('Plan: 1 of 3 in current phase', '$&\n$&'), 'Current Position', 'Session'],
+    ['the Progress line replaced by a text that marks it', (c) => c.replace(/^Progress: .*$/m, '\u0000Progress'), 'Current Position', 'Session'],
   ];
   for (const [what, stray, named, untouched] of bodyStrays) {
     for (const [how, sync] of [['', undefined], [' beside a line the sync adds', adds]]) {
@@ -29997,7 +29998,64 @@ describe('#7459 row 22: `Progress` is judged by the measured percent', () => {
     assert.strictEqual(exitCode, 0, stderr);
     assert.match(project.read(), /^Progress: \[███░░░░░░░\] 33%$/m);
     assert.strictEqual(json.updated, false, JSON.stringify(json));
-    assert.match(json.reason, /shows the percent counted from the phases, here 33%/);
+    assert.match(json.reason, /is recounted from the phases and shows 33%, not the value given/);
+  });
+
+  for (const args of [['update', 'Progress', ''], ['patch', '--Progress', '']]) {
+    test(`#7459 row 9d: \`${args[0]}\` of an empty value onto a line with the colon outside the bold -> exit 1, nothing written`, (t) => {
+      const project = project7459(t, { state: bar('**Progress**:', 17) });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Progress"/);
+      assert.strictEqual(project.read(), bar('**Progress**:', 17));
+    });
+  }
+
+  // Each state, and the value each value name stands for.
+  const states = {
+    'plans on disk': {},
+    'an empty phases folder': { plans: 0 },
+    'no phases folder, stored counts': { plans: 0, noFolder: true },
+    'an incomplete scope': { roadmap: UNSCOPED7459 },
+    'no frontmatter': { state: lines7459(...BODY7459), plans: 0, noFolder: true },
+  };
+  const values = { 'the stored percent': '17%', 'another percent': '50%', 'a clamped percent': '999%', words: 'words', empty: '' };
+  const NAMED = { '17%': 17, '50%': 50, '999%': 100, words: undefined, '': undefined };
+  const judged = (t, { noFolder, ...options }, args) => {
+    const project = project7459(t, options);
+    if (noFolder) cleanup(path.join(project.dir, '.planning', 'phases'));
+    const { exitCode, stderr, json } = cli7459(project, ['state', ...args]);
+    assert.strictEqual(exitCode, 0, stderr);
+    const content = project.read();
+    const line = /^Progress: ?(.*)$/m.exec(content)[1].trim();
+    const stored = fmOf7459(content).progress?.percent;
+    return { json, content, line, percent: stored === undefined ? undefined : Number(stored) };
+  };
+
+  for (const [stateName, options] of Object.entries(states)) {
+    for (const [valueName, value] of Object.entries(values)) {
+      for (const args of [['update', 'Progress', value], ['patch', '--Progress', value]]) {
+        test(`#7459 row 11: \`${args[0]}\`, ${valueName}, ${stateName} -> \`updated\` says what the file holds`, (t) => {
+          const { json, content, line, percent } = judged(t, options, args);
+          const named = NAMED[value];
+          const differs = named !== undefined && percent !== undefined && named !== percent;
+          const landed = (named !== undefined && named === percent) || (line === value && !differs);
+          const updated = args[0] === 'update' ? json.updated : json.updated.includes('Progress');
+          assert.strictEqual(updated, landed, `${JSON.stringify(json)}\n${content}`);
+          const reason = args[0] === 'update' ? json.reason : json.reasons?.Progress;
+          assert.strictEqual(
+            reason?.includes(`is recounted from the phases and shows ${percent}%, not the value given`) ?? false,
+            !landed && percent !== undefined,
+            reason,
+          );
+        });
+      }
+    }
+  }
+
+  test('#7459 row 11: words with no phases folder stand in the file -> `updated`', (t) => {
+    const { json, line, percent } = judged(t, states['no phases folder, stored counts'], ['update', 'Progress', 'words']);
+    assert.deepStrictEqual([json.updated, line, percent], [true, 'words', 17]);
   });
 
   for (const [name, args] of [['update', ['update', 'progress', '40%']], ['patch', ['patch', '--progress', '40%']]]) {
@@ -30007,7 +30065,7 @@ describe('#7459 row 22: `Progress` is judged by the measured percent', () => {
       const { json, exitCode, stderr } = cli7459(project, ['state', ...args]);
       assert.strictEqual(exitCode, 0, stderr);
       // Two of three plans and no phase of two complete: the sync measures 33, not the stored 12.
-      assert.match(json.reason ?? json.reasons.progress, /measured percent is 33%/);
+      assert.match(json.reason ?? json.reasons.progress, /is recounted from the phases and shows 33%, not the value given/);
       assert.strictEqual(Number(fmOf7459(project.read()).progress.percent), 33);
     });
   }
