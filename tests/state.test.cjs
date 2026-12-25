@@ -29515,8 +29515,14 @@ describe('#7459 row 9: the line a field is written to', () => {
       assert.match(stderr, new RegExp(`line ${before.split('\n').indexOf('```') + 1}\\b`));
     });
 
-    test(`#7459 row 9d: ${args[0]} on \`**Status**:\` -> exit 1, nothing written`, (t) => {
+    test(`#7459 row 9d: ${args[0]} on \`**Status**:\` -> body and key follow`, (t) => {
       const before = settled7459(BODY7459.map((l) => (l === ST ? '**Status**: Ready to execute' : l)));
+      const { after } = run7459(t, args, { state: before });
+      assert.strictEqual(after, edit7459(before, [['status: executing', 'status: paused'], ['**Status**: Ready to execute', '**Status**: Paused']]));
+    });
+
+    test(`#7459 row 9d: ${args[0]} on \`**Status**:\` beside a \`Status:\` line -> exit 1, nothing written`, (t) => {
+      const before = settled7459(BODY7459.flatMap((l) => (l === ST ? ['**Status**: Ready to execute', l] : [l])));
       const project = project7459(t, { state: before });
       const { exitCode, stderr } = cli7459(project, ['state', ...args]);
       assert.strictEqual(exitCode, 1, stderr);
@@ -29979,15 +29985,33 @@ describe('#7459 row 22: `Progress` is judged by the measured percent', () => {
   const bar = (label, percent) => settled7459(BODY7459.map((l) => (l.startsWith('Progress:') ? `${label} [██░░░░░░░░] 17%` : l)))
     .replace('  percent: 17', `  percent: ${percent}`);
 
-  for (const args of [['update', 'Progress', '50%'], ['patch', '--Progress', '50%']]) {
-    test(`#7459 row 9d: \`${args[0]}\` of a line with the colon outside the bold -> exit 1, nothing written`, (t) => {
-      const project = project7459(t, { state: bar('**Progress**:', 17) });
-      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
-      assert.strictEqual(exitCode, 1, stderr);
-      assert.match(stderr, /did not land: "Progress"/);
-      assert.strictEqual(project.read(), bar('**Progress**:', 17));
-    });
+  // The colon outside the bold is a line form like any other: the file and the
+  // output are those of `Progress:`, with the label kept.
+  for (const [counted, options] of [['counted', {}], ['with nothing measured', { plans: 0 }]]) {
+    for (const value of ['50%', '']) {
+      for (const args of [['update', 'Progress', value], ['patch', '--Progress', value]]) {
+        test(`#7459 row 9d: \`${args[0]}\` of \`${value}\` onto \`**Progress**:\` ${counted} -> recounted and drawn like \`Progress:\``, (t) => {
+          const plain = run7459(t, args, { ...options, state: bar('Progress:', 17) });
+          const bold = run7459(t, args, { ...options, state: bar('**Progress**:', 17) });
+          assert.strictEqual(bold.after, plain.after.replace(/^Progress:/m, '**Progress**:'));
+          assert.deepStrictEqual(bold.json, plain.json);
+          assert.strictEqual(
+            Number(/^\*\*Progress\*\*: \[[█░]{10}\] (\d+)%$/m.exec(bold.after)[1]),
+            Number(fmOf7459(bold.after).progress.percent),
+          );
+        });
+      }
+    }
   }
+
+  test('#7459 row 9d: `**Progress**:` beside a `Progress:` line -> exit 1, nothing written', (t) => {
+    const state = bar('Progress:', 17).replace('Progress: [', '**Progress**: 17%\nProgress: [');
+    const project = project7459(t, { state });
+    const { exitCode, stderr } = cli7459(project, ['state', 'update', 'Progress', '50%']);
+    assert.strictEqual(exitCode, 1, stderr);
+    assert.match(stderr, /did not land: "Progress"/);
+    assert.strictEqual(project.read(), state);
+  });
 
   test('#7459 row 22: words over a counted bar with nothing measured -> not `updated`, the percent named', (t) => {
     const state = bar('Progress:', 33).replace('  completed_phases: 0', '  completed_phases: 1').replace('  total_plans: 3', '  total_plans: 0');
@@ -30001,15 +30025,23 @@ describe('#7459 row 22: `Progress` is judged by the measured percent', () => {
     assert.match(json.reason, /is recounted from the phases and shows 33%, not the value given/);
   });
 
-  for (const args of [['update', 'Progress', ''], ['patch', '--Progress', '']]) {
-    test(`#7459 row 9d: \`${args[0]}\` of an empty value onto a line with the colon outside the bold -> exit 1, nothing written`, (t) => {
-      const project = project7459(t, { state: bar('**Progress**:', 17) });
-      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
-      assert.strictEqual(exitCode, 1, stderr);
-      assert.match(stderr, /did not land: "Progress"/);
-      assert.strictEqual(project.read(), bar('**Progress**:', 17));
-    });
-  }
+  test('#7459 row 9d: the reader takes `**Field**:` only where no form it read before is present', () => {
+    const { stateExtractField } = require('../gsd-core/bin/lib/state-document.cjs');
+    for (const [body, read] of [
+      ['**Status**: a', 'a'],
+      ['  **status**: a — b', 'a — b'],
+      ['**Status**: a\n**Status:** b', 'b'],
+      ['**Status**: a\nStatus: b', 'b'],
+      ['**Status**: a\n| Status | b |', 'b'],
+      ['**Status**:', null],
+      ['- **Status**: done', null],
+      ['text **Status**: x', null],
+      ['```\n**Status**: fenced\n```', null],
+      ['---\n**Status**: x\n---\n\nbody', null],
+    ]) {
+      assert.strictEqual(stateExtractField(body, 'Status'), read, JSON.stringify(body));
+    }
+  });
 
   // Each state, and the value each value name stands for.
   const states = {
