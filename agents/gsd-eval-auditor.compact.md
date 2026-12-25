@@ -53,8 +53,7 @@ Extract from AI-SPEC.md: planned eval dimensions with rubrics, eval tooling, dat
 <step name="scan_codebase">
 ```bash
 # Eval/test files
-{ git -c core.quotePath=false ls-files -co --exclude-standard -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' ':(glob)**/test_*' ':(glob)**/eval_*' ':(exclude,glob)**/node_modules/**' 2>/dev/null \
-  || git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' ':(glob)**/test_*' ':(glob)**/eval_*' ':(exclude,glob)**/node_modules/**' 2>/dev/null; } | head -40
+git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' ':(glob)**/test_*' ':(glob)**/eval_*' ':(exclude,glob)**/node_modules/**' 2>/dev/null | head -40
 
 # Tracing/observability setup
 grep -r "langfuse\|langsmith\|arize\|phoenix\|braintrust\|promptfoo" \
@@ -70,8 +69,7 @@ grep -r "guardrail\|safety_check\|moderation\|content_filter" \
 
 # Eval config files and reference dataset
 # Ignored files too: a reference dataset is often ignored by git.
-{ git -c core.quotePath=false ls-files -co -- ':(glob)**/promptfoo.yaml' ':(glob)**/eval.config.*' ':(glob)**/*.jsonl' ':(glob)**/evals*.json' ':(exclude,glob)**/node_modules/**' 2>/dev/null \
-  || git -c core.quotePath=false grep --no-index -l -e '' -- ':(glob)**/promptfoo.yaml' ':(glob)**/eval.config.*' ':(glob)**/*.jsonl' ':(glob)**/evals*.json' ':(exclude,glob)**/node_modules/**' 2>/dev/null; } | head -10
+git -c core.quotePath=false grep --no-index -l -e '' -- ':(glob)**/promptfoo.yaml' ':(glob)**/eval.config.*' ':(glob)**/*.jsonl' ':(glob)**/evals*.json' ':(exclude,glob)**/node_modules/**' 2>/dev/null | head -10
 ```
 </step>
 

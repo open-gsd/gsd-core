@@ -116,7 +116,9 @@ Each entry provides `path` (required, relative to repo root) + `type` (required,
 ```bash
 # ADRs
 # Ignored files too: the documents to ingest may be ignored by git.
-scan_docs() { { git -c core.quotePath=false ls-files -co -- {SCAN_PATH} 2>/dev/null || git -c core.quotePath=false grep --no-index -l -e '' -- {SCAN_PATH} 2>/dev/null; } | grep -E "$1" || :; }
+# Keep the single quotes; write a ' inside the path as '\''.
+SCAN_PATH='{SCAN_PATH}'
+scan_docs() { git -c core.quotePath=false grep --no-index -l -e '' -- ":(literal)$SCAN_PATH" ':(exclude,glob)**/node_modules/**' 2>/dev/null | grep -E "$1" || :; }
 scan_docs '(^|/)(adr|adrs)/|(^|/)ADR-[^/]*\.md$|(^|/)[0-9]{4}-.*\.md$'
 
 # PRDs

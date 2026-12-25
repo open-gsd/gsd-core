@@ -108,7 +108,7 @@ ls components.json tailwind.config.* postcss.config.* 2>/dev/null
 grep -r "spacing\|fontSize\|colors\|fontFamily" tailwind.config.* 2>/dev/null
 
 # Find existing components
-{ git -c core.quotePath=false ls-files -co --exclude-standard -- ':(glob)src/**/components/**/*.tsx' 2>/dev/null || git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)src/**/components/**/*.tsx' 2>/dev/null; } | head -20
+git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)src/**/components/**/*.tsx' 2>/dev/null | head -20
 
 # Check for shadcn
 test -f components.json && npx shadcn info 2>/dev/null
@@ -304,10 +304,10 @@ ls components.json tailwind.config.* postcss.config.* 2>/dev/null
 grep -rn "spacing\|fontSize\|colors\|fontFamily" tailwind.config.* 2>/dev/null
 
 # Existing components
-{ git -c core.quotePath=false ls-files -co --exclude-standard -- ':(glob)src/**/components/**/*.tsx' ':(glob)src/**/ui/**/*.tsx' 2>/dev/null || git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)src/**/components/**/*.tsx' ':(glob)src/**/ui/**/*.tsx' 2>/dev/null; } | head -20
+git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)src/**/components/**/*.tsx' ':(glob)src/**/ui/**/*.tsx' 2>/dev/null | head -20
 
 # Existing styles
-{ git -c core.quotePath=false ls-files -co --exclude-standard -- ':(glob)src/**/*.css' ':(glob)src/**/*.scss' 2>/dev/null || git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)src/**/*.css' ':(glob)src/**/*.scss' 2>/dev/null; } | head -10
+git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)src/**/*.css' ':(glob)src/**/*.scss' 2>/dev/null | head -10
 ```
 
 Catalog what already exists. Do not re-specify what the project already has.

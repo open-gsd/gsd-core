@@ -155,7 +155,7 @@ const ROWS = [
     old: 'find -H "${PLANNING_ROOT}/phases" -mindepth 1 -maxdepth 1 -print0 2>/dev/null | while IFS= read -rd \'\' _d; do [ "$_d" -ef "$PHASE_DIR" ] || find -H "$_d" -name "*-VERIFICATION.md" 2>/dev/null; done',
   },
   {
-    id: 'stale-tasks', files: workflow('health'), from: 'STALE_COUNT=$(', to: 'STALE_COUNT=$(',
+    id: 'stale-tasks', files: workflow('health'), from: 'STALE_DIRS=$(', to: 'STALE_COUNT=$(',
     // Not the old `-mtime +1`, which started at 48 hours: the step says 24, so the data here is `-mmin +1440`.
     post: 'echo $STALE_COUNT', old: 'echo $( (find "$TASKS_DIR" -maxdepth 1 -type d -mmin +1440 2>/dev/null || true) | wc -l )',
   },
@@ -313,9 +313,70 @@ describe('#7473: shipped snippets list, without find, what their find call liste
     }
   }
 
+  /** A temp tree holding `files`, a git repository, removed when the test ends. */
+  function repoTree(t, files) {
+    const dir = createTempDir('gsd-7473-tree-');
+    t.after(() => cleanup(dir));
+    for (const file of files) {
+      fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+      fs.writeFileSync(path.join(dir, file), `${file}\n`);
+    }
+    requireExited(runGit(['init', '-q'], { cwd: dir }), 'git init');
+    return dir;
+  }
+
   for (const shell of SHELLS) {
+    test(`${shell}: the ingest scan takes its path literally and lists no file behind a link`, (t) => {
+      const dir = repoTree(t, ['my docs/adr/a.md', 'docs[1]/adr/b.md', 'docs1/adr/c.md', "it's/adr/q.md", 'outside/adr/o.md']);
+      fs.symlinkSync(path.join(dir, 'outside', 'adr', 'o.md'), path.join(dir, 'docs[1]', 'adr', 'link.md'));
+      fs.symlinkSync(path.join(dir, 'outside'), path.join(dir, 'docs[1]', 'linked'), 'dir');
+      requireExited(runGit(['add', '-A'], { cwd: dir }), 'git add');
+      const body = snippet('gsd-core/workflows/ingest-docs.md', { from: '# ADRs' });
+      // As the step says: single quotes kept, a quote inside the path written as '\''.
+      const scan = (scanPath) => {
+        const filled = body.replaceAll('{SCAN_PATH}', () => scanPath.replaceAll("'", "'\\''"));
+        return runAll(shell, dir, [['scan', filled]], true).out.get('scan');
+      };
+      assert.deepEqual(scan('my docs'), ['my docs/adr/a.md']);
+      assert.deepEqual(scan('docs[1]'), ['docs[1]/adr/b.md']);
+      assert.deepEqual(scan("it's"), ["it's/adr/q.md"]);
+    });
+
+    for (const route of ['api/users', '/api/users']) {
+      test(`${shell}: the route lookup finds src/api/users.ts for ${route}`, (t) => {
+        const body = snippet('agents/gsd-integration-checker.md', { from: 'route_file=$(', to: 'route_file=$(' }).replace(/^\s*local /, '');
+        for (const file of ['src/api/users.ts', 'src/app/api/users.ts']) {
+          const dir = repoTree(t, [file]);
+          const { out } = runAll(shell, dir, [['route', `api_route='${route}'\n${body}\necho "$route_file"`]], true);
+          assert.deepEqual(out.get('route'), [file]);
+        }
+      });
+    }
+
+    test(`${shell}: a root file named like an option reaches the compile and count commands as a path`, (t) => {
+      const dir = repoTree(t, ['-x.py', 'a.py']);
+      const gate = snippet('gsd-core/workflows/execute-phase/steps/post-merge-gate.md', { from: 'python -m py_compile', to: 'python -m py_compile' });
+      const stats = snippet('gsd-core/workflows/complete-milestone.md', { from: 'git diff --stat FIRST_COMMIT', to: 'wc -l' })
+        .split('\n').slice(1).join('\n');
+      const { out, stderr } = runAll(shell, dir, [
+        ['gate', `${gate}\neval "printf '%s\\n' \${BUILD_CMD#python -m py_compile }"`],
+        ['stats', stats],
+      ], true);
+      // runAll drops the leading `./`; what matters is that both names are listed and counted.
+      assert.deepEqual(out.get('gate'), ['-x.py', 'a.py'], stderr);
+      assert.ok(out.get('stats').some((line) => line.endsWith('-x.py')), stderr);
+      assert.ok(out.get('stats').some((line) => line.endsWith('total')), stderr);
+    });
+
+    test(`${shell}: an ignored probe is listed`, (t) => {
+      const dir = repoTree(t, ['scripts/local/tests/probe-x.sh', 'scripts/node_modules/dep/tests/probe-y.sh']);
+      fs.writeFileSync(path.join(dir, '.gitignore'), 'scripts/local/\n');
+      const body = snippet('agents/gsd-verifier.md', { from: '# Conventional project probes', to: '| sort' });
+      assert.deepEqual(runAll(shell, dir, [['probes', body]], true).out.get('probes'), ['scripts/local/tests/probe-x.sh']);
+    });
+
     test(`${shell}: a task directory counts as stale one minute over 24 hours and not one minute under`, (t) => {
-      const body = snippet('gsd-core/workflows/health.md', { from: 'STALE_COUNT=$(', to: 'STALE_COUNT=$(' });
+      const body = snippet('gsd-core/workflows/health.md', { from: 'STALE_DIRS=$(', to: 'STALE_COUNT=$(' });
       const count = (minutes) => {
         const dir = createTempDir('gsd-7473-stale-');
         t.after(() => cleanup(dir));
@@ -328,6 +389,23 @@ describe('#7473: shipped snippets list, without find, what their find call liste
       };
       assert.deepEqual(count(24 * 60 - 1), ['0']);
       assert.deepEqual(count(24 * 60 + 1), ['1']);
+    });
+
+    test(`${shell}: the stale report names the stale task directories only, and no command that removes them all`, (t) => {
+      const dir = createTempDir('gsd-7473-report-');
+      t.after(() => cleanup(dir));
+      for (const [name, hours] of [['live one', 1], ['dead one', 72]]) {
+        const task = path.join(dir, '.claude', 'tasks', name);
+        fs.mkdirSync(task, { recursive: true });
+        const when = new Date(Date.now() - hours * HOUR);
+        fs.utimesSync(task, when, when);
+      }
+      const body = snippet('gsd-core/workflows/health.md', { from: 'TASKS_DIR=' });
+      const { out } = runAll(shell, dir, [['report', `HOME="$PWD"\n${body}`]], true);
+      const report = out.get('report').join('\n');
+      assert.ok(report.includes('.claude/tasks/dead one'), report);
+      assert.ok(!report.includes('live one'), report);
+      assert.ok(!report.includes('rm -rf'), report);
     });
 
     test(`${shell}: the phase archive moves the directories the old command moved, hidden ones too, and no file or link`, (t) => {

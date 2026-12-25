@@ -64,7 +64,7 @@ grep -r "import.*stripe\|import.*supabase\|import.*aws\|import.*@" src/ --includ
 
 **arch:**
 ```bash
-{ git -c core.quotePath=false ls-files -co -- . 2>/dev/null || git -c core.quotePath=false grep --no-index -l -e '' -- . 2>/dev/null; } | awk -F/ 'BEGIN { print "." } !/(^|\/)node_modules\// { p = "."; for (i = 1; i < NF; i++) { p = p "/" $i; print p } }' | sort -u | head -50
+git -c core.quotePath=false grep --no-index -l -e '' -- . ':(exclude,glob)**/node_modules/**' 2>/dev/null | awk -F/ 'BEGIN { print "." } !/(^|\/)node_modules\// { p = "."; for (i = 1; i < NF; i++) { p = p "/" $i; print p } }' | sort -u | head -50
 ls src/index.* src/main.* src/app.* src/server.* app/page.* 2>/dev/null
 grep -r "^import" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -100
 ```
@@ -74,14 +74,14 @@ grep -r "^import" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -10
 ls .eslintrc* .prettierrc* eslint.config.* biome.json 2>/dev/null
 cat .prettierrc 2>/dev/null
 ls jest.config.* vitest.config.* 2>/dev/null
-{ git -c core.quotePath=false ls-files -co --exclude-standard -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' 2>/dev/null || git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' 2>/dev/null; } | head -30
+git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' 2>/dev/null | head -30
 ls src/**/*.ts 2>/dev/null | head -10
 ```
 
 **concerns:**
 ```bash
 grep -rn "TODO\|FIXME\|HACK\|XXX" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -50
-{ git -c core.quotePath=false ls-files -co --exclude-standard -- ':(glob)src/**/*.ts' ':(glob)src/**/*.tsx' 2>/dev/null || git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)src/**/*.ts' ':(glob)src/**/*.tsx' 2>/dev/null; } | tr '\n' '\0' | xargs -0 wc -l 2>/dev/null | sort -rn | head -20
+git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)src/**/*.ts' ':(glob)src/**/*.tsx' 2>/dev/null | tr '\n' '\0' | xargs -0 wc -l 2>/dev/null | sort -rn | head -20
 grep -rn "return null\|return \[\]\|return {}" src/ --include="*.ts" --include="*.tsx" 2>/dev/null | head -30
 ```
 

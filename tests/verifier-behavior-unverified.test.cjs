@@ -169,7 +169,7 @@ function verifierProbeContract(content) {
   const probeTable = findTableWithColumns(section, ['Probe', 'Command', 'Result', 'Status']);
   return {
     title: 'Step 7c: Probe Execution',
-    conventionalDiscoveryCommand: codeBlocks[0]?.split('\n').find((line) => line.startsWith('{ git ')) || null,
+    conventionalDiscoveryCommand: codeBlocks[0]?.split('\n').find((line) => line.startsWith('git -c ')) || null,
     declaredDiscoveryCommand: codeBlocks[0]?.split('\n').find((line) => line.startsWith('grep -R')) || null,
     executionCommand: codeBlocks[1] || '',
     executionSteps,
@@ -190,7 +190,7 @@ describe('bug #3321: gsd-verifier runs probes instead of trusting SUMMARY claims
     assert.equal(contract.title, 'Step 7c: Probe Execution');
     assert.equal(
       contract.conventionalDiscoveryCommand,
-      "{ git -c core.quotePath=false ls-files -co --exclude-standard -- ':(glob)scripts/**/tests/probe-*.sh' 2>/dev/null || git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)scripts/**/tests/probe-*.sh' 2>/dev/null; } | sort",
+      "git -c core.quotePath=false grep --no-index -l -e '' -- ':(glob)scripts/**/tests/probe-*.sh' ':(exclude,glob)**/node_modules/**' 2>/dev/null | sort",
     );
     assert.equal(
       contract.declaredDiscoveryCommand,

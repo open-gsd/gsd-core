@@ -150,9 +150,9 @@ Before generating the test plan, discover the project's existing test structure:
 
 ```bash
 # Find existing test directories
-{ git -c core.quotePath=false ls-files -co --exclude-standard -- . 2>/dev/null || git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- . 2>/dev/null; } | awk -F/ '{ p = "."; for (i = 1; i <= NF; i++) { p = p "/" $i; if ((i < NF && $i ~ /test/) || $i ~ /spec|__tests__/) print p } }' | sort -u | head -20
+git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- . 2>/dev/null | awk -F/ '{ p = "."; for (i = 1; i <= NF; i++) { p = p "/" $i; if ((i < NF && $i ~ /test/) || $i ~ /spec|__tests__/) print p } }' | sort -u | head -20
 # Find existing test files for convention matching
-{ git -c core.quotePath=false ls-files -co --exclude-standard -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' ':(glob)**/*Tests.fs' ':(glob)**/*Test.fs' 2>/dev/null || git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' ':(glob)**/*Tests.fs' ':(glob)**/*Test.fs' 2>/dev/null; } | head -20
+git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- ':(glob)**/*.test.*' ':(glob)**/*.spec.*' ':(glob)**/*Tests.fs' ':(glob)**/*Test.fs' 2>/dev/null | head -20
 # Check for test runners
 ls package.json *.sln 2>/dev/null || true
 ```

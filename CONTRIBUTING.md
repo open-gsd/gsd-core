@@ -1497,10 +1497,18 @@ printed as `file:line: rule reason: detail`.
   zsh: `shopt -s nullglob 2>/dev/null || true; setopt NULL_GLOB 2>/dev/null || true`, then
   `for f in dir/*.md; do [ -e "$f" ] || continue; …; done`.
 - For files anywhere in the user's project, use
-  `git ls-files -co --exclude-standard -- '<pathspec>' 2>/dev/null || git grep --no-index --exclude-standard -l -e '' -- '<pathspec>'`.
-  The fallback serves directories outside a repository and skips empty files. Leave
-  `--exclude-standard` out when the step needs files that git ignores.
+  `git -c core.quotePath=false grep --no-index --exclude-standard -l -e '' -- '<pathspec>' 2>/dev/null`.
+  It works inside and outside a repository, enters nested repositories, and lists neither deleted
+  files nor symlinks. Its two limits: it lists no empty file, and with `--exclude-standard` it leaves
+  out a tracked file that matches an ignore rule. It exits 1 when nothing matches. When the step
+  needs ignored files, drop `--exclude-standard` and add `':(exclude,glob)**/node_modules/**'`.
+  Names have no `./` prefix; add one (`sed 's|^|./|'`) where they become arguments.
 - For a test on a file's age, read the time with `node`.
+
+A refused command is also reported when it is named by a literal path (`/usr/bin/find`), in a literal
+`eval` string, in a heredoc fed to a shell, and in a fence with no language that reads as shell. The
+reader does not follow a command name built at run time, and it does not read a script piped into a
+shell (`echo '…' | sh`).
 
 **To add a command to the table**, add a row to `EXTERNAL` in `scripts/lib/shipped-shell-table.cjs`
 in the same PR as the first shipped call of it; a test fails on an unused row. Add it only if it is
@@ -1514,8 +1522,9 @@ instead. A template that takes no arguments carries no block.
 **R9, `unreachable_workflow`:** reference the workflow from a command, agent or skill, directly or
 through a workflow one of them reaches, or delete it.
 
-The only exemption is `# gsd-scan-ignore: #NNN` (or a URL) on the finding's own line, for a
-deliberate counter-example.
+The only exemption is `# gsd-scan-ignore: #NNN` (a number from 1 up, or a URL with a host) on the
+finding's own line, for a deliberate counter-example. A marker without that reference is a finding on
+any markdown line.
 
 ### A conflicted PR runs no CI
 
