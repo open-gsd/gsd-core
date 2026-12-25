@@ -551,7 +551,9 @@ such as a bare `PLAN.md` beside none that are canonical):
 
 Both fields are absent from an `error` payload, and when the nested `plans/`
 directory cannot be listed. Read an absent or other value as unknown. `incomplete`
-(plan ids, scheduled plans only) keeps its meaning.
+(plan ids, scheduled plans only) keeps its meaning. A `depends_on` cycle is an
+error while a plan is open; in a phase that is `complete` it is reported in
+`warning` and the command exits 0.
 
 ### Phase SUMMARY artifact check
 

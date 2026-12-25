@@ -23,7 +23,7 @@ import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
 const { isSummaryFileBlocked } = planDependencyGraphMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7392: CommonJS import of the shared escape set
 import ioMod = require('./io.cjs');
-const { INVISIBLE_OR_BIDI_RE } = ioMod;
+const { INVISIBLE_OR_BIDI_RE, escapeInvisible } = ioMod;
 
 // Excluded derivative files
 const PLAN_OUTLINE_RE = /-OUTLINE\.md$/i;
@@ -315,18 +315,7 @@ function planCompletion(
 function printableName(name: string): string {
   return name
     .replace(/[\u0000-\u001f\u007f]/g, '?')
-    .replace(INVISIBLE_OR_BIDI_RE, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
-}
-
-/**
- * The plan number a plan file name carries, the one `## Current Position` counts in: `01-02-PLAN.md`,
- * `01-PLAN-02-slug.md` and `plans/PLAN-02.md` are all 2. `null` for a name that carries none.
- */
-function planFileNumber(planFile: string): number | null {
-  const base = planFile.slice(planFile.lastIndexOf('/') + 1);
-  const match = /^(?:\d+[A-Z]?(?:\.\d+)*-)?PLAN-(\d+)/i.exec(base)
-    ?? /(?:^|-)(\d+)$/.exec(coreUtils.extractCanonicalPlanId(base));
-  return match ? Number(match[1]) : null;
+    .replace(INVISIBLE_OR_BIDI_RE, escapeInvisible);
 }
 
 // CJS callers do: const scanPhasePlans = require('./plan-scan.cjs')
@@ -334,7 +323,6 @@ function planFileNumber(planFile: string): number | null {
 // Using export = with extra properties attached.
 export = Object.assign(scanPhasePlans, {
   planCompletion,
-  planFileNumber,
   printableName,
   scheduledPlanFiles,
   scanPhasePlans,

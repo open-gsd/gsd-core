@@ -1345,7 +1345,18 @@ function stateReplaceFieldWithFallback(content: string, primary: string, fallbac
  * repair values are computed from the SAME set `outstanding` was, and can
  * never disagree with a count-based decision either.
  */
-type PhaseDiskAnswer = { dir: string; outstanding: string[]; blocked: string[]; planCount: number; summaryCount: number };
+type PhaseDiskAnswer = {
+  dir: string; positions: string[]; outstanding: string[]; blocked: string[]; planCount: number; summaryCount: number;
+};
+
+/**
+ * The list a STATE.md `Plan: N of M` counts: the phase's live plans in file-name order, N being a
+ * position in it and not a number out of a file name. `firstPlanToRun` writes N from it and
+ * advance-plan reads N back.
+ */
+function positionPlans(livePlanFiles: readonly string[]): string[] {
+  return [...livePlanFiles].sort();
+}
 
 function scanOutstanding(phasesDir: string, dir: string): PhaseDiskAnswer | null {
   const phaseDirPath = path.join(phasesDir, dir);
@@ -1356,7 +1367,10 @@ function scanOutstanding(phasesDir: string, dir: string): PhaseDiskAnswer | null
   const { completionSummaries, incompletePlans: outstanding, blockedPlans: blocked } = scanPhasePlans.planCompletion(
     phaseDirPath, scan.planFiles, scan.summaryFiles,
   );
-  return { dir, outstanding, blocked, planCount: scan.planFiles.length, summaryCount: completionSummaries.length };
+  return {
+    dir, positions: positionPlans(scan.planFiles), outstanding, blocked,
+    planCount: scan.planFiles.length, summaryCount: completionSummaries.length,
+  };
 }
 
 function unsummarizedPlansForPositionPhase(
@@ -1493,9 +1507,9 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     // not move past it. A plan with no SUMMARY at all advances as before (wave-parallel execution).
     if (result.data?.['advanced'] === true && positionPhase !== null) {
       const diskAnswer = unsummarizedPlansForPositionPhase(ctx, positionPhase);
-      const stuck = diskAnswer?.blocked.filter((p) => scanPhasePlans.planFileNumber(p) === result.data?.['previous_plan']) ?? [];
-      if (diskAnswer && stuck.length > 0) {
-        blockedRef.value = { dir: diskAnswer.dir, plans: stuck };
+      const current = diskAnswer?.positions[Number(result.data['previous_plan']) - 1];
+      if (diskAnswer && current !== undefined && diskAnswer.blocked.includes(current)) {
+        blockedRef.value = { dir: diskAnswer.dir, plans: [current] };
         resultData = result.data;
         precomputedUpdated = [];
         return content;
@@ -7350,7 +7364,7 @@ function firstPlanToRun(ctx: ProjectContext, phaseNumber: string | number): numb
   if (!located || !located.found) return null;
   const { plans, incomplete_plans: incomplete } = located;
   if (incomplete.length === 0 || incomplete.length === plans.length) return null;
-  const index = plans.indexOf(incomplete[0]);
+  const index = positionPlans(plans).indexOf(positionPlans(incomplete)[0]);
   return index === -1 ? null : index + 1;
 }
 

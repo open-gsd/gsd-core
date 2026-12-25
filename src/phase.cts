@@ -1270,12 +1270,17 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
 
   const { level, visited, order, unresolved } = computeDependencyLevels(rawPlans, planMap, canonicalToId, shortFormToId);
 
+  // #7392: with no live plan open the order of the plans no longer matters, so a cycle in a finished
+  // phase is reported as a warning. `phase complete` accepts such a phase, and `next` passes it.
+  let cycleWarning: string | null = null;
   if (visited < rawPlans.length) {
     const cycleNodes = rawPlans.filter((p) => !level.has(p.id)).map((p) => p.id);
-    error(
-      `depends_on cycle detected in phase ${normalized} — cycle involves: ${cycleNodes.join(', ')}`,
-    );
-    return;
+    const cycle = `depends_on cycle detected in phase ${normalized} — cycle involves: ${cycleNodes.join(', ')}`;
+    if (completion !== 'complete') {
+      error(cycle);
+      return;
+    }
+    cycleWarning = planScanMod.printableName(cycle);
   }
 
   // #2830: single shared halt-propagation pass, reusing the SAME id
@@ -1439,7 +1444,8 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
     has_checkpoints: hasCheckpoints,
     ...(completion === undefined ? {} : { completion, open_plans: incompletePlans.map(planScanMod.printableName) }),
   };
-  if (planNamingWarning) result['warning'] = planNamingWarning;
+  const warning = [planNamingWarning, cycleWarning].filter(Boolean).join(' ');
+  if (warning) result['warning'] = warning;
   if (warnings.length > 0) result['warnings'] = warnings;
 
   output(result, raw);
@@ -7235,6 +7241,13 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   } catch (readErr) {
     error(
       `Phase ${phaseNum} cannot be completed: its plan directory is unreadable (${phaseInfo['directory'] as string}: ${(readErr as NodeJS.ErrnoException).code || (readErr as Error).message}), so plan coverage cannot be verified. Restore read access and retry — a coverage gate that passes when it cannot read the plans is no gate at all (#2648).`,
+      ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
+    );
+  }
+  // #7392: the root listed, but the scan could not list the nested `plans/`: the plan set is not known.
+  if (coverageScan.scope !== SCOPE.COMPLETE) {
+    error(
+      `Phase ${phaseNum} cannot be completed: its plan directory is unreadable (${planScanMod.printableName(phaseInfo['directory'] as string)}/plans), so plan coverage cannot be verified. Restore read access and retry — a coverage gate that passes when it cannot read the plans is no gate at all (#2648).`,
       ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
     );
   }
