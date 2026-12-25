@@ -11,7 +11,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | Surface | Items | Documented | Fully documented | Missing items | Missing options |
 |---------|------:|-----------:|-----------------:|--------------:|----------------:|
 | [Slash commands](#slash-commands) | 73 | 73 | 73 | 0 | 0 |
-| [`gsd-tools` verbs](#gsd-tools-verbs) | 204 | 186 | 168 | 18 | 33 |
+| [`gsd-tools` verbs](#gsd-tools-verbs) | 204 | 204 | 204 | 0 | 0 |
 | [Config keys](#config-keys) | 133 | 133 | 133 | 0 | 0 |
 | [Agents](#agents) | 36 | 36 | 36 | 0 | 0 |
 | [Hooks](#hooks) | 33 | 33 | 33 | 0 | 0 |
@@ -143,33 +143,33 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `history-digest` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `ingest-docs.cycle-check` | [CLI-TOOLS.md#ingest-docs-cycle-check---dir-classifications-dir](../CLI-TOOLS.md#ingest-docs-cycle-check---dir-classifications-dir) | Reference | 1/1 | — |
 | `init.autonomous` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
-| `init.code-review` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/2 | `--phase` |
+| `init.code-review` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
 | `init.complete-milestone` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
-| `init.debug` | — | — | 0/1 | `--diagnose` |
-| `init.discuss-phase-assumptions` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/2 | `--phase` |
+| `init.debug` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
+| `init.discuss-phase-assumptions` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
 | `init.docs-update` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
-| `init.execute-phase` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 0/4 | `--phase`, `--tdd`, `--validate`, `--wave` |
-| `init.ingest-docs` | — | — | n/a | — |
-| `init.list-workspaces` | — | — | n/a | — |
+| `init.execute-phase` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 4/4 | — |
+| `init.ingest-docs` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
+| `init.list-workspaces` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
 | `init.manager` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
 | `init.map-codebase` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
 | `init.milestone-op` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
-| `init.new-milestone` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 0/1 | `--reset-phase-numbers` |
-| `init.new-project` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 0/1 | `--auto` |
-| `init.new-workspace` | — | — | n/a | — |
+| `init.new-milestone` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
+| `init.new-project` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
+| `init.new-workspace` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
 | `init.onboard` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
-| `init.phase-op` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 0/1 | `--phase` |
-| `init.plan-phase` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 0/9 | `--chunked`, `--granularity`, `--ingest`, `--phase`, `--prd`, `--research-phase`, `--reviews`, `--tdd`, `--validate` |
-| `init.progress` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 0/1 | `--forensic` |
-| `init.quick` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/5 | `--discuss`, `--full`, `--research`, `--validate` |
-| `init.quick-batch` | — | — | 0/2 | `--research`, `--validate` |
-| `init.remove-workspace` | — | — | n/a | — |
+| `init.phase-op` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
+| `init.plan-phase` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 9/9 | — |
+| `init.progress` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
+| `init.quick` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 5/5 | — |
+| `init.quick-batch` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
+| `init.remove-workspace` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
 | `init.resume` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
-| `init.review` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 0/1 | `--phase` |
-| `init.todos` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 0/1 | `--phase` |
+| `init.review` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
+| `init.todos` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
 | `init.transition` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | n/a | — |
 | `init.update` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 2/2 | — |
-| `init.verify-work` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 0/1 | `--phase` |
+| `init.verify-work` | [CLI-TOOLS.md#init-commands-compound-context-loading](../CLI-TOOLS.md#init-commands-compound-context-loading) | Reference | 1/1 | — |
 | `inspect-dispatch-isolation` | [CLI-TOOLS.md#executor-routing-and-dispatch-identity](../CLI-TOOLS.md#executor-routing-and-dispatch-identity) | Reference | 7/7 | — |
 | `lane-evidence-clear` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | 1/1 | — |
 | `lane-evidence-persist` | [COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear](../COMMANDS.md#lane-evidence-persist-lane-evidence-read-lane-evidence-clear) | Reference | n/a | — |
@@ -190,16 +190,16 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `normalize-test-command` | [CLI-TOOLS.md#environment-and-codebase-map-helpers](../CLI-TOOLS.md#environment-and-codebase-map-helpers) | Reference | n/a | — |
 | `package-legitimacy.check` | [CLI-TOOLS.md#package-legitimacy](../CLI-TOOLS.md#package-legitimacy) | Reference | 1/1 | — |
 | `phase-plan-index` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
-| `phase.add` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 0/1 | `--id` |
-| `phase.add-batch` | — | — | 0/1 | `--descriptions` |
-| `phase.complete` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 0/1 | `--phase` |
+| `phase.add` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
+| `phase.add-batch` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
+| `phase.complete` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
 | `phase.insert` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
-| `phase.list-plans` | — | — | 0/1 | `--phase` |
-| `phase.mvp-mode` | — | — | 0/1 | `--cli-flag` |
+| `phase.list-plans` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
+| `phase.mvp-mode` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
 | `phase.next-decimal` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | n/a | — |
 | `phase.remove` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
-| `phase.tdd-applicable` | — | — | 0/1 | `--cli-flag` |
-| `phase.uat-passed` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/2 | `--uat-only` |
+| `phase.tdd-applicable` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 1/1 | — |
+| `phase.uat-passed` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 2/2 | — |
 | `phases.clear` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 3/3 | — |
 | `phases.list` | [CLI-TOOLS.md#phase-commands](../CLI-TOOLS.md#phase-commands) | Reference | 3/3 | — |
 | `pr-subrepo` | [CLI-TOOLS.md#pr-subrepo-message---repo-path---branch-name](../CLI-TOOLS.md#pr-subrepo-message---repo-path---branch-name) | Reference | 2/2 | — |
@@ -235,9 +235,9 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `review.id-seed` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 2/2 | — |
 | `review.open-findings` | [CLI-TOOLS.md#review-history](../CLI-TOOLS.md#review-history) | Reference | 6/6 | — |
 | `roadmap.analyze` | [CLI-TOOLS.md#roadmap-commands](../CLI-TOOLS.md#roadmap-commands) | Reference | n/a | — |
-| `roadmap.annotate-dependencies` | — | — | n/a | — |
+| `roadmap.annotate-dependencies` | [CLI-TOOLS.md#roadmap-commands](../CLI-TOOLS.md#roadmap-commands) | Reference | n/a | — |
 | `roadmap.get-phase` | [CLI-TOOLS.md#roadmap-commands](../CLI-TOOLS.md#roadmap-commands) | Reference | n/a | — |
-| `roadmap.milestone-scope` | — | — | n/a | — |
+| `roadmap.milestone-scope` | [CLI-TOOLS.md#roadmap-commands](../CLI-TOOLS.md#roadmap-commands) | Reference | n/a | — |
 | `roadmap.update-plan-progress` | [CLI-TOOLS.md#roadmap-commands](../CLI-TOOLS.md#roadmap-commands) | Reference | n/a | — |
 | `roadmap.upgrade` | [COMMANDS.md#roadmap-upgrade---convention-target](../COMMANDS.md#roadmap-upgrade---convention-target) | Reference | 2/2 | — |
 | `roadmap.validate` | [COMMANDS.md#roadmap-validate](../COMMANDS.md#roadmap-validate) | Reference | n/a | — |
@@ -249,7 +249,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `state-snapshot` | [CLI-TOOLS.md#state-snapshot](../CLI-TOOLS.md#state-snapshot) | Reference | n/a | — |
 | `state.add-blocker` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 2/2 | — |
 | `state.add-decision` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 5/5 | — |
-| `state.add-roadmap-evolution` | — | — | 0/6 | `--action`, `--after`, `--note`, `--note-file`, `--phase`, `--urgent` |
+| `state.add-roadmap-evolution` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 6/6 | — |
 | `state.advance-plan` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | n/a | — |
 | `state.begin-phase` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 3/3 | — |
 | `state.complete-phase` | [COMMANDS.md#state-complete-phase---phase-n](../COMMANDS.md#state-complete-phase---phase-n) | Reference | 1/1 | — |
@@ -258,7 +258,7 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `state.load` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | n/a | — |
 | `state.milestone-switch` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 2/2 | — |
 | `state.patch` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | n/a | — |
-| `state.planned-phase` | [COMMANDS.md#state-planned-phase](../COMMANDS.md#state-planned-phase) | Reference | 2/3 | `--name` |
+| `state.planned-phase` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 3/3 | — |
 | `state.prune` | [CLI-TOOLS.md#state-prune](../CLI-TOOLS.md#state-prune) | Reference | 2/2 | — |
 | `state.rebuild` | [COMMANDS.md#state-rebuild---dry-run---verbose](../COMMANDS.md#state-rebuild---dry-run---verbose) | Reference | 2/2 | — |
 | `state.record-metric` | [CLI-TOOLS.md#state-commands](../CLI-TOOLS.md#state-commands) | Reference | 5/5 | — |
@@ -286,24 +286,24 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `user-story.validate` | [CLI-TOOLS.md#user-storyvalidate---story-text](../CLI-TOOLS.md#user-storyvalidate---story-text) | Reference | 1/1 | — |
 | `validate.agents` | [COMMANDS.md#validate-agents](../COMMANDS.md#validate-agents) | Reference | n/a | — |
 | `validate.consistency` | [CLI-TOOLS.md#validation-commands](../CLI-TOOLS.md#validation-commands) | Reference | n/a | — |
-| `validate.context` | [CLI-TOOLS.md#validation-commands](../CLI-TOOLS.md#validation-commands) | Reference | 1/3 | `--context-window`, `--tokens-used` |
-| `validate.health` | [CLI-TOOLS.md#validation-commands](../CLI-TOOLS.md#validation-commands) | Reference | 1/2 | `--backfill` |
+| `validate.context` | [CLI-TOOLS.md#validation-commands](../CLI-TOOLS.md#validation-commands) | Reference | 3/3 | — |
+| `validate.health` | [CLI-TOOLS.md#validation-commands](../CLI-TOOLS.md#validation-commands) | Reference | 2/2 | — |
 | `verification.all-summarized` | [CLI-TOOLS.md#verification-all-summarized-execute-phases-all-plans-summarized-decision-6096](../CLI-TOOLS.md#verification-all-summarized-execute-phases-all-plans-summarized-decision-6096) | Reference | 3/3 | — |
-| `verification.append-audit` | — | — | 0/3 | `--date`, `--heading`, `--rows` |
-| `verification.fingerprint` | — | — | 0/1 | `--files` |
-| `verification.resolve-file` | — | — | n/a | — |
+| `verification.append-audit` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | 3/3 | — |
+| `verification.fingerprint` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | 1/1 | — |
+| `verification.resolve-file` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | n/a | — |
 | `verification.status` | [CLI-TOOLS.md#verification-status-the-verification-verdict-5118](../CLI-TOOLS.md#verification-status-the-verification-verdict-5118) | Reference | n/a | — |
 | `verify-path-exists` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | n/a | — |
 | `verify-summary` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | 1/1 | — |
 | `verify.artifacts` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | n/a | — |
 | `verify.codebase-drift` | [CLI-TOOLS.md#verify-codebase-drift-structural-drift-of-the-codebase-map-2003-5134](../CLI-TOOLS.md#verify-codebase-drift-structural-drift-of-the-codebase-map-2003-5134) | Reference | n/a | — |
 | `verify.commits` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | n/a | — |
-| `verify.context-drift` | — | — | n/a | — |
+| `verify.context-drift` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | n/a | — |
 | `verify.key-links` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | n/a | — |
 | `verify.phase-completeness` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | n/a | — |
 | `verify.plan-structure` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | 1/1 | — |
 | `verify.references` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | n/a | — |
-| `verify.schema-drift` | — | — | 0/1 | `--skip` |
+| `verify.schema-drift` | [CLI-TOOLS.md#verification-commands](../CLI-TOOLS.md#verification-commands) | Reference | 1/1 | — |
 | `websearch` | [CLI-TOOLS.md#utility-commands](../CLI-TOOLS.md#utility-commands) | Reference | 2/2 | — |
 | `workstream.complete` | [CLI-TOOLS.md#workstream-complete-name](../CLI-TOOLS.md#workstream-complete-name) | Reference | n/a | — |
 | `workstream.create` | [CLI-TOOLS.md#workstreams](../CLI-TOOLS.md#workstreams) | Reference | 2/2 | — |
