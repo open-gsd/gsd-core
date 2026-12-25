@@ -240,6 +240,36 @@ test('filesystem stateIO: a STATE.md write that cannot take the lock throws and 
   assert.equal(fs.readFileSync(file, 'utf8'), '# before\n', 'STATE.md is untouched when the lock cannot be taken');
 });
 
+test('filesystem stateIO: a lock error names no absolute path when the linked root is retargeted during the wait (#5120)', (t) => {
+  const dir = fs.realpathSync(createTempDir('state-io-5120-retarget-'));
+  t.after(() => cleanup(dir));
+  const before = path.join(dir, 'private-plans');
+  const after = path.join(dir, 'other-plans');
+  const root = path.join(dir, '.planning');
+  fs.mkdirSync(before);
+  fs.mkdirSync(after);
+  // 'junction' needs no privilege on Windows; POSIX ignores the type.
+  fs.symlinkSync(before, root, 'junction');
+  const lock = path.join(before, 'STATE.md.lock');
+
+  // The link moves at the lock open, and the error carries the path that was locked.
+  const realOpen = fs.openSync;
+  mock.method(fs, 'openSync', function (target, ...rest) {
+    if (String(target) !== lock) return realOpen.call(this, target, ...rest);
+    fs.unlinkSync(root);
+    fs.symlinkSync(after, root, 'junction');
+    throw Object.assign(new Error(`EROFS: read-only file system, open '${target}'`), { code: 'EROFS' });
+  });
+  t.after(() => mock.restoreAll());
+
+  assert.throws(
+    () => createStateIO({ io: 'filesystem' }, { root }).write(path.join(root, 'STATE.md'), '# new\n'),
+    (err) => err.code === 'EROFS' && err.message.includes('STATE.md.lock') && !err.message.includes(dir),
+  );
+  mock.restoreAll();
+  assert.equal(fs.realpathSync(root), after, 'precondition: the root was retargeted');
+});
+
 test('filesystem stateIO: every other destination is written byte-for-byte with no lock (ADR-1239 today\'s behavior)', (t) => {
   const dir = createTempDir('state-io-bytes-');
   t.after(() => cleanup(dir));
