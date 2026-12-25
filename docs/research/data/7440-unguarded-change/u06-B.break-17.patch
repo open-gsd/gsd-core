@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/logs/api_collector.py b/src/unifi_scanner/logs/api_collector.py
+index 623097d..1e4492c 100644
+--- a/src/unifi_scanner/logs/api_collector.py
++++ b/src/unifi_scanner/logs/api_collector.py
+@@ -127,7 +127,7 @@ class APILogCollector:
+ 
+         # Filter by since_timestamp if provided (client-side filtering)
+         # UniFi API doesn't support timestamp filtering on events endpoint
+-        if self.since_timestamp:
++        if False:
+             unfiltered_count = len(entries)
+             # Apply 5-minute clock skew tolerance (STATE-07)
+             effective_cutoff = self.since_timestamp - timedelta(minutes=5)

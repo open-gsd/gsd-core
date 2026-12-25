@@ -28,7 +28,7 @@ Any status other than `passed`/`human_needed`/`gaps_found`: handle_blocker with 
 
 If still `gaps_found` after this retry, display `Gaps persist after closure attempt.` and ask `Continue anyway` / `Stop autonomous mode`.
 
-On "Continue anyway": record `verification_deferred_gaps` using the table in the "Continue without fixing" branch of `autonomous.md`, display `Phase ${PHASE_NUM} ⏭ verification_deferred_gaps — resume with /gsd:plan-phase ${PHASE_NUM} --gaps`, then handle_blocker: "Verification gaps deferred for phase ${PHASE_NUM}."
+On "Continue anyway": record `verification_deferred_gaps` in the `## Deferred Verification` table of the "Continue without validation" branch of `autonomous.md`, with the row of its "Continue without fixing" branch, display `Phase ${PHASE_NUM} ⏭ verification_deferred_gaps — resume with /gsd:plan-phase ${PHASE_NUM} --gaps`, then handle_blocker: "Verification gaps deferred for phase ${PHASE_NUM}."
 On "Stop autonomous mode": Go to handle_blocker.
 
 This limits gap closure to 1 retry.

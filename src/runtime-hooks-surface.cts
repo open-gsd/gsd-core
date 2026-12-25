@@ -47,6 +47,9 @@ import {
 } from './host-integration-adapters/imperative-hook-bus.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import shellCmdProjection = require('./shell-command-projection.cjs');
+// The install file plan requires this module only inside its planners, so no load cycle.
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7472: CommonJS export= module
+import installFilePlan = require('./install-file-plan.cjs');
 const {
   isManagedHookBasename,
   isManagedHookCommand,
@@ -2103,6 +2106,17 @@ function mergeGsdAgentsMd(filePath: string, gsdContent: string): void {
 // writeClineArtifacts
 // ---------------------------------------------------------------------------
 
+/** Copy the scripts a hook bus runs itself, through the install plan; returns the ones copied. */
+function copyHookBusScripts(targetDir: string, srcHooksDir: string, scripts: readonly string[]): Set<string> {
+  const { applyPlannedFiles, planHookScripts } = installFilePlan;
+  const files = planHookScripts('runtime-config', path.join(targetDir, 'hooks'), srcHooksDir, scripts);
+  applyPlannedFiles(files, {
+    rootDir: targetDir,
+    transforms: { 'hook-script': (content) => content.replace(/gsd:/gi, 'gsd-') },
+  });
+  return new Set(files.map((file) => path.basename(file.dest)));
+}
+
 function writeClineArtifacts(targetDir: string, isGlobalInstall: boolean): { written: string[]; configuredEntrypoints: ConfiguredEntrypoint[] } {
   const written: string[] = [];
   const configuredEntrypoints: ConfiguredEntrypoint[] = [];
@@ -2118,14 +2132,17 @@ function writeClineArtifacts(targetDir: string, isGlobalInstall: boolean): { wri
     }
   } catch { /* best-effort migration */ }
 
+  const { clineEntries } = installFilePlan;
+  const entries = clineEntries(targetDir, isGlobalInstall ? os.homedir() : undefined);
+
   fs.mkdirSync(clinerulesDir, { recursive: true });
-  fs.writeFileSync(path.join(clinerulesDir, 'gsd.md'), buildClineRulesBody());
+  fs.writeFileSync(entries.rules.dest, buildClineRulesBody());
   written.push('.clinerules/gsd.md');
   console.log(`  ${green}✓${reset} Wrote .clinerules/gsd.md`);
 
   const hooksDir = path.join(clinerulesDir, 'hooks');
   fs.mkdirSync(hooksDir, { recursive: true });
-  const hookPath = path.join(hooksDir, 'PreToolUse');
+  const hookPath = entries.hook.dest;
   fs.writeFileSync(hookPath, buildClinePreToolUseHook());
   try { fs.chmodSync(hookPath, 0o755); } catch { /* Windows: hooks unsupported anyway */ }
   written.push('.clinerules/hooks/PreToolUse');
@@ -2145,9 +2162,9 @@ function writeClineArtifacts(targetDir: string, isGlobalInstall: boolean): { wri
     platform: process.platform,
   });
 
-  if (isGlobalInstall) {
+  if (entries.agentsMd) {
     try {
-      const agentsPath = path.join(os.homedir(), '.agents', 'AGENTS.md');
+      const agentsPath = entries.agentsMd.dest;
       mergeGsdAgentsMd(agentsPath, buildClineAgentsMdBody());
       console.log(`  ${green}✓${reset} Merged GSD instructions into ~/.agents/AGENTS.md`);
     } catch (err) {
@@ -2351,11 +2368,34 @@ function stageTransitiveHookLibs(opts: {
   destLibDir: string;
   runtimeLabel: string;
   transform?: (content: string) => string;
+  /** The config dir every helper is confined to; without it, the parent of `destLibDir`. */
+  configDir?: string;
 }): string[] {
-  const { seedSources, srcLibDir, destLibDir, runtimeLabel, transform } = opts;
+  const { destLibDir, transform, configDir = path.dirname(destLibDir) } = opts;
+  const staged: string[] = [];
+  const { applyPlannedFiles, hookLibEntry } = installFilePlan;
+  walkTransitiveHookLibs(opts, (name, source) => {
+    fs.mkdirSync(destLibDir, { recursive: true });
+    applyPlannedFiles([hookLibEntry('runtime-config', source, path.join(destLibDir, name))], {
+      rootDir: configDir,
+      transforms: { 'hook-script': (content) => (transform ? transform(content) : content) },
+    });
+    staged.push(name);
+  });
+  return staged;
+}
+
+/**
+ * The walk behind `stageTransitiveHookLibs`: `visit` receives each required helper, in
+ * the order it is staged. The install plan lists the same helpers through it.
+ */
+function walkTransitiveHookLibs(
+  opts: { seedSources: string[]; srcLibDir: string; runtimeLabel: string; transform?: (content: string) => string },
+  visit: (name: string, source: string) => void,
+): void {
+  const { seedSources, srcLibDir, runtimeLabel, transform } = opts;
   const requiredLibFiles = new Set<string>();
   const scannedLibFiles = new Set<string>();
-  const staged: string[] = [];
   // `./X` means DIFFERENT things depending on where the scanned file lives, and
   // conflating them stages the wrong file. From a hook SCRIPT in hooks/, a bare
   // `./X` is a sibling hook-level artifact — Codex's gsd-check-update-worker.js
@@ -2414,9 +2454,7 @@ function stageTransitiveHookLibs(opts: {
   };
 
   for (const source of seedSources) scanForLibRequires(source, false);
-  if (requiredLibFiles.size === 0) return staged;
 
-  fs.mkdirSync(destLibDir, { recursive: true });
   // Iterate to a fixed point: staging a lib file can add MORE required lib
   // files (its own requires), which must themselves be staged and scanned.
   let libFile: string | undefined = [...requiredLibFiles].find((f) => !scannedLibFiles.has(f));
@@ -2446,12 +2484,10 @@ function stageTransitiveHookLibs(opts: {
     if (transform) libContent = transform(libContent);
     // Written under its RESOLVED name so an extensionless require still lands a
     // file Node can resolve at the destination.
-    fs.writeFileSync(path.join(destLibDir, resolvedName), libContent);
-    staged.push(resolvedName);
+    visit(resolvedName, libSrc);
     scanForLibRequires(libContent, true);
     libFile = [...requiredLibFiles].find((f) => !scannedLibFiles.has(f));
   }
-  return staged;
 }
 
 /**
@@ -2497,18 +2533,7 @@ function writeCursorHooksJson(targetDir: string, src: string, opts?: WriteCursor
   const events = resolveManagedHookEvents(opts.managedHookEvents);
   const hookScripts = resolveHookScripts(events);
   const srcHooksDir = path.join(src, 'hooks');
-  const installedScripts = new Set<string>();
-  for (const script of hookScripts) {
-    const srcPath = path.join(srcHooksDir, script);
-    const destPath = path.join(hooksDir, script);
-    if (fs.existsSync(srcPath)) {
-      let content = fs.readFileSync(srcPath, 'utf8');
-      content = content.replace(/gsd:/gi, 'gsd-');
-      fs.writeFileSync(destPath, content);
-      try { fs.chmodSync(destPath, 0o755); } catch { /* Windows: ignore chmod */ }
-      installedScripts.add(script);
-    }
-  }
+  const installedScripts = copyHookBusScripts(targetDir, srcHooksDir, hookScripts);
 
   // Stage the hooks/lib/ helpers the staged scripts require (#2587), TRANSITIVELY
   // (#3911 review): a lib helper can itself require a sibling under lib/ (e.g.
@@ -2528,6 +2553,7 @@ function writeCursorHooksJson(targetDir: string, src: string, opts?: WriteCursor
     destLibDir: path.join(hooksDir, 'lib'),
     runtimeLabel: 'Cursor',
     transform: (content) => content.replace(/gsd:/gi, 'gsd-'),
+    configDir: targetDir,
   });
 
   // #2717: write the CommonJS marker into hooks/ alongside the staged .js
@@ -2856,18 +2882,7 @@ function writeWindsurfHooksJson(targetDir: string, src: string, opts?: WriteWind
   fs.mkdirSync(hooksDir, { recursive: true });
 
   const srcHooksDir = path.join(src, 'hooks');
-  const installedScripts = new Set<string>();
-  for (const script of GSD_WINDSURF_HOOK_SCRIPTS) {
-    const srcPath = path.join(srcHooksDir, script);
-    const destPath = path.join(hooksDir, script);
-    if (fs.existsSync(srcPath)) {
-      let content = fs.readFileSync(srcPath, 'utf8');
-      content = content.replace(/gsd:/gi, 'gsd-');
-      fs.writeFileSync(destPath, content);
-      try { fs.chmodSync(destPath, 0o755); } catch { /* Windows: ignore chmod */ }
-      installedScripts.add(script);
-    }
-  }
+  const installedScripts = copyHookBusScripts(targetDir, srcHooksDir, GSD_WINDSURF_HOOK_SCRIPTS);
 
   // Stage the hooks/lib/ helpers these scripts require (#4087 review). Windsurf
   // sets hostBehaviors.skipSharedHooksInstall, so like Cursor it never reaches
@@ -2888,6 +2903,7 @@ function writeWindsurfHooksJson(targetDir: string, src: string, opts?: WriteWind
     destLibDir: path.join(hooksDir, 'lib'),
     runtimeLabel: 'Windsurf',
     transform: (content) => content.replace(/gsd:/gi, 'gsd-'),
+    configDir: targetDir,
   });
 
   // #2717: write the CommonJS marker into hooks/ alongside the staged .js
@@ -3357,7 +3373,7 @@ function buildCopilotHookConfig(): Record<string, unknown> {
 function writeCopilotHookConfig(targetDir: string): string {
   const hooksDir = path.join(targetDir, 'hooks');
   fs.mkdirSync(hooksDir, { recursive: true });
-  const hookPath = path.join(hooksDir, GSD_COPILOT_HOOK_FILE);
+  const hookPath = installFilePlan.copilotHookEntry(targetDir).dest;
   fs.writeFileSync(hookPath, JSON.stringify(buildCopilotHookConfig(), null, 2) + '\n');
   return hookPath;
 }
@@ -4442,6 +4458,7 @@ export = {
 
   // Shared
   stageTransitiveHookLibs,
+  walkTransitiveHookLibs,
   buildHookCommand,
   recordConfiguredHookCommand,
   applySettingsJsonHooks,

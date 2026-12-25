@@ -6,7 +6,7 @@
  * runServer, and a full injectable-stream round-trip.
  */
 
-const { test } = require('node:test');
+const { test, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { Readable } = require('node:stream');
 const fs = require('node:fs');
@@ -19,7 +19,7 @@ const {
   PROTOCOL_VERSION,
   SERVER_NAME,
 } = require('../gsd-core/bin/lib/mcp-server.cjs');
-const { createTempDir, cleanup, runGsdTools, sandboxHome, scrubConfigLocationEnv } = require('./helpers.cjs');
+const { createTempDir, createCanonicalTempDir, cleanup, runGsdTools, sandboxHome, scrubConfigLocationEnv } = require('./helpers.cjs');
 
 test('initialize: returns protocolVersion + capabilities + serverInfo', () => {
   const res = handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize' });
@@ -46,7 +46,7 @@ test('tools/list: gsd_invoke_command requires only family (#5325)', () => {
 
 for (const subcommand of [undefined, '']) {
   test(`tools/call: config-path matches the CLI with ${subcommand === undefined ? 'omitted' : 'empty'} subcommand (#5325)`, (t) => {
-    const dir = createTempDir();
+    const dir = createCanonicalTempDir();
     t.after(() => cleanup(dir));
     t.after(scrubConfigLocationEnv());
     sandboxHome(t, dir);
@@ -54,8 +54,8 @@ for (const subcommand of [undefined, '']) {
 
     const cli = runGsdTools(['config-path', '--raw', '--json-errors'], dir);
     assert.equal(cli.success, true, cli.error);
-    // On macOS the temp dir sits behind the /var -> /private/var link and the CLI may report either spelling of it,
-    // so the directory is compared by its real path.
+    // The temp dir is already canonical via createCanonicalTempDir(); compare by real path
+    // so the assertion stays spelling-independent regardless of how the CLI formats it.
     assert.equal(path.basename(cli.output), 'config.json');
     assert.equal(fs.realpathSync(path.dirname(cli.output)), fs.realpathSync(path.join(dir, '.planning')));
 
@@ -237,6 +237,63 @@ test('gsd_read_state / gsd_write_state: a relative path resolves against the ser
   assert.strictEqual(stateCall('gsd_read_state', { path: '.planning/STATE.md' }, dir).content[0].text, '# R\n');
   assert.strictEqual(stateCall('gsd_write_state', { path: 'STATE.md', content: 'x' }, dir).isError, true, 'a bare name lands in cwd, outside .planning');
   assert.strictEqual(fs.existsSync(path.join(dir, 'STATE.md')), false);
+});
+
+// #5120: gsd_write_state reaches the filesystem stateIO adapter, which wrote
+// STATE.md raw and outside the STATE.md lock. The tool's STATE.md write now
+// holds the lock and goes through the write seam (ADR-4629 guard roster).
+test('tools/call gsd_write_state: a STATE.md destination is written under the STATE.md lock, through the seam (#5120)', (t) => {
+  // The adapter writes the confined (real) path, so the fixture is named by its real path too.
+  const dir = fs.realpathSync(createTempDir('mcp-5120-'));
+  t.after(() => cleanup(dir));
+  fs.mkdirSync(path.join(dir, '.planning'));
+  const file = path.join(dir, '.planning', 'STATE.md');
+  const writes = [];
+  const record = (destination) => {
+    if (path.resolve(String(destination)) === path.resolve(file)) writes.push({ lockHeld: fs.existsSync(`${file}.lock`) });
+  };
+  const realWrite = fs.writeFileSync;
+  const realRename = fs.renameSync;
+  mock.method(fs, 'writeFileSync', function (target, ...rest) { record(target); return realWrite.call(this, target, ...rest); });
+  mock.method(fs, 'renameSync', function (from, to) { record(to); return realRename.call(this, from, to); });
+  t.after(() => mock.restoreAll());
+
+  const res = handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'gsd_write_state', arguments: { path: file, content: '# State\r\nline\r\n' } } }, { cwd: dir });
+  mock.restoreAll();
+
+  assert.strictEqual(res.result.isError, undefined, 'write must succeed');
+  assert.deepStrictEqual(JSON.parse(res.result.content[0].text), { ok: true, path: file });
+  assert.deepStrictEqual(writes, [{ lockHeld: true }], 'the one write onto STATE.md holds the STATE.md lock');
+  assert.strictEqual(fs.readFileSync(file, 'utf-8'), '# State\n\nline\n', 'STATE.md holds the content as the seam writes it (LF, a blank after the heading)');
+  assert.strictEqual(fs.existsSync(`${file}.lock`), false, 'the lock is released');
+});
+
+// #5120 with #6146: no error of the STATE.md write checks may show the client the resolved root.
+test('tools/call gsd_write_state: a refused STATE.md names it inside .planning, never by an absolute path (#5120)', (t) => {
+  const { dir } = makeStateFixture(t);
+  const realDir = fs.realpathSync(dir);
+  const nested = path.join(dir, '.planning', 'workstreams', 'a');
+  fs.mkdirSync(path.join(nested, 'STATE.md'), { recursive: true });
+  const cases = [
+    { file: path.join(nested, 'STATE.md'), expected: /ENXIO: cannot write \.planning\/workstreams\/a\/STATE\.md: / },
+    { file: path.join(dir, '.planning', 'missing', 'STATE.md'), expected: /ENOENT: / },
+  ];
+  for (const { file, expected } of cases) {
+    const res = stateCall('gsd_write_state', { path: file, content: 'x' }, dir);
+    assert.strictEqual(res.isError, true, file);
+    assert.match(res.content[0].text, expected);
+    assert.ok(!res.content[0].text.includes(dir) && !res.content[0].text.includes(realDir), res.content[0].text);
+  }
+});
+
+// #5120: the tool resolves `path` against cwd, which drops a trailing separator, so this names STATE.md.
+test('tools/call gsd_write_state: a STATE.md path ending in a separator writes STATE.md itself, through the seam (#5120)', (t) => {
+  const { dir } = makeStateFixture(t);
+  const file = path.join(dir, '.planning', 'STATE.md');
+  const res = stateCall('gsd_write_state', { path: `${file}${path.sep}`, content: 'x' }, dir);
+  assert.strictEqual(res.isError, undefined, res.content[0].text);
+  assert.strictEqual(fs.readFileSync(file, 'utf-8'), 'x\n', 'the seam ends the file in one newline');
+  assert.strictEqual(fs.existsSync(`${file}.lock`), false, 'the lock is released');
 });
 
 test('tools/call gsd_invoke_command: dispatches to the command hub (point 1); unknown family returns a hub error, not a crash', () => {

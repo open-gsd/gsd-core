@@ -148,6 +148,9 @@ node gsd-tools.cjs state update-progress
 node gsd-tools.cjs state add-decision --summary "..." [--phase N] [--rationale "..."]
 # Or from files:
 node gsd-tools.cjs state add-decision --summary-file path [--rationale-file path]
+# Text with line breaks is stored over several lines. STATE.md gets a blank line after
+# the first, so state-snapshot reads the first line only (and indented lines under it);
+# a later line of a decision or blocker that starts with "- " reads as an entry of its own.
 # Text-file inputs (--summary-file, --rationale-file, --text-file, --note-file) are
 # read once and copied into STATE.md, so any readable regular file of up to 256 KiB is
 # accepted, including one in a temp/scratch directory outside the project; a relative
@@ -194,6 +197,8 @@ node gsd-tools.cjs state milestone-switch --milestone <version> --name <name>
 
 `state update`, `state patch` and `state record-session` take single-line values: a value containing a line break — CR, LF, U+2028 LINE SEPARATOR or U+2029 PARAGRAPH SEPARATOR, each of which starts a new line for the STATE.md readers — is refused with an error naming the field or flag, before anything is written.
 
+`progress.percent` counts every phase of the milestone equally: a finished phase counts 1, an open phase counts its summarized plans divided by its plans, and the value stays at 99 or below until every phase is finished. A phase is finished when it is complete, or when it got more work after completion and its own verification report still says `passed`. A finished phase never loses its credit, so the value can stay at 100 while such a phase is open again; `state sync` then shows 99, because it recounts `completed_phases`. The stored completed count gives no credit when a phase folder or a counted ROADMAP mark exists; only without both does it decide. `state sync`, every command that rebuilds the frontmatter, `state update-progress` and `phase complete` use this one rule. The stored count of completed phases never falls on ordinary writes, but `state sync` recounts it from the disk and the ROADMAP, so `state sync` can lower the value. The exception on other writes: on a write that names one of the progress fields above, a stored completed count above the total just measured is replaced by the measured count, where that total is above 0. Any other write keeps the stored count, which then gives the percent no credit. A phase folder that cannot be listed leaves the stored counts and percent as they are, and `phase complete` names it in `warnings`. When the milestone's phases are all in its archive and the ROADMAP declares none, every write except `state sync` keeps the stored totals, counts and percent. A phase counts as completed when the disk or the ROADMAP marks it complete, once per phase and never more than the declared total; it adds no plan fraction of its own. A ROADMAP mark counts only for a phase that this milestone declares or has a folder for, so a shipped milestone's rows do not count; the declaration is a phase heading or a phase table with a `Name` column; a checklist bullet declares a phase only where the milestone has neither phase headings nor a phase table. A phase with more than one row naming it counts only when all of them are Complete; a plan row such as `1-01` never decides about its phase, neither alone nor beside other rows. `state update-progress` reports the `percent`, `completed`, `total` and `bar` that STATE.md holds after the write. Naming `Progress`, `Total Plans in Phase` or `Total Phases` with `state update` or `state patch` takes the totals from the disk scan and never lowers a completed counter. A percent given with `Progress` is held to 0-100, counts only when the body has that field, and stands only when the scan sees no phase folder, until the next command that composes the percent again; naming another field never writes the percent of the body line. A scan that finds no plan files takes `progress.total_plans` to 0. Except with `state sync`, the stored total stays when the milestone's phases are in its archive, when there is no phases folder, or when the phase counts are withheld. `progress.total_plans` comes from the disk scan or the stored value, never from the body line `Total Plans in Phase` or from `state planned-phase --plans`. `state update` lists under `preserved` the fields that kept their earlier value although the write derived another one, and under `also_updated` (present only when not empty) the other fields the write changed.
+
 `state patch` lists the fields it wrote under `updated` and those it did not under `failed`; when `failed` is not empty, `reasons` maps each failed field to why (for example a body-derived frontmatter key such as `stopped_at` names the body field to patch instead, #6506).
 
 `state record-session` lists the fields it wrote under `updated`, and under `replacedRecord` any Stopped At / Resume File value the write displaced (the `None` placeholder is not a record). In the session section, a line inside a fenced code block is an example: no session writer (`record-session`, `state update`/`patch` of a session field, `phase complete`) changes it, and neither the frontmatter sync nor `state-snapshot` reads it as a field. A field whose current value continues onto the next line is left unchanged, because a single-line write would orphan the rest (a line directly below shaped `words: text` counts as a continuation unless its label is bold or one STATE.md defines, such as `Resume file` or `Status`, since a wrapped sentence can take that shape): it is listed under `skipped` as `{ "field", "reason": "wrapped_value", "continuation" }` with a warning on stderr (the continuation is echoed up to 200 characters, then `…`), and when every field to update was skipped the call reports `"recorded": false`. With no session heading, Last session, Last Date and Resume file are not written in place — `state-snapshot` reads them from a session section only — and the call appends a `## Session` section (reported as `"created": true`, which an insert into an existing section is not) holding the new Last session and Stopped at, and the passed Resume file or else the body's existing one rather than `None` (a Stopped at skipped as wrapped carries its existing value); a carried value holding U+2028/U+2029 is left out and listed as `{ "field", "reason": "line_separator" }`, and when the document ends inside an unclosed code fence nothing is appended (it would land inside the fence) and each field the call writes (Last session, and Stopped at or Resume file when passed) that was not written in place or skipped for another reason is listed with `"reason": "unclosed_fence"`. `state record-session`, `state update` and `state patch` write a session field (Stopped At, Paused At, Resume File, Last session, Last Date) inside the session section — not a fenced example there, and not a copy in another section such as `## Session Continuity Archive` — which is where the frontmatter sync and `state-snapshot` read it. `record-session` inserts a field the section lacks; `state update` and `state patch` report it updated, and a document whose session section lacks the field, or that has no session section, reports it not found and is left unchanged. `state patch`, like `state update`, reports a field that already holds the requested value as updated. `state update` and `state patch` replace a field's first line only and do not check for a wrapped value, so a continuation line below it stays in place: fold a wrapped value onto one line before updating it with them.
@@ -234,7 +239,15 @@ Structured parse of the full STATE.md:
 node gsd-tools.cjs state-snapshot
 ```
 
-Returns JSON with: current position, phase, plan, status, decisions, blockers, metrics, last activity.
+Returns JSON with: current position, phase, plan, status, progress, last activity, decisions, blockers, paused-at, and session continuity.
+
+`decisions` is a list of `{ phase, summary, rationale }` strings and `blockers` a list of strings. They are read from every matching section, in document order: level 2 or 3 headings `Decisions` or `Accumulated … Decisions` and `Decisions Made` at any level (decisions), and level 2 or 3 headings `Blockers`, `Blockers/Concerns` or `Concerns` (blockers), in any case. A section ends at the next level 1, 2 or 3 heading (a level 4 to 6 `Decisions Made` section also ends at a heading of its own level or higher); a blockers section also ends at a `Decisions Made` heading of any level. A deeper subheading that is none of the headings above (`####` under a `##` or `###` heading) does not end a section: what is under it belongs to the section, so a table under `## Blockers` and `####` gives `S010` when no blocker is read. Two headings also read on past a subheading that does end their section (`###` under `##`), up to the next heading of the same or a higher level as their own: `-`, `*` and `+` items under such a subheading of a level 2 `Blockers` section, and the rows of a table under a subheading of any depth of a `Decisions Made` section when it is the section's first table. Other content under a subheading that ends the section is ignored, and a subheading that is itself one of the headings above starts its own section. Entries under a `###` subheading of the other level 2 headings (`Decisions`, `Accumulated … Decisions`, `Blockers/Concerns`, `Concerns`) are not read and not reported. Headings are found as the writers find them; a fence that starts inside a comment still hides the headings after it.
+
+An entry is a `-`, `*` or `+` list item. A following line that is not a list item, heading, table row or rule, or a numbered item that starts at 1 (`1.` or `1)`), belongs to it, as does an indented paragraph after a blank line. A list item that is indented deeper than the entry above it continues that entry (`- a` with `  - b` below it is one entry, `a b`). A placeholder item goes on only over an indented line right below it that is not a list item, and is then an entry. A decisions section may also hold table rows with at least three filled cells (phase, decision, rationale); the first three filled cells of a row count. A decision is written `[Phase N]: summary — rationale`; the label and the rationale are optional.
+
+These are not entries: `None`, `None yet`, `None active`, `N/A`, `Nothing`, `No blockers`, `No blockers yet`, `No decisions` and `No decisions yet` (any case, with an optional period and surrounding `()`, `_` or `*`); the instructions that the STATE.md template and the GSD-2 importer put there; table rows made only of those, `-` or `—`; fenced examples; HTML comments that start a line, through the line that closes them; a line that is only `-->`; and a line that is only `<!--` when a `-->` follows later in the document. A comment inside a line is part of the entry or table cell, and an entry that is one comment is a placeholder; a `<!--` with no closing `-->` before the next heading is text. Lines end at LF or CRLF only.
+
+`state validate` reports `S010` when a section holds other content that is not an entry and no entry of that kind was read.
 
 ### Smart Entry
 
@@ -856,6 +869,9 @@ node gsd-tools.cjs config-set <key> <value> [--dry-run]
 # Get a config value
 node gsd-tools.cjs config-get <key> [--default <value>] [--raw]
 
+# Print the whole project config, search API keys masked
+node gsd-tools.cjs config-get --all
+
 # Set model profile
 node gsd-tools.cjs config-set-model-profile <profile>
 
@@ -864,6 +880,9 @@ node gsd-tools.cjs migrate-config
 
 # Create config.json for a new project from the chosen settings
 node gsd-tools.cjs config-new-project '<choices-json>' [--dry-run]
+
+# Merge settings into the global defaults store ($GSD_HOME/.gsd/defaults.json)
+node gsd-tools.cjs config-save-defaults '<settings-json>'
 ```
 
 `config-set --dry-run` validates the key and value and prints what would change (`dry_run: true`, the key, its new value and its previous value, masked for secrets) without writing `config.json`.
@@ -882,8 +901,13 @@ the same as a key set to an empty array.
 `--raw` prints the value as plain text for shell use. It is a display format, not JSON: an array
 prints its items joined by commas and an object prints `[object Object]`, so read structured
 values without `--raw`. Under `--raw`, a `--default` value prints exactly as typed (`007` stays
-`007`). Secret keys (`brave_search`, `firecrawl`, `exa_search`) print masked in both modes, and an
+`007`). Secret keys (`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`, `jina`, `serply_search`, `keenable_search`) print masked in both modes, and an
 unset one prints `(unset)`.
+
+`config-get --all` prints the project's `config.json` (the file `config-path` names, so the
+workstream's when one is active) as JSON, with every search API key masked. It prints the stored
+content only: no defaults are filled in and nothing is inherited. A missing or unreadable file fails
+as `config-get <key>` does. It takes no key and no `--default`.
 
 `config-new-project` takes the chosen settings as one JSON object, nested by section
 (`'{"mode":"yolo","workflow":{"research":false}}'`), and layers them over the built-in and
@@ -938,6 +962,79 @@ repeated global `--cwd` / `--project-dir` flags, including flags before the
 profile argument. Extra positional arguments are refused too. The same contract
 applies with the `query` prefix. `config-set --dry-run` supports previewing an
 individual value change without writing.
+
+`config-save-defaults` is the write behind `/gsd-settings` "save as global defaults" (#5681).
+It merges one JSON object into `$GSD_HOME/.gsd/defaults.json` (`~/.gsd/defaults.json` unless
+`GSD_HOME` is set and not empty): sections merge key by key, a `null` removes its key, and any other value
+replaces. A setting the save leaves unset keeps what is stored: an empty section sets nothing
+(`{"workflow":{}}`), `{"parallelization":{"enabled":{}}}` leaves a stored `parallelization: false` as it
+was, and a stored section is dropped only when the save empties it (its `null`s, or a spelling it replaces) or when it is the empty section of a spelling the save replaces (`{"planning":{}}` beside a saved `commit_docs`). `parallelization` is a boolean or a section whose `enabled` holds it, and where the stored value and the saved one differ in shape the boolean is merged as `enabled`: a saved `{"max_concurrent_agents":3}` over a stored `false` stores `{"enabled":false,"max_concurrent_agents":3}`, `{"enabled":null}` clears a stored boolean, and a saved `true` over a stored section sets its `enabled` and keeps its other fields. Only a boolean is merged this way: a stored non-boolean, which the loader reads as the default, is replaced by the saved section as before. Keys the settings flow does not manage (`model_overrides`, `effort`, `runtime`,
+`resolve_model_ids`, unlisted `workflow` keys) survive a save. The object is held to the
+`config-set` key and value rules first, as `config-new-project` choices are, so a key must be
+spelled the way `config-set` accepts it: `git.branching_strategy`, not `branching_strategy`
+(a few flat spellings, such as `commit_docs`, are accepted). Saving either spelling of a
+setting (a value or a `null`; an empty object is neither) removes the other from the store (`research` for `workflow.research`,
+`planning.commit_docs` for `commit_docs`), and saving `granularity` removes the retired `depth`, so a
+stale value cannot keep winning or be copied into new projects. Outside a project the loader reads a setting from a fixed list (`search_gitignored`, for one, is read only from a project config) under either spelling, the flat one as stored, else the nested one. For `commit_docs` and `search_gitignored`, which new projects write flat, a nested value counts only when it is a boolean, so a hand-written `{"planning":{"commit_docs":"false"}}` is no setting to either and both read the default. A missing file is created, and a store kept as a
+symlink is written through to its target, so the link survives; a link whose target is missing
+is refused. These keys are never saved: the search flags that new projects detect from this machine
+(`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`,
+`jina`, `serply_search`, `keenable_search`). A save that gives one leaves it out and lists it in the result's `skipped`
+array (`[]` when none was given). Every other key the `config-set` rules accept is saved,
+project-specific settings such as `project_code` or `git.base_branch` included. The store is read the
+way the loader reads every config file: one that cannot be read, is not a regular file (a FIFO
+or device), is larger than 1 MiB, is not valid JSON, or is not a JSON object is refused and left
+as it was. The store is written as 2-space JSON, and a save whose result in that form would be
+larger than 1 MiB is refused too, since the loader could not read it. That holds for a save that
+changes nothing: a compact hand-written store just under the cap grows past it when rewritten
+with indentation, and then no save is accepted until it is made smaller. A write goes to a temp file created exclusively under a
+random name and renamed over the store. The temp file is created with the store's own file mode,
+narrowed by the umask, or `0600` when that mode cannot be read (a `0400` store whose mode cannot be
+read comes back `0600`); a store the save creates gets
+`0666` narrowed by the umask. A read-only store you can read (`0400`) is saved over too:
+the rename replaces it, and the store file itself is not opened for writing. Depth counts toward the 1 MiB limit too:
+each level of nesting adds a level of indentation, so a store of `{"a":…}` 722 levels deep, 4.3 KB
+compact, rewrites to more than 1 MiB and is refused like any oversized save. A store nested too deeply
+to merge into or serialize at all (several thousand levels on Node 24) is refused as such and left as
+it was. A write
+that fails therefore leaves the store as it was, and an existing entry at a temp-file name is never
+opened. A crash between that write and the rename leaves the temp file
+(`defaults.json.tmp.<pid>.<random>`) beside the store, or for a symlinked store beside its target under
+the target's name; nothing reads it, and it can be removed. The
+rename replaces the store's directory entry, so a store kept as a hard link is no longer shared after
+a save: the other name keeps the old contents. Share it with a symlink, which is written through.
+
+A save holds the same lock on `$GSD_HOME/.gsd/` as the installer's own updates to the store,
+so two saves, or a save and an install, run one after the other and neither loses the other's
+keys. A save waits up to 30 s for the lock. A lock whose owner has exited is reclaimed; a lock
+file that names no owner (`$GSD_HOME/.gsd/gsd-install-migration.lock`, left by a crash before
+its owner was written) is not, and neither is one whose owner has exited when the file cannot be
+removed. The refusal names the file: remove it when no install or save is running, or, when it
+names an owner, when that pid is not running.
+
+With `--json-errors`, each refusal carries a typed reason
+([json-errors.md](json-errors.md#config-errors-config-get-config-set-config-ensure-section-config-save-defaults)):
+`usage` for settings that are not one JSON object (including an empty or blank argument),
+that give both spellings of one setting (`commit_docs` and `planning.commit_docs`), or that give
+`commit_docs` or `search_gitignored`, under either spelling, a value that is neither a boolean nor `null`
+(an object that holds only empty objects, `{}` included, sets nothing and is not refused),
+or that give `parallelization` a value that is neither a
+boolean, an object nor `null` (the loader would read it as no setting),
+`config_invalid_key` for a key that is not a known setting, is written dotted
+(`workflow.research` rather than nested) or gives a section a scalar, the reason `config-set` itself
+reports for a value it does not accept (`unknown` for most values, `usage` for a malformed number
+such as `context_window`), `config_invalid_key` also for `__proto__`, `prototype` or
+`constructor` where the schema accepts no such key (a setting or section name, or an entry of
+`models` or `phase_commit_docs`), `config_parse_failed` for one of those names as an entry the
+schema accepts (`model_overrides.constructor`, `agent_skills.constructor`), which the
+prototype-pollution guard then refuses, `config_defaults_invalid` for a store
+that is not a readable JSON object, `config_defaults_write_failed` for a failed write or a store
+that would grow past 1 MiB, and
+`config_defaults_lock_unavailable` when the lock cannot be taken, for example while another
+install or save holds it. The lock is released before the result is reported. If releasing it
+fails after a refusal, the refusal is still the error, with the release failure added to its
+message. If it fails after a save that landed, the error is
+`config_defaults_lock_release_failed`, and it carries `saved`, `created`, `path` and `skipped`.
 
 ---
 
@@ -2708,7 +2805,7 @@ Slugs are validated against `[a-zA-Z0-9_-]+`; empty or path-containing slugs are
 
 ## Secret Handling
 
-API keys configured via `/gsd-settings` (`brave_search`, `firecrawl`, `exa_search`) are written plaintext to `.planning/config.json` but are masked (`****<last-4>`) in every `config-set` / `config-get` output, confirmation table, and interactive prompt. See `gsd-core/bin/lib/secrets.cjs` for the masking implementation. The `config.json` file itself is the security boundary — protect it with filesystem permissions and keep it out of git (`.planning/` is gitignored by default).
+The search API keys (`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`, `jina`, `serply_search`, `keenable_search`) are set with `config-set`; `/gsd-config --integrations` asks for `brave_search`, `firecrawl` and `exa_search`. They are written plaintext to `.planning/config.json` but are masked (`****<last-4>`) in every `config-set` / `config-get` output, confirmation table, and interactive prompt. See `gsd-core/bin/lib/secrets.cjs` for the masking implementation. The `config.json` file itself is the security boundary — protect it with filesystem permissions and keep it out of git (`.planning/` is gitignored by default).
 
 ---
 

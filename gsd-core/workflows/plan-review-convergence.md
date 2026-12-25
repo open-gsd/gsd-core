@@ -92,7 +92,7 @@ Enable it with:
 
   gsd config-set workflow.plan_review_convergence true
 
-Then re-run: /gsd:plan-review-convergence {PHASE}
+Then re-run: /gsd:plan-review-convergence {PHASE} ${GSD_WS}
 ```
 
 ```bash
@@ -158,7 +158,12 @@ fi
 ## 2. Initialize
 
 ```bash
-INIT=$(gsd_run init plan-phase "$PHASE")
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+INIT=$(gsd_run init plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE" --skip-prior-verify-commands)
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -171,7 +176,12 @@ Set `TEXT_MODE=true` if `--text` is present in $ARGUMENTS OR `text_mode` from in
 ## 3. Validate Phase + Pre-flight Gate
 
 ```bash
-PHASE_INFO=$(gsd_run roadmap get-phase "${PHASE}")
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+PHASE_INFO=$(gsd_run roadmap get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 ```
 
 **If `found` is false:** Error with available phases. Exit.
@@ -206,7 +216,12 @@ planning write files to disk" — a planner-produced-nothing check, not
 outstanding-work counting — so it takes the PHYSICAL set (`plan_count_all`,
 `status: superseded` INCLUDED, #3218):
 ```bash
-PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" | jq -r '.plan_count_all // 0')
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" | jq -r '.plan_count_all // 0')
 ```
 
 If PLAN_COUNT == 0: Error — initial planning failed. Exit.
@@ -284,7 +299,12 @@ Run this pass whenever the source-grounding pass ran — it is the second axis o
 1. **Phase status — decided by the seam, not by judgment.** Do not eyeball this axis:
 
    ```bash
-   DRIFT=$(gsd_run drift-guard phase-status --phase "${PHASE}")
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+   GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+   DRIFT=$(gsd_run drift-guard phase-status ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}")
    # $DRIFT is JSON: {"verdict":"consistent|lag|drifted|uncheckable","stateStatus":…,"roadmapStatus":…}
    ```
 
@@ -443,6 +463,11 @@ The total recorded is the LIVE plan set at this moment (`plan_count`, `status: s
 `PLAN_COUNT` above is the physical count taken before the loop revised the plans (#6122).
 
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
 LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} | jq -r '.plan_count // 0')
 gsd_run state planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}" --name "${phase_name}" --plans "${LIVE_PLAN_COUNT}"
 ```
@@ -456,7 +481,7 @@ Display:
  No actionable MEDIUM/LOW review findings remain outside PLAN.md.
 
  REVIEWS.md: {REVIEWS_FILE}
- Next: /gsd:execute-phase {PHASE}
+ Next: /gsd:execute-phase {PHASE} ${GSD_WS}
 ```
 
 If `ON_ESCALATION` is `exit` (#4617), also end the response with the final line below, so an
@@ -534,8 +559,8 @@ Plan convergence did not complete after {MAX_CYCLES} cycles.
 
 Review the concerns in: {REVIEWS_FILE}
 
-To replan manually:  /gsd:plan-phase {PHASE} --reviews
-To restart loop:     /gsd:plan-review-convergence {PHASE} {REVIEWER_FLAGS}
+To replan manually:  /gsd:plan-phase {PHASE} --reviews ${GSD_WS}
+To restart loop:     /gsd:plan-review-convergence {PHASE} {REVIEWER_FLAGS} ${GSD_WS}
 ```
 Exit workflow.
 
@@ -578,8 +603,8 @@ If "Manual review":
 ```text
 Review the concerns in: {REVIEWS_FILE}
 
-To replan manually:  /gsd:plan-phase {PHASE} --reviews
-To restart loop:     /gsd:plan-review-convergence {PHASE} {REVIEWER_FLAGS}
+To replan manually:  /gsd:plan-phase {PHASE} --reviews ${GSD_WS}
+To restart loop:     /gsd:plan-review-convergence {PHASE} {REVIEWER_FLAGS} ${GSD_WS}
 ```
 Exit workflow.
 

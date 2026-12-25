@@ -443,9 +443,9 @@ const routeVerificationCommand = lazyFn('./lib/verification-command-router.cjs',
 const routePlanningCommand = lazyFn('./lib/planning-command-router.cjs', 'routePlanningCommand');
 const verification = lazyModule('./lib/verification.cjs');
 const routeInitCommand = lazyFn('./lib/init-command-router.cjs', 'routeInitCommand');
-// Stale-bake guard (#1688): warns once when model config changed since agents
-// were last baked on static-frontmatter runtimes (codex/opencode). Invoked
-// from case 'init' below.
+// Stale-bake guard (#1688): warns once when a model config file is newer than the
+// baked agent files on static-frontmatter runtimes (codex/opencode/kilo).
+// Invoked from case 'init' below.
 const warnIfStaleBake = lazyFn('./lib/stale-bake-guard.cjs', 'warnIfStaleBake');
 const loopResolver = lazyModule('./lib/loop-resolver.cjs');
 const brokenWindows = lazyModule('./lib/broken-windows.cjs');
@@ -911,7 +911,15 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     if (!handled) config.cmdConfigSetModelProfile(ctx, args[1], raw);
   }
 
-  function routeConfigGet({ args, cwd, raw, defaultValue, ctx }) {
+  function routeConfigGet({ args, cwd, raw, defaultValue, workstreamContext, ctx }) {
+    // #7417: `--all` prints the whole config with the search API keys masked. It takes no key and no default.
+    if (parseNamedArgsOrExit(args, specFor('config-get'), error).all) {
+      if (args.length !== 2 || defaultValue !== undefined) {
+        error('Usage: config-get --all (takes no key and no --default)', ERROR_REASON.USAGE);
+      }
+      config.cmdConfigGetAll(ctx, raw, workstreamContext);
+      return;
+    }
     const configGetSdkArgs = defaultValue !== undefined
       ? [args[1], '--default', defaultValue]
       : args.slice(1);
@@ -956,6 +964,16 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error(`Unexpected argument for config-new-project: ${positionals[1]}. Usage: config-new-project [choices-json] [--dry-run]`, ERROR_REASON.USAGE);
     }
     config.cmdConfigNewProject(ctx, positionals[0], raw, { dryRun: parsed['dry-run'] });
+  }
+
+  // #5681: merge the chosen settings into the global defaults store. One JSON
+  // positional, no flags — the settings workflow is the only caller.
+  function routeConfigSaveDefaults({ args, raw, ctx }) {
+    parseNamedArgsOrExit(args, specFor('config-save-defaults'), error);
+    if (args[1] === undefined) {
+      error('Usage: config-save-defaults <settings-json>', ERROR_REASON.USAGE);
+    }
+    config.cmdConfigSaveDefaults(ctx, args[1], raw);
   }
 
   function routeConfigPath({ args, cwd, raw, workstreamContext, ctx }) {
@@ -5622,6 +5640,7 @@ const HOST_COMMAND_ROUTERS = {
   },
   'estimate-calibrate': ({ args, cwd, raw, ctx }) => estimateCli.cmdEstimateCalibrate(ctx, args.slice(1), raw),
   'config-new-project': routeConfigNewProject,
+  'config-save-defaults': routeConfigSaveDefaults,
   'config-path': routeConfigPath,
   'migrate-config': routeMigrateConfig,
   'research-store': routeResearchStore,
@@ -6044,7 +6063,7 @@ function runWithTimeout(argv) {
 const TOP_LEVEL_USAGE = 'Usage: gsd-tools <command> [args] [--raw] [--pick <field>] [--cwd <path>] [--project-dir <path>] [--ws <name>] [--json-errors] [--exit-contract=<v>]\n' +
   'The config-ensure-section, config-set-model-profile and migrate-config commands reject --pick and --default.\n' +
   'Commands: agent, agent-skills, assumption-delta, audit-open, audit-uat, check, check-commit, commit, commit-docs-guard, commit-to-subrepo, pr-subrepo, project-context, ' +
-  'config-ensure-section, config-get, config-new-project, config-path, config-set, migrate-config, normalize-test-command, resolve-package-manager, ' +
+  'config-ensure-section, config-get, config-new-project, config-path, config-save-defaults, config-set, migrate-config, normalize-test-command, resolve-package-manager, ' +
   'context-predicates, current-timestamp, detect-custom-files, docs-init, drift-guard, effort, extract-messages, find-phase, ' +
   'from-gsd2, frontmatter, gap-analysis, generate-claude-md, generate-claude-profile, ' +
   'generate-dev-preferences, generate-slug, graphify, history-digest, ingest-docs, init, intel, lane-evidence-clear, lane-evidence-persist, lane-evidence-read, ' +

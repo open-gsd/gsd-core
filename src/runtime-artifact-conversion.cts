@@ -3652,7 +3652,8 @@ function relativeIncludesEnabled(env = process.env): boolean {
  * wrong-but-absolute include still resolves to a real file; a wrong relative
  * one silently resolves against whatever the reader's cwd happens to be.
  *
- * @private — exported as `_computePathPrefix` for tests.
+ * Public export (#7472, ADR-4909 D3): the install plan's manifest and reference
+ * extractor use the same prefix derivation as the install.
  */
 function computePathPrefix({
   isGlobal,
@@ -4009,7 +4010,8 @@ const NON_CLAUDE_RUNTIMES: string[] = Object.keys(capabilityRegistry.runtimes)
  * the descriptor is probed with a placeholder; `resolveOrchestratorExec` fails
  * only on descriptor shape, never on a well-formed target's value.
  *
- * @private — exported as `_negotiatedDispatchIsolation` for tests.
+ * @private — exported as `_negotiatedDispatchIsolation` for new-project creation
+ * (`src/config.cts`, #5681) and for tests.
  */
 function _negotiatedDispatchIsolation(runtime: string): string {
   try {
@@ -5264,7 +5266,7 @@ export = {
   injectDisallowedToolsFrontmatter,
   READONLY_AGENT_DISALLOWED_TOOLS,
   applyAgentFrontmatterExtensions,
-  _computePathPrefix: computePathPrefix,
+  computePathPrefix,
   _withShellDefaultsPreserved: withShellDefaultsPreserved,
   _isRelativePathPrefix: isRelativePathPrefix,
   _relativeIncludesEnabled: relativeIncludesEnabled,

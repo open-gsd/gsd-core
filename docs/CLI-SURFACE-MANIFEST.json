@@ -133,6 +133,16 @@
       "rejectShortFlags": true
     },
     {
+      "verb": "config-get",
+      "aliases": [],
+      "positionals": "rest",
+      "flags": {
+        "all": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
       "verb": "config-new-project",
       "aliases": [],
       "positionals": 1,
@@ -148,6 +158,14 @@
       "verb": "config-path",
       "aliases": [],
       "positionals": 1,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "config-save-defaults",
+      "aliases": [],
+      "positionals": 2,
       "flags": {},
       "required": [],
       "workstreamScoped": false
@@ -1438,7 +1456,6 @@
     "check.decision-coverage-plan",
     "check.decision-coverage-verify",
     "claude-orchestration",
-    "config-get",
     "docs-init",
     "estimate-calibrate",
     "estimate-calibration",

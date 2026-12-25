@@ -272,7 +272,7 @@ const DOCS_GUARD_TESTS = {
   'tests/compact-content-4139.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/complete-milestone-release-map-routing.test.cjs': ['docs/README.md', 'docs/how-to/tag-a-multi-repo-milestone.md'],
   'tests/config-field-docs.test.cjs': ['docs/CONFIGURATION.md'],
-  'tests/config.test.cjs': ['docs/CONFIGURATION.md'],
+  'tests/config.test.cjs': ['docs/CLI-TOOLS.md', 'docs/CONFIGURATION.md'],
   // #4974: doc/workflow content-parity checks read docs/CONFIGURATION.md's
   // Gate Settings section directly (see tests/gates-confirmation-toggle-config.test.cjs).
   'tests/gates-confirmation-toggle-config.test.cjs': ['docs/CONFIGURATION.md'],
@@ -469,6 +469,8 @@ const DOCS_GUARD_TESTS = {
     'docs/zh-CN/FEATURES.md',
   ],
   'tests/runtime-converters.test.cjs': ['docs/CONFIGURATION.md'],
+  // #7417: the "Search API keys" table and the masked key list are the same set.
+  'tests/secrets.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/secure-phase.test.cjs': ['docs/CONFIGURATION.md'],
   'tests/security-dead-exports.regression.test.cjs': ['docs/FEATURES.md'],
   'tests/security.test.cjs': ['docs/INVENTORY-MANIFEST.json'],
@@ -496,6 +498,8 @@ const DOCS_GUARD_TESTS = {
   // is absent from the generated inventory manifest.
   'tests/verify-lifecycle-writes-e2e.test.cjs': ['docs/INVENTORY-MANIFEST.json'],
   'tests/workflow-fragments.test.cjs': ['docs/reference/workflow-fragments.md'],
+  // #7449: converts every exported page and the README index, and resolves every link between them.
+  'tests/export-docs-site.test.cjs': ['*'],
 };
 
 /**
