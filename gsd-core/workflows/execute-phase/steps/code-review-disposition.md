@@ -380,8 +380,8 @@ own and no such line stays whole. Inside the table's surroundings a fence counts
 and table, or between table and legend. Text a person quoted can still be taken for the ledger (two whole ledgers cannot be
 told apart, the first wins), so the result is checked: a ledger-shaped row that was not read is named on the console when the
 old ledger had no row for its id or gave it another disposition; ids with another disposition come first, three are named,
-then "...". The line used is announced when more than one frontmatter block stands above the title, fenced or not, when
-the block used is a fenced one, or when a second unfenced legend stands below the table header. A bare quoted frontmatter
+then "...". The line used is announced when the file holds more than one frontmatter block, fenced or not, above or below
+the title, when the block used is a fenced one, or when a second unfenced legend stands below the table header. A bare quoted frontmatter
 that is the only block cannot be told from the real one. `ledgerLines` in `src/review-history.cts` reads by the same rule.
 
 A file that is not UTF-8 is left as it is, because writing it back would replace bytes. The disposition is read without
@@ -948,7 +948,7 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   const priorTitle = new Map();
   const SEV_VOCAB = ['critical', 'warning', 'info'];
   const priorSev = new Map();
-  const reused = [], badRows = [], dupIds = [];
+  const reused = [], badRows = [], dupIds = new Set();
   var _fmId = null, _fmSec = null;
   var _fmJson = false;
   // Only the frontmatter, title, table and legend are generated (#7394).
@@ -1034,7 +1034,7 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
       const m = cells(l);
       if (m) {
         // Two rows for one id: the last wins, and the loss is NAMED below.
-        if (prior.has(m[1]) && dupIds.indexOf(m[1]) === -1) dupIds.push(m[1]);
+        if (prior.has(m[1])) dupIds.add(m[1]);
         const mark = '(not in the current review)';
         let src = m[4].trim();
         if (src.endsWith('|')) src = src.slice(0, -1).trim();
@@ -1136,13 +1136,13 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   const cellAt = (l, i) => msk((l.split('|')[i] || '').trim());
   const resetNote = resetRows.length ? ' (' + resetRows.length + ' ledger row(s) not in the id | severity | disposition | source shape were reset to open and their text is not kept: ' + names(resetRows.map((l) => nm(l) + ' was ' + cellAt(l, 3) + ' / ' + cellAt(l, 4))) + ')' : '';
   const badNote = keptBad.length ? ' (' + keptBad.length + ' ledger row(s) not in the id | severity | disposition | source shape: ' + names(keptBad.map(nm)) + '; kept verbatim, not counted)' : '';
-  const dupNote = dupIds.length ? ' (' + dupIds.length + ' finding id(s) have more than one ledger row, and the last row of each was used: ' + names(dupIds) + ')' : '';
+  const dupNote = dupIds.size ? ' (' + dupIds.size + ' finding id(s) have more than one ledger row, and the last row of each was used: ' + names([...dupIds]) + ')' : '';
   const reusedNote = reused.length ? ' (' + reused.length + ' recorded decision(s) DROPPED -- the id now names a different finding, so the decision no longer has a row: ' + reused.join(', ') + ')' : '';
   const staleNote = staleFix.length ? ' (' + staleFix.length + ' fix-report entr' + (staleFix.length === 1 ? 'y titles its' : 'ies title their') + ' finding differently from the review, so ' + (staleFix.length === 1 ? 'it was' : 'they were') + ' not reconciled -- a stale report, or a re-titled one: ' + staleFix.join(', ') + ')' : '';
   const unread = txt.map((l, i) => { const m = !taken.has(i) && cells(l); return m && prior.get(m[1])?.d !== m[3].toLowerCase() ? [m[1], i] : null; }).filter(Boolean);
   const lost = [...new Set(unread.map((u) => u[0]))].sort((a, b) => prior.has(b) - prior.has(a));
   const lostNote = lost.length ? ' (' + lost.length + ' finding row(s) ' + (unread.every((u) => li >= 0 && u[1] >= le) ? 'below the legend' : 'outside the ledger table') + ' are notes and are not counted: ' + names(lost.map(msk)) + ') (compare them with the table: a row that was not read may be the current one)' : '';
-  const used = [(near.length > 1 || quote.has(top)) && 'frontmatter at line ' + (top + 1), hi >= 0 && txt.filter((l, i) => i > hi && !quote.has(i) && isLegend(l)).length > 1 && 'legend at line ' + (li + 1)].filter(Boolean);
+  const used = [top >= 0 && (blocks.length > 1 || quote.has(top)) && 'frontmatter at line ' + (top + 1), hi >= 0 && txt.filter((l, i) => i > hi && !quote.has(i) && isLegend(l)).length > 1 && 'legend at line ' + (li + 1)].filter(Boolean);
   const twoNote = used.length ? ' (used the ' + used.join(' and the ') + ')' : '';
   if (rows.length === 0 && !unparsed && !orphanedLeft.length && !fixPrefixed.length && !at) return;
   const escapePipes = (t) => t.replace(/\\\\.|\|/g, (m) => (m === '|' ? '\\\\|' : m));
