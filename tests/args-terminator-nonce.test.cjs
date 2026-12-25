@@ -411,12 +411,21 @@ describe('#5637 what an install writes', () => {
       const { root, configDir } = runMinimalInstall({ runtime, scope: 'global' });
       try {
         let stamped = 0;
+        let openers = 0;
         for (const { file, rel } of installedMarkdown(configDir)) {
           const text = fs.readFileSync(file, 'utf8');
           assert.equal(BARE_RE.test(text), false, `${rel} still has a bare terminator`);
           if (STAMPED_RE.test(text)) stamped++;
+          const lines = splitLines(text);
+          lines.forEach((l, i) => {
+            for (const [, closer] of l.matchAll(new RegExp(`<<'((?:${TOKENS})_[0-9a-f]{32})'`, 'g'))) {
+              openers++;
+              assert.ok(lines.indexOf(closer, i + 1) > i, `${rel}:${i + 1} opens a heredoc that no later line ${closer} closes`);
+            }
+          });
         }
         assert.ok(stamped > 0, `${runtime}: nothing was stamped`);
+        assert.ok(openers > 0, `${runtime}: no stamped heredoc opener was found`);
       } finally {
         cleanup(root);
       }

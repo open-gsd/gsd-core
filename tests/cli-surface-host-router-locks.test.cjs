@@ -2102,18 +2102,26 @@ suite('#6089 row 15a: prohibition-enforcement --json and refactor evaluate --sin
   rf('evaluate --since= empty', ['evaluate', '--phase', '3', '--since='], TRIGGERED),
 ]);
 
-// The entry point takes --raw before a router reads argv, so no verb declares it.
+// The entry point takes every --raw before a bare `--`, so no verb declares it; the tail is passed on as written.
 suite('#6089: --raw stays accepted by the five families, wherever it stands', [
-  [['quick-batch', 'verification-routing', '--status', 'passed']],
-  [['claude-orchestration', 'detect-backend', '--runtime', 'claude'], ORCH_FILES],
-  [['refactor', 'evaluate', '--phase', '3', '--since', 'HEAD~1'], REFACTOR_FILES],
-  [['graphify', 'status'], GRAPH_FILES],
-  [['check', 'decision-format', PHASE_CONTEXT], CONTEXT_FILES],
-].flatMap(([argv, files]) => [
-  ['after', [...argv, '--raw']],
-  ['before', ['--raw', ...argv]],
-  ['through query', ['query', ...argv, '--raw']],
-].map(([where, spelled]) => lock(`${argv[0]} --raw ${where}`, spelled, ok(), { files }))));
+  ...[
+    [['quick-batch', 'verification-routing', '--status', 'passed'], { action: 'complete' }],
+    [['claude-orchestration', 'detect-backend', '--runtime', 'claude'], { backend: 'workflow' }, ORCH_FILES],
+    [['refactor', 'evaluate', '--phase', '3', '--since', 'HEAD~1'], TRIGGERED.json, REFACTOR_FILES],
+    [['graphify', 'status'], { exists: true, node_count: 1 }, GRAPH_FILES],
+    [['check', 'decision-format', PHASE_CONTEXT], { passed: true }, CONTEXT_FILES],
+  ].flatMap(([argv, json, files]) => [
+    ['after', [...argv, '--raw']],
+    ['before', ['--raw', ...argv]],
+    ['through query', ['query', ...argv, '--raw']],
+    ['twice', [...argv, '--raw', '--raw']],
+  ].map(([where, spelled]) => lock(`${argv[0]} --raw ${where}`, spelled, ok({ json }), { files }))),
+  lock('roadmap analyze --raw twice', ['roadmap', 'analyze', '--raw', '--raw'],
+    ok({ json: { milestones: [{ heading: 'Roadmap v1.0: Core', version: 'v1.0' }] } })),
+  lock('--raw after -- reaches the wrapped command',
+    ['run-with-timeout', '30', '--', process.execPath, '-e', 'process.stdout.write(process.argv.slice(1).join(" "))', '--', '--raw', '--raw'],
+    ok({ text: '--raw --raw' })),
+]);
 
 // An unset shell variable must not lift the cap of one for a mutating round without isolation.
 suite('#6089 amendment 3: --mutating with no isolation is capped at one', [

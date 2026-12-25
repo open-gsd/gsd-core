@@ -506,9 +506,10 @@ function collectNormalizedEmittedFiles(configDir, root, opts, callerName) {
  * files (#5637, `<TERMINATOR>_<32 hex>` for every token of `ARGS_TERMINATORS`)
  * back to the bare token, so two installs of one tree read the same. Every test
  * that compares installs folds through here, so a new terminator needs no edit.
+ * `replacement` names what a stamped token folds to; `$1` is the bare token.
  */
-function foldInstallNonce(text) {
-  return text.replace(new RegExp(`\\b(${ARGS_TERMINATORS.join('|')})_[0-9a-f]{32}\\b`, 'g'), '$1');
+function foldInstallNonce(text, replacement = '$1') {
+  return text.replace(new RegExp(`\\b(${ARGS_TERMINATORS.join('|')})_[0-9a-f]{32}\\b`, 'g'), replacement);
 }
 
 function buildParityManifest(configDir, root, opts = {}) {

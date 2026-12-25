@@ -1829,7 +1829,8 @@ describe('#5715: --config-dir containing .claude/ and $& on every runtime with a
         else if (/\.(md|toml)$/.test(entry.name)) {
           let text = fs.readFileSync(full, 'utf8');
           for (const h of homes) text = text.split(h).join('@HOME');
-          out.set(path.relative(configDir, full), foldInstallNonce(text));
+          // A stamped token folds to `<token>_N`, so one left bare in one of two installs still differs.
+          out.set(path.relative(configDir, full), foldInstallNonce(text, '$1_N'));
         }
       }
     };
