@@ -153,7 +153,7 @@ describe('formatStateWriteReport (ADR-3408 Decision 5: the zero is never reporte
     assert.equal(read.lost, true);
     const r = formatStateWriteReport(read);
     assert.equal(r.failed, true);
-    assert.equal(r.lines[1], 'run-tests: raw STATE.md write check: records were lost (the ledger could not be appended to), so the counts above are not evidence');
+    assert.equal(r.lines[1], 'run-tests: raw STATE.md write check: records were lost (a record could not be written), so the counts above are not evidence');
   });
 
   test('a `<ledger>.lost` file that cannot be ruled out counts as lost records (#5120)', (t) => {
