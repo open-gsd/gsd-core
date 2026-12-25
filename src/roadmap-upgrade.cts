@@ -2661,7 +2661,7 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
     // the historical default.
     if (writesConfig) {
       // #7517: read and written under the lock config-set holds, so neither drops the other's write.
-      planningWorkspace.withPlanningLock(ctx, () => {
+      planningWorkspace.withConfigFileLock(configPath, () => {
         // Read again: the file may have changed since the check before the renames (#7517).
         const configData = readMigrationConfig(configPath);
         configData['phase_id_convention'] = plan.targetConvention ?? 'milestone-prefixed';
@@ -2789,11 +2789,11 @@ function applyMigration(ctx: ProjectContext, plan: MigrationPlan, options: { dry
         } catch { /* checked below */ }
         if (!holdsBackup(filePath, backup)) restoreFailed.push(`${planningName(filePath)} (the restore failed)`);
       };
-      // #7517: config.json is checked and restored under the planning lock, as it was written. Step 4 has released
+      // #7517: config.json is checked and restored under its file lock, as it was written. Step 4 has released
       // the lock by the time its error arrives here.
       if (filePath !== configPath) { restore(); continue; }
       try {
-        planningWorkspace.withPlanningLock(ctx, restore);
+        planningWorkspace.withConfigFileLock(configPath, restore);
       } catch {
         restoreFailed.push(`${planningName(filePath)} (the restore failed)`);
       }

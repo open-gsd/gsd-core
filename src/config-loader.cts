@@ -1003,7 +1003,7 @@ interface ConfigResolution {
  * this separable at all.
  */
 function _readConfigFile(filePath: string):
-  | { kind: 'ok'; data: Record<string, unknown> }
+  | { kind: 'ok'; data: Record<string, unknown>; raw: string }
   | { kind: 'absent' }
   | { kind: 'fault'; fault: ConfigFault } {
   let raw: string | null;
@@ -1028,7 +1028,19 @@ function _readConfigFile(filePath: string):
   if (configShapeError(parsed) !== null) {
     return { kind: 'fault', fault: { reason: CONFIG_REASON.CONFIG_UNPARSEABLE, path: filePath, code: '', notAnObject: true } };
   }
-  return { kind: 'ok', data: parsed as Record<string, unknown> };
+  return { kind: 'ok', data: parsed as Record<string, unknown>, raw };
+}
+
+/**
+ * #7517: save migrated legacy keys on a read. Only when the file's lock is free (tried once, never waited on) and the
+ * file still holds `readRaw`, so a write made in between is not replaced. A skipped or failed write changes nothing.
+ */
+function _writeBackConfig(configPath: string, readRaw: string, data: unknown): void {
+  try {
+    planningWorkspace.tryWithConfigFileLock(configPath, () => {
+      if (readConfigFileBounded(configPath) === readRaw) platformWriteSync(configPath, JSON.stringify(data, null, 2));
+    });
+  } catch { /* ignore */ }
 }
 
 /**
@@ -1189,7 +1201,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
         }
         rootParsed = rootNormalized;
         if (persist) {
-          try { platformWriteSync(rootConfigPath, JSON.stringify(rootParsed, null, 2)); } catch { /* ignore */ }
+          _writeBackConfig(rootConfigPath, rootRead.raw, rootParsed);
         }
       } else {
         rootParsed = rootNormalized;
@@ -1257,7 +1269,7 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
     }
 
     if (configDirty && persist) {
-      try { platformWriteSync(configPath, JSON.stringify(fileData, null, 2)); } catch { /* ignore */ }
+      _writeBackConfig(configPath, read.raw, fileData);
     }
 
     const projectParsed: ParsedConfig = rootParsed

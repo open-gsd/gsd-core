@@ -31,7 +31,7 @@ import configFileRead = require('./config-file-read.cjs');
 const { jsonErrorMessage, configShapeError, printablePath, readFailureReason } = configFileRead;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { planningDir, resolveEnvWorkstream, withPlanningLock } = planningWorkspace;
+const { planningDir, resolveEnvWorkstream, withConfigFileLock } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import modelProfiles = require('./model-profiles.cjs');
 const { VALID_PROFILES, getAgentToModelMapForProfile, formatAgentToModelMapAsTable } = modelProfiles;
@@ -842,10 +842,19 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     error('Failed to create .planning directory: ' + (err as Error).message);
   }
 
-  try {
-    platformWriteSync(configPath, JSON.stringify(config, null, 2));
-  } catch (err) {
-    error('Failed to write config.json: ' + (err as Error).message);
+  // #7517: checked again under the file's lock, so a config another command made meanwhile is not replaced.
+  const written = withConfigFileLock(configPath, () => {
+    if (fs.existsSync(configPath)) return false;
+    try {
+      platformWriteSync(configPath, JSON.stringify(config, null, 2));
+    } catch (err) {
+      error('Failed to write config.json: ' + (err as Error).message);
+    }
+    return true;
+  });
+  if (!written) {
+    output({ created: false, reason: 'already_exists' }, raw, 'exists');
+    return;
   }
   // The user defaults rewrite follows the config it was planned for: a
   // creation that fails before here leaves the defaults file as it was.
@@ -1243,19 +1252,22 @@ function ensureConfigFile(ctx: ProjectContext): { created: boolean; reason?: str
     error('Failed to create .planning directory: ' + (err as Error).message);
   }
 
-  // Check if config already exists
-  if (fs.existsSync(configPath)) {
-    return { created: false, reason: 'already_exists' };
-  }
+  // #7517: checked and written under the file's lock.
+  return withConfigFileLock(configPath, () => {
+    // Check if config already exists
+    if (fs.existsSync(configPath)) {
+      return { created: false, reason: 'already_exists' };
+    }
 
-  const config = buildNewProjectConfig({}, ctx.projectRoot);
+    const config = buildNewProjectConfig({}, ctx.projectRoot);
 
-  try {
-    platformWriteSync(configPath, JSON.stringify(config, null, 2));
-    return { created: true, path: '.planning/config.json' };
-  } catch (err) {
-    error('Failed to create config.json: ' + (err as Error).message);
-  }
+    try {
+      platformWriteSync(configPath, JSON.stringify(config, null, 2));
+      return { created: true, path: '.planning/config.json' };
+    } catch (err) {
+      error('Failed to create config.json: ' + (err as Error).message);
+    }
+  });
 }
 
 /**
@@ -1416,7 +1428,7 @@ function loadConfigJson(ctx: ProjectContext, namedPath?: string): Record<string,
 function unsetConfigValue(ctx: ProjectContext, keyPath: string): UnsetConfigValueResult {
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
-  return withPlanningLock(ctx, () => {
+  return withConfigFileLock(configPath, () => {
     const config = loadConfigJson(ctx);
 
     const { previousValue, existed } = _unsetNestedValue(config, keyPath);
@@ -1461,7 +1473,7 @@ function setConfigValue(ctx: ProjectContext, keyPath: string, parsedValue: unkno
   requireProjectContext(ctx, 'setConfigValue');
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
-  return withPlanningLock(ctx, () => {
+  return withConfigFileLock(configPath, () => {
     const config = loadConfigJson(ctx);
 
     if (isNoopFlagClear(config, keyPath, parsedValue)) {
@@ -1530,7 +1542,7 @@ function setConfigValues(
 
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
-  return withPlanningLock(ctx, () => {
+  return withConfigFileLock(configPath, () => {
     const config = loadConfigJson(ctx);
 
     const results: SetConfigValueResult[] = [];
@@ -2312,19 +2324,24 @@ function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
   // GSD_PROJECT scopes the write; migrateOnDisk itself cannot (see its
   // configPathOverride note).
   const scopedConfigPath = planningWorkspace.projectConfigPath(ctx, ws || undefined);
-  // #7517: migrateOnDisk would write U+FFFD over bytes that are not UTF-8, so those are refused before it. Every other
-  // unusable file is left to the read after it.
-  try {
-    configFileRead.readConfigFileForWrite(scopedConfigPath);
-  } catch (err) {
-    if ((err as Error).message === configFileRead.NOT_UTF8) {
-      error(`Failed to read config.json: ${printablePath(scopedConfigPath)}: ${configFileRead.NOT_UTF8}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+  const migrate = (): ReturnType<typeof migrateOnDisk> => {
+    // #7517: migrateOnDisk would write U+FFFD over bytes that are not UTF-8, so those are refused before it. Every
+    // other unusable file is left to the read after it.
+    try {
+      configFileRead.readConfigFileForWrite(scopedConfigPath);
+    } catch (err) {
+      if ((err as Error).message === configFileRead.NOT_UTF8) {
+        error(`Failed to read config.json: ${printablePath(scopedConfigPath)}: ${configFileRead.NOT_UTF8}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+      }
     }
-  }
-  const report = migrateOnDisk(ctx, scopedConfigPath);
-  // #7517: migrateOnDisk reports a file it cannot use as nothing to migrate; this read refuses it. Not before the
-  // migration: that one reads past a leading BOM and writes the file without it, which repairs it.
-  if (!report.migrated) loadConfigJson(ctx, scopedConfigPath);
+    const result = migrateOnDisk(ctx, scopedConfigPath);
+    // #7517: migrateOnDisk reports a file it cannot use as nothing to migrate; this read refuses it. Not before the
+    // migration: that one reads past a leading BOM and writes the file without it, which repairs it.
+    if (!result.migrated) loadConfigJson(ctx, scopedConfigPath);
+    return result;
+  };
+  // #7517: read and write under the file's lock. With no file there is nothing to write, and no folder is made.
+  const report = fs.existsSync(scopedConfigPath) ? withConfigFileLock(scopedConfigPath, migrate) : migrate();
 
   // #3760: deduplicated on (path, reason), so a repeated invocation stays quiet.
   if (report.skipped.length > 0) {

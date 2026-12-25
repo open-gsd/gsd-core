@@ -168,6 +168,12 @@ A section that is present but is not an object (for example, `"git": null`) is a
 **If you see this warning:** your config was not applied. Validate the file, for example with
 `node -e "JSON.parse(require('fs').readFileSync('.planning/config.json','utf8'))"`, then re-run.
 
+Every command that writes a `config.json` takes the `.lock` file of the folder it is in, so two commands run at the
+same time do not drop each other's changes. Reading a file with legacy keys also saves them under their current names,
+but only when that lock is free: a read never waits for it, and a later read saves them.
+
+Under `GSD_PROJECT`, `validate health` checks and repairs the project's `.planning/<project>/config.json`.
+
 ## Agent tool grants
 
 `agent_tools` is an opt-in, install-time addition to the tools already declared by shipped agents. Selectors are agent names and `"*"` applies to every agent. Selection, validation, precedence and per-runtime output rules are in [Agent tool grants](reference/agent-tool-grants.md). Re-run `gsd install <runtime>` after changing `agent_tools`.

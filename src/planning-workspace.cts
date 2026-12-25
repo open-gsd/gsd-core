@@ -512,14 +512,47 @@ function planningPaths(ctx: ProjectContext, ws?: string | null): PlanningPaths {
  *   Optional clock seam for testing. Defaults to realClock (Date.now + Atomics.wait).
  *   Pass a fake clock from tests/helpers/clock.cjs to drive timeout/stale logic
  *   without real wall-clock waits.
- * @param lockDir - the folder whose `.lock` is taken; the active planning directory when omitted
  */
-function withPlanningLock<T>(ctx: ProjectContext, fn: () => T, clock?: Clock, lockDir?: string): T {
+function withPlanningLock<T>(ctx: ProjectContext, fn: () => T, clock?: Clock): T {
   requireProjectContext(ctx, 'withPlanningLock');
-  const cwd = ctx.projectRoot;
+  return withDirLock(planningDir(ctx), ctx.projectRoot, fn, clock);
+}
+
+/**
+ * #7517: the one lock every writer of a config.json takes: the `.lock` of the folder the file is in, which is the
+ * planning lock of that folder. Unlike `withPlanningLock`, a process that already holds it runs `fn` at once, so a
+ * command holding the planning lock can write its config.
+ */
+function withConfigFileLock<T>(configPath: string, fn: () => T, clock?: Clock): T {
+  const dir = path.dirname(configPath);
+  return _heldPlanningLocks.has(path.join(dir, '.lock')) ? fn() : withDirLock(dir, dir, fn, clock);
+}
+
+/**
+ * #7517: one attempt at the lock of `configPath`'s folder, for a write that may be left undone (the loader's
+ * write-back on a read). It never waits, takes over no lock, and makes no folder. Returns false, without running
+ * `fn`, when the lock is not free: held by any process including this one, or not creatable.
+ */
+function tryWithConfigFileLock(configPath: string, fn: () => void): boolean {
+  const dir = path.dirname(configPath);
+  const lockPath = path.join(dir, '.lock');
+  try {
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, cwd: dir, acquired: new Date().toISOString() }), { flag: 'wx' });
+  } catch {
+    return false;
+  }
+  _heldPlanningLocks.add(lockPath);
+  try {
+    fn();
+  } finally {
+    _heldPlanningLocks.delete(lockPath);
+    try { fs.unlinkSync(lockPath); } catch { /* already released */ }
+  }
+  return true;
+}
+
+function withDirLock<T>(dir: string, cwd: string, fn: () => T, clock?: Clock): T {
   if (clock === undefined) clock = realClock;
-  // #7517: a caller writing a file outside the active planning directory names that file's folder.
-  const dir = lockDir ?? planningDir(ctx);
   const lockPath = path.join(dir, '.lock');
   const lockTimeout = 10000; // 10 seconds
   // Deadman ceiling (audit M1 / R4-FIX) — set ABOVE lockTimeout so a holder that reads
@@ -856,6 +889,8 @@ export = {
   todosDirFrom,
   todosDir,
   withPlanningLock,
+  withConfigFileLock,
+  tryWithConfigFileLock,
   getActiveWorkstream,
   peekActiveWorkstream,
   setActiveWorkstream,

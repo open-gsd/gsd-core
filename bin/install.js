@@ -10290,8 +10290,9 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     // Claude-only FileChanged event added in #770 — safe to iterate for all
     // runtimes; installs that don't register these events simply find no
     // entries and skip.
-    for (const eventName of ['SessionStart', 'PostToolUse', 'AfterTool', 'PreToolUse', 'BeforeTool', 'SubagentStop', 'Stop', 'PreCompact', 'BeforeAgent', 'AfterAgent', 'BeforeModel', 'FileChanged']) {
-      if (settings.hooks && settings.hooks[eventName]) {
+    for (const eventName of GSD_SETTINGS_HOOK_EVENTS) {
+      // #7517: an event that is no list holds no GSD entry and stays as it is.
+      if (settings.hooks && Array.isArray(settings.hooks[eventName])) {
         const before = JSON.stringify(settings.hooks[eventName]);
         settings.hooks[eventName] = settings.hooks[eventName]
           .map(entry => {
@@ -10319,7 +10320,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
 
     // Clean up empty hooks object
-    if (settings.hooks && Object.keys(settings.hooks).length === 0) {
+    if (settings.hooks && settingsShapeError(settings.hooks) === null && Object.keys(settings.hooks).length === 0) {
       delete settings.hooks;
     }
 
@@ -10669,6 +10670,18 @@ function requireJsonObject(value) {
   return value;
 }
 
+/** The hook events of settings.json that GSD adds entries to on install and removes them from on uninstall. */
+const GSD_SETTINGS_HOOK_EVENTS = ['SessionStart', 'PostToolUse', 'AfterTool', 'PreToolUse', 'BeforeTool', 'SubagentStop', 'Stop', 'PreCompact', 'BeforeAgent', 'AfterAgent', 'BeforeModel', 'FileChanged'];
+
+/** #7517: why `settings.hooks` cannot take GSD's entries, or null when it can (absent and null read as empty). */
+function hooksShapeError(settings) {
+  const hooks = settings.hooks;
+  if (hooks === undefined || hooks === null) return null;
+  if (settingsShapeError(hooks) !== null) return '`hooks` value that is not an object';
+  const event = GSD_SETTINGS_HOOK_EVENTS.find((name) => hooks[name] !== undefined && hooks[name] !== null && !Array.isArray(hooks[name]));
+  return event === undefined ? null : `\`hooks.${event}\` value that is not a list`;
+}
+
 /**
  * #7517: true when GSD may put its entries into `container[key]`: it is absent or null, or an object (a list with
  * `list`). A value of another kind is the user's, so it is left as it is and `file` is named.
@@ -10716,16 +10729,17 @@ function configureOpencodePermissions(isGlobal = true, configDir = null) {
     }
   }
 
-  // OpenCode also allows a top-level string permission like "allow".
-  // In that case, path-specific permission entries are unnecessary.
-  if (typeof config.permission === 'string') {
-    return;
-  }
-
-  // Ensure permission structure exists
+  // #7517: a `permission` that takes no entries skips only the read and external_directory ones, not the MCP
+  // registration below. OpenCode's short form "allow" covers the path already, so it is not named.
   const configFile = path.basename(configPath);
-  if (!canTakeEntries(config, 'permission', configFile)) return;
-  config.permission = config.permission || {};
+  let permission = null;
+  if (typeof config.permission === 'string') {
+    if (config.permission !== 'allow') {
+      console.log(`  ${yellow}⚠${reset} "permission" in ${configFile} is ${JSON.stringify(config.permission)}, so it is left as it is`);
+    }
+  } else if (canTakeEntries(config, 'permission', configFile)) {
+    permission = config.permission = config.permission || {};
+  }
 
   // Build the GSD path using the actual config directory
   // Use ~ shorthand if it's in the default location, otherwise use full path
@@ -10739,20 +10753,20 @@ function configureOpencodePermissions(isGlobal = true, configDir = null) {
 
   // Configure read permission
   // #7517: "allow" already covers the path; any other value that is no object is the user's.
-  if (config.permission.read !== 'allow' && canTakeEntries(config.permission, 'read', configFile)) {
-    config.permission.read = config.permission.read || {};
-    if (config.permission.read[gsdPath] !== 'allow') {
-      config.permission.read[gsdPath] = 'allow';
+  if (permission && permission.read !== 'allow' && canTakeEntries(permission, 'read', configFile)) {
+    permission.read = permission.read || {};
+    if (permission.read[gsdPath] !== 'allow') {
+      permission.read[gsdPath] = 'allow';
       edits.push({ path: ['permission', 'read', gsdPath], value: 'allow' });
       modified = true;
     }
   }
 
   // Configure external_directory permission (the safety guard for paths outside)
-  if (config.permission.external_directory !== 'allow' && canTakeEntries(config.permission, 'external_directory', configFile)) {
-    config.permission.external_directory = config.permission.external_directory || {};
-    if (config.permission.external_directory[gsdPath] !== 'allow') {
-      config.permission.external_directory[gsdPath] = 'allow';
+  if (permission && permission.external_directory !== 'allow' && canTakeEntries(permission, 'external_directory', configFile)) {
+    permission.external_directory = permission.external_directory || {};
+    if (permission.external_directory[gsdPath] !== 'allow') {
+      permission.external_directory[gsdPath] = 'allow';
       edits.push({ path: ['permission', 'external_directory', gsdPath], value: 'allow' });
       modified = true;
     }
@@ -14809,12 +14823,12 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // once the user repairs the local file.
       const localRaw = needsMigration ? readSettings(settingsPath) : null;
       // #7329: hooks added to a local `hooks` value that is not an object would be lost.
-      const badLocalHooks = hasGsdHooks && localRaw && localRaw.hooks && !isPlainObject(localRaw.hooks);
+      const badLocalHooks = hasGsdHooks && localRaw && settingsShapeError(localRaw) === null ? hooksShapeError(localRaw) : null;
       // #7517: a local file that holds no object cannot take the entries either.
       const badLocalFile = localRaw !== null && needsMigration && settingsShapeError(localRaw) !== null;
       if (needsMigration && (localRaw === null || badLocalFile || badLocalHooks)) {
         console.log('  ' + yellow + 'i' + reset + '  Skipping #338 migration — ' + settingsFileName +
-          (badLocalHooks ? ' has a `hooks` value that is not an object.' : badLocalFile ? ' does not hold a JSON object.' : ' could not be parsed.') +
+          (badLocalHooks ? ` has a ${badLocalHooks}.` :badLocalFile ? ' does not hold a JSON object.' : ' could not be parsed.') +
           ' Your existing settings are preserved.');
       } else if (needsMigration) {
         // Merge GSD entries into settings.local.json
@@ -14879,7 +14893,10 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
 
   const rawSettings = readSettings(settingsPath);
   // #7517: a file that holds no JSON object cannot take GSD's entries either. `null` reads as empty (readSettings).
-  const shapeError = rawSettings === null ? null : settingsShapeError(rawSettings);
+  let shapeError = rawSettings === null ? null : settingsShapeError(rawSettings);
+  // #7517: nor can one whose `hooks` cannot take an entry.
+  const badHooks = rawSettings === null || shapeError !== null ? null : hooksShapeError(rawSettings);
+  if (badHooks !== null) shapeError = `it has a ${badHooks}`;
   if (rawSettings === null || shapeError !== null) {
     console.log('  ' + yellow + 'i' + reset + (shapeError === null
       ? '  Skipping settings.local.json configuration — file could not be parsed (comments or malformed JSON). Your existing settings are preserved.'

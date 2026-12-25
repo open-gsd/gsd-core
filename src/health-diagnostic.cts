@@ -332,11 +332,6 @@ interface RepairOutcome {
   extraDetails?: { action: string; success: boolean; path?: string }[];
 }
 
-/** #7517: hold the lock of the folder config.json is in, which under a workstream is not the active one. */
-function withConfigLock<T>(ctx: ProjectContext, configDir: string, fn: () => T): T {
-  return planningWorkspaceMod.withPlanningLock(ctx, fn, undefined, configDir);
-}
-
 /**
  * Execute exactly one real repair action, ported behavior-preserving from
  * `verify.cts:2405-2553`'s `switch (repair)`. Throws are the caller's
@@ -373,7 +368,7 @@ function runRepairAction(
 
     case REMEDY_ACTION.CREATE_CONFIG:
     case REMEDY_ACTION.RESET_CONFIG: {
-      return withConfigLock(ctx, rootBase, (): RepairOutcome => {
+      return planningWorkspaceMod.withConfigFileLock(configPath, (): RepairOutcome => {
         // #7517: the finding was read before the lock; a file that is there by now is not replaced.
         if (action === REMEDY_ACTION.CREATE_CONFIG && fs.existsSync(configPath)) {
           return { success: false, error: 'config.json already exists, so it is left as it is' };
@@ -428,7 +423,7 @@ function runRepairAction(
     case REMEDY_ACTION.ADD_AI_INTEGRATION_PHASE_KEY: {
       const key = action === REMEDY_ACTION.ADD_NYQUIST_KEY ? 'nyquist_validation' : 'ai_integration_phase';
       // #7517: read and write under one lock, or a key another command saves in between is lost.
-      return withConfigLock(ctx, rootBase, (): RepairOutcome => {
+      return planningWorkspaceMod.withConfigFileLock(configPath, (): RepairOutcome => {
         // Bounded read (#5759): a FIFO/device/oversized config throws (the repair fails, never blocks), and so does
         // one that is not valid UTF-8 (#7517).
         const configRaw = configFileReadMod.readConfigFileForWrite(configPath);

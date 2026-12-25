@@ -529,13 +529,12 @@ function buildStateFields(statePath: string): StateFields {
  * later health-diagnostic rule can tell "config.json not found" (W003,
  * repairable via `createConfig`) apart from "config.json: JSON parse error"
  * (E005, repairable via `resetConfig`) — the `exists` flag is exactly that
- * discriminator. `config.json` is root-scoped (`planningRoot`), NOT
- * workstream-scoped (`planningPaths(cwd).config` would resolve under
- * `.planning/workstreams/<ws>/` instead) — see verify.cts's own
- * rootBase-vs-wsBase split at cmdValidateHealth's top.
+ * discriminator. `config.json` is project-scoped, NOT workstream-scoped: it is
+ * the file of `.planning[/<project>]` (#3749), the one `--repair` writes — see
+ * verify.cts's own rootBase-vs-wsBase split at cmdValidateHealth's top.
  */
 function buildConfigField(ctx: ProjectContext): ConfigField {
-  const configPath = planningWorkspace.rootConfigPath(ctx);
+  const configPath = planningWorkspace.projectConfigPath(ctx, null);
   try {
     // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one, or bytes that are not UTF-8 (#7517),
     // throw and are reported as present-but-unreadable below.
