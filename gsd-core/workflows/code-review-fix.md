@@ -83,6 +83,10 @@ Compute review and fix report paths:
 ```bash
 REVIEW_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW.md"
 FIX_REPORT_PATH="${PHASE_DIR}/${PADDED_PHASE}-REVIEW-FIX.md"
+for _s in REVIEW REVIEW-FIX REVIEW-FIX.previous REVIEW-CARRIED REVIEW.iter2 REVIEW.iter3 REVIEW-FIX.iter2 REVIEW-FIX.iter3; do
+  _f="${PHASE_DIR}/${PADDED_PHASE}-$_s.md"
+  [ ! -L "$_f" ] || { echo "Error: $_f is a link. Remove the link and run again."; gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
+done
 ```
 </step>
 
@@ -297,16 +301,14 @@ First read and execute `gsd-core/workflows/code-review/steps/reviewer-rules.md`:
 The loop is not one shell command: it exits 70 at each `DISPATCH` line. Make that `Agent()` call
 (under the fence), then run the lines after it, keeping the `if`, `while` and `break` conditions.
 Each run is a new shell: set the current `ITERATION`, `MAX_ITERATIONS`, `NO_SCOPE_LEFT` and
-`REVIEW_FILES_ARRAY` first. The zero-scope check is written out inside the loop, so no shell
-function has to be carried into a new run.
+`REVIEW_FILES_ARRAY` first. The zero-scope check needs no shell function.
 
 ORCHESTRATOR RULE — CODEX RUNTIME: after either `Agent()` call, stop working on this task until the
 subagent returns its result: read no more files, edit no code, run no related tests.
 
 ```bash
 if [ "$AUTO_MODE" = "true" ]; then
-  # Iteration semantics: the initial fix pass (step 5) is iteration 1.
-  # Total fix passes = MAX_ITERATIONS. Loop uses -lt (not -le) intentionally.
+  # The initial fix pass is iteration 1; MAX_ITERATIONS counts all passes (-lt).
   ITERATION=1
   MAX_ITERATIONS=3
   # #3190: `cleanup_iteration_backups` owns backup removal (keep/remove from the final REVIEW.md status).
@@ -336,7 +338,6 @@ if [ "$AUTO_MODE" = "true" ]; then
     
     echo "Re-reviewing phase ${PHASE_ARG} at ${REVIEW_DEPTH} depth..."
     
-    # Backup previous REVIEW.md and REVIEW-FIX.md before overwriting
     if [ -f "${REVIEW_PATH}" ]; then
       cp "${REVIEW_PATH}" "${REVIEW_PATH%.md}.iter${ITERATION}.md" 2>/dev/null || true
     fi

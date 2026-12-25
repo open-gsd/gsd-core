@@ -303,7 +303,7 @@ the only one that exited explicitly, and the empty stdout that first pointed at 
 be a reviewing sandbox's own. A function that returns lets the event loop drain stdout before
 the process ends. Same exit status either way.
 
-**Before `if (fs.existsSync(process.env.DISPOSITION_FILE) && !fs.lstatSync(process.env.DISPOSITION_FILE).isFile()) {`**
+**Before `if (fs.lstatSync(process.env.DISPOSITION_FILE, { throwIfNoEntry: false })?.isFile() === false) {`**
 
 AN EXISTING LEDGER THAT IS NOT A REGULAR FILE IS NOT A LEDGER. Checked FIRST, before any read
 or write of that path, and the ordering is the fix rather than a tidy-up:
@@ -807,7 +807,7 @@ FIX_REPORT_FILE="${FIX_REPORT_FILE}" node -e "
   (function main() {
   const fs = require('fs'), path = require('path');
   const norm = (s) => s.replace(/\r\n/g, '\n');
-  if (fs.existsSync(process.env.DISPOSITION_FILE) && !fs.lstatSync(process.env.DISPOSITION_FILE).isFile()) {
+  if (fs.lstatSync(process.env.DISPOSITION_FILE, { throwIfNoEntry: false })?.isFile() === false) {
     console.log('Code review disposition skipped: ' + process.env.DISPOSITION_FILE + ' exists and is not a regular file; refusing to read or write through it.');
     return;
   }
