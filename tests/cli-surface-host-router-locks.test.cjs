@@ -23,7 +23,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { runGit, runNode } = require('./helpers/process-seam.cjs');
 
-const { runTools } = require('./helpers/gsd-tools-cli.cjs');
+const { runTools, TOOLS_PATH } = require('./helpers/gsd-tools-cli.cjs');
 const { GIT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 
@@ -1403,3 +1403,554 @@ describe('shipped call forms are not usage rejections', () => {
     });
   }
 });
+
+// ─── the orchestration and gate families (#6089) ───────────────────────────
+//
+// Behavior locks for quick-batch, claude-orchestration, refactor, graphify and check, which move
+// onto the flag-declaration seam in #6089 (ADR-4909 D1, P1c of #6051). Each case pins the result on
+// the code as it stood BEFORE the migration. Rows name the behavior table of the phase design.
+
+const PHASE_CONTEXT = `${GAMMA}/03-CONTEXT.md`;
+const CONTEXT_FILES = {
+  [PHASE_CONTEXT]: '# C\n\n<decisions>\n## Implementation Decisions\n\n- **D-01:** use a thing\n</decisions>\n',
+};
+const BATCH_FILES = { '.planning/tasks.md': '- first task\n- second task\n' };
+const ORCH_FILES = {
+  '.planning/config.json': JSON.stringify({ claude_orchestration: { enabled: true, workflow_backend: true } }),
+  'waves.json': JSON.stringify({ waves: [{ id: 'w1', plans: [{ id: 'p1', brief: 'do', files_modified: ['a.js'] }] }] }),
+};
+const REFACTOR_FILES = {
+  '.planning/config.json': JSON.stringify({ refactor: { trigger_enabled: true, complexity_threshold: 1, threshold: 1 } }),
+  'src/big.js': 'function big(a){ if(a){ if(a>1){ for(;;){ if(a&&a||a){ break; } } } } return a?1:2; }\n',
+};
+const EVALUATED = [['refactor', 'evaluate', '--phase', '3', '--since', 'HEAD~1']];
+const GRAPH_FILES = {
+  '.planning/config.json': JSON.stringify({ graphify: { enabled: true } }),
+  '.planning/graphs/graph.json': JSON.stringify({ nodes: [{ id: 'a', label: 'auth term', type: 'x' }], edges: [], links: [] }),
+};
+const HOLDS = JSON.stringify({ kind: 'command-exit-zero', command: 'true' });
+
+const qb = (id, argv, expect, more) => lock(`quick-batch ${id}`, ['quick-batch', ...argv], expect, more);
+const ck = (id, argv, expect, more) => lock(`check ${id}`, ['check', ...argv], expect, more);
+const usageText = (message, more = {}) => ({ exit: 1, reason: 'usage', message, after: UNTOUCHED, ...more });
+
+const CLEANUP = ['cleanup-entry', '--worktree-path', '/tmp/w', '--branch', 'b', '--expected-base', 'abc'];
+const cleanupEntry = (files_modified) => ok({
+  json: { agent_id: null, worktree_path: '/tmp/w', branch: 'b', expected_base: 'abc', files_modified },
+});
+
+suite('#6089 row 3: quick-batch verbs give their results', [
+  qb('create', ['create', '--file', 'tasks.md', '--base-revision', 'abc', '--options', '{"a":1}'],
+    ok({ after: { clean: false } }), { files: BATCH_FILES }),
+  qb('create --options that is an array', ['create', '--file', 'tasks.md', '--options', '[1]'],
+    usageText('--options must be a JSON object, got an array'), { files: BATCH_FILES }),
+  qb('effective-concurrency', ['effective-concurrency', '--jobs', 'auto', '--task-count', '4', '--capacity', '8', '--isolation', 'worktree', '--mutating'],
+    ok({ json: { concurrency: 8 } })),
+  qb('effective-concurrency without --mutating', ['effective-concurrency', '--jobs', '2', '--task-count', '4', '--capacity', '8', '--isolation', 'none'],
+    ok({ json: { concurrency: 2 } })),
+  qb('effective-concurrency --capacity empty reads 0 (row 18)', ['effective-concurrency', '--jobs', '2', '--task-count', '4', '--capacity', ''],
+    ok({ json: { concurrency: 0 } })),
+  qb('merge-eligible', ['merge-eligible', '--wave-order', '["a","b"]', '--ready', '["b","a"]'], ok({ json: { mergeable: ['a', 'b'] } })),
+  qb('spawn-plan', ['spawn-plan', '--eligible', '["a","b","c"]', '--capacity', '3', '--in-flight', '1', '--refused', '["c"]'],
+    ok({ json: { spawn: ['a', 'b'], pending: ['c'] } })),
+  qb('filter-executed', ['filter-executed', '--eligible', '["a","b"]', '--executed', '["a"]'],
+    ok({ json: { spawnEligible: ['b'], alreadyExecuted: ['a'] } })),
+  qb('verification-routing', ['verification-routing', '--status', 'gaps_found'], ok({ json: { action: 'fail' } })),
+  qb('merge-routing', ['merge-routing', '--kind', 'merge_failed', '--detail', 'conflict'],
+    ok({ json: { action: 'fail', failureReason: 'merge_failed: conflict', preserveWorktree: true } })),
+  qb('cleanup-entry with every flag', ['cleanup-entry', '--agent-id', 'a1', '--worktree-path', '/tmp/w', '--branch', 'b', '--expected-base', 'abc',
+    '--allowed-bases', '["abc"]', '--plan-content', '---\nfiles_modified: [a]\n---\nbody'],
+    ok({ json: { agent_id: 'a1', files_modified: ['a'], declared_deletions: [], allowed_bases: ['abc'] } })),
+]);
+
+suite('#6089 rows 4, 5, 8: a plan text is taken whatever it looks like', [
+  qb('--plan-content starting ---', [...CLEANUP, '--plan-content', '---\nfiles_modified: [a]\n---\nbody'], cleanupEntry(['a'])),
+  qb('--plan-content that is --', [...CLEANUP, '--plan-content', '--'], cleanupEntry([])),
+  qb('--plan-content that is a flag name of the verb', [...CLEANUP, '--plan-content', '--branch'], cleanupEntry([])),
+  qb('--plan-content with = in a flag form', [...CLEANUP, '--plan-content', '--phase=1'], cleanupEntry([])),
+  qb('--plan-content with newlines', [...CLEANUP, '--plan-content', 'a\nb\n'], cleanupEntry([])),
+  qb('--plan-content empty', [...CLEANUP, '--plan-content', ''], cleanupEntry([])),
+  qb('--detail that is a flag name', ['merge-routing', '--kind', 'merge_failed', '--detail', '--kind'],
+    ok({ json: { failureReason: 'merge_failed: --kind' } })),
+]);
+
+suite('#6089 rows 6, 16, 41: quick-batch keeps its own refusals', [
+  qb('--plan-content last', [...CLEANUP, '--plan-content'], usageText('Usage: gsd-tools quick-batch cleanup-entry')),
+  qb('create without --file', ['create'], usageText('Usage: gsd-tools quick-batch create')),
+  qb('update without --batch', ['update'], usageText('Usage: gsd-tools quick-batch update')),
+  qb('update without --updates', ['update', '--batch', 'x'], usageText('--updates requires a JSON value')),
+  qb('update with a bare --updates', ['update', '--batch', 'x', '--updates'], usageText('--updates requires a JSON value')),
+  qb('update with an empty --updates', ['update', '--batch', 'x', '--updates', ''], usageText('--updates is not valid JSON')),
+  qb('update with a bare --head-revision', ['update', '--batch', 'x', '--head-revision'], usageText('Usage: gsd-tools quick-batch update')),
+  qb('update with --head-revision before a flag', ['update', '--batch', 'x', '--head-revision', '--updates', '[]'], usageText('Usage: gsd-tools quick-batch update')),
+  qb('update of a missing batch', ['update', '--batch', 'zz', '--updates', '[]'], usageText('no BATCH.json found for batch zz')),
+  qb('resume without --batch', ['resume'], usageText('Usage: gsd-tools quick-batch resume')),
+  qb('resume of a missing batch', ['resume', '--batch', 'zz', '--current-base-revision', 'abc'], usageText('no BATCH.json found for batch zz')),
+  qb('complete with nothing', ['complete'], usageText('Usage: gsd-tools quick-batch complete')),
+  qb('complete of a missing batch', ['complete', '--batch', 'zz', '--quick-id', 'q', '--description', 'd', '--date', '2026-01-01', '--commit', 'abc', '--directory', 'dd'],
+    usageText('no BATCH.json found for batch zz')),
+  qb('effective-concurrency with nothing', ['effective-concurrency'], usageText('Usage: gsd-tools quick-batch effective-concurrency')),
+  qb('merge-eligible with nothing', ['merge-eligible'], usageText('--wave-order requires a JSON value')),
+  qb('spawn-plan with nothing', ['spawn-plan'], usageText('--eligible requires a JSON value')),
+  qb('filter-executed with nothing', ['filter-executed'], usageText('--eligible requires a JSON value')),
+  qb('verification-routing with nothing', ['verification-routing'], usageText('Usage: gsd-tools quick-batch verification-routing')),
+  qb('merge-routing with nothing', ['merge-routing'], usageText('Usage: gsd-tools quick-batch merge-routing')),
+  qb('unknown subcommand', ['bogus'], { exit: 1, reason: 'sdk_unknown_command', message: 'Unknown quick-batch subcommand' }),
+  qb('no subcommand', [], { exit: 1, reason: 'sdk_unknown_command', message: 'Unknown quick-batch subcommand' }),
+]);
+
+const parsed = (jobs, validate, research) => ({ jobs, validate, research, resume: null });
+const parseArgs = (id, argv, result) => qb(`parse-args ${id}`, ['parse-args', ...argv], ok({ json: result }));
+
+suite('#6089 rows 9, 10, 13, 14: quick-batch parse-args', [
+  parseArgs('--text', ['--text', '--jobs 2 --validate'], parsed(2, true, false)),
+  parseArgs('-- tokens', ['--', '--jobs', '4', '--research'], parsed(4, false, true)),
+  parseArgs('nothing', [], parsed('auto', false, false)),
+  parseArgs('--text empty', ['--text', ''], parsed('auto', false, false)),
+  parseArgs('--text --', ['--text', '--'], parsed('auto', false, false)),
+]);
+
+describe('#6089 row 9: parse-args --stdin reads stdin, and wins over --text', () => {
+  before(setUpSuite);
+  after(tearDownSuite);
+
+  for (const [name, argv] of [['--stdin', ['--stdin']], ['--stdin --text', ['--stdin', '--text', '--jobs 9']]]) {
+    test(name, () => {
+      const root = makeProject();
+      try {
+        const r = runNode([TOOLS_PATH, 'quick-batch', 'parse-args', ...argv], { cwd: root, input: '--jobs 3 --research', timeoutMs: GIT_TIMEOUT_MS });
+        assert.equal(r.exitCode, 0, r.summary);
+        assert.deepEqual(JSON.parse(r.stdout), parsed(3, false, true));
+      } finally {
+        cleanup(root);
+      }
+    });
+  }
+});
+
+describe('#6089 row 3: a batch goes through create, update, resume and complete', () => {
+  before(setUpSuite);
+  after(tearDownSuite);
+
+  test('the four writing verbs', () => {
+    const state = [
+      '---', 'gsd_state_version: 1.0', 'milestone: v1.0', 'status: executing', '---', '# Project State', '',
+      '### Quick Tasks Completed', '', '| # | Description | Date | Commit | Directory |', '|---|---|---|---|---|', '',
+    ].join('\n');
+    const root = makeProject({ ...BATCH_FILES, '.planning/STATE.md': state });
+    try {
+      const step = (argv) => {
+        const r = run(root, ['quick-batch', ...argv]);
+        assert.equal(r.exitCode, 0, `${argv[0]}: ${r.stderr}`);
+        return JSON.parse(r.stdout);
+      };
+      const made = step(['create', '--file', 'tasks.md', '--base-revision', 'abc', '--options', '{"a":1}']);
+      assert.deepEqual(pick(made.manifest, ['options', 'base_revision']), { options: { a: 1 }, base_revision: 'abc' });
+      const batch = made.batchId;
+      const [quickId] = made.manifest.items.map((i) => i.quick_id);
+      const manifest = () => JSON.parse(read(root, `.planning/quick-batches/${batch}/BATCH.json`));
+      step(['update', '--batch', batch, '--updates', JSON.stringify([{ quickId, dispatchedWorktree: 'w', dispatchedBranch: 'b', dispatchedBase: 'abc' }])]);
+      assert.equal(manifest().items[0].dispatched_branch, 'b');
+      step(['update', '--batch', batch, '--head-revision', 'def']);
+      assert.equal(manifest().head_revision, 'def');
+      step(['resume', '--batch', batch, '--current-base-revision', 'def']);
+      step(['complete', '--batch', batch, '--quick-id', quickId, '--description', 'did it', '--date', '2026-01-01', '--commit', 'abc1234', '--directory', 'dd']);
+      assert.equal(manifest().items[0].commit, 'abc1234');
+    } finally {
+      cleanup(root);
+    }
+  });
+});
+
+const co = (id, argv, expect, more) => lock(`claude-orchestration ${id}`, ['claude-orchestration', ...argv], expect, more);
+const EMIT = ['emit-workflow', '--waves', 'waves.json', '--run-id', 'r1'];
+const RESOLVE = ['resolve-wave-dispatch', '--waves', 'waves.json', '--run-id', 'r1', '--runtime', 'claude'];
+
+suite('#6089 rows 3, 19, 20, 41: claude-orchestration', [
+  co('detect-backend --no-nested-dispatch', ['detect-backend', '--runtime', 'claude', '--no-nested-dispatch'],
+    ok({ json: { available: false, backend: 'inline', reason: 'workflow_tool_unavailable' } }), { files: ORCH_FILES }),
+  co('detect-backend --agent-sdk-version is accepted and unused', ['detect-backend', '--runtime', 'claude', '--agent-sdk-version', '0.0.1'],
+    ok({ json: { available: true, backend: 'workflow', reason: 'workflow_backend_active' } }), { files: ORCH_FILES }),
+  co('emit-workflow with every flag', [...EMIT, '--phase-dir', GAMMA, '--budget', '500', '--executor-model', 'opus'],
+    ok(), { files: ORCH_FILES }),
+  co('resolve-wave-dispatch', [...RESOLVE, '--phase-dir', 'p', '--budget', '9', '--executor-model', 'opus'],
+    ok({ json: { backend: 'workflow', reason: 'workflow_backend_active' } }), { files: ORCH_FILES }),
+  co('emit-workflow without --waves', ['emit-workflow', '--run-id', 'r1'], { exit: 1, reason: 'unknown', message: 'emit-workflow requires --waves <path>' }),
+  co('emit-workflow without --run-id', ['emit-workflow', '--waves', 'w'], { exit: 1, reason: 'unknown', message: 'emit-workflow requires --run-id <id>' }),
+  co('resolve-wave-dispatch without --waves', ['resolve-wave-dispatch'], { exit: 1, reason: 'unknown', message: 'resolve-wave-dispatch requires --waves <path>' }),
+  co('resolve-wave-dispatch without --run-id', ['resolve-wave-dispatch', '--waves', 'w'],
+    { exit: 1, reason: 'unknown', message: 'resolve-wave-dispatch requires --run-id <id>' }),
+  co('emit-workflow with a missing waves file', ['emit-workflow', '--waves', 'nope', '--run-id', 'r'],
+    { exit: 1, reason: 'unknown', message: 'could not read/parse --waves file "nope"' }),
+  co('no subcommand', [], { exit: 1, reason: 'usage', message: 'Usage: gsd-tools claude-orchestration' }),
+  co('unknown subcommand', ['bogus'], { exit: 1, reason: 'sdk_unknown_command', message: 'Usage: gsd-tools claude-orchestration' }),
+]);
+
+const rf = (id, argv, expect, more = {}) => lock(`refactor ${id}`, ['refactor', ...argv], expect, { files: REFACTOR_FILES, ...more });
+const REFACTOR_DOC = `${GAMMA}/03-REFACTOR.md`;
+const TRIGGERED = ok({ json: { verdict: 'triggered', phase: '03' } });
+const BELOW = ok({ json: { verdict: 'below_threshold', phase: '03' } });
+const badPhase = (value) => ({ exit: 1, reason: 'refactor_invalid_phase', message: `Invalid --phase value: "${value}". Usage: gsd-tools refactor` });
+
+suite('#6089 rows 3, 24, 25: refactor on', [
+  rf('evaluate', ['evaluate', '--phase', '3', '--since', 'HEAD~1'], TRIGGERED),
+  rf('evaluate with = forms', ['evaluate', '--phase=3', '--since=HEAD~1'], TRIGGERED),
+  rf('evaluate without --since', ['evaluate', '--phase', '3'], TRIGGERED),
+  rf('evaluate, the last --since wins (found)', ['evaluate', '--phase', '3', '--since', 'HEAD', '--since', 'HEAD~1'], TRIGGERED),
+  rf('evaluate, the last --since wins (nothing)', ['evaluate', '--phase', '3', '--since', 'HEAD~1', '--since', 'HEAD'], BELOW),
+  rf('status', ['status'], ok(), { pre: EVALUATED }),
+  rf('status --phase', ['status', '--phase', '3'], ok({ json: { found: true, phase: '03' } }), { pre: EVALUATED }),
+  rf('status --phase=', ['status', '--phase=3'], ok({ json: { found: true, phase: '03' } }), { pre: EVALUATED }),
+  rf('accept', ['accept', '--phase', '3'], ok({ json: { status: 'accepted', phase: '03' } }), { pre: EVALUATED }),
+  rf('decline, the last --reason wins', ['decline', '--phase', '3', '--reason', 'first-zz', '--reason', 'last-yy'],
+    ok({ json: { status: 'declined' }, file: { [REFACTOR_DOC]: ['reason: "last-yy"'] } }), { pre: EVALUATED }),
+  rf('decline with = forms', ['decline', '--phase=3', '--reason=ok'],
+    ok({ json: { status: 'declined' }, file: { [REFACTOR_DOC]: ['reason: "ok"'] } }), { pre: EVALUATED }),
+]);
+
+suite('#6089 rows 22, 23, 41: refactor keeps its reason codes', [
+  rf('evaluate without --phase', ['evaluate'], { exit: 1, reason: 'refactor_usage', message: 'Usage: gsd-tools refactor evaluate' }),
+  rf('accept without --phase', ['accept'], { exit: 1, reason: 'refactor_usage', message: 'Usage: gsd-tools refactor accept' }),
+  rf('evaluate with a bare --phase', ['evaluate', '--phase'], badPhase('')),
+  rf('evaluate with --phase before a flag', ['evaluate', '--phase', '--since', 'x'], badPhase('')),
+  rf('status with an empty --phase', ['status', '--phase', ''], badPhase('')),
+  rf('evaluate with a bad --phase', ['evaluate', '--phase', 'abc'], badPhase('abc')),
+  rf('evaluate with --phase twice', ['evaluate', '--phase', '3', '--phase', '4'], badPhase('4')),
+  rf('evaluate with --phase= twice', ['evaluate', '--phase=3', '--phase=4'], badPhase('4')),
+  rf('decline without --reason', ['decline', '--phase', '3'], { exit: 1, reason: 'refactor_decline_reason_empty', message: '--reason "<text>"' }),
+  rf('decline with a blank --reason', ['decline', '--phase', '3', '--reason', '  '], { exit: 1, reason: 'refactor_decline_reason_empty', message: '--reason "<text>"' }),
+  lock('refactor unknown subcommand', ['refactor', 'bogus'], { exit: 1, reason: 'sdk_unknown_command', message: 'Unknown refactor subcommand' }),
+]);
+
+const DISABLED = ok({ json: { disabled: true }, after: UNTOUCHED });
+suite('#6089 row 21: refactor off answers disabled for any argv', [
+  ['evaluate', '--phase', '3'], ['status'], ['accept', '--phase', '3'], ['decline', '--phase', '3', '--reason', 'r'],
+  ['evaluate', '--zz'], ['status', 'word'], ['decline', '--zz', 'word'],
+].map((argv) => lock(`refactor ${argv.join(' ')} (off)`, ['refactor', ...argv], DISABLED)));
+
+const gf = (id, argv, expect, more = {}) => lock(`graphify ${id}`, ['graphify', ...argv], expect, { files: GRAPH_FILES, ...more });
+const QUERY_USAGE = 'Usage: gsd-tools graphify query <term>';
+const BUDGET_USAGE = 'Usage: gsd-tools graphify query <term> [--budget <N>]';
+
+suite('#6089 rows 3, 26, 29, 41: graphify', [
+  gf('query', ['query', 'term'], ok({ json: { term: 'term', total_nodes: 1 } })),
+  gf('query --budget after the term', ['query', 'term', '--budget', '5'], ok({ json: { term: 'term', total_nodes: 1, budget_met: false } })),
+  gf('query with a single-dash budget', ['query', 'term', '--budget', '-1'], ok({ json: { term: 'term' } })),
+  gf('status', ['status'], ok({ json: { exists: true, node_count: 1 } })),
+  gf('diff', ['diff'], ok({ json: { no_baseline: true } })),
+  gf('build', ['build'], ok()),
+  gf('build snapshot', ['build', 'snapshot'], ok({ json: { saved: true, node_count: 1 } })),
+  lock('graphify unknown subcommand', ['graphify', 'bogus'], { exit: 1, reason: 'sdk_unknown_command', message: 'Unknown graphify subcommand' }),
+]);
+
+suite('#6089 row 28: graphify query without a term or a usable budget, on and off', [
+  ...[['on', GRAPH_FILES], ['off', undefined]].flatMap(([state, files]) => [
+    lock(`graphify query (${state})`, ['graphify', 'query'], usageText(QUERY_USAGE), { files }),
+    lock(`graphify query t --budget (${state})`, ['graphify', 'query', 't', '--budget'], usageText(BUDGET_USAGE), { files }),
+    lock(`graphify query t --budget x (${state})`, ['graphify', 'query', 't', '--budget', 'x'], usageText(BUDGET_USAGE), { files }),
+  ]),
+  lock('graphify query (off)', ['graphify', 'query', 't'], ok({ json: { disabled: true } })),
+]);
+
+const BLOCKS_NOTHING = { block: false };
+
+suite('#6089 row 3: check verbs give their results', [
+  ck('auto-mode', ['auto-mode'], ok({ json: { active: false, source: 'none' } })),
+  ck('decision-coverage-plan', ['decision-coverage-plan', GAMMA, PHASE_CONTEXT], ok({ json: { passed: false, total: 1, covered: 0 } }), { files: CONTEXT_FILES }),
+  ck('decision-coverage-verify', ['decision-coverage-verify', GAMMA, PHASE_CONTEXT], ok({ json: { skipped: false, total: 1, honored: 0 } }), { files: CONTEXT_FILES }),
+  ck('decision-format', ['decision-format', PHASE_CONTEXT], ok({ json: { passed: true, reason: 'format ok' } }), { files: CONTEXT_FILES }),
+  ck('evaluation-scope', ['evaluation-scope', '--phase', '3'], ok({ json: { status: 'degraded', reason: 'no-task-commit-rows' } })),
+  ck('evaluation-scope with every flag', ['evaluation-scope', '--plan', '03-01', '--commits-only', '--include-body', '--include-files', '--all-branches',
+    '--max-commits', '5', '--ref', 'HEAD', '--since', 'HEAD', '--pathspec', 'src', '--pathspec', 'a', '--committed-since', '2020-01-01'],
+    ok({ json: { status: 'resolved', reason: 'no-matching-commits' } })),
+  ck('evaluation-scope --quick', ['evaluation-scope', '--quick', 'abc', '--milestone-bound'], ok({ json: { status: 'resolved' } })),
+  ck('predicate holds', ['predicate', '--predicate', HOLDS, '--phase-dir', GAMMA, '--phase-number', '3', '--phase-req-ids', ''],
+    ok({ json: BLOCKS_NOTHING })),
+  ck('predicate blocks', ['predicate', '--predicate', JSON.stringify({ kind: 'command-exit-zero', command: 'false' })], ok({ json: { block: true } })),
+  ck('prohibition-enforcement --json', ['prohibition-enforcement', '--json', JSON.stringify({ prohibition: { id: 'p' } })], ok({ json: { status: 'unverified' } })),
+  ck('prohibition-enforcement file', ['prohibition-enforcement', 'req.json'], ok({ json: { status: 'unverified' } }),
+    { files: { 'req.json': JSON.stringify({ prohibition: { id: 'p' } }) } }),
+  ck('tdd-red-evidence', ['tdd-red-evidence', 'rec.json'], ok({ json: { block: true, verdict: 'INVALID_RED' } }), { files: { 'rec.json': '{}' } }),
+  ck('tdd-review-checkpoint', ['tdd-review-checkpoint', '3'], ok({ json: { passed: true, tddPlans: 0 } })),
+  ck('ui-plan-gate', ['ui-plan-gate', '3'], ok({ json: BLOCKS_NOTHING })),
+  ck('ui-safety-gate', ['ui-safety-gate', '3'], ok({ json: BLOCKS_NOTHING })),
+  ck('verify-command-paths', ['verify-command-paths', '3'], ok({ json: { status: 'ok' } })),
+  ck('verify-command-paths --dir', ['verify-command-paths', '--dir', GAMMA], ok({ json: { status: 'ok' } })),
+  ck('verify-failure-directions', ['verify-failure-directions', '3'], ok({ json: { status: 'ok' } })),
+  ck('gap-analysis-plan-post', ['gap-analysis-plan-post', GAMMA, 'R1'], ok({ json: { passed: true } })),
+  ck('api-coverage-verify-pre', ['api-coverage-verify-pre', '3'], ok({ json: { passed: true } })),
+  ck('verify-schema-drift', ['verify-schema-drift', '3'], ok({ json: { drift_detected: false } })),
+  ck('verify-codebase-drift', ['verify-codebase-drift'], ok({ json: { skipped: true, reason: 'no-structure-md' } })),
+  ck('verify-context-drift', ['verify-context-drift', '3'], ok({ json: { skipped: true, reason: 'no-context-md' } })),
+]);
+
+suite('#6089 rows 6, 41: check keeps its own refusals', [
+  ck('ui-plan-gate with no phase', ['ui-plan-gate'], { exit: 1, reason: 'sdk_missing_arg', message: 'ui-plan-gate requires a phase argument' }),
+  ck('ui-safety-gate with no phase', ['ui-safety-gate'], { exit: 1, reason: 'sdk_missing_arg', message: 'ui-safety-gate requires a phase argument' }),
+  ck('tdd-review-checkpoint with no phase', ['tdd-review-checkpoint'], { exit: 1, reason: 'sdk_missing_arg', message: 'requires a phase argument' }),
+  ck('tdd-red-evidence with no path', ['tdd-red-evidence'], { exit: 1, reason: 'sdk_missing_arg', message: 'requires a record path' }),
+  ck('gap-analysis-plan-post with no dir', ['gap-analysis-plan-post'], { exit: 1, reason: 'sdk_missing_arg', message: 'requires a phase-dir argument' }),
+  ck('api-coverage-verify-pre with no phase', ['api-coverage-verify-pre'], { exit: 1, reason: 'sdk_missing_arg', message: 'requires a phase argument' }),
+  ck('predicate with nothing', ['predicate'], { exit: 1, reason: 'sdk_missing_arg', message: 'predicate requires --predicate <json>' }),
+  ck('predicate with bad JSON', ['predicate', '--predicate', 'bad'], { exit: 1, reason: 'usage', message: 'predicate --predicate value must be valid JSON' }),
+  ck('prohibition-enforcement with nothing', ['prohibition-enforcement'], { exit: 1, reason: 'sdk_missing_arg', message: 'requires a JSON request' }),
+  ck('verify-schema-drift with no phase', ['verify-schema-drift'], { exit: 1, reason: 'unknown', message: 'Usage: verify schema-drift <phase> [--skip]' }),
+  ck('verify-context-drift with no phase', ['verify-context-drift'], { exit: 1, reason: 'unknown', message: 'Usage: verify context-drift <phase>' }),
+  ck('decision-coverage-plan with nothing', ['decision-coverage-plan'], ok({ json: { reason: 'missing context path argument' } })),
+  ck('decision-coverage-verify with nothing', ['decision-coverage-verify'], ok({ json: { reason: 'CONTEXT.md missing' } })),
+  ck('decision-format with nothing', ['decision-format'], ok({ json: { reason: 'missing context path argument' } })),
+  ck('verify-command-paths with nothing', ['verify-command-paths'], { exit: 69, text: undefined }),
+  ck('verify-failure-directions with nothing', ['verify-failure-directions'], { exit: 69 }),
+  ck('unknown subcommand', ['bogus'], { exit: 1, reason: 'sdk_unknown_command', message: 'Unknown check subcommand' }),
+  lock('check with no subcommand', ['check'], { exit: 1, reason: 'sdk_unknown_command', message: 'Unknown check subcommand' }),
+]);
+
+const contextIs = (argv, reason) => ck(argv.join(' '), ['decision-coverage-plan', ...argv],
+  ok({ json: reason ? { reason } : { total: 1 } }), { files: CONTEXT_FILES });
+const formatOk = (argv) => ck(argv.join(' '), ['decision-format', ...argv], ok({ json: { passed: true } }), { files: CONTEXT_FILES });
+
+suite('#6089 rows 35, 36: --context and predicate flags, where they stand and how often', [
+  contextIs([GAMMA, '--context', PHASE_CONTEXT]),
+  contextIs(['--context', PHASE_CONTEXT, GAMMA]),
+  contextIs([GAMMA, '--context', 'nope', '--context', PHASE_CONTEXT]),
+  contextIs([GAMMA, PHASE_CONTEXT, '--context']),
+  contextIs([GAMMA, PHASE_CONTEXT, '--context', ''], 'missing context path argument'),
+  formatOk(['--context', PHASE_CONTEXT]),
+  formatOk(['nope', '--context', 'nope', '--context', PHASE_CONTEXT]),
+  formatOk([PHASE_CONTEXT, '--context']),
+  ck('predicate, the last --predicate wins', ['predicate', '--predicate', 'bad', '--predicate', HOLDS], ok({ json: BLOCKS_NOTHING })),
+  ck('predicate ignores a bare --phase-number', ['predicate', '--predicate', HOLDS, '--phase-number'], ok({ json: BLOCKS_NOTHING })),
+  ck('predicate keeps an empty --phase-dir', ['predicate', '--predicate', HOLDS, '--phase-dir', ''], ok({ json: BLOCKS_NOTHING })),
+]);
+
+suite('#6089 row 37: verify-command-paths --dir forms', [
+  ['--dir', 'nope', '--dir', GAMMA],
+  ['3', '--dir', ''],
+  ['3', '--dir'],
+].map((argv) => ck(`verify-command-paths ${argv.join(' ')}`, ['verify-command-paths', ...argv], ok({ json: { status: 'ok' } }))));
+
+suite('#6089 row 38: evaluation-scope keeps its prefix and texts', [
+  ck('evaluation-scope unknown flag', ['evaluation-scope', '--zz'], usageText('check evaluation-scope: unknown argument: --zz')),
+  ck('evaluation-scope missing value', ['evaluation-scope', '--phase'], usageText('check evaluation-scope: --phase requires a value')),
+  ck('evaluation-scope stray word', ['evaluation-scope', '--phase', '3', 'x'], usageText('check evaluation-scope: ')),
+  ck('evaluation-scope, the first --phase wins', ['evaluation-scope', '--phase', '1', '--phase', '3'], ok({ json: { unit: { kind: 'phase', phase: '1' } } })),
+  ck('evaluation-scope empty --phase', ['evaluation-scope', '--phase', ''], { exit: 69, json: { reason: 'phase-dir-not-found' } }),
+]);
+
+suite('#6089 row 40: the drift verbs verify forwards', [
+  lock('verify schema-drift --skip', ['verify', 'schema-drift', '3', '--skip'], ok({ json: { block: false } })),
+  lock('verify schema-drift --skip --json', ['verify', 'schema-drift', '3', '--skip', '--json'], ok({ json: { block: false } })),
+  lock('verify codebase-drift', ['verify', 'codebase-drift'], ok({ json: { skipped: true } })),
+  lock('verify context-drift', ['verify', 'context-drift', '3'], ok({ json: { skipped: true } })),
+]);
+
+describe('#6089 row 34: dotted and hyphenated gate names give one result', () => {
+  before(setUpSuite);
+  after(tearDownSuite);
+
+  for (const [dotted, hyphenated, argv] of [
+    ['ui.plan-gate', 'ui-plan-gate', ['3']],
+    ['tdd.review-checkpoint', 'tdd-review-checkpoint', ['3']],
+    ['gap-analysis.plan-post', 'gap-analysis-plan-post', [GAMMA, 'R1']],
+    ['api-coverage.verify-pre', 'api-coverage-verify-pre', ['3']],
+    ['verify.schema-drift', 'verify-schema-drift', ['3']],
+  ]) {
+    test(dotted, () => {
+      const root = makeProject();
+      try {
+        const results = [['check', dotted], ['check', hyphenated], [`check.${hyphenated}`]].map((verb) => {
+          const r = run(root, [...verb, ...argv]);
+          assert.equal(r.exitCode, 0, `${verb.join(' ')}: ${r.stderr}`);
+          return r.stdout;
+        });
+        assert.equal(results[1], results[0]);
+        assert.equal(results[2], results[0]);
+      } finally {
+        cleanup(root);
+      }
+    });
+  }
+});
+
+// Rows 14 (matrix), 32, 33: the generic dispatch `check ${hook.check.query} <words>` names no
+// verb, so the verbs come from the capability registry's gate hooks and the words from each
+// workflow line that dispatches one. A line reaches the gates of its loop point only.
+const LOOP_GATES = Object.entries(require('../gsd-core/bin/lib/capability-registry.cjs').byLoopPoint)
+  .flatMap(([point, hooks]) => [...JSON.stringify(hooks).matchAll(/"check":\{"query":"([^"]+)"/g)].map((m) => [m[1], point]));
+const HOOK_GATES = [...new Set(LOOP_GATES.map(([gate]) => gate))].sort();
+
+const DISPATCH_POINTS = {
+  'plan-pre-dispatch.md': 'plan:pre',
+  'plan-post-gates.md': 'plan:post',
+  'pre-execute-gate-hooks.md': 'execute:wave:pre',
+  'wave-post-gate-hooks.md': 'execute:wave:post',
+  'verify-phase-goal.md': 'execute:post',
+  'verify-work.md': 'verify:pre',
+  'ship.md': 'ship:pre',
+};
+
+/** Every dispatch line: the workflow file and the variable names of its words. */
+function dispatchLines() {
+  const root = path.join(__dirname, '..', 'gsd-core', 'workflows');
+  const lines = [];
+  for (const entry of fs.readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+    const text = fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8');
+    for (const [, words] of text.matchAll(/GATE_RESULT=\$\(gsd_run check "?\$\{hook(?:\.check\.|_check_)query\}"?((?: "\$\{\w+\}")+) --raw/g)) {
+      lines.push({ file: entry.name, names: words.match(/\w+/g) });
+    }
+  }
+  return lines;
+}
+
+const DISPATCH_VALUES = { PHASE_DIR: [GAMMA], PHASE_NUMBER: ['3'], PHASE_REQ_IDS: ['R1', ''] };
+const GATE_RESULTS = {
+  'api-coverage.verify-pre': { passed: true },
+  'gap-analysis.plan-post': { passed: true },
+  'tdd.review-checkpoint': { passed: true },
+  'ui.plan-gate': { block: false },
+  'ui.safety-gate': { block: false },
+  'verify.codebase-drift': { skipped: true },
+  'verify.context-drift': { skipped: true },
+  'verify.schema-drift': { drift_detected: false },
+};
+
+describe('#6089 rows 32, 33: every registry gate takes the words of every dispatch line', () => {
+  before(setUpSuite);
+  after(tearDownSuite);
+
+  test('the gates and the line shapes are known', () => {
+    assert.deepEqual(HOOK_GATES, Object.keys(GATE_RESULTS).sort());
+    assert.deepEqual(dispatchLines().map((l) => l.file).sort(), Object.keys(DISPATCH_POINTS).sort());
+    for (const { names } of dispatchLines()) for (const name of names) assert.ok(name in DISPATCH_VALUES, name);
+  });
+
+  for (const gate of HOOK_GATES) {
+    test(gate, () => {
+      const root = makeProject();
+      try {
+        const points = LOOP_GATES.filter(([g]) => g === gate).map(([, point]) => point);
+        const reaching = dispatchLines().filter((l) => points.includes(DISPATCH_POINTS[l.file]));
+        assert.equal(new Set(reaching.map((l) => DISPATCH_POINTS[l.file])).size, new Set(points).size, `${gate}: ${points}`);
+        for (const { names } of reaching) {
+          let forms = [[]];
+          for (const name of names) forms = forms.flatMap((form) => DISPATCH_VALUES[name].map((value) => [...form, value]));
+          for (const words of forms) {
+            const r = run(root, ['check', gate, ...words, '--raw']);
+            const context = `check ${gate} ${JSON.stringify(words)}: ${r.stderr}`;
+            // context-drift does not resolve a phase DIRECTORY today: exit 69, "unresolvable".
+            const unresolvable = gate === 'verify.context-drift' && words[0] === GAMMA;
+            assert.equal(r.exitCode, unresolvable ? 69 : 0, context);
+            if (!unresolvable) {
+              assert.deepEqual(pick(JSON.parse(r.stdout), Object.keys(GATE_RESULTS[gate])), GATE_RESULTS[gate], context);
+            }
+            // Only gap-analysis reads the second word; every other gate answers as for one word.
+            if (words.length > 1 && gate !== 'gap-analysis.plan-post') {
+              const one = run(root, ['check', gate, words[0], '--raw']);
+              assert.deepEqual([r.exitCode, r.stdout], [one.exitCode, one.stdout], context);
+            }
+          }
+        }
+      } finally {
+        cleanup(root);
+      }
+    });
+  }
+});
+
+// Matrix row 2: one argv per shipped call the scan of tests/helpers/shipped-verb-calls.cjs finds
+// for the five families, with fixture values, and the exit status it has today.
+const SHIPPED_FILES = {
+  ...REFACTOR_FILES,
+  '.planning/config.json': JSON.stringify({
+    refactor: { trigger_enabled: true, complexity_threshold: 1, threshold: 1 },
+    graphify: { enabled: true },
+    claude_orchestration: { enabled: true, workflow_backend: true },
+  }),
+  '.planning/graphs/graph.json': GRAPH_FILES['.planning/graphs/graph.json'],
+  ...BATCH_FILES,
+  ...CONTEXT_FILES,
+  'waves.json': ORCH_FILES['waves.json'],
+  'rec.json': '{}',
+};
+const EXCLUDES = [':(icase)*.test.*', ':(glob,icase)**/test_*.py'].flatMap((p) => ['--pathspec', p]);
+const UNIT = ['check', 'evaluation-scope', '--plan', '03-01'];
+const SHIPPED_GATES_AND_FAMILIES = [
+  [0, 'check evaluation-scope --phase 3'],
+  [1, 'check tdd-red-evidence'],
+  [0, 'check tdd-red-evidence rec.json'],
+  [69, 'check verify-command-paths'],
+  [0, 'check verify-command-paths 3'],
+  [0, `check verify-command-paths --dir ${GAMMA}`],
+  [69, 'check verify-failure-directions'],
+  [0, 'check verify-failure-directions 3'],
+  [0, 'check decision-coverage-plan 3 3'],
+  [0, `check decision-coverage-plan 3 --context ${PHASE_CONTEXT}`],
+  [0, `check decision-coverage-plan --context ${PHASE_CONTEXT} 3`],
+  [0, `check decision-coverage-verify 3 ${PHASE_CONTEXT}`],
+  [0, `check decision-format ${PHASE_CONTEXT}`],
+  [0, `check decision-format --context ${PHASE_CONTEXT}`],
+  [1, 'check prohibition-enforcement 3'],
+  [69, 'check ui-safety-gate 99'],
+  [0, 'check ui-plan-gate 3'],
+  [0, 'check auto-mode'],
+  [1, 'check predicate'],
+  [0, ['check', 'predicate', '--predicate', HOLDS, '--phase-dir', GAMMA, '--phase-number', '03']],
+  [0, ['check', 'predicate', '--predicate', HOLDS, '--phase-dir', GAMMA, '--phase-number', '3', '--phase-req-ids', 'R1']],
+  [0, ['check', 'predicate', '--predicate', HOLDS, '--phase-dir', '--phase-number', '--phase-req-ids']],
+  [1, 'check evaluation-scope'],
+  [0, 'check evaluation-scope --phase 3 --since HEAD'],
+  [1, 'check evaluation-scope --phase 3 --since'],
+  [0, 'check evaluation-scope --plan 03-01'],
+  [0, 'check evaluation-scope --quick abc --include-files'],
+  [0, `check evaluation-scope --phase-dir ${GAMMA}`],
+  [0, [...UNIT, '--commits-only', '--milestone-bound', '--max-commits', '30']],
+  [0, [...UNIT, '--commits-only', '--milestone-bound', '--max-commits', '1', ...EXCLUDES]],
+  [0, [...UNIT, '--commits-only']],
+  [0, [...UNIT, '--ref', 'HEAD', '--commits-only', '--committed-since', '1 hour ago']],
+  [0, [...UNIT, '--all-branches', '--commits-only', '--committed-since', '2020-01-01']],
+  [0, 'graphify status'],
+  [0, 'graphify query auth'],
+  [1, 'graphify query'],
+  [0, 'graphify query auth --budget 1500'],
+  [0, 'graphify query auth --budget 2000'],
+  [0, 'graphify diff'],
+  [0, 'graphify build'],
+  [0, 'graphify build snapshot'],
+  [0, `claude-orchestration resolve-wave-dispatch --waves waves.json --run-id r --runtime claude --phase-dir ${GAMMA}`],
+  [0, 'claude-orchestration detect-backend'],
+  [0, `claude-orchestration emit-workflow --waves waves.json --run-id phase-01-foo --phase-dir ${GAMMA}`],
+  [1, 'claude-orchestration emit-workflow'],
+  [1, 'claude-orchestration resolve-wave-dispatch'],
+  [0, 'refactor evaluate --phase 3'],
+  [0, 'refactor evaluate --phase 3 --since HEAD'],
+  [1, 'refactor evaluate'],
+  [0, 'refactor status'],
+  [0, 'refactor status --phase 3'],
+  [0, 'refactor accept --phase 3'],
+  [0, ['refactor', 'decline', '--phase', '3', '--reason', 'flat dispatch table, not a real hotspot']],
+  [0, 'quick-batch parse-args --stdin'],
+  [0, 'quick-batch create --file tasks.md --base-revision abc'],
+  [1, 'quick-batch complete --batch x --quick-id q --description d --date 2026-01-01 --commit abc --directory dd'],
+  [1, 'quick-batch update --batch x --head-revision abc'],
+  [1, ['quick-batch', 'update', '--batch', 'x', '--updates', '[{"quickId":"x","dispatchedWorktree":null}]']],
+  [1, 'quick-batch resume --batch'],
+  [1, 'quick-batch resume --batch x'],
+  [1, 'quick-batch resume --batch x --current-base-revision abc'],
+  [0, ['quick-batch', 'merge-eligible', '--wave-order', '["a"]', '--ready', '["a"]']],
+  [0, ['quick-batch', 'cleanup-entry', '--agent-id', 'agent-3', '--worktree-path', '/tmp/w', '--branch', 'b', '--expected-base', 'abc',
+    '--allowed-bases', '["abc"]', '--plan-content', '---\nfiles_modified: [a]\n---\n']],
+  [0, 'quick-batch merge-routing --kind merge_failed --detail conflict'],
+  [0, 'quick-batch effective-concurrency --jobs auto --task-count 4 --capacity 8 --isolation worktree'],
+  [0, 'quick-batch effective-concurrency --jobs 2 --task-count 4 --capacity 8 --isolation worktree --mutating'],
+  [0, 'quick-batch verification-routing --status passed'],
+  [0, ['quick-batch', 'filter-executed', '--eligible', '["a"]', '--executed', '[]']],
+  [0, ['quick-batch', 'spawn-plan', '--eligible', '["a"]', '--capacity', '2', '--in-flight', '0']],
+];
+// `accept` and `decline` need a proposal to act on.
+const needsProposal = (argv) => argv[0] === 'refactor' && ['accept', 'decline'].includes(argv[1]);
+
+suite('#6089 row 3: shipped calls of the five families exit as before', SHIPPED_GATES_AND_FAMILIES.map(([exit, form]) => {
+  const argv = typeof form === 'string' ? form.split(' ') : form;
+  return lock(argv.join(' '), argv, { exit }, { files: SHIPPED_FILES, pre: needsProposal(argv) ? EVALUATED : [] });
+}));
