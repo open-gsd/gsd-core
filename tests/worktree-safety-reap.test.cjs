@@ -987,7 +987,9 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
   for (const [label, file, change] of [
     ['an untracked file', 'notes.txt', (wt) => write(wt, 'notes.txt', 'written after the merge\n')],
     ['a modified tracked file', 'work.txt', (wt) => write(wt, 'work.txt', 'written after the merge\n')],
-    ['an added file', 'added.txt', (wt) => { write(wt, 'added.txt', 'written after the merge\n'); git(['add', 'added.txt'], wt); }],
+    // Only a deletion that was not staged is what a stopped removal leaves; a staged one is somebody's change.
+    ['a staged deletion beside an untracked file', 'notes.txt', (wt) => { git(['rm', '-q', 'README.md'], wt); write(wt, 'notes.txt', 'written after the merge\n'); }],
+    ['an added file', 'added.txt',(wt) => { write(wt, 'added.txt', 'written after the merge\n'); git(['add', 'added.txt'], wt); }],
     ['a modified file beside a deleted one', 'work.txt', (wt) => { write(wt, 'work.txt', 'written after the merge\n'); fs.unlinkSync(path.join(wt, 'README.md')); }],
   ]) {
     test(`${label} keeps the folder, the lock and the branch as worktree_dirty`, () => {
@@ -1001,6 +1003,16 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
       assert.strictEqual(fs.readFileSync(path.join(f.wtDir, file), 'utf8'), 'written after the merge\n');
     });
   }
+
+  test('a staged deletion alone keeps the folder as worktree_dirty', () => {
+    const f = makeFixture(tmpBase, 'stagedrm');
+    git(['rm', '-q', 'README.md'], f.wtDir);
+    const rec = recording();
+
+    const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+    assertKept(f, rec, row, 'worktree_dirty');
+  });
 
   test('a partly removed folder, with tracked files missing and nothing else changed, is still reaped', () => {
     const f = makeFixture(tmpBase, 'partly');
