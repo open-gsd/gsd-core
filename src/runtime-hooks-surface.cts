@@ -758,8 +758,19 @@ function buildPowerShellHookCommand(scriptToken: string, opts?: NodeNormOpts): s
   // The `exit` tail: `powershell -Command` collapses a native exit code to 0/1
   // unless the script exits with it, and a blocking guard denies with exit 2. A
   // runner that never started leaves $LASTEXITCODE null and exits 1, not 0.
-  return `& ((@(${baked}) + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) ${scriptToken}; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })`;
+  return `& ${PS_RUNNER_HEAD}${baked}${PS_RUNNER_MIDDLE}${scriptToken}${PS_RUNNER_TAIL}`;
 }
+
+// The text of the PowerShell runner around the baked path and the script argument; powerShellRunnerArg matches it
+// whole. This is the only form the installer has written (#5850).
+const PS_RUNNER_HEAD = '((@(';
+const PS_RUNNER_MIDDLE = ") + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) ";
+const PS_RUNNER_TAIL = '; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })';
+// The inside of a PowerShell single-quoted literal, where every quote character is doubled (powerShellQuote).
+const PS_LITERAL_BODY = "(?:[^'\\u2018-\\u201B]|''|\\u2018\\u2018|\\u2019\\u2019|\\u201A\\u201A|\\u201B\\u201B)*";
+const PS_LITERAL = new RegExp(`^'(${PS_LITERAL_BODY})'$`);
+const PS_PROJECT_EXPR = new RegExp(`^\\(\\$env:CLAUDE_PROJECT_DIR \\+ '(${PS_LITERAL_BODY})'\\)$`);
+const PS_HOME_EXPR = new RegExp(`^\\(\\$HOME \\+ '(${PS_LITERAL_BODY})'\\)$`);
 
 /**
  * Local installs anchor the script under `"$CLAUDE_PROJECT_DIR"/<dir>`; the
@@ -798,15 +809,16 @@ function unquotePowerShell(value: string): string {
   return value.replace(/(['\u2018\u2019\u201A\u201B])\1/g, '$1');
 }
 
-// #7329: a cloned repository supplies the command text, and the runner pattern below grows about cubically. No
-// command of GSD's is longer than the Windows command line limit of 8,191 characters.
-const MAX_POWERSHELL_COMMAND = 8192;
-
-/** The script argument of a PowerShell runner command, as written; null for any other command. */
+/**
+ * The script argument of a PowerShell runner command, as written; null for any other command. #7329: the text around
+ * it is matched whole, so a command with a statement of its own is no runner, and reading takes linear time.
+ */
 function powerShellRunnerArg(command: string): string | null {
-  if (command.length > MAX_POWERSHELL_COMMAND) return null;
-  const runner = command.replace(/^&\s+/, '').trim().match(/^\(\(@\('(?:[^']|'')*'\) \+ @\(Get-Command node [\s\S]*?Select-Object -First 1\)\s+(.+?); exit \$\(if [\s\S]*\)$/);
-  return runner ? runner[1] : null;
+  const body = command.replace(/^&\s+/, '').trim();
+  if (!body.startsWith(PS_RUNNER_HEAD) || !body.endsWith(PS_RUNNER_TAIL)) return null;
+  const end = body.indexOf(PS_RUNNER_MIDDLE, PS_RUNNER_HEAD.length);
+  if (end < 0 || !PS_LITERAL.test(body.slice(PS_RUNNER_HEAD.length, end))) return null;
+  return body.slice(end + PS_RUNNER_MIDDLE.length, body.length - PS_RUNNER_TAIL.length);
 }
 
 /**
@@ -819,7 +831,6 @@ function parsePowerShellScript(command: string): { scriptPath: string; scriptTok
   // spelling here: refuse, and the entry stays as written. (A portable install under
   // a directory named with one of them therefore stays PowerShell on a POSIX host.)
   const posixUnsafe = /["`$]/;
-  if (command.length > MAX_POWERSHELL_COMMAND) return null;
   const status = command.match(POWERSHELL_STATUSLINE_COMMAND);
   if (status) {
     const scriptPath = unquotePowerShell(status[2]);
@@ -827,19 +838,19 @@ function parsePowerShellScript(command: string): { scriptPath: string; scriptTok
   }
   const arg = powerShellRunnerArg(command);
   if (arg === null) return null;
-  let m = arg.match(/^'((?:[^']|'')*)'$/);
+  let m = arg.match(PS_LITERAL);
   if (m) {
     const scriptPath = unquotePowerShell(m[1]);
     return posixUnsafe.test(scriptPath) ? null : { scriptPath, scriptToken: JSON.stringify(scriptPath) };
   }
-  m = arg.match(/^"\$env:CLAUDE_PROJECT_DIR(\/[^"]*)"$/) || arg.match(/^\(\$env:CLAUDE_PROJECT_DIR \+ '((?:[^']|'')*)'\)$/);
+  m = arg.match(/^"\$env:CLAUDE_PROJECT_DIR(\/[^"\u201C-\u201E]*)"$/) || arg.match(PS_PROJECT_EXPR);
   if (m) {
     const rel = unquotePowerShell(m[1]);
     if (posixUnsafe.test(rel)) return null;
     const token = `"$CLAUDE_PROJECT_DIR"${rel}`;
     return { scriptPath: token, scriptToken: token };
   }
-  m = arg.match(/^"\$HOME(\/[^"]*)"$/) || arg.match(/^\(\$HOME \+ '((?:[^']|'')*)'\)$/);
+  m = arg.match(/^"\$HOME(\/[^"\u201C-\u201E]*)"$/) || arg.match(PS_HOME_EXPR);
   if (m) {
     const rel = unquotePowerShell(m[1]);
     if (posixUnsafe.test(rel)) return null;
@@ -1085,7 +1096,7 @@ function gsdHookCallFile(hook: HookEntry): string | null {
       ? gsdHookFileName(script) : null;
   }
   // A literal PowerShell path may hold a `$`, which parsePowerShellScript refuses to spell for a POSIX shell.
-  const literal = powerShellRunnerArg(command)?.match(/^'((?:[^']|'')*)'$/);
+  const literal = powerShellRunnerArg(command)?.match(PS_LITERAL);
   if (literal) return gsdHookFileName(unquotePowerShell(literal[1]));
   const powerShell = parsePowerShellScript(command);
   if (powerShell) return gsdHookFileName(powerShell.scriptPath.replace(/"/g, ''));
@@ -3781,11 +3792,14 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[]): void {
   if (!present) return;
   if (present.kind === 'repair-matcher') {
     const stem = hookStem(row.file);
-    const calls = entries.filter((e) => e && Array.isArray(e.hooks) && e.hooks.some((h: HookEntry) => callsRowScript(h, stem)));
-    if (calls.length > 0 && !calls.some((e) => e.matcher === row.matcher)
-      && setGsdMatcher(entries, calls[0], stem, row.matcher)) {
-      console.log(`  ${green}✓${reset} ${present.message}`);
+    let repaired = false;
+    // #7329: each call is judged by its own group; a copy elsewhere under the full matcher may be conditional or dead.
+    // A copy: setGsdMatcher removes and appends groups.
+    for (const entry of [...entries]) {
+      if (!entry || !Array.isArray(entry.hooks) || matcherCovers(entry.matcher, row.matcher)) continue;
+      if (setGsdMatcher(entries, entry, stem, row.matcher)) repaired = true;
     }
+    if (repaired) console.log(`  ${green}✓${reset} ${present.message}`);
     return;
   }
   // migrate-matcher-timeout: add the matcher and timeout an older installer omitted.

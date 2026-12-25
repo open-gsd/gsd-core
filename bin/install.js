@@ -14641,7 +14641,29 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
         }
         if (hasGsdHooks) {
           if (!localRaw.hooks) localRaw.hooks = {};
-          mergeSharedGsdHooks(sharedRaw.hooks, localRaw.hooks);
+          // #7329: both sides are compared as this install writes local hooks, or a bare shared command that comes
+          // back (a checkout) is added again each time. The shared file is only pruned: the copy is what is rewritten.
+          const runner = buildNodeRunnerChainToken();
+          const bashRunner = resolveBashRunner({ platform: process.platform });
+          const localPrefix = projectLocalHookPrefix({ runtime, dirName, hookPathStyle: hostBehaviorsFor(runtime).hookPathStyle });
+          const shellCommands = Object.fromEntries(hooksSurface.SETTINGS_JSON_HOOK_ROWS
+            .filter(row => row.command.build === 'sh')
+            .map(({ file }) => [file, buildLocalShellHookCommand({
+              localPrefix, hookFile: file, bashRunner, runtime, platform: process.platform,
+            })]));
+          const rewriteAsInstalled = (hooks) => {
+            const opts = { platform: process.platform, runtime };
+            const rewritten = Boolean(runner) && rewriteLegacyManagedNodeHookCommands({ hooks }, runner, opts);
+            hooksSurface.reconcileManagedShellHookCommands({ hooks }, shellCommands, opts);
+            hooksSurface.projectPowerShellHookShell({ hooks });
+            return rewritten;
+          };
+          const sharedAsInstalled = structuredClone(sharedRaw.hooks);
+          rewriteAsInstalled(sharedAsInstalled);
+          if (rewriteAsInstalled(localRaw.hooks)) {
+            console.log(`  ${green}✓${reset} Rewrote legacy managed-hook commands to the runtime-resolving node runner (#2979/#3662)`);
+          }
+          mergeSharedGsdHooks(sharedAsInstalled, localRaw.hooks);
         }
         // #5037: read-only preflight of both destinations, so a refused symlink fires before either file is written.
         resolveSettingsWriteTarget(sharedSettingsPath);
