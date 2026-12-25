@@ -209,6 +209,7 @@ function routeTaskCommand({ args, ctx, raw }: RouteTaskCommandOptions): void {
   const taskContent = flags['task-content'] as string | null;
   // The XML comes first and alone: a flag placed after a path, or a path beside it, would be ignored.
   // A position check on a flag the seam has already read.
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: a position check on a flag the seam has already read
   if (taskContent !== null && (args[2] !== '--task-content' || words.length > 0)) {
     error(usage, ERROR_REASON.USAGE);
   }

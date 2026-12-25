@@ -962,6 +962,7 @@ export function parseNamedArgsOrExit(
   spec: NamedArgSpec,
   fail: (message: string, exitReason?: ErrorReasonValue) => void,
 ): ParsedNamedArgs {
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the seam itself: the spec is its caller's
   const result = parseNamedArgs(args, spec);
   if (!result.ok) {
     fail(result.reason, result.exitReason);

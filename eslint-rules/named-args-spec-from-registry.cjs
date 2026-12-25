@@ -20,8 +20,13 @@
  *      to `.match/.matchAll/.search`
  *    - `new Set([... '--x' ...])` and `['--x', ...].includes/.indexOf(tok)`
  *
- * Not reported: the literal exactly `--` (end-of-options) and the generic
- * shape test `startsWith('--')`.
+ *    - `args|argv|rest .indexOf/.includes(x)` where `x` is an Identifier that no
+ *      `const` in scope binds to a string Literal (#6090: the flag name arrives
+ *      at run time, e.g. as a parameter of a local helper)
+ *
+ * Not reported: the literal exactly `--` (end-of-options), the generic shape test
+ * `startsWith('--')`, and a literal made only of `-` and `>` (a text marker such
+ * as `---` or `-->`, a trailing line break included).
  *
  * File scoping is done by eslint.config.mjs; the rule has no path logic.
  */
@@ -33,6 +38,11 @@ const REGEX_RECEIVER_METHODS = new Set(['test', 'exec']);
 const REGEX_ARGUMENT_METHODS = new Set(['match', 'matchAll', 'search']);
 const EQUALITY_OPS = new Set(['===', '==', '!==', '!=']);
 const FLAG_REGEX_SOURCE = /^\^--[A-Za-z]/;
+/** A text marker (`---`, `-->`), and the bare `--`: never a flag name. */
+const MARKER = /^[->]+(?:\r?\n)?$/;
+/** The names argv goes by, and the searches that read it. */
+const ARGV_NAMES = new Set(['args', 'argv', 'rest']);
+const ARGV_SEARCH_METHODS = new Set(['indexOf', 'includes']);
 
 /** Name of an Identifier callee or a non-computed member property, else null. */
 function calleeName(callee) {
@@ -56,12 +66,17 @@ function leadingText(node) {
   return null;
 }
 
+/** Whether a string Literal's text is a `--x` flag. */
+function isFlagText(text) {
+  return text !== null && text.startsWith('--') && !MARKER.test(text);
+}
+
 /** First `--x` (longer than the bare `--`) string Literal among an ArrayExpression's elements, else null. */
 function firstFlagElement(node) {
   if (!node || node.type !== 'ArrayExpression') return null;
   for (const element of node.elements) {
     const text = literalString(element);
-    if (text !== null && text.startsWith('--') && text !== '--') return text;
+    if (isFlagText(text)) return text;
   }
   return null;
 }
@@ -118,7 +133,17 @@ const rule = {
     function flagBoundTo(node) {
       const init = constInit(sourceCode.getScope(node), node);
       const text = literalString(init);
-      return text !== null && text.startsWith('--') && text !== '--' ? text : null;
+      return isFlagText(text) ? text : null;
+    }
+
+    /** `args.indexOf(x)` with a name no `const` string spells out. */
+    function isRuntimeArgvSearch(node, method) {
+      const receiver = node.callee.object;
+      const first = node.arguments[0];
+      return ARGV_SEARCH_METHODS.has(method)
+        && receiver.type === 'Identifier' && ARGV_NAMES.has(receiver.name)
+        && first?.type === 'Identifier'
+        && literalString(constInit(sourceCode.getScope(first), first)) === null;
     }
 
     function checkRegexLiteral(regexNode, usage) {
@@ -151,16 +176,17 @@ const rule = {
           const text = leadingText(first);
           if (text !== null) {
             if (!text.startsWith('--')) return;
-            // A bare '--' string Literal is end-of-options; a template `--${x}` is a flag.
-            if (first.type === 'Literal' && text === '--') return;
+            // A bare '--' or a marker is no flag as a string Literal; a template `--${x}` is one.
+            if (first.type === 'Literal' && MARKER.test(text)) return;
             reportAdhoc(node, text);
             return;
           }
           const bound = flagBoundTo(first);
           if (bound !== null) reportAdhoc(node, bound);
+          else if (isRuntimeArgvSearch(node, name)) reportAdhoc(node, first.name);
         } else if (name === 'startsWith') {
           const text = literalString(first);
-          if (text !== null && text.startsWith('--') && text.length > 2) reportAdhoc(node, text);
+          if (isFlagText(text)) reportAdhoc(node, text);
         }
       },
 
@@ -172,14 +198,14 @@ const rule = {
 
       SwitchCase(node) {
         const text = literalString(node.test);
-        if (text !== null && text.startsWith('--') && text !== '--') reportAdhoc(node, text);
+        if (isFlagText(text)) reportAdhoc(node, text);
       },
 
       BinaryExpression(node) {
         if (!EQUALITY_OPS.has(node.operator)) return;
         for (const side of [node.left, node.right]) {
           const text = literalString(side);
-          if (text !== null && text.startsWith('--') && text !== '--') {
+          if (isFlagText(text)) {
             reportAdhoc(node, text);
             return;
           }

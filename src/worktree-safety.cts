@@ -1328,7 +1328,9 @@ function readMergeOptions(read: (args: string[]) => GitResult): { autostash: boo
   if (/["'\\]/.test(value)) return null;
   let autostash: boolean | null = null;
   for (const option of value.split(/\s+/)) {
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: git's mergeoptions config value, not argv
     if (option === '--autostash') autostash = true;
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: git's mergeoptions config value, not argv
     else if (option === '--no-autostash') autostash = false;
     // git accepts any unambiguous prefix, from `--au` / `--no-au` on.
     else if (/^-[sX]|^--strategy/.test(option)) return null;

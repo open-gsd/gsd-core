@@ -591,6 +591,7 @@ export function cmdGitBaseBranch(
   deps?: BaseBranchDeps
 ): string {
   requireProjectContext(ctx, 'cmdGitBaseBranch');
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: a position check on a flag the seam has already read
   if (args[0] === '--is-protected') {
     if (args.length > 2) {
       error('Usage: git base-branch --is-protected [<branch>]', ERROR_REASON.USAGE);

@@ -263,6 +263,14 @@
       ]
     },
     {
+      "verb": "capability.trust",
+      "aliases": [],
+      "positionals": "rest",
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
       "verb": "capability.trust.list",
       "aliases": [],
       "positionals": 3,

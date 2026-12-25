@@ -945,12 +945,12 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'extract-messages': {
     positionals: 2,
     interleavedPositionals: true,
-    valueFlags: ['session', 'limit', 'path'],
-    ...valueIfGiven(['session', 'limit', 'path']),
+    valueFlags: ['limit', 'session', 'path'],
+    ...valueIfGiven(['limit', 'session', 'path']),
   },
   'profile-sample': oneWord({
-    valueFlags: ['path', 'limit', 'max-per-project', 'max-chars'],
-    ...valueIfGiven(['path', 'limit', 'max-per-project', 'max-chars']),
+    valueFlags: ['limit', 'path', 'max-per-project', 'max-chars'],
+    ...valueIfGiven(['limit', 'path', 'max-per-project', 'max-chars']),
     ignoredFlags: JSON_FLAG,
   }),
   'write-profile': oneWord({
@@ -1016,6 +1016,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'capability.disable': capabilityIdVerb({ valueFlags: ['config-dir', 'runtime', 'scope'], nonEmptyFlags: ['config-dir', 'runtime', 'scope'] }),
   'capability.enable': capabilityIdVerb({ valueFlags: ['config-dir', 'runtime', 'scope'], nonEmptyFlags: ['config-dir', 'runtime', 'scope'] }),
   'capability.outdated': noWord({ valueFlags: ['scope'], booleanFlags: ['json'], nonEmptyFlags: ['scope'] }),
+  // The head of the two `trust` verbs below; the router refuses any other second word itself.
+  'capability.trust': { positionals: 'rest' },
   'capability.trust.list': capabilityIdVerb({ valueFlags: ['scope'], booleanFlags: ['json'], nonEmptyFlags: ['scope'] }),
   'capability.trust.revoke': { positionals: 4, interleavedPositionals: true, valueFlags: ['project'], nonEmptyFlags: ['project'] },
 
@@ -1027,8 +1029,8 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   }),
   'worktree.cleanup-wave': noWord({ valueFlags: ['manifest'], handlerRequiredFlags: ['manifest'] }),
   'worktree.create': noWord({
-    valueFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'root', 'files', 'deletions'],
-    ...valueIfGiven(['files', 'deletions']),
+    valueFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'root', 'deletions', 'files'],
+    ...valueIfGiven(['deletions', 'files']),
     handlerRequiredFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'root'],
   }),
   'worktree.reap-orphans': noWord({}),

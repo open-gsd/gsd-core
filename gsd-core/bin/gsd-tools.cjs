@@ -6306,6 +6306,7 @@ function main() {
   if (cwdEqArg) {
     const value = cwdEqArg.slice('--cwd='.length).trim();
     if (!value) error('Missing value for --cwd', ERROR_REASON.USAGE);
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: removes the global flag token main() found above, declared in GLOBAL_FLAGS
     args.splice(args.indexOf(cwdEqArg), 1);
     cwd = path.resolve(value);
   } else if (cwdIdx !== -1) {
@@ -6335,6 +6336,7 @@ function main() {
   if (projectDirEqArg) {
     projectDirValue = projectDirEqArg.slice('--project-dir='.length).trim();
     if (!projectDirValue) error('Missing value for --project-dir', ERROR_REASON.USAGE);
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: removes the global flag token main() found above, declared in GLOBAL_FLAGS
     args.splice(args.indexOf(projectDirEqArg), 1);
   } else if (projectDirIdx !== -1) {
     projectDirValue = args[projectDirIdx + 1];
