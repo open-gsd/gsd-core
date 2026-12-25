@@ -35,6 +35,7 @@ import { execGit as execGitSeam } from './shell-command-projection.cjs';
 import type { SpawnResultOutput } from './shell-command-projection.cjs';
 import { gateVerdict, gateUnreadable, gateUsageFailure, isGateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { resolveContainedPath, resolvePhaseDir } from './gate-phase-context.cjs';
 import { escapeEre } from './pattern.cjs';
 import { tryWithinRoot, PathAcceptance } from './security.cjs';
@@ -1410,26 +1411,19 @@ function resolveBySubject(
 
 // ─── The `check evaluation-scope` verb ────────────────────────────────────────
 
-const VALUE_FLAGS = new Set(['--phase', '--phase-dir', '--plan', '--quick', '--since', '--ref', '--pathspec', '--committed-since', '--max-commits']);
-const BOOLEAN_FLAGS = new Set(['--milestone-bound', '--include-body', '--include-files', '--commits-only', '--all-branches']);
-
 function parseScopeArgs(args: readonly string[]): { unit: ScopeUnit; options: ScopeOptions } | string {
-  const values = new Map<string, string[]>();
-  const flags = new Set<string>();
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i] ?? '';
-    if (BOOLEAN_FLAGS.has(arg)) { flags.add(arg); continue; }
-    if (!VALUE_FLAGS.has(arg)) return `unknown argument: ${arg}`;
-    const value = args[i + 1];
-    if (value === undefined) return `${arg} requires a value`;
-    i += 1;
-    values.set(arg, [...(values.get(arg) ?? []), value]);
-  }
-  const one = (flag: string): string | undefined => values.get(flag)?.[0];
-  const phase = one('--phase');
-  const phaseDir = one('--phase-dir');
-  const plan = one('--plan');
-  const quick = one('--quick');
+  const read = readGateArgs('evaluation-scope', args);
+  if ('failure' in read) return read.failure.message;
+  const { flags } = read;
+  // The first value of a repeated flag wins; --pathspec is the one that collects them all.
+  const one = (name: string): string | undefined => {
+    const value = flags[name];
+    return typeof value === 'string' ? value : undefined;
+  };
+  const phase = one('phase');
+  const phaseDir = one('phase-dir');
+  const plan = one('plan');
+  const quick = one('quick');
   const given = [phase, phaseDir, plan, quick].filter((v) => v !== undefined).length;
   if (given !== 1) return 'exactly one of --phase <phase>, --phase-dir <dir>, --plan <phase>-<plan> or --quick <id> is required';
   let unit: ScopeUnit;
@@ -1438,28 +1432,28 @@ function parseScopeArgs(args: readonly string[]): { unit: ScopeUnit; options: Sc
   else if (phaseDir !== undefined) unit = { kind: 'phase', phase: '', phaseDir };
   else unit = { kind: 'phase', phase: phase ?? '' };
   const options: ScopeOptions = {};
-  const ref = one('--ref');
-  const since = one('--since');
-  const pathspecs = values.get('--pathspec');
+  const ref = one('ref');
+  const since = one('since');
+  const pathspecs = flags['pathspec'] as string[];
   if (ref !== undefined) options.ref = ref;
   if (since !== undefined) options.since = since;
-  if (pathspecs !== undefined) options.pathspecs = pathspecs;
-  const committedSince = one('--committed-since');
+  if (pathspecs.length > 0) options.pathspecs = pathspecs;
+  const committedSince = one('committed-since');
   if (committedSince !== undefined) options.committedSince = committedSince;
-  const maxCommits = one('--max-commits');
+  const maxCommits = one('max-commits');
   if (maxCommits !== undefined) {
     if (!/^[1-9][0-9]{0,3}$/.test(maxCommits) || Number(maxCommits) > MAX_COMMITS_CEILING) {
       return `--max-commits must be an integer from 1 to ${MAX_COMMITS_CEILING}, got: ${maxCommits}`;
     }
     options.maxCommits = Number(maxCommits);
   }
-  if (flags.has('--milestone-bound')) options.milestoneBound = true;
-  if (flags.has('--include-body')) options.includeBody = true;
-  if (flags.has('--include-files')) options.includeFiles = true;
-  if (flags.has('--commits-only')) options.commitsOnly = true;
-  if (flags.has('--all-branches')) {
+  if (flags['milestone-bound'] === true) options.milestoneBound = true;
+  if (flags['include-body'] === true) options.includeBody = true;
+  if (flags['include-files'] === true) options.includeFiles = true;
+  if (flags['commits-only'] === true) options.commitsOnly = true;
+  if (flags['all-branches'] === true) {
     if (unit.kind === 'phase') return '--all-branches applies to --plan and --quick units only';
-    if (flags.has('--milestone-bound')) return '--all-branches and --milestone-bound cannot be combined: the milestone range is a range of one ref';
+    if (flags['milestone-bound'] === true) return '--all-branches and --milestone-bound cannot be combined: the milestone range is a range of one ref';
     options.allBranches = true;
   }
   return { unit, options };

@@ -181,6 +181,11 @@ describe('release-tarball-smoke', () => {
   // fixtureDir for lifecycle / init tests; created once in before(), cleaned in after().
   let fixtureDir;
 
+  // before() fills the npm cache, so the repeated installs need no network. Cached registry answers
+  // expire after 300 s; npm then asks again, and a connection that never answers can hold one install
+  // for the whole 600 s. Offline, npm uses the cache, and a missing required package fails at once.
+  const repeatInstallEnv = () => ({ ...isolatedNpmEnv(), npm_config_offline: 'true' });
+
   before(async () => {
     // hooks/dist is gitignored and only produced by `npm run build:hooks`; the
     // pack below must ship it or Cycle 4's entrypoint scan runs against a
@@ -233,7 +238,7 @@ describe('release-tarball-smoke', () => {
       installPrefix,
       expectedVersion: pkg.version,
       fixtureDir,
-      npmEnv: isolatedNpmEnv(),
+      npmEnv: repeatInstallEnv(),
     });
 
     assert.equal(result.code, SMOKE.OK, smokeMsg('A', result));
@@ -247,7 +252,7 @@ describe('release-tarball-smoke', () => {
       installPrefix,
       expectedVersion: '99.99.99',
       fixtureDir,
-      npmEnv: isolatedNpmEnv(),
+      npmEnv: repeatInstallEnv(),
     });
 
     assert.equal(result.code, SMOKE.VERSION_MISMATCH, smokeMsg('B', result));
@@ -265,7 +270,7 @@ describe('release-tarball-smoke', () => {
       expectedVersion: pkg.version,
       fixtureDir,
       lifecycleCommands: ['init', 'discuss-phase', 'plan-phase'],
-      npmEnv: isolatedNpmEnv(),
+      npmEnv: repeatInstallEnv(),
     });
 
     assert.equal(result.code, SMOKE.OK, smokeMsg('C', result));
@@ -304,7 +309,7 @@ describe('release-tarball-smoke', () => {
       expectedVersion: pkg.version,
       fixtureDir,
       lifecycleCommands: ['init', 'nonexistent-phase-xyz'],
-      npmEnv: isolatedNpmEnv(),
+      npmEnv: repeatInstallEnv(),
     });
 
     assert.equal(result.code, SMOKE.COMMAND_FILE_MISSING, smokeMsg('D', result));
@@ -323,7 +328,7 @@ describe('release-tarball-smoke', () => {
       expectedVersion: pkg.version,
       fixtureDir,
       lifecycleCommands: [],
-      npmEnv: isolatedNpmEnv(),
+      npmEnv: repeatInstallEnv(),
     });
 
     // Structural: the scan ran and populated the counters
@@ -571,7 +576,7 @@ describe('release-tarball-smoke', () => {
       // skipping them here keeps this test to the entrypoint cycle.
       lifecycleCommands: [],
       entrypointRuntimes: ['claude', 'codex'],
-      npmEnv: isolatedNpmEnv(),
+      npmEnv: repeatInstallEnv(),
     });
 
     assert.equal(result.code, SMOKE.OK, smokeMsg('H', result));
@@ -623,7 +628,7 @@ describe('release-tarball-smoke', () => {
       fixtureDir,
       lifecycleCommands: [],
       entrypointRuntimes: ['claude'],
-      npmEnv: isolatedNpmEnv(),
+      npmEnv: repeatInstallEnv(),
     });
 
     assert.equal(result.code, SMOKE.ENTRYPOINT_UNRESOLVED, smokeMsg('I', result));
