@@ -249,7 +249,10 @@ import {
   isStateEntryHeading,
   readStateDecisions,
   readStateBlockers,
+  isNothingWording,
+  blankBlockComments,
 } from './state-document.cjs';
+import type { StateEntryKind } from './state-document.cjs';
 import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode, maskFences } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { updateTableCell, deleteTableRow, insertTableRow, splitTableRow, isDelimiterRow } from './markdown-table.cjs';
@@ -1976,6 +1979,51 @@ function cmdStateUpdateProgress(ctx: ProjectContext, raw: boolean): void {
   }
 }
 
+/**
+ * What `add-decision`, `add-blocker` and the executor's `append-to-section` add
+ * to the shared heading rule (`isStateEntryHeading`): the text the commands
+ * remove on an append, and the heading a missing section is created with.
+ */
+const STATE_LIST_SECTIONS = Object.freeze({
+  decisions: {
+    placeholders: [/None yet\.?\s*\n?/gi, /No decisions yet\.?\s*\n?/gi],
+    heading: '## Decisions',
+  },
+  blockers: {
+    placeholders: [/None\.?\s*\n?/gi, /None yet\.?\s*\n?/gi],
+    heading: '### Blockers',
+  },
+});
+
+/** The commands' placeholder removal. It matches inside lines too: `None yet.` under Blockers leaves `yet.`. */
+function stripCommandPlaceholders(body: string, kind: StateEntryKind): string {
+  return STATE_LIST_SECTIONS[kind].placeholders.reduce((text, re) => text.replace(re, ''), body);
+}
+
+/** `content` with `entry` appended to the section, or null when there is no such section. */
+function appendStateListEntry(
+  content: string,
+  kind: StateEntryKind,
+  entry: string,
+  strip: (body: string, kind: StateEntryKind) => string = stripCommandPlaceholders,
+): string | null {
+  const headings = tokenizeHeadings(content);
+  const i = headings.findIndex((h) => isStateEntryHeading(kind, h));
+  if (i === -1) return null;
+  const heading = headings[i];
+  const bodyStart = heading.offset + content.split('\n')[heading.line - 1].length + 1;
+  // Writers end a section at level 2 or 3, the readers also at level 1; #7458 brings writers to the readers' rule.
+  const next = headings.slice(i + 1).find((h) => STOP_H2_H3(h.level));
+  const bodyEnd = next ? next.offset - 1 : content.length;
+  const body = strip(content.slice(bodyStart, bodyEnd), kind);
+  return content.slice(0, bodyStart) + body.trimEnd() + '\n' + entry + '\n' + content.slice(bodyEnd);
+}
+
+/** `content` with a new section holding `entry` at its end. */
+function scaffoldStateListSection(content: string, heading: string, entry: string): string {
+  return content.trimEnd() + '\n' + ['', heading, '', entry, ''].join('\n');
+}
+
 function cmdStateAddDecision(ctx: ProjectContext, options: StateAddDecisionOptions, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateAddDecision');
   const statePath = planningPaths(ctx).state;
@@ -2008,47 +2056,13 @@ function cmdStateAddDecision(ctx: ProjectContext, options: StateAddDecisionOptio
   }
 
   const entry = `- [Phase ${phaseId || '?'}]: ${summaryText}${rationaleText ? ` — ${rationaleText}` : ''}`;
-  let _added = false;
   let created = false;
 
   readModifyWriteStateMd(statePath, (content) => {
-    // ADR-1372 T6: find Decisions section via tokenizeHeadings; stop at level 2 or 3.
-    const sectionBody = (() => {
-      const hs = tokenizeHeadings(content);
-      const i = hs.findIndex(h => isStateEntryHeading('decisions', h));
-      if (i === -1) return null;
-      const h = hs[i];
-      const ls = content.split('\n');
-      const hl = ls[h.line - 1];
-      const bs = h.offset + hl.length + 1;
-      let se = content.length;
-      for (let j = i + 1; j < hs.length; j++) {
-        if (STOP_H2_H3(hs[j].level)) { se = hs[j].offset - 1; break; }
-      }
-      return { bodyStart: bs, bodyEnd: se, body: content.slice(bs, se) };
-    })();
-
-    if (sectionBody !== null) {
-      let newBody = sectionBody.body;
-      // Remove placeholders
-      newBody = newBody.replace(/None yet\.?\s*\n?/gi, '').replace(/No decisions yet\.?\s*\n?/gi, '');
-      newBody = newBody.trimEnd() + '\n' + entry + '\n';
-      _added = true;
-      return content.slice(0, sectionBody.bodyStart) + newBody + content.slice(sectionBody.bodyEnd);
-    }
-
-    // Section absent — DWIM: auto-create canonical ## Decisions scaffold,
-    // then append the entry. Matches state begin-phase / advance-plan DWIM behavior.
-    const scaffold = [
-      '',
-      '## Decisions',
-      '',
-      entry,
-      '',
-    ].join('\n');
-    _added = true;
-    created = true;
-    return content.trimEnd() + '\n' + scaffold;
+    // Section absent — DWIM: auto-create the canonical scaffold, as state begin-phase / advance-plan do.
+    const appended = appendStateListEntry(content, 'decisions', entry);
+    created = appended === null;
+    return appended ?? scaffoldStateListSection(content, STATE_LIST_SECTIONS.decisions.heading, entry);
   }, ctx);
 
   // Auto-create fallback guarantees added === true; no else branch needed.
@@ -2069,45 +2083,12 @@ function cmdStateAddBlocker(ctx: ProjectContext, text: string | StateAddBlockerO
   if (!blockerText || !blockerText.trim()) return error('text required — pass a non-blank --text or --text-file', ERROR_REASON.USAGE);
 
   const entry = `- ${blockerText}`;
-  let _added = false;
   let created = false;
 
   readModifyWriteStateMd(statePath, (content) => {
-    // ADR-1372 T6: find Blockers/Concerns section via tokenizeHeadings; stop at level 2 or 3.
-    const sectionSpan = (() => {
-      const hs = tokenizeHeadings(content);
-      const i = hs.findIndex(h => isStateEntryHeading('blockers', h));
-      if (i === -1) return null;
-      const h = hs[i];
-      const ls = content.split('\n');
-      const hl = ls[h.line - 1];
-      const bs = h.offset + hl.length + 1;
-      let se = content.length;
-      for (let j = i + 1; j < hs.length; j++) {
-        if (STOP_H2_H3(hs[j].level)) { se = hs[j].offset - 1; break; }
-      }
-      return { bodyStart: bs, bodyEnd: se, body: content.slice(bs, se) };
-    })();
-
-    if (sectionSpan !== null) {
-      let sectionBody = sectionSpan.body;
-      sectionBody = sectionBody.replace(/None\.?\s*\n?/gi, '').replace(/None yet\.?\s*\n?/gi, '');
-      sectionBody = sectionBody.trimEnd() + '\n' + entry + '\n';
-      _added = true;
-      return content.slice(0, sectionSpan.bodyStart) + sectionBody + content.slice(sectionSpan.bodyEnd);
-    }
-
-    // Section absent — DWIM: auto-create canonical ### Blockers scaffold.
-    const scaffold = [
-      '',
-      '### Blockers',
-      '',
-      entry,
-      '',
-    ].join('\n');
-    _added = true;
-    created = true;
-    return content.trimEnd() + '\n' + scaffold;
+    const appended = appendStateListEntry(content, 'blockers', entry);
+    created = appended === null;
+    return appended ?? scaffoldStateListSection(content, STATE_LIST_SECTIONS.blockers.heading, entry);
   }, ctx);
 
   // Auto-create fallback guarantees added === true; no else branch needed.
@@ -6095,6 +6076,12 @@ const STATE_WRITE_INTENT_FAILURE = Object.freeze({
   REQUIRED_ASSERTION_MISSED: 'required_assertion_missed',
   /** §8.2: the re-read file is not the content that was verified and written. */
   REREAD_MISMATCH: 'reread_mismatch',
+  /** §8.6: the file no longer holds what the caller read, inside the declared scope. */
+  STALE_PRIOR: 'stale_prior',
+  /** §8.6: a pointer write about a phase the pointer does not name. */
+  SUBJECT_MISMATCH: 'subject_mismatch',
+  /** §8.6: the written content does not carry the subject, as a label or as the entered pointer. */
+  SUBJECT_NOT_LANDED: 'subject_not_landed',
 });
 
 type StateWriteIntentFailure = typeof STATE_WRITE_INTENT_FAILURE[keyof typeof STATE_WRITE_INTENT_FAILURE];
@@ -6116,6 +6103,574 @@ interface StateWriteIntentVerification {
   readonly outOfScope: ReadonlyArray<StateOutOfScopeRegion>;
   /** §8.2: each `required` assertion's `field` that did not land. */
   readonly missedRequired: ReadonlyArray<string>;
+}
+
+/** How pointer phases are read: the project's phase-id convention and directory naming. */
+interface StatePhaseReadContext {
+  readonly convention?: string | null;
+  readonly directoryContext?: PhaseDirectoryContext;
+}
+
+/** A declared target whose value on disk is not the one the caller read. Null is absent. */
+interface StateWriteConflict {
+  readonly target: stateTransitionMod.StateAssertionTarget;
+  readonly name: string;
+  readonly expected: string | null;
+  readonly actual: string | null;
+}
+
+/** `subject` is null for a milestone with no resolved ref; `pointer` when no pointer phase can be read. */
+interface StateSubjectMismatch {
+  readonly subject: string | null;
+  readonly pointer: string | null;
+}
+
+/**
+ * ADR-4629 §8.6: the closed set of changes the executor applies itself, so a
+ * caller declares what it does instead of supplying an anonymous transform.
+ */
+type StateDeclaredChange =
+  | { readonly op: 'set-field'; readonly field: string; readonly value: string }
+  | { readonly op: 'append-to-section'; readonly section: string; readonly entry: string; readonly ifMissing?: 'create' }
+  | { readonly op: 'set-section'; readonly section: string; readonly content: string }
+  | {
+      readonly op: 'transition';
+      readonly transition: StateTransitionIntent;
+      readonly deps?: Partial<StateTransitionDeps>;
+    };
+
+type ApplyStateWriteIntentOptions = Pick<
+  ReadModifyWriteOptions,
+  'authoritativeFm' | 'divergedFields' | 'preWriteState' | 'onWriteFailure' | 'atomicWrite'
+>;
+
+/**
+ * Where each option of `readModifyWriteStateMd` lives on the executor: on the
+ * intent's transaction, or in the executor's own options. The type makes a new
+ * option a compile error here until it has a home.
+ */
+const STATE_WRITE_OPTION_HOMES = Object.freeze({
+  resync: 'intent',
+  deriveProgressKeys: 'intent',
+  explicitProgressField: 'intent',
+  explicitPercentRefresh: 'intent',
+  namedPercent: 'intent',
+  authoritativeFm: 'executor',
+  divergedFields: 'executor',
+  preWriteState: 'executor',
+  onWriteFailure: 'executor',
+  atomicWrite: 'executor',
+} satisfies Record<keyof ReadModifyWriteOptions, 'intent' | 'executor'>);
+
+/** Frontmatter keys every write restamps: never part of a caller's prior. */
+const STATE_PRIOR_PROVENANCE_KEYS: readonly string[] = Object.freeze([...STATE_UPDATED_PROVENANCE_EXCLUSION, 'state_head']);
+
+function isSectionAssertion(a: { field: string; target?: string }): boolean {
+  return a.target === 'section' || a.field === 'Current Position';
+}
+
+/** The body value of one declared target; null when the body does not carry it. */
+function readDeclaredBodyTarget(body: string, name: string, section: boolean): string | null {
+  const value = readStateTarget({}, body, name, section ? new Set([name]) : NO_SECTION_TARGETS);
+  return value === null ? null : value.trim();
+}
+
+/**
+ * ADR-4629 §8.6: the expected prior, built from the text the caller read. A
+ * caller that only appends to a section drops that section's `bodyDeltas` entry.
+ */
+function captureStateWritePrior(
+  content: string,
+  statePath: string,
+  assertions: ReadonlyArray<stateTransitionMod.StateFieldAssertion>,
+): { snapshot: Record<string, unknown>; bodyDeltas: Record<string, stateTransitionMod.StateBodyDelta> } {
+  const read = normalizeContent(statePath, content, { prior: content }).content;
+  const body = stripFrontmatter(read);
+  return {
+    snapshot: extractFrontmatter(read, statePath),
+    bodyDeltas: Object.fromEntries(assertions.map(
+      (a) => [a.field, { pre: readDeclaredBodyTarget(body, a.field, isSectionAssertion(a)), post: null }],
+    )),
+  };
+}
+
+/** Same frontmatter value, whatever the scalar's spelling (`2` and `"2"`). */
+function sameStateValue(a: unknown, b: unknown): boolean {
+  if (a === STATE_FIELD_ABSENT || b === STATE_FIELD_ABSENT) return a === b;
+  const aNested = typeof a === 'object' && a !== null;
+  const bNested = typeof b === 'object' && b !== null;
+  if (!aNested && !bNested) return stateScalarString(a).trim() === stateScalarString(b).trim();
+  if (!aNested || !bNested || Array.isArray(a) !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  return [...keys].every((key) => sameStateValue(resolveFrontmatterPath(left, key), resolveFrontmatterPath(right, key)));
+}
+
+/**
+ * ADR-4629 §8.6: the file against the caller's prior, inside the declared scope
+ * only. `derive` is what sync makes of a frontmatter key from the body on disk.
+ */
+function findStatePriorConflicts(
+  intent: StateWriteIntent,
+  fm: Record<string, unknown>,
+  body: string,
+  derive: (key: string) => unknown,
+): StateWriteConflict[] {
+  const priors = intent.bodyDeltas ?? {};
+  const conflicts = new Map<string, StateWriteConflict>();
+  const rendered = (v: unknown): string | null => (v === STATE_FIELD_ABSENT ? null : stateScalarString(v));
+  const compareFrontmatter = (name: string): void => {
+    const expected = resolveFrontmatterPath(intent.snapshot, name);
+    const actual = resolveFrontmatterPath(fm, name);
+    if (!sameStateValue(expected, actual)) {
+      conflicts.set(name, { target: 'field', name, expected: rendered(expected), actual: rendered(actual) });
+    }
+  };
+  for (const a of intent.assertions) {
+    const section = isSectionAssertion(a);
+    const prior = Object.prototype.hasOwnProperty.call(priors, a.field) ? priors[a.field] : undefined;
+    // A section with no prior is judged after the change: an append replaces nothing.
+    if (section && prior === undefined) continue;
+    const expected = prior?.pre?.trim() ?? null;
+    const actual = readDeclaredBodyTarget(body, a.field, section);
+    if (expected !== actual) {
+      conflicts.set(a.field, { target: section ? 'section' : 'field', name: a.field, expected, actual });
+    } else if (!section) {
+      compareFrontmatter(a.field);
+    }
+    // The frontmatter twin of a body field (`Stopped at` / `stopped_at`): a writer may set only that.
+    const twin = section ? null : stateTransitionMod.frontmatterKeyForBodyField(a.field);
+    if (twin === null) continue;
+    // Another writer's sync may add a twin the caller did not see, from the body
+    // value the caller did see. Nothing else about a twin is excused.
+    const onDisk = resolveFrontmatterPath(fm, twin);
+    if (expected !== null && expected === actual && onDisk !== STATE_FIELD_ABSENT
+      && resolveFrontmatterPath(intent.snapshot, twin) === STATE_FIELD_ABSENT
+      && sameStateValue(derive(twin), onDisk)) continue;
+    compareFrontmatter(twin);
+  }
+  // A broad write compares every key, one a sync added included: the refused
+  // caller reads again and writes on the second try.
+  if (intent.scope === 'broad') {
+    for (const key of new Set([...Object.keys(intent.snapshot), ...Object.keys(fm)])) {
+      if (!STATE_PRIOR_PROVENANCE_KEYS.includes(key) && !conflicts.has(key)) compareFrontmatter(key);
+    }
+  }
+  return [...conflicts.values()];
+}
+
+/** One spelling of a phase: the value as written, and the id the shared parser reads in it. */
+interface StatePhaseSpelling {
+  readonly raw: string;
+  readonly token: string;
+}
+
+/** A hyphenated id written on its own: `11-01`, `11-01: Login`, `11-01.`; not `11-01.1` or the slug `05-2024-refresh`. */
+const STATE_BARE_HYPHENATED_PHASE_RE = /^\d+[A-Za-z]?(?:-\d+)+(?![A-Za-z0-9-]|\.[A-Za-z0-9])/;
+
+/** Null when the canonical prose parser reads no phase id in the value. */
+function statePhaseSpelling(raw: string | null, read: StatePhaseReadContext): StatePhaseSpelling | null {
+  const token = parseProsePhaseField(raw, read.convention, read.directoryContext).phase;
+  return raw === null || token === null ? null : { raw: raw.trim(), token };
+}
+
+/** Two bare hyphenated ids compare part by part; every other pair by the shared parser's phase key. */
+function sameStatePhase(a: StatePhaseSpelling, b: StatePhaseSpelling, read: StatePhaseReadContext): boolean {
+  const parts = (id: string): string => id.split('-').map((part) => part.replace(/^0+(?=\d)/, '')).join('-').toUpperCase();
+  const [left, right] = [a, b].map((s) => STATE_BARE_HYPHENATED_PHASE_RE.exec(s.raw)?.[0]);
+  if (left !== undefined && right !== undefined) return parts(left) === parts(right);
+  return phaseKeyFromToken(a.token, read.directoryContext) === phaseKeyFromToken(b.token, read.directoryContext);
+}
+
+function stateSubjectPhase(ref: string, read: StatePhaseReadContext): StatePhaseSpelling {
+  return statePhaseSpelling(ref, read) ?? { raw: ref.trim(), token: ref.trim() };
+}
+
+/** Every spelling of the pointer's phase the document has. */
+function statePointerPhases(fm: Record<string, unknown>, body: string, read: StatePhaseReadContext): StatePhaseSpelling[] {
+  const position = sliceCurrentPositionSection(body) ?? '';
+  return [
+    stateFieldValue(fm, body, 'current_phase', null).value,
+    stateFieldValue(fm, body, null, 'Current Phase').value,
+    stateFieldValue(fm, position, null, 'Phase').value,
+  ].flatMap((raw) => statePhaseSpelling(raw === null ? null : String(raw), read) ?? []);
+}
+
+/** How a mismatch reports a pointer: the whole hyphenated id when it is written as one. */
+function statePhaseId(spelling: StatePhaseSpelling): string {
+  return STATE_BARE_HYPHENATED_PHASE_RE.exec(spelling.raw)?.[0] ?? spelling.token;
+}
+
+const STATE_POINTER_FRONTMATTER_KEYS = Object.freeze(['current_phase', 'current_phase_name', 'current_plan']);
+
+/** Every value that says where the pointer is. `Status` and `Last activity` are not among them. */
+function statePointerValues(fm: Record<string, unknown>, body: string): Array<string | null> {
+  const position = sliceCurrentPositionSection(body) ?? '';
+  return [
+    ...['Phase', 'Plan'].map((label) => stateFieldValue(fm, position, null, label).value),
+    ...['Current Phase', 'Current Phase Name', 'Current Plan'].map((label) => stateFieldValue(fm, body, null, label).value),
+    ...STATE_POINTER_FRONTMATTER_KEYS.map((key) => {
+      const value = resolveFrontmatterPath(fm, key);
+      return value === STATE_FIELD_ABSENT ? null : stateScalarString(value);
+    }),
+  ].map((value) => (value === null ? null : String(value).trim()));
+}
+
+function declaresStatePointer(names: ReadonlyArray<string>): boolean {
+  const targets = new Set(stateTransitionMod.STATE_POINTER_TARGETS.map((t) => t.toLowerCase()));
+  return names.some((name) => targets.has(name.toLowerCase()));
+}
+
+/**
+ * ADR-4629 §8.6, measured: the changes moved a pointer value, or are a pointer
+ * write by their kind. A phase subject must be the phase the pointer named
+ * before and names after; a milestone subject must have declared a pointer
+ * target. An entering write is judged by `stateSubjectLanded`, a leaving one
+ * by `findStateSubjectMismatch`.
+ */
+function findStatePointerMoveMismatch(
+  intent: StateWriteIntent,
+  pre: { fm: Record<string, unknown>; body: string },
+  changed: { fm: Record<string, unknown>; body: string },
+  written: { fm: Record<string, unknown>; body: string },
+  authoritativeKeys: ReadonlyArray<string>,
+  pointerKind: boolean,
+  read: StatePhaseReadContext,
+): StateSubjectMismatch | null {
+  const subject = intent.subject;
+  if (subject === undefined || intent.pointerMove !== undefined) return null;
+  const before = statePointerValues(pre.fm, pre.body);
+  const moved = pointerKind
+    || statePointerValues(changed.fm, changed.body).some((value, i) => value !== before[i])
+    || authoritativeKeys.some((key) => STATE_POINTER_FRONTMATTER_KEYS.includes(key)
+      && !sameStateValue(resolveFrontmatterPath(pre.fm, key), resolveFrontmatterPath(written.fm, key)));
+  if (!moved) return null;
+  const pointers = [...statePointerPhases(pre.fm, pre.body, read), ...statePointerPhases(written.fm, written.body, read)];
+  if (subject.kind === 'milestone') {
+    if (declaresStatePointer(intent.assertions.map((a) => a.field))) return null;
+    return { subject: subject.ref, pointer: pointers.length > 0 ? statePhaseId(pointers[0]) : null };
+  }
+  const ref = stateSubjectPhase(subject.ref, read);
+  const other = pointers.find((pointer) => !sameStatePhase(pointer, ref, read));
+  return other ? { subject: subject.ref, pointer: statePhaseId(other) } : null;
+}
+
+/** What the transition changes say about the pointer: a write by kind, and the phases they name. */
+function stateTransitionPointers(changes: ReadonlyArray<StateDeclaredChange>): { write: boolean; phases: string[] } {
+  const rows = changes.flatMap((change) => (
+    change.op === 'transition' ? [stateTransitionMod.stateTransitionPointer(change.transition)] : []
+  ));
+  return { write: rows.some((row) => row.write), phases: rows.flatMap((row) => row.phase ?? []) };
+}
+
+/** The names a list of declared changes writes to. */
+function declaredChangeTargets(changes: ReadonlyArray<StateDeclaredChange>): string[] {
+  return changes.flatMap((change) => {
+    if (change.op === 'set-field') return [change.field];
+    if (change.op !== 'transition') return [change.section];
+    if (change.transition.kind === 'update') return [change.transition.field];
+    return change.transition.kind === 'patch' ? Object.keys(change.transition.patches) : [];
+  });
+}
+
+/**
+ * ADR-4629 §8.6, before the changes: a transition that names a phase names the
+ * subject. A pointer write, and a `leave`, need the subject to be the phase every
+ * pointer spelling names. A `leave` also needs a pointer to leave. A milestone
+ * subject must have declared a pointer target before a pointer write. `pointer`
+ * is the phase that is not the subject, wherever it was named.
+ */
+function findStateSubjectMismatch(
+  intent: StateWriteIntent,
+  changeTargets: ReadonlyArray<string>,
+  transitions: { write: boolean; phases: ReadonlyArray<string> },
+  fm: Record<string, unknown>,
+  body: string,
+  read: StatePhaseReadContext,
+): StateSubjectMismatch | null {
+  const subject = intent.subject;
+  if (subject === undefined) return null;
+  if (subject.kind === 'milestone') {
+    // A transition that names a phase needs a phase subject, whatever is declared.
+    const [phase] = transitions.phases;
+    if (phase !== undefined) return { subject: subject.ref, pointer: statePhaseId(stateSubjectPhase(phase, read)) };
+    if (!transitions.write || intent.pointerMove !== undefined
+      || declaresStatePointer(intent.assertions.map((a) => a.field))) return null;
+    const [first] = statePointerPhases(fm, body, read);
+    return { subject: subject.ref, pointer: first ? statePhaseId(first) : null };
+  }
+  const ref = stateSubjectPhase(subject.ref, read);
+  const differs = (pointer: StatePhaseSpelling): boolean => !sameStatePhase(pointer, ref, read);
+  const named = transitions.phases.map((phase) => stateSubjectPhase(phase, read)).find(differs);
+  if (named) return { subject: subject.ref, pointer: statePhaseId(named) };
+  if (intent.pointerMove === 'enter') return null;
+  const leaving = intent.pointerMove === 'leave';
+  if (!leaving && !transitions.write && !declaresStatePointer([...intent.assertions.map((a) => a.field), ...changeTargets])) {
+    return null;
+  }
+  const pointers = statePointerPhases(fm, body, read);
+  const other = pointers.find(differs);
+  if (other) return { subject: subject.ref, pointer: statePhaseId(other) };
+  return leaving && pointers.length === 0 ? { subject: subject.ref, pointer: null } : null;
+}
+
+interface StateAddedLine {
+  readonly line: string;
+  /** The list entry the line starts or continues, or null outside a list. */
+  readonly entry: string | null;
+  readonly startsEntry: boolean;
+  /** Indented under the line that starts its entry. */
+  readonly nested: boolean;
+}
+
+/** A phase label of any phase: `Phase` before a word that holds a digit. */
+const STATE_ANY_PHASE_LABEL_RE = /(?<![A-Za-z0-9])Phase [A-Za-z0-9_-]*\d/;
+
+/**
+ * The lines `post` adds to `pre`. A list item no deeper than the entry it follows
+ * starts an entry; a deeper one is part of that entry.
+ */
+function addedStateLines(pre: string, post: string): StateAddedLine[] {
+  const remaining = pre.split('\n');
+  const added: StateAddedLine[] = [];
+  let entry: string | null = null;
+  let entryIndent = 0;
+  let afterBlank = false;
+  for (const line of post.split('\n')) {
+    const at = remaining.indexOf(line);
+    if (at >= 0) remaining.splice(at, 1);
+    if (line.trim() === '') {
+      afterBlank = true;
+      continue;
+    }
+    const indent = line.length - line.trimStart().length;
+    const item = /^\s*(?:[-*+]|\d+[.)])\s/.test(line);
+    const startsEntry = item && (entry === null || indent <= entryIndent);
+    if (startsEntry) {
+      entry = line;
+      entryIndent = indent;
+    } else if (/^ {0,3}#{1,6}\s/.test(line) || (!item && afterBlank && indent <= entryIndent)) {
+      entry = null;
+    }
+    afterBlank = false;
+    if (at < 0) added.push({ line, entry, startsEntry, nested: entry !== null && indent > entryIndent });
+  }
+  return added;
+}
+
+/** True when the written document carries the subject everywhere the intent says it must. */
+function stateSubjectLanded(
+  intent: StateWriteIntent,
+  preFm: Record<string, unknown>,
+  preBody: string,
+  postFm: Record<string, unknown>,
+  postBody: string,
+  read: StatePhaseReadContext,
+): boolean {
+  const subject = intent.subject;
+  if (subject === undefined) return true;
+  const label = stateTransitionMod.stateSubjectLabel(subject);
+  // `Phase 3` is not carried by `Phase 30` or `Phase 3.1`.
+  const carries = label === null
+    ? null
+    : new RegExp(`(?<![A-Za-z0-9])${escapeRegex(label)}(?![A-Za-z0-9]|[.-][A-Za-z0-9])`);
+  // For a phase, the line's first phase label is the one that counts.
+  const counts = (line: string): boolean => {
+    const own = carries?.exec(line);
+    if (!own) return false;
+    const first = subject.kind === 'phase' ? STATE_ANY_PHASE_LABEL_RE.exec(line) : null;
+    return first === null || own.index <= first.index;
+  };
+  for (const a of intent.assertions) {
+    if (a.labelled !== true) continue;
+    const targets = isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS;
+    const added = addedStateLines(
+      readStateTarget(preFm, preBody, a.field, targets) ?? '',
+      readStateTarget(postFm, postBody, a.field, targets) ?? '',
+    );
+    if (added.length === 0 && a.requirement !== 'required') continue;
+    // What is added must name the subject, itself or through the entry it stands under.
+    if (!added.some(({ line, entry }) => counts(line) || (entry !== null && counts(entry)))) return false;
+    // Every line of a list entry, new or old, needs that entry's label. A line
+    // that is not indented under the entry may also carry its own.
+    if (added.some(({ line, entry, nested }) => entry !== null && !counts(entry) && (nested || !counts(line)))) {
+      return false;
+    }
+    // A line outside a list has no entry to speak for it.
+    if (subject.kind === 'phase' && added.some(({ line, entry }) => (
+      entry === null && STATE_ANY_PHASE_LABEL_RE.test(line) && !counts(line)
+    ))) return false;
+  }
+  if (intent.pointerMove === undefined || subject.kind !== 'phase') return true;
+  // Every spelling of the phase number the document has must name the entered
+  // phase; after a `leave` they must all name one and the same phase.
+  const spellings = statePointerPhases(postFm, postBody, read);
+  const others = intent.pointerMove === 'enter' ? [stateSubjectPhase(subject.ref, read)] : spellings;
+  return spellings.length > 0 && spellings.every((spelling) => others.every((other) => sameStatePhase(spelling, other, read)));
+}
+
+/** Validate a declared change list before anything is locked or read. */
+function assertStateDeclaredChanges(changes: ReadonlyArray<StateDeclaredChange>): void {
+  const strings: Record<string, readonly string[]> = {
+    'set-field': ['field', 'value'],
+    'append-to-section': ['section', 'entry'],
+    'set-section': ['section', 'content'],
+    transition: [],
+  };
+  for (const change of changes) {
+    const record = (typeof change === 'object' && change !== null ? change : {}) as unknown as Record<string, unknown>;
+    const op = String(record['op']);
+    // An unknown `transition.kind` is refused by `transitionCore`'s own dispatch.
+    const known = Object.prototype.hasOwnProperty.call(strings, op)
+      && strings[op].every((key) => typeof record[key] === 'string')
+      && (op !== 'transition' || (typeof record['transition'] === 'object' && record['transition'] !== null))
+      && (op !== 'append-to-section' || record['ifMissing'] === undefined || record['ifMissing'] === 'create');
+    if (!known) {
+      const err = new Error(
+        `applyStateWriteIntent: invalid declared change ${JSON.stringify(change)} (ADR-4629 §8.6).`,
+      ) as Error & { code: string };
+      err.code = 'STATE_WRITE_INTENT_CHANGE_INVALID';
+      throw err;
+    }
+  }
+}
+
+/** Replace one section's body with `edit(body)`; content is unchanged when there is no such section. */
+function editStateSection(content: string, statePath: string, name: string, edit: (body: string) => string): string {
+  const { body } = stateTransitionMod.beginFrontmatterReassembly(content, statePath);
+  const section = collectSection(body, (h: HeadingToken) => h.text === name);
+  if (section === null) return content;
+  let head = body.slice(0, section.bodyStart);
+  if (!head.endsWith('\n')) head += '\n';
+  const rest = body.slice(section.bodyEnd);
+  const separator = rest === '' || rest.startsWith('\n') || rest.startsWith('\r') ? '' : '\n';
+  return content.slice(0, content.length - body.length) + head + edit(section.body) + separator + rest;
+}
+
+const STATE_LIST_ITEM_OR_TABLE_ROW_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s|\|)/;
+
+/**
+ * `body` without the placeholder lines an entry takes the place of: each a
+ * "nothing here" wording (`isNothingWording`) that is a paragraph of its own,
+ * with no list item and no table row before the first child heading. A
+ * description paragraph or a comment stays, and so does a wording that answers
+ * a line ending in `:` or `?` (one ending in `yet` never answers), one in a
+ * code fence, and a child section's placeholder.
+ */
+function stripPlaceholderLines(body: string): string {
+  const lines = body.split('\n');
+  const unfenced = maskFencedLines(body).split('\n');
+  const child = unfenced.findIndex((line) => /^ {0,3}#{1,6}\s/.test(line));
+  const end = child < 0 ? lines.length : child;
+  // What the readers see: a line inside a block comment is no entry and no placeholder.
+  const visible = blankBlockComments([...unfenced], new Map(tokenizeHeadings(body).map((h) => [h.line, h])));
+  if (visible.slice(0, end).some((line) => STATE_LIST_ITEM_OR_TABLE_ROW_RE.test(line))) return body;
+  const blank = (i: number): boolean => i < 0 || i >= end || lines[i].trim() === '';
+  const answers = (i: number): boolean => !/yet[\s()_*.]*$/i.test(lines[i])
+    && /[:?][*_]*$/.test(lines.slice(0, i).join('\n').trimEnd());
+  return lines
+    .filter((_, i) => !(i < end && isNothingWording(visible[i].trim()) && blank(i - 1) && blank(i + 1) && !answers(i)))
+    .join('\n');
+}
+
+/** The list whose entries a section of this name holds, by the rule for its heading. */
+function stateEntryKindFor(name: string): StateEntryKind | undefined {
+  return (Object.keys(STATE_LIST_SECTIONS) as StateEntryKind[])
+    .find((kind) => isStateEntryHeading(kind, { level: 2, text: name, line: 1, offset: 0 }));
+}
+
+/**
+ * Append one entry as `add-decision` / `add-blocker` do: the first entry replaces
+ * the placeholder, and `ifMissing: 'create'` adds a missing section at the end.
+ */
+function appendToStateSection(
+  content: string,
+  statePath: string,
+  change: { readonly section: string; readonly entry: string; readonly ifMissing?: 'create' },
+): string {
+  const kind = stateEntryKindFor(change.section);
+  let appended: string | null;
+  if (kind) {
+    appended = appendStateListEntry(content, kind, change.entry, stripPlaceholderLines);
+  } else {
+    const edited = editStateSection(content, statePath, change.section, (body) => {
+      const kept = stripPlaceholderLines(body).trim();
+      return kept ? `${kept}\n${change.entry}` : change.entry;
+    });
+    appended = edited === content ? null : edited;
+  }
+  if (appended !== null) return appended;
+  if (change.ifMissing !== 'create') return content;
+  const level = (kind ? STATE_LIST_SECTIONS[kind].heading : '##').split(' ')[0];
+  return scaffoldStateListSection(content, `${level} ${change.section}`, change.entry);
+}
+
+/** Apply declared changes in order. A missing field or section leaves the content as it is. */
+function applyStateDeclaredChanges(
+  content: string,
+  statePath: string,
+  changes: ReadonlyArray<StateDeclaredChange>,
+): { content: string; updated: string[]; data?: Record<string, unknown> } {
+  let next = content;
+  const updated: string[] = [];
+  let data: Record<string, unknown> | undefined;
+  const deps: StateTransitionDeps = { clock: realClock, sourcePath: statePath };
+  for (const change of changes) {
+    if (change.op === 'set-field') {
+      next = transitionCore(next, { kind: 'update', field: change.field, value: change.value }, deps).content;
+    } else if (change.op === 'append-to-section') {
+      next = appendToStateSection(next, statePath, change);
+    } else if (change.op === 'set-section') {
+      next = editStateSection(next, statePath, change.section, () => change.content.trim());
+    } else {
+      const result = transitionCore(next, change.transition, { ...deps, ...change.deps });
+      next = result.content;
+      updated.push(...result.updated);
+      if (result.data !== undefined) data = { ...data, ...result.data };
+    }
+  }
+  return { content: next, updated, ...(data !== undefined ? { data } : {}) };
+}
+
+/** A section replaced without a prior is a caller error: it would overwrite text the caller never stated it read. */
+function assertReplacedSectionsHavePrior(
+  intent: StateWriteIntent,
+  changes: ReadonlyArray<StateDeclaredChange>,
+  preBody: string,
+  postBody: string,
+): void {
+  const priors = intent.bodyDeltas ?? {};
+  const lines = (text: string): string[] => text.split('\n').map((line) => line.trimEnd()).filter((line) => line !== '');
+  for (const a of intent.assertions) {
+    if (!isSectionAssertion(a) || Object.prototype.hasOwnProperty.call(priors, a.field)) continue;
+    const before = readDeclaredBodyTarget(preBody, a.field, true);
+    const after = readDeclaredBodyTarget(postBody, a.field, true);
+    const kind = stateEntryKindFor(a.field);
+    const names = (section: string): boolean => section === a.field || (kind !== undefined && stateEntryKindFor(section) === kind);
+    const ops = changes.flatMap((c) => ((c.op === 'append-to-section' || c.op === 'set-section') && names(c.section) ? [c.op] : []));
+    let appended = before === null || before === '';
+    if (!appended && after !== null) {
+      // An append may replace the placeholders that `stripPlaceholderLines` removes.
+      const appendsOnly = ops.length > 0 && ops.every((op) => op === 'append-to-section');
+      const had = appendsOnly ? stripPlaceholderLines(before ?? '') : before ?? '';
+      // Every line that was there is still there, in order, once the added ones are set aside.
+      const written = lines(after);
+      let at = 0;
+      appended = lines(had).every((line) => {
+        at = written.indexOf(line, at) + 1;
+        return at > 0;
+      });
+    }
+    if (!appended) {
+      const err = new Error(
+        `applyStateWriteIntent: section ${JSON.stringify(a.field)} is replaced and the intent carries no prior for it ` +
+        '(ADR-4629 §8.6; build one with captureStateWritePrior).',
+      ) as Error & { code: string };
+      err.code = 'STATE_WRITE_INTENT_PRIOR_REQUIRED';
+      throw err;
+    }
+  }
 }
 
 interface StateBodyUnit {
@@ -6259,6 +6814,7 @@ function verifyStateWriteIntent(
   postContent: string,
   statePath: string,
   bodyDeltas?: Record<string, { pre: string | null; post: string | null }>,
+  phaseRead: StatePhaseReadContext = {},
 ): StateWriteIntentVerification {
   // #5165: the write lands scoped to what it changed (platformWriteSync reads the file it replaces).
   const pre = normalizeContent(statePath, preContent, { prior: preContent }).content;
@@ -6268,12 +6824,10 @@ function verifyStateWriteIntent(
   const preBody = stripFrontmatter(pre);
   const postBody = stripFrontmatter(post);
 
-  const isSection = (a: { field: string; target?: string }): boolean =>
-    a.target === 'section' || a.field === 'Current Position';
   const sectionTargets = new Set<string>();
   const fieldTargets = new Set<string>();
   for (const a of intent.assertions) {
-    if (isSection(a)) sectionTargets.add(a.field);
+    if (isSectionAssertion(a)) sectionTargets.add(a.field);
     else fieldTargets.add(a.field);
   }
 
@@ -6281,7 +6835,7 @@ function verifyStateWriteIntent(
   const missedRequired: string[] = [];
   for (const a of intent.assertions) {
     if (a.requirement !== 'required') continue;
-    const targets = isSection(a) ? new Set([a.field]) : NO_SECTION_TARGETS;
+    const targets = isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS;
     const actual = readStateTarget(postFm, postBody, a.field, targets);
     const landed = a.value !== undefined
       ? actual !== null && actual.trim() === a.value.trim()
@@ -6357,6 +6911,13 @@ function verifyStateWriteIntent(
           if (applied !== null) replayed = applied;
         }
         if (replayed.trim() === after.text) continue;
+        // `stateReplaceField` cannot add a line: a declared field the body did not
+        // have may stand as one new line, with all other text as the declared
+        // changes leave it.
+        const added = (owners.get(key) ?? []).filter((field) => stateExtractField(preBody, field) === null);
+        const lines = after.text.split('\n');
+        if (lines.some((line, i) => added.some((field) => stateExtractField(line, field) !== null)
+          && lines.filter((_, j) => j !== i).join('\n').trim() === replayed.trim())) continue;
       }
       outOfScope.push(unit.region);
     }
@@ -6368,6 +6929,10 @@ function verifyStateWriteIntent(
   const reasons: StateWriteIntentFailure[] = [];
   if (outOfScope.length > 0) reasons.push(STATE_WRITE_INTENT_FAILURE.OUT_OF_SCOPE);
   if (missedRequired.length > 0) reasons.push(STATE_WRITE_INTENT_FAILURE.REQUIRED_ASSERTION_MISSED);
+  // §8.6 — the written content is about the subject.
+  if (!stateSubjectLanded(intent, preFm, preBody, postFm, postBody, phaseRead)) {
+    reasons.push(STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED);
+  }
   return Object.freeze({
     ok: reasons.length === 0,
     reasons: Object.freeze(reasons),
@@ -6387,20 +6952,28 @@ interface StateWriteIntentResult extends StateWriteIntentVerification {
   readonly written: boolean;
   /** Measured disk delta (`reconcileReportedFields`, extended to sections). Empty unless verified and written. */
   readonly updated: ReadonlyArray<string>;
+  /** §8.6: declared targets whose value on disk is not the caller's prior. */
+  readonly conflicts: ReadonlyArray<StateWriteConflict>;
+  /** §8.6: set when a pointer write is about another phase than the pointer's. */
+  readonly subjectMismatch: StateSubjectMismatch | null;
+  /** The `data` of the `transition` changes, when any ran and returned some. */
+  readonly data?: Record<string, unknown>;
 }
 
 /**
- * ADR-4629 §8.2 + §8.3: apply a declared `StateWriteIntent` through the one
- * write seam and fail loud instead of reporting success.
+ * ADR-4629 §8.2 + §8.3 + §8.6: apply a declared `StateWriteIntent` through the
+ * one write seam and fail loud instead of reporting success.
  *
  * Under ONE lock (the same `acquireStateLock` `readModifyWriteStateMd` holds):
- *   read -> transform -> `syncAndPreserveStateMd` (the owned composition,
+ *   read (the same non-blocking read) -> compare the caller's prior inside the
+ *   declared scope, and the subject against a targeted pointer -> apply the
+ *   declared changes -> `syncAndPreserveStateMd` (the owned composition,
  *   driven by the intent's own `resync` / `deriveProgressKeys` /
  *   `explicitProgressField`) -> verify the would-be content -> write only if
  *   it verified -> re-read -> confirm the re-read file is exactly the verified
  *   content (§8.2 verifies against the re-read file) -> report `updated[]`
  *   from the measured disk delta.
- * A §8.2/§8.3 violation is refused BEFORE the write, so the file is left
+ * A refusal of any kind is made BEFORE the write, so the file is left
  * untouched. The re-read check is the one failure found AFTER the write: if
  * the re-read does not match what was verified, the result is
  * `reasons: ['reread_mismatch']` with `written: true`. The file is NOT restored
@@ -6413,23 +6986,25 @@ interface StateWriteIntentResult extends StateWriteIntentVerification {
  * frozen `ok: false` value naming each reason, never a success payload.
  * Turning that into a non-zero exit is the CLI caller's job, which lands with
  * the first migrated caller (C3+). Construction errors (no intent, a rebuild
- * intent) throw, like `createStateTransaction`'s.
+ * intent, an invalid change, a replaced section without a prior) throw, like
+ * `createStateTransaction`'s.
  *
- * A transform whose output is byte-identical to its input is the #948 no-op:
+ * Changes whose output is byte-identical to their input are the #948 no-op:
  * nothing is written, but the intent is still verified, so a `required`
  * assertion that expected a change reports as missed rather than passing.
  *
+ * `changes` is a list of declared changes; a function is accepted until the
+ * last caller is moved (#7462).
+ *
  * Scope fence (C2): open-kind intents only. The two `rebuild` writers stay on
- * `writeStateMd`, the sanctioned exception path (ADR-3408 §8.3). The intent's
- * `snapshot` is not compared against the file read under the lock;
- * optimistic concurrency on the prior value is outside ADR-4629 §8 as written.
+ * `writeStateMd`, the sanctioned exception path (ADR-3408 §8.3).
  */
 function applyStateWriteIntent(
   statePath: string,
   intent: StateWriteIntent,
-  transformFn: (content: string) => string,
+  changes: ReadonlyArray<StateDeclaredChange> | ((content: string) => string),
   ctx: ProjectContext,
-  options: { authoritativeFm?: Record<string, unknown> } = {},
+  options: ApplyStateWriteIntentOptions = {},
   clock?: StateLockClock,
 ): StateWriteIntentResult {
   requireProjectContext(ctx, 'applyStateWriteIntent');
@@ -6451,53 +7026,151 @@ function applyStateWriteIntent(
     err.code = 'STATE_TRANSACTION_KIND_INVALID';
     throw err;
   }
+  if (intent.subject === undefined) {
+    const err = new Error(
+      'applyStateWriteIntent: an open intent names its subject (ADR-4629 §8.6); build it with createStateWriteIntent.',
+    ) as Error & { code: string };
+    err.code = 'STATE_WRITE_INTENT_SUBJECT_REQUIRED';
+    throw err;
+  }
+  if (typeof changes !== 'function') assertStateDeclaredChanges(changes);
 
   const lockPath = acquireStateLock(statePath, clock);
   try {
-    const pre = platformReadSync(statePath) || '';
-    const transformed = transformFn(pre);
-    const unwritten = (verification: StateWriteIntentVerification): StateWriteIntentResult =>
-      Object.freeze({ ...verification, written: false, updated: NO_UPDATED_FIELDS });
+    // The non-blocking read `readModifyWriteStateMd` uses: a FIFO or device at STATE.md fails instead of blocking.
+    const pre = platformReadBytesSync(statePath)?.toString('utf-8') ?? '';
+    const read = normalizeContent(statePath, pre, { prior: pre }).content;
+    const fm = extractFrontmatter(read, statePath) as Record<string, unknown>;
+    const body = stripFrontmatter(read);
+    const phaseRead: StatePhaseReadContext = {
+      convention: resolvePhaseIdConvention(ctx),
+      directoryContext: phaseDirectoryOptions(ctx),
+    };
 
-    if (transformed === pre) {
-      return unwritten(verifyStateWriteIntent(intent, pre, pre, statePath));
-    }
-
-    const preWriteState: StatePreWriteSnapshot = {};
-    const candidate = syncAndPreserveStateMd(pre, transformed, statePath, ctx, {
-      resync: intent.resync,
-      deriveProgressKeys: intent.deriveProgressKeys,
-      explicitProgressField: intent.explicitProgressField,
-      authoritativeFm: options.authoritativeFm,
-      preWriteState,
+    // §8.6: prior and subject, before anything is applied.
+    const storedMilestone = typeof fm['milestone'] === 'string' ? fm['milestone'] : null;
+    let derived: Record<string, unknown> | undefined;
+    const conflicts = findStatePriorConflicts(intent, fm, body, (key) => {
+      derived ??= buildStateFrontmatter(body, ctx, storedMilestone);
+      return derived[key];
     });
-    const verification = verifyStateWriteIntent(intent, pre, candidate, statePath, preWriteState.bodyDeltas);
-    if (!verification.ok) return unwritten(verification);
-
-    platformWriteSync(statePath, candidate);
-    const reread = platformReadSync(statePath) || '';
-    if (reread !== normalizeContent(statePath, candidate, { prior: pre }).content) {
+    const changeTargets = typeof changes === 'function' ? [] : declaredChangeTargets(changes);
+    const transitions = stateTransitionPointers(typeof changes === 'function' ? [] : changes);
+    const subjectMismatch = findStateSubjectMismatch(intent, changeTargets, transitions, fm, body, phaseRead);
+    const refusals: StateWriteIntentFailure[] = [];
+    if (conflicts.length > 0) refusals.push(STATE_WRITE_INTENT_FAILURE.STALE_PRIOR);
+    if (subjectMismatch !== null) refusals.push(STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH);
+    if (refusals.length > 0) {
       return Object.freeze({
         ok: false,
-        reasons: Object.freeze([STATE_WRITE_INTENT_FAILURE.REREAD_MISMATCH]),
-        outOfScope: verification.outOfScope,
-        missedRequired: verification.missedRequired,
-        written: true,
+        reasons: Object.freeze(refusals),
+        outOfScope: Object.freeze([]),
+        missedRequired: Object.freeze([]),
+        written: false,
         updated: NO_UPDATED_FIELDS,
+        conflicts: Object.freeze(conflicts.map((c) => Object.freeze(c))),
+        subjectMismatch,
       });
     }
 
-    const sectionTargets = new Set(
-      intent.assertions.filter((a) => a.target === 'section' || a.field === 'Current Position').map((a) => a.field),
-    );
+    const applied = typeof changes === 'function'
+      ? { content: changes(pre), updated: [] as string[], data: undefined }
+      : applyStateDeclaredChanges(pre, statePath, changes);
+    const transformed = applied.content;
+    const result = (
+      verification: StateWriteIntentVerification,
+      written: boolean,
+      updated: ReadonlyArray<string>,
+      mismatch: StateSubjectMismatch | null = null,
+    ): StateWriteIntentResult => Object.freeze({
+      ...verification,
+      written,
+      updated,
+      conflicts: Object.freeze([]),
+      subjectMismatch: mismatch,
+      ...(applied.data !== undefined ? { data: applied.data } : {}),
+    });
+    // A refusal after the changes ran: one of them may have written a sidecar, so the caller rolls back, under the lock.
+    const refused = (
+      verification: StateWriteIntentVerification,
+      mismatch: StateSubjectMismatch | null = null,
+    ): StateWriteIntentResult => {
+      options.onWriteFailure?.(new Error(`applyStateWriteIntent refused: ${verification.reasons.join(', ')}`));
+      return result(verification, false, NO_UPDATED_FIELDS, mismatch);
+    };
+
+    if (transformed === pre) {
+      const unchanged = verifyStateWriteIntent(intent, pre, pre, statePath, undefined, phaseRead);
+      return unchanged.ok ? result(unchanged, false, NO_UPDATED_FIELDS) : refused(unchanged);
+    }
+
+    const preWriteState: StatePreWriteSnapshot = options.preWriteState ?? {};
+    let candidate: string;
+    let normalized: string;
+    let verification: StateWriteIntentVerification;
+    let moved: StateSubjectMismatch | null;
+    // As in `readModifyWriteStateMd` (#5831): `onWriteFailure` runs only while STATE.md is unwritten.
+    try {
+      const changed = normalizeContent(statePath, transformed, { prior: pre }).content;
+      assertReplacedSectionsHavePrior(
+        intent, typeof changes === 'function' ? [] : changes, body, stripFrontmatter(changed),
+      );
+      candidate = syncAndPreserveStateMd(pre, transformed, statePath, ctx, {
+        resync: intent.resync,
+        deriveProgressKeys: intent.deriveProgressKeys,
+        explicitProgressField: intent.explicitProgressField,
+        explicitPercentRefresh: intent.explicitPercentRefresh,
+        namedPercent: intent.namedPercent,
+        authoritativeFm: options.authoritativeFm,
+        divergedFields: options.divergedFields,
+        preWriteState,
+      });
+      verification = verifyStateWriteIntent(intent, pre, candidate, statePath, preWriteState.bodyDeltas, phaseRead);
+      normalized = normalizeContent(statePath, candidate, { prior: pre }).content;
+      const at = (content: string) => ({
+        fm: extractFrontmatter(content, statePath) as Record<string, unknown>,
+        body: stripFrontmatter(content),
+      });
+      moved = findStatePointerMoveMismatch(
+        intent, { fm, body }, at(changed), at(normalized), Object.keys(options.authoritativeFm ?? {}), transitions.write, phaseRead,
+      );
+      if (verification.ok && moved === null) {
+        platformWriteSync(statePath, candidate, { atomic: options.atomicWrite === true });
+      }
+    } catch (err) {
+      options.onWriteFailure?.(err);
+      throw err;
+    }
+    if (moved !== null) {
+      const reasons = Object.freeze([STATE_WRITE_INTENT_FAILURE.SUBJECT_MISMATCH, ...verification.reasons]);
+      return refused({ ...verification, ok: false, reasons }, moved);
+    }
+    if (!verification.ok) return refused(verification);
+
+    // The write succeeded: a re-read that fails or differs is reported, never rolled back.
+    let reread: string | null = null;
+    try {
+      reread = platformReadSync(statePath) || '';
+    } catch {
+      reread = null;
+    }
+    if (reread !== normalized) {
+      return result(
+        { ...verification, ok: false, reasons: Object.freeze([STATE_WRITE_INTENT_FAILURE.REREAD_MISMATCH]) },
+        true,
+        NO_UPDATED_FIELDS,
+      );
+    }
+
+    const sectionTargets = new Set(intent.assertions.filter(isSectionAssertion).map((a) => a.field));
     const updated = reconcileReportedFields(
       statePath,
       preWriteState,
-      intent.assertions.map((a) => a.field),
+      [...intent.assertions.map((a) => a.field), ...applied.updated],
       [],
       sectionTargets,
     );
-    return Object.freeze({ ...verification, written: true, updated: Object.freeze(updated) });
+    return result(verification, true, Object.freeze(updated));
   } finally {
     releaseStateLock(lockPath);
   }
@@ -9121,6 +9794,9 @@ export = {
   // so these are reached only by their positive-control tests.
   applyStateWriteIntent,
   phasesOnRecord,
+  // §8.6 (#7456): the caller's expected prior, and where each old-seam option lives.
+  captureStateWritePrior,
+  STATE_WRITE_OPTION_HOMES,
   _verifyStateWriteIntent: verifyStateWriteIntent,
   STATE_WRITE_INTENT_FAILURE,
   // Test seam (audit M1): inject a deterministic isPidAlive so the liveness-gated

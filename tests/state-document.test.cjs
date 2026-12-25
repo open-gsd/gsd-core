@@ -4074,3 +4074,53 @@ describe('readProgressPercent — table (#7455)', () => {
     });
   }
 });
+
+describe('#7456: isNothingWording', () => {
+  const { isNothingWording } = require('../gsd-core/bin/lib/state-document.cjs');
+  for (const [text, expected] of [
+    ['none', true], ['none yet', true], ['none active', true], ['n/a', true], ['nothing', true],
+    ['no blockers', true], ['no blockers yet', true], ['no decisions', true], ['no decisions yet', true],
+    ['NoNe YeT', true],
+    // Trailing `(`, `)`, `_`, `*` and `.` come off; so do leading ones, the period excepted.
+    ['none(', true], ['none)', true], ['none_', true], ['none*', true], ['none.', true], ['none...', true],
+    ['(none', true], [')none', true], ['_none', true], ['*none', true], ['.none', false],
+    ['(None)', true], ['*None yet.*', true], ['_N/A_', true], ['**none**.', true],
+    ['', false], ['.', false], ['()_*.', false],
+    // Nothing else is trimmed, and the whole text must be a wording.
+    [' none', false], ['none ', false], ['none!', false], ['-none', false], ['nones', false], ['non', false],
+    ['none yet here', false],
+  ]) {
+    test(`${JSON.stringify(text)} -> ${expected}`, () => {
+      assert.strictEqual(isNothingWording(text), expected);
+    });
+  }
+});
+
+describe('#7456: blankBlockComments', () => {
+  const { blankBlockComments } = require('../gsd-core/bin/lib/state-document.cjs');
+  // `headings` holds 1-based line numbers, as the tokenizer gives them.
+  for (const [name, input, headings, expected] of [
+    ['a one-line comment', ['<!-- x -->', 'a'], [], ['', 'a']],
+    ['an indented mark', [' \t<!-- x -->'], [], ['']],
+    ['text after the close goes with its line', ['<!-- x --> a', 'b'], [], ['', 'b']],
+    ['`<!-->` closes itself', ['<!-->', 'a', '-->'], [], ['', 'a', '-->']],
+    ['a mark inside a line', ['a <!-- x -->', 'b'], [], ['a <!-- x -->', 'b']],
+    ['a comment over several lines', ['<!--', '- x', '-->', 'b'], [], ['', '', '', 'b']],
+    ['a close on the last line', ['a', '<!--', '-->'], [], ['a', '', '']],
+    ['a mark that never closes', ['<!--', 'a'], [], ['<!--', 'a']],
+    ['a heading before the close', ['<!--', '## h', '-->'], [2], ['<!--', '## h', '-->']],
+    ['a heading that is the closing line', ['<!--', '## h -->'], [2], ['<!--', '## h -->']],
+    ['a heading right after the close', ['<!--', 'a', '-->', '## h'], [4], ['', '', '', '## h']],
+    ['two comments', ['<!--', '-->', 'x', '<!--', '-->'], [], ['', '', 'x', '', '']],
+    ['a mark on a closing line opens nothing', ['<!--', '--> <!--', 'a', '-->'], [], ['', '', 'a', '-->']],
+    ['a later comment after a refused one', ['<!-- a', '## h', '<!-- b', 'c -->'], [2], ['<!-- a', '## h', '', '']],
+    ['a second mark below a heading that the first ran into', ['<!--', '<!--', '## h', 'a', '-->'], [3], ['<!--', '<!--', '## h', 'a', '-->']],
+  ]) {
+    test(name, () => {
+      const lines = [...input];
+      const result = blankBlockComments(lines, new Map(headings.map((line) => [line, true])));
+      assert.strictEqual(result, lines, 'the lines are blanked in place');
+      assert.deepStrictEqual(result, expected);
+    });
+  }
+});

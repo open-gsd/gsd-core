@@ -4957,7 +4957,10 @@ describe('stateReplaceProgressPercent — anchored bold form leaves prose lookal
 // §8.1's caller-side rule is Required — Phase 2); C2+ consume it. Frozen like its
 // base so a transaction cannot be mutated after construction.
 describe('C1 (ADR-4629 §8.1): StateWriteIntent type surface', () => {
-  const { createStateWriteIntent } = require('../gsd-core/bin/lib/state-transition.cjs');
+  const transition = require('../gsd-core/bin/lib/state-transition.cjs');
+  // #7456 (ADR-4629 §8.6): an open intent names its subject.
+  const createStateWriteIntent = (tx, init) => transition.createStateWriteIntent(
+    tx, { subject: { kind: 'phase', ref: '1' }, ...init });
 
   test('createStateWriteIntent extends a StateTransaction with assertions + declared scope', () => {
     const base = openStateTransaction({ snapshot: {} });

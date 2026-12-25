@@ -602,12 +602,90 @@ export type StateFieldAssertion = {
    * target — the same measured-delta test `updated[]` uses.
    */
   readonly value?: string;
+  /** ADR-4629 §8.6: the lines this write adds to the target must carry the subject's label. */
+  readonly labelled?: boolean;
 };
+
+/** ADR-4629 §8.6: whom a write is about. A milestone `ref` of null is a project with no versioned milestone. */
+export type StateWriteSubject =
+  | { readonly kind: 'phase'; readonly ref: string }
+  | { readonly kind: 'milestone'; readonly ref: string | null };
+
+/**
+ * `'enter'`: the write makes the subject the current phase. `'leave'`: the
+ * subject is the current phase before the write, and the pointer may move on.
+ */
+export type StatePointerMove = 'enter' | 'leave';
+
+/** The fields and section that make up the global "current phase" pointer. */
+export const STATE_POINTER_TARGETS: ReadonlyArray<string> = Object.freeze([
+  'Current Position',
+  'Phase',
+  'Current Phase',
+  'Current Phase Name',
+  'Current Plan',
+  'current_phase',
+  'current_phase_name',
+  'current_plan',
+]);
+
+/** The one place that makes a subject's label. Null: a milestone without a version has none. */
+export function stateSubjectLabel(subject: StateWriteSubject): string | null {
+  return subject.kind === 'phase' ? `Phase ${subject.ref}` : subject.ref;
+}
 
 export type StateWriteIntentInit = {
   readonly assertions?: ReadonlyArray<StateFieldAssertion>;
   readonly scope?: StateMutationScope;
+  /** Required for an `open` intent, refused for a `rebuild` one. The caller supplies it. */
+  readonly subject?: StateWriteSubject;
+  readonly pointerMove?: StatePointerMove;
 };
+
+function stateWriteIntentError(code: string, message: string): Error & { code: string } {
+  const err = new Error(`createStateWriteIntent: ${message} (ADR-4629 §8.6).`) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
+/** Validate the subject and pointer move against the transaction kind; return the frozen parts to carry. */
+function stateWriteSubjectParts(
+  kind: StateTransactionKind,
+  init: StateWriteIntentInit,
+): { subject?: StateWriteSubject; pointerMove?: StatePointerMove } {
+  const subject: unknown = init.subject;
+  const pointerMove: unknown = init.pointerMove;
+  if (kind === 'rebuild') {
+    if (subject !== undefined) {
+      throw stateWriteIntentError('STATE_WRITE_INTENT_SUBJECT_INVALID', 'a rebuild intent takes no subject');
+    }
+    if (pointerMove !== undefined) {
+      throw stateWriteIntentError('STATE_WRITE_INTENT_POINTER_MOVE_INVALID', 'a rebuild intent takes no pointerMove');
+    }
+    return {};
+  }
+  if (subject === undefined || subject === null) {
+    throw stateWriteIntentError('STATE_WRITE_INTENT_SUBJECT_REQUIRED', 'an open intent names its subject');
+  }
+  const { kind: subjectKind, ref } = subject as { kind?: unknown; ref?: unknown };
+  const named = typeof ref === 'string' && ref.trim().length > 0;
+  if (!((subjectKind === 'phase' && named) || (subjectKind === 'milestone' && (named || ref === null)))) {
+    throw stateWriteIntentError(
+      'STATE_WRITE_INTENT_SUBJECT_INVALID',
+      `invalid subject ${JSON.stringify(subject)}; expected { kind: 'phase', ref } or { kind: 'milestone', ref }`,
+    );
+  }
+  if (pointerMove !== undefined && ((pointerMove !== 'enter' && pointerMove !== 'leave') || subjectKind !== 'phase')) {
+    throw stateWriteIntentError(
+      'STATE_WRITE_INTENT_POINTER_MOVE_INVALID',
+      `pointerMove ${JSON.stringify(pointerMove)} is not allowed; only 'enter' or 'leave' with a phase subject`,
+    );
+  }
+  return {
+    subject: Object.freeze({ kind: subjectKind, ref }) as StateWriteSubject,
+    ...(pointerMove !== undefined ? { pointerMove } : {}),
+  };
+}
 
 /**
  * ADR-4629 §8.1: a StateTransaction PLUS the declared write intent — the
@@ -618,6 +696,9 @@ export type StateWriteIntentInit = {
 export type StateWriteIntent = StateTransaction & {
   readonly assertions: ReadonlyArray<StateFieldAssertion>;
   readonly scope: StateMutationScope;
+  /** Present on every `open` intent. */
+  readonly subject?: StateWriteSubject;
+  readonly pointerMove?: StatePointerMove;
 };
 
 /**
@@ -681,12 +762,14 @@ export function createStateWriteIntent(
       requirement: a.requirement,
       ...(a.target !== undefined ? { target: a.target } : {}),
       ...(a.value !== undefined ? { value: a.value } : {}),
+      ...(a.labelled !== undefined ? { labelled: a.labelled } : {}),
     })),
   );
   return Object.freeze({
     ...transaction,
     assertions,
     scope: init.scope ?? 'narrow',
+    ...stateWriteSubjectParts(transaction.kind, init),
   });
 }
 
@@ -1436,6 +1519,45 @@ export type StateTransitionIntent =
 // Phase 7 closed the union for the 10 ADR-1769 intents. ADR-1817 adds `rebuild`
 // as the 11th capstone transition (body-structure derivability contract).
 
+/**
+ * ADR-4629 §8.6: what a transition kind says about the current-phase pointer.
+ * `write`: a pointer write whether or not a value moves; the others are judged by
+ * their declared targets and by what they move. `phase`: the phase it is about.
+ */
+type StateTransitionPointer<K extends StateTransitionIntent['kind']> = {
+  readonly write: boolean;
+  readonly phase: (transition: Extract<StateTransitionIntent, { kind: K }>) => string | number | null;
+};
+
+const namesNoPhase = (): null => null;
+
+/** Typed over every kind, so a new one does not compile unanswered. */
+export const STATE_TRANSITION_POINTER_WRITES: {
+  readonly [K in StateTransitionIntent['kind']]: StateTransitionPointer<K>;
+} = Object.freeze({
+  beginPhase: { write: true, phase: (t) => t.phaseNumber },
+  advancePlan: { write: true, phase: namesNoPhase },
+  completePhase: { write: true, phase: (t) => t.phaseNum },
+  plannedPhase: { write: false, phase: (t) => t.phaseNumber },
+  milestoneSwitch: { write: false, phase: namesNoPhase },
+  milestoneComplete: { write: false, phase: namesNoPhase },
+  patch: { write: false, phase: namesNoPhase },
+  update: { write: false, phase: namesNoPhase },
+  prune: { write: false, phase: namesNoPhase },
+  sync: { write: false, phase: namesNoPhase },
+  rebuild: { write: false, phase: namesNoPhase },
+});
+
+/** The table row read for one transition; a kind the dispatch will refuse says nothing. */
+export function stateTransitionPointer(transition: StateTransitionIntent): { write: boolean; phase: string | null } {
+  if (!Object.prototype.hasOwnProperty.call(STATE_TRANSITION_POINTER_WRITES, transition.kind)) {
+    return { write: false, phase: null };
+  }
+  const row = STATE_TRANSITION_POINTER_WRITES[transition.kind] as StateTransitionPointer<StateTransitionIntent['kind']>;
+  const phase = row.phase(transition);
+  return { write: row.write, phase: phase === null || phase === undefined ? null : String(phase) };
+}
+
 export type StateTransitionResult = {
   content: string;
   updated: string[];
@@ -1518,6 +1640,15 @@ function transitionCoreUnmasked(
       return syncCore(content, intent, deps);
     case 'rebuild':
       return rebuildCore(content, intent, deps);
+    default: {
+      // The cases above are the list of known kinds; the compiler keeps it equal to the union.
+      const unknown: never = intent;
+      const err = new Error(
+        `unknown state transition kind ${JSON.stringify((unknown as { kind?: unknown }).kind)}`,
+      ) as Error & { code: string };
+      err.code = 'STATE_WRITE_INTENT_CHANGE_INVALID';
+      throw err;
+    }
   }
 }
 
