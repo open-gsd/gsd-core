@@ -1835,3 +1835,12 @@ describe('cmdLoopRenderHooks --phase echoed values (#4030)', () => {
     assert.notStrictEqual(renderRaw(dir, ['--phase', token, '--raw']).stderr, '', 'the drop warning is missing on stderr');
   });
 });
+
+describe('#4030: loop points that no call site scopes to a phase stay unchanged', () => {
+  for (const point of ['ship:pre', 'ship:post', 'review:pre']) {
+    test(`${point} renders the envelope with no phase field`, (t) => {
+      const dir = plain('05-widgets').make(t);
+      assert.deepStrictEqual(Object.keys(render(dir, [], point)).sort(), ['activeHooks', 'point', 'rendered']);
+    });
+  }
+});

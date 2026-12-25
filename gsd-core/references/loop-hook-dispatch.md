@@ -25,7 +25,7 @@ when no capability has registered an active hook at this point — treat that as
 
 `context` is additive and optional (#4030): present only when the caller passed `--phase
 <token>` and it resolved to exactly one on-disk phase directory. It is the task-local phase
-the render-hooks invocation was scoped to — **authoritative over `STATE.current_phase` or
+the render-hooks invocation was scoped to — **authoritative over recovery artifacts, `STATE.current_phase` and
 artifact-order/mtime inference** for any dispatch below that needs a phase, since
 `STATE.current_phase` is project lifecycle status, not a claim about this invocation's scope,
 and the two diverge whenever one phase is being planned or verified while another still
