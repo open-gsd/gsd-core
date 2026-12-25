@@ -887,20 +887,61 @@ describe('#3057 reapOrphanWorktrees: liveness and ancestry verdicts', () => {
     assert.deepStrictEqual(seen, [{ timeout: undefined, dir: watched }]);
   });
 
-  test('reports remove_stalled, with a detail naming the folder and the seconds, when the folder stops changing', () => {
-    const f = makeFixture(tmpBase, 'removestalled');
-    const { REMOVE_STALL_MS } = require('../gsd-core/bin/lib/watched-git.cjs');
-    const execGit = (args, opts) => (args[0] === 'worktree' && args[1] === 'remove'
-      ? { exitCode: 1, stdout: '', stderr: '', signal: 'SIGKILL', error: null, timedOut: false, stalled: true, stillRunning: false }
-      : realExecGit(args, opts));
+  // Real git for everything but the removal, which `removal` answers; `prunes()` counts the reaper's prunes.
+  function removalAnswered(removal) {
+    let prunes = 0;
+    const execGit = (args, opts) => {
+      if (args[0] === 'worktree' && args[1] === 'remove') return removal(args, opts);
+      if (args[0] === 'worktree' && args[1] === 'prune') prunes += 1;
+      return realExecGit(args, opts);
+    };
+    return { execGit, prunes: () => prunes };
+  }
+  const abandoned = (extra) => () => ({
+    exitCode: 1, stdout: '', stderr: '', signal: 'SIGKILL', error: null, timedOut: false, stalled: true, stillRunning: false, counted: true, ...extra,
+  });
+  const lostWatcher = (why) => abandoned({ stalled: false, stillRunning: true, counted: false, signal: null, error: new Error(why) });
+
+  for (const [label, removal, says] of [
+    ['stalled', abandoned(), /got no smaller for 60 seconds/],
+    ['stalled without any count', abandoned({ counted: false }), /could not be counted within 60 seconds/],
+    ['left without a watcher', lostWatcher('monitor gone'), /GSD lost the process that watches git \(monitor gone\); git may still be running in /],
+  ]) {
+    test(`a removal ${label} is remove_stalled with a true detail, and the run does not prune`, () => {
+      const f = makeFixture(tmpBase, 'removeabandoned');
+      const { execGit, prunes } = removalAnswered(removal);
+
+      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit })));
+
+      assert.strictEqual(row.status, 'skipped');
+      assert.strictEqual(row.reason, 'remove_stalled');
+      assert.match(row.detail, says);
+      assert.ok(row.detail.includes(path.basename(f.wtDir)), row.detail);
+      assert.ok(fs.existsSync(f.wtDir));
+      assert.strictEqual(prunes(), 0);
+    });
+  }
+
+  test('a run without an abandoned removal prunes', () => {
+    const f = makeFixture(tmpBase, 'removepruned');
+    const { execGit, prunes } = removalAnswered(realExecGit);
 
     const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit })));
 
-    assert.strictEqual(row.status, 'skipped');
-    assert.strictEqual(row.reason, 'remove_stalled');
-    assert.ok(row.detail.includes(`${REMOVE_STALL_MS / 1000} seconds`), row.detail);
-    assert.ok(row.detail.includes(path.basename(f.wtDir)), row.detail);
-    assert.ok(fs.existsSync(f.wtDir));
+    assert.strictEqual(row.status, 'reaped');
+    assert.strictEqual(prunes(), 1);
+  });
+
+  test('the verb writes bidirectional and zero-width characters in a detail as \\uXXXX text', () => {
+    const f = makeFixture(tmpBase, 'removedetail');
+    const { execGit } = removalAnswered(lostWatcher('a\u202Eb\u200Bc'));
+    const out = [];
+
+    cmdWorktreeReapOrphans(f.repoDir, deadOwnerDeps({ execGit, write: (s) => out.push(s), writeErr: () => {} }));
+
+    const [entry] = JSON.parse(out.join('')).entries;
+    assert.ok(entry.detail.includes('a\\u202eb\\u200bc'), entry.detail);
+    assert.doesNotMatch(entry.detail, /[\u200B\u202E]/);
   });
 });
 

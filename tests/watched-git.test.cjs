@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * #7318: Watched Git Module. The monitor logic runs here with injected processes and `mock.timers`; the last
- * suite runs real processes. No assertion is about elapsed time.
+ * #7318: Watched Git Module. The monitor logic runs here with injected processes and `mock.timers`; the cases
+ * that need real processes are in `tests/watched-git.process.test.cjs`. No assertion is about elapsed time.
  */
 
 const { describe, test, mock, beforeEach, afterEach } = require('node:test');
@@ -12,7 +12,6 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const fc = require('./helpers/fast-check-setup.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
-const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 
 const { monitorGit, countEntries, runWatchedGit, REMOVE_STALL_MS, REMOVE_LOOK_MS } = require('../gsd-core/bin/lib/watched-git.cjs');
 
@@ -62,7 +61,7 @@ describe('#7318 monitorGit: progress and stall', () => {
   beforeEach(() => { mock.timers.enable({ apis: ['setTimeout'] }); });
   afterEach(() => { mock.timers.reset(); });
 
-  test('the default windows are 60 seconds without change and a look every 10', () => {
+  test('the default windows are 60 seconds without progress and a look every 10', () => {
     assert.equal(REMOVE_STALL_MS, 60_000);
     assert.equal(REMOVE_LOOK_MS, 10_000);
   });
@@ -94,9 +93,10 @@ describe('#7318 monitorGit: progress and stall', () => {
     const answer = await run.settled();
     assert.equal(answer.stalled, true);
     assert.equal(answer.stillRunning, false);
+    assert.equal(answer.counted, false);
   });
 
-  test('a changed total starts the window again', async () => {
+  test('silence after a new lowest total is stalled one window later', async () => {
     const run = startMonitor();
     run.advance(WINDOWS.lookMs);
     run.looker().say({ total: 10 });
@@ -105,6 +105,58 @@ describe('#7318 monitorGit: progress and stall', () => {
     run.advance(WINDOWS.stallMs - 1);
     assert.deepEqual(run.git.kills, []);
     run.advance(1);
+    assert.deepEqual(run.git.kills, ['SIGKILL']);
+  });
+
+  test('totals that rise and fall but never pass the lowest end as stalled', async () => {
+    const run = startMonitor();
+    run.advance(WINDOWS.lookMs);
+    run.looker().say({ total: 10 }); // The baseline, at 100 ms: the window passes at 700.
+    for (const total of [15, 11, 14, 10, 12]) {
+      run.advance(WINDOWS.lookMs);
+      run.looker().say({ total });
+    }
+    assert.deepEqual(run.git.kills, []);
+    run.advance(WINDOWS.lookMs);
+    run.looker().say({ total: 11 });
+    assert.deepEqual(run.git.kills, ['SIGKILL']);
+    run.git.exit(null, 'SIGKILL');
+    const answer = await run.settled();
+    assert.equal(answer.stalled, true);
+    assert.equal(answer.counted, true);
+  });
+
+  for (const [label, offset, kills] of [
+    ['one millisecond before', -1, []],
+    ['at', 0, ['SIGKILL']],
+    ['one millisecond after', 1, ['SIGKILL']],
+  ]) {
+    for (const [kind, total] of [['an equal', 10], ['a higher', 11]]) {
+      test(`${kind} total ${label} the end of the window: ${kills.length ? 'stalled' : 'goes on'}`, () => {
+        const run = startMonitor();
+        run.advance(WINDOWS.lookMs);
+        run.looker().say({ total: 10 });
+        // A walk in between keeps the silence rule out of it.
+        run.advance(WINDOWS.lookMs);
+        run.looker().say({ walking: 1 });
+        run.advance(WINDOWS.stallMs - WINDOWS.lookMs + offset);
+        run.looker().say({ total });
+        assert.deepEqual(run.git.kills, kills);
+      });
+    }
+  }
+
+  test('a new lowest total just before the end of the window starts it again', () => {
+    const run = startMonitor();
+    run.advance(WINDOWS.lookMs);
+    run.looker().say({ total: 10 });
+    run.advance(WINDOWS.stallMs - 1);
+    run.looker().say({ total: 9 });
+    run.advance(WINDOWS.stallMs - 1);
+    run.looker().say({ total: 9 });
+    assert.deepEqual(run.git.kills, []);
+    run.advance(1);
+    run.looker().say({ total: 9 });
     assert.deepEqual(run.git.kills, ['SIGKILL']);
   });
 
@@ -158,11 +210,11 @@ describe('#7318 monitorGit: progress and stall', () => {
     return run;
   };
 
-  test('a walk longer than the window after two equal totals goes on when its total differs', () => {
+  test('a walk longer than the window after two equal totals goes on when its total is lower', () => {
     const run = longWalkAfterEqualTotals();
     run.looker().say({ total: 9 });
     assert.deepEqual(run.git.kills, []);
-    // The changed total started the window again.
+    // The new lowest total started the window again.
     run.advance(WINDOWS.lookMs);
     run.looker().say({ total: 9 });
     assert.deepEqual(run.git.kills, []);
@@ -174,7 +226,7 @@ describe('#7318 monitorGit: progress and stall', () => {
     assert.deepEqual(run.git.kills, ['SIGKILL']);
   });
 
-  for (const [label, totals] of [['the first walk', []], ['a walk after a changed total', [20, 19]]]) {
+  for (const [label, totals] of [['the first walk', []], ['a walk after a lower total', [20, 19]]]) {
     test(`${label} may take far longer than the window while it advances`, async () => {
       const run = startMonitor();
       run.advance(WINDOWS.lookMs);
@@ -284,11 +336,14 @@ describe('#7318 monitorGit: progress and stall', () => {
 });
 
 describe('#7318 runWatchedGit: a monitor that fails', () => {
-  for (const [label, outcome] of [
-    ['cannot be started', { error: new Error('spawn EAGAIN'), status: null, stdout: '', stderr: '' }],
-    ['dies', { status: null, signal: 'SIGKILL', stdout: '', stderr: '' }],
-    ['gives no readable answer', { status: 0, stdout: 'not json', stderr: '' }],
-    ['gives an answer without a verdict', { status: 0, stdout: '{}', stderr: '' }],
+  // A monitor that had a pid ran: git may still be running although nobody watches it any more.
+  for (const [label, outcome, stillRunning] of [
+    ['cannot be started', { pid: 0, error: new Error('spawn EAGAIN'), status: null, stdout: '', stderr: '' }, false],
+    ['dies', { pid: 4242, status: null, signal: 'SIGKILL', stdout: '', stderr: '' }, true],
+    ['exits with an error', { pid: 4242, status: 1, stdout: '', stderr: 'boom' }, true],
+    ['passes the output limit', { pid: 4242, error: new Error('spawnSync ENOBUFS'), status: null, signal: 'SIGTERM', stdout: '', stderr: '' }, true],
+    ['gives no readable answer', { pid: 4242, status: 0, stdout: 'not json', stderr: '' }, true],
+    ['gives an answer without a verdict', { pid: 4242, status: 0, stdout: '{}', stderr: '' }, true],
   ]) {
     test(`a monitor that ${label} is a failed result with an error, and git is not run again`, () => {
       let spawns = 0;
@@ -298,6 +353,7 @@ describe('#7318 runWatchedGit: a monitor that fails', () => {
       assert.notEqual(result.exitCode, 0);
       assert.ok(result.error instanceof Error);
       assert.equal(result.stalled, false);
+      assert.equal(result.stillRunning, stillRunning);
       assert.equal(result.timedOut, false);
     });
   }
@@ -308,6 +364,62 @@ describe('#7318 countEntries', () => {
     const root = createTempDir('gsd-7318-count-');
     t.after(() => cleanup(root));
     assert.equal(countEntries(path.join(root, 'gone')), 0);
+  });
+
+  const tempDir = (t) => {
+    const root = createTempDir('gsd-7318-count-');
+    t.after(() => cleanup(root));
+    return root;
+  };
+  // Runs `onFirstStep` when the top folder has been read and nothing below it yet.
+  const walk = (dir, onFirstStep = () => {}) => {
+    const steps = [];
+    const count = countEntries(dir, (n) => {
+      steps.push(n);
+      if (n === 1) onFirstStep();
+    });
+    assert.deepEqual(steps, steps.map((_, i) => i + 1), 'the reported number rises by one');
+    return { count, steps: steps.length };
+  };
+
+  test('a tree of only empty folders reports a step for every entry and every folder', (t) => {
+    const root = tempDir(t);
+    for (const name of ['a', 'b', 'c']) fs.mkdirSync(path.join(root, name, 'x'), { recursive: true });
+    // Six entries; seven folders are read, the top one included.
+    assert.deepEqual(walk(root), { count: 6, steps: 13 });
+  });
+
+  test('a folder that vanishes during the walk still reports a step', (t) => {
+    const root = tempDir(t);
+    const names = ['a', 'b', 'c'];
+    for (const name of names) fs.mkdirSync(path.join(root, name));
+    const result = walk(root, () => { for (const name of names) fs.rmdirSync(path.join(root, name)); });
+    assert.deepEqual(result, { count: 3, steps: 7 });
+  });
+
+  test('a folder swapped for a link after it was listed is not followed', (t) => {
+    const root = tempDir(t);
+    const outside = tempDir(t);
+    fs.writeFileSync(path.join(outside, 'not-counted'), '');
+    const sub = path.join(root, 'sub');
+    fs.mkdirSync(sub);
+    const result = walk(root, () => {
+      fs.rmdirSync(sub);
+      fs.symlinkSync(outside, sub, 'junction');
+    });
+    assert.equal(result.count, 1);
+  });
+
+  test('a top folder that is a link, or a file, counts as 0', (t) => {
+    const root = tempDir(t);
+    const outside = tempDir(t);
+    fs.writeFileSync(path.join(outside, 'not-counted'), '');
+    const link = path.join(root, 'link');
+    fs.symlinkSync(outside, link, 'junction');
+    const file = path.join(root, 'file');
+    fs.writeFileSync(file, '');
+    assert.equal(countEntries(link), 0);
+    assert.equal(countEntries(file), 0);
   });
 
   // A tree is a list of paths of directory names; each ends in one file.
@@ -323,11 +435,13 @@ describe('#7318 countEntries', () => {
       const root = createTempDir('gsd-7318-tree-');
       try {
         const expected = new Set();
+        const folders = new Set([root]);
         for (const parts of paths) {
           let dir = root;
           for (const part of parts) {
             dir = path.join(dir, part);
             expected.add(dir);
+            folders.add(dir);
           }
           fs.mkdirSync(dir, { recursive: true });
           const file = path.join(dir, 'f');
@@ -337,9 +451,7 @@ describe('#7318 countEntries', () => {
         const link = path.join(root, 'link');
         fs.symlinkSync(outside, link, 'junction');
         expected.add(link);
-        const seen = [];
-        assert.equal(countEntries(root, (count) => seen.push(count)), expected.size);
-        assert.deepEqual(seen, seen.map((_, i) => i + 1), 'the running count rises by one');
+        assert.deepEqual(walk(root), { count: expected.size, steps: expected.size + folders.size });
       } finally {
         cleanup(root);
       }
@@ -347,60 +459,3 @@ describe('#7318 countEntries', () => {
   });
 });
 
-describe('#7318 runWatchedGit: real processes', () => {
-  function makeRoot(t) {
-    const root = createTempDir('gsd-7318-real-');
-    t.after(() => cleanup(root));
-    return root;
-  }
-
-  test('removes a real worktree', (t) => {
-    const root = makeRoot(t);
-    const repo = path.join(root, 'repo');
-    fs.mkdirSync(repo);
-    const git = (args) => gitOrThrow(args, { cwd: repo });
-    git(['init', '-q']);
-    git(['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'base']);
-    git(['worktree', 'add', '-q', '-b', 'side', path.join(root, 'side')]);
-
-    // A relative folder resolves against git's cwd.
-    const result = runWatchedGit(['worktree', 'remove', '--force', path.join('..', 'side')], { cwd: repo, watch: { dir: path.join('..', 'side') } });
-
-    assert.equal(result.exitCode, 0, result.stderr);
-    assert.equal(result.stalled, false);
-    assert.equal(fs.existsSync(path.join(root, 'side')), false);
-  });
-
-  test('a program that hangs ends as stalled, although a process it started still holds its pipes', (t) => {
-    const root = makeRoot(t);
-    const watched = path.join(root, 'watched');
-    fs.mkdirSync(watched);
-    fs.writeFileSync(path.join(watched, 'file'), '');
-    const pidFile = path.join(root, 'holder.pid');
-    const script = path.join(root, 'hang.js');
-    fs.writeFileSync(script, [
-      "const { spawn } = require('node:child_process');",
-      "const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: ['ignore', 'inherit', 'inherit'], detached: true, cwd: require('node:os').tmpdir() });",
-      'holder.unref();',
-      `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(holder.pid));`,
-      'setInterval(() => {}, 1000);',
-    ].join('\n'));
-    const result = runWatchedGit([script], { cwd: root, program: process.execPath, watch: { dir: watched, lookMs: 500, stallMs: 3000 } });
-
-    // The program that holds the pipes is not git's to kill; end it here, before the folder is removed.
-    try { process.kill(Number(fs.readFileSync(pidFile, 'utf8'))); } catch { /* never started, or gone */ }
-
-    assert.equal(result.stalled, true, result.stderr);
-    assert.equal(result.stillRunning, false);
-    assert.notEqual(result.exitCode, 0);
-    assert.ok(fs.existsSync(watched));
-  });
-
-  test('a program that is not there is reported like git not found', (t) => {
-    const root = makeRoot(t);
-    const result = runWatchedGit([], { cwd: root, program: 'no-such-program-7318', watch: { dir: root } });
-    assert.equal(result.exitCode, 127);
-    assert.equal(result.error.code, 'ENOENT');
-    assert.equal(result.stalled, false);
-  });
-});

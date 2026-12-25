@@ -2,15 +2,16 @@
  * Watched Git Module (#7318)
  *
  * Runs a git command that may take any time, `worktree remove` above all, and ends it only when the watched
- * folder stops changing. `runWatchedGit` is synchronous: it waits for a monitor process (this file with
+ * folder stops getting smaller. `runWatchedGit` is synchronous: it waits for a monitor process (this file with
  * `--monitor`), which runs git on pipes of its own and starts a looker process (`--look`) that counts the
  * entries in the folder. The monitor makes no file system call on that folder, so a hung disk cannot hold it.
  *
  * Git is stalled on either of two conditions, both over `stallMs`:
- *   silence: no finished count and no walk passing the furthest count since the last finished one, counted
+ *   silence: no finished count and no walk passing the furthest point since the last finished one, counted
  *            from the start of git (a dead disk, or no looker that can run);
- *   unchanged: a finished count equals the one before it and the last change is that long ago. The first
- *            finished count is the baseline. Decided only when a walk finishes, so a long walk is not cut off.
+ *   no progress: no finished count lower than every one before it (the first is the baseline), so a program
+ *            writing into the folder cannot keep a hung git alive. Decided only when a walk finishes.
+ * A monitor that started and is lost leaves git with nobody to end it: the result says it may still run.
  */
 
 import childProcess from 'node:child_process';
@@ -23,7 +24,7 @@ import cliExitModule = require('./cli-exit.cjs');
 
 const { runMain } = cliExitModule;
 
-/** A folder that does not change for this long is stalled. There is no limit on the total time. */
+/** A folder that gets no smaller for this long is stalled. There is no limit on the total time. */
 export const REMOVE_STALL_MS = 60_000;
 /** How long after git starts, and after a walk ends, the looker looks again. */
 export const REMOVE_LOOK_MS = 10_000;
@@ -37,10 +38,12 @@ export interface WatchOptions {
 }
 
 export type WatchedGitResult = SpawnResultOutput & {
-  /** The folder stopped changing and git was told to stop. */
+  /** The folder stopped getting smaller and git was told to stop. */
   stalled: boolean;
-  /** Git had not exited one look interval after it was killed. */
+  /** Git may still be running: it had not exited one look interval after the kill, or its monitor was lost. */
   stillRunning: boolean;
+  /** A walk of the folder finished at least once. */
+  counted: boolean;
 };
 
 export interface MonitorAnswer {
@@ -51,6 +54,7 @@ export interface MonitorAnswer {
   error: { code?: string; message: string } | null;
   stalled: boolean;
   stillRunning: boolean;
+  counted: boolean;
 }
 
 interface ChildStream {
@@ -114,8 +118,8 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
     let stalled = false;
     let exited = false;
     let looker: WatchedChild | null = null;
-    let lastTotal: number | null = null;
-    /** `stallMs` have passed since the last finished count that differed (or the first one). */
+    let lowest: number | null = null;
+    /** `stallMs` have passed since the last finished count that was a new lowest (or the first one). */
     let windowPassed = false;
     let furthest = 0;
 
@@ -136,7 +140,7 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
       done = true;
       for (const name of [...timers.keys()]) cancel(name);
       stopLooker();
-      const answer = { status, signal, stdout: stdout(), stderr: stderr(), error: null, stalled, stillRunning: false, ...extra };
+      const answer = { status, signal, stdout: stdout(), stderr: stderr(), error: null, stalled, stillRunning: false, counted: lowest !== null, ...extra };
       release(git);
       resolve(answer);
     };
@@ -169,8 +173,8 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
       if (typeof message?.total === 'number') {
         heard();
         furthest = 0;
-        if (message.total !== lastTotal) {
-          lastTotal = message.total;
+        if (lowest === null || message.total < lowest) {
+          lowest = message.total;
           startWindow();
         } else if (windowPassed) {
           onStall();
@@ -235,25 +239,32 @@ export function monitorGit(windows: { stallMs: number; lookMs: number }, deps: M
 }
 
 /**
- * The number of entries under `dir`, without following a symlink or junction. A folder that is gone counts as
- * 0; one that vanishes or cannot be read during the walk is skipped. `onEntry` gets the running count.
+ * The number of entries under `dir`, without following a symlink or junction: a folder is read only when lstat
+ * says, right before, that it is a real directory, so nothing is counted behind `dir` as a link or behind a
+ * folder swapped for one after it was listed. A folder that is gone counts as 0; one that vanishes or cannot be
+ * read is skipped. `onStep` gets a number that rises by one for every entry and for every folder read or failed
+ * to read, so a walk over empty or vanishing folders is heard too. One folder is read in one call and is silent
+ * for that long: reading it in parts would hold a handle open, which on Windows can make git's rmdir of a parent
+ * fail.
  */
-export function countEntries(dir: string, onEntry: (count: number) => void = () => {}): number {
+export function countEntries(dir: string, onStep: (steps: number) => void = () => {}): number {
   const stack = [dir];
   let count = 0;
+  let steps = 0;
+  const step = (): void => { onStep(steps += 1); };
   while (stack.length > 0) {
     const current = stack.pop() as string;
-    let entries: fs.Dirent[];
+    let entries: fs.Dirent[] = [];
     try {
-      // One call, no handle held while counting: on Windows an open handle can make git's rmdir of a parent fail.
-      entries = fs.readdirSync(current, { withFileTypes: true });
+      if (fs.lstatSync(current).isDirectory()) entries = fs.readdirSync(current, { withFileTypes: true });
     } catch {
-      continue; // Removed or unreadable while the walk was on it.
+      // Removed or unreadable while the walk was on it.
     }
+    step();
     for (const entry of entries) {
       count += 1;
       if (entry.isDirectory()) stack.push(path.join(current, entry.name));
-      onEntry(count);
+      step();
     }
   }
   return count;
@@ -296,11 +307,11 @@ function lookerProcess(dir: string, lookMs: number): void {
   };
   const look = (): void => {
     let saidAt = Date.now();
-    const total = countEntries(dir, (count) => {
+    const total = countEntries(dir, (steps) => {
       // Several times per look interval, so that a long walk is never silent for a whole one.
       if (Date.now() - saidAt < lookMs / 4) return;
       saidAt = Date.now();
-      say({ walking: count });
+      say({ walking: steps });
     });
     say({ total });
     setTimeout(look, lookMs);
@@ -308,23 +319,25 @@ function lookerProcess(dir: string, lookMs: number): void {
   look();
 }
 
-function monitorFailure(why: string): WatchedGitResult {
+/** `started`: the monitor ran, so git may be running although nobody watches it any more. */
+function monitorFailure(why: string, started: boolean): WatchedGitResult {
   return {
     exitCode: 1, stdout: '', stderr: `watched git: ${why}`, signal: null,
-    error: new Error(why), timedOut: false, stalled: false, stillRunning: false,
+    error: new Error(why), timedOut: false, stalled: false, stillRunning: started, counted: false,
   };
 }
 
 /**
  * `execGit` for a command with no time limit, watched through `opts.watch.dir`. A monitor that cannot start,
  * dies or answers nothing readable gives a failed result with `error` set: it never throws, and git is not run
- * a second time unwatched.
+ * a second time unwatched. One that started (it had a pid) also reports `stillRunning`.
  */
 export function runWatchedGit(
   args: string[],
   opts: { cwd?: string; env?: Record<string, string>; watch: WatchOptions; program?: string },
   deps: { spawnSync?: typeof childProcess.spawnSync } = {},
 ): WatchedGitResult {
+  let started = false;
   try {
     const request: MonitorRequest = {
       program: opts.program ?? 'git',
@@ -344,19 +357,22 @@ export function runWatchedGit(
       windowsHide: true,
       maxBuffer: ANSWER_LIMIT_BYTES,
     });
-    if (run.error) return monitorFailure(`the monitor did not run: ${run.error.message}`);
+    started = Number(run.pid) > 0;
+    if (run.error) {
+      return monitorFailure(`the monitor ${started ? 'was ended' : 'did not run'}: ${run.error.message}`, started);
+    }
     if (run.status !== 0) {
-      return monitorFailure(`the monitor ended with ${run.signal ?? run.status}: ${String(run.stderr ?? '').trim()}`);
+      return monitorFailure(`the monitor ended with ${run.signal ?? run.status}: ${String(run.stderr ?? '').trim()}`, started);
     }
     const answer = JSON.parse(String(run.stdout)) as MonitorAnswer;
-    if (typeof answer?.stalled !== 'boolean') return monitorFailure('the monitor gave no answer');
+    if (typeof answer?.stalled !== 'boolean') return monitorFailure('the monitor gave no answer', started);
     const error = answer.error ? Object.assign(new Error(answer.error.message), { code: answer.error.code }) : null;
     const result = toSpawnResult({ ...answer, error }, opts.program ?? 'git');
     // A stalled run is a failure whatever the kill left behind.
     const exitCode = answer.stalled && result.exitCode === 0 ? 1 : result.exitCode;
-    return { ...result, exitCode, stalled: answer.stalled, stillRunning: answer.stillRunning === true };
+    return { ...result, exitCode, stalled: answer.stalled, stillRunning: answer.stillRunning === true, counted: answer.counted === true };
   } catch (err) {
-    return monitorFailure(`the monitor gave no readable answer: ${(err as Error).message}`);
+    return monitorFailure(`the monitor gave no readable answer: ${(err as Error).message}`, started);
   }
 }
 

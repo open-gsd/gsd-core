@@ -3599,8 +3599,43 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       return { execGit, removeCalls, verbs };
     }
 
-    const stalled = (stillRunning = false) => () => ({
-      exitCode: 1, stdout: '', stderr: '', timedOut: false, signal: 'SIGKILL', error: null, stalled: true, stillRunning,
+    const stalled = (stillRunning = false, extra = {}) => () => ({
+      exitCode: 1, stdout: '', stderr: '', timedOut: false, signal: 'SIGKILL', error: null, stalled: true, stillRunning, counted: true, ...extra,
+    });
+    const lostWatcher = () => stalled(true, { stalled: false, counted: false, signal: null, error: new Error('monitor gone'), stderr: 'watched git: monitor gone' })();
+
+    for (const call of [1, 2]) {
+      test(`a removal whose watcher is lost at call ${call} blocks with no further removal, prune or branch delete`, (t) => {
+        const fx = buildWave(t, ['rm1'], { lock: call === 2 });
+        const rec = recordingGit((n) => (n === call ? lostWatcher() : undefined));
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+        const entry = result.entries[0];
+        assert.equal(entry.reason, 'worktree_remove_stalled');
+        assert.ok(entry.stderr.includes(`GSD lost the process that watches git (monitor gone); git may still be running in ${fx.entries[0].worktree_path}.`), entry.stderr);
+        assert.doesNotMatch(entry.stderr, /seconds|before the kill/);
+        assert.equal(rec.removeCalls().length, call);
+        assert.equal(rec.verbs().filter((v) => v === 'worktree unlock').length, call - 1);
+        assert.equal(rec.verbs().includes('worktree prune'), false);
+        assert.equal(rec.verbs().includes('branch -D'), false);
+        assert.ok(fx.branches().includes(fx.entries[0].branch));
+      });
+    }
+
+    test('a stall without any finished count says that the folder could not be counted', (t) => {
+      const fx = buildWave(t);
+      const rec = recordingGit(stalled(false, { counted: false }));
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.match(result.entries[0].stderr, /could not be counted within 60 seconds/);
+    });
+
+    test('the message writes bidirectional and zero-width characters of the folder and branch as \\uXXXX text', (t) => {
+      const fx = buildWave(t, ['rm\u202E\u200Bx']);
+      const rec = recordingGit(stalled(false, { stderr: 'deleting \u202E\nsecond line' }));
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      const message = result.entries[0].stderr;
+      assert.doesNotMatch(message, /[\u200B\u202E]/);
+      assert.ok(message.includes('git branch -d agent-rm\\u202e\\u200bx'), message);
+      assert.ok(message.includes('deleting \\u202e\nsecond line'), message);
     });
 
     function assertStalled(fx, result, rec) {

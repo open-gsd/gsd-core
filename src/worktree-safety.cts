@@ -68,7 +68,7 @@ const WORKTREE_AGENT_BRANCH_PATTERN = WORKTREE_AGENT_BRANCH_RE.source;
 // GitResult now aliases the canonical SpawnResultOutput (shell-command-projection.cts),
 // which already carries `timedOut` — kept as a local name since it is referenced
 // below (gitResultOk).
-type GitResult = SpawnResultOutput & { stalled?: boolean; stillRunning?: boolean };
+type GitResult = SpawnResultOutput & { stalled?: boolean; stillRunning?: boolean; counted?: boolean };
 
 type ExecGitOpts = NonNullable<Parameters<typeof execGitSeam>[1]> & { watch?: WatchOptions };
 type ExecGitFn = (args: string[], opts?: ExecGitOpts) => GitResult;
@@ -81,7 +81,7 @@ type ExecGitFn = (args: string[], opts?: ExecGitOpts) => GitResult;
  * (args, opts) shape — see worktree-safety-policy.test.cjs.
  */
 function execGitDefault(args: string[], opts: ExecGitOpts = {}): GitResult {
-  // #7318: a watched call has no time limit; it ends when git exits or its folder stops changing.
+  // #7318: a watched call has no time limit; it ends when git exits or its folder stops getting smaller.
   if (opts.watch) return runWatchedGit(args, { cwd: opts.cwd, env: opts.env, watch: opts.watch });
   return execGitSeam(args, { ...opts, timeout: opts.timeout ?? DEFAULT_GIT_TIMEOUT_MS });
 }
@@ -91,10 +91,25 @@ function removeWorktree(execGit: ExecGitFn, removeArgs: string[], cwd: string, d
   return execGit(['worktree', 'remove', ...removeArgs], { cwd, watch: { dir } });
 }
 
-/** What the operator is told about a removal that was stopped because its folder stopped changing. */
+/**
+ * #7318: a removal GSD stopped, or whose watcher it lost. Nothing more may be deleted for it: git may still be
+ * working in the folder, on a disk that may have stopped answering.
+ */
+function removalAbandoned(result: GitResult): boolean {
+  return !!(result.stalled || result.stillRunning);
+}
+
+/** What the operator is told about an abandoned removal. */
 function stalledRemoval(result: GitResult, dir: string): string {
+  if (!result.stalled) {
+    return `GSD lost the process that watches git (${result.error?.message ?? 'no reason given'}); git may still be running in ${dir}. That folder may be partly deleted.`;
+  }
   const running = result.stillRunning ? ' git could not be stopped and may still be running.' : '';
-  return `git worktree remove was stopped: ${dir} did not change for ${REMOVE_STALL_MS / 1000} seconds. That folder may be partly deleted.${running}`;
+  const seconds = REMOVE_STALL_MS / 1000;
+  const why = result.counted === false
+    ? `${dir} could not be counted within ${seconds} seconds`
+    : `${dir} got no smaller for ${seconds} seconds`;
+  return `git worktree remove was stopped: ${why}. That folder may be partly deleted.${running}`;
 }
 
 interface WorktreeBranchEntry {
@@ -2003,21 +2018,25 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       const removeEntry = (): GitResult =>
         removeWorktree(execGit, [entry.worktree_path, '--force'], plan.repoRoot, entry.worktree_path);
       let remove = removeEntry();
-      if (!gitResultOk(remove) && !remove.stalled) {
+      if (!gitResultOk(remove) && !removalAbandoned(remove)) {
         // Locked worktrees require unlock before remove (or --force --force).
         // Attempt: git worktree unlock <path> (ignore failure — already unlocked is ok)
         // then retry git worktree remove --force.  (#3707)
         execGit(['worktree', 'unlock', entry.worktree_path], { cwd: plan.repoRoot });
         remove = removeEntry();
       }
-      if (remove.stalled) {
-        // #7318: no retry, teardown, prune or branch delete after a stall: each would
-        // delete more on a disk that has stopped answering.
-        const partial = (remove.stderr || remove.stdout || '').trim();
+      if (removalAbandoned(remove)) {
+        // #7318: no retry, teardown, prune or branch delete for an abandoned removal.
+        // The message reaches the console and an agent's context: the folder, the branch and git's own lines can
+        // carry bidirectional or zero-width characters.
+        const partial = remove.stalled
+          ? (remove.stderr || remove.stdout || '').trim().split(/\r?\n/).map(neutralizeName).join('\n')
+          : '';
+        const finish = remove.stillRunning ? 'Once no git process works in that folder, finish by hand' : 'To finish by hand';
         blockEntry(
           result,
           'worktree_remove_stalled',
-          `${stalledRemoval(remove, entry.worktree_path)} The merge landed. To finish by hand: delete that folder, run git worktree prune, then git branch -d ${entry.branch}${partial ? `; output before the kill: ${partial}` : ''}`,
+          `${neutralizeName(stalledRemoval(remove, entry.worktree_path))} The merge landed. ${finish}: delete that folder, run git worktree prune, then git branch -d ${neutralizeName(entry.branch)}${partial ? `; output before the kill: ${partial}` : ''}`,
         );
         continue; // #2852: isolate
       }
@@ -2987,6 +3006,7 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
   }
 
   // 4. Process each worktree admin entry that has a 'locked' file.
+  let abandoned = false;
   for (const entryName of entries) {
     const adminDir = path.join(worktreesAdminDir, entryName);
     const lockedFile = path.join(adminDir, 'locked');
@@ -3106,7 +3126,8 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
     // 4d. Reap: unlock → remove --force.
     execGit(['worktree', 'unlock', gitKnownPath], { cwd: repoRoot }); // ignore failure (already unlocked)
     const removeResult = removeWorktree(execGit, [gitKnownPath, '--force'], repoRoot, gitKnownPath);
-    if (removeResult.stalled) {
+    if (removalAbandoned(removeResult)) {
+      abandoned = true;
       results.push({ path: worktreePath, status: 'skipped', reason: 'remove_stalled', detail: stalledRemoval(removeResult, gitKnownPath) });
       continue;
     }
@@ -3118,8 +3139,9 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
     results.push({ path: gitKnownPath, status: 'reaped', reason: 'pid_dead_and_merged' });
   }
 
-  // 5. Always prune stale metadata (handles missing-on-disk entries).
-  execGit(['worktree', 'prune'], { cwd: repoRoot });
+  // 5. Prune stale metadata (handles missing-on-disk entries). Not after an abandoned removal (#7318): a prune
+  // would forget a partly deleted worktree git may still be working in. The next run prunes.
+  if (!abandoned) execGit(['worktree', 'prune'], { cwd: repoRoot });
 
   return { results, scan: 'scanned' };
 }
@@ -3908,6 +3930,7 @@ function cmdWorktreeReapOrphans(ctx: ProjectContext, deps: RecordAgentCmdDeps & 
   const entries = result.map((row) => ({
     ...row,
     path: neutralizeName(row.path),
+    ...(row.detail === undefined ? {} : { detail: neutralizeName(row.detail) }),
     ...(row.contents === undefined ? {} : { contents: row.contents.map((name) => neutralizeName(Array.from(name).slice(0, 64).join(''))) }),
   }));
   write(`${JSON.stringify({ ok: true, reaped: result.filter((r) => r.status === 'reaped').length, entries, scan }, null, 2)}\n`);
