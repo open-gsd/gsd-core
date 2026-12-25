@@ -17,7 +17,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createTempProject, cleanup, runGsdTools } = require('./helpers.cjs');
+const { createTempProject, cleanup, runGsdTools, runGsdToolsCaptured } = require('./helpers.cjs');
 const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 
 function seedPhaseArtifact(dir, kind) {
@@ -265,9 +265,16 @@ function changedFiles(before, after) {
 
 /** Replaces `link` with a symlink to `target`; false after t.skip when the platform refuses symlinks. */
 function symlinkOrSkip(t, target, link) {
-  fs.unlinkSync(link);
   try {
-    fs.symlinkSync(target, link);
+    fs.unlinkSync(link);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  // A junction needs no privilege on Windows.
+  let type = 'file';
+  if (fs.existsSync(target) && fs.statSync(target).isDirectory()) type = process.platform === 'win32' ? 'junction' : 'dir';
+  try {
+    fs.symlinkSync(target, link, type);
   } catch (error) {
     if (error && ['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) {
       t.skip('symlink creation is not available on this platform');
@@ -346,7 +353,7 @@ describe('#7419: audit-open lists the same archives whichever workstream is acti
         for (const category of ['verification_gaps', 'deferred_items']) {
           const r = acknowledge(project, category, { ...target, file, text: 'deferred note 01-root' }, args);
           assert.ok(!r.success, `${category} ${file} must be refused`);
-          assert.match(r.error, /bare file name/, `${category} ${file}`);
+          assert.match(r.error, /file not found: /, `${category} ${file}`);
         }
       }
     }
@@ -375,7 +382,9 @@ describe('#7419: audit-open lists the same archives whichever workstream is acti
       for (const category of CATEGORIES) {
         assert.ok(!items[category].some((i) => i.archived_milestone === 'v1.0'), `${category} ${args.join(' ')}`);
         const item = { phase: '01', file: fileOf[category], archived_milestone: 'v1.0', text: 'deferred note outside' };
-        assert.ok(!acknowledge(project, category, item, args).success, `${category} ${args.join(' ')} must be refused`);
+        const r = acknowledge(project, category, item, args);
+        assert.ok(!r.success, `${category} ${args.join(' ')} must be refused`);
+        assert.match(r.error, /links outside/, `${category} ${args.join(' ')}`);
       }
     }
     assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
@@ -450,7 +459,276 @@ describe('#7419: audit-open lists the same archives whichever workstream is acti
       ['foo/v1.0'],
     );
     const item = { phase: '01', file: '01-VERIFICATION.md', archived_milestone: 'v1.0' };
-    assert.ok(!acknowledge(project, 'verification_gaps', item, [], env).success);
+    const r = acknowledge(project, 'verification_gaps', item, [], env);
+    assert.ok(!r.success);
+    assert.match(r.error, /links outside/);
     assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+  });
+
+  test('#7419: a stored active workstream sees and acknowledges the same archives', (t) => {
+    const project = seedMatrix(t, 'gsd-7419-stored-');
+    const baseline = openAudit(project);
+    fs.writeFileSync(path.join(project.tmpDir, '.planning', 'active-workstream'), 'foo\n');
+
+    const { items } = openAudit(project);
+    for (const category of CATEGORIES) {
+      assert.deepEqual(archivedOnly(items[category]), archivedOnly(baseline.items[category]), category);
+      assert.deepEqual(
+        items[category].filter((i) => i.archived_milestone === undefined).map((i) => i.phase),
+        ['06'],
+        `${category}: the stored workstream is the active scope`,
+      );
+    }
+    const item = items.uat_gaps.find((i) => i.archived_milestone === 'v1.0');
+    const before = snapshot(project.tmpDir);
+    const r = acknowledge(project, 'uat_gaps', item);
+    assert.ok(r.success, r.error);
+    assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), [`${ARCHIVES[0].rel}/01-UAT.md`]);
+  });
+});
+
+// ─── #7419 — two phase folders with the same number ─────────────────────────
+
+const TWINS = [
+  { label: 'root archive', milestone: 'v1.0', base: '.planning/milestones/v1.0-phases', args: [] },
+  { label: 'workstream archive', milestone: 'foo/v1.0', base: '.planning/workstreams/foo/milestones/v1.0-phases', args: [] },
+  { label: 'active scope', milestone: undefined, base: '.planning/phases', args: [] },
+];
+
+describe('#7419: two phase folders with the same number are told apart by folder name', () => {
+  const seedTwins = (t, prefix, base) => {
+    const project = newProject(t, prefix);
+    for (const name of ['01-aa', '01-bb']) seedPhase(project.tmpDir, { phase: '01', rel: `${base}/${name}` });
+    seedPhase(project.tmpDir, { phase: '02', rel: `${base}/02-cc` });
+    return project;
+  };
+
+  for (const { label, milestone, base, args } of TWINS) {
+    test(`#7419: ${label}: each of the two is acknowledged with the printed values, and only its own file changes`, (t) => {
+      const project = seedTwins(t, 'gsd-7419-twins-', base);
+      const { items } = openAudit(project, args);
+
+      for (const category of CATEGORIES) {
+        assert.deepEqual(items[category].map((i) => i.phase).sort(), ['01-aa', '01-bb', '02'], category);
+        const twins = items[category].filter((i) => i.phase !== '02');
+        for (const item of twins) {
+          assert.equal(item.archived_milestone, milestone, category);
+          const before = snapshot(project.tmpDir);
+          const r = acknowledge(project, category, item, args);
+          assert.ok(r.success, `${category} ${item.phase}: ${r.error}`);
+          assert.deepEqual(
+            changedFiles(before, snapshot(project.tmpDir)),
+            [`${base}/${item.phase}/${item.file}`],
+            `${category} ${item.phase}`,
+          );
+        }
+        assert.deepEqual(openAudit(project, args).items[category].map((i) => i.phase), ['02'], category);
+      }
+    });
+
+    test(`#7419: ${label}: the bare number is refused, the folders are named and nothing is written`, (t) => {
+      const project = seedTwins(t, 'gsd-7419-twins-bare-', base);
+      const { items } = openAudit(project, args);
+      const before = snapshot(project.tmpDir);
+
+      for (const category of CATEGORIES) {
+        const listed = items[category].find((i) => i.phase === '01-bb');
+        assert.ok(listed, category);
+        const r = acknowledge(project, category, { ...listed, phase: '01' }, args);
+        assert.ok(!r.success, `${category} must be refused`);
+        assert.match(r.error, /matches .*01-aa.*01-bb.*pass the folder name/, category);
+      }
+      assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+    });
+  }
+
+  test('#7419: folders whose numbers differ, or sit in different milestones, keep the bare number', (t) => {
+    const project = seedMatrix(t, 'gsd-7419-nodup-');
+    const { items } = openAudit(project);
+    for (const category of CATEGORIES) {
+      for (const item of items[category]) assert.match(item.phase, /^\d+$/, `${category} ${item.archived_milestone}`);
+    }
+  });
+});
+
+// ─── #7419 — one file list for the scan and the acknowledgement ─────────────
+
+describe('#7419: acknowledge accepts only a file the category reads', () => {
+  test('#7419: a file of the phase folder that the category does not list is refused', (t) => {
+    const project = seedMatrix(t, 'gsd-7419-unlisted-');
+    const archive = path.join(project.tmpDir, ...ARCHIVES[0].rel.split('/'));
+    fs.writeFileSync(path.join(archive, '01-NOTES.md'), '---\nstatus: gaps_found\n---\n');
+    fs.writeFileSync(path.join(archive, '02-UAT.md'), '---\nstatus: testing\n---\n');
+    const before = snapshot(project.tmpDir);
+
+    const attempts = [
+      ...CATEGORIES.map((category) => [category, '01-NOTES.md']),
+      ['verification_gaps', '01-UAT.md'],
+      ['uat_gaps', '02-UAT.md'],
+      ['deferred_items', '01-CONTEXT.md'],
+    ];
+    for (const [category, file] of attempts) {
+      const item = { phase: '01', file, archived_milestone: 'v1.0', text: 'deferred note 01-root' };
+      const r = acknowledge(project, category, item);
+      assert.ok(!r.success, `${category} ${file} must be refused`);
+      assert.match(r.error, /file not found: /, `${category} ${file}`);
+    }
+    assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+  });
+
+  test('#7419: an archived report linked to another planning file is not listed and not written', (t) => {
+    const project = seedMatrix(t, 'gsd-7419-state-');
+    const state = path.join(project.tmpDir, '.planning', 'STATE.md');
+    fs.writeFileSync(state, [
+      '---', 'status: gaps_found', '---', '', '## Open Questions', '', '- q', '',
+      '## Deferred Items', '', '- deferred note state', '',
+      '## Tests', '', '### 1. Boot', 'expected: boots', 'result: pending', '',
+    ].join('\n'));
+    const archive = path.join(project.tmpDir, ...ARCHIVES[0].rel.split('/'));
+    const names = Object.keys(phaseArtifacts('01', 'x'));
+    for (const name of names) {
+      if (!symlinkOrSkip(t, state, path.join(archive, name))) return;
+    }
+    const before = snapshot(project.tmpDir);
+    const fileOf = Object.fromEntries(CATEGORIES.map((category, index) => [category, names[index]]));
+
+    const { items } = openAudit(project);
+    for (const category of CATEGORIES) {
+      assert.ok(!items[category].some((i) => i.archived_milestone === 'v1.0'), category);
+      const item = { phase: '01', file: fileOf[category], archived_milestone: 'v1.0', text: 'deferred note state' };
+      const r = acknowledge(project, category, item);
+      assert.ok(!r.success, `${category} must be refused`);
+      assert.match(r.error, /links outside/, category);
+    }
+    assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+  });
+
+  test('#7419: audit-uat does not read an archived deferred-items.md that links out of its phase', (t) => {
+    const project = seedMatrix(t, 'gsd-7419-uat-link-');
+    const secret = path.join(project.tmpDir, 'secret.md');
+    fs.writeFileSync(secret, '## Deferred Items\n\n- marker-from-outside\n');
+    const link = path.join(project.tmpDir, ...ARCHIVES[0].rel.split('/'), 'deferred-items.md');
+    if (!symlinkOrSkip(t, secret, link)) return;
+
+    const r = run(project, ['query', 'audit-uat']);
+    assert.ok(r.success, r.error);
+    assert.ok(!r.output.includes('marker-from-outside'));
+  });
+
+  test('#7419: control characters in the values do not reach stderr raw', (t) => {
+    const project = seedMatrix(t, 'gsd-7419-escape-');
+    const hostile = '\u001b[31m\ninjected';
+    const good = { phase: '01', file: '01-UAT.md', archived_milestone: 'v1.0' };
+    const attempts = [
+      ['uat_gaps', { ...good, file: hostile }],
+      ['uat_gaps', { ...good, phase: hostile }],
+      ['uat_gaps', { ...good, archived_milestone: hostile }],
+      ['deferred_items', { ...good, file: 'deferred-items.md', text: hostile }],
+    ];
+    for (const [category, item] of attempts) {
+      const r = acknowledge(project, category, item);
+      assert.ok(!r.success, category);
+      assert.ok(!r.error.includes('\u001b'), r.error);
+      assert.ok(!r.error.includes('\ninjected'), r.error);
+      assert.ok(r.error.includes('\\u001b'), r.error);
+    }
+  });
+});
+
+// ─── #7419 — links met by the archive walk ──────────────────────────────────
+
+/** A workstream folder outside `.planning`, with one archived phase. */
+function seedLinkedStore(project, rel) {
+  seedPhase(project.tmpDir, { phase: '11', rel: `${rel}/milestones/v1.0-phases/11-linked` });
+  return path.join(project.tmpDir, ...rel.split('/'));
+}
+
+const captured = (project, args) => runGsdToolsCaptured(args, project.tmpDir, isolatedEnv({ home: project.home }));
+const warningsOf = (stderr) => stderr.split('\n').filter((line) => line.includes('WARNING'));
+
+describe('#7419: links met by the archive walk', () => {
+  const linkWorkstream = (t, project, store) => {
+    const workstreams = path.join(project.tmpDir, '.planning', 'workstreams');
+    fs.mkdirSync(workstreams, { recursive: true });
+    return symlinkOrSkip(t, store, path.join(workstreams, 'lnk'));
+  };
+
+  test('#7419: a linked workstream inside the planning root is listed and acknowledged', (t) => {
+    const project = seedMatrix(t, 'gsd-7419-wsin-');
+    const store = seedLinkedStore(project, '.planning/store/lnk');
+    if (!linkWorkstream(t, project, store)) return;
+
+    const { items } = openAudit(project);
+    const item = items.uat_gaps.find((i) => i.archived_milestone === 'lnk/v1.0');
+    assert.ok(item, JSON.stringify(items.uat_gaps));
+    const uat = runJson(project, ['query', 'audit-uat']);
+    assert.ok(uat.results.some((r) => r.archived_milestone === 'lnk/v1.0'));
+    const before = snapshot(project.tmpDir);
+    const r = acknowledge(project, 'uat_gaps', item);
+    assert.ok(r.success, r.error);
+    assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), ['.planning/store/lnk/milestones/v1.0-phases/11-linked/11-UAT.md']);
+  });
+
+  test('#7419: a linked workstream that leaves the planning root is skipped and said so once', (t) => {
+    const project = seedMatrix(t, 'gsd-7419-wsout-');
+    const store = seedLinkedStore(project, 'elsewhere/lnk');
+    if (!linkWorkstream(t, project, store)) return;
+
+    for (const args of [['audit-open', '--json'], ['query', 'audit-uat']]) {
+      const r = captured(project, args);
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.ok(!r.stdout.includes('lnk/v1.0'), args.join(' '));
+      const warnings = warningsOf(r.stderr);
+      assert.equal(warnings.length, 1, r.stderr);
+      assert.match(warnings[0], /lnk/);
+      assert.match(warnings[0], /outside the planning folder/);
+    }
+    const before = snapshot(project.tmpDir);
+    const r = acknowledge(project, 'uat_gaps', { phase: '11', file: '11-UAT.md', archived_milestone: 'lnk/v1.0' });
+    assert.ok(!r.success);
+    assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+  });
+
+  for (const [label, link] of [
+    ['milestones folder', '.planning/milestones'],
+    ['archive folder', '.planning/milestones/v1.0-phases'],
+  ]) {
+    test(`#7419: a linked ${label} that leaves the planning root is skipped and said so once`, (t) => {
+      const project = newProject(t, 'gsd-7419-msout-');
+      const from = path.join(project.tmpDir, ...link.split('/'));
+      const inArchive = link.endsWith('-phases') ? '01-root' : 'v1.0-phases/01-root';
+      seedPhase(project.tmpDir, { phase: '01', rel: `elsewhere/target/${inArchive}` });
+      fs.mkdirSync(path.dirname(from), { recursive: true });
+      if (!symlinkOrSkip(t, path.join(project.tmpDir, 'elsewhere', 'target'), from)) return;
+
+      for (const args of [['audit-open', '--json'], ['query', 'audit-uat']]) {
+        const r = captured(project, args);
+        assert.ok(!r.stdout.includes('01-root'), r.stdout);
+        const warnings = warningsOf(r.stderr);
+        assert.equal(warnings.length, 1, r.stderr);
+        assert.match(warnings[0], /outside the planning folder/);
+      }
+    });
+  }
+
+  test('#7419: a linked .planning folder is read without a warning', (t) => {
+    const project = seedMatrix(t, 'gsd-7419-planlink-');
+    const planning = path.join(project.tmpDir, '.planning');
+    const store = path.join(project.tmpDir, 'store');
+    fs.renameSync(planning, store);
+    try {
+      fs.symlinkSync(store, planning, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch (error) {
+      if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) throw error;
+      t.skip('symlink creation is not available on this platform');
+      return;
+    }
+    const r = captured(project, ['audit-open', '--json']);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.deepEqual(
+      archivedOnly(JSON.parse(r.stdout).items.uat_gaps).map((i) => i.archived_milestone).sort(),
+      ARCHIVES.map((a) => a.label).sort(),
+    );
+    assert.deepEqual(warningsOf(r.stderr), []);
   });
 });

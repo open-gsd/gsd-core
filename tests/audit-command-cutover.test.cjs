@@ -3072,13 +3072,14 @@ describe('#4802: acknowledge refuses targets whose frontmatter fails to parse', 
   test('uat_gaps (phase-scoped): an unparseable-frontmatter target is refused, file byte-identical', () => {
     const ctxDir = planningPath('phases', '01-init');
     fs.mkdirSync(ctxDir, { recursive: true });
-    const filePath = path.join(ctxDir, 'CONTEXT.md');
-    const before = UNPARSEABLE_FM + '\n# Context\n';
+    const filePath = path.join(ctxDir, '01-UAT.md');
+    const before = UNPARSEABLE_FM + '\n# UAT\n';
     fs.writeFileSync(filePath, before, 'utf-8');
     fs.writeFileSync(path.join(ctxDir, '01-01-PLAN.md'), '# Plan\n');
 
-    const result = ack(tmpDir, ['--category', 'uat_gaps', '--phase', '01', '--file', 'CONTEXT.md', '--milestone', 'v1.0']);
+    const result = ack(tmpDir, ['--category', 'uat_gaps', '--phase', '01', '--file', '01-UAT.md', '--milestone', 'v1.0']);
     assert.ok(!result.success, `acknowledge must refuse; stdout: ${result.output}\nstderr: ${result.error}`);
+    assert.ok((result.error || '').includes('not parseable YAML'), `stderr: ${result.error}`);
     assert.strictEqual(fs.readFileSync(filePath, 'utf-8'), before,
       'the file must be byte-identical — no splice may discard frontmatter');
   });
