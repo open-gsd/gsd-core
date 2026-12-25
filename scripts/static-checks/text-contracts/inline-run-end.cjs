@@ -10,6 +10,21 @@ const STEP = 'gsd-core/workflows/execute-phase/steps/inline-run-end.md';
 const POINTER = 'read `execute-phase/steps/inline-run-end.md`';
 const OLD_SPINE = 'After all plans, proceed to verification as normal';
 const OLD_ELABORATION = 'After all plans: proceed to verification';
+const COPILOT = 'inline path per plan, then `execute-phase/steps/inline-run-end.md`';
+
+// The workflows that start execute-phase: each must stop on a run that verified nothing, or it would act on an
+// earlier run's verification report.
+const WORKFLOWS = 'gsd-core/workflows';
+const STOPPED_BRANCH = '**EXECUTION STOPPED** (the report is headed `Execution Stopped`';
+const CALLERS = [
+  [`${WORKFLOWS}/autonomous.md`, 'stopped before verification (`Execution Stopped`, stuck or waiting): go to handle_blocker'],
+  [`${WORKFLOWS}/autonomous/steps/gap-closure.md`, 'If its report is headed `Execution Stopped`'],
+  [`${WORKFLOWS}/discuss-phase/modes/chain.md`, STOPPED_BRANCH],
+  [`${WORKFLOWS}/plan-phase/steps/auto-advance-check.md`, STOPPED_BRANCH],
+  [`${WORKFLOWS}/manager.md`, 'when an execute-phase result is headed `Execution Stopped`'],
+  [`${WORKFLOWS}/next.md`, 'An execute-phase run in the chain stopped before verification'],
+  [`${WORKFLOWS}/discuss-phase-assumptions/steps/auto-advance-dispatch.md`, 'GAPS FOUND / EXECUTION STOPPED'],
+];
 
 module.exports = {
   id: 'inline-run-end',
@@ -19,6 +34,11 @@ module.exports = {
       .step('check_interactive_mode')
       .has(`After the last plan, or on a stop, ${POINTER}`, 'the inline path must hand the end of the loop and a stop to the step file')
       .lacks(OLD_SPINE, 'the inline path must not go on to verification on its own');
+
+    ctx.doc(HOST).has(COPILOT, 'the Copilot paragraph must end its inline path at the step file');
+    for (const [rel, sentence] of CALLERS) {
+      ctx.doc(rel).has(sentence, 'a workflow that starts execute-phase must stop on a run that verified nothing');
+    }
 
     const section = ctx.doc(ELABORATION).slice('## § 1', '## § 2');
     section

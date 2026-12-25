@@ -24,15 +24,24 @@ const HOST = 'gsd-core/workflows/execute-phase.md';
 const ELABORATION = 'gsd-core/workflows/execute-phase/detail/elaboration.md';
 const STEP = 'gsd-core/workflows/execute-phase/steps/inline-run-end.md';
 const POINTER = 'read `execute-phase/steps/inline-run-end.md`';
+const AUTONOMOUS = 'gsd-core/workflows/autonomous.md';
+const GAP_CLOSURE = 'gsd-core/workflows/autonomous/steps/gap-closure.md';
+const CHAIN = 'gsd-core/workflows/discuss-phase/modes/chain.md';
+const AUTO_ADVANCE = 'gsd-core/workflows/plan-phase/steps/auto-advance-check.md';
+const MANAGER = 'gsd-core/workflows/manager.md';
+const NEXT = 'gsd-core/workflows/next.md';
+const DISPATCH = 'gsd-core/workflows/discuss-phase-assumptions/steps/auto-advance-dispatch.md';
+const FILES = [HOST, ELABORATION, STEP, AUTONOMOUS, GAP_CLOSURE, CHAIN, AUTO_ADVANCE, MANAGER, NEXT, DISPATCH];
+const STOPPED_BRANCH = '**EXECUTION STOPPED** (the report is headed `Execution Stopped`';
 
-/** A tree holding this contract and the three files it reads, with `edit` applied to `target`. */
+/** A tree holding this contract and the files it reads, with `edit` applied to `target`. */
 function copyOfRepoFiles(t, target, edit) {
   const root = createTempDir('gsd-inline-run-end-contract-');
   t.after(() => cleanup(root));
   const dir = path.join(root, 'contracts');
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(path.join(REPO_ROOT, 'scripts', 'static-checks', 'text-contracts', `${CONTRACT}.cjs`), path.join(dir, `${CONTRACT}.cjs`));
-  for (const rel of [HOST, ELABORATION, STEP]) {
+  for (const rel of FILES) {
     const abs = path.join(root, ...rel.split('/'));
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     const shipped = fs.readFileSync(path.join(REPO_ROOT, ...rel.split('/')), 'utf8');
@@ -70,6 +79,14 @@ describe('inline-run-end contract (#7387)', () => {
     [STEP, '## Phase {X}: {Name} Execution Stopped'],
     [STEP, '/gsd:execute-phase {phase} {interactive_flag} {gaps_flag} ${GSD_WS}'],
     [STEP, 'go on to `aggregate_results`'],
+    [HOST, 'inline path per plan, then `execute-phase/steps/inline-run-end.md`'],
+    [AUTONOMOUS, 'stopped before verification (`Execution Stopped`, stuck or waiting): go to handle_blocker'],
+    [GAP_CLOSURE, 'If its report is headed `Execution Stopped`'],
+    [CHAIN, STOPPED_BRANCH],
+    [AUTO_ADVANCE, STOPPED_BRANCH],
+    [MANAGER, 'when an execute-phase result is headed `Execution Stopped`'],
+    [NEXT, 'An execute-phase run in the chain stopped before verification'],
+    [DISPATCH, 'GAPS FOUND / EXECUTION STOPPED'],
   ];
   for (const [rel, phrase] of PINNED) {
     test(`removing ${JSON.stringify(phrase)} from ${path.posix.basename(rel)} is exactly one finding`, (t) => {
