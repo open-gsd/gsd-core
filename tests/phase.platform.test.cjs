@@ -36,6 +36,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { runGsdTools, createTempProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
 const { assertSeamExit, runHook, runNode } = require('./helpers/process-seam.cjs');
+const { writeMethodFailurePreload } = require('./helpers/fs-failure.cjs');
+const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 const { join } = path;
 
 describe('phase-plan-index command', () => {
@@ -654,5 +656,64 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
         else assert.ok(!fs.existsSync(target));
       });
     }
+  }
+
+  test('a link below the phase folder is removed as a link and not listed', () => {
+    const target = path.join(tmpDir, 'elsewhere');
+    fs.mkdirSync(target);
+    fs.writeFileSync(path.join(target, 'notes.md'), 'kept\n');
+    fs.mkdirSync(path.join(phaseDir, 'research'));
+    fs.symlinkSync(target, path.join(phaseDir, 'research', 'linked'), 'junction');
+    const listed = path.join('.planning', 'phases', '02-beta', 'research', 'linked');
+    const preload = writeMethodFailurePreload(tmpDir, 'readdirSync', listed, 'EACCES');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.ok(!fs.existsSync(phaseDir));
+    assert.strictEqual(fs.readFileSync(path.join(target, 'notes.md'), 'utf8'), 'kept\n');
+  });
+
+  const laterRoadmap = (ids) => {
+    fs.writeFileSync(path.join(planning, 'ROADMAP.md'),
+      `# Roadmap\n${ids.map((id) => `### Phase ${id}: N${id}\n**Goal:** g\n`).join('')}`);
+  };
+  const laterBracket = () => {
+    bracketProject();
+    fs.appendFileSync(path.join(planning, 'ROADMAP.md'), '\n### [CK.02] 03: Three\n**Goal:** c\n');
+  };
+
+  for (const [label, dirs, linkDir, arg, setup] of [
+    ['integer', ['01-alpha', '02-beta'], '03-gamma', '2', () => laterRoadmap(['1', '2', '3'])],
+    ['decimal', ['05-alpha', '05.1-beta'], '05.2-gamma', '5.1', () => laterRoadmap(['5', '5.1', '5.2'])],
+    ['bracket', ['CK.02-01-one', 'CK.02-02-two'], 'CK.02-03-three', '2', laterBracket],
+  ]) {
+    for (const [kind, exists] of [['a folder', true], ['nothing', false]]) {
+      test(`refuses with and without --force when a later ${label} phase that would be renumbered is a link to ${kind}`, () => {
+        setup();
+        for (const dir of dirs) fs.mkdirSync(path.join(planning, 'phases', dir), { recursive: true });
+        const target = path.join(tmpDir, 'elsewhere');
+        if (exists) fs.mkdirSync(target);
+        fs.symlinkSync(target, path.join(planning, 'phases', linkDir), 'junction');
+        const error = assertRefused(`phase remove ${arg}`);
+        assert.strictEqual(assertRefused(`phase remove ${arg} --force`), error);
+        assert.ok(error.includes(`".planning/phases/${linkDir}"`), error);
+        assert.ok(error.includes('by hand, then retry.'), error);
+        assert.ok(!error.includes('--force'), error);
+      });
+    }
+  }
+
+  for (const [label, linkDir, arg, setup] of [
+    ['an earlier phase is a link', '00-gamma', '2', () => laterRoadmap(['1', '2'])],
+    ['a milestone-prefixed removal renumbers nothing', '01-03-gamma', '1-02', milestoneProject],
+  ]) {
+    test(`removes the phase when ${label}`, () => {
+      setup();
+      const phase = arg === '2' ? '02-beta' : '01-02-beta';
+      fs.mkdirSync(path.join(planning, 'phases', phase), { recursive: true });
+      fs.symlinkSync(path.join(tmpDir, 'gone'), path.join(planning, 'phases', linkDir), 'junction');
+      const result = runGsdTools(`phase remove ${arg}`, tmpDir);
+      assert.ok(result.success, result.error);
+      assert.strictEqual(JSON.parse(result.output).directory_deleted, phase);
+    });
   }
 });

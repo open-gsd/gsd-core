@@ -21145,6 +21145,26 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     }
   }
 
+  // A forced delete fails half way on such a folder, wherever it is under the phase.
+  for (const rel of [`${BETA}/research`, `${BETA}/research/deep`, `${BETA}/plans/drafts`]) {
+    test(`refuses with and without --force when ${rel} cannot be listed`, () => {
+      write(`${rel.slice(BETA.length + 1)}/notes.md`);
+      const preload = writeMethodFailurePreload(tmpDir, 'readdirSync', path.join(...rel.split('/')), 'EACCES');
+      const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload });
+      assert.ok(error.includes(`"${rel}" could not be listed (EACCES)`), error);
+      assert.ok(error.includes('Restore access to it, then retry.'), error);
+    });
+  }
+
+  test('a folder that vanishes while the phase folder is walked does not stop the removal', () => {
+    write('research/notes.md');
+    const vanished = path.join('.planning', 'phases', '02-beta', 'research');
+    const preload = writeMethodFailurePreload(tmpDir, 'readdirSync', vanished, 'ENOENT');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.ok(!fs.existsSync(phaseDir));
+  });
+
   test('refuses with and without --force when .planning/phases is a file', () => {
     const phases = path.join(tmpDir, '.planning', 'phases');
     cleanup(phases);
