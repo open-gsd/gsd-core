@@ -28,7 +28,7 @@ import { resolveGsdHome } from './runtime-homes.cjs';
 import installerMigrations = require('./installer-migrations.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #7417: config-file-read exports through `export =`
 import configFileRead = require('./config-file-read.cjs');
-const { jsonErrorMessage } = configFileRead;
+const { jsonErrorMessage, configShapeError } = configFileRead;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, resolveEnvWorkstream, withPlanningLock } = planningWorkspace;
@@ -1394,6 +1394,9 @@ function loadConfigJson(ctx: ProjectContext): Record<string, unknown> {
   } catch (err) {
     error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
   }
+  // #7517: after the try, so the refusal is not caught and reported twice.
+  const shapeError = configShapeError(config);
+  if (shapeError !== null) error('Failed to read config.json: ' + shapeError, ERROR_REASON.CONFIG_PARSE_FAILED);
   return config;
 }
 

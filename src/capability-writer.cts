@@ -53,7 +53,7 @@ const { setConfigValues } = configMod;
 import planningWorkspaceMod = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileBounded, jsonErrorMessage } = configFileReadMod;
+const { readConfigFileBounded, jsonErrorMessage, configShapeError } = configFileReadMod;
 
 import { runtimeCommand } from './runtime-slash.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -290,7 +290,9 @@ function setCapabilityState(
       const raw = readConfigFileBounded(configJsonPath);
       if (raw !== null) {
         try {
-          JSON.parse(raw);
+          // #7517: valid JSON that is not an object loses the gate or cannot take it.
+          const shapeError = configShapeError(JSON.parse(raw));
+          if (shapeError !== null) errors.push(`config.json is malformed: ${shapeError}`);
         } catch (parseErr: unknown) {
           errors.push(`config.json is malformed: ${jsonErrorMessage(parseErr, 'file')}`);
         }

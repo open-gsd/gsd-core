@@ -13,7 +13,7 @@ import { execGit, retryRenameSync, platformReadBytesSync, platformRestoreFileSyn
 import { phaseEntryPrefixSrc, stripInsertedMarker } from './phase-entry-grammar.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileBounded, printablePath, jsonErrorMessage } = configFileReadMod;
+const { readConfigFileBounded, printablePath, jsonErrorMessage, configShapeError } = configFileReadMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1251,9 +1251,8 @@ function readMigrationConfig(configPath: string, notRegular: 'absent' | 'refuse'
     const why = code ? `the file could not be read (${code})` : jsonErrorMessage(err, 'file');
     throw refuse(`${printablePath(configPath)}: ${why}`);
   }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw refuse(`${printablePath(configPath)}: the file does not hold a JSON object`);
-  }
+  const shapeError = configShapeError(parsed);
+  if (shapeError !== null) throw refuse(`${printablePath(configPath)}: ${shapeError}`);
   return parsed as Record<string, unknown>;
 }
 

@@ -71,7 +71,6 @@ function configBecomesDirectory(configPath) {
 afterEach(() => mock.restoreAll());
 
 describe('roadmap upgrade rollback (#1542)', () => {
-
   test('a mid-migration failure restores .planning even when it is gitignored', (t) => {
     const dir = makeGitignoredPlanningProject();
     t.after(() => cleanup(dir));
