@@ -782,7 +782,7 @@ List missing test files, framework config, or shared fixtures needed before impl
 
 ## Step 6: Write RESEARCH.md
 
-Use the Write tool to create files — never use `Bash(cat << 'EOF')` or heredoc commands for file creation. This rule applies regardless of `commit_docs` setting.
+Use the Write tool to create files — never use `Bash(cat << 'EOF')` or heredoc commands for file creation. This rule applies regardless of `commit_docs` setting. If RESEARCH.md exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 **Write contract (hard rules — must follow):**
 

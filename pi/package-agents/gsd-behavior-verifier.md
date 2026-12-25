@@ -107,7 +107,7 @@ MCP-server registration, and stop. Do not retry, poll for the lock, or wait.
 
 <output-contract>
 
-Write `{phase_dir}/{phase_num}-DEEP-VERIFY.md`:
+Write `{phase_dir}/{phase_num}-DEEP-VERIFY.md`. If DEEP-VERIFY.md exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success.
 
 ```
 ---
@@ -127,7 +127,7 @@ Body: one line per behavior with its source, verdict and observation. When `outc
 the enumerated list in your final message so the user can walk it by hand.
 
 Always write `{phase_dir}/DEEP-VERIFY-CHECKPOINTS.md`, on every run, replacing any file an
-earlier run left. The name carries no phase-number prefix: verify-work looks the artifact up by
+earlier run left. If DEEP-VERIFY-CHECKPOINTS.md exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success. The name carries no phase-number prefix: verify-work looks the artifact up by
 the bare name the capability declares, and you cannot delete a stale file, only overwrite it. It
 holds every `judgment`, every `failed` and every `could_not_look` behavior, and never a `passed`
 one. When nothing needs a human, write the single line `No checkpoints.` and no entries;

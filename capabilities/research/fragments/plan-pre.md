@@ -21,4 +21,5 @@ ${AGENT_SKILLS_RESEARCHER}
 
 <output>
 Write to: {phase_dir}/{phase_num}-RESEARCH.md
+If RESEARCH.md exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success.
 </output>

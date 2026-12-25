@@ -139,7 +139,7 @@ Use the exact JSON shape from `<output_format>`.
 </verification_process>
 
 <output_format>
-Write one JSON file per doc with this exact shape:
+Write one JSON file per doc. If the result file exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success. Use this exact shape:
 
 ```json
 {

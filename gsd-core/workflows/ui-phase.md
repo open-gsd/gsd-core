@@ -157,6 +157,7 @@ ${AGENT_SKILLS_UI}
 
 <output>
 Write to: {phase_dir}/{padded_phase}-UI-SPEC.md
+If UI-SPEC.md exists, Read it first, then Write over it. If the Write is refused or fails, return its error as your result, never success.
 Template: ~/.claude/gsd-core/templates/UI-SPEC.md
 </output>
 

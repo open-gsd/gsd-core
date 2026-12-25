@@ -23,9 +23,9 @@
       "reductionPct": 8.99
     },
     "new-project": {
-      "offTokens": 15514,
-      "onTokens": 13570,
-      "reductionPct": 12.53
+      "offTokens": 15662,
+      "onTokens": 13584,
+      "reductionPct": 13.27
     },
     "plan-phase": {
       "offTokens": 30514,
@@ -39,8 +39,8 @@
     }
   },
   "aggregate": {
-    "offTokens": 118946,
-    "onTokens": 99325,
-    "reductionPct": 16.5
+    "offTokens": 119094,
+    "onTokens": 99339,
+    "reductionPct": 16.59
   }
 }
