@@ -44,7 +44,7 @@ declared-intent path. The interface-balloon cost ADR-1769 weighed is now outweig
 
 **2. `StateWriteIntent` EXTENDS `StateTransaction`; not a parallel type.** `src/state-transition.cts:432`
 already carries a frozen transaction (`snapshot`, `bodyDeltas`, `resync`, `explicitProgressField`,
-`deriveProgressKeys`). Body/section intent and required-vs-best-effort assertions extend that type.
+`explicitPercentRefresh`, `deriveProgressKeys`). Body/section intent and required-vs-best-effort assertions extend that type.
 
 **3. Bounded mutation is a first-class verified property, checked against a DECLARED intent scope.** #4551
 and #4419 are collateral-damage defects: the intended field/section changed; damage is elsewhere. Only a
