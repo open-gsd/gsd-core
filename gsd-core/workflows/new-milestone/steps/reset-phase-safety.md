@@ -9,7 +9,12 @@ If `phase_dir_count > 0` and `phase_archive_path` is available:
 
 ```bash
 mkdir -p "${phase_archive_path}"
-find "${phases_dir}" -mindepth 1 -maxdepth 1 -type d -exec mv {} "${phase_archive_path}/" \;
+if [ ! -L "${phases_dir:?}" ]; then
+  (shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
+  for d in "${phases_dir}"/*/; do
+    [ -L "${d%/}" ] || mv "${d%/}" "${phase_archive_path:?}/"
+  done)
+fi
 ```
 
 Then verify `${phases_dir}` no longer contains old milestone directories before continuing.

@@ -27,6 +27,7 @@ Agent receives via prompt:
 
 - `<phase>` -- phase number and name
 - `<phase_goal>` -- phase description from ROADMAP.md
+- `<planning_root>` -- the `Planning root:` directory, which holds the `phases/` of the active scope
 - `<prior_decisions>` -- summary of locked decisions from earlier phases
 - `<codebase_hints>` -- scout results (relevant files, components, patterns found)
 - `<calibration_tier>` -- one of: `full_maturity`, `standard`, `minimal_decisive`
@@ -53,7 +54,7 @@ The calibration tier controls output shape. Follow the tier instructions exactly
 
 <process>
 1. Read ROADMAP.md and extract the phase description
-2. Read any prior CONTEXT.md files from earlier phases (find via `find .planning/phases -name "*-CONTEXT.md"`)
+2. Read any prior CONTEXT.md files from earlier phases (Glob `<planning_root>/phases/**/*-CONTEXT.md`; if the prompt names no planning root, skip this step and say so)
 3. Use Glob and Grep to find files related to the phase goal terms
 4. Read 5-15 most relevant source files to understand existing patterns
 5. Form assumptions based on what the codebase reveals

@@ -120,16 +120,9 @@
  *
  * ESCAPE MARKER. A line carrying `# gsd-scan-ignore: <reason>` is exempt
  * ONLY when `<reason>` names an issue (`#NNN`, N a positive integer) or an
- * `http(s)://` URL with an actual host after the scheme — the repo's
- * existing precedent from `tests/commit-files-pathspec.test.cjs`
- * (CONTRIBUTING.md, "Every `commit` invocation in shipped content must
- * declare `--files`"), STARTING from that precedent's predicate
- * (`/#\d+|https?:\/\//`) but DELIBERATELY DIVERGING from it (see
- * `ISSUE_REF_RE`'s own comment for exactly what changed and why) rather than
- * copying it verbatim. The sibling file still carries the looser, unpatched
- * form — this guard's escape hatch is a stricter gate than a commit-message
- * pathspec check needs to be, since an accepted reason here silently
- * exempts a real violation from ever being reported. A marker whose reason is free text, empty, or
+ * `http(s)://` URL with an actual host after the scheme. The predicate is
+ * `ISSUE_REF_RE` of `scripts/lib/shipped-command-scan.cjs`, the one the
+ * `--files` guard uses too. A marker whose reason is free text, empty, or
  * whitespace-only is reported as a DISTINCT "malformed declaration" error —
  * never silently exempted (that would defeat the guard) and never folded
  * into the ordinary violation list (that would tell an author who already
@@ -211,6 +204,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const driftScan = require('./lib/drift-scan.cjs');
 const { sanitizeForReport, scanTree } = driftScan;
+const { ISSUE_REF_RE } = require('./lib/shipped-command-scan.cjs');
 
 // ─── Detector B — cat <glob> (B-i), ls <glob> … || <real fallback> (B-ii),
 // or ls <glob> at the head of if/elif/while (B-iii) ────────────────────────
@@ -323,28 +317,9 @@ function detectGlobOperand(line) {
 // coverage in the test matrix (P1-P4) exists to catch.
 const MARKER_RE = /#\s*gsd-scan-ignore:\s*(.*)$/;
 
-// DELIBERATE DIVERGENCE from tests/commit-files-pathspec.test.cjs's own
-// `ISSUE_REF_RE` (`/#\d+|https?:\/\//`), which this predicate started as a
-// copy of. That sibling form validates FORMAT only, and two shapes satisfy
-// it while naming nothing real:
-//   - `#0` matches `#\d+` (`\d+` allows a leading zero / an all-zero run),
-//     silently exempting a violation under a reason that names no positive
-//     issue number.
-//   - a bare `http://` / `https://` matches `https?:\/\/` with nothing
-//     after the scheme — no host, so no URL is actually named.
-// Both are closed here: an issue ref requires a POSITIVE integer
-// (`#[1-9]\d*` — no leading-zero/all-zero match), and a URL requires at
-// least one non-whitespace character after the scheme as its host
-// (`https?:\/\/[^\s]+`). This guard's escape hatch is a stricter gate than
-// the sibling's commit-message pathspec check needs to be — an accepted
-// reason here silently exempts a real violation from ever being reported —
-// so the sibling is intentionally left at its own, looser form (not edited
-// by this change) rather than tightened to match.
-// Still one bounded quantifier per alternative, no nesting: `\d*` over a
-// fixed digit class, `[^\s]+` over a fixed negated class. Non-backtracking,
-// same as every other regex in this module (see the module header's ReDoS
-// section).
-const ISSUE_REF_RE = /#[1-9]\d*|https?:\/\/[^\s]+/;
+// What counts as a tracking reference is owned by shipped-command-scan.cjs
+// (`#` with a positive number, or an http(s) URL with a host), so this marker
+// and the shipped-shell one cannot drift apart (#7473).
 
 // `scanTree` (scripts/lib/drift-scan.cjs) builds its repo-relative path via
 // `path.relative()`, which uses NATIVE separators: on Windows that is

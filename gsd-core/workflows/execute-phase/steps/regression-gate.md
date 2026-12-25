@@ -30,12 +30,14 @@ PHASE_DIR="${PROJECT_ROOT}/${PHASE_REL}"
 [ -n "$PHASE_REL" ] && [ -d "$PHASE_DIR" ] || { echo "ERROR: phase ${PHASE_NUMBER} does not resolve to exactly one phase directory; check the phase number with: gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* } }${PHASE_NUMBER}" >&2; exit 1; }
 # Find every prior phase in the current milestone that has been through the gates: its own report, as the verification
 # owner resolves it (never a nested file or another phase's stray), or the GATES.json a phase completed with the
-# verifier off has instead (#6943). init's has-prior-phases check applies the same rule. Entries are NUL-separated so a
-# newline in a directory name cannot split it. The owner exits 0 for a phase without a report, so a lookup that fails (or a
-# directory that cannot be listed, phases/ included) stops the block: a phase it hides may have tests to guard.
-PRIOR_VERIFICATIONS=$(set -o pipefail; find -H "${PLANNING_ROOT}/phases" -mindepth 1 -maxdepth 1 -print0 | while IFS= read -rd '' _d; do
+# verifier off has instead (#6943). init's has-prior-phases check applies the same rule. The shell expands the pattern, so
+# no name is split. The owner exits 0 for a phase without a report, so a lookup that fails (or a directory that cannot be
+# listed, phases/ included: a pattern over it matches nothing) stops the block: a phase it hides may have tests to guard.
+PRIOR_VERIFICATIONS=$(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
+if ! [ -r "${PLANNING_ROOT}/phases" ] || ! [ -x "${PLANNING_ROOT}/phases" ]; then echo "ERROR: could not list ${PLANNING_ROOT}/phases" >&2; exit 1; fi
+for _d in "${PLANNING_ROOT}"/phases/*; do
   if [ ! -d "$_d" ] || [ "$_d" -ef "$PHASE_DIR" ]; then continue; fi
-  if [ ! -r "$_d" ] || ! _v=$(gsd_run query verification.resolve-file "$_d" --raw </dev/null); then
+  if [ ! -r "$_d" ] || ! _v=$(gsd_run query verification.resolve-file "$_d" --raw); then
     echo "ERROR: could not look up the verification report of $_d" >&2; exit 1
   fi
   # Listed under "$_d" by file identity: the owner prints the platform's own separators.
