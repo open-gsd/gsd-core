@@ -243,13 +243,22 @@ import {
   isStateEntryHeading,
   readStateDecisions,
   readStateBlockers,
-  isNothingWording,
-  blankBlockComments,
+  resolveStateSection,
+  stateSectionName,
+  stateParentLevel,
+  isStateSectionTarget,
+  stripPlaceholderLines,
+  scaffoldStateListSection,
+  appendStateEntry,
+  removeStateEntries,
+  insertStateTableRow,
 } from './state-document.cjs';
-import type { StateEntryKind } from './state-document.cjs';
+import type {
+  StateEntryKind, StateSectionTarget, StateSectionSpan, StateSectionOperation, StateSectionOperationResult,
+} from './state-document.cjs';
 import { tokenizeHeadings, collectSection, collectSections, replaceSection, stripFencedCode, maskFences } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
-import { updateTableCell, deleteTableRow, insertTableRow, splitTableRow, isDelimiterRow } from './markdown-table.cjs';
+import { updateTableCell, deleteTableRow, insertTableRow, splitTableRow, isDelimiterRow, escapeCell } from './markdown-table.cjs';
 import { textEncodingError } from './validate.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import healthDiagnosticTypesMod = require('./health-diagnostic-types.cjs');
@@ -387,13 +396,15 @@ type StatePreservationOptions = Omit<ReadModifyWriteOptions, 'resync' | 'onWrite
   percentWithheld?: boolean;
   /** #7266: set by `syncAndPreserveStateMd` when no disk scan ran. */
   unscanned?: boolean;
+  /** Gives the git head to stamp, so two syncs of one write can share one reading. */
+  readHead?: () => string | null;
 };
 
 /**
  * #7266: out-param of `buildStateFrontmatter`: did an incomplete scope withhold the percent, and
  * did no disk scan run at all?
  */
-type ScopeReport = { percentWithheld?: boolean; unscanned?: boolean };
+type ScopeReport = { percentWithheld?: boolean; unscanned?: boolean; readHead?: () => string | null };
 
 interface StateRecordMetricOptions {
   phase: string;
@@ -696,13 +707,8 @@ let _stateStealSeq = 0;
 
 // ─── ADR-1372 T6: seam-based section splice helper ───────────────────────────
 
-// Shared stop predicates corresponding to the regex lookaheads used in state.cts:
-//   STOP_H2_PLUS : (?=\n##|$)            — stops at any heading with level ≥ 2
-//   STOP_H2_H3   : (?=\n###?|\n##[^#]|$) — stops at level 2 or 3
-//   STOP_H2_ONLY : (?=\n##[^#]|$)        — stops at level 2 only
+// The stop predicate of the regex lookahead `(?=\n##|$)`: any heading with level ≥ 2.
 const STOP_H2_PLUS = (lv: number): boolean => lv >= 2;
-const STOP_H2_H3 = (lv: number): boolean => lv === 2 || lv === 3;
-const STOP_H2_ONLY = (lv: number): boolean => lv === 2;
 
 function cmdStateLoad(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdStateLoad');
@@ -793,8 +799,8 @@ function cmdStateGet(ctx: ProjectContext, section: string | undefined, raw: bool
     // Check for a heading of level 2 or deeper with that name (case-insensitive; fence-aware).
     // #6388: the section ends at the next heading of its own level or higher, and also at a
     // level-3 heading, where the state writers (add-decision, add-blocker, resolve-blocker:
-    // STOP_H2_H3) end it — add-decision's `## Decisions` and add-blocker's `### Blockers` are
-    // siblings. A level-4 or deeper subheading stays in the section.
+    // `resolveStateSection`) end it — add-decision's `## Decisions` and add-blocker's `### Blockers`
+    // are siblings. A level-4 or deeper subheading stays in the section.
     const wanted = section.trim().toLowerCase();
     const target = tokenizeHeadings(content).find((h) => h.level >= 2 && h.text.toLowerCase() === wanted);
     if (target) {
@@ -1559,148 +1565,31 @@ function cmdStateRecordMetric(ctx: ProjectContext, options: StateRecordMetricOpt
     return;
   }
 
-  let _recorded = false;
-  let created = false;
-  readModifyWriteStateMd(statePath, (content) => {
-    const newRow = `| Phase ${phase} P${plan} | ${duration} | ${tasks || '-'} tasks | ${files || '-'} files |`;
-
-    // Find the "## Performance Metrics" section via the markdown-sectionizer
-    // seam (ADR-2143 §7) — supersedes the prior hand-rolled section+table
-    // regex.
-    const metricsSection = collectSection(content, (h) => /^performance metrics$/i.test(h.text.trim()));
-
-    const eol = metricsSection && /\r\n/.test(metricsSection.body) ? '\r\n' : '\n';
-    const lines = metricsSection ? metricsSection.body.split(/\r?\n/) : [];
-
-    // Locate THIS command's OWN metrics table by its HEADER shape, using the
-    // exact same splitTableRow/isDelimiterRow header/delimiter-shape checks
-    // `parseMarkdownTable` uses. A live "## Performance Metrics" section
-    // (gsd-core/templates/state.md:39-56) also carries the "By Phase"
-    // velocity table (`| Phase | Plans | Total | Avg/Plan |`) — the prior
-    // "first table in the section" targeting spliced every per-plan row into
-    // THAT table instead, polluting it on EVERY plan completion
-    // (execute-plan.md:414 calls record-metric per-plan) (#2245/#2143).
-    // Matching the header cells to this command's own canonical
-    // `Plan | Duration | Tasks | Files` shape (case-insensitive/trimmed)
-    // finds the right table regardless of what else shares the section, and
-    // deliberately does NOT require `parseMarkdownTable(...).ok` (which
-    // additionally requires every DATA row's cell count to match the
-    // header) — a single ragged sibling row (a hand-edited stray/extra pipe)
-    // must not blind this scan (#2245 Blocker 2 parity with the other
-    // Phase-4 ragged-tolerance fixes: updateTableCell / findTableStartOffset).
-    const METRICS_HEADER = ['plan', 'duration', 'tasks', 'files'];
-    let headerIdx = -1;
-    for (let i = 0; i < lines.length - 1; i++) {
-      const trimmed = lines[i].trim();
-      if (!trimmed.startsWith('|') || trimmed.indexOf('|', 1) === -1) continue;
-      const delimiterLine = lines[i + 1];
-      if (delimiterLine === undefined || !delimiterLine.trim().startsWith('|')) continue;
-      const headerCells = splitTableRow(lines[i]);
-      const delimiterCells = splitTableRow(delimiterLine);
-      if (!isDelimiterRow(delimiterCells) || delimiterCells.length !== headerCells.length) continue;
-      const normalized = headerCells.map((cell) => cell.trim().toLowerCase());
-      const isMetricsHeader = normalized.length === METRICS_HEADER.length
-        && normalized.every((cell, idx) => cell === METRICS_HEADER[idx]);
-      if (isMetricsHeader) { headerIdx = i; break; }
-    }
-    const hasTable = headerIdx !== -1;
-
-    if (metricsSection && hasTable) {
-      const delimiterIdx = headerIdx + 1;
-      const prefixLines = lines.slice(0, delimiterIdx + 1);
-
-      // Ragged-tolerant row scan: every consecutive `|`-prefixed line
-      // following the delimiter counts as an existing row REGARDLESS of its
-      // cell count matching the header — a ragged sibling row must never
-      // blind this scan to the table's true last row (unlike
-      // `parsedTable.value.rows.length`, which this replaces). Anchored to
-      // the METRICS table's OWN header/delimiter (`headerIdx` above), never
-      // the section's first table (#2245/#2143).
-      let lastRowIdx = delimiterIdx;
-      for (let i = delimiterIdx + 1; i < lines.length; i++) {
-        if (!lines[i].trim().startsWith('|')) break;
-        lastRowIdx = i;
-      }
-      const rowCount = lastRowIdx - delimiterIdx;
-
-      _recorded = true;
-
-      let newBody: string;
-      if (rowCount > 0) {
-        // Splice the new row immediately after the table's LAST existing data
-        // row — every other byte of the section, INCLUDING any trailing prose
-        // that follows the table (e.g. the default template's "**Recent
-        // Trend:**" subsection + "*Updated after each plan completion*"
-        // footer), is preserved verbatim. The prior implementation truncated
-        // the section body to header+delimiter+rows+newRow, silently dropping
-        // everything that followed the table on a live STATE.md (#2245
-        // Blocker 1 — a per-plan path, run after every plan execution).
-        // `lastRowIdx` (computed above by the ragged-tolerant scan) already
-        // equals `delimiterIdx + rowCount` by construction.
-        const before = lines.slice(0, lastRowIdx + 1);
-        const after = lines.slice(lastRowIdx + 1);
-        newBody = [...before, newRow, ...after].join(eol);
-      } else {
-        // No existing data rows (e.g. a "None yet" placeholder line instead of
-        // a real row) — replace the placeholder/table-body remainder with the
-        // new row, matching the section's prior (verified) collapse-to-
-        // first-row behavior for an otherwise-empty table.
-        // No trailing eol here: replaceSection's `content.slice(bodyEnd)`
-        // already supplies the newline(s) that followed the (trimEnd()-ed)
-        // section body.
-        newBody = prefixLines.join(eol) + eol + newRow;
-      }
-
-      return replaceSection(content, metricsSection, newBody);
-    }
-
-    if (metricsSection) {
-      // Section EXISTS but carries no metrics table of its own — e.g. a live
-      // STATE.md whose "## Performance Metrics" section holds only the
-      // By-Phase velocity table (gsd-core/templates/state.md:48). Self-heal
-      // by appending a fresh Per-Plan Metrics table to the END of the
-      // section body — every existing byte (By-Phase table, Recent Trend,
-      // footer) is preserved verbatim, and no second "## Performance
-      // Metrics" heading is introduced. The section already existed, so
-      // `created` stays false (#2245/#2143).
-      _recorded = true;
-      const newBody = metricsSection.body
-        + eol + '**Per-Plan Metrics:**'
-        + eol + eol
-        + '| Plan | Duration | Tasks | Files |'
-        + eol
-        + '|------|----------|-------|-------|'
-        + eol
-        + newRow
-        + eol;
-      return replaceSection(content, metricsSection, newBody);
-    }
-
-    // Section absent (or malformed) — DWIM: auto-create canonical
-    // ## Performance Metrics scaffold, then append the row. Matches state
-    // begin-phase / advance-plan DWIM behavior. Header corrected to this
-    // command's own canonical shape (`Plan | Duration | Tasks | Files`) —
-    // the prior scaffold's `| Phase | Plan | Duration | Notes |` header
-    // matched neither the appended row's shape nor the canonical table
-    // above (#2245/#2143).
-    const scaffold = [
-      '',
-      '## Performance Metrics',
-      '',
-      '| Plan | Duration | Tasks | Files |',
-      '|------|----------|-------|-------|',
-      newRow,
-      '',
-    ].join('\n');
-    _recorded = true;
-    created = true;
-    return content.trimEnd() + '\n' + scaffold;
-  }, ctx);
+  // The row goes into this command's own `Plan | Duration | Tasks | Files`
+  // table, not the section's first table: `## Performance Metrics` also holds
+  // the By Phase table (#2245/#2143). A section without the table gets one, and
+  // a file without the section gets both.
+  const target: StateSectionTarget = { heading: 'Performance Metrics' };
+  // The phase as the row holds it behind its `Phase ` label, so the row carries the subject.
+  const subject = stateSectionSubject(statePath,
+    escapeCell(`Phase ${phase.split(FIELD_LINE_BREAK_RE).join(' ')}`).slice('Phase '.length));
+  const written = writeStateDeclared('record-metric', ctx, statePath, {
+    assertions: [stateSectionAssertion(target, 'required', subject)],
+    subject,
+    changes: [{
+      op: 'insert-table-row',
+      target,
+      columns: ['Plan', 'Duration', 'Tasks', 'Files'],
+      cells: [`Phase ${phase} P${plan}`, duration, `${tasks || '-'} tasks`, `${files || '-'} files`],
+      title: '**Per-Plan Metrics:**',
+      create: true,
+    }],
+  });
 
   // Auto-create fallback guarantees recorded === true; no else branch needed.
   const result: Record<string, unknown> = { recorded: true, phase, plan, duration };
-  if (created) result['created'] = true;
-  output(result, raw, 'true');
+  if (written.data['created']) result['created'] = true;
+  output({ ...result, ...stateReportKeys(written) }, raw, 'true');
 }
 
 type UpdateProgressPreview =
@@ -1903,48 +1792,76 @@ function cmdStateUpdateProgress(ctx: ProjectContext, raw: boolean): void {
 }
 
 /**
- * What `add-decision`, `add-blocker` and the executor's `append-to-section` add
- * to the shared heading rule (`isStateEntryHeading`): the text the commands
- * remove on an append, and the heading a missing section is created with.
+ * The error a refused write ends in, for every state command that declares its
+ * write. Exit 1 under both exit contracts. Only `reread_mismatch` is found
+ * after the write.
  */
-const STATE_LIST_SECTIONS = Object.freeze({
-  decisions: {
-    placeholders: [/None yet\.?\s*\n?/gi, /No decisions yet\.?\s*\n?/gi],
-    heading: '## Decisions',
-  },
-  blockers: {
-    placeholders: [/None\.?\s*\n?/gi, /None yet\.?\s*\n?/gi],
-    heading: '### Blockers',
-  },
-});
-
-/** The commands' placeholder removal. It matches inside lines too: `None yet.` under Blockers leaves `yet.`. */
-function stripCommandPlaceholders(body: string, kind: StateEntryKind): string {
-  return STATE_LIST_SECTIONS[kind].placeholders.reduce((text, re) => text.replace(re, ''), body);
+function refuseStateWrite(command: string, result: StateWriteIntentResult): never {
+  const parts = [`state ${command} refused: ${result.reasons.join(', ')}`];
+  const list = (label: string, items: ReadonlyArray<string>): void => {
+    if (items.length > 0) parts.push(`${label}: ${items.join(', ')}`);
+  };
+  list('outside the declared scope', result.outOfScope.map((r) => `${r.region} ${formatDiagnosticToken(r.name)}`));
+  list('did not land', result.missedRequired.map((name) => formatDiagnosticToken(name)));
+  list('changed since it was read', result.conflicts.map((c) => formatDiagnosticToken(c.name)));
+  if (result.subjectMismatch !== null) {
+    parts.push(`the phase pointer names ${formatDiagnosticToken(result.subjectMismatch.pointer ?? 'nothing')}`);
+  }
+  const outcome = result.written
+    ? 'STATE.md was written and reads back differently from what was verified.'
+    : 'Nothing was written.';
+  return error(`${parts.join('; ')}. ${outcome}`, ERROR_REASON.UNKNOWN);
 }
 
-/** `content` with `entry` appended to the section, or null when there is no such section. */
-function appendStateListEntry(
-  content: string,
-  kind: StateEntryKind,
-  entry: string,
-  strip: (body: string, kind: StateEntryKind) => string = stripCommandPlaceholders,
-): string | null {
-  const headings = tokenizeHeadings(content);
-  const i = headings.findIndex((h) => isStateEntryHeading(kind, h));
-  if (i === -1) return null;
-  const heading = headings[i];
-  const bodyStart = heading.offset + content.split('\n')[heading.line - 1].length + 1;
-  // Writers end a section at level 2 or 3, the readers also at level 1; #7458 brings writers to the readers' rule.
-  const next = headings.slice(i + 1).find((h) => STOP_H2_H3(h.level));
-  const bodyEnd = next ? next.offset - 1 : content.length;
-  const body = strip(content.slice(bodyStart, bodyEnd), kind);
-  return content.slice(0, bodyStart) + body.trimEnd() + '\n' + entry + '\n' + content.slice(bodyEnd);
+/** The subject of a section write: the phase the caller named, else the stored milestone. */
+function stateSectionSubject(statePath: string, phase?: string): stateTransitionMod.StateWriteSubject {
+  if (phase !== undefined && phase.trim() !== '') return { kind: 'phase', ref: phase };
+  const milestone = (extractFrontmatter(platformReadSync(statePath) || '', statePath) as Record<string, unknown>)['milestone'];
+  return { kind: 'milestone', ref: typeof milestone === 'string' && milestone.trim() !== '' ? milestone : null };
 }
 
-/** `content` with a new section holding `entry` at its end. */
-function scaffoldStateListSection(content: string, heading: string, entry: string): string {
-  return content.trimEnd() + '\n' + ['', heading, '', entry, ''].join('\n');
+/** The assertion for one declared section; it claims a label only for a named phase. */
+function stateSectionAssertion(
+  target: StateSectionTarget,
+  requirement: stateTransitionMod.StateAssertionRequirement,
+  subject: stateTransitionMod.StateWriteSubject,
+): stateTransitionMod.StateFieldAssertion {
+  return {
+    field: stateSectionName(target),
+    target: 'section',
+    section: target,
+    requirement,
+    ...(subject.kind === 'phase' ? { labelled: true } : {}),
+  };
+}
+
+/**
+ * One declared write of a state command: narrow scope, the sync's own refresh
+ * expected, and a refusal ends the command.
+ */
+function writeStateDeclared(
+  command: string,
+  ctx: ProjectContext,
+  statePath: string,
+  declaration: {
+    assertions: stateTransitionMod.StateFieldAssertion[];
+    subject: stateTransitionMod.StateWriteSubject;
+    changes: StateDeclaredChange[];
+  },
+  options: ApplyStateWriteIntentOptions = {},
+): StateWriteIntentResult & { readonly data: Record<string, unknown> } {
+  const intent = stateTransitionMod.createStateWriteIntent(
+    stateTransitionMod.openStateTransaction({ snapshot: {}, resync: true }),
+    { assertions: declaration.assertions, subject: declaration.subject, syncRefresh: 'expected' },
+  );
+  const result = applyStateWriteIntent(statePath, intent, declaration.changes, ctx, options);
+  if (!result.ok) refuseStateWrite(command, result);
+  return { ...result, data: result.data ?? {} };
+}
+
+/** The report keys every section command adds to its payload. */
+function stateReportKeys(result: StateWriteIntentResult): Record<string, unknown> {
+  return { updated: result.updated, ...(result.skipped.length > 0 ? { skipped: result.skipped } : {}) };
 }
 
 function cmdStateAddDecision(ctx: ProjectContext, options: StateAddDecisionOptions, raw: boolean): void {
@@ -1979,19 +1896,20 @@ function cmdStateAddDecision(ctx: ProjectContext, options: StateAddDecisionOptio
   }
 
   const entry = `- [Phase ${phaseId || '?'}]: ${summaryText}${rationaleText ? ` — ${rationaleText}` : ''}`;
-  let created = false;
+  const target: StateSectionTarget = { kind: 'decisions' };
+  const subject = stateSectionSubject(statePath, phaseId);
 
-  readModifyWriteStateMd(statePath, (content) => {
-    // Section absent — DWIM: auto-create the canonical scaffold, as state begin-phase / advance-plan do.
-    const appended = appendStateListEntry(content, 'decisions', entry);
-    created = appended === null;
-    return appended ?? scaffoldStateListSection(content, STATE_LIST_SECTIONS.decisions.heading, entry);
-  }, ctx);
+  // Section absent — DWIM: auto-create the canonical scaffold, as state begin-phase / advance-plan do.
+  const written = writeStateDeclared('add-decision', ctx, statePath, {
+    assertions: [stateSectionAssertion(target, 'required', subject)],
+    subject,
+    changes: [{ op: 'append-entry', target, entry, create: true }],
+  });
 
   // Auto-create fallback guarantees added === true; no else branch needed.
   const result: Record<string, unknown> = { added: true, decision: entry };
-  if (created) result['created'] = true;
-  output(result, raw, 'true');
+  if (written.data['created']) result['created'] = true;
+  output({ ...result, ...stateReportKeys(written) }, raw, 'true');
 }
 
 function cmdStateAddBlocker(ctx: ProjectContext, text: string | StateAddBlockerOptions, raw: boolean): void {
@@ -2006,18 +1924,19 @@ function cmdStateAddBlocker(ctx: ProjectContext, text: string | StateAddBlockerO
   if (!blockerText || !blockerText.trim()) return error('text required — pass a non-blank --text or --text-file', ERROR_REASON.USAGE);
 
   const entry = `- ${blockerText}`;
-  let created = false;
+  const target: StateSectionTarget = { kind: 'blockers' };
+  const subject = stateSectionSubject(statePath);
 
-  readModifyWriteStateMd(statePath, (content) => {
-    const appended = appendStateListEntry(content, 'blockers', entry);
-    created = appended === null;
-    return appended ?? scaffoldStateListSection(content, STATE_LIST_SECTIONS.blockers.heading, entry);
-  }, ctx);
+  const written = writeStateDeclared('add-blocker', ctx, statePath, {
+    assertions: [stateSectionAssertion(target, 'required', subject)],
+    subject,
+    changes: [{ op: 'append-entry', target, entry, create: true }],
+  });
 
   // Auto-create fallback guarantees added === true; no else branch needed.
   const result: Record<string, unknown> = { added: true, blocker: blockerText };
-  if (created) result['created'] = true;
-  output(result, raw, 'true');
+  if (written.data['created']) result['created'] = true;
+  output({ ...result, ...stateReportKeys(written) }, raw, 'true');
 }
 
 function cmdStateAddRoadmapEvolution(ctx: ProjectContext, options: StateAddRoadmapEvolutionOptions, raw: boolean): void {
@@ -2063,100 +1982,25 @@ function cmdStateAddRoadmapEvolution(ctx: ProjectContext, options: StateAddRoadm
 
   const entry = `- Phase ${phaseId || '?'} ${actionText}${afterText}: ${flatNote}${urgentText}`;
 
-  let duplicate = false;
-  let created = false;
-  let subsectionCreated = false;
+  // The subsection is looked up inside `## Accumulated Context` only, so a
+  // `### Roadmap Evolution` heading elsewhere (or in a fence) is never touched.
+  // Both are created when missing; an entry already there is not added again.
+  const target: StateSectionTarget = { heading: 'Roadmap Evolution', level: 3, within: 'Accumulated Context' };
+  const subject = stateSectionSubject(statePath, phaseId);
+  const written = writeStateDeclared('add-roadmap-evolution', ctx, statePath, {
+    assertions: [stateSectionAssertion(target, 'best-effort', subject)],
+    subject,
+    changes: [{ op: 'append-entry', target, entry, create: true, ifPresent: 'skip' }],
+  });
 
-  // The Roadmap Evolution subsection lives under `## Accumulated Context`. Scope
-  // every lookup to that section's body so a `### Roadmap Evolution` heading in an
-  // unrelated h2 section (or a fenced example) can never be matched or mutated.
-  // The accBody lookahead stops only at the next h2 (`\n##[^#]`), so nested h3
-  // subsections stay inside the captured Accumulated Context body.
-  // Section boundaries mirror the sibling handlers (add-decision/add-blocker):
-  // a trailing CR on a CRLF STATE.md is absorbed by the lazy body and trimmed,
-  // so following sections are preserved without data loss (see the CRLF test).
-  //
-  // ADR-1372 T6: accPattern and subPattern migrated to tokenizeHeadings.
-  // accPattern  = /(##\s*Accumulated Context\s*\n)([\s\S]*?)(?=\n##[^#]|$)/i
-  //               → stop at level 2 only (STOP_H2_ONLY)
-  // subPattern  = /(###\s*Roadmap Evolution\s*\n)([\s\S]*?)(?=\n###?|$)/i
-  //               → applied to accBody; stop at level 2 or 3 (STOP_H2_H3)
-  readModifyWriteStateMd(statePath, (content) => {
-    // Locate ## Accumulated Context and extract its untrimmed body span.
-    const accHs = tokenizeHeadings(content);
-    const accIdx = accHs.findIndex(h => h.level === 2 && /^accumulated\s+context$/i.test(h.text));
-
-    if (accIdx !== -1) {
-      const accH = accHs[accIdx];
-      const contentLines = content.split('\n');
-      const accHL = contentLines[accH.line - 1];
-      const accBodyStart = accH.offset + accHL.length + 1;
-      let accBodyEnd = content.length;
-      for (let j = accIdx + 1; j < accHs.length; j++) {
-        if (STOP_H2_ONLY(accHs[j].level)) { accBodyEnd = accHs[j].offset - 1; break; }
-      }
-      const accBody = content.slice(accBodyStart, accBodyEnd);
-
-      // Find `### Roadmap Evolution` WITHIN the Accumulated Context body only.
-      // tokenizeHeadings is applied to accBody to scope the search.
-      // Stop predicate mirrors (?=\n###?|$): level 2 or 3.
-      const subHs = tokenizeHeadings(accBody);
-      const subIdx = subHs.findIndex(h => h.level === 3 && /^roadmap\s+evolution$/i.test(h.text));
-
-      if (subIdx !== -1) {
-        const subH = subHs[subIdx];
-        const accLines = accBody.split('\n');
-        const subHL = accLines[subH.line - 1];
-        const subBodyStart = subH.offset + subHL.length + 1;
-        let subBodyEnd = accBody.length;
-        for (let j = subIdx + 1; j < subHs.length; j++) {
-          if (STOP_H2_H3(subHs[j].level)) { subBodyEnd = subHs[j].offset - 1; break; }
-        }
-        let subBody = accBody.slice(subBodyStart, subBodyEnd);
-
-        // Dedupe: exact (trimmed) line already present is a no-op replay.
-        if (subBody.split('\n').some((line) => line.trim() === entry.trim())) {
-          duplicate = true;
-          return content;
-        }
-        subBody = subBody.replace(/None yet\.?\s*\n?/gi, '');
-        subBody = subBody.trimEnd() + '\n' + entry + '\n';
-        // Splice subBody into accBody, then splice newAccBody into content.
-        const newAccBody = accBody.slice(0, subBodyStart) + subBody + accBody.slice(subBodyEnd);
-        return content.slice(0, accBodyStart) + newAccBody + content.slice(accBodyEnd);
-      }
-
-      // Subsection missing — append it at the end of the Accumulated Context body.
-      subsectionCreated = true;
-      const trimmedAcc = accBody.trimEnd();
-      const block = `${trimmedAcc ? `${trimmedAcc}\n\n` : ''}### Roadmap Evolution\n\n${entry}\n`;
-      return content.slice(0, accBodyStart) + block + content.slice(accBodyEnd);
-    }
-
-    // No `## Accumulated Context` — DWIM: create both at end of file.
-    // Mirrors the add-decision / add-blocker auto-create behavior.
-    created = true;
-    subsectionCreated = true;
-    const scaffold = [
-      '',
-      '## Accumulated Context',
-      '',
-      '### Roadmap Evolution',
-      '',
-      entry,
-      '',
-    ].join('\n');
-    return content.trimEnd() + '\n' + scaffold;
-  }, ctx);
-
-  if (duplicate) {
-    output({ added: false, reason: 'duplicate', entry }, raw, 'false');
+  if (written.skipped.some((row) => row.reason === 'duplicate')) {
+    output({ added: false, reason: 'duplicate', entry, updated: written.updated, skipped: written.skipped }, raw, 'false');
     return;
   }
   const result: Record<string, unknown> = { added: true, entry };
-  if (created) result['created'] = true;
-  if (subsectionCreated) result['subsection_created'] = true;
-  output(result, raw, 'true');
+  if (written.data['created']) result['created'] = true;
+  if (written.data['subsectionCreated']) result['subsection_created'] = true;
+  output({ ...result, ...stateReportKeys(written) }, raw, 'true');
 }
 
 function cmdStateResolveBlocker(ctx: ProjectContext, text: string, raw: boolean): void {
@@ -2165,61 +2009,26 @@ function cmdStateResolveBlocker(ctx: ProjectContext, text: string, raw: boolean)
   if (!fs.existsSync(statePath)) { output({ error: 'STATE.md not found' }, raw, undefined); return; }
   if (!text) { output({ error: 'text required' }, raw, undefined); return; }
 
-  // #3957: track section-found and bullet-matched SEPARATELY. Previously
-  // `resolved` was set unconditionally as soon as the heading was located —
-  // before checking whether any bullet line actually matched `text` — so a
-  // call naming a non-existent blocker reported `resolved: true` (a false
-  // success). Only a real bullet match makes `resolved` true and the
-  // rewrite happen; otherwise the transform returns `content` unchanged
-  // (this repo's established no-op-return idiom).
-  let sectionFound = false;
-  let matched = false;
+  // #3957: section-found and bullet-matched are reported SEPARATELY, so a call
+  // naming a blocker that is not there never says `resolved: true`.
+  const target: StateSectionTarget = { kind: 'blockers' };
+  const subject = stateSectionSubject(statePath);
+  const written = writeStateDeclared('resolve-blocker', ctx, statePath, {
+    assertions: [stateSectionAssertion(target, 'best-effort', subject)],
+    subject,
+    changes: [{ op: 'remove-entries', target, containing: text }],
+  });
+  const report = { updated: written.updated, skipped: written.skipped };
 
-  readModifyWriteStateMd(statePath, (content) => {
-    // ADR-1372 T6: find Blockers/Concerns section via tokenizeHeadings; stop at level 2 or 3.
-    const hs = tokenizeHeadings(content);
-    const i = hs.findIndex(h => isStateEntryHeading('blockers', h));
-    if (i === -1) return content;
-
-    sectionFound = true;
-    const h = hs[i];
-    const ls = content.split('\n');
-    const hl = ls[h.line - 1];
-    const bs = h.offset + hl.length + 1;
-    let se = content.length;
-    for (let j = i + 1; j < hs.length; j++) {
-      if (STOP_H2_H3(hs[j].level)) { se = hs[j].offset - 1; break; }
-    }
-    const sectionBody = content.slice(bs, se);
-    const lines = sectionBody.split('\n');
-    const filtered = lines.filter(line => {
-      if (!line.startsWith('- ')) return true;
-      // Case-insensitive substring match — unchanged from before the fix;
-      // only whether a match occurred is now tracked accurately.
-      const isMatch = line.toLowerCase().includes(text.toLowerCase());
-      if (isMatch) matched = true;
-      return !isMatch;
-    });
-
-    if (!matched) return content;
-
-    let newBody = filtered.join('\n');
-    // If section is now empty, add placeholder
-    if (!newBody.trim() || !newBody.includes('- ')) {
-      newBody = 'None\n';
-    }
-
-    return content.slice(0, bs) + newBody + content.slice(se);
-  }, ctx);
-
-  if (matched) {
-    output({ resolved: true, blocker: text }, raw, 'true');
-  } else if (!sectionFound) {
+  if (written.data['matched']) {
+    output({ resolved: true, blocker: text, ...stateReportKeys(written) }, raw, 'true');
+  } else if (!written.data['sectionFound']) {
     declineNoOp(
       raw,
       'resolved',
       'no Blockers/Concerns section found in STATE.md',
       'state resolve-blocker skipped — no Blockers/Concerns section found in STATE.md.',
+      report,
     );
   } else {
     // `formatDiagnosticToken` only guards the STDERR disclosure — the JSON
@@ -2230,6 +2039,7 @@ function cmdStateResolveBlocker(ctx: ProjectContext, text: string, raw: boolean)
       'resolved',
       `no blocker matching ${text} found in the Blockers section`,
       `state resolve-blocker skipped — no blocker matching ${formatDiagnosticToken(text)} found in the Blockers section.`,
+      report,
     );
   }
 }
@@ -2268,51 +2078,34 @@ function writeSessionRecordForOptions(ctx: ProjectContext, options: StateRecordS
   });
 }
 
-/** Returns whether STATE.md was written; with `options.silent` nothing is printed. */
-function cmdStateRecordSession(ctx: ProjectContext, options: StateRecordSessionOptions, raw: boolean): boolean {
-  requireProjectContext(ctx, 'cmdStateRecordSession');
-  // #4186: a bare invocation is a usage error, not a heartbeat write. The
-  // pre-#4186 handler accepted zero arguments and still refreshed
-  // `Last session` / `Last Date` / `last_updated` — a caller probing the
-  // command's signature (the way other subcommands encourage) silently
-  // mutated STATE.md. Mirrors `state update`'s required-arg guard
-  // (cmdStateUpdate: `error('field and value required for state update')`),
-  // including its ordering: validation precedes the STATE.md existence
-  // check. Either flag suffices — `--resume-file` alone carries an explicit
-  // value the handler must persist.
-  if (!options.stopped_at && (options.resume_file === undefined || options.resume_file === null)) {
-    error('stopped-at or resume-file required for state record-session');
-  }
-  // #4998: every field this writes is single-line; a line break in a value
-  // would forge sibling lines (U+2028/U+2029 included — the readers' `m`-flag
-  // anchors match there too), so it is refused before anything is touched.
-  // #6796: the session flags land in the per-session record, so they get the same single-line rule.
-  assertSingleLineSessionFlags('record-session', [['--stopped-at', options.stopped_at], ['--resume-file', options.resume_file], ['--session', options.session], ['--role', options.role], ['--role-id', options.role_id]]);
-  const statePath = planningPaths(ctx).state;
-  if (!fs.existsSync(statePath)) {
-    if (!options.silent) output({ error: 'STATE.md not found' }, raw, undefined);
-    return false;
-  }
+/** A field `record-session` left alone, and why. */
+type SessionFieldSkip = { field: string; reason: 'wrapped_value' | 'line_separator' | 'unclosed_fence'; continuation?: string };
 
-  const now = realClock.nowIso();
+/**
+ * The writer of `state record-session`: the executor's `set-session-fields`
+ * change. `data` carries what the command reports: the labels it matched and
+ * changed, whether a section was added, and the record that was there before.
+ */
+function setStateSessionFields(
+  input: string,
+  change: { now: string; stoppedAt?: string | null; resumeFile?: string | null },
+): StateSectionOperationResult {
+  const options = { stopped_at: change.stoppedAt, resume_file: change.resumeFile };
+  const now = change.now;
   const updated: string[] = [];
   let sessionCreated = false;
-  const divergedFields: string[] = [];
   // #4763 (1): last-writer-wins stays (the recorded single-slot handoff design),
   // but a displaced record is no longer silent. The pre-write session record is
   // captured below and surfaced in the payload under `replacedRecord` whenever a
   // replacement actually changes a non-empty prior value.
   const priorRecord: { stoppedAt?: string; resumeFile?: string } = {};
-  // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
-  // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
-  const preWriteState: StatePreWriteSnapshot = {};
   // #4998: fields left untouched because their existing value wraps onto the
   // next line. The writers are single-line, so replacing such a field rewrote
   // only its first line and orphaned the rest. Which lines continue a value and
   // which are a separate note directly below it cannot be told apart, so the
   // write leaves the field whole and says so rather than deleting either.
   // Also (`line_separator`): a carried value the appended section leaves out.
-  const skippedFields: { field: string; reason: 'wrapped_value' | 'line_separator' | 'unclosed_fence'; continuation?: string }[] = [];
+  const skippedFields: SessionFieldSkip[] = [];
   const skipWrapped = (field: string, before: string, after: string): boolean => {
     const continuation = editedLineContinuation(before, after);
     if (continuation === null) return false;
@@ -2320,7 +2113,7 @@ function cmdStateRecordSession(ctx: ProjectContext, options: StateRecordSessionO
     return true;
   };
 
-  readModifyWriteStateMd(statePath, (content) => {
+  const write = (content: string): string => {
     // #4998 review (trek-e 5608265301, Major 1): every field written here is read
     // from the session section when there is one (`## Session`, else `## Session
     // Continuity` — matchSessionSection, state-snapshot, the frontmatter sync), so
@@ -2629,7 +2422,63 @@ function cmdStateRecordSession(ctx: ProjectContext, options: StateRecordSessionO
     }
 
     return content;
-  }, ctx, { divergedFields, preWriteState });
+  };
+
+  const content = write(input);
+  return { content, updated: [], skipped: skippedFields, data: { updated, sessionCreated, priorRecord } };
+}
+
+/** Returns whether STATE.md was written; with `options.silent` nothing is printed. */
+function cmdStateRecordSession(ctx: ProjectContext, options: StateRecordSessionOptions, raw: boolean): boolean {
+  requireProjectContext(ctx, 'cmdStateRecordSession');
+  // #4186: a bare invocation is a usage error, not a heartbeat write. The
+  // pre-#4186 handler accepted zero arguments and still refreshed
+  // `Last session` / `Last Date` / `last_updated` — a caller probing the
+  // command's signature (the way other subcommands encourage) silently
+  // mutated STATE.md. Mirrors `state update`'s required-arg guard
+  // (cmdStateUpdate: `error('field and value required for state update')`),
+  // including its ordering: validation precedes the STATE.md existence
+  // check. Either flag suffices — `--resume-file` alone carries an explicit
+  // value the handler must persist.
+  if (!options.stopped_at && (options.resume_file === undefined || options.resume_file === null)) {
+    error('stopped-at or resume-file required for state record-session');
+  }
+  // #4998: every field this writes is single-line; a line break in a value
+  // would forge sibling lines (U+2028/U+2029 included — the readers' `m`-flag
+  // anchors match there too), so it is refused before anything is touched.
+  // #6796: the session flags land in the per-session record, so they get the same single-line rule.
+  assertSingleLineSessionFlags('record-session', [['--stopped-at', options.stopped_at], ['--resume-file', options.resume_file], ['--session', options.session], ['--role', options.role], ['--role-id', options.role_id]]);
+  const statePath = planningPaths(ctx).state;
+  if (!fs.existsSync(statePath)) {
+    if (!options.silent) output({ error: 'STATE.md not found' }, raw, undefined);
+    return false;
+  }
+
+  const now = realClock.nowIso();
+  const divergedFields: string[] = [];
+  // ADR-3473 §8.7 (#3872): caller-allocated out-param, filled with the
+  // transaction's own pre-write snapshot + body by `applyPostSyncPreservation`.
+  const preWriteState: StatePreWriteSnapshot = {};
+  const subject = stateSectionSubject(statePath);
+  const assertions = [stateSectionAssertion({ kind: 'session' }, 'best-effort', subject)];
+  // With no session section `Stopped At` is written wherever the body has it,
+  // and the caller claims no earlier value for it.
+  if (resolveStateSection(stripFrontmatter(platformReadSync(statePath) || ''), { kind: 'session' }) === null) {
+    assertions.push({ field: 'Stopped At', requirement: 'best-effort', prior: 'none' });
+    // A new session section is also where `paused_at` is then read from, so the
+    // derived status is this write's to change.
+    assertions.push({ field: 'status', requirement: 'best-effort', prior: 'none' });
+  }
+  const written = writeStateDeclared('record-session', ctx, statePath, {
+    assertions,
+    subject,
+    changes: [{ op: 'set-session-fields', now, stoppedAt: options.stopped_at, resumeFile: options.resume_file }],
+  }, { divergedFields, preWriteState });
+  const { updated, sessionCreated, priorRecord } = written.data as {
+    updated: string[];
+    sessionCreated: boolean;
+    priorRecord: { stoppedAt?: string; resumeFile?: string };
+  };
 
   // ADR-3408 §8.4 (D4): reconcile this command's own success list against the
   // bytes actually persisted (fix(#3351) generalized) and fold in any field
@@ -2646,7 +2495,10 @@ function cmdStateRecordSession(ctx: ProjectContext, options: StateRecordSessionO
   const sessionExtra = sessionRecord === null ? undefined : { session_record: sessionRecord };
 
   // #4998: name every field left whole because its value wraps, and how to fix it.
-  const skippedRows = skippedFields;
+  // The payload names the writer's own rows: a field the call did not pass is not
+  // named, so the executor's `unchanged` rows stay out.
+  const skippedRows = written.skipped.filter((row) => row.reason !== 'unchanged') as SessionFieldSkip[];
+  const skippedReport = skippedRows.length > 0 ? { skipped: skippedRows } : {};
   const skippedDisclosure = skippedRows.map(({ field, reason, continuation }) => (reason === 'wrapped_value'
     ? `state record-session left ${field} unchanged — its value continues onto the next line ` +
       `(${formatDiagnosticToken(continuation ?? '')}), and a single-line write would leave that line behind. ` +
@@ -2660,10 +2512,8 @@ function cmdStateRecordSession(ctx: ProjectContext, options: StateRecordSessionO
   if (reconciledUpdated.length > 0) {
     const result: Record<string, unknown> = { recorded: true, updated: reconciledUpdated };
     if (sessionCreated) result['created'] = true;
-    if (skippedRows.length > 0) {
-      result['skipped'] = skippedRows;
-      for (const line of skippedDisclosure) process.stderr.write(`[gsd-tools] WARNING: ${line}\n`);
-    }
+    Object.assign(result, skippedReport);
+    for (const line of skippedDisclosure) process.stderr.write(`[gsd-tools] WARNING: ${line}\n`);
     // #4763 (1): surface any non-empty prior record the write displaced. Gated
     // on reconciledUpdated (the fields that actually persisted, post-#3957
     // reconcile) rather than the pre-reconciliation updated[]. Only fields with
@@ -2703,7 +2553,7 @@ function cmdStateRecordSession(ctx: ProjectContext, options: StateRecordSessionO
       'recorded',
       'every session field to update was left unchanged — see skipped',
       skippedDisclosure.join('\n[gsd-tools] WARNING: '),
-      { skipped: skippedRows, ...sessionExtra },
+      { updated: [], ...skippedReport, ...sessionExtra },
     );
   } else if (updated.length === 0) {
     // Nothing was ever attempted — no --stopped-at/--resume-file supplied
@@ -2714,7 +2564,7 @@ function cmdStateRecordSession(ctx: ProjectContext, options: StateRecordSessionO
       'recorded',
       'no session fields found in STATE.md to update',
       'state record-session skipped — no session fields found in STATE.md to update.',
-      sessionExtra,
+      { updated: [], ...skippedReport, ...sessionExtra },
     );
   } else {
     // #3957: `updated` (pre-reconciliation) was non-empty — a rewrite
@@ -2730,7 +2580,7 @@ function cmdStateRecordSession(ctx: ProjectContext, options: StateRecordSessionO
       'recorded',
       'the matched session field(s) already held the reported value — no bytes changed',
       'state record-session skipped — the matched session field(s) already held the reported value; no bytes changed.',
-      sessionExtra,
+      { updated: [], ...skippedReport, ...sessionExtra },
     );
   }
   return false;
@@ -4064,7 +3914,7 @@ function buildStateFrontmatter(
   // report how far the codebase has moved since. Omitted entirely outside a git
   // repo — an absent field reads as "unknown", which is the honest answer and
   // keeps every consumer's tri-state intact (see readStateHeadFreshness).
-  const stateHead = readGitHeadSha(ctx);
+  const stateHead = scopeReport?.readHead ? scopeReport.readHead() : readGitHeadSha(ctx);
   if (stateHead) fm['state_head'] = stateHead;
 
   const progress: Record<string, unknown> = {};
@@ -5314,7 +5164,7 @@ function syncAndPreserveStateMd(
   if (ctx !== undefined) requireProjectContext(ctx, 'syncAndPreserveStateMd');
   const cwd = ctx?.projectRoot;
   assertStatePreservationOptions(options, 'syncAndPreserveStateMd');
-  const scopeReport: ScopeReport = {};
+  const scopeReport: ScopeReport = { readHead: options.readHead };
   const synced = syncStateFrontmatter(transformedContent, ctx, options.authoritativeFm, undefined, scopeReport);
   return applyPostSyncPreservation(
     originalContent,
@@ -5986,7 +5836,12 @@ type StateDeclaredChange =
       readonly op: 'transition';
       readonly transition: StateTransitionIntent;
       readonly deps?: Partial<StateTransitionDeps>;
-    };
+    }
+  | StateSectionOperation
+  | { readonly op: 'set-session-fields'; readonly now: string; readonly stoppedAt?: string | null; readonly resumeFile?: string | null };
+
+/** One thing a write was asked for and left alone. */
+type StateSkippedRow = { field: string; reason: string; continuation?: string };
 
 type ApplyStateWriteIntentOptions = Pick<
   ReadModifyWriteOptions,
@@ -6023,6 +5878,41 @@ function readDeclaredBodyTarget(body: string, name: string, section: boolean): s
   return value === null ? null : value.trim();
 }
 
+/** A declared section as `body` holds it: the one resolver's span, trimmed. Null when there is none. */
+function readStateSectionText(body: string, target: StateSectionTarget): string | null {
+  const span = resolveStateSection(body, target);
+  return span === null ? null : body.slice(span.bodyStart, span.end).trim();
+}
+
+/** One assertion's target on one document side: its declared section, else the name (`readStateTarget`). */
+function readAssertedTarget(
+  fm: Record<string, unknown>,
+  body: string,
+  a: stateTransitionMod.StateFieldAssertion,
+): string | null {
+  if (a.section !== undefined) return readStateSectionText(body, a.section);
+  return readStateTarget(fm, body, a.field, isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS);
+}
+
+/** `stateTargetChanged` for one assertion, by the same reading of its target. */
+function assertedTargetChanged(
+  pre: { fm: Record<string, unknown>; body: string },
+  post: { fm: Record<string, unknown>; body: string },
+  a: stateTransitionMod.StateFieldAssertion,
+): boolean {
+  if (a.section !== undefined) return readStateSectionText(pre.body, a.section) !== readStateSectionText(post.body, a.section);
+  return stateTargetChanged(
+    pre.fm, pre.body, post.fm, post.body, a.field, isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS,
+  );
+}
+
+/** `readDeclaredBodyTarget` for one assertion. */
+function readAssertedBodyTarget(body: string, a: stateTransitionMod.StateFieldAssertion): string | null {
+  return a.section !== undefined
+    ? readStateSectionText(body, a.section)
+    : readDeclaredBodyTarget(body, a.field, isSectionAssertion(a));
+}
+
 /**
  * ADR-4629 §8.6: the expected prior, built from the text the caller read. A
  * caller that only appends to a section drops that section's `bodyDeltas` entry.
@@ -6037,7 +5927,7 @@ function captureStateWritePrior(
   return {
     snapshot: extractFrontmatter(read, statePath),
     bodyDeltas: Object.fromEntries(assertions.map(
-      (a) => [a.field, { pre: readDeclaredBodyTarget(body, a.field, isSectionAssertion(a)), post: null }],
+      (a) => [a.field, { pre: readAssertedBodyTarget(body, a), post: null }],
     )),
   };
 }
@@ -6076,12 +5966,14 @@ function findStatePriorConflicts(
     }
   };
   for (const a of intent.assertions) {
+    // The caller claims no earlier value.
+    if (a.prior === 'none') continue;
     const section = isSectionAssertion(a);
     const prior = Object.prototype.hasOwnProperty.call(priors, a.field) ? priors[a.field] : undefined;
     // A section with no prior is judged after the change: an append replaces nothing.
     if (section && prior === undefined) continue;
     const expected = prior?.pre?.trim() ?? null;
-    const actual = readDeclaredBodyTarget(body, a.field, section);
+    const actual = readAssertedBodyTarget(body, a);
     if (expected !== actual) {
       conflicts.set(a.field, { target: section ? 'section' : 'field', name: a.field, expected, actual });
     } else if (!section) {
@@ -6216,6 +6108,10 @@ function stateTransitionPointers(changes: ReadonlyArray<StateDeclaredChange>): {
 function declaredChangeTargets(changes: ReadonlyArray<StateDeclaredChange>): string[] {
   return changes.flatMap((change) => {
     if (change.op === 'set-field') return [change.field];
+    if (change.op === 'set-session-fields') return ['Session'];
+    if (change.op === 'append-entry' || change.op === 'remove-entries' || change.op === 'insert-table-row') {
+      return [stateSectionName(change.target)];
+    }
     if (change.op !== 'transition') return [change.section];
     if (change.transition.kind === 'update') return [change.transition.field];
     return change.transition.kind === 'patch' ? Object.keys(change.transition.patches) : [];
@@ -6315,9 +6211,12 @@ function stateSubjectLanded(
   postFm: Record<string, unknown>,
   postBody: string,
   read: StatePhaseReadContext,
+  // The lines the caller declared; an added one is judged by the line that speaks for it.
+  declared: ReadonlyArray<{ readonly lines: ReadonlyArray<string>; readonly by: string }> = [],
 ): boolean {
   const subject = intent.subject;
   if (subject === undefined) return true;
+  const speaker = new Map(declared.flatMap(({ lines, by }) => lines.map((line) => [line.trim(), by] as const)));
   const label = stateTransitionMod.stateSubjectLabel(subject);
   // `Phase 3` is not carried by `Phase 30` or `Phase 3.1`.
   const carries = label === null
@@ -6332,11 +6231,13 @@ function stateSubjectLanded(
   };
   for (const a of intent.assertions) {
     if (a.labelled !== true) continue;
-    const targets = isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS;
     const added = addedStateLines(
-      readStateTarget(preFm, preBody, a.field, targets) ?? '',
-      readStateTarget(postFm, postBody, a.field, targets) ?? '',
-    );
+      readAssertedTarget(preFm, preBody, a) ?? '',
+      readAssertedTarget(postFm, postBody, a) ?? '',
+    ).map((row) => {
+      const by = speaker.get(row.line.trim());
+      return by === undefined ? row : { ...row, entry: by, nested: false };
+    });
     if (added.length === 0 && a.requirement !== 'required') continue;
     // What is added must name the subject, itself or through the entry it stands under.
     if (!added.some(({ line, entry }) => counts(line) || (entry !== null && counts(entry)))) return false;
@@ -6358,6 +6259,23 @@ function stateSubjectLanded(
   return spellings.length > 0 && spellings.every((spelling) => others.every((other) => sameStatePhase(spelling, other, read)));
 }
 
+/** The operations that find their section by the one resolver. */
+const STATE_SECTION_OPS: ReadonlyArray<string> = Object.freeze(
+  ['append-entry', 'remove-entries', 'insert-table-row', 'set-session-fields'],
+);
+
+/** True when the parts of a section operation other than its strings are well formed. */
+function isStateSectionOp(op: string, record: Record<string, unknown>): boolean {
+  const optional = (key: string, type: 'string' | 'boolean'): boolean =>
+    record[key] === undefined || record[key] === null || typeof record[key] === type;
+  const texts = (key: string): boolean =>
+    Array.isArray(record[key]) && (record[key] as unknown[]).every((item) => typeof item === 'string');
+  if (op === 'set-session-fields') return optional('stoppedAt', 'string') && optional('resumeFile', 'string');
+  if (!isStateSectionTarget(record['target']) || !optional('create', 'boolean')) return false;
+  if (op === 'insert-table-row') return texts('columns') && texts('cells') && optional('title', 'string');
+  return record['ifPresent'] === undefined || record['ifPresent'] === 'skip';
+}
+
 /** Validate a declared change list before anything is locked or read. */
 function assertStateDeclaredChanges(changes: ReadonlyArray<StateDeclaredChange>): void {
   const strings: Record<string, readonly string[]> = {
@@ -6365,6 +6283,10 @@ function assertStateDeclaredChanges(changes: ReadonlyArray<StateDeclaredChange>)
     'append-to-section': ['section', 'entry'],
     'set-section': ['section', 'content'],
     transition: [],
+    'append-entry': ['entry'],
+    'remove-entries': ['containing'],
+    'insert-table-row': [],
+    'set-session-fields': ['now'],
   };
   for (const change of changes) {
     const record = (typeof change === 'object' && change !== null ? change : {}) as unknown as Record<string, unknown>;
@@ -6373,7 +6295,8 @@ function assertStateDeclaredChanges(changes: ReadonlyArray<StateDeclaredChange>)
     const known = Object.prototype.hasOwnProperty.call(strings, op)
       && strings[op].every((key) => typeof record[key] === 'string')
       && (op !== 'transition' || (typeof record['transition'] === 'object' && record['transition'] !== null))
-      && (op !== 'append-to-section' || record['ifMissing'] === undefined || record['ifMissing'] === 'create');
+      && (op !== 'append-to-section' || record['ifMissing'] === undefined || record['ifMissing'] === 'create')
+      && (!STATE_SECTION_OPS.includes(op) || isStateSectionOp(op, record));
     if (!known) {
       const err = new Error(
         `applyStateWriteIntent: invalid declared change ${JSON.stringify(change)} (ADR-4629 §8.6).`,
@@ -6396,36 +6319,10 @@ function editStateSection(content: string, statePath: string, name: string, edit
   return content.slice(0, content.length - body.length) + head + edit(section.body) + separator + rest;
 }
 
-const STATE_LIST_ITEM_OR_TABLE_ROW_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s|\|)/;
-
-/**
- * `body` without the placeholder lines an entry takes the place of: each a
- * "nothing here" wording (`isNothingWording`) that is a paragraph of its own,
- * with no list item and no table row before the first child heading. A
- * description paragraph or a comment stays, and so does a wording that answers
- * a line ending in `:` or `?` (one ending in `yet` never answers), one in a
- * code fence, and a child section's placeholder.
- */
-function stripPlaceholderLines(body: string): string {
-  const lines = body.split('\n');
-  const unfenced = maskFencedLines(body).split('\n');
-  const child = unfenced.findIndex((line) => /^ {0,3}#{1,6}\s/.test(line));
-  const end = child < 0 ? lines.length : child;
-  // What the readers see: a line inside a block comment is no entry and no placeholder.
-  const visible = blankBlockComments([...unfenced], new Map(tokenizeHeadings(body).map((h) => [h.line, h])));
-  if (visible.slice(0, end).some((line) => STATE_LIST_ITEM_OR_TABLE_ROW_RE.test(line))) return body;
-  const blank = (i: number): boolean => i < 0 || i >= end || lines[i].trim() === '';
-  const answers = (i: number): boolean => !/yet[\s()_*.]*$/i.test(lines[i])
-    && /[:?][*_]*$/.test(lines.slice(0, i).join('\n').trimEnd());
-  return lines
-    .filter((_, i) => !(i < end && isNothingWording(visible[i].trim()) && blank(i - 1) && blank(i + 1) && !answers(i)))
-    .join('\n');
-}
-
 /** The list whose entries a section of this name holds, by the rule for its heading. */
 function stateEntryKindFor(name: string): StateEntryKind | undefined {
-  return (Object.keys(STATE_LIST_SECTIONS) as StateEntryKind[])
-    .find((kind) => isStateEntryHeading(kind, { level: 2, text: name, line: 1, offset: 0 }));
+  const kinds: readonly StateEntryKind[] = ['decisions', 'blockers'];
+  return kinds.find((kind) => isStateEntryHeading(kind, { level: 2, text: name, line: 1, offset: 0 }));
 }
 
 /**
@@ -6440,7 +6337,8 @@ function appendToStateSection(
   const kind = stateEntryKindFor(change.section);
   let appended: string | null;
   if (kind) {
-    appended = appendStateListEntry(content, kind, change.entry, stripPlaceholderLines);
+    const result = appendStateEntry(content, { op: 'append-entry', target: { kind }, entry: change.entry });
+    appended = result.entry === undefined ? null : result.content;
   } else {
     const edited = editStateSection(content, statePath, change.section, (body) => {
       const kept = stripPlaceholderLines(body).trim();
@@ -6450,8 +6348,31 @@ function appendToStateSection(
   }
   if (appended !== null) return appended;
   if (change.ifMissing !== 'create') return content;
-  const level = (kind ? STATE_LIST_SECTIONS[kind].heading : '##').split(' ')[0];
+  const level = kind === 'blockers' ? '###' : '##';
   return scaffoldStateListSection(content, `${level} ${change.section}`, change.entry);
+}
+
+/** What the changes did: the text, and what each one reports. */
+interface StateAppliedChanges {
+  content: string;
+  updated: string[];
+  data?: Record<string, unknown>;
+  skipped: StateSkippedRow[];
+  /** The lines the caller declared, each list with the line that speaks for it. */
+  declared: Array<{ lines: string[]; by: string }>;
+  /** The sections whose addition no reader sees. */
+  unreadable: string[];
+}
+
+/** One section operation on `content`. */
+function runStateSectionOp(
+  content: string,
+  change: StateSectionOperation | Extract<StateDeclaredChange, { op: 'set-session-fields' }>,
+): StateSectionOperationResult {
+  if (change.op === 'append-entry') return appendStateEntry(content, change);
+  if (change.op === 'remove-entries') return removeStateEntries(content, change);
+  if (change.op === 'insert-table-row') return insertStateTableRow(content, change);
+  return setStateSessionFields(content, change);
 }
 
 /** Apply declared changes in order. A missing field or section leaves the content as it is. */
@@ -6459,13 +6380,24 @@ function applyStateDeclaredChanges(
   content: string,
   statePath: string,
   changes: ReadonlyArray<StateDeclaredChange>,
-): { content: string; updated: string[]; data?: Record<string, unknown> } {
+): StateAppliedChanges {
   let next = content;
   const updated: string[] = [];
   let data: Record<string, unknown> | undefined;
+  const skipped: StateSkippedRow[] = [];
+  const declared: StateAppliedChanges['declared'] = [];
+  const unreadable: string[] = [];
   const deps: StateTransitionDeps = { clock: realClock, sourcePath: statePath };
   for (const change of changes) {
-    if (change.op === 'set-field') {
+    if (change.op === 'append-entry' || change.op === 'remove-entries'
+      || change.op === 'insert-table-row' || change.op === 'set-session-fields') {
+      const result = runStateSectionOp(next, change);
+      next = result.content;
+      skipped.push(...result.skipped);
+      data = { ...data, ...result.data };
+      if (result.entry !== undefined) declared.push(result.entry);
+      if (result.unreadable === true && change.op !== 'set-session-fields') unreadable.push(stateSectionName(change.target));
+    } else if (change.op === 'set-field') {
       next = transitionCore(next, { kind: 'update', field: change.field, value: change.value }, deps).content;
     } else if (change.op === 'append-to-section') {
       next = appendToStateSection(next, statePath, change);
@@ -6478,7 +6410,7 @@ function applyStateDeclaredChanges(
       if (result.data !== undefined) data = { ...data, ...result.data };
     }
   }
-  return { content: next, updated, ...(data !== undefined ? { data } : {}) };
+  return { content: next, updated, skipped, declared, unreadable, ...(data !== undefined ? { data } : {}) };
 }
 
 /** A section replaced without a prior is a caller error: it would overwrite text the caller never stated it read. */
@@ -6490,10 +6422,13 @@ function assertReplacedSectionsHavePrior(
 ): void {
   const priors = intent.bodyDeltas ?? {};
   const lines = (text: string): string[] => text.split('\n').map((line) => line.trimEnd()).filter((line) => line !== '');
+  // The section operations add or remove entries of their own; none replaces a section.
+  const entriesOnly = changes.every((c) => STATE_SECTION_OPS.includes(c.op));
   for (const a of intent.assertions) {
     if (!isSectionAssertion(a) || Object.prototype.hasOwnProperty.call(priors, a.field)) continue;
-    const before = readDeclaredBodyTarget(preBody, a.field, true);
-    const after = readDeclaredBodyTarget(postBody, a.field, true);
+    if (a.section !== undefined && entriesOnly) continue;
+    const before = readAssertedBodyTarget(preBody, a);
+    const after = readAssertedBodyTarget(postBody, a);
     const kind = stateEntryKindFor(a.field);
     const names = (section: string): boolean => section === a.field || (kind !== undefined && stateEntryKindFor(section) === kind);
     const ops = changes.flatMap((c) => ((c.op === 'append-to-section' || c.op === 'set-section') && names(c.section) ? [c.op] : []));
@@ -6523,6 +6458,8 @@ function assertReplacedSectionsHavePrior(
 
 interface StateBodyUnit {
   readonly text: string;
+  /** Where the unit's heading line starts in the body; 0 for the preamble. */
+  readonly offset: number;
   /** Heading level (1-6); 0 for the preamble. */
   readonly level: number;
   readonly region: StateOutOfScopeRegion;
@@ -6536,21 +6473,29 @@ interface StateBodyUnit {
  * level (`stateSectionScopeUnits`), while an undeclared sibling section stays a separate unit. Built on
  * the markdown-sectionizer seam (ADR-1372), which is fence-aware, so a `#` line
  * inside a code fence is not a heading. A repeated heading gets an occurrence
- * suffix so neither shadows the other.
+ * suffix so neither shadows the other. A heading inside a `created` span is new:
+ * it takes no number, so the headings of its name after it keep theirs.
  */
-function collectStateBodyUnits(body: string): Map<string, StateBodyUnit> {
+function collectStateBodyUnits(
+  body: string,
+  created: ReadonlyArray<StateSectionSpan> = [],
+): Map<string, StateBodyUnit> {
   const units = new Map<string, StateBodyUnit>();
   const sections = collectSections(body, () => true);
   const preambleEnd = sections.length > 0 ? sections[0].heading.offset : body.length;
-  units.set('(preamble)', { text: body.slice(0, preambleEnd).trim(), level: 0, region: { region: 'preamble', name: '' } });
+  units.set('(preamble)', {
+    text: body.slice(0, preambleEnd).trim(), offset: 0, level: 0, region: { region: 'preamble', name: '' },
+  });
   const occurrences = new Map<string, number>();
   for (const section of sections) {
     const { heading } = section;
     const base = `${'#'.repeat(heading.level)} ${heading.text}`;
+    const isNew = created.some((span) => heading.offset >= span.start && heading.offset < span.end);
     const n = (occurrences.get(base) ?? 0) + 1;
-    occurrences.set(base, n);
-    units.set(n === 1 ? base : `${base} (#${n})`, {
+    if (!isNew) occurrences.set(base, n);
+    units.set(isNew ? `${base} (new at ${heading.offset})` : n === 1 ? base : `${base} (#${n})`, {
       text: section.body.trim(),
+      offset: heading.offset,
       level: heading.level,
       region: { region: 'section', name: heading.text },
     });
@@ -6571,9 +6516,55 @@ function stateFrontmatterRegion(content: string): string {
  */
 function stateFieldOwnerUnit(units: Map<string, StateBodyUnit>, field: string): string | null {
   for (const [key, unit] of units) {
-    if (stateExtractField(unit.text, field) !== null) return key;
+    // A fenced example line is not the field: the writers skip fences.
+    if (stateExtractField(maskFencedLines(unit.text), field) !== null) return key;
   }
   return null;
+}
+
+/** Stands for a value while the line a writer picks is looked up. */
+const STATE_OWNER_MARK = '\u0000owner\u0000';
+
+/**
+ * The unit of the line `stateReplaceField` writes in the whole body: a bold label
+ * anywhere comes before a plain one. A caller that claims no earlier value takes
+ * its owner from the writer, not from `stateFieldOwnerUnit`.
+ */
+function stateWriterOwnerUnit(body: string, field: string): string | null {
+  const marked = writeOutsideFences(body, (visible) => stateReplaceField(visible, field, STATE_OWNER_MARK));
+  if (marked === null) return null;
+  for (const [key, unit] of collectStateBodyUnits(marked)) {
+    if (unit.text.includes(STATE_OWNER_MARK)) return key;
+  }
+  return null;
+}
+
+/**
+ * The units a `section` assertion covers on one side: each heading inside the
+ * resolver's span. A `within` parent that only the written side has is covered
+ * too, as long as it holds nothing of its own above its subsections.
+ */
+function stateDeclaredSpanUnits(
+  units: Map<string, StateBodyUnit>,
+  body: string,
+  targets: ReadonlyArray<StateSectionTarget>,
+  absentBefore: string | null,
+): string[] {
+  const covered: string[] = [];
+  for (const target of targets) {
+    const span = resolveStateSection(body, target);
+    for (const [key, unit] of units) {
+      if (span !== null && unit.level > 0 && unit.offset >= span.start && unit.offset < span.end) covered.push(key);
+    }
+    if (absentBefore === null || 'kind' in target || target.within === undefined) continue;
+    const parent = { heading: target.within, level: stateParentLevel(target) };
+    if (resolveStateSection(absentBefore, parent) !== null) continue;
+    const created = resolveStateSection(body, parent);
+    for (const [key, unit] of units) {
+      if (created !== null && unit.level > 0 && unit.offset === created.start && unit.text === '') covered.push(key);
+    }
+  }
+  return covered;
 }
 
 /**
@@ -6663,6 +6654,11 @@ function verifyStateWriteIntent(
   statePath: string,
   bodyDeltas?: Record<string, { pre: string | null; post: string | null }>,
   phaseRead: StatePhaseReadContext = {},
+  seen: {
+    /** What the same sync makes of the unchanged file; asked for only when something is out of scope. */
+    readonly unchanged?: () => string;
+    readonly declared?: ReadonlyArray<{ readonly lines: ReadonlyArray<string>; readonly by: string }>;
+  } = {},
 ): StateWriteIntentVerification {
   // #5165: the write lands scoped to what it changed (platformWriteSync reads the file it replaces).
   const pre = normalizeContent(statePath, preContent, { prior: preContent }).content;
@@ -6674,8 +6670,10 @@ function verifyStateWriteIntent(
 
   const sectionTargets = new Set<string>();
   const fieldTargets = new Set<string>();
+  const declaredSpans: StateSectionTarget[] = [];
   for (const a of intent.assertions) {
-    if (isSectionAssertion(a)) sectionTargets.add(a.field);
+    if (a.section !== undefined) declaredSpans.push(a.section);
+    else if (isSectionAssertion(a)) sectionTargets.add(a.field);
     else fieldTargets.add(a.field);
   }
 
@@ -6683,16 +6681,17 @@ function verifyStateWriteIntent(
   const missedRequired: string[] = [];
   for (const a of intent.assertions) {
     if (a.requirement !== 'required') continue;
-    const targets = isSectionAssertion(a) ? new Set([a.field]) : NO_SECTION_TARGETS;
-    const actual = readStateTarget(postFm, postBody, a.field, targets);
+    const actual = readAssertedTarget(postFm, postBody, a);
     const landed = a.value !== undefined
       ? actual !== null && actual.trim() === a.value.trim()
-      : actual !== null && stateTargetChanged(preFm, preBody, postFm, postBody, a.field, targets);
+      : actual !== null && assertedTargetChanged({ fm: preFm, body: preBody }, { fm: postFm, body: postBody }, a);
     if (!landed) missedRequired.push(a.field);
   }
 
   // §8.3 — bounded mutation.
   const outOfScope: StateOutOfScopeRegion[] = [];
+  // What each body region outside the scope is compared on, for the second side.
+  const strayUnits = new Map<StateOutOfScopeRegion, string>();
   if (intent.kind !== 'rebuild') {
     if (intent.scope !== 'broad') {
       const declared = (key: string): boolean => {
@@ -6734,51 +6733,89 @@ function verifyStateWriteIntent(
     }
 
     const preUnits = collectStateBodyUnits(preBody);
-    const postUnits = collectStateBodyUnits(postBody);
+    // A declared section that the write added must not renumber its namesakes.
+    const added = declaredSpans.flatMap((target) => {
+      const span = resolveStateSection(preBody, target) === null ? resolveStateSection(postBody, target) : null;
+      return span === null ? [] : [span];
+    });
+    const postUnits = collectStateBodyUnits(postBody, added);
+    // A field whose caller claims no earlier value may also restyle its bold label.
+    const restyled = new Set(intent.assertions.filter((a) => a.prior === 'none').map((a) => a.field));
     const owners = new Map<string, string[]>();
     for (const field of fieldTargets) {
-      const owner = stateFieldOwnerUnit(postUnits, field) ?? stateFieldOwnerUnit(preUnits, field);
+      const owner = (restyled.has(field) ? stateWriterOwnerUnit(preBody, field) : null)
+        ?? stateFieldOwnerUnit(postUnits, field) ?? stateFieldOwnerUnit(preUnits, field);
       if (owner !== null) owners.set(owner, [...(owners.get(owner) ?? []), field]);
     }
     const sectionScope = new Set([
       ...stateSectionScopeUnits(preUnits, sectionTargets),
       ...stateSectionScopeUnits(postUnits, sectionTargets),
+      ...stateDeclaredSpanUnits(preUnits, preBody, declaredSpans, null),
+      ...stateDeclaredSpanUnits(postUnits, postBody, declaredSpans, preBody),
     ]);
+    // True when the declared fields' written values, replayed on `from`, give `to`.
+    const replays = (key: string, from: string, to: string): boolean => {
+      const fields = owners.get(key) ?? [];
+      let replayed = from;
+      for (const field of fields) {
+        const next = stateExtractField(maskFencedLines(to), field);
+        if (next === null) continue;
+        const applied = writeOutsideFences(replayed, (visible) => stateReplaceField(visible, field, next));
+        if (applied !== null) replayed = applied;
+      }
+      if (replayed.trim() === to) return true;
+      if (fields.some((field) => restyled.has(field)) && readableBoldLabels(replayed).trim() === readableBoldLabels(to)) {
+        return true;
+      }
+      // `stateReplaceField` cannot add a line: a declared field the body did not
+      // have may stand as one new line, with all other text as the declared
+      // changes leave it.
+      const added = fields.filter((field) => stateExtractField(maskFencedLines(preBody), field) === null);
+      const lines = to.split('\n');
+      return lines.some((line, i) => added.some((field) => stateExtractField(line, field) !== null)
+        && lines.filter((_, j) => j !== i).join('\n').trim() === replayed.trim());
+    };
     for (const key of new Set([...preUnits.keys(), ...postUnits.keys()])) {
       const before = preUnits.get(key);
       const after = postUnits.get(key);
       if (before !== undefined && after !== undefined && before.text === after.text) continue;
       const unit = (after ?? before) as StateBodyUnit;
       if (sectionScope.has(key)) continue;
-      if (before !== undefined && after !== undefined) {
-        let replayed = before.text;
-        for (const field of owners.get(key) ?? []) {
-          const next = stateExtractField(after.text, field);
-          if (next === null) continue;
-          const applied = stateReplaceField(replayed, field, next);
-          if (applied !== null) replayed = applied;
-        }
-        if (replayed.trim() === after.text) continue;
-        // `stateReplaceField` cannot add a line: a declared field the body did not
-        // have may stand as one new line, with all other text as the declared
-        // changes leave it.
-        const added = (owners.get(key) ?? []).filter((field) => stateExtractField(preBody, field) === null);
-        const lines = after.text.split('\n');
-        if (lines.some((line, i) => added.some((field) => stateExtractField(line, field) !== null)
-          && lines.filter((_, j) => j !== i).join('\n').trim() === replayed.trim())) continue;
-      }
-      outOfScope.push(unit.region);
+      if (before !== undefined && after !== undefined && replays(key, before.text, after.text)) continue;
+      const region = { ...unit.region };
+      strayUnits.set(region, key);
+      outOfScope.push(region);
     }
     const preOrder = [...preUnits.keys()].filter((k) => postUnits.has(k));
     const postOrder = [...postUnits.keys()].filter((k) => preUnits.has(k));
     if (preOrder.join('\n') !== postOrder.join('\n')) outOfScope.push({ region: 'order', name: '' });
+
+    // The second side: what ends up as the sync alone leaves it is the sync's.
+    if (outOfScope.length > 0 && intent.syncRefresh === 'expected' && seen.unchanged !== undefined) {
+      const unchanged = normalizeContent(statePath, seen.unchanged(), { prior: preContent }).content;
+      const unchangedFm = extractFrontmatter(unchanged, statePath) as Record<string, unknown>;
+      const unchangedUnits = collectStateBodyUnits(stripFrontmatter(unchanged));
+      const syncs = (r: StateOutOfScopeRegion): boolean => {
+        if (r.region === 'frontmatter') {
+          return r.name !== '(unparseable block)'
+            && !stateFieldValuesDiffer(resolveFrontmatterPath(unchangedFm, r.name), resolveFrontmatterPath(postFm, r.name));
+        }
+        const key = strayUnits.get(r);
+        if (key === undefined) return false;
+        const refreshed = unchangedUnits.get(key)?.text;
+        const written = postUnits.get(key)?.text;
+        if (refreshed === written) return true;
+        return refreshed !== undefined && written !== undefined && replays(key, refreshed, written);
+      };
+      outOfScope.splice(0, outOfScope.length, ...outOfScope.filter((r) => !syncs(r)));
+    }
   }
 
   const reasons: StateWriteIntentFailure[] = [];
   if (outOfScope.length > 0) reasons.push(STATE_WRITE_INTENT_FAILURE.OUT_OF_SCOPE);
   if (missedRequired.length > 0) reasons.push(STATE_WRITE_INTENT_FAILURE.REQUIRED_ASSERTION_MISSED);
   // §8.6 — the written content is about the subject.
-  if (!stateSubjectLanded(intent, preFm, preBody, postFm, postBody, phaseRead)) {
+  if (!stateSubjectLanded(intent, preFm, preBody, postFm, postBody, phaseRead, seen.declared)) {
     reasons.push(STATE_WRITE_INTENT_FAILURE.SUBJECT_NOT_LANDED);
   }
   return Object.freeze({
@@ -6804,7 +6841,9 @@ interface StateWriteIntentResult extends StateWriteIntentVerification {
   readonly conflicts: ReadonlyArray<StateWriteConflict>;
   /** §8.6: set when a pointer write is about another phase than the pointer's. */
   readonly subjectMismatch: StateSubjectMismatch | null;
-  /** The `data` of the `transition` changes, when any ran and returned some. */
+  /** What was left alone: each change's own rows, and each best-effort assertion that did not change. */
+  readonly skipped: ReadonlyArray<StateSkippedRow>;
+  /** The `data` of the changes, when any ran and returned some. */
   readonly data?: Record<string, unknown>;
 }
 
@@ -6881,7 +6920,18 @@ function applyStateWriteIntent(
     err.code = 'STATE_WRITE_INTENT_SUBJECT_REQUIRED';
     throw err;
   }
-  if (typeof changes !== 'function') assertStateDeclaredChanges(changes);
+  if (typeof changes !== 'function') {
+    assertStateDeclaredChanges(changes);
+    // Only an operation that works under the lock may claim no earlier value.
+    const unclaimed = new Set(intent.assertions.filter((a) => a.prior === 'none').map((a) => a.field.toLowerCase()));
+    for (const change of changes) {
+      const name = change.op === 'set-field' ? change.field : change.op === 'set-section' ? change.section : null;
+      if (name === null || !unclaimed.has(name.toLowerCase())) continue;
+      const err = new Error(`State write intent: ${change.op} of "${name}" needs a prior`) as Error & { code?: string };
+      err.code = 'STATE_WRITE_INTENT_PRIOR_INVALID';
+      throw err;
+    }
+  }
 
   const lockPath = acquireStateLock(statePath, clock);
   try {
@@ -6918,11 +6968,12 @@ function applyStateWriteIntent(
         updated: NO_UPDATED_FIELDS,
         conflicts: Object.freeze(conflicts.map((c) => Object.freeze(c))),
         subjectMismatch,
+        skipped: Object.freeze([]),
       });
     }
 
-    const applied = typeof changes === 'function'
-      ? { content: changes(pre), updated: [] as string[], data: undefined }
+    const applied: StateAppliedChanges = typeof changes === 'function'
+      ? { content: changes(pre), updated: [], skipped: [], declared: [], unreadable: [] }
       : applyStateDeclaredChanges(pre, statePath, changes);
     const transformed = applied.content;
     const result = (
@@ -6930,14 +6981,39 @@ function applyStateWriteIntent(
       written: boolean,
       updated: ReadonlyArray<string>,
       mismatch: StateSubjectMismatch | null = null,
+      skipped: ReadonlyArray<StateSkippedRow> = [],
     ): StateWriteIntentResult => Object.freeze({
       ...verification,
       written,
       updated,
       conflicts: Object.freeze([]),
       subjectMismatch: mismatch,
+      skipped: Object.freeze([...skipped]),
       ...(applied.data !== undefined ? { data: applied.data } : {}),
     });
+    const at = (content: string): { fm: Record<string, unknown>; body: string } => ({
+      fm: extractFrontmatter(content, statePath),
+      body: stripFrontmatter(content),
+    });
+    // The changes' own rows, then each best-effort assertion that did not change and has no row.
+    const leftAlone = (post: { fm: Record<string, unknown>; body: string }): StateSkippedRow[] => {
+      const rows = [...applied.skipped];
+      const named = new Set(rows.map((row) => row.field.toLowerCase()));
+      for (const a of intent.assertions) {
+        if (a.requirement !== 'best-effort' || named.has(a.field.toLowerCase())) continue;
+        if (!assertedTargetChanged({ fm, body }, post, a)) rows.push({ field: a.field, reason: 'unchanged' });
+      }
+      return rows;
+    };
+    // An addition no reader sees did not land, whatever its requirement.
+    const readable = (verification: StateWriteIntentVerification): StateWriteIntentVerification => (
+      applied.unreadable.length === 0 ? verification : Object.freeze({
+        ...verification,
+        ok: false,
+        reasons: Object.freeze([...new Set([...verification.reasons, STATE_WRITE_INTENT_FAILURE.REQUIRED_ASSERTION_MISSED])]),
+        missedRequired: Object.freeze([...new Set([...verification.missedRequired, ...applied.unreadable])]),
+      })
+    );
     // A refusal after the changes ran: one of them may have written a sidecar, so the caller rolls back, under the lock.
     const refused = (
       verification: StateWriteIntentVerification,
@@ -6948,8 +7024,10 @@ function applyStateWriteIntent(
     };
 
     if (transformed === pre) {
-      const unchanged = verifyStateWriteIntent(intent, pre, pre, statePath, undefined, phaseRead);
-      return unchanged.ok ? result(unchanged, false, NO_UPDATED_FIELDS) : refused(unchanged);
+      const unchanged = readable(verifyStateWriteIntent(intent, pre, pre, statePath, undefined, phaseRead));
+      return unchanged.ok
+        ? result(unchanged, false, NO_UPDATED_FIELDS, null, leftAlone({ fm, body }))
+        : refused(unchanged);
     }
 
     const preWriteState: StatePreWriteSnapshot = options.preWriteState ?? {};
@@ -6963,21 +7041,26 @@ function applyStateWriteIntent(
       assertReplacedSectionsHavePrior(
         intent, typeof changes === 'function' ? [] : changes, body, stripFrontmatter(changed),
       );
-      candidate = syncAndPreserveStateMd(pre, transformed, statePath, ctx, {
+      // One reading of the git head for the write and for the unchanged side.
+      let head: { sha: string | null } | undefined;
+      const sync = {
         resync: intent.resync,
         deriveProgressKeys: intent.deriveProgressKeys,
         explicitProgressField: intent.explicitProgressField,
         explicitPercentRefresh: intent.explicitPercentRefresh,
         authoritativeFm: options.authoritativeFm,
+        readHead: () => (head ??= { sha: readGitHeadSha(ctx) }).sha,
+      };
+      candidate = syncAndPreserveStateMd(pre, transformed, statePath, ctx, {
+        ...sync,
         divergedFields: options.divergedFields,
         preWriteState,
       });
-      verification = verifyStateWriteIntent(intent, pre, candidate, statePath, preWriteState.bodyDeltas, phaseRead);
+      verification = readable(verifyStateWriteIntent(intent, pre, candidate, statePath, preWriteState.bodyDeltas, phaseRead, {
+        unchanged: () => syncAndPreserveStateMd(pre, pre, statePath, ctx, sync),
+        declared: applied.declared,
+      }));
       normalized = normalizeContent(statePath, candidate, { prior: pre }).content;
-      const at = (content: string) => ({
-        fm: extractFrontmatter(content, statePath) as Record<string, unknown>,
-        body: stripFrontmatter(content),
-      });
       moved = findStatePointerMoveMismatch(
         intent, { fm, body }, at(changed), at(normalized), Object.keys(options.authoritativeFm ?? {}), transitions.write, phaseRead,
       );
@@ -7009,15 +7092,28 @@ function applyStateWriteIntent(
       );
     }
 
-    const sectionTargets = new Set(intent.assertions.filter(isSectionAssertion).map((a) => a.field));
-    const updated = reconcileReportedFields(
+    // A declared section is reported by its heading as the written file has it.
+    const written = at(normalized);
+    const headings: string[] = [];
+    const named: stateTransitionMod.StateFieldAssertion[] = [];
+    for (const a of intent.assertions) {
+      if (a.section === undefined) {
+        named.push(a);
+        continue;
+      }
+      const span = resolveStateSection(written.body, a.section);
+      if (span !== null && assertedTargetChanged({ fm, body }, written, a)) headings.push(span.heading);
+    }
+    const sectionTargets = new Set(named.filter(isSectionAssertion).map((a) => a.field));
+    const reconciled = reconcileReportedFields(
       statePath,
       preWriteState,
-      [...intent.assertions.map((a) => a.field), ...applied.updated],
+      [...named.map((a) => a.field), ...applied.updated],
       [],
       sectionTargets,
     );
-    return result(verification, true, Object.freeze(updated));
+    const updated = [...new Set([...headings, ...reconciled])];
+    return result(verification, true, Object.freeze(updated), null, leftAlone(written));
   } finally {
     releaseStateLock(lockPath);
   }
