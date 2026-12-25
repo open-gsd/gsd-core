@@ -75,7 +75,9 @@ const BLOCK = fc.option(fc.constantFrom(
   '| Finding | Severity | Disposition | Source |\n|---|---|---|---|', '| name | b |\n|---|---|\n| c | d |',
   '| loose | pipe |', '---', '# Phase 01: Code Review Disposition', '<legend>', '```\nunclosed', '```inline code```',
   '| CR-01 | critical | deferred | quoted |', '| BL-07 | critical | open | noted |',
-  'findings:\n  - id: CR-01\n    severity: info'
+  'findings:\n  - id: CR-01\n    severity: info',
+  '| Finding | Severity | Disposition | Source |\n|---|---|---|---|\n| CR-01 | critical | fixed | old |',
+  '| Finding | Severity | Disposition | Source |\n|---|---|---|---|\n| CR-01 | critical | fixed | old |\n\n<legend>'
 ), { nil: null });
 const PLACED = fc.tuple(BLOCK, BLOCK, BLOCK, BLOCK, BLOCK);
 
@@ -479,6 +481,15 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
       const lf = (text) => text.replace(/\r\n/g, '\n');
       const lines = (text) => lf(text).replace(/^---\r?\nphase: [\s\S]*?\r?\n---[ \t]*\r?\n/m, '').split('\n');
       const times = (list, line) => list.filter((l) => l === line).length;
+      // The frontmatter this run generated: from its first `titles: json` to the fence that closes it.
+      const generated = (text) => {
+        const all = lf(text).split('\n');
+        const from = all.indexOf('titles: json');
+        return all.slice(from, all.indexOf('---', from));
+      };
+      // id -> disposition, as the generated frontmatter states it.
+      const dispositions = (text) => new Map(generated(text).flatMap((l, i, fm) => (l.startsWith('  - id: ')
+        ? [[l.slice('  - id: '.length), fm[i + 2].slice('    disposition: '.length)]] : [])));
       try {
         put('01-REVIEW.md', reviewFor([{ id: 'CR-01', title: 'a' }, { id: 'WR-02', title: 'b' }]));
         const base = runOnce(dir, '01').ledger;
@@ -493,18 +504,21 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
         put('01-REVIEW-DISPOSITION.md', prior);
         const history = computeOpenFindings(dir, { scope: 'all' });
         const carried = runOnce(dir, '01');
-        // An open row of the generated frontmatter: its id line, two lines above `disposition: open`.
-        const fm = lf(carried.ledger).split('\n');
-        const openIds = fm.filter((l, i) => l.startsWith('  - id: ') && fm[i + 2] === '    disposition: open').map((l) => l.slice('  - id: '.length));
+        const openIds = [...dispositions(carried.ledger)].filter(([, d]) => d === 'open').map(([id]) => id);
         assert.deepStrictEqual(history.findings.map((f) => f.id).sort(), openIds.sort(), 'the two readers agree');
 
         put('01-REVIEW.md', reviewFor([{ id: 'CR-01', title: 'a' }, { id: 'WR-02', title: 'b' }, { id: 'IN-03', title: 'c' }]));
         put('01-REVIEW-DISPOSITION.md', prior);
         const out = runOnce(dir, '01');
-        const table = [...lf(out.ledger).matchAll(/^ {2}- id: (\S+)$/gm)].map((m) => m[1]);
-        for (const id of ['CR-01', 'WR-02', ...[...prior.matchAll(/^\| ((?:CR|BL|WR|IN)-\d+) \|/gm)].map((m) => m[1])]) {
-          assert.ok(table.includes(id) || out.stdout.includes(id), id + ' left the count without a word');
+        const table = dispositions(out.ledger);
+        for (const id of ['CR-01', 'WR-02']) assert.ok(table.has(id) || out.stdout.includes(id), id + ' left the count without a word');
+        // Every ledger-shaped row of the old file: the table says what the row says, or the console names the id.
+        for (const l of lf(prior).split('\n').filter((line) => ROW_LINE.test(line))) {
+          const [, id, , disposition] = l.split('|').map((cell) => cell.trim());
+          assert.ok(table.get(id) === disposition || out.stdout.includes(id), l + ' was passed over without a word');
         }
+        // A quoted ledger with rows above the frontmatter leaves no frontmatter to read: the old block stays as text.
+        const oldBlockStays = /^\| CR/m.test(notes[0]);
         const before = lines(prior), after = lines(out.ledger);
         notes.forEach((note, place) => {
           const fenced = note.startsWith('```\n|');
@@ -513,7 +527,9 @@ describe('#3829 — the disposition ledger is a render/re-parse fixed point', ()
             if (line.trim() === '') continue;
             // A row outside a fence between the title and the legend is a ledger row and moves into the table.
             if (row && !fenced && (place === 2 || place === 3)) continue;
-            if (row) assert.ok(times(after, line) >= 1, 'lost: ' + line);
+            // A quoted header with rows above the real table is taken for the table; its two header lines are regenerated.
+            if (place === 2 && /^\| CR/m.test(note) && /^\|(?: Finding |---)/.test(line)) continue;
+            if (row || oldBlockStays) assert.ok(times(after, line) >= 1, 'lost: ' + line);
             else assert.strictEqual(times(after, line), times(before, line), 'lost or doubled: ' + line);
           }
         });

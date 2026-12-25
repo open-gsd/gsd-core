@@ -607,6 +607,37 @@ describe('#6699 review pass history', () => {
       });
     }
 
+    // Where a quoted older ledger stands, either may win; the two readers must still pick the same one.
+    const REAL = BASE.replace('| WR-01 | warning | open | - |\n', () => `| WR-01 | warning | open | - |\n${LATER}\n`) + `\n${LEGEND}\n`;
+    const HEAD = '| Finding | Severity | Disposition | Source |\n|---|---|---|---|';
+    const QUOTED_TABLE = `${HEAD}\n${EXTRA}\n\n${LEGEND}`;
+    const fence = (text) => `\`\`\`\n${text}\n\`\`\``;
+    const above = (mark, note) => REAL.replace(mark, () => `${note}\n\n${mark}`);
+    const TITLE = '# Phase 07: Code Review Disposition';
+    const SHAPES = {
+      'an older copy of the ledger above the title': above(TITLE, REAL.slice(REAL.indexOf(TITLE)).replace(LATER, EXTRA)),
+      'a quoted table above the frontmatter': `${QUOTED_TABLE}\n\n${REAL}`,
+      'a fenced quoted table above the frontmatter': `${fence(QUOTED_TABLE)}\n\n${REAL}`,
+      'a quoted table above the title': above(TITLE, QUOTED_TABLE),
+      'a fenced quoted table above the title': above(TITLE, fence(QUOTED_TABLE)),
+      'a quoted table above the table': above('| Finding |', QUOTED_TABLE),
+      'a fenced quoted table above the table': above('| Finding |', fence(QUOTED_TABLE)),
+      'a quoted phase block above the frontmatter': `---\nphase: 07\n---\n\n${REAL}`,
+      'a quoted frontmatter below a ledger without one': `${REAL.slice(REAL.indexOf(TITLE))}\n---\nphase: 07\nrecorded: x\n---\n`,
+      'an empty table and a quoted table below the legend': `${REAL.replace(/^\| WR-.*\n/gm, '')}\n${HEAD}\n${EXTRA}\n`,
+      'a line that starts like the legend': above(LEGEND, 'Dispositions: `open` means nobody looked.'),
+      'a fenced header with rows above the table': above('| Finding |', fence(`${HEAD}\n${EXTRA}`)),
+    };
+    for (const [name, ledger] of Object.entries(SHAPES)) {
+      test(`the script and review-history keep the same findings open: ${name}`, () => {
+        put('07-REVIEW.md', reviewText([finding('IN-09', 'current')]));
+        put('07-REVIEW-DISPOSITION.md', ledger);
+        const read = open().findings.map((f) => f.id);
+        runLedger();
+        assert.deepEqual(open().findings.map((f) => f.id).sort(), ['IN-09', ...read].sort());
+      });
+    }
+
     test('the --auto backup cleanup glob the workflow ships (<stem>.iter[0-9]*.md) matches no archive and not the carried file', () => {
       const shipped = FIX_FLOW.match(/for _f in "\$\{REVIEW_PATH%\.md\}"(\.iter\[0-9\]\*\.md) /);
       assert.ok(shipped, 'cleanup_iteration_backups must still glob only .iter<digits>.md');

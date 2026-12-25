@@ -5423,6 +5423,66 @@ describe('#7394 round 2 — the ledgers the reviews drove', () => {
     }
   });
 
+  // Round 3: text a person quoted may be taken for the ledger, but never without a word.
+  const HD = HEADER + '\n|---|---|---|---|';
+  const OLDROW = '| CR-01 | critical | fixed | QOLD |';
+  const fenceIt = (text) => F + '\n' + text + '\n' + F;
+  const quoted = () => HD + '\n' + OLDROW + '\n\n' + legend().trimEnd();
+  const stated = (text) => (/- id: CR-01\r?\n {4}severity: \w+\r?\n {4}disposition: (\w+)/.exec(text.slice(text.indexOf('titles: json'))) || [])[1];
+  const NAMED = /are not counted: [^)]*CR-01[^)]*\) \(compare/;
+  const older = () => base().slice(base().indexOf(TITLE)).replace('| CR-01 | critical | deferred | why |', OLDROW);
+  const QUOTES = {
+    'an older copy of the ledger above the real title': [() => insert('title', older()), 'fixed'],
+    'a quoted table and legend above the frontmatter': [() => insert('top', quoted()), 'deferred'],
+    'a fenced table and legend above the frontmatter': [() => insert('top', fenceIt(quoted())), 'deferred'],
+    'a quoted table and legend above the title': [() => insert('title', quoted()), 'deferred'],
+    'a fenced table and legend above the title': [() => insert('title', fenceIt(quoted())), 'deferred'],
+    'a quoted table and legend above the table': [() => insert('table', quoted()), 'fixed'],
+    'a fenced table and legend above the table': [() => insert('table', fenceIt(quoted())), 'deferred'],
+    'a closed fence with header and rows above the table': [() => insert('table', fenceIt(HD + '\n' + OLDROW)), 'deferred'],
+    'an empty table and a quoted table below the legend': [() => base().replace(/^\| (CR|WR)-.*\r?\n/gm, '') + '\n' + HD + '\n' + OLDROW + '\n', 'open'],
+    'a fenced row of the table above the legend': [() => insert('legend', fenceIt(OLDROW)), 'deferred'],
+    'a row below the legend that reopens a finding': [() => base() + '\n| CR-01 | critical | open | reopened |\n', 'deferred'],
+  };
+  for (const [name, [prior, winner]] of Object.entries(QUOTES)) {
+    test(`${name} is named when it differs from what was read`, () => {
+      const out = run(prior(), SAME);
+      assert.strictEqual(stated(out.ledger), winner);
+      assert.match(out.stdout, NAMED);
+      const again = run(out.ledger, SAME);
+      assert.ok(again.wroteNothing && again.ledger === out.ledger, again.stdout);
+    });
+  }
+
+  test('a quoted row that says what the table says is not named', () => {
+    const out = run(base() + '\n| CR-01 | critical | deferred | why |\n', SAME);
+    assert.doesNotMatch(out.stdout, /are not counted/);
+  });
+
+  test('a phase block without a recorded line is not the frontmatter', () => {
+    const note = fenceIt('---\nphase: 01\nNOTE1\n---');
+    const out = run(insert('top', note), MORE);
+    assert.ok(out.ledger.includes(note), out.ledger);
+    assert.strictEqual(count(out.ledger, '\nfindings:\n'), 1);
+    assert.match(out.ledger, DEFERRED);
+  });
+
+  test('a frontmatter quoted below a ledger without one stays text', () => {
+    const note = '\n---\nphase: 01\nfindings:\n  - id: CR-01\n    title: "zz"\nrecorded: x\n---\n';
+    const out = run(noFm(base()) + note, MORE);
+    assert.ok(out.ledger.endsWith(note), out.ledger);
+    assert.match(out.ledger, DEFERRED);
+  });
+
+  test('a line that starts like the legend between table and legend is not the legend', () => {
+    const line = 'Dispositions: `open` means NOTE1';
+    const prior = insert('legend', line);
+    const out = run(prior, MORE);
+    assert.ok(out.ledger.includes('\n' + line + '\n'), out.ledger);
+    assert.strictEqual(count(out.ledger, 'Dispositions: `open` ('), 1);
+    assert.match(out.ledger, DEFERRED);
+  });
+
   test('a dangling link at the ledger path is not written through', { skip: process.platform === 'win32' }, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-'));
     try {
