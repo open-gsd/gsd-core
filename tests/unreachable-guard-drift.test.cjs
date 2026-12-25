@@ -850,11 +850,11 @@ describe('Property tests', () => {
 // A `--update` spawn of the REAL script would therefore overwrite the
 // repo's own committed baseline, which "No test may mutate the repo's
 // committed baseline file" forbids outright. `buildIsolatedGuard` copies
-// the script AND everything it requires into a throwaway root, so the copy's own `__dirname` resolves inside the temp tree and
-// every one of its filesystem effects (reads AND `--update`'s write) stay
-// fully isolated — this is still the real CLI end-to-end, not a pure-
-// function call, just running from a location that makes isolation
-// possible.
+// the script AND everything it requires into a throwaway root, so the
+// copy's own `__dirname` resolves inside the temp tree and every one of its
+// filesystem effects (reads AND `--update`'s write) stay fully isolated —
+// this is still the real CLI end-to-end, not a pure-function call, just
+// running from a location that makes isolation possible.
 
 function buildIsolatedGuard(root) {
   return copyScriptWithDeps(REPO_ROOT, root, path.relative(REPO_ROOT, DRIFT_SCRIPT));

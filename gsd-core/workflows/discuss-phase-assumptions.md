@@ -168,6 +168,7 @@ Read project-level and prior phase context to avoid re-asking decided questions.
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
+echo "PLANNING_ROOT=${PLANNING_ROOT}" # the analyzer's spawn prompt takes this value
 GSD_WS="${GSD_WS:-}"
 PROJECT_PATH=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path)
 cat "${PROJECT_PATH}" 2>/dev/null || true
@@ -299,6 +300,7 @@ Agent(subagent_type="gsd-assumptions-analyzer", model="{ANALYZER_MODEL}", prompt
 Analyze the codebase for Phase {PHASE}: {phase_name}.
 
 Phase goal: {roadmap_description}
+Planning root: {PLANNING_ROOT}
 Prior decisions: {prior_decisions_summary}
 Codebase scout hints: {codebase_context_summary}
 Calibration: {calibration_tier}
