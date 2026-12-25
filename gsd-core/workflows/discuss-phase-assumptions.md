@@ -142,6 +142,8 @@ If "Skip": Exit workflow
 
 **If doesn't exist:**
 
+If `ls ${phase_dir}/*-CONTEXT-DRAFT.md` lists a draft, first follow **Draft** in `$HOME/.claude/gsd-core/references/decision-format-check.md`.
+
 Check `has_plans` and `plan_count` from init. **If `has_plans` is true:**
 
 **If `--auto`:** Auto-select "Continue and replan after". Log: `[auto] Plans exist — continuing with assumption analysis, will replan after.`
@@ -548,6 +550,8 @@ Downstream agents MUST read `{padded_phase}-SPEC.md` before planning or implemen
 ```
 
 Write file.
+
+**Check the decision format:** before any commit or auto-advance, read `$HOME/.claude/gsd-core/references/decision-format-check.md` and follow it.
 </step>
 
 <step name="write_discussion_log">
