@@ -426,7 +426,7 @@ describe('preconditions', () => {
 
   test('an untracked file under gsd-core/ fails the run with exit 2', (t) => {
     const stray = path.join(ROOT, 'gsd-core', `zz-untracked-${process.pid}.md`);
-    t.after(() => fs.rmSync(stray, { force: true }));
+    t.after(() => cleanup(stray));
     fs.writeFileSync(stray, 'x\n');
     const r = runGen(['--check']);
     assert.equal(r.code, 2, `stdout=${r.stdout} stderr=${r.stderr}`);
