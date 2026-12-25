@@ -931,6 +931,8 @@ function _removeGsdEntries(destDir: string, kind: any, owns?: (name: string) => 
 // ---------------------------------------------------------------------------
 
 const USER_OWNED_SKILL_DIRS: readonly string[] = installProfiles.USER_OWNED_SKILL_DIRS;
+/** For names read from disk: the user may have typed any spelling the filesystem folds. */
+const isUserOwnedSkillDir: (name: string) => boolean = installProfiles.isUserOwnedSkillDir;
 
 /** The skill dirs each writer wrote, keyed on the resolved skills dir (recordWrittenSkillDirs). */
 const writtenSkillDirs = new Map<string, Set<string>>();
@@ -1203,7 +1205,7 @@ function _runLegacyInstallMigrations(runtime: string, configDir: string, scope: 
         if (!entry.isDirectory()) continue;
         // gsd-dev-preferences is user content even when an old manifest records
         // it, and nothing here restores it (#2973), so it is never removed.
-        if (!ownsSkillDir(entry.name) || USER_OWNED_SKILL_DIRS.includes(entry.name)) {
+        if (!ownsSkillDir(entry.name) || isUserOwnedSkillDir(entry.name)) {
           kept.push(entry.name);
           continue;
         }
@@ -1636,7 +1638,7 @@ function installRuntimeArtifacts(
           // loses a symlinked SKILL.md. The restore remains for prune paths that
           // do not consult `owns`.
           const notOwned = _removeGsdEntries(dest, kind,
-            (name) => !USER_OWNED_SKILL_DIRS.includes(name) && (stagedNames.has(name) || ownsSkillDir(name)));
+            (name) => !isUserOwnedSkillDir(name) && (stagedNames.has(name) || ownsSkillDir(name)));
           _warnPreservedSkillDirs(dest, notOwned);
           _copyStaged(item.sourceDir, dest, kind, configDir, runtime);
           // The dirs _copyStaged just wrote: each directory child of the stage.
@@ -1836,7 +1838,7 @@ function installOpencodeFamilySkills(
     dest,
     // Never pruned, as in installRuntimeArtifacts: the restore skips symlinks.
     _removeGsdEntries(dest, skillsKindEntry,
-      (name) => !USER_OWNED_SKILL_DIRS.includes(name) && (rawStemNames.has(name) || ownsSkillDir(name))),
+      (name) => !isUserOwnedSkillDir(name) && (rawStemNames.has(name) || ownsSkillDir(name))),
   );
 
   let count = 0;
@@ -2476,6 +2478,7 @@ export = {
   clearWrittenSkillDirs,
   _warnPreservedSkillDirs,
   USER_OWNED_SKILL_DIRS,
+  isUserOwnedSkillDir,
   _snapshotDir,
   _restoreDir,
   _removeHermesBareStemDirs,

@@ -746,6 +746,15 @@ const CAPABILITY_SKILL_MARKER = '.gsd-capability-skill';
 const USER_OWNED_SKILL_DIRS: readonly string[] = ['gsd-dev-preferences'];
 
 /**
+ * Whether `name` can be one of the user's directories on some filesystem: macOS
+ * and Windows fold case, and Windows drops trailing dots and spaces.
+ */
+function isUserOwnedSkillDir(name: string): boolean {
+  const folded = name.normalize('NFC').toLowerCase().replace(/[. ]+$/, '');
+  return USER_OWNED_SKILL_DIRS.includes(folded);
+}
+
+/**
  * Look up an installed third-party capability's already-authored SKILL.md for
  * `stem`, bound to its DECLARING capability via the registry's
  * `capabilityClusters` view (capId -> owned stems) — NEVER by scanning every
@@ -787,8 +796,8 @@ const USER_OWNED_SKILL_DIRS: readonly string[] = ['gsd-dev-preferences'];
 function readInstalledCapabilitySkill(stem: string, registry: CapabilityRegistry | undefined): { capId: string; content: string } | null {
   if (!isSafeCapabilitySkillStem(stem)) return null;
   // With or without the runtime's `gsd-` prefix (Hermes uses none).
-  if (USER_OWNED_SKILL_DIRS.some((dir) => dir === stem || dir === `gsd-${stem}`)) return null;
-  if (!registry ||!registry.capabilityClusters || typeof registry.capabilityClusters !== 'object') return null;
+  if (isUserOwnedSkillDir(stem) || isUserOwnedSkillDir(`gsd-${stem}`)) return null;
+  if (!registry || !registry.capabilityClusters || typeof registry.capabilityClusters !== 'object') return null;
   const capId = _owningCapabilityId(stem, registry.capabilityClusters);
   if (capId === null) return null;
   // Defense-in-depth: capId is a real accepted-capability directory name (a
@@ -1495,6 +1504,7 @@ export = {
   capabilityClusterStems,
   CAPABILITY_SKILL_MARKER,
   USER_OWNED_SKILL_DIRS,
+  isUserOwnedSkillDir,
   // Back-compat / deprecated
   MINIMAL_SKILL_ALLOWLIST,
   isMinimalMode,

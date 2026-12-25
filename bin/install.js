@@ -839,6 +839,7 @@ const {
   createSkillDirOwnership,
   _warnPreservedSkillDirs,
   USER_OWNED_SKILL_DIRS,
+  isUserOwnedSkillDir,
 } = installEngine;
 
 // #2875 (epic #2866 Phase 6): durable on-disk staging for USER_OWNED_ARTIFACTS
@@ -4570,12 +4571,12 @@ function generateCodexAgentToml(agentName, agentContent, modelOverrides = null, 
  */
 function cleanupCodexSkillMetadataSidecars(skillsDir, owns) {
   if (!fs.existsSync(skillsDir)) return;
-  // USER_OWNED_SKILL_DIRS (#2973) is the engine's one list. We MUST skip these
+  // isUserOwnedSkillDir (#2973) is the engine's one rule. We MUST skip these
   // dirs — their contents are user-generated and must never be modified by
   // GSD's install path.
   for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
     if (!entry.isDirectory() || !entry.name.startsWith('gsd-')) continue;
-    if (USER_OWNED_SKILL_DIRS.includes(entry.name)) continue; // preserve user content
+    if (isUserOwnedSkillDir(entry.name)) continue; // preserve user content
     // #5161: install keeps gsd-* dirs GSD does not own; their files are not
     // GSD's sidecars to clean.
     if (owns && !owns(entry.name)) continue;
@@ -4628,7 +4629,7 @@ function cleanupWindsurfLegacyDevinSkills(workspaceDir, owns) {
   // dir itself, so asking after a removal would report the removed dir as kept.
   // USER_OWNED_SKILL_DIRS (#2973) dirs are never candidates.
   const candidates = fs.readdirSync(legacySkillsDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name.startsWith('gsd-') && !USER_OWNED_SKILL_DIRS.includes(entry.name));
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith('gsd-') && !isUserOwnedSkillDir(entry.name));
   const notOwned = owns ? candidates.filter((entry) => !owns(entry.name)).map((entry) => entry.name) : [];
 
   for (const entry of candidates) {
@@ -4692,7 +4693,7 @@ function cleanupMovedSkillsOldLocation(oldSkillsDir, prefix, owns) {
   // dir itself, so asking after a removal would report the removed dir as kept.
   // USER_OWNED_SKILL_DIRS (#2973) dirs are never candidates.
   const candidates = fs.readdirSync(oldSkillsDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name.startsWith(prefix) && !USER_OWNED_SKILL_DIRS.includes(entry.name));
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith(prefix) && !isUserOwnedSkillDir(entry.name));
   const notOwned = owns ? candidates.filter((entry) => !owns(entry.name)).map((entry) => entry.name) : [];
 
   for (const entry of candidates) {
@@ -13236,7 +13237,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
         .map(e => ({ name: e.name, isDir: e.isDirectory(), owned: ownsSkillDir(e.name) }));
       // gsd-dev-preferences is user content even when an old manifest records
       // it, and nothing here restores it (#2973), so it is never removed.
-      const staleGsd = prefixed.filter(e => e.isDir && e.owned && !USER_OWNED_SKILL_DIRS.includes(e.name));
+      const staleGsd = prefixed.filter(e => e.isDir && e.owned && !isUserOwnedSkillDir(e.name));
       for (const e of staleGsd) {
         fs.rmSync(path.join(staleSkillsDir, e.name), { recursive: true });
       }
