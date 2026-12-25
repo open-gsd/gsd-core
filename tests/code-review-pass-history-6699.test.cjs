@@ -1623,7 +1623,9 @@ describe('#6699 the workflows and agents use the history', () => {
     assert.ok(prompt.includes('carried_findings_path: {CARRIED_PATH}'), 'and named in the config');
     const spawn = loop.slice(respawn, loop.indexOf('# Check if fixer succeeded'));
     const removal = spawn.indexOf('rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"');
-    assert.ok(removal > spawn.indexOf('Wait for the subagent'), 'and deleted by its literal path once the fixer returned');
+    // The removal follows the dispatch line (`spawn` starts there), and the wait rule is stated above the loop.
+    assert.ok(removal > 0, 'and deleted by its literal path after the fixer call');
+    assert.ok(loop.slice(0, respawn).includes('until the\nsubagent returns its result'), 'the fixer is waited for before the shell goes on');
   });
 
   for (const file of ['gsd-code-reviewer.md', 'gsd-code-reviewer.compact.md']) {
