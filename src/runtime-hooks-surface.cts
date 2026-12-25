@@ -45,6 +45,27 @@ import {
   resolveHookScripts,
   buildHookBusEntries,
 } from './host-integration-adapters/imperative-hook-bus.cjs';
+import { escapeRegex } from './pattern.cjs';
+// The reader of hook calls, and the text constants the builders below share with it.
+import {
+  gsdHookCallPath,
+  gsdHookCallFile,
+  gsdHookFileName,
+  forwardSlashes,
+  substitutes,
+  unquotePowerShell,
+  powerShellRunnerArg,
+  NODE_CHAIN_HEAD,
+  NODE_CHAIN_TAIL,
+  PS_RUNNER_HEAD,
+  PS_RUNNER_MIDDLE,
+  PS_RUNNER_TAIL,
+  PS_LITERAL,
+  PS_PROJECT_EXPR,
+  PS_HOME_EXPR,
+  POWERSHELL_STATUSLINE_COMMAND,
+  JS_RUNNER_NAME,
+} from './gsd-hook-call.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import shellCmdProjection = require('./shell-command-projection.cjs');
 // The install file plan requires this module only inside its planners, so no load cycle.
@@ -63,7 +84,7 @@ const {
   resolveExecutableBinary,
 } = shellCmdProjection as {
   isManagedHookBasename: (scriptPath: string, opts?: { surface?: string }) => boolean;
-  isManagedHookCommand: (cmd: string | null | undefined, opts?: { surface?: string; includeLegacyAliases?: boolean; configDir?: string; args?: unknown[] }) => boolean;
+  isManagedHookCommand: (cmd: string | null | undefined, opts?: { surface?: string; includeLegacyAliases?: boolean; configDir?: string; installDir?: string; args?: unknown[] }) => boolean;
   projectLegacySettingsHookCommand: (opts: { runnerToken: string; scriptPath: string; scriptToken: string; runtime: string; platform: string }) => string | null;
   projectManagedHookCommand: (opts: { absoluteRunner: string; scriptPath: string; runtime: string; platform: string; hookShell?: string }) => string | null;
   projectPortableHookBaseDir: (opts: { configDir: string; homeDir: string }) => string;
@@ -618,11 +639,6 @@ function buildNodeRunnerChainToken(opts?: NodeNormOpts): string | null {
   return `${NODE_CHAIN_HEAD}${baked}${NODE_CHAIN_TAIL}`;
 }
 
-// The text of the node runner chain around the baked path; gsdHookCallFile matches it whole. `${…}` in the tail is
-// shell parameter expansion, not interpolation.
-const NODE_CHAIN_HEAD = '"$(for n in "';
-const NODE_CHAIN_TAIL = '" "$(command -v node)" /usr/local/bin/node /usr/bin/node; do [ -x "$n" ] && { [ "${n#/}" != "$n" ] || [ "${n#?:}" != "$n" ]; } && printf \'%s\' "$n" && break; done)"';
-
 /**
  * #3662 — the install-time node path as a shell-safe QUOTED token, carrying
  * the same double-quote escaping as the chain token (`escapePosixDoubleQuoted`
@@ -760,17 +776,6 @@ function buildPowerShellHookCommand(scriptToken: string, opts?: NodeNormOpts): s
   return `& ${PS_RUNNER_HEAD}${baked}${PS_RUNNER_MIDDLE}${scriptToken}${PS_RUNNER_TAIL}`;
 }
 
-// The text of the PowerShell runner around the baked path and the script argument; powerShellRunnerArg matches it
-// whole. This is the only form the installer has written (#5850).
-const PS_RUNNER_HEAD = '((@(';
-const PS_RUNNER_MIDDLE = ") + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) ";
-const PS_RUNNER_TAIL = '; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })';
-// The inside of a PowerShell single-quoted literal, where every quote character is doubled (powerShellQuote).
-const PS_LITERAL_BODY = "(?:[^'\\u2018-\\u201B]|''|\\u2018\\u2018|\\u2019\\u2019|\\u201A\\u201A|\\u201B\\u201B)*";
-const PS_LITERAL = new RegExp(`^'(${PS_LITERAL_BODY})'$`);
-const PS_PROJECT_EXPR = new RegExp(`^\\(\\$env:CLAUDE_PROJECT_DIR \\+ '(${PS_LITERAL_BODY})'\\)$`);
-const PS_HOME_EXPR = new RegExp(`^\\(\\$HOME \\+ '(${PS_LITERAL_BODY})'\\)$`);
-
 /**
  * Local installs anchor the script under `"$CLAUDE_PROJECT_DIR"/<dir>`; the
  * PowerShell spelling of that variable is `$env:CLAUDE_PROJECT_DIR`.
@@ -800,24 +805,6 @@ function buildPowerShellStatusLineCommand(scriptPath: string, opts?: NodeNormOpt
   const b = powerShellQuote(baked);
   const sc = powerShellQuote(script);
   return `powershell -NoProfile -Command "if (Test-Path -LiteralPath ${b}) { & ${b} ${sc} } else { & node ${sc} }"`;
-}
-
-const POWERSHELL_STATUSLINE_COMMAND = /^powershell -NoProfile -Command "if \(Test-Path -LiteralPath '(?:[^']|'')*'\) \{ & '(?:[^']|'')*' '((?:[^']|'')*)' \} else \{ & node '((?:[^']|'')*)' \}"$/;
-
-function unquotePowerShell(value: string): string {
-  return value.replace(/(['\u2018\u2019\u201A\u201B])\1/g, '$1');
-}
-
-/**
- * The script argument of a PowerShell runner command, as written; null for any other command. #7329: the text around
- * it is matched whole, so a command with a statement of its own is no runner, and reading takes linear time.
- */
-function powerShellRunnerArg(command: string): string | null {
-  const body = command.replace(/^&\s+/, '').trim();
-  if (!body.startsWith(PS_RUNNER_HEAD) || !body.endsWith(PS_RUNNER_TAIL)) return null;
-  const end = body.indexOf(PS_RUNNER_MIDDLE, PS_RUNNER_HEAD.length);
-  if (end < 0 || !PS_LITERAL.test(body.slice(PS_RUNNER_HEAD.length, end))) return null;
-  return body.slice(end + PS_RUNNER_MIDDLE.length, body.length - PS_RUNNER_TAIL.length);
 }
 
 /**
@@ -878,7 +865,8 @@ function projectPowerShellHookShell(settings: Settings): boolean {
     for (const entry of entries) {
       if (!entry || !Array.isArray(entry.hooks)) continue;
       for (const h of entry.hooks) {
-        if (!h || !isPowerShellRunnerCommand(h.command) || !isManagedHookCommand(h.command, { surface: 'settings-json' })) continue;
+        if (!h || !isPowerShellRunnerCommand(h.command)
+          || !isManagedHookCommand(h.command, { surface: 'settings-json', args: h.args })) continue;
         if (h.shell === 'powershell') continue;
         h.shell = 'powershell';
         changed = true;
@@ -925,8 +913,6 @@ const CHAIN_RUNNER_COMMAND = /^"\$\(for n in [\s\S]*?printf '%s' "\$n" && break;
 const RESOLVER_RUNNER_COMMAND = /^(?:"[^"]*bash(\.exe)?"|bash)\s+"[^"]*gsd-node-runner\.sh"\s+"[^"]*"\s+\S/;
 // #7329: the first word of a `<runner> <script>` command an older installer wrote for a JS hook. Any other word
 // (`sha256sum hooks/gsd-write-guard.js`) is a command of the user's own.
-// An installer baked its own process.execPath, so: node under any of its names, or bun.
-const JS_RUNNER_NAME = '(?:node(?:js|-?\\d+(?:\\.\\d+)*)?|bun)';
 const LEGACY_NODE_RUNNER = new RegExp(`(?:^|/)${JS_RUNNER_NAME}(?:\\.exe)?$`, 'i');
 // The same for a `.sh` hook: an older installer wrote bare `bash` or the resolved Git Bash path.
 const LEGACY_BASH_RUNNER = /(?:^|\/)(?:ba)?sh(?:\.exe)?$/i;
@@ -1059,109 +1045,6 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
     }
   }
   return changed;
-}
-
-// #7329: the only runners a pure hook call may name: those of a JS hook, and the shells.
-const HOOK_RUNNER_BASENAME = new RegExp(`^(?:${JS_RUNNER_NAME}|bash|sh|zsh|pwsh|powershell)(?:\\.exe)?$`, 'i');
-// One shell word, quoted parts and all; no operator or substitution outside the quotes. Words are parted by spaces and
-// tabs only: a newline ends a command. readShellWord says what a word may hold.
-const SHELL_WORD = '((?:"[^"]*"|\'[^\']*\'|[^\\s"\';&|<>()`])+)';
-const CHAIN_CALL_REST = new RegExp(`^[ \\t]+${SHELL_WORD}$`);
-const RESOLVER_CALL_SHAPE = new RegExp(`^((?:"[^"]*bash(?:\\.exe)?"|bash)[ \\t]+"[^"]*gsd-node-runner\\.sh"[ \\t]+"[^"]*")[ \\t]+${SHELL_WORD}$`);
-const PLAIN_CALL_SHAPE = new RegExp(`^(?:${SHELL_WORD}[ \\t]+)?${SHELL_WORD}$`);
-
-/**
- * #7329: a shell word without its quotes; null when the shell would expand more in it than the variable its path starts
- * from (`$NAME/`, `${NAME}/`). Single-quoted text and `\$` are taken as written.
- */
-function readShellWord(word: string): string | null {
-  let value = '';
-  let expanding = '';
-  for (const [piece, double, single] of word.matchAll(/"([^"]*)"|'([^']*)'|\\\$|[^]/g)) {
-    const text = double ?? single ?? piece.slice(-1);
-    value += text.replace(/\\\$/g, '$');
-    expanding += single === undefined && piece !== '\\$' ? text.replace(/\\\$/g, '_') : '_';
-  }
-  return /[$`]/.test(expanding.replace(/^\$(?:\{\w+\}|\w+)(?=[\\/])/, '')) ? null : value;
-}
-
-/**
- * The script a PowerShell runner or statusLine command names; undefined when the command is neither, null when its
- * argument is none this can read. A literal may hold a `$`, which parsePowerShellScript cannot spell for bash.
- */
-function powerShellCallPath(command: string): string | null | undefined {
-  const status = command.match(POWERSHELL_STATUSLINE_COMMAND);
-  if (status) return unquotePowerShell(status[2]);
-  const arg = powerShellRunnerArg(command);
-  if (arg === null) return undefined;
-  const literal = arg.match(PS_LITERAL);
-  if (literal) return unquotePowerShell(literal[1]);
-  const anchored = arg.match(/^"\$(?:env:)?(CLAUDE_PROJECT_DIR|HOME)(\/[^"\u201C-\u201E$`]*)"$/);
-  if (anchored) return `$${anchored[1]}${anchored[2]}`;
-  const project = arg.match(PS_PROJECT_EXPR);
-  if (project) return `$CLAUDE_PROJECT_DIR${unquotePowerShell(project[1])}`;
-  const home = arg.match(PS_HOME_EXPR);
-  return home ? `$HOME${unquotePowerShell(home[1])}` : null;
-}
-
-/** Whether shell text runs a command of its own: an unescaped `$(` or backtick. */
-function substitutes(text: string): boolean {
-  return /\$\(|`/.test(text.replace(/\\./g, ''));
-}
-
-/** The text after the installer's node runner chain, when `command` starts with exactly that chain; else null. */
-function afterNodeChain(command: string): string | null {
-  if (!command.startsWith(NODE_CHAIN_HEAD)) return null;
-  const end = command.indexOf(NODE_CHAIN_TAIL, NODE_CHAIN_HEAD.length);
-  if (end < 0 || !/^(?:\\.|[^"\\`$])*$/.test(command.slice(NODE_CHAIN_HEAD.length, end))) return null;
-  return command.slice(end + NODE_CHAIN_TAIL.length);
-}
-
-/** A path with `/` for each run of separators: a JSON-escaped Windows path reaches the command with `\\` doubled. */
-function forwardSlashes(text: string): string {
-  return text.replace(/[\\/]+/g, '/');
-}
-
-/** The `gsd-*` file name when `scriptPath` is a path ending in `hooks/<that file>`, else null. */
-function gsdHookFileName(scriptPath: string): string | null {
-  if (/\$\(|`/.test(scriptPath)) return null;
-  const m = forwardSlashes(scriptPath).match(/(?:^|\/)hooks\/(gsd-[\w.-]+\.(?:js|sh))$/);
-  return m ? m[1] : null;
-}
-
-function isHookRunner(word: string): boolean {
-  const runner = readShellWord(word);
-  return runner !== null && HOOK_RUNNER_BASENAME.test(runner.replace(/\\/g, '/').split('/').pop() || '');
-}
-
-/**
- * #7329: the GSD hook file a hook calls, when calling it is all the hook does: an optional runner and one path ending
- * in `hooks/<gsd file>`, or the runner with that path as its only argument. null for every other command, among them
- * one that only names the file (`sha256sum hooks/gsd-write-guard.js >> log`).
- */
-function gsdHookCallFile(hook: HookEntry): string | null {
-  const scriptPath = gsdHookCallPath(hook);
-  return scriptPath === null ? null : gsdHookFileName(scriptPath);
-}
-
-/** The path such a hook calls, quotes gone; null when the hook is no call of that shape. */
-function gsdHookCallPath(hook: HookEntry): string | null {
-  if (!hook || typeof hook.command !== 'string') return null;
-  const command = hook.command.trim();
-  if (Array.isArray(hook.args) && hook.args.length > 0) {
-    const [script] = hook.args;
-    return hook.args.length === 1 && typeof script === 'string' && isHookRunner(command) ? script : null;
-  }
-  const powerShell = powerShellCallPath(command);
-  if (powerShell !== undefined) return powerShell;
-  const trimmed = command.replace(/^&[ \t]+/, '');
-  const chained = afterNodeChain(trimmed)?.match(CHAIN_CALL_REST);
-  if (chained) return readShellWord(chained[1]);
-  const resolved = trimmed.match(RESOLVER_CALL_SHAPE);
-  if (resolved) return substitutes(resolved[1]) ? null : readShellWord(resolved[2]);
-  const m = trimmed.match(PLAIN_CALL_SHAPE);
-  if (!m || (m[1] !== undefined && !isHookRunner(m[1]))) return null;
-  return readShellWord(m[2]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1536,6 +1419,7 @@ function planCodexHooksJsonEvent(targetDir: string, eventName: string, opts: Rec
         surface: 'codex-hooks-json',
         includeLegacyAliases: true,
         configDir: targetDir,
+        args: (hook as { args?: unknown[] } | null)?.args,
       });
       if (managed) removedLegacy = true;
       return !managed;
@@ -3618,7 +3502,7 @@ type SettingsJsonCommandKey =
   | 'resumeHookCommand';
 
 interface SettingsJsonHookRow {
-  /** Hook script basename under <targetDir>/hooks/; its extension-less stem is what `referencesHook` matches. */
+  /** Hook script basename under <targetDir>/hooks/; its extension-less stem is what `registersHook` matches. */
   readonly file: string;
   /** `post`/`pre` resolve to the descriptor's PostToolUse/AfterTool and PreToolUse/BeforeTool dialect. */
   readonly event: SettingsJsonHookEvent;
@@ -3773,8 +3657,8 @@ function hookStem(file: string): string {
                   @typescript-eslint/no-unsafe-call,
                   @typescript-eslint/no-unsafe-assignment,
                   @typescript-eslint/no-explicit-any */
-function groupReferencesHook(entry: any, stem: string): boolean {
-  return Boolean(entry.hooks && entry.hooks.some((h: HookEntry) => referencesHook(h as Record<string, unknown>, stem)));
+function groupRegistersHook(entry: any, stem: string, installDir: string): boolean {
+  return Boolean(entry && entry.hooks && entry.hooks.some((h: HookEntry) => registersHook(h as Record<string, unknown>, stem, installDir)));
 }
 
 function resolveRowTimeout(timeout: number | 'blocking' | undefined): number | undefined {
@@ -3878,8 +3762,45 @@ function looseScriptPath(scriptPath: string, projectDir: string | null): string 
 }
 
 /** #7329: whether a hook is nothing but a call of the row's script. */
-function callsRowScript(h: HookEntry, stem: string): boolean {
-  return gsdHookCallFile(h)?.replace(/\.(?:js|sh)$/, '') === stem;
+function callsRowScript(h: HookEntry, stem: string, installDir: string): boolean {
+  return Boolean(h) && gsdHookCallFile(h, { installDir })?.replace(/\.(?:js|sh)$/, '') === stem;
+}
+
+/** Whether `text` holds the script name `stem` as a word of its own. */
+function namesScript(text: unknown, stem: string): boolean {
+  return typeof text === 'string' && new RegExp(`(?<![\\w-])${escapeRegex(stem)}(?![\\w-])`).test(text);
+}
+
+/**
+ * #7539: after uninstall removed the scripts `removedFiles`, say which hooks and statusLine stay although they name
+ * one. Never the command text: it can hold secrets.
+ */
+function noteKeptHooks(settings: any, removedFiles: readonly string[]): void {
+  const events = Object.entries((settings.hooks || {}) as Record<string, unknown>).flatMap(([event, entries]) =>
+    (Array.isArray(entries) ? entries as ({ hooks?: unknown } | null)[] : [])
+      .flatMap((entry) => (entry && Array.isArray(entry.hooks) ? entry.hooks as unknown[] : [])
+        .map((h) => [event, h] as const)));
+  for (const [where, h] of [['statusLine', settings.statusLine] as const, ...events]) {
+    if (!h || typeof h !== 'object') continue;
+    const hook = h as Record<string, unknown>;
+    const texts = [hook['command'], hook['url'], ...(Array.isArray(hook['args']) ? hook['args'] as unknown[] : [])];
+    const named = removedFiles.filter((file) => texts.some((t) => typeof t === 'string'
+      && new RegExp(`(?<![\\w.-])${escapeRegex(file)}(?![\\w-]|\\.\\w)`).test(t)));
+    if (named.length > 0) {
+      console.log(`  ${yellow}i${reset}  ${where}: kept an entry that names ${named.join(', ')} — GSD removed that script, so check the entry`);
+    }
+  }
+}
+
+/** #7540: a row is registered beside a hook that only names its script; say which, without its command text. */
+function noteMentioningHooks(entries: any[], event: string, file: string, installDir: string): void {
+  const stem = hookStem(file);
+  const mentions = entries.flatMap((entry) => (entry && Array.isArray(entry.hooks) ? entry.hooks : []) as Record<string, unknown>[])
+    .some((h) => h && !registersHook(h, stem, installDir)
+      && [h['command'], h['url'], ...(Array.isArray(h['args']) ? h['args'] as unknown[] : [])].some((t) => namesScript(t, stem)));
+  if (mentions) {
+    console.log(`  ${yellow}⚠${reset}  ${event}: a hook names ${file} but does not call it — GSD registered its own and left that hook unchanged`);
+  }
 }
 
 /**
@@ -3889,8 +3810,8 @@ function callsRowScript(h: HookEntry, stem: string): boolean {
  * that does more than call the script is left where it is. Returns whether anything changed.
  */
 function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string | undefined,
-  indexOfEntries: () => ReturnType<typeof indexHooks>): boolean {
-  const mine: HookEntry[] = entry.hooks.filter((h: HookEntry) => callsRowScript(h, stem));
+  indexOfEntries: () => ReturnType<typeof indexHooks>, installDir: string): boolean {
+  const mine: HookEntry[] = entry.hooks.filter((h: HookEntry) => callsRowScript(h, stem, installDir));
   if (mine.length === 0) return false;
   const rest = entry.hooks.filter((h: HookEntry) => !mine.includes(h));
   const index = indexOfEntries();
@@ -3915,7 +3836,8 @@ function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string
 }
 
 /** `command` is what this install would register for the row, null when it can register none. */
-function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command: string | null, projectDir: string | null): void {
+function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command: string | null, projectDir: string | null,
+  { event, installDir }: { event: string; installDir: string }): void {
   const present = row.onPresent;
   if (!present) return;
   // Built at the first matcher change, after the rewrite below, and kept up to date by setGsdMatcher.
@@ -3931,9 +3853,9 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
       const shell = isPowerShellRunnerCommand(command) ? 'powershell' : undefined;
       const script = looseScriptPath(written, projectDir);
       for (const h of entries.flatMap((entry) => (entry && Array.isArray(entry.hooks) ? entry.hooks : []) as HookEntry[])) {
-        if (!h || !runsEveryTime(h) || gsdHookCallFile(h) !== row.file
+        if (!h || !runsEveryTime(h) || gsdHookCallFile(h, { installDir }) !== row.file
           || (h.command === command && h.shell === shell)
-          || looseScriptPath(gsdHookCallPath(h) as string, projectDir) !== script) continue;
+          || looseScriptPath(gsdHookCallPath(h, { installDir }) as string, projectDir) !== script) continue;
         h.command = command;
         if (shell) h.shell = shell;
         else delete h.shell;
@@ -3945,7 +3867,7 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
     for (const entry of [...entries]) {
       if (!entry || !Array.isArray(entry.hooks) || matcherCovers(entry.matcher, row.matcher)
         || !matcherCovers(row.matcher, entry.matcher)) continue;
-      if (setGsdMatcher(entries, entry, stem, row.matcher, held)) repaired = true;
+      if (setGsdMatcher(entries, entry, stem, row.matcher, held, installDir)) repaired = true;
     }
     // Otherwise the row is unguarded (a user's matcher, a condition, another install's path): add what a fresh
     // install adds. A command this cannot read back (a `$` in the home folder name) is left alone, as before.
@@ -3955,9 +3877,10 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
       pushHookGroup(entries, row.matcher, command, resolveRowTimeout(row.timeout));
       // One entry per matcher for a script: the new call joins a group that already holds a call of it.
       const home = entries.find((entry) => entry && entry.matcher === row.matcher && Array.isArray(entry.hooks)
-        && (entry.hooks as HookEntry[]).some((h) => callsRowScript(h, stem)));
+        && (entry.hooks as HookEntry[]).some((h) => callsRowScript(h, stem, installDir)));
       if (home !== entries[entries.length - 1]) home.hooks.push(...entries.pop().hooks);
       repaired = true;
+      noteMentioningHooks(entries, event, row.file, installDir);
     }
     if (repaired) console.log(`  ${green}✓${reset} ${present.message}`);
     return;
@@ -3967,15 +3890,15 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
   const timeout = resolveRowTimeout(row.timeout);
   // A copy: setGsdMatcher may remove a group from `entries`.
   for (const entry of [...entries]) {
-    if (!groupReferencesHook(entry, stem)) continue;
+    if (!groupRegistersHook(entry, stem, installDir)) continue;
     let migrated = false;
     for (const h of entry.hooks) {
-      if (referencesHook(h as Record<string, unknown>, stem) && !h.timeout) {
+      if (callsRowScript(h as HookEntry, stem, installDir) && !h.timeout) {
         h.timeout = timeout;
         migrated = true;
       }
     }
-    if (!entry.matcher && setGsdMatcher(entries, entry, stem, row.matcher, held)) migrated = true;
+    if (!entry.matcher && setGsdMatcher(entries, entry, stem, row.matcher, held, installDir)) migrated = true;
     if (migrated) console.log(`  ${green}✓${reset} ${present.message}`);
   }
 }
@@ -4026,14 +3949,14 @@ const CONTEXT_MONITOR_HOOK = 'gsd-context-monitor.js';
  * leaving user-authored hooks (even in the same group) untouched. Returns
  * whether anything was removed. A group left with no hooks is dropped.
  */
-function stripManagedHookRegistrations(entries: any[], stem: string): boolean {
+function stripManagedHookRegistrations(entries: any[], stem: string, installDir: string): boolean {
   let removed = false;
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i];
     if (!entry || !Array.isArray(entry.hooks)) continue;
     const kept = entry.hooks.filter((h: HookEntry) => {
-      const managed = referencesHook(h as Record<string, unknown>, stem)
-        && isManagedHookCommand((h as { command?: string }).command, { surface: 'settings-json', includeLegacyAliases: true });
+      const managed = registersHook(h as Record<string, unknown>, stem, installDir)
+        && isManagedHookCommand(h.command, { surface: 'settings-json', includeLegacyAliases: true, installDir, args: h.args });
       if (managed) removed = true;
       return !managed;
     });
@@ -4078,7 +4001,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
       if (!entry || !Array.isArray(entry.hooks)) continue;
       for (const h of entry.hooks) {
         if (
-          BLOCKING_GUARD_NAMES.some((name) => referencesHook(h as Record<string, unknown>, name)) &&
+          BLOCKING_GUARD_NAMES.some((name) => callsRowScript(h, name, targetDir)) &&
           h.timeout === 5
         ) {
           h.timeout = BLOCKING_GUARD_TIMEOUT_S;
@@ -4104,7 +4027,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     }
     const entries: any[] = settings.hooks[key];
     if (row.file === CONTEXT_MONITOR_HOOK && opts.contextWarnings === false) {
-      if (stripManagedHookRegistrations(entries, hookStem(row.file))) {
+      if (stripManagedHookRegistrations(entries, hookStem(row.file), targetDir)) {
         console.log(`  ${green}✓${reset} Removed stale context monitor hook (${_capabilityTitle(runtime)} has no context metrics writer, #4840)`);
       }
       continue;
@@ -4118,9 +4041,10 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     }
 
     const stem = hookStem(row.file);
-    const existing = entries.find((entry) => groupReferencesHook(entry, stem));
+    const existing = entries.find((entry) => groupRegistersHook(entry, stem, targetDir));
     if (existing) {
-      reconcilePresentHook(row, entries, fs.existsSync(path.join(targetDir, 'hooks', row.file)) ? command : null, projectDir);
+      reconcilePresentHook(row, entries, fs.existsSync(path.join(targetDir, 'hooks', row.file)) ? command : null, projectDir,
+        { event: key, installDir: targetDir });
       continue;
     }
     if (!fs.existsSync(path.join(targetDir, 'hooks', row.file))) {
@@ -4128,6 +4052,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     } else if (command) {
       pushHookGroup(entries, row.matcher, command, resolveRowTimeout(row.timeout));
       console.log(`  ${green}✓${reset} ${row.configuredMessage}`);
+      noteMentioningHooks(entries, key, row.file, targetDir);
     } else if (row.noCommandMessage) {
       console.warn(`  ${yellow}⚠${reset}  Skipped ${row.skipLabel} — ${row.noCommandMessage}`);
     }
@@ -4155,13 +4080,14 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
       settings.hooks[row.event] = [];
     }
     const entries: any[] = settings.hooks[row.event];
-    if (entries.some((entry) => groupReferencesHook(entry, hookStem(row.file)))) continue;
+    if (entries.some((entry) => groupRegistersHook(entry, hookStem(row.file), targetDir))) continue;
     const command = opts[row.command.opts];
     if (!fs.existsSync(path.join(targetDir, 'hooks', row.file))) {
       console.warn(`  ${yellow}⚠${reset}  Skipped ${row.event} hook — ${row.file} not found at target`);
     } else if (command) {
       pushHookGroup(entries, row.matcher, command, row.timeout);
       console.log(`  ${green}✓${reset} ${row.configuredMessage}${row.runtimeLabelSuffix ? ` (${runtimeLabel})` : ''}`);
+      noteMentioningHooks(entries, row.event, row.file, targetDir);
     } else if (row.noCommandMessage) {
       console.warn(`  ${yellow}⚠${reset}  Skipped ${row.event} hook — ${row.noCommandMessage}`);
     }
@@ -4545,30 +4471,23 @@ function kimiBlockingGuardTimeout(scriptFile: string): number {
 }
 
 // ---------------------------------------------------------------------------
-// referencesHook
+// registersHook
 //
-// Pure predicate — checks whether a hook entry object references a managed
-// hook by name.  Covers all three registration shapes used by GSD:
-//   • plain command string (standard form)
-//   • args array (command+args / wrapped-launcher form used by windowless
-//     launchers on Windows and some custom PATH-less environments) (#976)
-//   • url field (type:"http" local-server routing form) (#1004)
-// Without covering all three, an http-form or args-form entry is invisible
-// and a stock string-command entry is appended on every install/update,
-// running the hook twice.
-//
-// Originally declared inside install()/finishInstall() as a local function;
-// promoted here so applySettingsJsonHooks() and finishInstall() share one
-// copy (ADR-857 phase 5f-1b).
+// Whether a hook entry already is the registration of the script `stem` (#7540: naming it is not enough):
+//   • a command (with args) that is nothing but a call of the script
+//   • an argument that is a path ending in `hooks/<that file>`, whatever the launcher (windowless launchers on
+//     Windows and custom PATH-less environments) (#976)
+//   • a url that names the script (type:"http" local-server routing form) (#1004)
+// Without the last two, a user's args-form or http-form registration gets a second, stock one that runs the hook
+// twice.
 // ---------------------------------------------------------------------------
 
-function referencesHook(h: Record<string, unknown>, hookName: string): boolean {
-  const cmd = h['command'];
+function registersHook(h: Record<string, unknown>, stem: string, installDir: string): boolean {
+  if (!h) return false;
+  if (callsRowScript(h, stem, installDir)) return true;
   const args = h['args'];
-  const url = h['url'];
-  return (typeof cmd === 'string' && cmd.includes(hookName)) ||
-    (Array.isArray(args) && args.some(a => typeof a === 'string' && a.includes(hookName))) ||
-    (typeof url === 'string' && url.includes(hookName));
+  return namesScript(h['url'], stem) || (Array.isArray(args) && args.some((a) => typeof a === 'string'
+    && gsdHookFileName(a)?.replace(/\.(?:js|sh)$/, '') === stem));
 }
 
 type ConfiguredEntrypointFailureReason = 'missing' | 'unreadable' | 'wrong-file-type' | 'unresolved-interpreter' | 'not-executable';
@@ -4813,7 +4732,9 @@ export = {
   SETTINGS_JSON_HOOK_ROWS,
   SETTINGS_JSON_EXTENDED_ROWS,
   validateConfiguredEntrypoints,
-  referencesHook,
+  registersHook,
+  noteMentioningHooks,
+  noteKeptHooks,
   rewriteLegacyManagedNodeHookCommands,
   reconcileManagedShellHookCommands,
   gsdHookCallFile,

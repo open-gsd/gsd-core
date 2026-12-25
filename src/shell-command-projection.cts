@@ -18,12 +18,12 @@ import fs from 'node:fs';
 // at load time and become un-mockable.
 import childProcess from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { escapeRegex } from './pattern.cjs';
 import { scanFencedBlocks } from './markdown-sectionizer.cjs';
 import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { matchLines, writeScope, type WriteScope } from './markdown-line-diff.cjs';
 import { hostBehaviorsFor } from './runtime-name-policy.cjs';
 import { readOnlyGitEnv } from './read-only-git-env.cjs';
+import { forwardSlashes, gsdHookCallFile, gsdHookCallPath } from './gsd-hook-call.cjs';
 
 /**
  * Convert a filesystem path to POSIX form (forward slashes) by translating the
@@ -324,45 +324,26 @@ function managedHookCommandSurfaceSet(surface: string = 'settings-json', include
   return new Set([...base, ...aliases]);
 }
 
-export function isManagedHookCommand(commandText: unknown, opts: { surface?: string; includeLegacyAliases?: boolean; configDir?: string; args?: unknown[] } = {}): boolean {
+/**
+ * Whether GSD owns a hook command: it does nothing but call a script (src/gsd-hook-call.cts, with `args`), and the
+ * called file is in the surface's managed set. A command that only names a managed file is the user's (#7539).
+ * `configDir` additionally asks that the called path lies in that folder's hooks; `installDir` (default `configDir`)
+ * only tells the reader where the install is, for the unquoted paths with a space that older installers wrote.
+ */
+export function isManagedHookCommand(commandText: unknown, opts: { surface?: string; includeLegacyAliases?: boolean; configDir?: string; installDir?: string; args?: unknown[] } = {}): boolean {
   if (typeof commandText !== 'string') return false;
   const surface = opts.surface || 'settings-json';
   const includeLegacyAliases = opts.includeLegacyAliases === true;
   const managedBasenames = managedHookCommandSurfaceSet(surface, includeLegacyAliases);
   if (!managedBasenames || managedBasenames.size === 0) return false;
 
-  // args-form check: the managed hook filename may appear in args[] rather than
-  // in command when a windowless launcher wraps the Node invocation. (#976)
-  // Only treat as managed when an arg basename matches the managed hook set —
-  // prevents false-positives for non-GSD entries that happen to share a path segment.
-  if (Array.isArray(opts.args) && opts.args.length > 0) {
-    for (const arg of opts.args) {
-      if (typeof arg !== 'string') continue;
-      const argBasename = posixNormalize(arg).split('/').pop() || '';
-      if (isManagedHookBasename(argBasename, { surface })) return true;
-    }
-  }
-
-  const normalizedCommand = posixNormalize(commandText);
-
-  if (typeof opts.configDir === 'string' && opts.configDir.length > 0) {
-    const normalizedHooksDir = `${posixNormalize(path.join(opts.configDir, 'hooks'))}/`;
-    // #5850: a PowerShell single-quoted literal doubles every quote delimiter in
-    // the path, so a configDir containing one only matches once the doubling is undone.
-    // Only inside single-quoted literals, where the doubling is the escaping.
-    const collapsedCommand = normalizedCommand.replace(
-      /'((?:[^']|'')*)'/g,
-      (_literal, body: string) => `'${body.replace(/(['\u2018\u2019\u201A\u201B])\1/g, '$1')}'`,
-    );
-    if (!normalizedCommand.includes(normalizedHooksDir) && !collapsedCommand.includes(normalizedHooksDir)) return false;
-  }
-
-  for (const basename of managedBasenames) {
-    const escapedBasename = escapeRegex(basename);
-    const pattern = new RegExp(`(^|[\\\\/\\s"'` + '`' + `])${escapedBasename}(?=$|[\\s"'` + '`' + `])`);
-    if (pattern.test(normalizedCommand)) return true;
-  }
-  return false;
+  const hook = { command: commandText, args: opts.args };
+  const reading = { installDir: opts.installDir || opts.configDir };
+  const file = gsdHookCallFile(hook, reading);
+  if (file === null || !managedBasenames.has(file)) return false;
+  if (!opts.configDir) return true;
+  const hooksDir = `${forwardSlashes(path.join(opts.configDir, 'hooks'))}/`;
+  return forwardSlashes(gsdHookCallPath(hook, reading) as string).startsWith(hooksDir);
 }
 
 /**

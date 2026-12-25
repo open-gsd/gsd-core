@@ -961,7 +961,7 @@ function preflightInstallSymlinkDestinations(runtime, configDir, scope, installM
       // If that changes, pass the writer's selected roster to both projections.
       configContent = mergeCodexConfigContent(configContent, generateCodexConfigBlock([], configDir));
     }
-    const prepared = prepareCodexHooksConfig(configContent);
+    const prepared = prepareCodexHooksConfig(configContent, configDir);
     // Extended-event cleanup reconciles hooks.json even when SessionStart has
     // no script/runner. Inline/scalar features may leave reconciliation off.
     if (hasEnabledCodexHooksFeature(prepared.content)) {
@@ -1381,7 +1381,7 @@ if (hasHelp) {
 // command/skill markdown. For global installs under $HOME uses $HOME/... form;
 // OpenCode always uses the absolute path (#2376 Windows, #2831 macOS/Linux).
 
-// resolveNodeRunner, resolveBashRunner, referencesHook are now owned by the
+// resolveNodeRunner, resolveBashRunner, registersHook are now owned by the
 // runtime-hooks-surface module. Import them here so install.js callers
 // continue to work and so there is a single implementation of these helpers.
 // (normalizeNodePath was re-bound here too until #2876 found bin/install.js
@@ -1393,10 +1393,11 @@ const resolveNodeRunner = hooksSurface.resolveNodeRunner;
 // layouts, resolved by the shell at hook-fire time instead of bake time.
 const buildNodeRunnerChainToken = hooksSurface.buildNodeRunnerChainToken;
 const resolveBashRunner = hooksSurface.resolveBashRunner;
-// referencesHook: pure predicate over hook entry objects, shared between
+// registersHook: whether a hook entry already registers a script, shared between
 // install() and finishInstall() (ADR-857 phase 5f-1b).
-const referencesHook = hooksSurface.referencesHook;
+const registersHook = hooksSurface.registersHook;
 const gsdHookCallFile = hooksSurface.gsdHookCallFile;
+const { gsdHookCallPath, forwardSlashes } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const indexHooks = hooksSurface.indexHooks;
 // applySettingsJsonHooks: mutates settings.hooks.* in place with all GSD-managed
 // hook registrations for settings.json-surface runtimes (ADR-857 phase 5f-1b).
@@ -1697,17 +1698,17 @@ function writeSettings(settingsPath, settings) {
   atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8');
 }
 
-/** A settings hook whose command names a managed GSD script. */
-function isManagedSettingsHook(h) {
-  return Boolean(h) && typeof h.command === 'string' && isManagedHookCommand(h.command, { surface: 'settings-json' });
+/**
+ * A settings hook or statusLine that does nothing but call a managed GSD script; `installDir` is the install's config
+ * folder. `sha256sum hooks/gsd-write-guard.js` only names the script and is the user's (#7539).
+ */
+function isManagedSettingsHook(h, installDir) {
+  return Boolean(h) && isManagedHookCommand(h.command, { surface: 'settings-json', args: h.args, installDir });
 }
 
-/**
- * #7329: what the #338 move takes out of the shared file: a managed hook that does nothing but call its script.
- * `sha256sum hooks/gsd-write-guard.js` is the team's own and stays.
- */
-function isSharedGsdHook(h) {
-  return isManagedSettingsHook(h) && gsdHookCallFile(h) !== null;
+/** #7329: what the #338 move takes out of the shared file is what GSD owns there. */
+function isSharedGsdHook(h, installDir) {
+  return isManagedSettingsHook(h, installDir);
 }
 
 /**
@@ -1716,7 +1717,7 @@ function isSharedGsdHook(h) {
  * settings.json). Groups and hooks that are not GSD's keep their place and bytes; a group or event that this empties
  * is dropped, and so is `hooks` when it ends empty. Returns whether anything was removed.
  */
-function pruneManagedSettingsHooks(settings, isOurs = isManagedSettingsHook) {
+function pruneManagedSettingsHooks(settings, isOurs = (h) => isManagedSettingsHook(h)) {
   const hooks = settings && settings.hooks;
   if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return false;
   let changed = false;
@@ -1746,13 +1747,13 @@ function pruneManagedSettingsHooks(settings, isOurs = isManagedSettingsHook) {
  * hook isSharedGsdHook selects, which the move then prunes from the shared file, is in the local one under a matcher that
  * covers its own. #7329: a group can also hold user commands; those stay in the shared file.
  */
-function mergeSharedGsdHooks(sharedHooks, localHooks) {
+function mergeSharedGsdHooks(sharedHooks, localHooks, installDir) {
   for (const [eventName, entries] of Object.entries(sharedHooks)) {
     if (!Array.isArray(entries)) continue;
     let held; // the local hooks of this event, with those moved so far
     for (const entry of entries) {
       if (!entry || !Array.isArray(entry.hooks)) continue;
-      const gsdHooks = entry.hooks.filter(isSharedGsdHook);
+      const gsdHooks = entry.hooks.filter((h) => isSharedGsdHook(h, installDir));
       if (gsdHooks.length === 0) continue;
       // An own array, also for an event named `__proto__` or `constructor`.
       if (!Object.hasOwn(localHooks, eventName) || !Array.isArray(localHooks[eventName])) {
@@ -5028,7 +5029,7 @@ function stripEmptyManagedCodexTables(content) {
  * Strip GSD sections from Codex config.toml content.
  * Returns cleaned content, or null if file would be empty.
  */
-function stripGsdFromCodexConfig(content) {
+function stripGsdFromCodexConfig(content, configDir = undefined) {
   const eol = detectLineEnding(content);
   const lineRecords = getTomlLineRecords(content);
   const markerRecords = managedCodexMarkers(content);
@@ -5074,7 +5075,7 @@ function stripGsdFromCodexConfig(content) {
   // Older installers wrote hook tables after the managed marker. The marker
   // no longer owns marker-to-EOF, so remove those tables through their existing
   // structural owner before preserving the remaining user content (#5199 F1).
-  cleaned = stripStaleGsdHookBlocks(cleaned, true);
+  cleaned = stripStaleGsdHookBlocks(cleaned, true, configDir);
   // These legacy injected keys belong only to [features]. Identically named
   // user-table keys and text inside multiline values must survive cleanup.
   cleaned = stripInjectedCodexFeatureKeys(cleaned);
@@ -5864,8 +5865,8 @@ function stripLeakedGsdCodexSections(content) {
  * lines outside any table.
  *
  * The structural approach: find every `hooks*` table whose body contains a
- * `command = "...gsd-(check-update|update-check).js"` value, remove its
- * exact byte range, and additionally remove any orphaned parent
+ * `command` that is a call of `gsd-(check-update|update-check).js` (one that
+ * only names it is the user's, #7539), remove its exact byte range, and additionally remove any orphaned parent
  * `[[hooks.SessionStart]]` whose body becomes empty as a result (Shape 4).
  * The leading `# GSD Hooks` header line is swallowed by extending the
  * removal range backward through any single preceding comment line.
@@ -5873,7 +5874,7 @@ function stripLeakedGsdCodexSections(content) {
  * Pure function, exported for test coverage. Returns the input unchanged
  * if no GSD-managed hook section is present.
  */
-function stripStaleGsdHookBlocks(configContent, preserveUserText = false) {
+function stripStaleGsdHookBlocks(configContent, preserveUserText = false, configDir = undefined) {
   const sections = getTomlTableSections(configContent);
   const lineRecords = getTomlLineRecords(configContent);
   const hookSections = sections.filter(
@@ -5884,7 +5885,7 @@ function stripStaleGsdHookBlocks(configContent, preserveUserText = false) {
   }
 
   // A section is GSD-managed if any structural `command` key inside its
-  // body parses to a string whose basename matches `gsd-(check-update|
+  // body parses to a command that calls `gsd-(check-update|
   // update-check).js`. The TOML line parser already classified each line's
   // `keySegments`, so we never inspect raw text — this handles arbitrary
   // whitespace, key reordering, and additional keys robustly.
@@ -5911,6 +5912,7 @@ function stripStaleGsdHookBlocks(configContent, preserveUserText = false) {
       if (isManagedHookCommand(parsed.value, {
         surface: 'codex-toml',
         includeLegacyAliases: true,
+        installDir: configDir,
       })) {
         return true;
       }
@@ -7156,7 +7158,7 @@ function writeStrippedCodexConfig(configPath, cleaned) {
  * it did not do, and without the opt-in it is not refused.
  */
 function stripGsdFromCodexConfigOnUninstall(configPath, content) {
-  const stripped = stripGsdFromCodexConfig(content);
+  const stripped = stripGsdFromCodexConfig(content, path.dirname(configPath));
   if (stripped !== content && (stripped ?? '').trim() === content.trim()
     && fs.lstatSync(configPath).isSymbolicLink()) {
     return content;
@@ -7436,11 +7438,11 @@ function ensureCodexHooksFeature(configContent) {
   return { content: configContent + (needsGap ? eol : '') + featuresBlock, ownership: 'section' };
 }
 
-function prepareCodexHooksConfig(configContent) {
+function prepareCodexHooksConfig(configContent, configDir = undefined) {
   // Strip GSD-owned legacy blocks before migrating user hooks (#2698).
   // Share this exact projection with preflight, including inline/scalar
   // features values that ensureCodexHooksFeature deliberately preserves.
-  const stripped = stripStaleGsdHookBlocks(configContent);
+  const stripped = stripStaleGsdHookBlocks(configContent, false, configDir);
   const migrated = migrateCodexHooksMapFormat(stripped);
   const feature = ensureCodexHooksFeature(migrated);
   return {
@@ -9039,20 +9041,27 @@ function copyWithPathReplacement(srcDir, destDir, pathPrefix, runtime, isCommand
 /**
  * Clean up orphaned hook registrations from settings.json
  */
-function cleanupOrphanedHooks(settings, { shared = false } = {}) {
-  const orphanedHookPatterns = [
+function cleanupOrphanedHooks(settings, { shared = false, installDir = undefined } = {}) {
+  const orphanedHookFiles = [
     'gsd-notify.sh',  // Removed in v1.6.x
-    'hooks/statusline.js',  // Renamed to gsd-statusline.js in v1.9.0
+    'statusline.js',  // Renamed to gsd-statusline.js in v1.9.0
     'gsd-intel-index.js',  // Removed in v1.9.2
     'gsd-intel-session.js',  // Removed in v1.9.2
     'gsd-intel-prune.js',  // Removed in v1.9.2
   ];
-  // #7329: the shared settings.json is the team's file. Only a hook that does nothing but call a retired `gsd-*`
-  // file is GSD's to remove there, its statusLine is not rewritten, and the caller reports the removal once the file
-  // is written.
+  // The retired `hooks/<file>` a hook calls, null otherwise: naming one is not calling it (#7539).
+  const retiredCall = (h) => {
+    const script = gsdHookCallPath(h, { installDir });
+    if (script === null) return null;
+    const [dir, file] = forwardSlashes(script).split('/').slice(-2);
+    return dir === 'hooks' && orphanedHookFiles.includes(file) ? file : null;
+  };
+  // #7329: the shared settings.json is the team's file. Only a hook that calls a retired `gsd-*` file is GSD's to
+  // remove there (`statusline.js` is a name a project may use), its statusLine is not rewritten, and the caller
+  // reports the removal once the file is written.
   const isOrphaned = (h) => (shared
-    ? orphanedHookPatterns.includes(gsdHookCallFile(h))
-    : orphanedHookPatterns.some(pattern => h.command.includes(pattern)));
+    ? orphanedHookFiles.includes(gsdHookCallFile(h))
+    : retiredCall(h) !== null);
 
   let cleanedHooks = false;
 
@@ -9084,11 +9093,9 @@ function cleanupOrphanedHooks(settings, { shared = false } = {}) {
     console.log(`  ${green}✓${reset} Removed orphaned hook registrations`);
   }
 
-  // Fix #330: Update statusLine if it points to old GSD statusline.js path
-  // Only match the specific old GSD path pattern (hooks/statusline.js),
-  // not third-party statusline scripts that happen to contain 'statusline.js'
-  if (settings.statusLine && settings.statusLine.command &&
-    /hooks[\/\\]statusline\.js/.test(settings.statusLine.command)) {
+  // Fix #330: Update statusLine if it calls the old GSD hooks/statusline.js,
+  // not a third-party statusline that only happens to contain that text
+  if (settings.statusLine && retiredCall(settings.statusLine) === 'statusline.js') {
     settings.statusLine.command = settings.statusLine.command.replace(
       /hooks([\/\\])statusline\.js/,
       'hooks$1gsd-statusline.js'
@@ -10080,18 +10087,19 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
   // 4. Remove GSD hooks
   // #3023: mirror the install site's descriptor-driven bundle dir name.
   const hooksDir = path.join(targetDir, resolveSharedHooksDirName(runtime));
+  // The scripts removed here; a hook that stays although it names one is reported below (#7539).
+  const removedHookFiles = [];
   if (fs.existsSync(hooksDir)) {
-    let hookCount = 0;
     for (const hook of GSD_UNINSTALL_HOOKS) {
       const hookPath = path.join(hooksDir, hook);
       if (fs.existsSync(hookPath)) {
         fs.unlinkSync(hookPath);
-        hookCount++;
+        removedHookFiles.push(hook);
       }
     }
-    if (hookCount > 0) {
+    if (removedHookFiles.length > 0) {
       removedCount++;
-      console.log(`  ${green}✓${reset} Removed ${hookCount} GSD hooks`);
+      console.log(`  ${green}✓${reset} Removed ${removedHookFiles.length} GSD hooks`);
     }
 
     // Remove only the GSD-managed files from hooks/lib/ (git-cmd.js + gsd-graphify-rebuild.sh).
@@ -10276,9 +10284,9 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
     let settingsModified = false;
 
-    // Remove GSD statusline if it references our hook
-    if (settings.statusLine && settings.statusLine.command &&
-      settings.statusLine.command.includes('gsd-statusline')) {
+    // Remove GSD statusline if it is a call of our hook (#7539: naming it is not enough)
+    if (settings.statusLine && isManagedSettingsHook(settings.statusLine, targetDir)
+      && gsdHookCallFile(settings.statusLine, { installDir: targetDir }) === 'gsd-statusline.js') {
       delete settings.statusLine;
       settingsModified = true;
       console.log(`  ${green}✓${reset} Removed GSD statusline from settings`);
@@ -10299,12 +10307,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
           .map(entry => {
             if (!entry || typeof entry !== 'object' || !Array.isArray(entry.hooks)) return entry;
             // Filter out individual GSD hooks, keep user hooks
-            entry.hooks = entry.hooks.filter((h) => {
-              if (!h || typeof h.command !== 'string') return true;
-              return !isManagedHookCommand(h.command, {
-                surface: 'settings-json',
-              });
-            });
+            entry.hooks = entry.hooks.filter((h) => !isManagedSettingsHook(h, targetDir));
             return entry.hooks.length > 0 ? entry : null;
           })
           .filter(Boolean);
@@ -10319,6 +10322,7 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     if (settingsModified) {
       console.log(`  ${green}✓${reset} Removed GSD hooks from settings`);
     }
+    hooksSurface.noteKeptHooks(settings, removedHookFiles);
 
     // Clean up empty hooks object
     if (settings.hooks && Object.keys(settings.hooks).length === 0) {
@@ -13576,7 +13580,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // before the install's first write (writeStrippedCodexConfig still checks at the write).
     if (fs.existsSync(codexConfigPath)) {
       const existing = fs.readFileSync(codexConfigPath, 'utf8');
-      const cleaned = stripGsdFromCodexConfig(existing);
+      const cleaned = stripGsdFromCodexConfig(existing, targetDir);
       if (cleaned !== existing) {
         writeStrippedCodexConfig(codexConfigPath, cleaned);
       }
@@ -14360,7 +14364,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     const preWriteBackup = codexConfigPreInstallSnapshot;
     try {
       const existingConfigContent = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf-8') : '';
-      const prepared = prepareCodexHooksConfig(existingConfigContent);
+      const prepared = prepareCodexHooksConfig(existingConfigContent, targetDir);
       const configContent = prepared.content;
       if (prepared.migrated) {
         console.log(`  ${green}✓${reset} Migrated legacy Codex [hooks] format to two-level nested AoT`);
@@ -14767,11 +14771,11 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       const cleanedShared = JSON.stringify(sharedRaw) !== sharedBefore;
       const hasGsdHooks = isPlainObject(sharedRaw.hooks) && Object.values(sharedRaw.hooks).some(
         entries => Array.isArray(entries) && entries.some(
-          entry => entry && entry.hooks && Array.isArray(entry.hooks) && entry.hooks.some(isSharedGsdHook)
+          entry => entry && entry.hooks && Array.isArray(entry.hooks) && entry.hooks.some((h) => isSharedGsdHook(h, targetDir))
         )
       );
       const hasGsdStatusline = sharedRaw.statusLine && sharedRaw.statusLine.command &&
-        isManagedHookCommand(sharedRaw.statusLine.command, { surface: 'settings-json' });
+        isManagedSettingsHook(sharedRaw.statusLine, targetDir);
       const needsMigration = hasGsdHooks || hasGsdStatusline;
       // readSettings returns null ONLY for an unparseable file — its documented
       // "preserve existing, don't touch" signal. Stand the WHOLE migration down
@@ -14816,7 +14820,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
           if (rewriteAsInstalled(localRaw.hooks)) {
             console.log(`  ${green}✓${reset} Rewrote legacy managed-hook commands to the runtime-resolving node runner (#2979/#3662)`);
           }
-          mergeSharedGsdHooks(sharedAsInstalled, localRaw.hooks);
+          mergeSharedGsdHooks(sharedAsInstalled, localRaw.hooks, targetDir);
         }
         // #5037: read-only preflight of both destinations, so a refused symlink fires before either file is written.
         resolveSettingsWriteTarget(sharedSettingsPath);
@@ -14829,7 +14833,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
           delete sharedRaw.statusLine;
         }
         if (hasGsdHooks) {
-          pruneManagedSettingsHooks(sharedRaw, isSharedGsdHook);
+          pruneManagedSettingsHooks(sharedRaw, (h) => isSharedGsdHook(h, targetDir));
         }
         writeSettings(sharedSettingsPath, sharedRaw);
         if (cleanedShared) console.log(`  ${green}✓${reset} Removed orphaned hook registrations`);
@@ -14859,10 +14863,11 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     // field there silently skips this runtime's rollback on a finalize-stage failure.
     return { settingsPath: null, settings: null, statuslineCommand: null, updateBannerCommand: null, runtime, configDir: targetDir, configuredEntrypoints: [], rollbackInstallerMigrations };
   }
-  const settings = validateHookFields(cleanupOrphanedHooks(rawSettings));
+  const settings = validateHookFields(cleanupOrphanedHooks(rawSettings, { installDir: targetDir }));
   // #6648: an earlier version registered Antigravity's managed hooks under settings.json `hooks`, a key Antigravity
   // never loads. They live in hooks.json now, so the dead entries go; user entries and every other key stay.
-  if (plan.hooksSurface === 'antigravity-hooks-json' && pruneManagedSettingsHooks(settings)) {
+  if (plan.hooksSurface === 'antigravity-hooks-json'
+    && pruneManagedSettingsHooks(settings, (h) => isManagedSettingsHook(h, targetDir))) {
     console.log(`  ${green}✓${reset} Removed the retired GSD hooks from ${settingsFileName} (Antigravity never loaded them; they are in hooks.json now) (#6648)`);
   }
   // #3002 CR / #3662: rewrite legacy `node .../gsd-*.js` command strings (pre-
@@ -15270,7 +15275,7 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
       if (!settings.hooks) settings.hooks = {};
       if (!settings.hooks.SessionStart) settings.hooks.SessionStart = [];
       const alreadyRegistered = settings.hooks.SessionStart.some(entry =>
-        entry && entry.hooks && entry.hooks.some(h => h && referencesHook(h, 'gsd-update-banner'))
+        entry && entry.hooks && entry.hooks.some(h => registersHook(h, 'gsd-update-banner', configDir || undefined))
       );
       const bannerHookFile = configDir ? path.join(configDir, 'hooks', 'gsd-update-banner.js') : null;
       const bannerInstalled = bannerHookFile ? fs.existsSync(bannerHookFile) : false;
@@ -15283,6 +15288,7 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
         if (entry) {
           settings.hooks.SessionStart.push(entry);
           console.log(`  ${green}✓${reset} Configured update banner hook (opt-in)`);
+          hooksSurface.noteMentioningHooks(settings.hooks.SessionStart, 'SessionStart', 'gsd-update-banner.js', configDir || undefined);
         }
       }
     }
