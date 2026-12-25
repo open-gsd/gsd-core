@@ -186,14 +186,14 @@ function readSummaryFrontmatterPrefix(summaryPath: string): string | null {
  * on a missing/unreadable/malformed/non-regular SUMMARY, so an unreadable file
  * degrades to the pre-#3345 filename-existence behaviour rather than breaking
  * any caller. Fail-open by design, mirroring `isPlanSuperseded`'s posture.
+ *
  * Callers: plan-scan.cts's `scanPhasePlans` (count side) and phase.cts's
  * `cmdPhasePlanIndex` (read side) BOTH filter their summary lists through it,
  * so the count and the `incomplete` list cannot re-diverge on the blocked
  * rule; state.cts's `scanOutstanding` does the same for its outstanding plans.
- * Narrower uses: phase-locator.cts's `searchPhaseInDir` for its readiness
- * evidence only (its `incomplete_plans` list uses unfiltered summaries),
- * `planning inspect` for its halt read's pairing and `summary_count`, and
- * milestone.cts's `cmdRequirementsReadyIds` (#7319).
+ * Narrower uses: phase-locator.cts's `searchPhaseInDir` for its readiness evidence only
+ * (its `incomplete_plans` list uses unfiltered summaries), `planning inspect` for its halt
+ * read's pairing and `summary_count`, and milestone.cts's `cmdRequirementsReadyIds` (#7319).
  */
 function isSummaryFileBlocked(summaryPath: string): boolean {
   const content = readSummaryFrontmatterPrefix(summaryPath);

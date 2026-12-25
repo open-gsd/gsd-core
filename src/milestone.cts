@@ -382,8 +382,8 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
  * Pure read-only gate: scans sibling `*-PLAN.md` files in the SAME phase
  * directory as `planPath` (excluding `planPath` itself) and, for each
  * candidate ID, blocks it only when a sibling plan ALSO declares that ID in
- * its own `requirements:` frontmatter AND that sibling is unfinished, or the
- * asking plan's own SUMMARY is `blocked` or `halted`. An ID no sibling declares is never blocked — a
+ * its own `requirements:` frontmatter AND either that sibling is unfinished or
+ * the asking plan's own SUMMARY is `blocked` or `halted`. An ID no sibling declares is never blocked — a
  * single-plan (non-shared) ID is always `ready`, preserving immediate
  * marking with no added latency (acceptance criterion 4). Does not read or
  * write REQUIREMENTS.md itself; callers pass the `ready` subset on to
