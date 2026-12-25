@@ -2583,7 +2583,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 
 Run each as `node gsd-tools.cjs <verb>` or `node gsd-tools.cjs query <verb>`.
 
-A value flag of these verbs given without its value is refused with `Missing value for --name`, with these exceptions, which answer in the command's own words: a flag the command requires, the flags of `estimate-check`, `eval score`, `gap-analysis` and `worktree base-check`, `capability set --gate`, and `task is-behavior-adding --task-content`.
+A value flag of these verbs given without its value is refused with `Missing value for --name`, with these exceptions, which answer in the command's own words: a flag the command requires, the flags of `estimate-check`, `eval score`, `gap-analysis` and `worktree base-check`, `capability set --gate`, `task is-behavior-adding --task-content`, and the optional flags of `worktree` `create`, `record-agent`, `worker-record` and `worker-complete` (`--files`, `--deletions`, `--log-file`, `--executor-runtime`, `--note`), which take the next argument whatever it looks like and count as not given when they are the last one.
 
 ### Capability lifecycle
 
@@ -2613,7 +2613,7 @@ Reading session history, and writing artifacts from an analysis of it. Session h
 | `profile-sample [--limit <n>] [--max-per-project <n>] [--max-chars <n>] [--path <dir>]` | Write a sample of messages across projects to `profile-sample.jsonl` in a new temporary directory, taking more from sessions of the last 30 days. `--limit` is the total of messages (default 150), `--max-per-project` the sessions read per project, `--max-chars` the length kept of each message (default 500). |
 | `profile-questionnaire [--answers <list>]` | Print the profiling questions as JSON, or, with `--answers` (comma-separated, one per question), the analysis made from them. Writes nothing. |
 | `write-profile --input <analysis.json> [--output <path>] [--profile-path <path>]` | Write USER-PROFILE.md from an analysis, with sensitive text in the evidence redacted: to `--output`, else `--profile-path`, else `gsd-core/USER-PROFILE.md` in the runtime's global configuration directory. |
-| `generate-dev-preferences --analysis <file> [--output <path>] [--stack <text>]` | Write the `/gsd-dev-preferences` skill file, at `--output` when given. `--stack` is the text of its stack section and is unused when the analysis comes from the questionnaire. |
+| `generate-dev-preferences --analysis <file> [--output <path>] [--stack <text>]` | Write the `SKILL.md` of the generated `gsd-dev-preferences` skill: at `--output` when given, else under the global skills directory of the runtime (a runtime without one needs `--output`). `--stack` is the text of its stack section and is unused when the analysis comes from the questionnaire. |
 | `generate-claude-profile --analysis <file> [--output <path>] [--global]` | Write the Developer Profile section of an instruction file: `--output`, else `claude_md_path` (default `.claude/CLAUDE.md`) or the runtime's own file. `--global` writes the one in the home directory and takes precedence over `--output`. |
 | `generate-claude-md [--output <path>] [--auto] [--force]` | Write the managed sections of the instruction file. A file without GSD markers is left unchanged unless `--force` is given; `--auto` keeps sections edited by hand. |
 

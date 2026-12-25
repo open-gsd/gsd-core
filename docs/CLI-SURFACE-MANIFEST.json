@@ -4664,8 +4664,8 @@
         "agent-id": "value",
         "base": "value",
         "branch": "value",
-        "deletions": "value",
-        "files": "value",
+        "deletions": "value-or-bare",
+        "files": "value-or-bare",
         "manifest": "value",
         "path": "value",
         "root": "value"
@@ -4673,11 +4673,11 @@
       "required": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
-      "nonEmpty": [
+      "verbatim": [
         "deletions",
         "files"
       ],
-      "emptyValue": [
+      "bareEmpty": [
         "deletions",
         "files"
       ],
@@ -4707,19 +4707,19 @@
         "agent-id": "value",
         "base": "value",
         "branch": "value",
-        "deletions": "value",
-        "files": "value",
+        "deletions": "value-or-bare",
+        "files": "value-or-bare",
         "manifest": "value",
         "path": "value"
       },
       "required": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
-      "nonEmpty": [
+      "verbatim": [
         "deletions",
         "files"
       ],
-      "emptyValue": [
+      "bareEmpty": [
         "deletions",
         "files"
       ],
@@ -4746,19 +4746,16 @@
       "positionals": 2,
       "flags": {
         "exit-code": "value",
-        "note": "value",
+        "note": "value-or-bare",
         "path": "value"
       },
       "required": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
-      "nonEmpty": [
-        "note"
-      ],
-      "emptyValue": [
-        "note"
-      ],
       "verbatim": [
+        "note"
+      ],
+      "bareEmpty": [
         "note"
       ],
       "requiredByHandler": [
@@ -4771,8 +4768,8 @@
       "aliases": [],
       "positionals": 2,
       "flags": {
-        "executor-runtime": "value",
-        "log-file": "value",
+        "executor-runtime": "value-or-bare",
+        "log-file": "value-or-bare",
         "path": "value",
         "pid": "value",
         "plan": "value",
@@ -4781,11 +4778,11 @@
       "required": [],
       "workstreamScoped": false,
       "interleavedPositionals": true,
-      "nonEmpty": [
+      "verbatim": [
         "executor-runtime",
         "log-file"
       ],
-      "emptyValue": [
+      "bareEmpty": [
         "executor-runtime",
         "log-file"
       ],

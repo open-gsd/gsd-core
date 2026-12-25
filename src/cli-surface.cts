@@ -149,6 +149,11 @@ function valueIfGiven(flags: string[]): Partial<VerbSpec> {
   return { nonEmptyFlags: flags, emptyValueFlags: flags };
 }
 
+/** Optional flags that take the next token whatever it looks like; bare at the end reads as not given (#2596). */
+function takesNextToken(flags: string[]): Partial<VerbSpec> {
+  return { verbatimFlags: flags, bareEmptyFlags: flags };
+}
+
 /** A `refactor` sub-verb: every occurrence of each flag surfaces, in both forms. */
 function refactorVerb(flags: string[]): VerbSpec {
   return noWord({
@@ -1031,26 +1036,24 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'worktree.cleanup-wave': noWord({ valueFlags: ['manifest'], handlerRequiredFlags: ['manifest'] }),
   'worktree.create': noWord({
     valueFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'root', 'deletions', 'files'],
-    ...valueIfGiven(['deletions', 'files']),
+    ...takesNextToken(['deletions', 'files']),
     handlerRequiredFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'root'],
   }),
   'worktree.reap-orphans': noWord({}),
   'worktree.record-agent': noWord({
     valueFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'files', 'deletions'],
-    ...valueIfGiven(['files', 'deletions']),
+    ...takesNextToken(['files', 'deletions']),
     handlerRequiredFlags: ['manifest', 'agent-id', 'path', 'branch', 'base'],
   }),
   'worktree.set-baseref': noWord({}),
   'worktree.worker-complete': noWord({
     valueFlags: ['path', 'exit-code', 'note'],
-    ...valueIfGiven(['note']),
-    // A recovery note may itself start with `--`.
-    verbatimFlags: ['note'],
+    ...takesNextToken(['note']),
     handlerRequiredFlags: ['path', 'exit-code'],
   }),
   'worktree.worker-record': noWord({
     valueFlags: ['path', 'pid', 'plan', 'summary-path', 'log-file', 'executor-runtime'],
-    ...valueIfGiven(['log-file', 'executor-runtime']),
+    ...takesNextToken(['log-file', 'executor-runtime']),
     handlerRequiredFlags: ['path', 'pid', 'plan', 'summary-path'],
   }),
   // One of the two: the handler checks.
