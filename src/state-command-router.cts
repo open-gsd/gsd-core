@@ -15,7 +15,8 @@ import { STATE_SUBCOMMANDS } from './command-aliases.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeHubCommandFamily } = cjsCommandRouterAdapter;
-import { phaseArg } from './command-arg-projection.cjs';
+import { phaseArg, phaseFlagArg } from './command-arg-projection.cjs';
+import type { PhaseArgResult } from './command-arg-projection.cjs';
 import { readVerbArgs, specFor } from './cli-surface.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6542 io.cjs is a CommonJS module
 import ioMod = require('./io.cjs');
@@ -87,14 +88,16 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
   const read = (verb: string) => readVerbArgs(args, verb, error);
   // A verb that takes --phase reads it through phaseArg, so two different values
   // are refused before anything is written, never one of them silently dropped.
-  const readWithPhase = (verb: string) => {
-    const { flags } = read(verb);
-    const named = phaseArg(args, specFor(verb));
+  const accepted = (verb: string, named: PhaseArgResult) => {
     if (!named.ok) {
       error(named.reason, named.exitReason);
       throw new Error(`${verb}: error() returned instead of exiting`);
     }
-    return { flags, phase: named.phase };
+    return named.phase;
+  };
+  const readWithPhase = (verb: string) => {
+    const { flags } = read(verb);
+    return { flags, phase: accepted(verb, phaseArg(args, specFor(verb))) };
   };
 
   routeHubCommandFamily({
@@ -190,10 +193,12 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
       },
       'add-roadmap-evolution': () => {
         const { flags: a, phase } = readWithPhase('state.add-roadmap-evolution');
+        // --after names a phase too.
+        const after = accepted('state.add-roadmap-evolution', phaseFlagArg(args, specFor('state.add-roadmap-evolution'), 'after'));
         state.cmdStateAddRoadmapEvolution(ctx, {
           phase,
           action: strArg(a, 'action'),
-          after: strArg(a, 'after'),
+          after,
           note: strArg(a, 'note'),
           note_file: strArg(a, 'note-file'),
           urgent: a['urgent'] === true,
@@ -234,7 +239,7 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
       },
       'begin-phase': () => {
         const { flags: a, phase } = readWithPhase('state.begin-phase');
-        state.cmdStateBeginPhase(ctx, phase,strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
+        state.cmdStateBeginPhase(ctx, phase, strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
       },
       'signal-waiting': () => {
         const { flags: a, phase } = readWithPhase('state.signal-waiting');
@@ -250,7 +255,7 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
         // signature had no channel for it), so the argument was silently
         // dropped. It now persists into the Current Position `Phase:` line and
         // the authoritative current_phase_name, mirroring begin-phase.
-        state.cmdStatePlannedPhase(ctx, phase,strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
+        state.cmdStatePlannedPhase(ctx, phase, strArg(a, 'name'), parsePlans(strArg(a, 'plans')), raw);
       },
       validate: () => {
         // #3696: --strict makes the verdict gateable by exit status. The

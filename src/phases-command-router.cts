@@ -15,7 +15,8 @@ import { PHASES_SUBCOMMANDS } from './command-aliases.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeCjsCommandFamily } = cjsCommandRouterAdapter;
-import { readVerbArgs } from './cli-surface.cjs';
+import { readVerbArgs, specFor } from './cli-surface.cjs';
+import { phaseFlagArg } from './command-arg-projection.cjs';
 import type { ScalarNamedArgs } from './command-arg-projection.cjs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -39,7 +40,7 @@ interface RoutePhasesCommandOptions {
   milestone: MilestoneModule;
   args: string[];
   raw: boolean;
-  error: (message: string) => void;
+  error: (message: string, reason?: string) => void;
   /** The resolved ProjectContext (ADR-4908); `unknown` here because lint forbids importing project-context in a router, and the verb checks it. */
   ctx?: unknown;
 }
@@ -57,9 +58,15 @@ function routePhasesCommand({ phase, milestone, args, raw, error, ctx }: RoutePh
     handlers: {
       list: () => {
         const { flags } = readVerbArgs(args, 'phases.list', error);
+        // Two different --phase values are refused, not read as the first.
+        const named = phaseFlagArg(args, specFor('phases.list'), 'phase');
+        if (!named.ok) {
+          error(named.reason, named.exitReason);
+          return;
+        }
         const options: PhaseListOptions = {
           type: flags['type'] as string | null,
-          phase: flags['phase'] as string | null,
+          phase: named.phase,
           includeArchived: flags['include-archived'] === true,
         };
         phase.cmdPhasesList(ctx, options, raw);

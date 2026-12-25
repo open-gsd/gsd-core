@@ -1285,6 +1285,16 @@ suite('#6088 the shipped plan-progress call takes the plan id and the status wor
     ok({ json: { updated: true, phase: '3', complete: true }, after: { checked: ['Phase 3'] } })),
 ]);
 
+suite('#6088 one phase named twice is read, not refused', [
+  lock('phases list --phase 3 --phase 03', ['phases', 'list', '--phase', '3', '--phase', '03'], ok({ json: { count: 1 } })),
+  lock('add-roadmap-evolution --after 1 --after 01',
+    ['state', 'add-roadmap-evolution', '--phase', '3', '--action', 'inserted', '--after', '1', '--after', '01'],
+    ok({ json: { added: true } })),
+  lock('audit-open acknowledge --phase 3 --phase 03',
+    ['audit-open', 'acknowledge', '--category', 'uat_gaps', '--milestone', 'v1.0', '--phase', '3', '--phase', '03', '--file', 'nope.md'],
+    { exit: 1, reason: 'unknown', message: 'file not found: nope.md', after: { clean: true } }),
+]);
+
 // Two flag values that differ are walked from the registry in cli-surface-parity.test.cjs.
 suite('#6088 a phase word beside two --phase values that differ is refused', [
   lock('phase complete 4 --phase 3 --phase 4', ['phase', 'complete', '4', '--phase', '3', '--phase', '4'],

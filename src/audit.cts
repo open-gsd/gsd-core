@@ -42,7 +42,7 @@ import { platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
 const { output, error: ioError } = io;
-import { parseNamedArgsOrExit } from './command-arg-projection.cjs';
+import { parseNamedArgsOrExit, phaseFlagArg } from './command-arg-projection.cjs';
 import type { ScalarNamedArgs } from './command-arg-projection.cjs';
 import { specFor } from './cli-surface.cjs';
 // #5118: the verification-status owner's report reader and closed enum.
@@ -1704,11 +1704,16 @@ function spliceAcknowledgement(content: string, fm: Parameters<typeof spliceFron
 function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdAuditAcknowledge');
   // args is the whole argv; the spec refuses a missing --category or --milestone.
+  const spec = specFor('audit-open.acknowledge');
   const {
     category, milestone, at: atFlag,
-    phase, file, 'archived-milestone': archivedMilestone,
+    file, 'archived-milestone': archivedMilestone,
     slug, 'seed-id': seedId, dir: quickDir, filename, text,
-  } = parseNamedArgsOrExit(args, specFor('audit-open.acknowledge'), ioError) as ScalarNamedArgs;
+  } = parseNamedArgsOrExit(args, spec, ioError) as ScalarNamedArgs;
+  // Two different --phase values are refused before the marker is written.
+  const named = phaseFlagArg(args, spec, 'phase');
+  if (!named.ok) ioError(named.reason, named.exitReason);
+  const phase = named.ok ? named.phase : null;
 
   // Every flag read here is a value flag, so each resolves to `string |
   // null` at runtime; the casts narrow away the `boolean` arm of the value

@@ -784,14 +784,26 @@ const PHASE_IDS: ArgComparison = { noun: 'phases', same: samePhaseId };
  * comparison.
  */
 export function phaseArg(args: string[], spec: NamedArgSpec, from = 2, compare: ArgComparison = PHASE_IDS): PhaseArgResult {
-  const occurrences = indexOccurrences(args, new Set(spec.eqFlags ?? [])).get('phase') ?? [];
-  const values = occurrences.map((occ) => occurrenceValue(args, spec, 'phase', occ));
-  const words = positionalWords(args, spec, from);
+  return onePhase(args, spec, 'phase', positionalWords(args, spec, from), compare);
+}
+
+/**
+ * The same rule for a flag that names a phase and has no word form beside it
+ * (`--after`, and `--phase` of a verb whose words are something else).
+ */
+export function phaseFlagArg(args: string[], spec: NamedArgSpec, flag: string): PhaseArgResult {
+  return onePhase(args, spec, flag, [], PHASE_IDS);
+}
+
+/** The one phase named by `words` and every `--<flag>` value, or a refusal. */
+function onePhase(args: string[], spec: NamedArgSpec, flag: string, words: string[], compare: ArgComparison): PhaseArgResult {
+  const occurrences = indexOccurrences(args, new Set(spec.eqFlags ?? [])).get(flag) ?? [];
+  const values = occurrences.map((occ) => occurrenceValue(args, spec, flag, occ));
   // An empty value beside a phase word, and an unfilled one among several, is a
   // flag left unfilled, not a second phase.
   const unfilled = values.length > 1 && values.some((value) => value === null || value === '');
   if (unfilled || (words.length > 0 && values.includes(''))) {
-    return { ok: false, kind: 'InvalidArgs', arg: '--phase', reason: '--phase requires a value', exitReason: ERROR_REASON.USAGE };
+    return { ok: false, kind: 'InvalidArgs', arg: `--${flag}`, reason: `--${flag} requires a value`, exitReason: ERROR_REASON.USAGE };
   }
   const given = values.filter((value): value is string => value !== null);
   const flagged = given[given.length - 1] ?? null;
@@ -802,7 +814,7 @@ export function phaseArg(args: string[], spec: NamedArgSpec, from = 2, compare: 
       return {
         ok: false,
         kind: 'InvalidArgs',
-        arg: '--phase',
+        arg: `--${flag}`,
         reason: `two different ${compare.noun} given: ${formatDiagnosticToken(named[i])} and ${formatDiagnosticToken(other)}`,
         exitReason: ERROR_REASON.USAGE,
       };
