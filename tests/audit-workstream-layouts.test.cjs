@@ -826,9 +826,10 @@ describe('#7419: links met by the archive walk', () => {
       assert.equal(uat.exitCode, 0, uat.stderr);
       assert.deepEqual(JSON.parse(uat.stdout).results, []);
       for (const r of [open, uat]) {
+        // A linked workstream folder is also named by the archive walk, as a link.
         const warnings = warningsOf(r.stderr);
-        assert.equal(warnings.length, 1, r.stderr);
-        assert.match(warnings[0], /links outside the planning folder/);
+        assert.equal(warnings.filter((line) => /links outside the planning folder/.test(line)).length, 1, r.stderr);
+        assert.equal(warnings.length, rel.endsWith('/w') ? 2 : 1, r.stderr);
       }
       assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
     });
