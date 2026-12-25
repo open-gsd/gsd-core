@@ -1133,7 +1133,7 @@ function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets:
   return { targets: labelPhaseTargets(targets), activeUnreadable };
 }
 
-// ─── scanUatGaps──────────────────────────────────────────────────────────────
+// ─── scanUatGaps ──────────────────────────────────────────────────────────────
 
 /**
  * Scan .planning/phases (active) and .planning/milestones/vX.Y-phases (archived)
