@@ -1013,6 +1013,7 @@ it did before this feature existed.
 - REQ-AP-06: `autopause.*_command` keys MUST be honored only from `~/.gsd/defaults.json` and the environment, never from a project's `.planning/config.json`.
 - REQ-AP-07: `/gsd-pause-work --request-now` MUST arm a pause for the session's next stop (the Stop hook acts on it unless the context reading is missing or stale, a request was made within `request_interval_minutes`, or `guard_command` vetoes it) and write no handoff itself, and the Stop hook MUST retire that request once it acts on it, whether by asking for the pause or by writing the pending record and attempting to start `clear_command` (even if it cannot start); `--keep-session` MUST pause without the clear; with autopause off or not installed the workflow MUST print the activation hint (Claude Code) or nothing (other runtimes).
 - REQ-AP-08: While autopause is on, the context monitor MUST give one signal: WARNING says to wrap up because the pause runs at the threshold, CRITICAL says context is nearly exhausted and the pause is requested at the next stop at or past the autopause threshold.
+- REQ-AP-09: When the session's current directory is no autopause-enabled project and the directory it started in (`CLAUDE_PROJECT_DIR`) is one, both hooks MUST act on the start directory, a pause request and the resume text MUST name it, and the context monitor's autopause wording MUST follow its configuration (the monitor's `context_warnings`, thresholds, GSD-active check and STATE.md breadcrumb stay with the current directory).
 
 **See also:** the design reasons are in [ADR-7025](adr/7025-autopause-host-hooks-and-clear-handoff.md), the file contract is in [autopause-contract](reference/autopause-contract.md), and the steps to turn it on are in [Pause and resume unattended](how-to/pause-and-resume-unattended.md).
 
@@ -3931,7 +3932,7 @@ A notation the checker cannot parse or evaluate is a status in `baseline_statuse
 
 **Purpose:** Refresh the default model tiers and how models are surfaced.
 
-**Behavior:** Codex/OpenAI defaults advance to the **GPT-5.6 family (Sol / Terra / Luna)** (#2122); the verbose `(1M context)` model suffix collapses to a compact `(1M)` badge (#2160). GSD warns when model config changes without re-running the installer on static-frontmatter runtimes such as Codex and OpenCode (#1688).
+**Behavior:** Codex/OpenAI defaults advance to the **GPT-5.6 family (Sol / Terra / Luna)** (#2122); the verbose `(1M context)` model suffix collapses to a compact `(1M)` badge (#2160). GSD warns on static-frontmatter runtimes (Codex, OpenCode, Kilo) when a model config file is newer than the installed agent files; only file times are compared (#1688).
 
 **Reference:** [Configuration](CONFIGURATION.md) · [Configure model profiles](how-to/configure-model-profiles.md)
 

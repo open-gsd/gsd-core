@@ -443,9 +443,9 @@ const routeVerificationCommand = lazyFn('./lib/verification-command-router.cjs',
 const routePlanningCommand = lazyFn('./lib/planning-command-router.cjs', 'routePlanningCommand');
 const verification = lazyModule('./lib/verification.cjs');
 const routeInitCommand = lazyFn('./lib/init-command-router.cjs', 'routeInitCommand');
-// Stale-bake guard (#1688): warns once when model config changed since agents
-// were last baked on static-frontmatter runtimes (codex/opencode). Invoked
-// from case 'init' below.
+// Stale-bake guard (#1688): warns once when a model config file is newer than the
+// baked agent files on static-frontmatter runtimes (codex/opencode/kilo).
+// Invoked from case 'init' below.
 const warnIfStaleBake = lazyFn('./lib/stale-bake-guard.cjs', 'warnIfStaleBake');
 const loopResolver = lazyModule('./lib/loop-resolver.cjs');
 const brokenWindows = lazyModule('./lib/broken-windows.cjs');
