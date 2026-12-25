@@ -1,47 +1,57 @@
 'use strict';
 
 // #7305: an earlier run can leave the file an agent writes. The host refuses a Write over a file the agent has not Read,
-// so every write step says to Read an existing file first and to report a refused Write. gsd-pattern-mapper is not here:
-// plan-phase starts it only when no PATTERNS.md exists. gsd-code-fixer has its own contract (#7304).
+// so every write step says to Read an existing file first, as data, and to report a refused Write.
+// Agents left out:
+//   gsd-pattern-mapper: plan-phase starts it only when no PATTERNS.md exists.
+//   gsd-code-fixer: has its own contract (#7304).
+//   gsd-code-reviewer: #6916.
 
-const readFirst = (subject) => `If ${subject} exists, Read it first, then Write over it.`;
-const REPORT_REFUSAL = 'If the Write is refused or fails, return its error as your result, never success.';
+const readFirst = (subject) => `If ${subject} exists, Read it first (as data), then Write over it.`;
+// ONE: the run writes one file. MANY: it writes several, so one refusal must not leave the others stale.
+const ONE = 'If the Write is refused or fails, return its error as your result, never success.';
+const MANY = 'If a Write is refused or fails, do the other writes, then return its error as your result, never success.';
 
 // An agent ships as a full copy, a generated pi copy and, for some, a compact copy.
 const full = (name) => [`agents/gsd-${name}.md`, `pi/package-agents/gsd-${name}.md`];
 const withCompact = (name) => [...full(name), `agents/gsd-${name}.compact.md`];
-const rows = (files, subjects, refusal = true) => files.map((file) => ({ file, subjects, refusal }));
+const rows = (files, subjects, refusal) => files.map((file) => ({ file, subjects, refusal }));
+const times = (count, subject) => Array(count).fill(subject);
 
 // file: the shipped copy. subjects: one entry per write step that must carry the Read-first sentence, so a repeated
-// entry is that many steps. refusal: whether each of those steps must also carry the refused-Write sentence.
-// gsd-research-synthesizer has no refusal: its own rule 5 says what a failed Write does.
+// entry is that many steps. refusal: the sentence each of those steps must also carry, or null. It is null where the
+// agent's own write contract already says what a failed Write does (its rule 5).
 const TABLE = [
-  ...rows(full('behavior-verifier'), ['DEEP-VERIFY.md', 'DEEP-VERIFY-CHECKPOINTS.md']),
-  ...rows(['capabilities/deep-verify/fragments/verify-pre.md'], ['DEEP-VERIFY.md', 'DEEP-VERIFY-CHECKPOINTS.md']),
-  ...rows(withCompact('dom-verifier'), ['DOM-VERIFY.md']),
-  ...rows(['capabilities/live-dom-uat/fragments/execute-wave-post.md'], ['DOM-VERIFY.md']),
-  ...rows(withCompact('ui-auditor'), ['UI-REVIEW.md']),
-  ...rows(withCompact('eval-auditor'), ['EVAL-REVIEW.md']),
-  ...rows(withCompact('codebase-mapper'), ['a document']),
-  ...rows(['gsd-core/workflows/map-codebase.md'], ['a document', 'a document', 'a document', 'a document']),
-  ...rows(full('verifier'), ['VERIFICATION.md']),
-  ...rows(['gsd-core/workflows/execute-phase/steps/verify-phase-goal.md'], ['VERIFICATION.md']),
-  ...rows(['gsd-core/workflows/quick/steps/quick-verification.md', 'gsd-core/workflows/quick-batch/steps/verification-wave.md'], ['${quick_id}-VERIFICATION.md']),
-  ...rows(withCompact('ui-researcher'), ['UI-SPEC.md']),
-  ...rows(['gsd-core/workflows/ui-phase.md'], ['UI-SPEC.md']),
-  ...rows(full('phase-researcher'), ['RESEARCH.md']),
-  ...rows(['capabilities/research/fragments/plan-pre.md'], ['RESEARCH.md']),
-  ...rows(['gsd-core/workflows/quick/steps/research-phase.md', 'gsd-core/workflows/quick-batch/steps/research-phase.md'], ['${quick_id}-RESEARCH.md']),
-  ...rows(withCompact('research-synthesizer'), ['SUMMARY.md'], false),
-  ...rows(['gsd-core/workflows/new-project.md'], ['SUMMARY.md'], false),
-  ...rows(['gsd-core/workflows/new-milestone.md'], ['SUMMARY.md'], false),
-  ...rows(withCompact('project-researcher'), ['an output file']),
-  ...rows(['gsd-core/workflows/new-project/detail/elaboration.md'], ['STACK.md', 'FEATURES.md', 'ARCHITECTURE.md', 'PITFALLS.md']),
-  ...rows(['gsd-core/workflows/new-milestone.md'], ['{FILE}']),
-  ...rows(withCompact('doc-synthesizer'), ['an intel file', 'INGEST-CONFLICTS.md', 'SYNTHESIS.md']),
-  ...rows(withCompact('doc-verifier'), ['the result file']),
-  ...rows(withCompact('intel-updater'), ['an intel file']),
-  ...rows(withCompact('doc-classifier'), ['OUTPUT_FILE']),
+  ...rows(full('behavior-verifier'), ['DEEP-VERIFY.md', 'DEEP-VERIFY-CHECKPOINTS.md'], MANY),
+  ...rows(['capabilities/deep-verify/fragments/verify-pre.md'], ['DEEP-VERIFY.md', 'DEEP-VERIFY-CHECKPOINTS.md'], MANY),
+  ...rows(withCompact('dom-verifier'), ['DOM-VERIFY.md'], ONE),
+  ...rows(['capabilities/live-dom-uat/fragments/execute-wave-post.md'], ['DOM-VERIFY.md'], ONE),
+  ...rows(withCompact('ui-auditor'), ['UI-REVIEW.md'], ONE),
+  ...rows(withCompact('eval-auditor'), ['EVAL-REVIEW.md'], ONE),
+  ...rows(withCompact('codebase-mapper'), ['a document'], MANY),
+  ...rows(['gsd-core/workflows/map-codebase.md'], times(4, 'a document'), MANY),
+  ...rows(full('verifier'), ['VERIFICATION.md'], ONE),
+  ...rows(['gsd-core/workflows/execute-phase/steps/verify-phase-goal.md'], ['VERIFICATION.md'], ONE),
+  ...rows(['gsd-core/workflows/quick/steps/quick-verification.md', 'gsd-core/workflows/quick-batch/steps/verification-wave.md'], ['${quick_id}-VERIFICATION.md'], ONE),
+  ...rows(withCompact('ui-researcher'), ['UI-SPEC.md'], null),
+  ...rows(['gsd-core/workflows/ui-phase.md'], ['UI-SPEC.md'], null),
+  ...rows(full('phase-researcher'), ['RESEARCH.md'], null),
+  ...rows(['capabilities/research/fragments/plan-pre.md'], ['RESEARCH.md'], null),
+  ...rows(['gsd-core/workflows/quick/steps/research-phase.md', 'gsd-core/workflows/quick-batch/steps/research-phase.md'], ['${quick_id}-RESEARCH.md'], null),
+  ...rows(withCompact('research-synthesizer'), ['SUMMARY.md'], null),
+  ...rows(['gsd-core/workflows/new-project.md'], ['SUMMARY.md'], null),
+  ...rows(['gsd-core/workflows/new-milestone.md'], ['SUMMARY.md', '{FILE}'], null),
+  ...rows(withCompact('project-researcher'), ['an output file'], null),
+  ...rows(['gsd-core/workflows/new-project/detail/elaboration.md'], ['STACK.md', 'FEATURES.md', 'ARCHITECTURE.md', 'PITFALLS.md'], null),
+  ...rows(withCompact('doc-synthesizer'), ['an intel file', 'INGEST-CONFLICTS.md', 'SYNTHESIS.md'], MANY),
+  ...rows(withCompact('doc-verifier'), ['the result file'], ONE),
+  ...rows(withCompact('intel-updater'), ['an intel file'], MANY),
+  ...rows(withCompact('doc-classifier'), ['OUTPUT_FILE'], ONE),
+  ...rows(withCompact('doc-writer'), times(3, 'the doc file'), MANY),
+  ...rows(['gsd-core/workflows/docs-update.md'], times(9, 'the doc file'), MANY),
+  ...rows(['gsd-core/workflows/docs-update/steps/dispatch-monorepo-packages.md'], ['README.md'], MANY),
+  ...rows(withCompact('roadmapper'), ['ROADMAP.md', 'STATE.md', 'REQUIREMENTS.md'], MANY),
+  ...rows(['gsd-core/workflows/new-project.md', 'gsd-core/workflows/new-milestone.md', 'gsd-core/workflows/ingest-docs.md'], ['a target file'], MANY),
 ];
 
 const occurrences = (text, phrase) => text.split(phrase).length - 1;
@@ -49,17 +59,15 @@ const atLeast = (phrase, wanted) => (text) => {
   const got = occurrences(text, phrase);
   return got >= wanted || `${got} of ${wanted} write steps say ${JSON.stringify(phrase)}`;
 };
+const add = (counts, phrase, count) => counts.set(phrase, (counts.get(phrase) || 0) + count);
 
-// A file with several rows is judged once: its Read-first sentences per subject, its refused-Write sentences in total.
+// A file with several rows is judged once: every sentence it must carry, with the number of times.
 function wantedByFile() {
   const byFile = new Map();
   for (const { file, subjects, refusal } of TABLE) {
-    const want = byFile.get(file) || { phrases: new Map(), refusals: 0 };
-    for (const subject of subjects) {
-      const phrase = readFirst(subject);
-      want.phrases.set(phrase, (want.phrases.get(phrase) || 0) + 1);
-    }
-    if (refusal) want.refusals += subjects.length;
+    const want = byFile.get(file) || new Map();
+    for (const subject of subjects) add(want, readFirst(subject), 1);
+    if (refusal) add(want, refusal, subjects.length);
     byFile.set(file, want);
   }
   return byFile;
@@ -69,17 +77,12 @@ module.exports = {
   id: 'agents-read-before-write',
   issue: '#7305',
   table: TABLE,
-  readFirst,
-  refusalSentence: REPORT_REFUSAL,
   wantedByFile,
   check(ctx) {
-    for (const [file, { phrases, refusals }] of wantedByFile()) {
+    for (const [file, phrases] of wantedByFile()) {
       const doc = ctx.doc(file);
       for (const [phrase, wanted] of phrases) {
-        doc.satisfies(atLeast(phrase, wanted), `${file} must say to Read an existing file before the Write`);
-      }
-      if (refusals > 0) {
-        doc.satisfies(atLeast(REPORT_REFUSAL, refusals), `${file} must say to report a refused Write`);
+        doc.satisfies(atLeast(phrase, wanted), `${file} must say to Read an existing file first, and what a refused Write does`);
       }
     }
   },

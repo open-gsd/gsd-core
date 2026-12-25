@@ -3,8 +3,8 @@
 /**
  * #7305: detection cases for the `agents-read-before-write` text contract. The contract runs against a copy of the files
  * it reads, untouched and then with one occurrence of one guarded sentence removed per case, so a file with two write
- * steps is checked at each step. Each case must be a finding on the changed file. The real files are checked once, in
- * scripts/run-static-checks.cjs.
+ * steps is checked at each step. Each case must be a finding on the changed file. The covered agents and files are
+ * pinned here, so a deleted table row fails too. The real files are checked once, in scripts/run-static-checks.cjs.
  */
 
 const { test, describe } = require('node:test');
@@ -13,11 +13,54 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const textContracts = require('../scripts/static-checks/text-contracts.cjs');
-const { refusalSentence, wantedByFile } = require('../scripts/static-checks/text-contracts/agents-read-before-write.cjs');
+const { table, wantedByFile } = require('../scripts/static-checks/text-contracts/agents-read-before-write.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const CONTRACT = 'agents-read-before-write.cjs';
 const WANTED = [...wantedByFile()];
+
+// Each covered agent with the number of its write steps.
+const AGENTS = {
+  'behavior-verifier': 2,
+  'codebase-mapper': 1,
+  'doc-classifier': 1,
+  'doc-synthesizer': 3,
+  'doc-verifier': 1,
+  'doc-writer': 3,
+  'dom-verifier': 1,
+  'eval-auditor': 1,
+  'intel-updater': 1,
+  'phase-researcher': 1,
+  'project-researcher': 1,
+  'research-synthesizer': 1,
+  roadmapper: 3,
+  'ui-auditor': 1,
+  'ui-researcher': 1,
+  verifier: 1,
+};
+
+// Each other covered file (a prompt that orders the write) with the number of its write steps.
+const PROMPTS = {
+  'capabilities/deep-verify/fragments/verify-pre.md': 2,
+  'capabilities/live-dom-uat/fragments/execute-wave-post.md': 1,
+  'capabilities/research/fragments/plan-pre.md': 1,
+  'gsd-core/workflows/docs-update.md': 9,
+  'gsd-core/workflows/docs-update/steps/dispatch-monorepo-packages.md': 1,
+  'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md': 1,
+  'gsd-core/workflows/ingest-docs.md': 1,
+  'gsd-core/workflows/map-codebase.md': 4,
+  'gsd-core/workflows/new-milestone.md': 3,
+  'gsd-core/workflows/new-project.md': 2,
+  'gsd-core/workflows/new-project/detail/elaboration.md': 4,
+  'gsd-core/workflows/quick-batch/steps/research-phase.md': 1,
+  'gsd-core/workflows/quick-batch/steps/verification-wave.md': 1,
+  'gsd-core/workflows/quick/steps/quick-verification.md': 1,
+  'gsd-core/workflows/quick/steps/research-phase.md': 1,
+  'gsd-core/workflows/ui-phase.md': 1,
+};
+
+const copiesOf = (name) => [`agents/gsd-${name}.md`, `agents/gsd-${name}.compact.md`, `pi/package-agents/gsd-${name}.md`]
+  .filter((rel) => fs.existsSync(path.join(REPO_ROOT, ...rel.split('/'))));
 
 function copyOfRepoFiles(t) {
   const root = createTempDir('gsd-agents-read-before-write-contract-');
@@ -46,28 +89,28 @@ function removeOccurrence(t, rel, phrase, nth) {
   return findingsOf(tree);
 }
 
-function assertOneFindingOn(findings, rel) {
-  assert.equal(findings.length, 1);
-  assert.equal(findings[0].file, rel);
-}
-
 describe('#7305 agents-read-before-write contract', () => {
   test('every covered copy as shipped passes', (t) => {
     assert.deepEqual(findingsOf(copyOfRepoFiles(t)), []);
   });
 
-  for (const [rel, { phrases, refusals }] of WANTED) {
+  test('the table holds every existing copy of every covered agent, and the pinned prompt files, at each write step', () => {
+    const wanted = Object.entries(AGENTS).flatMap(([name, steps]) => copiesOf(name).map((rel) => [rel, steps]));
+    wanted.push(...Object.entries(PROMPTS));
+    const inTable = new Map();
+    for (const { file, subjects } of table) inTable.set(file, (inTable.get(file) || 0) + subjects.length);
+    assert.deepEqual([...inTable].sort(), wanted.sort());
+  });
+
+  for (const [rel, phrases] of WANTED) {
     for (const [phrase, count] of phrases) {
       for (let nth = 0; nth < count; nth += 1) {
-        test(`${rel} without "${phrase}" (step ${nth + 1} of ${count}) is a finding`, (t) => {
-          assertOneFindingOn(removeOccurrence(t, rel, phrase, nth), rel);
+        test(`${rel} without "${phrase}" (${nth + 1} of ${count}) is a finding`, (t) => {
+          const findings = removeOccurrence(t, rel, phrase, nth);
+          assert.equal(findings.length, 1);
+          assert.equal(findings[0].file, rel);
         });
       }
-    }
-    for (let nth = 0; nth < refusals; nth += 1) {
-      test(`${rel} without the refused-Write sentence (step ${nth + 1} of ${refusals}) is a finding`, (t) => {
-        assertOneFindingOn(removeOccurrence(t, rel, refusalSentence, nth), rel);
-      });
     }
   }
 });
