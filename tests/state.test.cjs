@@ -29886,7 +29886,9 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
 
   for (const spelling of Object.keys(LABELS)) {
     // #7459 row 9d: `01` and `1` are one phase; `2A` and `2.1` are not `2`.
-    for (const [was, line, want] of [['"01"', '1 — COMPLETE', 'One'], ['2', '2A — COMPLETE', undefined], ['2', '2.1 — COMPLETE', undefined], ['1', '01 — COMPLETE', 'One']]) {
+    for (const [was, line, want] of [['"01"', '1 — COMPLETE', 'One'], ['2', '2A — COMPLETE', undefined], ['2', '2.1 — COMPLETE', undefined], ['1', '01 — COMPLETE', 'One'],
+      // Only whole ids are one phase.
+      ['"70-80%"', '70 — COMPLETE', undefined], ['2', '2.0 — COMPLETE', undefined], ['2', '2-1 — COMPLETE', undefined]]) {
       test(`#7459 row 9d: \`Phase\` \`${line}\` again on \`${LABELS[spelling]('Phase')}\` over \`current_phase: ${was}\` -> name ${want}`, (t) => {
         const state = stored('current_phase', was)(second('Phase', line)(spelling));
         const { after, project } = run7459(t, ['update', 'Phase', line], { state });
@@ -29924,36 +29926,79 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     }
   }
 
-  // #7459: every ordered pair of the fields that share keys: a repeat changes
-  // nothing, and each spelling leaves the same keys.
+  // #7459: every ordered pair of the fields that share keys, and every single
+  // write: exit 0 unless the written line and the line that answers over it give
+  // the number two values; a repeat changes nothing.
   const SHARING = ['Phase', 'Current Phase', 'Current Phase Name', 'Last Activity', 'Last Activity Description', 'Status', 'Paused At'];
-  const paired7459 = fc.record({
-    fields: fc.shuffledSubarray(SHARING, { minLength: 2, maxLength: 2 }),
-    values: fc.tuple(...[0, 1].map(() => fc.constantFrom('', 'some text', 'ends in:', '01', '*x:**'))),
+  const VALUES = ['', 'some text', 'ends in:', '01', '*x:**', '2', '01 of 02 (One)', '2 of 2 (Two)', 'Not started'];
+  const every = (spelling, spelled) => filled(spelling, [], spelled)
+    .replace(/^.*Current Phase.* 1$/m, (line) => `${line}\n${spelled.includes('Current Phase Name') ? LABELS[spelling]('Current Phase Name') : 'Current Phase Name:'} One`);
+  // What each value says of the number as a `Phase` or a `Current Phase` line;
+  // the fixture's lines all say 1.
+  const AS_PHASE = { '01 of 02 (One)': '01', '2 of 2 (Two)': '2' };
+  const AS_CURRENT = { 'some text': 'some text', 'ends in:': 'ends in:', '*x:**': '*x:**', 2: '2', '01 of 02 (One)': '01 of 02 (One)', '2 of 2 (Two)': '2 of 2 (Two)', 'Not started': 'Not started' };
+  const conflicts = (spelling, writes) => {
+    const value = (field) => writes.find(([name]) => name === field)?.[1];
+    // `Current Phase` answers over `Phase`.
+    if (value('Current Phase') === undefined && AS_PHASE[value('Phase')] === '2') return true;
+    // `**Field**:` is read by none, so the line it should answer over does (the ADR's two cases).
+    if (spelling !== 'outer') return false;
+    if (value('Phase') === undefined && AS_CURRENT[value('Current Phase')] !== undefined) return true;
+    const description = value('Last Activity Description');
+    return value('Last Activity') === undefined && description !== undefined && description !== '';
+  };
+  const settles = (t, writes) => {
+    const args = ['state', 'patch', ...writes.flatMap(([field, value]) => [`--${field}`, value])];
+    const fields = writes.map(([field]) => field);
+    const outcomes = Object.keys(LABELS).map((spelling) => {
+      const project = project7459(t, { state: every(spelling, fields) });
+      const before = project.read();
+      const { exitCode } = cli7459(project, args);
+      const once = project.read();
+      cli7459(project, args);
+      assert.strictEqual(project.read(), once);
+      const { last_updated: _when, ...keys } = fmOf7459(once);
+      return { spelling, exitCode, keys, untouched: once === before };
+    });
+    assert.deepStrictEqual(outcomes.map((o) => [o.spelling, o.exitCode]),
+      outcomes.map((o) => [o.spelling, conflicts(o.spelling, writes) ? 1 : 0]));
+    const [plain] = outcomes.filter((o) => o.spelling === 'plain');
+    for (const o of outcomes) {
+      assert.deepStrictEqual(o.exitCode === 0 ? o.keys : o.untouched, o.exitCode === 0 ? plain.keys : true);
+    }
+  };
+  const written = fc.constantFrom(...VALUES);
+  test('#7459: a patch of two sharing fields is refused only where the file would lie, alike in every spelling', (t) => {
+    fc.assert(fc.property(fc.shuffledSubarray(SHARING, { minLength: 2, maxLength: 2 }), fc.tuple(written, written),
+      (fields, values) => settles(t, fields.map((field, i) => [field, values[i]]))), { numRuns: 60 });
   });
-  // `**Field**:` is a line origin/next's readers do not take: written beside a
-  // line of the same key that they do take, the command may be refused.
-  const UNREAD_BESIDE = [['Current Phase', 'Phase'], ['Last Activity Description', 'Last Activity']];
-  const refusable = (fields) => UNREAD_BESIDE.some(([written, other]) => fields.includes(written) && !fields.includes(other));
-  test('#7459: a patch of two sharing fields settles at once, alike in every spelling', (t) => {
-    fc.assert(fc.property(paired7459, ({ fields, values }) => {
-      const args = ['state', 'patch', `--${fields[0]}`, values[0], `--${fields[1]}`, values[1]];
-      const [outer, inner, plain] = ['outer', 'inner', 'plain'].map((spelling) => {
-        const project = project7459(t, { state: filled(spelling, [], fields) });
-        const before = project.read();
-        const { exitCode } = cli7459(project, args);
-        const once = project.read();
-        cli7459(project, args);
-        assert.strictEqual(project.read(), once);
-        const { last_updated: _when, ...keys } = fmOf7459(once);
-        return { exitCode, keys, untouched: once === before };
+  test('#7459: a single write is refused only where the file would lie, alike in every spelling', (t) => {
+    fc.assert(fc.property(fc.constantFrom(...SHARING, 'Current Plan', 'Stopped at'), written,
+      (field, value) => settles(t, [[field, value]])), { numRuns: 80 });
+  });
+
+  // #7459: a written line that gives no value, or the same phase, contradicts
+  // nothing beside the line that answers.
+  for (const spelling of Object.keys(LABELS)) {
+    for (const [field, value] of [['Phase', '01 of 02 (One)'], ['Phase', ''], ['Phase', 'Not started'], ['Current Phase', '01'], ['Current Phase', '']]) {
+      test(`#7459: update \`${field}\` to \`${value}\` on \`${LABELS[spelling](field)}\` beside the other phase line -> exit 0, phase 1, twice`, (t) => {
+        const args = ['update', field, value];
+        const { after, project } = run7459(t, args, { state: every(spelling, [field]) });
+        assert.deepStrictEqual([Number(fmOf7459(after).current_phase), fmOf7459(after).current_phase_name], [1, 'One']);
+        assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+        assert.strictEqual(project.read(), after);
       });
-      assert.deepStrictEqual(inner, plain);
-      const refused = refusable(fields) && outer.exitCode === 1;
-      assert.deepStrictEqual(refused ? { exitCode: 1, untouched: outer.untouched } : outer,
-        refused ? { exitCode: 1, untouched: true } : plain);
-    }), { numRuns: 60 });
-  });
+    }
+
+    // #7459: a line silent before and after changes no key.
+    test(`#7459: \`Phase\` \`Blocked\` to \`Waiting\` on \`${LABELS[spelling]('Phase')}\` -> phase 1 and its name stay, twice`, (t) => {
+      const args = ['update', 'Phase', 'Waiting'];
+      const { after, project } = run7459(t, args, { state: second('Phase', 'Blocked')(spelling) });
+      assert.deepStrictEqual([String(fmOf7459(after).current_phase), fmOf7459(after).current_phase_name], ['1', 'One']);
+      assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+      assert.strictEqual(project.read(), after);
+    });
+  }
 
   for (const [name, first, field, line, key, want] of [
     ['complete-phase',['complete-phase', '--phase', '1'], 'Phase', /^Phase: (.*)$/m, 'current_phase_name', 'One'],
