@@ -321,6 +321,7 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # Otherwise every row after the removed phase is renumbered with the headings, keeping its spelling, except the rows of
 # another milestone that has its own row for the removed number. Word-prefixed (`Phase 4: D`), letter-suffixed (`4A`),
 # multi-segment (`4.1.2`), `4) Name` and `4-name` cells are not renumbered.
+# (#7521) Without `--force` it also refuses when the phase folder or its plans/ holds a *SUMMARY*.md file or cannot be listed.
 node gsd-tools.cjs phase remove <phase> [--force]
 
 # Mark phase complete, update state + roadmap

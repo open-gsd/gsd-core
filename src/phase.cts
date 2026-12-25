@@ -5657,6 +5657,36 @@ function stateCurrentPhaseAffectedByBracketRemoval(
   return sameNumber(targetId) || mapping.some(({ oldId }) => sameNumber(oldId)) ? String(current).trim() : null;
 }
 
+/**
+ * #7521: every summary file the `phase remove` delete guard refuses over. The guard asks whether the
+ * folder holds any record of finished work, not how many plans are summarized: scanPhasePlans pairs
+ * summaries with plans, so a root-style name inside `plans/` is none of its own. `uncounted` are the
+ * files found by name alone. `unlistable` is the folder whose listing failed; a missing `plans/` is normal.
+ */
+function summaryFilesAtRisk(phaseDir: string): { files: string[]; uncounted: string[] } | { unlistable: string } {
+  let rootNames: string[];
+  try {
+    rootNames = fs.readdirSync(phaseDir);
+  } catch {
+    return { unlistable: phaseDir };
+  }
+  const plansDir = path.join(phaseDir, 'plans');
+  let nestedNames: string[] = [];
+  try {
+    nestedNames = fs.readdirSync(plansDir);
+  } catch (err) {
+    // A listed `plans` that reads as missing is a link that leads nowhere (#7392), not an absent folder.
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || rootNames.includes('plans')) {
+      return { unlistable: plansDir };
+    }
+  }
+  const counted = scanPhasePlans(phaseDir).summaryFiles;
+  const named = rootNames.concat(nestedNames.map((name) => `plans/${name}`))
+    .filter((file) => /SUMMARY.*\.md$/i.test(file));
+  const files = [...new Set([...counted, ...named])];
+  return { files, uncounted: files.filter((file) => !counted.includes(file)) };
+}
+
 function cmdPhaseRemove(
   ctx: ProjectContext,
   targetPhase: string,
@@ -5803,14 +5833,17 @@ function cmdPhaseRemove(
   }
 
   if (targetDir && !force) {
-    // #3183: canonical summary set (root+nested) from the single owner —
-    // a root-only readdirSync filter left nested (#3139 layout) summaries
-    // invisible, letting a phase with completed nested work be deleted
-    // without --force.
-    const summaryCount = scanPhasePlans(path.join(phasesDir, targetDir)).summaryFiles.length;
-    if (summaryCount > 0) {
+    const summaries = summaryFilesAtRisk(path.join(phasesDir, targetDir));
+    if ('unlistable' in summaries) {
       error(
-        `Phase ${targetPhase} has ${summaryCount} executed plan(s). Use --force to remove anyway.`,
+        `Phase ${targetPhase}: the folder ${planScanMod.printableName(summaries.unlistable)} could not be listed, `
+        + 'so its summaries are not known. Restore read access or repair it, or use --force to remove anyway.',
+      );
+    } else if (summaries.files.length > 0) {
+      const byName = summaries.uncounted.map((file) => `"${planScanMod.printableName(file)}"`).join(', ');
+      error(
+        `Phase ${targetPhase} has ${summaries.files.length} executed plan(s). Use --force to remove anyway.`
+        + (byName ? ` Summary files that match no plan naming: ${byName}.` : ''),
       );
     }
   }
