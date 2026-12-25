@@ -1,0 +1,406 @@
+'use strict';
+
+/**
+ * Reads shipped markdown for lint-shipped-contract (ADR-4909 D4, #7473): the
+ * files of the five authored surfaces, their shell fences, and the command
+ * words those fences run.
+ *
+ * Limits of the reader: a command name built at run time is not followed, and a
+ * script piped into a shell (`echo '…' | sh`) is not read.
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const { tokenize, bareCommandName, shellDashCPayloads, SHELL_INVOKER_RE } = require('./shipped-command-scan.cjs');
+const { scanFencedBlocks } = require('../../gsd-core/bin/lib/markdown-sectionizer.cjs');
+const { REFUSED, ALIASES, EXTERNAL } = require('./shipped-shell-table.cjs');
+
+const SURFACES = Object.freeze(['gsd-core/workflows', 'gsd-core/references', 'agents', 'commands', 'skills']);
+const SHELL_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh']);
+
+/** Markdown files under `dir`, as `/`-separated paths relative to `root`. */
+function markdownFiles(root, dir) {
+  let entries;
+  try {
+    entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+  return entries
+    .flatMap((entry) => {
+      const rel = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) return markdownFiles(root, rel);
+      return entry.isFile() && entry.name.endsWith('.md') ? [rel] : [];
+    })
+    .sort();
+}
+
+const shippedFiles = (root) => SURFACES.flatMap((dir) => markdownFiles(root, dir));
+
+// An opening fence at any depth: indented, or after a list marker.
+const OPENER_RE = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(?=```|~~~)/;
+
+// Removes up to `width` leading characters of the opener's indent or marker.
+function dedent(line, width) {
+  let at = 0;
+  while (at < width && (line[at] === ' ' || line[at] === '\t')) at += 1;
+  return line.slice(at);
+}
+
+/**
+ * Every fenced block of `text`, at any indent, as
+ * `{ language, startLine, closed, body }`. The delimiter rules are
+ * scanFencedBlocks'; this only removes the indent it does not tolerate.
+ */
+function fencedBlocks(text) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const blocks = [];
+  for (let at = 0; at < lines.length; at += 1) {
+    const opener = OPENER_RE.exec(lines[at]);
+    if (!opener) continue;
+    const width = opener[1].length;
+    const rest = [lines[at].slice(width)];
+    for (let i = at + 1; i < lines.length; i += 1) rest.push(dedent(lines[i], width));
+    const [block] = scanFencedBlocks(rest);
+    if (!block || block.openLineIdx !== 0) continue;
+    const closed = block.closeLineIdx !== -1;
+    const end = closed ? block.closeLineIdx : rest.length;
+    blocks.push({
+      language: block.infoString.split(/\s+/)[0].toLowerCase(),
+      startLine: at + 1,
+      closed,
+      body: rest.slice(1, end).join('\n'),
+    });
+    at += end;
+  }
+  return blocks;
+}
+
+const shellFences = (text) => fencedBlocks(text).filter((block) => SHELL_LANGUAGES.has(block.language));
+
+/** File line of a character offset in a fence body. */
+function lineMap(fence) {
+  const starts = [0];
+  for (let i = fence.body.indexOf('\n'); i !== -1; i = fence.body.indexOf('\n', i + 1)) starts.push(i + 1);
+  return (offset) => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (starts[middle] <= offset) low = middle;
+      else high = middle - 1;
+    }
+    return fence.startLine + 1 + low;
+  };
+}
+
+/**
+ * The logical lines of a fence: continuations and multi-line quotes joined,
+ * heredoc bodies and comments gone. Each is `{ line, tokens }`.
+ */
+function logicalLines(fence) {
+  const lineAt = lineMap(fence);
+  const out = [];
+  let tokens = [];
+  const end = () => {
+    if (tokens.length) out.push({ line: lineAt(tokens[0].start), tokens });
+    tokens = [];
+  };
+  for (const token of tokenize(fence.body, { shell: true })) {
+    if (token.op && token.value === '\n') end();
+    else if (!(token.redir && token.value === '')) tokens.push(token);
+  }
+  end();
+  return out;
+}
+
+const bare = (token) => !token.qmask.includes('1');
+const isWord = (token, value) => Boolean(token) && !token.op && !token.redir && bare(token) && token.value === value;
+const isOp = (token, value) => Boolean(token) && token.op === true && token.value === value;
+
+const KEYWORDS = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}', 'fi', 'done']);
+const CASE_BREAKS = new Set([';;', ';&', ';;&']);
+const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/;
+const isAssignment = (token) =>
+  ASSIGNMENT_RE.test(token.value) && !token.qmask.slice(0, token.value.indexOf('=')).includes('1');
+
+// A name built at run time, a path or a placeholder is not checked (row 11).
+const isDynamic = (token) =>
+  Boolean(token.subs) || /[$`/]/.test(token.value) || (token.value.length > 1 && /^[{<]/.test(token.value));
+
+// Commands that run the command named by a later argument, with the options of
+// theirs that take a value.
+const WRAPPERS = Object.freeze({
+  command: [],
+  env: ['-u', '-C', '-S'],
+  exec: ['-a'],
+  nohup: [],
+  time: [],
+  xargs: ['-a', '-d', '-E', '-I', '-L', '-n', '-P', '-s'],
+});
+
+// Index in `words` of the command that `words[0]`, known as `name`, runs, or -1.
+function wrappedIndex(words, name) {
+  const args = words.slice(1);
+  if ((name === 'gsd_run' || name === 'gsd-tools') && args[0]?.value === 'run-with-timeout') {
+    const dashes = words.findIndex((w) => w.value === '--');
+    const at = dashes === -1 ? 3 : dashes + 1;
+    return at < words.length ? at : -1;
+  }
+  const valued = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : null;
+  if (!valued) return -1;
+  for (let i = 1; i < words.length; i += 1) {
+    const { value } = words[i];
+    if (name === 'command' && /^-[a-zA-Z]*[vV]/.test(value)) return -1;
+    if (valued.includes(value)) i += 1;
+    // `env A=1 cmd`, and `time A=1 cmd` as the shell reads it.
+    else if (!value.startsWith('-') && !((name === 'env' || name === 'time') && ASSIGNMENT_RE.test(value))) return i;
+  }
+  return -1;
+}
+
+/** The words of the simple command at `at`, without redirections. */
+function simpleCommand(tokens, at) {
+  const words = [];
+  let end = at;
+  for (; end < tokens.length && !tokens[end].op; end += 1) {
+    if (!tokens[end].redir) words.push(tokens[end]);
+  }
+  return { words, end };
+}
+
+// The command a literal path names (`/usr/bin/find` is `find`), or null.
+function namedByPath(head) {
+  if (head.subs || /[$`{<*]/.test(head.value)) return null;
+  return head.value.slice(head.value.lastIndexOf('/') + 1);
+}
+
+// A call that can be a finding even where the table is not applied in full: a
+// refused command, or one that has refused flags.
+function isJudged(name) {
+  if (Object.hasOwn(REFUSED, name)) return true;
+  const row = Object.hasOwn(ALIASES, name) ? ALIASES[name] : name;
+  return Object.hasOwn(EXTERNAL, row) && Boolean(EXTERNAL[row].bannedFlags);
+}
+
+// Records the judged calls of a script the reader only partly trusts, and
+// returns its problems: with `strict`, a text that does not parse records none.
+function readJudged(reading, source, lineAt, { strict = false, deep = true } = {}) {
+  const inner = { calls: [], definitions: new Set(), problems: [], source: '', lineAt: null };
+  readScript(inner, source, lineAt, deep);
+  if (!strict || !inner.problems.length) reading.calls.push(...inner.calls.filter((call) => isJudged(call.name)));
+  return inner.problems;
+}
+
+// Whether a shell given `args` reads its script from stdin: options only (`-o
+// pipefail` takes a value), or `-s`, after which the operands are parameters.
+function readsStdin(args) {
+  for (let i = 0; i < args.length; i += 1) {
+    const { value } = args[i];
+    if (/^-[a-zA-Z]*s[a-zA-Z]*$/.test(value)) return true;
+    if (/^[-+][a-zA-Z]*[oO]$/.test(value) || value === '--rcfile' || value === '--init-file') i += 1;
+    else if (!/^[-+]/.test(value)) return false;
+  }
+  return true;
+}
+
+// Records `words` as a call, then whatever it wraps or runs as a script.
+function emit(reading, words, heredocs) {
+  const [head] = words;
+  const push = (name) => reading.calls.push({ name, args: words.slice(1).map((w) => w.value), line: reading.lineAt(head.start) });
+  let name;
+  if (isDynamic(head)) {
+    const base = namedByPath(head);
+    if (base && isJudged(base)) push(base);
+    // A wrapper or a shell named by path still runs what it is given.
+    const inner = base ? wrappedIndex(words, base) : -1;
+    if (inner !== -1) emit(reading, words.slice(inner), heredocs);
+    if (head.subs || !SHELL_INVOKER_RE.test(head.value)) return;
+    readPayloads(reading, words);
+    name = head.value;
+  } else {
+    name = bareCommandName(head);
+    push(name);
+    const inner = wrappedIndex(words, name);
+    if (inner !== -1) emit(reading, words.slice(inner), heredocs);
+    if (SHELL_INVOKER_RE.test(name)) readPayloads(reading, words);
+  }
+  if (name === 'eval') {
+    const args = words.slice(1);
+    // Substitutions inside the words are read with the words.
+    if (args.length && !args.some((w) => w.subs)) {
+      const line = reading.lineAt(args[0].start);
+      readJudged(reading, args.map((w) => w.value).join(' '), () => line);
+    }
+  }
+  if (SHELL_INVOKER_RE.test(name) && readsStdin(words.slice(1))) {
+    for (const { body, at, quoted } of heredocs) {
+      const first = reading.lineAt(at);
+      // Substitutions of an unquoted body are read with the outer script.
+      readJudged(reading, body, (offset) => first + body.slice(0, offset).split('\n').length - 1, { deep: quoted });
+    }
+  }
+}
+
+// `bash -c '…'`: the payload is a script of its own.
+function readPayloads(reading, words) {
+  const last = words[words.length - 1];
+  const slice = reading.source.slice(words[0].start, last.end);
+  for (const payload of shellDashCPayloads(slice)) {
+    const token = words.find((w) => w.value === payload) || words[0];
+    const first = reading.lineAt(token.start);
+    // Substitutions already read with the outer word are not read again.
+    readScript(reading, payload, (offset) => first + payload.slice(0, offset).split('\n').length - 1, !token.subs);
+  }
+}
+
+// Index after the `)` that matches the `(` at `open`.
+function afterParen(tokens, open) {
+  let depth = 0;
+  for (let i = open; i < tokens.length; i += 1) {
+    if (isOp(tokens[i], '(')) depth += 1;
+    else if (isOp(tokens[i], ')')) {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return tokens.length;
+}
+
+// Index of the next token from `at` for which `stop` holds, or the length.
+function seek(tokens, at, stop) {
+  let i = at;
+  while (i < tokens.length && !stop(tokens[i])) i += 1;
+  return i;
+}
+
+// One step in command position: records what starts at `at` and returns the
+// index of the last token it used.
+function readCommand(reading, tokens, at, state) {
+  const token = tokens[at];
+  const value = bare(token) ? token.value : null;
+  if (KEYWORDS.has(value) || isAssignment(token)) return at;
+  // `time { …; }` and `time ( … )` time a group: the group is read on its own.
+  if (value === 'time' && (isOp(tokens[at + 1], '(') || isWord(tokens[at + 1], '{'))) return at;
+  state.command = false;
+  if (value === '[[') return seek(tokens, at + 1, (t) => isWord(t, ']]'));
+  if (value === 'for' || value === 'select') return seek(tokens, at + 1, (t) => t.op) - 1;
+  if (value === 'case') {
+    state.cases += 1;
+    state.pattern = true;
+    return seek(tokens, at + 1, (t) => isWord(t, 'in'));
+  }
+  if (value === 'esac') {
+    state.cases -= 1;
+    return at;
+  }
+  if (value === 'function' && tokens[at + 1]) {
+    reading.definitions.add(tokens[at + 1].value);
+    state.command = true;
+    return isOp(tokens[at + 2], '(') ? at + 3 : at + 1;
+  }
+  if (token.value.startsWith('((')) return at;
+  if (isOp(tokens[at + 1], '(')) {
+    if (isOp(tokens[at + 2], ')')) {
+      reading.definitions.add(token.value);
+      state.command = true;
+      return at + 2;
+    }
+    // A word before `(` is pseudo code, not shell.
+    reading.problems.push({ reason: 'not_shell', line: reading.lineAt(token.start), detail: `${token.value}(…)` });
+    return afterParen(tokens, at + 1) - 1;
+  }
+  const { words, end } = simpleCommand(tokens, at);
+  emit(reading, words, tokens.slice(at, end).filter((t) => t.heredoc).map((t) => t.heredoc));
+  return end - 1;
+}
+
+/** Walks one token list; substitutions inside its words are walked on their own. */
+function walk(reading, tokens, deep) {
+  const state = { command: true, pattern: false, cases: 0, deep };
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token.redir) continue;
+    if (state.pattern) {
+      if (isOp(token, ')')) Object.assign(state, { pattern: false, command: true });
+      else if (isWord(token, 'esac')) Object.assign(state, { pattern: false, command: false, cases: state.cases - 1 });
+    } else if (token.op) {
+      state.pattern = CASE_BREAKS.has(token.value) && state.cases > 0;
+      state.command = true;
+    } else if (state.command) {
+      i = readCommand(reading, tokens, i, state);
+    }
+  }
+  if (!deep) return;
+  for (const token of tokens) {
+    for (const sub of token.subs || []) walk(reading, sub, deep);
+  }
+}
+
+function readScript(reading, source, lineAt, deep) {
+  const outer = { source: reading.source, lineAt: reading.lineAt };
+  Object.assign(reading, { source, lineAt });
+  const tokens = tokenize(source, { shell: true });
+  for (const error of tokens.errors) {
+    reading.problems.push({ reason: 'unparsed_shell', line: lineAt(error.at), detail: `unterminated ${error.what}` });
+  }
+  walk(reading, tokens, deep);
+  Object.assign(reading, outer);
+}
+
+/**
+ * What a shell fence runs: `calls` (`{ name, args, line }`), the function names
+ * it defines, and the problems that kept it from being read as shell.
+ */
+function readFence(fence) {
+  const reading = { calls: [], definitions: new Set(), problems: [], source: '', lineAt: null };
+  readScript(reading, fence.body, lineMap(fence), true);
+  reading.calls.sort((a, b) => a.line - b.line);
+  return reading;
+}
+
+const commandCalls = (fence) => readFence(fence).calls;
+
+/** The judged calls a fence with no language would make, if it is shell. */
+function refusedCallsOfUntagged(fence) {
+  const reading = { calls: [] };
+  const lineAt = lineMap(fence);
+  const problems = readJudged(reading, fence.body, lineAt, { strict: true });
+  // One unbalanced quote (`echo don't`) or pseudo code (`Agent(y)`) hides every
+  // line: read them one by one. Such a fence may hold prose, so a refused
+  // command counts only with arguments that fit it.
+  if (problems.length) {
+    let start = 0;
+    for (const line of fence.body.split('\n')) {
+      const at = start;
+      const read = { calls: [] };
+      readJudged(read, line, () => lineAt(at), { strict: true });
+      reading.calls.push(...read.calls.filter(argumentsFit));
+      start += line.length + 1;
+    }
+  }
+  return reading.calls;
+}
+
+// Whether `args` are what the refused command takes: for find a path or an
+// option, for timeout a duration (or a variable holding one) or an option
+// first. A call of any other command fits.
+function argumentsFit({ name, args }) {
+  if (name === 'find') return args.some((arg) => /^[-.~$]/.test(arg) || arg.includes('/'));
+  if (name === 'timeout' || name === 'gtimeout') return /^(-|\$|\d+(\.\d+)?[smhd]?$)/.test(args[0] ?? '');
+  return true;
+}
+
+module.exports = {
+  SURFACES,
+  markdownFiles,
+  shippedFiles,
+  fencedBlocks,
+  shellFences,
+  logicalLines,
+  readFence,
+  commandCalls,
+  refusedCallsOfUntagged,
+};

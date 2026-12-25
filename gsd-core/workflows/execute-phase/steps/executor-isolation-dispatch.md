@@ -235,8 +235,8 @@ TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"
 _PROMPT_PREFIX='gsd-executor-prompt'
 _PROMPT_STEM="${_PROMPT_PREFIX}-$(basename "$WAVE_WORKTREE_MANIFEST" .json)-{phase_number}-{plan_number}"
 mkdir -p "${ORCH_ROOT}/.claude" || { echo "FATAL: could not create ${ORCH_ROOT}/.claude for the executor prompt file of plan {plan_number}. Halting." >&2; exit 69; }
-find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -name "${_PROMPT_PREFIX}-*" -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || :
-find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -type f -name "${_PROMPT_STEM}-??????" -exec rm -rf -- {} + || { echo "FATAL: could not remove a leftover executor prompt file of plan {plan_number} under ${ORCH_ROOT}/.claude. Halting." >&2; exit 69; }
+node -e 'const fs=require("fs");const[d,p]=process.argv.slice(1);for(const n of fs.readdirSync(d)){if(!n.startsWith(p))continue;try{if(Date.now()-fs.lstatSync(d+"/"+n).mtimeMs>86400000)fs.rmSync(d+"/"+n,{recursive:true,force:true})}catch{}}' -- "${ORCH_ROOT}/.claude" "${_PROMPT_PREFIX}-" 2>/dev/null || :
+node -e 'const fs=require("fs");const[d,s]=process.argv.slice(1);for(const n of fs.readdirSync(d)){if(n.startsWith(s)&&n.length===s.length+6&&fs.lstatSync(d+"/"+n).isFile())fs.rmSync(d+"/"+n,{force:true})}' -- "${ORCH_ROOT}/.claude" "${_PROMPT_STEM}-" || { echo "FATAL: could not remove a leftover executor prompt file of plan {plan_number} under ${ORCH_ROOT}/.claude. Halting." >&2; exit 69; }
 PROMPT_FILE=$(mktemp "${ORCH_ROOT}/.claude/${_PROMPT_STEM}-XXXXXX") || { echo "FATAL: could not create executor prompt file for plan {plan_number} (is ${ORCH_ROOT}/.claude writable?). Halting." >&2; exit 69; } # XXXXXX path-final on BSD/macOS (#1520)
 echo "PROMPT_FILE=$PROMPT_FILE"
 echo "TDD_APPLICABLE=$TDD_APPLICABLE"
@@ -319,35 +319,41 @@ Then read it back and check it:
 ```bash
 # This block runs as its own command: it finds the file block 1 created by the
 # same plan-keyed name pattern, so no path text is spliced into shell source.
-# `find` takes the pattern as an argument: an unmatched pattern is not a shell
-# glob error under bash or zsh. No match, or more than one, halts. The exit codes of
-# these halts are listed in block 1.
+# node matches the name, so an unmatched pattern is not a shell glob error under
+# bash or zsh. No match, or more than one, halts. The exit codes of these halts
+# are listed in block 1.
 _PROMPT_PREFIX='gsd-executor-prompt'
-_PROMPT_NAME="${_PROMPT_PREFIX}-$(basename "$WAVE_WORKTREE_MANIFEST" .json)-{phase_number}-{plan_number}-??????"
+_PROMPT_STEM="${_PROMPT_PREFIX}-$(basename "$WAVE_WORKTREE_MANIFEST" .json)-{phase_number}-{plan_number}"
+# The names are the stem, `-` and six characters. Modes: `count` prints one `x` per regular file, `name` prints the
+# regular file's name, `all` removes every match.
+_PROMPT_JS='const fs=require("fs");const[mode,d,s]=process.argv.slice(1);for(const n of fs.readdirSync(d)){if(!n.startsWith(s+"-")||n.length!==s.length+7)continue;if(mode==="all")fs.rmSync(d+"/"+n,{recursive:true,force:true});else if(fs.lstatSync(d+"/"+n).isFile())process.stdout.write(mode==="count"?"x":n)}'
 # Count the matches, not the lines of the output, so a newline in a path cannot read as two files.
-_PROMPT_HITS=$(find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -type f -name "$_PROMPT_NAME" -exec printf x \; 2>/dev/null || :)
+_PROMPT_HITS=$(node -e "$_PROMPT_JS" -- count "${ORCH_ROOT}/.claude" "$_PROMPT_STEM" 2>/dev/null || :)
 if [ "${#_PROMPT_HITS}" -ne 1 ]; then
-  find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -name "$_PROMPT_NAME" -exec rm -rf -- {} + 2>/dev/null || :
+  node -e "$_PROMPT_JS" -- all "${ORCH_ROOT}/.claude" "$_PROMPT_STEM" 2>/dev/null || :
   echo "FATAL: found no executor prompt file, or more than one, for plan {plan_number}. Halting." >&2
   exit 69
 fi
-PROMPT_FILE=$(find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -type f -name "$_PROMPT_NAME" 2>/dev/null)
+_PROMPT_NAME=$(node -e "$_PROMPT_JS" -- name "${ORCH_ROOT}/.claude" "$_PROMPT_STEM" 2>/dev/null || :)
+# An empty name would leave PROMPT_FILE naming the directory itself.
+[ -n "$_PROMPT_NAME" ] || { echo "FATAL: executor prompt file for plan {plan_number} is gone. Halting." >&2; exit 69; }
+PROMPT_FILE="${ORCH_ROOT}/.claude/${_PROMPT_NAME}"
 # Count bytes in the C locale: BSD tr stops at the first byte that is not valid in the user's locale.
 _PROMPT_BYTES=$(LC_ALL=C wc -c 2>/dev/null < "$PROMPT_FILE" || :)
 _PROMPT_NONNUL=$(LC_ALL=C tr -d '\000' 2>/dev/null < "$PROMPT_FILE" | LC_ALL=C wc -c || :)
 if [ -z "$_PROMPT_BYTES" ] || [ -z "$_PROMPT_NONNUL" ]; then
-  rm -rf -- "$PROMPT_FILE" || :
+  rm -f -- "$PROMPT_FILE" || :
   echo "FATAL: could not count the bytes of the executor prompt file for plan {plan_number}. Halting." >&2
   exit 69
 fi
 if [ "$_PROMPT_BYTES" -ne "$_PROMPT_NONNUL" ]; then
-  rm -rf -- "$PROMPT_FILE" || :
+  rm -f -- "$PROMPT_FILE" || :
   echo "FATAL: executor prompt file for plan {plan_number} holds a NUL byte, which a shell variable cannot carry. Halting." >&2
   exit 69
 fi
 if EXECUTOR_PROMPT=$(cat -- "$PROMPT_FILE" 2>/dev/null && printf x); then _PROMPT_RC=0; else _PROMPT_RC=$?; fi
 EXECUTOR_PROMPT=${EXECUTOR_PROMPT%x}
-rm -rf -- "$PROMPT_FILE" || { echo "FATAL: could not remove the executor prompt file for plan {plan_number}. Halting." >&2; exit 69; }
+rm -f -- "$PROMPT_FILE" || { echo "FATAL: could not remove the executor prompt file for plan {plan_number}. Halting." >&2; exit 69; }
 [ "$_PROMPT_RC" -eq 0 ] || { echo "FATAL: executor prompt file for plan {plan_number} is missing or unreadable. Halting." >&2; exit 69; }
 [ -n "$EXECUTOR_PROMPT" ] || { echo "FATAL: executor prompt is empty for plan {plan_number}." >&2; exit 1; }
 # #3637 fail-closed verification. Two classes of check:
