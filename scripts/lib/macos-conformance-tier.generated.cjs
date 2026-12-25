@@ -24,6 +24,7 @@ module.exports = {
   "tests/antigravity-hooks-json-6648.test.cjs",
   "tests/api-coverage.test.cjs",
   "tests/args-terminator-nonce.test.cjs",
+  "tests/audit-workstream-layouts.test.cjs",
   "tests/autopause-cli.test.cjs",
   "tests/blocking-guard-budget-parity.test.cjs",
   "tests/broken-windows.test.cjs",

@@ -906,12 +906,11 @@ describe('audit-open — output shape (#2911)', () => {
     }
   });
 
-  test('an unreadable archived root does not prevent the active half from being scanned (no sentinel for the archive half — see docstring)', () => {
+  test('a file in place of the milestones folder stays silent and leaves the active half scanned', () => {
     const activePhaseDir = path.join(tmpDir, '.planning', 'phases', '01-alpha');
     writePhaseArtifacts(activePhaseDir, '01', UNRESOLVED_ARTIFACTS);
 
-    // Make `.planning/milestones` an unreadable FILE instead of a directory so
-    // getArchivedPhaseDirs's readdirSync throws (ENOTDIR).
+    // A FILE where `.planning/milestones` would be.
     fs.writeFileSync(path.join(tmpDir, '.planning', 'milestones'), 'not a directory');
 
     const result = runGsdTools(['audit-open', '--json'], tmpDir);
@@ -924,13 +923,12 @@ describe('audit-open — output shape (#2911)', () => {
     assert.equal(parsed.counts.context_questions, 1, `context_questions: expected 1, got ${parsed.counts.context_questions}`);
     assert.equal(parsed.counts.deferred_items, 1, `deferred_items: expected 1, got ${parsed.counts.deferred_items}`);
 
-    // Pinned decision: an unreadable archive root does NOT get a scan_error
-    // sentinel (no pre-#3458 contract to preserve for it — see the
-    // listAuditPhaseTargets docstring).
+    // A file where the milestones folder would be holds no archive, so it stays
+    // silent. A folder there that cannot be listed is said (#7419).
     for (const category of ['uat_gaps', 'verification_gaps', 'context_questions', 'deferred_items']) {
       const hasSentinel = parsed.items[category].some(i => i.scan_error === true);
       assert.strictEqual(hasSentinel, false,
-        `${category}: an unreadable archive root must not produce a scan_error sentinel; got: ${JSON.stringify(parsed.items[category])}`);
+        `${category}: a file in place of the archive root must not produce a scan_error sentinel; got: ${JSON.stringify(parsed.items[category])}`);
     }
   });
 
@@ -3012,8 +3010,8 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
 
       const result = ack4546(tmpDir, ['--category', 'seeds', '--seed-id', 'SEED-999', '--milestone', 'v1.0', '--at', '2026-09-15']);
       assert.equal(result.success, false, 'an unresolvable id must fail');
-      assert.match(String(result.error), /file not found: seeds\/SEED-999\.md/,
-        'the error names the unresolvable id exactly as before');
+      assert.match(String(result.error), /file not found: "seeds\/SEED-999\.md"/,
+        'the error names the unresolvable id, quoted as a diagnostic token');
     });
   });
 }
@@ -3072,13 +3070,14 @@ describe('#4802: acknowledge refuses targets whose frontmatter fails to parse', 
   test('uat_gaps (phase-scoped): an unparseable-frontmatter target is refused, file byte-identical', () => {
     const ctxDir = planningPath('phases', '01-init');
     fs.mkdirSync(ctxDir, { recursive: true });
-    const filePath = path.join(ctxDir, 'CONTEXT.md');
-    const before = UNPARSEABLE_FM + '\n# Context\n';
+    const filePath = path.join(ctxDir, '01-UAT.md');
+    const before = UNPARSEABLE_FM + '\n# UAT\n';
     fs.writeFileSync(filePath, before, 'utf-8');
     fs.writeFileSync(path.join(ctxDir, '01-01-PLAN.md'), '# Plan\n');
 
-    const result = ack(tmpDir, ['--category', 'uat_gaps', '--phase', '01', '--file', 'CONTEXT.md', '--milestone', 'v1.0']);
+    const result = ack(tmpDir, ['--category', 'uat_gaps', '--phase', '01', '--file', '01-UAT.md', '--milestone', 'v1.0']);
     assert.ok(!result.success, `acknowledge must refuse; stdout: ${result.output}\nstderr: ${result.error}`);
+    assert.ok((result.error || '').includes('not parseable YAML'), `stderr: ${result.error}`);
     assert.strictEqual(fs.readFileSync(filePath, 'utf-8'), before,
       'the file must be byte-identical — no splice may discard frontmatter');
   });

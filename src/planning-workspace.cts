@@ -19,6 +19,7 @@ import { platformEnsureDir, retryRenameSync } from './shell-command-projection.c
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configFileReadMod = require('./config-file-read.cjs');
 const { readConfigFileBounded } = configFileReadMod;
+import { sanitizeLabel } from './security.cjs';
 import { realClock } from './clock.cjs';
 import type { Clock } from './clock.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -168,10 +169,10 @@ function planningDirFrom(cwd: string, ws?: string | null, project?: string | nul
 
   // Reject path separators and traversal components in project/workstream names
   if (project && BAD_SEGMENT.test(project)) {
-    throw new Error(`GSD_PROJECT contains invalid path characters: ${project}`);
+    throw new Error(`GSD_PROJECT contains invalid path characters: ${sanitizeLabel(project)}`);
   }
   if (ws && BAD_SEGMENT.test(ws)) {
-    throw new Error(`GSD_WORKSTREAM contains invalid path characters: ${ws}`);
+    throw new Error(`GSD_WORKSTREAM contains invalid path characters: ${sanitizeLabel(ws)}`);
   }
 
   let base = path.join(cwd, '.planning');
