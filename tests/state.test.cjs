@@ -29742,8 +29742,11 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     }), { numRuns: 120 });
   });
 
+  // Values that begin and end in the characters markdown reads.
+  const marked = fc.tuple(fc.constantFrom('', '*', '**', '_', '`', '#', '|'), fc.constantFrom('', ':', ':**', ': ', '**', '`', ' |'));
   test('#7459: a repeated field command changes no byte', (t) => {
-    fc.assert(fc.property(commands, ({ field, before, value, spelling, others, where, command }) => {
+    fc.assert(fc.property(commands, marked, ({ field, before, value: given, spelling, others, where, command }, [head, tail]) => {
+      const value = `${head}${given}${tail}`;
       const base = BODY7459.filter((l) => !HELD[field]?.test(l));
       const extra = others.map(([s, v]) => `${LABELS[s](field)} ${v}`);
       const body = place(base, `${LABELS[spelling](field)} ${before}`, ...(where === 'same' ? extra : []));
@@ -29844,6 +29847,113 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
       }
     }
   }
+
+  // #7459: a line is emptied when the command gave an empty value, whatever a
+  // value given ends in.
+  // Only the lines of `spelled` take the spelling; all of them without it.
+  const filled = (spelling, without = [], spelled = null) => settled7459(place(BODY7459.filter((l) => !l.startsWith('Status:')),
+    'Status: Ready to execute', 'Current Phase: 1', 'Current Plan: 1', 'Last Activity Description: did a thing')
+    .flatMap((l) => (l.startsWith('Stopped at:') ? [l, 'Paused At: x'] : [l]))
+    .filter((l) => !without.some((field) => l.startsWith(`${field}:`)))
+    .map((l) => l.replace(/^(Phase|Status|Current Phase|Current Plan|Last activity|Last Activity Description|Stopped at|Paused At):/,
+      (line, field) => (spelled === null || spelled.some((s) => s.toLowerCase() === field.toLowerCase()) ? LABELS[spelling](field) : line))));
+  for (const [field, value, key, want] of [
+    ['Stopped at', 'step 3:', 'stopped_at', 'step 3:'],
+    ['Stopped at', 'x:**', 'stopped_at', 'x:**'],
+    ['Stopped at', 'y: ', 'stopped_at', 'y:'],
+    ['Stopped at', ':', 'stopped_at', ':'],
+    ['Status', 'Blocked on:', 'status', 'Blocked on:'],
+    ['Current Plan', '2:', 'current_plan', '2:'],
+    ['Current Phase', '2:', 'current_phase', '2:'],
+    ['Phase', '2 of 2 (Two):', 'current_phase_name', 'Two'],
+    ['Paused At', 'Task 3:', 'paused_at', 'Task 3:'],
+    ['Last Activity', '2026-05-05 -- waiting for:', 'last_activity', '2026-05-05'],
+    ['Last Activity Description', 'waiting for:', 'last_activity_desc', 'waiting for:'],
+  ]) {
+    // A line that answers over the written one is left out of the fixture.
+    const OUTRANKS = { 'Paused At': [], Phase: ['Current Phase', 'Paused At'] };
+    for (const spelling of Object.keys(LABELS)) {
+      for (const args of [['update', field, value], ['patch', `--${field}`, value, '--Resume File', '']]) {
+        test(`#7459: ${args[0]} of \`${field}\` to \`${value}\` on \`${LABELS[spelling](field)}\` -> \`${key}\` ${want}, twice`, (t) => {
+          const { after, project } = run7459(t, args, { state: filled(spelling, OUTRANKS[field] ?? ['Paused At']) });
+          assert.strictEqual(String(fmOf7459(after)[key]), want);
+          assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  for (const spelling of Object.keys(LABELS)) {
+    // #7459 row 9d: `01` and `1` are one phase; `2A` and `2.1` are not `2`.
+    for (const [was, line, want] of [['"01"', '1 — COMPLETE', 'One'], ['2', '2A — COMPLETE', undefined], ['2', '2.1 — COMPLETE', undefined], ['1', '01 — COMPLETE', 'One']]) {
+      test(`#7459 row 9d: \`Phase\` \`${line}\` again on \`${LABELS[spelling]('Phase')}\` over \`current_phase: ${was}\` -> name ${want}`, (t) => {
+        const state = stored('current_phase', was)(second('Phase', line)(spelling));
+        const { after, project } = run7459(t, ['update', 'Phase', line], { state });
+        assert.strictEqual(fmOf7459(after).current_phase_name, want);
+        assert.strictEqual(cli7459(project, ['state', 'update', 'Phase', line]).exitCode, 0);
+        assert.strictEqual(project.read(), after);
+      });
+    }
+
+    // #7459 row 9d: two written lines of one phase keep its name.
+    for (const value of ['1', '01']) {
+      test(`#7459 row 9d: patch of \`Phase\` and \`Current Phase\` \`${value}\` on \`${LABELS[spelling]('Phase')}\` -> name One, twice`, (t) => {
+        const args = ['patch', '--Phase', 'some text', '--Current Phase', value];
+        const { after, project } = run7459(t, args, { state: filled(spelling, ['Paused At']) });
+        assert.deepStrictEqual([String(fmOf7459(after).current_phase), fmOf7459(after).current_phase_name], [value, 'One']);
+        assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+        assert.strictEqual(project.read(), after);
+      });
+    }
+
+    // #7459: one patch that empties a line and writes another of the same key
+    // answers on the first run.
+    for (const [first, emptied, value, key, want] of [
+      ['Phase', 'Current Phase', '2', 'current_phase', '2'],
+      ['Last Activity', 'Last Activity Description', '2026-05-05 -- n', 'last_activity_desc', 'n'],
+    ]) {
+      for (const flags of [[`--${first}`, value, `--${emptied}`, ''], [`--${emptied}`, '', `--${first}`, value]]) {
+        test(`#7459: patch ${flags[0]} first, over \`${LABELS[spelling](first)}\` -> \`${key}\` ${want}, twice`, (t) => {
+          const { after, project } = run7459(t, ['patch', ...flags], { state: filled(spelling) });
+          assert.strictEqual(String(fmOf7459(after)[key]), want);
+          assert.strictEqual(cli7459(project, ['state', 'patch', ...flags]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  // #7459: every ordered pair of the fields that share keys: a repeat changes
+  // nothing, and each spelling leaves the same keys.
+  const SHARING = ['Phase', 'Current Phase', 'Current Phase Name', 'Last Activity', 'Last Activity Description', 'Status', 'Paused At'];
+  const paired7459 = fc.record({
+    fields: fc.shuffledSubarray(SHARING, { minLength: 2, maxLength: 2 }),
+    values: fc.tuple(...[0, 1].map(() => fc.constantFrom('', 'some text', 'ends in:', '01', '*x:**'))),
+  });
+  // `**Field**:` is a line origin/next's readers do not take: written beside a
+  // line of the same key that they do take, the command may be refused.
+  const UNREAD_BESIDE = [['Current Phase', 'Phase'], ['Last Activity Description', 'Last Activity']];
+  const refusable = (fields) => UNREAD_BESIDE.some(([written, other]) => fields.includes(written) && !fields.includes(other));
+  test('#7459: a patch of two sharing fields settles at once, alike in every spelling', (t) => {
+    fc.assert(fc.property(paired7459, ({ fields, values }) => {
+      const args = ['state', 'patch', `--${fields[0]}`, values[0], `--${fields[1]}`, values[1]];
+      const [outer, inner, plain] = ['outer', 'inner', 'plain'].map((spelling) => {
+        const project = project7459(t, { state: filled(spelling, [], fields) });
+        const before = project.read();
+        const { exitCode } = cli7459(project, args);
+        const once = project.read();
+        cli7459(project, args);
+        assert.strictEqual(project.read(), once);
+        const { last_updated: _when, ...keys } = fmOf7459(once);
+        return { exitCode, keys, untouched: once === before };
+      });
+      assert.deepStrictEqual(inner, plain);
+      const refused = refusable(fields) && outer.exitCode === 1;
+      assert.deepStrictEqual(refused ? { exitCode: 1, untouched: outer.untouched } : outer,
+        refused ? { exitCode: 1, untouched: true } : plain);
+    }), { numRuns: 60 });
+  });
 
   for (const [name, first, field, line, key, want] of [
     ['complete-phase',['complete-phase', '--phase', '1'], 'Phase', /^Phase: (.*)$/m, 'current_phase_name', 'One'],
