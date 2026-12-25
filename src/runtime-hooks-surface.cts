@@ -1117,10 +1117,15 @@ function afterNodeChain(command: string): string | null {
   return command.slice(end + NODE_CHAIN_TAIL.length);
 }
 
+/** A path with `/` for each run of separators: a JSON-escaped Windows path reaches the command with `\\` doubled. */
+function forwardSlashes(text: string): string {
+  return text.replace(/[\\/]+/g, '/');
+}
+
 /** The `gsd-*` file name when `scriptPath` is a path ending in `hooks/<that file>`, else null. */
 function gsdHookFileName(scriptPath: string): string | null {
   if (/\$\(|`/.test(scriptPath)) return null;
-  const m = scriptPath.replace(/\\/g, '/').match(/(?:^|\/)hooks\/(gsd-[\w.-]+\.(?:js|sh))$/);
+  const m = forwardSlashes(scriptPath).match(/(?:^|\/)hooks\/(gsd-[\w.-]+\.(?:js|sh))$/);
   return m ? m[1] : null;
 }
 
@@ -3864,7 +3869,7 @@ function runsEveryTime(h: HookEntry): boolean {
  * paths are then relative.
  */
 function looseScriptPath(scriptPath: string, projectDir: string | null): string {
-  const slashed = (text: string) => text.replace(/["']/g, '').replace(/\\/g, '/');
+  const slashed = (text: string) => forwardSlashes(text.replace(/["']/g, ''));
   const full = slashed(scriptPath).replace(/^(?:\$\{?HOME\}?|~)(?=\/)/, () => slashed(os.homedir()));
   if (projectDir === null) return full;
   const root = `${slashed(projectDir)}/`;
@@ -3998,7 +4003,10 @@ function dropRepeatedGsdHooks(hooks: Record<string, unknown>): void {
       seen.set(matcher, under);
       const kept = (entry.hooks as HookEntry[]).filter((h) => {
         if (!h || gsdHookCallFile(h) === null) return true;
-        const key = keyOf(h);
+        // Compared as written: the installer adds the `shell` key afterwards, so a copy without it is the same hook.
+        const written = { ...h };
+        projectPowerShellHookShell({ hooks: { PreToolUse: [{ hooks: [written] }] } });
+        const key = keyOf(written, h);
         if (under.has(key)) return false;
         under.add(key);
         return true;
@@ -4136,8 +4144,6 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
   if (reconcileManagedShellHookCommands(settings as Settings, shellCommands, { platform: hookOpts.platform, runtime })) {
     console.log(`  ${green}✓${reset} Reconciled managed .sh hook commands to current format (#3329)`);
   }
-  // #7329: the shell key first, or two copies differ now and are the same after the next install.
-  projectPowerShellHookShell(settings as Settings);
   dropRepeatedGsdHooks((settings.hooks || {}) as Record<string, unknown>);
 
   // Descriptor-driven (ADR-1239 / #2092): the runtime's capability title.

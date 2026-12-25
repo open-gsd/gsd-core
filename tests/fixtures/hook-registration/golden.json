@@ -10089,8 +10089,7 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-workflow-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120,
-         "shell": "powershell"
+         "timeout": 120
         }
        ]
       },
@@ -10100,8 +10099,7 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-worktree-path-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120,
-         "shell": "powershell"
+         "timeout": 120
         }
        ]
       },
@@ -10111,8 +10109,7 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-agent-isolation-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120,
-         "shell": "powershell"
+         "timeout": 120
         }
        ]
       },
@@ -10122,8 +10119,7 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-write-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120,
-         "shell": "powershell"
+         "timeout": 120
         }
        ]
       },
@@ -10133,8 +10129,7 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-secret-read-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120,
-         "shell": "powershell"
+         "timeout": 120
         }
        ]
       }
@@ -10201,8 +10196,7 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-path-export.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 5,
-         "shell": "powershell"
+         "timeout": 5
         }
        ]
       },
@@ -10741,8 +10735,7 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-path-export.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 5,
-         "shell": "powershell"
+         "timeout": 5
         }
        ]
       },
@@ -10834,8 +10827,7 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-workflow-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120,
-         "shell": "powershell"
+         "timeout": 120
         }
        ]
       },
@@ -10845,8 +10837,7 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-worktree-path-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120,
-         "shell": "powershell"
+         "timeout": 120
         }
        ]
       },
@@ -10856,8 +10847,7 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-agent-isolation-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120,
-         "shell": "powershell"
+         "timeout": 120
         }
        ]
       },
@@ -10867,8 +10857,7 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-write-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120,
-         "shell": "powershell"
+         "timeout": 120
         }
        ]
       },
@@ -10878,8 +10867,7 @@
         {
          "type": "command",
          "command": "& ((@('/opt/node/bin/node') + @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Where-Object { $_.Source -like '*.exe' } | ForEach-Object { $_.Source })) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1) '<TARGET>/hooks/gsd-secret-read-guard.js'; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 1 })",
-         "timeout": 120,
-         "shell": "powershell"
+         "timeout": 120
         }
        ]
       },
