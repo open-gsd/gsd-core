@@ -24152,8 +24152,9 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
     };
 
     test('every option of the old seam has a case here', () => {
-      // `atomicWrite` and `onWriteFailure` are held by the EIO write-failure test above; the other
-      // two are out-params, tested below. None of the four changes the bytes of a write.
+      // None of these four changes the bytes of a successful write. `atomicWrite` and a failing
+      // `onWriteFailure` are held by the EIO write-failure test above; the two out-params, and
+      // `onWriteFailure` staying silent on success, are tested below.
       const elsewhere = ['atomicWrite', 'onWriteFailure', 'divergedFields', 'preWriteState'];
       assert.deepStrictEqual([...Object.keys(cases()), ...elsewhere].sort(), Object.keys(STATE_WRITE_OPTION_HOMES).sort());
     });
@@ -24192,6 +24193,14 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
       both({ preWriteState: rmw }, {}, { preWriteState: executor }, STORED);
       assert.deepStrictEqual(Object.keys(rmw).sort(), ['body', 'bodyDeltas', 'fm']);
       assert.deepStrictEqual(executor, rmw);
+    });
+
+    test('onWriteFailure: a successful write does not call it', () => {
+      let calls = 0;
+      const intent = intentFor({ assertions: [need('Stopped at', { value: 'after' })] });
+      const result = apply(intent, setStopped, { onWriteFailure: () => { calls++; } });
+      assert.strictEqual(result.written, true, JSON.stringify(result));
+      assert.strictEqual(calls, 0);
     });
   });
 
