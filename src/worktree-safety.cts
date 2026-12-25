@@ -1499,8 +1499,8 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   // Captured LAZILY, on the first entry that actually needs identity, and reused for
   // the rest of the wave. Laziness is what keeps the read off the happy path — a wave
   // whose worktrees are all present never spends the subprocess — and it is still
-  // early enough to be a true pre-prune snapshot, because every teardown that prunes
-  // consults this predicate first.
+  // early enough to be a true pre-prune snapshot: every teardown that prunes, the
+  // half-removed one (#6512) included, has read it through `registeredFor` first.
   let worktreeListSnapshot: WorktreeListResult | null = null;
   const snapshotWorktreeList = (): WorktreeListResult => {
     if (!worktreeListSnapshot) worktreeListSnapshot = readWorktreeList(plan.repoRoot, { execGit });
@@ -1635,10 +1635,11 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   // the abandoned paths first. Only GSD's own lock is taken off again. A lock git refused with an exit code is
   // somebody else's, or there is no registration. A lock call that timed out or was killed may or may not have
   // written the lock, so the worktree list says whose lock is there. A lock that may stay is said in the abandoned
-  // entry's message.
-  const abandonLockReason = 'GSD abandoned the removal of this worktree (#7318)';
+  // entry's message. The reason starts with this process's id, which is how `reap-orphans` knows a lock's owner: a
+  // wave killed before its unlock leaves a lock the reaper recovers, and a second running wave's lock is not ours.
+  const abandonLockReason = `${process.pid} GSD abandoned the removal of this worktree (#7318)`;
   const abandoned: { folder: string; result: WaveCleanupEntryResult; noted?: boolean }[] = [];
-  // Whether the worktree of `branch` carries GSD's lock; null when the list does not tell. Matched by branch, so
+  // Whether the worktree of `branch` carries this wave's lock; null when the list does not tell. Matched by branch, so
   // that this matching does not look into the folder, which may sit on a disk that stopped answering; `git worktree
   // list` itself still looks for `.git` there.
   const carriesAbandonLock = (branch: string): boolean | null => {
@@ -1647,11 +1648,6 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     const block = listed.porcelain.split('\n\n').map((b) => b.split('\n'))
       .find((lines) => lines.includes(`branch refs/heads/${branch}`));
     return block ? block.includes(`locked ${abandonLockReason}`) : null;
-  };
-  // A wave killed between its lock and unlock leaves GSD's lock on an entry, and `prune` skips a locked worktree. It
-  // is taken off before this wave removes or prunes that entry; any other lock stays.
-  const takeOffLeftoverLock = (entry: CleanupManifestEntry): void => {
-    if (carriesAbandonLock(entry.branch)) execGit(['worktree', 'unlock', entry.worktree_path], { cwd: plan.repoRoot });
   };
   const pruneWave = (): GitResult => {
     const locks = abandoned.map((left) => {
@@ -1686,7 +1682,6 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       blockEntry(result, 'worktree_remove_failed', `worktree ${entry.worktree_path} still exists after its removal; refusing to prune or delete its branch`);
       return false;
     }
-    takeOffLeftoverLock(entry);
     const prune = pruneWave();
     if (!gitResultOk(prune)) {
       blockEntry(result, 'worktree_remove_failed', prune?.stderr || '');
@@ -2054,7 +2049,6 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         continue; // #2852: isolate — the merge already landed on repoRoot
       }
       // Prune only: it clears the admin entry when the directory really is gone.
-      takeOffLeftoverLock(entry);
       const prune = pruneWave();
       if (!gitResultOk(prune)) {
         blockEntry(result, 'worktree_remove_failed', prune?.stderr || '');
@@ -2063,7 +2057,6 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     } else {
       const removeEntry = (): GitResult =>
         removeWorktree(execGit, [entry.worktree_path, '--force'], plan.repoRoot, entry.worktree_path);
-      takeOffLeftoverLock(entry);
       let remove = removeEntry();
       if (!gitResultOk(remove) && !removalAbandoned(remove)) {
         // Locked worktrees require unlock before remove (or --force --force).

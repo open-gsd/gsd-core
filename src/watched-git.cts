@@ -296,11 +296,11 @@ function listFolder(folder: string, step: () => void): Listing {
  * like any new file. The result is null while `dir` itself has never been read.
  * Deletions in a folder that stays unreadable do not show, which is accepted: git has to list a folder to delete
  * in it, as the same user, so a folder git works in for a whole stall window is readable here too.
- * A folder is read only when lstat says, right before, that it is a real directory, so no symlink or junction,
- * `dir` itself included, is followed; lstat checks only the last part of a path, so a parent swapped for a link
- * after its children were listed is (only a count leaves the looker). `onStep` gets a number that rises by one for
- * every entry and folder of a walk, so a walk over empty or vanishing folders is heard too. One folder is read in
- * one call: reading it in parts would hold a handle open, which on Windows can make git's rmdir of a parent fail.
+ * A folder is read only when lstat says, right before, that it is a real directory, so no symlink or junction, `dir`
+ * included, is followed (a parent swapped for a link later is; only a count leaves the looker). `onStep` gets a number
+ * that rises by one per entry and folder, so a walk over empty or vanishing folders is heard too. A folder is listed
+ * in one call, as an open handle can make git's rmdir fail on Windows; without entry types that call lstats the whole
+ * folder in silence (names are read one by one only after it fails), so a huge flat folder there can look stalled.
  */
 export function createEntryCounter(dir: string): (onStep?: (steps: number) => void) => number | null {
   let listings = new Map<string, Listing>();
