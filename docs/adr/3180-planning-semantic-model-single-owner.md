@@ -1425,7 +1425,7 @@ user chose explicitly.
 - **When the owner reads it.** `readVerificationStatus` returns `skipped` only when all six hold: the
   directory is a phase directory of this project (its parent is `phases/` or a milestone archive's
   `<v>-phases/`, inside the planning tree; a quick task directory, or a `phases/` directory elsewhere,
-  keeps `missing`), it has no `*-VERIFICATION.md` at all, every plan has a summary
+  keeps `missing`), it has no `*-VERIFICATION.md` at all, every live plan has a completion record
   (`scanPhasePlans().completed`), no live plan is halted (below), the resolved `workflow.verifier` is exactly `false`
   (`workflowVerifierOff`, which init's `verifier_enabled` shares), and the gates are recorded for the
   phase's current plan set (below). A report file of any kind wins over the toggle — a report without a
