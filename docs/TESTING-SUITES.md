@@ -259,10 +259,10 @@ source too. **One violation fails the run.** There is no allowlist (ADR-4629
 Decision 5).
 
 The check exists because the Axis-2 lint guard
-(`scripts/lint-state-write-path-drift.cjs`) matches variable names, not
-values: a path held in a `Map` key filled in another function is invisible to
-it (#5104 miss 3, #5120). ADR-4629's guard roster lists the two guards as a
-pair.
+(`scripts/lint-state-write-path-drift.cjs`) judges source text: it reads the
+syntax tree of one file at a time (#5279), so a path passed into a function or
+read from another file is not followed (#5120; its header lists what it does
+not follow). ADR-4629's guard roster lists the two guards as a pair.
 
 After the last chunk the runner prints one line:
 

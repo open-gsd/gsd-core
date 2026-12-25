@@ -1,7 +1,7 @@
 'use strict';
 
 // Raw STATE.md write check, installed for the whole suite by scripts/run-tests.cjs (#5120; ADR-4629
-// guard roster, Amendment 2). The Axis-2 lint (scripts/lint-state-write-path-drift.cjs) reads names;
+// guard roster, Amendment 3). The Axis-2 lint (scripts/lint-state-write-path-drift.cjs) reads the source;
 // this checks the value at run time: a product write whose destination basename is STATE.md. A raw
 // write it records fails the run, and so does a seam write (platformWriteSync or
 // platformRestoreFileSync on the stack) or a relocation (a rename or copy from a file named STATE.md)
