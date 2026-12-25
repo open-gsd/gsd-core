@@ -8,6 +8,10 @@
  * fields and, for a verb that writes, the resulting files. The migration must leave every one of
  * them unchanged.
  *
+ * #6088 changed three expectations from the original lock: a flag-shaped value after --phase or
+ * --id is now reported as that unknown flag with reason `usage`, and `audit-open acknowledge`
+ * with only one flag is a `usage` error naming the missing one.
+ *
  * A reason that becomes `usage` by design is not pinned: those cases pin the exit code and the
  * message text only. Rejections of undeclared flags and stray words are covered by
  * tests/cli-surface-parity.test.cjs and the failing tests beside these locks.
@@ -290,7 +294,7 @@ suite('phase complete and list-plans: phase forms', [
   ...['complete', 'list-plans'].flatMap((verb) => [
     lock(`phase ${verb} with no phase`, ['phase', verb], fail(NEEDS_PHASE, { after: { clean: true } })),
     lock(`phase ${verb} --phase`, ['phase', verb, '--phase'], fail('--phase requires a value', { after: { clean: true } })),
-    lock(`phase ${verb} --phase --zz`, ['phase', verb, '--phase', '--zz'], fail('--phase requires a value', { after: { clean: true } })),
+    lock(`phase ${verb} --phase --zz`, ['phase', verb, '--phase', '--zz'], fail(`phase ${verb} does not support --zz`, { reason: 'usage', after: { clean: true } })),
     lock(`phase ${verb} --phase=`, ['phase', verb, '--phase='], fail(NEEDS_PHASE, { after: { clean: true } })),
     lock(`phase ${verb} --zz`, ['phase', verb, '--zz'], fail(`phase ${verb} does not support --zz`, { after: { clean: true } })),
   ]),
@@ -320,7 +324,7 @@ suite('phase add and add-batch', [
   ].map(([where, argv, id]) => lock(`phase add --id ${where}`, ['phase', 'add', ...argv],
     ok({ json: { phase_number: id, name: 'new thing' }, after: added([`${id}-new-thing`, `Phase ${id}: new thing`]) }), { files: CUSTOM_IDS })),
   lock('phase add --id without a value', ['phase', 'add', 'x', '--id'], fail('--id requires a value', { after: UNTOUCHED })),
-  lock('phase add --id followed by a flag', ['phase', 'add', 'x', '--id', '--zz'], fail('--id requires a value', { after: UNTOUCHED })),
+  lock('phase add --id followed by a flag', ['phase', 'add', 'x', '--id', '--zz'], fail('phase add does not support --zz', { reason: 'usage', after: UNTOUCHED })),
   lock('phase add --zz', ['phase', 'add', '--zz'], fail('phase add does not support --zz', { after: UNTOUCHED })),
   lock('phase add with nothing', ['phase', 'add'], fail('description required for phase add', { after: UNTOUCHED })),
 
@@ -709,6 +713,14 @@ suite('#6088 a rejected call keeps its text and carries reason usage', [
   lock('phase insert --dry-run', ['phase', 'insert', '3', 'text', '--dry-run'], refusedAs('phase insert does not support --dry-run')),
 ]);
 
+suite('audit-open acknowledge without both flags it needs', [
+  ...['slug s', 'seed-id s', 'filename f.md', 'dir d', 'phase 03', 'file 03-UAT.md', 'archived-milestone v0.9', 'text t', 'at 2026-01-01']
+    .map((f) => [f, 'category']),
+  ['category uat_gaps', 'milestone'],
+  ['milestone v1.0', 'category'],
+].map(([f, missing]) => lock(`audit-open acknowledge --${f}`, ['audit-open', 'acknowledge', ...`--${f}`.split(' ')],
+  refusedAs(`missing required flag --${missing} <value>`))));
+
 // ─── row 28: shipped call forms ────────────────────────────────────────────
 
 // One argv per verb and per flag that shipped workflows, agents, commands, docs and tests pass
@@ -716,8 +728,6 @@ suite('#6088 a rejected call keeps its text and carries reason usage', [
 // --phase" is left out: only the JSON-errors reference shows it and the verb never read it.
 const SHIPPED = [
   'audit-uat', 'audit-open', 'audit-open --json',
-  ...['category uat_gaps', 'milestone v1.0', 'slug s', 'seed-id s', 'filename f.md', 'dir d', 'phase 03',
-    'file 03-UAT.md', 'archived-milestone v0.9', 'text t', 'at 2026-01-01'].map((f) => `audit-open acknowledge --${f}`),
   'init autonomous --converge', 'init autonomous --cross-ai', 'init code-review 3 --fix',
   'init discuss-phase-assumptions 3 --auto', 'init onboard --fast', 'init onboard --text', 'init quick --resume s',
   'init update --next', 'init update --rc', 'init execute-phase 3 --validate', 'init execute-phase 3 --tdd',
