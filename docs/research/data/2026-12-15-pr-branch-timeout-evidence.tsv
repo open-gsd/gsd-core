@@ -1,0 +1,3 @@
+command	worst_seconds	platform	size	bound_seconds
+gh pr list	0.5	Linux	-	10
+git patch-id walk	0.7	Linux	300 commits	60

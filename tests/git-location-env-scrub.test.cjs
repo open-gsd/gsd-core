@@ -9,6 +9,7 @@ const { gitOrThrow: rawGitOrThrow } = require('./helpers/git-fixture.cjs');
 const { createTempDir, cleanup, runGsdTools, delay } = require('./helpers.cjs');
 const { STAGED_HOOK_SCRIPT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
+const { normalizeEol, splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const lib = (name) => require(path.join(ROOT, 'gsd-core', 'bin', 'lib', `${name}.cjs`));
@@ -208,13 +209,15 @@ describe('git location env scrub (#5548)', () => {
     });
 
     test('workflows/pr-branch.md sub-repo dirty scan', () => {
-      // Run the workflow's real bash block (unset … through DIRTY_REPOS=…), not a copy.
+      // Run the workflow's real lines (the unset, then the dirty scan through DIRTY_REPOS=…), not a copy.
       const md = fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'pr-branch.md'), 'utf8').split('\r').join('');
       const endMark = 'DIRTY_REPOS=$(cat "$DIRTY_FILE")';
-      const start = md.indexOf('unset GIT_ALTERNATE_OBJECT_DIRECTORIES');
+      // A ROOT line, if the workflow has one, runs with them.
+      const head = [/^unset GIT_ALTERNATE_OBJECT_DIRECTORIES.*$/m, /^ROOT=.*$/m].map((re) => (md.match(re) || [])[0]).filter((l, i) => i === 0 || l);
+      const start = md.indexOf('DIRTY_FILE=$(mktemp)');
       const end = md.indexOf(endMark, start);
-      assert.ok(start >= 0 && end > start, 'sub-repo dirty-scan block not found');
-      const block = md.slice(start, end + endMark.length);
+      assert.ok(!head.includes(undefined) && start >= 0 && end > start, 'sub-repo dirty-scan block not found');
+      const block = `${head.join('\n')}\n${md.slice(start, end + endMark.length)}`;
       const a = repo('alpha');
       const sub = path.join(a, 'sub');
       fs.mkdirSync(sub);
@@ -225,12 +228,42 @@ describe('git location env scrub (#5548)', () => {
       gitOrThrow(['add', '-A'], { cwd: sub });
       gitOrThrow(['commit', '-m', 'init'], { cwd: sub });
       const b = otherRepo();
-      const r = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '%s\\n%s' "$DIRTY_REPOS" "$ROOT"`], {
+      const r = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '{"dirty":"%s"}' "$DIRTY_REPOS"`], {
         interpreter: 'bash', cwd: a, env: { ...process.env, ...leak(b), GIT_WORK_TREE: b }, timeoutMs: HOOK_FANOUT_TIMEOUT_MS,
       });
-      const [dirty, root] = r.stdout.split('\n').slice(-2);
-      assert.equal(dirty, '', 'sub is clean; a leaked GIT_DIR must not make it look dirty');
-      assert.equal(fs.realpathSync.native(root), fs.realpathSync.native(a), 'ROOT must be the cwd repo, not the leaked GIT_DIR repo');
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.deepEqual(JSON.parse(r.stdout), { dirty: '' }, 'sub is clean; a leaked GIT_DIR must not make it look dirty');
+      // #5469: the run sits in the project root, which can lie below the checkout top.
+      fs.writeFileSync(path.join(sub, 'g.txt'), '2\n');
+      const nested = path.join(a, 'pkg');
+      fs.mkdirSync(nested);
+      fs.renameSync(sub, path.join(nested, 'sub'));
+      const below = runHook('-c', [`${gsdRunPrelude()}SUB_REPOS_JSON='["sub"]'\n${block}\nprintf '{"dirty":"%s"}' "$DIRTY_REPOS"`], {
+        interpreter: 'bash', cwd: nested, env: { ...process.env, ...leak(b), GIT_WORK_TREE: b },
+      });
+      assert.equal(below.exitCode, 0, below.stderr);
+      assert.deepEqual(JSON.parse(below.stdout), { dirty: 'sub' });
+      // The directory check before the companion PR resolves the same name from the same root.
+      const from = md.indexOf('SUB_REPO_DIR=$(node -e "');
+      const tail = '2>/dev/null)';
+      const to = md.indexOf(tail, from);
+      assert.ok(from >= 0 && to > from, 'sub-repo directory check not found');
+      const check = md.slice(from, to + tail.length);
+      // Leave the project root after the ROOT line, so only $ROOT can resolve the name.
+      const found = runHook('-c', [`${head.join('\n')}\ncd ..\nREPO_REL=sub\n${check}\nnode -e 'console.log(JSON.stringify({ dir: process.argv[1] }))' "$SUB_REPO_DIR"`], { interpreter: 'bash', cwd: nested });
+      assert.equal(found.exitCode, 0, found.stderr);
+      assert.equal(fs.realpathSync.native(JSON.parse(found.stdout).dir), fs.realpathSync.native(path.join(nested, 'sub')));
+    });
+
+    test('pr-branch.md resolves the branch name after the unset line: a leaked GIT_DIR does not name another repository', () => {
+      const md = normalizeEol(fs.readFileSync(path.join(ROOT, 'gsd-core', 'workflows', 'pr-branch.md'), 'utf8'));
+      // The first bash block of detect_state, without its gsd-tools loader line.
+      const block = splitLines(md.slice(md.indexOf('```bash\n') + 8, md.indexOf('\n```', md.indexOf('```bash\n')))).filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n');
+      const r = runHook('-c', [`gsd_run() { echo main; }\n${block}\nprintf '{"branch":"%s"}' "$CURRENT_BRANCH"`], {
+        interpreter: 'bash', cwd: repo('here-branch'), env: { ...process.env, ...leak(otherRepo()) },
+      });
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.deepEqual(JSON.parse(r.stdout), { branch: 'here-branch' });
     });
 
     test('pr-branch.md unset line clears every location var', () => {
