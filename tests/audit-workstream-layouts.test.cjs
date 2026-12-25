@@ -1440,6 +1440,8 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
   const ack = (project, category, ...flags) => run(project, ['audit-open', 'acknowledge', '--category', category, '--milestone', 'v9.0', ...flags]);
   const quickAck = (project) => ack(project, 'quick_tasks', '--dir', TASK);
   const REMEDY = /it is a link.*stays open; resolve it in the file itself, or replace the link by the file/;
+  // Only a phase report can also be resolved through its link.
+  const LINKED = /it is a link; replace the link by the file/;
   const newTask = (t, prefix) => {
     const project = newProject(t, prefix);
     put(project, '.planning/STATE.md', STATE);
@@ -1467,7 +1469,8 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
 
       const r = quickAck(project);
       assert.ok(!r.success, r.output);
-      assert.match(r.error, REMEDY);
+      assert.match(r.error, LINKED);
+      assert.doesNotMatch(r.error, /stays open/);
       assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
     });
   }
@@ -1519,7 +1522,73 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
 
       const r = ack(project, category, ...flags);
       assert.ok(!r.success, r.output);
+      if (category !== 'seeds') assert.match(r.error, LINKED);
       assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+    });
+  }
+
+  test('#7419: debug_sessions refuses the knowledge base, which the audit never lists', (t) => {
+    const project = newProject(t, 'gsd-7419-kb-');
+    put(project, '.planning/debug/knowledge-base.md', '# knowledge\n');
+    const before = snapshot(project.tmpDir);
+
+    const r = ack(project, 'debug_sessions', '--slug', 'knowledge-base');
+    assert.ok(!r.success, r.output);
+    assert.match(r.error, /the audit does not list it/);
+    assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
+  });
+
+  test('#7419: a todo whose printed name is also that of a link leaving todos/ is acknowledged', (t) => {
+    if (process.platform === 'win32') {
+      t.skip('Windows file names hold no control characters');
+      return;
+    }
+    const project = newProject(t, 'gsd-7419-twinlink-');
+    put(project, '.planning/todos/pending/a\u001bb.md', 'todo\n');
+    put(project, 'elsewhere/o.md', 'precious\n');
+    if (!link(t, project, 'elsewhere/o.md', '.planning/todos/pending/a\\x1bb.md')) return;
+
+    const r = ack(project, 'todos', '--filename', 'a\\x1bb.md');
+    assert.ok(r.success, r.error);
+    assert.match(fs.readFileSync(at(project, '.planning/todos/pending/a\u001bb.md'), 'utf-8'), /audit_acknowledged/);
+    assert.equal(fs.readFileSync(at(project, 'elsewhere/o.md'), 'utf-8'), 'precious\n');
+  });
+
+  // Preloaded into the command: the link becomes a real file right after it is first resolved.
+  const SWAP = `const fs = require('node:fs');
+const { GSD_TEST_LINK: link, GSD_TEST_TAIL: tail } = process.env;
+fs.writeFileSync(process.env.GSD_TEST_LOADED, '');
+const real = fs.realpathSync;
+let done = false;
+const swapAfter = (resolve) => function (file, ...rest) {
+  const result = resolve.call(this, file, ...rest);
+  if (!done && String(file).endsWith(tail)) {
+    done = true;
+    fs.rmSync(link);
+    fs.writeFileSync(link, '---\\nstatus: open\\n---\\n');
+  }
+  return result;
+};
+fs.realpathSync = Object.assign(swapAfter(real), { native: swapAfter(real.native) });
+`;
+  for (const [category, rel, flags] of [
+    ['threads', '.planning/threads/t.md', ['--slug', 't']],
+    ['uat_gaps', '.planning/phases/01-a/01-UAT.md', ['--phase', '01', '--file', '01-UAT.md']],
+  ]) {
+    test(`#7419: acknowledge --category ${category} never writes to the old target of a link replaced meanwhile`, (t) => {
+      const project = newProject(t, 'gsd-7419-swap-');
+      put(project, '.planning/STATE.md', STATE);
+      if (!link(t, project, '.planning/STATE.md', rel)) return;
+      put(project, 'swap.cjs', SWAP);
+
+      run(project, ['audit-open', 'acknowledge', '--category', category, '--milestone', 'v9.0', ...flags], {
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require ${JSON.stringify(at(project, 'swap.cjs'))}`,
+        GSD_TEST_LINK: at(project, rel),
+        GSD_TEST_TAIL: rel.split('/').slice(-2).join(path.sep),
+        GSD_TEST_LOADED: at(project, 'loaded'),
+      });
+      assert.ok(fs.existsSync(at(project, 'loaded')), 'the preload did not run');
+      assert.equal(fs.readFileSync(at(project, '.planning/STATE.md'), 'utf-8'), STATE);
     });
   }
 
@@ -1546,7 +1615,8 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
     ['an archived report that is a link to a file of its own phase', ARCHIVED, AT_V1, `${ARCHIVED}/notes.md`, 1, ['deferred', 'verification']],
     ['an archived report that is a link to STATE.md', ARCHIVED, AT_V1, '.planning/STATE.md', 0, []],
   ]) {
-    test(`#7419: ${label} is ${open ? 'listed' : 'left out and named'}, and not written`, (t) => {
+    const control = open ? ':' : ' control:';
+    test(`#7419${control} ${label} is ${open ? 'listed' : 'left out and named'}, and not written`, (t) => {
       const project = newProject(t, 'gsd-7419-reportlink-');
       put(project, target, '---\nstatus: gaps_found\n---\n## Deferred Items\n\n- precious state\n');
       if (!link(t, project, target, `${phasesRel}/deferred-items.md`)) return;
@@ -1613,7 +1683,21 @@ describe('#7419: acknowledge writes only what the audit listed', () => {
     assert.deepEqual(changedFiles(before, snapshot(project.tmpDir)), []);
   });
 
-  test('#7419: a quick task folder with a long name is listed and leaves the category checked', (t) => {
+  test('#7419: acknowledge says that a quick task folder name is too long for a summary file', (t) => {
+    if (process.platform === 'win32') {
+      t.skip('Windows limits the whole path');
+      return;
+    }
+    const project = newProject(t, 'gsd-7419-longack-');
+    const name = 'm'.repeat(250);
+    put(project, `.planning/quick/${name}/PLAN.md`, '# plan\n');
+    const r = ack(project, 'quick_tasks', '--dir', name);
+    assert.ok(!r.success, r.output);
+    assert.match(r.error, /the folder name is too long for a summary file; shorten it/);
+    assert.doesNotMatch(r.error, /ENAMETOOLONG/);
+  });
+
+  test('#7419 control: a quick task folder with a long name is listed and leaves the category checked', (t) => {
     if (process.platform === 'win32') {
       t.skip('Windows limits the whole path');
       return;
