@@ -44,6 +44,7 @@ Each command declares its flags in one place, `src/cli-surface.cts` ([ADR-4909](
 - each flag and its kind;
 - the flags it requires;
 - the global value flags it refuses before they are consumed (`rejectedGlobalFlags`), for the commands that declare any;
+- the flags it accepts and ignores (`ignored`), for the commands that declare any;
 - whether the command reads the active workstream.
 
 Regenerate the manifest with `npm run gen:cli-surface-manifest`. `npm run lint:generated-sync` fails when it is stale.
@@ -54,11 +55,13 @@ Regenerate the manifest with `npm run gen:cli-surface-manifest`. `npm run lint:g
 | `value-or-bare` | As `value`, but a bare `--name` means "present and empty". |
 | `boolean` | `--name` |
 | `optional-value` | `--name` with or without a value |
-| `repeatable` | `--name <value>` any number of times; every non-empty value is kept, in order. An empty value counts as none. |
+| `repeatable` | `--name <value>` any number of times; every non-empty value is kept, in order. An empty value counts as none, except where the command reads a literal empty value (`emptyValue`, `emptyEq`). |
 | `list` | `--name a b c`. The values run until the command's next list flag, and repeated runs merge. |
 | `multiword` | `--name some words`. The words run until the next `--` token and are joined with spaces. |
 
 A command whose manifest entry lists `eq` also accepts those flags as `--name=<value>`. The flags listed under `nonEmpty` must have a value whenever they are passed; `emptyValue` and `emptyEq` name the ones for which a literal empty value (`--name ''`, `--name=`) still counts as a value. When a flag is repeated, the first occurrence wins, except for the flags listed under `single` (`singleFlags` in `src/cli-surface.cts`): each of those may occur once, and a second occurrence (`--name <value>`, a bare `--name`, or `--name=<value>` when the flag is also listed under `eq`) is a usage error, even when both give the same value. A command with `passthroughAfter: "--"` does not check anything after a literal `--`.
+
+**`--json` where the output is JSON anyway.** `--json` is not a global flag: a command takes it only if its manifest entry lists it, under `flags` where the command declares it as its own (it changes the output of `audit-open`, `validate context` and others; some, `audit-open acknowledge` and `assumption-delta scan` among them, print the same with or without it) or under `ignored`. A command of the `init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `validate` and `verification` families that lists it under `ignored` accepts it after the subcommand and drops it before the command reads its arguments, except in the value slot of a flag that takes a value (there the call is refused), so `roadmap analyze --json` answers exactly as `roadmap analyze` does. These are the commands that ignored the flag before their flags were declared; the ones that refused it still do, as do `audit-uat run` and the `--descriptions` form of `phase add-batch`. `init quick` still reads it as part of the description, and `state patch` as a field name or value. Before the subcommand (`phases --json clear`) it is not accepted. A new command does not take `--json` unless it declares it.
 
 A declared command rejects bad arguments before it does any work. Each rejection exits non-zero with reason `usage`, which `--json-errors` reports as `reason: "usage"`:
 
@@ -70,7 +73,7 @@ A declared command rejects bad arguments before it does any work. Each rejection
 | A `single` flag given more than once | `--name given more than once` |
 | A positional word the command does not take | the word |
 
-Commands listed under `undeclared` in the manifest still parse their own flags. Their declarations land in [#6088](https://github.com/open-gsd/gsd-core/issues/6088), [#6089](https://github.com/open-gsd/gsd-core/issues/6089) and [#6090](https://github.com/open-gsd/gsd-core/issues/6090); the last one removes the `undeclared` list.
+Commands listed under `undeclared` in the manifest still parse their own flags. Their declarations land in [#6089](https://github.com/open-gsd/gsd-core/issues/6089) and [#6090](https://github.com/open-gsd/gsd-core/issues/6090); the last one removes the `undeclared` list.
 
 ---
 
@@ -191,6 +194,12 @@ node gsd-tools.cjs state signal-resume
 
 # Reset STATE.md for a new milestone cycle (new-milestone workflow, step 5)
 node gsd-tools.cjs state milestone-switch --milestone <version> --name <name>
+
+# Append one bullet to STATE.md's Roadmap Evolution section (a repeat of the same entry is skipped)
+node gsd-tools.cjs state add-roadmap-evolution --note <text> [--note-file <path>] [--phase <N>] [--action <verb>] [--after <N>] [--urgent]
+
+# Record that a phase is planned and ready to execute
+node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 ```
 
 `state milestone-switch` resets `milestone`, `milestone_name`, `status` (`planning`), `last_updated`, `last_activity` and the zeroed `progress` block in the frontmatter, and the four template lines (Phase, Plan, Status, Last activity) of `## Current Position`. Frontmatter keys STATE.md does not define, such as a custom `team_owner`, keep their lines unchanged, including full-line and inline comments, when the frontmatter is spliced (the usual case; only the reset keys are regenerated). When the splice cannot match the block key for key (a duplicate key), the frontmatter is rebuilt instead: the custom keys and their full-line comments are kept, inline comments are not, and comments inside a mapping nested more than three levels are not re-emitted. An unparseable frontmatter block is never rebuilt: the command refuses with `FRONTMATTER_UNPARSEABLE` and leaves STATE.md unchanged. A spliced frontmatter keeps the document's own key order and each kept key's raw text, so for a hand-edited STATE.md the frontmatter bytes can differ from a full rebuild; the reset keys and the classified curated keys behave as before. The reset rewrites only the first line outside a fenced block of `Phase`, `Plan`, `Status`, `Last activity` and `Progress` in `## Current Position`, together with the indented lines directly below it that wrap its value; those are not moved. An indented line that itself reads as `label:`, `**label:**` or a table row is not a wrap line: it is moved. Every other line, including a second `Status:` line and every other field the frontmatter sync reads (`Current Plan`, `Total Phases`, `Stopped At`, `Paused At`, ...), is moved, once and in its original order, to the top of `## Accumulated Context` (the section is created when it is missing) and listed in the JSON result under `moved_current_position_lines` as the operator wrote it; the key is absent when nothing moved. A moved line the frontmatter sync would still read as a field is written to the file as a list item (`- Status: ...`), so an old-milestone value cannot return to the frontmatter, and a fenced block left unclosed gets a closing delimiter. Blank lines outside a fenced block are not moved. `milestone complete` handles `## Current Position` the same way (#6174).
@@ -358,6 +367,16 @@ node gsd-tools.cjs phases list [--type planned|executed|all] [--phase N] [--incl
 # --force skips the uncommitted-changes check only; nothing is deleted.
 node gsd-tools.cjs phases clear [--confirm] [--force] [--archive-version <version>]
 ```
+
+| Command | What it does |
+|---|---|
+| `phase add <description> [--id <custom-id>]` | `--id` names the new phase's id, on a project with `phase_naming: "custom"` only. |
+| `phase add-batch <description>... [--descriptions <json-array>]` | Appends several phases in one write. Every description is checked before anything is written. Takes words or `--descriptions`, not both. |
+| `phase complete <phase> [--phase <N>]` | As above. The phase is a word or `--phase`. |
+| `phase list-plans <phase> [--phase <N>]` | `phase`, `phase_dir`, `plan_count`, `has_plans` and the plan file paths. |
+| `phase mvp-mode <phase> [--cli-flag]` | Whether MVP mode is on for the phase, and why: `--cli-flag`, then `**Mode:** mvp` in the ROADMAP section, then config `mvp_mode`. |
+| `phase tdd-applicable <plan-file> [--cli-flag]` | Whether the TDD gate applies to the plan: `--cli-flag`, then `type: tdd` frontmatter, then a task with `tdd="true"`, then `workflow.tdd_mode`. |
+| `phase uat-passed <phase> [--require-verification] [--uat-only]` | `--require-verification` also demands a passed verification report; `--uat-only` judges the UAT files alone. Passing both is refused. |
 
 ### Bracket phase ids (`phase remove`, `phase next-decimal`)
 
@@ -712,6 +731,16 @@ node gsd-tools.cjs roadmap analyze
 
 # Update progress table row from disk
 node gsd-tools.cjs roadmap update-plan-progress <N>
+# A plan id and a status word may follow <N> (execute-phase passes `<plan-id> complete`);
+# both are ignored, because the progress counts are read from the files on disk
+
+# Write wave notes and cross-cutting constraints under the phase's plan list, from
+# PLAN.md frontmatter (an unchanged result writes nothing)
+node gsd-tools.cjs roadmap annotate-dependencies <phase>
+
+# The current milestone's phase ids exactly as the window reads them (`scope`,
+# `phases`, `phase_count`), with no fallback: compare two readings to catch a narrowed window
+node gsd-tools.cjs roadmap milestone-scope
 ```
 
 When the phase has no writable ROADMAP entry — no matching Progress-table row,
@@ -1310,6 +1339,21 @@ node gsd-tools.cjs verify artifacts <plan-file>
 
 # Check must_haves.key_links
 node gsd-tools.cjs verify key-links <plan-file>
+
+# Schema files the phase's plans change with no database push evidenced (--skip bypasses it)
+node gsd-tools.cjs verify schema-drift <phase> [--skip]
+
+# The phase's RESEARCH, PATTERNS, VALIDATION and SPEC files older than its CONTEXT.md
+node gsd-tools.cjs verify context-drift <phase>
+
+# Print the path of the phase's verification report (empty when it has none)
+node gsd-tools.cjs verification resolve-file <phase-dir>
+
+# covered_files and covered_digest for a VERIFICATION.md (--raw prints the digest)
+node gsd-tools.cjs verification fingerprint <phase-dir> <file>... [--files <a,b>]
+
+# Append an audit section `## <heading> <date>` to a *-SECURITY.md or *-VALIDATION.md file
+node gsd-tools.cjs verification append-audit <file> --heading <text> --rows <json-object> [--date <date>]
 ```
 
 **Exit status (#5170).** These verbs are verdict-driven: the JSON on stdout is the verdict and is unchanged, and the exit status follows it, so a caller can branch on `$?`. `0` = positive verdict (`valid` / `complete` / `all_valid` / `all_passed` / `all_verified` is `true`); `1` = negative verdict (read the JSON for what failed); `66` (`NO_INPUT`) = the plan was read and declares nothing to verify (`verify artifacts` with no `must_haves.artifacts`, `verify key-links` with no `must_haves.key_links`); `69` (`UNAVAILABLE`) = the verb could not look (the plan or document is absent or unreadable, the phase did not resolve, the directory is not a git work tree): never a clean exit. A plan file that exists but is empty was read: for `verify artifacts` and `verify key-links` it is `66`, for `verify plan-structure` a negative verdict (`1`). `verify schema-drift` is the exception: it is also the capability gate dispatched as `check verify-schema-drift`, whose consumer reads `.block` from stdout and routes a non-zero exit by `onError`, so a blocking drift verdict stays exit `0` and only "could not look" exits `69`.
@@ -1409,7 +1453,7 @@ node gsd-tools.cjs verification all-summarized <phase-dir> [--filter-active] [--
 
 When every plan in a phase has a `SUMMARY.md`, `execute-phase` has no plan work left to dispatch. Whether it then exits, presents a route, or resumes at the verification gates is decided here, by code, so a judgment such as "this change is test-only" cannot override the owner's staleness verdict. The result is `{ "decision": <one of the values below> }`, plus the full `verification status` result (`status`, `next_action`, `next_command`, `route`, ...) whenever the decision needed the report, so a caller can `--pick decision` and, for `present-route`, read `next_action` and `next_command` from the same call.
 
-`--filter-active` says a `--gaps-only` or wave filter is set. `--plan-index` is `phase-plan-index`'s own output (inline JSON, or the `@file:` form it prints for a large one); the blocked and not-ready skips are derived from it by the command, never asserted by the caller: an incomplete plan (no `has_summary`) with a non-empty `blocked_by` is a blocked skip, one with `ready: false` is a not-ready skip. It is required unless `--filter-active` already decides. `--phase-marked` is the roadmap checkbox from `roadmap.analyze` (`roadmap_complete`); any value other than `true`, including an empty one, reads as not marked. An unknown option, a missing or unparseable plan index, and a valueless option are errors.
+`--filter-active` says a `--gaps-only` or wave filter is set. `--plan-index` is `phase-plan-index`'s own output (inline JSON, or the `@file:` form it prints for a large one); the blocked and not-ready skips are derived from it by the command, never asserted by the caller: an incomplete plan (no `has_summary`) with a non-empty `blocked_by` is a blocked skip, one with `ready: false` is a not-ready skip. It is required unless `--filter-active` already decides. `--phase-marked` is the roadmap checkbox from `roadmap.analyze` (`roadmap_complete`); any value other than `true`, including an empty one, reads as not marked. An unknown flag, a missing or unparseable plan index, and a valueless option are errors.
 
 | `decision` | When (first match wins, in this order) |
 |------------|-----------------------------------------|
@@ -1434,14 +1478,16 @@ Check project integrity.
 node gsd-tools.cjs validate consistency
 
 # Check .planning/ integrity, optionally repair
-node gsd-tools.cjs validate health [--repair]
+node gsd-tools.cjs validate health [--repair] [--backfill]
 
 # Probe context-window utilization for status-line / hook callers (v1.40.0)
-node gsd-tools.cjs validate context
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n>
 
 # Context utilization as typed JSON surface (#455)
-node gsd-tools.cjs validate context --json
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n> --json
 ```
+
+`validate health --backfill` adds the missing `MILESTONES.md` entries from the archived milestone roadmaps; it only adds.
 
 `validate consistency`'s `warnings` entries are coded diagnostics (`{code, message, fix, repairable}`), not bare strings. A phase declared in ROADMAP.md with no directory on disk, or a directory on disk with no ROADMAP.md entry, reports under `W006`/`W007` — the same codes `validate health` uses for the identical check, since it's one enumeration with two callers, not a separate check. The four subjects unique to this command (numbering gaps in phases or plans, orphan `*-SUMMARY.md` files, plans missing `wave` frontmatter) use a new `C0NN` code range (`C001`-`C004`).
 
@@ -1826,6 +1872,29 @@ node gsd-tools.cjs init transition
 node gsd-tools.cjs init execute-phase <phase> --ws <name>
 node gsd-tools.cjs init plan-phase <phase> --ws <name>
 ```
+
+**Flags and the remaining verbs.** Each phase verb takes `<phase>` as a word or as `--phase <N>` / `--phase=<N>`. Naming two different phases in one call is refused, two `--phase` flags with different values included, and the same holds for the `state` verbs that take `--phase`, for `audit-open acknowledge`, for `phases list` and for the `--after` of `state add-roadmap-evolution`; two spellings of one plain numeric phase (`3` and `03`, `3.1` and `03.1`, `12a` and `12A`) are accepted (every other pair, `CK-01` and `CK-1`, `3.1` and `3.01`, or `3` and `003` included, is two phases unless the text is equal; only the leading number is padded, to two digits), and the value handed on is the last `--phase`, else the word, as typed. `init todos` takes an area the same way, compared as text. Most of the other flags only select sections of the workflow's `section_manifest`.
+
+| Command | What it does |
+|---|---|
+| `init execute-phase <phase> [--phase <N>] [--wave <N>] [--tdd] [--validate]` | `--wave` selects the partial-wave section (the workflow, not this command, reads the number). `--tdd` sets `tdd_mode`. `--validate` adds `state_validation_ran` and `state_warnings` (plan count in STATE.md against disk). |
+| `init plan-phase <phase> [--phase <N>] [--tdd] [--validate] [--granularity <value>] [--prd <path>] [--ingest <path>] [--research-phase <N>] [--reviews] [--chunked] [--skip-prior-verify-commands]` | `--tdd` and `--validate` as above. `--granularity` overrides the planning granularity; an invalid value is refused. `--prd`, `--ingest`, `--research-phase`, `--reviews` and `--chunked` select the matching sections. `--skip-prior-verify-commands` leaves `prior_verify_commands` empty, and `prior_verify_commands_read_error` says so. |
+| `init verify-work <phase> [--phase <N>]` | The context for `/gsd-verify-work`. |
+| `init phase-op <phase> [--phase <N>]` | The context shared by the phase operations. |
+| `init review <phase> [--phase <N>]` | The context for `/gsd-review`. |
+| `init code-review <phase> [--phase <N>] [--fix]` | The context for `/gsd-code-review`. |
+| `init discuss-phase-assumptions <phase> [--phase <N>] [--auto]` | The context for the assumptions mode of discuss-phase. |
+| `init todos [area] [--phase <area>]` | Pending todos, filtered to one area when given. |
+| `init new-project [--auto]` | `--auto` selects the auto-mode sections. |
+| `init new-milestone [--reset-phase-numbers]` | `--reset-phase-numbers` selects the phase-number reset safety section. |
+| `init progress [--forensic]` | `--forensic` selects the forensic audit section. |
+| `init quick <description> [--discuss] [--research] [--validate] [--full]` | The context for a quick task. `--full` implies the other three. |
+| `init quick-batch [--research] [--validate]` | Model profiles, the quick and quick-batches directories and roadmap existence. It allocates no batch; `quick-batch create` does. |
+| `init debug [--diagnose]` | `debug_dir`, `debugger_model`, `tdd_mode`, and `diagnose: true` when the flag is passed. |
+| `init ingest-docs` | Whether PROJECT.md and `.planning/` exist, the git state, and the paths the ingest agents write to. |
+| `init new-workspace` | The default workspace base (`~/gsd-workspaces`), the child git repositories and whether `git worktree` is available. |
+| `init list-workspaces` | Every directory under the workspace base that has a `WORKSPACE.md`, with its repository count and strategy. |
+| `init remove-workspace <name>` | That workspace's repositories and which of them have uncommitted changes. It removes nothing. |
 
 **Phase resolution in the phase verbs** (ADR-7241): `execute-phase`, `plan-phase`, `verify-work`, `phase-op`, `code-review`, `review` and `discuss-phase-assumptions` resolve `<phase>` through the phase locator's resolver, the same one every other phase-reading command uses:
 

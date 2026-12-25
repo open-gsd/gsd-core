@@ -1157,10 +1157,14 @@ export default tseslint.config(
   // ── #6087 (ADR-4909 D1, P1a of #6051): flag declarations come only from the CLI surface registry ──
   // Every gsd-tools host router reads its flags through `parseNamedArgsOrExit(args, specFor('<verb>'),
   // error)` (src/cli-surface.cts); an inline spec or a hand-written flag read (`indexOf('--x')`,
-  // `=== '--x'`, `startsWith('--x')`) is a lint error. The rule widens to `src/` routers as each
-  // later sub-PR (#6088-#6090) migrates them.
+  // `=== '--x'`, `startsWith('--x')`) is a lint error. #6088 added the core command families' routers
+  // and handlers; the rule widens to the rest as each later sub-PR (#6089-#6090) migrates them.
   {
-    files: ['gsd-core/bin/gsd-tools.cjs'],
+    files: [
+      'gsd-core/bin/gsd-tools.cjs',
+      'src/{audit,init,phase,phases,roadmap,state,validate,verification,verify}-command-router.cts',
+      'src/{quick-resume,verification,audit,milestone,milestone-release-tags,phase}.cts',
+    ],
     rules: { 'local/named-args-spec-from-registry': 'error' },
   },
 
