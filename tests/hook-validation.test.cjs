@@ -11,6 +11,10 @@ process.env.GSD_TEST_MODE = '1';
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { cleanup } = require('./helpers.cjs');
+const { copyRuntimeFixture, runMinimalInstall } = require('./helpers/install-shared.cjs');
 const { validateHookFields } = require('../bin/install.js');
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -371,5 +375,46 @@ describe('validateHookFields — does not touch non-hook settings', () => {
     assert.strictEqual(result.theme, 'dark');
     assert.deepStrictEqual(result.plugins, ['a', 'b']);
     assert.deepStrictEqual(result.statusLine, { command: 'echo hi' });
+  });
+});
+
+// ─── Null and non-object entries (#7329) ────────────────────────────────────
+
+describe('validateHookFields — null and non-object entries (#7329)', () => {
+  const NOT_OBJECTS = [null, 'echo bare', 7, true];
+
+  for (const bad of NOT_OBJECTS) {
+    test(`removes a ${JSON.stringify(bad)} group and keeps the group beside it`, () => {
+      const result = validateHookFields({ hooks: { Stop: [bad, commandEntry('echo keep')] } });
+      assert.deepStrictEqual(result.hooks.Stop, [commandEntry('echo keep')]);
+    });
+
+    test(`removes a ${JSON.stringify(bad)} hook and keeps the hook beside it`, () => {
+      const entry = { matcher: 'm', hooks: [bad, { type: 'command', command: 'echo keep' }] };
+      const result = validateHookFields({ hooks: { Stop: [entry] } });
+      assert.deepStrictEqual(result.hooks.Stop, [commandEntry('echo keep', 'm')]);
+    });
+  }
+
+  test('a real install over a settings.local.json with null entries ends normally', (t) => {
+    const fixture = copyRuntimeFixture({ runtime: 'claude', scope: 'local' });
+    t.after(() => cleanup(fixture.root));
+    const localPath = path.join(fixture.root, '.claude', 'settings.local.json');
+    const user = { type: 'command', command: 'team-audit' };
+    fs.writeFileSync(localPath, JSON.stringify({
+      hooks: {
+        SessionStart: [null, { note: 'team', hooks: [null, user] }],
+        UserPromptSubmit: [{ hooks: [null] }],
+      },
+    }));
+
+    // Asserts exit 0.
+    runMinimalInstall({ runtime: 'claude', scope: 'local', root: fixture.root, extraArgs: ['--no-sdk'] });
+
+    const { hooks } = JSON.parse(fs.readFileSync(localPath, 'utf8'));
+    const groups = Object.values(hooks).flat();
+    assert.ok(groups.every((g) => g && g.hooks.every(Boolean)), 'no null group or hook may remain');
+    assert.deepStrictEqual(groups.filter((g) => g.note === 'team'), [{ note: 'team', hooks: [user] }]);
+    assert.strictEqual(hooks.UserPromptSubmit, undefined);
   });
 });
