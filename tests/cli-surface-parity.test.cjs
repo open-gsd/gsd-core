@@ -29,6 +29,7 @@ const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { buildManifest } = require('../scripts/gen-cli-surface-manifest.cjs');
 const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 const { shippedVerbCalls } = require('./helpers/shipped-verb-calls.cjs');
 
 const UNDECLARED_BASELINE = 41; // set by the P1a implementation commit to the P1a count, lowered by each later sub-PR (#6088-#6090)
@@ -589,9 +590,12 @@ describe('#6088 two different values of a phase flag are refused', () => {
 
 // ─── `--json` stays accepted where a verb ignored it ───────────────────────
 
-// The verbs of the families that refused `--json`, or read it as part of their input, before this
-// part (taken from the build of aa6e745aba). `init quick` still does, below. Every other verb ignored
-// it, and still accepts it.
+// The verbs of the families that refuse `--json`. All but two refused it, or read it as part of
+// their input, in the build of aa6e745aba. The two that ignored it there and are refused by ruling:
+// `phase add-batch --descriptions … --json` (a writing verb that reads `--json` as a title in its
+// word form) and `audit-uat run --json` (`audit-uat --json` was refused there).
+// `init quick` and `state patch` still read it as input, below. Every other verb ignored it, and
+// still accepts it after the subcommand.
 const REFUSES_JSON = [
   'audit-uat',
   'init.autonomous', 'init.code-review', 'init.debug', 'init.discuss-phase-assumptions', 'init.execute-phase',
@@ -612,10 +616,10 @@ const OWN_JSON = ['audit-open', 'validate.context'];
 const PLAN_FILE = '.planning/phases/03-gamma/03-01-PLAN.md';
 // Words and flags that carry a verb as far as it goes; a verb not listed takes none.
 const ARGV = {
-  'state.update': ['Status', 'x'], 'state.patch': ['--Status', 'x'],
+  'state.update': ['Status', 'x'],
   'phase.mvp-mode': ['3'], 'phase.tdd-applicable': [PLAN_FILE], 'phase.next-decimal': ['3'], 'phases.clear': ['--confirm'],
   'roadmap.get-phase': ['3'], 'roadmap.update-plan-progress': ['3'], 'roadmap.annotate-dependencies': ['3'],
-  'roadmap.upgrade': ['--convention', 'milestone-prefixed'],
+  'roadmap.upgrade': ['--convention', 'milestone-prefixed', '--apply'],
   'verify.plan-structure': [PLAN_FILE], 'verify.phase-completeness': ['3'], 'verify.references': [PLAN_FILE],
   'verify.artifacts': [PLAN_FILE], 'verify.key-links': [PLAN_FILE], 'verify.schema-drift': ['3'], 'verify.context-drift': ['3'],
   'verification.status': ['3'], 'verification.resolve-file': ['3'],
@@ -629,10 +633,45 @@ function writeJsonFixture(dir) {
     fs.writeFileSync(path.join(dir, file), text);
   };
   put('.planning/config.json', '{}');
-  put('.planning/ROADMAP.md', '# Roadmap\n\n## Milestone v1.0: Core\n\n- [ ] Phase 3: Gamma\n\n### Phase 3: Gamma\n\n**Goal:** c\n');
-  put('.planning/STATE.md', '---\ngsd_state_version: 1.0\nmilestone: v1.0\nstatus: executing\n---\n# Project State\n\n## Current Position\n\nPhase: 3\nStatus: executing\n');
+  put('.planning/ROADMAP.md', [
+    '# Roadmap', '', '## v1.0: Core', '', '- [ ] Phase 3: Gamma', '', '### Phase 3: Gamma', '', '**Goal:** c',
+    '**Plans:** 0 plans', '', 'Plans:', '- [ ] 03-01-PLAN.md', '- [ ] 03-02-PLAN.md', '', '## Progress', '',
+    '| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', '| 3. Gamma | 0/2 | Not started | - |', '',
+  ].join('\n'));
+  put('.planning/STATE.md', '---\ngsd_state_version: 1.0\nmilestone: v1.0\nstatus: executing\n---\n# Project State\n\n## Current Position\n\nPhase: 3\nCurrent Plan: 1\nTotal Plans in Phase: 2\nStatus: executing\nProgress: [----------] 0%\n');
+  put('.planning/WAITING.json', '{"type":"decision"}');
   put(PLAN_FILE, '---\nphase: 03-gamma\nplan: 01\nwave: 1\n---\n# Plan\n');
+  put('.planning/phases/03-gamma/03-01-SUMMARY.md', '# Summary\n');
+  put('.planning/phases/03-gamma/03-02-PLAN.md', '---\nphase: 03-gamma\nplan: 02\nwave: 2\ndepends_on: ["03-01"]\n---\n# Plan\n');
+  // `roadmap upgrade --apply` wants a committed repository.
+  const git = (argv) => gitOrThrow(argv, { cwd: dir });
+  git(['init']);
+  git(['config', 'user.email', 't@t.t']);
+  git(['config', 'user.name', 't']);
+  git(['config', 'commit.gpgsign', 'false']);
+  git(['add', '-A']);
+  git(['commit', '-m', 'initial']);
 }
+
+const maskDates = (text) => text.replace(/\d{4}-\d\d-\d\d(T[\d:.]+Z?)?/g, 'DATE');
+
+/** Every file under `dir` but git's own, by relative path, with dates masked. */
+function filesOf(dir, sub = '') {
+  const found = {};
+  for (const entry of fs.readdirSync(path.join(dir, sub), { withFileTypes: true })) {
+    const rel = sub ? `${sub}/${entry.name}` : entry.name;
+    if (entry.name === '.git') continue;
+    if (entry.isDirectory()) Object.assign(found, { [`${rel}/`]: '' }, filesOf(dir, rel));
+    else found[rel] = maskDates(fs.readFileSync(path.join(dir, rel), 'utf8')).split(dir).join('$ROOT');
+  }
+  return found;
+}
+
+// The verbs that write in this fixture, so that comparing their files is not comparing nothing.
+const WRITERS = [
+  'phases.clear', 'roadmap.annotate-dependencies', 'roadmap.update-plan-progress', 'roadmap.upgrade',
+  'state.advance-plan', 'state.signal-resume', 'state.update-progress',
+];
 
 describe('#6088 --json on the verbs of the families', () => {
   const verbs = Object.keys(CLI_SURFACE).filter((verb) => CORE_FAMILY.test(verb));
@@ -649,12 +688,12 @@ describe('#6088 --json on the verbs of the families', () => {
     const dir = path.join(root, `p${calls += 1}`);
     fs.cpSync(path.join(root, 'template'), dir, { recursive: true });
     const r = runTools(['--json-errors', ...argv], dir);
-    const text = `${r.stdout}|${r.stderr}`
-      .split(dir).join('$ROOT')
-      .replace(/\d{4}-\d\d-\d\d(T[\d:.]+Z?)?/g, 'DATE')
+    const text = maskDates(`${r.stdout}|${r.stderr}`.split(dir).join('$ROOT'))
       .replace(/"(\w*(?:timestamp|_at|_time|_id|cwd_repo_name))":\s*("[^"]*"|\d+)/g, '"$1":0');
-    return { exitCode: r.exitCode, text, stderr: r.stderr };
+    return { exitCode: r.exitCode, text, stderr: r.stderr, stdout: r.stdout, files: filesOf(dir) };
   }
+
+  const untouched = () => filesOf(path.join(root, 'template'));
 
   test('the refusing list names declared verbs only', () => {
     assert.deepEqual([...REFUSES_JSON, ...OWN_JSON].filter((v) => !verbs.includes(v)), []);
@@ -666,8 +705,41 @@ describe('#6088 --json on the verbs of the families', () => {
     assert.ok(got.text.includes('"description": "do a thing --json"'), got.text);
   });
 
+  // `state patch` reads bare `field value` pairs, so dropping a token would shift them. Each row is
+  // what the build of aa6e745aba wrote.
+  for (const [args, status, phase, failed] of [
+    [['--Status', '--json', '--Phase', '7'], '--json', '7', []],
+    [['--json', 'v', '--Status', 'done'], 'done', '3', ['json']],
+    [['--Status', 'done', '--json'], 'done', '3', []],
+    [['--Status', '--json'], '--json', '3', []],
+  ]) {
+    test(`state patch ${args.join(' ')} keeps reading --json as a field name or value`, () => {
+      const got = call(['state', 'patch', ...args]);
+      assert.equal(got.exitCode, 0, got.stderr);
+      assert.deepEqual(JSON.parse(got.stdout).failed, failed);
+      const body = got.files['.planning/STATE.md'].split('\n');
+      assert.ok(body.includes(`Status: ${status}`) && body.includes(`Phase: ${phase}`), got.files['.planning/STATE.md']);
+    });
+  }
+
+  // A `--json` in the value slot of a flag, or before the subcommand, is not dropped.
+  for (const argv of [
+    ['phases', 'clear', '--archive-version', '--json', 'v1.0', '--confirm'],
+    ['roadmap', 'upgrade', '--convention', '--json', 'bracket', '--apply'],
+    ['phases', '--json', 'clear', '--confirm'],
+    ['roadmap', '--json', 'upgrade', '--convention', 'milestone-prefixed', '--apply'],
+    ['phase', 'add-batch', '--descriptions', '["x"]', '--json'],
+    ['audit-uat', 'run', '--json'],
+  ]) {
+    test(`${argv.join(' ')} is refused and writes nothing`, () => {
+      const got = call(argv);
+      assert.notEqual(got.exitCode, 0, got.text);
+      assert.deepEqual(got.files, untouched());
+    });
+  }
+
   for (const verb of verbs) {
-    if (OWN_JSON.includes(verb) || verb === 'init.quick') continue;
+    if (OWN_JSON.includes(verb) || verb === 'init.quick' || verb === 'state.patch') continue;
     const head = verb.split('.');
     const rest = ARGV[verb] ?? [];
     if (REFUSES_JSON.includes(verb)) {
@@ -678,11 +750,12 @@ describe('#6088 --json on the verbs of the families', () => {
       });
       continue;
     }
-    test(`${verb} answers --json as it answers without it, wherever it stands`, () => {
+    test(`${verb} answers --json after the subcommand as it answers without it`, () => {
       const plain = call([...head, ...rest]);
-      for (const argv of [[...head, ...rest, '--json'], [...head, '--json', ...rest], [head[0], '--json', ...head.slice(1), ...rest]]) {
+      if (WRITERS.includes(verb)) assert.notDeepEqual(plain.files, untouched(), 'the fixture no longer makes it write');
+      for (const argv of [[...head, ...rest, '--json'], [...head, '--json', ...rest]]) {
         const got = call(argv);
-        assert.deepEqual([got.exitCode, got.text], [plain.exitCode, plain.text], argv.join(' '));
+        assert.deepEqual([got.exitCode, got.text, got.files], [plain.exitCode, plain.text, plain.files], argv.join(' '));
       }
     });
   }
@@ -695,6 +768,9 @@ describe('#6088 --json on the verbs of the families', () => {
  * set (shipped files and docs), so that removing a documented call or two does not turn the test red.
  */
 const SHIPPED_CALL_FLOOR = 780;
+// The same for the calls read from docs/ alone (482 when set), which the shipped files would
+// otherwise make up for.
+const DOCS_CALL_FLOOR = 450;
 // `file variable` pairs whose flags the scan cannot know: a flag bundle the document never
 // assigns a literal value. A new pair fails the test, so its flags get checked by hand.
 const UNRESOLVED_BUNDLES = [];
@@ -730,6 +806,11 @@ describe('#6088 shipped calls of the declared families', () => {
   test(`the scan finds at least ${SHIPPED_CALL_FLOOR} calls`, () => {
     const written = calls.filter((c) => !c.variant && !c.mention).length;
     assert.ok(written >= SHIPPED_CALL_FLOOR, `found ${written}`);
+  });
+
+  test(`the scan finds at least ${DOCS_CALL_FLOOR} of them under docs/`, () => {
+    const written = calls.filter((c) => !c.variant && !c.mention && c.file.startsWith('docs/')).length;
+    assert.ok(written >= DOCS_CALL_FLOOR, `found ${written}`);
   });
 
   test('every flag the docs name on a verb without the binary is one the verb takes', () => {
