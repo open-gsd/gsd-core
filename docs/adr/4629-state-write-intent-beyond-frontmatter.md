@@ -65,8 +65,12 @@ same helper.
 **5. Enforcement by construction — no re-introduced ratchet; the scan surface is declared.** A seeded
 `local/no-adhoc-state-write` allowlist is rejected (Alternatives). Enforcement rides the type system
 (`writeStateMd` requiring a `StateTransaction`) plus the existing terminal Axis-2 guard
-(`findRawStateWrites` / `targetsStatePath` / `RAW_WRITE_CALL_START_RE`, `scripts/lint-state-write-path-drift.cjs`),
-extended. Its scan surface is declared (§ Scan surface).
+(`findRawStateWrites` / `targetsStatePath`, `scripts/lint-state-write-path-drift.cjs`),
+extended. Its scan surface is declared (§ Scan surface). Axis 2 reads the syntax tree (#5279,
+`scripts/raw-state-write/`, outside `scripts/lib/` because that folder is shipped to users): a target whose value is known is judged by that value, a target that is
+unknown on some path is reported when the call as written names the state path, a file it cannot parse or finish
+is reported, and what it does not follow is listed in the guard's header: a value that comes out of any call
+or operation the header does not name is unknown, and once it is in a variable a write to it is not reported.
 
 **6. The completion-ratio composition + the write-side aggregates get an owner — scoped, not wholesale.**
 `progress.*` is NOT claimed wholesale: ADR-3180 §7.6 already owns the rounding kernel and scope discriminator,
@@ -177,8 +181,8 @@ inflates the "N found by the guard" census, so it is **excluded**.
 
 | Concern | Owner | Guard | Scan surface | Status |
 |---|---|---|---|---|
-| No raw STATE.md write outside the seam | `writeStateMd` requires `StateTransaction` (type) | `findRawStateWrites` (Axis 2, terminal), `targetsStatePath`, `RAW_WRITE_CALL_START_RE` in `scripts/lint-state-write-path-drift.cjs` | authored (above) | Enforced (extended here) |
-| No raw or unlocked STATE.md write (values, at run time; pairs with the row above, Amendment 2) | the write seam (`platformWriteSync`, `platformRestoreFileSync`) under the STATE.md lock | `classifyStateWrite` in `scripts/raw-state-write-guard.cjs`, loaded into every `npm test` chunk by `scripts/run-tests.cjs` (#5120) | code paths the suite executes | Enforced |
+| No raw STATE.md write outside the seam | `writeStateMd` requires `StateTransaction` (type) | `findRawStateWrites` (Axis 2, terminal), `targetsStatePath` in `scripts/lint-state-write-path-drift.cjs`; analysis in `scripts/raw-state-write/` | authored (above) | Enforced (extended here) |
+| No raw or unlocked STATE.md write (values, at run time; pairs with the row above, Amendment 3) | the write seam (`platformWriteSync`, `platformRestoreFileSync`) under the STATE.md lock | `classifyStateWrite` in `scripts/raw-state-write-guard.cjs`, loaded into every `npm test` chunk by `scripts/run-tests.cjs` (#5120) | code paths the suite executes | Enforced |
 | Composition not re-assembled | `syncAndPreserveStateMd` | `findCompositionBypasses` (terminal, #3871) | `src/**` | Enforced |
 | Completion-ratio re-derivation | ADR-3180 §7.6 kernel/discriminator | `lint-completion-ratio-drift.cjs` (**inherited**; §7.6 rules 1–2) | `src/**` | Enforced |
 | Bounded mutation (declared scope) | verifying executor | positive-control test (drives it red) | n/a (test) | Required — Phase 2 |
@@ -262,13 +266,13 @@ because every `StateWriteIntent` already carries the caller's `snapshot` and `bo
 previously ignored by re-snapshotting under the lock. Phase 2b lands between C2 (the verifying executor) and
 C3+ (caller migration), so no residual caller migrates twice.
 
-**Amendment 2 (2026-12-24): a run-time guard pairs with the Axis-2 lint (#5120).** The Axis-2 lint's roster row
-was guarded only by `findRawStateWrites`, which reads authored source and
-matches names: a destination held in a `Map` key filled in another function is invisible to it (#5104 miss 3).
+**Amendment 3 (2026-12-24): a run-time guard pairs with the Axis-2 lint (#5120).** The Axis-2 lint's roster row
+was guarded only by `findRawStateWrites`, which reads the syntax tree of one authored file at a time (#5279): it
+does not follow a value passed into a function or read from another file (its header lists what it does not follow).
 The roster row added beside it (maintainer ruling on #6111, 2026-11-14) checks values instead: during
 `npm test`, a write it records (the shapes `docs/TESTING-SUITES.md` lists) from product code whose destination
 basename is `STATE.md` fails the run unless the write seam makes it or it is a rename or copy from a file named
-STATE.md, and unless the process holds the STATE.md lock (on both ends, for a relocation). The lint sees names in the authored source it scans (the scan surface above), whether
+STATE.md, and unless the process holds the STATE.md lock (on both ends, for a relocation). The lint judges the authored source it scans (the scan surface above), whether
 or not that code runs; the run-time check sees values on the paths the suite executes.
 
 ## Citation notes (symbol anchors, for the child issues)

@@ -16,7 +16,7 @@ const REQ = ['--phase-req-ids', '${PHASE_REQ_IDS}'];
 // is never assigned), and ship.md never assigns PHASE_REQ_IDS.
 const DISPATCHES = [
   ['execute:post (verify-phase-goal)', 'execute-phase/steps/verify-phase-goal.md', [DIR, NUM]],
-  ['plan-phase gate dispatch', 'plan-phase.md', [DIR, NUM, REQ]],
+  ['plan-phase plan:post gate dispatch', 'plan-phase/steps/plan-post-gates.md', [DIR, NUM, REQ]],
   ['plan:pre (plan-pre-dispatch, #5982)', 'plan-phase/steps/plan-pre-dispatch.md', [DIR, NUM, REQ]],
   ['ship gate dispatch', 'ship.md', [DIR, NUM]],
   ['verify-work verify:pre dispatch', 'verify-work.md', [DIR, NUM]],

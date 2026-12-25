@@ -676,7 +676,7 @@ Guided MVP planning for a phase — prompts for a user story, runs SPIDR splitti
 
 **Prerequisites:** Phase must already exist in ROADMAP.md (created via `/gsd-new-project`, `/gsd-phase`, or `/gsd-phase --insert`). The command does not create new phases — it converts an existing phase.
 
-**Behaviour:** Collects a structured user story, validates format, runs a SPIDR splitting check, writes `**Goal:**` and `**Mode:** mvp` to the phase's ROADMAP.md section, then delegates to `/gsd-plan-phase <N>`. See [How to plan an MVP phase](USER-GUIDE.md#mvp-phase-planning) for a walkthrough.
+**Behaviour:** Collects a structured user story, validates format, runs a SPIDR splitting check, writes `**Goal:**` and `**Mode:** mvp` to the phase's ROADMAP.md section, then delegates to `/gsd-plan-phase <N>`. See [How to plan a phase](how-to/plan-a-phase.md#tracer-first-slices-the-default-and-opting-out) for how MVP mode shapes the plan.
 
 **Walking Skeleton:** Auto-triggered when `--mvp` (or `mode: mvp`) is used on Phase 1 of a new project with no prior phase summaries. The planner produces `SKELETON.md` alongside `PLAN.md`.
 
@@ -2526,6 +2526,7 @@ Each `warnings` entry is a coded diagnostic object (`{code, severity, message, r
 | `S007` | warning | Every plan in the phase has a summary, but STATE.md still says "executing" or "planned" |
 | `S008` | warning | STATE.md's `Last activity` value does not begin with a real calendar date, so no reader can date the project's activity |
 | `S009` | warning | The `Last activity` description wrapped onto a second line, and every reader silently drops the remainder |
+| `S010` | warning | A decisions or blockers section has content that no reader can use, and no entry of that kind was read (see [`state-snapshot`](CLI-TOOLS.md#state-snapshot) for the accepted forms) |
 
 ---
 
