@@ -251,7 +251,7 @@ Check `context_path` from init JSON.
 
 If `context_path` is not null, display: `Using phase context from: ${context_path}`
 
-**If `context_path` is null (no CONTEXT.md exists):**
+**If `context_path` is null (no CONTEXT.md exists):** Name a waiting `*-CONTEXT-DRAFT.md` in the question.
 
 Read the discuss mode:
 ```bash
