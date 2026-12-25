@@ -93,7 +93,7 @@ describe('#5637 the terminator stamp', () => {
 
   test('stamps the quick-batch terminator the same way', () => {
     const fence = ["gsd_run quick-batch parse-args --raw --stdin <<'GSD_QUICK_BATCH_ARGS_END'", 'text', 'GSD_QUICK_BATCH_ARGS_END'].join('\n');
-    assert.deepEqual(ARGS_TERMINATORS, ['GSD_ARGS_END', 'GSD_QUICK_BATCH_ARGS_END']);
+    assert.deepEqual(ARGS_TERMINATORS, ['GSD_ARGS_END', 'GSD_QUICK_BATCH_ARGS_END', 'GSD_TERM_END']);
     assert.equal(
       stampArgsTerminator(fence, NONCE),
       fence.replace(/GSD_QUICK_BATCH_ARGS_END/g, `GSD_QUICK_BATCH_ARGS_END_${NONCE}`),
@@ -150,8 +150,8 @@ describe('#5637 the terminator stamp', () => {
   test('property: only exact terminator lines and quoted openers change, whatever surrounds them', () => {
     const line = fc.oneof(
       fc.constantFrom(
-        'GSD_ARGS_END', 'GSD_QUICK_BATCH_ARGS_END',
-        "cmd <<'GSD_ARGS_END' || true", "cmd <<'GSD_QUICK_BATCH_ARGS_END'",
+        'GSD_ARGS_END', 'GSD_QUICK_BATCH_ARGS_END', 'GSD_TERM_END',
+        "cmd <<'GSD_ARGS_END' || true", "cmd <<'GSD_QUICK_BATCH_ARGS_END'", "cmd <<'GSD_TERM_END' || true",
         ' GSD_ARGS_END', 'GSD_ARGS_END ', '\tGSD_ARGS_END', 'GSD_ARGS_END_ffffffffffffffffffffffffffffffff',
         'the `GSD_ARGS_END` line ends it', 'NOT_GSD_ARGS_END', 'GSD_ARGS_ENDX', "<<-'GSD_ARGS_END'", '<<GSD_ARGS_END',
       ),
@@ -168,10 +168,10 @@ describe('#5637 the terminator stamp', () => {
         inRows.forEach((row, i) => {
           const body = row.replace(/\r?\n$/, '');
           const tail = row.slice(body.length);
-          const isCloser = body === 'GSD_ARGS_END' || body === 'GSD_QUICK_BATCH_ARGS_END';
+          const isCloser = body === 'GSD_ARGS_END' || body === 'GSD_QUICK_BATCH_ARGS_END' || body === 'GSD_TERM_END';
           const expected = isCloser
             ? `${body}_${nonce}${tail}`
-            : row.replace(/<<'(GSD_ARGS_END|GSD_QUICK_BATCH_ARGS_END)'/g, (_m, t) => `<<'${t}_${nonce}'`);
+            : row.replace(/<<'(GSD_ARGS_END|GSD_QUICK_BATCH_ARGS_END|GSD_TERM_END)'/g, (_m, t) => `<<'${t}_${nonce}'`);
           assert.equal(outRows[i], expected, JSON.stringify(row));
         });
       }),
@@ -193,7 +193,7 @@ describe('#5637 the terminator stamp', () => {
     let seen = 0;
     for (const file of files) {
       splitLines(fs.readFileSync(file, 'utf8')).forEach((l, i) => {
-        const m = /<<[-~]?\s*["']?(GSD_(?:QUICK_BATCH_)?ARGS_END)\b/.exec(l);
+        const m = /<<[-~]?\s*["']?(GSD_(?:(?:QUICK_BATCH_)?ARGS|TERM)_END)\b/.exec(l);
         if (!m) return;
         seen++;
         assert.ok(l.includes(`<<'${m[1]}'`), `${path.relative(REPO, file)}:${i + 1} opens ${m[1]} in a form the stamp does not recognize`);
@@ -233,7 +233,7 @@ describe('#5637 typed text that names the terminator (real shells)', () => {
 });
 
 describe('#5637 what an install writes', () => {
-  const BARE_RE = /^GSD_(?:QUICK_BATCH_)?ARGS_END\r?$|<<'GSD_(?:QUICK_BATCH_)?ARGS_END'/m;
+  const BARE_RE = /^GSD_(?:(?:QUICK_BATCH_)?ARGS|TERM)_END\r?$|<<'GSD_(?:(?:QUICK_BATCH_)?ARGS|TERM)_END'/m;
   const STAMPED_RE = /^GSD_ARGS_END_[0-9a-f]{32}\r?$/m;
   // The raw corpus under gsd-core/commands and gsd-core/agents is hash-verified against the install manifest
   // before /gsd-surface trusts it, so it stays canonical; /gsd-surface re-stamps what it re-stages.

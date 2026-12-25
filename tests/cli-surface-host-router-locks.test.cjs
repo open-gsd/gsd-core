@@ -27,6 +27,7 @@ const { runTools, TOOLS_PATH } = require('./helpers/gsd-tools-cli.cjs');
 const { GIT_TIMEOUT_MS, HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { runMinimalInstall } = require('./helpers/install-shared.cjs');
 
 const CASES = [
   {"id":"resolve-granularity bare","argv":["resolve-granularity"],"expect":{"exit":1,"reason":"unknown","shape":"empty"}},
@@ -1445,7 +1446,7 @@ suite('#6089 row 3: quick-batch verbs give their results', [
     ok({ after: { clean: false } }), { files: BATCH_FILES }),
   qb('create --options that is an array', ['create', '--file', 'tasks.md', '--options', '[1]'],
     usageText('--options must be a JSON object, got an array'), { files: BATCH_FILES }),
-  qb('effective-concurrency', ['effective-concurrency', '--jobs', 'auto', '--task-count', '4', '--capacity', '8', '--isolation', 'worktree', '--mutating'],
+  qb('effective-concurrency', ['effective-concurrency', '--jobs', 'auto', '--task-count', '4', '--capacity', '8', '--isolation', 'harness-worktree', '--mutating'],
     ok({ json: { concurrency: 8 } })),
   qb('effective-concurrency without --mutating', ['effective-concurrency', '--jobs', '2', '--task-count', '4', '--capacity', '8', '--isolation', 'none'],
     ok({ json: { concurrency: 2 } })),
@@ -2110,11 +2111,19 @@ suite('#6089 amendment 3: --mutating with no isolation is capped at one', [
 describe('#6089 amendment 3: computeEffectiveConcurrency', () => {
   const { computeEffectiveConcurrency } = require('../gsd-core/bin/lib/quick-batch-dispatch.cjs');
   const input = { jobs: 'auto', taskCount: 4, capacity: 8, mutating: true };
-  test('a missing or empty isolation counts as none', () => {
-    for (const isolation of ['', undefined, 'none']) assert.equal(computeEffectiveConcurrency({ ...input, isolation }), 1);
-    assert.equal(computeEffectiveConcurrency({ ...input, isolation: 'worktree' }), 8);
+  test('only a mode that isolates lifts the cap of one', () => {
+    for (const isolation of ['', ' ', undefined, 'none', 'NONE', 'null', 'worktree', 'bogus']) {
+      assert.equal(computeEffectiveConcurrency({ ...input, isolation }), 1, JSON.stringify(isolation));
+    }
+    for (const isolation of ['harness-worktree', 'orchestrator-worktree']) {
+      assert.equal(computeEffectiveConcurrency({ ...input, isolation }), 8, isolation);
+    }
   });
 });
+
+suite('#6089 amendment 1: --json before the word', [
+  ck('verify-command-paths --json before the word', ['verify-command-paths', '--json', '3'], ok({ json: { status: 'ok' } })),
+]);
 
 describe('#6089: a gate refuses --__proto__ like any other unknown flag', () => {
   const { readGateArgs } = require('../gsd-core/bin/lib/gate-args.cjs');
@@ -2144,4 +2153,174 @@ describe('#6089 amendment 4: the graphify command reads the term as data', () =>
       cleanup(root);
     }
   });
+
+  /** The Step 2a block of the graphify file an install writes, whose heredoc marker carries a nonce. */
+  function installedQueryBlock(configDir) {
+    for (const entry of fs.readdirSync(configDir, { recursive: true })) {
+      const file = path.join(configDir, String(entry));
+      // The corpus under gsd-core/commands stays canonical; only what a runtime loads is stamped.
+      if (!file.endsWith('.md') || String(entry).startsWith('gsd-core')) continue;
+      const text = fs.readFileSync(file, 'utf8');
+      if (!text.includes("<<'GSD_TERM_END")) continue;
+      const lines = splitLines(text.split('### Step 2a -- Query')[1]);
+      const block = lines.slice(lines.indexOf('```bash') + 1);
+      return block.slice(0, block.indexOf('```')).filter((line) => !line.startsWith('_GSD_SHIM_NAME=')).join('\n');
+    }
+    return assert.fail('the install wrote no graphify query block');
+  }
+
+  test('in an installed copy a term line that is the marker stays data', { skip: process.platform === 'win32' }, () => {
+    const { root, configDir } = runMinimalInstall({ runtime: 'claude', scope: 'global' });
+    try {
+      const block = installedQueryBlock(configDir);
+      const term = 'foo\nGSD_TERM_END\ntouch pwned';
+      const script = `gsd_run() { printf '%s\\n' "$@"; }\n${block.replace('<term>', () => term)}`;
+      const shells = ['bash', 'zsh'].filter((sh) => sh === 'bash' || runHook('-c', ['true'], { interpreter: sh }).exitCode === 0);
+      for (const shell of shells) {
+        const r = runHook('-c', [script], { interpreter: shell, cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+        assert.equal(r.exitCode, 0, `${shell}: ${r.summary}`);
+        assert.equal(fs.existsSync(path.join(root, 'pwned')), false, `${shell}: a term line ran`);
+        assert.deepEqual(r.stdout.split('\n').slice(0, 5), ['graphify', 'query', ...term.split('\n')], shell);
+      }
+    } finally {
+      cleanup(root);
+    }
+  });
+});
+
+// ─── #6089 amendment 8: what a repeated flag does ──────────────────────────
+
+/** The repeatable flags that are collected as a list: every value is used, so they carry neither key. */
+const COLLECTED_LISTS = ['check.evaluation-scope pathspec', 'prompt-budget plan-file', 'verification.fingerprint files'];
+
+const envIs = (test) => JSON.stringify({ kind: 'command-exit-zero', command: test });
+const EMPTY_INDEX = '{"phase":"3","plans":[]}';
+const withFlag = (argv, flag, ...values) => [...argv, ...values.flatMap((v) => [`--${flag}`, v])];
+const row = (verb, flag, argv, a, b, more = {}) => ({ verb, flag, argv, a, b, ...more });
+const contextRow = (verb, argv) => row(`check.${verb}`, 'context', ['check', verb, ...argv], 'nope', PHASE_CONTEXT, { files: CONTEXT_FILES });
+const predicateRow = (flag, command, a, b) => row('check.predicate', flag, ['check', 'predicate', '--predicate', envIs(command)], a, b, { posix: true });
+const reasonLine = (root) => /^\s*reason: .*$/m.exec(read(root, REFACTOR_DOC))?.[0];
+
+const LAST_WINS = [
+  row('restore-custom-files', 'config-dir', ['restore-custom-files'], 'nope', 'cfg', { files: { 'cfg/keep.txt': 'x\n' } }),
+  row('phase.add', 'id', ['phase', 'add', 'new', 'thing'], 'AA-01', 'BB-02', { files: CUSTOM_IDS }),
+  row('verification.all-summarized', 'plan-index', ['verification', 'all-summarized', GAMMA], 'bad', EMPTY_INDEX),
+  row('verification.all-summarized', 'phase-marked', ['verification', 'all-summarized', GAMMA, '--plan-index', EMPTY_INDEX], 'true', 'false'),
+  row('refactor.evaluate', 'since', ['refactor', 'evaluate', '--phase', '3'], 'HEAD', 'HEAD~1', { files: REFACTOR_FILES }),
+  row('refactor.decline', 'reason', ['refactor', 'decline', '--phase', '3'], 'first-zz', 'last-yy', { files: REFACTOR_FILES, pre: EVALUATED, see: reasonLine }),
+  contextRow('decision-coverage-plan', [GAMMA]),
+  contextRow('decision-format', []),
+  row('check.predicate', 'predicate', ['check', 'predicate'], 'bad', HOLDS),
+  predicateRow('phase-number', 'test "$GSD_GATE_PHASE_NUMBER" = 2', '1', '2'),
+  predicateRow('phase-req-ids', 'test "$GSD_GATE_PHASE_REQ_IDS" = B', 'A', 'B'),
+  predicateRow('phase-dir', 'test "${GSD_GATE_PHASE_DIR##*/}" = 03-gamma', '.planning/phases/01-alpha', GAMMA),
+  row('check.verify-command-paths', 'dir', ['check', 'verify-command-paths', '3'], 'nope', GAMMA),
+];
+
+const REFUSED_IF_REPEATED = [
+  ...['execute-phase', 'plan-phase', 'verify-work', 'phase-op', 'code-review', 'review', 'discuss-phase-assumptions']
+    .map((sub) => row(`init.${sub}`, 'phase', ['init', sub], '1', '3')),
+  row('init.todos', 'phase', ['init', 'todos'], 'ui', 'api'),
+  row('phase.complete', 'phase', ['phase', 'complete'], '1', '3'),
+  row('phase.list-plans', 'phase', ['phase', 'list-plans'], '1', '3'),
+  row('state.prune', 'keep-recent', ['state', 'prune', '--dry-run'], '1', '2'),
+  ...['evaluate', 'status', 'accept', 'decline']
+    .map((sub) => row(`refactor.${sub}`, 'phase', ['refactor', sub], '3', '4', { files: REFACTOR_FILES })),
+];
+
+const REPEAT_REFUSAL = /given more than once|two different|Invalid --phase value/;
+
+/** Run one row in a fresh project with these values of the flag, and return what can be told apart. */
+function repeated(c, ...values) {
+  const root = makeProject(c.files);
+  try {
+    for (const step of c.pre ?? []) assert.equal(run(root, step).exitCode, 0, `${c.verb}: setup`);
+    const r = run(root, withFlag(c.argv, c.flag, ...values));
+    const stable = (text) => String(text).split(root).join('<root>').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, '<time>');
+    const seen = c.see ? c.see(root) : { out: stable(r.stdout), message: stable(r.body?.message) };
+    return { exit: r.exitCode, message: String(r.body?.message), seen: { exit: r.exitCode, seen } };
+  } finally {
+    cleanup(root);
+  }
+}
+
+describe('#6089 amendment 8: every repeatable flag says what a repeat does, and does it', () => {
+  const { CLI_SURFACE } = require('../gsd-core/bin/lib/cli-surface.cjs');
+  before(setUpSuite);
+  after(tearDownSuite);
+
+  const listed = (key) => Object.entries(CLI_SURFACE).flatMap(([verb, spec]) => (spec[key] ?? []).map((flag) => `${verb} ${flag}`)).sort();
+  const named = (rows) => rows.map((c) => `${c.verb} ${c.flag}`).sort();
+
+  test('the two lists are disjoint, repeatable, and with the collected lists cover every repeatable flag', () => {
+    const lastWins = listed('lastWinsFlags');
+    const refused = listed('refusedIfRepeatedFlags');
+    assert.deepEqual(lastWins.filter((k) => refused.includes(k)), []);
+    assert.deepEqual([...lastWins, ...refused, ...COLLECTED_LISTS].sort(), listed('repeatableFlags'));
+  });
+
+  test('every listed flag has a behavior row below', () => {
+    assert.deepEqual(named(LAST_WINS), listed('lastWinsFlags'));
+    assert.deepEqual(named(REFUSED_IF_REPEATED), listed('refusedIfRepeatedFlags'));
+  });
+
+  for (const c of LAST_WINS) {
+    test(`${c.verb} --${c.flag}: the last value wins`, { skip: c.posix && process.platform === 'win32' }, () => {
+      const both = repeated(c, c.a, c.b).seen;
+      assert.deepEqual(both, repeated(c, c.b).seen);
+      assert.notDeepEqual(both, repeated(c, c.a).seen, 'the two values must give different results');
+    });
+  }
+
+  for (const c of REFUSED_IF_REPEATED) {
+    test(`${c.verb} --${c.flag}: a second value is refused`, () => {
+      const both = repeated(c, c.a, c.b);
+      assert.notEqual(both.exit, 0, both.message);
+      assert.match(both.message, REPEAT_REFUSAL);
+      assert.doesNotMatch(repeated(c, c.a).message, REPEAT_REFUSAL);
+    });
+  }
+});
+
+// ─── #6089 amendment 9: a refused create stops quick-batch ─────────────────
+
+describe('#6089 amendment 9: batch-init reads the exit code of create', () => {
+  before(setUpSuite);
+  after(tearDownSuite);
+
+  const step = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'quick-batch', 'steps', 'batch-init.md'), 'utf8');
+  const fences = [];
+  let open = null;
+  for (const line of splitLines(step)) {
+    if (open === null && line === '```bash') open = [];
+    else if (open !== null && line === '```') {
+      fences.push(open.filter((l) => !l.startsWith('_GSD_SHIM_NAME=')).join('\n'));
+      open = null;
+    } else if (open !== null) open.push(line);
+  }
+  const [fromFile, fromInline, readResult] = fences;
+
+  for (const [name, create] of [['--file', fromFile], ['inline', fromInline]]) {
+    for (const code of [0, 1]) {
+      test(`the ${name} block leaves QB_CREATE_RC=${code} when create exits ${code}`, { skip: process.platform === 'win32' }, () => {
+        const root = makeProject();
+        try {
+          const script = [
+            `gsd_run() { echo '{}'; return ${code}; }`,
+            'quick_dir="$PWD/.planning/quick"',
+            "TASK_FILE=tasks.md",
+            "INLINE_TASK_LIST='- a'",
+            create,
+            readResult,
+            'echo "rc=$QB_CREATE_RC"',
+          ].join('\n');
+          const r = runHook('-c', [script], { interpreter: 'bash', cwd: root, timeoutMs: HOOK_FANOUT_TIMEOUT_MS });
+          assert.equal(r.exitCode, 0, r.summary);
+          assert.equal(r.stdout.trim().split('\n').pop(), `rc=${code}`);
+        } finally {
+          cleanup(root);
+        }
+      });
+    }
+  }
 });

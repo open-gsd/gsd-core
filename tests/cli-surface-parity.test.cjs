@@ -1037,6 +1037,10 @@ describe('#6088 the shipped-call scan', () => {
     ['a flag that only begins like a global one', [`${CALL} \${X:+--raw-x}`], ['init execute-phase 1 --raw-x'], []],
     ['a global flag', [`${CALL} \${X:+--raw}`], [], []],
     ['a flag and its value as two guarded expansions', [`${CALL} \${X:+--wave} \${X:+"$X"}`], ['init execute-phase 1 --wave 3'], []],
+    // Only `:+` on both sides with a quoted value adds both together for every X; otherwise the flag can stand alone.
+    ['a guarded flag beside an unquoted value', [`${CALL} \${X:+--wave} \${X:+$X}`], ['init execute-phase 1 --wave'], []],
+    ['a flag guarded by + beside a value guarded by :+', [`${CALL} \${X+--wave} \${X:+"$X"}`], ['init execute-phase 1 --wave'], []],
+    ['a value guarded by + beside a flag guarded by :+', [`${CALL} \${X:+--wave} \${X+"$X"}`], ['init execute-phase 1 --wave'], []],
   ];
   test('reads the docs and their translations, but not the records under them', () => {
     const root = createTempProject();
