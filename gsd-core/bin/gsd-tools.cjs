@@ -344,7 +344,7 @@ function warnOnCliSkew(ctx) {
 }
 
 const { resolveActiveWorkstream, applyResolvedWorkstreamEnv, peekActiveWorkstream } = require('./lib/active-workstream-store.cjs');
-const { specFor, GLOBAL_FLAGS, CLI_SURFACE } = require('./lib/cli-surface.cjs');
+const { specFor, GLOBAL_FLAGS, CLI_SURFACE, withoutIgnoredFlags } = require('./lib/cli-surface.cjs');
 
 // #5865: every ./lib module below is required on first use instead of here, so
 // a command loads only the modules it runs. The requires above stay eager:
@@ -6463,6 +6463,9 @@ function main() {
       error(`Unknown flag: ${arg}\ngsd-tools does not accept version flags. Run "gsd-tools" with no arguments for usage.`, ERROR_REASON.USAGE);
     }
   }
+
+  // #6088: no handler sees a flag its verb accepts and ignores. The tail after `--` is literal, so it comes later.
+  args = withoutIgnoredFlags(args);
 
   // #4863: the verb's own parser sees `--` and its tail unchanged; no global-flag scan runs after this.
   args.push(...passthrough);

@@ -493,7 +493,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "init.debug",
@@ -541,7 +544,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "init.execute-phase",
@@ -579,7 +585,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "init.list-workspaces",
@@ -589,7 +598,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "init.manager",
@@ -599,7 +611,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "init.map-codebase",
@@ -609,7 +624,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "init.milestone-op",
@@ -619,7 +637,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "init.new-milestone",
@@ -653,7 +674,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "init.onboard",
@@ -792,7 +816,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "init.review",
@@ -842,6 +869,9 @@
       ],
       "emptyValue": [
         "phase"
+      ],
+      "ignored": [
+        "json"
       ]
     },
     {
@@ -852,7 +882,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "init.update",
@@ -1238,7 +1271,10 @@
       },
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "phase.next-decimal",
@@ -1249,7 +1285,10 @@
       "flags": {},
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "phase.remove",
@@ -1273,7 +1312,10 @@
       },
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "phase.uat-passed",
@@ -1307,6 +1349,9 @@
       ],
       "single": [
         "archive-version"
+      ],
+      "ignored": [
+        "json"
       ]
     },
     {
@@ -1321,7 +1366,10 @@
         "type": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "pr-subrepo",
@@ -1804,7 +1852,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "roadmap.annotate-dependencies",
@@ -1815,7 +1866,10 @@
       "flags": {},
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "roadmap.get-phase",
@@ -1826,7 +1880,10 @@
       "flags": {},
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "roadmap.milestone-scope",
@@ -1836,7 +1893,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "roadmap.update-plan-progress",
@@ -1847,7 +1907,10 @@
       "flags": {},
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "roadmap.upgrade",
@@ -1866,6 +1929,9 @@
       ],
       "nonEmpty": [
         "convention"
+      ],
+      "ignored": [
+        "json"
       ]
     },
     {
@@ -1876,7 +1942,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "runtime-identity",
@@ -1991,7 +2060,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "state.begin-phase",
@@ -2046,7 +2118,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "state.load",
@@ -2054,7 +2129,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "state.milestone-switch",
@@ -2077,7 +2155,10 @@
       "positionals": "rest",
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "state.planned-phase",
@@ -2214,7 +2295,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "state.signal-waiting",
@@ -2261,7 +2345,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "state.validate",
@@ -2435,7 +2522,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "validate.consistency",
@@ -2445,7 +2535,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "validate.context",
@@ -2475,7 +2568,10 @@
         "repair": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "verification.all-summarized",
@@ -2551,7 +2647,10 @@
       "flags": {},
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "verification.status",
@@ -2560,7 +2659,10 @@
       "flags": {},
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "verify-path-exists",
@@ -2592,7 +2694,10 @@
       "flags": {},
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "verify.codebase-drift",
@@ -2602,7 +2707,10 @@
       "positionals": 2,
       "flags": {},
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "verify.commits",
@@ -2624,7 +2732,10 @@
       "flags": {},
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "verify.key-links",
@@ -2635,7 +2746,10 @@
       "flags": {},
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "verify.phase-completeness",
@@ -2646,7 +2760,10 @@
       "flags": {},
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "verify.plan-structure",
@@ -2659,7 +2776,10 @@
       },
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "verify.references",
@@ -2670,7 +2790,10 @@
       "flags": {},
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "verify.schema-drift",
@@ -2683,7 +2806,10 @@
       },
       "required": [],
       "workstreamScoped": false,
-      "interleavedPositionals": true
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "websearch",

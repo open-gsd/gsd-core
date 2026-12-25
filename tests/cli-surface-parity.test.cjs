@@ -567,12 +567,13 @@ describe('#6088 two different values of a phase flag are refused', () => {
 // ─── `--json` stays accepted where a verb ignored it ───────────────────────
 
 // The verbs of the families that refused `--json`, or read it as part of their input, before this
-// part (taken from the build of aa6e745aba). Every other verb ignored it, and still accepts it.
+// part (taken from the build of aa6e745aba). `init quick` still does, below. Every other verb ignored
+// it, and still accepts it.
 const REFUSES_JSON = [
   'audit-uat',
   'init.autonomous', 'init.code-review', 'init.debug', 'init.discuss-phase-assumptions', 'init.execute-phase',
   'init.new-milestone', 'init.new-project', 'init.onboard', 'init.phase-op', 'init.plan-phase', 'init.progress',
-  'init.quick', 'init.quick-batch', 'init.remove-workspace', 'init.review', 'init.update', 'init.verify-work',
+  'init.quick-batch', 'init.remove-workspace','init.review', 'init.update', 'init.verify-work',
   'milestone.archive-quick', 'milestone.complete', 'milestone.next-step', 'milestone.release-tags',
   'phase.add', 'phase.add-batch', 'phase.complete', 'phase.insert', 'phase.list-plans', 'phase.remove', 'phase.uat-passed',
   'state.add-blocker', 'state.add-decision', 'state.add-roadmap-evolution', 'state.begin-phase', 'state.complete-phase',
@@ -588,7 +589,7 @@ const OWN_JSON = ['audit-open', 'validate.context'];
 const PLAN_FILE = '.planning/phases/03-gamma/03-01-PLAN.md';
 // Words and flags that carry a verb as far as it goes; a verb not listed takes none.
 const ARGV = {
-  'state.patch': ['--Status', 'x'],
+  'state.update': ['Status', 'x'], 'state.patch': ['--Status', 'x'],
   'phase.mvp-mode': ['3'], 'phase.tdd-applicable': [PLAN_FILE], 'phase.next-decimal': ['3'], 'phases.clear': ['--confirm'],
   'roadmap.get-phase': ['3'], 'roadmap.update-plan-progress': ['3'], 'roadmap.annotate-dependencies': ['3'],
   'roadmap.upgrade': ['--convention', 'milestone-prefixed'],
@@ -628,7 +629,7 @@ describe('#6088 --json on the verbs of the families', () => {
     const text = `${r.stdout}|${r.stderr}`
       .split(dir).join('$ROOT')
       .replace(/\d{4}-\d\d-\d\d(T[\d:.]+Z?)?/g, 'DATE')
-      .replace(/"(\w*(?:timestamp|_at|_time|_id))":\s*("[^"]*"|\d+)/g, '"$1":0');
+      .replace(/"(\w*(?:timestamp|_at|_time|_id|cwd_repo_name))":\s*("[^"]*"|\d+)/g, '"$1":0');
     return { exitCode: r.exitCode, text, stderr: r.stderr };
   }
 
@@ -636,8 +637,14 @@ describe('#6088 --json on the verbs of the families', () => {
     assert.deepEqual([...REFUSES_JSON, ...OWN_JSON].filter((v) => !verbs.includes(v)), []);
   });
 
+  test('init quick keeps reading it as description text (#3180)', () => {
+    const got = call(['init', 'quick', 'do a thing', '--json']);
+    assert.equal(got.exitCode, 0, got.stderr);
+    assert.ok(got.text.includes('"description": "do a thing --json"'), got.text);
+  });
+
   for (const verb of verbs) {
-    if (OWN_JSON.includes(verb)) continue;
+    if (OWN_JSON.includes(verb) || verb === 'init.quick') continue;
     const head = verb.split('.');
     const rest = ARGV[verb] ?? [];
     if (REFUSES_JSON.includes(verb)) {

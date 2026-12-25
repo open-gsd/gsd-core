@@ -108,7 +108,7 @@ function phaseNumberVerb(sub: string): VerbSpec {
   };
 }
 
-export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
+const DECLARED_VERBS: Record<string, VerbSpec> = {
   // ─── resolve / config ──────────────────────────────────────────────────────
   // #6213: `--fallback-agent` resolves a hinted agent with no model_overrides entry and no catalog tier as that agent.
   // A flag without a value (last token, flag-shaped next token, or an empty value) is `Missing value`, never ignored.
@@ -722,7 +722,36 @@ export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze({
     ],
     requiredFlags: ['category', 'milestone'],
   },
-});
+};
+
+// The verbs that ignored `--json` before they declared their flags, their output being JSON
+// anyway (ADR-4909 D1.3). The list is closed: a new verb takes `--json` only if it declares it.
+for (const verb of [
+  'init.complete-milestone', 'init.docs-update', 'init.ingest-docs', 'init.list-workspaces', 'init.manager',
+  'init.map-codebase', 'init.milestone-op', 'init.new-workspace', 'init.resume', 'init.todos', 'init.transition',
+  'phase.mvp-mode', 'phase.next-decimal', 'phase.tdd-applicable', 'phases.clear', 'phases.list',
+  'roadmap.analyze', 'roadmap.annotate-dependencies', 'roadmap.get-phase', 'roadmap.milestone-scope',
+  'roadmap.update-plan-progress', 'roadmap.upgrade', 'roadmap.validate',
+  'state.advance-plan', 'state.json', 'state.load', 'state.patch', 'state.signal-resume', 'state.update-progress',
+  'validate.agents', 'validate.consistency', 'validate.health', 'verification.resolve-file', 'verification.status',
+  'verify.artifacts', 'verify.codebase-drift', 'verify.context-drift', 'verify.key-links', 'verify.phase-completeness',
+  'verify.plan-structure', 'verify.references', 'verify.schema-drift',
+]) {
+  DECLARED_VERBS[verb] = { ...DECLARED_VERBS[verb], ignoredFlags: JSON_FLAG };
+}
+
+export const CLI_SURFACE: Readonly<Record<string, VerbSpec>> = deepFreeze(DECLARED_VERBS);
+
+/**
+ * `args` without the flags its verb accepts and ignores. `args[0]` is the family;
+ * the subcommand is the first later token that is not `--json`.
+ */
+export function withoutIgnoredFlags(args: string[]): string[] {
+  const dotted = `${args[0]}.${args.slice(1).find((token) => token !== '--json')}`;
+  const verb = Object.hasOwn(CLI_SURFACE, dotted) ? dotted : args[0];
+  const ignored = Object.hasOwn(CLI_SURFACE, verb) ? CLI_SURFACE[verb].ignoredFlags : undefined;
+  return ignored === undefined ? args : args.filter((token) => !(token.startsWith('--') && ignored.includes(token.slice(2))));
+}
 
 /**
  * Every dispatchable verb whose flags are still parsed outside this registry

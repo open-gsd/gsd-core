@@ -42,6 +42,12 @@ export interface NamedArgSpec {
   requiredFlags?: string[];
   booleanFlags?: string[];
   /**
+   * Accepted without a value and then dropped: no `data` entry, and not listed as
+   * accepted in the unknown-flag text. For a flag callers already pass that
+   * changes nothing (`--json` on a verb that prints JSON anyway, #6088).
+   */
+  ignoredFlags?: string[];
+  /**
    * Optional-value flags (added for `--wave`, ADR-3473 Bucket-A correction —
    * `--wave` was misclassified as Bucket C and is in fact a documented,
    * shipped, user-facing form: commands/gsd/execute-phase.md:4,48 and
@@ -597,7 +603,7 @@ function buildFlagSets(spec: NamedArgSpec): FlagSets {
   const multiword = spec.multiwordFlags ?? [];
   return {
     value: new Set(value),
-    boolean: new Set(bool),
+    boolean: new Set([...bool, ...(spec.ignoredFlags ?? [])]),
     optional: new Set(optional),
     eq: new Set(spec.eqFlags ?? []),
     list: new Set(list),

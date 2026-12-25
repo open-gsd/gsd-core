@@ -152,6 +152,7 @@ function buildVerbEntry(verb, spec, aliases) {
   if ((spec.emptyValueFlags ?? []).length > 0) entry.emptyValue = sorted(spec.emptyValueFlags);
   if ((spec.emptyEqFlags ?? []).length > 0) entry.emptyEq = sorted(spec.emptyEqFlags);
   if ((spec.singleFlags ?? []).length > 0) entry.single = sorted(spec.singleFlags);
+  if ((spec.ignoredFlags ?? []).length > 0) entry.ignored = sorted(spec.ignoredFlags);
   if (spec.passthroughAfter) entry.passthroughAfter = spec.passthroughAfter;
   if (spec.thirdParty) entry.thirdParty = true;
   return entry;
