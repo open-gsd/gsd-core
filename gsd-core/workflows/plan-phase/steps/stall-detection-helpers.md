@@ -405,34 +405,21 @@ gsd_stall_watch() {
   elapsed=$(( now - dispatch_ts ))
   marker_found="false"
   if [ -n "$(gsd_return_marker "$receipt" "${markers[@]}")" ]; then marker_found="true"; fi
-  # -mmin -N ("modified less than N minutes ago"), not -newermt "@<epoch>":
-  # -newermt's "@<epoch>" shorthand is a GNU-date convenience the shipped
-  # BSD find(1) on macOS does NOT understand ("Can't parse date/time:
-  # @<epoch>", verified live) — with the 2>/dev/null below that failed
-  # silently and permanently degraded artifact_fresh to false on every
-  # macOS run. -mmin -N needs no epoch/date-string conversion at all and is
-  # supported identically by GNU find (Linux, Git-for-Windows' bundled
-  # findutils) and BSD find (macOS). $artifact_glob is one string, a literal
-  # directory plus a basename pattern (`<phase>/*-PLAN.md`) or a literal file
-  # (the chunked sites' $OUTLINE_FILE / $PLAN_FILE). A path that exists is that one
-  # file, whatever characters its name holds (`outline[1].md` is never a pattern).
-  # Otherwise find matches the basename with -name inside the quoted directory (a
-  # space in PHASE_DIR must not split it), so the shell never globs: this reads the
-  # same under bash and under zsh, which has no shopt and does not glob a variable's
-  # value. No match prints nothing, and artifact_fresh stays false. A relative path
-  # gets a `./` prefix, so find reads a leading `-`, `!` or `(` as a path, not an
-  # option or operator. -H follows a phase dir that is itself a symlink; -type f counts
-  # regular files only in both branches (a directory or symlink, named like a plan or
-  # passed as the literal file, is not activity), and
-  # -name matches a leading dot (`.x-PLAN.md` counts).
+  # "Modified less than N minutes ago", read by node: the same clock and the same
+  # answer on GNU and BSD systems, with no date-string conversion.
+  # $artifact_glob is one string, a literal directory plus a basename pattern
+  # (`<phase>/*-PLAN.md`) or a literal file (the chunked sites' $OUTLINE_FILE /
+  # $PLAN_FILE). A path that exists is that one file, whatever characters its name
+  # holds (`outline[1].md` is never a pattern). Otherwise node matches the basename,
+  # where only `*` is special, inside the literal directory (a space in PHASE_DIR
+  # must not split it), so the shell never globs: this reads the same under bash and
+  # under zsh. No match leaves artifact_fresh false. readdir follows a phase dir
+  # that is itself a symlink; lstat counts regular files only in both branches (a
+  # directory or symlink, named like a plan or passed as the literal file, is not
+  # activity), and `*` matches a leading dot (`.x-PLAN.md` counts).
   artifact_fresh="false"
-  case "$artifact_glob" in ''|/*|[A-Za-z]:[/\\]*) ;; *) artifact_glob="./$artifact_glob" ;; esac
-  local _d="${artifact_glob%/*}" _p="${artifact_glob##*/}"
-  [ -n "$_d" ] || _d=/
-  if [ -n "$artifact_glob" ] && [ -e "$artifact_glob" ]; then
-    [ -n "$(find "$artifact_glob" -maxdepth 0 -type f -mmin "-${PLANNER_STALL_INTERVAL_MINUTES}" 2>/dev/null)" ] && artifact_fresh="true"
-  elif [ -n "$artifact_glob" ] && [ -d "$_d" ]; then
-    [ -n "$(find -H "$_d" -maxdepth 1 -type f -name "$_p" -mmin "-${PLANNER_STALL_INTERVAL_MINUTES}" 2>/dev/null)" ] && artifact_fresh="true"
+  if [ -n "$artifact_glob" ]; then
+    [ "$(node -e 'const fs=require("fs");const[g,m]=process.argv.slice(1);const fresh=(f)=>{try{const s=fs.lstatSync(f);return s.isFile()&&Date.now()-s.mtimeMs<Number(m)*60000}catch{return false}};const i=g.lastIndexOf("/");const d=i<0?".":g.slice(0,i)||"/";const parts=g.slice(i+1).split("*");const named=(n)=>{if(parts.length===1)return n===parts[0];const last=parts[parts.length-1];if(!n.startsWith(parts[0]))return false;let at=parts[0].length;for(const x of parts.slice(1,-1)){const j=n.indexOf(x,at);if(j<0)return false;at=j+x.length}return n.length-last.length>=at&&n.endsWith(last)};let hit=false;try{hit=fs.existsSync(g)?fresh(g):fs.readdirSync(d).some((n)=>named(n)&&fresh(d+"/"+n))}catch{}process.stdout.write(hit?"fresh":"")' -- "$artifact_glob" "$PLANNER_STALL_INTERVAL_MINUTES" 2>/dev/null)" = "fresh" ] && artifact_fresh="true"
   fi
   gsd_stall_should_recover "$elapsed" "$PLANNER_STALL_THRESHOLD_MINUTES" "$marker_found" "$artifact_fresh"
 }

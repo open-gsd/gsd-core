@@ -215,7 +215,7 @@ Never merge these sections — structural substrate must stay distinguishable fr
 `files_reviewed_list` is REQUIRED — preserves exact file scope for downstream consumers (e.g. --auto re-review in code-review-fix workflow). List every reviewed file, one per YAML list line.
 
 **4. Body structure:**
-```markdown
+````markdown
 # Phase {X}: Code Review Report
 
 **Reviewed:** {timestamp}
@@ -269,7 +269,7 @@ Never merge these sections — structural substrate must stay distinguishable fr
 _Reviewed: {timestamp}_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: {depth}_
-```
+````
 
 **5. Return to orchestrator:** DO NOT commit — orchestrator handles commit.
 </step>
