@@ -1398,20 +1398,6 @@ function warnLinkedOutside(ctx: ProjectContext, target: string): void {
 }
 
 /**
- * True when the report `file` is a link: such a report is neither read nor
- * written, so that nothing is written through it (#7419). Named with a `ctx`.
- */
-function leftOutAsLink(ctx: ProjectContext | undefined, file: string): boolean {
-  try {
-    if (!fs.lstatSync(file).isSymbolicLink()) return false;
-  } catch {
-    return false;
-  }
-  if (ctx !== undefined) warnLeftOut(ctx, file, 'it is a link');
-  return true;
-}
-
-/**
  * The entries of the folder `dir`: none when nothing is there. Any other failure
  * is thrown, a folder that cannot be searched included, so that a folder which
  * cannot be listed is never read as an empty one (#7419).
@@ -1509,7 +1495,6 @@ export = {
   warnLeftOut,
   warnLinkedOutside,
   warnLinkedEntries,
-  leftOutAsLink,
   listFolder,
   resolvePhase,
   resolvePhaseDirectory,

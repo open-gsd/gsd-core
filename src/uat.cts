@@ -25,7 +25,7 @@ import coreUtils = require('./core-utils.cjs');
 const { toPosixPath, normalizeLineEndings } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { planningDir } = planningWorkspace;
+const { planningDir, planningRoot } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
 const { extractFrontmatter, spliceFrontmatter, frontmatterListEntries, flattenObjectListItem, isFrontmatterWriteRefusal } = frontmatter;
@@ -35,7 +35,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE, scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { listMilestonePhaseDirs, listMilestoneSymlinkedPhaseDirs, getAllArchivedPhaseDirs, assertActiveScopeInside, warnLinkedOutside, warnLinkedEntries, leftOutAsLink, listFolder } = phaseLocator;
+const { listMilestonePhaseDirs, listMilestoneSymlinkedPhaseDirs, getAllArchivedPhaseDirs, assertActiveScopeInside, warnLinkedOutside, warnLinkedEntries, listFolder } = phaseLocator;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import auditMod = require('./audit.cjs');
 const { isAuditItemAcknowledged, deriveUatGapSnapshotValue, deriveArtifactStatus } = auditMod;
@@ -46,7 +46,7 @@ const { reportStatusOf, isReportContained, VERIFICATION_STATUS } = verificationM
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
-import { sanitizeForDisplay, PathAcceptance } from './security.cjs';
+import { sanitizeForDisplay, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { requirePlanningArtifactPath, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
@@ -233,7 +233,6 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
         warnLinkedOutside(ctx, uatFilePath);
         continue;
       }
-      if (leftOutAsLink(ctx, uatFilePath)) continue;
       filesScanned++;
       const content = readNormalizedDocument(uatFilePath);
       const { items, headingsSeen } = parseUatItemsWithStats(content);
@@ -311,7 +310,6 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
         warnLinkedOutside(ctx, verificationFilePath);
         continue;
       }
-      if (leftOutAsLink(ctx, verificationFilePath)) continue;
       filesScanned++;
       const content = readNormalizedDocument(verificationFilePath);
       const verFm = extractFrontmatter(content, verificationFilePath) as Record<string, unknown>;
@@ -352,11 +350,13 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
     // required.
     const deferredFile = 'deferred-items.md';
     // Asked of the disk, not of `files`: one that ignores case answers for `DEFERRED-ITEMS.md`.
-    // It stays inside its phase folder and is not a link, as in audit-open.
+    // An archived file stays inside its phase folder; an active one inside `.planning`, as in audit-open.
     const deferredPath = path.join(phaseDir, deferredFile);
-    const deferredInside = fs.existsSync(deferredPath) && isReportContained(phaseDir, deferredPath);
+    const deferredInside = fs.existsSync(deferredPath) && (milestone !== undefined
+      ? isReportContained(phaseDir, deferredPath)
+      : tryWithinRoot(deferredPath, planningRoot(ctx), PathAcceptance.AbsoluteInsideRoot) !== null);
     if (!deferredInside) warnLinkedOutside(ctx, deferredPath);
-    if (deferredInside && !leftOutAsLink(ctx, deferredPath)) {
+    if (deferredInside) {
       filesScanned++;
       const content = readNormalizedDocument(deferredPath);
       const items = parseDeferredItems(content);
