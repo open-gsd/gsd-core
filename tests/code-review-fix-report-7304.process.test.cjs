@@ -64,7 +64,7 @@ function shippedParts() {
   const spawn = step('spawn_fixer');
   return {
     spawn: spawn[0],
-    afterSpawn: spawn[1],
+    afterSpawn: spawn.slice(1, 3).join('\n'), // the two fences between the spawn and the failure handling
     loopEntry: lines.slice(1, whileAt).join('\n'),
     beforeReviewer: body.slice(0, reviewer.start),
     beforeFixer: body.slice(reviewer.end, fixer.start),
@@ -133,9 +133,9 @@ function shell(p, interpreter, lines, { auto, vars = {} }) {
 
 /**
  * The fix run as the orchestrator drives it. `fixer(pass)` returns the report that pass writes, or null for none;
- * `reviewer(pass)` the status the re-review writes.
+ * `reviewer(pass)` the status the re-review writes; `fixerStubs` are shell lines set in front of the loop's fixer part.
  */
-function fixRun(p, { auto = true, fixer, reviewer = () => 'issues_found', interpreter = 'bash', beforeFixer = () => {} }) {
+function fixRun(p, { auto = true, fixer, reviewer = () => 'issues_found', interpreter = 'bash', fixerStubs = [] }) {
   const parts = shippedParts();
   const seen = { fixer: [], reviewer: [], loop: '', tail: '' };
   const sh = (lines, vars) => shell(p, interpreter, lines, { auto, vars });
@@ -169,8 +169,7 @@ function fixRun(p, { auto = true, fixer, reviewer = () => 'issues_found', interp
       iteration += 1;
       seen.reviewer.push(iteration);
       p.write('01-REVIEW.md', review(reviewer(iteration), iteration));
-      beforeFixer(iteration);
-      if (!part([parts.beforeFixer], iteration)) break;
+      if (!part([...fixerStubs, parts.beforeFixer], iteration)) break;
       dispatchFixer(iteration);
       if (!part([parts.afterFixer], iteration)) break;
     }
@@ -288,13 +287,8 @@ describe('#7304 — a fix report of an earlier pass is not taken for the current
 
   test('a report that cannot be moved onto its backup stops the loop (real bash, git, node)', { skip: BASH_SKIP }, (t) => {
     const p = phase(t);
-    const run = fixRun(p, {
-      fixer: (pass) => report(`pass ${pass}`),
-      beforeFixer: () => {
-        cleanup(p.file(`${STEM}.iter2.md`));
-        fs.mkdirSync(p.file(`${STEM}.iter2.md`));
-      },
-    });
+    // `mv` is stubbed to fail: a directory in the backup's place fails the open-findings query before the move.
+    const run = fixRun(p, { fixer: (pass) => report(`pass ${pass}`), fixerStubs: ['mv() { return 1; }'] });
     assert.deepStrictEqual(run.fixer, [1], 'the second fixer is not started');
     assert.ok(run.loop.includes('cannot move'), run.loop);
     assert.strictEqual(p.read(`${STEM}.md`), report('pass 1'));
