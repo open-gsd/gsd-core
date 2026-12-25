@@ -112,7 +112,6 @@
   "tests/plugin-manifest.test.cjs": 1,
   "tests/policy-160-route0-resume.test.cjs": 3,
   "tests/portable-node-runner.install.test.cjs": 10,
-  "tests/pr-branch-planning-filter.test.cjs": 2,
   "tests/process-seam-spawn-metrics.test.cjs": 3,
   "tests/process-seam.process.test.cjs": 20,
   "tests/project-context-cli.test.cjs": 1,
