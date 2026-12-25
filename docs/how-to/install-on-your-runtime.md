@@ -185,7 +185,7 @@ GSD registers the following Codex hook event automatically on install (requires 
 
 **Codex on Windows finds Node when the hook runs (#4838).** The `.cmd` shim does not depend on the install-time `node.exe` path alone: a Node upgrade that removes that versioned directory (WinGet does) no longer breaks the hook until you re-run the installer. The shim uses the first of these that exists: `GSD_NODE_PATH` (set it to an absolute `node.exe` to override), the path the installer found, then `node.exe` on `PATH`. The `PATH` lookup never searches the current directory. If none exists the hook fails as it did before.
 
-All registered hooks are managed by GSD and are removed cleanly on `--uninstall`. A hook or `statusLine` of yours that only names a GSD script (for example `sha256sum hooks/gsd-context-monitor.js`) is not GSD's: install registers its own hook beside it, uninstall keeps it, and both print a line that names it.
+All registered hooks are managed by GSD and are removed cleanly on `--uninstall`. A hook of yours in `hooks.json` or `config.toml` that only names a GSD script (for example `sha256sum hooks/gsd-check-update.js`) is not GSD's: install registers its own hook beside it, uninstall keeps it, and both print a line that names it.
 
 ---
 
@@ -266,7 +266,7 @@ GSD wires its lifecycle hooks into Kimi's native `[[hooks]]` array in `config.to
 | `SubagentStart` | `gsd-context-monitor.js` | Inject context / GSD_AGENT_NAME awareness at subagent open |
 | `SubagentStop` | `gsd-context-monitor.js` | Context headroom tracking at subagent stop |
 
-All registered hooks are managed by GSD and are removed cleanly on `--uninstall`. A hook or `statusLine` of yours that only names a GSD script (for example `sha256sum hooks/gsd-context-monitor.js`) is not GSD's: install registers its own hook beside it, uninstall keeps it, and both print a line that names it.
+All registered hooks are managed by GSD and are removed cleanly on `--uninstall`. GSD writes its hooks in a marked block of `config.toml`: a hook of yours outside that block, even one that names a GSD script, is left as it is, and no line is printed about it.
 
 ---
 

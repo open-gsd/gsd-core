@@ -23,7 +23,7 @@ import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { matchLines, writeScope, type WriteScope } from './markdown-line-diff.cjs';
 import { hostBehaviorsFor } from './runtime-name-policy.cjs';
 import { readOnlyGitEnv } from './read-only-git-env.cjs';
-import { forwardSlashes, gsdHookCallFile, gsdHookCallPath } from './gsd-hook-call.cjs';
+import { forwardSlashes, gsdHookCallFile, gsdHookCallPath, projectPortableHookBaseDir } from './gsd-hook-call.cjs';
 
 /**
  * Convert a filesystem path to POSIX form (forward slashes) by translating the
@@ -173,15 +173,7 @@ export function projectLocalHookPrefix({ runtime: _runtime = 'claude', dirName, 
     : `"$CLAUDE_PROJECT_DIR"/${dirName}`;
 }
 
-export function projectPortableHookBaseDir({ configDir, homeDir }: { configDir?: string | null; homeDir?: string | null }): string {
-  const normalizedConfigDir = posixNormalize(String(configDir || ''));
-  const normalizedHome = posixNormalize(String(homeDir || ''));
-  if (!normalizedConfigDir || !normalizedHome) return normalizedConfigDir;
-  // Boundary-checked: `/home/ux` is not under `/home/u`.
-  return (normalizedConfigDir.startsWith(normalizedHome) && (normalizedConfigDir.length === normalizedHome.length || normalizedConfigDir[normalizedHome.length] === '/'))
-    ? '$HOME' + normalizedConfigDir.slice(normalizedHome.length)
-    : normalizedConfigDir;
-}
+export { projectPortableHookBaseDir };
 
 export function projectShellCommandText({
   runnerToken,
@@ -342,8 +334,10 @@ export function isManagedHookCommand(commandText: unknown, opts: { surface?: str
   const file = gsdHookCallFile(hook, reading);
   if (file === null || !managedBasenames.has(file)) return false;
   if (!opts.configDir) return true;
-  const hooksDir = `${forwardSlashes(path.join(opts.configDir, 'hooks'))}/`;
-  return forwardSlashes(gsdHookCallPath(hook, reading) as string).startsWith(hooksDir);
+  const script = forwardSlashes(gsdHookCallPath(hook, reading) as string);
+  // Codex writes the resolved path, also when the config folder is given as a relative one.
+  return [path.join(opts.configDir, 'hooks'), path.resolve(opts.configDir, 'hooks')]
+    .some((dir) => script.startsWith(`${forwardSlashes(dir)}/`));
 }
 
 /**

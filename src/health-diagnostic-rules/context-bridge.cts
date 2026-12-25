@@ -37,6 +37,7 @@ const { claudeSettingsLayers } = configLoader;
 import { getGlobalConfigDir } from '../runtime-homes.cjs';
 import { PACKAGE_NAME } from '../package-identity.cjs';
 import { resolveProjectContext } from '../project-context.cjs';
+import { gsdHookCallFile } from '../gsd-hook-call.cjs';
 
 /** The gsd-core plugin's key in `enabledPlugins` is `<name>@<marketplace>`. */
 const PLUGIN_KEY_RE = /^gsd-core(?:@|$)/;
@@ -88,7 +89,8 @@ function checkContextBridge(snapshot: PlanningSnapshot): Diagnostic[] {
     // `enabledPlugins` key, and its `statusLine` replaces the earlier one. (Managed settings are not read.)
     const files = claudeSettingsLayers(resolveProjectContext(snapshot.cwd, { explicit: snapshot.cwd }), configDir).map((layer) => layer.file).reverse();
     const enabled = new Map<string, boolean>();
-    let statusLineCommand: string | null = null;
+    // The statusLine in effect, and the config folder of the file that sets it.
+    let line: { hook: Record<string, unknown>; installDir: string } | null = null;
     for (const file of files) {
       const settings = readSettings(file);
       if (settings === null) continue;
@@ -100,15 +102,14 @@ function checkContextBridge(snapshot: PlanningSnapshot): Diagnostic[] {
       }
       const statusLine = settings['statusLine'];
       if (statusLine !== null && typeof statusLine === 'object') {
-        const command = (statusLine as Record<string, unknown>)['command'];
-        statusLineCommand = typeof command === 'string' ? command : null;
+        line = { hook: statusLine as Record<string, unknown>, installDir: path.dirname(file) };
       }
     }
     for (const [key, value] of enabled) {
       if (value && PLUGIN_KEY_RE.test(key)) pluginEnabled = true;
     }
     if (!pluginEnabled) pluginEnabled = skillsDirPluginPresent(configDir);
-    statuslineWired = statusLineCommand !== null && statusLineCommand.includes('gsd-statusline');
+    statuslineWired = line !== null && gsdHookCallFile(line.hook, { installDir: line.installDir }) === 'gsd-statusline.js';
   } catch {
     // Advisory rule: an unresolvable runtime or any other unexpected failure is no finding, never a thrown
     // exception that would break `/gsd-health` itself.
