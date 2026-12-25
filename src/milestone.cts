@@ -68,6 +68,9 @@ const { extractOneLinerFromBody, countMatchedSummaries } = coreUtilsMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-scan.cjs is an export= CommonJS module
 import planScanMod = require('./plan-scan.cjs');
 const { scanPhasePlans } = planScanMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-dependency-graph.cjs is an export= CommonJS module (#7319)
+import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
+const { isSummaryFileBlocked, isSummaryFileHalted } = planDependencyGraphMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-locator.cjs is an export= CommonJS module
 import phaseLocatorMod = require('./phase-locator.cjs');
 const { phaseDirectoryOptions, listMilestonePhaseDirs, resolvePhaseDirectoryLookup, matchPhaseDirsForLookup } = phaseLocatorMod;
@@ -371,15 +374,16 @@ function cmdRequirementsMarkComplete(ctx: ProjectContext, reqIdsRaw: string[], r
 /**
  * #2388: a requirement ID shared by more than one plan in a phase must not be
  * handed to `cmdRequirementsMarkComplete` until every plan declaring it has
- * finished (i.e. has a `*-SUMMARY.md`) — otherwise the ID reads `Complete` in
+ * finished (has a `*-SUMMARY.md` that is neither `blocked` nor `halted`, #7319)
+ * — otherwise the ID reads `Complete` in
  * REQUIREMENTS.md ~20 minutes before its sibling plans even run, and long
  * before `verify_phase_goal` has a chance to catch a gap.
  *
  * Pure read-only gate: scans sibling `*-PLAN.md` files in the SAME phase
  * directory as `planPath` (excluding `planPath` itself) and, for each
  * candidate ID, blocks it only when a sibling plan ALSO declares that ID in
- * its own `requirements:` frontmatter AND that sibling has no matching
- * `*-SUMMARY.md` yet. An ID no sibling declares is never blocked — a
+ * its own `requirements:` frontmatter AND that sibling is unfinished, or the
+ * asking plan's own SUMMARY is `blocked` or `halted`. An ID no sibling declares is never blocked — a
  * single-plan (non-shared) ID is always `ready`, preserving immediate
  * marking with no added latency (acceptance criterion 4). Does not read or
  * write REQUIREMENTS.md itself; callers pass the `ready` subset on to
@@ -439,6 +443,16 @@ function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boole
   // used to block the ID forever (false-block); it is now excluded upstream.
   const phaseScan = scanPhasePlans(phaseDir);
   const siblingPlanFiles = phaseScan.planFiles.filter((f) => f !== currentRelative);
+  // #7319: a `blocked` or `halted` SUMMARY does not finish a plan here. Canonical
+  // pairing via countMatchedSummaries (root+nested, all three naming forms).
+  const finishedSummaries = phaseScan.summaryFiles.filter((f) => {
+    const summaryPath = path.join(phaseDir, f);
+    return !isSummaryFileBlocked(summaryPath) && !isSummaryFileHalted(summaryPath);
+  });
+  const isFinished = (planFile: string): boolean => countMatchedSummaries([planFile], finishedSummaries) > 0;
+  // The executor writes its SUMMARY before it asks; without one, the asking plan holds nothing.
+  const askingPlanStopped =
+    countMatchedSummaries([currentRelative], phaseScan.summaryFiles) > 0 && !isFinished(currentRelative);
 
   const parseFrontmatterReqIds = (content: string, sourcePath?: string): string[] => {
     const fm = extractFrontmatter(content, sourcePath);
@@ -473,12 +487,8 @@ function cmdRequirementsReadyIds(ctx: ProjectContext, args: string[], raw: boole
       const siblingDeclaresId = siblingReqIds.some((id) => id.toLowerCase() === reqId.toLowerCase());
       if (!siblingDeclaresId) continue;
 
-      // Sibling declares the SAME ID — it must have finished (produced a
-      // SUMMARY) before this ID is ready to mark Complete. Canonical pairing
-      // via countMatchedSummaries (root+nested, all three naming forms)
-      // instead of a bespoke -PLAN.md→-SUMMARY.md regex swap.
-      const siblingHasSummary = countMatchedSummaries([siblingFile], phaseScan.summaryFiles) > 0;
-      if (!siblingHasSummary) {
+      // Sibling declares the SAME ID: it and the asking plan's SUMMARY must allow it.
+      if (askingPlanStopped || !isFinished(siblingFile)) {
         blockedBySibling = true;
         break;
       }
