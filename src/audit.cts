@@ -22,7 +22,7 @@ import coreUtils = require('./core-utils.cjs');
 const { normalizeLineEndings } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { planningDir, quickDirFrom, debugDir, todosDir } = planningWorkspace;
+const { planningDir, planningRoot, quickDirFrom, debugDir, todosDir } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
 // #4378 (roll-in): scanSeeds publishes the SAME canonical seed identity the
@@ -36,7 +36,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { getAllArchivedPhaseDirs, isActivePhasesDirInside, labelPhaseTargets, reportSkippedFolder, selectPhaseTarget } = phaseLocator;
+const { assertActiveScopeInside, getAllArchivedPhaseDirs, labelPhaseTargets, selectPhaseTarget } = phaseLocator;
 import { requireSafePath, sanitizeForDisplay, sanitizeLabel, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -901,25 +901,31 @@ function seedIdMatchRawName(name: string): boolean {
   return !/[\u0000-\u001f\u007f]/.test(name);
 }
 
-// ─── scanSeeds ────────────────────────────────────────────────────────────────
+// ─── listOpenSeeds / scanSeeds ────────────────────────────────────────────────
+
+interface OpenSeed {
+  /** The file name under `seeds/`. */
+  name: string;
+  /** The `seed_id` the audit prints for this file. */
+  seedId: string;
+  slug: string;
+  status: string;
+  fm: Record<string, unknown>;
+  content: string;
+}
 
 /**
- * Scan .planning/seeds/SEED-*.md for unimplemented seeds.
- * Unimplemented if status in ['dormant', 'active', 'triggered'].
+ * The open seeds of `planDir`: `seeds/SEED-*.md` regular files whose status is
+ * 'dormant', 'active' or 'triggered' and not acknowledged. The one list behind
+ * `scanSeeds` and `acknowledge --seed-id` (#7419). Throws on an unreadable folder.
  */
-function scanSeeds(planDir: string): ScanOutcome<SeedItem> {
+function listOpenSeeds(planDir: string): { open: OpenSeed[]; acknowledged: number } {
   const seedsDir = path.join(planDir, 'seeds');
-  if (!fs.existsSync(seedsDir)) return { items: [], acknowledged: 0 };
+  if (!fs.existsSync(seedsDir)) return { open: [], acknowledged: 0 };
 
-  let files: fs.Dirent[];
-  try {
-    files = fs.readdirSync(seedsDir, { withFileTypes: true });
-  } catch {
-    return { items: [{ scan_error: true, seed_id: '', slug: '', status: '', title: '' }], acknowledged: 0 };
-  }
-
+  const files = fs.readdirSync(seedsDir, { withFileTypes: true });
   const unimplementedStatuses = new Set(['dormant', 'active', 'triggered']);
-  const results: SeedItem[] = [];
+  const open: OpenSeed[] = [];
   let acknowledged = 0;
 
   for (const entry of files) {
@@ -967,24 +973,35 @@ function scanSeeds(planDir: string): ScanOutcome<SeedItem> {
     const stem = path.basename(entry.name, '.md');
     const derived = commandsModule.deriveSeedIdentity(stem, fm.id);
     const seed_id = seedIdMatchRawName(entry.name) ? derived.seed_id : stem;
-    const slug = sanitizeLabel(derived.slug);
+    open.push({ name: entry.name, seedId: sanitizeLabel(seed_id), slug: derived.slug, status, fm, content });
+  }
 
+  return { open, acknowledged };
+}
+
+/**
+ * Scan .planning/seeds/SEED-*.md for unimplemented seeds.
+ * Unimplemented if status in ['dormant', 'active', 'triggered'].
+ */
+function scanSeeds(planDir: string): ScanOutcome<SeedItem> {
+  let listed: ReturnType<typeof listOpenSeeds>;
+  try {
+    listed = listOpenSeeds(planDir);
+  } catch {
+    return { items: [{ scan_error: true, seed_id: '', slug: '', status: '', title: '' }], acknowledged: 0 };
+  }
+
+  const items = listed.open.map(({ seedId, slug, status, fm, content }) => {
     // #4647: a bare `title:` parses to `{}`; coerce like `status` above so no raw object reaches the JSON.
     let title = sanitizeForDisplay(fmText(fm, 'title', ''));
     if (!title) {
       const headingMatch = content.match(/^#\s*(.+)$/m);
       if (headingMatch) title = sanitizeForDisplay(headingMatch[1].trim().slice(0, 100));
     }
+    return { seed_id: seedId, slug: sanitizeLabel(slug), status: sanitizeForDisplay(status), title };
+  });
 
-    results.push({
-      seed_id: sanitizeLabel(seed_id),
-      slug,
-      status: sanitizeForDisplay(status),
-      title,
-    });
-  }
-
-  return { items: results, acknowledged };
+  return { items, acknowledged: listed.acknowledged };
 }
 
 // ─── listAuditPhaseTargets ────────────────────────────────────────────────────
@@ -1073,10 +1090,9 @@ function listPhaseArtifacts(
  *
  * ARCHIVED dirs: sourced from `getAllArchivedPhaseDirs` (phase-locator.cjs), the
  * canonical archive-enumeration seam `uat.cts`'s `cmdAuditUat` already uses.
- * They are the same whichever workstream is active (#7419), so their files are
- * contained in the planning root (`planningDir(ctx, null)`), while active ones
- * are contained in the active scope's folder (`planDir`). `containedIn` carries
- * that rule to every reader and writer of a target.
+ * They are the same whichever workstream is active (#7419). Every target's files
+ * must resolve inside `planningRoot(ctx)` (`containedIn`), and an archived
+ * target's inside its own phase folder too.
  * Archived dirs are deliberately NOT milestone-filtered either — see the
  * comment at src/uat.cts:107-111: listMilestonePhaseDirs derives the CURRENT
  * milestone's phase dirs (window + sentinel filtered) from ROADMAP.md, and
@@ -1103,18 +1119,16 @@ function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets:
   const targets: Array<Omit<AuditPhaseTarget, 'phase'>> = [];
   let activeUnreadable = false;
 
+  const root = planningRoot(ctx);
   const phasesDir = path.join(planDir, 'phases');
-  if (!isActivePhasesDirInside(ctx, phasesDir)) {
-    reportSkippedFolder(ctx, phasesDir, 'it links outside the planning folder');
-    activeUnreadable = true;
-  } else if (fs.existsSync(phasesDir)) {
+  if (fs.existsSync(phasesDir)) {
     try {
       const dirs = fs.readdirSync(phasesDir, { withFileTypes: true })
         .filter(e => e.isDirectory())
         .map(e => e.name)
         .sort();
       for (const dir of dirs) {
-        targets.push({ dir, fullPath: path.join(phasesDir, dir), containedIn: planDir });
+        targets.push({ dir, fullPath: path.join(phasesDir, dir), containedIn: root });
       }
     } catch {
       // Unreadable active root: skip it, do not abort the archive walk, but
@@ -1127,9 +1141,8 @@ function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets:
   // getAllArchivedPhaseDirs helper (root + every workstream, distinct
   // '<ws>/<version>' labels) owns that walk.
   try {
-    const rootDir = planningDir(ctx, null);
     for (const archived of getAllArchivedPhaseDirs(ctx)) {
-      targets.push({ dir: archived.name, fullPath: archived.fullPath, milestone: archived.milestone, containedIn: rootDir });
+      targets.push({ dir: archived.name, fullPath: archived.fullPath, milestone: archived.milestone, containedIn: root });
     }
   } catch {
     // Unreadable/unresolvable archive root: skip it, keep whatever active
@@ -1393,6 +1406,7 @@ function scanDeferredItems(planDir: string, ctx: ProjectContext): ScanOutcome<De
  */
 function auditOpenArtifacts(ctx: ProjectContext): AuditResult {
   requireProjectContext(ctx, 'auditOpenArtifacts');
+  assertActiveScopeInside(ctx);
   const planDir = planningDir(ctx);
 
   const debugSessions = (() => {
@@ -1521,13 +1535,21 @@ function formatAuditReport(auditResult: AuditResult): string {
 
   lines.push('### Milestone Close: Open Artifact Audit');
 
+  // #7419: a category that could not be read is not a clear one.
+  const unread = Object.entries(items)
+    .filter(([, list]) => (list as Array<{ scan_error?: boolean }>).some((item) => item.scan_error))
+    .map(([category]) => category);
+  const notChecked = unread.length > 0 ? `Not checked: ${unread.join(', ')} could not be read.` : null;
+
   // WARNING 3 (#3458 follow-up review): the acknowledged tally previously
   // existed only in `--json` output — the human report could not tell
   // "clean because fixed" apart from "clean because silenced", which is the
   // exact distinction the acknowledged/counts split exists to preserve.
   if (!has_open_items) {
     lines.push('');
-    if (acknowledged.total > 0) {
+    if (notChecked) {
+      lines.push(notChecked);
+    } else if (acknowledged.total > 0) {
       lines.push(`All artifact types clear (${acknowledged.total} previously acknowledged item${acknowledged.total !== 1 ? 's' : ''} still suppressed).`);
     } else {
       lines.push('All artifact types clear. Safe to proceed.');
@@ -1647,6 +1669,7 @@ function formatAuditReport(auditResult: AuditResult): string {
   lines.push('---');
   lines.push('');
   lines.push(`**${counts.total} item${counts.total !== 1 ? 's' : ''} require decisions before close.**`);
+  if (notChecked) lines.push(notChecked);
   if (acknowledged.total > 0) {
     lines.push(`${acknowledged.total} previously acknowledged item${acknowledged.total !== 1 ? 's' : ''} also suppressed above the ${counts.total} open item${counts.total !== 1 ? 's' : ''}.`);
   }
@@ -1742,6 +1765,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
   // through the clock seam, which honors the GSD_NOW_MS pin (#474).
   const at = (atFlag as string | null) || realClock.localToday();
 
+  assertActiveScopeInside(ctx);
   const planDir = planningDir(ctx);
   const markerBase = { milestone: milestone as string, at };
 
@@ -1765,10 +1789,6 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
   if (PHASE_SCOPED.has(category as string)) {
     if (!phase) ioError('--phase is required for this --category');
     if (!file) ioError('--file is required for this --category');
-    const phasesDir = path.join(planDir, 'phases');
-    if (!archivedMilestone && !isActivePhasesDirInside(ctx, phasesDir)) {
-      ioError(`refusing to acknowledge: ${formatDiagnosticToken(phasesDir)} links outside the planning folder`);
-    }
     const [target, ...rivals] = resolvePhaseTargets(planDir, ctx, phase as string, archivedMilestone as string | null);
     if (!target) {
       const where = archivedMilestone ? ` (archived-milestone ${formatDiagnosticToken(archivedMilestone as string)})` : '';
@@ -1888,19 +1908,28 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     // requireSafePath exactly like every other acknowledge target. The direct
     // `seeds/<seedId>.md` build stays as the final fallback so a genuine
     // miss still reports the same "file not found" error as before.
-    // #7419: every seed file counts, whatever its status. A value the audit
-    // prints for exactly one file names that file; otherwise a value that more
-    // than one file matches is refused.
+    // #7419: the order is (1) the one open seed the audit prints this value for,
+    // (2) the open seed with this file stem, (3) refused when several open seeds
+    // print it, (4) with no open seed, the first file by identity or stem, so that
+    // acknowledging again still works.
     const seedsAckDir = path.join(planDir, 'seeds');
-    const printed: string[] = [];
-    const matched: string[] = [];
-    let ackEntries: string[] = [];
+    let openSeeds: OpenSeed[] = [];
+    let seedFiles: string[] = [];
     try {
-      ackEntries = fs.readdirSync(seedsAckDir).filter((n) => n.startsWith('SEED-') && n.endsWith('.md'));
+      openSeeds = listOpenSeeds(planDir).open;
+      seedFiles = fs.readdirSync(seedsAckDir, { withFileTypes: true })
+        .filter((e) => e.isFile() && e.name.startsWith('SEED-') && e.name.endsWith('.md'))
+        .map((e) => e.name);
     } catch {
-      ackEntries = [];
+      /* unreadable or missing seeds folder: reported as not found below */
     }
-    for (const name of ackEntries) {
+    const printing = openSeeds.filter((seed) => seed.seedId === seedId);
+    let ackCandidate = printing.length === 1 ? printing[0].name : openSeeds.find((seed) => seed.name === `${seedId as string}.md`)?.name;
+    if (ackCandidate === undefined && printing.length > 1) {
+      const names = printing.map((seed) => formatDiagnosticToken(`seeds/${seed.name}`)).sort().join(', ');
+      ioError(`refusing to acknowledge: more than one open seed has the id ${formatDiagnosticToken(seedId as string)} (${names}); pass a file name without .md that no other seed has as its id, or give one of them another id`);
+    }
+    ackCandidate ??= seedFiles.find((name) => {
       const stem = path.basename(name, '.md');
       let fmId: unknown;
       try {
@@ -1909,18 +1938,8 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       } catch {
         fmId = undefined;
       }
-      const { seed_id: derivedAckId } = commandsModule.deriveSeedIdentity(stem, fmId);
-      // What scanSeeds prints as `seed_id` for this file.
-      const shown = sanitizeLabel(seedIdMatchRawName(name) ? derivedAckId : stem);
-      if (shown === seedId) printed.push(name);
-      if (shown === seedId || derivedAckId === seedId || stem === seedId) matched.push(name);
-    }
-    const carriers = printed.length > 0 ? printed : matched;
-    if (carriers.length > 1) {
-      const names = carriers.sort().map((name) => formatDiagnosticToken(`seeds/${name}`)).join(', ');
-      ioError(`refusing to acknowledge: more than one seed file has the id ${formatDiagnosticToken(seedId as string)} (${names}); give one of them another id`);
-    }
-    const [ackCandidate] = carriers;
+      return commandsModule.deriveSeedIdentity(stem, fmId).seed_id === seedId || stem === seedId;
+    });
     if (ackCandidate !== undefined) {
       safeFilePath = requireSafePath(path.join(seedsAckDir, ackCandidate), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
     } else {

@@ -25,7 +25,7 @@ import coreUtils = require('./core-utils.cjs');
 const { toPosixPath, normalizeLineEndings } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { planningDir } = planningWorkspace;
+const { planningDir, planningRoot } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
 const { extractFrontmatter, spliceFrontmatter, frontmatterListEntries, flattenObjectListItem, isFrontmatterWriteRefusal } = frontmatter;
@@ -35,7 +35,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE, scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { listMilestonePhaseDirs, getAllArchivedPhaseDirs, isActivePhasesDirInside, reportSkippedFolder } = phaseLocator;
+const { listMilestonePhaseDirs, getAllArchivedPhaseDirs, assertActiveScopeInside } = phaseLocator;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import auditMod = require('./audit.cjs');
 const { isAuditItemAcknowledged, deriveUatGapSnapshotValue, deriveArtifactStatus } = auditMod;
@@ -147,6 +147,7 @@ function readNormalizedDocument(filePath: string): string {
 
 function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
   requireProjectContext(ctx, 'cmdAuditUat');
+  assertActiveScopeInside(ctx);
   const cwd = ctx.projectRoot;
   const phasesDir = path.join(planningDir(ctx), 'phases');
   const hasActivePhases = fs.existsSync(phasesDir);
@@ -188,11 +189,7 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
   // one and silently reinstates the bug.
   const scanTargets: { dir: string; phaseDir: string; milestone?: string }[] = [];
 
-  // #7419: an active folder that leaves the planning root is not read, as an unreadable one is not.
-  const activeInside = isActivePhasesDirInside(ctx, phasesDir);
-  if (!activeInside) reportSkippedFolder(ctx, phasesDir, 'it links outside the planning folder');
-
-  if (hasActivePhases && activeInside) {
+  if (hasActivePhases) {
     // #3185 (ADR-3180 Decision 1): routed through the canonical owner
     // instead of a hand-rolled readdirSync + isDirInMilestone filter, which
     // also never excluded sentinels, unlike the owner.
@@ -342,11 +339,11 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
     // required.
     const deferredFile = 'deferred-items.md';
     // Asked of the disk, not of `files`: one that ignores case answers for `DEFERRED-ITEMS.md`.
-    // An archived file stays inside its phase folder; an active one inside the planning scope, as in audit-open.
+    // An archived file stays inside its phase folder; an active one inside `.planning`, as in audit-open.
     const deferredPath = path.join(phaseDir, deferredFile);
     if (fs.existsSync(deferredPath) && (milestone !== undefined
       ? isReportContained(phaseDir, deferredPath)
-      : tryWithinRoot(deferredPath, planningDir(ctx), PathAcceptance.AbsoluteInsideRoot) !== null)) {
+      : tryWithinRoot(deferredPath, planningRoot(ctx), PathAcceptance.AbsoluteInsideRoot) !== null)) {
       filesScanned++;
       const content = readNormalizedDocument(deferredPath);
       const items = parseDeferredItems(content);

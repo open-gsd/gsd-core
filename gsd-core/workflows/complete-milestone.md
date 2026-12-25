@@ -50,6 +50,8 @@ gsd_run query audit-open
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
 
+Output that says `Not checked:`, or a failed command, stops the close: show it and do not offer the choices below.
+
 If the output contains open items (any section with count > 0):
 
 Display the full audit report to the user.

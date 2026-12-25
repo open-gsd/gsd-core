@@ -59,7 +59,7 @@ import coreUtilsModule = require('./core-utils.cjs');
 const { readSubdirectories, getPhaseFileStats, extractCanonicalPlanId, toPosixPath, findUnsummarizedPlans } = coreUtilsModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { planningDir, isPlanningSegment, resolvePhaseIdConvention } = planningWorkspace;
+const { planningDir, planningRoot, isPlanningSegment, resolvePhaseIdConvention } = planningWorkspace;
 // Naming readers and writers share the loader's scoped-key precedence and defaults.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderModule = require('./config-loader.cjs');
@@ -1357,18 +1357,9 @@ function getAllArchivedPhaseDirs(ctx: ProjectContext): ArchivedPhaseDir[] {
 // One command shares one context, so each folder is named once per command.
 const reportedFolders = new WeakMap<ProjectContext, Set<string>>();
 
-/** Says on stderr, once per command, that `folder` was not read and why (#7419). */
-function reportSkippedFolder(ctx: ProjectContext, folder: string, why: string): void {
-  const reported = reportedFolders.get(ctx) ?? new Set<string>();
-  reportedFolders.set(ctx, reported);
-  if (reported.has(folder)) return;
-  reported.add(folder);
-  process.stderr.write(`[gsd-tools] WARNING: not reading ${ioMod.formatDiagnosticToken(folder)}: ${why}\n`);
-}
-
 /**
  * True for a folder that is not a link. A missing one is false and silent; a
- * link to a folder, or a dangling one, is false and named on stderr.
+ * link to a folder, or a dangling one, is false and named on stderr (#7419).
  */
 function isRealFolder(ctx: ProjectContext, folder: string): boolean {
   try {
@@ -1382,7 +1373,12 @@ function isRealFolder(ctx: ProjectContext, folder: string): boolean {
   } catch {
     /* dangling: named below */
   }
-  reportSkippedFolder(ctx, folder, 'it is a link');
+  const reported = reportedFolders.get(ctx) ?? new Set<string>();
+  reportedFolders.set(ctx, reported);
+  if (!reported.has(folder)) {
+    reported.add(folder);
+    process.stderr.write(`[gsd-tools] WARNING: not reading ${ioMod.formatDiagnosticToken(folder)}: it is a link\n`);
+  }
   return false;
 }
 
@@ -1400,12 +1396,18 @@ function reportLinks(ctx: ProjectContext, dir: string, include: (name: string) =
 }
 
 /**
- * False for an active phases folder whose real path leaves the planning root,
- * however it is reached; the audit neither reads nor writes it (#7419).
+ * The audit commands' one entry check (#7419): the active planning scope, the
+ * project folder above it and its `phases/`, where they exist, resolve inside
+ * `.planning`, which may itself be a link (ADR-4908). Otherwise the command
+ * ends here: nothing is read, listed or written.
  */
-function isActivePhasesDirInside(ctx: ProjectContext, phasesDir: string): boolean {
-  return !fs.existsSync(phasesDir)
-    || tryWithinRoot(phasesDir, planningDir(ctx, null), PathAcceptance.AbsoluteInsideRoot) !== null;
+function assertActiveScopeInside(ctx: ProjectContext): void {
+  const scope = planningDir(ctx);
+  for (const folder of [planningDir(ctx, null), scope, path.join(scope, 'phases')]) {
+    if (fs.existsSync(folder) && tryWithinRoot(folder, planningRoot(ctx), PathAcceptance.AbsoluteInsideRoot) === null) {
+      ioMod.error(`refusing to audit: ${ioMod.formatDiagnosticToken(folder)} links outside the planning folder`);
+    }
+  }
 }
 
 export = {
@@ -1420,8 +1422,7 @@ export = {
   lookupPhaseInMilestone,
   labelPhaseTargets,
   selectPhaseTarget,
-  isActivePhasesDirInside,
-  reportSkippedFolder,
+  assertActiveScopeInside,
   resolvePhase,
   resolvePhaseDirectory,
   findPhaseInternal,
