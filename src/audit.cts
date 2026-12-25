@@ -489,6 +489,11 @@ function deriveOpenQuestionsDigest(questions: string[]): string {
  */
 const DEBUG_KNOWLEDGE_BASE_FILENAME = 'knowledge-base.md';
 
+/** The names in the debug folder that are sessions; shared by the scanner and `acknowledge`. */
+function isDebugSessionFile(name: string): boolean {
+  return name.endsWith('.md') && name !== DEBUG_KNOWLEDGE_BASE_FILENAME;
+}
+
 /**
  * Scan the root-scoped .planning/debug/ directory supplied by the caller for open sessions.
  * Open = status NOT in ['resolved', 'complete'].
@@ -506,8 +511,7 @@ function scanDebugSessions(debugPath: string): ScanOutcome<DebugSessionItem> {
 
   for (const entry of files) {
     if (!entry.isFile()) continue;
-    if (!entry.name.endsWith('.md')) continue;
-    if (entry.name === DEBUG_KNOWLEDGE_BASE_FILENAME) continue;
+    if (!isDebugSessionFile(entry.name)) continue;
 
     const filePath = path.join(debugPath, entry.name);
 
@@ -637,9 +641,30 @@ function isLink(target: string): boolean {
   return fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() === true;
 }
 
-/** `acknowledge` writes nothing through a link (#7419): says so, and what to do. */
-function refuseLink(shown: string): never {
-  return ioError(`refusing to acknowledge ${formatDiagnosticToken(shown)}: it is a link, so the item stays open; resolve it in the file itself, or replace the link by the file`);
+/**
+ * `acknowledge` writes nothing through a link (#7419): says so, and what to do.
+ * A phase report is also read through its link, so its item stays open until it
+ * is resolved in that file.
+ */
+function refuseLink(shown: string, phaseReport = false): never {
+  const remedy = phaseReport
+    ? 'it is a link, so the item stays open; resolve it in the file itself, or replace the link by the file'
+    : 'it is a link; replace the link by the file';
+  return ioError(`refusing to acknowledge ${formatDiagnosticToken(shown)}: ${remedy}`);
+}
+
+/**
+ * The path `acknowledge` writes for the listed entry `file`. It is checked for a
+ * link first and resolved after that check, so a link that was replaced in the
+ * meantime does not send the write to its old target.
+ */
+function writablePath(file: string, root: string, shown: string, phaseReport = false): string {
+  if (isLink(file)) refuseLink(shown, phaseReport);
+  const resolved = requireSafePath(file, root, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
+  if (path.basename(resolved) !== path.basename(file)) {
+    ioError(`refusing to acknowledge ${formatDiagnosticToken(shown)}: it changed while it was checked; run the command again`);
+  }
+  return resolved;
 }
 
 /** True when `value` is `name`, or the form of it the audit prints (#7419). */
@@ -1455,7 +1480,7 @@ function warnLinkedFlatArtifacts(ctx: ProjectContext, planDir: string): void {
     fs.existsSync(dir) && tryWithinRoot(dir, root, PathAcceptance.AbsoluteInsideRoot) === null;
   // The last value is true where the entries are folders, so a link to a file is not one.
   const flat: Array<[string, string, (name: string) => boolean, boolean?]> = [
-    [debugPath, path.dirname(debugPath), (name) => markdown(name) && name !== DEBUG_KNOWLEDGE_BASE_FILENAME],
+    [debugPath, path.dirname(debugPath), isDebugSessionFile],
     [quickDir, planDir, () => true, true],
     [path.join(planDir, 'threads'), planDir, markdown],
     [path.join(todosBase, 'pending'), todosBase, markdown],
@@ -1835,10 +1860,11 @@ function refuseSamePrinted(shown: string): never {
 }
 
 /**
- * The name of the one real entry of `dir` that `value` names (#7419). Anything
- * else is refused: the audit cannot have listed it, and nothing is written
- * through a link. "Not found" is said only when the folder can be listed;
- * otherwise the read error is thrown.
+ * The name of the one real file or folder (`kind`) of `dir` that `value` names
+ * (#7419). It does not ask whether the audit lists it: a resolved thread is
+ * accepted, and a caller refuses the names its scanner skips. A link is refused.
+ * "Not found" is said only when the folder can be listed; otherwise the read
+ * error is thrown.
  */
 function requireListedEntry(dir: string, value: string, shown: string, kind: 'file' | 'directory'): string {
   const named = listFolder(dir).filter((e) => printsAs(e.name, value));
@@ -1849,12 +1875,16 @@ function requireListedEntry(dir: string, value: string, shown: string, kind: 'fi
   return ioError(`${kind} not found: ${formatDiagnosticToken(shown)}`);
 }
 
-/** The path of the listed file of `dir` that `value` names, inside `root`; a `value` that walks out of it is refused first. */
+/**
+ * The path to write for the file of `dir` that `value` names. A `value` that is
+ * not one name is refused first: as a path when it leaves `root`, as not found
+ * otherwise. The entry is picked before any path is resolved.
+ */
 function requireListedFile(dir: string, value: string, root: string, shown: string): string {
-  const inside = (name: string): string => requireSafePath(path.join(dir, name), root, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
-  const asked = inside(value);
-  const name = requireListedEntry(dir, value, shown, 'file');
-  return name === value ? asked : inside(name);
+  if (path.basename(value) !== value && requireSafePath(path.join(dir, value), root, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot)) {
+    ioError(`file not found: ${formatDiagnosticToken(shown)}`);
+  }
+  return writablePath(path.join(dir, requireListedEntry(dir, value, shown, 'file')), root, shown);
 }
 
 function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean): void {
@@ -1925,8 +1955,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       return; // unreachable — ioError throws
     }
     // Listed and read through a link, and never written through one.
-    if (isLink(path.join(target.fullPath, listed.name))) refuseLink(file as string);
-    const safeFilePath = listed.safePath;
+    const safeFilePath = writablePath(path.join(target.fullPath, listed.name), target.containedIn, file as string, true);
 
     if (category === 'deferred_items') {
       if (!text) ioError('--text is required for --category deferred_items');
@@ -2006,6 +2035,9 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
   if (category === 'debug_sessions') {
     if (!slug) ioError('--slug is required for --category debug_sessions');
     safeFilePath = requireListedFile(path.join(planDir, 'debug'), `${slug as string}.md`, planDir, `debug/${slug as string}.md`);
+    if (!isDebugSessionFile(path.basename(safeFilePath))) {
+      ioError(`refusing to acknowledge ${formatDiagnosticToken(`debug/${slug as string}.md`)}: it is not a debug session, the audit does not list it`);
+    }
     const content = fs.readFileSync(safeFilePath, 'utf-8');
     currentValue = deriveArtifactStatus(extractFrontmatter(content, safeFilePath));
   } else if (category === 'threads') {
@@ -2074,16 +2106,17 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     // Tab completion writes the folder name with a trailing separator.
     const value = (quickDir as string).replace(path.sep === '\\' ? /[\\/]+$/ : /\/+$/, '');
     const quickRoot = path.join(planDir, 'quick');
-    const inside = (name: string): string => requireSafePath(path.join(quickRoot, name), planDir, 'audit acknowledge target dir', PathAcceptance.AbsoluteInsideRoot);
-    const asked = inside(value);
+    if (path.basename(value) !== value && requireSafePath(path.join(quickRoot, value), planDir, 'audit acknowledge target dir', PathAcceptance.AbsoluteInsideRoot)) {
+      ioError(`directory not found: ${formatDiagnosticToken(`quick/${value}`)}`);
+    }
     const dirName = requireListedEntry(quickRoot, value, `quick/${value}`, 'directory');
-    const safeTaskDir = dirName === value ? asked : inside(dirName);
+    const safeTaskDir = writablePath(path.join(quickRoot, dirName), planDir, `quick/${dirName}`);
     // Shared with scanQuickTasks (#3458 follow-up) so the reader and this
     // writer can never disagree about which file is the task's record.
     const entries = listFolder(safeTaskDir);
     const summary = pickQuickTaskArtifact(safeTaskDir, entries, dirName, 'SUMMARY.md');
     if (summary !== null) {
-      safeFilePath = requireSafePath(summary, planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
+      safeFilePath = writablePath(summary, planDir, `quick/${dirName}/${path.basename(summary)}`);
       const content = fs.readFileSync(safeFilePath, 'utf-8');
       currentValue = deriveArtifactStatus(extractFrontmatter(content, safeFilePath));
     } else {
@@ -2099,8 +2132,15 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       const linked = entries.find((e) => e.isSymbolicLink() && isQuickTaskArtifactName(e.name, 'SUMMARY.md'));
       if (linked) refuseLink(`quick/${dirName}/${linked.name}`);
       safeFilePath = path.join(safeTaskDir, `${dirName}-SUMMARY.md`);
-      if (isLink(safeFilePath)) refuseLink(`quick/${dirName}/${dirName}-SUMMARY.md`);
-      if (fs.lstatSync(safeFilePath, { throwIfNoEntry: false }) !== undefined) {
+      let there: fs.Stats | undefined;
+      try {
+        there = fs.lstatSync(safeFilePath, { throwIfNoEntry: false });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENAMETOOLONG') throw err;
+        ioError(`refusing to acknowledge ${formatDiagnosticToken(`quick/${dirName}`)}: the folder name is too long for a summary file; shorten it`);
+      }
+      if (there?.isSymbolicLink()) refuseLink(`quick/${dirName}/${dirName}-SUMMARY.md`);
+      if (there !== undefined) {
         ioError(`refusing to acknowledge ${formatDiagnosticToken(`quick/${dirName}/${dirName}-SUMMARY.md`)}: it is not a summary file the audit reads, so the item stays open; write the summary as a file at that name, moving this away first`);
       }
       currentValue = 'missing';
