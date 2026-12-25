@@ -24,8 +24,9 @@
  *   fault injection as the test above, opposite (blocked) branch
  *   (process-platform, win32-darwin-literal, symlink-keyword).
  * - "phase remove: summary files stop the delete (#7521)": the line-break and
- *   quote names are skip-gated on `process.platform === 'win32'`; the dead
- *   `plans` link and the linked phase folders are junctions on Windows
+ *   quote names, the FIFO, the file link and the trailing-space name are
+ *   skip-gated on `process.platform === 'win32'`; the dead `plans` and `phases`
+ *   links and the linked phase folders are junctions on Windows
  *   (process-platform, win32-darwin-literal, symlink-keyword).
  */
 
@@ -35,7 +36,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { runGsdTools, createTempProject, cleanup, TOOLS_PATH } = require('./helpers.cjs');
-const { assertSeamExit, runHook, runNode } = require('./helpers/process-seam.cjs');
+const { assertSeamExit, runGit, runHook, runNode } = require('./helpers/process-seam.cjs');
 const { writeMethodFailurePreload } = require('./helpers/fs-failure.cjs');
 const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 const { join } = path;
@@ -716,4 +717,48 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
       assert.strictEqual(JSON.parse(result.output).directory_deleted, phase);
     });
   }
+
+  test('refuses with and without --force when .planning/phases is a link that leads nowhere', () => {
+    cleanup(path.join(planning, 'phases'));
+    fs.symlinkSync(path.join(tmpDir, 'gone'), path.join(planning, 'phases'), 'junction');
+    const error = assertRefused('phase remove 2');
+    assert.strictEqual(assertRefused('phase remove 2 --force'), error);
+    assert.ok(error.includes('".planning/phases" is a link that leads nowhere'), error);
+  });
+
+  test('a link to a file among the later phases does not stop the removal', {
+    skip: process.platform === 'win32' && 'a file symlink needs privilege on Windows',
+  }, () => {
+    laterRoadmap(['1', '2', '3']);
+    fs.writeFileSync(path.join(tmpDir, 'note.txt'), 'kept\n');
+    fs.symlinkSync(path.join(tmpDir, 'note.txt'), path.join(planning, 'phases', '03-gamma'));
+    const result = runGsdTools('phase remove 2', tmpDir);
+    assert.ok(result.success, result.error);
+    assert.ok(fs.lstatSync(path.join(planning, 'phases', '03-gamma')).isSymbolicLink());
+  });
+
+  for (const file of ['STATE.md', 'ROADMAP.md']) {
+    test(`refuses when ${file} is a FIFO`, { skip: process.platform === 'win32' && 'Windows has no mkfifo' }, () => {
+      const target = path.join(planning, file);
+      cleanup(target);
+      assertSeamExit(assert, runHook(target, [], { interpreter: 'mkfifo' }));
+      // Nothing may open the FIFO: a reader would block on it, so no snapshot of the tree is taken here.
+      const result = runGsdTools('phase remove 2', tmpDir);
+      assert.ok(!result.success, result.output);
+      assert.ok(result.error.includes(`".planning/${file}" is not a regular file. Nothing was changed.`), result.error);
+      assert.ok(fs.existsSync(phaseDir));
+    });
+  }
+
+  test('an exclude entry keeps a trailing space', { skip: process.platform === 'win32' && 'Windows drops a trailing space' }, () => {
+    assertSeamExit(assert, runGit(['init', '-q'], { cwd: tmpDir }));
+    const { excludeFromGit } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
+    for (const name of ['left ', 'left']) fs.writeFileSync(path.join(tmpDir, name), 'x\n');
+    assert.strictEqual(excludeFromGit(tmpDir, 'left '), true);
+    const listed = runGit(['ls-files', '--others', '--exclude-standard', '-z'], { cwd: tmpDir });
+    assertSeamExit(assert, listed);
+    const offered = listed.stdout.split('\0');
+    assert.ok(!offered.includes('left '), offered.join('|'));
+    assert.ok(offered.includes('left'), offered.join('|'));
+  });
 });

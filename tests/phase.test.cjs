@@ -21284,7 +21284,8 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     assert.strictEqual(result.exitCode, 0, result.stderr);
     const out = JSON.parse(result.stdout);
     assert.strictEqual(out.directory_deleted, '02-beta');
-    assert.deepStrictEqual(out.directory_left_behind, { path: ASIDE, code: 'EPERM' });
+    assert.deepStrictEqual(out.directory_left_behind, { path: ASIDE, code: 'EPERM', git_ignored: false });
+    assert.ok(result.stderr.includes('git does not ignore that folder'), result.stderr);
     assert.ok(result.stderr.includes(`"${ASIDE}" could not be deleted (EPERM). Delete it by hand.`), result.stderr);
     assert.ok(fs.existsSync(path.join(tmpDir, ...ASIDE.split('/'), '02-01-PLAN.md')));
     assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).sort(), ['01-alpha', '02-gamma']);
@@ -21296,6 +21297,8 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     const preload = writeMethodFailurePreload(tmpDir, 'rmSync', native(ASIDE), 'EPERM');
     const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
     assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.strictEqual(JSON.parse(result.stdout).directory_left_behind.git_ignored, true);
+    assert.ok(!result.stderr.includes('git does not ignore'), result.stderr);
     gitOrThrow(['add', '.planning'], { cwd: tmpDir });
     const staged = splitLines(gitOrThrow(['ls-files', '--cached'], { cwd: tmpDir }));
     assert.ok(staged.includes('.planning/ROADMAP.md'), staged.join('\n'));
@@ -21332,20 +21335,168 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     assert.ok(error.includes('Nothing was changed.'), error);
   });
 
+  /** The same command, run again with nothing in its way, removes Beta and renumbers the two after it. */
+  function assertRetryRemovesBeta() {
+    const retry = runGsdTools('phase remove 2', tmpDir);
+    assertRemoved(retry);
+    assert.deepStrictEqual(fs.readdirSync(path.join(tmpDir, '.planning', 'phases')).sort(), ['01-alpha', '02-gamma', '03-delta']);
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', '02-gamma', '02-01-PLAN.md')));
+    assert.ok(fs.existsSync(path.join(tmpDir, '.planning', 'phases', '03-delta', '03-01-PLAN.md')));
+  }
+
+  const failRenameOf = (rel) => failWhen(['renameSync'], `a.endsWith(${JSON.stringify(native(rel))})`, 'EIO');
+
   for (const [label, preloadFor] of [
+    ['a second renumbering fails after the first', () => failRenameOf(`${PHASES}/04-delta`)],
+    ['ROADMAP.md cannot be written after the renumbering', () => failWritesTo('.planning/ROADMAP.md')],
     ['STATE.md cannot be written after ROADMAP.md was', () => failWritesTo('.planning/STATE.md')],
-    ['a second renumbering fails after the first', () => failWhen(['renameSync'], `a.endsWith(${JSON.stringify(native(`${PHASES}/04-delta`))})`, 'EIO')],
   ]) {
-    test(`the folder stays aside, and is named, when ${label}`, () => {
+    test(`everything is as before, and a retry removes the right phase, when ${label}`, () => {
       write('02-01-PLAN.md', '# Plan\n');
       addLaterPhases('03-gamma', '04-delta');
-      const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: preloadFor() });
-      assert.notStrictEqual(result.exitCode, 0, result.stdout);
-      assert.ok(!result.stderr.includes('Nothing was changed.'), result.stderr);
-      assert.ok(result.stderr.includes(`folder is at "${ASIDE}"`), result.stderr);
-      assert.ok(fs.existsSync(path.join(tmpDir, ...ASIDE.split('/'), '02-01-PLAN.md')));
+      const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload: preloadFor() });
+      assert.ok(error.includes('Nothing was changed.'), error);
+      assertRetryRemovesBeta();
     });
   }
+
+  test('an undo that fails names what is where and says not to run the command again', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma', '04-delta');
+    // The second renumbering fails, then so does the rename that would take the first one back.
+    const preload = failWhen(['renameSync'], [`${PHASES}/04-delta`, `${PHASES}/02-gamma`]
+      .map((rel) => `a.endsWith(${JSON.stringify(native(rel))})`).join(' || '), 'EIO');
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.notStrictEqual(result.exitCode, 0, result.stdout);
+    assert.ok(!result.stderr.includes('Nothing was changed.'), result.stderr);
+    assert.ok(result.stderr.includes(`"${PHASES}/02-gamma" is still renamed from "${PHASES}/03-gamma"`), result.stderr);
+    assert.ok(result.stderr.includes(`folder is at "${ASIDE}"`), result.stderr);
+    assert.ok(result.stderr.includes('Do not run this command again'), result.stderr);
+    assert.ok(fs.existsSync(path.join(tmpDir, ...ASIDE.split('/'), '02-01-PLAN.md')));
+  });
+
+  test('a planning lock that stays busy refuses with nothing changed, and the freed command removes the right phase', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma', '04-delta');
+    const lock = path.join(tmpDir, '.planning', '.lock');
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid }));
+    // Virtual time, so the lock's wait budget passes without waiting.
+    const preload = path.join(tmpDir, 'fake-clock-preload.cjs');
+    const clock = path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'clock.cjs');
+    fs.writeFileSync(preload, [
+      `const { realClock } = require(${JSON.stringify(clock)});`,
+      'let now = Date.now();',
+      'realClock.now = () => now;',
+      'realClock.sleep = (ms) => { now += ms; };',
+      '',
+    ].join('\n'));
+    const error = assertRefusedEvenForced(['phase', 'remove', '2'], { preload });
+    assert.ok(error.includes('".planning/.lock" is held by another process. Nothing was changed.'), error);
+    fs.unlinkSync(lock);
+    assertRetryRemovesBeta();
+  });
+
+  test('a summary written after the check stops the delete', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    const preload = path.join(tmpDir, 'late-summary-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      "const path = require('node:path');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      '  real.call(fs, a, b);',
+      `  if (String(b).endsWith(${JSON.stringify(native(ASIDE))})) fs.writeFileSync(path.join(b, '02-01-SUMMARY.md'), 'late\\n');`,
+      '};',
+      '',
+    ].join('\n'));
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.deepStrictEqual(JSON.parse(result.stdout).directory_left_behind,
+      { path: ASIDE, reason: 'summary_written_after_check', git_ignored: false });
+    assert.ok(result.stderr.includes('a summary was written into it after the check'), result.stderr);
+    assert.ok(fs.existsSync(path.join(tmpDir, ...ASIDE.split('/'), '02-01-SUMMARY.md')));
+  });
+
+  test('a late summary is not hidden from git', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    gitOrThrow(['init'], { cwd: tmpDir });
+    const preload = path.join(tmpDir, 'late-summary-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      "const path = require('node:path');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      '  real.call(fs, a, b);',
+      `  if (String(b).endsWith(${JSON.stringify(native(ASIDE))})) fs.writeFileSync(path.join(b, '02-01-SUMMARY.md'), 'late\\n');`,
+      '};',
+      '',
+    ].join('\n'));
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    gitOrThrow(['add', '.planning'], { cwd: tmpDir });
+    const staged = splitLines(gitOrThrow(['ls-files', '--cached'], { cwd: tmpDir }));
+    assert.ok(staged.includes(`${ASIDE}/02-01-SUMMARY.md`), staged.join('\n'));
+  });
+
+  test('a line break writes no exclude pattern', () => {
+    gitOrThrow(['init'], { cwd: tmpDir });
+    const { excludeFromGit } = require('../gsd-core/bin/lib/git-info-exclude.cjs');
+    const exclude = path.join(tmpDir, '.git', 'info', 'exclude');
+    const read = () => (fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '');
+    const before = read();
+    for (const name of ['a\nkept', 'a\rkept']) assert.strictEqual(excludeFromGit(tmpDir, name), false);
+    assert.strictEqual(read(), before);
+    assert.strictEqual(excludeFromGit(tmpDir, 'leftover'), true);
+    assert.strictEqual(excludeFromGit(tmpDir, 'leftover'), true);
+    assert.strictEqual(splitLines(read()).filter((line) => line === '/leftover').length, 1);
+  });
+
+  const bracketLater = () => {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'config.json'), JSON.stringify({ project_code: 'CK', phase_id_convention: 'bracket' }));
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '---\nmilestone: v2.0\n---\n\n# State\n');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),
+      '# Roadmap\n\n## [CK.02] v2.0 — Current\n\n### [CK.02] 01: One\n**Goal:** a\n\n### [CK.02] 02: Two\n**Goal:** b\n\n### [CK.02] 03: Three\n**Goal:** c\n');
+  };
+  const decimalLater = () => fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'),
+    '# Roadmap\n### Phase 5: Five\n**Goal:** a\n### Phase 5.1: Beta\n**Goal:** b\n### Phase 5.2: Gamma\n**Goal:** c\n');
+
+  for (const [convention, setup, target, later, renamed, arg] of [
+    ['decimal', decimalLater, '05.1-beta', '05.2-gamma', '05.2-01-PLAN.md', '5.1'],
+    ['bracket', bracketLater, 'CK.02-02-two', 'CK.02-03-three', '03-01-PLAN.md', '2'],
+  ]) {
+    for (const [label, name, stopped] of [['no file it renames', 'notes.md', false], ['a file it renames', renamed, true]]) {
+      test(`a later ${convention} folder with ${label} ${stopped ? 'needs' : 'does not need'} to be changeable`, () => {
+        setup();
+        const folder = (dir) => path.join(tmpDir, '.planning', 'phases', dir);
+        for (const dir of [target, later]) fs.mkdirSync(folder(dir), { recursive: true });
+        fs.writeFileSync(path.join(folder(later), name), '# x\n');
+        const preload = writeMethodFailurePreload(tmpDir, 'accessSync', native(`${PHASES}/${later}`), 'EACCES');
+        const result = runTools(['phase', 'remove', arg], tmpDir, { preload });
+        assert.strictEqual(result.exitCode === 0, !stopped, result.stderr);
+        assert.strictEqual(fs.existsSync(folder(target)), stopped);
+        if (stopped) assert.ok(result.stderr.includes(`"${PHASES}/${later}" cannot be changed (EACCES)`), result.stderr);
+      });
+    }
+  }
+
+  for (const rel of [
+    '02-PLAN-01-SUMMARY-final.md', 'plans/02-PLAN-01-summary.md', 'plans/PLAN-01-summary.md',
+    'plans/sub/02-01-SUMMARY.md', 'research/x-SUMMARY.md', 'research/deep/er/SUMMARY.md',
+  ]) {
+    test(`refuses on ${rel} and deletes it with --force`, () => {
+      write(rel, '# Text\n');
+      const error = assertRefused(() => runGsdTools('phase remove 2', tmpDir));
+      assert.ok(error.includes(REFUSAL(1)), error);
+      assert.ok(error.includes(`"${rel}"`), error);
+      assertRemoved(runGsdTools('phase remove 2 --force', tmpDir));
+    });
+  }
+
+  test('removes a phase whose plan below research/ has "summary" in its slug', () => {
+    write('research/PLAN-01-summary-page.md', '# Plan\n');
+    write('plans/sub/02-01-summary-page-PLAN.md', '# Plan\n');
+    assertRemoved(runGsdTools('phase remove 2', tmpDir));
+  });
 
   for (const file of ['STATE.md', 'ROADMAP.md']) {
     test(`refuses with and without --force when ${file} is a folder`, () => {
