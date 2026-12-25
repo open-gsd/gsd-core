@@ -216,7 +216,7 @@ echo "carried_findings_path: ${CARRIED_PATH:-none}"
 # #7304: an older report must not prove this pass.
 PREV="${FIX_REPORT_PATH%.md}.previous.md"
 if [ -f "$FIX_REPORT_PATH" ] && { [ -d "$PREV" ] || ! mv -f "$FIX_REPORT_PATH" "$PREV"; }; then
-  echo "Error: cannot move the earlier REVIEW-FIX.md aside; fixer not started. Run the Agent-failure removal fence." >&2
+  echo "Error: cannot move the earlier REVIEW-FIX.md aside; no fix was attempted. Run the Agent-failure removal fence, then exit." >&2
   { gsd_run lane-evidence-clear "$REVIEW_PATH" || true; exit 1; }
 fi
 ```
@@ -522,9 +522,9 @@ if [ "$COMMIT_DOCS" = "true" ]; then
   if [ "$AUTO_MODE" = "true" ] && [ -f "${REVIEW_PATH}" ]; then
     COMMIT_FILES+=("${REVIEW_PATH}")
   fi
-  # #7304: commit a tracked report's removal, unless present_results restores it.
+  # #7304: commit a tracked report's removal by the loop, unless present_results restores it.
   REMOVED=()
-  if [ ! -f "${FIX_REPORT_PATH}" ] && [ ! -f "${FIX_REPORT_PATH%.md}.previous.md" ] &&
+  if [ "$AUTO_MODE" = "true" ] && [ ! -f "${FIX_REPORT_PATH}" ] && [ ! -f "${FIX_REPORT_PATH%.md}.previous.md" ] &&
     git ls-files --error-unmatch -- "${FIX_REPORT_PATH}" >/dev/null 2>&1; then
     REMOVED=(--files-removed "${FIX_REPORT_PATH}")
   fi
