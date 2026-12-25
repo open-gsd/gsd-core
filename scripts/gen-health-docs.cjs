@@ -62,6 +62,7 @@ const ERROR_CODES_START = '<error_codes>';
 const ERROR_CODES_END = '</error_codes>';
 const REPAIR_ACTIONS_START = '<repair_actions>';
 const REPAIR_ACTIONS_END = '</repair_actions>';
+const SPLICE_REASON = Object.freeze({ MISSING: 'markers_missing', DUPLICATED: 'markers_duplicated' });
 
 /**
  * The 3 pre-check diagnostics `cmdValidateHealth` emits OUTSIDE the rule
@@ -283,17 +284,15 @@ function renderRepairActionsRegion() {
  * generator only ever targets the FIRST occurrence pair, and a duplicate
  * tag anywhere in the file would silently corrupt the splice).
  */
-function spliceRegion(text, startTag, endTag, newInner) {
+function spliceRegion(text, startTag, endTag, newInner, label = `gen-health-docs: ${HEALTH_MD_REL}`) {
   const startIdx = text.indexOf(startTag);
   const endIdx = text.indexOf(endTag);
+  const fail = (reason, message) => Object.assign(new ExitError(1, message), { reason });
   if (startIdx === -1 || endIdx === -1) {
-    throw new ExitError(
-      1,
-      `gen-health-docs: ${HEALTH_MD_REL} is missing the ${startTag}/${endTag} tags.`,
-    );
+    throw fail(SPLICE_REASON.MISSING, `${label} is missing the ${startTag}/${endTag} tags.`);
   }
   if (text.indexOf(startTag, startIdx + 1) !== -1 || text.indexOf(endTag, endIdx + 1) !== -1) {
-    throw new ExitError(1, `gen-health-docs: ${HEALTH_MD_REL} has more than one ${startTag}/${endTag} pair.`);
+    throw fail(SPLICE_REASON.DUPLICATED, `${label} has more than one ${startTag}/${endTag} pair.`);
   }
   const before = text.slice(0, startIdx + startTag.length);
   const after = text.slice(endIdx);
@@ -387,6 +386,7 @@ module.exports = {
   renderRepairActionsRegion,
   regenerateHealthMd,
   spliceRegion,
+  SPLICE_REASON,
   compareCodes,
   parseCode,
   PRECHECK_CODES,
