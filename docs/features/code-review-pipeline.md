@@ -143,7 +143,8 @@ A run that changes nothing rewrites nothing, so a re-executed phase does not pro
 with no content.
 
 **What is generated and what is kept (#7394).** The gate generates the frontmatter, the title, the table and the three legend lines
-under it, and rewrites them; an edit inside the frontmatter or the legend is replaced. A bare quoted frontmatter that is the only
+under it, and rewrites them; an edit inside the frontmatter or the legend is replaced. Text in the Source cell of an `open`
+row is replaced by `-` while the current review reports the finding, because `open` records no decision. A bare quoted frontmatter that is the only
 block cannot be told from the real one, and is replaced too. The title is the one with that header below
 it; the frontmatter is the last block above the title that starts with `phase:` and has a `recorded:` or `titles:` line; the
 table is the one under the four-column header `Finding | Severity | Disposition | Source`; and the legend is the first
