@@ -193,7 +193,7 @@ describe('the shipped docs', () => {
     const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
     const routes = new Set(candidates().filter((p) => !Object.hasOwn(config.exclude, p)).map(routeOf));
 
-    // The 19 addresses of the hand-written pages stay; a renamed page adds one.
+    // It began with 19. A renamed page adds one; taking one out breaks an old address.
     assert.ok(Object.keys(config.redirects).length >= 19);
     // The old code review guide told readers how to run a review: the command reference does.
     assert.equal(config.redirects['/core/guides/code-review'], 'COMMANDS.md');
@@ -385,7 +385,7 @@ describe('MDX safety', () => {
       assert.deepEqual(violations.map((v) => [v.reason, v.target, v.line]), [['unsafe_output', target, line]], markdown);
     }
     same('```md\n## y {#a}\n### `z` { #b }\n```');
-    for (const markdown of ['```md\n## ``` {x}\n```', '## `a` {x}\n\n## b\n\ntext {#c}']) {
+    for (const markdown of ['```md\n## ``` {x}\n```', '```md\n## ``` {#}\n```', 'a  \n&nbsp;## y {#}','## `a` {x}\n\n## b\n\ntext {#c}']) {
       assert.deepEqual(convert(markdown).violations, [], markdown);
     }
   });

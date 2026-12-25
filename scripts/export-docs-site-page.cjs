@@ -586,7 +586,7 @@ function rewrittenAsHeading(line, fenced) {
   const text = line.trimEnd();
   if (!marks || !text.endsWith('}')) return false;
   const id = text.slice(text.lastIndexOf('}', text.length - 2) + 1);
-  return /\{\s*#/.test(id) && (!fenced || /^(?:```|~~~)/.test(text.slice(marks[0].length)));
+  return /\{\s*#[^}]/.test(id) && (!fenced || /^(?:```|~~~)/.test(text.slice(marks[0].length)));
 }
 
 /** Why the site would not show `body` as plain content, or null. */
