@@ -64,8 +64,10 @@ function snapshot(dir) {
 }
 
 describe('the command, as a real process for its arguments, exit codes and the files it leaves on disk', () => {
-  test('broken links in write mode', (t) => {
-    const repo = tempRepo(t, { 'how-to/a.md': '# A\n\n[f](nope.md) [g](b.md#nope) [s](#nope)\n', 'how-to/b.md': '# B\n' });
+  test('links in write mode', (t) => {
+    const links = '[f](nope.md) [g](b.md#nope) [s](#nope) [n](../../NOTES.md)';
+    const repo = tempRepo(t, { 'how-to/a.md': `# A\n\n${links}\n`, 'how-to/b.md': '# B\n' });
+    writeTree(path.dirname(repo.docs), { 'NOTES.md': 'not a page\n' });
 
     const refused = exportTo(repo);
     assert.equal(refused.exitCode, 1, refused.stderr);
@@ -73,7 +75,10 @@ describe('the command, as a real process for its arguments, exit codes and the f
 
     const allowed = exportTo(repo, '--allow-broken-links');
     assert.equal(allowed.exitCode, 0, allowed.stderr);
-    assert.equal(bodyOf(snapshot(repo.site)['core/how-to/a.mdx']), 'f [g](/core/how-to/b) s\n');
+    assert.equal(
+      bodyOf(snapshot(repo.site)['core/how-to/a.mdx']),
+      'f [g](/core/how-to/b) s [n](https://github.com/open-gsd/gsd-core/blob/main/NOTES.md)\n',
+    );
   });
 
   test('check', (t) => {
@@ -103,10 +108,11 @@ describe('the command, as a real process for its arguments, exit codes and the f
     const root = path.dirname(repo.docs);
     writeTree(root, { 'secret.md': '# S\n\nSECRET-CONTENT\n', 'outside/t.md': '# T\n\nSECRET-CONTENT\n' });
     try {
-      // A linked page, a linked section folder and a linked top-level page.
+      // A linked page, a linked section folder, a linked top-level page and the linked index.
       fs.symlinkSync(path.join(root, 'secret.md'), path.join(repo.docs, 'how-to', 's.md'), 'file');
       fs.symlinkSync(path.join(root, 'outside'), path.join(repo.docs, 'tutorials'), 'dir');
       fs.symlinkSync(path.join(root, 'secret.md'), path.join(repo.docs, 'COMMANDS.md'), 'file');
+      fs.symlinkSync(path.join(root, 'secret.md'), path.join(repo.docs, 'README.md'), 'file');
     } catch (error) {
       t.skip(`symlinks cannot be made here: ${error.code}`);
       return;
@@ -114,7 +120,9 @@ describe('the command, as a real process for its arguments, exit codes and the f
 
     const result = run(['--docs', repo.docs, '--check', '--json']);
     const linked = JSON.parse(result.stdout).violations.filter((v) => v.reason === 'not_regular_file');
-    assert.deepEqual(linked.map((v) => v.file).sort(), ['docs/COMMANDS.md', 'docs/how-to/s.md', 'docs/tutorials']);
+    assert.deepEqual(linked.map((v) => v.file).sort(), [
+      'docs/COMMANDS.md', 'docs/README.md', 'docs/how-to/s.md', 'docs/tutorials',
+    ]);
     const written = exportTo(repo);
     assert.equal(written.exitCode, 1, written.stderr);
     assert.deepEqual(Object.keys(snapshot(repo.site)), ['docs.json']);

@@ -174,7 +174,7 @@ const DOCS_GUARD_EXEMPT_DOCS_PATHS = {
   // #7486: the export command run on temp sample folders; every path is a page written there or
   // named in an expected result. The shipped docs are read by export-docs-site.test.cjs.
   'export-docs-site.process.test.cjs': [
-    'docs/COMMANDS.md', 'docs/how-to/s.md', 'docs/how-to/zz.md', 'docs/tutorials',
+    'docs/COMMANDS.md', 'docs/README.md', 'docs/how-to/s.md', 'docs/how-to/zz.md', 'docs/tutorials',
   ],
   'gen-context-index.test.cjs': ['docs/CONTEXT-INDEX.json', 'docs/INVENTORY-MANIFEST.json'],
   'gen-registry.test.cjs': ['docs/registries', 'docs/registries/reviewers.json'],

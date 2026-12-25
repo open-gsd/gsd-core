@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const fc = require('./helpers/fast-check-setup.cjs');
-const { convertPage, headingSlug, planDocs, planExport }= require('../scripts/export-docs-site.cjs');
+const { convertPage, headingSlug, planDocs, planExport } = require('../scripts/export-docs-site.cjs');
 const { unified } = require('unified');
 const remarkParse = require('remark-parse').default;
 const remarkGfm = require('remark-gfm').default;
