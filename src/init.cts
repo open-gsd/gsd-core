@@ -164,7 +164,8 @@ const {
   worktreesOptedOut,
 } = planningWorkspace;
 
-const { extractFrontmatter, frontmatterBlock } = frontmatterMod;
+const { extractFrontmatter, frontmatterBlock, stripFrontmatter } = frontmatterMod;
+import { sessionFieldScope, stateExtractField } from './state-document.cjs';
 const { isPhaseComplete, resolveVerificationFile, resolveUatFile, VERIFICATION_STATUS, VerificationStatusError } = verificationMod;
 type VerificationStatus = verificationMod.VerificationStatus;
 type VerificationStatusResult = verificationMod.VerificationStatusResult;
@@ -4039,8 +4040,8 @@ function cmdInitProgress(ctx: ProjectContext, raw: boolean, options: Record<stri
   let pausedAt: string | null = null;
   const state = platformReadSync(path.join(planningDir(ctx), 'STATE.md'));
   if (state !== null) {
-    const pauseMatch = state.match(/\*\*Paused At:\*\*\s*(.+)/);
-    if (pauseMatch) pausedAt = pauseMatch[1].trim();
+    // Read as the sync reads it, so a mention in other text is not a pause.
+    pausedAt = stateExtractField(sessionFieldScope(stripFrontmatter(state)), 'Paused At') || null;
   }
 
   // #2994: the CURRENT phase's number, used both to expose `phase_mvp_mode`

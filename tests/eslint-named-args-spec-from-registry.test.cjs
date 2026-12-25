@@ -8,7 +8,8 @@
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const { RuleTester } = require('eslint');
+const path = require('node:path');
+const { ESLint, RuleTester } = require('eslint');
 
 const rule = require('../eslint-rules/named-args-spec-from-registry.cjs');
 
@@ -143,4 +144,30 @@ describe('named-args-spec-from-registry rule', () => {
       ],
     });
   });
+});
+
+// #6088: the files whose verbs moved onto the registry are linted by the rule, so a new inline spec
+// or hand-read flag in one of them is an error.
+describe('eslint.config.mjs applies named-args-spec-from-registry to the migrated files (#6088)', () => {
+  const root = path.join(__dirname, '..');
+  const eslint = new ESLint({ cwd: root });
+  const MIGRATED = [
+    'gsd-core/bin/gsd-tools.cjs',
+    ...['audit', 'init', 'phase', 'phases', 'roadmap', 'state', 'validate', 'verification', 'verify']
+      .map((family) => `src/${family}-command-router.cts`),
+    'src/audit.cts',
+    'src/milestone.cts',
+    'src/milestone-release-tags.cts',
+    'src/phase.cts',
+    'src/quick-resume.cts',
+    'src/verification.cts',
+  ];
+
+  for (const file of MIGRATED) {
+    test(`${file}: the rule is an error`, async () => {
+      const config = await eslint.calculateConfigForFile(path.join(root, file));
+      // Severity 2 is 'error'.
+      assert.strictEqual(config?.rules?.['local/named-args-spec-from-registry']?.[0], 2, file);
+    });
+  }
 });
