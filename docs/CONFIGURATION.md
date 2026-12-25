@@ -728,6 +728,8 @@ The four `*_command` keys run a shell command on a session event, so they are ho
 
 ### What the Stop hook does
 
+The hooks, and the context monitor for its autopause wording, read these keys from the session's current directory when it is an autopause-enabled project, else from the directory the session started in when that one is (see the [autopause contract](reference/autopause-contract.md#state-directory)).
+
 With `autopause.enabled` off the Stop hook prints nothing and writes nothing. With it on, a Stop does one of two things, never in a sub-agent and never on a hook-triggered continuation (`stop_hook_active`):
 
 1. **Clear stage.** When the session's own role-keyed handoff pair (`HANDOFF.latest.<role>.json` and `.continue-here.latest.<role>.md`) was written after the Claude Code process started and is unchanged across two reads one second apart, the hook creates `.planning/autopause/pending.<host_pid>.json` exclusively and starts `clear_command` detached, once per pause. A `keep-session` request (`/gsd-pause-work --keep-session`) skips this stage and is consumed.
