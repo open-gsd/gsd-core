@@ -33,6 +33,8 @@ const { LOOP_HOOK_POINT_CLI_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 const GSD_TOOLS = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
 const realRegistry = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { resolveLoopHooks, renderLoopHooks } = require('../gsd-core/bin/lib/loop-resolver.cjs');
+// The generator's list is typed separately from the generated contract.
+const { CANONICAL_POINTS } = require('../scripts/gen-loop-host-contract.cjs');
 
 // ─── Fixture helpers ──────────────────────────────────────────────────────────
 
@@ -105,6 +107,13 @@ function buildSyntheticRegistry({ targetPoint, when, schemaDefault }) {
   }
   return { byLoopPoint, configSchema };
 }
+
+describe('loop-hooks-empty-points: synthetic registry fixture', () => {
+  it('loop-hooks-empty-points: fixture covers every loop point', () => {
+    const reg = buildSyntheticRegistry({ targetPoint: 'discuss:post', when: undefined });
+    assert.deepStrictEqual(Object.keys(reg.byLoopPoint), CANONICAL_POINTS);
+  });
+});
 
 // ─── Shared all-caps-on config (used by multiple tests) ──────────────────────
 const ALL_CAPS_ON_CONFIG = {

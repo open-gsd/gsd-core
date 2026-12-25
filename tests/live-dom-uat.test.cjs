@@ -31,6 +31,8 @@ const { resolveLoopHooks } = require('../gsd-core/bin/lib/loop-resolver.cjs');
 const { isValidConfigKey } = require('../gsd-core/bin/lib/config-schema.cjs');
 const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+// The generator's list is typed separately from the generated contract.
+const { CANONICAL_POINTS: GENERATOR_POINTS } = require('../scripts/gen-loop-host-contract.cjs');
 
 const REPO_ROOT = path.join(__dirname, '..');
 
@@ -180,6 +182,10 @@ describe('live-dom-uat: capability manifest and registry projection', () => {
     assert.ok(realRegistry.byAgent[AGENT], 'registry must index the agent');
     const steps = realRegistry.byLoopPoint[POINT].steps;
     assert.ok(steps.some((s) => s.capId === CAP_ID), `registry must carry a ${CAP_ID} step at ${POINT}`);
+  });
+
+  test('live-dom-uat: fixture covers every loop point', () => {
+    assert.deepStrictEqual(Object.keys(buildRegistry().byLoopPoint), GENERATOR_POINTS);
   });
 
   test('exactlyOneCapabilityOwnsTheKey', () => {
