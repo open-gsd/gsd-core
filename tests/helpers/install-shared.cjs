@@ -502,11 +502,11 @@ function collectNormalizedEmittedFiles(configDir, root, opts, callerName) {
 
 /**
  * Fold the random typed-text heredoc terminator an install stamps into its
- * files (#5637, `GSD_ARGS_END_<32 hex>` and its quick-batch form) back to the
- * bare token, so two installs of one tree read the same.
+ * files (#5637, `GSD_ARGS_END_<32 hex>`, its quick-batch form and the graphify
+ * term's) back to the bare token, so two installs of one tree read the same.
  */
 function foldInstallNonce(text) {
-  return text.replace(/\b(GSD_(?:QUICK_BATCH_)?ARGS_END)_[0-9a-f]{32}\b/g, '$1');
+  return text.replace(/\b(GSD_(?:(?:QUICK_BATCH_)?ARGS|TERM)_END)_[0-9a-f]{32}\b/g, '$1');
 }
 
 function buildParityManifest(configDir, root, opts = {}) {

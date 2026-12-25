@@ -948,6 +948,9 @@
       ],
       "emptyValue": [
         "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
       ]
     },
     {
@@ -999,6 +1002,9 @@
       ],
       "emptyValue": [
         "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
       ]
     },
     {
@@ -1039,6 +1045,9 @@
         "phase"
       ],
       "emptyValue": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
         "phase"
       ]
     },
@@ -1180,6 +1189,9 @@
       ],
       "emptyValue": [
         "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
       ]
     },
     {
@@ -1213,6 +1225,9 @@
         "phase"
       ],
       "emptyValue": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
         "phase"
       ]
     },
@@ -1310,6 +1325,9 @@
       ],
       "emptyValue": [
         "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
       ]
     },
     {
@@ -1334,6 +1352,9 @@
         "phase"
       ],
       "emptyValue": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
         "phase"
       ],
       "ignored": [
@@ -1388,6 +1409,9 @@
         "phase"
       ],
       "emptyValue": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
         "phase"
       ]
     },
@@ -1651,6 +1675,9 @@
       ],
       "nonEmpty": [
         "id"
+      ],
+      "lastWins": [
+        "id"
       ]
     },
     {
@@ -1695,6 +1722,9 @@
       ],
       "emptyEq": [
         "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
       ]
     },
     {
@@ -1732,6 +1762,9 @@
         "phase"
       ],
       "emptyEq": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
         "phase"
       ]
     },
@@ -2340,8 +2373,7 @@
         "since"
       ],
       "bareEmpty": [
-        "phase",
-        "since"
+        "phase"
       ],
       "lastWins": [
         "since"
@@ -2536,6 +2568,9 @@
       ],
       "workstreamScoped": false,
       "nonEmpty": [
+        "config-dir"
+      ],
+      "lastWins": [
         "config-dir"
       ]
     },
@@ -3097,6 +3132,9 @@
       ],
       "nonEmpty": [
         "keep-recent"
+      ],
+      "refusedIfRepeated": [
+        "keep-recent"
       ]
     },
     {
@@ -3494,6 +3532,10 @@
         "plan-index"
       ],
       "emptyValue": [
+        "phase-marked",
+        "plan-index"
+      ],
+      "lastWins": [
         "phase-marked",
         "plan-index"
       ]

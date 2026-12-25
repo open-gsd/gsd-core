@@ -207,11 +207,13 @@ function optionalVariants(source) {
     if (pair === '$(') {
       for (const [, flag] of body.matchAll(/\becho\s+["']?(--[A-Za-z][\w-]*)/g)) put(i, end + 1, flag);
     } else {
-      const [, name, , flags] = /^([A-Za-z_]\w*):?\+(["']?)(--[\s\S]*)\2$/.exec(body) ?? [];
+      const [, name, colon, , flags] = /^([A-Za-z_]\w*)(:?)\+(["']?)(--[\s\S]*)\3$/.exec(body) ?? [];
       if (!flags) continue;
-      // `${X:+--flag} ${X:+"$X"}`, the zsh-safe form, adds the flag and its value together.
-      const value = new RegExp(`^\\s+\\$\\{${name}:?\\+("?)(\\$\\{?\\w+\\}?)\\1\\}`).exec(source.slice(end + 1));
-      if (value) put(i, end + 1 + value[0].length, `${flags} "${value[2]}"`);
+      // `${X:+--flag} ${X:+"$X"}`, the zsh-safe form, adds the flag and its value together. Only `:+` on
+      // both sides with a quoted value does so for every X; any other pair can leave the flag alone.
+      const value = colon
+        && new RegExp(`^\\s+\\$\\{${name}:\\+"(\\$\\{?\\w+\\}?)"\\}`).exec(source.slice(end + 1));
+      if (value) put(i, end + 1 + value[0].length, `${flags} "${value[1]}"`);
       else put(i, end + 1, flags);
     }
   }

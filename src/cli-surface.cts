@@ -89,6 +89,8 @@ function initPhaseVerb(more: Partial<VerbSpec>): VerbSpec {
     valueFlags: ['phase', ...(more.valueFlags ?? [])],
     eqFlags: ['phase'],
     repeatableFlags: ['phase'],
+    // `phaseArg` refuses a second value that names a different phase.
+    refusedIfRepeatedFlags: ['phase'],
     nonEmptyFlags: ['phase'],
     everyValueFlags: ['phase'],
     emptyValueFlags: ['phase'],
@@ -104,6 +106,7 @@ function phaseNumberVerb(sub: string): VerbSpec {
     valueFlags: ['phase'],
     eqFlags: ['phase'],
     repeatableFlags: ['phase'],
+    refusedIfRepeatedFlags: ['phase'],
     nonEmptyFlags: ['phase'],
     everyValueFlags: ['phase'],
     emptyEqFlags: ['phase'],
@@ -392,6 +395,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     positionals: 1,
     valueFlags: ['config-dir'],
     repeatableFlags: ['config-dir'],
+    lastWinsFlags: ['config-dir'],
     nonEmptyFlags: ['config-dir'],
     requiredFlags: ['config-dir'],
     booleanFlags: ['apply'],
@@ -603,6 +607,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     positionals: 2,
     valueFlags: ['keep-recent'],
     repeatableFlags: ['keep-recent'],
+    refusedIfRepeatedFlags: ['keep-recent'],
     nonEmptyFlags: ['keep-recent'],
     everyValueFlags: ['keep-recent'],
     booleanFlags: DRY_RUN,
@@ -629,6 +634,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     freePositionals: true,
     valueFlags: ['id'],
     repeatableFlags: ['id'],
+    lastWinsFlags: ['id'],
     nonEmptyFlags: ['id'],
     everyValueFlags: ['id'],
     missingValueMessage: '{flag} requires a value',
@@ -738,6 +744,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     booleanFlags: ['filter-active'],
     valueFlags: ['plan-index', 'phase-marked'],
     repeatableFlags: ['plan-index', 'phase-marked'],
+    lastWinsFlags: ['plan-index', 'phase-marked'],
     nonEmptyFlags: ['plan-index', 'phase-marked'],
     everyValueFlags: ['plan-index', 'phase-marked'],
     emptyValueFlags: ['plan-index', 'phase-marked'],
@@ -855,7 +862,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   // refactor. Every occurrence surfaces, a bare or flag-shaped one as '', so the router can
   // refuse a second --phase and take the last --since and --reason.
   // `evaluate --since` is optional: every occurrence needs a value, and `--since=` stays one.
-  'refactor.evaluate': { ...refactorVerb(['phase', 'since']), nonEmptyFlags: ['since'], everyValueFlags: ['since'] },
+  'refactor.evaluate': { ...refactorVerb(['phase', 'since']), bareEmptyFlags: ['phase'], nonEmptyFlags: ['since'], everyValueFlags: ['since'] },
   'refactor.status': refactorVerb(['phase']),
   'refactor.accept': refactorVerb(['phase']),
   'refactor.decline': refactorVerb(['phase', 'reason']),
