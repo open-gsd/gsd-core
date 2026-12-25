@@ -411,6 +411,27 @@ describe('session verbs', () => {
         assertLeftPaused(resume(['--session', 's1']));
       });
 
+      test('#7459 row promise-1: a repair whose sync adds a key -> exit 0, refused, the key named', () => {
+        ready();
+        const openSync = fs.openSync;
+        let locks = 0;
+        mock.method(fs, 'openSync', (file, ...rest) => {
+          if (String(file).endsWith('STATE.md.lock')) locks += 1;
+          return openSync.call(fs, file, ...rest);
+        });
+        // Under the repair's lock, the first two texts normalized that differ from the file are the write's own.
+        const normalize = projection().normalizeContent;
+        let seen = 0;
+        mock.method(projection(), 'normalizeContent', (file, content, options) => {
+          const stray = locks === 2 && String(file).endsWith('STATE.md') && content !== options?.prior && (seen += 1) <= 2;
+          return normalize(file, stray ? content.replace(/^status: executing$/m, 'status: executing\nrisk_level: high') : content, options);
+        });
+        const out = resume(['--session', 's1']);
+        assertLeftPaused(out);
+        assert.match(out.status.reason, /refused.*risk_level/);
+        assert.doesNotMatch(state(), /risk_level/);
+      });
+
       test('#7459 row 24c: a repair that succeeds -> cleared:true from the file', () => {
         ready();
         const out = resume(['--session', 's1']);

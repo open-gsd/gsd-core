@@ -29725,6 +29725,60 @@ describe('#7459 row promise-1: a write whose field does not reach the file is re
     assert.strictEqual(exitCode, 1, stderr);
     assert.match(stderr, /state patch refused/);
   });
+
+  /**
+   * The write's own sync also makes `change`. The first two texts normalized
+   * that differ from the file are the write's: what the command changed, then
+   * what the sync made of it. What the sync alone makes of the file comes later
+   * and is left as it is.
+   */
+  const strayKey = (t, change) => {
+    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const real = projection.normalizeContent;
+    let seen = 0;
+    t.mock.method(projection, 'normalizeContent', (file, content, options) => {
+      const stray = String(file).endsWith('STATE.md') && content !== options?.prior && (seen += 1) <= 2;
+      return real(file, stray ? change(content) : content, options);
+    });
+  };
+  const otherMilestone = (content) => content.replace('milestone: v3.0.0', 'milestone: v9.0.0');
+  const otherRisk = (content) => content.replace('risk_level: low', 'risk_level: high');
+  const custom = () => settled7459().replace('status: executing', 'status: executing\nrisk_level: low');
+  const staleBar = () => settled7459(BODY7459.map((l) => (l.startsWith('Progress:') ? 'Progress: [░░░░░░░░░░] 0%' : l)));
+  const strays = [
+    ['patch', ['patch', '--Status', 'Paused'], otherMilestone, 'milestone', settled7459],
+    ['update', ['update', 'Status', 'Paused'], otherRisk, 'risk_level', custom],
+    ['update-progress', ['update-progress'], otherMilestone, 'milestone', staleBar],
+  ];
+  for (const [name, args, change, key, fixture] of strays) {
+    test(`#7459 row promise-1: ${name} with a sync that changes \`${key}\` -> exit 1 names it, file untouched`, (t) => {
+      const project = project7459(t, { state: fixture() });
+      strayKey(t, change);
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /outside the declared scope: frontmatter /);
+      assert.ok(stderr.includes(key), stderr);
+      assert.strictEqual(project.read(), fixture());
+    });
+  }
+
+  test('#7459 row promise-1: a stored placeholder the sync heals by itself -> written', (t) => {
+    const { after } = run7459(t, ['patch', '--Status', 'Paused'], { state: settled7459().replace(NAME7459, 'milestone') });
+    assert.deepStrictEqual([fmOf7459(after).milestone_name, fmOf7459(after).status], [NAME7459, 'paused']);
+  });
+
+  test('#7459 row promise-1: `Status` and `Phase` carry the keys they feed -> written', (t) => {
+    const { after } = run7459(t, ['patch', '--Status', 'Paused', '--Phase', '2 of 2 (Two)']);
+    const fm = fmOf7459(after);
+    assert.deepStrictEqual([fm.status, String(fm.current_phase), fm.current_phase_name], ['paused', '2', 'Two']);
+  });
+
+  test('#7459 row promise-1: `Total Phases` recounts stale progress counters -> written', (t) => {
+    const state = settled7459([...BODY7459, '', 'Total Phases: 9']).replace('  total_plans: 3', '  total_plans: 9');
+    const { after, json } = run7459(t, ['patch', '--Total Phases', '8'], { state });
+    assert.strictEqual(Number(fmOf7459(after).progress.total_plans), 3);
+    assert.ok(json.updated.includes('Total Phases'), JSON.stringify(json));
+  });
 });
 
 describe('#7459 row P: properties', () => {
