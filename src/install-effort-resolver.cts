@@ -59,6 +59,20 @@ interface EffortConfig {
   [k: string]: unknown;
 }
 
+// #7312: an install reads the same files once per agent; say each problem once per process.
+const _warnedConfigReads = new Set<string>();
+
+function _warnConfigReadOnce(absPath: string, message: string): void {
+  const key = `${absPath}\0${message}`;
+  if (_warnedConfigReads.has(key)) return;
+  _warnedConfigReads.add(key);
+  process.stderr.write(message);
+}
+
+function _resetWarnedForTests(): void {
+  _warnedConfigReads.clear();
+}
+
 /**
  * #2517 — Read a single GSD config file (defaults.json or per-project
  * config.json) into a plain object, returning null on missing/empty files
@@ -80,19 +94,19 @@ function _readGsdConfigFile(absPath: string, label: string): Record<string, unkn
       // An injected adapter cannot give a descriptor: stat the real path first (best effort).
       const unbounded = unboundedConfigFileReason(absPath);
       if (unbounded !== null) {
-        process.stderr.write(`gsd: warning — could not read ${label} (${printablePath(absPath)}): ${unbounded}\n`);
+        _warnConfigReadOnce(absPath, `gsd: warning — could not read ${label} (${printablePath(absPath)}): ${unbounded}\n`);
         return null;
       }
       raw = installFs().readFileSync(absPath, 'utf-8');
     }
   } catch (err) {
-    process.stderr.write(`gsd: warning — could not read ${label} (${printablePath(absPath)}): ${printablePath((err as Error).message)}\n`);
+    _warnConfigReadOnce(absPath, `gsd: warning — could not read ${label} (${printablePath(absPath)}): ${printablePath((err as Error).message)}\n`);
     return null;
   }
   try {
     return JSON.parse(raw) as Record<string, unknown>;
   } catch (err) {
-    process.stderr.write(`gsd: warning — invalid JSON in ${label} (${printablePath(absPath)}): ${printablePath((err as Error).message)}\n`);
+    _warnConfigReadOnce(absPath, `gsd: warning — invalid JSON in ${label} (${printablePath(absPath)}): ${printablePath((err as Error).message)}\n`);
     return null;
   }
 }
@@ -315,4 +329,6 @@ export = {
   _getGsdEffortCatalog,
   _readGsdConfigFile,
   _findAncestorGsdConfigPath,
+  _warnConfigReadOnce,
+  _resetWarnedForTests,
 };

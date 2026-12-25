@@ -7743,6 +7743,9 @@ function revertNonClaudeDefaults(runtime) {
   }
 }
 
+// #7312: one warning per run for a defaults.json that is left alone, not one per runtime.
+const _warnedDefaultsProblems = new Set();
+
 /**
  * #2834: Write ~/.gsd/defaults.json for non-Claude runtimes — resolve_model_ids="omit"
  * (no Claude aliases) and runtime=<runtime>. MUST run BEFORE any step that writes
@@ -7752,8 +7755,9 @@ function revertNonClaudeDefaults(runtime) {
  * non-Claude one. A file that is not a JSON object is left alone (#7312).
  * Returns the take-back of the runtime's first claim in the provenance file, for a
  * failed install, else null. So a failed re-install keeps what it wrote (also
- * "omit" over a user's `false`): the older install uses the keys. So does an
- * overlapping install of the same runtime, which has no claim of its own.
+ * "omit" over a user's `false`): the older install uses the keys. Known limit: when
+ * two installs of the same runtime overlap and the first fails, it takes back keys
+ * that the second uses.
  */
 function writeNonClaudeDefaults(runtime) {
   if (hostBehaviorsFor(runtime).nativeModelAliases || process.env.GSD_TEST_MODE) return null;
@@ -7778,6 +7782,9 @@ function writeNonClaudeDefaults(runtime) {
     mtimeBefore = mtimeSecondsOf(defaultsPath);
     const { defaults, problem } = readDefaultsForWrite(defaultsPath);
     if (problem) {
+      const warned = `${defaultsPath}\0${problem}`;
+      if (_warnedDefaultsProblems.has(warned)) return null;
+      _warnedDefaultsProblems.add(warned);
       console.log(`  ${yellow}⚠${reset} ${defaultsPath} ${problem}, so model settings were not written. Fix the file and run the installer again.`);
       return null;
     }
@@ -16042,6 +16049,7 @@ function installAllRuntimes(runtimes, isGlobal, isInteractive) {
   });
   // #7312: the runtimes with a first claim in ~/.gsd that have not finished yet.
   const unfinishedDefaults = [];
+  _warnedDefaultsProblems.clear();
 
   // A throw in install(), in the entry point validation or in finishInstall ends here.
   const rollbackFinalizedInstallerMigrations = (error) => {
