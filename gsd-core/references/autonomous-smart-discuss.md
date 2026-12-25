@@ -39,7 +39,8 @@ Extract from these:
 ```bash
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-(find "${PLANNING_ROOT}/phases" -name "*-CONTEXT.md" 2>/dev/null || true) | sort
+(shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
+for f in "${PLANNING_ROOT}"/phases/*-CONTEXT.md "${PLANNING_ROOT}"/phases/*/*-CONTEXT.md; do if [ -e "$f" ]; then echo "$f"; fi; done) | sort
 ```
 
 For each CONTEXT.md where phase number < current phase:
