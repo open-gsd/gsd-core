@@ -121,6 +121,7 @@ tests/execution-target-containment.test.cjs	#6045: joins the tier: it creates a 
 tests/executor-mvp-tdd-section.test.cjs	baseline (#6551)
 tests/executor-policy-new-project-6211.test.cjs	baseline (#6551)
 tests/executor-sequential-linked-worktree.test.cjs	baseline (#6551)
+tests/export-docs-site.test.cjs	#7449: joins the tier: exports real folders with native path separators, and refuses symlinks inside them
 tests/external-descriptor-confinement.test.cjs	baseline (#6551)
 tests/fallow-runner.test.cjs	baseline (#6551)
 tests/faulty-deps.test.cjs	baseline (#6551)

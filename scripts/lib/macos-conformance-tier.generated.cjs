@@ -109,6 +109,7 @@ module.exports = {
   "tests/execution-target-containment.test.cjs",
   "tests/executor-mvp-tdd-section.test.cjs",
   "tests/executor-sequential-linked-worktree.test.cjs",
+  "tests/export-docs-site.test.cjs",
   "tests/external-job.test.cjs",
   "tests/failing-direction.test.cjs",
   "tests/feat-2483-review-claude-mds-guard.test.cjs",

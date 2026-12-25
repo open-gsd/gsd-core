@@ -122,6 +122,7 @@ module.exports = {
   "tests/executor-mvp-tdd-section.test.cjs",
   "tests/executor-policy-new-project-6211.test.cjs",
   "tests/executor-sequential-linked-worktree.test.cjs",
+  "tests/export-docs-site.test.cjs",
   "tests/external-descriptor-confinement.test.cjs",
   "tests/fallow-runner.test.cjs",
   "tests/faulty-deps.test.cjs",
