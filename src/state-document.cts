@@ -7,7 +7,7 @@
  * from the prior hand-written .cjs; only types are added.
  */
 
-import { splitTableRow, parseMarkdownTable } from './markdown-table.cjs';
+import { splitTableRow, parseMarkdownTable, isDelimiterRow, escapeCell } from './markdown-table.cjs';
 import { clampPercentFromFraction } from './phase-lifecycle.cjs';
 import { collectSection, withSection, scanFencedBlocks, tokenizeHeadings } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
@@ -1114,8 +1114,9 @@ const SHIPPED_ENTRY_SECTION_TEXTS: ReadonlySet<string> = new Set([
   'Migrated from GSD-2. Review PROJECT.md for key decisions.',
 ]);
 
-const NOTHING_WORDINGS: ReadonlySet<string> = new Set([
-  'none', 'none yet', 'none active', 'n/a', 'nothing', 'no blockers', 'no blockers yet', 'no decisions', 'no decisions yet',
+/** The one list of "nothing here" wordings, for readers and writers. */
+export const NOTHING_WORDINGS: ReadonlySet<string> = new Set([
+  'none','none yet', 'none active', 'n/a', 'nothing', 'no blockers', 'no blockers yet', 'no decisions', 'no decisions yet',
 ]);
 
 /** A "nothing here" wording, with an optional period and `()`, `_` or `*` around it. By index: linear. */
@@ -1642,3 +1643,384 @@ export function stateReplaceFieldIfTemplate(content: string, field: string, know
   // Executor-authored — preserve.
   return content;
 }
+
+// ----------------------------------------------------------------------------
+// Sections a write declares (ADR-4629 §8.6): one resolver, and the operations
+// that add or remove entries. Text in, text out.
+// ----------------------------------------------------------------------------
+
+/** A body section: a list the readers know, the session record, or a heading by its text. */
+export type StateSectionTarget =
+  | { readonly kind: 'decisions' | 'blockers' | 'session' }
+  | { readonly heading: string; readonly level?: number; readonly within?: string };
+
+/** One resolved section; the offsets are into the text it was resolved on. */
+export interface StateSectionSpan {
+  /** The heading text as the file has it. */
+  readonly heading: string;
+  readonly level: number;
+  /** The heading line. */
+  readonly start: number;
+  readonly bodyStart: number;
+  /** The heading that ends the section, or the end of the text. */
+  readonly end: number;
+}
+
+const SECTION_KIND_NAMES = Object.freeze({ decisions: 'Decisions', blockers: 'Blockers/Concerns', session: 'Session' });
+
+export function isStateSectionTarget(target: unknown): target is StateSectionTarget {
+  if (typeof target !== 'object' || target === null) return false;
+  const t = target as Record<string, unknown>;
+  const named = (value: unknown): boolean => typeof value === 'string' && value.trim() !== '';
+  if (t['kind'] !== undefined) {
+    const kind = t['kind'];
+    return t['heading'] === undefined && typeof kind === 'string' && Object.prototype.hasOwnProperty.call(SECTION_KIND_NAMES, kind);
+  }
+  const level = t['level'];
+  return named(t['heading'])
+    && (level === undefined || (typeof level === 'number' && Number.isInteger(level) && level >= 1 && level <= 6))
+    && (t['within'] === undefined || named(t['within']));
+}
+
+/** The name a section goes by in assertions and reports, before its heading is known. */
+export function stateSectionName(target: StateSectionTarget): string {
+  return 'kind' in target ? SECTION_KIND_NAMES[target.kind] : target.heading;
+}
+
+/** The level a `within` parent stands at: one above the section inside it. */
+export function stateParentLevel(target: { readonly level?: number }): number {
+  return (target.level ?? 3) - 1;
+}
+
+/**
+ * The one rule for where a declared section is. A list section (`kind`) ends at
+ * the next heading of level 1-3 or of its own level, as the readers end it. A
+ * heading named by text, and the session section (which its writer treats so),
+ * end at the next heading of the same or a higher level.
+ */
+export function resolveStateSection(text: string, target: StateSectionTarget): StateSectionSpan | null {
+  if (!isStateSectionTarget(target)) return null;
+  const headings = tokenizeHeadings(text);
+  let index = -1;
+  if ('kind' in target) {
+    const kind = target.kind;
+    if (kind === 'session') {
+      index = headings.findIndex(isSessionHeading);
+      if (index < 0) index = headings.findIndex(isSessionContinuityHeading);
+    } else {
+      index = headings.findIndex((h) => isStateEntryHeading(kind, h));
+    }
+  } else {
+    const within = target.within;
+    const name = (value: string): string => (within === undefined ? value.trim() : value.trim().replace(/\s+/g, ' ')).toLowerCase();
+    let from = 0;
+    let to = headings.length;
+    if (within !== undefined) {
+      const parent = headings.findIndex((h) => h.level === stateParentLevel(target) && name(h.text) === name(within));
+      if (parent < 0) return null;
+      from = parent + 1;
+      const after = headings.findIndex((h, i) => i > parent && h.level <= headings[parent].level);
+      if (after >= 0) to = after;
+    }
+    index = headings.findIndex((h, i) => i >= from && i < to
+      && name(h.text) === name(target.heading) && (target.level === undefined || h.level === target.level));
+  }
+  if (index < 0) return null;
+  const heading = headings[index];
+  const listSection = 'kind' in target && target.kind !== 'session';
+  const next = headings.slice(index + 1).find((h) => (
+    listSection ? endsStateEntrySection(heading.level, h.level) : h.level <= heading.level
+  ));
+  return {
+    heading: heading.text,
+    level: heading.level,
+    start: heading.offset,
+    bodyStart: heading.offset + text.split('\n')[heading.line - 1].length + 1,
+    end: next ? next.offset : text.length,
+  };
+}
+
+const STATE_LIST_ITEM_OR_TABLE_ROW_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s|\|)/;
+
+/**
+ * `body` without the placeholder lines an entry takes the place of: each a
+ * "nothing here" wording (`isNothingWording`) that is a paragraph of its own,
+ * with no list item and no table row before the first child heading. A
+ * description paragraph or a comment stays, and so does a wording that answers
+ * a line ending in `:` or `?` (one ending in `yet` never answers), one in a
+ * code fence, and a child section's placeholder.
+ */
+export function stripPlaceholderLines(body: string): string {
+  const lines = body.split('\n');
+  const unfenced = maskFencedLines(body).split('\n');
+  const child = unfenced.findIndex((line) => /^ {0,3}#{1,6}\s/.test(line));
+  const end = child < 0 ? lines.length : child;
+  // What the readers see: a line inside a block comment is no entry and no placeholder.
+  const visible = blankBlockComments([...unfenced], new Map(tokenizeHeadings(body).map((h) => [h.line, h])));
+  if (visible.slice(0, end).some((line) => STATE_LIST_ITEM_OR_TABLE_ROW_RE.test(line))) return body;
+  const blank = (i: number): boolean => i < 0 || i >= end || lines[i].trim() === '';
+  const answers = (i: number): boolean => !/yet[\s()_*.]*$/i.test(lines[i])
+    && /[:?][*_]*$/.test(lines.slice(0, i).join('\n').trimEnd());
+  return lines
+    .filter((_, i) => !(i < end && isNothingWording(visible[i].trim()) && blank(i - 1) && blank(i + 1) && !answers(i)))
+    .join('\n');
+}
+
+/** `content` with a new section holding `entry` at its end. */
+export function scaffoldStateListSection(content: string, heading: string, entry: string): string {
+  return content.trimEnd() + '\n' + ['', heading, '', entry, ''].join('\n');
+}
+
+export type StateSectionOperation =
+  | {
+      readonly op: 'append-entry';
+      readonly target: StateSectionTarget;
+      readonly entry: string;
+      /** Add the section (inside `within`, the subsection) when the file has none. */
+      readonly create?: boolean;
+      /** Leave the file as it is when the section already holds the entry's line. */
+      readonly ifPresent?: 'skip';
+    }
+  | { readonly op: 'remove-entries'; readonly target: StateSectionTarget; readonly containing: string }
+  | {
+      readonly op: 'insert-table-row';
+      readonly target: StateSectionTarget;
+      readonly columns: ReadonlyArray<string>;
+      readonly cells: ReadonlyArray<string>;
+      /** The line above a table that is added to an existing section. */
+      readonly title?: string;
+      readonly create?: boolean;
+    };
+
+export interface StateSectionOperationResult {
+  content: string;
+  /** The heading of the section that was changed, as the file has it. */
+  updated: string[];
+  /** What was asked for and left alone. */
+  skipped: Array<{ field: string; reason: string }>;
+  data: Record<string, unknown>;
+  /** The lines the caller declared, and the one of them that speaks for all. */
+  entry?: { lines: string[]; by: string };
+  /** The addition stands inside a code fence that is never closed, so no reader sees it. */
+  unreadable?: boolean;
+}
+
+/** The body of a document, and where it starts in the document. */
+function stateBodyOf(content: string): { body: string; base: number } {
+  const body = frontmatterModule.stripFrontmatter(content);
+  return { body, base: content.length - body.length };
+}
+
+/**
+ * The part of `content` a span's entries live in: from the line after the
+ * heading, without the line break before the heading that follows.
+ */
+function stateSectionBounds(content: string, body: string, base: number, span: StateSectionSpan): { from: number; to: number } {
+  return { from: base + span.bodyStart, to: span.end < body.length ? base + span.end - 1 : content.length };
+}
+
+/** True when `offset` of the document lies in a code fence that is never closed. */
+function insideUnclosedFence(content: string, offset: number): boolean {
+  const { body, base } = stateBodyOf(content);
+  const line = body.slice(0, Math.max(0, offset - base)).split('\n').length - 1;
+  return markdownFencedBlocks(body.split('\n')).some((b) => b.closeLineIdx === -1 && line >= b.openLineIdx);
+}
+
+/** `content` changed by an addition that ends at `insertedUpTo`. */
+function stateAddition(
+  content: string,
+  target: StateSectionTarget,
+  insertedUpTo: number,
+  lines: string[],
+  by: string,
+  data: Record<string, unknown> = {},
+): StateSectionOperationResult {
+  const span = resolveStateSection(stateBodyOf(content).body, target);
+  return {
+    content,
+    updated: span ? [span.heading] : [],
+    skipped: [],
+    data,
+    entry: { lines, by },
+    ...(insideUnclosedFence(content, insertedUpTo) ? { unreadable: true } : {}),
+  };
+}
+
+function stateNothingDone(content: string, field: string, reason: string, data: Record<string, unknown> = {}): StateSectionOperationResult {
+  return { content, updated: [], skipped: [{ field, reason }], data };
+}
+
+/** The heading a missing list section is created with. */
+const SECTION_KIND_SCAFFOLDS = Object.freeze({ decisions: '## Decisions', blockers: '### Blockers', session: '## Session' });
+
+/** Add one entry at the end of its section, taking the place of the placeholder lines there. */
+export function appendStateEntry(
+  content: string,
+  change: Extract<StateSectionOperation, { op: 'append-entry' }>,
+): StateSectionOperationResult {
+  const { target, entry } = change;
+  const lines = entry.split(/\r?\n/);
+  const { body, base } = stateBodyOf(content);
+  const span = resolveStateSection(body, target);
+  if (span) {
+    const { from, to } = stateSectionBounds(content, body, base, span);
+    const section = content.slice(from, to);
+    if (change.ifPresent === 'skip' && section.split('\n').some((line) => line.trim() === entry.trim())) {
+      return stateNothingDone(content, stateSectionName(target), 'duplicate');
+    }
+    const head = content.slice(0, from) + stripPlaceholderLines(section).trimEnd() + '\n' + entry;
+    return stateAddition(`${head}\n${content.slice(to)}`, target, head.length - 1, lines, lines[0]);
+  }
+  if (!change.create) return stateNothingDone(content, stateSectionName(target), 'no_section');
+  // A new section: `next` holds the entry `tail` characters before its end.
+  const added = (next: string, tail: number, data: Record<string, unknown>): StateSectionOperationResult =>
+    stateAddition(next, target, next.length - tail - 1, lines, lines[0], data);
+  if ('kind' in target) {
+    return added(scaffoldStateListSection(content, SECTION_KIND_SCAFFOLDS[target.kind], entry), 1, { created: true });
+  }
+  const heading = `${'#'.repeat(target.level ?? 2)} ${target.heading}`;
+  if (target.within === undefined) return added(scaffoldStateListSection(content, heading, entry), 1, { created: true });
+  const parent = resolveStateSection(body, { heading: target.within, level: stateParentLevel(target), within: undefined });
+  if (parent === null) {
+    const parentHeading = `${'#'.repeat(stateParentLevel(target))} ${target.within}`;
+    return added(
+      scaffoldStateListSection(content, `${parentHeading}\n\n${heading}`, entry),
+      1,
+      { created: true, subsectionCreated: true },
+    );
+  }
+  const { from, to } = stateSectionBounds(content, body, base, parent);
+  const kept = content.slice(from, to).trimEnd();
+  const head = content.slice(0, from) + `${kept ? `${kept}\n\n` : ''}${heading}\n\n${entry}`;
+  return stateAddition(`${head}\n${content.slice(to)}`, target, head.length - 1, lines, lines[0], { subsectionCreated: true });
+}
+
+const STATE_BULLET_RE = /^([ \t]*)[-*+](?:\s|$)/;
+const STATE_THEMATIC_BREAK_RE = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+
+/** True when a section's visible lines still hold a list entry or a table row. */
+function holdsStateEntry(visible: string[]): boolean {
+  let rows = false;
+  return visible.some((line, i) => {
+    const text = line.trim();
+    if (!text.startsWith('|')) rows = false;
+    else if (rows) return true;
+    else rows = i > 0 && visible[i - 1].trim().startsWith('|') && isDelimiterRow(splitTableRow(text));
+    return (STATE_BULLET_RE.test(line) && !STATE_THEMATIC_BREAK_RE.test(line)) || /^[ \t]*\d+[.)]\s/.test(line);
+  });
+}
+
+/**
+ * Remove each list entry whose first line holds the text, with the lines
+ * indented under it. A section left without entries gets one `None`.
+ */
+export function removeStateEntries(
+  content: string,
+  change: Extract<StateSectionOperation, { op: 'remove-entries' }>,
+): StateSectionOperationResult {
+  const name = stateSectionName(change.target);
+  const { body, base } = stateBodyOf(content);
+  const span = resolveStateSection(body, change.target);
+  if (!span) return stateNothingDone(content, name, 'no_section', { sectionFound: false, matched: false });
+  const { from, to } = stateSectionBounds(content, body, base, span);
+  const section = content.slice(from, to);
+  const visibleOf = (text: string): string[] =>
+    blankBlockComments(maskFencedLines(text).split('\n'), new Map(tokenizeHeadings(text).map((h) => [h.line, h])));
+  const lines = section.split('\n');
+  const visible = visibleOf(section);
+  const needle = change.containing.toLowerCase();
+  const indentOf = (line: string): number => line.length - line.trimStart().length;
+  const kept: string[] = [];
+  let matched = false;
+  for (let i = 0; i < lines.length;) {
+    const bullet = STATE_THEMATIC_BREAK_RE.test(visible[i]) ? null : STATE_BULLET_RE.exec(visible[i]);
+    if (!bullet) {
+      kept.push(lines[i++]);
+      continue;
+    }
+    // The entry runs over the lines indented under it, blank lines between them included.
+    let end = i + 1;
+    for (let j = end; j < lines.length; j++) {
+      if (lines[j].trim() === '') continue;
+      if (indentOf(lines[j]) <= bullet[1].length) break;
+      end = j + 1;
+    }
+    if (lines[i].toLowerCase().includes(needle)) matched = true;
+    else kept.push(...lines.slice(i, end));
+    i = end;
+  }
+  if (!matched) return stateNothingDone(content, name, 'no_match', { sectionFound: true, matched: false });
+
+  let next = kept.join('\n');
+  const left = visibleOf(next);
+  if (!holdsStateEntry(left)) {
+    const child = left.findIndex((line) => /^ {0,3}#{1,6}\s/.test(line));
+    const own = child < 0 ? kept : kept.slice(0, child);
+    const rest = child < 0 ? [] : kept.slice(child);
+    if (!own.some((line) => isNothingWording(line.trim()) && line.trim() !== '')) {
+      const above = own.join('\n').trimEnd();
+      next = `${above ? `${above}\n` : ''}\nNone\n${rest.length > 0 ? `\n${rest.join('\n')}` : ''}`;
+    }
+  }
+  return {
+    content: content.slice(0, from) + next + content.slice(to),
+    updated: [span.heading],
+    skipped: [],
+    data: { sectionFound: true, matched: true },
+  };
+}
+
+/** Add one row to the section's table of these columns, or add the table. */
+export function insertStateTableRow(
+  content: string,
+  change: Extract<StateSectionOperation, { op: 'insert-table-row' }>,
+): StateSectionOperationResult {
+  const { target, columns, title } = change;
+  const row = `| ${change.cells.map((cell) => escapeCell(cell.split(FIELD_LINE_BREAK_RE).join(' '))).join(' | ')} |`;
+  const header = `| ${columns.join(' | ')} |`;
+  const delimiter = `|${columns.map((column) => '-'.repeat(column.length + 2)).join('|')}|`;
+  const { body, base } = stateBodyOf(content);
+  const span = resolveStateSection(body, target);
+
+  if (!span) {
+    if (!change.create) return stateNothingDone(content, stateSectionName(target), 'no_section');
+    const scaffold = ['', `## ${stateSectionName(target)}`, '', header, delimiter, row, ''].join('\n');
+    const next = content.trimEnd() + '\n' + scaffold;
+    return stateAddition(next, target, next.length - 2, [header, delimiter, row], row, { created: true });
+  }
+
+  const from = base + span.bodyStart;
+  const section = content.slice(from, base + span.end).trimEnd();
+  const eol = /\r\n/.test(section) ? '\r\n' : '\n';
+  const lines = section.split(/\r?\n/);
+  // This table by its header cells: another table may share the section (#2245).
+  const headerIndex = lines.findIndex((line, i) => {
+    const next = lines[i + 1]?.trim();
+    if (!line.trim().startsWith('|') || line.trim().indexOf('|', 1) === -1 || !next?.startsWith('|')) return false;
+    const cells = splitTableRow(line);
+    const under = splitTableRow(lines[i + 1]);
+    return isDelimiterRow(under) && under.length === cells.length && cells.length === columns.length
+      && cells.every((cell, c) => cell.trim().toLowerCase() === columns[c].toLowerCase());
+  });
+  const spliced = (next: string, endOfRow: number, added: string[]): StateSectionOperationResult => stateAddition(
+    content.slice(0, from) + next + content.slice(from + section.length), target, from + endOfRow, added, row,
+  );
+
+  if (headerIndex < 0) {
+    const added = [...(title === undefined ? [] : [title]), header, delimiter, row];
+    const next = [section, ...(title === undefined ? [] : [title, '']), header, delimiter, row, ''].join(eol);
+    return spliced(next, next.length - eol.length - 1, added);
+  }
+  const delimiterIndex = headerIndex + 1;
+  // Every `|` line after the delimiter is a row, ragged ones included.
+  let last = delimiterIndex;
+  while (lines[last + 1]?.trim().startsWith('|')) last++;
+  if (last === delimiterIndex) {
+    // An empty table: its own "nothing here" line gives way to the row.
+    const first = lines.findIndex((line, i) => i > delimiterIndex && line.trim() !== '');
+    if (first > 0 && isNothingWording(lines[first].trim())) lines.splice(first, 1);
+  }
+  lines.splice(last + 1, 0, row);
+  return spliced(lines.join(eol), lines.slice(0, last + 2).join(eol).length - 1, [row]);
+}
+

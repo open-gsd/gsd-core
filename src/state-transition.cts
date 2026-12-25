@@ -18,6 +18,7 @@
 import frontmatter = require('./frontmatter.cjs');
 import { stateReplaceField, stateExtractField, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, leadingCalendarDate } from './state-document.cjs';
 import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus } from './state-document.cjs';
+import { isStateSectionTarget, type StateSectionTarget } from './state-document.cjs';
 import { tokenizeHeadings, withSection, maskFences, scanFencedBlocks } from './markdown-sectionizer.cjs';
 import type { HeadingToken } from './markdown-sectionizer.cjs';
 import { deriveProgressFromRoadmap, clampPercent, clampPercentFromFraction, renderProgressBar } from './phase-lifecycle.cjs';
@@ -594,6 +595,13 @@ export type StateFieldAssertion = {
   readonly value?: string;
   /** ADR-4629 §8.6: the lines this write adds to the target must carry the subject's label. */
   readonly labelled?: boolean;
+  /**
+   * For a `'section'` assertion: where the section is, by the one resolver.
+   * `field` stays the name used in reports. Absent = the heading named `field`.
+   */
+  readonly section?: StateSectionTarget;
+  /** `'none'`: the change is worked out under the lock and the caller claims no earlier value. */
+  readonly prior?: 'none';
 };
 
 /** ADR-4629 §8.6: whom a write is about. A milestone `ref` of null is a project with no versioned milestone. */
@@ -630,6 +638,11 @@ export type StateWriteIntentInit = {
   /** Required for an `open` intent, refused for a `rebuild` one. The caller supplies it. */
   readonly subject?: StateWriteSubject;
   readonly pointerMove?: StatePointerMove;
+  /**
+   * `'expected'`: a frontmatter key or body unit that ends up as the same sync
+   * leaves it on the unchanged file is the sync's change, not the caller's.
+   */
+  readonly syncRefresh?: 'expected';
 };
 
 function stateWriteIntentError(code: string, message: string): Error & { code: string } {
@@ -689,6 +702,7 @@ export type StateWriteIntent = StateTransaction & {
   /** Present on every `open` intent. */
   readonly subject?: StateWriteSubject;
   readonly pointerMove?: StatePointerMove;
+  readonly syncRefresh?: 'expected';
 };
 
 /**
@@ -743,6 +757,24 @@ export function createStateWriteIntent(
       err.code = 'STATE_WRITE_INTENT_TARGET_INVALID';
       throw err;
     }
+    if (a.section !== undefined && (a.target !== 'section' || !isStateSectionTarget(a.section))) {
+      throw stateWriteIntentError(
+        'STATE_WRITE_INTENT_SECTION_INVALID',
+        `assertion ${JSON.stringify(a.field)} has an invalid section target ${JSON.stringify(a.section)}`,
+      );
+    }
+    if (a.prior !== undefined && a.prior !== 'none') {
+      throw stateWriteIntentError(
+        'STATE_WRITE_INTENT_PRIOR_INVALID',
+        `assertion ${JSON.stringify(a.field)} has unknown prior ${JSON.stringify(a.prior)}; expected 'none'`,
+      );
+    }
+  }
+  if (init.syncRefresh !== undefined && init.syncRefresh !== 'expected') {
+    throw stateWriteIntentError(
+      'STATE_WRITE_INTENT_SYNC_REFRESH_INVALID',
+      `unknown syncRefresh ${JSON.stringify(init.syncRefresh)}; expected 'expected'`,
+    );
   }
   // C2 (ADR-4629 §8.2): `target` / `value` are copied only when the caller set
   // them, so a C1-shaped assertion stays exactly `{ field, requirement }`.
@@ -753,12 +785,15 @@ export function createStateWriteIntent(
       ...(a.target !== undefined ? { target: a.target } : {}),
       ...(a.value !== undefined ? { value: a.value } : {}),
       ...(a.labelled !== undefined ? { labelled: a.labelled } : {}),
+      ...(a.section !== undefined ? { section: Object.freeze({ ...a.section }) } : {}),
+      ...(a.prior !== undefined ? { prior: a.prior } : {}),
     })),
   );
   return Object.freeze({
     ...transaction,
     assertions,
     scope: init.scope ?? 'narrow',
+    ...(init.syncRefresh !== undefined ? { syncRefresh: init.syncRefresh } : {}),
     ...stateWriteSubjectParts(transaction.kind, init),
   });
 }
