@@ -9205,7 +9205,7 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
       // A header that stands outside the examples but is hidden is unknown, never the checklist's answer.
       const openerBlock = ['  ```text', '<!-- x', '```', ''];
       const note = ['<!-- note -->', ''];
-      const planned =plansStatus('| 3. P3 | 0/1 | Planned |');
+      const planned = plansStatus('| 3. P3 | 0/1 | Planned |');
       const hiddenTable = ['<!--', '```', ...plansStatus('| 3. P3 | 0/1 | Old |'), '-->', ''];
       const openerAroundExample = ['```', '<!-- x', '```markdown', ...table('| Version | Status |', '| v1.0 | Shipped |').slice(0, 3), '```', ''];
       for (const [shape, eol, blocks] of [
