@@ -29816,6 +29816,19 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     }
   }
 
+  // #7459: an empty date keeps the date and drops the description, as the plain
+  // spelling on origin/next does.
+  for (const spelling of Object.keys(LABELS)) {
+    for (const command of ['update', 'patch']) {
+      test(`#7459 row 7b: ${command} of an empty \`Last Activity\` on \`${LABELS[spelling]('Last activity')}\` -> date kept, description removed`, (t) => {
+        const args = command === 'update' ? ['update', 'Last Activity', ''] : ['patch', '--Last Activity', ''];
+        const state = second('Last activity', '2026-01-01 — did a thing')(spelling);
+        const fm = fmOf7459(run7459(t, args, { state }).after);
+        assert.deepStrictEqual([String(fm.last_activity), fm.last_activity_desc], ['2026-01-01', undefined]);
+      });
+    }
+  }
+
   // #7459: two lines of one patch decide each key together.
   const paired = (spelling) => settled7459(BODY7459.flatMap((l) => (l.startsWith('Phase:')
     ? [`${LABELS[spelling]('Phase')} 1 of 2 (One)`, `${LABELS[spelling]('Current Phase Name')} One`] : [l])));
