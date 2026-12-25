@@ -35,7 +35,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { PHASE_NUMBER_TOKEN_SOURCE, scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { listMilestonePhaseDirs, getAllArchivedPhaseDirs } = phaseLocator;
+const { listMilestonePhaseDirs, getAllArchivedPhaseDirs, isActivePhasesDirInside, reportSkippedFolder } = phaseLocator;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import auditMod = require('./audit.cjs');
 const { isAuditItemAcknowledged, deriveUatGapSnapshotValue, deriveArtifactStatus } = auditMod;
@@ -46,7 +46,7 @@ const { reportStatusOf, isReportContained, VERIFICATION_STATUS } = verificationM
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import pristineBaseline = require('./pristine-baseline.cjs');
 const { gitExec } = pristineBaseline;
-import { sanitizeForDisplay, PathAcceptance } from './security.cjs';
+import { sanitizeForDisplay, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { requirePlanningArtifactPath, requireProjectContext, type ProjectContext } from './project-context.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-loader.cjs is an export= CommonJS module
 import configLoader = require('./config-loader.cjs');
@@ -188,7 +188,11 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
   // one and silently reinstates the bug.
   const scanTargets: { dir: string; phaseDir: string; milestone?: string }[] = [];
 
-  if (hasActivePhases) {
+  // #7419: an active folder that leaves the planning root is not read, as an unreadable one is not.
+  const activeInside = isActivePhasesDirInside(ctx, phasesDir);
+  if (!activeInside) reportSkippedFolder(ctx, phasesDir, 'it links outside the planning folder');
+
+  if (hasActivePhases && activeInside) {
     // #3185 (ADR-3180 Decision 1): routed through the canonical owner
     // instead of a hand-rolled readdirSync + isDirInMilestone filter, which
     // also never excluded sentinels, unlike the owner.
@@ -337,9 +341,14 @@ function cmdAuditUat(ctx: ProjectContext, raw: boolean): void {
     // itself the single source of truth — no duplicate pending-todo entry
     // required.
     const deferredFile = 'deferred-items.md';
-    if (files.includes(deferredFile) && isReportContained(phaseDir, path.join(phaseDir, deferredFile))) {
+    // Asked of the disk, not of `files`: one that ignores case answers for `DEFERRED-ITEMS.md`.
+    // An archived file stays inside its phase folder; an active one inside the planning scope, as in audit-open.
+    const deferredPath = path.join(phaseDir, deferredFile);
+    if (fs.existsSync(deferredPath) && (milestone !== undefined
+      ? isReportContained(phaseDir, deferredPath)
+      : tryWithinRoot(deferredPath, planningDir(ctx), PathAcceptance.AbsoluteInsideRoot) !== null)) {
       filesScanned++;
-      const content = readNormalizedDocument(path.join(phaseDir, deferredFile));
+      const content = readNormalizedDocument(deferredPath);
       const items = parseDeferredItems(content);
       if (items.length > 0) {
         results.push({

@@ -36,7 +36,7 @@ import phaseIdMod = require('./phase-id.cjs');
 const { scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocator = require('./phase-locator.cjs');
-const { getAllArchivedPhaseDirs, labelPhaseTargets, selectPhaseTarget } = phaseLocator;
+const { getAllArchivedPhaseDirs, isActivePhasesDirInside, labelPhaseTargets, reportSkippedFolder, selectPhaseTarget } = phaseLocator;
 import { requireSafePath, sanitizeForDisplay, sanitizeLabel, tryWithinRoot, PathAcceptance } from './security.cjs';
 import { platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1001,14 +1001,16 @@ interface AuditPhaseTarget {
 
 type PhaseCategory = 'uat_gaps' | 'verification_gaps' | 'context_questions' | 'deferred_items';
 
-/** The names each phase-scoped category reads out of a phase folder `dir`. */
-const PHASE_ARTIFACT_NAMES: Record<PhaseCategory, (names: string[], dir: string) => string[]> = {
+/** The names each phase-scoped category reads out of the phase folder of `target`. */
+const PHASE_ARTIFACT_NAMES: Record<PhaseCategory, (names: string[], target: AuditPhaseTarget) => string[]> = {
   // Scoped to THIS phase's own token (#3511) so a stray, cross-phase, or
   // ad-hoc report cannot surface as this phase's gap.
-  uat_gaps: (names, dir) => scopeToPhase(names.filter(f => f.includes('-UAT') && f.endsWith('.md')), dir),
-  verification_gaps: (names, dir) => scopeToPhase(names.filter(f => f.includes('-VERIFICATION') && f.endsWith('.md')), dir),
+  uat_gaps: (names, { dir }) => scopeToPhase(names.filter(f => f.includes('-UAT') && f.endsWith('.md')), dir),
+  verification_gaps: (names, { dir }) => scopeToPhase(names.filter(f => f.includes('-VERIFICATION') && f.endsWith('.md')), dir),
   context_questions: (names) => names.filter(f => f.includes('-CONTEXT') && f.endsWith('.md')),
-  deferred_items: (names) => names.filter(f => f === DEFERRED_ITEMS_FILENAME),
+  // Asked of the disk, not of the listing: one that ignores case answers for `DEFERRED-ITEMS.md`.
+  deferred_items: (_names, { fullPath }) =>
+    fs.existsSync(path.join(fullPath, DEFERRED_ITEMS_FILENAME)) ? [DEFERRED_ITEMS_FILENAME] : [],
 };
 
 /**
@@ -1029,8 +1031,9 @@ function listPhaseArtifacts(
   } catch {
     return { files, linkedOutside };
   }
-  for (const name of PHASE_ARTIFACT_NAMES[category](names, target.dir)) {
+  for (const name of PHASE_ARTIFACT_NAMES[category](names, target)) {
     const filePath = path.join(target.fullPath, name);
+    if (!fs.existsSync(filePath)) continue; // a dangling link holds nothing
     const safePath = tryWithinRoot(filePath, target.containedIn, PathAcceptance.AbsoluteInsideRoot);
     const leavesPhase = target.milestone !== undefined
       && tryWithinRoot(filePath, target.fullPath, PathAcceptance.AbsoluteInsideRoot) === null;
@@ -1101,7 +1104,10 @@ function listAuditPhaseTargets(planDir: string, ctx: ProjectContext): { targets:
   let activeUnreadable = false;
 
   const phasesDir = path.join(planDir, 'phases');
-  if (fs.existsSync(phasesDir)) {
+  if (!isActivePhasesDirInside(ctx, phasesDir)) {
+    reportSkippedFolder(ctx, phasesDir, 'it links outside the planning folder');
+    activeUnreadable = true;
+  } else if (fs.existsSync(phasesDir)) {
     try {
       const dirs = fs.readdirSync(phasesDir, { withFileTypes: true })
         .filter(e => e.isDirectory())
@@ -1759,6 +1765,10 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
   if (PHASE_SCOPED.has(category as string)) {
     if (!phase) ioError('--phase is required for this --category');
     if (!file) ioError('--file is required for this --category');
+    const phasesDir = path.join(planDir, 'phases');
+    if (!archivedMilestone && !isActivePhasesDirInside(ctx, phasesDir)) {
+      ioError(`refusing to acknowledge: ${formatDiagnosticToken(phasesDir)} links outside the planning folder`);
+    }
     const [target, ...rivals] = resolvePhaseTargets(planDir, ctx, phase as string, archivedMilestone as string | null);
     if (!target) {
       const where = archivedMilestone ? ` (archived-milestone ${formatDiagnosticToken(archivedMilestone as string)})` : '';
@@ -1775,7 +1785,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       ioError(`refusing to acknowledge ${formatDiagnosticToken(file as string)}: it links outside the folder it must stay in`);
     }
     const safeFilePath = files.find((entry) => entry.name === file)?.safePath;
-    if (safeFilePath === undefined || !fs.existsSync(safeFilePath)) {
+    if (safeFilePath === undefined) {
       ioError(`file not found: ${formatDiagnosticToken(file as string)}`);
       return; // unreachable — ioError throws
     }
@@ -1858,13 +1868,13 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
   if (category === 'debug_sessions') {
     if (!slug) ioError('--slug is required for --category debug_sessions');
     safeFilePath = requireSafePath(path.join(planDir, 'debug', `${slug as string}.md`), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
-    if (!fs.existsSync(safeFilePath)) ioError(`file not found: debug/${slug as string}.md`);
+    if (!fs.existsSync(safeFilePath)) ioError(`file not found: ${formatDiagnosticToken(`debug/${slug as string}.md`)}`);
     const content = fs.readFileSync(safeFilePath, 'utf-8');
     currentValue = deriveArtifactStatus(extractFrontmatter(content, safeFilePath));
   } else if (category === 'threads') {
     if (!slug) ioError('--slug is required for --category threads');
     safeFilePath = requireSafePath(path.join(planDir, 'threads', `${slug as string}.md`), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
-    if (!fs.existsSync(safeFilePath)) ioError(`file not found: threads/${slug as string}.md`);
+    if (!fs.existsSync(safeFilePath)) ioError(`file not found: ${formatDiagnosticToken(`threads/${slug as string}.md`)}`);
     const content = fs.readFileSync(safeFilePath, 'utf-8');
     currentValue = deriveThreadStatus(extractFrontmatter(content, safeFilePath), content);
   } else if (category === 'seeds') {
@@ -1905,7 +1915,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       safeFilePath = requireSafePath(path.join(seedsAckDir, ackCandidate), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
     } else {
       safeFilePath = requireSafePath(path.join(seedsAckDir, `${seedId as string}.md`), planDir, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
-      ioError(`file not found: seeds/${seedId as string}.md`);
+      ioError(`file not found: ${formatDiagnosticToken(`seeds/${seedId as string}.md`)}`);
     }
     const content = fs.readFileSync(safeFilePath, 'utf-8');
     currentValue = deriveSeedStatus(extractFrontmatter(content, safeFilePath));
@@ -1917,12 +1927,12 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
     // outright, and even a path fix alone would have thrown here.
     const rootTodos = todosDir(ctx);
     safeFilePath = requireSafePath(path.join(rootTodos, 'pending', filename as string), rootTodos, 'audit acknowledge target', PathAcceptance.AbsoluteInsideRoot);
-    if (!fs.existsSync(safeFilePath)) ioError(`file not found: todos/pending/${filename as string}`);
+    if (!fs.existsSync(safeFilePath)) ioError(`file not found: ${formatDiagnosticToken(`todos/pending/${filename as string}`)}`);
     currentValue = ''; // presence-only — see scanTodos
   } else if (category === 'quick_tasks') {
     if (!quickDir) ioError('--dir is required for --category quick_tasks');
     const taskDir = requireSafePath(path.join(planDir, 'quick', quickDir as string), planDir, 'audit acknowledge target dir', PathAcceptance.AbsoluteInsideRoot);
-    if (!fs.existsSync(taskDir)) ioError(`directory not found: quick/${quickDir as string}`);
+    if (!fs.existsSync(taskDir)) ioError(`directory not found: ${formatDiagnosticToken(`quick/${quickDir as string}`)}`);
     // Shared with scanQuickTasks (#3458 follow-up) so the reader and this
     // writer can never disagree about which file is the task's record.
     const resolvedSummaryPath = resolveQuickTaskSummaryFile(taskDir, quickDir as string);
@@ -1943,7 +1953,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       fmForCreate = { status: 'missing' };
     }
   } else {
-    ioError(`unknown --category "${category as string}". Available: debug_sessions, quick_tasks, threads, todos, seeds, uat_gaps, verification_gaps, context_questions, deferred_items`);
+    ioError(`unknown --category ${formatDiagnosticToken(category as string)}. Available: debug_sessions, quick_tasks, threads, todos, seeds, uat_gaps, verification_gaps, context_questions, deferred_items`);
     return; // unreachable — ioError throws — satisfies TS control-flow analysis
   }
 
