@@ -11,7 +11,8 @@
  *
  * Every payload below was captured by EXECUTING the pre-move router (`gsd-tools check decision-coverage-verify`)
  * on origin/next in a fixture project; the tests compare the deep value AND the serialized key
- * order (stdout is byte-identical only if the payload's insertion order is preserved).
+ * order (stdout is byte-identical only if the payload's insertion order is preserved). One text is
+ * newer: the note in U2h's message about commits that could not be determined (#7317).
  * `outcome`/`block` are the new GateVerdict fields; their mapping from today's payload is
  * recorded per case (see 50-test-matrix.md, API contract).
  *
