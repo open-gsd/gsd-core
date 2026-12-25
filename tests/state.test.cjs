@@ -28121,6 +28121,68 @@ describe('#7458 C: nothing that works today is refused', () => {
     assert.ok(!after.includes('- a') && !after.includes('None'), after);
   });
 
+  // A pointer read elsewhere because a removed entry held the line is no move by the write.
+  const onPhase1 = (...entries) => fm7458().replace('status: unknown', 'status: unknown\ncurrent_phase: 1')
+    + lines7458('# Project State', '', '## Current Position', '', 'Phase: 1 of 3 (A)', '', '### Blockers/Concerns', '', ...entries);
+  for (const line of ['**Current Plan:** 2', '**Current Phase:** 2', '**Current Phase Name:** Zed']) {
+    test(`C: resolve-blocker of an entry that holds "${line}" -> written`, (t) => {
+      const { after } = ok7458(t, onPhase1('- api', `  ${line}`, '- db'), ['resolve-blocker', '--text', 'api']);
+      assert.ok(!after.includes('- api') && !after.includes(line) && after.includes('- db'), after);
+    });
+
+    test(`C: add-blocker of an entry that holds "${line}" -> refused`, (t) => {
+      const before = onPhase1('- db');
+      const project = project7458(t, before);
+      const result = cli7458(project, addArgs7458.blocker(`x\n${line}`));
+      assert.strictEqual(result.exitCode, 1, JSON.stringify(result.json));
+      assert.match(result.stderr, /subject_mismatch/);
+      assert.strictEqual(project.read(), before);
+    });
+
+    test(`C: add-blocker beside an entry that holds "${line}" -> written, the line kept`, (t) => {
+      const { after } = ok7458(t, onPhase1('- api', `  ${line}`), addArgs7458.blocker('ops'));
+      assert.ok(after.includes(`- api\n  ${line}\n`) && after.includes('- ops'), after);
+    });
+  }
+
+  // No command removes entries for a named phase, so the write is declared here.
+  const removeForPhase1 = (project, changes) => {
+    const section = { kind: 'blockers' };
+    const intent = stateTransitionMod.createStateWriteIntent(
+      stateTransitionMod.openStateTransaction({ snapshot: {}, resync: true }),
+      {
+        assertions: [{ field: 'Blockers', target: 'section', section, requirement: 'best-effort', labelled: true }],
+        subject: { kind: 'phase', ref: '1' },
+        syncRefresh: 'expected',
+      },
+    );
+    return stateLib.applyStateWriteIntent(
+      path.join(project.dir, '.planning', 'STATE.md'), intent, changes, resolveProjectContext(project.dir),
+    );
+  };
+
+  test('C: a phase subject removes an entry that holds another phase\'s pointer line -> written', (t) => {
+    const project = project7458(t, onPhase1('- api', '  **Current Phase:** 2', '- db'));
+    const result = removeForPhase1(project, [{ op: 'remove-entries', target: { kind: 'blockers' }, containing: 'api' }]);
+    assert.strictEqual(result.ok, true, JSON.stringify(result));
+    assert.ok(!project.read().includes('- api'), project.read());
+  });
+
+  test('C: a removal that also moves the pointer outside its section -> refused', (t) => {
+    const before = onPhase1('- api', '- db');
+    const project = project7458(t, before);
+    const result = removeForPhase1(project, (content) => content.replace('- api\n', '').replace('Phase: 1 of 3 (A)', 'Phase: 2 of 3 (B)'));
+    assert.ok(result.reasons.includes('subject_mismatch') && result.reasons.includes('out_of_scope'), JSON.stringify(result));
+    assert.strictEqual(project.read(), before);
+  });
+
+  test('C: an entry added after a `Progress:` line that stands under the last entry -> written', (t) => {
+    const project = uncounted(t, lines7458('# Project State', '', '## Decisions', '', '- d item 1', '**Progress:** 99%'));
+    const result = cli7458(project, ['add-decision', '--phase', '2', '--summary', 'new']);
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    assert.ok(project.read().includes('new'), project.read());
+  });
+
   test('C: record-metric with no frontmatter and a Paused At line already in the section -> written', (t) => {
     const before = lines7458('# Project State', '', '## Performance Metrics', '', 'Paused At: In progress', '**Paused At:** ');
     const { after } = ok7458(t, before, addArgs7458.metric());
