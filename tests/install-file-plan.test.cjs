@@ -300,8 +300,15 @@ describe('#7472 the capability skill writers leave the user\'s files alone', () 
     // U+017F upper-cases to S, so a filesystem that folds through upper case sees "preferences".
     ['dev-preference\u017f', false],
     ['dev-preferences-extra', true],
+    // NTFS reaches a directory through its stream name and through its short name.
+    ['dev-preferences::$INDEX_ALLOCATION', false],
+    ['gsd-de~1', false],
+    ['GSD-DE~1', false],
+    ['a~b', true],
   ]) {
-    test(`a capability skill ${JSON.stringify(stem)} is ${accepted ? 'read' : 'refused'}`, (t) => {
+    // Windows cannot create the colon name, so a refusal there would show nothing.
+    const skip = process.platform === 'win32' && stem.includes(':') && 'the name cannot be created';
+    test(`a capability skill ${JSON.stringify(stem)} is ${accepted ? 'read' : 'refused'}`, { skip }, (t) => {
       const { registry } = capabilityHome(t, stem);
       const { readInstalledCapabilitySkill } = require('../gsd-core/bin/lib/install-profiles.cjs');
       assert.equal(readInstalledCapabilitySkill(stem, registry) !== null, accepted);
