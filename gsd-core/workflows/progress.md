@@ -283,7 +283,20 @@ Track:
 Scan ALL phases for outstanding verification debt using the CLI. Milestone scoping note (#3782): the audit milestone-filters the ACTIVE phase tree (`getMilestonePhaseFilter`), and deliberately adds ARCHIVED milestone trees unfiltered — each archived result carries an `archived_milestone` stamp. `summary.total_items` spans BOTH populations, so never read it as current-milestone debt.
 
 ```bash
-DEBT=$(gsd_run query audit-uat --raw 2>/dev/null)
+DEBT_ERR=$(mktemp "${TMPDIR:-/tmp}/gsd-debt-err-XXXXXX")
+DEBT_RC=0
+DEBT=$(gsd_run query audit-uat --raw 2>"$DEBT_ERR") || DEBT_RC=$?
+NO_PHASES='Error: No phases directory found in planning directory'
+NO_PHASES_JSON='{"ok":false,"reason":"unknown","message":"No phases directory found in planning directory"}'
+if [ "$DEBT_RC" -ne 0 ] && grep -qxF -e "$NO_PHASES" -e "$NO_PHASES_JSON" "$DEBT_ERR"; then
+  # No phase exists yet, so there is no debt to check.
+  DEBT=""
+  grep -vxF -e "$NO_PHASES" -e "$NO_PHASES_JSON" "$DEBT_ERR" >&2 || true
+else
+  cat "$DEBT_ERR" >&2
+  [ "$DEBT_RC" -eq 0 ] || { DEBT=""; echo "Verification debt: not checked (audit-uat failed — see the error above)" >&2; }
+fi
+rm -f "$DEBT_ERR"
 # A cross-population audit is exactly the payload that can exceed the CLI's
 # ~50KB stdout budget (io.cjs swaps in an `@file:<tmp>` pointer) — unwrap it
 # before jq, the same pattern Step 1's INIT fetch uses, or every counter
@@ -303,6 +316,8 @@ Track: `outstanding_debt` — `CURRENT_DEBT`, the non-archived (current-mileston
 Archived debt stays VISIBLE — an item archived still-open is still open (the archived set can include an unrun security-boundary test). Render it as its own labeled line; never fold it into the current-milestone total and never filter it away.
 
 `summary.parse_gap_files` counts EVERY file with `parse_gap: true`, archived or not — deliberately cross-population, unlike `outstanding_debt` (which #3782 scopes to non-archived results). An outstanding item does not stop mattering because its phase belongs to an already-archived milestone: a deferred human-UAT scenario or a `skipped` live-stack test is exactly what gets archived still-open, so an archived parse gap is exactly as much unread outstanding work as an archived `result: pending` row — it surfaces through `parse_gap_files` and the unparsed row below, keeping the whole cross-population picture visible.
+
+**If the block printed `not checked`:** the report shows `Verification debt: not checked` and that error where the debt section goes, and progress goes on.
 
 **If outstanding_debt > 0 OR archived_debt > 0 OR parse_gap_files > 0:** Add a warning section to the progress report output (in the `report` step), placed between "## What's Next" and the route suggestion:
 

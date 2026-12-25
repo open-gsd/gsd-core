@@ -1296,7 +1296,7 @@ suite('#6088 one phase named twice is read, not refused', [
     ok({ json: { added: true } })),
   lock('audit-open acknowledge --phase 3 --phase 03',
     ['audit-open', 'acknowledge', '--category', 'uat_gaps', '--milestone', 'v1.0', '--phase', '3', '--phase', '03', '--file', 'nope.md'],
-    { exit: 1, reason: 'unknown', message: 'file not found: nope.md', after: { clean: true } }),
+    { exit: 1, reason: 'unknown', message: 'file not found: "nope.md"', after: { clean: true } }),
 ]);
 
 // Two flag values that differ are walked from the registry in cli-surface-parity.test.cjs.
