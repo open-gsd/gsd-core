@@ -340,6 +340,10 @@ node gsd-tools.cjs phase remove <phase> [--force]
 # The readers count those, and also read a leading number: `3) C`, `3-setup` and `3-01. C` are phase `3`.
 # A digit-led custom id such as `2FA` is read as itself when `phase_naming` is `custom` or a `Phase 2FA` heading declares it.
 # `phase complete` adds no second row beside a row the readers count. It reports that row instead.
+#
+# Plan coverage. The command refuses, and writes nothing, while a plan has no completion record: no SUMMARY, or one
+# with `status: blocked` (a `halted` SUMMARY is a record). Run the plan again, or retire it with `status: superseded`
+# in its PLAN frontmatter.
 node gsd-tools.cjs phase complete <phase>
 
 # Evaluate HUMAN-UAT results for a phase (markdown-aware; ignores false-positive contexts)
@@ -1296,7 +1300,8 @@ node gsd-tools.cjs verify-summary <path> [--check-count N]
 # Check PLAN.md structure + tasks
 node gsd-tools.cjs verify plan-structure <file>
 
-# Check all plans have summaries
+# Check every plan has a completion record: no SUMMARY, or one with `status: blocked`, reads incomplete.
+# `incomplete_plans` names both; `summary_count` counts SUMMARY files, blocked ones included.
 node gsd-tools.cjs verify phase-completeness <phase>
 
 # Check @-refs + paths resolve

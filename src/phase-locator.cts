@@ -56,7 +56,9 @@ const {
 } = phaseIdModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtilsModule = require('./core-utils.cjs');
-const { readSubdirectories, getPhaseFileStats, extractCanonicalPlanId, toPosixPath, findUnsummarizedPlans } = coreUtilsModule;
+const { readSubdirectories, getPhaseFileStats, extractCanonicalPlanId, toPosixPath } = coreUtilsModule;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-scan.cjs is an export= CommonJS module (#7392)
+import planScanModule = require('./plan-scan.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningDir, planningRoot, resolvePhaseIdConvention } = planningWorkspace;
@@ -69,7 +71,7 @@ import frontmatterModule = require('./frontmatter.cjs');
 const { extractFrontmatter } = frontmatterModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planDependencyGraphModule = require('./plan-dependency-graph.cjs');
-const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted, isSummaryFileBlocked } = planDependencyGraphModule;
+const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted } = planDependencyGraphModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import roadmapParserModule = require('./roadmap-parser.cjs');
 const { getMilestoneInfo, getMilestonePhaseFilter, getRoadmapPhaseInternal, sameMilestoneVersion } = roadmapParserModule;
@@ -692,13 +694,14 @@ function searchPhaseInDir(
     // #3183 (ADR-3180 Decision 2): the summary→plan pairing used to be a
     // bespoke rule local to this function (a third pairing rule alongside
     // scanPhasePlans's completion check and countMatchedSummaries). Routed
-    // through the canonical core-utils.findUnsummarizedPlans instead, which
+    // through plan-scan's planCompletion (core-utils.findUnsummarizedPlans), which
     // shares its `summaryCandidates` matching rule with countMatchedSummaries
     // so the count and this named list can never disagree.
     // #3345/#7392: a `status: blocked` SUMMARY is a failure record, so its plan stays incomplete, as in
     // cmdPhasePlanIndex. This one filtered list is also the readiness evidence below.
-    const countableSummaries = summaries.filter((f) => !isSummaryFileBlocked(path.join(phaseDir, f)));
-    const incompletePlans = findUnsummarizedPlans(plans, countableSummaries);
+    const { completionSummaries: countableSummaries, incompletePlans } = planScanModule.planCompletion(
+      phaseDir, plans, summaries,
+    );
 
     // #2830: reverse lookup from a completed plan's id (exact or canonical) to
     // its actual summary filename. Shared builder (also used by phase.cts's

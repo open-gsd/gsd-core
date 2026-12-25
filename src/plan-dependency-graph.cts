@@ -187,13 +187,10 @@ function readSummaryFrontmatterPrefix(summaryPath: string): string | null {
  * degrades to the pre-#3345 filename-existence behaviour rather than breaking
  * any caller. Fail-open by design, mirroring `isPlanSuperseded`'s posture.
  *
- * Callers: plan-scan.cts's `scanPhasePlans` (count side) and phase.cts's
- * `cmdPhasePlanIndex` (read side) BOTH filter their summary lists through it,
- * so the count and the `incomplete` list cannot re-diverge on the blocked
- * rule; state.cts's `scanOutstanding`, phase-locator.cts's `searchPhaseInDir`
- * (its `incomplete_plans` list and readiness evidence) and `planning inspect`
- * (its `incomplete_plans` report, halt read pairing and `summary_count`) do the
- * same, as does milestone.cts's `cmdRequirementsReadyIds` (#7319).
+ * Callers: plan-scan.cts only for completion: `scanPhasePlans` (count side) and
+ * `planCompletion` (#7392), which every reader that lists or gates on the plans
+ * without a completion record goes through, so the counts and the lists cannot
+ * re-diverge. milestone.cts's `cmdRequirementsReadyIds` (#7319) calls it too.
  */
 function isSummaryFileBlocked(summaryPath: string): boolean {
   const content = readSummaryFrontmatterPrefix(summaryPath);

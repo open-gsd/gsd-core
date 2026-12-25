@@ -42,7 +42,6 @@ import coreUtilsMod = require('./core-utils.cjs');
 // drift and no parity test needed to police one.
 const {
   toPosixPath, generateSlugInternal, readSubdirectories, extractCanonicalPlanId,
-  findUnsummarizedPlans,
 } = coreUtilsMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
@@ -176,7 +175,7 @@ import verifyMod = require('./verify.cjs');
 const { readVerificationStatus, VERIFICATION_STATUS, findVerificationStatusError } = verificationMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- plan-dependency-graph.cjs is an export= CommonJS module
 import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
-const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted, isSummaryFileBlocked } = planDependencyGraphMod;
+const { computeHaltPropagation, buildSummaryFileIndex, isSummaryFileHalted } = planDependencyGraphMod;
 
 // #612: `resolvePhaseIdConvention` selects the write-time milestone-scope
 // guard's terminator vocabulary (see assertDescriptionPreservesMilestoneScope).
@@ -1175,19 +1174,16 @@ function cmdPhasePlanIndex(ctx: ProjectContext, phase: string, raw: boolean): vo
   // extractCanonicalPlanId, which only ever handled the root-canonical
   // `-PLAN.md`/`-SUMMARY.md` naming form.
   //
-  // #3345: the summary list is filtered through the SAME shared predicate
-  // scanPhasePlans filters its countable set with
-  // (plan-dependency-graph.cjs's isSummaryFileBlocked), so a SUMMARY declaring
+  // #3345/#7392: planCompletion owns the rule, so a SUMMARY declaring
   // `status: blocked` reads as NO completion record here — has_summary false,
   // the plan lands in `incomplete` — exactly matching the count side. Fail-open
   // on a SUMMARY with no status key / unreadable file (filename fallback);
   // `status: halted` stays summarized (#2830 designed stop). summaryFileByPlanId
   // below still indexes EVERY summary on disk because the halted lookup is a
   // file resolution for reading status, not a completion pairing.
-  const countableSummaryFiles = summaryFiles.filter(
-    (f) => !isSummaryFileBlocked(path.join(phaseDir, f)),
+  const unsummarizedPlanFiles = new Set(
+    planScanMod.planCompletion(phaseDir, planFiles, summaryFiles).incompletePlans,
   );
-  const unsummarizedPlanFiles = new Set(findUnsummarizedPlans(planFiles, countableSummaryFiles));
   // #2830: reverse lookup from a completed plan's id (exact or canonical) to
   // the actual summary filename, so a plan's own SUMMARY frontmatter can be
   // read for its `status`. Shared builder (also used by phase-locator.cts's
@@ -7195,8 +7191,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
   // silently dropped — had no completion record (a confirmed production incident
   // closed a phase with 6/30 plans unexecuted, including its entire final UI
   // scope, with every tool-reported signal green). Now refuse completion when any
-  // plan lacks a matching *-SUMMARY.md, UNLESS that plan is explicitly retired
-  // via machine-readable `status: superseded` frontmatter (the #2349 marker).
+  // plan lacks a completion record (no *-SUMMARY.md, or one with `status: blocked`,
+  // #7392), UNLESS that plan is explicitly retired via machine-readable `status: superseded` frontmatter (the #2349 marker).
   //
   // scanPhasePlans is the superseded-AWARE counter (it drops status: superseded
   // plans from planFiles before returning), so a deliberately-retired plan never
@@ -7232,7 +7228,8 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
       ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,
     );
   }
-  const unsummarizedPlans = findUnsummarizedPlans(
+  const { incompletePlans: unsummarizedPlans, blockedPlans } = planScanMod.planCompletion(
+    phaseFullDir,
     coverageScan.planFiles,
     coverageScan.summaryFiles,
   );
@@ -7243,7 +7240,14 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
     // safe to print regardless of --json-errors. Path traversal sequences are not
     // a code-execution vector here (printed only, never reopened from the message).
     const sanitize = (name: string): string => name.replace(/[\u0000-\u001f\u007f]/g, '?');
-    const listed = unsummarizedPlans.slice(0, 20).map(sanitize).join(', ');
+    const blocked = new Set(blockedPlans);
+    const listed = unsummarizedPlans
+      .slice(0, 20)
+      .map((plan) => `${sanitize(plan)}${blocked.has(plan) ? ' (status: blocked)' : ''}`)
+      .join(', ');
+    const rerunNote = blocked.size > 0
+      ? ' Run a blocked plan again.'
+      : '';
     const more = unsummarizedPlans.length > 20 ? ` (and ${unsummarizedPlans.length - 20} more)` : '';
     // Audit surface (#2648 review M1): name how many plans were excluded as
     // superseded so a reviewer can see WHICH work was declared retired, not just
@@ -7257,8 +7261,9 @@ function cmdPhaseComplete(ctx: ProjectContext, phaseNum: string, raw: boolean): 
       ? ` ${supersededCount} plan(s) excluded as status: superseded (retired).`
       : '';
     error(
-      `Phase ${phaseNum} cannot be completed: ${unsummarizedPlans.length} plan(s) have no completion record (*-SUMMARY.md): ${listed}${more}.` +
+      `Phase ${phaseNum} cannot be completed: ${unsummarizedPlans.length} plan(s) have no completion record (no *-SUMMARY.md, or one with \`status: blocked\`): ${listed}${more}.` +
         supersededNote +
+        rerunNote +
         ` Execute the plans and write their summaries, or retire a plan with machine-readable \`status: superseded\` frontmatter (#2349) if it was deliberately dropped — a retired plan is excluded from this gate. ` +
         `Completing a phase with unexecuted plans is what lost an entire promised deliverable silently (#2648).`,
       ERROR_REASON.PHASE_PLAN_COVERAGE_INCOMPLETE,

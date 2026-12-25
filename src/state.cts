@@ -109,10 +109,6 @@ function phaseDisplayFor(ctx: ProjectContext, phaseNumber: string | number): str
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import scanPhasePlans = require('./plan-scan.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-import coreUtilsMod = require('./core-utils.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
 const { isPhaseComplete, VerificationStatusError } = verificationMod;
 // #4129: the single owner of "count the ROADMAP's milestone Complete rows"
@@ -1353,14 +1349,12 @@ function scanOutstanding(phasesDir: string, dir: string): { dir: string; outstan
   const phaseDirPath = path.join(phasesDir, dir);
   const scan = scanPhasePlans(phaseDirPath);
   if (scan.scope !== SCOPE.COMPLETE) return null;
-  // Blocked summaries (#3345) are filtered with the same shared predicate
-  // scanPhasePlans uses for its own count, so the named outstanding list can
-  // never disagree with a count-based decision.
-  const countableSummaries = scan.summaryFiles.filter(
-    (f) => !planDependencyGraphMod.isSummaryFileBlocked(path.join(phaseDirPath, f)),
+  // Blocked summaries (#3345) are left out by the same rule scanPhasePlans counts
+  // with, so the named outstanding list can never disagree with a count-based decision.
+  const { completionSummaries, incompletePlans: outstanding } = scanPhasePlans.planCompletion(
+    phaseDirPath, scan.planFiles, scan.summaryFiles,
   );
-  const outstanding = coreUtilsMod.findUnsummarizedPlans(scan.planFiles, countableSummaries);
-  return { dir, outstanding, planCount: scan.planFiles.length, summaryCount: countableSummaries.length };
+  return { dir, outstanding, planCount: scan.planFiles.length, summaryCount: completionSummaries.length };
 }
 
 function unsummarizedPlansForPositionPhase(
@@ -1507,7 +1501,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
       raw,
       'advanced',
       'plans_outstanding',
-      `state advance-plan skipped — phase-complete declined: ${plansOutstanding.outstanding.length} plan(s) in .planning/phases/${plansOutstanding.dir} have no SUMMARY.md (${plansOutstanding.outstanding.join(', ')}). STATE.md was left unchanged; re-run once every plan has executed and written its summary.`,
+      `state advance-plan skipped — phase-complete declined: ${plansOutstanding.outstanding.length} plan(s) in .planning/phases/${plansOutstanding.dir} have no completion record (no SUMMARY.md, or one with status: blocked) (${plansOutstanding.outstanding.join(', ')}). STATE.md was left unchanged; re-run once every plan has executed and written its summary.`,
       {
         advanced: false,
         phase_dir: plansOutstanding.dir,

@@ -91,14 +91,14 @@ PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --p
 : "${PLANNING_ROOT:?}"
 (ls "${PLANNING_ROOT}"/phases/XX-current/*-PLAN.md 2>/dev/null || true) | sort
 (ls "${PLANNING_ROOT}"/phases/XX-current/*-SUMMARY.md 2>/dev/null || true) | sort
+gsd_run query phase-plan-index "${current_phase}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick incomplete
 ```
 
 **Verification logic:**
 
-- Count PLAN files
-- Count SUMMARY files
-- If counts match: all plans complete
-- If counts don't match: incomplete
+- The last command lists the incomplete plans: no SUMMARY, or one with `status: blocked`
+- If it lists none: all plans complete
+- Otherwise: incomplete (a SUMMARY file alone does not make a plan complete)
 
 <config-check>
 
@@ -174,7 +174,7 @@ Phase [X] has incomplete plans:
 
 Options:
 1. Continue current phase (execute remaining plans)
-2. Mark complete anyway (skip remaining plans)
+2. Retire the remaining plans (`status: superseded` in each PLAN frontmatter), then mark complete
 3. Review what's left
 ```
 
@@ -709,7 +709,7 @@ Phase [X] has incomplete plans:
 - {phase}-03-PLAN.md (not executed)
 
 Options:
-1. Mark complete anyway (plans weren't needed)
+1. Retire them (plans weren't needed), then mark complete
 2. Defer work to later phase
 3. Stay and finish current phase
 ```
@@ -718,7 +718,7 @@ Respect user judgment — they know if work matters.
 
 **If marking complete with incomplete plans:**
 
-- Update ROADMAP: "2/3 plans complete" (not "3/3")
+- Set `status: superseded` in each skipped PLAN's frontmatter first: `phase complete` refuses while a plan has no completion record
 - Note in transition message which plans were skipped
 
 </partial_completion>

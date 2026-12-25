@@ -93,7 +93,7 @@ import markdownTable = require('./markdown-table.cjs');
 const { parseMarkdownTable, matchTableSchema } = markdownTable;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtilsMod = require('./core-utils.cjs');
-const { normalizeLineEndings, extractCanonicalPlanId, findUnsummarizedPlans, countMatchedSummaries } = coreUtilsMod;
+const { normalizeLineEndings, extractCanonicalPlanId, countMatchedSummaries } = coreUtilsMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import securityMod = require('./security.cjs');
 const { tryWithinRoot, PathAcceptance, isContainedIn } = securityMod;
@@ -104,7 +104,7 @@ const { tryWithinRoot, PathAcceptance, isContainedIn } = securityMod;
 // lists the cases under "Halted plans".
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5823 the halt engine's compiled CommonJS module, imported like the owners above
 import planDependencyGraphMod = require('./plan-dependency-graph.cjs');
-const { computeHaltPropagation, isSummaryFileHalted, isSummaryFileBlocked, buildSummaryFileIndex } = planDependencyGraphMod;
+const { computeHaltPropagation, isSummaryFileHalted, buildSummaryFileIndex } = planDependencyGraphMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5823 phase-plan-index's resolver, from its compiled CommonJS module
 import phaseMod = require('./phase.cjs');
 const { resolveDependencyId, buildShortFormToId, normalizeDependencyToken } = phaseMod;
@@ -885,10 +885,10 @@ function buildPlanRows(
   // carries only the bare id (`01-06-scaffolding-PLAN.md` with
   // `01-06-SUMMARY.md`), and `halted` must agree with `phase-plan-index`
   // while `hasSummary` keeps its meaning (#2830's back-compat rule).
-  const countableSummaryFiles = scan.summaryFiles.filter(
-    (f: string) => !isSummaryFileBlocked(path.join(phaseDir, f)),
+  const { completionSummaries: countableSummaryFiles, incompletePlans } = planScan.planCompletion(
+    phaseDir, scan.allPlanFiles, scan.summaryFiles,
   );
-  const unsummarizedPlanFiles = new Set(findUnsummarizedPlans(scan.allPlanFiles, countableSummaryFiles));
+  const unsummarizedPlanFiles = new Set(incompletePlans);
   const summaryFileByPlanId = buildSummaryFileIndex(scan.summaryFiles, extractCanonicalPlanId);
 
   // #5823: what each SUMMARY read established, keyed by SUMMARY file: true
@@ -1041,8 +1041,7 @@ function buildIncompletePlans(
       const scan = isPathContained(phaseDir, planningRoot) ? planScan(phaseDir) : null;
       if (scan === null || scan.scope !== SCOPE.COMPLETE) unread.push(toPosix(phaseDir));
       if (scan === null) continue;
-      const countable = scan.summaryFiles.filter((f: string) => !isSummaryFileBlocked(path.join(phaseDir, f)));
-      for (const plan of findUnsummarizedPlans(scan.planFiles, countable).sort()) {
+      for (const plan of planScan.planCompletion(phaseDir, scan.planFiles, scan.summaryFiles).incompletePlans.sort()) {
         files.push(toPosix(path.join(phaseDir, plan)));
       }
     }

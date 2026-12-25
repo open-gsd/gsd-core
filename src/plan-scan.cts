@@ -11,7 +11,7 @@ import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from
 import { join } from 'node:path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtils = require('./core-utils.cjs');
-const { countMatchedSummaries } = coreUtils;
+const { countMatchedSummaries, findUnsummarizedPlans } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 const { extractFrontmatter } = frontmatterMod;
@@ -282,10 +282,33 @@ function scheduledPlanFiles(scan: PhaseScanResult, includeSuperseded = false): s
   return (includeSuperseded ? scan.allPlanFiles : scan.planFiles).filter(isCanonicalPlanFile).sort();
 }
 
+/**
+ * #7392: which of `planFiles` have no completion record, for every reader that lists or gates on
+ * them. A SUMMARY that declares `status: blocked` is not a completion record; `status: halted` is.
+ * Each SUMMARY is read once per call. `blockedPlans` are the incomplete plans whose SUMMARY is the
+ * blocked one, so a message can say that and not "no SUMMARY".
+ */
+function planCompletion(
+  phaseDir: string,
+  planFiles: string[],
+  summaryFiles: string[],
+): { completionSummaries: string[]; incompletePlans: string[]; blockedPlans: string[] } {
+  const completionSummaries: string[] = [];
+  const blockedSummaries: string[] = [];
+  for (const file of summaryFiles) {
+    (isSummaryFileBlocked(join(phaseDir, file)) ? blockedSummaries : completionSummaries).push(file);
+  }
+  const incompletePlans = findUnsummarizedPlans(planFiles, completionSummaries);
+  const withoutSummary = new Set(findUnsummarizedPlans(incompletePlans, blockedSummaries));
+  const blockedPlans = incompletePlans.filter((plan) => !withoutSummary.has(plan));
+  return { completionSummaries, incompletePlans, blockedPlans };
+}
+
 // CJS callers do: const scanPhasePlans = require('./plan-scan.cjs')
 // and also destructure named exports — support both call styles.
 // Using export = with extra properties attached.
 export = Object.assign(scanPhasePlans, {
+  planCompletion,
   scheduledPlanFiles,
   scanPhasePlans,
   isRootPlanFile,

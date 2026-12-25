@@ -57,7 +57,6 @@ const { loadConfig: loadConfigForScope } = configLoaderForScope;
 import scanPhasePlans = require('./plan-scan.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtils = require('./core-utils.cjs');
-const { findUnsummarizedPlans } = coreUtils;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
 const { extractFrontmatter, frontmatterRegion, parseMustHavesBlock } = frontmatter;
@@ -1646,8 +1645,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
   // a phase with a `status: superseded` plan (#2349) reports the same
   // counts everywhere instead of diverging between the ladder and the rest
   // of this verb's output.
-  const unsummarizedPlans = findUnsummarizedPlans(coverageScan.planFiles, coverageScan.summaryFiles);
-  const isComplete = completionResult.value.complete && unsummarizedPlans.length === 0;
+  const planCompletion = scanPhasePlans.planCompletion(phaseDir, coverageScan.planFiles, coverageScan.summaryFiles);
+  const isComplete = completionResult.value.complete && planCompletion.incompletePlans.length === 0;
   // #3057 B3: routing above is unchanged (an indeterminate staleness check
   // still routes as if nothing were stale) — this only makes the fact visible
   // to whatever reads this command's JSON output.
@@ -2095,6 +2094,8 @@ function cmdRoadmapUpdatePlanProgress(ctx: ProjectContext, phaseNum: string | nu
     const tickableSummaries = phaseInfo!.summaries
       .map((summaryFile) => ({ summaryFile, planId: summaryFile.replace('-SUMMARY.md', '').replace('SUMMARY.md', '') }))
       .filter(({ summaryFile, planId }) => planId !== ''
+        // #7392: a blocked SUMMARY is counted nowhere above, so it ticks no row either.
+        && planCompletion.completionSummaries.includes(summaryFile)
         && coreUtils.summaryPairsWithAnyPlan(phaseInfo!.plans, summaryFile));
     // #5483: a plan's row is ticked only in THIS phase's own scopes (its detail
     // section, then the rows under its checklist bullet, as `phase complete` does).
