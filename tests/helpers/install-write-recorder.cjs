@@ -16,11 +16,18 @@ if (logFile) {
     if (typeof dest !== 'string') return;
     writes.push({ op, path: path.resolve(dest), applied: /\bapplyPlannedFiles\b/.test(new Error().stack) });
   };
+  // A recursive copy writes the files of its source, so those are what gets recorded.
+  const recordCopied = (source, dest) => {
+    if (fs.lstatSync(source).isDirectory()) {
+      for (const entry of fs.readdirSync(source)) recordCopied(path.join(source, entry), path.join(dest, entry));
+    } else record('cpSync', dest);
+  };
   const wrap = (name, destIndex) => {
     const real = fs[name];
     fs[name] = function recorded(...args) {
       const out = real.apply(this, args);
-      record(name, args[destIndex]);
+      if (name === 'cpSync') recordCopied(args[0], args[1]);
+      else record(name, args[destIndex]);
       return out;
     };
   };

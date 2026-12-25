@@ -18,8 +18,34 @@
 const _require: NodeRequire = require;
 const fs = _require('node:fs') as typeof import('node:fs');
 const path = _require('node:path') as typeof import('node:path');
-const { assertDestWithinConfigHome } = _require('./runtime-artifact-install-plan.cjs') as {
+const os = _require('node:os') as typeof import('node:os');
+const {
+  assertDestWithinConfigHome,
+  createRuntimeArtifactInstallPlan,
+  requiredRuntimeSurfaceSources,
+  shouldInstallCombinedFamily,
+} = _require('./runtime-artifact-install-plan.cjs') as {
   assertDestWithinConfigHome: (configDir: string, destSubpath: string) => string;
+  createRuntimeArtifactInstallPlan: (args: Record<string, unknown>) =>
+    | { ok: true; plan: { items: { kind: string; sourceDir: string; destDir: string }[]; cleanupDirs: string[] } }
+    | { ok: false; message: string; cleanupDirs: string[] };
+  requiredRuntimeSurfaceSources: (layout: { kinds: ArtifactKind[] }, scope: string) => Set<'commands' | 'agents'>;
+  shouldInstallCombinedFamily: (behaviors: { combinedFamilyInstall?: boolean }) => boolean;
+};
+const runtimeArtifactLayout = _require('./runtime-artifact-layout.cjs') as {
+  resolveRuntimeArtifactLayout: (
+    runtime: string, configDir: string, scope: string, capabilityRegistry?: unknown,
+  ) => { kinds: ArtifactKind[] };
+  isNamespacedByDir: (kind: string, destSubpath: string, prefix: string) => boolean;
+  composeCommandFilename: (namespacedByDir: boolean, prefix: string, stem: string) => string;
+};
+const installProfiles = _require('./install-profiles.cjs') as {
+  resolveProfile: (opts: Record<string, unknown>) => ResolvedProfile;
+  loadSkillsManifest: (commandsDir: string) => unknown;
+  stageSkillsForProfile: (commandsDir: string, resolvedProfile: ResolvedProfile) => string;
+};
+const { installFs } = _require('./install-fs-adapter.cjs') as {
+  installFs: () => ApplyFs & { readdirSync(p: string, opts: { withFileTypes: true }): DirEntry[] };
 };
 
 const { hostBehaviorsFor, runtimeFlags } = _require('./runtime-name-policy.cjs') as typeof import('./runtime-name-policy.cjs');
@@ -78,6 +104,43 @@ interface PlanContext {
   profile?: string;
   /** The runtime renames a command body's `.md` to `.toml` (no runtime does today, #1928). */
   commandTomlRename?: boolean;
+  /** The install's resolved profile; without it `profile` is resolved. */
+  resolvedProfile?: ResolvedProfile;
+  capabilityRegistry?: unknown;
+}
+
+interface ResolvedProfile {
+  skills: Set<string> | '*';
+  agents: Set<string>;
+  name: string;
+}
+
+interface Tree {
+  source: string;
+  dest: string;
+}
+
+interface ArtifactKind {
+  kind: string;
+  destSubpath: string;
+  prefix: string;
+  home?: string;
+}
+
+/** The part of `installFs()` a copy needs. */
+interface ApplyFs {
+  existsSync(p: string): boolean;
+  mkdirSync(p: string, opts?: { recursive?: boolean }): unknown;
+  readFileSync(p: string, encoding: BufferEncoding): string;
+  writeFileSync(p: string, data: string): void;
+  copyFileSync(src: string, dest: string): void;
+  cpSync(src: string, dest: string, opts?: { recursive?: boolean }): void;
+}
+
+interface DirEntry {
+  name: string;
+  isFile(): boolean;
+  isDirectory(): boolean;
 }
 
 type Transform = (content: string, file: PlannedFile) => string | null;
@@ -95,6 +158,13 @@ interface ApplyOptions {
   symlinkRefusal?: (destDir: string, installRoot: string) => string;
   /** #3333: a source listed by the plan may vanish before it is read. */
   skipVanishedSource?: boolean;
+  /** The filesystem the copy goes through; the engine passes its `installFs()` adapter. */
+  fs?: ApplyFs;
+  /**
+   * Whole directories that hold every one of `files`: each is copied with one recursive
+   * `cpSync`, which keeps its refusals (a file entry over a directory, or the reverse).
+   */
+  trees?: Tree[];
 }
 
 type Planner = (ctx: PlanContext) => PlannedFile[];
@@ -322,7 +392,315 @@ function planScripts(ctx: PlanContext): {
   };
 }
 
+/** Every file below `dir`, listed through `installFs()` (staged trees are destination-side IO). */
+function stagedEntries(dir: string): DirEntry[] {
+  return installFs().readdirSync(dir, { withFileTypes: true });
+}
+
+function artifactEntry(root: PlanRoot, source: string, dest: string): PlannedFile {
+  return { section: 'artifact-kinds', root, mode: 'copy', source, dest, transform: 'staged' };
+}
+
+function walkStaged(root: PlanRoot, srcDir: string, destDir: string): PlannedFile[] {
+  return stagedEntries(srcDir).flatMap((entry) => {
+    const source = path.join(srcDir, entry.name);
+    const dest = path.join(destDir, entry.name);
+    return entry.isDirectory() ? walkStaged(root, source, dest) : [artifactEntry(root, source, dest)];
+  });
+}
+
+/**
+ * The files one staged artifact kind writes under `destDir`, with the file names each
+ * kind gives them. `trees` is set for the kinds that are copied as whole directories.
+ */
+function planStagedKind(
+  stagedDir: string,
+  destDir: string,
+  kind: ArtifactKind,
+  runtime?: string,
+): { files: PlannedFile[]; trees?: Tree[] } {
+  if (!installFs().existsSync(stagedDir)) return { files: [] };
+  const root: PlanRoot = kind.home ? 'skills-home' : 'config';
+
+  if (kind.kind === 'skills') {
+    // Each child of stagedDir is a prefixed skill directory: gsd-help/, etc.
+    const trees = stagedEntries(stagedDir)
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => ({ source: path.join(stagedDir, entry.name), dest: path.join(destDir, entry.name) }));
+    return { files: trees.flatMap((tree) => walkStaged(root, tree.source, tree.dest)), trees };
+  }
+
+  if (kind.kind === 'kimi-agents') {
+    return { files: walkStaged(root, stagedDir, destDir), trees: [{ source: stagedDir, dest: destDir }] };
+  }
+
+  // commands or agents
+  // For commands: apply prefix unless the destSubpath's last segment already
+  // represents the GSD namespace (e.g. 'commands/gsd' → last segment 'gsd').
+  // Single source of truth: runtimeArtifactLayout.isNamespacedByDir (#2871
+  // Phase 2 review finding — this rule previously drifted independently
+  // across install-engine.cts / surface.cts / runtime-artifact-layout.cts).
+  const namespacedByDir = runtimeArtifactLayout.isNamespacedByDir(kind.kind, kind.destSubpath, kind.prefix);
+  const files: PlannedFile[] = [];
+  for (const entry of stagedEntries(stagedDir)) {
+    if (!entry.isFile()) continue;
+    if (!entry.name.endsWith('.md')) continue;
+    const stem = entry.name.slice(0, -3); // strip .md
+
+    let destName: string;
+    if (kind.kind === 'agents') {
+      // Agent files already carry the gsd- prefix in the source dir.
+      // #2099: descriptor-driven via hostBehaviors.agentFileExtension (was
+      // hardcoded `runtime === 'copilot'`). copilot declares '.agent.md';
+      // every other runtime's descriptor leaves this unset, so destName falls
+      // back to entry.name unchanged (byte-parity, #1575 origin comment).
+      const agentExt: unknown = runtime ? hostBehaviorsFor(runtime).agentFileExtension : undefined;
+      destName = typeof agentExt === 'string' && agentExt !== ''
+        ? entry.name.replace(/\.md$/, agentExt)
+        : entry.name;
+    } else {
+      // Commands: filename composition (namespacedByDir ? `${stem}.md` :
+      // `${prefix}${stem}.md`) is single-sourced with resolveTriggerSurface's
+      // destPath prediction via composeCommandFilename (#2871 Phase 2 review
+      // finding). Byte-identical to the prior separate namespacedByDir/flat
+      // branches — see that helper's doc comment for why the namespacedByDir
+      // case reconstructing `${stem}.md` is always exactly `entry.name`.
+      destName = runtimeArtifactLayout.composeCommandFilename(namespacedByDir, kind.prefix, stem);
+    }
+    files.push(artifactEntry(root, path.join(stagedDir, entry.name), path.join(destDir, destName)));
+  }
+  return { files };
+}
+
+/** The installation-owned Runtime Surface corpus: a package tree copied whole below `gsd-core/`. */
+function planCorpusTree(source: string, destination: string): { files: PlannedFile[]; trees: Tree[] } {
+  return { files: walkStaged('config', source, destination), trees: [{ source, dest: destination }] };
+}
+
+/** One flattened OpenCode-family command; the install rewrites and converts its content. */
+function familyCommandEntry(source: string, dest: string): PlannedFile {
+  return { section: 'artifact-kinds', root: 'config', mode: 'copy', source, dest, transform: 'command' };
+}
+
+/** commands/gsd/**\/*.md -> <destDir>/gsd-<...>.md */
+function planFamilyCommands(srcDir: string, destDir: string, prefix = 'gsd'): PlannedFile[] {
+  if (!installFs().existsSync(srcDir)) return [];
+  return stagedEntries(srcDir).flatMap((entry) => {
+    const source = path.join(srcDir, entry.name);
+    if (entry.isDirectory()) return planFamilyCommands(source, destDir, `${prefix}-${entry.name}`);
+    if (!entry.name.endsWith('.md')) return [];
+    return [familyCommandEntry(source, path.join(destDir, `${prefix}-${entry.name.replace('.md', '')}.md`))];
+  });
+}
+
+/** One SKILL.md per first-party command of an OpenCode-family runtime. */
+function planFamilySkills(rawDir: string, dest: string, kind: ArtifactKind): PlannedFile[] {
+  const root: PlanRoot = kind.home ? 'skills-home' : 'config';
+  return stagedEntries(rawDir)
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => ({
+      section: 'artifact-kinds' as const,
+      root,
+      mode: 'copy' as const,
+      source: path.join(rawDir, entry.name),
+      dest: path.join(dest, `${kind.prefix}${entry.name.slice(0, -3)}`, 'SKILL.md'),
+      transform: 'command' as const,
+    }));
+}
+
+/** Claude local (`legacy-flat`): each command as `commands/gsd-<stem>.md` (#1367). */
+function planFlatCommands(srcDir: string, commandsDir: string): PlannedFile[] {
+  if (!fs.existsSync(srcDir)) return [];
+  return fs.readdirSync(srcDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+    .map((entry) => familyCommandEntry(path.join(srcDir, entry.name), path.join(commandsDir, `gsd-${entry.name}`)));
+}
+
+/** Hermes reads DESCRIPTION.md at the top of each skill category (#2090); not a layout kind. */
+function planHermesDescription(ctx: PlanContext): PlannedFile[] {
+  if (!hostBehaviorsFor(ctx.runtime).writeCategoryDescription) return [];
+  return [{
+    section: 'artifact-kinds',
+    root: 'config',
+    mode: 'generate',
+    dest: path.join(ctx.configDir, 'skills', 'gsd', 'DESCRIPTION.md'),
+  }];
+}
+
+/** The runtime's native extension/plugin files and the CommonJS marker beside the plugin (#2544). */
+function planNativePlugin(
+  behaviors: ReturnType<typeof hostBehaviorsFor>,
+  configDir: string,
+  packageRoot: string,
+): { plugin?: PlannedFile; marker?: PlannedFile; cli?: PlannedFile } {
+  const planned: { plugin?: PlannedFile; marker?: PlannedFile; cli?: PlannedFile } = {};
+  const entry = (declared: unknown): PlannedFile | undefined => {
+    const plugin = declared as { source?: string; dir: string; file: string } | undefined;
+    if (!plugin?.source) return undefined;
+    const source = path.join(packageRoot, plugin.source);
+    if (!installFs().existsSync(source)) return undefined;
+    // Confine the FULL dest path (dir + file), not just the dir: a descriptor whose
+    // `file` carried `..`, an absolute path or a NUL byte must not leave configHome.
+    const confined = assertDestWithinConfigHome(configDir, path.join(plugin.dir, plugin.file));
+    // Kept relative to `configDir` as given, so a symbolic root stays symbolic.
+    const dest = path.join(configDir, path.relative(path.resolve(configDir), confined));
+    return { section: 'native-plugin', root: 'config', mode: 'copy', source, dest, transform: 'none' };
+  };
+  const plugin = entry(behaviors.nativePlugin);
+  if (plugin) {
+    planned.plugin = plugin;
+    planned.marker = {
+      section: 'native-plugin',
+      root: 'config',
+      mode: 'merge',
+      dest: path.join(path.dirname(plugin.dest), 'package.json'),
+      condition: 'marker-not-foreign',
+    };
+  }
+  // OpenCode 2.x terminal-client plugin (ADR-5331 Phase 3).
+  const cli = entry(behaviors.nativeCliPlugin);
+  if (cli) planned.cli = cli;
+  return planned;
+}
+
+/**
+ * Whether the install materializes a layout at this scope. Claude local (`legacy-flat`) and
+ * a rules-only local install (Cline) do not, even when their layout declares agents (#2875).
+ */
+function isSkillsRuntimeInstall(runtime: string, scope: InstallScope): boolean {
+  const behaviors = hostBehaviorsFor(runtime);
+  if (!isGlobalScope(scope) && (behaviors.localInstallStyle === 'legacy-flat' || behaviors.localCommandsViaRules)) {
+    return false;
+  }
+  try {
+    return runtimeArtifactLayout.resolveRuntimeArtifactLayout(runtime, os.tmpdir(), scope).kinds.length > 0;
+  } catch {
+    return false; // no layout for this runtime
+  }
+}
+
+interface StagedArtifacts {
+  files: PlannedFile[];
+  cleanupDirs: string[];
+}
+
+// One staging per context: `planSection` and `createInstallPlan` name the same staged sources.
+const stagedByContext = new WeakMap<PlanContext, StagedArtifacts>();
+
+/**
+ * Stage the artifact kinds against a scratch directory, never the target, and list their
+ * destinations under `ctx.configDir`. The staged sources live until `cleanupDirs` is removed.
+ */
+function planArtifactKinds(ctx: PlanContext): StagedArtifacts {
+  const cached = stagedByContext.get(ctx);
+  if (cached) return cached;
+
+  const commandsDir = path.join(ctx.packageRoot, 'commands', 'gsd');
+  const resolvedProfile = ctx.resolvedProfile ?? installProfiles.resolveProfile({
+    modes: [ctx.profile ?? 'full'],
+    manifest: installProfiles.loadSkillsManifest(commandsDir),
+    registry: ctx.capabilityRegistry,
+  });
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-plan-'));
+  const cleanupDirs = [scratch];
+  const behaviors = hostBehaviorsFor(ctx.runtime);
+  const homeDir = ctx.homeDir ?? os.homedir();
+  const layout = runtimeArtifactLayout.resolveRuntimeArtifactLayout(
+    ctx.runtime, scratch, ctx.scope, ctx.capabilityRegistry,
+  );
+  const combined = shouldInstallCombinedFamily(behaviors);
+  const skillsRuntime = isSkillsRuntimeInstall(ctx.runtime, ctx.scope);
+  // The OpenCode family writes commands and skills itself; only agents go through the layout.
+  const agentsOnly = combined || !skillsRuntime;
+  const wanted = behaviors.pluginOnlyInstall && !skillsRuntime
+    ? []
+    : layout.kinds.filter((kind) => !agentsOnly || kind.kind === 'agents');
+
+  const stage = () => createRuntimeArtifactInstallPlan({
+    layout: { ...layout, kinds: wanted },
+    resolvedProfile,
+    homedir: () => os.homedir(),
+    platform: process.platform,
+    projectDir: scratch,
+  });
+  let planned = stage();
+  // As the install does for a global scope whose config dir holds no corpus yet: stage from
+  // this package. Required here, not at load: install-engine sits above the plan modules.
+  const engine = _require('./install-engine.cjs') as {
+    isRuntimeSurfaceSourceUnavailable: (message: string) => boolean;
+    withInstallerPackageSource: <T>(configDir: string, fn: () => T) => T;
+  };
+  if (!planned.ok && isGlobalScope(ctx.scope) && planned.cleanupDirs.length === 0 &&
+      engine.isRuntimeSurfaceSourceUnavailable(planned.message)) {
+    planned = engine.withInstallerPackageSource(scratch, stage);
+  }
+  cleanupDirs.push(...(planned.ok ? planned.plan.cleanupDirs : planned.cleanupDirs));
+  if (!planned.ok) throw new Error(planned.message);
+
+  const files: PlannedFile[] = [];
+  const retarget = (dest: string, kind: ArtifactKind): string => kind.home
+    ? path.join(homeDir, path.relative(os.homedir(), kind.home), path.relative(kind.home, dest))
+    : path.join(ctx.configDir, path.relative(scratch, dest));
+
+  if (combined) {
+    const rawDir = installProfiles.stageSkillsForProfile(commandsDir, resolvedProfile);
+    files.push(...planFamilyCommands(rawDir, path.join(ctx.configDir, String(behaviors.flatCommandDir || 'command'))));
+    const skills = layout.kinds.find((kind) => kind.kind === 'skills');
+    if (skills) {
+      const dest = retarget(path.join(skills.home ?? scratch, skills.destSubpath), skills);
+      files.push(...planFamilySkills(rawDir, dest, skills));
+    }
+  }
+
+  for (const item of planned.plan.items) {
+    const kind = wanted.find((k) => k.kind === item.kind);
+    if (!kind) throw new Error(`Install plan returned unknown artifact kind: ${item.kind}`);
+    for (const file of planStagedKind(item.sourceDir, item.destDir, kind, ctx.runtime).files) {
+      files.push({ ...file, dest: retarget(file.dest, kind) });
+    }
+  }
+
+  if (!skillsRuntime && !behaviors.localCommandsViaRules && !behaviors.pluginOnlyInstall) {
+    const commandsDest = path.join(ctx.configDir, 'commands');
+    files.push(...planFlatCommands(installProfiles.stageSkillsForProfile(commandsDir, resolvedProfile), commandsDest));
+    // The pre-#1367 layout's dev-preferences moves to the flat name.
+    files.push({
+      section: 'artifact-kinds',
+      root: 'config',
+      mode: 'merge',
+      dest: path.join(commandsDest, 'gsd-dev-preferences.md'),
+      condition: 'legacy-commands-gsd-dev-preferences-nonempty',
+    });
+  }
+
+  if (skillsRuntime) {
+    files.push(...planHermesDescription(ctx));
+    // The durable Runtime Surface corpus; its installed text is rewritten in place afterwards
+    // for runtimes that declare `rewritesClaudeOnlyForms` (#4779).
+    const required = requiredRuntimeSurfaceSources(layout, ctx.scope);
+    const corpusRoot = path.join(ctx.configDir, 'gsd-core');
+    if (required.has('commands')) {
+      files.push(...planCorpusTree(commandsDir, path.join(corpusRoot, 'commands', 'gsd')).files);
+    }
+    if (required.has('agents')) {
+      files.push(...planCorpusTree(path.join(ctx.packageRoot, 'agents'), path.join(corpusRoot, 'agents')).files);
+    }
+  }
+
+  const result = { files, cleanupDirs };
+  stagedByContext.set(ctx, result);
+  return result;
+}
+
 const PLANNERS: Partial<Record<SectionId, Planner>> = {
+  'artifact-kinds': (ctx) => planArtifactKinds(ctx).files,
+
+  'native-plugin': (ctx) => {
+    const behaviors = hostBehaviorsFor(ctx.runtime);
+    if (!behaviors.nativePlugin && !shouldInstallCombinedFamily(behaviors)) return [];
+    return Object.values(planNativePlugin(behaviors, ctx.configDir, ctx.packageRoot));
+  },
+
   'shared-hooks': (ctx) => sharedHookRoots(ctx).flatMap((root) => planHooksBundle(root, ctx).files),
 
   'hooks-lib': (ctx) => sharedHookRoots(ctx).flatMap((root) => planHooksLib(root, ctx).files),
@@ -380,7 +758,8 @@ function planSection(id: SectionId, ctx: PlanContext): PlannedFile[] {
 }
 
 function createInstallPlan(ctx: PlanContext): { files: PlannedFile[]; cleanupDirs: string[] } {
-  return { files: INSTALL_SECTIONS.flatMap((id) => planSection(id, ctx)), cleanupDirs: [] };
+  const files = INSTALL_SECTIONS.flatMap((id) => planSection(id, ctx));
+  return { files, cleanupDirs: stagedByContext.get(ctx)?.cleanupDirs ?? [] };
 }
 
 function refuseUntrustedSymlink(dest: string, opts: ApplyOptions): void {
@@ -397,6 +776,7 @@ function refuseUntrustedSymlink(dest: string, opts: ApplyOptions): void {
 }
 
 function applyPlannedFiles(files: PlannedFile[], opts: ApplyOptions): void {
+  const io: ApplyFs = opts.fs ?? fs;
   for (const file of files) {
     if (file.mode !== 'copy' || file.source === undefined) {
       throw new Error(`applyPlannedFiles: "${file.dest}" is not a copy entry`);
@@ -404,22 +784,28 @@ function applyPlannedFiles(files: PlannedFile[], opts: ApplyOptions): void {
     // ADR-1239 Phase B write-confinement, per entry.
     const dest = assertDestWithinConfigHome(opts.rootDir, file.dest);
     refuseUntrustedSymlink(dest, opts);
+    if (opts.trees) continue; // copied below, with its tree
     // #3333: a filesystem is not transactional — a file named by a listing can
     // vanish before this read. Skip it, never crash the whole install.
-    if (opts.skipVanishedSource && !fs.existsSync(file.source)) continue;
+    if (opts.skipVanishedSource && !io.existsSync(file.source)) continue;
 
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    io.mkdirSync(path.dirname(dest), { recursive: true });
     let content: string | null = null;
-    if (file.transform !== undefined && file.transform !== 'none') {
+    // A `staged` source already holds its installed content.
+    if (file.transform !== undefined && file.transform !== 'none' && file.transform !== 'staged') {
       const transform = opts.transforms?.[file.transform];
       if (!transform) throw new Error(`applyPlannedFiles: no "${file.transform}" transform for "${file.dest}"`);
-      content = transform(fs.readFileSync(file.source, 'utf8'), file);
+      content = transform(io.readFileSync(file.source, 'utf8'), file);
     }
-    if (content === null) fs.copyFileSync(file.source, dest);
-    else fs.writeFileSync(dest, content);
+    if (content === null) io.copyFileSync(file.source, dest);
+    else io.writeFileSync(dest, content);
     if (file.executable) {
       try { fs.chmodSync(dest, 0o755); } catch { /* Windows doesn't support chmod */ }
     }
+  }
+  for (const tree of opts.trees ?? []) {
+    const dest = assertDestWithinConfigHome(opts.rootDir, tree.dest);
+    io.cpSync(tree.source, dest, { recursive: true });
   }
 }
 
@@ -434,6 +820,15 @@ export = {
   planHooksLib,
   planCommonJsMarker,
   planScripts,
+  planStagedKind,
+  planCorpusTree,
+  planFamilyCommands,
+  familyCommandEntry,
+  planFamilySkills,
+  planFlatCommands,
+  planHermesDescription,
+  planNativePlugin,
+  isSkillsRuntimeInstall,
   planSection,
   createInstallPlan,
   applyPlannedFiles,

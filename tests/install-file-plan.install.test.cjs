@@ -74,7 +74,10 @@ describe('#7472 a real install against its plan', () => {
       assert.deepEqual(missing, [], 'planned without a condition but absent');
 
       const copyDests = new Set(files.filter((f) => f.mode === 'copy').map((f) => path.resolve(f.dest)));
-      const outside = writes.filter((w) => copyDests.has(w.path) && !w.applied).map((w) => `${w.op} ${w.path}`);
+      // The write that creates a file is the copy; a later one rewrites the installed file in place.
+      const first = new Map();
+      for (const w of writes) if (!first.has(w.path)) first.set(w.path, w);
+      const outside = [...first.values()].filter((w) => copyDests.has(w.path) && !w.applied).map((w) => `${w.op} ${w.path}`);
       assert.deepEqual(outside, [], 'copied outside applyPlannedFiles');
     });
   }

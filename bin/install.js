@@ -436,6 +436,9 @@ const {
   planHooksBundle,
   planHooksLib,
   planCommonJsMarker,
+  planFlatCommands,
+  planHermesDescription,
+  isSkillsRuntimeInstall,
   planScripts,
   planSection,
   applyPlannedFiles,
@@ -866,28 +869,6 @@ function _resolveUserArtifactStagingRoot(configDir) {
     );
   }
   return stagingRoot;
-}
-
-function isSkillsRuntimeInstall(runtime, scope) {
-  const isGlobal = scope === 'global';
-  const behaviors = hostBehaviorsFor(runtime);
-  if (isLegacyFlatLocalInstall(behaviors, scope) && !isGlobal) return false; // legacy flat local path (descriptor-driven; #2086)
-  // #2875 Part 2 defect fix: a runtime whose LOCAL commands are embedded in a
-  // rules file rather than materialized as files (hostBehaviors.localCommandsViaRules
-  // — cline is the only declarant, capabilities/cline/capability.json) must not
-  // flip into this skills/commands-reporting branch merely because its local
-  // artifactLayout now also declares an `agents` kind (#2875 Part 2 cline-local
-  // agents regression fix). That branch's own verification reporting expects a
-  // skills/ or commands/ directory this runtime never writes locally and would
-  // spuriously fail; the `localCommandsViaRules` branch below (unchanged
-  // messaging) and the unconditional agents-materialization block further down
-  // (installAgentsKindStandalone) already cover this runtime/scope correctly.
-  if (!isGlobal && behaviors.localCommandsViaRules) return false;
-  const cap = _capabilityRegistry && _capabilityRegistry.runtimes && _capabilityRegistry.runtimes[runtime];
-  const layout = cap && cap.runtime && cap.runtime.artifactLayout;
-  if (!layout) return false;
-  const scopeLayout = isGlobal ? layout.global : layout.local;
-  return Array.isArray(scopeLayout) && scopeLayout.length > 0;
 }
 
 function preflightInstallSymlinkDestinations(runtime, configDir, scope, installMode, agentProfile, installerMigrations) {
@@ -13069,7 +13050,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
 
     // Descriptor-driven (#2090): write DESCRIPTION.md for the gsd/ category after layout install
     if (hostBehaviorsFor(runtime).writeCategoryDescription) {
-      writeHermesCategoryDescription(path.join(targetDir, 'skills', 'gsd'));
+      writeHermesCategoryDescription(path.dirname(planHermesDescription(planCtx)[0].dest));
     }
 
     // Verify installed artifacts and report
@@ -13215,16 +13196,14 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
 
     // Write each command as gsd-<stem>.md (flat, hyphen-prefixed)
     let cmdCount = 0;
-    if (fs.existsSync(gsdSrc)) {
-      for (const entry of fs.readdirSync(gsdSrc, { withFileTypes: true })) {
-        if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-        const stem = entry.name.slice(0, -3);
-        let content = fs.readFileSync(path.join(gsdSrc, entry.name), 'utf8');
-        content = _applyRuntimeRewrites(content, runtime, pathPrefix, isGlobal, getCommitAttribution(runtime));
-        content = normalizeAgentBodyForRuntime(content, runtime, cmdNames);
-        fs.writeFileSync(path.join(commandsDir, `gsd-${stem}.md`), content);
-        cmdCount++;
-      }
+    const rewriteCommand = (source) => normalizeAgentBodyForRuntime(
+      _applyRuntimeRewrites(source, runtime, pathPrefix, isGlobal, getCommitAttribution(runtime)),
+      runtime,
+      cmdNames,
+    );
+    for (const planned of planFlatCommands(gsdSrc, commandsDir)) {
+      applyPlannedFiles([planned], { rootDir: targetDir, transforms: { command: rewriteCommand } });
+      cmdCount++;
     }
 
     if (cmdCount > 0) {

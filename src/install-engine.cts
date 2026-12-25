@@ -53,6 +53,8 @@ import userArtifactStaging = require('./user-artifact-staging.cjs');
 // centralized rather than eliminated).
 import { isGlobalScope, type InstallScope } from './install-scope.cjs';
 import { stampInstalledContent } from './args-terminator.cjs';
+// #7472 (ADR-4909 D3): the install file plan lists every written file and copies it.
+import installFilePlan = require('./install-file-plan.cjs');
 
 const { processAttribution } = runtimeArtifactConversion;
 // resolveRuntimeArtifactLayout: accessed via module ref (not destructured) so
@@ -170,7 +172,8 @@ function syncRuntimeSurfaceCorpus(source: string, destination: string, configDir
   }
 
   installFs().mkdirSync(path.dirname(destination), { recursive: true });
-  installFs().cpSync(source, destination, { recursive: true });
+  const planned = installFilePlan.planCorpusTree(source, destination);
+  installFilePlan.applyPlannedFiles(planned.files, { rootDir: configDir, fs: installFs(), trees: planned.trees });
 }
 
 /**
@@ -860,59 +863,14 @@ function _copyStaged(stagedDir: string, destDir: string, kind: any, configDir: s
   if (!installFs().existsSync(stagedDir)) return;
   installFs().mkdirSync(destDir, { recursive: true });
 
-  if (kind.kind === 'skills') {
-    // Each child of stagedDir is a prefixed skill directory: gsd-help/, etc.
-    for (const entry of installFs().readdirSync(stagedDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const src = path.join(stagedDir, entry.name);
-      const dest = path.join(destDir, entry.name);
-      installFs().cpSync(src, dest, { recursive: true });
-    }
-    return;
-  }
-
-  if (kind.kind === 'kimi-agents') {
-    installFs().cpSync(stagedDir, destDir, { recursive: true });
-    return;
-  }
-
-  // commands or agents
-  const entries = installFs().readdirSync(stagedDir, { withFileTypes: true });
-  // For commands: apply prefix unless the destSubpath's last segment already
-  // represents the GSD namespace (e.g. 'commands/gsd' → last segment 'gsd').
-  // Single source of truth: runtimeArtifactLayout.isNamespacedByDir (#2871
-  // Phase 2 review finding — this rule previously drifted independently
-  // across install-engine.cts / surface.cts / runtime-artifact-layout.cts).
-  const namespacedByDir = runtimeArtifactLayout.isNamespacedByDir(kind.kind, kind.destSubpath, kind.prefix);
-
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    if (!entry.name.endsWith('.md')) continue;
-    const stem = entry.name.slice(0, -3); // strip .md
-
-    let destName: string;
-    if (kind.kind === 'agents') {
-      // Agent files already carry the gsd- prefix in the source dir.
-      // #2099: descriptor-driven via hostBehaviors.agentFileExtension (was
-      // hardcoded `runtime === 'copilot'`). copilot declares '.agent.md';
-      // every other runtime's descriptor leaves this unset, so destName falls
-      // back to entry.name unchanged (byte-parity, #1575 origin comment).
-      const _agentExt = runtime ? hostBehaviorsFor(runtime).agentFileExtension : undefined;
-      destName = _agentExt
-        ? entry.name.replace(/\.md$/, _agentExt)
-        : entry.name;
-    } else {
-      // Commands: filename composition (namespacedByDir ? `${stem}.md` :
-      // `${prefix}${stem}.md`) is single-sourced with resolveTriggerSurface's
-      // destPath prediction via composeCommandFilename (#2871 Phase 2 review
-      // finding). Byte-identical to the prior separate namespacedByDir/flat
-      // branches — see that helper's doc comment for why the namespacedByDir
-      // case reconstructing `${stem}.md` is always exactly `entry.name`.
-      destName = runtimeArtifactLayout.composeCommandFilename(namespacedByDir, kind.prefix, stem);
-    }
-
-    installFs().copyFileSync(path.join(stagedDir, entry.name), path.join(destDir, destName));
-  }
+  // #7472: the plan names each file (and, for skills and kimi-agents, the whole
+  // directories they are copied with); the confinement above is repeated per entry.
+  const planned = installFilePlan.planStagedKind(stagedDir, destDir, kind, runtime);
+  installFilePlan.applyPlannedFiles(planned.files, {
+    rootDir: installRoot,
+    fs: installFs(),
+    trees: planned.trees,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1886,19 +1844,21 @@ function installOpencodeFamilySkills(
   let count = 0;
   const written = new Set<string>();
   const firstPartyStems = new Set<string>();
-  for (const entry of installFs().readdirSync(rawDir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-    const stem = entry.name.slice(0, -3);
-    firstPartyStems.add(stem);
-    const skillName = `${skillsKindEntry.prefix}${stem}`;
-    let content = installFs().readFileSync(path.join(rawDir, entry.name), 'utf8');
-    content = applyOpencodeFamilyPathPrefix(content, runtime, pathPrefix);
-    content = processAttribution(content, resolveAttribution(runtime));
-    // #5715: the converter runs after the prefix pass; shield the emitted prefix from it.
-    content = (runtimeArtifactConversion as any)._shieldEmittedPrefix(content, pathPrefix, (c: string) => converter(c, skillName));
-    const skillDir = path.join(dest, skillName);
-    installFs().mkdirSync(skillDir, { recursive: true });
-    installFs().writeFileSync(path.join(skillDir, 'SKILL.md'), content);
+  for (const planned of installFilePlan.planFamilySkills(rawDir, dest, skillsKindEntry)) {
+    const skillName = path.basename(path.dirname(planned.dest));
+    firstPartyStems.add(skillName.slice(skillsKindEntry.prefix.length));
+    installFilePlan.applyPlannedFiles([planned], {
+      rootDir: installRoot,
+      fs: installFs(),
+      transforms: {
+        command: (source: string): string => {
+          let content = applyOpencodeFamilyPathPrefix(source, runtime, pathPrefix);
+          content = processAttribution(content, resolveAttribution(runtime));
+          // #5715: the converter runs after the prefix pass; shield the emitted prefix from it.
+          return (runtimeArtifactConversion as any)._shieldEmittedPrefix(content, pathPrefix, (c: string) => converter(c, skillName));
+        },
+      },
+    });
     written.add(skillName);
     count++;
   }
@@ -2126,15 +2086,8 @@ function installOpencodeFamilyCommands(
     installFs().mkdirSync(destDir, { recursive: true });
   }
 
-  for (const entry of installFs().readdirSync(srcDir, { withFileTypes: true })) {
-    const srcPath = path.join(srcDir, entry.name);
-    if (entry.isDirectory()) {
-      installOpencodeFamilyCommands(runtime, destDir, srcPath, pathPrefix, resolveAttribution, `${prefix}-${entry.name}`);
-    } else if (entry.name.endsWith('.md')) {
-      const baseName = entry.name.replace('.md', '');
-      const destName = `${prefix}-${baseName}.md`;
-      let content = installFs().readFileSync(srcPath, 'utf8');
-      content = applyOpencodeFamilyPathPrefix(content, runtime, pathPrefix);
+  const convertCommand = (source: string): string => {
+      let content = applyOpencodeFamilyPathPrefix(source, runtime, pathPrefix);
       content = processAttribution(content, resolveAttribution(runtime));
       // #2093: this commands-kind entry's descriptor `converter` field is
       // intentionally `null` (see capabilities/{kilo,opencode}/capability.json —
@@ -2150,8 +2103,20 @@ function installOpencodeFamilyCommands(
       const frontmatterConverter = hostBehaviorsFor(runtime).frontmatterDialect === 'kilo'
         ? (c: string) => (runtimeArtifactConversion as any).convertClaudeToKiloFrontmatter(c)
         : (c: string) => (runtimeArtifactConversion as any).convertClaudeToOpencodeFrontmatter(c);
-      content = (runtimeArtifactConversion as any)._shieldEmittedPrefix(content, pathPrefix, frontmatterConverter);
-      installFs().writeFileSync(path.join(destDir, destName), content);
+      return (runtimeArtifactConversion as any)._shieldEmittedPrefix(content, pathPrefix, frontmatterConverter);
+  };
+
+  // #7472: each command file is a plan entry; a sub-directory recurses with its prefix.
+  for (const entry of installFs().readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    if (entry.isDirectory()) {
+      installOpencodeFamilyCommands(runtime, destDir, srcPath, pathPrefix, resolveAttribution, `${prefix}-${entry.name}`);
+    } else if (entry.name.endsWith('.md')) {
+      const destName = `${prefix}-${entry.name.replace('.md', '')}.md`;
+      installFilePlan.applyPlannedFiles(
+        [installFilePlan.familyCommandEntry(srcPath, path.join(destDir, destName))],
+        { rootDir: destDir, fs: installFs(), transforms: { command: convertCommand } },
+      );
     }
   }
 }
@@ -2184,23 +2149,12 @@ function _installNativePluginIfDeclared(
   src: string,
 ): void {
   const np = behaviors.nativePlugin;
-  if (np && np.source) {
-    const pluginSrc = path.join(src, np.source);
-    if (installFs().existsSync(pluginSrc)) {
-      // Confine the FULL dest path (dir + file), not just the dir. Previously
-      // only `np.dir` was validated and `np.file` was joined on unchecked, so a
-      // descriptor whose `file` carried `..`, an absolute path, or a NUL byte
-      // would have written outside configHome. Not reachable today — descriptors
-      // are first-party and compiled into the capability registry at build time —
-      // but `np.file` is exactly the field #2470 changes, and the guard costs
-      // nothing. For a well-formed descriptor this resolves identically to the
-      // previous mkdir(dir) + join(dir, file).
-      const destPath = runtimeArtifactInstallPlan.assertDestWithinConfigHome(
-        configDir,
-        path.join(np.dir, np.file),
-      );
-      installFs().mkdirSync(path.dirname(destPath), { recursive: true });
-      installFs().copyFileSync(pluginSrc, destPath);
+  // #7472: the plan names the plugin, its CommonJS marker and the CLI plugin, and confines
+  // the full destination path (dir + file) of each to configDir.
+  const planned = installFilePlan.planNativePlugin(behaviors, configDir, src);
+  const copy = { rootDir: configDir, fs: installFs() };
+  if (planned.plugin && planned.marker) {
+      installFilePlan.applyPlannedFiles([planned.plugin], copy);
       // #2544: the staged adapter is a `.js` file, so Node decides its module
       // type by walking up for the nearest package.json. It used to find the
       // marker the installer wrote at the config root — the write that
@@ -2213,7 +2167,7 @@ function _installNativePluginIfDeclared(
       // there, say so: the adapter is CommonJS and will not load under a
       // foreign `"type": "module"`, and a silent no-op would leave every guard
       // the adapter spawns dead with no diagnostic (the #2305 failure shape).
-      const markerOutcome = ensureCommonJsMarker(path.dirname(destPath));
+      const markerOutcome = ensureCommonJsMarker(path.dirname(planned.marker.dest));
       if (markerOutcome === 'preserved-foreign') {
         console.warn(
           `  ⚠  ${np.dir}/package.json is not GSD's CommonJS marker — left untouched. `
@@ -2228,19 +2182,10 @@ function _installNativePluginIfDeclared(
           + `If the config root declares "type": "module", ${np.file} will not load.`,
         );
       }
-    }
   }
   // OpenCode 2.x terminal-client plugin (ADR-5331 Phase 3): a TUI entrypoint kept in its own directory under
   // plugins/. OpenCode 1.x scans plugins/*.js|ts only, so it never loads this directory.
-  const cli = behaviors.nativeCliPlugin;
-  if (cli && cli.source) {
-    const cliSrc = path.join(src, cli.source);
-    if (installFs().existsSync(cliSrc)) {
-      const cliDest = runtimeArtifactInstallPlan.assertDestWithinConfigHome(configDir, path.join(cli.dir, cli.file));
-      installFs().mkdirSync(path.dirname(cliDest), { recursive: true });
-      installFs().copyFileSync(cliSrc, cliDest);
-    }
-  }
+  if (planned.cli) installFilePlan.applyPlannedFiles([planned.cli], copy);
 }
 
 // ---------------------------------------------------------------------------
@@ -2527,6 +2472,8 @@ function uninstallRuntimeArtifacts(
 
 export = {
   installRuntimeArtifacts,
+  isRuntimeSurfaceSourceUnavailable,
+  withInstallerPackageSource,
   uninstallRuntimeArtifacts,
   installOpencodeFamilySkills,
   installOpencodeFamilyCommands,
