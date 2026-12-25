@@ -104,12 +104,13 @@ and measured-`updated[]` already catch them.
   maximal, unbounded case by contract; the typed `StateTransactionKind` names those two and no more.
 - **Failure signal.** A write whose disk delta exceeds its declared scope.
 
-**§8.4 Report bucket for best-effort assertions — *Open question, Required — Phase 3***
-- **Question (undecided; the forcing function).** §8.1 introduces required-vs-best-effort assertions; §8.2
-  states only what happens to *required* ones. A best-effort section assertion that no-ops — does it appear
-  in `failed[]`, or is it silently absent? This is the ADR-3408 §8.4 "not found vs found-then-restored"
-  bucket question recurring for body/section writes. It is **decided in Phase 3 and recorded as an amendment
-  here** — not resolved silently in a PR.
+**§8.4 Report bucket for best-effort assertions — *Enforced* (Amendment 5)**
+- **Question.** §8.2 says what happens to a *required* assertion. A best-effort one that changes nothing:
+  does it appear in `failed[]`, or is it silently absent?
+- **Rule.** Neither. It is listed in `skipped`, as `{ field, reason }`. An operation that leaves something
+  alone gives its own reason (`duplicate`, `no_match`, `no_section`); an assertion without such a row gets
+  `unchanged`. `failed` keeps meaning that something asked for could not be done.
+- **Enforced by.** `tests/state.test.cjs`, the block `#7458 B: skipped, refusals and exit codes`.
 
 **§8.5 Completion-ratio composition — *Enforced (Amendment 4)***
 - **Question.** How do plan-level and phase-level completion compose into one reported milestone percentage?
@@ -211,7 +212,8 @@ and measured-`updated[]` already catch them.
   overwritten with success).
 - **Acceptance targets (C3+ migration).** #4763 (both halves), #4901, #4824.
 - **Enforced by.** `tests/state.test.cjs`, the block `#7456 (ADR-4629 §8.6): write intents name their subject
-  and expected prior`. No command builds an intent yet; the rule binds each caller as it is migrated.
+  and expected prior`. The six section commands build an intent (#7458); the rule binds
+  every other caller as it is migrated.
 
 ## Scan surface (declared — ADR-3180 Decision 4(d))
 
@@ -377,6 +379,52 @@ on the paths the suite executes.
 composition that satisfies them replaces `min(planFraction, phaseFraction)`: every declared phase counts
 equally and an open phase earns credit for each finished plan. A reported percentage can therefore differ
 from the earlier value for a milestone with an open phase.
+
+**Amendment 5 (2026-12-25) — §8.4 decided, and the first commands on the executor (#7458).** `add-decision`,
+`add-blocker`, `resolve-blocker`, `add-roadmap-evolution`, `record-metric` and `record-session` write through
+`applyStateWriteIntent`. The rules below are enforced by the `#7458` blocks in `tests/state.test.cjs`.
+
+- **§8.4.** Decided by the maintainer on 2026-12-24: a separate `skipped` list, as §8.4 now says. The output of
+  `record-session` names only what its writer left alone, not a field that the call did not pass; the
+  executor's result lists both.
+- **The sync's own refresh.** Every write also runs the frontmatter sync, which refreshes values the caller never
+  declared: `state_head` after each commit, `last_activity`, `status`, `progress.*`, the first `Progress` line
+  and others. An intent that carries `syncRefresh: 'expected'` is compared with a second side: the file as the
+  same sync leaves it when the caller changes nothing. A frontmatter key or body unit that ends up as it does
+  there is the sync's change. Any other change outside the scope is refused as before (§8.3), and without the
+  flag every change counts. A list of keys was rejected: a key missing from it would turn a working command into
+  a failing one.
+- **Section targets.** An assertion can name its section by what it is (`section`: decisions, blockers, session,
+  or a heading, optionally inside a parent) instead of by exact heading text. One function,
+  `resolveStateSection`, answers for the operation, the scope check and the report, on the text under the lock
+  and again on the text to be written; `updated` names the heading the file has. A list section ends at the next
+  heading of level 1 to 3, for the readers and for these commands, which closes the exception that Amendment 2
+  left for them. `state prune` still ends it at level 2 or 3, until it is migrated (#7462). A section named by its
+  heading, and the session section, end at the next heading of the same or a higher level.
+- **Operations without a prior.** `append-entry`, `remove-entries`, `insert-table-row` and `set-session-fields`
+  work out their edit from the text under the lock and claim nothing about an earlier read. So rule 4 of §8.6 asks
+  no prior of them, and two commands at once both land. A field that such an operation may write says
+  `prior: 'none'`. `set-section` and `set-field` still need a prior.
+- **Labels of a declared entry.** A declared entry is judged by its first line, so a later line of it may name
+  another phase. The subject of a command without `--phase` is the milestone; the label it prints from the phase
+  pointer is not a claim.
+- **Created parents.** When an operation has to add the parent of its section, that heading is in scope, and
+  nothing else is.
+- **Unreadable additions.** An entry that lands inside a code fence that is never closed is refused as
+  `required_assertion_missed`: no reader would see it.
+- **Entries are not fields.** The sync reads some frontmatter keys, `progress` included, from a body line wherever
+  it stands. Other commands read or write further labels the same way, such as `Plan` for `advance-plan`. When a
+  reader or writer would take a line that the write added to a declared section, that label is outside the scope and
+  the write is refused. The place of the line decides, not its value: an empty value, or the same value as before,
+  makes no difference. `STATE_BODY_LABELS` lists these labels; a command that takes a new label from the whole body
+  adds it there. Excepted are a key that is declared, and a session field in the session section. So an entry text
+  with a `**Status:** Completed` line cannot change the project's status, now or at the next field write. An added
+  line that no reader or writer would take, such as one below the real line in the same form, is written. A line that
+  stood in the file before never makes a write out of scope, except a code fence that is never closed. So an entry
+  that holds one can be removed, and an entry can be added beside it. A `Progress` line that only the sync redrew, in
+  a part of the file that the operation left alone, is the sync's change.
+- **Empty pointers.** A pointer line without a value names nothing, whether or not a space follows it, so trimming
+  that space is not a pointer move.
 
 ## Citation notes (symbol anchors, for the child issues)
 

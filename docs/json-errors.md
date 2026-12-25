@@ -149,7 +149,7 @@ fi
    the JSON object rather than bare text — but eleven sites do pass one and behave differently.
    Do not infer either behavior from `--raw` alone; check the verb.
 3. **Not every degraded result is an absent artifact.** A missing required argument is reported the
-   same way — `gsd-tools state add-blocker` with no `--text` returns `{"error":"text required"}` and
+   same way — `gsd-tools state resolve-blocker` with no `--text` returns `{"error":"text required"}` and
    exits 0. So is unusable input: `gsd-tools state advance-plan` against a STATE.md it cannot parse
    returns an `{"error": …}` naming the plan-position shapes it accepts (the list is derived from
    `STATE_FIELD_SCHEMA.current_plan.acceptedShapes`, so do not quote it verbatim), also exit
