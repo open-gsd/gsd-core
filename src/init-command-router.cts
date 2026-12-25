@@ -127,6 +127,7 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
           'research-phase': flags['research-phase'],
           reviews: flags['reviews'],
           chunked: flags['chunked'],
+          'skip-prior-verify-commands': flags['skip-prior-verify-commands'],
         });
       },
       'new-project': () => {

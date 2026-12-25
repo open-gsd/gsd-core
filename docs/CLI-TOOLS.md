@@ -1868,7 +1868,7 @@ node gsd-tools.cjs init plan-phase <phase> --ws <name>
 | Command | What it does |
 |---|---|
 | `init execute-phase <phase> [--phase <N>] [--wave <N>] [--tdd] [--validate]` | `--wave` selects the partial-wave section (the workflow, not this command, reads the number). `--tdd` sets `tdd_mode`. `--validate` adds `state_validation_ran` and `state_warnings` (plan count in STATE.md against disk). |
-| `init plan-phase <phase> [--phase <N>] [--tdd] [--validate] [--granularity <value>] [--prd <path>] [--ingest <path>] [--research-phase <N>] [--reviews] [--chunked]` | `--tdd` and `--validate` as above. `--granularity` overrides the planning granularity; an invalid value is refused. `--prd`, `--ingest`, `--research-phase`, `--reviews` and `--chunked` select the matching sections. |
+| `init plan-phase <phase> [--phase <N>] [--tdd] [--validate] [--granularity <value>] [--prd <path>] [--ingest <path>] [--research-phase <N>] [--reviews] [--chunked] [--skip-prior-verify-commands]` | `--tdd` and `--validate` as above. `--granularity` overrides the planning granularity; an invalid value is refused. `--prd`, `--ingest`, `--research-phase`, `--reviews` and `--chunked` select the matching sections. `--skip-prior-verify-commands` leaves `prior_verify_commands` empty, and `prior_verify_commands_read_error` says so. |
 | `init verify-work <phase> [--phase <N>]` | The context for `/gsd-verify-work`. |
 | `init phase-op <phase> [--phase <N>]` | The context shared by the phase operations. |
 | `init review <phase> [--phase <N>]` | The context for `/gsd-review`. |

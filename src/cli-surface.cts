@@ -487,7 +487,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'init.execute-phase': initPhaseVerb({ booleanFlags: ['validate', 'tdd'], optionalValueFlags: ['wave'] }),
   'init.plan-phase': initPhaseVerb({
     valueFlags: ['granularity', 'prd', 'ingest', 'research-phase'],
-    booleanFlags: ['validate', 'tdd', 'reviews', 'chunked'],
+    booleanFlags: ['validate', 'tdd', 'reviews', 'chunked', 'skip-prior-verify-commands'],
   }),
   'init.verify-work': initPhaseVerb({}),
   'init.phase-op': initPhaseVerb({}),

@@ -731,6 +731,7 @@
         "prd": "value",
         "research-phase": "value",
         "reviews": "boolean",
+        "skip-prior-verify-commands": "boolean",
         "tdd": "boolean",
         "validate": "boolean"
       },

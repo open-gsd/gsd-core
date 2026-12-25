@@ -171,6 +171,7 @@ tests/ingest-docs-dependency-cycles-6693.test.cjs	#6693: joins the tier: its sym
 tests/init-manager.test.cjs	baseline (#6551)
 tests/init.test.cjs	baseline (#6551)
 tests/insert-phase-init-context.test.cjs	#6968: joins the tier: it runs the shipped insert-phase.md argument fences under real bash and zsh, the macOS default shell, where word splitting and echo's backslash handling differ
+tests/install-file-plan.test.cjs	#7472: joins the tier: symlink refusal and temp-dir realpaths of the install plan
 tests/install-fs-adapter-seam.test.cjs	baseline (#6551)
 tests/install-minimal-hooks.test.cjs	baseline (#6551)
 tests/install-path-detection.test.cjs	baseline (#6551)
@@ -260,6 +261,7 @@ tests/pr-branch-planning-filter.test.cjs	#7150: joins the tier: runs the pr-bran
 tests/precommit-alias-drift-hook.test.cjs	baseline (#6551)
 tests/prepush-enterprise-email-hook.test.cjs	baseline (#6551)
 tests/process-seam.process.test.cjs	baseline (#6551)
+tests/profile-output.test.cjs	#7472: joins the tier: its linked capability-marker case creates a real symlink, checks that the link is removed and its target kept
 tests/profile-pipeline.test.cjs	baseline (#6551)
 tests/project-context-cli.test.cjs	baseline (#6551)
 tests/project-context.test.cjs	baseline (#6551)
