@@ -288,11 +288,13 @@ When `--repair` is active, detect and clean up:
 # Check for stale task directories (older than 24 hours)
 TASKS_DIR="$HOME/.claude/tasks"
 if [ -d "$TASKS_DIR" ]; then
-  STALE_COUNT=$( (find "$TASKS_DIR" -maxdepth 1 -type d -mtime +1 2>/dev/null || true) | wc -l )
+  STALE_DIRS=$(node -e 'const fs=require("fs");const d=process.argv[1];for(const e of fs.readdirSync(d,{withFileTypes:true})){if(!e.isDirectory())continue;try{if(Date.now()-fs.lstatSync(d+"/"+e.name).mtimeMs>86400000)console.log(d+"/"+e.name)}catch{}}' -- "$TASKS_DIR" 2>/dev/null || :)
+  STALE_COUNT=$(printf '%s' "$STALE_DIRS" | grep -c '' || :)
   if [ "$STALE_COUNT" -gt 0 ]; then
     echo "⚠️  Found $STALE_COUNT stale task directories in ~/.claude/tasks/"
-    echo "   These are leftover from crashed subagent sessions."
-    echo "   Run: rm -rf ~/.claude/tasks/*  (safe — only affects dead sessions)"
+    echo "   These are leftover from crashed subagent sessions:"
+    printf '%s\n' "$STALE_DIRS"
+    echo "   Remove only the directories listed above. The others may belong to live sessions."
   fi
 fi
 ```

@@ -17,6 +17,13 @@ const fc = require('./helpers/fast-check-setup.cjs');
 const { runGsdTools, createTempProject, cleanup } = require('./helpers.cjs');
 const { runNode, runHook, OUTCOME } = require('./helpers/process-seam.cjs');
 const { withNeighbourFileIds } = require('./helpers/neighbour-file-ids.cjs');
+const { createSkipUnless, platformSkip } = require('./helpers/bash-probe.cjs');
+const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
+
+const BASH_SKIP = posixBashSkip();
+const ZSH_SKIP = BASH_SKIP || (process.platform !== 'darwin'
+  ? platformSkip('zsh behavior tests run on the macOS lane')
+  : createSkipUnless()('zsh'));
 
 const ROOT = path.join(__dirname, '..');
 const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8').replace(/\r\n/g, '\n');
@@ -1684,17 +1691,22 @@ describe('#6699 the workflows and agents use the history', () => {
 
   test('round 3 m1: the --auto loop carries the findings again, minus what this run fixed, and deletes the file after', () => {
     const loop = step(FIX_FLOW, 'auto_iteration_loop');
-    const respawn = loop.lastIndexOf('Agent(subagent_type="gsd-code-fixer"');
-    assert.ok(respawn !== -1);
+    // #7473: the loop fence marks where the call happens; the call itself is in a fence under it.
+    const respawn = loop.indexOf('echo "DISPATCH gsd-code-fixer');
+    const call = loop.lastIndexOf('Agent(subagent_type="gsd-code-fixer"');
+    assert.ok(respawn !== -1 && call > respawn);
     const before = loop.slice(0, respawn);
     assert.match(before, /CARRIED_PATH=\$\(gsd_run query review\.open-findings --phase-dir "\$PHASE_DIR" --scope "\$FIX_SCOPE" --fix-report "\$FIX_REPORT_PATH" --format carried --carried-out "\$\{PHASE_DIR\}\/\$\{PADDED_PHASE\}-REVIEW-CARRIED\.md"\) \|\| \{ gsd_run lane-evidence-clear "\$REVIEW_PATH" \|\| true; exit 1; \}/);
     assert.ok(before.includes('echo "carried_findings_path: ${CARRIED_PATH:-none}"'), 'the path is echoed where computed');
     assert.ok(before.includes('# {CARRIED_PATH}: as in spawn_fixer (none: drop both lines)'), 'the placeholder rule for `none` is stated before the spawn');
+    const prompt = loop.slice(call);
+    assert.ok(prompt.slice(0, prompt.indexOf('</required_reading>')).includes('{CARRIED_PATH}'), 'the file is required reading, by the echoed placeholder');
+    assert.ok(prompt.includes('carried_findings_path: {CARRIED_PATH}'), 'and named in the config');
     const spawn = loop.slice(respawn, loop.indexOf('# Check if fixer succeeded'));
-    assert.ok(spawn.slice(0, spawn.indexOf('</required_reading>')).includes('{CARRIED_PATH}'), 'the file is required reading, by the echoed placeholder');
-    assert.ok(spawn.includes('carried_findings_path: {CARRIED_PATH}'), 'and named in the config');
     const removal = spawn.indexOf('rm -f "${PHASE_DIR}/${PADDED_PHASE}-REVIEW-CARRIED.md"');
-    assert.ok(removal > spawn.indexOf('Wait for the subagent'), 'and deleted by its literal path once the fixer returned');
+    // The removal follows the dispatch line (`spawn` starts there), and the wait rule is stated above the loop.
+    assert.ok(removal > 0, 'and deleted by its literal path after the fixer call');
+    assert.ok(loop.slice(0, respawn).includes('until the\nsubagent returns its result'), 'the fixer is waited for before the shell goes on');
   });
 
   for (const file of ['gsd-code-reviewer.md', 'gsd-code-reviewer.compact.md']) {
@@ -1874,12 +1886,13 @@ describe('#6699 the workflows and agents use the history', () => {
         }
       });
 
-      // An Agent() call ends a shell segment (gsd_run:3-6): the prompt and everything after it run after the boundary, so a
-      // variable set before it reaches them only through output the orchestrator read.
+      // An Agent() call ends a shell segment (gsd_run:3-6): everything after it runs after the boundary, so a
+      // variable set before it reaches it only through output the orchestrator read. The loop fence marks
+      // each call with an `echo "DISPATCH …"` line that stops the shell with `exit 70` (#7473).
       const segments = (block) => {
         const out = [[]];
         for (const line of block.split('\n')) {
-          if (/^\s*Agent\(/.test(line)) out.push([]);
+          if (/^\s*echo "DISPATCH /.test(line)) out.push([]);
           out[out.length - 1].push(line);
         }
         return out.map((ls) => ls.join('\n'));
@@ -1887,8 +1900,14 @@ describe('#6699 the workflows and agents use the history', () => {
       const echoes = (segment, v) => new RegExp(`^\\s*echo\\s+"[^"]*\\$\\{${v}[:}]`, 'm').test(segment);
 
       test('code-review-fix.md auto_iteration_loop: a variable set before an Agent() boundary and read after it is echoed where set', () => {
-        const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('Agent(subagent_type="gsd-code-reviewer"'));
+        const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('echo "DISPATCH gsd-code-reviewer'));
         assert.ok(loop, 'the loop fence ships');
+        for (const line of loop.split('\n').filter((l) => l.includes('echo "DISPATCH '))) {
+          const stop = runHook('-c', [`${line.trim()}\necho AFTER`], { interpreter: 'bash' });
+          assert.equal(stop.exitCode, 70, line);
+          assert.equal(stop.stdout, '', 'nothing after the dispatch line runs');
+          assert.match(stop.stderr, /DISPATCH gsd-code-(reviewer|fixer)/);
+        }
         const segs = segments(loop);
         assert.ok(segs.length >= 3, 'the loop has a reviewer and a fixer Agent() boundary');
         for (const v of INTRODUCED) {
@@ -1901,10 +1920,14 @@ describe('#6699 the workflows and agents use the history', () => {
       });
 
       test('code-review-fix.md auto_iteration_loop: the re-review prompt consumes the echoed seed and the loop checks ids after the re-review', () => {
-        const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('Agent(subagent_type="gsd-code-reviewer"'));
-        const [, afterReviewerSpawn] = loop.split(/^\s*Agent\(subagent_type="gsd-code-reviewer"/m);
+        const loop = bashBlocks(FIX_FLOW, 'auto_iteration_loop').find((b) => b.includes('echo "DISPATCH gsd-code-reviewer'));
+        const [, afterReviewerSpawn] = loop.split(/^\s*echo "DISPATCH gsd-code-reviewer.*$/m);
+        const region = step(FIX_FLOW, 'auto_iteration_loop');
+        const at = region.indexOf('Agent(subagent_type="gsd-code-reviewer"');
+        assert.ok(at > region.indexOf('echo "DISPATCH gsd-code-reviewer'), 'the reviewer Agent() call is under the loop fence');
+        const call = region.slice(at);
         assert.ok(loop.includes('echo "id_seed: ${ID_SEED}"'));
-        assert.equal(/\$\{?ID_SEED\b/.test(afterReviewerSpawn.slice(0, afterReviewerSpawn.indexOf('</config>'))), false, 'the prompt reads no shell variable set before the boundary');
+        assert.equal(/\$\{?ID_SEED\b/.test(call.slice(0, call.indexOf('</config>'))), false, 'the prompt reads no shell variable set before the boundary');
         assert.match(afterReviewerSpawn, /^\s*gsd_run query review\.check-ids --phase-dir "\$PHASE_DIR" --raw \|\| :$/m, 'the re-review gets the same id check as the first review');
       });
 
@@ -1957,4 +1980,39 @@ describe('#6699 the workflows and agents use the history', () => {
       assert.ok(step(FIX_FLOW, 'spawn_fixer').includes('carried_findings_path'));
     });
   });
+
+  for (const [interpreter, skip] of [['bash', BASH_SKIP], ['zsh', ZSH_SKIP]]) {
+    test(`code-review.md stops before the archive and the reviewer when REVIEW.md is a link (real ${interpreter})`, { skip }, (t) => {
+      const fence = step(REVIEW_FLOW, 'spawn_reviewer').split('```bash\n').map((b) => b.split('\n```')[0])
+        .find((b) => b.includes('review.archive-pass'));
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7473-link-'));
+      t.after(() => cleanup(tmpDir));
+      const phaseDir = path.join(tmpDir, 'phase');
+      fs.mkdirSync(phaseDir);
+      const review = path.join(phaseDir, '07-REVIEW.md');
+      const calls = path.join(tmpDir, 'calls.log');
+      const script = [`gsd_run() { echo "$*" >> "${calls}"; }`, `PHASE_DIR="${phaseDir}"`, 'PADDED_PHASE=07', fence, 'echo "@@PAST@@"'].join('\n');
+      const run = () => runHook('-c', [script], { interpreter });
+      const target = path.join(tmpDir, 'target.md');
+      const gone = path.join(tmpDir, 'gone.md');
+      fs.writeFileSync(target, 'keep\n');
+      for (const to of [target, gone]) {
+        fs.symlinkSync(to, review);
+        const r = run();
+        assert.equal(r.exitCode, 1, r.stdout + r.stderr);
+        assert.ok(r.stdout.includes(`${review} is a link`), r.stdout);
+        assert.ok(!r.stdout.includes('@@PAST@@'));
+        assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split(/\r?\n/), [`lane-evidence-clear ${review}`], 'nothing else ran');
+        fs.unlinkSync(review);
+        fs.unlinkSync(calls);
+      }
+      assert.equal(fs.readFileSync(target, 'utf8'), 'keep\n');
+      assert.ok(!fs.existsSync(gone));
+      fs.writeFileSync(review, 'x\n');
+      const clean = run();
+      assert.equal(clean.exitCode, 0, clean.stderr);
+      assert.ok(clean.stdout.includes('@@PAST@@'), clean.stdout);
+      assert.ok(fs.readFileSync(calls, 'utf8').includes('review.archive-pass'));
+    });
+  }
 });
