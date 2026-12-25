@@ -794,23 +794,27 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     return { groups, installed, full: installed.matcher, text: installed.hooks[0].command };
   }
 
-  const elsewhere = (text) => text.replace(/\$(?:env:)?CLAUDE_PROJECT_DIR/, '/old/project');
+  // The installer writes a fixed path in single quotes in a PowerShell command (Windows).
+  const elsewhere = (text) => text
+    .replace(/"\$env:CLAUDE_PROJECT_DIR(\/[^"]*)"/, "'/old/project$1'")
+    .replace('$CLAUDE_PROJECT_DIR', '/old/project');
 
   for (const [variant, broken] of [
-    ['with an `if`', (text) => ({ ...command(text), if: 'Bash(git *)' })],
-    ['with a dead path', (text) => command(elsewhere(text))],
+    ['with an `if`', (call) => ({ ...call, if: 'Bash(git *)' })],
+    ['with a dead path', (call) => ({ ...call, command: elsewhere(call.command) })],
   ]) {
     for (const [name, have] of [
-      ['the working guard is the user group and the full matcher holds one', (full, text) => [
-        { matcher: 'Bash|mcp__x', hooks: [command(text)] }, { matcher: full, hooks: [broken(text)] }]],
-      ['one is in a user group and the working guard in another', (full, text) => [
-        { matcher: 'mcp__y', hooks: [broken(text)] }, { matcher: 'Bash|mcp__x', hooks: [command(text)] }]],
+      ['the working guard is the user group and the full matcher holds one', (full, call) => [
+        { matcher: 'Bash|mcp__x', hooks: [call] }, { matcher: full, hooks: [broken(call)] }]],
+      ['one is in a user group and the working guard in another', (full, call) => [
+        { matcher: 'mcp__y', hooks: [broken(call)] }, { matcher: 'Bash|mcp__x', hooks: [call] }]],
     ]) {
       test(`a matcher repair adds one working guard: ${name} ${variant}`, (t) => {
         const root = installedTree(t);
         const { groups, installed, full, text } = secretGuard(root);
         assert.notStrictEqual(elsewhere(text), text);
-        const own = have(full, text);
+        const { shell } = installed.hooks[0];
+        const own = have(full, { ...command(text), ...(shell && { shell }) });
         writeJson(localPath(root), { hooks: { PreToolUse: own } });
         // The working guard joins the entry under the full matcher when there is one.
         const expected = own.some((g) => g.matcher === full)
