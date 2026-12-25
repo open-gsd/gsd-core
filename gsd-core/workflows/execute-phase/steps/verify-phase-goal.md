@@ -205,7 +205,9 @@ STATUS=$(printf '%s' "$VERIFICATION" | jq -r '.status')
 ROUTE=$(printf '%s' "$VERIFICATION" | jq -r '.route')
 NEXT_ACTION=$(printf '%s' "$VERIFICATION" | jq -r '.next_action')
 NEXT_COMMAND=$(printf '%s' "$VERIFICATION" | jq -r '.next_command')
-VALIDATION_FILE=$(find "${PHASE_DIR}" -maxdepth 1 -name '*-VALIDATION.md' 2>/dev/null | head -1)
+shopt -s nullglob 2>/dev/null || setopt NULL_GLOB
+VALIDATION_FILE=""
+for f in "${PHASE_DIR}"/*-VALIDATION.md; do [ -f "$f" ] && { VALIDATION_FILE="$f"; break; }; done
 if [ "$STATUS" = "gaps_found" ] && [ -n "$VALIDATION_FILE" ]; then
   COMMIT_REASON=$(gsd_run query commit "docs(phase-${PHASE_NUMBER}): record VALIDATION.md after gaps found" --files "${VALIDATION_FILE}" --pick reason) || COMMIT_REASON=failed
   case "$COMMIT_REASON" in
