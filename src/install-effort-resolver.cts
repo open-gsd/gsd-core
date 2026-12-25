@@ -70,7 +70,7 @@ function _warnConfigReadOnce(absPath: string, message: string): void {
 }
 
 // #6332: per invocation; an in-process caller resets it between calls.
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- invocation-scope.cjs is an export= CommonJS module
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6332 invocation-scope.cjs is an export= CommonJS module
 import invocationScopeMod = require('./invocation-scope.cjs');
 invocationScopeMod.registerInvocationReset('install-effort-resolver.warnedConfigReads', () => { _warnedConfigReads.clear(); });
 
