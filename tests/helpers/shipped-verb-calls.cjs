@@ -88,7 +88,8 @@ function closing(text, open, left, right) {
 function commandLines(source) {
   const text = source
     // `<identifier flags…>` stands for flags named elsewhere, not for a word.
-    .replace(/<[^<>]*\bflags\b[^<>]*>/g, '')
+    // One blank, not nothing: a deletion could join its neighbours into a new `<…>`.
+    .replace(/<[^<>]*\bflags\b[^<>]*>/g, ' ')
     // A `<placeholder>` would tokenize as a redirection.
     .replace(/<[A-Za-z][A-Za-z0-9 _./|,:@…-]*>/g, NEUTRAL)
     // In a usage form `|` is a choice, not a pipe: one of the values of `--type a|b`
