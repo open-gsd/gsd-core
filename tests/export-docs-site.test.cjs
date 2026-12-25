@@ -382,6 +382,7 @@ describe('MDX safety', () => {
       'a\n\nthe \\<MDX> tag', 'a\n\nthe `<MDX>` tag', 'a\n\n`</MDX>`', 'a\n\n`<MDX a="b">`', 'a\n\n`<MDXProvider>`', '```\na\n<MDX>\n```',
     ]) assert.deepEqual(convert(markdown).violations, violation(5), markdown);
     assert.deepEqual(convert('a\r\n\r\n`<MDX>`').violations, violation(5));
+    assert.deepEqual(convert('<!-- note -->\n\n`<MDX>`').violations, violation(5));
     // No line where the first match in the source may not be the one that is written.
     for (const markdown of ['the &lt;MDX> tag', '<!-- <MDX> -->\n\nthe `<MDX>` tag']) {
       assert.deepEqual(convert(markdown).violations, violation(), markdown);

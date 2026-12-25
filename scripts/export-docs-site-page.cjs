@@ -691,8 +691,9 @@ function convertPage(input, { docPath, resolveLink = (link) => link.target, desc
   // The site rewrites a page that holds this tag in a second way, which the proof above does not cover.
   if (prove && MDX_TAG.test(content)) {
     const before = source.slice(0, Math.max(0, source.search(MDX_TAG)));
-    // After a comment the first match may be one that is not written: better no line than a wrong one.
-    const line = MDX_TAG.test(source) && !before.includes('<!--') ? { line: before.split('\n').length } : {};
+    // A comment is not written, so a match in one is not the place: better no line than a wrong one.
+    const inComment = before.lastIndexOf('<!--') > before.lastIndexOf('-->');
+    const line = MDX_TAG.test(source) && !inComment ? { line: before.split('\n').length } : {};
     page.violations.push({ reason: REASON.UNSAFE_OUTPUT, target: 'an MDX tag, for which the site has a second rewrite', ...line });
   }
   return {
