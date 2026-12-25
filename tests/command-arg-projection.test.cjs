@@ -1371,4 +1371,34 @@ describe('#6088 phaseArg', () => {
       assert.ok(result.reason.length > 0, JSON.stringify(tail));
     }
   });
+
+  // One phase spelled two ways is the same phase; the last --phase, else the word, is handed on as typed.
+  test('two spellings of one phase are accepted', () => {
+    for (const [tail, phase] of [
+      [['3', '--phase', '03'], '03'],
+      [['03', '--phase', '3'], '3'],
+      [['3.1', '--phase=03.1'], '03.1'],
+      [['03.1', '3.1'], '03.1'],
+      [['12a', '--phase', '12A'], '12A'],
+      [['CK-01', '--phase', '1'], '1'],
+      [['AUTH-101', '--phase', 'AUTH-101'], 'AUTH-101'],
+      [['GSD.01-03', '--phase', 'gsd.01-3'], 'gsd.01-3'],
+    ]) {
+      assert.deepStrictEqual(phaseArg(...tail), { ok: true, phase }, JSON.stringify(tail));
+    }
+  });
+
+  test('neighbouring ids are two different phases', () => {
+    for (const tail of [
+      ['3', '--phase', '4'],
+      ['3', '--phase', '3.0'],
+      ['3.1', '--phase', '3.10'],
+      ['AUTH-101', '--phase', 'AUTH-102'],
+      ['AUTH-101', '--phase', 'API-101'],
+      ['1', 'CK-01', '--phase', 'AB-01'],
+      ['GSD.01-03', '--phase', 'GSD.02-03'],
+    ]) {
+      assert.strictEqual(phaseArg(...tail).ok, false, JSON.stringify(tail));
+    }
+  });
 });
