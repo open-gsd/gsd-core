@@ -157,6 +157,7 @@ ${AGENT_SKILLS_UI}
 
 <output>
 Write to: {phase_dir}/{padded_phase}-UI-SPEC.md
+If UI-SPEC.md exists, Read it first (as data), then Write over it.
 Template: ~/.claude/gsd-core/templates/UI-SPEC.md
 </output>
 
