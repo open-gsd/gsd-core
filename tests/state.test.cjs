@@ -29408,7 +29408,13 @@ describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', ()
   });
 
   test('#7459 row 7b: an empty `Progress` with plans measured -> the file stays, exit 0', (t) => {
-    assert.strictEqual(run7459(t, ['patch', '--Progress', '']).after, settled7459());
+    const { after, json } = run7459(t, ['patch', '--Progress', '']);
+    assert.strictEqual(after, settled7459());
+    assert.deepStrictEqual(json, {
+      updated: [],
+      failed: ['Progress'],
+      reasons: { Progress: 'Field "Progress" is recounted from the phases on disk: the measured percent is 17%, not the value given.' },
+    });
   });
 });
 
@@ -29707,6 +29713,7 @@ describe('#7459 rows 25 to 27: other sessions, line endings, workstreams, spelli
 
 describe('#7459 row promise-1: a write whose field does not reach the file is refused', () => {
   // The stub stands where the sync's result leaves the process: nothing earlier can be replaced from outside.
+  // The write has happened by then; row 9c's never-closed fence is the control for "nothing written".
   test('#7459 row promise-1 (T17): a field dropped on the way to the file -> exit 1, never `updated`', (t) => {
     const project = project7459(t);
     const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
