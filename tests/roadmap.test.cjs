@@ -9158,7 +9158,6 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         }
       }
 
-      // A header that stands outside the examples but is hidden is unknown, never the checklist's answer.
       // A fence on a list marker line is a fence in the reading of the file as written.
       const bare = ['```', 'x', '```', ''];
       const shBlock = ['```sh', 'npm test', '```', ''];
@@ -9203,9 +9202,10 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         assert.ok(out.after.includes(plansExample.join('\n')), out.after);
       });
 
+      // A header that stands outside the examples but is hidden is unknown, never the checklist's answer.
       const openerBlock = ['  ```text', '<!-- x', '```', ''];
       const note = ['<!-- note -->', ''];
-      const planned = plansStatus('| 3. P3 | 0/1 | Planned |');
+      const planned =plansStatus('| 3. P3 | 0/1 | Planned |');
       const hiddenTable = ['<!--', '```', ...plansStatus('| 3. P3 | 0/1 | Old |'), '-->', ''];
       const openerAroundExample = ['```', '<!-- x', '```markdown', ...table('| Version | Status |', '| v1.0 | Shipped |').slice(0, 3), '```', ''];
       for (const [shape, eol, blocks] of [
@@ -9417,12 +9417,14 @@ describe('#6270: ROADMAP plan rows versus PLAN files on disk', () => {
         assert.equal(written, roadmap, roadmap);
       }), { numRuns: 100 });
 
-      // Answering unknown everywhere would satisfy the claim above: plain tables are read and written.
-      fc.assert(fc.property(fc.array(block(fc.constant('complete')), { minLength: 1, maxLength: 3 }), ticked, eol, (blocks, isTicked, lineEnd) => {
-        const { real, roadmap, record, written, realWritten } = observe(blocks, isTicked, lineEnd);
+      // Answering unknown everywhere would satisfy the claim above: a plain table among closed code blocks is read and written.
+      const plain = block(fc.constantFrom('complete', 'bare', 'markedCode'));
+      fc.assert(fc.property(fc.array(plain, { maxLength: 3 }), block(fc.constant('complete')), fc.nat(), ticked, eol, (others, table3, at, isTicked, lineEnd) => {
+        const i = at % (others.length + 1);
+        const { real, roadmap, record, written, realWritten } = observe([...others.slice(0, i), table3, ...others.slice(i)], isTicked, lineEnd);
         assert.deepEqual(record, { 3: real.done }, roadmap);
         assert.equal(written, realWritten, roadmap);
-      }), { numRuns: 20 });
+      }), { numRuns: 50 });
     });
 
     const planEntry = ['- [ ] **Phase 3: P3**', '  - [ ] 03-01-PLAN.md'];
