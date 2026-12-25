@@ -3,7 +3,7 @@
 > Reference. Support modules, ESLint boundaries and behavior differences for the `check <gate>`
 > router (#5139, epic #5056). The overview is in [Architecture](../ARCHITECTURE.md#check-gate-modules-srcgatects-srccheck-command-routercts-5139-epic-5056).
 
-`src/check-command-router.cts` (261 lines) parses argv, calls the gate, and formats the result through one output site, `emitGateResult`. A gate's stdout and exit code are byte-identical to the pre-refactor router; 149 golden files pin them (`tests/check-router-cutover-equivalence.test.cjs`).
+`src/check-command-router.cts` (272 lines) parses argv, calls the gate, and formats the result through one output site, `emitGateResult`. A gate's stdout and exit code are byte-identical to the pre-refactor router; 149 golden files pin them (`tests/check-router-cutover-equivalence.test.cjs`).
 
 Support modules shared by the gates: `gate-config` (workflow switches, read quietly), `gate-args` (argument parsing), `gate-phase-context` (containment, phase-directory resolution, the tolerant file read and the degraded verify-probe verdict), `decision-coverage-support` (decision extraction and matching), and `check-auto-mode` (the `check auto-mode` state reader). XML decision-tag extraction lives in the markdown sectionizer seam (`src/markdown-sectionizer.cts`), and `type: tdd` detection in the Frontmatter Module (`frontmatterKeyHasValue`).
 

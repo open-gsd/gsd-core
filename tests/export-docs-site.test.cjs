@@ -148,8 +148,9 @@ function tempRepo(t, docs) {
 
 const run = (args) => requireExited(runNode([SCRIPT, ...args]), 'export-docs-site');
 const exportTo = ({ docs, site }, ...extra) => run(['--docs', docs, '--out', site, ...extra]);
-/** For the whole shipped docs: parsing them can outlast `run`'s bound on a loaded host, so completion decides. */
-const runShipped = async (args) => requireExited(await runSeamAsync(process.execPath, [SCRIPT, ...args]), 'export-docs-site');
+// #7456: converting every shipped page outlasts runNode's 60 s bound on a loaded host.
+const runShipped = async (args) =>
+  requireExited(await runSeamAsync(process.execPath, [SCRIPT, ...args]), 'export-docs-site');
 
 /** Every file under `dir` as site-relative POSIX path → text. */
 function snapshot(dir) {
@@ -231,8 +232,8 @@ describe('the shipped docs', () => {
   test('the shipped docs are exportable', async () => {
     const result = await runShipped(['--check', '--json']);
 
-    assert.equal(result.exitCode, 0, `${result.stderr}${result.stdout}`);
     assert.deepEqual(JSON.parse(result.stdout).violations, []);
+    assert.equal(result.exitCode, 0, result.stderr);
   });
 
   test('redirects are sound', () => {
@@ -372,6 +373,31 @@ describe('MDX safety', () => {
     // The caller's address and path are the two things written as they are.
     for (const options of [{ resolveLink: () => 'javascript:alert(1)' }, { docPath: 'a*/{alert(1)}.md' }]) {
       assert.deepEqual(reasons(convert('[x](y)', options).violations), ['unsafe_output'], JSON.stringify(options));
+    }
+  });
+
+  test('a page that holds an MDX tag is refused', () => {
+    // #7482: the site rewrites such a page in a second way, whatever the tag stands in.
+    const violation = (line) => [{
+      reason: 'unsafe_output', target: 'an MDX tag, for which the site has a second rewrite', ...(line && { line }), file: 'docs/how-to/p.md',
+    }];
+    for (const markdown of [
+      'a\n\nthe \\<MDX> tag', 'a\n\nthe `<MDX>` tag', 'a\n\n`</MDX>`', 'a\n\n`<MDX a="b">`', 'a\n\n`<MDXProvider>`', '```\na\n<MDX>\n```',
+    ]) assert.deepEqual(convert(markdown).violations, violation(5), markdown);
+    assert.deepEqual(convert('a\r\n\r\n`<MDX>`').violations, violation(5));
+    assert.deepEqual(convert('<!-- note -->\n\n`<MDX>`').violations, violation(5));
+    // No line where the first match in the source may not be the one that is written.
+    for (const markdown of ['the &lt;MDX> tag', '<!-- <MDX> -->\n\nthe `<MDX>` tag']) {
+      assert.deepEqual(convert(markdown).violations, violation(), markdown);
+    }
+
+    const page = (markdown, options) => convertPage(markdown, { docPath: 'how-to/p.md', ...options }).violations;
+    assert.deepEqual(page('# The `<MDX>` tag\n'), violation(1));
+    assert.deepEqual(page('# T\n', { description: 'the <MDX> tag' }), violation());
+    assert.deepEqual(page('# T\n\n`<MDX>`\n', { prove: false }), []);
+
+    for (const markdown of ['MDX and .mdx files', '`<mdx>`', '`< MDX>`', '`<!MDX>`', '<!-- <MDX> -->']) {
+      assert.deepEqual(convert(markdown).violations, [], markdown);
     }
   });
 
