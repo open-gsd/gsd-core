@@ -823,9 +823,12 @@ if [ -n "$FALLOW_JSON_PATH" ] && [ -f "$FALLOW_JSON_PATH" ]; then
   " 2>/dev/null && FALLOW_EMBED_PATH="$FALLOW_NORMALIZED_PATH" || FALLOW_EMBED_PATH="$FALLOW_JSON_PATH"
   FALLOW_JSON_SIZE=$(wc -c < "$FALLOW_EMBED_PATH" | tr -d '[:space:]')
   if [ "$FALLOW_JSON_SIZE" -le "$MAX_FINDINGS_SIZE" ]; then
-    # Escape a closing tag, in any case or spacing, so a finding's path or text cannot end the block. C locale: BSD sed stops at a byte that is not UTF-8.
-    SAFE_FALLOW_JSON=$(LC_ALL=C sed -E 's#<([[:space:]]*)/([[:space:]]*structural_findings)#<\1\\/\2#gI' "$FALLOW_EMBED_PATH")
-    STRUCTURAL_FINDINGS_BLOCK=$(printf '<structural_findings>\n%s\n</structural_findings>\n' "$SAFE_FALLOW_JSON")
+    # Escape closing tags, in any case, with blanks or non-ASCII around the slash. LC_ALL=C accepts non-UTF-8 bytes.
+    if SAFE_FALLOW_JSON=$(LC_ALL=C sed -E 's#<([^[:alnum:][:punct:]]*)/([^[:alnum:][:punct:]]*structural_findings)#<\1\\/\2#gI' "$FALLOW_EMBED_PATH"); then
+      STRUCTURAL_FINDINGS_BLOCK=$(printf '<structural_findings>\n%s\n</structural_findings>\n' "$SAFE_FALLOW_JSON")
+    else
+      echo "Warning: skipping structural findings embed (the report could not be escaped)."
+    fi
   else
     echo "Warning: skipping structural findings embed (${FALLOW_JSON_SIZE} bytes > ${MAX_FINDINGS_SIZE} bytes). Re-run with narrower scope/profile if needed."
   fi
