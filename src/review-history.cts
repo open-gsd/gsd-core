@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { scanFencedBlocks } from './markdown-sectionizer.cjs';
+import { locateFrontmatterFence } from './frontmatter-fence.cjs';
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { checkPhaseDirPath } from './review-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6699 CJS interop import, as in the sibling modules
@@ -210,7 +211,8 @@ function ledgerLines(text: string): string[] {
   }
   const find = (from: number, re: RegExp): number => lines.findIndex((line, i) => i >= from && !fenced.has(i) && re.test(line));
   const title = find(0, LEDGER_TITLE_RE);
-  let fmEnd = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
+  const fence = locateFrontmatterFence(text);
+  let fmEnd = fence?.closed === true ? text.slice(0, fence.closingStart).split('\n').length - 1 : -1;
   if (title >= 0 && fmEnd > title) fmEnd = -1;
   const body = Math.max(title, fmEnd) + 1;
   const legend = find(body, LEDGER_LEGEND_RE);
