@@ -1174,14 +1174,15 @@ Verify phase achieved its GOAL, not just completed tasks: read and execute
 whole sequence (the `verify:post` dispatch with the SECURITY threats-open gate, `code_review_gate`
 with its TDD escalation, the gap-closure parent-artifact close, the manifest-gated `regression_gate`,
 the verifier dispatch, the fingerprint, and the owner's `verification.status` read with stderr
-kept), shared with verify-work (#5118). If it stopped (TDD block, regression abort, refused
+kept), shared with verify-work (#5118). If it stopped (TDD, regression abort, refused
 report), stop here.
 
 **TDD review escalation (#4011):** the `tdd.review-checkpoint` gate is advisory (`blocking: false`)
-except when `TDD_MODE=true` AND `GATE_RESULT.block == true` — no MVP condition — where the shared
-step escalates the end-of-phase review to blocking: refuse to mark the phase complete and present
-`Phase blocked: {N} TDD plan(s) violate the RED→GREEN gate sequence under TDD.` Never proceed to
-`close_parent_artifacts`, `verify_phase_goal`'s verifier or `phase.complete` past that block. Full
+except under `TDD_MODE=true` (no MVP condition). There, on `GATE_RESULT.block == true`, refuse to mark
+the phase complete and present
+`Phase blocked: {N} TDD plan(s) violate the RED→GREEN gate sequence under TDD.` A non-zero exit or
+unreadable verdict stops too. In either case do not proceed to `close_parent_artifacts`, the verifier or
+`phase.complete`. Full
 contract: `gsd-core/references/execute-mvp-tdd.md` and the step's `code_review_gate`.
 
 Route on `$STATUS`: if `passed`, proceed to update_roadmap. Otherwise keep the phase pending — present `$NEXT_ACTION` to the user and, when `$NEXT_COMMAND` is non-empty, show it as the next command to run. The query covers every case — including no report (`missing`) and no phase directory (`phase_dir_not_found`) — and a status outside the closed set is a hard error the shared step already halted on, so no per-status arm needs to be listed here.

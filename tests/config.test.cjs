@@ -71,7 +71,7 @@ describe('#3638: phase_id_convention config enum', () => {
     assert.ok(configResult.success, `sequential config failed: ${configResult.error}`);
 
     const migrationResult = runGsdTools(
-      ['roadmap', 'upgrade', '--convention', 'sequential', '--dry-run'],
+      ['roadmap', 'upgrade', '--convention', 'sequential'],
       tmpDir,
     );
     assert.equal(migrationResult.success, false, 'sequential must not become a migration target');

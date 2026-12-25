@@ -5,16 +5,17 @@
  *
  * End-of-phase advisory check: scans `type: tdd` plans for RED/GREEN/REFACTOR gate-sequence
  * compliance (`test(<plan>):` / `feat(<plan>):` or `fix(<plan>):` / `refactor(<plan>):` commits) and builds a review
- * table. `passed` is always true (advisory — never truly blocks); `block` is `violations > 0` so
- * the host loop can read one uniform field.
+ * table. The review is advisory: `passed` is true on every verdict but `unreadable`, and `block` is
+ * `violations > 0` so the host loop can read one uniform field.
  *
  * `type: tdd` is detected by the Frontmatter Module's `frontmatterKeyHasValue` (the old
  * `^type:\s*tdd\s*$` multiline test over the fence owner's block, key and value escaped).
  *
  * A plan's commits come from the evaluation-scope resolver (#5164, ADR-5057 §4): the commits
  * reachable from HEAD whose SUBJECT is `<type>(<phase>-<plan>):`, anchored and zero-padding
- * tolerant. A plan id that is not `<phase>-<plan>` (a plan named `.*-PLAN.md`) matches nothing,
- * and a git failure is "no commits" exactly as before.
+ * tolerant. An id the resolver does not look up (`invalid-plan-id`) has no commits. A lookup
+ * that failed (a git timeout, a missing git, no repository, a repository without a commit) is not
+ * "no commits": the review is `unreadable` and names it (#7317).
  *
  * Cross-plan GREEN (#4867): a gap closure is planned as a RED-only probe plan plus the plan that
  * `depends_on` it and carries the fix. A `type: tdd` plan with its own RED but no GREEN is credited
@@ -29,8 +30,9 @@ import path from 'node:path';
 import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
 import { resolvePhaseDir } from './gate-phase-context.cjs';
-import { readDirEvidence, readPlanSetEvidence, readTextEvidence } from './gate-evidence.cjs';
-import { resolveEvaluationScope, commitIsAncestor } from './gate-evaluation-scope.cjs';
+import { readDirEvidence, readPlanSetEvidence, readTextEvidence, evidenceFound } from './gate-evidence.cjs';
+import type { Observed } from './gate-evidence.cjs';
+import { resolveEvaluationScope, commitIsAncestor, toMessageText } from './gate-evaluation-scope.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatterMod = require('./frontmatter.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
@@ -107,16 +109,20 @@ interface PlanCommit {
 /**
  * The plan's own commits (`test`, `feat`, `refactor`, …) — those that touched at least one path
  * (`pathspecs: ['.']`, as the old `git log -- .` lookup did) — with the sha the ordering check needs.
- * An unresolvable scope (git unavailable, an id that is not `<phase>-<plan>`) is "no commits".
+ * An unresolvable scope is `unreadable` with its reason, so the caller cannot take "could not look"
+ * for "no commits" (#7317). Only `invalid-plan-id` is an answer: an id the resolver does not look up.
  */
-function planCommits(ctx: ProjectContext, planId: string): PlanCommit[] {
+function planCommits(ctx: ProjectContext, planId: string): Observed<PlanCommit[]> {
   const scope = resolveEvaluationScope(ctx, { kind: 'plan', planId }, { pathspecs: ['.'], commitsOnly: true });
+  if (scope.status === 'unresolvable' && scope.reason !== 'invalid-plan-id') {
+    return { kind: 'unreadable', reason: scope.reason ?? 'unresolvable' };
+  }
   const commits: PlanCommit[] = [];
   for (const commit of scope.commits) {
     const kind = /^([a-z]+)\(/.exec(commit.subject)?.[1];
     if (kind) commits.push({ sha: commit.sha, kind });
   }
-  return commits;
+  return evidenceFound(commits);
 }
 
 const shasOfKind = (commits: readonly PlanCommit[], kind: string): string[] =>
@@ -151,12 +157,13 @@ interface UnreadableSource {
 }
 
 /**
- * The verdict when the review could not read a plan or the phase directory. Advisory policy is
+ * The verdict when the review could not read a plan, the phase directory, the deviation record or a
+ * plan's commits. Advisory policy is
  * unchanged (`block: false`); the outcome is `unreadable` (exit UNAVAILABLE) and `passed` is false
  * because nothing was certified.
  */
 function unreadableReview(phase: string, tddPlans: number, unreadable: UnreadableSource[]): GateResult {
-  const names = unreadable.map((u) => `${u.source} (${u.reason})`).join(', ');
+  const names = unreadable.map((u) => `${toMessageText(u.source)} (${toMessageText(u.reason)})`).join(', ');
   return gateUnreadable(false, {
     block: false,
     passed: false,
@@ -167,6 +174,11 @@ function unreadableReview(phase: string, tddPlans: number, unreadable: Unreadabl
     unreadable,
     message: `TDD review could not read: ${names}. Phase ${phase} was not reviewed.`,
   });
+}
+
+/** The review of `phase` ends at the first commit lookup that failed: every further one can wait as long again. */
+function unreadableCommits(phase: string, tddPlans: number, planId: string, reason: string): GateResult {
+  return unreadableReview(phase, tddPlans, [{ source: `commits of plan ${planId}`, reason }]);
 }
 
 export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: readonly string[] }): GateResult {
@@ -276,7 +288,9 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
   const rows: TddPlanRow[] = [];
   for (const planPath of tddPlanFiles) {
     const planId = path.basename(planPath, '-PLAN.md');
-    const commits = planCommits(ctx, planId);
+    const own = planCommits(ctx, planId);
+    if (own.kind === 'unreadable') return unreadableCommits(phase, tddPlanFiles.length, planId, own.reason);
+    const commits = own.value;
     const reds = shasOfKind(commits, 'test');
     const red = reds.length > 0;
     const refactor = commits.some((c) => c.kind === 'refactor');
@@ -293,9 +307,12 @@ export function evaluateTddReviewCheckpoint(input: { ctx: ProjectContext; args: 
     // `depends_on` it. Only a real `feat(...)` or `fix(...)` commit under such a plan counts, and it must follow
     // the RED too (#5275); the plan's own RED is still required, and a plan nothing depends on is scored on its
     // own commits alone.
-    const dependentGreens = ownOk
-      ? []
-      : transitiveDependents(planId, dependents).map((id) => ({ id, greens: greenShas(planCommits(ctx, id)) }));
+    const dependentGreens: { id: string; greens: string[] }[] = [];
+    for (const id of ownOk ? [] : transitiveDependents(planId, dependents)) {
+      const looked = planCommits(ctx, id);
+      if (looked.kind === 'unreadable') return unreadableCommits(phase, tddPlanFiles.length, id, looked.reason);
+      dependentGreens.push({ id, greens: greenShas(looked.value) });
+    }
     const greenFrom = dependentGreens.filter((d) => inOrder(d.greens)).map((d) => d.id);
     const green = ownOk || greenFrom.length > 0;
     const anyGreenCommit = ownGreens.length > 0 || dependentGreens.some((d) => d.greens.length > 0);

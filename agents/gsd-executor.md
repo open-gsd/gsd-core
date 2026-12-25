@@ -775,7 +775,7 @@ gsd_run query state.record-session \
 
 **Ready-ids gate (#4944, #2388):** resolve this plan, then mark only the IDs that are ready. Fail closed when the plan cannot be resolved.
 
-**Requirement IDs:** Extract from PLAN.md `requirements:` (e.g. `[AUTH-01]`). If absent, skip. Query `requirements.ready-ids "${PLAN_PATH}" ${REQ_IDS}` (#4956) before `requirements mark-complete`; skip if `PLAN_PATH` cannot be resolved. Shared requirements stay blocked until sibling plans finish (#2388, #4944). In the same Bash call, set `PHASE`, `PLAN`, `REQ_IDS` (from the plan's `requirements:`) and `PHASE_DIR` (the init JSON's `phase_dir`). Preserve `GSD_WS` for an active workstream.
+**Requirement IDs:** Extract from PLAN.md `requirements:` (e.g. `[AUTH-01]`). If absent, skip. Query `requirements.ready-ids "${PLAN_PATH}" ${REQ_IDS}` (#4956) before `requirements mark-complete`. Shared requirements stay blocked until sibling plans finish; a `blocked` or `halted` SUMMARY, this plan's too, is unfinished. In the same Bash call, set `PHASE`, `PLAN`, `REQ_IDS` (from the plan's `requirements:`) and `PHASE_DIR` (the init JSON's `phase_dir`). Preserve `GSD_WS` for an active workstream.
 
 @~/.claude/gsd-core/references/executor-ready-ids-gate.md
 
@@ -786,7 +786,7 @@ gsd_run query state.record-session \
 - `state add-decision`: Adds to Decisions section, removes placeholders
 - `state record-session`: Updates Last session timestamp and Stopped At fields
 - `roadmap update-plan-progress`: Updates ROADMAP.md progress table row with PLAN vs SUMMARY counts
-- `requirements ready-ids`: Scans sibling plans; returns safe-to-complete IDs (none for a `gap_closure: true` plan, #6698)
+- `requirements ready-ids`: Returns safe-to-complete IDs (none for a `gap_closure: true` plan, #6698)
 - `requirements mark-complete`: Checks off requirements and updates traceability for ready IDs
 
 **Extract decisions from SUMMARY.md:** Parse key-decisions from frontmatter or "Decisions Made" section → add each via `state add-decision`.

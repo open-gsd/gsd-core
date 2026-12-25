@@ -12,6 +12,8 @@
 
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const {
   CLI_SURFACE,
@@ -27,8 +29,10 @@ const { ERROR_REASON } = require('../gsd-core/bin/lib/io.cjs');
 const { buildManifest } = require('../scripts/gen-cli-surface-manifest.cjs');
 const { runTools } = require('./helpers/gsd-tools-cli.cjs');
 const { createTempProject, cleanup } = require('./helpers.cjs');
+const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+const { shippedVerbCalls } = require('./helpers/shipped-verb-calls.cjs');
 
-const UNDECLARED_BASELINE = 138; // set by the P1a implementation commit to the P1a count, lowered by each later sub-PR (#6088-#6090)
+const UNDECLARED_BASELINE = 40;// set by the P1a implementation commit to the P1a count, lowered by each later sub-PR (#6088-#6090)
 const SENTINEL = '--zz-undeclared-6051';
 const USAGE = ERROR_REASON.USAGE; // src/io.cts:401 -> 'usage'
 
@@ -228,6 +232,208 @@ describe('manifest agrees with real dispatch', () => {
   }
 });
 
+// ─── #6088: the ten core command families ──────────────────────────────────
+
+// Every verb of init, state, phase, phases, roadmap, verify, validate, verification, milestone and
+// audit, CJS-only ones included, with a call as shipped callers write it. Listed by hand so that a verb
+// left out of the registry fails instead of dropping out of the generated cases above. `null` marks a
+// verb that keeps free text (an unknown flag is part of it), so it takes no undeclared-flag case.
+const CORE_VERBS = {
+  'audit-open': ['audit-open'],
+  'audit-open.acknowledge': ['audit-open', 'acknowledge', '--category', 'uat_gaps', '--milestone', 'v1.0'],
+  'audit-uat': ['audit-uat'],
+  'init.autonomous': ['init', 'autonomous'],
+  'init.code-review': ['init', 'code-review', '1'],
+  'init.complete-milestone': ['init', 'complete-milestone'],
+  'init.debug': ['init', 'debug'],
+  'init.discuss-phase-assumptions': ['init', 'discuss-phase-assumptions', '1'],
+  'init.docs-update': ['init', 'docs-update'],
+  'init.execute-phase': ['init', 'execute-phase', '1'],
+  'init.ingest-docs': ['init', 'ingest-docs'],
+  'init.list-workspaces': ['init', 'list-workspaces'],
+  'init.manager': ['init', 'manager'],
+  'init.map-codebase': ['init', 'map-codebase'],
+  'init.milestone-op': ['init', 'milestone-op'],
+  'init.new-milestone': ['init', 'new-milestone'],
+  'init.new-project': ['init', 'new-project'],
+  'init.new-workspace': ['init', 'new-workspace'],
+  'init.onboard': ['init', 'onboard'],
+  'init.phase-op': ['init', 'phase-op', '1'],
+  'init.plan-phase': ['init', 'plan-phase', '1'],
+  'init.progress': ['init', 'progress'],
+  'init.quick': null,
+  'init.quick-batch': ['init', 'quick-batch'],
+  'init.remove-workspace': ['init', 'remove-workspace', 'w'],
+  'init.resume': ['init', 'resume'],
+  'init.review': ['init', 'review', '1'],
+  'init.todos': ['init', 'todos'],
+  'init.transition': ['init', 'transition'],
+  'init.update': ['init', 'update'],
+  'init.verify-work': ['init', 'verify-work', '1'],
+  'milestone.archive-quick': ['milestone', 'archive-quick', 'v1.0'],
+  'milestone.complete': ['milestone', 'complete', 'v1.0'],
+  'milestone.next-step': ['milestone', 'next-step'],
+  'milestone.release-tags': ['milestone', 'release-tags', '--map', 'map.json'],
+  'phase.add': ['phase', 'add', 'x'],
+  'phase.add-batch': ['phase', 'add-batch', 'x'],
+  'phase.complete': ['phase', 'complete', '1'],
+  'phase.insert': ['phase', 'insert', '1', 'x'],
+  'phase.list-plans': ['phase', 'list-plans', '1'],
+  'phase.mvp-mode': ['phase', 'mvp-mode', '1'],
+  'phase.next-decimal': ['phase', 'next-decimal', '1'],
+  'phase.remove': ['phase', 'remove', '1'],
+  'phase.tdd-applicable': ['phase', 'tdd-applicable', 'x'],
+  'phase.uat-passed': ['phase', 'uat-passed', '1'],
+  'phases.clear': ['phases', 'clear', '--confirm'],
+  'phases.list': ['phases', 'list'],
+  'roadmap.analyze': ['roadmap', 'analyze'],
+  'roadmap.annotate-dependencies': ['roadmap', 'annotate-dependencies', '1'],
+  'roadmap.get-phase': ['roadmap', 'get-phase', '1'],
+  'roadmap.milestone-scope': ['roadmap', 'milestone-scope'],
+  'roadmap.update-plan-progress': ['roadmap', 'update-plan-progress', '1'],
+  'roadmap.upgrade': ['roadmap', 'upgrade'],
+  'roadmap.validate': ['roadmap', 'validate'],
+  'state.add-blocker': ['state', 'add-blocker', '--text', 't'],
+  'state.add-decision': ['state', 'add-decision', '--summary', 's'],
+  'state.add-roadmap-evolution': ['state', 'add-roadmap-evolution', '--phase', '1', '--action', 'inserted'],
+  'state.advance-plan': ['state', 'advance-plan'],
+  'state.begin-phase': ['state', 'begin-phase', '--phase', '1'],
+  'state.complete-phase': ['state', 'complete-phase', '1'],
+  'state.get': ['state', 'get', 'Status'],
+  'state.json': ['state', 'json'],
+  'state.load': ['state', 'load'],
+  'state.milestone-switch': ['state', 'milestone-switch', '--milestone', 'v1.1'],
+  'state.patch': null,
+  'state.planned-phase': ['state', 'planned-phase', '--phase', '1'],
+  'state.prune': ['state', 'prune'],
+  'state.rebuild': ['state', 'rebuild'],
+  'state.record-metric': ['state', 'record-metric', '--phase', '1'],
+  'state.record-session': ['state', 'record-session'],
+  'state.resolve-blocker': ['state', 'resolve-blocker', '--text', 't'],
+  'state.session-resume': ['state', 'session-resume'],
+  'state.sessions': ['state', 'sessions'],
+  'state.signal-resume': ['state', 'signal-resume'],
+  'state.signal-waiting': ['state', 'signal-waiting'],
+  'state.sync': ['state', 'sync'],
+  'state.update': ['state', 'update', 'Status', 'v'],
+  'state.update-progress': ['state', 'update-progress'],
+  'state.validate': ['state', 'validate'],
+  'validate.agents': ['validate', 'agents'],
+  'validate.consistency': ['validate', 'consistency'],
+  'validate.context': ['validate', 'context', '--tokens-used', '1', '--context-window', '10'],
+  'validate.health': ['validate', 'health'],
+  'verification.all-summarized': ['verification', 'all-summarized', 'd', '--filter-active'],
+  'verification.append-audit': ['verification', 'append-audit', 'f.md', '--heading', 'H', '--rows', '{}'],
+  'verification.fingerprint': ['verification', 'fingerprint', 'd', 'f'],
+  'verification.resolve-file': ['verification', 'resolve-file', 'd'],
+  'verification.status': ['verification', 'status', 'd'],
+  'verify.artifacts': ['verify', 'artifacts', 'f.md'],
+  'verify.codebase-drift': ['verify', 'codebase-drift'],
+  'verify.commits': ['verify', 'commits', 'deadbeef'],
+  'verify.context-drift': ['verify', 'context-drift', '1'],
+  'verify.key-links': ['verify', 'key-links', 'f.md'],
+  'verify.phase-completeness': ['verify', 'phase-completeness', '1'],
+  'verify.plan-structure': ['verify', 'plan-structure', 'f.md'],
+  'verify.references': ['verify', 'references', 'f.md'],
+  'verify.schema-drift': ['verify', 'schema-drift', '1'],
+};
+const CORE_FAMILY = /^(audit-open|audit-uat|init|milestone|phase|phases|roadmap|state|validate|verification|verify)(\.|$)/;
+// A host key whose router switches on a subcommand; its sub-verbs are what the registry declares.
+const CORE_HEADS = ['init', 'milestone', 'phase', 'phases', 'roadmap', 'state', 'validate', 'verification', 'verify'];
+const CORE_REFUSED = ['phase.scaffold', 'phases.archive'];
+
+describe('#6088 core command families are declared', () => {
+  test('every dispatchable verb of the families is in the hand-written list', () => {
+    const unlisted = verbUniverse().filter((v) => CORE_FAMILY.test(v) && !CORE_HEADS.includes(v)
+      && !CORE_REFUSED.includes(v) && !Object.prototype.hasOwnProperty.call(CORE_VERBS, v));
+    assert.deepEqual(unlisted, []);
+  });
+
+  test('every listed verb is declared in CLI_SURFACE', () => {
+    const missing = Object.keys(CORE_VERBS).filter((v) => !Object.prototype.hasOwnProperty.call(CLI_SURFACE, v));
+    assert.deepEqual(missing, [], `not declared: ${missing.join(', ')}`);
+  });
+
+  test('no verb or family head of these families is left undeclared, and the baseline is the count left', () => {
+    assert.deepEqual(UNDECLARED_VERBS.filter((v) => CORE_FAMILY.test(v)), []);
+    assert.equal(UNDECLARED_VERBS.length, UNDECLARED_BASELINE);
+  });
+});
+
+describe('#6088 an undeclared flag on a core verb is a usage rejection naming it', () => {
+  const projects = [];
+  after(() => {
+    for (const dir of projects) cleanup(dir);
+  });
+
+  for (const [verb, argv] of Object.entries(CORE_VERBS).filter(([, call]) => call !== null)) {
+    test(verb, () => {
+      // Today several of these calls still run the verb, so each gets its own project.
+      const dir = createTempProject();
+      projects.push(dir);
+      const got = makeObserver(dir)([...argv, SENTINEL]);
+      assert.deepEqual({ usage: got.usage, names: got.names }, { usage: true, names: SENTINEL }, `${verb}: ${got.message}`);
+    });
+  }
+});
+
+describe('#6088 a flag a core verb cannot work without is declared required', () => {
+  let dir;
+  before(() => {
+    dir = createTempProject();
+  });
+  after(() => {
+    if (dir) cleanup(dir);
+  });
+
+  const REQUIRED = [
+    { verb: 'audit-open.acknowledge', flags: { category: 'uat_gaps', milestone: 'v1.0' } },
+    { verb: 'milestone.release-tags', flags: { map: 'map.json' } },
+    { verb: 'validate.context', flags: { 'tokens-used': '1', 'context-window': '10' } },
+    { verb: 'verification.append-audit', words: ['f.md'], flags: { heading: 'H', rows: '{}' } },
+  ];
+
+  for (const { verb, words = [], flags } of REQUIRED) {
+    for (const flag of Object.keys(flags)) {
+      test(`${verb} without --${flag}`, () => {
+        const argv = [...verb.split('.'), ...words];
+        for (const [other, value] of Object.entries(flags)) if (other !== flag) argv.push(`--${other}`, value);
+        assert.ok(CLI_SURFACE[verb]?.requiredFlags?.includes(flag), `${verb} does not declare --${flag} required`);
+        const got = makeObserver(dir)(argv);
+        assert.equal(got.usage, true, got.message);
+        assert.ok(got.message.includes(`missing required flag --${flag} <value>`), got.message);
+      });
+    }
+  }
+});
+
+describe('#6088 verbs a router refuses on purpose', () => {
+  // Read inside each test: the export does not exist before the migration.
+  const refused = () => require('../gsd-core/bin/lib/cli-surface.cjs').REFUSED_VERBS;
+
+  test('REFUSED_VERBS lists them, sorted and frozen', () => {
+    assert.deepEqual(refused(), CORE_REFUSED);
+    assert.ok(Object.isFrozen(refused()));
+  });
+
+  test('each is refused by real dispatch as an unknown subcommand, and is in neither verbUniverse() nor UNDECLARED_VERBS', () => {
+    const list = refused();
+    assert.ok(Array.isArray(list) && list.length > 0, 'REFUSED_VERBS is not exported');
+    const dir = createTempProject();
+    try {
+      for (const verb of list) {
+        const r = runTools(['--json-errors', ...verb.split('.')], dir);
+        assert.equal(r.exitCode, 1, verb);
+        assert.equal(lastJsonLine(r.stderr)?.reason, ERROR_REASON.SDK_UNKNOWN_COMMAND, `${verb}: ${r.stderr}`);
+        assert.equal(verbUniverse().includes(verb), false, `${verb} is in verbUniverse()`);
+        assert.equal(UNDECLARED_VERBS.includes(verb), false, `${verb} is in UNDECLARED_VERBS`);
+      }
+    } finally {
+      cleanup(dir);
+    }
+  });
+});
+
 // ─── T-G1..T-G5: registry contract ─────────────────────────────────────────
 
 function declaredFlags(spec) {
@@ -302,4 +508,442 @@ describe('CLI_SURFACE registry', () => {
   test('T-G5: agent-skills is workstream scoped', () => {
     assert.equal(CLI_SURFACE['agent-skills'].workstreamScoped, true);
   });
+});
+
+// ─── no verb of the #6088 families drops a second phase ────────────────────
+
+// The flags whose value names a phase.
+const PHASE_FLAGS = ['phase', 'after'];
+
+/** Every [verb, flag] of the families whose spec takes a phase flag with a value. */
+function phaseFlagVerbs() {
+  return Object.entries(CLI_SURFACE)
+    .filter(([verb]) => CORE_FAMILY.test(verb))
+    .flatMap(([verb, spec]) => PHASE_FLAGS
+      .filter((flag) => [spec.valueFlags, spec.optionalValueFlags, spec.eqFlags].some((list) => list?.includes(flag)))
+      .map((flag) => ({ verb, flag, spec })));
+}
+
+/** Each file below `dir` with its content. */
+function filesOf(dir) {
+  return fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .sort()
+    .map((file) => [path.relative(dir, file), fs.readFileSync(file, 'utf-8')]);
+}
+
+describe('#6088 two different values of a phase flag are refused', () => {
+  let dir;
+  before(() => { dir = createTempProject(); });
+  after(() => cleanup(dir));
+
+  test('the registry walk reaches the verbs that take such a flag', () => {
+    const walked = phaseFlagVerbs().map((c) => `${c.verb} --${c.flag}`);
+    for (const known of ['audit-open.acknowledge --phase', 'phases.list --phase', 'state.add-roadmap-evolution --after']) {
+      assert.ok(walked.includes(known), `${known} is not walked`);
+    }
+  });
+
+  // The verbs that take the phase as a word or as `--phase`: an empty one beside the word is unfilled.
+  const wordOrFlag = phaseFlagVerbs().filter(({ flag, spec }) => flag === 'phase' && spec.interleavedPositionals && spec.positionals >= 3);
+
+  test('the walk for an empty flag beside a phase word reaches the verbs that take both', () => {
+    const walked = wordOrFlag.map((c) => c.verb);
+    for (const known of ['init.execute-phase', 'phase.complete', 'state.complete-phase']) {
+      assert.ok(walked.includes(known), `${known} is not walked`);
+    }
+  });
+
+  for (const { verb } of wordOrFlag) {
+    for (const empty of [['--phase='], ['--phase', '']]) {
+      test(`${verb} 3 ${empty.join(' ') || "--phase ''"} says --phase requires a value`, () => {
+        const start = filesOf(dir);
+        const r = runTools(['--json-errors', ...verb.split('.'), '3', ...empty], dir);
+        const body = lastJsonLine(r.stderr);
+        assert.equal(body?.reason, USAGE, r.stderr);
+        assert.ok(String(body.message).includes('--phase requires a value'), r.stderr);
+        assert.deepEqual(filesOf(dir), start);
+      });
+    }
+  }
+
+  // Through real dispatch, so a verb that reads the flag past phaseArg turns its row red.
+  for (const { verb, flag, spec } of phaseFlagVerbs()) {
+    const required = (spec.requiredFlags ?? []).filter((f) => f !== flag).flatMap((f) => [`--${f}`, 'v']);
+    const forms = [['the two-token form', [`--${flag}`, '3', `--${flag}`, '4']]];
+    if (spec.eqFlags?.includes(flag)) forms.push(['the eq form', [`--${flag}=3`, `--${flag}=4`]]);
+    for (const [form, values] of forms) {
+      test(`${verb} --${flag}, ${form}`, () => {
+        const start = filesOf(dir);
+        const argv = ['--json-errors', ...verb.split('.'), ...required, ...values];
+        const r = runTools(argv, dir);
+        assert.equal(r.exitCode, 1, `${argv.join(' ')}: ${r.stdout}`);
+        const body = lastJsonLine(r.stderr);
+        assert.equal(body?.reason, USAGE, r.stderr);
+        assert.ok(String(body.message).includes('two different '), r.stderr);
+        assert.deepEqual(filesOf(dir), start, `${argv.join(' ')} wrote`);
+      });
+    }
+  }
+});
+
+// ─── `--json` stays accepted where a verb ignored it ───────────────────────
+
+// The verbs of the families that refuse `--json`. All but two refused it, or read it as part of
+// their input, in the build of aa6e745aba. The two that ignored it there and are refused by ruling:
+// `phase add-batch --descriptions … --json` (a writing verb that reads `--json` as a title in its
+// word form) and `audit-uat run --json` (`audit-uat --json` was refused there).
+// `init quick` and `state patch` still read it as input, below. Every other verb ignored it, and
+// still accepts it after the subcommand.
+const REFUSES_JSON = [
+  'audit-uat',
+  'init.autonomous', 'init.code-review', 'init.debug', 'init.discuss-phase-assumptions', 'init.execute-phase',
+  'init.new-milestone', 'init.new-project', 'init.onboard', 'init.phase-op', 'init.plan-phase', 'init.progress',
+  'init.quick-batch', 'init.remove-workspace','init.review', 'init.update', 'init.verify-work',
+  'milestone.archive-quick', 'milestone.complete', 'milestone.next-step', 'milestone.release-tags',
+  'phase.add', 'phase.add-batch', 'phase.complete', 'phase.insert', 'phase.list-plans', 'phase.remove', 'phase.uat-passed',
+  'state.add-blocker', 'state.add-decision', 'state.add-roadmap-evolution', 'state.begin-phase', 'state.complete-phase',
+  'state.get', 'state.milestone-switch', 'state.planned-phase', 'state.prune', 'state.rebuild', 'state.record-metric',
+  'state.record-session', 'state.resolve-blocker', 'state.session-resume', 'state.sessions', 'state.signal-waiting',
+  'state.sync', 'state.update', 'state.validate',
+  'verification.all-summarized', 'verification.append-audit', 'verification.fingerprint',
+  'verify.commits',
+];
+// These two have a `--json` of their own that changes the output.
+const OWN_JSON = ['audit-open', 'validate.context'];
+
+const PLAN_FILE = '.planning/phases/03-gamma/03-01-PLAN.md';
+// Words and flags that carry a verb as far as it goes; a verb not listed takes none.
+const ARGV = {
+  'state.update': ['Status', 'x'],
+  'phase.mvp-mode': ['3'], 'phase.tdd-applicable': [PLAN_FILE], 'phase.next-decimal': ['3'], 'phases.clear': ['--confirm'],
+  'roadmap.get-phase': ['3'], 'roadmap.update-plan-progress': ['3'], 'roadmap.annotate-dependencies': ['3'],
+  'roadmap.upgrade': ['--convention', 'milestone-prefixed', '--apply'],
+  'verify.plan-structure': [PLAN_FILE], 'verify.phase-completeness': ['3'], 'verify.references': [PLAN_FILE],
+  'verify.artifacts': [PLAN_FILE], 'verify.key-links': [PLAN_FILE], 'verify.schema-drift': ['3'], 'verify.context-drift': ['3'],
+  'verification.status': ['3'], 'verification.resolve-file': ['3'],
+  'validate.context': ['--tokens-used', '1', '--context-window', '10'],
+  'audit-open.acknowledge': ['--category', 'uat_gaps', '--milestone', 'v1.0', '--phase', '3', '--file', 'x.md'],
+};
+
+function writeJsonFixture(dir) {
+  const put = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  };
+  put('.planning/config.json', '{}');
+  put('.planning/ROADMAP.md', [
+    '# Roadmap', '', '## v1.0: Core', '', '- [ ] Phase 3: Gamma', '', '### Phase 3: Gamma', '', '**Goal:** c',
+    '**Plans:** 0 plans', '', 'Plans:', '- [ ] 03-01-PLAN.md', '- [ ] 03-02-PLAN.md', '', '## Progress', '',
+    '| Phase | Plans Complete | Status | Completed |', '|---|---|---|---|', '| 3. Gamma | 0/2 | Not started | - |', '',
+  ].join('\n'));
+  put('.planning/STATE.md', '---\ngsd_state_version: 1.0\nmilestone: v1.0\nstatus: executing\n---\n# Project State\n\n## Current Position\n\nPhase: 3\nCurrent Plan: 1\nTotal Plans in Phase: 2\nStatus: executing\nProgress: [----------] 0%\n');
+  put('.planning/WAITING.json', '{"type":"decision"}');
+  put(PLAN_FILE, '---\nphase: 03-gamma\nplan: 01\nwave: 1\n---\n# Plan\n');
+  put('.planning/phases/03-gamma/03-01-SUMMARY.md', '# Summary\n');
+  put('.planning/phases/03-gamma/03-02-PLAN.md', '---\nphase: 03-gamma\nplan: 02\nwave: 2\ndepends_on: ["03-01"]\n---\n# Plan\n');
+  // `roadmap upgrade --apply` wants a committed repository.
+  const git = (argv) => gitOrThrow(argv, { cwd: dir });
+  git(['init']);
+  // A commit starts a detached `git maintenance` run; its lock file vanishes under the copy of this template.
+  git(['config', 'maintenance.auto', 'false']);
+  git(['config', 'gc.auto', '0']);
+  git(['config', 'user.email', 't@t.t']);
+  git(['config', 'user.name', 't']);
+  git(['config', 'commit.gpgsign', 'false']);
+  git(['add', '-A']);
+  git(['commit', '-m', 'initial']);
+}
+
+const maskDates = (text) => text.replace(/\d{4}-\d\d-\d\d(T[\d:.]+Z?)?/g, 'DATE');
+
+/** Every file under `dir` but git's own, by relative path, with dates masked. */
+function maskedTree(dir, sub = '') {
+  const found = {};
+  for (const entry of fs.readdirSync(path.join(dir, sub), { withFileTypes: true })) {
+    const rel = sub ? `${sub}/${entry.name}` : entry.name;
+    if (entry.name === '.git') continue;
+    if (entry.isDirectory()) Object.assign(found, { [`${rel}/`]: '' }, maskedTree(dir, rel));
+    else found[rel] = maskDates(fs.readFileSync(path.join(dir, rel), 'utf8')).split(dir).join('$ROOT');
+  }
+  return found;
+}
+
+// The verbs that write in this fixture, so that comparing their files is not comparing nothing.
+const WRITERS = [
+  'phases.clear', 'roadmap.annotate-dependencies', 'roadmap.update-plan-progress', 'roadmap.upgrade',
+  'state.advance-plan', 'state.signal-resume', 'state.update-progress',
+];
+
+describe('#6088 --json on the verbs of the families', () => {
+  const verbs = Object.keys(CLI_SURFACE).filter((verb) => CORE_FAMILY.test(verb));
+  let root;
+  let calls = 0;
+  before(() => {
+    root = fs.realpathSync(createTempProject());
+    writeJsonFixture(path.join(root, 'template'));
+  });
+  after(() => cleanup(root));
+
+  /** One call in a fresh copy of the fixture, with what differs between two runs masked. */
+  function call(argv) {
+    const dir = path.join(root, `p${calls += 1}`);
+    fs.cpSync(path.join(root, 'template'), dir, { recursive: true });
+    const r = runTools(['--json-errors', ...argv], dir);
+    const text = maskDates(`${r.stdout}|${r.stderr}`.split(dir).join('$ROOT'))
+      .replace(/"(\w*(?:timestamp|_at|_time|_id|cwd_repo_name))":\s*("[^"]*"|\d+)/g, '"$1":0');
+    return { exitCode: r.exitCode, text, stderr: r.stderr, stdout: r.stdout, files: maskedTree(dir) };
+  }
+
+  const untouched = () => maskedTree(path.join(root, 'template'));
+
+  test('the refusing list names declared verbs only', () => {
+    assert.deepEqual([...REFUSES_JSON, ...OWN_JSON].filter((v) => !verbs.includes(v)), []);
+  });
+
+  test('init quick keeps reading it as description text (#3180)', () => {
+    const got = call(['init', 'quick', 'do a thing', '--json']);
+    assert.equal(got.exitCode, 0, got.stderr);
+    assert.ok(got.text.includes('"description": "do a thing --json"'), got.text);
+  });
+
+  // `state patch` reads bare `field value` pairs, so dropping a token would shift them. Each row is
+  // what the build of aa6e745aba wrote.
+  for (const [args, status, phase, failed] of [
+    [['--Status', '--json', '--Phase', '7'], '--json', '7', []],
+    [['--json', 'v', '--Status', 'done'], 'done', '3', ['json']],
+    [['--Status', 'done', '--json'], 'done', '3', []],
+    [['--Status', '--json'], '--json', '3', []],
+  ]) {
+    test(`state patch ${args.join(' ')} keeps reading --json as a field name or value`, () => {
+      const got = call(['state', 'patch', ...args]);
+      assert.equal(got.exitCode, 0, got.stderr);
+      assert.deepEqual(JSON.parse(got.stdout).failed, failed);
+      const body = got.files['.planning/STATE.md'].split('\n');
+      assert.ok(body.includes(`Status: ${status}`) && body.includes(`Phase: ${phase}`), got.files['.planning/STATE.md']);
+    });
+  }
+
+  // A `--json` in the value slot of a flag, or before the subcommand, is not dropped.
+  const refused = (argv, reason, named) => {
+    test(`${argv.join(' ')} is refused and writes nothing`, () => {
+      const got = call(argv);
+      assert.notEqual(got.exitCode, 0, got.text);
+      const body = lastJsonLine(got.stderr);
+      assert.equal(body?.reason, reason, got.stderr);
+      assert.ok(String(body.message).includes(named), got.stderr);
+      assert.deepEqual(got.files, untouched());
+    });
+  };
+  for (const [argv, reason, named] of [
+    [['phases', 'clear', '--archive-version', '--json', 'v1.0', '--confirm'], USAGE, '"v1.0"'],
+    [['roadmap', 'upgrade', '--convention', '--json', 'milestone-prefixed', '--apply'], USAGE, '"milestone-prefixed"'],
+    [['phases', '--json', 'clear', '--confirm'], 'sdk_unknown_command', 'Unknown phases subcommand'],
+    [['roadmap', '--json', 'upgrade', '--convention', 'milestone-prefixed', '--apply'], 'sdk_unknown_command', 'Unknown roadmap subcommand'],
+    [['phase', 'add-batch', '--descriptions', '["x"]', '--json'], USAGE, '--json'],
+    [['audit-uat', 'run', '--json'], USAGE, '--json'],
+    // A `phases list` filter with no value used to read as "no filter" once the `--json` was dropped.
+    [['phases', 'list', '--phase'], USAGE, '--phase'],
+    [['phases', 'list', '--type'], USAGE, '--type'],
+    [['phases', 'list', '--phase', '--json'], USAGE, '--phase'],
+    [['phases', 'list', '--type', '--json'], USAGE, '--type'],
+    [['phases', 'list', '--phase', '--include-archived'], USAGE, '--phase'],
+  ]) refused(argv, reason, named);
+
+  // An empty filter value is what a caller may pass for an unset shell variable: no filter.
+  for (const empty of [['--phase', ''], ['--phase='], ['--type', ''], ['--type=']]) {
+    test(`phases list ${empty.join(' ') || "''"} (empty) lists as phases list does`, () => {
+      const got = call(['phases', 'list', ...empty]);
+      assert.equal(got.exitCode, 0, got.stderr);
+      assert.equal(got.text, call(['phases', 'list']).text);
+    });
+  }
+
+  for (const [flag, value] of [['--phase', '3'], ['--type', 'plans']]) {
+    test(`phases list ${flag}=${value} filters as ${flag} ${value} does`, () => {
+      const got = call(['phases', 'list', `${flag}=${value}`]);
+      assert.equal(got.exitCode, 0, got.stderr);
+      assert.equal(got.text, call(['phases', 'list', flag, value]).text);
+    });
+  }
+
+  for (const verb of verbs) {
+    if (OWN_JSON.includes(verb) || verb === 'init.quick' || verb === 'state.patch') continue;
+    const head = verb.split('.');
+    const rest = ARGV[verb] ?? [];
+    if (REFUSES_JSON.includes(verb)) {
+      test(`${verb} refuses --json, naming it`, () => {
+        const got = call([...head, ...rest, '--json']);
+        assert.notEqual(got.exitCode, 0, got.text);
+        assert.ok(String(lastJsonLine(got.stderr)?.message).includes('--json'), got.stderr);
+      });
+      continue;
+    }
+    test(`${verb} answers --json after the subcommand as it answers without it`, () => {
+      const plain = call([...head, ...rest]);
+      if (WRITERS.includes(verb)) assert.notDeepEqual(plain.files, untouched(), 'the fixture no longer makes it write');
+      for (const argv of [[...head, ...rest, '--json'], [...head, '--json', ...rest]]) {
+        const got = call(argv);
+        assert.deepEqual([got.exitCode, got.text, got.files], [plain.exitCode, plain.text, plain.files], argv.join(' '));
+      }
+    });
+  }
+});
+
+// ─── every shipped call of the #6088 families parses ───────────────────────
+
+/**
+ * A scan that finds fewer calls than this has gone blind. It sits below the 836 found when it was
+ * set (shipped files and docs), so that removing a documented call or two does not turn the test red.
+ */
+const SHIPPED_CALL_FLOOR = 780;
+// The same for the calls read from docs/ alone (482 when set), which the shipped files would
+// otherwise make up for.
+const DOCS_CALL_FLOOR = 450;
+// `file variable` pairs whose flags the scan cannot know: a flag bundle the document never
+// assigns a literal value. A new pair fails the test, so its flags get checked by hand.
+const UNRESOLVED_BUNDLES = [];
+// The calls that code makes (hooks/), in the form they pass.
+const CODE_CALLS = [
+  ['state', 'record-session', '--stopped-at', 'here', '--session', 's', '--role', 'r', '--role-id', 'r1'],
+  ['state', 'session-resume', '--handoff', 'h.md', '--session', 's', '--role-id', 'r1', '--action', 'resume'],
+];
+// Prose that names the verb without its two required flags; the handler refused a flagless call before too.
+const NAMED_NOT_CALLED = ['validate context'];
+
+function refusal(argv) {
+  const dotted = `${argv[0]}.${argv[1]}`;
+  const verb = Object.hasOwn(CLI_SURFACE, dotted) ? dotted : argv[0];
+  if (!Object.hasOwn(CLI_SURFACE, verb)) return 'no declared verb';
+  const result = parseNamedArgs(argv, CLI_SURFACE[verb]);
+  return result.ok ? null : result.reason;
+}
+
+/** The flags of `argv` that its verb does not declare. A verb whose words are free (`rest`) takes any. */
+function unknownFlags(argv) {
+  const dotted = `${argv[0]}.${argv[1]}`;
+  const spec = CLI_SURFACE[Object.hasOwn(CLI_SURFACE, dotted) ? dotted : argv[0]];
+  if (spec.positionals === 'rest') return [];
+  const declared = ['valueFlags', 'booleanFlags', 'optionalValueFlags', 'listFlags', 'multiwordFlags', 'ignoredFlags']
+    .flatMap((kind) => spec[kind] ?? []);
+  return argv.filter((t) => t.startsWith('--') && !declared.includes(t.slice(2).split('=')[0]));
+}
+
+describe('#6088 shipped calls of the declared families', () => {
+  const { calls, unresolved } = shippedVerbCalls(path.join(__dirname, '..'));
+
+  test(`the scan finds at least ${SHIPPED_CALL_FLOOR} calls`, () => {
+    const written = calls.filter((c) => !c.variant && !c.mention).length;
+    assert.ok(written >= SHIPPED_CALL_FLOOR, `found ${written}`);
+  });
+
+  test(`the scan finds at least ${DOCS_CALL_FLOOR} of them under docs/`, () => {
+    const written = calls.filter((c) => !c.variant && !c.mention && c.file.startsWith('docs/')).length;
+    assert.ok(written >= DOCS_CALL_FLOOR, `found ${written}`);
+  });
+
+  test('every flag the docs name on a verb without the binary is one the verb takes', () => {
+    const mentions = calls.filter((c) => c.mention);
+    assert.ok(mentions.some((c) => c.argv.join(' ') === 'roadmap analyze --json'), 'the scan lost the mentions');
+    assert.deepEqual(mentions.flatMap((c) => unknownFlags(c.argv).map((flag) => `${c.file}:${c.line} ${flag}`)), []);
+  });
+
+  test('every flag bundle has a literal value to check', () => {
+    assert.deepEqual(unresolved, UNRESOLVED_BUNDLES);
+  });
+
+  test('none is refused by the declared spec, with each optional flag left off or written out', () => {
+    const refused = calls
+      .filter((c) => !c.mention && !NAMED_NOT_CALLED.includes(c.argv.join(' ')))
+      .map((c) => ({ at: `${c.file}:${c.line}`, argv: c.argv.join(' '), why: refusal(c.argv) }))
+      .filter((c) => c.why !== null);
+    assert.deepEqual(refused, []);
+  });
+
+  test('the calls made from code are not refused', () => {
+    assert.deepEqual(CODE_CALLS.map(refusal), CODE_CALLS.map(() => null));
+  });
+});
+
+// ─── the scan writes out every optional flag (helpers/shipped-verb-calls) ───
+
+/** The scan of one document: the argv of each optional-flag variant, and the unresolved bundles. */
+function scanOf(lines) {
+  const root = createTempProject();
+  try {
+    fs.mkdirSync(path.join(root, 'gsd-core'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'gsd-core', 'a.md'), ['```bash', ...lines, '```', ''].join('\n'));
+    const { calls, unresolved } = shippedVerbCalls(root);
+    return { variants: calls.filter((c) => c.variant).map((c) => c.argv.join(' ')), unresolved };
+  } finally {
+    cleanup(root);
+  }
+}
+
+describe('#6088 the shipped-call scan', () => {
+  const CALL = 'gsd_run query init.execute-phase 1';
+  const specimens = [
+    ['a bundle that closes a substitution', ['X_PARAM="--wave 2"', `INIT=$(${CALL} $X_PARAM)`], ['init execute-phase 1 --wave 2'], []],
+    ['a bundle in a quoted substitution', ['X_FLAG="--tdd"', `INIT="$(${CALL} $X_FLAG)"`], ['init execute-phase 1 --tdd'], []],
+    ['a bundle built with +=', ['X_FLAGS=""', 'X_FLAGS+=" --tdd"', `${CALL} $X_FLAGS`], ['init execute-phase 1 --tdd'], []],
+    ['a computed value beside a literal', ['X_FLAG="--tdd"', 'X_FLAG=$(pick)', `${CALL} $X_FLAG`], ['init execute-phase 1 --tdd'], ['gsd-core/a.md X_FLAG']],
+    ['a bundle never assigned', [`${CALL} $Y_FLAG`], [], ['gsd-core/a.md Y_FLAG']],
+    ['a quoted ${X:+"--flag"}', [`${CALL} \${X:+"--tdd"}`], ['init execute-phase 1 --tdd'], []],
+    ['two echoes in one substitution', [`${CALL} $([ a ] && echo --tdd || echo --validate)`], ['init execute-phase 1 --tdd', 'init execute-phase 1 --validate'], []],
+    ['a flag that only begins like a global one', [`${CALL} \${X:+--raw-x}`], ['init execute-phase 1 --raw-x'], []],
+    ['a global flag', [`${CALL} \${X:+--raw}`], [], []],
+  ];
+  test('reads the docs and their translations, but not the records under them', () => {
+    const root = createTempProject();
+    const put = (file, verb) => {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), `Run \`gsd-tools ${verb} [--json]\`.\n`);
+    };
+    try {
+      put('docs/a.md', 'roadmap analyze');
+      put('docs/ja-JP/how-to/b.md', 'roadmap validate');
+      put('docs/adr/c.md', 'state load');
+      put('docs/research/d.md', 'state json');
+      put('docs/CHANGELOG.md', 'state sync');
+      const calls = shippedVerbCalls(root).calls.map((c) => c.argv.join(' ')).sort();
+      assert.deepEqual(calls, ['roadmap analyze --json', 'roadmap validate --json']);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test('a usage form passes both of two bracketed flags, and every flag after a choice of values', () => {
+    const lines = ['gsd-tools milestone complete <v> (--confirm | --dry-run) [--force]', 'gsd-tools phases list --type a|b [--phase <N>]', 'gsd-tools phases list [--type a|b] [--include-archived]'];
+    const root = createTempProject();
+    try {
+      fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'docs', 'a.md'), ['```bash', ...lines, '```', ''].join('\n'));
+      assert.deepEqual(shippedVerbCalls(root).calls.map((c) => c.argv.join(' ')), [
+        'milestone complete 3 --confirm --dry-run --force',
+        'phases list --type a --phase 3',
+        'phases list --type a --include-archived',
+      ]);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  test('a family named without a verb, or with a placeholder for it, is not a call', () => {
+    const lines = ['gsd-tools init', 'gsd-tools init <workflow> <phase>', 'gsd-tools state <update|patch>'];
+    const root = createTempProject();
+    try {
+      fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'docs', 'a.md'), ['```bash', ...lines, 'gsd-tools audit-uat', '```', ''].join('\n'));
+      assert.deepEqual(shippedVerbCalls(root).calls.map((c) => c.argv.join(' ')), ['audit-uat']);
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  for (const [form, lines, variants, unresolved] of specimens) {
+    test(form, () => {
+      assert.deepEqual(scanOf(lines), { variants, unresolved });
+    });
+  }
 });

@@ -309,7 +309,7 @@ CJS 명령어 패밀리 라우터는 `CommandRoutingHub`를 통해 디스패치�
     │
     ├── 결과 수집
     │
-    └── 상태 업데이트: gsd-tools.cjs state update / state patch / state advance-plan
+    └── 상태 업데이트: gsd-tools.cjs state update/patch/advance-plan
 ```
 
 ### 주요 에이전트 생성 범주
