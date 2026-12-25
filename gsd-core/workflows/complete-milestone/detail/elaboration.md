@@ -9,7 +9,7 @@ names.
 
 If user chooses [A] (Acknowledge):
 1. Re-run `gsd_run query audit-open --json` to get structured data.
-2. Acknowledge every open item through the `audit-open acknowledge` CLI writer — this is what actually suppresses each item starting at the NEXT `audit-open` scan; the STATE.md table in step 3 is a disclosure record only, it is no longer the suppression mechanism. Every acknowledge call's exit status is accumulated (`ACK_FAILURES`); the step HALTS before closing if any failed — a refusal (`unsupported_heading_shape`, `ambiguous`, `not_found`, missing file, etc.) must never be silently discarded and let the close proceed as if everything were suppressed. `AUDIT_JSON` uses the same `@file:` large-payload sentinel handling `INIT_MANAGER` uses in `verify_readiness` below — `io.output` swaps any JSON payload over 50000 chars for a `@file:<path>` marker, and feeding that literal string to `jq` would silently make every loop body below iterate zero times:
+2. Acknowledge every open item through the `audit-open acknowledge` CLI writer — this is what actually suppresses each item starting at the NEXT `audit-open` scan; the STATE.md table in step 3 is a disclosure record only, it is no longer the suppression mechanism. Every acknowledge call's exit status is accumulated (`ACK_FAILURES`); the step HALTS before closing if any failed — a refusal (`unsupported_heading_shape`, `ambiguous`, `not_found`, missing file, etc.) must never be silently discarded and let the close proceed as if everything were suppressed. When the block halts, the rows it printed are still written to STATE.md first (step 3), because a later audit does not list those items again. `AUDIT_JSON` uses the same `@file:` large-payload sentinel handling `INIT_MANAGER` uses in `verify_readiness` below — `io.output` swaps any JSON payload over 50000 chars for a `@file:<path>` marker, and feeding that literal string to `jq` would silently make every loop body below iterate zero times:
    ```bash
 _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
    AUDIT_JSON=$(gsd_run query audit-open --json)
@@ -104,8 +104,16 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      fi
    done < <(printf '%s' "$AUDIT_JSON" | jq -c '.items.deferred_items[] | select(.scan_error | not)')
 
-   if [ "$ACK_FAILURES" -gt 0 ]; then
-     echo "ERROR: $ACK_FAILURES acknowledge call(s) failed — HALTING before milestone close. Resolve each listed item manually (e.g. edit the file directly for unsupported_heading_shape/ambiguous, or re-run the audit if a --text/--file target has since changed) and re-run /gsd:complete-milestone:" >&2
+   # What is still open now. An item of AUDIT_JSON that is gone from this
+   # second audit was acknowledged; a refused one is still listed.
+   AFTER_JSON=""
+   if AFTER_JSON=$(gsd_run query audit-open --json); then
+     if [[ "$AFTER_JSON" == @file:* ]]; then AFTER_JSON=$(cat "${AFTER_JSON#@file:}"); fi
+   else
+     AFTER_JSON=""
+   fi
+   if ! printf '%s' "$AFTER_JSON" | jq -es 'length == 1 and (.[0].items as $items | all("debug_sessions", "quick_tasks", "threads", "seeds", "todos", "uat_gaps", "verification_gaps", "context_questions", "deferred_items"; $items[.] | type == "array"))' >/dev/null 2>&1; then
+     echo "ERROR: the audit after the acknowledge calls failed or is not JSON — HALTING with no row printed. Items already acknowledged are not listed again." >&2
      printf '%s\n' "$ACK_FAILURE_LOG" >&2
      exit 1
    fi
@@ -115,10 +123,11 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
    # then `\`, then `|`, then trim. The newline first: the acknowledge output
    # ends without one, and every row has to start its own line.
    printf '\n'
-   printf '%s' "$AUDIT_JSON" | jq -r --arg date "$(date +%F)" --arg milestone "$MILESTONE_VERSION" '
-     def cell: tostring | gsub("\\r?\\n+"; " ") | gsub("\\\\"; "\\\\") | gsub("\\|"; "\\|") | sub("^[\t\n\u000b\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+"; "") | sub("[\t\n\u000b\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+$"; "");
+   printf '%s\n%s\n' "$AUDIT_JSON" "$AFTER_JSON" | jq -rs --arg date "$(date +%F)" --arg milestone "$MILESTONE_VERSION" '
+     def cell: tostring | gsub("\\r?\\n+"; " ") | gsub("\\\\"; "\\\\") | gsub("\\|"; "\\|") | gsub("^\\s+|\\s+$"; "");
      def row($category; $item; $status): "| \($category) | \($item | cell) | \($status | cell) | \($date) | \($milestone | cell) |";
-     def listed($category): .items[$category][] | select((.scan_error or ._remainder_count) | not);
+     .[0] as $before | .[1] as $after |
+     def listed($category): ($before.items[$category] - $after.items[$category])[] | select((.scan_error or ._remainder_count) | not);
      (("debug_sessions", "quick_tasks", "threads") as $c | listed($c) | row($c; .slug; .status)),
      (listed("seeds") | row("seeds"; .seed_id; .status)),
      (listed("todos") | row("todos"; .filename; "(presence-only)")),
@@ -126,9 +135,15 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
      (listed("context_questions") | row("context_questions"; "\(.phase)/\(.file)"; "\(.question_count) questions")),
      (listed("deferred_items") | row("deferred_items"; "\(.phase)/\(.file): \(.text)"; "acknowledged"))
    '
+
+   if [ "$ACK_FAILURES" -gt 0 ]; then
+     echo "ERROR: $ACK_FAILURES acknowledge call(s) failed — HALTING before milestone close. Write the rows printed above to STATE.md first (step 3). Resolve each listed item manually (e.g. edit the file directly for unsupported_heading_shape/ambiguous, or re-run the audit if a --text/--file target has since changed) and re-run /gsd:complete-milestone:" >&2
+     printf '%s\n' "$ACK_FAILURE_LOG" >&2
+     exit 1
+   fi
    ```
    `todos` is the only category the scanner caps (5 entries per scan, with a remainder count for the rest). Run the block above again until `gsd_run query audit-open --json` reports no `todos` items — every other category always returns its full open set in one pass. A repeated pass prints its rows as well; keep them all.
-3. Write the rows the block printed (the lines beginning `| `) to STATE.md under `## Deferred Items`, exactly as printed: do not retype, unescape or re-escape them. Append to the existing table (creating the section if absent) rather than overwriting it, preserving rows recorded at earlier milestone closes. The columns:
+3. Write the rows the block printed (the lines beginning `| `) to STATE.md under `## Deferred Items`, also when the block halted, exactly as printed: do not retype, unescape or re-escape them. Append to the existing table (creating the section if absent) rather than overwriting it, preserving rows recorded at earlier milestone closes. The columns:
    ```markdown
    ## Deferred Items
 
