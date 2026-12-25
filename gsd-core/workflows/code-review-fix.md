@@ -305,21 +305,9 @@ if [ "$AUTO_MODE" = "true" ]; then
 
   # #4100: out-of-scope-only findings never reach `clean`; only REVIEW-FIX.md `findings_in_scope` 0
   # proves zero scope; a missing report or unusable value keeps the old behaviour.
-  _gsd_fix_scope_empty() {
-    [ -f "$1" ] || return 1
-    _gsd_n=$(FIX_REPORT_PATH="$1" node -e "
-      const fs = require('fs');
-      try {
-        const content = fs.readFileSync(process.env.FIX_REPORT_PATH, 'utf-8');
-        const m = content.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---/);
-        const v = m && m[1].match(/^findings_in_scope:[ \t]*([0-9]+)[ \t]*$/m);
-        process.stdout.write(v ? String(Number(v[1])) : '');
-      } catch (e) {}
-    " 2>/dev/null || true)
-    [ "$_gsd_n" = "0" ]
-  }
+  # Written out at both places: no shell function survives Agent().
   NO_SCOPE_LEFT=false
-  if _gsd_fix_scope_empty "${FIX_REPORT_PATH}"; then
+  if awk '{sub(/\r$/,"")} NR==1{if(!/^---$/)exit;next} /^---/{c=1;exit} !n&&/^findings_in_scope:[ \t]*[0-9]+[ \t]*$/{n=1;z=/:[ \t]*0+[ \t]*$/} END{exit !(c&&z)}' 2>/dev/null <"${FIX_REPORT_PATH}"; then
     NO_SCOPE_LEFT=true
     echo "No findings in fix scope (${FIX_SCOPE}) — skipping the re-review loop. Out-of-scope findings remain in ${REVIEW_PATH}."
   fi
@@ -444,7 +432,7 @@ ${AGENT_SKILLS_FIXER}")
       echo "Warning: Iteration ${ITERATION} fixer failed to produce fix report. Stopping auto-loop."
       break
     fi
-    if _gsd_fix_scope_empty "${FIX_REPORT_PATH}"; then
+    if awk '{sub(/\r$/,"")} NR==1{if(!/^---$/)exit;next} /^---/{c=1;exit} !n&&/^findings_in_scope:[ \t]*[0-9]+[ \t]*$/{n=1;z=/:[ \t]*0+[ \t]*$/} END{exit !(c&&z)}' 2>/dev/null <"${FIX_REPORT_PATH}"; then
       NO_SCOPE_LEFT=true
       echo ""
       echo "✓ No in-scope findings remain after iteration ${ITERATION} (scope: ${FIX_SCOPE}). Out-of-scope findings remain in ${REVIEW_PATH}."
