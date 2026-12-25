@@ -30,13 +30,13 @@ function withoutChangelogCopy(files) {
   return new Map([...files].filter(([file, text]) => !isChangelogCopy(file, text)));
 }
 
-// Thin adapter over the REAL _computePathPrefix (ADR-1508 Phase 2: deleted hand-copy).
+// Thin adapter over the REAL computePathPrefix (ADR-1508 Phase 2: deleted hand-copy).
 // Old signature: computePathPrefix(homedir, targetDir) assumed isGlobal=true, isOpencode=false.
 // This adapter preserves that contract so existing call-sites stay unchanged.
 process.env['GSD_TEST_MODE'] = '1';
-const { _computePathPrefix } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
+const { computePathPrefix: realComputePathPrefix } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
 function computePathPrefix(homedir, targetDir) {
-  return _computePathPrefix({
+  return realComputePathPrefix({
     isGlobal: true,
     isOpencode: false,
     isWindowsHost: process.platform === 'win32',
@@ -80,10 +80,10 @@ describe('pathPrefix computation', () => {
   });
 
   test('Windows-style paths produce $HOME/ not C:/', () => {
-    // Call the REAL _computePathPrefix with Windows-style paths.
+    // Call the REAL computePathPrefix with Windows-style paths.
     // isWindowsHost=true is passed; today the function ignores it (no-op) and
     // the $HOME shorthand is determined by the startsWith(homeDir) check alone.
-    const prefix = _computePathPrefix({
+    const prefix = realComputePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: true,
@@ -95,7 +95,7 @@ describe('pathPrefix computation', () => {
   });
 
   test('target outside home uses absolute path', () => {
-    const prefix = _computePathPrefix({
+    const prefix = realComputePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: false,
@@ -246,7 +246,7 @@ before(() => {
   process.env.GSD_TEST_MODE = '1';
   // Re-require fresh in case other tests already loaded it.
   delete require.cache[require.resolve('../gsd-core/bin/lib/runtime-artifact-conversion.cjs')];
-  ({ _computePathPrefix: computePathPrefix } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs'));
+  ({ computePathPrefix } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs'));
 });
 
 after(() => {
@@ -254,7 +254,7 @@ after(() => {
 });
 
 describe('bug-2376: OpenCode on Windows must use absolute path, not $HOME', () => {
-  test('computePathPrefix (_computePathPrefix) is exported by runtime-artifact-conversion.cjs', () => {
+  test('computePathPrefix is exported by runtime-artifact-conversion.cjs', () => {
     assert.equal(typeof computePathPrefix, 'function');
   });
 
@@ -327,7 +327,7 @@ let computePathPrefix;
 before(() => {
   process.env.GSD_TEST_MODE = '1';
   delete require.cache[require.resolve('../gsd-core/bin/lib/runtime-artifact-conversion.cjs')];
-  ({ _computePathPrefix: computePathPrefix } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs'));
+  ({ computePathPrefix } = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs'));
 });
 
 after(() => {
@@ -335,7 +335,7 @@ after(() => {
 });
 
 describe('bug-2831: OpenCode pathPrefix uses absolute path on all platforms', () => {
-  test('computePathPrefix (_computePathPrefix) is exported by runtime-artifact-conversion.cjs', () => {
+  test('computePathPrefix is exported by runtime-artifact-conversion.cjs', () => {
     assert.equal(typeof computePathPrefix, 'function');
   });
 
@@ -466,12 +466,12 @@ describe('bug-2831: OpenCode pathPrefix uses absolute path on all platforms', ()
 describe('#3133: global Claude @-references resolve on tilde, not $HOME', () => {
   // Re-require to also pull _applyRuntimeRewrites (module is cached under GSD_TEST_MODE).
   const conv = require('../gsd-core/bin/lib/runtime-artifact-conversion.cjs');
-  const _computePathPrefix = conv._computePathPrefix;
+  const realPrefix = conv.computePathPrefix;
   const _applyRuntimeRewrites = conv._applyRuntimeRewrites;
 
   const homeDir = os.homedir().replace(/\\/g, '/');
   const isWin = process.platform === 'win32';
-  const globalClaudePrefix = _computePathPrefix({
+  const globalClaudePrefix = realPrefix({
     isGlobal: true, isOpencode: false, isWindowsHost: isWin,
     resolvedTarget: homeDir + '/.claude', homeDir,
   });
@@ -510,7 +510,7 @@ describe('#3133: global Claude @-references resolve on tilde, not $HOME', () => 
   test('row 5 — local Claude @-reference rewrites to the absolute target', () => {
     // Local install is NOT under $HOME/.claude; @~/ would point at global home.
     // pathPrefix is absolute; @-refs must follow it (Claude resolves absolute).
-    const localPrefix = _computePathPrefix({
+    const localPrefix = realPrefix({
       isGlobal: false, isOpencode: false, isWindowsHost: isWin,
       resolvedTarget: '/abs/projects/foo/.claude', homeDir,
     });
@@ -539,7 +539,7 @@ describe('#3133: global Claude @-references resolve on tilde, not $HOME', () => 
   test('row 8 — non-Claude runtime (codex) is unaffected by the claude @-ref fix', () => {
     // The claude normalization targets @$HOME/.claude/; codex rewrites to .codex/,
     // so its output must be byte-identical to pre-fix (no @~/.claude/ restoration).
-    const codexPrefix = _computePathPrefix({
+    const codexPrefix = realPrefix({
       isGlobal: true, isOpencode: false, isWindowsHost: isWin,
       resolvedTarget: homeDir + '/.codex', homeDir,
     });

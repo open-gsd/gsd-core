@@ -340,6 +340,17 @@ export interface FencedBlockRecord {
 const LIST_MARKER_BEFORE_FENCE_RE = /^ {0,3}(?:[-*+]|\d{1,9}[.)]) {1,4}(?=[`~])/;
 
 /**
+ * Where a delimiter may start on `line`, with list-marker openers. Outside a block (`markerWidth` null): past one list
+ * marker. Inside one: past up to `markerWidth` spaces, the marker width of its opening line.
+ */
+export function listFenceStart(line: string, markerWidth: number | null): number {
+  if (markerWidth === null) return LIST_MARKER_BEFORE_FENCE_RE.exec(line)?.[0].length ?? 0;
+  let start = 0;
+  while (start < markerWidth && line[start] === ' ') start++;
+  return start;
+}
+
+/**
  * Shared low-level fence-scanning engine. Walks `lines` and returns every
  * fenced block found, applying the EXACT SAME CommonMark delimiter rules as
  * `stripFencedCode` (≥3 backticks/tildes, ≤3-space indent tolerance, a closer
@@ -373,11 +384,8 @@ export function scanFencedBlocks(
 
   for (let i = 0; i < lines.length; i++) {
     let start = 0;
-    if (open !== null) {
-      while (start < markerWidth && lines[i][start] === ' ') start++;
-    } else if (listMarkerOpeners) {
-      start = LIST_MARKER_BEFORE_FENCE_RE.exec(lines[i])?.[0].length ?? 0;
-    }
+    if (open !== null) start = listFenceStart(lines[i], markerWidth);
+    else if (listMarkerOpeners) start = listFenceStart(lines[i], null);
     const m = matchFenceDelimiter(lines[i].slice(start));
     if (!m) continue;
 

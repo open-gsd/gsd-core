@@ -60,16 +60,54 @@
  *   undetected by the call-shape check alone). Scoped to the identifier
  *   `field` only; see `FIELD_VAR_EQ_LITERAL_RE`'s own comment for why.
  *
- *   AXIS 2 — RAW STATE WRITE (§8.6, RETAINED). A direct `fs.writeFileSync(`
- *   call whose target argument is the state path (`statePath`, or a literal
- *   containing `STATE.md`) is a write that skips BOTH the write seam
- *   (`writeStateMd`/`syncAndPreserveStateMd`) AND the OS Shell Projection
- *   seam (`platformWriteSync`, `src/shell-command-projection.cts`) entirely.
- *   No constructor or type can make this unrepresentable — Node's `fs`
- *   module is always one `import` away — so this axis stays a plain
- *   string-match scan, unratcheted: any occurrence is a violation, because no
- *   legitimate call site in this codebase writes STATE.md this way (every
- *   real writer goes through `platformWriteSync`).
+ *   AXIS 2 — RAW STATE WRITE (§8.6, RETAINED; syntax tree since #5279). An
+ *   `fs` call that writes a file whose target can be STATE.md is a write that
+ *   skips BOTH the write seam (`writeStateMd`/`syncAndPreserveStateMd`) AND
+ *   the OS Shell Projection seam (`platformWriteSync`,
+ *   `src/shell-command-projection.cts`) entirely. No constructor or type can
+ *   make this unrepresentable — Node's `fs` module is always one `import`
+ *   away — so this axis stays unratcheted: any occurrence is a violation.
+ *
+ *   `./raw-state-write/write.cjs` reads each file with the TypeScript parser (no
+ *   type checker). It is outside `lib/` because the installer copies `lib/` into
+ *   users' installs, which have no `typescript`.
+ *
+ *   A call by name is matched however it is spelled, aliased or chosen. A bare
+ *   name imported or required from a relative path, or destructured from such a
+ *   module, is a function of the project, not one of them; one called `path`
+ *   or `fs` is taken for that. `path`, `fs` and `require` are what
+ *   their values make them, through `?:`, `??`, aliases, members of object
+ *   literals and destructuring, and go by their names where a value is unknown.
+ *   A member call (`md.link(...)`, `editor.open(...)`) is matched by its method
+ *   name whatever the object is. The target is followed through the variables,
+ *   containers, `path` helpers and functions of that file, and asked which name
+ *   it ends in as a path. Unknown text is taken to hold no separator, so
+ *   `${statePath}.tmp-${pid}` does not end in STATE.md; the same rule clears
+ *   `'/repo' + toRel(statePath)` and `'.' + statePath.slice(n)`, which are not
+ *   followed. A value that is known decides; where some value is unknown and the
+ *   call, as written, names the state path (`statePath`, or a string that can
+ *   end in STATE.md), it is a finding. The condition of `?:` is no part of the
+ *   target. The result of `path.dirname`, an `fs` read, `JSON.parse`, a `path`
+ *   join known to end elsewhere, and a call that can only be functions of this
+ *   file whose every return is known, does not count as naming it. A file that
+ *   cannot be parsed, or that exhausts the work limit, is a finding of its own,
+ *   never a pass.
+ *
+ *   NOT FOLLOWED: a value that comes out of any call or operation not named
+ *   above is unknown, and once it is in a variable a write to that variable is
+ *   not reported. For example: string and array methods, project helpers such
+ *   as `toPosixPath` and `safeJoin`, an unknown suffix added to a path,
+ *   `String.raw`, `for…in`, `Object.assign` and `Object.fromEntries`. Nor is a
+ *   value passed into a function or read from another file, methods of a local
+ *   object, class members (fields, methods and `this.x`), enum members,
+ *   callback parameters, immediately invoked functions, `.filter/.slice/.map`
+ *   on a container, `m.keys()`, `Object.keys(o)`, a nested member assignment or
+ *   put (`a.b.c = x`, `o.list.push(x)`), a put through an alias of a container,
+ *   `fn.call/apply/bind`, `Reflect`, a write function stored under another
+ *   property name, or `new fs.WriteStream`. A module or write function that comes
+ *   out of a call, a container or a parameter under another name is not
+ *   followed. The test-time check of #5120 is the backstop for the writes a test
+ *   runs.
  *
  *   AXIS 3 — FRONTMATTER-SHAPED WRITE (§8.3(b), closed Phase 2 / #3469).
  *   `findUnstrippedContentWrites` below flags a `stateReplaceField(` call
@@ -109,7 +147,7 @@
  * identity test's result (the consumer-output assertion Decision 5's gaming
  * table names as the actual defense).
  *
- * String literals are matched, never parsed as an AST — deliberately, per
+ * Axes 1, 3, 4 and 5 match text, never an AST — deliberately, per
  * `scripts/lint-state-field-drift.cjs`'s own precedent: over-reporting
  * (flagging a comment or a string that merely looks like a call) is safe;
  * under-reporting (missing a real bypass) is the failure this guard exists
@@ -144,6 +182,7 @@
 
 const path = require('node:path');
 const { scanTree, sanitizeForReport } = require('./lib/drift-scan.cjs');
+const { findRawWrites, canBeStatePath } = require('./raw-state-write/write.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -159,9 +198,11 @@ const REASON = Object.freeze({
   // with a variable field-name argument whose content argument was not run
   // through `stripFrontmatter` first — see `findUnstrippedContentWrites`.
   UNSTRIPPED_CONTENT_WRITE: 'unstripped_content_write',
-  // Axis 2 (§8.6, retained): a raw `fs.writeFileSync(` call targeting the
-  // state path — see `findRawStateWrites`.
+  // Axis 2 (§8.6, retained): a raw `fs` write targeting the state path, and
+  // the two ways a write cannot be judged — see `findRawStateWrites`.
   RAW_STATE_WRITE: 'raw_state_write',
+  RAW_STATE_WRITE_UNPARSED: 'raw_state_write_unparsed',
+  RAW_STATE_WRITE_UNRESOLVED: 'raw_state_write_unresolved',
   // ADR-4629 §8.1 (epic #4629, C1): a residual `readModifyWriteStateMd(path,
   // (content) => …)` call whose transform is an inline anonymous arrow/function
   // — the opaque shape §8.1 replaces with a declared StateWriteIntent. Recognized
@@ -560,95 +601,39 @@ function findUnstrippedContentWrites(rel, text) {
   return out;
 }
 
-// AXIS 2 (§8.6, retained): `fs.writeFileSync(<targetArg>, ...)`, capturing
-// the target-path argument up to the next comma. The type system (ADR-3473
-// §8.6's `StateTransaction` constructors) closes the `writeStateMd`/
-// `syncStateFrontmatter`/`applyPostSyncPreservation` bypass shape this guard
-// used to scan for by function name; it cannot close a call site that skips
-// those functions ENTIRELY and reaches for Node's raw `fs` module directly —
-// that residual risk is what this axis stays alive to catch.
-const RAW_WRITE_CALL_START_RE = /\bfs\.writeFileSync\s*\(/g;
+// AXIS 2 (§8.6, retained; syntax-tree pass, #5279). The type system (ADR-3473
+// §8.6's `StateTransaction` constructors) cannot close a call site that skips
+// the seam functions entirely and reaches for Node's `fs` module; the analysis
+// of which calls do that lives in `./raw-state-write/write.cjs`.
+const RAW_WRITE_REASONS = Object.freeze({
+  state: REASON.RAW_STATE_WRITE,
+  unparsed: REASON.RAW_STATE_WRITE_UNPARSED,
+  unresolved: REASON.RAW_STATE_WRITE_UNRESOLVED,
+});
 
-/**
- * Capture `fs.writeFileSync`'s first-argument text starting at `startIdx`
- * (the offset right after its opening `(`), stopping at the first TOP-LEVEL
- * comma or the call's own closing paren — bracket/paren/brace depth and
- * string-literal spans are tracked so a nested call in the target expression
- * (e.g. `path.join(cwd, 'STATE.md')`) does not stop the scan at ITS internal
- * comma. A naive `[^,]+` capture (the guard's prior encoding) stopped at
- * `path.join(cwd` for exactly that shape, silently missing every
- * `fs.writeFileSync(path.join(cwd, 'STATE.md'), …)` call in the wild
- * (found via `tests/state-write-path-drift-guard.test.cjs` F1: "guard:
- * fs.writeFileSync against a STATE.md literal is reported").
- */
-function captureFirstArg(line, startIdx) {
-  let depth = 0;
-  let inStr = null;
-  let i = startIdx;
-  for (; i < line.length; i++) {
-    const c = line[i];
-    if (inStr) {
-      if (c === '\\') { i++; continue; }
-      if (c === inStr) inStr = null;
-      continue;
-    }
-    if (c === '\'' || c === '"' || c === '`') { inStr = c; continue; }
-    if (c === '(' || c === '[' || c === '{') { depth++; continue; }
-    if (c === ')' || c === ']' || c === '}') {
-      if (depth === 0) break; // the call's own closing paren — no comma found
-      depth--;
-      continue;
-    }
-    if (c === ',' && depth === 0) break;
-  }
-  return line.slice(startIdx, i);
-}
-
-// True when the captured target-path expression plausibly names the STATE.md
-// path: either the canonical `statePath` identifier this codebase uses at
-// every real write site (see `src/state.cts`'s `writeStateMd`,
-// `readModifyWriteStateMd`, `cmdStateMilestoneSwitch`), or a literal/template
-// segment containing `STATE.md` outright.
+/** Whether the value of the expression `arg` can be the STATE.md path. */
 function targetsStatePath(arg) {
-  return /\bstatePath\b/.test(arg) || /STATE\.md/.test(arg);
+  return canBeStatePath(arg);
 }
 
 /**
- * AXIS 2: every `fs.writeFileSync(` call in `text` whose target argument
- * names the state path is a raw write that bypasses BOTH the write seam
- * (`writeStateMd` / `syncAndPreserveStateMd`) and the OS Shell Projection
- * seam (`platformWriteSync`, `src/shell-command-projection.cts`) — no
- * legitimate call site in this codebase writes STATE.md this way today
- * (every real writer goes through `platformWriteSync`, whose OWN internal
- * `fs.writeFileSync` calls take a generic `filePath`/`tmpPath` argument, not
- * `statePath`, and are therefore never matched by `targetsStatePath` above).
- * Unratcheted, unexempted: any occurrence is a violation.
+ * AXIS 2: every `fs` call in `text` whose target can be STATE.md is a raw write
+ * that bypasses BOTH the write seam (`writeStateMd` / `syncAndPreserveStateMd`)
+ * and the OS Shell Projection seam (`platformWriteSync`,
+ * `src/shell-command-projection.cts`). A file that cannot be parsed or judged
+ * is reported too. Unratcheted, unexempted: any occurrence is a violation.
  */
 function findRawStateWrites(rel, text) {
   const rawLines = text.split('\n');
-  const stripped = stripComments(text);
-  const out = [];
-  for (let i = 0; i < stripped.length; i++) {
-    const line = stripped[i];
-    if (!line.trim()) continue;
-    RAW_WRITE_CALL_START_RE.lastIndex = 0;
-    let m;
-    while ((m = RAW_WRITE_CALL_START_RE.exec(line)) !== null) {
-      const argStart = m.index + m[0].length;
-      const targetArg = captureFirstArg(line, argStart).trim();
-      if (!targetsStatePath(targetArg)) continue;
-      // `file`/`source` sanitized for the same fork-PR reason as every other
-      // finding in this guard.
-      out.push({
-        reason: REASON.RAW_STATE_WRITE,
-        axis: 'raw-write',
-        file: sanitizeForReport(rel),
-        line: i + 1,
-        source: sanitizeForReport(rawLines[i].trim()),
-      });
-    }
-  }
-  return out;
+  // `file`/`source` sanitized for the same fork-PR reason as every other
+  // finding in this guard.
+  return findRawWrites(text).map(({ line, kind }) => ({
+    reason: RAW_WRITE_REASONS[kind],
+    axis: 'raw-write',
+    file: sanitizeForReport(rel),
+    line,
+    source: sanitizeForReport((rawLines[line - 1] || '').trim()),
+  }));
 }
 
 // ADR-4629 §8.1 (epic #4629, C1) — OPAQUE-TRANSFORM RECOGNITION.
@@ -679,8 +664,7 @@ const ANON_TRANSFORM_RE =
  * Capture the top-level, comma-separated argument list of a call, starting at
  * `startIdx` (the index just AFTER the opening `(`) — across newlines and
  * string-aware, tracking `()[]{}` depth. Returns the raw arg strings, or null if
- * the parens never balance (a truncated arg list is never flagged). Generalizes
- * `captureFirstArg`'s depth/inStr bookkeeping to every argument.
+ * the parens never balance (a truncated arg list is never flagged).
  */
 function captureCallArgList(text, startIdx) {
   let depth = 0;
@@ -914,10 +898,18 @@ const GOODHART_NOTE =
   'it only alongside the behavioral identity test\'s result (asserted at the consumer\'s output), ' +
   'never alone.';
 
+// For the findings that do not say what is wrong with the line.
+const REASON_NOTES = new Map([
+  [REASON.RAW_STATE_WRITE_UNPARSED, 'The file was not read, because of a syntax error or nesting too deep to follow: fix or split it, then run the guard again.'],
+  [REASON.RAW_STATE_WRITE_UNRESOLVED, 'The file holds more assignments or values than the guard follows, so this write, and it may be the rest of the file from here on, was not judged: write STATE.md through the state document seam, or make the file simpler.'],
+]);
+
 function printFindings(findings) {
   for (const f of findings) {
     process.stderr.write(`[${f.reason}] ${sanitizeForReport(f.file)}:${f.line}\n`);
     process.stderr.write(`    ${sanitizeForReport(f.source)}\n`);
+    const note = REASON_NOTES.get(f.reason);
+    if (note) process.stderr.write(`    ${note}\n`);
   }
 }
 

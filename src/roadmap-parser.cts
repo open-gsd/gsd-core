@@ -1356,6 +1356,9 @@ function scanMilestonePhaseIds(
   return scanMilestonePhaseIdSets(window, convention).ids;
 }
 
+/** #7265: a phase id without its leading zeros, the key under which `3` and `03` are one phase. */
+const zeroPadKey = (id: string): string => id.replace(/^0+(?=.)/, '');
+
 /**
  * #6785: the declarations of a window that are NOT `### Phase N:` headings, with
  * `roadmap analyze`'s own precedence (`cmdRoadmapAnalyze`, the #4899 checklist
@@ -1385,18 +1388,24 @@ function scanMilestoneNonHeadingPhaseDecls(
   };
   // Named-table rows declare under every convention, as `roadmap analyze`'s
   // `collectAnalyzePhases` reads them (a bracket roadmap's Progress table rows
-  // carry no bracket id, so they key by bare token).
-  for (const tr of collectTablePhaseRows(window)) add(tr.id);
+  // carry no bracket id, so they key by bare token). Rows that differ only in zero
+  // padding are one phase (#7265), by `analyze`'s own `zeroPadKey`.
+  const rowKeys = new Set<string>();
+  for (const tr of collectTablePhaseRows(window)) {
+    if (rowKeys.has(zeroPadKey(tr.id))) continue;
+    rowKeys.add(zeroPadKey(tr.id));
+    add(tr.id);
+  }
   if (decls.length > 0) return decls;
   if (hasPhaseListingTableHeader(window)) return decls;
   // The checklist rows are read with `roadmap analyze`'s entry grammar
   // (`checklistEntrySrc`, with its custom-id reading) and deduped by its
   // occurrence key. A sentinel named-table row is excluded on both sides (the
   // callers' `isSentinelPhase`; `analyze` filters it in `collectAnalyzePhases`).
-  // Known differences from `roadmap analyze` (tracked in #7265):
-  // `analyze` also counts a fenced `- [ ] **Phase N**` example and a duplicate
-  // table row id, and a fenced `### Phase N` example suppresses its bullets;
-  // this scan is fence-aware and dedupes row ids.
+  // Known differences from `roadmap analyze`: it also lists named-table rows
+  // beside the window's headings, where this scan is not invoked; and it skips a
+  // fenced block only when the block is beyond doubt (`blankFencedCode`), while
+  // this scan drops whatever `stripFencedCode` drops.
   const unfenced = stripFencedCode(window).text;
   const G = convention === 'bracket' ? 1 : 0;
   const scanner = new RegExp(checklistEntrySrc(convention, true, customIds && convention !== 'bracket'), 'gim');
@@ -3674,6 +3683,8 @@ export = {
   blankCodeAndComments,
   // #5726: fences and HTML comments blanked (same length, newlines kept).
   blankFencesAndComments,
+  // #7265: the one zero-padding key of a phase id, shared with `roadmap analyze`.
+  zeroPadKey,
   // #4144 round 5 Blocker 1: the readers' own phase-heading grammar, so the
   // bracket roadmap migrator's "phase-like but unparsed" refusal
   // (src/roadmap-upgrade.cts) can gate on it instead of a private, looser
