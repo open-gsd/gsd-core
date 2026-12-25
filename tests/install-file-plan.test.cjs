@@ -297,6 +297,8 @@ describe('#7472 the capability skill writers leave the user\'s files alone', () 
     ['DEV-PREFERENCES', false],
     ['dev-preferences.', false],
     ['dev-preferences ', false],
+    // U+017F upper-cases to S, so a filesystem that folds through upper case sees "preferences".
+    ['dev-preference\u017f', false],
     ['dev-preferences-extra', true],
   ]) {
     test(`a capability skill ${JSON.stringify(stem)} is ${accepted ? 'read' : 'refused'}`, (t) => {
@@ -317,6 +319,67 @@ describe('#7472 the capability skill writers leave the user\'s files alone', () 
     install('claude');
 
     assert.equal(fs.readFileSync(skill, 'utf8'), 'mine\n');
+  });
+
+  // An install made before the reserved-name rule could leave a capability marker in the
+  // user's own directory.
+  function markedSkill(configDir, name, capId) {
+    const { CAPABILITY_SKILL_MARKER } = require('../gsd-core/bin/lib/install-profiles.cjs');
+    const skill = path.join(configDir, 'skills', name, 'SKILL.md');
+    fs.mkdirSync(path.dirname(skill), { recursive: true });
+    fs.writeFileSync(skill, 'mine\n');
+    fs.writeFileSync(path.join(path.dirname(skill), CAPABILITY_SKILL_MARKER), `${capId}\n`);
+    return skill;
+  }
+
+  function capturedWarnings(t) {
+    const warnings = [];
+    t.mock.method(console, 'warn', (...args) => { warnings.push(args.join(' ')); });
+    return warnings;
+  }
+
+  test('a surface apply keeps the user\'s marked directory, names it, and still prunes a marked orphan', (t) => {
+    const { home, configDir } = capabilityHome(t, 'plan-cap-skill');
+    const mine = markedSkill(configDir, 'gsd-dev-preferences', 'plan-cap');
+    const orphan = markedSkill(configDir, 'gsd-orphan-cap-skill', 'orphan-cap');
+    const staged = path.join(home, 'staged');
+    fs.mkdirSync(staged);
+    const warnings = capturedWarnings(t);
+    const { _syncGsdDir } = require('../gsd-core/bin/lib/surface.cjs');
+
+    _syncGsdDir(staged, path.join(configDir, 'skills'), { kind: 'skills', prefix: 'gsd-' }, new Map());
+
+    assert.equal(fs.readFileSync(mine, 'utf8'), 'mine\n');
+    assert.equal(fs.existsSync(path.dirname(orphan)), false);
+    assert.equal(warnings.filter((w) => w.includes(path.dirname(mine)) && w.includes('plan-cap')).length, 1);
+  });
+
+  // hermes reaches it through the cleanup of its old flat skills/ layout.
+  for (const runtime of ['opencode', 'claude', 'hermes']) {
+    test(`${runtime}: the install names the user's marked directory`, (t) => {
+      const { configDir, install } = capabilityHome(t, 'plan-cap-skill');
+      const mine = markedSkill(configDir, 'gsd-dev-preferences', 'plan-cap');
+      const warnings = capturedWarnings(t);
+
+      install(runtime);
+
+      assert.equal(fs.readFileSync(mine, 'utf8'), 'mine\n');
+      assert.equal(warnings.filter((w) => w.includes(path.dirname(mine)) && w.includes('plan-cap')).length, 1);
+    });
+  }
+
+  test('the capability id from the marker is printed without control characters and cut', (t) => {
+    const { configDir, install } = capabilityHome(t, 'plan-cap-skill');
+    const mine = markedSkill(configDir, 'gsd-dev-preferences', `bad\u001b[2J\ncap${'x'.repeat(500)}`);
+    const warnings = capturedWarnings(t);
+
+    install('claude');
+
+    const [warning, ...rest] = warnings.filter((w) => w.includes(path.dirname(mine)));
+    assert.equal(rest.length, 0);
+    assert.doesNotMatch(warning, /[\u0000-\u001f\u007f-\u009f]/);
+    assert.ok(warning.includes('bad?[2J?cap'), warning);
+    assert.ok(!warning.includes('x'.repeat(100)), warning);
   });
 
   // opencode writes the skill itself; claude goes through stageSkillsForRuntimeAsSkills.

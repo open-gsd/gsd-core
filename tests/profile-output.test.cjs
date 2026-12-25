@@ -471,6 +471,42 @@ describe('generate-dev-preferences command', () => {
     assert.ok(fs.existsSync(out.command_path), 'runtime-aware output should be written');
   });
 
+  // #7472: the file is the user's text once rewritten, so a capability marker left beside
+  // it by an older install goes; the marker anywhere else says what it said before.
+  function generateBesideMarker(skillDirName, placeMarker) {
+    const analysisPath = path.join(tmpDir, 'analysis.json');
+    fs.writeFileSync(analysisPath, JSON.stringify({ dimensions: { communication_style: { rating: 'terse-direct' } } }));
+    const skillDir = path.join(tmpDir, 'skills', skillDirName);
+    const marker = path.join(skillDir, '.gsd-capability-skill');
+    fs.mkdirSync(skillDir, { recursive: true });
+    placeMarker(marker);
+    const result = runGsdTools(
+      ['generate-dev-preferences', '--analysis', analysisPath, '--output', path.join(skillDir, 'SKILL.md'), '--raw'],
+      tmpDir,
+      isolatedEnv({ home: tmpDir })
+    );
+    assert.ok(result.success, `Failed: ${result.error}`);
+    return marker;
+  }
+
+  test('removes the capability marker from the dev-preferences directory it rewrites', () => {
+    const marker = generateBesideMarker('gsd-dev-preferences', (file) => fs.writeFileSync(file, 'plan-cap\n'));
+    assert.equal(fs.existsSync(marker), false);
+  });
+
+  test('removes a linked marker as a link and leaves its target', { skip: process.platform === 'win32' && 'needs file symlinks' }, () => {
+    const target = path.join(tmpDir, 'target');
+    fs.writeFileSync(target, 'mine\n');
+    const marker = generateBesideMarker('gsd-dev-preferences', (file) => fs.symlinkSync(target, file));
+    assert.throws(() => fs.lstatSync(marker), { code: 'ENOENT' });
+    assert.equal(fs.readFileSync(target, 'utf8'), 'mine\n');
+  });
+
+  test('leaves the marker of another directory named by --output', () => {
+    const marker = generateBesideMarker('gsd-plan-cap-skill', (file) => fs.writeFileSync(file, 'plan-cap\n'));
+    assert.equal(fs.readFileSync(marker, 'utf8'), 'plan-cap\n');
+  });
+
   test('canonicalizes codex runtime aliases for skills output path', () => {
     const analysis = {
       profile_version: '1.0',
