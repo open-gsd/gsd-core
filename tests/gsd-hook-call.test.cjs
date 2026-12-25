@@ -412,3 +412,69 @@ describe('what install and uninstall say about hooks they leave (#7539, #7540)',
     });
   }
 });
+
+describe('a reinstall restores the full coverage of the six guard rows (#7539)', () => {
+  // [script, event, matcher as installed, a part of it (null where the matcher names one tool)]
+  const ROWS = [
+    ['gsd-prompt-guard.js', 'PreToolUse', 'Write|Edit', 'Edit'],
+    ['gsd-read-guard.js', 'PreToolUse', 'Write|Edit', 'Write'],
+    ['gsd-worktree-path-guard.js', 'PreToolUse', 'Write|Edit|MultiEdit', 'Edit'],
+    ['gsd-agent-isolation-guard.js', 'PreToolUse', 'Agent|Task', 'Agent'],
+    ['gsd-write-guard.js', 'PreToolUse', 'Write', null],
+    ['gsd-read-injection-scanner.js', 'PostToolUse', 'Read', null],
+  ];
+  const OWN_TIMEOUT = FIXTURE_HOOK_TIMEOUT_SECONDS + 600;
+
+  // The groups of `event` that call `file`, as `{ matcher, hooks }` of that script only.
+  const groupsOf = (root, event, file) => readJson(claudeSettings(root)).hooks[event]
+    .map((g) => ({ matcher: g.matcher, hooks: g.hooks.filter((h) => h.command.includes(file)) }))
+    .filter((g) => g.hooks.length > 0);
+
+  // Install, replace the row's registration by `change(matcher, hook)`, then install again.
+  function reinstallOver(t, event, file, change) {
+    const root = sandbox(t);
+    install(root, 'claude');
+    const [group] = groupsOf(root, event, file);
+    const settings = readJson(claudeSettings(root));
+    settings.hooks = { [event]: [change(group.matcher, group.hooks[0])] };
+    writeJson(claudeSettings(root), settings);
+    const { stdout } = install(root, 'claude');
+    const after = groupsOf(root, event, file);
+    install(root, 'claude');
+    assert.deepStrictEqual(groupsOf(root, event, file), after, 'a third install changes nothing');
+    return { after, stdout, installed: group.hooks[0] };
+  }
+
+  for (const [file, event, matcher, part] of ROWS) {
+    test(`${file}: installed under ${matcher}; a condition of the user keeps his entry and adds GSD's`, (t) => {
+      const { after, installed } = reinstallOver(t, event, file, (m, hook) => {
+        assert.strictEqual(m, matcher);
+        return { matcher: m, hooks: [{ ...hook, if: 'Write(*.md)' }] };
+      });
+      const hooks = after.filter((g) => g.matcher === matcher).flatMap((g) => g.hooks);
+      assert.deepStrictEqual(hooks.map((h) => h.if), ['Write(*.md)', undefined]);
+      assert.strictEqual(hooks[1].command, installed.command);
+    });
+
+    test(`${file}: a wider matcher and a timeout of the user stay`, (t) => {
+      const { after } = reinstallOver(t, event, file,
+        (m, hook) => ({ matcher: `${m}|NotebookEdit`, hooks: [{ ...hook, timeout: OWN_TIMEOUT }] }));
+      assert.deepStrictEqual(after.map((g) => [g.matcher, g.hooks.map((h) => h.timeout)]),
+        [[`${matcher}|NotebookEdit`, [OWN_TIMEOUT]]]);
+    });
+
+    test(`${file}: under a matcher that names another tool, GSD's own is added`, (t) => {
+      const { after, installed } = reinstallOver(t, event, file, (_m, hook) => ({ matcher: 'Nothing', hooks: [hook] }));
+      assert.deepStrictEqual(after.map((g) => g.matcher), ['Nothing', matcher]);
+      assert.strictEqual(after[1].hooks[0].command, installed.command);
+    });
+
+    if (part === null) continue;
+    test(`${file}: a narrowed matcher is widened back, with a line`, (t) => {
+      const { after, stdout } = reinstallOver(t, event, file,
+        (_m, hook) => ({ matcher: part, hooks: [{ ...hook, timeout: OWN_TIMEOUT }] }));
+      assert.deepStrictEqual(after.map((g) => [g.matcher, g.hooks.map((h) => h.timeout)]), [[matcher, [OWN_TIMEOUT]]]);
+      assert.ok(splitLines(stdout).some((line) => /Updated .+ registration \(#7539\)/.test(line)), stdout);
+    });
+  }
+});
