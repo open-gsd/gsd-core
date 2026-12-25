@@ -24,7 +24,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
-const { output: coreOutput } = ioMod;
+const { output: coreOutput, printableArg } = ioMod;
 
 // ExitError (NOT process.exit) is how every gsd-tools command signals a non-zero exit: runMain
 // translates it to process.exitCode so buffered stdout flushes first. Calling process.exit() here
@@ -220,7 +220,7 @@ function setCapabilityState(
 
     // Validate capability id
     if (!Object.prototype.hasOwnProperty.call(capabilitiesMap, id)) {
-      errors.push(`unknown capability: "${id}"`);
+      errors.push(`unknown capability: "${printableArg(id)}"`);
       continue;
     }
 
@@ -239,7 +239,7 @@ function setCapabilityState(
     if (gates !== undefined) {
       for (const [key, val] of Object.entries(gates)) {
         if (!Object.prototype.hasOwnProperty.call(configDef, key)) {
-          errors.push(`unknown gate key "${key}" for capability "${id}"`);
+          errors.push(`unknown gate key "${printableArg(key)}" for capability "${id}"`);
           continue;
         }
         if (typeof val !== 'boolean') {
@@ -564,7 +564,7 @@ function cmdCapabilitySet(
   // Human-readable summary: focus on the target capability
   const cap = result.capabilities.find((c: CapabilityStateEntry) => c.id === capId);
   if (!cap) {
-    const msg = `capability "${capId}" not found in registry`;
+    const msg = `capability "${printableArg(capId)}" not found in registry`;
     coreOutput(msg, false, msg);
     return;
   }

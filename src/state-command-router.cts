@@ -15,7 +15,7 @@ import { STATE_SUBCOMMANDS } from './command-aliases.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeHubCommandFamily } = cjsCommandRouterAdapter;
-import { phaseArg, phaseFlagArg } from './command-arg-projection.cjs';
+import { fieldPairs, phaseArg, phaseFlagArg } from './command-arg-projection.cjs';
 import type { PhaseArgResult } from './command-arg-projection.cjs';
 import { readVerbArgs, specFor } from './cli-surface.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6542 io.cjs is a CommonJS module
@@ -149,13 +149,7 @@ function routeStateCommand({ state, args, cwd, raw, error, ctx }: RouteStateComm
             }
           }
         } else {
-          for (let i = 2; i < args.length; i += 2) {
-            const key = args[i].replace(/^--/, '');
-            const value = args[i + 1];
-            if (key && value !== undefined) {
-              patches[key] = value;
-            }
-          }
+          Object.assign(patches, fieldPairs(args, 2));
         }
         state.cmdStatePatch(ctx, patches, raw);
       },
