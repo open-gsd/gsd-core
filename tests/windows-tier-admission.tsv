@@ -377,6 +377,7 @@ tests/spawn-timeout-below-backstop.test.cjs	#7148: joins via raw-child-process b
 tests/stall-leftovers.test.cjs	baseline (#6551)
 tests/state-io.test.cjs	#6146: joins the tier: its confinement cases create file, directory, dangling and symlinked-root links (symlink creation needs privilege there and each case skips itself when it fails), real Windows signal for the realpath containment
 tests/state-todos-render.test.cjs	baseline (#6551)
+tests/state-write-path-drift-guard.test.cjs	#5279: symlink-keyword matches the fs method name in fixture source text; no link is created and only node is spawned; the classifier has no per-file release and takes over-inclusion as safe (ADR-4641)
 tests/state.platform.test.cjs	baseline (#6551)
 tests/sub-repos-evaluation-scope-5867.test.cjs	baseline (#6551)
 tests/subject-first-line.platform.test.cjs	baseline (#6551)
