@@ -335,7 +335,7 @@ describe('#6533 a quick task directory that cannot be read is an error with its 
 describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {
   const QUICK_FLAGS = ['--quick', QUICK_ID, '--quick-modes', 'none'];
   const check = (query, ...rest) => cli(['check', query, ...rest, '--raw'], { home: homeUnannotated });
-  // Every core check verb but the two with a row of their own below.
+  // Every core check verb but `evaluation-scope`, which resolves --quick itself, and `predicate`, below.
   const QUERIES = [
     'api-coverage.verify-pre', 'auto-mode', 'decision-coverage-plan', 'decision-coverage-verify', 'gap-analysis.plan-post',
     'prohibition-enforcement', 'tdd-red-evidence', 'tdd.review-checkpoint', 'ui.plan-gate', 'ui.safety-gate',
@@ -356,11 +356,12 @@ describe('#6533 a gate\'s check in a quick task (ADR-6178 D3)', () => {
     assert.equal(json(check('tdd.review-checkpoint', '01'), 'tdd.review-checkpoint 01').block, false);
   });
 
-  test('a predicate gate runs with no phase and no quick identity, whether or not the quick flags are passed', () => {
+  test('a predicate gate runs with no phase and no quick identity, and refuses the quick flags', () => {
     const predicate = JSON.stringify({ kind: 'command-exit-zero', command: 'test -z "$GSD_GATE_PHASE_NUMBER$GSD_GATE_PHASE_DIR$GSD_GATE_PHASE_REQ_IDS" && ! env | grep -q "^GSD_GATE_QUICK"' });
-    for (const flags of [[], QUICK_FLAGS]) {
-      assert.equal(json(check('predicate', '--predicate', predicate, ...flags), `predicate ${flags.join(' ')}`).block, false);
-    }
+    assert.equal(json(check('predicate', '--predicate', predicate), 'predicate').block, false);
+    const refused = check('predicate', '--predicate', predicate, ...QUICK_FLAGS);
+    assert.notEqual(refused.exitCode, 0);
+    assert.equal(refused.stdout, '');
   });
 });
 
