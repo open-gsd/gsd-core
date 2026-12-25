@@ -1823,13 +1823,18 @@ function cmdInitQuickBatch(
 ): void {
   requireProjectContext(ctx, 'cmdInitQuickBatch');
   // Every write of a batch run goes to its workstream's directory, so a name that is none would create it.
+  // `workstream create` and `list` use `.planning/workstreams` whatever GSD_PROJECT says, while the run reads and
+  // writes below `.planning/<GSD_PROJECT>`: a workstream in either place exists.
   const workstream = resolveEnvWorkstream();
-  if (workstream !== null && !fs.existsSync(planningDir(ctx))) {
-    const available = listAvailableWorkstreams(ctx, planningDir(ctx, null));
+  if (workstream !== null && !fs.existsSync(planningDir(ctx))
+    && !fs.existsSync(path.join(planningRoot(ctx), 'workstreams', workstream))) {
+    const bases = [...new Set([planningRoot(ctx), planningDir(ctx, null)])];
+    const available = [...new Set(bases.flatMap((base) => listAvailableWorkstreams(ctx, base)))].sort();
+    const searched = bases.map((base) => toPosixPath(path.relative(ctx.projectRoot, path.join(base, 'workstreams'))));
     error(
-      `workstream ${workstream} does not exist (available: ${available.join(', ') || 'none'})`,
+      `workstream ${workstream} does not exist in ${searched.join(' or ')} (available: ${available.join(', ') || 'none'})`,
       ERROR_REASON.USAGE,
-      { available_workstreams: available },
+      { available_workstreams: available, searched_directories: searched },
     );
   }
   const config = loadConfig(ctx);
