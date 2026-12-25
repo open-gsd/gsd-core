@@ -319,6 +319,18 @@ function deriveThreadStatus(fm: Record<string, unknown>, content: string): strin
 }
 
 /**
+ * Derive a SEED file's effective status. One derivation for `scanSeeds` and
+ * `cmdAuditAcknowledge`, so the marker records the value the scanner compares.
+ */
+function deriveSeedStatus(fm: Record<string, unknown>): string {
+  // #4647: a bare `status:` line parses to `{}`, not a string. Reading it as one threw, and the throw
+  // degraded the WHOLE seeds category to a single scan_error, hiding every other open seed. A
+  // non-string status is a missing status, read as `dormant` like `cmdListSeeds` reads it.
+  const rawStatus = typeof fm.status === 'string' ? fm.status.trim() : '';
+  return (rawStatus || 'dormant').toLowerCase();
+}
+
+/**
  * Count a UAT file's still-open (`result: pending`/`[pending]`) scenarios.
  * Extracted from `scanUatGaps`'s inline logic for the same reason as
  * `deriveThreadStatus` — one derivation, shared by the scanner and
@@ -902,11 +914,7 @@ function scanSeeds(planDir: string): ScanOutcome<SeedItem> {
     const content = normalizeLineEndings(rawContent);
 
     const fm = extractFrontmatter(content, safeFilePath);
-    // #4647: a bare `status:` line parses to `{}`, not a string. Reading it as one threw, and the throw
-    // degraded the WHOLE seeds category to a single scan_error, hiding every other open seed. A
-    // non-string status is a missing status, read as `dormant` like `cmdListSeeds` reads it.
-    const rawStatus = typeof fm.status === 'string' ? fm.status.trim() : '';
-    const status = (rawStatus || 'dormant').toLowerCase();
+    const status = deriveSeedStatus(fm);
 
     if (!unimplementedStatuses.has(status)) continue;
 
@@ -1801,7 +1809,8 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       currentValue = deriveUatGapSnapshotValue(((fm.status as string) || 'unknown').toLowerCase(), normalizedContent);
     } else if (category === 'verification_gaps') {
       snapshotKey = 'status';
-      currentValue = ((fm.status as string) || 'unknown').toLowerCase();
+      // Trimmed as `reportStatusOf` trims it for the scan; a padded marker never matches.
+      currentValue = ((fm.status as string) || 'unknown').trim().toLowerCase();
     } else {
       // context_questions — WARNING 2: snapshot a content digest of the
       // question set, not just its count (see `deriveOpenQuestionsDigest`'s
@@ -1883,7 +1892,7 @@ function cmdAuditAcknowledge(ctx: ProjectContext, args: string[], raw: boolean):
       ioError(`file not found: seeds/${seedId as string}.md`);
     }
     const content = fs.readFileSync(safeFilePath, 'utf-8');
-    currentValue = ((extractFrontmatter(content, safeFilePath).status as string) || 'dormant').toLowerCase();
+    currentValue = deriveSeedStatus(extractFrontmatter(content, safeFilePath));
   } else if (category === 'todos') {
     if (!filename) ioError('--filename is required for --category todos');
     // #4256: todos are root-scoped shared state — derive the todos base and
