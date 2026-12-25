@@ -93,7 +93,7 @@ tests/custom-phase-readers.test.cjs	baseline (#6551)
 tests/custom-phase-review-round7.test.cjs	baseline (#6551)
 tests/decisions.test.cjs	#5798: canonical-tmpdir routes it to the real macOS tier
 tests/default-flip-documentation-lint.test.cjs	baseline (#6551)
-tests/deferred-items-table-rows.process.test.cjs#7420: joins the tier: runs the shipped milestone-close block in bash and zsh with the system jq
+tests/deferred-items-table-rows.process.test.cjs	#7420: joins the tier: runs the shipped milestone-close block in bash and zsh with the system jq
 tests/dispatch-isolation-derived-executor.test.cjs	baseline (#6551)
 tests/docs-update.test.cjs	baseline (#6551)
 tests/drift-whole-change-set.test.cjs	baseline (#6551)

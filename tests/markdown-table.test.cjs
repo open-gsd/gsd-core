@@ -2059,7 +2059,7 @@ describe('#7420 escapeCell keeps a value on its row', () => {
   test('a lone CR, U+2028, U+2029 and control characters become spaces', () => {
     assert.equal(escapeCell('open\r## Heading'), 'open ## Heading');
     assert.equal(escapeCell('a\u2028b\u2029c'), 'a b c');
-    assert.equal(escapeCell('a\u0000b\u001bc\u007fd\u0085e\u009ff\tg'), 'a b c d e f g');
+    assert.equal(escapeCell('a\u0000b\u001bc\u007fd\u0085e\u009ff\u000bg'), 'a b c d e f g');
     assert.equal(escapeCell('a\r\nb\nc'), 'a b c');
     assert.equal(escapeCell('\ra\r'), 'a');
   });
@@ -2073,8 +2073,22 @@ describe('#7420 escapeCell keeps a value on its row', () => {
     fc.assert(fc.property(fc.array(piece, { maxLength: 12 }), (parts) => {
       const cell = escapeCell(parts.join(''));
       // eslint-disable-next-line no-control-regex -- #7420: the control characters are the subject
-      assert.doesNotMatch(cell, /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/);
+      assert.doesNotMatch(cell, /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029]/);
       assert.equal(splitTableRow(`| ${cell} | x |`).length, 2);
     }));
+  });
+
+  test('a cell with a TAB in it is written back unchanged', () => {
+    // src/phase.cts looks a raw cell up with `escapeCell(current)`.
+    assert.equal(escapeCell('a\tb'), 'a\tb');
+    const state = [
+      '### Quick Tasks Completed', '',
+      '| # | Description | Date | Commit |',
+      '|---|-------------|------|--------|',
+      '| 1 | a\tb | 2026-01-01 | abc |', '',
+    ].join('\n');
+    const result = migrateQuickTasksTable(state);
+    assert.equal(result.ok && result.value.migrated, true, JSON.stringify(result));
+    assert.ok(result.value.content.includes('| 1 | a\tb | 2026-01-01 | abc |'), result.value.content);
   });
 });

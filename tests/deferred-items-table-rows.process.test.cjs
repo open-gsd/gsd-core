@@ -286,20 +286,44 @@ describe('#7420 deferred item rows (real shell and jq processes: the shipped she
     assert.deepEqual(r.rows, []);
   });
 
-  test('two identical items, both accepted, give two rows', () => {
+  for (const [name, category, item] of [
+    ['two seeds with one id', 'seeds', { seed_id: 'SEED-1', status: 'dormant' }],
+    // Two phase folders that share a number are both listed as that number.
+    ['equal deferred text in folders 02-a and 02-b', 'deferred_items',
+      { phase: '02', file: 'deferred-items.md', text: 'same' }],
+  ]) {
+    test(`${name}: one call, one row, one refusal and exit 1`, () => {
+      const items = emptyItems();
+      items[category].push(item, { ...item });
+      const r = run(items);
+      assert.equal(r.status, 1, r.stderr);
+      assert.equal(r.acks.length, 1);
+      assert.equal(r.rows.length, 1);
+      assert.match(r.stderr, /has the same identifiers as another open item/);
+    });
+  }
+
+  test('an identifier that begins another one is not taken for it', () => {
     const items = emptyItems();
-    items.seeds.push({ seed_id: 'SEED-1', status: 'dormant' }, { seed_id: 'SEED-1', status: 'dormant' });
+    items.seeds.push({ seed_id: 'SEED-10', status: 'dormant' }, { seed_id: 'SEED-1', status: 'dormant' });
     const r = run(items);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.rows.length, 2);
   });
 
-  test('two identical items, one refused, give one row and exit 1', () => {
-    const items = emptyItems();
-    items.seeds.push({ seed_id: 'SEED-1', status: 'dormant' }, { seed_id: 'SEED-1', status: 'dormant' });
-    const r = run(items, { failCall: '2' });
-    assert.equal(r.status, 1, r.stderr);
-    assert.equal(r.rows.length, 1);
+  test('seven todos over two passes give one row each', () => {
+    const todo = (n) => ({ filename: `t${n}.md` });
+    const first = emptyItems();
+    first.todos.push(...[1, 2, 3, 4, 5].map(todo), { _remainder_count: 2, filename: '' });
+    const second = emptyItems();
+    second.todos.push(todo(6), todo(7));
+    const rows = [];
+    for (const items of [first, second]) {
+      const r = run(items);
+      assert.equal(r.status, 0, r.stderr);
+      rows.push(...r.rows);
+    }
+    assert.deepEqual(readTable(rows).map((row) => row[1]), [1, 2, 3, 4, 5, 6, 7].map((n) => `t${n}.md`));
   });
 
   test('equal deferred text in two folders, the second refused, gives the first row and exit 1', () => {
@@ -359,7 +383,7 @@ describe('#7420 deferred item rows (real shell and jq processes: the shipped she
     };
     // U+FEFF is left out: String#trim strips it and jq's `\s` does not; parity is needed for
     // ordinary whitespace only.
-    agree([...VALUES, '', ' a ', 'a\nb', 'a\r\n\r\nb', 'a\n\n\nb', 'a\rb', '\n|\n', '\\\\|', '\u00a0a\u3000', '\u0085a\u007f', 'a\u0000b']);
+    agree([...VALUES, '', ' a ', 'a\nb', 'a\r\n\r\nb', 'a\n\n\nb', 'a\rb', '\n|\n', '\\\\|', '\u00a0a\u3000', '\u0085a\u007f', 'a\u0000b', 'a\tb']);
     const piece = fc.constantFrom(
       'a', 'b', '|', '\\', ' ', '\t', '\n', '\r', '\u0000', '\u001b', '\u0085', '\u00a0', '\u2028', '\u2029', '\u3000',
     );
