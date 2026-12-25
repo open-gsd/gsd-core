@@ -2869,6 +2869,32 @@ describe('bug #950: quick-task SUMMARY must carry status: complete', () => {
         });
       }
     }
+
+    test('#7357: a UAT file with a bare `result:` line is listed beside another open item', () => {
+      writeItem(CATEGORIES.uat_gaps, '01', ['result:']);
+      writeItem(CATEGORIES.uat_gaps, '02', ['status: gaps_found']);
+      assert.deepEqual(openIds('uat_gaps'), ['01-UAT.md', '02-UAT.md']);
+    });
+
+    // A map with its own `toString` key cannot be turned into text, so it threw
+    // where the human report prints the field, and the whole audit failed.
+    for (const [field, category, rel, extra] of [
+      ['title', 'threads', (name) => ['threads', `${name}.md`], ['status: open']],
+      ['priority', 'todos', (name) => ['todos', 'pending', `${name}.md`], []],
+      ['area', 'todos', (name) => ['todos', 'pending', `${name}.md`], []],
+    ]) {
+      test(`#7357: a non-text \`${field}:\` does not stop the ${category} report listing the other item`, () => {
+        writePlanning(rel('bad-field'), ['---', ...extra, `${field}: {toString: 1}`, '---', 'body']);
+        writePlanning(rel('other-item'), ['---', ...extra, '---', 'body']);
+
+        const report = runGsdTools(['audit-open'], tmpDir);
+
+        assert.ok(report.success, `the report must be printed. stderr: ${report.error}`);
+        assert.ok(report.output.includes('bad-field'), report.output);
+        assert.ok(report.output.includes('other-item'), report.output);
+        assert.deepEqual(audit(tmpDir).items[category].map((item) => item[field]), ['', '']);
+      });
+    }
   });
 }
 
