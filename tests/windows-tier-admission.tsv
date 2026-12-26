@@ -72,6 +72,7 @@ tests/code-reviewer-contribution.test.cjs	baseline (#6551)
 tests/codex-agentless-dangling-config-5951.test.cjs	#5951: joins the tier: it runs the shipped installer as a real subprocess against a dangling config.toml symlink (the cases skip themselves on win32), symlink-refusal behavior only a real Windows lane proves
 tests/codex-config-agents-part-2.test.cjs	#5807: carries the install-driving blocks split out of tests/codex-config-agents.test.cjs, which was already in the tier (they run the shipped installer in-process on a real Windows lane)
 tests/codex-config-agents-part-3.test.cjs	#5807: carries the install-driving blocks split out of tests/codex-config-agents.test.cjs, which was already in the tier (they run the shipped installer in-process on a real Windows lane)
+tests/codex-config-agents-part-4.test.cjs	#5807: the second half of part 3's install-driving blocks, split off when that file outgrew its 120 s limit on the Windows lane
 tests/codex-config-agents-split-5807.test.cjs	baseline (#6551)
 tests/codex-config-agents.test.cjs	baseline (#6551)
 tests/codex-config-hooks.test.cjs	baseline (#6551)

@@ -73,6 +73,7 @@ module.exports = {
   "tests/codex-agentless-dangling-config-5951.test.cjs",
   "tests/codex-config-agents-part-2.test.cjs",
   "tests/codex-config-agents-part-3.test.cjs",
+  "tests/codex-config-agents-part-4.test.cjs",
   "tests/codex-config-agents-split-5807.test.cjs",
   "tests/codex-config-agents.test.cjs",
   "tests/codex-config-hooks.test.cjs",

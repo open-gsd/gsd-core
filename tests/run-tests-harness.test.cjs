@@ -3668,7 +3668,8 @@ describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s 
   // Boundary coverage (limit / limit+1) that actually constrains the
   // EXPORTED function, not just arithmetic on literals: the invariant is
   // that the shipped win32 cap must be the LARGEST value satisfying
-  // `cap * MEASURED_WORST_MS_PER_FILE <= TARGET_MS`. Both rows call
+  // `cap * rate <= TARGET_MS` for the dearer of two rates: the measured worst
+  // per-file rate above and one weight unit of the committed win32 table. Both rows call
   // defaultMaxFilesPerChunk('win32') so a change to the shipped constant
   // moves both assertions with it — lowering the cap unnecessarily fails
   // the maximality check below, raising it fails the safety check.
@@ -3688,11 +3689,16 @@ describe('the win32 per-chunk cap must not permit a chunk that exceeds the 600s 
     });
 
     test('one file over the shipped cap WOULD exceed the target (maximality)', () => {
+      const { loadTestTimings, platformTimingsPath, makeFileWeigher, DEFAULT_TIMINGS_PATH } = require('../scripts/run-tests.cjs');
+      const win = loadTestTimings(platformTimingsPath('win32'));
+      const weigh = makeFileWeigher(loadTestTimings(DEFAULT_TIMINGS_PATH), 'win32', win);
+      const probe = Object.keys(win.timings).find((f) => win.timings[f] > 0);
+      const rate = Math.max(MEASURED_WORST_MS_PER_FILE, win.timings[probe] / weigh(probe));
       const cap = defaultMaxFilesPerChunk('win32');
-      const product = (cap + 1) * MEASURED_WORST_MS_PER_FILE;
+      const product = (cap + 1) * rate;
       assert.ok(
         product > TARGET_MS,
-        `win32 cap+1=${cap + 1} x ${MEASURED_WORST_MS_PER_FILE}ms/file = ${product}ms must be > ${TARGET_MS}ms ` +
+        `win32 cap+1=${cap + 1} x ${rate.toFixed(0)}ms = ${product.toFixed(0)}ms must be > ${TARGET_MS}ms ` +
           `(if this fails, the shipped cap has slack and could safely be raised)`,
       );
     });
