@@ -852,6 +852,87 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
     });
   }
 
+  // A timer holds 2147483647 ms: a larger timeout runs out at once, and JSON reads `1e999` as Infinity, written back
+  // as null. Neither stands in for a call that works.
+  for (const [text, holds] of [['2147483', true], ['2147484', false], ['1e999', false]]) {
+    const value = JSON.parse(text);
+
+    test(`an untimed second spelling beside the guard with a timeout of ${text}`, (t) => {
+      const { configDir, run } = tables(t);
+      const installed = run({}).settings;
+      hookIn(installed, GUARD).timeout = value;
+      installed.hooks.PreToolUse.push({ matcher: 'Write', hooks: [secondSpelling(configDir, GUARD)] });
+      const { settings, stdout } = run(installed.hooks);
+      assert.deepStrictEqual(timeouts(settings, GUARD), holds ? [value] : [value, 'none']);
+      assert.strictEqual(printed(stdout, GUARD, 'may not honor').length, holds ? 0 : 1, stdout);
+    });
+
+    test(`#338 move beside a local guard with a timeout of ${text}`, (t) => {
+      const made = tables(t);
+      const own = hookOf(made.own(GUARD));
+      const group = (hook) => ({ PreToolUse: [{ matcher: 'Write', hooks: [hook] }] });
+      const after = moveAndInstall(made, group(secondSpelling(made.configDir, GUARD)), group({ ...own, timeout: value }));
+      assert.deepStrictEqual(timeouts(after, GUARD), holds ? [value] : [value, 'none']);
+    });
+
+    test(`a guard under an older matcher beside one with a timeout of ${text}`, (t) => {
+      const { run } = tables(t);
+      const installed = run({}).settings;
+      const own = hookIn(installed, 'gsd-prompt-guard.js');
+      const budget = own.timeout;
+      own.timeout = value;
+      installed.hooks.PreToolUse.push({ matcher: 'Edit', hooks: [{ ...own, timeout: budget }] });
+      assert.deepStrictEqual(timeouts(run(installed.hooks).settings, 'gsd-prompt-guard.js'), holds ? [value] : [value, budget]);
+    });
+  }
+
+  // Equal timeouts are equal by value: two reads of one file give two objects.
+  for (const text of ['{"a":1}', '[120]']) {
+    test(`a shared guard with a timeout of ${text}, put back twice, is in the local file once`, (t) => {
+      const { configDir } = tables(t);
+      const shared = () => ({ PreToolUse: [{ matcher: 'Write',
+        hooks: [secondSpelling(configDir, GUARD, { timeout: JSON.parse(text) })] }] });
+      const local = {};
+      for (let i = 0; i < 2; i++) mergeSharedGsdHooks(shared(), local, () => true, (h) => comparedByScript(h, configDir, true));
+      assert.strictEqual(hooksOf({ hooks: local }).length, 1);
+    });
+
+    test(`two calls of the guard with a timeout of ${text} are one`, (t) => {
+      const { configDir, own, run } = tables(t);
+      const installed = run({}).settings;
+      hookIn(installed, GUARD).timeout = JSON.parse(text);
+      installed.hooks.PreToolUse.push({ matcher: 'Write', hooks: [secondSpelling(configDir, GUARD, { timeout: JSON.parse(text) })] });
+      assert.deepStrictEqual(ofFile(run(installed.hooks).settings, GUARD).map((h) => h.command), [own(GUARD)]);
+    });
+  }
+
+  // Two scripts may be links to one file; each keeps its own call. A file link needs a privilege on Windows.
+  const linkRowsToOneFile = (configDir) => {
+    for (const row of SETTINGS_JSON_HOOK_ROWS.filter((r) => r.file !== GUARD)) {
+      const file = path.join(configDir, 'hooks', row.file);
+      fs.unlinkSync(file);
+      fs.symlinkSync(path.join(configDir, 'hooks', GUARD), file);
+    }
+  };
+
+  test('rows whose scripts are links to one file keep one call each', { skip: process.platform === 'win32' }, (t) => {
+    const { configDir, run } = tables(t);
+    const clean = run({}).settings;
+    linkRowsToOneFile(configDir);
+    const once = run(clean.hooks).settings;
+    assert.deepStrictEqual(once, clean);
+    assert.deepStrictEqual(run(once.hooks).settings, clean);
+  });
+
+  test('#338 move: a script that is a link to the file of a local call is still added', { skip: process.platform === 'win32' }, (t) => {
+    const { configDir, own } = tables(t);
+    linkRowsToOneFile(configDir);
+    const local = { SessionStart: [{ hooks: [hookOf(own(UPDATE))] }] };
+    mergeSharedGsdHooks({ SessionStart: [{ hooks: [hookOf(own('gsd-session-state.sh'))] }] }, local, () => true,
+      (h) => comparedByScript(h, configDir, true));
+    assert.deepStrictEqual(commandsOf({ hooks: local }), [own(UPDATE), own('gsd-session-state.sh')]);
+  });
+
   test('an args entry does not keep a guard row', (t) => {
     const { configDir, run } = tables(t);
     const { settings } = run(guardGroup([
