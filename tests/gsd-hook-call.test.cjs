@@ -727,9 +727,10 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
   const ofFile = (settings, file) => hooksOf(settings).filter(({ hook }) => hook.command.includes(file)).map(({ hook }) => hook);
   const timeouts = (settings, file) => ofFile(settings, file).map((h) => (h.timeout === undefined ? 'none' : h.timeout));
   // A shell script in single quotes: with double quotes it is the very command the installer writes.
-  const secondSpelling = (configDir, file, extra = {}) => hookOf(file.endsWith('.sh')
+  // A JavaScript hook's second spelling is GSD's command of another node, which stands in for today's.
+  const secondSpelling = (configDir, file, extra = {}, execPath = '/opt/other/bin/node') => hookOf(file.endsWith('.sh')
     ? `bash '${slashed(configDir)}/hooks/${file}'`
-    : `node "${slashed(configDir)}/hooks/${file}"`, extra);
+    : buildHookCommand(configDir, file, { runtime: 'claude', platform: 'linux', execPath }), extra);
   const hookIn = (settings, file) => hooksOf(settings).find(({ hook }) => hook.command.includes(file)).hook;
 
   for (const [name, value] of [['1 s', () => 1], ['the string "x"', () => 'x'], ['the row budget of a guard', (budget) => budget]]) {
@@ -783,7 +784,7 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
   test('of two second spellings and no call in this install\'s spelling, the first stays', (t) => {
     const { configDir, run } = tables(t);
     const first = secondSpelling(configDir, 'gsd-context-monitor.js');
-    const second = hookOf(`node '${slashed(configDir)}/hooks/gsd-context-monitor.js'`);
+    const second = secondSpelling(configDir, 'gsd-context-monitor.js', {}, '/opt/third/bin/node');
     const { settings } = run({ Stop: [{ hooks: [first, second] }] });
     assert.deepStrictEqual(settings.hooks.Stop, [{ hooks: [first] }]);
   });
@@ -817,7 +818,7 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
 
   // #338: what the move leaves in the local file, and then the install over it, twice.
   const moveAndInstall = ({ configDir, run }, shared, local) => {
-    mergeSharedGsdHooks(shared, local, () => true, (h) => comparedByScript(h, configDir, true, false));
+    mergeSharedGsdHooks(shared, local, () => true, (h) => comparedByScript(h, configDir, true, standsInFor(configDir, true, { platform: 'linux', runtime: 'claude' })));
     const after = run(local).settings;
     assert.deepStrictEqual(run(after.hooks).settings, after, 'a second install changes nothing');
     return after;
@@ -919,7 +920,7 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
       const shared = () => ({ PreToolUse: [{ matcher: 'Write',
         hooks: [secondSpelling(configDir, GUARD, { timeout: JSON.parse(text) })] }] });
       const local = {};
-      for (let i = 0; i < 2; i++) mergeSharedGsdHooks(shared(), local, () => true, (h) => comparedByScript(h, configDir, true, false));
+      for (let i = 0; i < 2; i++) mergeSharedGsdHooks(shared(), local, () => true, (h) => comparedByScript(h, configDir, true, standsInFor(configDir, true, { platform: 'linux', runtime: 'claude' })));
       assert.strictEqual(hooksOf({ hooks: local }).length, 1);
     });
 
@@ -955,7 +956,7 @@ describe('what an install does beside an entry of the user (#7539, #7540)', () =
     linkRowsToOneFile(configDir);
     const local = { SessionStart: [{ hooks: [hookOf(own(UPDATE))] }] };
     mergeSharedGsdHooks({ SessionStart: [{ hooks: [hookOf(own('gsd-session-state.sh'))] }] }, local, () => true,
-      (h) => comparedByScript(h, configDir, true, false));
+      (h) => comparedByScript(h, configDir, true, standsInFor(configDir, true, { platform: 'linux', runtime: 'claude' })));
     assert.deepStrictEqual(commandsOf({ hooks: local }), [own(UPDATE), own('gsd-session-state.sh')]);
   });
 
@@ -2590,16 +2591,6 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
     });
   }
 
-  test('linux: a hand-written $HOME call becomes the portable command', (t) => {
-    const { configDir, install } = shared(t, '.', { portableHooks: true });
-    for (const [command, file] of [['node "$HOME/./.claude/hooks/gsd-check-update.js"', 'gsd-check-update.js'],
-      [`${CHAIN} "$HOME/.claude/hooks/gsd-check-update.js"`, 'gsd-check-update.js']]) {
-      const settings = install(session(command), 'linux');
-      const calls = callsOf(settings, file).map((hook) => hook.command);
-      assert.deepStrictEqual(calls, [buildHookCommand(configDir, file, { ...hostOf('linux'), portableHooks: true })]);
-    }
-  });
-
   const session = (command, extra) => ({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command, ...extra }] }] } });
   const callsOf = (settings, file) => hooksOf(settings).map(({ hook }) => hook).filter(({ command }) => command.includes(file));
   /** `count` calls of `file` after three installs on `platform`, one of them in its shell; `dead` is not asked. */
@@ -2611,6 +2602,16 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
     assert.strictEqual(calls.filter((hook) => hook.command !== dead).filter((hook) => (shellHook ? !hook.command.startsWith('&') && hook.shell === undefined
       : inHostShell(hook, platform))).length, 1, JSON.stringify(calls));
   }
+
+  test('linux: a hand-written $HOME call ends as this install\'s command, not joined by a second one', (t) => {
+    const { configDir, install } = shared(t, 'plain');
+    const file = 'gsd-check-update.js';
+    for (const command of [`node "$HOME/.claude/hooks/${file}"`, `${CHAIN} "$HOME/.claude/hooks/${file}"`]) {
+      const settings = install(session(command), 'linux');
+      assert.deepStrictEqual(callsOf(settings, file).map((hook) => hook.command),
+        [buildHookCommand(configDir, file, hostOf('linux'))], command);
+    }
+  });
 
   test('linux: a call with the `& ` GSD once wrote is rewritten, not joined by a second one', (t) => {
     const { configDir, install } = shared(t, 'plain');
