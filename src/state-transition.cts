@@ -1998,7 +1998,12 @@ export function statePhaseId(value: unknown, read: StatePhaseReadContext = {}, o
   }
   const parsed = parsePhaseFromProse(text, convention, directoryContext).phase;
   if (parsed === null || convention === 'bracket') return parsed;
-  return WHOLE_PHASE_ID_RE.exec(text)?.[0] ?? parsed;
+  const whole = WHOLE_PHASE_ID_RE.exec(text)?.[0];
+  if (whole === undefined) return parsed;
+  // A letter prefix is part of the id only as the project code, or in the id asked for (`Week-2` is phase 2).
+  const prefix = /^([A-Za-z][A-Za-z0-9]*)-/.exec(whole)?.[1];
+  const known = prefix === undefined || prefix.toUpperCase() === directoryContext?.projectCode?.toUpperCase() || asked(whole);
+  return known ? whole : parsed;
 }
 
 const CUSTOM_ID_SHAPE_RE = /^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?$/;
@@ -2027,26 +2032,23 @@ function executingStatusId(status: string | null): string | null {
 }
 
 /**
- * Reads the ids of `body`, fences already masked. Under custom naming a plain
- * word is one in `Current Phase` and `current_phase` too, where `Status` or a
- * marked `Phase` line says these commands wrote it as an id.
+ * Reads the ids of `body`, fences already masked. A plain word under custom
+ * naming, and a letter prefix that is no project code, are part of an id where
+ * these commands wrote it as one (`Status`, a marked `Phase` line), or where
+ * `key` (`current_phase`) and a line hold the same word.
  */
-function statePhaseReader(body: string, read: StatePhaseReadContext, own?: string): (value: unknown) => string | null {
-  const written = new Set<string>();
-  if (read.directoryContext?.phaseNaming === 'custom' && read.convention !== 'bracket') {
-    const status = stateExtractField(body, 'Status');
-    const line = stateExtractField(sliceCurrentPositionSection(body) ?? '', 'Phase');
-    const said = [
-      executingStatusId(status),
-      /Phase\s+(\S+)\s+complete\b/i.exec(status ?? '')?.[1],
-      line !== null && WRITTEN_MARKER_RE.test(afterPhaseName(line)) ? leadingWord(line) : null,
-    ];
-    for (const word of said) if (word) written.add(word.toUpperCase());
-  }
-  return (value) => statePhaseId(value, read, own)
-    ?? (typeof value === 'string' && written.has(leadingWord(value).toUpperCase())
-      ? statePhaseId(value, read, leadingWord(value))
-      : null);
+function statePhaseReader(body: string, read: StatePhaseReadContext, own?: string, key?: unknown): (value: unknown) => string | null {
+  const word = (value: unknown) => (typeof value === 'string' || typeof value === 'number' ? leadingWord(String(value)) : '');
+  const status = stateExtractField(body, 'Status');
+  const line = stateExtractField(sliceCurrentPositionSection(body) ?? '', 'Phase');
+  const held = word(key).toUpperCase();
+  const written = new Set([
+    executingStatusId(status),
+    /Phase\s+(\S+)\s+complete\b/i.exec(status ?? '')?.[1],
+    line !== null && WRITTEN_MARKER_RE.test(afterPhaseName(line)) ? leadingWord(line) : null,
+    [stateExtractField(body, 'Current Phase'), line].some((value) => word(value).toUpperCase() === held) ? held : null,
+  ].filter((said) => said != null && CUSTOM_ID_SHAPE_RE.test(said)).map((said) => String(said).toUpperCase()));
+  return (value) => statePhaseId(value, read, written.has(word(value).toUpperCase()) ? word(value) : own);
 }
 
 const HYPHENATED_PHASE_ID_RE = /^\d+[A-Z]?-\d/i;
@@ -2091,7 +2093,7 @@ export function statePointerPhases(
     stateExtractField(visible, 'Current Phase'),
     stateExtractField(sliceCurrentPositionSection(visible) ?? '', 'Phase'),
   ];
-  const idOf = statePhaseReader(visible, read, own);
+  const idOf = statePhaseReader(visible, read, own, fm['current_phase']);
   const [header, line] = raws.map(idOf);
   const lines = [header, line].filter((id) => id !== null);
   const key = idOf(fm['current_phase']);
