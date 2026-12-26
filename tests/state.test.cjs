@@ -32933,6 +32933,14 @@ describe('#7461 rows 25 and 26: begin-phase and planned-phase without `--name`',
   for (const id of ['AUTH-01', 'PRODUCT-BOUNDARY']) {
     for (const [pointer, state] of Object.entries(pointers)) {
       test(`#7461 custom id: complete-phase --phase ${id}, ${pointer}`, (t) => {
+        // #7461: a given word without a digit that nothing lists, records or spells names no phase.
+        if (pointer === 'no pointer' && !/\d/.test(id)) {
+          const project = project7461(t, state(id), custom);
+          const refused = state7461(project, 'complete-phase', ['--phase', id]);
+          assert.strictEqual(refused.after, state(id));
+          assert.match(refused.json.error, /^Unable to resolve current phase\./);
+          return;
+        }
         const { after, json } = moved7461(t, state(id), 'complete-phase', ['--phase', id], custom);
         assert.strictEqual(json.phase, id);
         oneSpelling(after, id);
@@ -33940,6 +33948,42 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
     const { after } = call(t, CUSTOM, state, 'complete-phase', ['--phase', 'PAY']);
     assert.strictEqual(after, state);
   });
+  // A given plain word nothing lists or records is a phase only where the file spells it.
+  const REFUSED = { error: 'Unable to resolve current phase. Pass an explicit phase: state complete-phase --phase <N>' };
+  const unmarked = L7461('---', 'current_phase: AUTH', '---', '', doc(...cp7461('plain', { phase: 'AUTH (Auth)', status: 'In progress' })));
+  for (const [said, state] of [['an unmarked `AUTH`', unmarked], ['no phase', doc('**Status:** In progress')],
+    ['an unmarked `3 (Other)` line', doc(...cp7461('plain', { phase: '3 (Other)' }))]]) {
+    test(`#7461: complete-phase --phase PAY on a file that names ${said} is refused`, (t) => {
+      const { after, json, exitCode } = call(t, CUSTOM, state, 'complete-phase', ['--phase', 'PAY']);
+      assert.strictEqual(after, state);
+      assert.deepStrictEqual(json, REFUSED);
+      assert.strictEqual(exitCode, 0);
+    });
+  }
+  test('#7461: complete-phase --phase PAY after planned-phase AUTH in the header layout is refused', (t) => {
+    const project = project7461(t, doc(...header('1')), CUSTOM);
+    state7461(project, 'planned-phase', ['--phase', 'AUTH']);
+    const planned = fs.readFileSync(path.join(project.base, 'STATE.md'), 'utf8');
+    const { after, json } = state7461(project, 'complete-phase', ['--phase', 'PAY']);
+    assert.strictEqual(after, planned);
+    assert.deepStrictEqual(json, REFUSED);
+  });
+  for (const [said, state] of [['an unmarked line', unmarked], ['`Status`', doc('**Status:** Executing Phase AUTH')],
+    ['a `Last Activity` text', doc('**Status:** In progress', '**Last Activity:** 2026-01-01 — Phase AUTH planning complete')]]) {
+    test(`#7461: complete-phase --phase AUTH completes what ${said} spells`, (t) => {
+      const { after, stderr } = call(t, CUSTOM, state, 'complete-phase', ['--phase', 'AUTH']);
+      assert.match(after, /Phase AUTH complete$/m, stderr);
+    });
+  }
+
+  test('#7461: a marked `Phase: AB-29` line is the executing phase without a project code', (t) => {
+    const project = project7461(t, doc(...cp7461('plain', { phase: '1 (Start)' })), NONE);
+    state7461(project, 'begin-phase', ['--phase', 'AB-29', '--name', 'A']);
+    const { json, after } = state7461(project, 'planned-phase', ['--phase', 'AB-30', '--name', 'B']);
+    assert.strictEqual(json?.current_phase_kept, 'AB-29');
+    assert.match(after, /^Phase: AB-29 \(A\) — EXECUTING$/m);
+  });
+
   test('#7461: `Phase: Planning` names no phase under custom naming', (t) => {
     const state = doc(...cp7461('plain', { phase: 'Planning' }));
     const { after } = call(t, CUSTOM, state, 'complete-phase');
