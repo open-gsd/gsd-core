@@ -1811,7 +1811,8 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   const found = report['disk'] as (PhasePlanPosition & { dir: string }) | undefined;
   const milestoneConflict = report['milestone_conflict'] ?? null;
   const bodyUpdated = (report['body_updated'] ?? []) as string[];
-  for (const key of ['places', 'disk', 'milestone_conflict', 'body_updated']) delete report[key];
+  const overridden = (report['overridden'] ?? []) as string[];
+  for (const key of ['places', 'disk', 'milestone_conflict', 'body_updated', 'overridden']) delete report[key];
 
   if (report['error']) {
     // #3807: a multi-`Phase:` Current Position section carries its own cause
@@ -1850,6 +1851,10 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   const updated = result.written
     ? [...new Set([...bodyUpdated, ...reconcileReportedFields(statePath, preWriteState, [], [])])]
     : [];
+  if (result.written && overridden.length > 0) {
+    report['skipped'] = overridden.map((field) => ({ field, reason: 'overridden_by_other_line' }));
+    process.stderr.write(`[gsd-tools] WARNING: state advance-plan wrote its lines, but the frontmatter key(s) ${overridden.join(', ')} come from another line of STATE.md with the same label, which is read first.\n`);
+  }
   const reason = report['reason'];
   const skipped = 'state advance-plan skipped —';
   const phaseDir = report['phase_dir'] as string | undefined;
@@ -6966,9 +6971,17 @@ function resolveExpectedAssertions(
   // hold its value afterwards; another line of the same field is held by the line check.
   if (change.op === 'advance-plan') {
     const places = (data['places'] ?? []) as Array<{ field: string; value: string }>;
+    const overridden: string[] = [];
+    data['overridden'] = overridden;
     return assertions.flatMap((a) => {
       const read = readAssertedTarget({}, changedBody, a, true)?.trim();
-      return places.filter((p) => p.field.toLowerCase() === a.field.toLowerCase()).map(({ value }) => ({
+      const own = places.filter((p) => p.field.toLowerCase() === a.field.toLowerCase());
+      // ADR-4629 §8.4: the frontmatter follows the line read first. Where that line says something
+      // else than each line written, the key is another line's.
+      const key = frontmatterKeyForBodyField(a.field);
+      const says = (value: string): string => (key === 'status' ? normalizeStateStatus(value, null) : value.trim());
+      if (key !== null && read !== undefined && own.length > 0 && own.every((p) => says(p.value) !== says(read))) overridden.push(key);
+      return own.map(({ value }) => ({
         ...a, value, place: true as const, requirement: value.trim() === read ? 'required' as const : 'best-effort' as const,
       }));
     });

@@ -2222,10 +2222,14 @@ interface PlanFields {
  * Nothing here calls parseInt on a raw field value, so a value the grammar
  * does not fully describe cannot half-parse into a plausible number.
  */
-function parsePlanFields(content: string, planSource: string = content): PlanFields {
+function parsePlanFields(content: string, planSource: string = content, elsewhere?: string): PlanFields {
   const legacyPlan = stateExtractField(content, 'Current Plan');
-  const legacyTotal = stateExtractField(content, 'Total Plans in Phase');
   const planField = stateExtractField(planSource, 'Plan');
+  // With `elsewhere`, a total comes from `planSource`, else (where no line says `N of M`) from `elsewhere`.
+  let legacyTotal = stateExtractField(elsewhere === undefined ? content : planSource, 'Total Plans in Phase');
+  if (legacyTotal === null && elsewhere !== undefined && ![legacyPlan, planField].some((v) => v !== null && PLAN_SHAPE_N_OF_M.test(v))) {
+    legacyTotal = stateExtractField(elsewhere, 'Total Plans in Phase');
+  }
 
   const legacyNMatch = legacyPlan ? PLAN_SHAPE_N.exec(legacyPlan) : null;
   const legacyNofMMatch = legacyPlan ? PLAN_SHAPE_N_OF_M.exec(legacyPlan) : null;
@@ -2459,13 +2463,9 @@ function advancePlanCore(
   );
   const textOf = (set: LineSet): string => lines.filter((_, i) => set(i)).join('\n');
   const homeText = home.map(textOf).join('\n');
-  // `Current Plan` and its total stay in HOME while HOME holds a position that can be read.
-  const inHome = parsePlanFields(homeText);
-  const pair = section === null || (inHome.current !== null && inHome.total !== null) ? home : [rest];
-
-  const recorded = section === null
-    ? parsePlanFields(body)
-    : parsePlanFields(pair === home ? homeText : textOf(rest), homeText);
+  // A HOME with a line for the current number answers for it, readable or not.
+  const ownsNumber = ['Plan', 'Current Plan'].some((field) => home.some((set) => fieldLines(lines, set, field).length > 0));
+  const recorded = parsePlanFields(ownsNumber ? homeText : body, homeText, body);
   if (recorded.current === null || recorded.total === null) {
     // #6168: a refusal returns the INPUT document, not `reassemble(body)`.
     // The rebuild re-serializes the frontmatter (re-quoting scalars), so the
@@ -2518,8 +2518,8 @@ function advancePlanCore(
 
   if (counted) {
     const position = (raw: string): string | null => renumberedPlan(raw, current, total);
-    // A pair read from the rest of the body leaves no line of HOME behind for the next call to find.
-    const pairLines = pair === home ? home : [...home, ...pair];
+    // A line outside HOME is written only where the current number was read there.
+    const pairLines = ownsNumber ? home : [...home, rest];
     write(pairLines, 'Current Plan', position);
     write(pairLines, 'Total Plans in Phase', (raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
     write(home, 'Plan', (raw) => (raw === '' ? `${current} of ${total}` : position(raw)), { fillsEmpty: true, sectionNamesIt: true });
@@ -2536,7 +2536,7 @@ function advancePlanCore(
   }
 
   // #7130: a finished plan means the phase is executing. #6168: unless a finished plan moved the
-  // position forward, a `Status` that already means executing is left as written.
+  // position forward, a `Status` that means executing or paused is left as written.
   const movedForward = !claimsLast && current > previous;
   const summarized = disk.total - disk.openPlans.length;
   const status = disk.state === 'all_done'
@@ -2544,15 +2544,15 @@ function advancePlanCore(
     : summarized > 0 ? 'In progress' : null;
   if (status !== null) {
     write(placesFor('Status'), 'Status', (raw) => (
-      (disk.state === 'position' && !movedForward && normalizeStateStatus(raw, null) === 'executing')
+      (disk.state === 'position' && !movedForward && ['executing', 'paused'].includes(normalizeStateStatus(raw, null)))
         || !isStateTemplateDefault('Status', raw)
         ? null : status
-    ));
+    ), { fillsEmpty: true });
   }
-  if (places.length > 0) {
-    // The field reader and writer take either case of the label.
-    write(placesFor('Last Activity'), 'Last Activity', (raw) => (isStateTemplateDefault('Last Activity', raw) ? today : null));
-  }
+  // The date moves with another line, and an empty one is filled. The reader and writer take either case of the label.
+  write(placesFor('Last Activity'), 'Last Activity', (raw) => (
+    (places.length > 0 || raw === '') && isStateTemplateDefault('Last Activity', raw) ? today : null
+  ), { fillsEmpty: true });
 
   const advanced = disk.state === 'position' && movedForward;
   let reason: string | null = null;
