@@ -14,9 +14,9 @@ const { runGsdTools } = require('../helpers.cjs');
 
 const TASKS = ['- first task', '- second task'].join('\n');
 
-function writeTasks(dir) {
+function writeTasks(dir, text = TASKS) {
   const file = path.join(dir, '.planning', 'tasks.md');
-  fs.writeFileSync(file, TASKS + '\n');
+  fs.writeFileSync(file, text + '\n');
   return file;
 }
 

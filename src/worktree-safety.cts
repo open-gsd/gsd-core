@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execGit as execGitSeam, posixNormalize, type SpawnResultOutput } from './shell-command-projection.cjs';
 import { isContainedIn } from './security.cjs';
+import { runWatchedGit, REMOVE_STALL_MS, type WatchOptions } from './watched-git.cjs';
 import type { ProjectContext } from './project-context.cjs';
 
 /**
@@ -83,9 +84,10 @@ const WORKTREE_AGENT_BRANCH_PATTERN = WORKTREE_AGENT_BRANCH_RE.source;
 // GitResult now aliases the canonical SpawnResultOutput (shell-command-projection.cts),
 // which already carries `timedOut` — kept as a local name since it is referenced
 // below (gitResultOk).
-type GitResult = SpawnResultOutput;
+type GitResult = SpawnResultOutput & { stalled?: boolean; stillRunning?: boolean; counted?: boolean };
 
-type ExecGitFn = typeof execGitSeam;
+type ExecGitOpts = NonNullable<Parameters<typeof execGitSeam>[1]> & { watch?: WatchOptions };
+type ExecGitFn = (args: string[], opts?: ExecGitOpts) => GitResult;
 
 /**
  * Execute a git command via the shell-projection seam, applying the module's
@@ -94,8 +96,36 @@ type ExecGitFn = typeof execGitSeam;
  * passthrough. Tests inject mocks via deps.execGit using the same
  * (args, opts) shape — see worktree-safety-policy.test.cjs.
  */
-function execGitDefault(args: string[], opts: { cwd?: string; env?: Record<string, string>; timeout?: number; maxBuffer?: number } = {}): GitResult {
+function execGitDefault(args: string[], opts: ExecGitOpts = {}): GitResult {
+  // #7318: a watched call has no time limit; it ends when git exits or its folder stops getting smaller.
+  if (opts.watch) return runWatchedGit(args, { cwd: opts.cwd, env: opts.env, watch: opts.watch });
   return execGitSeam(args, { ...opts, timeout: opts.timeout ?? DEFAULT_GIT_TIMEOUT_MS });
+}
+
+/** #7318: every `git worktree remove` of this module runs here, watched through the folder it removes. */
+function removeWorktree(execGit: ExecGitFn, removeArgs: string[], cwd: string, dir: string): GitResult {
+  return execGit(['worktree', 'remove', ...removeArgs], { cwd, watch: { dir } });
+}
+
+/**
+ * #7318: a removal GSD stopped, or whose watcher it lost. Nothing more may be deleted for it: git may still be
+ * working in the folder, on a disk that may have stopped answering.
+ */
+function removalAbandoned(result: GitResult): boolean {
+  return !!(result.stalled || result.stillRunning);
+}
+
+/** What the operator is told about an abandoned removal. */
+function stalledRemoval(result: GitResult, dir: string): string {
+  if (!result.stalled) {
+    return `GSD lost the process that watches git (${result.error?.message ?? 'no reason given'}); git may still be running in ${dir}. That folder may be partly deleted.`;
+  }
+  const running = result.stillRunning ? ' git could not be stopped and may still be running.' : '';
+  const seconds = REMOVE_STALL_MS / 1000;
+  const why = result.counted === false
+    ? `${dir} could not be counted within ${seconds} seconds`
+    : `${dir} got no smaller for ${seconds} seconds`;
+  return `git worktree remove was stopped: ${why}. That folder may be partly deleted.${running}`;
 }
 
 interface WorktreeBranchEntry {
@@ -918,59 +948,18 @@ function rescueSummaryArtifacts(
   repoRoot: string,
   deps: WorktreeDeps,
 ): { rescuedRelPaths: Set<string>; failures: Array<{ relPath: string; error: string }> } {
-  const execGit = deps.execGit || execGitDefault;
-  const findSummaryFiles = deps.findSummaryFiles || defaultFindSummaryFiles;
   const existsSync = deps.existsSync || fs.existsSync;
   const readFileSync = deps.readFileSync || ((p: string) => fs.readFileSync(p, 'utf8'));
   const mkdirSync = deps.mkdirSync || ((d: string, o?: { recursive?: boolean }) => fs.mkdirSync(d, o));
   const copyFileSync = deps.copyFileSync || fs.copyFileSync;
 
-  // #4758: resolve the manifest's worktree_path against repoRoot once, at this
-  // boundary, so every reader of the field here — the fs walker below and the
-  // `git -C` calls — resolves it the way the caller's git consumers already do
-  // (`-C <path>` with `{ cwd: repoRoot }`).  A relative value passed to the
-  // walker verbatim made `path.join` emit a relative directory whose reads
-  // resolved against process.cwd(), silently walking the wrong tree.
-  // With this resolution, the remaining deps-injectable readers (existsSync,
-  // readFileSync, mkdirSync, copyFileSync) only ever see absolute paths:
-  // `dest` is built from repoRoot, `absPath` from the walker's join off this
-  // resolved base.
-  const resolvedWorktreePath = path.resolve(repoRoot, worktreePath);
-
-  const summaryPaths = findSummaryFiles(resolvedWorktreePath);
   const rescuedRelPaths = new Set<string>();
   const failures: Array<{ relPath: string; error: string }> = [];
 
-  for (const absPath of summaryPaths) {
-    // relPath is the path relative to the worktree root (e.g. ".planning/q1-SUMMARY.md")
-    // Normalize to forward slashes so the Set comparison against `git status --porcelain`
-    // output works on Windows too (git always emits forward slashes in porcelain output).
-    const relPath = posixNormalize(absPath.slice(resolvedWorktreePath.length).replace(/^[/\\]/, ''));
-
-    // #706: skip rescue when the SUMMARY is already committed on the branch.
-    // Use `git cat-file -e HEAD:<relPath>` (not `ls-files --error-unmatch`) so
-    // the check is against the committed tree, not the index.  ls-files also
-    // matches staged-but-uncommitted files, which would skip rescue when the
-    // file is staged but not yet committed — the merge wouldn't carry it, and
-    // the executor's content could be lost.  cat-file -e HEAD:<path> returns
-    // exit 0 only when the object exists in the committed HEAD tree.
-    //
-    // #2556: rescue whenever the object is NOT confirmed committed (any non-zero
-    // exit). `git cat-file -e` returns 128 — NOT 1 — for an absent path (the
-    // normal uncommitted-SUMMARY state), so the previous `!== 1` check never
-    // rescued and the untracked file was silently discarded by `worktree remove
-    // --force`. Data safety wins: an un-rescued untracked SUMMARY is lost, while
-    // a spurious rescue is usually a no-op — the destination check below skips the
-    // copy when the main tree already holds identical content (which is also what
-    // guards the #706 merge collision). A divergent dest is overwritten, but only
-    // uncommitted main-tree content could be lost (committed content is git-recoverable).
-    const catFileResult = execGit(['-C', resolvedWorktreePath, 'cat-file', '-e', `HEAD:${relPath}`], { cwd: repoRoot });
-    if (catFileResult.exitCode === 0) {
-      // exit 0 → the SUMMARY is committed on HEAD; the merge will carry it, so skip rescue.
-      continue;
-    }
-
-    const dest = path.join(repoRoot, relPath);
+  for (const { absPath, relPath, dest } of uncommittedSummaries(worktreePath, repoRoot, deps)) {
+    // A spurious rescue is usually a no-op: the copy is skipped when the main tree already holds identical content
+    // (which is also what guards the #706 merge collision). A divergent dest is overwritten, but only uncommitted
+    // main-tree content could be lost (committed content is git-recoverable). `reap-orphans` does not come here.
     let needsCopy = !existsSync(dest);
     if (!needsCopy) {
       try {
@@ -1000,6 +989,142 @@ function rescueSummaryArtifacts(
   }
 
   return { rescuedRelPaths, failures };
+}
+
+/** The worktree's SUMMARY files that are not committed on its HEAD, each with its place in the main tree. */
+function uncommittedSummaries(worktreePath: string, repoRoot: string, deps: WorktreeDeps): Array<{ absPath: string; relPath: string; dest: string }> {
+  const execGit = deps.execGit || execGitDefault;
+  const findSummaryFiles = deps.findSummaryFiles || defaultFindSummaryFiles;
+  // #4758: resolve the manifest's worktree_path against repoRoot once, at this
+  // boundary, so every reader of the field here — the fs walker below and the
+  // `git -C` calls — resolves it the way the caller's git consumers already do
+  // (`-C <path>` with `{ cwd: repoRoot }`).  A relative value passed to the
+  // walker verbatim made `path.join` emit a relative directory whose reads
+  // resolved against process.cwd(), silently walking the wrong tree.
+  // With this resolution, the deps-injectable readers only ever see absolute
+  // paths: `dest` is built from repoRoot, `absPath` from the walker's join off
+  // this resolved base.
+  const resolvedWorktreePath = path.resolve(repoRoot, worktreePath);
+
+  return findSummaryFiles(resolvedWorktreePath).flatMap((absPath) => {
+    // relPath is the path relative to the worktree root (e.g. ".planning/q1-SUMMARY.md")
+    // Normalize to forward slashes so the Set comparison against `git status --porcelain`
+    // output works on Windows too (git always emits forward slashes in porcelain output).
+    const relPath = posixNormalize(absPath.slice(resolvedWorktreePath.length).replace(/^[/\\]/, ''));
+    // #706: skip when the SUMMARY is already committed on the branch: the merge carries it. `git cat-file -e
+    // HEAD:<relPath>` (not `ls-files --error-unmatch`) reads the committed tree, not the index, so a staged but
+    // uncommitted file still counts. #2556: only exit 0 means committed; `cat-file -e` returns 128, not 1, for an
+    // absent path, and treating that as committed let `remove --force` discard the file.
+    const committed = execGit(['-C', resolvedWorktreePath, 'cat-file', '-e', `HEAD:${relPath}`], { cwd: repoRoot }).exitCode === 0;
+    return committed ? [] : [{ absPath, relPath, dest: path.join(repoRoot, relPath) }];
+  });
+}
+
+/** `status` in that worktree, untracked files included and ignored ones not, as porcelain lines less `leftOut`. */
+function statusLines(
+  worktreePath: string, repoRoot: string, execGit: ExecGitFn, leftOut: Set<string>, config: string[] = [],
+): { kind: 'unreadable'; stderr: string } | { kind: 'read'; lines: string[] } {
+  const status = execGit(['-C', worktreePath, ...config, 'status', '--porcelain', '--untracked-files=all'], { cwd: repoRoot });
+  if (!gitResultOk(status)) return { kind: 'unreadable', stderr: status?.stderr || '' };
+  // porcelain v1 format: "XY path" (3-char prefix + space + path)
+  return { kind: 'read', lines: (status.stdout || '').split('\n').filter((line) => line.trim() && !leftOut.has(line.slice(3).trim())) };
+}
+
+/** Whether `p`, or its nearest existing parent, is inside `dir` once links are followed (#7318). */
+function leadsInto(p: string, dir: string): boolean {
+  let at = p;
+  while (!fs.existsSync(at) && path.dirname(at) !== at) at = path.dirname(at);
+  return isContainedIn(canonicalPath(at), canonicalPath(dir));
+}
+
+/** Whether the folder's `.git` file names exactly this admin entry. */
+function gitFileNames(worktreePath: string, adminDir: string, readFileSafe: (file: string) => string | null): boolean {
+  const named = /^gitdir: (.*?)[\r\n]*$/.exec(readFileSafe(path.join(worktreePath, '.git')) ?? '')?.[1];
+  return named !== undefined && canonicalPath(path.resolve(worktreePath, named)) === canonicalPath(adminDir);
+}
+
+/**
+ * Why `reap-orphans` must keep a dead owner's folder, or null when it may be removed. It runs unattended, so it never
+ * overwrites a SUMMARY in the main tree, and it copies one only after nothing else keeps the folder. A main-tree path
+ * that leads into the folder is no copy: it is removed with it. A deletion that was not staged is not work here: a
+ * removal that stopped partway leaves those, and the merged branch has the files. (The seam trims stdout, so the first
+ * line may have lost its leading space.)
+ */
+function orphanKeptFor(worktreePath: string, repoRoot: string, deps: WorktreeDeps): { reason: string; why: string } | null {
+  const summaries = uncommittedSummaries(worktreePath, repoRoot, deps);
+  const missing: typeof summaries = [];
+  const differing: string[] = [];
+  for (const summary of summaries) {
+    if (leadsInto(summary.dest, worktreePath)) { differing.push(summary.relPath); continue; }
+    let there: fs.Stats | null = null;
+    try {
+      there = fs.lstatSync(summary.dest);
+      if (there.isFile() && fs.readFileSync(summary.dest).equals(fs.readFileSync(summary.absPath))) continue;
+    } catch (err) {
+      if (there === null && (err as NodeJS.ErrnoException).code === 'ENOENT') { missing.push(summary); continue; }
+    }
+    differing.push(summary.relPath);
+  }
+
+  const status = statusLines(worktreePath, repoRoot, deps.execGit || execGitDefault, new Set(summaries.map((s) => s.relPath)), ['-c', 'core.fsmonitor=false']);
+  if (status.kind === 'unreadable') return { reason: 'cannot_check_status', why: 'kept, it could not be checked for uncommitted work' };
+  if (status.lines.some((line) => !/^ ?D (?! )/.test(line))) return { reason: 'worktree_dirty', why: 'holds uncommitted work and is kept' };
+  if (differing.length > 0) {
+    return { reason: 'summary_rescue_failed', why: `kept, the main checkout has no separate, equal copy of ${differing.join(', ')}` };
+  }
+  const ignored = ignoredKeptFor(worktreePath, repoRoot, deps, new Set(summaries.map((s) => s.relPath)));
+  if (ignored !== null) return ignored;
+
+  const mkdirSync = deps.mkdirSync || ((d: string, o?: { recursive?: boolean }) => fs.mkdirSync(d, o));
+  // Exclusive: a file that appears after the look above is not overwritten either.
+  const copyFileSync = deps.copyFileSync || ((src: string, dest: string) => fs.copyFileSync(src, dest, fs.constants.COPYFILE_EXCL));
+  for (const { absPath, relPath, dest } of missing) {
+    try {
+      mkdirSync(path.dirname(dest), { recursive: true });
+      copyFileSync(absPath, dest);
+    } catch (err) {
+      return { reason: 'summary_rescue_failed', why: `kept, a SUMMARY file could not be copied (${relPath}: ${(err as Error).message})` };
+    }
+  }
+  return null;
+}
+
+/**
+ * What a folder with a clean `status` can still lose (#7318): a repository inside an ignored folder, and ignored secrets
+ * or user data (ADR-5812 decisions 3 and 4). `rescued` are the SUMMARY files the caller copies or found equal.
+ */
+function ignoredKeptFor(worktreePath: string, repoRoot: string, deps: WorktreeDeps, rescued: Set<string>): { reason: string; why: string } | null {
+  const stat = (deps.lstatSafe || defaultLstatSafe)(worktreePath);
+  const walk = stat === null ? null : walkResidue(worktreePath, stat, deps, true);
+  if (walk?.nestedRepo) return { reason: 'residue_contains_repository', why: 'holds another repository and is kept' };
+  if (walk?.overLimit) return { reason: 'residue_unverified', why: 'kept, it has too many entries to check' };
+  if (walk === null || walk.unreadable || walk.ageUnknown) return { reason: 'residue_unreadable', why: 'kept, it could not be read in full' };
+
+  const held = new Set<string>();
+  const data = residueHoldsUserData(deps.execGit || execGitDefault, repoRoot, worktreePath, held, rescued);
+  if (data === 'unverified') return { reason: 'residue_unverified', why: 'kept, its ignored files could not be listed' };
+  if (data === 'present') {
+    const named = [...held].slice(0, 5).join(', ');
+    return { reason: 'residue_has_user_data', why: `kept, it holds ignored files that the main checkout does not hold in the same form: ${named}${held.size > 5 ? ', ...' : ''}` };
+  }
+  return null;
+}
+
+type UncommittedWork =
+  | { kind: 'rescue_failed'; detail: string }
+  | { kind: 'unreadable'; stderr: string }
+  | { kind: 'read'; lines: string[] };
+
+/**
+ * The check cleanup-wave makes before its forced removal of a worktree folder. Uncommitted SUMMARY files are copied to
+ * the main tree first; `lines` is what `status` shows besides the copied files.
+ */
+function uncommittedWork(worktreePath: string, repoRoot: string, deps: WorktreeDeps): UncommittedWork {
+  // Safety net: the executor leaves <quick_id>-SUMMARY.md uncommitted by contract, and the orchestrator commits it
+  // (#2296, #2070, #2838, #3804).
+  const { rescuedRelPaths, failures } = rescueSummaryArtifacts(worktreePath, repoRoot, deps);
+  if (failures.length > 0) return { kind: 'rescue_failed', detail: failures.map((f) => neutralizeName(`${f.relPath}: ${f.error}`)).join('; ') };
+  return statusLines(worktreePath, repoRoot, deps.execGit || execGitDefault, rescuedRelPaths);
 }
 
 /**
@@ -1423,13 +1548,33 @@ function primaryMergeRefusal(execGit: ExecGitFn, repoRoot: string, branch: strin
     }
   }
 
+  // `-z` reads names as they are, and the message reaches the console and an agent's context.
+  const named = (paths: string[]): string => paths.map(neutralizeName).join(', ');
   const clauses: string[] = [];
-  if (staged.length > 0) clauses.push(`staged changes in the primary checkout: ${staged.join(', ')}`);
-  if (unmerged.length > 0) clauses.push(`unmerged paths in the primary checkout: ${unmerged.join(', ')}`);
-  if (unstaged.length > 0) clauses.push(`unstaged changes on paths the branch changes: ${unstaged.join(', ')}`);
-  if (untracked.length > 0) clauses.push(`untracked files at paths the branch adds: ${untracked.join(', ')}`);
+  if (staged.length > 0) clauses.push(`staged changes in the primary checkout: ${named(staged)}`);
+  if (unmerged.length > 0) clauses.push(`unmerged paths in the primary checkout: ${named(unmerged)}`);
+  if (unstaged.length > 0) clauses.push(`unstaged changes on paths the branch changes: ${named(unstaged)}`);
+  if (untracked.length > 0) clauses.push(`untracked files at paths the branch adds: ${named(untracked)}`);
   if (clauses.length === 0) return null;
   return `merge not attempted: git would refuse it over the primary checkout's uncommitted state (checked before git ran; the primary was not touched) — ${clauses.join('; ')}`;
+}
+
+/**
+ * #7318: a path as git registers it: the real path of its nearest existing parent plus the missing rest. `git worktree
+ * list` prints real paths, so a folder that is gone and was named through a link or a Windows 8.3 short name does not
+ * match as text. The folder itself is not followed when it is a link. null when that parent cannot be resolved
+ * (unreadable, or a link leading nowhere), which matches no registration.
+ */
+function registeredSpelling(resolved: string, lstatSafe: (p: string) => fs.Stats | null): string | null {
+  const rest = [path.basename(resolved)];
+  for (let at = path.dirname(resolved); ; at = path.dirname(at)) {
+    try {
+      return path.join(fs.realpathSync.native(at), ...rest);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || path.dirname(at) === at || lstatSafe(at) !== null) return null;
+      rest.unshift(path.basename(at));
+    }
+  }
 }
 
 function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: WorktreeDeps = {}): WaveCleanupResult {
@@ -1487,31 +1632,44 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   // Captured LAZILY, on the first entry that actually needs identity, and reused for
   // the rest of the wave. Laziness is what keeps the read off the happy path — a wave
   // whose worktrees are all present never spends the subprocess — and it is still
-  // early enough to be a true pre-prune snapshot, because every teardown that prunes
-  // consults this predicate first.
+  // early enough to be a true pre-prune snapshot: every teardown that prunes, the
+  // half-removed one (#6512) included, has read it through `registeredFor` first.
   let worktreeListSnapshot: WorktreeListResult | null = null;
   const snapshotWorktreeList = (): WorktreeListResult => {
     if (!worktreeListSnapshot) worktreeListSnapshot = readWorktreeList(plan.repoRoot, { execGit });
     return worktreeListSnapshot;
   };
   const resolveAgainstRepoRoot = (worktreePath: string): string => path.resolve(plan.repoRoot, worktreePath);
-  const findRegistered = (listed: WorktreeListResult, target: string): WorktreeEntry | undefined => (
-    listed.ok
-      ? listed.entries.find((listedEntry) => resolveAgainstRepoRoot(listedEntry.path) === target)
-      : undefined
-  );
+  const lstatSafeWave = deps.lstatSafe || defaultLstatSafe;
+  // The entries whose removal this wave abandoned (#7318, see `pruneWave`).
+  const abandoned: { folder: string; result: WaveCleanupEntryResult; noted?: boolean }[] = [];
+  // Text first, so an entry that matches at once touches no disk. Real paths ask the disk a folder is on, and a disk
+  // that stopped answering blocks for good: only the one registration this entry can accept is resolved (same folder
+  // name, the entry's branch), and none for a branch whose removal was abandoned.
+  const findRegistered = (listed: WorktreeListResult, target: string, branch: string): WorktreeEntry | undefined => {
+    if (!listed.ok) return undefined;
+    const sameText = listed.entries.find((listedEntry) => resolveAgainstRepoRoot(listedEntry.path) === target);
+    if (sameText) return sameText;
+    if (abandoned.some((left) => left.result.branch === branch)) return undefined;
+    const named = listed.entries.filter((listedEntry) =>
+      listedEntry.branch === branch && path.basename(resolveAgainstRepoRoot(listedEntry.path)) === path.basename(target));
+    if (named.length === 0) return undefined;
+    const spelled = registeredSpelling(target, lstatSafeWave);
+    if (spelled === null) return undefined;
+    return named.find((listedEntry) => registeredSpelling(resolveAgainstRepoRoot(listedEntry.path), lstatSafeWave) === spelled);
+  };
 
   // `worktree_path` comes from the manifest verbatim and may be relative, while the
   // porcelain always reports absolute paths; git resolves the manifest form against
   // repoRoot (every call passes `-C <path>` with `cwd: plan.repoRoot`), so match it
   // the same way.
-  const registeredFor = (worktreePath: string): WorktreeEntry | undefined => {
+  const registeredFor = (worktreePath: string, branch: string): WorktreeEntry | undefined => {
     const target = resolveAgainstRepoRoot(worktreePath);
-    const fromSnapshot = findRegistered(snapshotWorktreeList(), target);
+    const fromSnapshot = findRegistered(snapshotWorktreeList(), target, branch);
     if (fromSnapshot) return fromSnapshot;
     // Absent from the snapshot: it may have been registered after the wave began.
     // A list that cannot be read yields no entry, which blocks — the fail-safe way.
-    return findRegistered(readWorktreeList(plan.repoRoot, { execGit }), target);
+    return findRegistered(readWorktreeList(plan.repoRoot, { execGit }), target, branch);
   };
 
   const statSyncRaw = deps.statSync || fs.statSync;
@@ -1532,7 +1690,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   // accepting call; callers that reject never read it.
   let lastAcceptedPrunableReason: string | null = null;
   const absentAndIdentified = (worktreePath: string, branch: string): boolean => {
-    const registered = registeredFor(worktreePath);
+    const registered = registeredFor(worktreePath, branch);
     if (!registered || registered.branch !== branch) return false;
     if (!confirmedGone(worktreePath)) return false;
     lastAcceptedPrunableReason = registered.prunable;
@@ -1579,7 +1737,6 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
   // reads the ENCLOSING repository (usually the main checkout) instead of failing.
   // `lacksGitEntry` is asked before every in-folder git read; `halfRemoved` additionally
   // needs git's pre-prune registration to bind the path to the entry's branch.
-  const lstatSafeWave = deps.lstatSafe || defaultLstatSafe;
   const lacksGitEntry = (worktreePath: string): boolean => {
     const resolved = resolveAgainstRepoRoot(worktreePath);
     return lstatSafeWave(resolved) !== null && dotGitConfirmedAbsent(path.join(resolved, '.git'), lstatSafeWave);
@@ -1589,7 +1746,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     const stat = lstatSafeWave(resolved);
     if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) return false;
     if (!dotGitConfirmedAbsent(path.join(resolved, '.git'), lstatSafeWave)) return false;
-    const registered = registeredFor(worktreePath);
+    const registered = registeredFor(worktreePath, branch);
     if (!registered || registered.branch !== branch) return false;
     lastAcceptedPrunableReason = registered.prunable;
     return true;
@@ -1618,6 +1775,45 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     ok = false;
   }
 
+  // #7318: git may still be working on an abandoned removal. When that folder has already lost `.git`, the
+  // repository-wide `prune` of a later entry would forget its registration, so every prune of this wave locks
+  // the abandoned paths first. Only GSD's own lock is taken off again. A lock git refused with an exit code is
+  // somebody else's, or there is no registration. A lock call that timed out or was killed may or may not have
+  // written the lock, so the worktree list says whose lock is there. A lock that may stay is said in the abandoned
+  // entry's message. The reason starts with this process's id, which is how `reap-orphans` knows a lock's owner: a
+  // wave killed before its unlock leaves a lock the reaper recovers, and a second running wave's lock is not ours.
+  const abandonLockReason = `${process.pid} GSD abandoned the removal of this worktree (#7318)`;
+  // Whether the worktree of `branch` carries this wave's lock; null when the list does not tell. Matched by branch, so
+  // that this matching does not look into the folder, which may sit on a disk that stopped answering; `git worktree
+  // list` itself still looks for `.git` there.
+  const carriesAbandonLock = (branch: string): boolean | null => {
+    const listed = readWorktreeList(plan.repoRoot, { execGit });
+    if (!listed.ok) return null;
+    const block = listed.porcelain.split('\n\n').map((b) => b.split('\n'))
+      .find((lines) => lines.includes(`branch refs/heads/${branch}`));
+    return block ? block.includes(`locked ${abandonLockReason}`) : null;
+  };
+  const pruneWave = (): GitResult => {
+    const locks = abandoned.map((left) => {
+      const lock = execGit(['worktree', 'lock', '--reason', abandonLockReason, left.folder], { cwd: plan.repoRoot });
+      const unclean = !!(lock.timedOut || lock.signal);
+      return { left, ours: unclean ? carriesAbandonLock(left.result.branch) : gitResultOk(lock) };
+    });
+    try {
+      return execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
+    } finally {
+      for (const { left, ours } of locks) {
+        if (ours === false) continue;
+        if (ours && gitResultOk(execGit(['worktree', 'unlock', left.folder], { cwd: plan.repoRoot }))) continue;
+        if (left.noted) continue;
+        left.noted = true;
+        left.result.stderr += ours
+          ? '\nGSD could not take its lock off after a later prune. This worktree is still locked.'
+          : '\nGSD could not tell whether its lock from a later prune is in place. This worktree may be locked.';
+      }
+    }
+  };
+
   // #6512 (ADR-5812 decision 8): teardown of a half-removed worktree after its branch
   // merged. False means the entry was blocked here (folder and branch kept).
   const teardownHalfRemoved = (result: WaveCleanupEntryResult, entry: CleanupManifestEntry): boolean => {
@@ -1627,10 +1823,10 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       return false;
     }
     if (!confirmedGone(entry.worktree_path)) {
-      blockEntry(result, 'worktree_remove_failed', `worktree ${entry.worktree_path} still exists after its removal; refusing to prune or delete its branch`);
+      blockEntry(result, 'worktree_remove_failed', `worktree ${neutralizeName(entry.worktree_path)} still exists after its removal; refusing to prune or delete its branch`);
       return false;
     }
-    const prune = execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
+    const prune = pruneWave();
     if (!gitResultOk(prune)) {
       blockEntry(result, 'worktree_remove_failed', prune?.stderr || '');
       return false;
@@ -1733,7 +1929,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         entry.declared_deletions,
       );
       if (undeclaredDeletions.length > 0) {
-        blockEntry(result, 'branch_contains_deletions', undeclaredDeletions.join('\n'));
+        blockEntry(result, 'branch_contains_deletions', undeclaredDeletions.map(neutralizeName).join('\n'));
         continue; // #2852: isolate
       }
     }
@@ -1800,29 +1996,18 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
     // harness runs while the gauntlet does). Ask again before the in-folder reads below.
     if (!worktreeAbsent && !worktreeHalfRemoved && lacksGitEntry(entry.worktree_path)) {
       if (!halfRemoved(entry.worktree_path, entry.branch)) {
-        blockEntry(result, 'worktree_dirty', `worktree ${entry.worktree_path} lost its .git entry and is not registered to ${entry.branch}; refusing to read it`);
+        blockEntry(result, 'worktree_dirty', `worktree ${neutralizeName(entry.worktree_path)} lost its .git entry and is not registered to ${neutralizeName(entry.branch)}; refusing to read it`);
         continue; // #2852: isolate
       }
       worktreeHalfRemoved = true;
     }
     if (!worktreeAbsent && !worktreeHalfRemoved) {
-      // Safety net: rescue uncommitted SUMMARY.md artifacts before the dirty check.
-      // The executor leaves <quick_id>-SUMMARY.md uncommitted by contract — the
-      // orchestrator commits it.  Mirrors quick.md shell fallback (#2296, #2070, #2838, #3804).
-      //
-      // Destructured in place, not hoisted: every path that reaches the consumer
-      // below has already run this line. (An earlier cut hoisted it on the
-      // reasoning that the nested block created another route in; Codex review
-      // round 2 showed that is not so — flipping `worktreeAbsent` SKIPS the
-      // consumer rather than reaching it unassigned.)
-      const { rescuedRelPaths, failures: rescueFailures } = rescueSummaryArtifacts(entry.worktree_path, plan.repoRoot, deps);
-      if (rescueFailures.length > 0) {
-        blockEntry(result, 'summary_rescue_failed', rescueFailures.map((f) => `${f.relPath}: ${f.error}`).join('; '));
+      const work = uncommittedWork(entry.worktree_path, plan.repoRoot, deps);
+      if (work.kind === 'rescue_failed') {
+        blockEntry(result, 'summary_rescue_failed', work.detail);
         continue; // #2852: isolate
       }
-
-      const worktreeStatus = execGit(['-C', entry.worktree_path, 'status', '--porcelain', '--untracked-files=all'], { cwd: plan.repoRoot });
-      if (!gitResultOk(worktreeStatus)) {
+      if (work.kind === 'unreadable') {
         // #4415 (Codex review round 1): the harness can remove the worktree
         // between the branch read and here — while the repoRoot-side base,
         // deletion and scope checks run. `worktreeAbsent` records what was true
@@ -1841,28 +2026,14 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
         // terms as the identification site, because a `status` failure is no more
         // self-explaining than a `rev-parse` failure was.
         if (!absentAndIdentified(entry.worktree_path, entry.branch)) {
-          blockEntry(result, 'worktree_dirty', worktreeStatus?.stderr || '');
+          blockEntry(result, 'worktree_dirty', work.stderr);
           continue; // #2852: isolate
         }
         worktreeAbsent = true;
         noteAcceptedAbsent(result, entry);
-      }
-      if (!worktreeAbsent) {
-        // Filter rescued SUMMARY paths out of the porcelain output before deciding dirty.
-        // A line like "?? .planning/q1-SUMMARY.md" should not block when the SUMMARY
-        // has already been rescued into the main tree.
-        const dirtyLines = (worktreeStatus.stdout || '')
-          .split('\n')
-          .filter((line) => {
-            if (!line.trim()) return false;
-            // porcelain v1 format: "XY path" (3-char prefix + space + path)
-            const filePath = line.slice(3).trim();
-            return !rescuedRelPaths.has(filePath);
-          });
-        if (dirtyLines.length > 0) {
-          blockEntry(result, 'worktree_dirty', dirtyLines.join('\n'));
-          continue; // #2852: isolate
-        }
+      } else if (work.lines.length > 0) {
+        blockEntry(result, 'worktree_dirty', work.lines.map(neutralizeName).join('\n'));
+        continue; // #2852: isolate
       }
     }
 
@@ -1993,23 +2164,41 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
       // the check costs no subprocess.
       if (!confirmedGone(entry.worktree_path)) {
         blockEntry(result, 'worktree_remove_failed',
-          `worktree ${entry.worktree_path} reappeared after being accepted as absent; refusing to prune or delete its branch`);
+          `worktree ${neutralizeName(entry.worktree_path)} reappeared after being accepted as absent; refusing to prune or delete its branch`);
         continue; // #2852: isolate — the merge already landed on repoRoot
       }
       // Prune only: it clears the admin entry when the directory really is gone.
-      const prune = execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
+      const prune = pruneWave();
       if (!gitResultOk(prune)) {
         blockEntry(result, 'worktree_remove_failed', prune?.stderr || '');
         continue; // #2852: isolate — the merge already landed on repoRoot
       }
     } else {
-      let remove = execGit(['worktree', 'remove', entry.worktree_path, '--force'], { cwd: plan.repoRoot });
-      if (!gitResultOk(remove)) {
+      const removeEntry = (): GitResult =>
+        removeWorktree(execGit, [entry.worktree_path, '--force'], plan.repoRoot, entry.worktree_path);
+      let remove = removeEntry();
+      if (!gitResultOk(remove) && !removalAbandoned(remove)) {
         // Locked worktrees require unlock before remove (or --force --force).
         // Attempt: git worktree unlock <path> (ignore failure — already unlocked is ok)
         // then retry git worktree remove --force.  (#3707)
         execGit(['worktree', 'unlock', entry.worktree_path], { cwd: plan.repoRoot });
-        remove = execGit(['worktree', 'remove', entry.worktree_path, '--force'], { cwd: plan.repoRoot });
+        remove = removeEntry();
+      }
+      if (removalAbandoned(remove)) {
+        // #7318: no retry, teardown, prune or branch delete for an abandoned removal.
+        abandoned.push({ folder: entry.worktree_path, result });
+        // The message reaches the console and an agent's context: the folder, the branch and git's own lines can
+        // carry bidirectional or zero-width characters.
+        const partial = remove.stalled
+          ? (remove.stderr || remove.stdout || '').trim().split(/\r?\n/).map(neutralizeName).join('\n')
+          : '';
+        const finish = remove.stillRunning ? 'Once no git process works in that folder, finish by hand' : 'To finish by hand';
+        blockEntry(
+          result,
+          'worktree_remove_stalled',
+          `${neutralizeName(stalledRemoval(remove, entry.worktree_path))} The merge landed. ${finish}: run git worktree unlock on that folder (it may say that the worktree is not locked), delete the folder, run git worktree prune, then git branch -d on the branch ${neutralizeName(entry.branch)}${partial ? `; output before the kill: ${partial}` : ''}`,
+        );
+        continue; // #2852: isolate
       }
       if (!gitResultOk(remove)) {
         // #4415: a remove that fails only because the path is already gone ("is
@@ -2042,7 +2231,7 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
           // registration, a prune here destroys the evidence later entries in the same
           // wave need. That is why the identity read is a snapshot taken before the
           // loop; see `worktreeListSnapshot`.
-          const prune = execGit(['worktree', 'prune'], { cwd: plan.repoRoot });
+          const prune = pruneWave();
           if (!gitResultOk(prune)) {
             blockEntry(result, 'worktree_remove_failed', prune?.stderr || '');
             continue; // #2852: isolate
@@ -2572,7 +2761,7 @@ interface WorktreeCreateResult {
  */
 function rollbackPartialWorktree(execGit: ExecGitFn, worktreePath: string, repoRoot: string): void {
   try {
-    execGit(['worktree', 'remove', '--force', worktreePath], { cwd: repoRoot });
+    removeWorktree(execGit, ['--force', worktreePath], repoRoot, worktreePath);
   } catch {
     // best-effort only — a throwing rollback must never mask the original failure.
   }
@@ -2868,8 +3057,9 @@ function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: Recor
 
 /**
  * Reap orphaned linked worktrees whose lock owner process is dead, whose
- * branch tip is fully merged into the default branch, and whose lock file
- * mtime is older than REAP_MTIME_GUARD_MS (race guard).
+ * branch tip is fully merged into the default branch, whose lock file
+ * mtime is older than REAP_MTIME_GUARD_MS (race guard), and whose folder
+ * holds nothing that would be lost.
  */
 const REAP_MTIME_GUARD_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -2879,6 +3069,8 @@ interface ReapResult {
   reason: string;
   /** ADR-5812 D6: the top-level names a removed residue directory held. */
   contents?: string[];
+  /** #7318: why the admin-directory pass kept a folder, or what a stalled removal left. */
+  detail?: string;
 }
 
 /**
@@ -2891,6 +3083,7 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
   const readDirSafe = deps.readDirSafe || defaultReadDirSafe;
   const readFileSafe = deps.readFileSafe || defaultReadFileSafe;
   const mtimeSafe = deps.mtimeSafe || defaultMtimeSafe;
+  const lstatSafe = deps.lstatSafe || defaultLstatSafe;
   const reapMtimeGuardMs = deps.reapMtimeGuardMs !== undefined ? deps.reapMtimeGuardMs : REAP_MTIME_GUARD_MS;
   const nowMs = deps.nowMs ?? Date.now();
 
@@ -2970,6 +3163,7 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
   }
 
   // 4. Process each worktree admin entry that has a 'locked' file.
+  let abandoned = false;
   for (const entryName of entries) {
     const adminDir = path.join(worktreesAdminDir, entryName);
     const lockedFile = path.join(adminDir, 'locked');
@@ -3086,9 +3280,36 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
       continue;
     }
 
-    // 4d. Reap: unlock → remove --force.
+    // A submodule checked out here keeps its repository, with commits no one else may have, in this admin entry, and
+    // `remove` deletes it even when `status` is clean, or when the folder is already gone (#7318).
+    const modules = path.join(adminDir, 'modules');
+    if (lstatSafe(modules) !== null && readDirSafe(modules)?.length !== 0) {
+      results.push({ path: worktreePath, status: 'skipped', reason: 'residue_contains_repository', detail: `${gitKnownPath} has a submodule repository in ${modules}; its lock and branch are kept` });
+      continue;
+    }
+
+    // 4d. Uncommitted work (#7318): `remove --force` would delete it without a word. Checked before the unlock, so a
+    // row skipped here keeps its lock. A folder that is gone or has lost `.git` is not asked, since `git -C` would
+    // walk up and answer for the enclosing repository; `remove` refuses a folder without `.git`. Nor is git asked in a
+    // folder whose `.git` names another repository: it would answer for that one, and run what that one configures.
+    if (!dotGitConfirmedAbsent(path.join(gitKnownPath, '.git'), lstatSafe)) {
+      const kept = gitFileNames(gitKnownPath, adminDir, readFileSafe)
+        ? orphanKeptFor(gitKnownPath, repoRoot, deps)
+        : { reason: 'cannot_check_status', why: 'kept, its .git does not lead to the entry of this worktree' };
+      if (kept !== null) {
+        results.push({ path: worktreePath, status: 'skipped', reason: kept.reason, detail: `${gitKnownPath} ${kept.why}; its lock and branch are kept` });
+        continue;
+      }
+    }
+
+    // 4e. Reap: unlock → remove --force.
     execGit(['worktree', 'unlock', gitKnownPath], { cwd: repoRoot }); // ignore failure (already unlocked)
-    const removeResult = execGit(['worktree', 'remove', gitKnownPath, '--force'], { cwd: repoRoot });
+    const removeResult = removeWorktree(execGit, [gitKnownPath, '--force'], repoRoot, gitKnownPath);
+    if (removalAbandoned(removeResult)) {
+      abandoned = true;
+      results.push({ path: worktreePath, status: 'skipped', reason: 'remove_stalled', detail: stalledRemoval(removeResult, gitKnownPath) });
+      continue;
+    }
     if (!gitResultOk(removeResult)) {
       results.push({ path: worktreePath, status: 'skipped', reason: 'remove_failed' });
       continue;
@@ -3097,8 +3318,9 @@ function reapAdminDirEntries(repoRoot: string, deps: WorktreeDeps = {}): { resul
     results.push({ path: gitKnownPath, status: 'reaped', reason: 'pid_dead_and_merged' });
   }
 
-  // 5. Always prune stale metadata (handles missing-on-disk entries).
-  execGit(['worktree', 'prune'], { cwd: repoRoot });
+  // 5. Prune stale metadata (handles missing-on-disk entries). Not after an abandoned removal (#7318): a prune
+  // would forget a partly deleted worktree git may still be working in. The next run prunes.
+  if (!abandoned) execGit(['worktree', 'prune'], { cwd: repoRoot });
 
   return { results, scan: 'scanned' };
 }
@@ -3232,9 +3454,10 @@ interface ResidueWalk {
 /**
  * D3 walk: one pass that never follows a link, bounded at RESIDUE_WALK_LIMIT entries. It finds a repository at any
  * depth (a `.git` entry, or a bare `HEAD` + `objects` + `refs` layout, names case-folded), the newest timestamp of
- * any entry, and every `.gitignore` (D2 asks whether each is tracked).
+ * any entry, and every `.gitignore` (D2 asks whether each is tracked). `ownGit`: a registered worktree, whose own
+ * top-level `.git` is not another repository.
  */
-function walkResidue(dir: string, dirStat: fs.Stats, deps: WorktreeDeps): ResidueWalk {
+function walkResidue(dir: string, dirStat: fs.Stats, deps: WorktreeDeps, ownGit = false): ResidueWalk {
   const limit = deps.residueWalkLimit ?? RESIDUE_WALK_LIMIT;
   const readDirSafe = deps.readDirSafe || ((d: string): string[] | null => readDirBounded(d, limit + 1));
   const lstatSafe = deps.lstatSafe || defaultLstatSafe;
@@ -3253,7 +3476,8 @@ function walkResidue(dir: string, dirStat: fs.Stats, deps: WorktreeDeps): Residu
     const names = readDirSafe(abs);
     if (names === null) { out.unreadable = true; continue; }
     const folded = new Set(names.map((n) => n.toLowerCase()));
-    if (folded.has('.git') || (folded.has('head') && folded.has('objects') && folded.has('refs'))) out.nestedRepo = true;
+    const gitEntry = folded.has('.git') && !(ownGit && rel === '');
+    if (gitEntry || (folded.has('head') && folded.has('objects') && folded.has('refs'))) out.nestedRepo = true;
     for (const name of names) {
       out.entries += 1;
       if (out.entries > limit) { out.overLimit = true; return out; }
@@ -3398,13 +3622,13 @@ function residueHoldsWork(execGit: ExecGitFn, readDirSafe: (dir: string) => stri
  * candidate loses nothing. Anything else (absent in the main checkout, different, not a regular file, unreadable, or
  * a main-checkout path that leads into the candidate through a link) is not a copy.
  */
-function isHarnessCopy(topLevel: string, dir: string, realDir: string, rel: string): boolean {
+function isHarnessCopy(topLevel: string, dir: string, realDir: string, rel: string, maxBytes = RESIDUE_COPY_MAX_BYTES): boolean {
   try {
     const mine = path.join(dir, rel);
     const theirs = path.join(topLevel, rel);
     const a = fs.lstatSync(mine);
     const b = fs.lstatSync(theirs);
-    if (!a.isFile() || !b.isFile() || a.size > RESIDUE_COPY_MAX_BYTES || b.size > RESIDUE_COPY_MAX_BYTES) return false;
+    if (!a.isFile() || !b.isFile() || a.size > maxBytes || b.size > maxBytes) return false;
     if (isContainedIn(canonicalPath(theirs), realDir)) return false;
     return fs.readFileSync(mine).equals(fs.readFileSync(theirs));
   } catch {
@@ -3416,25 +3640,31 @@ function isHarnessCopy(topLevel: string, dir: string, realDir: string, rel: stri
  * D4 (maintainer ruling on #5812): ignored files are disposable, except an ignored secret or user-data file the
  * harness did not create. Listed with `git ls-files --others --ignored` against an empty throwaway index, so every
  * ignored match is seen, including files inside a wholly ignored directory such as `node_modules/`.
+ *
+ * `rescued` (#7318): `dir` is a registered worktree, not residue. git is asked in it, against its own index, so a
+ * committed file is never listed; the SUMMARY files named are the caller's to copy, and a byte-equal file of any size
+ * is a copy, so that planning files a project does not commit do not keep every folder.
  */
-function residueHoldsUserData(execGit: ExecGitFn, topLevel: string, dir: string, held?: Set<string>): 'none' | 'present' | 'unverified' {
-  return withThrowawayIndex((index): 'none' | 'present' | 'unverified' => {
-    const listed = execGit(
-      ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${path.dirname(index)}`, '--work-tree', dir, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...RESIDUE_USER_DATA_PATHSPECS],
+function residueHoldsUserData(execGit: ExecGitFn, topLevel: string, dir: string, held?: Set<string>, rescued?: Set<string>): 'none' | 'present' | 'unverified' {
+  const list = ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', ...RESIDUE_USER_DATA_PATHSPECS];
+  const listed = rescued !== undefined
+    ? execGit(['-c', 'core.fsmonitor=false', '-C', dir, ...list], { cwd: topLevel })
+    : withThrowawayIndex<GitResult | null>((index) => execGit(
+      ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${path.dirname(index)}`, '--work-tree', dir, ...list],
       { cwd: topLevel, env: { GIT_INDEX_FILE: index } },
-    );
-    if (!gitResultOk(listed)) return 'unverified';
-    const realDir = canonicalPath(dir);
-    // #6512: with `held` every offending path is collected, not just the first.
-    let present = false;
-    for (const rel of listed.stdout.split('\0')) {
-      if (rel === '' || isHarnessCopy(topLevel, dir, realDir, rel)) continue;
-      if (held === undefined) return 'present';
-      present = true;
-      held.add(rel);
-    }
-    return present ? 'present' : 'none';
-  }, 'unverified');
+    ), null);
+  if (listed === null || !gitResultOk(listed)) return 'unverified';
+  const realDir = canonicalPath(dir);
+  const maxBytes = rescued === undefined ? RESIDUE_COPY_MAX_BYTES : Infinity;
+  // #6512: with `held` every offending path is collected, not just the first.
+  let present = false;
+  for (const rel of listed.stdout.split('\0')) {
+    if (rel === '' || rescued?.has(rel) || isHarnessCopy(topLevel, dir, realDir, rel, maxBytes)) continue;
+    if (held === undefined) return 'present';
+    present = true;
+    held.add(rel);
+  }
+  return present ? 'present' : 'none';
 }
 
 /**
@@ -3630,7 +3860,9 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
   const identitySafe = deps.identitySafe || defaultIdentitySafe;
   const walkLimit = deps.residueWalkLimit ?? RESIDUE_WALK_LIMIT;
   const readDirSafe = deps.readDirSafe || ((d: string): string[] | null => readDirBounded(d, walkLimit + 1));
-  const unverified = (what: string): HalfRemovedRemoval => ({ ok: false, reason: 'worktree_has_work', stderr: `worktree ${worktreePath} kept: ${what} could not be verified` });
+  // Messages reach the console and an agent's context: see `neutralizeName`.
+  const shownPath = neutralizeName(worktreePath);
+  const unverified = (what: string): HalfRemovedRemoval => ({ ok: false, reason: 'worktree_has_work', stderr: `worktree ${shownPath} kept: ${what} could not be verified` });
   // At most RESIDUE_CONTENTS_LIMIT paths are named; the rest are counted.
   const holds = (what: string, paths: string[]): HalfRemovedRemoval => {
     const named = paths.slice(0, RESIDUE_CONTENTS_LIMIT).map(neutralizeName).join(', ');
@@ -3638,7 +3870,7 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
     return {
       ok: false,
       reason: 'worktree_has_work',
-      stderr: `worktree ${worktreePath} kept: ${what}${paths.length > 0 ? `: ${named}${more}` : ''}`,
+      stderr: `worktree ${shownPath} kept: ${what}${paths.length > 0 ? `: ${named}${more}` : ''}`,
     };
   };
 
@@ -3648,7 +3880,7 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
   // refuses a linked `.claude` or `.claude/worktrees`, and this path must not follow one either.
   const linkedAt = firstNonDirectoryBelow(repoRoot, path.dirname(resolved), lstatSafe);
   if (linkedAt !== null) {
-    return { ok: false, reason: 'worktree_remove_failed', stderr: `worktree ${worktreePath} kept: ${neutralizeName(linkedAt)} is not a real directory` };
+    return { ok: false, reason: 'worktree_remove_failed', stderr: `worktree ${shownPath} kept: ${neutralizeName(linkedAt)} is not a real directory` };
   }
   const parentDir = canonicalPath(path.dirname(resolved));
   const dir = path.join(parentDir, path.basename(resolved));
@@ -3658,7 +3890,7 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
   if (stat === null || stat.isSymbolicLink() || !stat.isDirectory() || !dotGitConfirmedAbsent(path.join(dir, '.git'), lstatSafe)) return unverified('its folder state');
 
   const tip = execGit(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: top });
-  if (!gitResultOk(tip) || tip.stdout.trim() === '') return unverified(`branch ${branch}`);
+  if (!gitResultOk(tip) || tip.stdout.trim() === '') return unverified(`branch ${neutralizeName(branch)}`);
 
   // D3 disqualifiers, except the age guard.
   const rel = path.relative(top, dir);
@@ -3690,7 +3922,7 @@ function removeHalfRemovedWorktree(repoRoot: string, worktreePath: string, branc
   const parentExact = identitySafe(parentDir);
   const parentStat = lstatSafe(parentDir);
   if (parentStat === null || parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
-    return { ok: false, reason: 'worktree_remove_failed', stderr: `worktree ${worktreePath} kept: its parent directory is not a real directory` };
+    return { ok: false, reason: 'worktree_remove_failed', stderr: `worktree ${shownPath} kept: its parent directory is not a real directory` };
   }
   const outcome = reapDirectory(
     { dirs: [parentDir], root: parentDir, rootIdent: { dev: parentStat.dev, ino: parentStat.ino, birthtimeMs: parentStat.birthtimeMs }, rootExact: parentExact },
@@ -3731,6 +3963,11 @@ function neutralizeName(value: string): string {
 /** The reasons a kept residue directory can carry; `worktree.reap-orphans` counts them on stderr (D6). */
 const RESIDUE_KEPT_REASON_RE = /^(residue_|worktree_list_failed$)/;
 
+/** A registered folder can be kept under the same reasons; its row, unlike a residue row, has a `detail`. */
+function isKeptResidue(row: ReapResult): boolean {
+  return RESIDUE_KEPT_REASON_RE.test(row.reason) && row.detail === undefined;
+}
+
 /** D6 stderr: removed directories and what each held, kept ones counted by reason, a removal that stopped partway, and a location not swept. */
 function describeResidueReport(results: ReapResult[], scan: ReapScan | null): string[] {
   const lines: string[] = [];
@@ -3743,7 +3980,7 @@ function describeResidueReport(results: ReapResult[], scan: ReapScan | null): st
   }
   const counts = new Map<string, number>();
   for (const row of results) {
-    if (row.status === 'skipped' && RESIDUE_KEPT_REASON_RE.test(row.reason)) counts.set(row.reason, (counts.get(row.reason) ?? 0) + 1);
+    if (row.status === 'skipped' && isKeptResidue(row)) counts.set(row.reason, (counts.get(row.reason) ?? 0) + 1);
   }
   if (counts.size > 0) {
     lines.push(`[gsd] worktree.reap-orphans: kept residue directories: ${[...counts].map(([reason, n]) => `${reason}=${n}`).join(', ')}\n`);
@@ -3879,7 +4116,7 @@ function cmdWorktreeReapOrphans(ctx: ProjectContext, deps: RecordAgentCmdDeps & 
     result = [];
   }
   for (const line of describeResidueReport(result, scan)) writeErr(line);
-  const skippedCount = result.filter((r) => r.status === 'skipped' && !RESIDUE_KEPT_REASON_RE.test(r.reason)).length;
+  const skippedCount = result.filter((r) => r.status === 'skipped' && !isKeptResidue(r)).length;
   if (skippedCount > 0) {
     // Surface skipped entries so operators are aware of unresolved orphans.
     writeErr(`[gsd] worktree.reap-orphans: ${skippedCount} orphan(s) skipped (run with DEBUG=1 for details)\n`);
@@ -3887,6 +4124,7 @@ function cmdWorktreeReapOrphans(ctx: ProjectContext, deps: RecordAgentCmdDeps & 
   const entries = result.map((row) => ({
     ...row,
     path: neutralizeName(row.path),
+    ...(row.detail === undefined ? {} : { detail: neutralizeName(row.detail) }),
     ...(row.contents === undefined ? {} : { contents: row.contents.map((name) => neutralizeName(Array.from(name).slice(0, 64).join(''))) }),
   }));
   write(`${JSON.stringify({ ok: true, reaped: result.filter((r) => r.status === 'reaped').length, entries, scan }, null, 2)}\n`);

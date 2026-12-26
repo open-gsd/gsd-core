@@ -61,6 +61,7 @@ type Diagnostic = healthDiagnosticMod.Diagnostic;
 type Rule = healthDiagnosticMod.Rule;
 
 import { VALID_PROFILES, VALID_TIERS, VALID_PHASE_TYPES } from '../model-catalog.cjs';
+import { maskIfSecret } from '../secrets.cjs';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('../planning-scope.cjs');
@@ -115,7 +116,7 @@ function checkW004(snapshot: PlanningSnapshot): Diagnostic[] {
       {
         code: 'W004',
         severity: SEVERITY.WARNING,
-        message: `config.json: invalid model_profile "${profile as string}"`,
+        message: `config.json: invalid model_profile "${maskIfSecret('model_profile', profile) as string}"`,
         remedy: adviseRemedy(`Valid values: ${VALID_PROFILES.join(', ')}`),
       },
     ];
@@ -171,7 +172,7 @@ function checkW012(snapshot: PlanningSnapshot): Diagnostic[] {
       {
         code: 'W012',
         severity: SEVERITY.WARNING,
-        message: `config.json: invalid branching_strategy "${strategy as string}"`,
+        message: `config.json: invalid branching_strategy "${maskIfSecret('branching_strategy', strategy) as string}"`,
         remedy: adviseRemedy(`Valid values: ${VALID_BRANCHING_STRATEGIES.join(', ')}`),
       },
     ];
@@ -190,7 +191,7 @@ function checkW013(snapshot: PlanningSnapshot): Diagnostic[] {
       {
         code: 'W013',
         severity: SEVERITY.WARNING,
-        message: `config.json: context_window should be a positive integer, got "${cw as string}"`,
+        message: `config.json: context_window should be a positive integer, got "${maskIfSecret('context_window', cw) as string}"`,
         remedy: adviseRemedy('Set to 200000 (default) or 1000000 (for 1M models)'),
       },
     ];
@@ -256,14 +257,14 @@ function checkW022(snapshot: PlanningSnapshot): Diagnostic[] {
         diagnostics.push({
           code: 'W022',
           severity: SEVERITY.WARNING,
-          message: `config.json: models has an unknown phase type "${phaseType}" which will be ignored`,
+          message: `config.json: models has an unknown phase type "${String(maskIfSecret('', phaseType))}" which will be ignored`,
           remedy: adviseRemedy(`Valid phase types: ${[...VALID_PHASE_TYPES].join(', ')}`),
         });
       } else if (typeof tierValue !== 'string' || !VALID_TIERS.has(tierValue)) {
         diagnostics.push({
           code: 'W022',
           severity: SEVERITY.WARNING,
-          message: `config.json: models.${phaseType} has an invalid tier value ${JSON.stringify(tierValue)} which will be ignored`,
+          message: `config.json: models.${phaseType} has an invalid tier value ${JSON.stringify(maskIfSecret(`models.${phaseType}`, tierValue))} which will be ignored`,
           remedy: adviseRemedy(`Valid tiers: ${[...VALID_TIERS].join(', ')}`),
         });
       }
@@ -272,7 +273,7 @@ function checkW022(snapshot: PlanningSnapshot): Diagnostic[] {
     diagnostics.push({
       code: 'W022',
       severity: SEVERITY.WARNING,
-      message: `config.json: models is set to ${JSON.stringify(configModels)}, but must be an object mapping phase types to tiers — this value will be ignored`,
+      message: `config.json: models is set to ${JSON.stringify(maskIfSecret('models', configModels))}, but must be an object mapping phase types to tiers — this value will be ignored`,
       remedy: adviseRemedy('Set models to an object like {"planning": "sonnet"}, or remove the key to use profile defaults'),
     });
   }

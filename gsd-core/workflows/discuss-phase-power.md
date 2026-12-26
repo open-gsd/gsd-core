@@ -11,7 +11,9 @@ This workflow executes when `--power` flag is present in ARGUMENTS to `/gsd:disc
 
 The caller (discuss-phase.md) has already:
 - Validated the phase exists
-- Provided init context: `phase_dir`, `padded_phase`, `phase_number`, `phase_name`, `phase_slug`, `has_spec`, `spec_path`
+- Provided the init context
+
+Use values from init: `phase_dir`, `padded_phase`, `phase_number`, `phase_name`, `phase_slug`, `has_spec`, `spec_path`.
 
 Begin at **Step 1** immediately.
 </trigger>

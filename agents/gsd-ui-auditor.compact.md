@@ -103,8 +103,10 @@ Runs unconditionally on every audit. Ensures screenshots never reach a commit ev
 
 ## Screenshot Capture (CLI only — no MCP, no persistent browser)
 
+Parse `padded_phase` as `PADDED_PHASE` from the `<config>` block (digits, letters, dots only; else stop).
+
 ```bash
-# Ports 3000, 5173, 8080 (DEV_PORTS: digit runs only); 000 or 5xx = no server; a shot counts only if the file is non-empty.
+# DEV_PORTS: digit runs only; 000/5xx = no server; a shot counts only if playwright exits 0 and the file is non-empty.
 DEV_URL=""; SCREENSHOT_DIR=""
 for PORT in $(printf '%s' "${DEV_PORTS:-3000 5173 8080}" | tr -cs '0-9' ' '); do
   DEV_STATUS=$(curl -sL --max-time 5 -o /dev/null -w "%{http_code}" "http://localhost:$PORT" 2>/dev/null) || DEV_STATUS="000"

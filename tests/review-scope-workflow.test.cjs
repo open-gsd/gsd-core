@@ -625,7 +625,7 @@ describe('#4863 gather_context --phase / --ws parsing', () => {
     // Every flag a sed substitution of the fence reads a value for: `--flag` followed by `=`, a space class or `(=| +)`.
     const found = new Set();
     for (const line of fence.split('\n').filter((l) => l.includes('sed -nE'))) {
-      for (const m of line.matchAll(/--([a-z][a-z-]*)(?:=|\[=\[:space:\]\]|\[\[:space:\]\]\+| \+|\(=\|)/g)) found.add(`--${m[1]}`);
+      for (const m of line.matchAll(/--([a-z][a-z-]*)(?:=|\[=\[:space:\]\]|\[\[:space:\]\]\+| \+|\(=\||\[= \])/g)) found.add(`--${m[1]}`);
     }
     return [...found].sort();
   };

@@ -947,17 +947,12 @@ describe('#6089 amendment 9: batch-init reads the exit code of create', () => {
       open = null;
     } else if (open !== null) open.push(line);
   }
-  // The two blocks that create the batch, and the block after them.
-  const creates = fences.filter((block) => block.includes('gsd_run quick-batch create'));
-  const [fromFile, fromInline] = creates;
-  const readResult = fences[fences.indexOf(fromInline) + 1];
+  // One block calls `create`, for a list file the step wrote and for one named with --file; the next reads the result.
+  const creates = fences.filter((fence) => fence.includes('quick-batch create '));
+  assert.equal(creates.length, 1, 'one block creates the batch');
+  const readResult = fences[fences.indexOf(creates[0]) + 1];
 
-  test('batch-init creates a batch in two blocks, and reads the result in the next', () => {
-    assert.equal(creates.length, 2);
-    assert.match(readResult, /QB_CREATE_JSON/);
-  });
-
-  for (const [name, create] of [['--file', fromFile], ['inline', fromInline]]) {
+  for (const [name, create] of [['--file', creates[0].replace('\n$ARGUMENTS\n', '\n--file tasks.md\n')], ['inline', creates[0]]]) {
     for (const code of [0, 1]) {
       test(`the ${name} block leaves QB_CREATE_RC=${code} when create exits ${code}`, { skip: process.platform === 'win32' }, () => {
         const root = makeLockProject();
@@ -966,7 +961,7 @@ describe('#6089 amendment 9: batch-init reads the exit code of create', () => {
             `gsd_run() { echo '{}'; return ${code}; }`,
             'quick_dir="$PWD/.planning/quick"',
             "TASK_FILE=tasks.md",
-            "INLINE_TASK_LIST='- a'",
+            "VALIDATE_MODE=false RESEARCH_MODE=false GSD_WS=''",
             create,
             readResult,
             'echo "rc=$QB_CREATE_RC"',

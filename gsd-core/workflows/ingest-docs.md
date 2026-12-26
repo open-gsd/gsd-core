@@ -317,7 +317,7 @@ On **Abort**: exit cleanly with "Ingest cancelled. Staged intel preserved at `.p
 
 Any other response (freeform/"Other"): re-ask once; if still ambiguous, treat as Abort. Never infer Create from an ambiguous answer.
 
-Delegate to `gsd-roadmapper` (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze):
+Delegate to `gsd-roadmapper` (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze). `{GSD_WS}` below is this run's `$GSD_WS`; leave it empty when there is no workstream.
 
 ```
 Agent({
@@ -325,6 +325,7 @@ Agent({
   model: "{ROADMAPPER_MODEL}",
   prompt: "
     Mode: new-project-from-ingest
+    Workstream option: `GSD_WS=\"{GSD_WS}\"`
     Intel: {intel_dir}/SYNTHESIS.md (entry point)
     Per-type intel: {intel_dir}/decisions.md, {intel_dir}/requirements.md, {intel_dir}/constraints.md, {intel_dir}/context.md
     Conflicts: {conflicts_path} (INGEST-CONFLICTS.md, competing variants stay variants)

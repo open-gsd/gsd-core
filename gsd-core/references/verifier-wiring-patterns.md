@@ -5,6 +5,8 @@ Full pattern bodies for `agents/gsd-verifier.md`, extracted per
 keeps the step and its checklist; the per-pattern detail and shell recipes live here.
 Level 3 (import and usage), Level 4 (data flow) and the key-link patterns follow.
 
+The recipes read shell variables. Set `artifact_name`, `artifact`, `STATE_VAR`, `source_file`, `COMPONENT_NAME`, `component`, `api_path`, `route`, `model` and `state_var` to the name or path under check, single-quoted with each `'` written `'\''`, in each block that reads them.
+
 ## Level 3: import and usage
 
 ```bash

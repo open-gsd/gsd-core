@@ -12,6 +12,7 @@ Answer: "What do I need to know to PLAN this phase well?"
 ${AGENT_SKILLS_RESEARCHER}
 
 <additional_context>
+**Workstream option:** `GSD_WS="{GSD_WS}"`
 **Phase description:** {phase_description}
 **Phase requirement IDs (MUST address):** {phase_req_ids}
 

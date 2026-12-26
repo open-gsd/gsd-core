@@ -1,5 +1,5 @@
 <purpose>
-Interactive configuration of GSD workflow agents (research, plan_check, verifier) and model profile selection via multi-question prompt. Updates the config at `$GSD_CONFIG_PATH` with user preferences. Optionally saves settings as global defaults (~/.gsd/defaults.json) for future projects.
+Interactive configuration of GSD workflow agents (research, plan_check, verifier) and model profile selection via multi-question prompt. GSD writes them to `$GSD_CONFIG_PATH`; optionally they are also saved in ~/.gsd/defaults.json.
 </purpose>
 
 <required_reading>
@@ -25,7 +25,7 @@ fi
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
 
-Creates `config.json` (at the resolved path) with defaults if missing. `INIT` still holds `state.load` output for any step that needs STATE fields.
+GSD creates `config.json` (at the resolved path) with defaults if missing. `INIT` still holds `state.load` output for any step that needs STATE fields.
 Store `$GSD_CONFIG_PATH`. Every later config command takes `${GSD_WS:+--ws=${GSD_WS##* }}`, so reads and writes use that one file (#2282).
 </step>
 
@@ -73,7 +73,7 @@ Parse current values (default to `true` if not present):
 
 ```
 Note: Quality, Balanced, Budget, and Adaptive profiles assign semantic tiers
-(Opus/Sonnet/Haiku) to each agent. When `runtime` is set in .planning/config.json,
+(Opus/Sonnet/Haiku) to each agent. When the `runtime` setting is set,
 tiers resolve to runtime-native model IDs — on Codex that's gpt-5.6-sol / gpt-5.6-terra /
 gpt-5.6-luna with appropriate reasoning effort. See "Runtime-Aware Profiles" in
 docs/CONFIGURATION.md.
@@ -81,7 +81,7 @@ docs/CONFIGURATION.md.
 If `runtime` is unset on a non-Claude runtime, the profile tiers have no effect on
 actual model selection — agents use the runtime's default model. Choose "Inherit" to
 force session-model behavior, set `runtime` + a profile to get tiered models, or
-configure `model_overrides` manually in .planning/config.json to target specific
+the user can configure `model_overrides` manually in .planning/config.json to target specific
 models per agent.
 ```
 
@@ -466,7 +466,7 @@ AskUserQuestion([
 </step>
 
 <step name="update_config">
-Merge new settings into existing config.json:
+`config-set` merges the new settings into config.json. The resulting shape:
 
 ```json
 {
@@ -530,7 +530,7 @@ Merge new settings into existing config.json:
 
 - **Capability hook-gate keys** (owned by a capability in the registry — see `registry.configSchema`): write via the capability writer:
   ```bash
-  gsd_run capability set <owner> --gate <key>=<value> [--config-dir "$RUNTIME_CONFIG_DIR"] ${GSD_WS:+--ws=${GSD_WS##* }}
+  gsd_run capability set <owner> --gate <key>=<value> [--config-dir {runtime_config_dir}] ${GSD_WS:+--ws=${GSD_WS##* }}
   ```
   The capability-owned keys written by this workflow and their owners are:
   | Key | Owner capability |
@@ -554,7 +554,7 @@ Merge new settings into existing config.json:
 
 `model_profile` is written on Q1 "Adaptive (Recommended)" (→ adaptive) or Q1 "Inherit" (→ inherit) immediately; for Q1 "Standard tier…", `model_profile` is written from Q2's answer. If Q1 = "Standard tier…" but Q2 is cancelled, leave the existing `model_profile` value unchanged — do not write any new value.
 
-Write each value with `config-set` (or the capability writer), with `${GSD_WS:+--ws=${GSD_WS##* }}`, into `$GSD_CONFIG_PATH`; never write the whole file: keys print masked. Never hardcode `.planning/config.json` — workstream installs route to `.planning/workstreams/<slug>/config.json`.
+`config-set` writes each value into `$GSD_CONFIG_PATH` (the capability writer for a capability key); add `${GSD_WS:+--ws=${GSD_WS##* }}`. Never write the whole file: keys print masked. Never hardcode `.planning/config.json` — workstreams have their own.
 </step>
 
 <step name="save_as_defaults">
@@ -683,6 +683,6 @@ Quick commands:
 - [ ] Current config read
 - [ ] User presented with 27 settings in six sections: Planning, Execution, Docs & Output, Features, Model & Pipeline, Misc. Review Depth and Graph auto-update are conditional. Model profile uses a two-question split to expose all 5 valid profiles (#3784).
 - [ ] Config updated with model_profile, workflow, and git sections
-- [ ] User offered to save as global defaults (~/.gsd/defaults.json)
+- [ ] User offered to save global defaults (saved in ~/.gsd/defaults.json)
 - [ ] Changes confirmed to user
 </success_criteria>

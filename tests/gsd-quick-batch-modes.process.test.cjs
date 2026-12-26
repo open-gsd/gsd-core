@@ -141,21 +141,24 @@ function initArgv(dir) {
   return fs.readFileSync(path.join(dir, 'init-argv'), 'utf8').split('\0').slice(0, -1);
 }
 
-/** What finds batch-init.md's create block for a `--file` task list, and a line that reports the id it made. */
-const TASK_FILE_CREATE = ['quick-batch create', 'gsd_run()'];
+/** batch-init.md's create block, which reads the list from `TASK_FILE`, and a line that reports the id it made. */
+const createBlock = () => extractBashFence(BATCH_INIT_PATH, ['quick-batch create', 'gsd_run()']);
 const PRINT_BATCH = 'printf \'VAR:BATCH=%s\\n\' "$(printf \'%s\' "$QB_CREATE_JSON" | node -e \'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).batchId)})\')"';
+
+/** What runs before the create block: nothing for a task file; for an inline list the block that makes the list file, and a stand-in for the Write tool. */
+const LIST_SOURCES = [
+  ['a task file', () => [], (dir, text) => ({ TASK_FILE: writeTasks(dir, text) })],
+  [
+    'an inline list',
+    () => [extractBashFence(BATCH_INIT_PATH, ['TASK_FILE=$(mktemp']), 'printf \'%s\\n\' "$LIST_TEXT" > "$TASK_FILE"'],
+    (dir, text = '- first task\n- second task') => ({ LIST_TEXT: text, quick_dir: path.join(dir, '.planning', 'quick') }),
+  ],
+];
 
 // ─── Item 1: batch-init.md passes the modes to create ───────────────────────
 
 describe('#6532 item 1, real bash (the shipped batch-init.md blocks run by a shell): create gets the parsed modes', { skip: SKIP }, () => {
-  for (const [label, createFence, listVars] of [
-    ['a task file', TASK_FILE_CREATE, (dir) => ({ TASK_FILE: writeTasks(dir) })],
-    [
-      'an inline list',
-      ['quick-batch create', '"$INLINE_TASK_LIST"'],
-      (dir) => ({ INLINE_TASK_LIST: '- first task\n- second task', quick_dir: path.join(dir, '.planning', 'quick') }),
-    ],
-  ]) {
+  for (const [label, makeList, listVars] of LIST_SOURCES) {
     test(`batch-init.md passes the parsed modes to create for ${label}`, (t) => {
       const dir = createTempGitProject('gsd-6532-batch-init-');
       t.after(() => cleanup(dir));
@@ -168,12 +171,7 @@ describe('#6532 item 1, real bash (the shipped batch-init.md blocks run by a she
         const res = runBlocks(
           t,
           dir,
-          [
-            launcherBlock(),
-            extractBashFence(BATCH_INIT_PATH, ['QB_OPTIONS_JSON=']),
-            extractBashFence(BATCH_INIT_PATH, createFence),
-            PRINT_BATCH,
-          ],
+          [...makeList(), createBlock(), PRINT_BATCH],
           { ...listVars(dir), VALIDATE_MODE: String(validate), RESEARCH_MODE: String(research), GSD_WS: '' },
           [],
         );
@@ -188,7 +186,6 @@ describe('#6532 item 1, real bash (the shipped batch-init.md blocks run by a she
 // ─── A shell that did not get the variables ─────────────────────────────────
 
 describe('#6532, real bash (the shipped blocks run by a shell that lacks a variable): a missing mode stops the run', { skip: SKIP }, () => {
-  const INLINE_CREATE = ['quick-batch create', '"$INLINE_TASK_LIST"'];
   const REACHED = 'printf \'VAR:REACHED=1\\n\'';
   const without = (vars, name) => Object.fromEntries(Object.entries(vars).filter(([key]) => key !== name));
   const BAD_MODES = [
@@ -206,7 +203,7 @@ describe('#6532, real bash (the shipped blocks run by a shell that lacks a varia
       const res = runBlocks(
         t,
         dir,
-        [extractBashFence(BATCH_INIT_PATH, ['QB_OPTIONS_JSON=']), REACHED, extractBashFence(BATCH_INIT_PATH, TASK_FILE_CREATE)],
+        [createBlock(), REACHED],
         { TASK_FILE: writeTasks(dir), GSD_WS: '', ...vars },
         [],
       );
@@ -217,37 +214,21 @@ describe('#6532, real bash (the shipped blocks run by a shell that lacks a varia
     });
   }
 
-  const CREATES = [
-    ['a task file', TASK_FILE_CREATE, (dir) => ({ TASK_FILE: writeTasks(dir) })],
-    ['an inline list', INLINE_CREATE, (dir) => ({
-      INLINE_TASK_LIST: '- first task\n- second task', quick_dir: path.join(dir, '.planning', 'quick'),
-    })],
-  ];
-  for (const [label, fence, listVars] of CREATES) {
-    test(`batch-init.md creates no batch from ${label} without GSD_WS, which a root batch sets empty`, (t) => {
+  for (const [label, makeList, listVars] of LIST_SOURCES) {
+    test(`batch-init.md creates no batch from ${label} without GSD_WS, which a root batch sets empty, and keeps the list for the next try`, (t) => {
       const dir = createTempGitProject('gsd-6532-lost-ws-');
       t.after(() => cleanup(dir));
-      const run = (vars) => runBlocks(
-        t,
-        dir,
-        [launcherBlock(), extractBashFence(BATCH_INIT_PATH, ['QB_OPTIONS_JSON=']), REACHED, extractBashFence(BATCH_INIT_PATH, fence)],
-        { ...listVars(dir), VALIDATE_MODE: 'true', RESEARCH_MODE: 'false', ...vars },
-        ['QB_CREATE_RC'],
-      );
-      const lost = run({});
+      const modes = { VALIDATE_MODE: 'true', RESEARCH_MODE: 'false' };
+      const lists = () => fs.readdirSync(path.join(dir, '.planning')).filter((name) => name.startsWith('.quick-batch-task-list'));
+      const vars = listVars(dir);
+      const lost = runBlocks(t, dir, [...makeList(), 'printf \'VAR:TASK_FILE=%s\\n\' "$TASK_FILE"', createBlock(), REACHED], { ...vars, ...modes }, []);
       assert.notEqual(lost.exitCode, 0);
-      assert.equal(lost.values.REACHED, undefined, 'nothing after the block runs');
+      assert.equal(lost.values.REACHED, undefined, 'nothing after the check runs');
       assert.notEqual(lost.stderr, '', 'the coordinator is told');
       assert.equal(fs.existsSync(path.join(dir, '.planning', 'quick-batches')), false);
-      assert.equal(run({ GSD_WS: '' }).values.QB_CREATE_RC, '0', 'the same shell with GSD_WS creates it');
-    });
-
-    test(`(control) create refuses ${label} when the block that sets QB_OPTIONS_JSON ran in another shell`, (t) => {
-      const dir = createTempGitProject('gsd-6532-lost-options-');
-      t.after(() => cleanup(dir));
-      const res = runBlocks(t, dir, [launcherBlock(), extractBashFence(BATCH_INIT_PATH, fence)], listVars(dir), ['QB_CREATE_RC']);
-      assert.match(res.values.QB_CREATE_RC, /^[1-9]\d*$/, res.stderr);
-      assert.equal(fs.existsSync(path.join(dir, '.planning', 'quick-batches')), false);
+      const again = runBlocks(t, dir, [createBlock()], { ...vars, ...modes, TASK_FILE: lost.values.TASK_FILE, GSD_WS: '' }, ['QB_CREATE_RC']);
+      assert.equal(again.values.QB_CREATE_RC, '0', `the same block with GSD_WS creates it: ${again.stderr}`);
+      assert.deepEqual(lists(), [], 'the list file is gone after the create');
     });
   }
 
@@ -342,7 +323,7 @@ describe('#6532, real bash (the shipped create, init and resume blocks run by a 
     const created = runBlocks(
       t,
       dir,
-      [extractBashFence(BATCH_INIT_PATH, ['QB_OPTIONS_JSON=']), extractBashFence(BATCH_INIT_PATH, TASK_FILE_CREATE), PRINT_BATCH],
+      [createBlock(), PRINT_BATCH],
       { TASK_FILE: writeTasks(dir), VALIDATE_MODE: 'true', RESEARCH_MODE: 'false', GSD_WS: '--ws foo' },
       [],
     );
@@ -447,6 +428,8 @@ describe('#6532, real bash (the argument parsing of the shipped init block is th
     ['the flag on a line after the list', '- add --ws support\n- second task\n--ws foo', 'foo'],
     ['the flag with a task file', '--file .planning/my-tasks.md --ws foo', 'foo'],
     ['a quoted name', '--ws "foo" --validate\n- first task\n- second task', 'foo'],
+    ['the = spelling', '--ws=foo --validate\n- first task\n- second task', 'foo'],
+    ['an item that ends in --ws', '--validate\n- document --ws\n- second task', null],
   ]) {
     test(label, (t) => {
       const dir = createTempProject('gsd-6532-ws-text-');
@@ -470,17 +453,8 @@ describe('#6532, real bash (the argument parsing of the shipped init block is th
 
 // ─── A failed create reports its status ─────────────────────────────────────
 
-describe('#6532, real bash (the shipped batch-init.md create blocks run by a shell): QB_CREATE_RC is the status of create', { skip: SKIP }, () => {
-  for (const [label, fence, listVars] of [
-    ['a task file', TASK_FILE_CREATE, (dir, text) => {
-      const file = path.join(dir, '.planning', 'tasks.md');
-      fs.writeFileSync(file, text);
-      return { TASK_FILE: file };
-    }],
-    ['an inline list', ['quick-batch create', '"$INLINE_TASK_LIST"'], (dir, text) => ({
-      INLINE_TASK_LIST: text, quick_dir: path.join(dir, '.planning', 'quick'),
-    })],
-  ]) {
+describe('#6532, real bash (the shipped batch-init.md create block run by a shell): QB_CREATE_RC is the status of create', { skip: SKIP }, () => {
+  for (const [label, makeList, listVars] of LIST_SOURCES) {
     for (const [what, text, ok] of [['a refused list', '- only one task', false], ['a valid list', '- first task\n- second task', true]]) {
       test(`${label}: ${what}`, (t) => {
         const dir = createTempGitProject('gsd-6532-create-rc-');
@@ -488,13 +462,13 @@ describe('#6532, real bash (the shipped batch-init.md create blocks run by a she
         const res = runBlocks(
           t,
           dir,
-          [launcherBlock(), extractBashFence(BATCH_INIT_PATH, fence)],
-          { ...listVars(dir, text), QB_OPTIONS_JSON: '{"modes":[]}', GSD_WS: '' },
+          [...makeList(), createBlock()],
+          { ...listVars(dir, text), VALIDATE_MODE: 'false', RESEARCH_MODE: 'false', GSD_WS: '' },
           ['QB_CREATE_RC'],
         );
         assert.match(res.values.QB_CREATE_RC, /^\d+$/, `no status reported: ${res.stderr}`);
         assert.equal(res.values.QB_CREATE_RC === '0', ok);
-        assert.equal(fs.existsSync(path.join(dir, '.planning', '.quick-batch-task-list.tmp')), false, 'the scratch file is gone');
+        assert.deepEqual(fs.readdirSync(path.join(dir, '.planning')).filter((name) => name.startsWith('.quick-batch-task-list')), [], 'the scratch file is gone');
       });
     }
   }

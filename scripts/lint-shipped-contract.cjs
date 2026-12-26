@@ -5,6 +5,9 @@
  * lint-shipped-contract.cjs (ADR-4909 D4, #7473): one extractor over every
  * authored surface.
  *
+ *   R4  each variable a shell fence reads has a value: an earlier assignment,
+ *       a declared binding form or the ambient table; a name in the optional
+ *       table may also be read in or after a test of it (#7474)
  *   R7  each command in a shell fence is one the shipped-shell table permits
  *   R8  an argument-taking template carries one labeled <arguments> block
  *   R9  each workflow is reachable from a commands/, agents/ or skills/ loader
@@ -20,9 +23,11 @@ const path = require('node:path');
 const { ExitError, runMain } = require('./lib/cli-exit.cjs');
 const { SURFACES, markdownFiles, shellFences, fencedBlocks, readFence, refusedCallsOfUntagged } = require('./lib/shipped-markdown.cjs');
 const { ALIASES, BUILTINS, EXTERNAL, REFUSED } = require('./lib/shipped-shell-table.cjs');
-const { isDeclared, isUntrackedDeclaration } = require('./lib/shipped-command-scan.cjs');
+const { isDeclared, isUntrackedDeclaration, tokenize } = require('./lib/shipped-command-scan.cjs');
+const { AMBIENT, BINDING_FORMS, OPTIONAL } = require('./lib/shipped-bindings.cjs');
 const { unreachableWorkflows } = require('./command-contract-helpers.cjs');
 const { locateFrontmatterFence } = require('../gsd-core/bin/lib/frontmatter-fence.cjs');
+const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 
 // ── R7: shell commands ───────────────────────────────────────────────────────
 
@@ -66,12 +71,58 @@ function judgeUntagged(text) {
     });
 }
 
+// One reading per file text, shared by R4 and R7.
+const readingCache = new Map();
+function readingsOf(text) {
+  let cached = readingCache.get(text);
+  if (!cached) {
+    const fences = shellFences(text);
+    cached = { fences, readings: fences.map(readFence) };
+    readingCache.set(text, cached);
+  }
+  return cached;
+}
+
+// `shopt …; setopt …` ends with 127 in bash under `set -e`, and so do the two
+// on lines of their own; `||` after either half makes it safe. The walk keeps its
+// own list of substitutions: the lexer reads nestings deeper than recursion here could.
+function unguardedSetopt(script) {
+  const found = [];
+  const pending = [script];
+  while (pending.length) {
+    const tokens = pending.pop();
+    tokens.forEach((token, i) => {
+      for (const sub of token.subs || []) pending.push(sub);
+      if (token.op || token.value !== 'shopt') return;
+      let at = i + 1;
+      while (at < tokens.length && !tokens[at].op) at += 1;
+      if (tokens[at]?.value !== ';' && tokens[at]?.value !== '\n') return;
+      let next = at + 1;
+      while (tokens[next]?.value === '\n' && tokens[next].op) next += 1;
+      if (tokens[next]?.value !== 'setopt') return;
+      let end = next + 1;
+      while (end < tokens.length && !tokens[end].op) end += 1;
+      if (tokens[end]?.value !== '||') found.push(token.start);
+    });
+  }
+  return found.sort((a, b) => a - b);
+}
+
+function judgeSetopt(fence) {
+  if (!fence.body.includes('setopt')) return [];
+  return unguardedSetopt(tokenize(fence.body, { shell: true })).map((offset) => ({
+    reason: 'unguarded_setopt',
+    line: fence.startLine + 1 + fence.body.slice(0, offset).split('\n').length - 1,
+    detail: '`shopt …` followed by `setopt …` ends a `set -e` shell: write `shopt … || setopt …`',
+  }));
+}
+
 // Findings of one file's shell fences.
 function judgeShell(text) {
-  const fences = shellFences(text);
-  const readings = fences.map(readFence);
+  const { fences, readings } = readingsOf(text);
   const defined = new Set(readings.flatMap((r) => [...r.definitions]));
-  return readings.flatMap((reading) => [
+  return readings.flatMap((reading, index) => [
+    ...judgeSetopt(fences[index]),
     ...reading.problems,
     ...reading.calls.flatMap((call) => {
       const verdict = judgeCall(call, defined);
@@ -90,6 +141,138 @@ const checkShell = ({ files }) =>
   files.flatMap(({ file, text }) =>
     [...unterminatedFences(text), ...judgeShell(text), ...judgeUntagged(text), ...untrackedDeclarations(text)]
       .map((finding) => ({ file, ...finding })));
+
+// ── R4: every read has a value ───────────────────────────────────────────────
+
+// A position in a file: its line, then its offset in that line's fence.
+const position = (line, offset = 0) => line * 1e6 + offset;
+
+
+// What one file binds (`bound`: name → first position), takes from its caller
+// (`taken`: name → position of the line) and reads without a guard.
+function variablesOf(text) {
+  const { fences, readings } = readingsOf(text);
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const bound = new Map();
+  const taken = new Map();
+  const bind = (map, name, at) => {
+    if (!map.has(name) || at < map.get(name)) map.set(name, at);
+  };
+  const shellLines = new Set();
+  const reads = [];
+  fences.forEach((fence, index) => {
+    fence.body.split('\n').forEach((_, i) => shellLines.add(fence.startLine + 1 + i));
+    const { assignments } = readings[index];
+    for (const { name, line, at } of assignments) bind(bound, name, position(line, at));
+    // Where this fence first tests each name.
+    const tested = new Map();
+    for (const read of readings[index].reads) if (read.tested) bind(tested, read.name, read.at);
+    for (const read of readings[index].reads) {
+      if (read.guarded) continue;
+      if (Object.hasOwn(OPTIONAL, read.name) && (read.tested || tested.get(read.name) < read.at)) continue;
+      reads.push({ name: read.name, line: read.line, at: position(read.line, read.at) });
+    }
+  });
+  const fencedLines = new Set(fencedBlocks(text).flatMap((block) =>
+    block.body.split('\n').map((_, i) => block.startLine + 1 + i)));
+  lines.forEach((source, index) => {
+    if (shellLines.has(index + 1)) return;
+    for (const row of BINDING_FORMS) {
+      if (row.outsideFences && fencedLines.has(index + 1)) continue;
+      for (const name of row.prose(source)) bind(row.fromCaller ? taken : bound, name, position(index + 1));
+    }
+  });
+  return { lines, bound, taken, reads };
+}
+
+// What may stand between a load's verb and its path: "Read+execute", "read and
+// follow", "Run the installed", "Read and execute **Part 1** of", "read the
+// "X" section of". A comment marker is what a wrapped shell comment leaves.
+const LOAD_PHRASE = '\\b(?:[Rr]ead|[Ll]oad|[Ff]ollow|[Ee]xecute|[Rr]un)(?:s|ing)?'
+  + '(?:(?: *\\+ *| +and +| +then +)(?:execute|follow|run|apply))?'
+  + '(?: +the)?(?: +installed)?(?: +\\*{0,2}Part \\d\\*{0,2} +of)?(?: +the +"[^"]{1,40}" +(?:# +)?section +of)?'
+  + '\\*{0,2}(?: +|\\()' + '`?(?:[^\\s`]*/)?';
+
+// The paragraphs of `lines`, each joined into one string, with the line number
+// of an offset in it.
+function paragraphs(lines) {
+  const out = [];
+  let open = null;
+  lines.forEach((source, index) => {
+    const line = source.replace(/^\s*>\s?/, '').trim();
+    if (!line) { open = null; return; }
+    if (!open) out.push(open = { text: '', starts: [] });
+    open.starts.push([open.text.length, index + 1]);
+    open.text += `${line} `;
+  });
+  return out;
+}
+
+// The first line of `lines` that loads the part at `file`, or 0. A load is an
+// `@` include or a load phrase directly before the path, on one line or wrapped;
+// naming the path is not.
+function loadLine(lines, file) {
+  const inWorkflows = file.replace(/^gsd-core\/workflows\//, '');
+  const key = inWorkflows !== file && inWorkflows.includes('/') ? inWorkflows : file.replace(/^gsd-core\//, '');
+  if (!lines.some((line) => line.includes(key))) return 0;
+  const path_ = `(?<![A-Za-z0-9_-])${escapeRegex(key)}(?![A-Za-z0-9_-])`;
+  const load = new RegExp(`(?:@[^\\s\`]*?|${LOAD_PHRASE})${path_}`, 'd');
+  for (const { text, starts } of paragraphs(lines)) {
+    const found = load.exec(text);
+    if (!found) continue;
+    const at = found.indices[0][1] - key.length;
+    return starts.findLast(([offset]) => offset <= at)[1];
+  }
+  return 0;
+}
+
+function checkVariables({ files, gsdFiles }) {
+  const texts = new Map(files.map(({ file, text }) => [file, text]));
+  for (const [rel, text] of gsdFiles) texts.set(`gsd-core/${rel}`, text);
+  const variables = new Map();
+  const of = (file) => {
+    if (!variables.has(file)) variables.set(file, variablesOf(texts.get(file)));
+    return variables.get(file);
+  };
+  const loaders = new Map();
+  const loadersOf = (part) => {
+    if (!loaders.has(part)) {
+      loaders.set(part, [...texts.keys()]
+        .filter((file) => file !== part)
+        .map((file) => ({ file, line: loadLine(of(file).lines, part) }))
+        .filter(({ line }) => line));
+    }
+    return loaders.get(part);
+  };
+  const ambient = (name) => name === 'ARGUMENTS' || Object.hasOwn(AMBIENT, name);
+  // Whether `name` has a value in `file` before `at`. A name taken from the
+  // caller counts where some file loads the part; each loader is judged below.
+  const has = (file, name, at) => {
+    const { bound, taken } = of(file);
+    return ambient(name) || bound.get(name) < at || (taken.get(name) < at && loadersOf(file).length > 0);
+  };
+
+  const found = new Map();
+  const report = (file, line, name, note = '') => {
+    found.set(`${file}\0${line}\0${name}`, {
+      file, line, reason: 'unassigned_variable', detail: `${name} has no value here${note}`,
+    });
+  };
+  for (const { file } of files) {
+    const { reads, taken } = of(file);
+    // R8 owns ARGUMENTS; `has` treats it as bound.
+    for (const read of reads) if (!has(file, read.name, read.at)) report(file, read.line, read.name);
+    for (const [name] of taken) {
+      for (const loader of loadersOf(file)) {
+        // On the load's own line the binding may stand first.
+        if (!has(loader.file, name, position(loader.line + 1))) {
+          report(loader.file, loader.line, name, `, and ${file} takes it from the caller`);
+        }
+      }
+    }
+  }
+  return [...found.values()];
+}
 
 // ── R8: the labeled arguments block ──────────────────────────────────────────
 
@@ -164,7 +347,8 @@ function checkReachability({ files, gsdFiles }) {
 // ── the run ──────────────────────────────────────────────────────────────────
 
 const RULES = Object.freeze([
-  { id: 'R7', reasons: ['disallowed_command', 'disallowed_flag', 'not_shell', 'untracked_ignore', 'unparsed_shell'], check: checkShell },
+  { id: 'R4', reasons: ['unassigned_variable'], check: checkVariables },
+  { id: 'R7', reasons: ['disallowed_command', 'disallowed_flag', 'not_shell', 'untracked_ignore', 'unparsed_shell', 'unguarded_setopt'], check: checkShell },
   { id: 'R8', reasons: ['unlabeled_arguments', 'malformed_arguments_block', 'unlabeled_argument_parse'], check: checkArguments },
   { id: 'R9', reasons: ['unreachable_workflow'], check: checkReachability },
 ]);

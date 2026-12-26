@@ -380,6 +380,13 @@ describe('#3311 milestone lock: advance-plan position checks', () => {
     const before = readClaim(tmpDir);
     assert.strictEqual(before.updated_at, T0);
 
+    // #7460 promise 1: the position comes from the plan files; plan 1 of 3 is finished.
+    const phaseDir = path.join(tmpDir, '.planning', 'phases', '01-setup');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    for (const file of ['01-01-PLAN.md', '01-02-PLAN.md', '01-03-PLAN.md', '01-01-SUMMARY.md']) {
+      fs.writeFileSync(path.join(phaseDir, file), '# plan\n');
+    }
+
     const adv = runGsdTools(
       ['state', 'advance-plan'],
       tmpDir,
@@ -753,6 +760,12 @@ describe('#6996 milestone lock: phase.complete position check', () => {
       applyShape();
       begin('1', at(SESSION_A, 0));
       begin('3', at(SESSION_B, 1000), '2');
+      // #7460 promise 1: advance-plan needs phase 3's plans; the first is finished.
+      const phase3 = path.join(tmpDir, '.planning', 'phases', '03-ui');
+      fs.mkdirSync(phase3, { recursive: true });
+      for (const file of ['03-01-PLAN.md', '03-02-PLAN.md', '03-01-SUMMARY.md']) {
+        fs.writeFileSync(path.join(phase3, file), '# plan\n');
+      }
       const advance = runGsdTools(['state', 'advance-plan'], tmpDir, at(SESSION_B, 2000));
       assert.ok(advance.success, `advance-plan failed: ${advance.error}`);
       assert.strictEqual(JSON.parse(advance.output).advanced, true);
@@ -925,7 +938,12 @@ describe('#3311 guard: advancePlan stays a targeted field replace', () => {
       '',
     ].join('\n');
 
-    const result = transitionCore(before, { kind: 'advancePlan' }, { clock: fixedClock, sourcePath: 'STATE.md' });
+    // #7460: the position comes from the plan files, so the pure core is handed one.
+    const disk = {
+      state: 'position', dir: '02-api', ordinal: 2, total: 3,
+      planName: '02-02-PLAN.md', openPlans: ['02-02-PLAN.md', '02-03-PLAN.md'], blocked: [],
+    };
+    const result = transitionCore(before, { kind: 'advancePlan', disk }, { clock: fixedClock, sourcePath: 'STATE.md' });
     const after = result.content;
 
     const section = (text) => {

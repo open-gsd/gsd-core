@@ -53,7 +53,7 @@ fi
 if [[ "$QB_PARSE_JSON" == @file:* ]]; then QB_PARSE_JSON=$(cat "${QB_PARSE_JSON#@file:}"); fi
 ```
 
-Parse `$QB_PARSE_JSON` for `jobs` (`"auto"` or an integer), `validate` (bool), `research` (bool), `resume` (batch id or null). Store as `$JOBS`, `$VALIDATE_MODE`, `$RESEARCH_MODE`, `$RESUME_BATCH_ID` (empty for null). A new shell call has none of them, so assign the last three before the init block, which stops without them. These two mode variables are the invocation's flags only; the init block below replaces them with the modes the run uses (#6532).
+Parse `$QB_PARSE_JSON` for `jobs` (`"auto"` or an integer), `validate` (bool), `research` (bool), `resume` (batch id or null). Set `JOBS`, `VALIDATE_MODE`, `RESEARCH_MODE` and `RESUME_BATCH_ID` (empty for null) to those values in each block that reads them; write a resume id only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. The two modes are the invocation's flags only: the init block below stops without the last three values and prints the modes the run uses, which take their place from there on (#6532).
 
 Extract the raw task-list text / `--file <path>` from the `<arguments>` block (everything that is not `--jobs <v>`, `--validate`, `--research`, `--resume <id>`, `--ws <name>`, or `--file <path>`'s own flag pair).
 
@@ -74,7 +74,8 @@ case "${VALIDATE_MODE-}:${RESEARCH_MODE-}:${RESUME_BATCH_ID+set}" in
 esac
 VALIDATE_PARAM=""; if [ "$VALIDATE_MODE" = true ]; then VALIDATE_PARAM="--validate"; fi
 RESEARCH_PARAM=""; if [ "$RESEARCH_MODE" = true ]; then RESEARCH_PARAM="--research"; fi
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 INIT=$(gsd_run query init.quick-batch ${GSD_WS:+--ws=${GSD_WS##* }} ${RESUME_BATCH_ID:+--resume} ${RESUME_BATCH_ID:+"$RESUME_BATCH_ID"} $VALIDATE_PARAM $RESEARCH_PARAM) || exit 1
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 QB_MODES=$(printf '%s' "$INIT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const m=JSON.parse(s).modes;if(!Array.isArray(m))throw 0;process.stdout.write(m.join(" "))}catch{console.error("init.quick-batch: no modes array");process.exit(1)}})') || exit 1
@@ -131,7 +132,7 @@ CAPACITY=$(gsd_run query dispatch-capacity --raw 2>/dev/null || echo 1)
 @gsd-core/references/dispatch-isolation-gate.md and run its `Resolve
 ISOLATION`, `Single-agent dispatch sites`, and `Resolve the harness flag`
 blocks in order; they set `ISOLATION`/`HARNESS_FLAG` via `query
-dispatch-isolation`. `ISOLATION` gates every worktree decision below —
+dispatch-isolation`. Set `ISOLATION` to that value in each block that reads it. `ISOLATION` gates every worktree decision below —
 substitute `{harnessFlag}` in Step 6's `Agent()` with `$HARNESS_FLAG`+comma
 when `ISOLATION = "harness-worktree"`, else empty.
 
@@ -164,6 +165,8 @@ batch via `quick-batch create`, setting the same `$BATCH_ID`/
 `$BATCH_MANIFEST_JSON` pair.
 
 Either path converges on the same post-condition — continue to Step 3.
+
+Set `BATCH_ID` and `ITEM_COUNT` to that batch's id and item count and write them into each block that reads them: shell variables do not survive between blocks.
 
 ---
 

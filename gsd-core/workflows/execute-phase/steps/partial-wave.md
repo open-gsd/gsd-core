@@ -1,4 +1,6 @@
 <step name="handle_partial_wave_execution">
+From the caller: `PHASE_NUMBER`.
+
 If `WAVE_FILTER` was used, re-run plan discovery after execution:
 
 ```bash

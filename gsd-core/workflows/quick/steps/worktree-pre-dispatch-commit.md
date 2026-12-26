@@ -1,5 +1,7 @@
 **Step 5.6: Pre-dispatch artifact commit (worktree mode only)**
 
+From the caller: `USE_WORKTREES`, `ISOLATION`, `QUICK_DIR`, `quick_id`, `DISCUSS_MODE`, `RESEARCH_MODE`, `DESCRIPTION`. Write their values into each block that reads them; `DESCRIPTION` is user text, so read it from its temp file as the caller says.
+
 When `USE_WORKTREES !== "false"`, commit PLAN.md — plus CONTEXT.md and/or RESEARCH.md
 when the discussion/research phases produced them — to the current branch **before**
 spawning the executor. This ensures the worktree inherits these artifacts at its branch

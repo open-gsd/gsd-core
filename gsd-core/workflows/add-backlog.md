@@ -54,17 +54,17 @@ Plans:
 
 ## Step 4: Create the phase directory
 
-Apply the `project_code` prefix (if set in `config.json`) so the backlog directory name is consistent with all other phase-creation paths:
+Apply the `project_code` prefix, read by the block below, so the backlog directory name is consistent with all other phase-creation paths:
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-SLUG=$(gsd_run query generate-slug "$GSD_ARGS" --raw)
+SLUG=$(gsd_run query generate-slug " $GSD_ARGS" --raw)
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
-PROJECT_CODE=$(gsd_run query config-get project_code --raw 2>/dev/null || echo "")
+PROJECT_CODE=$(gsd_run query config-get project_code --raw ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null || echo "")
 PREFIX=$([ -n "$PROJECT_CODE" ] && echo "${PROJECT_CODE}-" || echo "")
 PHASE_DIR="${PLANNING_ROOT}/phases/${PREFIX}${NEXT}-${SLUG}"
 mkdir -p "${PHASE_DIR}"

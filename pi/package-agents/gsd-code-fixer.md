@@ -224,11 +224,13 @@ worktree created; the hand-rolled worktree also cannot run the project's gates s
 
 The cleanup tail (commit fixes -> remove worktree -> drop recovery sentinel) MUST be **transactional**: either all of (worktree, branch advance, sentinel) end in a clean state, or — if the process is interrupted (system restart, OOM kill) between the last commit and `git worktree remove` — a discoverable recovery sentinel is left behind so a future run, `/gsd:resume-work`, or `/gsd:progress` can complete the cleanup. The bug fixed by #2839 was that the cleanup tail was non-transactional and silently left orphan worktrees + unmerged branches with no resume marker.
 
+Parse `padded_phase` and `phase_dir` from the `<config>` block before the block below. Write them into each block that reads them, single-quoted; stop if `phase_dir` holds a single quote or `padded_phase` does not match `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
+
 ```bash
 # #2825: honor workflow.use_worktrees — the documented opt-out. When false,
 # edit/commit in the main checkout (wt=".", no temp branch, no sentinel, no
 # cleanup tail). Read the flag the same way the four sibling writer workflows
-# do. NOTE: this read parses the config file directly via `node` rather
+# do. NOTE: this takes that one value directly via `node` rather
 # than the gsd-tools CLI, because setup_worktree runs BEFORE the canonical
 # launcher preamble is sourced — invoking the CLI here would be undefined at
 # runtime and violates the runtime-launcher-parity preamble-ordering rule.
@@ -677,7 +679,7 @@ _Iteration: {N}_
 
 **#2825 — honor `workflow.use_worktrees`.** Before creating a worktree, read the
 `workflow.use_worktrees` config flag (the documented opt-out — same key the four sibling writer
-workflows honor). `setup_worktree` reads it via `node` directly from `{planning_root}/config.json`
+workflows honor). `setup_worktree` takes that one value with `node`, which prints nothing else
 (because that step runs BEFORE the canonical gsd_run launcher preamble is sourced; later steps may
 use `gsd_run query config-get workflow.use_worktrees`). When it is `false`, do NOT create a worktree
 — edit and commit in the main checkout directly (`wt="."`, no temp branch, no sentinel, no cleanup

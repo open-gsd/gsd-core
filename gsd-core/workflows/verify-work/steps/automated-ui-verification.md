@@ -1,6 +1,8 @@
 <step name="automated_ui_verification">
 **Automated UI Verification (when Playwright-MCP is available)**
 
+From the caller: `PHASE_DIR`. Write its value into each block that reads it.
+
 Before UAT, check whether Playwright/Puppeteer MCP tools are available. UI-phase
 activation itself (`ui_phase_active`) is already resolved at init time — this
 section is only reached when that fact is `true` (see the `state:ui-phase-active`
