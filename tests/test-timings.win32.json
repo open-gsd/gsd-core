@@ -11,7 +11,7 @@
     "test-timings-windows-latest-job4.jsonl",
     "test-timings-windows-latest-job5.jsonl"
   ],
-  "file_count": 353,
+  "file_count": 354,
   "timings": {
     "5100-win32-bare-bash-sentinel.property.test.cjs": 35,
     "adr-612-bracket-new-project-config.test.cjs": 243,
@@ -270,6 +270,7 @@
     "quick-batch.test.cjs": 1037,
     "quick-branching.test.cjs": 5260,
     "quick-commit-boundary.test.cjs": 4813,
+    "quick-execution-contexts.test.cjs": 43582,
     "quick-review-scope-tip-bound.test.cjs": 5294,
     "read-guard.test.cjs": 1809,
     "reapply-verify-hunks.test.cjs": 17225,
