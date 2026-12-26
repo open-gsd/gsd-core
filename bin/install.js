@@ -1397,7 +1397,7 @@ const resolveNodeRunner = hooksSurface.resolveNodeRunner;
 const buildNodeRunnerChainToken = hooksSurface.buildNodeRunnerChainToken;
 const resolveBashRunner = hooksSurface.resolveBashRunner;
 const gsdHookCallFile = hooksSurface.gsdHookCallFile;
-const { gsdHookCallPath, forwardSlashes,hookScriptFile, installHookFile, isThisInstallsHook, isThisInstallsSharedHook, REMOVED_HOOK_FILES, comparedByScript } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
+const { gsdHookCallPath, forwardSlashes, hookScriptFile, installHookFile, isThisInstallsHook, isThisInstallsSharedHook, REMOVED_HOOK_FILES, comparedByScript } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const indexHooks = hooksSurface.indexHooks;
 // applySettingsJsonHooks: mutates settings.hooks.* in place with all GSD-managed
 // hook registrations for settings.json-surface runtimes (ADR-857 phase 5f-1b).
@@ -15065,15 +15065,13 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // check inside projectLocalHookPrefix.
   const localPrefix = projectLocalHookPrefix({ runtime, dirName, hookPathStyle: hostBehaviorsFor(runtime).hookPathStyle });
   const settingsEntrypoints = [];
-  // #7539: the shell this install writes for; a call it cannot run does not count as GSD's working one.
-  const writesPowerShell = hooksSurface.usesPowerShellHookShell({ platform: process.platform, runtime });
   // #7539: one decision per install, from the entries that are there: a --portable-hooks install stays portable when it
   // is reinstalled without the flag, its missing rows included (#3662).
   // Antigravity keeps its hooks in hooks.json, so that file is asked too.
   const antigravityKept = plan.hooksSurface === 'antigravity-hooks-json'
     && hooksSurface.keepsPortableAntigravityHooks(antigravityHooksJsonDir(isGlobal, targetDir), targetDir);
   const keptPortable = !hasPortableHooks
-    && (antigravityKept || (isGlobal && hooksSurface.keepsPortableHooks(settings, targetDir, writesPowerShell)));
+    && (antigravityKept || (isGlobal && hooksSurface.keepsPortableHooks(settings, targetDir)));
   if (keptPortable) notePortableKept(antigravityKept ? 'hooks.json' : settingsFileName);
   const portableHooks = hasPortableHooks || keptPortable;
   const hookOpts = {
@@ -15091,7 +15089,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // #7539: all or nothing: the calls that are already there take the portable command too. A local install's commands
   // go through $CLAUDE_PROJECT_DIR and have no portable form.
   if (portableHooks && isGlobal && hooksSurface.makeHooksPortable(settings, targetDir,
-    (hookFile, statusLine) => buildHookCommand(targetDir, hookFile, { ...hookOpts, statusLine }), writesPowerShell)) {
+    (hookFile, statusLine) => buildHookCommand(targetDir, hookFile, { ...hookOpts, statusLine }))) {
     console.log(`  ${green}✓${reset} Rewrote GSD hook commands to their portable form (#7539)`);
   }
   // #2979: local-install hook commands also use a runner GUI/minimal-PATH

@@ -68,7 +68,7 @@ import {
   JS_RUNNER_NAME,
   powerShellQuote,
   installHookFile,
-  gsdHookWorks,
+  gsdHookWorks, gsdHookStandsIn,
   gsdScriptPlace,
   isThisInstallsHook,
   hookScriptFile,
@@ -815,7 +815,7 @@ function buildPowerShellStatusLineCommand(scriptPath: string, opts?: NodeNormOpt
  * Read the script back out of a PowerShell runner or statusLine command, as the
  * POSIX path/token pair projectLegacySettingsHookCommand takes. null when the
  * command is not one of GSD's PowerShell shapes. A command this refuses stays in the file as written; on a host that
- * writes no PowerShell it does not count as working (gsdHookWorks), so GSD's own call is added beside it (#7539).
+ * writes no PowerShell it does not stand in for GSD's (gsdHookStandsIn), so GSD's own call is added beside it (#7539).
  */
 function parsePowerShellScript(command: string): { scriptPath: string; scriptToken: string } | null {
   // A path bash would expand or re-quote (`$`, backtick, `"`) has no faithful POSIX
@@ -3829,7 +3829,7 @@ function countsAsRegistered(h: Record<string, unknown>, stem: string, installDir
     { isGlobal: boolean; powerShell: boolean; command?: string | null; ownScript?: boolean }): boolean {
   if (!registersHook(h, stem, installDir, isGlobal)) return Boolean(h) && command !== null && h['command'] === command;
   if (hasArgs(h) || !callsRowScript(h, stem, installDir) || h['command'] === command) return true;
-  return gsdHookWorks(h, { installDir, powerShell }) && (!ownScript || callsOwnScript(h, installDir, isGlobal));
+  return gsdHookStandsIn(h, { installDir, powerShell }) && (!ownScript || callsOwnScript(h, installDir, isGlobal));
 }
 
 /** #7539: whether a hook that calls a script calls one in this install's hooks folder. */
@@ -3945,8 +3945,8 @@ function settingsCalls(settings: any): HookEntry[] {
 }
 
 /** A plain, unconditional, working call of a GSD script of this global install: the file it calls, else null. */
-function ownWorkingCall(h: HookEntry, installDir: string, powerShell: boolean): string | null {
-  if (!runsEveryTime(h) || hasArgs(h as unknown as Record<string, unknown>) || !gsdHookWorks(h, { installDir, powerShell })
+function ownWorkingCall(h: HookEntry, installDir: string): string | null {
+  if (!runsEveryTime(h) || hasArgs(h as unknown as Record<string, unknown>) || !gsdHookWorks(h, { installDir })
     || gsdScriptPlace(h, installDir, true) !== 'own') return null;
   return gsdHookCallFile(h, { installDir });
 }
@@ -3959,8 +3959,8 @@ function ownWorkingCall(h: HookEntry, installDir: string, powerShell: boolean): 
  * PowerShell `$HOME` call alone says nothing: on Windows the runner rewrite gives a hand-written `$HOME` call that
  * form. Asked once per install, so that a reinstall without the flag keeps every command portable.
  */
-function keepsPortableHooks(settings: any, installDir: string, powerShell: boolean): boolean {
-  const calls = settingsCalls(settings).filter((h) => ownWorkingCall(h, installDir, powerShell) !== null).map((h) => {
+function keepsPortableHooks(settings: any, installDir: string): boolean {
+  const calls = settingsCalls(settings).filter((h) => ownWorkingCall(h, installDir) !== null).map((h) => {
     const command = String(h.command).trim();
     const spelled = (gsdHookCallPath(h, { installDir }) as string).startsWith('$HOME/');
     return { h, spelled, resolver: RESOLVER_RUNNER_COMMAND.test(command), powerShell: spelled && isPowerShellRunnerCommand(command) };
@@ -4001,7 +4001,7 @@ function keepsPortableKimiHooks(configPath: string, hooksRoot: string): boolean 
       return [];
     }
   });
-  return keepsPortableHooks({ hooks: { kimi: [{ hooks }] } }, hooksRoot, usesPowerShellHookShell({ runtime: 'kimi' }));
+  return keepsPortableHooks({ hooks: { kimi: [{ hooks }] } }, hooksRoot);
 }
 
 /**
@@ -4009,10 +4009,10 @@ function keepsPortableKimiHooks(configPath: string, hooksRoot: string): boolean 
  * command this install writes for it (`build`); timeout, matcher and position stay. Returns whether anything changed.
  */
 function makeHooksPortable(settings: any, installDir: string,
-  build: (file: string, statusLine: boolean) => string | null, powerShell: boolean): boolean {
+  build: (file: string, statusLine: boolean) => string | null): boolean {
   let changed = false;
   for (const h of settingsCalls(settings)) {
-    const file = ownWorkingCall(h, installDir, powerShell);
+    const file = ownWorkingCall(h, installDir);
     if (file === null || !fs.existsSync(path.join(installDir, 'hooks', file))) continue;
     const command = build(file, h === settings.statusLine);
     if (!command) continue;
@@ -4040,7 +4040,7 @@ function noteReliedOnEntry(entries: any[], event: string, file: string, installD
   const registering = hooksOfGroups(entries).filter((h) => h && registersHook(h, stem, installDir, isGlobal));
   // A working call of this install's own script stands for the row; one of another path does not.
   if (registering.length > 0 && !registering.some((h) => !hasArgs(h) && callsRowScript(h, stem, installDir)
-    && gsdHookWorks(h, { installDir, powerShell }) && callsOwnScript(h, installDir, isGlobal))) {
+    && gsdHookStandsIn(h, { installDir, powerShell }) && callsOwnScript(h, installDir, isGlobal))) {
     console.log(`  ${yellow}i${reset}  ${configFileRead.printablePath(event)}: a hook passes ${file} in args or url — GSD relies on that entry and registered none of its own`);
   }
 }

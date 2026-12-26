@@ -330,6 +330,8 @@ interface ReadCall {
   inert: string;
   /** Whether a shell runs the script: the runner fits the file, and the path's `~` or `$` expands. */
   works: boolean;
+  /** The command is a runner that only bash can run: the installer's node chain or its resolver script. */
+  bashOnly?: boolean;
 }
 
 /** gsdHookCallPath's reading. */
@@ -372,10 +374,11 @@ function readCall(hook: HookCall, opts: HookCallOptions): ReadCall | null {
   // The mask also covers `"$HOME/…/hooks/`, which the anchored argument form reads only as written.
   if (powerShell !== undefined) return call(powerShell ?? powerShellCallPath(command) ?? null, 'node');
   const rest = masked.replace(/^&[ \t]+/, '');
+  const bashOnly = (found: ReadCall | null): ReadCall | null => found && { ...found, bashOnly: true };
   const chained = afterNodeChain(rest)?.match(CHAIN_CALL_REST);
-  if (chained) return call(readPathWord(chained[1]), 'node');
+  if (chained) return bashOnly(call(readPathWord(chained[1]), 'node'));
   const resolved = rest.match(RESOLVER_CALL_SHAPE);
-  if (resolved) return substitutes(resolved[1]) ? null : call(readPathWord(resolved[2]), 'node');
+  if (resolved) return substitutes(resolved[1]) ? null : bashOnly(call(readPathWord(resolved[2]), 'node'));
   const encoded = rest.match(ENCODED_PROJECT_CALL_SHAPE);
   if (encoded) return call(asWritten(`$CLAUDE_PROJECT_DIR${encoded[2]}`), runnerOf(encoded[1]));
   const m = rest.match(PLAIN_CALL_SHAPE);
@@ -407,13 +410,23 @@ export interface TargetShell {
 }
 
 /**
- * #7539: whether a hook that calls a script also runs it; `bash x.js` and `node '$HOME/x.js'` do not. Where GSD writes
- * no PowerShell, no PowerShell command runs, and no hook marked for that shell. Decided here alone.
+ * #7539: whether a hook that calls a script also runs it; `bash x.js` and `node '$HOME/x.js'` do not. This judges the
+ * spelling alone, on whichever host reads it; gsdHookStandsIn asks about the shell.
  */
-export function gsdHookWorks(hook: HookCall, opts: HookCallOptions & TargetShell): boolean {
+export function gsdHookWorks(hook: HookCall, opts: HookCallOptions = {}): boolean {
+  return readCall(hook, opts)?.works === true;
+}
+
+/**
+ * #7539: whether a call stands in for GSD's own: it works, in the shell this install writes for. Where that is
+ * PowerShell, the node chain and the resolver script do not run; elsewhere no PowerShell command does, and no hook
+ * marked for that shell. Decided here alone.
+ */
+export function gsdHookStandsIn(hook: HookCall, opts: HookCallOptions & TargetShell): boolean {
   const call = readCall(hook, opts);
   if (call?.works !== true) return false;
-  return opts.powerShell || (hook.shell !== 'powershell' && powerShellCallPath(String(hook.command).trim()) === undefined);
+  if (opts.powerShell) return !call.bashOnly;
+  return hook.shell !== 'powershell' && powerShellCallPath(String(hook.command).trim()) === undefined;
 }
 
 export interface ScriptScope {
@@ -585,7 +598,7 @@ export function keyOf(value: unknown, self: unknown = value): unknown {
 export function comparedByScript<T extends HookCall>(hook: T, installDir: string, isGlobal: boolean, powerShell: boolean): T {
   if (!hook || typeof hook.command !== 'string' || hook.args) return hook;
   const call = { command: hook.command, shell: hook.shell };
-  const script = gsdHookWorks(call, { installDir, powerShell }) ? hookScriptFile(call, installDir, isGlobal) : null;
+  const script = gsdHookStandsIn(call, { installDir, powerShell }) ? hookScriptFile(call, installDir, isGlobal) : null;
   if (script === null) return hook;
   const name = gsdHookCallFile(call, { installDir }) ?? '';
   return { ...hook, command: JSON.stringify([process.platform === 'win32' ? name.toLowerCase() : name, script]) };

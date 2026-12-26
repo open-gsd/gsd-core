@@ -615,8 +615,9 @@ portable installs spell the script path `$HOME`-relative. The statusline is writ
 has no `shell` key. The bash resolver is used on POSIX hosts and for non-Claude runtimes. A config
 root shared between Windows and WSL holds the form of whichever environment ran the last install:
 re-running install or update on Linux rewrites the PowerShell entries whose script is there (and drops their `shell` key)
-back to the bash form. A PowerShell command whose script path holds `$`, a backtick or a double quote cannot be rewritten that
-way: it stays as written, and GSD adds its own command beside it.
+back to the bash form. A command whose script path holds `$`, a backtick or a double quote may not be rewritable: it stays as
+written and, when this environment's shell cannot run it, GSD adds its own command beside it (on Windows, Git Bash runs the
+bash one too, so such a hook can run twice there).
 
 To pin down which node a given environment picks, run the resolver directly with
 `GSD_NODE_RUNNER_NO_FALLBACKS=1` (first-argument-only resolution) — it prints a stderr
