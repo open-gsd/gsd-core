@@ -2144,14 +2144,15 @@ function executingPhaseOtherThan(body: string, planned: string | number, read: S
   const visible = maskClosedFences(body);
   const own = statePhaseId(planned, read, String(planned)) ?? String(planned);
   const line = stateExtractField(sliceCurrentPositionSection(visible) ?? '', 'Phase');
+  const idOf = statePhaseReader(visible, read, own);
   let id: string | null;
   if (line !== null) {
     // The line that states the position decides. Without the `— EXECUTING` marker `begin-phase` writes it is the
     // planning position, even when the frontmatter status says `executing` (#3818).
-    id = hasExecutingMarker(line) ? statePhaseId(line, read, own) : null;
+    id = hasExecutingMarker(line) ? idOf(line) : null;
   } else {
     // With no such line: the `Current Phase` header, where `Status` says that same phase is executing.
-    const header = statePhaseReader(visible, read, own)(stateExtractField(visible, 'Current Phase'));
+    const header = idOf(stateExtractField(visible, 'Current Phase'));
     const said = executingStatusId(stateExtractField(visible, 'Status'));
     id = header !== null && said !== null && sameStatePhase(header, said, read) ? header : null;
   }
