@@ -32035,6 +32035,14 @@ describe('#7460: Current Position and the text above the first heading are read 
     assert.match(after, /^Status: Blocked on legal$/m);
   });
 
+  test('#7460: a total below the section stays when the number was read above it', (t) => {
+    const state = titled('## Phase 2 prep', '', 'Current Plan: 1', '', '## Current Position', '', 'Phase: 1 (One)', 'Status: In progress', '',
+      '## Previous Phase', '', 'Total Plans in Phase: 5');
+    const { after } = advance7460(t, { state });
+    assert.strictEqual(line7460(after, 'Current Plan'), '2');
+    assert.strictEqual(line7460(after, 'Total Plans in Phase'), '5');
+  });
+
   test('#7460: a bold `**Plan**` in the section is corrected beside a header `**Current Plan:**`', (t) => {
     const state = titled('**Current Plan:** 1', '**Total Plans in Phase:** 3', '',
       '## Current Position', '', 'Phase: 1 (One)', '**Plan**: 1 of 3', 'Status: In progress');
@@ -32149,6 +32157,8 @@ describe('#7460: Current Position and the text above the first heading are read 
   for (const [name, state, marks, fields] of [
     ['a later `## History` / `Current Plan`',
       titled(...cp('Plan: 1 of 3', 'Status: In progress'), '', '## History', '', 'Current Plan: 7'), 'doo', ['current_plan']],
+    ['a `Current Plan` above, every plan superseded',
+      titled('## Notes', '', 'Current Plan: 7', '', ...cp('Plan: 1 of 2', 'Status: In progress')), 'ss', ['current_plan']],
     ['a later bold `**Status:**`, nothing to write',
       lines7459(...fm('status: executing'), ...cp('Plan: 3 of 3', 'Status: Phase complete — ready for verification'), '',
         '## History', '', '**Status:** In progress', ''), 'ddd', ['status']],
