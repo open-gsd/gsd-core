@@ -319,6 +319,7 @@ module.exports = {
   "tests/quick-batch.test.cjs",
   "tests/quick-branching.test.cjs",
   "tests/quick-commit-boundary.test.cjs",
+  "tests/quick-execution-contexts.test.cjs",
   "tests/quick-isolation-record-run-key-6596.test.cjs",
   "tests/quick-resume.test.cjs",
   "tests/quick-review-scope-tip-bound.test.cjs",

@@ -38,6 +38,9 @@ import verificationMod = require('./verification.cjs');
 const { resolvePhaseArtifactFile } = verificationMod;
 import { PathAcceptance } from './security.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
+import { platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6533: CJS module without typed exports
+import planningWorkspace = require('./planning-workspace.cjs');
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoaderModule = require('./config-loader.cjs');
@@ -125,6 +128,8 @@ interface RawHook {
   check?: unknown;
   /** #4209 DISP-02: step-only reviewer-lane opt-in trait; validated boolean upstream. */
   supportsReviewerLanes?: unknown;
+  /** #6533 (ADR-6178 D1): the execution contexts the hook runs in; absent = unannotated. */
+  executionContexts?: unknown;
 }
 
 type HookKind = 'step' | 'contribution' | 'gate';
@@ -168,11 +173,37 @@ interface ResolveLoopHooksInput {
    * `active` field is a compile error, never silently treated as truthy.
    */
   capabilityStatesById?: Map<string, { enabled?: boolean; active: boolean }> | Record<string, { enabled?: boolean; active: boolean }>;
+  /**
+   * #6533 (ADR-6178 D1): the execution context to filter by, after the activation filters. Default `phase`: hooks
+   * with no `executionContexts` or one listing "phase". `quick`: hooks listing "quick". `quick-legacy`: hooks with
+   * no field. `quick-batch-legacy`: hooks with no field or one listing "quick".
+   */
+  context?: string;
 }
 
 interface ResolveLoopHooksResult {
   point: string;
   activeHooks: ActiveHook[];
+}
+
+// ─── Execution contexts (#6533, ADR-6178 D1) ──────────────────────────────────
+
+/** The `--context` values a render accepts; the phase context is the absence of the flag. */
+const RENDER_CONTEXT_VALUES: ReadonlyArray<string> = ['quick', 'quick-legacy', 'quick-batch-legacy'];
+/** The contexts a resolution filters by; `phase` is the default. */
+const RESOLVE_CONTEXTS: ReadonlyArray<string> = ['phase', ...RENDER_CONTEXT_VALUES];
+
+/**
+ * Whether a hook belongs to `context`. A present field that is not an array (a manifest the validator refuses)
+ * matches no context.
+ */
+function matchesExecutionContext(hook: RawHook, context: string): boolean {
+  if (!Object.prototype.hasOwnProperty.call(hook, 'executionContexts')) return context !== 'quick';
+  const value = hook['executionContexts'];
+  if (!Array.isArray(value)) return false;
+  if (context === 'phase') return value.includes('phase');
+  if (context === 'quick' || context === 'quick-batch-legacy') return value.includes('quick');
+  return false;
 }
 
 // ─── Pure resolver ─────────────────────────────────────────────────────────────
@@ -192,6 +223,10 @@ interface ResolveLoopHooksResult {
  */
 function resolveLoopHooks(input: ResolveLoopHooksInput): ResolveLoopHooksResult {
   const { point, registry, config, cwd, capabilityStatesById } = input;
+  const context = input.context === undefined ? 'phase' : input.context;
+  if (!RESOLVE_CONTEXTS.includes(context)) {
+    throw new Error(`Invalid execution context: "${context}". Valid contexts: ${RESOLVE_CONTEXTS.join(', ')}`);
+  }
 
   // Validate point
   const canonicalPoints = _getCanonicalPoints(registry);
@@ -288,6 +323,7 @@ function resolveLoopHooks(input: ResolveLoopHooksInput): ResolveLoopHooksResult 
     const capId = typeof hook['capId'] === 'string' ? hook['capId'] : '';
     if (!isCapabilityActive(capId)) continue;
     if (!isActive(hook)) continue;
+    if (!matchesExecutionContext(hook, context)) continue;
     const ref = (typeof hook['ref'] === 'object' && hook['ref'] !== null)
       ? (hook['ref'] as HookRef)
       : undefined;
@@ -316,6 +352,7 @@ function resolveLoopHooks(input: ResolveLoopHooksInput): ResolveLoopHooksResult 
     const capId = typeof hook['capId'] === 'string' ? hook['capId'] : '';
     if (!isCapabilityActive(capId)) continue;
     if (!isActive(hook)) continue;
+    if (!matchesExecutionContext(hook, context)) continue;
     const into = typeof hook['into'] === 'string' ? hook['into'] : undefined;
     const fragment = toFragment(hook['fragment']);
     const when = typeof hook['when'] === 'string' ? hook['when'] : undefined;
@@ -342,6 +379,7 @@ function resolveLoopHooks(input: ResolveLoopHooksInput): ResolveLoopHooksResult 
     const capId = typeof hook['capId'] === 'string' ? hook['capId'] : '';
     if (!isCapabilityActive(capId)) continue;
     if (!isActive(hook)) continue;
+    if (!matchesExecutionContext(hook, context)) continue;
     const when = typeof hook['when'] === 'string' ? hook['when'] : undefined;
     const check = hook['check'] !== undefined ? hook['check'] : undefined;
     const blocking = typeof hook['blocking'] === 'boolean' ? hook['blocking'] : undefined;
@@ -560,7 +598,9 @@ function resolveActiveHooksForPoint(
     capabilityStatesById.set(cap.id, cap);
   }
 
-  const resolved: ResolveLoopHooksResult = resolveLoopHooks({ point, registry, config, cwd, capabilityStatesById });
+  // #6533 (ADR-6178 D1): the context filter; the default (phase) keeps every existing caller's result.
+  const context = typeof options['context'] === 'string' ? options['context'] : 'phase';
+  const resolved: ResolveLoopHooksResult = resolveLoopHooks({ point, registry, config, cwd, capabilityStatesById, context });
 
   // ── ADR-1244 D2: load-failed capability gates FAIL OPEN with a loud warning ────
   // Decision (#2009): a capability that failed to LOAD must not block the loop.
@@ -684,6 +724,203 @@ function partitionHooksByFingerprint(
   return { activeHooks: kept, skippedHooks: skipped };
 }
 
+// ─── The quick invocation contract (#6533, ADR-6178 D3) ──────────────────────
+
+const { QUICK_ID_RE } = planningWorkspace;
+const QUICK_MODES_RE = /^(none|discuss(,research)?(,validate)?|research(,validate)?|validate)$/;
+/** The most UTF-8 bytes `description` holds in `<quick_id>-TASK.json`; the full text then goes to DESCRIPTION.md. */
+const TASK_DESCRIPTION_MAX_BYTES = 16 * 1024;
+
+/** One cell of a quick host, as the generated QUICK_HOST_CONTRACT declares it. */
+interface QuickCell {
+  host: string;
+  point: string;
+  kind: string;
+  into: string | null;
+  mode: string;
+}
+
+interface QuickContext {
+  quick_id: string;
+  task_dir: string;
+  task_file: string | null;
+  cwd: string;
+  modes: string[];
+  batch_id: null;
+  planning: null;
+  items: null;
+}
+
+type ErrorReason = NonNullable<Parameters<typeof coreError>[1]>;
+const { ERROR_REASON } = ioMod;
+
+/** An error that carries its typed `reason`, and a filesystem `code` when it has one, for `quickError`. */
+function quickRefusal(reason: ErrorReason, message: string, code?: string): Error {
+  return Object.assign(new Error(message), { reason }, code === undefined ? {} : { code });
+}
+
+/** Throw unless `quickId` and `modes` follow the D3 grammars (validated before any use). */
+function validateQuickArgs(quickId: unknown, modes: unknown): void {
+  if (typeof quickId !== 'string' || !QUICK_ID_RE.test(quickId)) {
+    throw quickRefusal(ERROR_REASON.USAGE, `invalid quick id ${JSON.stringify(quickId)}: expected ${QUICK_ID_RE.source}`);
+  }
+  if (typeof modes !== 'string' || !QUICK_MODES_RE.test(modes)) {
+    throw quickRefusal(ERROR_REASON.USAGE, `invalid quick mode set ${JSON.stringify(modes)}: expected discuss, research and validate in that order, comma-separated, or none`);
+  }
+}
+
+const modesArray = (modes: string): string[] => (modes === 'none' ? [] : modes.split(','));
+
+/** `read()`, or `absent` when the path does not exist; any other failure is thrown with its code (#6533). */
+function readUnlessAbsent<T>(what: string, absent: T, read: () => T): T {
+  try {
+    return read();
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN';
+    if (code === 'ENOENT') return absent;
+    throw quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE, `cannot read ${toPosixPath(what)} (${code})`, code);
+  }
+}
+
+/** Fail with `err`'s message under `verb` and its typed reason; a filesystem error's code is also the payload's `code` (--json-errors). */
+function quickError(verb: string, err: unknown): void {
+  const { code, reason } = (err ?? {}) as { code?: string; reason?: ErrorReason };
+  coreError(`${verb}: ${err instanceof Error ? err.message : String(err)}`, reason ?? ERROR_REASON.UNKNOWN, code === undefined ? undefined : { code });
+}
+
+/**
+ * The one task directory `<planning_root>/quick/<quick_id>-<slug>/`; throws when there is none or more than one, and
+ * when the quick directory exists but cannot be read.
+ */
+function findQuickTaskDir(ctx: ProjectContext, quickId: string): { dir: string; slug: string } {
+  const quickRoot = path.join(planningWorkspace.planningDir(ctx), 'quick');
+  const entries = readUnlessAbsent<fs.Dirent[]>(quickRoot, [], () => fs.readdirSync(quickRoot, { withFileTypes: true }));
+  const prefix = `${quickId}-`;
+  const matches = entries.filter((e) => e.isDirectory() && e.name.startsWith(prefix) && e.name.length > prefix.length);
+  if (matches.length !== 1) {
+    throw quickRefusal(matches.length === 0 ? ERROR_REASON.QUICK_TASK_DIR_NOT_FOUND : ERROR_REASON.QUICK_TASK_DIR_AMBIGUOUS,
+      `quick task ${quickId}: expected exactly one directory ${toPosixPath(path.join(quickRoot, prefix))}*/, found ${matches.length}`);
+  }
+  return { dir: fs.realpathSync(path.join(quickRoot, matches[0].name)), slug: matches[0].name.slice(prefix.length) };
+}
+
+/** The quick context object a D2 call site hands its annotated hooks (built by core, never by the workflow). */
+function buildQuickContext(ctx: ProjectContext, quickId: string, modes: string): QuickContext {
+  const { dir } = findQuickTaskDir(ctx, quickId);
+  const taskFile = path.join(dir, `${quickId}-TASK.json`);
+  const hasTaskFile = readUnlessAbsent(taskFile, false, () => fs.statSync(taskFile).isFile());
+  return {
+    quick_id: quickId,
+    task_dir: toPosixPath(dir),
+    task_file: hasTaskFile ? toPosixPath(taskFile) : null,
+    cwd: toPosixPath(fs.realpathSync(ctx.projectRoot)),
+    modes: modesArray(modes),
+    batch_id: null,
+    planning: null,
+    items: null,
+  };
+}
+
+/** The longest prefix of `text` within `maxBytes` UTF-8 bytes, cut at a character boundary. */
+function truncateUtf8(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
+  let bytes = 0;
+  let end = 0;
+  for (const ch of text) {
+    const size = Buffer.byteLength(ch, 'utf8');
+    if (bytes + size > maxBytes) break;
+    bytes += size;
+    end += ch.length;
+  }
+  return text.slice(0, end);
+}
+
+/** Every quick-host cell of the generated contract, each with its host. */
+function quickHostCells(): QuickCell[] {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6533: generated CJS contract, loaded on use
+  const { QUICK_HOST_CONTRACT = [] } = require('./loop-host-contract.cjs') as { QUICK_HOST_CONTRACT?: Array<{ host: string; cells: Array<Omit<QuickCell, 'host'>> }> };
+  return QUICK_HOST_CONTRACT.flatMap(({ host, cells }) => cells.map((c) => ({ ...c, host })));
+}
+
+/**
+ * `quick-tasks-task-json --quick-id <id> --quick-modes <set>` (ADR-6178 D3): decide whether this quick task schedules
+ * an annotated hook and, when it does, write `<quick_id>-TASK.json` schema 1 (and `<quick_id>-DESCRIPTION.md` first,
+ * when the description is cut). For every quick-host cell of QUICK_HOST_CONTRACT the mode set enables (`always`, plus
+ * `discuss`/`validate` when set), the hooks the quick context resolves at its point that match the cell's kind and
+ * target count as scheduled. With none, nothing past the grammar is checked: the task directory is not looked up, so
+ * a second directory for the id never stops a task that has no annotated hook. `readDescription` is called only when
+ * the file is written.
+ */
+function cmdQuickTasksTaskJson(
+  ctx: ProjectContext,
+  options: { quickId?: unknown; quickModes?: unknown; readDescription: () => string },
+  raw: boolean,
+  hostCells: ReadonlyArray<QuickCell> = quickHostCells(),
+): void {
+  requireProjectContext(ctx, 'cmdQuickTasksTaskJson');
+  const quickId = options.quickId as string;
+  const modes = options.quickModes as string;
+  let scheduled = 0;
+  let taskDir: { dir: string; slug: string };
+  try {
+    validateQuickArgs(quickId, modes);
+    const enabled = modesArray(modes);
+    const cells = hostCells.filter((c) => c.host === 'quick' && (c.mode === 'always' || enabled.includes(c.mode)));
+    for (const point of new Set(cells.map((c) => c.point))) {
+      const { activeHooks } = resolveActiveHooksForPoint(ctx, point, { context: 'quick' });
+      for (const hook of activeHooks) {
+        if (cells.some((c) => c.point === point && c.kind === hook.kind && (c.kind !== 'contribution' || c.into === hook.into))) scheduled += 1;
+      }
+    }
+    if (scheduled === 0) {
+      coreOutput({ written: false, task_file: null, scheduled: 0 }, raw);
+      return;
+    }
+    taskDir = findQuickTaskDir(ctx, quickId);
+  } catch (err: unknown) {
+    quickError('quick-tasks-task-json', err);
+    return;
+  }
+  const taskFile = path.join(taskDir.dir, `${quickId}-TASK.json`);
+  // ADR-6178 D3: no field changes after the write, so a second call never rewrites the file.
+  if (fs.existsSync(taskFile)) {
+    coreError(`quick-tasks-task-json: ${toPosixPath(taskFile)} already exists; the task file is written once`, ERROR_REASON.QUICK_TASK_FILE_EXISTS);
+    return;
+  }
+  let description: string;
+  try {
+    description = options.readDescription();
+  } catch (err: unknown) {
+    quickError('quick-tasks-task-json', quickRefusal(ERROR_REASON.QUICK_TASK_UNREADABLE,
+      `could not read the description from stdin: ${err instanceof Error ? err.message : String(err)}`, (err as NodeJS.ErrnoException | null)?.code));
+    return;
+  }
+  if (description.trim() === '') {
+    coreError('quick-tasks-task-json: the description on stdin is empty', ERROR_REASON.USAGE);
+    return;
+  }
+  const kept = truncateUtf8(description, TASK_DESCRIPTION_MAX_BYTES);
+  const truncated = kept !== description;
+  try {
+    // The full text, byte for byte: `verbatim` skips the Markdown normalization a .md write would apply.
+    if (truncated) platformWriteSync(path.join(taskDir.dir, `${quickId}-DESCRIPTION.md`), description, { atomic: true, verbatim: true });
+    const body = {
+      schema_version: 1,
+      quick_id: quickId,
+      slug: taskDir.slug,
+      batch_id: null,
+      description: kept,
+      description_truncated: truncated,
+    };
+    platformWriteSync(taskFile, JSON.stringify(body, null, 2) + '\n', { atomic: true });
+  } catch (err: unknown) {
+    quickError('quick-tasks-task-json', quickRefusal(ERROR_REASON.QUICK_TASK_WRITE_FAILED,
+      `could not write ${toPosixPath(taskFile)}: ${err instanceof Error ? err.message : String(err)}`, (err as NodeJS.ErrnoException | null)?.code));
+    return;
+  }
+  coreOutput({ written: true, task_file: toPosixPath(taskFile), scheduled }, raw);
+}
+
 function cmdLoopRenderHooks(
   ctx: ProjectContext,
   point: string,
@@ -697,6 +934,32 @@ function cmdLoopRenderHooks(
     return;
   }
 
+  // #6533 (ADR-6178 D1, D3): --context names the render's context; --quick and --quick-modes come with, and only
+  // with, --context quick, and are validated before any use.
+  const renderContext = typeof options['context'] === 'string' ? options['context'] : undefined;
+  const quickId = typeof options['quick'] === 'string' ? options['quick'] : undefined;
+  const quickModes = typeof options['quickModes'] === 'string' ? options['quickModes'] : undefined;
+  if (renderContext !== undefined && !RENDER_CONTEXT_VALUES.includes(renderContext)) {
+    coreError(`--context must be one of ${RENDER_CONTEXT_VALUES.join(', ')} (got ${JSON.stringify(renderContext)}); the phase context is the absence of --context`, ERROR_REASON.USAGE);
+    return;
+  }
+  if (renderContext !== 'quick' && (quickId !== undefined || quickModes !== undefined)) {
+    coreError('--quick and --quick-modes are accepted only with --context quick', ERROR_REASON.USAGE);
+    return;
+  }
+  if (renderContext === 'quick') {
+    if (quickId === undefined || quickModes === undefined) {
+      coreError('--context quick requires --quick <quick_id> and --quick-modes <set>', ERROR_REASON.USAGE);
+      return;
+    }
+    try {
+      validateQuickArgs(quickId, quickModes);
+    } catch (err: unknown) {
+      coreError(err instanceof Error ? err.message : String(err), ERROR_REASON.USAGE);
+      return;
+    }
+  }
+
   // --active-cap <capId> mode: emit 'true' or 'false' only (scanner-safe, no JSON envelope)
   const activeCapId = typeof options['activeCap'] === 'string' ? options['activeCap'] : undefined;
   if (activeCapId !== undefined && activeCapId === '') {
@@ -706,7 +969,7 @@ function cmdLoopRenderHooks(
 
   let result: ResolvedActiveHooks;
   try {
-    result = resolveActiveHooksForPoint(ctx, point, options);
+    result = resolveActiveHooksForPoint(ctx, point, { ...options, context: renderContext === undefined ? 'phase' : renderContext });
   } catch (err: unknown) {
     const msg = (err instanceof Error) ? err.message : String(err);
     coreError(msg);
@@ -750,11 +1013,23 @@ function cmdLoopRenderHooks(
     return;
   }
 
+  // #6533 (ADR-6178 D3): with no annotated hook at the point the quick context is null and no file is read.
+  let quickContext: QuickContext | null = null;
+  if (renderContext === 'quick' && result.activeHooks.length > 0) {
+    try {
+      quickContext = buildQuickContext(ctx, quickId as string, quickModes as string);
+    } catch (err: unknown) {
+      quickError('loop render-hooks --context quick', err);
+      return;
+    }
+  }
+
   const rendered = renderLoopHooks({ point: result.point, activeHooks: result.activeHooks });
   const envelope: {
     point: string;
     activeHooks: ActiveHook[];
     rendered: string;
+    quickContext?: QuickContext | null;
     warnings?: string[];
     skippedHooks?: SkippedHook[];
   } = {
@@ -762,6 +1037,7 @@ function cmdLoopRenderHooks(
     activeHooks: result.activeHooks,
     rendered,
   };
+  if (renderContext === 'quick') envelope.quickContext = quickContext;
   if (result.warnings.length > 0) {
     envelope.warnings = result.warnings;
   }
@@ -776,9 +1052,12 @@ export = {
   resolveLoopHooks,
   renderLoopHooks,
   cmdLoopRenderHooks,
+  cmdQuickTasksTaskJson,
   resolveActiveHooksForPoint,
+  RENDER_CONTEXT_VALUES,
   partitionHooksByFingerprint,
   // Exported for tests
+  truncateUtf8,
   _getNestedConfigValue,
   _resolveActivationValue,
   // Re-exported for identity parity guard (FIX 2: resolveConfigValues in this module

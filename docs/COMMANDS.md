@@ -1099,6 +1099,8 @@ Granular flags are composable: `--discuss --research --validate` is equivalent t
 /gsd-quick resume my-task-slug      # Resume a quick task
 ```
 
+The executor names every commit of the task `<type>(quick-<quick_id>): <description>`. An installed capability can run hooks inside the task, and a blocking gate that fails stops it with a report. For a task that scheduled such hooks, `status` notes that `resume` does not evaluate them again. See [Capability hooks in quick tasks](how-to/handle-quick-and-fast-tasks.md#capability-hooks-in-quick-tasks).
+
 ### `/gsd-quick-batch`
 
 Batch several `/gsd-quick`-shaped tasks together — one coordinator plans, dispatches, and merges them as one run (#3676, epic #3344, ADR-1239 "Quick-batch binding"). See [Batch quick tasks](how-to/batch-quick-tasks.md) for a walkthrough.

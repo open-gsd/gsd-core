@@ -83,7 +83,7 @@ describe('#3997 loop-point vocabulary: one list, every mirror agrees', () => {
 
   test('review.md is a registered host whose built contract equals the committed artifact', () => {
     assert.ok(generator.HOST_LOOP_FILES.includes('gsd-core/workflows/review.md'));
-    const live = generator.serializeContract(generator.buildContract());
+    const live = generator.serializeContract(generator.buildContract(), generator.buildQuickHostContract());
     assert.equal(generator.normalizeLineEndings(live), generator.normalizeLineEndings(
       fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'bin', 'lib', 'loop-host-contract.cjs'), 'utf8'),
     ));

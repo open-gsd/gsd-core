@@ -196,9 +196,10 @@ interface QuickBatchManifest {
   items: QuickBatchItem[];
 }
 
-// ─── Quick-id grammar (replicated from cmdInitQuick, unchanged) ───────────────
+// ─── Quick-id grammar (QUICK_ID_RE is owned by planning-workspace) ────────────
 
-const QUICK_ID_RE = /^\d{6}-[0-9a-z]{3}$/;
+const { QUICK_ID_RE } = planningWorkspace;
+const QUICK_ID_LENGTH = 10;
 const MAX_TIME_BLOCK = 36 * 36 * 36 - 1; // 3-char base36 ceiling (46655)
 
 function idFromDateAndBlock(dateStr: string, block: number): string {
@@ -251,8 +252,8 @@ function collectExistingQuickIds(quickDir: string): Set<string> {
     return usedIds;
   }
   for (const name of entries) {
-    const m = /^(\d{6}-[0-9a-z]{3})(?:-|$)/.exec(name);
-    if (m) usedIds.add(m[1]);
+    const id = name.slice(0, QUICK_ID_LENGTH);
+    if (QUICK_ID_RE.test(id) && (name.length === QUICK_ID_LENGTH || name[QUICK_ID_LENGTH] === '-')) usedIds.add(id);
   }
   return usedIds;
 }

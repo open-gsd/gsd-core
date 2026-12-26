@@ -109,6 +109,8 @@ ${AGENT_SKILLS_PLANNER}
 
 {For each active entry in `PLAN_PRE_HOOKS_JSON` where `kind == "contribution"` and `into == "planner"` (in array order): inject the entry's `fragment.inline` verbatim here, plus its resolved `configValues` when the entry carries them. If no active planner contributions exist, omit this block entirely.}
 
+{If `QUICK_PLAN_PRE_JSON` has an active entry where `kind == "contribution"` and `into == "planner"`: emit one `<quick_context>` block holding its `quickContext` as JSON, then, for each active entry in `QUICK_PLAN_PRE_JSON` where `kind == "contribution"` and `into == "planner"` (in array order), the entry's `fragment.inline` verbatim plus its resolved `configValues`. Otherwise omit this block entirely.}
+
 **Checker issues:** ${structured_issues_from_checker}
 
 </revision_context>

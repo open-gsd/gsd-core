@@ -68,6 +68,8 @@ interface ValidatorModule {
    * Optional so an older built validator without it still loads.
    */
   collectReviewerWarnings?: (cap: unknown) => string[];
+  /** #6533 (ADR-6178 D1): a floor below one quick host's cell for an annotated hook. Optional for older validators. */
+  collectQuickCellWarnings?: (cap: unknown) => string[];
 }
 interface SemverModule {
   semverSatisfies: (version: unknown, range: unknown) => boolean;
@@ -960,6 +962,15 @@ export function loadRegistry(options: LoadRegistryOptions = {}): Registry {
           }
         } catch {
           // A diagnostic that cannot be produced is not worth failing an install over.
+        }
+      }
+      if (typeof validator.collectQuickCellWarnings === 'function') {
+        try {
+          for (const w of validator.collectQuickCellWarnings(cap) || []) {
+            diagnostics.push(`${root.scope}:${id}: ${w}`);
+          }
+        } catch {
+          // Same never-crash rule as the reviewer diagnostics above.
         }
       }
       overlayCaps.push(cap);

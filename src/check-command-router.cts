@@ -157,6 +157,16 @@ interface RouteCheckCommandOptions {
   ctx: ProjectContext;
 }
 
+/** A quick task's flag, in either form. */
+const QUICK_FLAG_RE = /^--quick(?:-modes)?(?:=|$)/;
+/**
+ * The verb that may be given one (#6533, ADR-6178 D3: a quick id is never passed as a phase number):
+ * `evaluation-scope` resolves `--quick <id>` itself (and refuses `--quick-modes`). Every other verb answers for a
+ * phase or the whole checkout, so the router refuses the flag: no verdict is delivered, and the gate follows its
+ * `onError`. A quick task's `predicate` gate is run without the flags.
+ */
+const QUICK_FLAG_VERB = 'evaluation-scope';
+
 function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckCommandOptions): void {
   // Normalize dots to hyphens in the subcommand so both forms are accepted.
   // This makes `check.query = "ui.plan-gate"` (dotted form in capability.json gates)
@@ -166,6 +176,9 @@ function routeCheckCommand({ args, raw, env = process.env, ctx }: RouteCheckComm
   // so the declared query must be dispatchable exactly as declared.
   const rawSubcommand = args[1];
   const subcommand = typeof rawSubcommand === 'string' ? rawSubcommand.replace(/\./g, '-') : rawSubcommand;
+  if (subcommand !== QUICK_FLAG_VERB && args.slice(2).some((a) => QUICK_FLAG_RE.test(a))) {
+    error(`check ${JSON.stringify(subcommand)} does not answer for a quick task: --quick and --quick-modes are refused`, ERROR_REASON.USAGE);
+  }
   switch (subcommand) {
     case 'auto-mode':
       cmdAutoMode(ctx, args, raw);

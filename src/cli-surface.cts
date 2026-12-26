@@ -282,6 +282,12 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
     freePositionals: true,
     valueFlags: ['directory', 'quick-id', 'slug', 'status', 'task'],
   },
+  // #6533 (ADR-6178 D3): the description arrives on stdin, never on argv.
+  'quick-tasks-task-json': {
+    positionals: 1,
+    valueFlags: ['quick-id', 'quick-modes'],
+    requiredFlags: ['quick-id', 'quick-modes'],
+  },
   'quick-tasks-migrate': { positionals: 1 },
   'normalize-test-command': { positionals: 2 },
   'resolve-package-manager': { positionals: 2 },
@@ -363,13 +369,14 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'todo.match-phase': { positionals: 3 },
   // `--phase` is value; `--name` swallows the words up to the next flag.
   scaffold: { positionals: 2, valueFlags: ['phase'], multiwordFlags: ['name'] },
+  // #6533 (ADR-6178 D1, D3): `context`, `quick` and `quick-modes` get the same treatment as the other value flags.
   'loop.render-hooks': {
     positionals: 3,
-    valueFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
-    eqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
-    nonEmptyFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
+    valueFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'context', 'quick', 'quick-modes', 'runtime'],
+    eqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'context', 'quick', 'quick-modes', 'runtime'],
+    nonEmptyFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'context', 'quick', 'quick-modes', 'runtime'],
     // Only the `=` form was ever trimmed; a space-form value reaches the handler as typed.
-    trimEqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'runtime'],
+    trimEqFlags: ['active-cap', 'after-fingerprint', 'config-dir', 'context', 'quick', 'quick-modes', 'runtime'],
   },
   // `--json` is accepted and ignored: the index is JSON either way and callers pass it.
   'phase-plan-index': { positionals: 2, booleanFlags: JSON_FLAG },
@@ -510,7 +517,10 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'review-lane.availability': { positionals: 2, valueFlags: RUN_LANE_COMMON },
   'review-lane.dispatch-step': {
     positionals: 2,
-    valueFlags: [...RUN_LANE_COMMON, 'base-sha', 'cap-id', 'depth', 'explicit', 'point'],
+    valueFlags: [...RUN_LANE_COMMON, 'base-sha', 'cap-id', 'context', 'depth', 'explicit', 'point'],
+    eqFlags: ['context'],
+    // An empty context is a caller bug, never the phase loop's default.
+    nonEmptyFlags: ['context'],
   },
   // Tokens after a literal `--` are candidate flags, matched against lane descriptors.
   'review-lane.explicit-from-argv': {

@@ -2317,7 +2317,7 @@ gsd-tools review-lane sections [--selected <a,b>] [--run-dir <dir>] [--repo-root
 gsd-tools review-lane invoke --slug <lane> [--as <name>] [--agent <name>] [--model <id>] [--prompt-file <f>] [--explicit] [--selected <a,b>] [--run-dir <dir>] [--repo-root <dir>] [--json]
 gsd-tools review-lane flags [--selected <a,b>] [--run-dir <dir>] [--repo-root <dir>]
 gsd-tools review-lane availability [--selected <a,b>] [--run-dir <dir>] [--repo-root <dir>]
-gsd-tools review-lane dispatch-step [--explicit <flags>] [--depth <n>] [--base-sha <sha>] [--cap-id <id> --point <point>] [--run-dir <dir>] [--repo-root <dir>]
+gsd-tools review-lane dispatch-step [--explicit <flags>] [--depth <n>] [--base-sha <sha>] [--cap-id <id> --point <point> [--context <quick|quick-legacy|quick-batch-legacy>]] [--run-dir <dir>] [--repo-root <dir>]
 ```
 
 The lane roster is the first-party lanes plus installed third-party lanes. Without `--selected` every lane is used (`dispatch-step` always uses the whole roster and does not take it); `--run-dir` (default `.`) is where prompts and results are written; `--repo-root` defaults to the working directory.
@@ -2326,7 +2326,7 @@ The lane roster is the first-party lanes plus installed third-party lanes. Witho
 - **`sections`** prints one `<slug><TAB><reviews section>` line per lane.
 - **`flags`** prints the reviewer flags the roster declares, one per line in roster order, for the first-party and installed lanes (a lane can declare more than one, for example `--antigravity` and `--agy`). Only flags of the form `--` followed by lowercase letters, digits and hyphens are printed, so the output is safe to word-split in a shell loop; with no flag there is no output and no trailing newline.
 - **`availability`** prints one `<slug>:available|missing` line per first-party local OpenAI-compatible lane (`ollama`, `lm_studio`, `llama_cpp`), in roster order. The probe is a bounded GET of `/v1/models` on the host `review.<lane>_host` names, or the lane's built-in default host when that key is unset. A host left at the built-in default counts as `available` only when the listing answers with a 2xx OpenAI-style `/v1/models` response, and warnings go to stderr.
-- **`dispatch-step`** is what a capability step calls to run the reviewer lanes a caller asked for. `--explicit` is a comma-separated list of lane flags; `--depth` and `--base-sha` are passed through to the dispatch. `--cap-id` and `--point` together name the capability and loop point whose `supportsReviewerLanes` trait is resolved; giving only one of them prints a warning and leaves the trait off. The changed file paths are read from stdin, one per line (none when stdin is a terminal).
+- **`dispatch-step`** is what a capability step calls to run the reviewer lanes a caller asked for. `--explicit` is a comma-separated list of lane flags; `--depth` and `--base-sha` are passed through to the dispatch. `--cap-id` and `--point` together name the capability and loop point whose `supportsReviewerLanes` trait is resolved; giving only one of them prints a warning and leaves the trait off. `--context` is the context the step runs in, with the meaning it has for [`loop render-hooks`](#loop-hooks): pass `quick` for a step dispatched in a quick task. Without it the trait is looked up in the phase loop, where a step that lists only `quick` in `executionContexts` is not found; any other value is a usage error. The changed file paths are read from stdin, one per line (none when stdin is a terminal).
 - **`invoke`** runs the lane named by `--slug` and prints its result as JSON; an unknown or not-ok lane prints `{ slug, ok: false, reason, detail }`. `--as <name>` runs the lane as a [reviewer instance](CONFIGURATION.md#review-settings) of that name, writing `gsd-review-<name>.md` under `--run-dir`, with `--model` and `--agent` supplying the instance's model and agent. `--prompt-file` substitutes a different prompt. `--explicit` marks the lane as explicitly requested. A prompt over the lane's cap is refused, never trimmed.
 
 ### Review scope
@@ -2374,9 +2374,13 @@ Keep the earlier passes of `/gsd-code-review` readable (#6699). Every pass write
 
 ```bash
 gsd-tools loop render-hooks <point> [--config-dir <path>] [--runtime <runtime>] [--active-cap <id>] [--after-fingerprint <phase-dir>]
+gsd-tools loop render-hooks <point> --context <quick-legacy|quick-batch-legacy> [...]
+gsd-tools loop render-hooks <point> --context quick --quick <quick_id> --quick-modes <set> [...]
 ```
 
 Renders the active loop extension-point hooks for `<point>` (for example `plan:pre`) and prints `{ point, activeHooks, rendered }`, plus `warnings` and `skippedHooks` when there are any. `--config-dir` selects the runtime config directory; `--runtime` names the runtime explicitly instead of using the persisted one; `--active-cap <id>` makes the command print only `true` or `false`, whether that capability has an active hook at the point; `--after-fingerprint` drops `verify:post` steps whose declared artifact already exists in that phase directory, and errors when the directory cannot be read. Any other `loop` subcommand is an error.
+
+`--context` filters by a hook's `executionContexts` (ADR-6178). Without it the render is the phase loop's: hooks with no field or one listing `phase`. `quick-legacy` returns hooks with no field (the legacy `/gsd-quick` call sites); `quick-batch-legacy` returns hooks with no field or one listing `quick`, never a `["phase"]` hook (the quick-batch planner site only). `quick` returns hooks listing `quick` and adds `quickContext`: `{ quick_id, task_dir, task_file, cwd, modes, batch_id, planning, items }` for the one task directory `<planning_root>/quick/<quick_id>-*/`, or `null` when no such hook is active, in which case no file is read. `--quick` (`^\d{6}-[0-9a-z]{3}$`) and `--quick-modes` (`discuss`, `research`, `validate` in that order, comma-separated, or `none`) are required with `--context quick` and refused without it. Any other `--context` value, a malformed id or mode set, and, with an annotated hook active, no task directory or more than one, are errors.
 
 ### Package legitimacy
 
@@ -2709,6 +2713,14 @@ Puts a sub-repository's tracked changes on a new branch and pushes it, ready for
 | Pushed | `{ok: true, repo, branch, committed: true, files, commit_hash, remote_url, remote_slug}`; `remote_slug` is the `owner/repo` of a GitHub `origin`, else `null` |
 | Staging or commit fails | The branch is deleted and the previous branch restored; the verb exits with an error |
 | Push fails | The error names the retry command; the local branch and its commit are kept |
+
+### `quick-tasks-task-json`
+
+```bash
+printf '%s' "$DESCRIPTION" | node gsd-tools.cjs quick-tasks-task-json --quick-id <quick_id> --quick-modes <set> --raw
+```
+
+Decides whether a `/gsd-quick` task schedules an annotated hook (one whose `executionContexts` lists `quick`, ADR-6178 D3) and writes `<quick_id>-TASK.json` in its task directory only when it does. For every quick-host cell the mode set enables (the `always` cells, plus `discuss` and `validate` cells when those modes are set), the hooks the quick context resolves at the cell's point that match its kind and target count as scheduled. With at least one, it writes `{ schema_version: 1, quick_id, slug, batch_id: null, description, description_truncated }` atomically and prints `{ written: true, task_file, scheduled }`; with none it writes nothing, looks up no directory and prints `{ written: false, task_file: null, scheduled: 0 }`. The description is read from stdin, never from argv. Past 16 KiB of UTF-8 it is cut at a character boundary, `description_truncated` is `true`, and the full text is written first to `<quick_id>-DESCRIPTION.md`. A malformed id or mode set and a missing flag are errors; so are, when a hook is scheduled, a task directory that does not exist (or more than one), an empty or unreadable description, and a task file that already exists (it is written once).
 
 ### `quick-tasks-migrate`
 

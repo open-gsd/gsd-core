@@ -134,6 +134,7 @@ Last action: {last meaningful line of the summary, or "none"}
 
 ---
 Resume with: /gsd-quick resume {slug}
+{If `resume.has_task_file` is true: "Note: this task scheduled annotated capability hooks. A resumed run does not evaluate its annotated hooks and gates again, not even a gate that stopped the task."}
 ```
 
 No agent spawn. STOP after printing.

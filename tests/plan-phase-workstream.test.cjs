@@ -47,6 +47,7 @@ const REFERENCE_LISTED = [
   ['compact-content-gate.md', 'query agent-skills', 'names the CLI seam, not a call to run'],
   ['loop-hook-dispatch.md', 'check', 'names the command in prose'],
   ['loop-hook-dispatch.md', 'check ...', 'names the command in prose'],
+  ['loop-hook-dispatch.md', "check predicate --predicate '<json>' --raw", 'for a quick task; a predicate reads the checkout, not a workstream'],
   ['loop-hook-dispatch.md', 'loop render-hooks <point>', 'names the command in prose'],
   ['loop-hook-dispatch.md', 'task resolve-content --plan <path> --task-id <tracker-id> --raw', 'reads the plan at the path it is given'],
   ['planner-verify-command-validation.md', 'query init.plan-phase <phase_number> --pick <field>', 'a template; the same sentence adds the workstream option'],

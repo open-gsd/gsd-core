@@ -1,0 +1,25 @@
+'use strict';
+
+/**
+ * quick-cell-versions.cjs — the quick hosts' cell version table (ADR-6178 D2, D5). Hand-authored; requires nothing,
+ * so the capability validator and scripts/gen-loop-host-contract.cjs both read it with no build step and no cycle.
+ *
+ * Which cells exist is not decided here: it is the generated QUICK_HOST_CONTRACT (gsd-core/bin/lib/
+ * loop-host-contract.cjs), read from the `gsd:quick-cell` markers at the quick call sites. This table holds only each
+ * cell's first supported GSD version and its gating mode, and tests/quick-cell-versions.test.cjs fails when it names
+ * a cell the contract lacks or the contract has a cell it does not name.
+ *
+ * A cell is a host and a shape: { host, point, kind, into (contributions only, else null), mode, since }. Additive
+ * only: an increment adds its cells with the version that first ships them, and a cell never changes its `since`.
+ */
+
+const QUICK_CELL_VERSIONS = Object.freeze([
+  // Increment 1 (#6533): /gsd-quick plan:pre and execute:post.
+  Object.freeze({ host: 'quick', point: 'plan:pre', kind: 'step', into: null, mode: 'always', since: '1.26.0' }),
+  Object.freeze({ host: 'quick', point: 'plan:pre', kind: 'gate', into: null, mode: 'always', since: '1.26.0' }),
+  Object.freeze({ host: 'quick', point: 'plan:pre', kind: 'contribution', into: 'planner', mode: 'always', since: '1.26.0' }),
+  Object.freeze({ host: 'quick', point: 'execute:post', kind: 'step', into: null, mode: 'always', since: '1.26.0' }),
+  Object.freeze({ host: 'quick', point: 'execute:post', kind: 'gate', into: null, mode: 'always', since: '1.26.0' }),
+]);
+
+module.exports = { QUICK_CELL_VERSIONS };

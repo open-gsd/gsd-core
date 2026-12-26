@@ -554,6 +554,7 @@
 - REQ-QUICK-07: Flags MUST be composable (`--discuss --research --full`)
 - REQ-QUICK-08: System MUST track quick tasks in `.planning/quick/YYMMDD-xxx-slug/`
 - REQ-QUICK-09: System MUST produce atomic commits for quick task execution
+- REQ-QUICK-10: System MUST run capability hooks that list `"quick"` in `executionContexts` at `plan:pre` (steps, gates and planner contributions) and `execute:post` (steps and gates), whatever flags are passed, and a failing blocking gate MUST stop the task
 
 ---
 
