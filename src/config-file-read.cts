@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import capabilityLedgerMod = require('./capability-ledger.cjs');
-const { readSmallRegularFile } = capabilityLedgerMod;
+const { readSmallRegularFile, readSmallRegularFileBuffer } = capabilityLedgerMod;
 
 /**
  * Largest config.json any reader will read (#5759). Real configs are a few KB; 1 MiB
@@ -34,6 +34,33 @@ const CONFIG_MAX_BYTES = 1024 * 1024;
  */
 function readConfigFileBounded(filePath: string): string | null {
   return readSmallRegularFile(filePath, CONFIG_MAX_BYTES);
+}
+
+const NOT_UTF8 = 'the file is not valid UTF-8';
+
+/** The code `readConfigFileForWrite` puts on a link whose target does not exist. */
+const DANGLING_LINK = 'EDANGLING';
+
+/**
+ * #7517: `readConfigFileBounded` for a caller that writes the file back. Bytes that are not UTF-8 decode to U+FFFD,
+ * which the write would put in their place, so they are refused with an Error that says `NOT_UTF8` and carries no
+ * `code`. A leading BOM stays in the text, as `readConfigFileBounded` leaves it.
+ */
+function readConfigFileForWrite(filePath: string): string | null {
+  const bytes = readSmallRegularFileBuffer(filePath, CONFIG_MAX_BYTES);
+  if (bytes === null) {
+    // A link to nothing reads as no file, and a write through it would create whatever it names.
+    if (fs.lstatSync(filePath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw Object.assign(new Error(`${DANGLING_LINK}: the file is a link to nothing`), { code: DANGLING_LINK });
+    }
+    return null;
+  }
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(NOT_UTF8);
+  }
+  return bytes.toString('utf8');
 }
 
 /**
@@ -87,9 +114,36 @@ function jsonErrorMessage(err: unknown, subject: 'file' | 'argument'): string {
   return err instanceof SyntaxError ? `the ${subject} is not valid JSON` : (err as Error).message;
 }
 
+/**
+ * #7517: what to print for a read that failed with an error code, or null when `err` has none (a syntax error). The
+ * error's own message repeats the path unescaped, so only the code is used.
+ */
+function readFailureReason(err: unknown): string | null {
+  const code = (err as NodeJS.ErrnoException).code;
+  if (code === DANGLING_LINK) return 'the file is a link to nothing';
+  return code ? `the file could not be read (${code})` : null;
+}
+
+const NOT_A_JSON_OBJECT = 'does not hold a JSON object';
+
+/**
+ * #7517: why a parsed config.json cannot be written back, or null when it can: only a JSON object keeps the keys a
+ * writer sets on it. Shared by config-set, `capability set`, migrate-config, the loader and the roadmap migration.
+ */
+function configShapeError(value: unknown): string | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? null
+    : `the file ${NOT_A_JSON_OBJECT}`;
+}
+
 export = {
   CONFIG_MAX_BYTES,
+  configShapeError,
+  readFailureReason,
+  NOT_A_JSON_OBJECT,
+  NOT_UTF8,
   readConfigFileBounded,
+  readConfigFileForWrite,
   unboundedConfigFileReason,
   printablePath,
   jsonErrorMessage,
