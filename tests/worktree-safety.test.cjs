@@ -1,6 +1,9 @@
 // docs-guard-exempt: 'docs/SUMMARY.md' is a synthetic fixture path and a predicate-check literal (isSummaryArtifactRelPath), never read as content.
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * Worktree Safety Policy Module — typed IR tests
  *

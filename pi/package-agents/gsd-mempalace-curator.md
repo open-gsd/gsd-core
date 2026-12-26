@@ -20,8 +20,10 @@ If the prompt contains a `<required_reading>` block, you MUST use the `Read` too
 
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
 
-If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 ```bash
+: "${GSD_WS?}"
 echo "enabled: $(gsd_run query config-get mempalace.enabled --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
 echo "memory_mode: $(gsd_run query config-get mempalace.memory_mode --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"
 echo "wing: $(gsd_run query config-get mempalace.wing --raw ${GSD_WS:+--ws=${GSD_WS##* }} || echo config-get-failed)"

@@ -1,5 +1,8 @@
 'use strict';
 
+// #6053: the fences run below guard GSD_WS; a user's shell has it set (empty without a workstream).
+process.env.GSD_WS = '';
+
 /**
  * #6213 workflow contract: the runtime-loaded execute-phase workflow records the plan's executor
  * through `dispatch-isolation` (which derives it from the plan, so the call carries no executor

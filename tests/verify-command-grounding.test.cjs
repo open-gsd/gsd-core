@@ -51,6 +51,7 @@ const { cleanup, runGsdTools } = require('./helpers.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { posixBashSkip } = require('./helpers/posix-bash-gate.cjs');
 const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
+const { WORKSTREAM_SENTENCE } = require('../scripts/lib/shipped-bindings.cjs');
 
 const {
   extractAutomatedCommands,
@@ -2440,7 +2441,7 @@ describe('#7291 — the path probe and the harvest read every scheduled plan and
   ]) {
     test(`every ${agent} fence that uses GSD_WS comes after the sentence that says where it is from`, () => {
       const lines = splitLines(fs.readFileSync(path.join(__dirname, '..', 'agents', `${agent}.md`), 'utf8'));
-      const said = lines.findIndex((line) => line.includes('"Workstream option" line') && line.includes('`GSD_WS="…"`'));
+      const said = lines.findIndex((line) => line.includes(WORKSTREAM_SENTENCE));
       assert.notEqual(said, -1);
       const uses = lines.flatMap((line, i) => (line.includes('${GSD_WS') ? [i] : []));
       assert.ok(uses.length >= verbs.length, `${uses.length}`);

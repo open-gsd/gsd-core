@@ -18,6 +18,8 @@ Instantly restore full project context so "Where were we?" has an immediate, com
 
 <process>
 
+Start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment: `--ws <name>` when this run's arguments or your prompt name a workstream and the whole name matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, empty only when neither names one; otherwise stop.
+
 <step name="initialize">
 Load all context in one call:
 
@@ -47,10 +49,10 @@ Parse JSON for: `state_exists`, `roadmap_exists`, `project_exists`, `planning_ex
 Read and parse STATE.md, then PROJECT.md:
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 cat "${PLANNING_ROOT}/STATE.md"
-GSD_WS="${GSD_WS:-}"
 PROJECT_PATH=$(gsd_run query init.resume ${GSD_WS:+--ws=${GSD_WS##* }} --pick project_path)
 cat "${PROJECT_PATH}"
 ```
@@ -140,6 +142,7 @@ Look for incomplete work that needs attention:
 shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 
 # Scope root: the continue-here files under it are checked in the phase and non-phase layouts
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 
@@ -321,6 +324,7 @@ What would you like to do?
 **Note:** When offering phase planning, check for CONTEXT.md existence first:
 
 ```bash
+: "${GSD_WS?}"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 ls "${PLANNING_ROOT}"/phases/XX-name/*-CONTEXT.md 2>/dev/null || true
@@ -336,6 +340,7 @@ Wait for user selection.
 
 ```bash
 # fence=consume-handoff
+: "${GSD_WS?}"
 shopt -s nullglob 2>/dev/null || setopt NULL_GLOB 2>/dev/null
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
@@ -354,9 +359,9 @@ OWNED=""
 if [ -n "$OWN" ]; then
   OWNED=1
   if [ -n "$ROLE_ID" ]; then
-    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" >/dev/null
+    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
   else
-    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --action "resume" >/dev/null
+    gsd_run state session-resume --handoff "$OWN" --session "$SESSION_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
   fi
   if [ ! -e ".planning/$OWN" ]; then
     # A claimed file was only ever a rename of the committed role slot: record the slot's deletion, not the untracked claim.
@@ -368,9 +373,9 @@ elif [ -z "$SESSION_ID" ] && [ -f .planning/HANDOFF.json ]; then
 elif [ -n "$SESSION_ID" ]; then
   # Nothing of this session's to consume (a checkpoint-only resume): record the resume, remove nothing.
   if [ -n "$ROLE_ID" ]; then
-    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" >/dev/null
+    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --role-id "$ROLE_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
   else
-    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --action "resume" >/dev/null
+    gsd_run state session-resume --keep-handoff --session "$SESSION_ID" --action "resume" ${GSD_WS:+--ws=${GSD_WS##* }} >/dev/null
   fi
 fi
 # The unkeyed continue-here name is shared by every session without a role: keep it while another such session's handoff remains.
@@ -393,7 +398,7 @@ fi
 # `--files` skips a path that is gone from disk (#2014), so each removal is also declared with `--files-removed`.
 COMMIT_FILES=("${CONSUMED[@]}")
 [ -e "${PLANNING_ROOT}/STATE.md" ] && COMMIT_FILES+=("${PLANNING_ROOT#"$PWD"/}/STATE.md")
-[ "${#CONSUMED[@]}" -eq 0 ] || gsd_run query commit "docs(resume): consume the pause handoff" --files "${COMMIT_FILES[@]}" --files-removed "${CONSUMED[@]}"
+[ "${#CONSUMED[@]}" -eq 0 ] || gsd_run query commit "docs(resume): consume the pause handoff" --files "${COMMIT_FILES[@]}" --files-removed "${CONSUMED[@]}" ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 </step>
 

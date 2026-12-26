@@ -58,6 +58,12 @@ GSD registers the following Claude Code hook events automatically on install:
 | `PreCompact` | `gsd-context-monitor.js` | Context awareness before conversation compaction |
 | `FileChanged` (matcher: `config.json`) | `gsd-config-reload.js` | Hot-reloads `.planning/config.json` context mid-session when you edit your GSD config — no session restart required |
 
+A reinstall restores the full coverage of GSD's guard hooks. If you narrowed the matcher of one (for example the prompt guard to `Edit` only), it is widened back and a line says so. An entry GSD would not write today (with a condition such as `if` or `async`, in `args` form, or calling another path) stays, and GSD adds its own hook beside it, with a line that says the script may run twice. A wider matcher and your own `timeout` stay.
+
+GSD changes and removes only hooks that call one of its own scripts in the `hooks/` folder being installed, or one that no longer exists. Its own scripts are the file names GSD ships or has shipped: a `gsd-*` file you added to that folder, and a plugin's own `hooks/` folder below the config folder, are yours. (One exception: the old `gsd-update-check.js` that earlier versions wrote elsewhere below the config folder is GSD's.) A hook that calls a GSD script in another folder, or through a variable GSD cannot resolve, stays as written. In the shared `.claude/settings.json`, which GSD reads beside `settings.local.json`, an entry that calls a missing script outside that folder stays too, on install and on uninstall. A call of a GSD script at a path with no file stays as written (command, matcher and timeout), the `statusLine` too: the folder may have been renamed, or another machine may use the same settings file under that path. A script GSD has retired is the exception (`gsd-notify.sh`, `gsd-intel-index.js`, `gsd-intel-session.js`, `gsd-intel-prune.js`, `gsd-check-update.sh`): an install removes a call of it when its file is gone, except, as said above, from the shared `settings.json`. Every install that finds such calls prints one line with their number. Remove them from the file if the folder was renamed or moved. If another machine uses the folder under that path, remove them, then reinstall with `--portable-hooks`.
+
+One exception: a global uninstall in your home folder, for a runtime whose local install writes the same settings file (for example Qwen Code), also removes `$CLAUDE_PROJECT_DIR/<config folder>/hooks/gsd-*` calls, and prints a line for each script. If a project has its own hook spelled that way, add it again.
+
 The `FileChanged` hook is always-on and a no-op when `.planning/config.json` does not exist in the project. Editing that file while a session is running injects an `additionalContext` summary of the new configuration so the agent picks up model overrides, workflow toggles, and hook settings immediately.
 
 ---
@@ -185,7 +191,7 @@ GSD registers the following Codex hook event automatically on install (requires 
 
 **Codex on Windows finds Node when the hook runs (#4838).** The `.cmd` shim does not depend on the install-time `node.exe` path alone: a Node upgrade that removes that versioned directory (WinGet does) no longer breaks the hook until you re-run the installer. The shim uses the first of these that exists: `GSD_NODE_PATH` (set it to an absolute `node.exe` to override), the path the installer found, then `node.exe` on `PATH`. The `PATH` lookup never searches the current directory. If none exists the hook fails as it did before.
 
-All registered hooks are managed by GSD and are removed cleanly on `--uninstall`.
+All registered hooks are managed by GSD and are removed cleanly on `--uninstall`. A hook of yours in `hooks.json` or `config.toml` that only names a GSD script (for example `sha256sum hooks/gsd-check-update.js`) is not GSD's: install registers its own hook beside it, uninstall keeps it, and both print a line that names it.
 
 ---
 
@@ -268,7 +274,7 @@ GSD wires its lifecycle hooks into Kimi's native `[[hooks]]` array in `config.to
 | `SubagentStart` | `gsd-context-monitor.js` | Inject context / GSD_AGENT_NAME awareness at subagent open |
 | `SubagentStop` | `gsd-context-monitor.js` | Context headroom tracking at subagent stop |
 
-All registered hooks are managed by GSD and are removed cleanly on `--uninstall`.
+All registered hooks are managed by GSD and are removed cleanly on `--uninstall`. GSD writes its hooks in a marked block of `config.toml`: a hook of yours outside that block, even one that names a GSD script, is left as it is, and no line is printed about it.
 
 ---
 
@@ -569,7 +575,7 @@ Select the corresponding stable runtime in the installer prompt. GSD does not en
 
 ## Sharing one config root across environments
 
-When one config root (`~/.claude`, `~/.config/opencode`, …) is mounted or synced into
+When one config root (`~/.claude`, `~/.qwen`, …) is mounted or synced into
 machines with different Node.js layouts — a host plus Docker containers bind-mounting the
 same directory, or WSL and Windows sharing a drive — install with `--portable-hooks`
 (or `GSD_PORTABLE_HOOKS=1`):
@@ -578,15 +584,30 @@ same directory, or WSL and Windows sharing a drive — install with `--portable-
 npx @opengsd/gsd-core@latest --claude --global --portable-hooks
 ```
 
-Hook script paths are emitted `$HOME`-relative, and every managed JavaScript hook command
+The flag covers the hooks GSD registers in `settings.json`, and Kimi's and Antigravity's hook
+files. Codex, Cursor and Windsurf keep absolute paths with or without it. For the covered
+hooks, script paths are emitted `$HOME`-relative, and every managed JavaScript hook command
 resolves its node binary at hook-fire time instead of depending on whichever machine ran
 the installer (#3662): portable installs route through a staged
 `hooks/gsd-node-runner.sh` resolver (the install-time node path first, then `command -v
 node`, then the well-known layouts); non-portable installs carry an equivalent inline
 fallback chain. The install-time path is always tried first, so GUI launches with a
 minimal `PATH` keep working, and a bare `node` lookup is never depended on. Re-running
-install or update from any of the environments converges stale runner paths — no mixed
-state where some hooks work in one environment and the rest in another.
+install or update from any of the environments converges stale runner paths, for the calls
+whose script is there on that machine — no mixed state where some hooks work in one
+environment and the rest in another. A portable global install rewrites every one of GSD's
+own working calls to its portable form, the `.sh` hooks and the statusline included (on
+Windows the Claude statusline keeps an absolute path). Your own entries (with a condition or
+`args`, or doing more than calling the script), calls in another folder and calls of a path
+with no file stay as written.
+
+A global install (Kimi included), and an Antigravity install whether global or local, stays
+portable when it is re-run or updated without the flag, and says so, if its hooks already hold the
+`gsd-node-runner.sh` resolver command, or if more than half of GSD's own calls are PowerShell
+commands with a `$HOME` path, or if there are at least two of GSD's own calls and every one is a
+`$HOME` path. A statusline with an absolute path is not counted: Claude's on Windows always has one.
+One `$HOME` path written by hand among several absolute ones changes nothing. To go back to
+absolute paths, uninstall, then install without the flag.
 
 On Windows, Claude's managed JavaScript hooks are always PowerShell commands (carrying an
 explicit `shell: "powershell"`), portable installs included, so they work with or without Git
@@ -595,8 +616,12 @@ portable installs spell the script path `$HOME`-relative. The statusline is writ
 `powershell -NoProfile -Command "…"`, which Git Bash and PowerShell both run, because a statusline
 has no `shell` key. The bash resolver is used on POSIX hosts and for non-Claude runtimes. A config
 root shared between Windows and WSL holds the form of whichever environment ran the last install:
-re-running install or update on Linux rewrites the PowerShell entries (and drops their `shell` key)
-back to the bash form.
+re-running install or update on Linux rewrites the PowerShell entries whose script is there (and drops their `shell` key)
+back to the bash form. A command whose script path holds `$`, a backtick or a double quote may not be rewritable: it stays as
+written and GSD adds its own command beside it (on Windows, Git Bash runs the bash one too, so such a hook can run twice there).
+The same holds for your own calls of a GSD script: GSD rewrites the forms it knows to its own command. Only that command, with
+any node path, counts as GSD's (for most rows so does an entry that names the script in `args` or a `url`); beside any other
+GSD adds its own, and the script can run twice.
 
 To pin down which node a given environment picks, run the resolver directly with
 `GSD_NODE_RUNNER_NO_FALLBACKS=1` (first-argument-only resolution) — it prints a stderr

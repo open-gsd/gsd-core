@@ -682,7 +682,7 @@ describe('the shipped contracts hold on the real files, and fail when a contract
   test('mutation: --json back on the review.md plan call fails review-lane-declared-flags', (t) => {
     const root = copyOfRepoFiles(t);
     const abs = path.join(root, 'gsd-core', 'workflows', 'review.md');
-    const call = '--repo-root "$REPO_ROOT" \\\n  > "$RUN_DIR/gsd-review-lanes.json"';
+    const call = '--repo-root "$REPO_ROOT" ${GSD_WS:+--ws=${GSD_WS##* }} \\\n  > "$RUN_DIR/gsd-review-lanes.json"';
     const before = fs.readFileSync(abs, 'utf8');
     assert.ok(before.includes(call), 'the plan call is present to start with');
     fs.writeFileSync(abs, before.replace(call, call.replace(' \\\n', ' --json \\\n')));
@@ -1900,6 +1900,7 @@ describe('review-lane-declared-flags reads each call form the shipped Markdown u
   for (const [title, text] of [
     ['global flags, an eq-only global flag and a help token', '`gsd_run review-lane plan --selected codex --raw --cwd x --exit-contract=v2 --help`\n'],
     ['a quoted help token', '```bash\ngsd_run review-lane plan "--help" \'--usage\'\n```\n'],
+    ['the global --ws as the forwarded --ws= word', '```bash\ngsd_run query review-lane plan --selected codex ${GSD_WS:+--ws=${GSD_WS##* }}\n```\n'],
     ['candidate flags after the passthrough marker, tab-separated', '```bash\ngsd_run review-lane explicit-from-argv\t--\t--codex --zz-candidate\n```\n'],
     ['the reviewer flags outside a $(gsd_run review-lane flags) substitution', '```bash\nfor F in $(gsd_run review-lane flags) --all --text; do :; done\n```\n'],
     ['a span that a blank line ends before the flag', '`gsd_run review-lane plan\n\n--zz-next-paragraph`\n'],
