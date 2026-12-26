@@ -174,6 +174,9 @@ function manglePattern(names) {
   );
 }
 
+/** In every spelling the three patterns find. They look behind at each position, so other lines are skipped. */
+const SPELLING = /[/$:]gsd-|gsd:/;
+
 /** @returns {{line: number, found: string, expected: string}[]} */
 function scanText(content, runtime, names) {
   const { formatGsdSlash, BEHIND_PATH_STAR } = lib('runtime-slash.cjs');
@@ -187,6 +190,7 @@ function scanText(content, runtime, names) {
   const mangled = manglePattern(names);
   const registered = new Set(names);
   content.split(/\r?\n/).forEach((text, index) => {
+    if (!SPELLING.test(text)) return;
     for (const match of text.matchAll(ANY_COMMAND)) {
       if (!registered.has(match[1]) && !NOT_COMMANDS.has(match[1])) {
         findings.push({ line: index + 1, found: match[0], expected: 'a registered command' });
