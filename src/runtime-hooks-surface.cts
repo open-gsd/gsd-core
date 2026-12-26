@@ -71,6 +71,7 @@ import {
   gsdHookWorks, gsdHookStandsIn, NODE_PATH_MARK,
   gsdScriptPlace,
   isThisInstallsHook,
+  afterNodeChain,
   hookScriptFile,
   comparedByScript,
   mayStandInFor,
@@ -939,15 +940,30 @@ function isPlainHookPath(rel: string): boolean {
   return /^\/\.[\w.-]+\/hooks\/[\w.-]+$/.test(rel) && !rel.includes('..');
 }
 
-/** #7539: a `.sh` call older installers wrote, spelled as this host runs it; every other command as it is. */
-function respelledShellCall(command: string, platform: string, { installDir }: RewriteOpts): string {
-  // Before 2026-04-11: `bash <config folder>/hooks/x.sh`, unquoted, so a space in the folder parts it.
-  const script = /^bash[ \t]+[^"']*\s[^"']*$/.test(command) ? gsdHookCallPath({ command }, { installDir }) : null;
-  const written = command.replace(/^bash[ \t]+/, '');
-  if (script !== null && !/["$`]/.test(written)) return `bash "${written}"`;
-  // Git Bash by its Windows path, as GSD writes it there.
-  if (platform !== 'win32') return command.replace(/^"[A-Za-z]:[\\/](?:[^"]*[\\/])?bash\.exe"(?=[ \t])/i, 'bash');
-  return command;
+/**
+ * #7539: a `.sh` call older installers wrote for a script of this install, written as today: the script in the builders'
+ * spelling, behind the runner of this host. The path alone is how Claude on Windows calls it; off win32 it goes through
+ * bash. Unlike the node chain a command does not skip a dead bash path, so on win32 today's Git Bash is written. A call
+ * through another shell, and one for which no Git Bash is found, stay as they are.
+ */
+function todaysShellCall(command: string, opts: RewriteOpts): string {
+  const platform = opts.platform || process.platform;
+  const script = gsdHookCallPath({ command }, { installDir: opts.installDir });
+  const today = script === null ? null : todaysSpelling(script, opts);
+  if (!today) return command;
+  const runner = command.match(/^("[^"]*"|[^\s"']+)(?=[ \t])/)?.[1];
+  if (runner === undefined) {
+    return platform !== 'win32' && /^(?:"[^"]+"|"\$CLAUDE_PROJECT_DIR"[^\s"']+)$/.test(command)
+      ? `bash ${today.scriptToken}` : command;
+  }
+  if (!/^(?:bash|"[^"]*bash\.exe")$/i.test(runner)) return command;
+  let written: string | null = 'bash';
+  if (platform === 'win32') {
+    // Where the runner is omitted, the reconcile below writes the path alone.
+    written = shellHookOmitsBashRunner({ platform, runtime: opts.runtime || 'generic', isShellHook: true })
+      ? runner : resolveBashRunner({ platform });
+  }
+  return written === null ? command : `${written} ${today.scriptToken}`;
 }
 
 /** #7539: a script token of a variable path, quoted where an older command left it bare. */
@@ -976,10 +992,11 @@ function anchorHomeChains(settings: unknown, installDir: string, opts: NodeNormO
   const { platform = process.platform, runtime = 'generic', hookShell, execPath } = opts;
   if (usesPowerShellHookShell({ platform, runtime, hookShell })) return;
   for (const h of settingsCalls(settings)) {
-    if (typeof h.command !== 'string' || hasArgs(h as unknown as Record<string, unknown>)) continue;
-    const named = h.command.match(/^"\$\(for n in [\s\S]*?break; done\)"[ \t]+"(\$HOME\/[^"]+)"$/);
+    if (typeof h.command !== 'string' || hasArgs(h as unknown as Record<string, unknown>)
+      || !isThisInstallsHook(h, installDir, true) || isGoneCall(h, installDir, true)) continue;
+    const named = afterNodeChain(h.command)?.match(/^[ \t]+"(\$HOME\/[^"]+)"$/);
     const file = named && installHookFile(named[1], installDir, { isGlobal: true });
-    if (!file || isGoneCall(h, installDir, true)) continue;
+    if (!file) continue;
     const command = buildHookCommand(installDir, file, { platform, runtime, hookShell, execPath });
     if (!command) continue;
     h.command = command;
@@ -1132,18 +1149,11 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
         if (called || platform === 'win32') trimmed = trimmed.replace(/^&\s+/, '').trim();
         const anchored = anchoredOlderCall(trimmed, opts);
         const isShellScript = (gsdHookCallFile(h, { installDir: opts.installDir }) as string).endsWith('.sh');
-        // A `.sh` call has no runner to re-project: it keeps its words.
+        // A `.sh` call has no node runner to re-project.
         if (isShellScript) {
-          let respelled = respelledShellCall(anchored, platform, opts);
-          const bashCall = respelled.match(/^(bash|"[^"]*bash\.exe")[ \t]+("[^"]+"|"\$CLAUDE_PROJECT_DIR"[^\s"']+|[^\s"']+)$/i);
-          const today = bashCall && todaysSpelling(bashCall[2], opts);
-          if (bashCall && today) respelled = `${bashCall[1]} ${today.scriptToken}`;
-          // The path alone is how Claude on Windows calls a `.sh` script; off win32 it goes through bash.
-          const alone = platform !== 'win32' && /^(?:"[^"]+"|"\$CLAUDE_PROJECT_DIR"[^\s"']+)$/.test(respelled)
-            && todaysSpelling(respelled, opts);
-          if (alone) respelled = `bash ${alone.scriptToken}`;
-          if (respelled !== trimmed || (!usePowerShell && called)) {
-            assign(h, respelled);
+          const written = todaysShellCall(anchored, opts);
+          if (written !== trimmed || called) {
+            assign(h, written);
             continue;
           }
         }
@@ -2122,6 +2132,8 @@ function recordUnresolvedBashEntrypoint(
   }
 }
 
+// #7539: only this text, the node path apart, counts as GSD's (todaysCommands): a change to it doubles every row unless
+// the rewrite learns the old text.
 function buildHookCommand(configDir: string, hookName: string, opts?: BuildHookCommandOpts): string | null {
   if (!opts) opts = {};
   const platform = opts.platform || process.platform;

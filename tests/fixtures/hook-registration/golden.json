@@ -1427,7 +1427,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ],
@@ -1560,7 +1560,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-check-update.js"
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-check-update.js\""
         }
        ]
       },
@@ -1677,7 +1677,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -1686,7 +1686,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -1716,7 +1716,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -1833,7 +1833,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\""
         }
        ]
       },
@@ -1842,7 +1842,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\""
         }
        ]
       },
@@ -1872,7 +1872,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       },
@@ -2463,7 +2463,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\""
         }
        ]
       },
@@ -2472,7 +2472,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\""
         }
        ]
       },
@@ -2502,7 +2502,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       },
@@ -2848,7 +2848,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ]
@@ -2857,7 +2857,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ],
@@ -9268,7 +9268,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ],
@@ -9401,7 +9401,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-check-update.js"
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-check-update.js\""
         }
        ]
       },
@@ -9802,7 +9802,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\""
         }
        ]
       },
@@ -9811,7 +9811,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\""
         }
        ]
       },
@@ -9841,7 +9841,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       },
@@ -10688,7 +10688,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\""
         }
        ]
       },
@@ -10697,7 +10697,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\""
         }
        ]
       },
@@ -10727,7 +10727,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       },
@@ -11307,7 +11307,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ]
@@ -11316,7 +11316,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ],
@@ -14071,7 +14071,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ],
@@ -14204,7 +14204,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-check-update.js"
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-check-update.js\""
         }
        ]
       },
@@ -14365,7 +14365,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -14374,7 +14374,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -14404,7 +14404,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -14565,7 +14565,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\""
         }
        ]
       },
@@ -14574,7 +14574,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\""
         }
        ]
       },
@@ -14604,7 +14604,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       },
@@ -15371,7 +15371,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\""
         }
        ]
       },
@@ -15380,7 +15380,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\""
         }
        ]
       },
@@ -15410,7 +15410,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       },
@@ -15892,7 +15892,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ]
@@ -15901,7 +15901,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ],
@@ -18170,7 +18170,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ],
@@ -18303,7 +18303,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-check-update.js"
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-check-update.js\""
         }
        ]
       },
@@ -18420,7 +18420,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -18429,7 +18429,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -18459,7 +18459,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -18576,7 +18576,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\""
         }
        ]
       },
@@ -18585,7 +18585,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\""
         }
        ]
       },
@@ -18615,7 +18615,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       },
@@ -19206,7 +19206,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\""
         }
        ]
       },
@@ -19215,7 +19215,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\""
         }
        ]
       },
@@ -19245,7 +19245,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       },
@@ -19591,7 +19591,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ]
@@ -19600,7 +19600,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ],
@@ -22063,7 +22063,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ],
@@ -22196,7 +22196,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-check-update.js"
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-check-update.js\""
         }
        ]
       },
@@ -22357,7 +22357,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-graphify-update.sh"
         }
        ]
       },
@@ -22366,7 +22366,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-phase-boundary.sh"
         }
        ]
       },
@@ -22396,7 +22396,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "/LOCAL/bash <TARGET>/hooks/gsd-session-state.sh"
         }
        ]
       },
@@ -22557,7 +22557,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\""
         }
        ]
       },
@@ -22566,7 +22566,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\""
         }
        ]
       },
@@ -22596,7 +22596,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       },
@@ -23363,7 +23363,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-graphify-update.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-graphify-update.sh\""
         }
        ]
       },
@@ -23372,7 +23372,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-phase-boundary.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-phase-boundary.sh\""
         }
        ]
       },
@@ -23402,7 +23402,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "bash <TARGET>/hooks/gsd-session-state.sh"
+         "command": "bash \"<TARGET>/hooks/gsd-session-state.sh\""
         }
        ]
       },
@@ -23884,7 +23884,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ]
@@ -23893,7 +23893,7 @@
        "hooks": [
         {
          "type": "command",
-         "command": "node <TARGET>/hooks/gsd-context-monitor.js",
+         "command": "\"$(for n in \"/opt/node/bin/node\" \"$(command -v node)\" /usr/local/bin/node /usr/bin/node; do [ -x \"$n\" ] && { [ \"${n#/}\" != \"$n\" ] || [ \"${n#?:}\" != \"$n\" ]; } && printf '%s' \"$n\" && break; done)\" \"<TARGET>/hooks/gsd-context-monitor.js\"",
          "timeout": 10
         }
        ],

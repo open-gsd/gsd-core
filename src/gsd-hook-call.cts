@@ -201,7 +201,7 @@ export function substitutes(text: string): boolean {
 }
 
 /** The text after the installer's node runner chain, when `command` starts with exactly that chain; else null. */
-function afterNodeChain(command: string): string | null {
+export function afterNodeChain(command: string): string | null {
   if (!command.startsWith(NODE_CHAIN_HEAD)) return null;
   const end = command.indexOf(NODE_CHAIN_TAIL, NODE_CHAIN_HEAD.length);
   if (end < 0 || !/^(?:\\.|[^"\\`$])*$/.test(command.slice(NODE_CHAIN_HEAD.length, end))) return null;

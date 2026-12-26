@@ -3,9 +3,9 @@
 /**
  * Scenario driver for the #5207 hook-registration parity pin (ADR-5057 Phase 11).
  *
- * Drives the real `applySettingsJsonHooks` across every runtime whose
- * `hooksSurface` is `settings-json` and returns the resulting settings object
- * plus both console streams, for each scenario. `golden.json` was generated
+ * Drives the real `applySettingsJsonHooks`, behind the runner rewrite an install runs first, across every runtime
+ * whose `hooksSurface` is `settings-json` and returns the resulting settings object plus both console streams, for
+ * each scenario. `golden.json` was generated
  * from the PRE-migration per-hook-branch implementation (base commit
  * e0762bbeb0) and is the oracle the table-driven implementation must
  * reproduce byte-for-byte. Regenerate only from a known-good implementation:
@@ -18,7 +18,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
-const { applySettingsJsonHooks } = require(path.join(ROOT, 'gsd-core/bin/lib/runtime-hooks-surface.cjs'));
+const { applySettingsJsonHooks, buildNodeRunnerChainToken, rewriteLegacyManagedNodeHookCommands } = require(path.join(ROOT, 'gsd-core/bin/lib/runtime-hooks-surface.cjs'));
 const registry = require(path.join(ROOT, 'gsd-core/bin/lib/runtime-config-adapter-registry.cjs'));
 // #7027, #7028: the installer passes the autopause hook commands only to runtimes its capability supports.
 const AUTOPAUSE_SUPPORTED = require(path.join(ROOT, 'gsd-core/bin/lib/capability-registry.cjs')).capabilities.autopause.runtimeCompat.supported;
@@ -126,6 +126,12 @@ function runOne(rt, spec, apply = applySettingsJsonHooks) {
     let stderr = '';
     for (let i = 0; i < (spec.runs || 1); i += 1) {
       const res = capture(() => {
+        // The installer's two steps, in its order. The rewrite sees the seed alone: the stand-ins above are not
+        // commands the installer writes, so a second pass would turn them into runner chains.
+        if (i === 0) {
+          rewriteLegacyManagedNodeHookCommands(settings, buildNodeRunnerChainToken(hookOpts),
+            { ...hookOpts, installDir: targetDir, isGlobal: spec.isGlobal });
+        }
         apply(settings, {
           runtime: rt.id,
           isGlobal: spec.isGlobal,

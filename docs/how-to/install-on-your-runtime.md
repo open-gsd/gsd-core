@@ -618,7 +618,8 @@ re-running install or update on Linux rewrites the PowerShell entries whose scri
 back to the bash form. A command whose script path holds `$`, a backtick or a double quote may not be rewritable: it stays as
 written and GSD adds its own command beside it (on Windows, Git Bash runs the bash one too, so such a hook can run twice there).
 The same holds for your own calls of a GSD script: GSD rewrites the forms it knows to its own command. Only that command, with
-any node path, counts as GSD's; beside any other GSD adds its own, and the script can run twice.
+any node path, counts as GSD's (for most rows so does an entry that names the script in `args` or a `url`); beside any other
+GSD adds its own, and the script can run twice.
 
 To pin down which node a given environment picks, run the resolver directly with
 `GSD_NODE_RUNNER_NO_FALLBACKS=1` (first-argument-only resolution) — it prints a stderr
