@@ -329,7 +329,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
     });
   }
 
-  test('#338 move: a local call under a narrower matcher does not stand in for the shared one, and both stay', (t) => {
+  test('#338 move: a shared call the local file holds under another spelling is not added beside it', (t) => {
     const root = installedTree(t);
     const update = gsdCommand(root, 'gsd-check-update.js');
     const other = `node "${path.join(root, '.claude', 'hooks', 'gsd-check-update.js')}"`;
@@ -339,7 +339,7 @@ describe('a user hook that shares a group with a GSD hook survives an install (#
 
     reinstall(root);
 
-    assert.strictEqual(scriptCount(readJson(localPath(root)), 'gsd-check-update.js'), 2);
+    assert.strictEqual(scriptCount(readJson(localPath(root)), 'gsd-check-update.js'), 1);
     assert.deepStrictEqual(eventShapes(readJson(sharedPath(root))), { SessionStart: [shape(sessionGroup(USER))] });
   });
 
