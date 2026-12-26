@@ -33028,9 +33028,8 @@ describe('#7461 one id: the id is written whole in every spelling', () => {
     ...all(text, /^(?:current_phase_name: |\*\*Current Phase Name:\*\* )(.*)$/gm),
     ...all(text, /^(?:Phase: |\*\*Phase:\*\* |\| Phase \| )[^(\n]*\(([^)]*)\)/gm),
   ];
-  const unpadded = (id) => id.split('-').map((part) => part.replace(/^0+(?=\d)/, '')).join('-');
   const oneId = (after, label) => {
-    assert.strictEqual(new Set(numbersIn(after).map(unpadded)).size, 1, `${label}: ${numbersIn(after)}\n${after}`);
+    assert.strictEqual(new Set(numbersIn(after)).size, 1, `${label}: ${numbersIn(after)}\n${after}`);
     assert.ok(new Set(namesIn(after)).size <= 1, `${label}: ${namesIn(after)}\n${after}`);
   };
   const run = (project, command, flags, label) => {
@@ -33114,8 +33113,35 @@ describe('#7461 one id: the id is written whole in every spelling', () => {
     });
   }
 
+  // #7461: a stored spelling that differs by zero padding leaves no second spelling.
+  const padded = (stored, layout, status) => {
+    const rows = layout === 'header' ? [`**Current Phase:** ${stored}`, '**Current Phase Name:** Start', `**Status:** ${status}`]
+      : cp7461(layout === 'both' ? 'plain' : layout, { phase: `${stored} (Start)`, status });
+    const head = layout === 'both' ? [`**Current Phase:** ${stored}`, ''] : [];
+    return L7461('---', `current_phase: "${stored}"`, '---', '', '# Project State', '', ...head, ...rows);
+  };
+  for (const layout of ['plain', 'bold', 'table', 'header', 'both']) {
+    for (const [stored, given] of [['05', '5'], ['5', '05'], ['005', '5'], ['03.1', '3.1'], ['03A', '3A']]) {
+      test(`#7461 one id: stored ${stored}, ${layout}: begin and planned write ${given}, complete writes ${stored}`, (t) => {
+        for (const [command, status, written] of [
+          ['begin-phase', 'Ready to plan', given],
+          // A resume: `Status` already says this spelling is executing, and the lines hold the other one.
+          ['begin-phase', `Executing Phase ${given}`, given],
+          ['planned-phase', 'Ready to plan', given],
+          ['complete-phase', 'Ready to plan', stored],
+        ]) {
+          const project = project7461(t, padded(stored, layout, status), CONFIGS.none);
+          const after = accepted(project, command, ['--phase', given]);
+          assert.deepStrictEqual([...new Set(numbersIn(after))], [written], `${command} (${status})\n${after}`);
+          assert.match(after, keyOf(written.replace('.', '\\.')));
+        }
+      });
+    }
+  }
+
   const SHAPES = {
-    none: [['5', '05'], ['3.1', '3A'], ['11-01', '11-02'], ['2-01', '2-02'], ['AB-29', 'AB-30'], ['AUTH-01', 'AUTH-02'], ['29', '029']],
+    none: [['5', '05'], ['3.1', '3A'], ['11-01', '11-02'], ['2-01', '2-02'], ['AB-29', 'AB-30'], ['AUTH-01', 'AUTH-02'], ['29', '029'],
+      ['005', '5'], ['3.1', '03.1'], ['3A', '03A']],
     milestone: [['2-01', '2-02'], ['5', '05'], ['1-01', '2-01']],
     code: [['AB-29', 'AB-30'], ['AB-29', '29'], ['11-01', '11-02']],
     custom: [['AUTH-01', 'AUTH-02'], ['AUTH-01', 'auth-01'], ['PRODUCT-BOUNDARY', 'CORE'], ['11-01', '11-02'], ['5', '05']],
