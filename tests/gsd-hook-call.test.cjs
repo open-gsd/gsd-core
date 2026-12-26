@@ -2253,19 +2253,73 @@ describe('PowerShell sets $HOME and $env:CLAUDE_PROJECT_DIR, not $env:HOME or $C
   const WIN32 = { platform: 'win32', runtime: 'claude', execPath: 'C:/node/node.exe' };
   const SCRIPT = '.claude/hooks/gsd-check-update.js';
   const hook = (argument) => ({ type: 'command', command: `${PS_HEAD}${argument}${PS_TAIL}`, shell: 'powershell' });
-  const RUNS = [`"$HOME/${SCRIPT}"`, `"\${HOME}/${SCRIPT}"`, `"$home/${SCRIPT}"`, `"$env:CLAUDE_PROJECT_DIR/${SCRIPT}"`,
-    `"\${env:CLAUDE_PROJECT_DIR}/${SCRIPT}"`, `"$Env:claude_project_dir/${SCRIPT}"`, `($HOME + '/${SCRIPT}')`,
-    `(\${Home} + '/${SCRIPT}')`, `($env:CLAUDE_PROJECT_DIR + '/${SCRIPT}')`, `(\${env:CLAUDE_PROJECT_DIR} + '/${SCRIPT}')`];
-  const DOES_NOT_RUN = [`"$env:HOME/${SCRIPT}"`, `"\${env:HOME}/${SCRIPT}"`, `"$ENV:Home/${SCRIPT}"`,
-    `"$CLAUDE_PROJECT_DIR/${SCRIPT}"`, `"\${CLAUDE_PROJECT_DIR}/${SCRIPT}"`, `"$claude_project_dir/${SCRIPT}"`,
-    `($env:HOME + '/${SCRIPT}')`, `($CLAUDE_PROJECT_DIR + '/${SCRIPT}')`, `(\${CLAUDE_PROJECT_DIR} + '/${SCRIPT}')`];
+  // [argument, whether the variable is the project folder's]
+  const RUNS = [[`"$HOME/${SCRIPT}"`, false], [`"$env:CLAUDE_PROJECT_DIR/${SCRIPT}"`, true], [`($HOME + '/${SCRIPT}')`, false],
+    [`($env:CLAUDE_PROJECT_DIR + '/${SCRIPT}')`, true]];
+  const DOES_NOT_RUN = [`"$env:HOME/${SCRIPT}"`, `"$CLAUDE_PROJECT_DIR/${SCRIPT}"`, `($env:HOME + '/${SCRIPT}')`,
+    `($CLAUDE_PROJECT_DIR + '/${SCRIPT}')`];
+  // GSD writes neither braces nor another letter case, so these are not read.
+  const NOT_READ = [[`"\${HOME}/${SCRIPT}"`, false], [`"$home/${SCRIPT}"`, false], [`(\${Home} + '/${SCRIPT}')`, false],
+    [`"\${env:HOME}/${SCRIPT}"`, false], [`"$ENV:Home/${SCRIPT}"`, false], [`"\${env:CLAUDE_PROJECT_DIR}/${SCRIPT}"`, true],
+    [`"$Env:claude_project_dir/${SCRIPT}"`, true], [`"\${CLAUDE_PROJECT_DIR}/${SCRIPT}"`, true],
+    [`"$claude_project_dir/${SCRIPT}"`, true], [`(\${env:CLAUDE_PROJECT_DIR} + '/${SCRIPT}')`, true],
+    [`(\${CLAUDE_PROJECT_DIR} + '/${SCRIPT}')`, true]];
 
-  test('every spelling names the script, and only those PowerShell expands run it', () => {
-    for (const [arguments_, works] of [[RUNS, true], [DOES_NOT_RUN, false]]) {
-      for (const argument of arguments_) {
-        assert.strictEqual(gsdHookCallFile(hook(argument), {}), 'gsd-check-update.js', argument);
-        assert.strictEqual(gsdHookWorks(hook(argument), {}), works, argument);
+  test('the spellings GSD writes run the script, their mirror images are read and do not, others are not read', () => {
+    for (const [argument] of RUNS) {
+      assert.strictEqual(gsdHookCallFile(hook(argument), {}), 'gsd-check-update.js', argument);
+      assert.strictEqual(gsdHookWorks(hook(argument), {}), true, argument);
+    }
+    for (const argument of DOES_NOT_RUN) {
+      assert.strictEqual(gsdHookCallFile(hook(argument), {}), 'gsd-check-update.js', argument);
+      assert.strictEqual(gsdHookWorks(hook(argument), {}), false, argument);
+    }
+    for (const [argument] of NOT_READ) assert.strictEqual(gsdHookCallFile(hook(argument), {}), null, argument);
+  });
+
+  /** A config folder with the update check, and the hook table and runner rewrite of one install over `settings`. */
+  function installs(t, platform, isGlobal) {
+    const root = sandbox(t);
+    const configDir = path.join(root, '.claude');
+    homeAt(t, root);
+    write(path.join(configDir, 'hooks', 'gsd-check-update.js'), '');
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'warn', () => {});
+    const hookOpts = { platform, runtime: 'claude', execPath: 'C:/node/node.exe' };
+    const own = buildHookCommand(configDir, 'gsd-check-update.js', hookOpts);
+    const run = (settings) => {
+      rewriteLegacyManagedNodeHookCommands(settings, CHAIN, { ...hookOpts, installDir: configDir, isGlobal });
+      applySettingsJsonHooks(settings, {
+        runtime: 'claude', isGlobal, targetDir: configDir, postToolEvent: 'PostToolUse', hookEvents: 'claude',
+        extendedHookEvents: [], hooksSurface: 'settings-json', hookOpts, localCmd: () => null,
+        localShellCmd: () => null, updateCheckCommand: own,
+      });
+    };
+    return { own, run };
+  }
+  const updateChecks = (settings) => commandsOf(settings).filter((c) => c.includes('gsd-check-update.js'));
+  const holding = (argument) => ({ hooks: { SessionStart: [{ hooks: [hook(argument)] }] } });
+
+  for (const platform of ['win32', 'linux']) {
+    test(`${platform}: the update check is added beside a brace or letter-case spelling, once`, (t) => {
+      for (const [argument, project] of NOT_READ) {
+        const { own, run } = installs(t, platform, !project);
+        const settings = holding(argument);
+        for (let round = 0; round < 3; round++) {
+          run(settings);
+          assert.deepStrictEqual(updateChecks(settings), [hook(argument).command, own], `${argument}, install ${round + 1}`);
+        }
       }
+    });
+  }
+
+  test('linux: every spelling that runs is one the runner rewrite converts', (t) => {
+    for (const [argument, project] of RUNS) {
+      const { run } = installs(t, 'linux', !project);
+      const settings = holding(argument);
+      run(settings);
+      assert.strictEqual(updateChecks(settings).length, 1, argument);
+      assert.ok(!updateChecks(settings)[0].startsWith('& '), argument);
     }
   });
 
