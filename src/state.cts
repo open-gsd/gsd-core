@@ -8698,12 +8698,13 @@ function statePhaseKey(
   preFm: Record<string, unknown>, post: string, id: string, read: StatePhaseReadContext,
 ): Record<string, string> {
   const visible = maskClosedFences(stripFrontmatter(post));
-  const source = stateExtractField(visible, 'Current Phase')
-    ?? stateExtractField(sliceCurrentPositionSection(visible) ?? '', 'Phase');
+  const header = stateExtractField(visible, 'Current Phase');
+  const source = header ?? stateExtractField(sliceCurrentPositionSection(visible) ?? '', 'Phase');
   if (statePhaseId(source, read, id) === null) return {};
   const key = preFm['current_phase'];
   const stored = typeof key === 'string' || typeof key === 'number' ? String(key) : null;
-  const composed = parseProsePhaseField(source, read.convention, read.directoryContext).phase;
+  // The sync takes a `Current Phase` line's whole value, and the number a `Phase` line starts with.
+  const composed = header !== null ? header.trim() : parseProsePhaseField(source, read.convention, read.directoryContext).phase;
   return composed === id && (stored === null || stored === id) ? {} : { current_phase: id };
 }
 
