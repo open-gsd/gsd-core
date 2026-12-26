@@ -4158,7 +4158,8 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         const result = executeWorktreeWaveCleanupPlan(fx.plan);
         assert.equal(result.entries[0].reason, 'worktree_remove_failed', JSON.stringify(result.entries[0]));
         assert.match(result.entries[0].stderr, /is not a real directory/);
-        assert.equal(fs.readFileSync(path.join(fx.plan.repoRoot, 'rm1.txt'), 'utf8'), 'change\n', 'the branch is merged');
+        // git may check the file out with CRLF on Windows.
+        assert.equal(fs.readFileSync(path.join(fx.plan.repoRoot, 'rm1.txt'), 'utf8').trimEnd(), 'change', 'the branch is merged');
         assert.ok(fs.existsSync(path.join(wt, 'rm1.txt')));
         assert.ok(fx.branches().includes(fx.entries[0].branch));
       });
