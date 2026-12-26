@@ -21763,6 +21763,43 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
   /** The ROADMAP.md copy cannot be deleted. */
   const keepCopy = `method === 'rmSync' && a.endsWith(${JSON.stringify(native(COPY))})`;
 
+  /** Phase 2 has a folder and no ROADMAP.md entry, so removing it leaves ROADMAP.md as it was. */
+  function unlistedPhase() {
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), '# Roadmap\n### Phase 1: Alpha\n**Goal:** a\n');
+    fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), '# State\n\nTotal Phases: 3\n');
+    write('02-01-PLAN.md', '# Plan\n');
+  }
+
+  test('a kill after STATE.md was written for a phase with no ROADMAP.md entry does not advise a retry alone', () => {
+    unlistedPhase();
+    const preload = path.join(tmpDir, 'die-after-state-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      '  const out = real.call(fs, a, b);',
+      `  if (String(b).endsWith(${JSON.stringify(native('.planning/STATE.md'))})) process.exit(99);`,
+      '  return out;',
+      '};',
+      '',
+    ].join('\n'));
+    const killed = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.strictEqual(killed.exitCode, 99, killed.stderr);
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(!error.includes('ROADMAP.md is as it was before that removal'), error);
+    assert.ok(error.includes(`If it no longer does, ${DONE}: check the phase count in STATE.md`), error);
+  });
+
+  test('a ROADMAP.md copy that cannot be deleted before STATE.md is written undoes the removal', () => {
+    unlistedPhase();
+    const before = snapshot();
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: failWhen(['rmSync'], keepCopy) });
+    assert.notStrictEqual(result.exitCode, 0, result.stdout);
+    assert.ok(result.stderr.includes('Nothing was changed.'), result.stderr);
+    assert.ok(result.stderr.includes(`"${COPY}" could not be deleted`), result.stderr);
+    assert.deepStrictEqual(snapshot().filter(([name]) => name !== '.removing-ROADMAP.md'), before);
+  });
+
   for (const [label, git] of [['outside a git repository', false], ['inside one', true]]) {
     test(`a ROADMAP.md copy that cannot be deleted after a removal is reported and ${git ? 'hidden from git' : 'named'} (${label})`, () => {
       if (git) gitOrThrow(['init'], { cwd: tmpDir });
