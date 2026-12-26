@@ -191,11 +191,11 @@ function routeHubCommandFamily({
     error((result as { reason: string }).reason);
     return;
   }
-  if (result.kind === ERROR_KINDS.VerificationStatusInvalid) {
-    // #5118: the Result carries the VerificationStatusError's own message and
+  if (result.kind === ERROR_KINDS.VerificationStatusInvalid || result.kind === ERROR_KINDS.LockUnavailable) {
+    // #5118, #7517: the Result carries the thrown error's own message and
     // reason — the error owns its ERROR_REASON; nothing here restates it.
-    const invalid = result as { message: string; reason: string };
-    error(invalid.message, invalid.reason);
+    const typed = result as { message: string; reason: string };
+    error(typed.message, typed.reason);
     return;
   }
   error((result as { message: string }).message);

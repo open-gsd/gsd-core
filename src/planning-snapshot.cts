@@ -39,7 +39,15 @@ import scanPhasePlans = require('./plan-scan.cjs');
 import planningWorkspace = require('./planning-workspace.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileBounded } = configFileReadMod;
+const { readConfigFileForWrite, configShapeError, readFailureReason, NOT_UTF8 } = configFileReadMod;
+
+/** `unusable` says why a present file has no `value`; it is unset for a syntax error. */
+interface ConfigField {
+  value: Record<string, unknown> | null;
+  scope: Scope;
+  exists: boolean;
+  unusable?: string;
+}
 // #612: `resolvePhaseIdConvention` is the federated (workstream -> root)
 // `phase_id_convention` reader, from the same §7 owner module `planningPaths`
 // comes from. Resolved once in `buildPlanningSnapshot` — see the
@@ -170,7 +178,7 @@ interface PlanningSnapshot {
   // mistake them for §7 derivations) but are exposed here anyway so every
   // rule's `check(snapshot)` signature stays the single object §8.1 rule 1
   // names, "the snapshot".
-  config: { value: Record<string, unknown> | null; scope: Scope; exists: boolean };
+  config: ConfigField;
   agentInstall: { value: ReturnType<typeof checkAgentsInstalled>; scope: Scope };
   worktreeHealth: { value: ReturnType<typeof inspectWorktreeHealth>['findings']; scope: Scope; reason: string };
   // ─── #3586 (Phase 2, epic #2292) addition ──────────────────────────────────
@@ -523,23 +531,27 @@ function buildStateFields(statePath: string): StateFields {
  * later health-diagnostic rule can tell "config.json not found" (W003,
  * repairable via `createConfig`) apart from "config.json: JSON parse error"
  * (E005, repairable via `resetConfig`) — the `exists` flag is exactly that
- * discriminator. `config.json` is root-scoped (`planningRoot`), NOT
- * workstream-scoped (`planningPaths(cwd).config` would resolve under
- * `.planning/workstreams/<ws>/` instead) — see verify.cts's own
- * rootBase-vs-wsBase split at cmdValidateHealth's top.
+ * discriminator. `config.json` is project-scoped, NOT workstream-scoped: it is
+ * the file of `.planning[/<project>]` (#3749), the one `--repair` writes — see
+ * verify.cts's own rootBase-vs-wsBase split at cmdValidateHealth's top.
  */
-function buildConfigField(ctx: ProjectContext): { value: Record<string, unknown> | null; scope: Scope; exists: boolean } {
-  const configPath = planningWorkspace.rootConfigPath(ctx);
+function buildConfigField(ctx: ProjectContext): ConfigField {
+  const configPath = planningWorkspace.projectConfigPath(ctx, null);
   try {
-    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one throws and is
-    // reported as present-but-unreadable below.
-    const raw = readConfigFileBounded(configPath);
+    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized one, or bytes that are not UTF-8 (#7517),
+    // throw and are reported as present-but-unreadable below.
+    const raw = readConfigFileForWrite(configPath);
     if (raw === null) return { value: null, scope: SCOPE.UNREADABLE, exists: false };
     const parsed = JSON.parse(raw) as Record<string, unknown>;
+    // #7517: valid JSON that is not an object has no settings to read; E005 says so.
+    const shapeError = configShapeError(parsed);
+    if (shapeError !== null) return { value: null, scope: SCOPE.UNREADABLE, exists: true, unusable: shapeError };
     return { value: parsed, scope: SCOPE.COMPLETE, exists: true };
-  } catch {
+  } catch (err) {
     warnUnusableInput({ reason: UNUSABLE_REASON.CONFIG_UNREADABLE, source: configPath });
-    return { value: null, scope: SCOPE.UNREADABLE, exists: true };
+    const unusable = (err as Error).message === NOT_UTF8 ? NOT_UTF8 : readFailureReason(err) ?? undefined;
+    // #7517: `unusable` is left out when there is nothing to say, so the field keeps its shape.
+    return { value: null, scope: SCOPE.UNREADABLE, exists: true, ...(unusable === undefined ? {} : { unusable }) };
   }
 }
 
