@@ -28,7 +28,7 @@ import roadmapParserMod = require('./roadmap-parser.cjs');
 const { getMilestoneInfo, extractCurrentMilestone } = roadmapParserMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import phaseLocatorMod = require('./phase-locator.cjs');
-const { phaseDirectoryOptions, listMilestonePhaseDirs, listAllPhaseDirs, UNFINISHED_REMOVAL_PREFIX, roadmapMatchesRemovalCopy } = phaseLocatorMod;
+const { phaseDirectoryOptions, listMilestonePhaseDirs, listAllPhaseDirs, UNFINISHED_REMOVAL_PREFIX, unfinishedRemovalAdvice } = phaseLocatorMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import verificationMod = require('./verification.cjs');
 const { isPhaseComplete } = verificationMod;
@@ -207,7 +207,7 @@ interface PlanningSnapshot {
   };
   planningRootFiles: { value: string[]; scope: Scope };
   // #7521: what an unfinished `phase remove` left, as project-relative paths. Backs W034.
-  unfinishedRemovals: { value: string[]; scope: Scope; roadmapUnchanged: boolean };
+  unfinishedRemovals: { value: string[]; scope: Scope; advice: string };
   // W006/W007 (ROADMAP/disk consistency group) fidelity fix, found while
   // implementing `src/health-diagnostic-rules/roadmap-disk-consistency.cts`:
   // `phaseDirs` (Phase 10) is deliberately WINDOWED to the phases
@@ -1047,7 +1047,7 @@ function buildMilestoneArchiveStatusField(
 function buildUnfinishedRemovalsField(
   root: string,
   folders: string[],
-): { value: string[]; scope: Scope; roadmapUnchanged: boolean } {
+): { value: string[]; scope: Scope; advice: string } {
   let scope: Scope = SCOPE.COMPLETE;
   const value = folders.flatMap((folder) => {
     try {
@@ -1060,7 +1060,7 @@ function buildUnfinishedRemovalsField(
     }
   });
   // `folders` starts with `.planning/`, where ROADMAP.md and its copy are.
-  return { value, scope, roadmapUnchanged: roadmapMatchesRemovalCopy(folders[0]) };
+  return { value, scope, advice: value.length > 0 ? unfinishedRemovalAdvice(folders[0], value) : '' };
 }
 
 /**

@@ -439,22 +439,14 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
   planning lock or the `STATE.md` lock (also with `--force`);
 - a `.removing-*` entry is in `.planning/` or `.planning/phases` (also with
   `--force`): an earlier removal did not finish, so later phases may already
-  carry new numbers. If `ROADMAP.md` still lists the phase that was being
-  removed, give the later folders in `phases/` and their files their old
-  numbers, move the set-aside folder back to its name without `.removing-`
-  (an empty `.removing-phase-<N>` is only a marker: delete it), delete what else
-  is named, then retry. If it no longer does, the removal is done: check the
-  phase count in `STATE.md`, delete what is named, and do not run the removal
-  again. While `ROADMAP.md` is byte for byte the copy in
-  `.planning/.removing-ROADMAP.md`, the message gives the first case only;
+  carry new numbers. The message tells the case from the files; see below;
 - a later phase folder that the removal would renumber is a link (also with
   `--force`): move the folder it points to into its place, or remove the link by
   hand, then retry;
 - without `--force`, the phase folder or any folder below it holds a summary, or
-  `plans` is a file or a link that leads nowhere. A summary is a `*SUMMARY*.md`
-  name. A name shaped like a plan is one only when it has `SUMMARY` in capitals,
-  at its start or after a `-`, or ends in `summary.md` after a `-`, so a plan
-  with "summary" in its slug stays a plan;
+  `plans` is a file or a link that leads nowhere. For this check a summary is
+  any `.md` name with "summary" in it, in any case, so a plan whose slug says
+  "summary" needs `--force` too. What counts as a finished plan is not changed;
 - a qualified argument carries a slug that does not exactly match the
   directory for its phase number;
 - the target has neither a directory nor a live heading or checklist row in the
@@ -478,6 +470,19 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
   clear the current-phase fields, then retry. A current phase qualified with
   another milestone (`[CK.01] 02`) does not count.
 
+What the refusal over an unfinished removal, and `W034`, say. The number and
+title of the removed phase are read from the marker's name and the copy in
+`.planning/.removing-ROADMAP.md`:
+
+| State | Advice |
+|---|---|
+| Only the copy is left and `ROADMAP.md` equals it | Nothing is to be renumbered: check that the folders match `ROADMAP.md`, delete the copy, retry |
+| Only the copy is left and `ROADMAP.md` differs | Nothing is to be renamed: check the folders and the phase count, delete the copy; compare titles before any retry |
+| `ROADMAP.md` equals the copy | The removal did not rewrite it: give the later folders and their files their old numbers, move the set-aside folder back to its name without `.removing-`, delete what else is named (an empty `.removing-phase-...` folder is only a marker), retry |
+| `ROADMAP.md` differs and the removed title is gone | The removal is done: check the phase count in `STATE.md`, delete what is named, do not run it again |
+| `ROADMAP.md` differs and still lists that title | Another program changed it: restore as above, and retry under the number `ROADMAP.md` gives the phase |
+| No copy, no phase heading for the marker's number, or two phases with that title | Both cases, told apart by title, not number |
+
 Order of a `phase remove` (every convention):
 
 1. The planning lock (`.planning/.lock`), then the `STATE.md` lock, are taken and
@@ -486,7 +491,8 @@ Order of a `phase remove` (every convention):
 2. A copy of `ROADMAP.md` is written to `.planning/.removing-ROADMAP.md`, and the
    phase folder is renamed to `.planning/.removing-<folder>`, or to the same name
    inside `.planning/phases` when `.planning` cannot take it. A phase with no
-   folder gets an empty `.planning/.removing-phase-<N>`. A `.removing-` name says
+   folder gets an empty `.planning/.removing-phase-<N>_<title slug>`. A
+   `.removing-` name says
    the removal is not finished.
 3. Later phases are renumbered, then `ROADMAP.md` and `STATE.md` are written. A
    step that fails is undone: `ROADMAP.md` gets its old content and mode back
@@ -506,7 +512,7 @@ Order of a `phase remove` (every convention):
    of two more fields. `code` says the delete failed; the folder is then added to
    the repository's local `info/exclude`, so it is not committed with
    `.planning/`. `reason: "summary_written_after_check"` says a summary appeared
-   in the folder after the check, so it was not deleted and not excluded.
+   in the folder, or was rewritten there, after the check, so it was not deleted and not excluded.
    `git_ignored` is what `git check-ignore` answers for the folder. Move what you
    need out of it, then delete it by hand. A `.removing-ROADMAP.md` that cannot
    be deleted is reported the same way, as `roadmap_copy_left_behind` with

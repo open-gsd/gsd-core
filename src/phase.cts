@@ -150,7 +150,7 @@ import planningWorkspace = require('./planning-workspace.cjs');
 import frontmatterMod = require('./frontmatter.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- state.cjs is an export= CommonJS module
 import stateMod = require('./state.cjs');
-import { scrubGitLocationEnv, platformEnsureDir, platformWriteSync, platformReadSync, platformReadBytesSync, platformRestoreFileSync, retryRenameSync, entryTakenByAnother, contentChangedAfterNormalize } from './shell-command-projection.cjs';
+import { scrubGitLocationEnv, platformEnsureDir, platformWriteSync, platformReadSync, platformReadBytesSync, platformRestoreFileSync, retryRenameSync, entryTakenByAnother, contentChangedAfterNormalize, normalizeContent, markdownWritePrior } from './shell-command-projection.cjs';
 import { parsePlanningDoc, findField, readNode, setFieldValue, serialize } from './planning-document.cjs';
 import { formatGsdSlash, resolveRuntime } from './runtime-slash.cjs';
 import { realClock } from './clock.cjs';
@@ -3653,7 +3653,7 @@ function updateRoadmapAfterPhaseRemoval(
   customTarget: boolean,
   stableIds: ReadonlySet<string>,
   warnings: string[],
-): boolean {
+): { updated: boolean; written: string } {
   return underCallersPlanningLock(() => {
     const originalContent = fs.readFileSync(roadmapPath, 'utf-8');
     let content = originalContent;
@@ -3962,7 +3962,7 @@ function updateRoadmapAfterPhaseRemoval(
       }
     }
 
-    platformWriteSync(roadmapPath, content);
+    const written = writeRemovalRoadmap(roadmapPath, content);
     // #3685 / #3691: compare NORMALIZED bytes (what platformWriteSync actually
     // persists), not the raw pre-normalize `content` string, against the raw
     // pre-mutation `originalContent` read above — a raw `!==` here reports a
@@ -3970,8 +3970,18 @@ function updateRoadmapAfterPhaseRemoval(
     // different-but-equivalent shape than the already-normalized on-disk
     // original (same normalization-order artifact #3685 fixed at
     // cmdMilestoneComplete; see contentChangedAfterNormalize's own doc).
-    return contentChangedAfterNormalize(roadmapPath, originalContent, content);
+    return { updated: contentChangedAfterNormalize(roadmapPath, originalContent, content), written };
   });
+}
+
+/**
+ * #7521: writes ROADMAP.md as `platformWriteSync` does and returns the text it wrote. It is not read
+ * back: an edit by another program in that instant would count as the command's own, and be undone.
+ */
+function writeRemovalRoadmap(roadmapPath: string, content: string): string {
+  const text = normalizeContent(roadmapPath, content, { prior: markdownWritePrior(roadmapPath) }).content;
+  platformWriteSync(roadmapPath, text, { verbatim: true });
+  return text;
 }
 
 /**
@@ -4509,6 +4519,8 @@ function renameBracketPhases(
 
 interface BracketRoadmapRewriteResult {
   updated: boolean;
+  /** The text written to ROADMAP.md. */
+  written: string;
   roadmapLinesRewritten: number;
   referencesLeftUntouched: number[];
 }
@@ -5541,7 +5553,7 @@ function updateRoadmapAfterBracketPhaseRemoval(
       ctx,
     );
 
-    platformWriteSync(roadmapPath, content);
+    const written = writeRemovalRoadmap(roadmapPath, content);
     // platformWriteSync's own markdown normalization (_normalizeMd) inserts
     // blank lines around headings/fences/lists and collapses runs of 3+
     // blank lines, so a KEPT line's position here can shift from its
@@ -5550,8 +5562,7 @@ function updateRoadmapAfterBracketPhaseRemoval(
     // line's text — so the Nth non-blank kept (original) line always
     // corresponds to the Nth non-blank persisted line; blank kept lines
     // are skipped entirely since they can never contain a tracked identity.
-    const persistedContent = fs.readFileSync(roadmapPath, 'utf-8');
-    const persistedNonBlankLineNumbers = splitRoadmapLineRecords(persistedContent)
+    const persistedNonBlankLineNumbers = splitRoadmapLineRecords(written)
       .filter((line) => line.text.trim() !== '')
       .map((line) => line.lineNumber);
 
@@ -5568,6 +5579,7 @@ function updateRoadmapAfterBracketPhaseRemoval(
     }
     return {
       updated: contentChangedAfterNormalize(roadmapPath, originalContent, content),
+      written,
       roadmapLinesRewritten,
       referencesLeftUntouched,
     };
@@ -5692,7 +5704,7 @@ function isFolderLink(linkPath: string): boolean {
 type PathBlock = { blocked: string; how: 'could not be listed' | 'cannot be changed' | 'cannot be read'; code: string };
 
 type SummaryFilesAtRisk =
-  | { files: string[]; uncounted: string[] }
+  | { files: string[]; uncounted: string[]; instances: string[] }
   | PathBlock
   /** A `plans` entry that holds nothing to lose: `--force` removes it. */
   | { broken: string; problem: string };
@@ -5910,12 +5922,25 @@ function summaryFilesAtRisk(phaseDir: string): SummaryFilesAtRisk {
   }
   const scan = scanPhasePlans(phaseDir);
   const counted = scan.summaryFiles;
-  const plans = new Set(scan.allPlanFiles);
   // The walk does not follow a linked `plans` folder, so its names are added here.
   const named = tree.files.concat(nestedNames.map((name) => `plans/${name}`))
-    .filter((file) => planScanMod.isNamedAsSummary(file, plans));
+    .filter((file) => planScanMod.isNamedAsSummary(file));
   const files = [...new Set([...counted, ...named])];
-  return { files, uncounted: files.filter((file) => !counted.includes(file)) };
+  return {
+    files,
+    uncounted: files.filter((file) => !counted.includes(file)),
+    instances: files.map((file) => fileInstance(phaseDir, file)),
+  };
+}
+
+/** #7521: which file `file` under `phaseDir` is and how it was last written, so a rewritten one is told apart. */
+function fileInstance(phaseDir: string, file: string): string {
+  try {
+    const { dev, ino, size, mtimeNs } = fs.lstatSync(path.join(phaseDir, file), { bigint: true });
+    return `${file}\0${dev}:${ino}:${size}:${mtimeNs}`;
+  } catch {
+    return `${file}\0`;
+  }
 }
 
 /** A path under the project as a message names it. */
@@ -5932,7 +5957,7 @@ function refuseBlockedPath(ctx: ProjectContext, targetPhase: string, { blocked, 
 interface PhaseRemoval {
   /** Where the removed phase's folder waits to be deleted; null when the phase had none. */
   setAside: string | null;
-  /** The summary files that folder held when it was checked. */
+  /** The summary files that folder held when it was checked, each as `fileInstance` saw it. */
   summaries: string[];
   copyLeft: RoadmapCopyLeft | null;
   report: {
@@ -6039,7 +6064,7 @@ function cmdPhaseRemove(
 
 /**
  * #7521: the delete is last. The phase is already removed, so a folder that stays is reported, not
- * refused. A summary written since the check stops the delete. A folder that only could not be deleted
+ * refused. A summary written or rewritten since the check stops the delete. A folder that only could not be deleted
  * is excluded from git, so a command that commits all of `.planning/` does not bring the removed phase
  * back; one that holds an unseen summary is left for git to offer.
  */
@@ -6058,7 +6083,7 @@ function deleteSetAsideFolder(
     process.stderr.write(`Warning: phase ${targetPhase} is removed, but ${what}${blocking}${unhidden}\n`);
   };
   const now = summaryFilesAtRisk(setAside);
-  if ('files' in now && now.files.some((file) => !seen.includes(file))) {
+  if ('files' in now && now.instances.some((instance) => !seen.includes(instance))) {
     const ignored = isIgnoredByGit(parent, name);
     warn(`${quotedName(shown)} was not deleted: a summary was written into it after the check. Move what you need out of it, then delete it by hand.`, ignored);
     return { path: shown, reason: 'summary_written_after_check', git_ignored: ignored };
@@ -6109,7 +6134,7 @@ function removePhaseFromPlanning(
     error(
       `Phase ${targetPhase}: an earlier removal did not finish and left ${phaseLocatorMod.unfinishedRemovalList(names)}. `
       + 'Later phases may already carry new numbers. Nothing was changed. '
-      + phaseLocatorMod.unfinishedRemovalAdvice(phaseLocatorMod.roadmapMatchesRemovalCopy(planning)),
+      + phaseLocatorMod.unfinishedRemovalAdvice(planning, names),
     );
   }
 
@@ -6289,7 +6314,7 @@ function removePhaseFromPlanning(
   let checkedSummaries: string[] = [];
   if (targetDir) {
     const summaries = summaryFilesAtRisk(path.join(phasesDir, targetDir));
-    if ('files' in summaries) checkedSummaries = summaries.files;
+    if ('files' in summaries) checkedSummaries = summaries.instances;
     if ('blocked' in summaries) {
       refuseBlocked(summaries);
     } else if (!force) {
@@ -6592,7 +6617,7 @@ function removePhaseFromPlanning(
     if ('aside' in result) aside.to = result.aside;
     else giveUp(aside.from, 'could not be renamed', result.code);
   } else {
-    const marker = path.join(planning, `${UNFINISHED}phase-${normalized.replace(/[^\w.-]/g, '-')}`);
+    const marker = path.join(planning, `${UNFINISHED}${phaseLocatorMod.removalMarkerName(roadmapBefore.toString('utf-8'), normalized)}`);
     try {
       fs.mkdirSync(marker);
       aside.to = marker;
@@ -6674,6 +6699,7 @@ function removePhaseFromPlanning(
   }
 
   step = `Failed to remove phase ${targetPhase}`;
+  // Null until the write has returned: a write that fails part way is undone whatever it left.
   rewrite.written = null;
   const bracketRoadmapRewrite = attempt(() => (removeContext
     ? updateRoadmapAfterBracketPhaseRemoval(
@@ -6686,9 +6712,8 @@ function removePhaseFromPlanning(
     )
     : null));
   const progressWarnings: string[] = [];
-  const roadmapUpdated = bracketRoadmapRewrite
-    ? bracketRoadmapRewrite.updated
-    : attempt(() => updateRoadmapAfterPhaseRemoval(
+  const roadmapRewritten: { updated: boolean; written: string } = bracketRoadmapRewrite
+    ?? attempt(() => updateRoadmapAfterPhaseRemoval(
       roadmapPath,
       directoryContext.directoryIds?.[targetDir ?? '']
         ?? (targetDir ? phaseIdMod.customDirectoryCandidates(targetDir, directoryContext)[0] : undefined)
@@ -6700,7 +6725,8 @@ function removePhaseFromPlanning(
       stableIds,
       progressWarnings,
     ));
-  rewrite.written = attempt(() => fs.readFileSync(roadmapPath));
+  const roadmapUpdated = roadmapRewritten.updated;
+  rewrite.written = Buffer.from(roadmapRewritten.written);
   // #7521: an unchanged ROADMAP.md (no entry for the phase) would still match the copy after STATE.md is
   // written, and the advice would ask for a retry that counts down twice. So the copy goes first.
   if (rewrite.before.equals(rewrite.written)) attempt(() => fs.rmSync(backup, { force: true }));
@@ -6736,6 +6762,14 @@ function removePhaseFromPlanning(
             /(\bof\s+)(\d+)(\s*(?:\(|phases?))/i,
             `$1${Math.max(0, parseInt(ofMatch[2], 10) - 1)}$3`,
           );
+        }
+        // #7521: the position line may give its total with neither `(` nor `phases` after it, which the
+        // match above does not take, so it never counts this line a second time.
+        for (const field of ['Current Phase', 'Phase']) {
+          const position = /^(\S+\s+of\s+)(\d+)(?!\.?\d|\s*(?:\(|phases?))(.*)$/i.exec(stateExtractField(modified, field) ?? '');
+          if (!position) continue;
+          const [, head, total, tail] = position;
+          modified = stateReplaceField(modified, field, `${head}${Math.max(0, parseInt(total, 10) - 1)}${tail}`) || modified;
         }
         // #2640: if neither body field was found, the transform is a no-op.
         // readModifyWriteStateMd's no-op guard (#948) would then skip the

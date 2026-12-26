@@ -39,6 +39,7 @@ import { escapeRegex } from './pattern.cjs';
 import phaseIdModule = require('./phase-id.cjs');
 const {
   BRACKET_DIR_PREFIX_SRC,
+  buildPhaseHeadingScanRegex,
   CUSTOM_PHASE_ID_FILE,
   comparePhaseNum,
   customPhaseDirectoryParts,
@@ -52,8 +53,12 @@ const {
   phaseDirectoryContext,
   phaseKeyFromDir,
   phaseNumberForMatch,
+  PHASE_HEADING_BASELINE,
   PHASE_NUMBER_TOKEN_SOURCE,
 } = phaseIdModule;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7521: an export= consumer of the CJS build, like its neighbours.
+import sectionizerModule = require('./markdown-sectionizer.cjs');
+const { stripTaggedBlocks } = sectionizerModule;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import coreUtilsModule = require('./core-utils.cjs');
 const { readSubdirectories, getPhaseFileStats, extractCanonicalPlanId, toPosixPath } = coreUtilsModule;
@@ -1504,38 +1509,116 @@ function unfinishedRemovalList(names: string[]): string {
   return names.length > 5 ? `${shown} and ${names.length - 5} more` : shown;
 }
 
-/** #7521: whether ROADMAP.md is byte for byte the copy, so the removal never rewrote it. False when unknown. */
-function roadmapMatchesRemovalCopy(planning: string): boolean {
-  try {
-    const read = (file: string): Buffer | null => {
-      const full = path.join(planning, file);
-      return fs.statSync(full).isFile() ? fs.readFileSync(full) : null;
-    };
-    const copy = read(UNFINISHED_REMOVAL_ROADMAP);
-    return copy !== null && read('ROADMAP.md')?.equals(copy) === true;
-  } catch {
-    return false;
-  }
+/** #7521: a phase heading of a ROADMAP.md, as `phase remove` needs it to say which phase it was removing. */
+interface RemovalHeading {
+  id: string | undefined;
+  num: string;
+  title: string;
+}
+
+/** #7521: every phase heading of `content` outside `<details>`. The bracket scan reads no `M-NN` number. */
+function removalHeadings(content: string, bracket: boolean): RemovalHeading[] {
+  const scan = buildPhaseHeadingScanRegex(PHASE_HEADING_BASELINE.ANY_BRACKET, bracket ? 'bracket' : 'milestone-prefixed');
+  return [...stripTaggedBlocks(content, 'details').matchAll(scan.regex)].map((match) => ({
+    id: scan.bracketGroup === null ? undefined : match[scan.bracketGroup],
+    num: match[scan.phaseNumGroup],
+    title: match[scan.phaseNameGroup].trim(),
+  }));
 }
 
 /**
- * #7521: what to do about an unfinished removal. Running it again before the old numbers are back
- * deletes the phase that now has the number, so the two cases are told apart.
+ * #7521: the heading in `content` of the phase a marker stands for, or null when that is not certain: no
+ * heading or several for its number, or a title two headings share. `marker` is the marker's name without
+ * its prefix: the phase's folder, or `phase-<number>[_<title slug>]` for a phase that has none.
  */
-function unfinishedRemovalAdvice(roadmapUnchanged: boolean): string {
+function removedPhaseHeading(content: string, marker: string): RemovalHeading | null {
+  const bare = /^phase-([^_]+)/.exec(marker)?.[1];
+  const bracket = BRACKET_DIRECTORY_PREFIX_RE.test(marker);
+  const isTheOne = ({ id, num }: RemovalHeading): boolean => {
+    if (bare !== undefined) return normalizePhaseName(num) === normalizePhaseName(bare);
+    if (id !== undefined && !marker.startsWith(`${id}-`)) return false;
+    const { matches, usedBareFallback } = matchPhaseDirs([marker], num, bracket ? 'bracket' : undefined);
+    return matches.length > 0 && !usedBareFallback;
+  };
+  let headings = removalHeadings(content, bracket);
+  if (bare !== undefined && !headings.some(isTheOne)) headings = removalHeadings(content, true);
+  const found = headings.filter(isTheOne);
+  if (found.length !== 1 || headings.filter((heading) => heading.title === found[0].title).length !== 1) return null;
+  return found[0];
+}
+
+/** #7521: the name, after the prefix, of the marker of a phase that has no folder: its number and title. */
+function removalMarkerName(roadmap: string, number: string): string {
+  const name = `phase-${number.replace(/[^A-Za-z0-9.-]/g, '-')}`;
+  const slug = coreUtilsModule.generateSlugInternal(removedPhaseHeading(roadmap, name)?.title, 40);
+  return slug ? `${name}_${slug}` : name;
+}
+
+/** #7521: a phase title as a message quotes it: printable, and at most 60 characters. */
+function quotedTitle(title: string): string {
+  const characters = [...planScanModule.printableName(title)];
+  return JSON.stringify(characters.length > 60 ? `${characters.slice(0, 60).join('')}...` : characters.join(''));
+}
+
+/**
+ * #7521: what to do about an unfinished removal, for the leftovers `names` found in and below `planning`.
+ * Running it again before the old numbers are back deletes the phase that now has the number, so the
+ * program tells the cases apart itself: by the ROADMAP.md copy, and by the title of the phase the marker
+ * stands for. Only when it cannot know does the text give both.
+ */
+function unfinishedRemovalAdvice(planning: string, names: string[]): string {
+  const read = (file: string): Buffer | null => {
+    try {
+      const full = path.join(planning, file);
+      return fs.statSync(full).isFile() ? fs.readFileSync(full) : null;
+    } catch {
+      return null;
+    }
+  };
+  const copy = read(UNFINISHED_REMOVAL_ROADMAP);
+  const roadmap = read('ROADMAP.md');
+  const unchanged = copy !== null && roadmap !== null && roadmap.equals(copy);
+  // What is named besides the copy (and a link to it, made while a removal is undone) marks the removal.
+  const markers = [...new Set(names.map((name) => path.posix.basename(name)))]
+    .filter((name) => !name.startsWith(UNFINISHED_REMOVAL_ROADMAP));
+
+  if (markers.length === 0) {
+    return unchanged
+      ? 'Only the copy of ROADMAP.md is left and ROADMAP.md is as it was, so nothing is to be renumbered: check that the folders '
+        + 'in phases/ match ROADMAP.md, delete the copy, then retry.'
+      : 'Only the copy of ROADMAP.md is left, so nothing is to be renamed: check that the folders in phases/ match ROADMAP.md and '
+        + 'the phase count in STATE.md, and delete the copy. Do not run the removal again if ROADMAP.md no longer lists the phase: '
+        + 'a later phase may now have its number, so compare the title.';
+  }
+
+  const marker = markers.length === 1 ? markers[0].slice(UNFINISHED_REMOVAL_PREFIX.length) : null;
+  const removed = copy !== null && marker !== null ? removedPhaseHeading(copy.toString('utf-8'), marker) : null;
   const restore = 'give the later folders in phases/ and their files their old numbers, move the set-aside folder back to its name '
-    + `without "${UNFINISHED_REMOVAL_PREFIX}" (an empty "${UNFINISHED_REMOVAL_PREFIX}phase-N" is only a marker: delete it), `
+    + `without "${UNFINISHED_REMOVAL_PREFIX}" (an empty "${UNFINISHED_REMOVAL_PREFIX}phase-..." folder is only a marker: delete it), `
     + 'delete what else is named, then retry';
-  if (roadmapUnchanged) return `ROADMAP.md is as it was before that removal, so ${restore}.`;
-  return `If ROADMAP.md still lists the phase that was being removed, ${restore}. If it no longer does, the removal is done: `
-    + 'check the phase count in STATE.md, delete what is named, and do not run the removal again.';
+  const which = removed === null ? '' : `phase ${removed.num} ${quotedTitle(removed.title)}`;
+  if (unchanged) return `ROADMAP.md is as it was before ${removed === null ? 'that removal' : `the removal of ${which}`}, so ${restore}.`;
+
+  if (removed !== null && roadmap !== null) {
+    const listed = [false, true].some((bracket) => removalHeadings(roadmap.toString('utf-8'), bracket)
+      .some((heading) => heading.title === removed.title));
+    return listed
+      ? `Another program changed ROADMAP.md, which still lists ${which}, so ${restore} under the number ROADMAP.md gives it.`
+      : `The removal of ${which} is done (ROADMAP.md no longer lists it): check the phase count in STATE.md, delete what is named, `
+        + 'and do not run it again.';
+  }
+
+  return 'It is not known whether that removal rewrote ROADMAP.md. A later phase may now have the removed phase\'s number, so '
+    + `compare the title${removed === null ? '' : ` (${quotedTitle(removed.title)})`}, not the number: if ROADMAP.md still lists `
+    + `that phase, ${restore}. If it no longer does, the removal is done: check the phase count in STATE.md, delete what is named, `
+    + 'and do not run the removal again.';
 }
 
 export = {
   UNFINISHED_REMOVAL_PREFIX,
   UNFINISHED_REMOVAL_ROADMAP,
   unfinishedRemovalList,
-  roadmapMatchesRemovalCopy,
+  removalMarkerName,
   unfinishedRemovalAdvice,
   createPhaseDirectories,
   phaseDirectoryOptions,
