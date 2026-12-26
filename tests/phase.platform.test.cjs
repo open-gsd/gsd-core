@@ -604,25 +604,40 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     fs.writeFileSync(path.join(phaseDir, '02-01-PLAN.md'), '# Plan\n');
     fs.mkdirSync(path.join(planning, 'phases', '03-gamma'));
     const preload = path.join(tmpDir, 'first-wins-preload.cjs');
+    const marker = path.join(tmpDir, 'first-ran');
+    // The first removal runs just before the second takes the lock: at the link onto `.planning/.lock`,
+    // or, where links do not work, at the create of it.
     fs.writeFileSync(preload, [
       "const fs = require('node:fs');",
       "const { spawnSync } = require('node:child_process');",
-      'const real = fs.writeFileSync;',
       'let ran = false;',
-      'fs.writeFileSync = function (p, data, opts) {',
-      "  if (!ran && opts && opts.flag === 'wx' && /[\\\\/]\\.planning[\\\\/]\\.lock$/.test(String(p))) {",
-      '    ran = true;',
-      `    const first = spawnSync(process.execPath, [${JSON.stringify(TOOLS_PATH)}, 'phase', 'remove', '2'], { cwd: process.cwd() });`,
-      '    if (first.status !== 0) process.exit(98);',
-      '  }',
-      '  return real.call(fs, p, data, opts);',
+      'const firstRuns = (target) => {',
+      "  if (ran || !/[\\\\/]\\.planning[\\\\/]\\.lock$/.test(String(target))) return;",
+      '  ran = true;',
+      `  const first = spawnSync(process.execPath, [${JSON.stringify(TOOLS_PATH)}, 'phase', 'remove', '2'], { cwd: process.cwd() });`,
+      '  if (first.status !== 0) process.exit(98);',
+      `  fs.writeFileSync(${JSON.stringify(marker)}, '');`,
       '};',
+      'const { linkSync, openSync } = fs;',
+      'fs.linkSync = function (from, to) { firstRuns(to); return linkSync.call(fs, from, to); };',
+      "fs.openSync = function (p, flags, ...rest) { if (flags === 'wx') firstRuns(p); return openSync.call(fs, p, flags, ...rest); };",
       '',
     ].join('\n'));
     const second = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.ok(fs.existsSync(marker), `the first removal did not run: ${second.stderr}`);
     assert.notStrictEqual(second.exitCode, 0, second.stdout);
-    assert.ok(second.stderr.includes('another command changed the phases while this one waited. Nothing was changed.'), second.stderr);
+    assert.ok(second.stderr.includes('another command changed the phases after this one was started. Nothing was changed.'), second.stderr);
     assert.ok(fs.existsSync(path.join(planning, 'phases', '02-gamma')), second.stderr);
+  });
+
+  test('a set-aside folder that is a link is said to be one, and nothing below it is named', () => {
+    const elsewhere = path.join(tmpDir, 'elsewhere');
+    fs.mkdirSync(elsewhere);
+    fs.writeFileSync(path.join(elsewhere, '02-01-SUMMARY.md'), 'kept\n');
+    fs.symlinkSync(elsewhere, path.join(planning, '.removing-02-beta'), 'junction');
+    const error = assertRefused('phase remove 2');
+    assert.ok(error.includes('".planning/.removing-02-beta" is a link.'), error);
+    assert.ok(!error.includes('SUMMARY'), error);
   });
 
   test('a quote in a name does not end the quotation', {

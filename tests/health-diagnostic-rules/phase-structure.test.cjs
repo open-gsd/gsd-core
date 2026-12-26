@@ -360,12 +360,12 @@ describe('W034 — unfinished phase removal', () => {
     assert.ok(message.includes('Later phases may already carry new numbers'), message);
     const remedy = JSON.stringify(diagnostics[0].remedy);
     assert.match(remedy, /It cannot be told whether that removal rewrote ROADMAP\.md/);
-    assert.match(remedy, /before anything else/);
-    assert.match(remedy, /do not run this command again/);
+    assert.match(remedy, /Do not run `phase remove` again yet/);
+    assert.match(remedy, /Then delete what is named\./);
     assert.doesNotMatch(remedy, /\/gsd-|\$gsd-|gsd:/);
   });
 
-  test('with a record and ROADMAP.md as it was before, the warning tells that case', (t) => {
+  test('with a record and ROADMAP.md as it was before, the warning says so and gives no recipe', (t) => {
     const cwd = fixture(t);
     const roadmap = fs.readFileSync(path.join(cwd, '.planning', 'ROADMAP.md'));
     const before = require('node:crypto').createHash('sha256').update(roadmap).digest('hex');
@@ -375,9 +375,10 @@ describe('W034 — unfinished phase removal', () => {
     writeFile(cwd, '.planning/.removing-02-bar/02-01-PLAN.md', '# Plan\n');
 
     const remedy = JSON.stringify(run(cwd)[0].remedy);
-    assert.match(remedy, /ROADMAP\.md is as it was before the removal of phase \\"2\\"/);
-    assert.match(remedy, /then retry/);
-    assert.doesNotMatch(remedy, /is done/);
+    assert.match(remedy, /The unfinished removal was of phase \\"2\\" \\"Bar\\"\./);
+    assert.match(remedy, /ROADMAP\.md is the text from before that removal\./);
+    assert.match(remedy, /Do not run `phase remove` again yet/);
+    assert.doesNotMatch(remedy, /then retry/);
   });
 
   test('the warning names at most five leftovers and prints no invisible character', (t) => {
