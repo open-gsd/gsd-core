@@ -69,6 +69,7 @@ import {
   gsdHookWorks,
   gsdScriptPlace,
   isThisInstallsHook,
+  hookScriptFile,
 } from './gsd-hook-call.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import shellCmdProjection = require('./shell-command-projection.cjs');
@@ -3513,6 +3514,8 @@ interface ApplySettingsJsonHooksOpts {
   hookOpts: BuildHookCommandOpts;
   localCmd: (hookFile: string) => string | null;
   localShellCmd: (hookFile: string) => string | null;
+  /** #7539: the hooks of the shared settings.json, when the written file is another one; only read, for the lines. */
+  sharedHooks?: Record<string, unknown>;
   /**
    * #4840: false when the runtime declares `context-warnings` unsupported
    * (`hostBehaviors.unsupportedFeatures`) — it has no statusline writer for the
@@ -3852,7 +3855,7 @@ function noteKeptHooks(settings: any, removedFiles: readonly string[], installDi
     if (!h || typeof h !== 'object') continue;
     const hook = h as Record<string, unknown>;
     const place = gsdScriptPlace(hook, installDir, isGlobal);
-    if (place === 'other' || place === 'unresolved') {
+    if (place === 'other' || place === 'unresolved' || place === 'gone') {
       console.log(`  ${yellow}i${reset}  ${configFileRead.printablePath(where)}: kept an entry that calls ${gsdHookCallFile(hook, { installDir })} ${PLACE_WORDS[place]}`);
       continue;
     }
@@ -3865,28 +3868,61 @@ function noteKeptHooks(settings: any, removedFiles: readonly string[], installDi
   }
 }
 
-const PLACE_WORDS = { other: 'in another folder', unresolved: 'at a path GSD cannot resolve here' } as const;
+const PLACE_WORDS = {
+  other: 'in another folder', unresolved: 'at a path GSD cannot resolve here', gone: 'at a path where there is no file',
+} as const;
 
 /**
- * #7540, #7539: GSD registered its own hook for `file` in this event. Say for every other entry there that names it,
- * passes it, or calls it elsewhere, without its command text.
+ * #7540, #7539: GSD registered its own hook for `file` in this event. Say for every other entry that names it, passes
+ * it, or calls it elsewhere, in the written file and in the shared one, without its command text. A call of a missing
+ * script in the written file is removed afterwards (dropDeadCalls); in the shared file it stays and gets its own line.
  */
-function noteMentioningHooks(entries: any[], event: string, file: string, installDir: string, isGlobal: boolean): void {
+function noteMentioningHooks(entries: any[], event: string, file: string,
+  { installDir, isGlobal, sharedHooks }: { installDir: string; isGlobal: boolean; sharedHooks?: Record<string, unknown> }): void {
   const stem = hookStem(file);
-  const say = (what: string): void => console.log(`  ${yellow}⚠${reset}  ${configFileRead.printablePath(event)}: ${what} — GSD registered its own beside it and left that hook unchanged, so the script may run twice`);
-  for (const h of hooksOfGroups(entries)) {
-    if (!h) continue;
-    if (!registersHook(h, stem, installDir, isGlobal)) {
+  const note = (h: Record<string, unknown>, shared: boolean): void => {
+    const hook = shared ? 'a hook in settings.json' : 'a hook';
+    const say = (what: string, then = 'left that hook unchanged, so the script may run twice'): void => console.log(`  ${yellow}⚠${reset}  ${configFileRead.printablePath(event)}: ${hook} ${what} — GSD registered its own beside it and ${then}`);
+    const place = installDir && callsRowScript(h, stem, installDir) ? gsdScriptPlace(h, installDir, isGlobal) : null;
+    if (place === 'gone') {
+      if (shared) say(`calls ${file} ${PLACE_WORDS.gone}`, 'left that hook unchanged, so check the entry');
+    } else if (!registersHook(h, stem, installDir, isGlobal)) {
       if ([h['command'], h['url'], ...(Array.isArray(h['args']) ? h['args'] as unknown[] : [])].some((t) => namesScript(t, stem))) {
-        say(`a hook names ${file} but is not a plain call of it`);
+        say(`names ${file} but is not a plain call of it`);
       }
     } else if (hasArgs(h) || !callsRowScript(h, stem, installDir)) {
-      say(`a hook passes ${file} in args or url`);
-    } else {
-      const place = gsdScriptPlace(h, installDir, isGlobal);
-      if (place === 'other' || place === 'unresolved') say(`a hook calls ${file} ${PLACE_WORDS[place]}`);
-      else if (!runsEveryTime(h)) say(`a hook runs ${file} only under a condition or in the background`);
+      say(`passes ${file} in args or url`);
+    } else if (place === 'other' || place === 'unresolved') {
+      say(`calls ${file} ${PLACE_WORDS[place]}`);
+    } else if (!runsEveryTime(h)) {
+      say(`runs ${file} only under a condition or in the background`);
+    } else if (shared) {
+      say(`calls ${file}`);
     }
+  };
+  for (const h of hooksOfGroups(entries)) if (h) note(h, false);
+  for (const h of hooksOfGroups(sharedHooks?.[event])) if (h) note(h, true);
+}
+
+/**
+ * #7539: once GSD's own working call of a script stands in an event, a call of that script that is gone (the config
+ * folder was renamed or moved) only fails beside it: drop it from the written file, with a line.
+ */
+function dropDeadCalls(entries: any[], event: string, file: string, command: string | null,
+  { installDir, isGlobal }: { installDir: string; isGlobal: boolean }): void {
+  const stem = hookStem(file);
+  const calls = (h: HookEntry): boolean => callsRowScript(h, stem, installDir);
+  const own = (h: HookEntry): boolean => Boolean(h) && runsEveryTime(h) && (h.command === command
+    || (calls(h) && gsdScriptPlace(h, installDir, isGlobal) === 'own' && gsdHookWorks(h, { installDir })));
+  if (!fs.existsSync(path.join(installDir, 'hooks', file)) || !(hooksOfGroups(entries) as HookEntry[]).some(own)) return;
+  for (const entry of [...entries]) {
+    if (!entry || !Array.isArray(entry.hooks)) continue;
+    const kept = (entry.hooks as HookEntry[]).filter((h) => !(calls(h) && h.command !== command
+      && gsdScriptPlace(h, installDir, isGlobal) === 'gone'));
+    if (kept.length === entry.hooks.length) continue;
+    console.log(`  ${green}✓${reset} ${configFileRead.printablePath(event)}: removed a hook that calls ${file} at a path where there is no file`);
+    entry.hooks = kept;
+    if (kept.length === 0) entries.splice(entries.indexOf(entry), 1);
   }
 }
 
@@ -3944,7 +3980,9 @@ function setGsdMatcher(entries: any[], entry: any, stem: string, matcher: string
 
 /** `command` is what this install would register for the row, null when it can register none. */
 function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command: string | null, projectDir: string | null,
-  { event, installDir, isGlobal }: { event: string; installDir: string; isGlobal: boolean }): void {
+  { event, installDir, isGlobal, sharedHooks }: {
+    event: string; installDir: string; isGlobal: boolean; sharedHooks?: Record<string, unknown>;
+  }): void {
   const present = row.onPresent;
   if (!present) return;
   // Built at the first matcher change, after the rewrite below, and kept up to date by setGsdMatcher.
@@ -3955,15 +3993,17 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
     let repaired = false;
     // #7329: nobody judges whether an older or hand-made call still works. A call of this install's script is rewritten
     // to the command written today, and only that exact command guards the row. #7539: isThisInstallsHook is not asked
-    // here: a call is rewritten only when it names the very file the written command names.
+    // here: a call is rewritten only when it names the very file the written command names, however it spells it.
     const written = command === null ? null : gsdHookCallPath({ command }, { installDir });
     if (command !== null && written !== null) {
       const shell = isPowerShellRunnerCommand(command) ? 'powershell' : undefined;
       const script = looseScriptPath(written, projectDir);
+      const scriptFile = hookScriptFile({ command }, installDir, isGlobal);
+      const sameScript = (h: HookEntry): boolean => looseScriptPath(gsdHookCallPath(h, { installDir }) as string, projectDir) === script
+        || (scriptFile !== null && hookScriptFile(h, installDir, isGlobal) === scriptFile);
       for (const h of entries.flatMap((entry) => (entry && Array.isArray(entry.hooks) ? entry.hooks : []) as HookEntry[])) {
         if (!h || !runsEveryTime(h) || gsdHookCallFile(h, { installDir }) !== row.file
-          || (h.command === command && h.shell === shell)
-          || looseScriptPath(gsdHookCallPath(h, { installDir }) as string, projectDir) !== script) continue;
+          || (h.command === command && h.shell === shell) || !sameScript(h)) continue;
         h.command = command;
         if (shell) h.shell = shell;
         else delete h.shell;
@@ -3989,7 +4029,7 @@ function reconcilePresentHook(row: SettingsJsonHookRow, entries: any[], command:
         && (entry.hooks as HookEntry[]).some((h) => callsRowScript(h, stem, installDir)));
       if (home !== entries[entries.length - 1]) home.hooks.push(...entries.pop().hooks);
       repaired = true;
-      noteMentioningHooks(entries, event, row.file, installDir, isGlobal);
+      noteMentioningHooks(entries, event, row.file, { installDir, isGlobal, sharedHooks });
     }
     if (repaired) console.log(`  ${green}✓${reset} ${present.message}`);
     return;
@@ -4176,7 +4216,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     if (existing) {
       const present = fs.existsSync(path.join(targetDir, 'hooks', row.file));
       reconcilePresentHook(row, entries, present ? command : null, projectDir,
-        { event: key, installDir: targetDir, isGlobal: opts.isGlobal });
+        { event: key, installDir: targetDir, isGlobal: opts.isGlobal, sharedHooks: opts.sharedHooks });
       if (!repairs) noteReliedOnEntry(entries, key, row.file, targetDir, opts.isGlobal);
       if (repairs || row.timeout === 'blocking') {
         if (!present || !command) {
@@ -4192,7 +4232,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     } else if (command) {
       pushHookGroup(entries, row.matcher, command, resolveRowTimeout(row.timeout));
       console.log(`  ${green}✓${reset} ${row.configuredMessage}`);
-      noteMentioningHooks(entries, key, row.file, targetDir, opts.isGlobal);
+      noteMentioningHooks(entries, key, row.file, { installDir: targetDir, isGlobal: opts.isGlobal, sharedHooks: opts.sharedHooks });
     } else if (row.noCommandMessage) {
       console.warn(`  ${yellow}⚠${reset}  Skipped ${row.skipLabel} — ${row.noCommandMessage}`);
     }
@@ -4232,10 +4272,21 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     } else if (command) {
       pushHookGroup(entries, row.matcher, command, row.timeout);
       console.log(`  ${green}✓${reset} ${row.configuredMessage}${row.runtimeLabelSuffix ? ` (${runtimeLabel})` : ''}`);
-      noteMentioningHooks(entries, row.event, row.file, targetDir, opts.isGlobal);
+      noteMentioningHooks(entries, row.event, row.file, { installDir: targetDir, isGlobal: opts.isGlobal, sharedHooks: opts.sharedHooks });
     } else if (row.noCommandMessage) {
       console.warn(`  ${yellow}⚠${reset}  Skipped ${row.event} hook — ${row.noCommandMessage}`);
     }
+  }
+
+  // Last, so that every rewrite above has happened.
+  const scope = { installDir: targetDir, isGlobal: opts.isGlobal };
+  for (const row of tables.rows) {
+    const key = eventKey(row.event);
+    dropDeadCalls((settings.hooks[key] || []) as unknown[], key, row.file, resolveRowCommand(row, opts) ?? null, scope);
+  }
+  for (const row of tables.extendedRows) {
+    if (!extendedEvents.includes(row.event)) continue;
+    dropDeadCalls((settings.hooks[row.event] || []) as unknown[], row.event, row.file, opts[row.command.opts] ?? null, scope);
   }
 }
 

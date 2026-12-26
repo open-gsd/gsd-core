@@ -1394,7 +1394,7 @@ const resolveNodeRunner = hooksSurface.resolveNodeRunner;
 const buildNodeRunnerChainToken = hooksSurface.buildNodeRunnerChainToken;
 const resolveBashRunner = hooksSurface.resolveBashRunner;
 const gsdHookCallFile = hooksSurface.gsdHookCallFile;
-const { gsdHookCallPath, forwardSlashes, installHookFile, isThisInstallsHook } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
+const { gsdHookCallPath, forwardSlashes, installHookFile, isThisInstallsHook, isThisInstallsSharedHook, gsdScriptPlace } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const indexHooks = hooksSurface.indexHooks;
 // applySettingsJsonHooks: mutates settings.hooks.* in place with all GSD-managed
 // hook registrations for settings.json-surface runtimes (ADR-857 phase 5f-1b).
@@ -9098,7 +9098,7 @@ function cleanupOrphanedHooks(settings, { shared = false, installDir = undefined
   // reports the removal once the file is written.
   const isOrphaned = (h) => (shared
     ? orphanedHookFiles.includes(gsdHookCallFile(h, { installDir }))
-      && (installDir === undefined || isThisInstallsHook(h, installDir, isGlobal, { goneOnlyInside: true }))
+      && (installDir === undefined || isThisInstallsSharedHook(h, installDir, isGlobal))
     : retiredCall(h) !== null);
 
   let cleanedHooks = false;
@@ -10329,14 +10329,22 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
     let settingsModified = false;
 
-    // #7539: a call of a script that exists in another folder is that install's, or the user's. A runtime whose local
-    // install writes this same file leaves `$CLAUDE_PROJECT_DIR` calls here when the project was the home folder: once
-    // their script is gone they go too.
+    // #7539: a call of a script that exists in another folder is that install's, or the user's. A settings.json that
+    // stands beside a local file of this scope is the team's, so the narrower question is asked there. A runtime whose
+    // local install writes this same file leaves `$CLAUDE_PROJECT_DIR` calls here when the project was the home folder:
+    // once their script is gone they go too, with a line, since a user may spell a project's own hook that way.
+    const sharedFile = _uninstallSettingsFiles.length > 1 && _settingsFileName === 'settings.json';
     const homeLocalFile = isGlobal && path.resolve(path.dirname(targetDir)) === path.resolve(os.homedir())
       && uninstallSettingsFileNames(false, runtime).at(-1) === _settingsFileName;
-    const isThisInstalls = (h) => isManagedSettingsHook(h, targetDir)
-      && (isThisInstallsHook(h, targetDir, isGlobal)
-        || (homeLocalFile && isThisInstallsHook(h, targetDir, false, { goneOnlyInside: true })));
+    const projectCallsRemoved = new Set();
+    const isThisInstalls = (h) => {
+      if (!isManagedSettingsHook(h, targetDir)) return false;
+      if (sharedFile) return isThisInstallsSharedHook(h, targetDir, isGlobal);
+      if (isThisInstallsHook(h, targetDir, isGlobal)) return true;
+      if (!homeLocalFile || !isThisInstallsHook(h, targetDir, false, { goneOnlyInside: true })) return false;
+      projectCallsRemoved.add(gsdHookCallFile(h, { installDir: targetDir }));
+      return true;
+    };
 
     // Remove GSD statusline if it is a call of our hook (#7539: naming it is not enough)
     if (settings.statusLine && isThisInstalls(settings.statusLine)
@@ -10375,6 +10383,9 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
     }
     if (settingsModified) {
       console.log(`  ${green}✓${reset} Removed GSD hooks from settings`);
+    }
+    for (const file of projectCallsRemoved) {
+      console.log(`  ${yellow}i${reset}  ${_settingsFileName}: removed the calls of ${file} through the project folder — if a project has its own hook spelled that way, add it again`);
     }
     hooksSurface.noteKeptHooks(settings, removedHookFiles, targetDir, isGlobal);
 
@@ -14487,7 +14498,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
               console.log(`  ${green}✓${reset} Verified Codex hooks (SessionStart via hooks.json)`);
             }
             // #7539: a user's hook that only names the script stands beside the one just registered.
-            hooksSurface.noteMentioningHooks(codexHooksByEvent(targetDir).SessionStart || [], 'SessionStart', 'gsd-check-update.js', targetDir, isGlobal);
+            hooksSurface.noteMentioningHooks(codexHooksByEvent(targetDir).SessionStart || [], 'SessionStart', 'gsd-check-update.js', { installDir: targetDir, isGlobal });
           }
         }
 
@@ -14831,8 +14842,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
       // #7539: #338 moves what "a prior install of this same tool" wrote and leaves "the repo-shared
       // .claude/settings.json slot" otherwise untouched. A team's own script, an unreadable path and a missing script
       // outside this config folder stay.
-      const isMoved = (h) => isManagedSettingsHook(h, targetDir)
-        && isThisInstallsHook(h, targetDir, isGlobal, { goneOnlyInside: true });
+      const isMoved = (h) => isManagedSettingsHook(h, targetDir) && isThisInstallsSharedHook(h, targetDir, isGlobal);
       const hasGsdHooks = isPlainObject(sharedRaw.hooks) && Object.values(sharedRaw.hooks).some(
         entries => Array.isArray(entries) && entries.some(
           entry => entry && entry.hooks && Array.isArray(entry.hooks) && entry.hooks.some(isMoved)
@@ -15055,7 +15065,20 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // Register all GSD-managed hook entries into settings.hooks.* for runtimes
   // that use the settings.json hook surface (ADR-857 phase 5f-1b).
   // settings is mutated in place by applySettingsJsonHooks.
+  // #7539: a statusLine that calls GSD's statusline at a path with no file (the config folder was renamed) is GSD's to
+  // point at this install again.
+  if (statuslineCommand && settings.statusLine && !settings.statusLine.args
+    && gsdHookCallFile(settings.statusLine, { installDir: targetDir }) === 'gsd-statusline.js'
+    && gsdScriptPlace(settings.statusLine, targetDir, isGlobal) === 'gone'
+    && fs.existsSync(path.join(targetDir, 'hooks', 'gsd-statusline.js'))) {
+    settings.statusLine.command = statuslineCommand;
+    console.log(`  ${green}✓${reset} Updated the statusLine, which called gsd-statusline.js at a path where there is no file`);
+  }
+
+  // #7539: the team's hooks stay in the shared settings.json and run beside this file's, so install says so.
+  const sharedHooks = isLocalClaude ? readSettings(path.join(targetDir, 'settings.json'))?.hooks : undefined;
   applySettingsJsonHooks(settings, {
+    sharedHooks,
     runtime,
     isGlobal,
     targetDir,
@@ -15355,7 +15378,7 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
         if (entry) {
           settings.hooks.SessionStart.push(entry);
           console.log(`  ${green}✓${reset} Configured update banner hook (opt-in)`);
-          hooksSurface.noteMentioningHooks(settings.hooks.SessionStart, 'SessionStart', 'gsd-update-banner.js', configDir || undefined, isGlobal);
+          hooksSurface.noteMentioningHooks(settings.hooks.SessionStart, 'SessionStart', 'gsd-update-banner.js', { installDir: configDir || undefined, isGlobal });
         }
       }
     }

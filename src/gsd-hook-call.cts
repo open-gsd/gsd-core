@@ -366,11 +366,14 @@ function expandScript(scriptPath: string, installDir: string, { isGlobal, relati
   });
 }
 
+// Links followed as far as the path exists, so that a removed file under a linked folder still reads as below it.
 const realPath = (file: string): string => {
   try {
     return fs.realpathSync(file);
   } catch {
-    return path.resolve(file);
+    const full = path.resolve(file);
+    const parent = path.dirname(full);
+    return parent === full ? full : path.join(realPath(parent), path.basename(full));
   }
 };
 
@@ -394,7 +397,7 @@ export function gsdScriptPlace(hook: HookCall, installDir: string, isGlobal: boo
 
 function isInside(folder: string, file: string): boolean {
   const relative = path.relative(folder, file);
-  return !relative.startsWith('..') && !path.isAbsolute(relative);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative); // allow-handrolled-containment: this module is a leaf that imports only Node built-ins, so src/security.cts is out of reach
 }
 
 /**
@@ -408,7 +411,29 @@ export function isThisInstallsHook(hook: HookCall, installDir: string, isGlobal:
   const place = gsdScriptPlace(hook, installDir, isGlobal);
   if (place !== 'gone' || !goneOnlyInside) return place === 'own' || place === 'gone';
   const script = expandScript(gsdHookCallPath(hook, { installDir }) as string, installDir, { isGlobal, relative: true });
-  return isInside(path.resolve(installDir), path.resolve(forwardSlashes(script)));
+  const file = forwardSlashes(script);
+  return isInside(path.resolve(installDir), path.resolve(file)) || isInside(realPath(installDir), realPath(file));
+}
+
+/**
+ * #7539: isThisInstallsHook for the shared settings.json of a runtime whose local install writes its own file (#338).
+ * The file is the team's, so a missing script outside this install's folder stays.
+ */
+export function isThisInstallsSharedHook(hook: HookCall, installDir: string, isGlobal: boolean): boolean {
+  return isThisInstallsHook(hook, installDir, isGlobal, { goneOnlyInside: true });
+}
+
+/**
+ * The file that a hook's script path is on this machine, spelled one way: expanded as this install reads it, links
+ * followed. null when the hook calls no script or the file is not there.
+ */
+export function hookScriptFile(hook: HookCall, installDir: string, isGlobal: boolean): string | null {
+  const script = gsdHookCallPath(hook, { installDir });
+  if (script === null) return null;
+  const expanded = expandScript(script, installDir, { isGlobal, relative: true });
+  const found = [expanded, forwardSlashes(expanded)].find((file) => path.isAbsolute(file) && fs.existsSync(file));
+  if (found === undefined) return null;
+  return process.platform === 'win32' ? realPath(found).toLowerCase() : realPath(found);
 }
 
 /**
