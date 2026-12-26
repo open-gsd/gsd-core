@@ -6089,7 +6089,10 @@ describe('#5681: config-new-project reads the store under the #5759 config cap',
     ['one byte over the cap', CONFIG_MAX_BYTES + 1, false],
   ]) {
     test(`a store of ${label} ${seeded ? 'seeds' : 'does not seed'} a new project`, (t) => {
-      const before = storeOfSize(bytes, 'yolo');
+      // The padding stands in a setting a new project copies (#7525): `pad` is no setting.
+      const longer = '"response_language"'.length - '"pad"'.length;
+      const before = storeOfSize(bytes - longer, 'yolo').replace('"pad"', '"response_language"');
+      assert.strictEqual(Buffer.byteLength(before), bytes, 'precondition: the store has the size named');
       const { gsdHome, readText } = defaultsHome(t, before);
       const projectDir = tempProject(t);
 
@@ -6099,7 +6102,7 @@ describe('#5681: config-new-project reads the store under the #5759 config cap',
       const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
       // With no choices, the template gives no `mode`: only a store that is read gives one.
       assert.strictEqual(written.mode, seeded ? 'yolo' : undefined);
-      assert.strictEqual(Object.hasOwn(written, 'pad'), seeded, 'a key only the store holds');
+      assert.strictEqual(Object.hasOwn(written, 'response_language'), seeded, 'a key only the store holds');
       assert.strictEqual(readText(), before, 'the store is left as it was');
     });
   }

@@ -4,7 +4,6 @@ Execute a phase prompt (PLAN.md) and create the outcome summary (SUMMARY.md).
 
 <required_reading>
 Use `init_context`'s STATE.md section reads.
-Read config.json for planning behavior settings.
 
 @~/.claude/gsd-core/references/git-integration.md
 </required_reading>
@@ -79,6 +78,9 @@ Set `PLAN_PATH` to its file, `{phase_dir}/…-PLAN.md`.
 PLAN_ID=$(printf '%s' "${PLAN_PATH##*/}" | sed 's/-PLAN\.md$//' | awk -F- -v p="$PHASE_NUMBER" 'index($0,p"-")!=1{sub(/^[A-Za-z_][A-Za-z0-9_]*-/,"")} {n=split(p,a,"-")} n && $(n+1)~/^[0-9]/ {s=$1; for(i=2;i<=n+1;i++) s=s "-" $i; print s}')
 PHASE=${PLAN_ID%-*}
 PLAN=${PLAN_ID##*-}
+# prints mode, then gates.execute_next_plan
+gsd_run query config-get mode --raw --default interactive ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query config-get gates.execute_next_plan --raw ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 <if mode="yolo">
@@ -347,8 +349,6 @@ If a commit is BLOCKED by a hook:
 
 Canonical per-task commit rules live in **`agents/gsd-executor.md`** (`<task_commit_protocol>`). Follow that section for staging, `{type}({phase}-{plan})` messages, `commit-to-subrepo` when `sub_repos` is set, post-commit checks, and untracked-file handling (do not restate it here).
 
-**Orchestrator note:** After each task, the spawned executor reports commit hashes; this workflow does not re-specify commit semantics beyond pointing at the executor.
-
 </task_commit>
 
 <step name="checkpoint_protocol">
@@ -387,7 +387,7 @@ If `NODE_REPAIR` is `true`: invoke `@./.claude/gsd-core/workflows/node-repair.md
 - FAILED_TASK: task number, name, done-criteria
 - ERROR: expected vs actual result
 - PLAN_CONTEXT: adjacent task names + phase goal
-- REPAIR_BUDGET: `workflow.node_repair_budget` from config (default: 2)
+- REPAIR_BUDGET: `gsd_run query config-get workflow.node_repair_budget --raw --default 2 ${GSD_WS:+--ws=${GSD_WS##* }}`
 
 Node repair will attempt RETRY, DECOMPOSE, or PRUNE autonomously. Only reaches this gate again if repair budget is exhausted (ESCALATE).
 

@@ -282,7 +282,7 @@ PROFILE_PATH="$HOME/.claude/gsd-core/USER-PROFILE.md"
 ```
 
 If file exists at PROFILE_PATH:
-- Priority 1: Read config.json > preferences.vendor_philosophy (project-level override)
+- Priority 1: `gsd_run query config-get preferences.vendor_philosophy --raw --default "" ${GSD_WS:+--ws=${GSD_WS##* }}` (project-level override)
 - Priority 2: Read USER-PROFILE.md Vendor Choices/Philosophy rating (global)
 - Priority 3: Default to "standard"
 

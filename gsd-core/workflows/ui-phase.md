@@ -56,7 +56,7 @@ UI_RESEARCHER_MODEL=$(gsd_run query resolve-model gsd-ui-researcher --raw)
 UI_CHECKER_MODEL=$(gsd_run query resolve-model gsd-ui-checker --raw)
 ```
 
-Check config:
+Check the settings:
 
 ```bash
 UI_ENABLED=$(gsd_run query config-get workflow.ui_phase --raw 2>/dev/null || echo "true")
@@ -213,6 +213,12 @@ Display:
 ◆ Spawning UI checker... (runs in a subagent — no output until it returns, ~1–5 min; expected, not a freeze)
 ```
 
+Get the safety-gate setting for the `<config>` block:
+
+```bash
+gsd_run query config-get workflow.ui_safety_gate --raw ${GSD_WS:+--ws=${GSD_WS##* }}
+```
+
 Build prompt:
 
 ```markdown
@@ -232,7 +238,7 @@ Check all 7 dimensions. Return APPROVED or BLOCKED.
 ${AGENT_SKILLS_UI_CHECKER}
 
 <config>
-ui_safety_gate: {ui_safety_gate config value}
+ui_safety_gate: {value printed above}
 </config>
 ```
 

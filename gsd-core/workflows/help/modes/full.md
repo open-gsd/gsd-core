@@ -558,7 +558,7 @@ Configure workflow toggles and model profile interactively.
 
 - Toggle researcher, plan checker, verifier agents
 - Select model profile (quality/balanced/budget/inherit)
-- Updates `{planning_root}/config.json`
+- GSD updates `{planning_root}/config.json`
 
 Usage: `/gsd:settings`
 
@@ -763,11 +763,11 @@ Set during `/gsd:new-project`:
 - Executes plans without confirmation
 - Only stops for critical checkpoints
 
-Change anytime by editing `{planning_root}/config.json`
+The user can edit `{planning_root}/config.json` at any time
 
 ## Planning Configuration
 
-Configure how planning artifacts are managed in `{planning_root}/config.json`:
+How planning artifacts are managed is stored in `{planning_root}/config.json`:
 
 **`planning.commit_docs`** (default: `true`)
 - `true`: Planning artifacts committed to git (standard workflow)

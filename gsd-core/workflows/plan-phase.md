@@ -540,7 +540,7 @@ Display banner:
 
 Each PLAN.md must include a <threat_model> block.
 Block on: {SECURITY_BLOCK} severity threats.
-Opt out: set security_enforcement: false in {planning_root}/config.json (`{planning_root}`: the active scope's root, from `planning.inspect`)
+To opt out, the user sets `security_enforcement: false` in {planning_root}/config.json (`{planning_root}`: the active scope's root, from `planning.inspect`)
 ```
 
 Continue to step 5.6. Security config is passed to the planner in step 8.

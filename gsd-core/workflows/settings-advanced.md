@@ -30,7 +30,7 @@ if [[ -z "${GSD_CONFIG_PATH:-}" ]]; then
 fi
 ```
 
-Every `config-get`/`config-set` keeps its `--ws` argument, so reads and writes use `$GSD_CONFIG_PATH`. Never hardcode
+Every `config-get`/`config-set` keeps its `--ws` argument, so reads and writes use one file. Never hardcode
 `.planning/config.json` — workstream installs must route to their own config file.
 </step>
 
@@ -398,7 +398,7 @@ profile tier (`opus` / `sonnet` / `haiku`) on their configured runtime.
 
 **Step A — Show current runtime and built-in defaults:**
 
-Read `runtime` from the config (or treat as `"claude"` if absent). Look up the built-in
+Take `runtime` from the `config-get --all` output of `read_current` (or treat as `"claude"` if absent). Look up the built-in
 tier map from the table below. For each tier, also read the current override from
 `model_profile_overrides.<runtime>.<tier>` if present.
 
@@ -542,7 +542,7 @@ change.
 </step>
 
 <step name="update_config">
-Merge the new settings into the existing config at `$GSD_CONFIG_PATH`. This merge is the
+`config-set` merges the new settings into the existing config at `$GSD_CONFIG_PATH`. This merge is the
 core correctness invariant: **preserve every unrelated key** — do not clobber siblings.
 
 Apply each selected value via `gsd_run query config-set <key> <value> ${GSD_WS:+--ws=${GSD_WS##* }}` so the central
@@ -635,7 +635,7 @@ the central setter.
 
 ### Section 8 — Model Policy
 
-This section configures the `model_policy` key in `$GSD_CONFIG_PATH`. Model policy
+This section's `model_policy` key is stored in `$GSD_CONFIG_PATH`. Model policy
 defines which AI models GSD uses at each cost tier (low / medium / high), independently
 of the `runtime` and `model_profile` selections above. Two paths are offered:
 
@@ -864,7 +864,7 @@ UI/AI phase gates), use /gsd:settings.
 </process>
 
 <success_criteria>
-- [ ] Current config read from resolved `$GSD_CONFIG_PATH`
+- [ ] Current config read with `config-get --all`
 - [ ] Eight sections rendered (Planning, Execution, Discussion, Cross-AI, Git, Runtime/Output, Runtime Model Tiers, Model Policy)
 - [ ] Every field pre-selected to its current value (or documented default if absent)
 - [ ] Disabling planner stall detection shows the bounded-recovery warning before writing `false`
@@ -879,6 +879,6 @@ UI/AI phase gates), use /gsd:settings.
 - [ ] Section 8 (Model Policy) offers three top-level choices: Known provider, Generic provider, Keep current
 - [ ] Known-provider path: provider + budget → canonical tier mapping written to model_policy.{provider,budget,high,medium,low}
 - [ ] Generic-provider path: per-tier manual model IDs; "Keep current" tiers are never written; provider=custom budget=null
-- [ ] model_policy written under the model_policy key in config.json, never as a top-level flat key
+- [ ] model_policy is written under its `model_policy` key, never as a top-level flat key
 - [ ] Confirmation table rendered listing all fields including model_policy.{provider,budget,high,medium,low}
 </success_criteria>

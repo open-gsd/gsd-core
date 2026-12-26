@@ -136,7 +136,7 @@ zero — the matrix is the durable subtraction record.
 
 ## Tuning
 
-- **Disable entirely:** set `workflow.api_coverage_gate: false` in
+- **Disable entirely:** the user sets `workflow.api_coverage_gate: false` in
   `.planning/config.json` (the gate unregisters from `verify:pre`).
 - **Widen the trigger vocabulary:** the detector accepts `--verbs` / `--nouns`
   overrides (see `capabilities/ai-integration/fragments/api-coverage-plan-pre.md`).

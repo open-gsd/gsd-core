@@ -361,7 +361,7 @@ AskUserQuestion: "Research the domain ecosystem for new features before defining
 - "Skip research (current default)" — Go straight to requirements
 - "Research first" — Discover patterns, features, architecture for NEW capabilities
 
-**IMPORTANT:** Do NOT persist this choice to config.json. The `workflow.research` setting is a persistent user preference that controls plan-phase behavior across the project. Changing it here would silently alter future `/gsd:plan-phase` behavior. To change the default, use `/gsd:settings`.
+**IMPORTANT:** Do NOT persist to config.json what the user chose here. The `workflow.research` setting is a persistent user preference that controls plan-phase behavior across the project. Changing it here would silently alter future `/gsd:plan-phase` behavior. To change the default, use `/gsd:settings`.
 
 **If user chose "Research first":**
 
@@ -567,9 +567,10 @@ Agent(prompt="
 - {project_path}
 - {requirements_path}
 - {research_dir}/SUMMARY.md (if exists)
-- {config_path}
 - {milestones_path}
 </required_reading>
+
+**Workstream option:** `GSD_WS="{GSD_WS}"`
 
 <write_targets>
 - ROADMAP.md: {roadmap_path}
@@ -630,7 +631,7 @@ Success criteria:
 - "Adjust phases" — Tell me what to change
 - "Review full file" — Show raw ROADMAP.md
 
-**If "Adjust":** Get notes, re-spawn roadmapper with revision context and the same `<write_targets>` block, loop until approved.
+**If "Adjust":** Get notes, re-spawn roadmapper with revision context, the same `<write_targets>` block and the **Workstream option** line, loop until approved.
 **If "Review":** Display raw ROADMAP.md, re-ask.
 
 **Commit roadmap** (after approval):

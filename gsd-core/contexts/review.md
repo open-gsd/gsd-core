@@ -1,6 +1,6 @@
 # Review Context Profile
 
-Agent output guidance for review mode. Loaded when `context: review` is set in config.json.
+Agent output guidance for review mode. Loaded when the `context` setting is `review`.
 
 ## Output Style
 

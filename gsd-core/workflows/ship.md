@@ -49,7 +49,7 @@ PHASE_NAME_FILE=$(mktemp "${TMPDIR:-/tmp}/gsd-phase-name-XXXXXX") && printf '%s'
 
 Parse from init JSON: `phase_found`, `phase_dir` as `PHASE_DIR`, `phase_number` as `PHASE_NUMBER`, `phase_name`, `padded_phase`, `commit_docs`. Write these values into each block that reads them.
 
-Also load config for branching strategy:
+Also load the branching strategy:
 ```bash
 CONFIG=$(gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }})
 ```
@@ -293,7 +293,7 @@ For each SUMMARY.md in the phase directory:
 ```
 
 **7. Configured project sections:**
-Read append-only project-specific PRD/PR body sections from config:
+Read append-only project-specific PRD/PR body sections from the GSD settings:
 
 ```bash
 CUSTOM_PR_SECTIONS=$(gsd_run query config-get ship.pr_body_sections --default '[]' 2>/dev/null || echo '[]')
@@ -433,7 +433,8 @@ If `REVIEW_CMD` is non-empty and not `"null"`, run the external review:
 
 1. **Generate diff and stats:**
    ```bash
-   DIFF=$(git diff ${BASE_BRANCH}...HEAD)
+   # What the command receives leaves out the planning settings files, which hold API keys.
+   DIFF=$(git diff ${BASE_BRANCH}...HEAD -- ':/' ':(top,exclude,glob)**/.planning/**/config.json*')
    DIFF_STATS=$(git diff --stat ${BASE_BRANCH}...HEAD)
    ```
 
@@ -585,11 +586,11 @@ Read the `activeHooks` array directly from `SHIP_POST_HOOKS_JSON` in-context (do
 
   With a resolved model (`{HOOK_AGENT_MODEL}` is the value the command above printed; `${…}` are bound shell variables):
 
-  `Agent(subagent_type=ref.agent, prompt="Ship-time capability hook for phase ${PHASE_NUMBER}. Phase dir: ${PHASE_DIR}. Consume: ${consumed_files}. Follow your agent instructions.", model="{HOOK_AGENT_MODEL}")`
+  `Agent(subagent_type=ref.agent, prompt="Ship-time capability hook for phase ${PHASE_NUMBER}. Phase dir: ${PHASE_DIR}. Consume: ${consumed_files}. Workstream option: GSD_WS=\"${GSD_WS}\". Follow your agent instructions.", model="{HOOK_AGENT_MODEL}")`
 
   When it resolved to `inherit` or empty, drop the parameter:
 
-  `Agent(subagent_type=ref.agent, prompt="Ship-time capability hook for phase ${PHASE_NUMBER}. Phase dir: ${PHASE_DIR}. Consume: ${consumed_files}. Follow your agent instructions.")`
+  `Agent(subagent_type=ref.agent, prompt="Ship-time capability hook for phase ${PHASE_NUMBER}. Phase dir: ${PHASE_DIR}. Consume: ${consumed_files}. Workstream option: GSD_WS=\"${GSD_WS}\". Follow your agent instructions.")`
 - If `ref.skill` is set, dispatch with `Skill(skill="gsd-${ref.skill}", args="${PHASE_NUMBER} --auto ${GSD_WS}")` (prepend `gsd-` to `ref.skill`).
 
 Each dispatch is best-effort: if it errors, record a warning and continue — never re-raise (`onError: skip`).
