@@ -143,6 +143,8 @@ function buildVerbEntry(verb, spec, aliases) {
     workstreamScoped: !!spec.workstreamScoped,
   };
   if (spec.freePositionals) entry.freePositionals = true;
+  if (spec.interleavedPositionals) entry.interleavedPositionals = true;
+  if ((spec.everyValueFlags ?? []).length > 0) entry.everyValue = sorted(spec.everyValueFlags);
   if (spec.rejectedGlobalFlags) entry.rejectedGlobalFlags = [...spec.rejectedGlobalFlags].sort();
   if (spec.rejectShortFlags) entry.rejectShortFlags = true;
   if ((spec.eqFlags ?? []).length > 0) entry.eq = sorted(spec.eqFlags);
@@ -150,13 +152,23 @@ function buildVerbEntry(verb, spec, aliases) {
   if ((spec.emptyValueFlags ?? []).length > 0) entry.emptyValue = sorted(spec.emptyValueFlags);
   if ((spec.emptyEqFlags ?? []).length > 0) entry.emptyEq = sorted(spec.emptyEqFlags);
   if ((spec.singleFlags ?? []).length > 0) entry.single = sorted(spec.singleFlags);
+  if ((spec.verbatimFlags ?? []).length > 0) entry.verbatim = sorted(spec.verbatimFlags);
+  // A repeatable kind hides `value-or-bare`, so the property is listed too.
+  if ((spec.bareEmptyFlags ?? []).length > 0) entry.bareEmpty = sorted(spec.bareEmptyFlags);
+  if ((spec.lastWinsFlags ?? []).length > 0) entry.lastWins = sorted(spec.lastWinsFlags);
+  if ((spec.refusedIfRepeatedFlags ?? []).length > 0) entry.refusedIfRepeated = sorted(spec.refusedIfRepeatedFlags);
+  if ((spec.ignoredFlags ?? []).length > 0) entry.ignored = sorted(spec.ignoredFlags);
   if (spec.passthroughAfter) entry.passthroughAfter = spec.passthroughAfter;
   if (spec.thirdParty) entry.thirdParty = true;
+  // Flags the handler itself refuses to run without, so not in `required` (the parser does not check them).
+  if ((spec.handlerRequiredFlags ?? []).length > 0) entry.requiredByHandler = sorted(spec.handlerRequiredFlags);
+  // Any `--name` is a field of the caller's own.
+  if (spec.openFields) entry.openFields = true;
   return entry;
 }
 
 function buildManifest() {
-  const { CLI_SURFACE, GLOBAL_FLAGS, UNDECLARED_VERBS } = loadSurface();
+  const { CLI_SURFACE, GLOBAL_FLAGS } = loadSurface();
   const aliases = aliasMap();
   const flags = {};
   for (const f of GLOBAL_FLAGS.valueFlags ?? []) flags[f] = 'value';
@@ -173,7 +185,6 @@ function buildManifest() {
       rejected: [...(GLOBAL_FLAGS.rejectedTokens ?? [])],
     },
     verbs,
-    undeclared: sorted(UNDECLARED_VERBS),
   };
 }
 
@@ -223,7 +234,7 @@ function checkReport({ manifestPath = MANIFEST_PATH } = {}) {
     if (added.length) parts.push(`missing verbs: ${added.join(', ')}`);
     if (removed.length) parts.push(`removed verbs: ${removed.join(', ')}`);
     if (changed.length) parts.push(`changed verbs: ${changed.join(', ')}`);
-    if (!parts.length) parts.push('global/undeclared sections or formatting differ');
+    if (!parts.length) parts.push('global sections or formatting differ');
     const subject = [...added, ...removed, ...changed][0] ?? 'global';
     problems.push({
       kind: 'stale',

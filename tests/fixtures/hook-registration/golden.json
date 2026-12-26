@@ -2383,6 +2383,11 @@
         {
          "type": "command",
          "command": "bash /x/hooks/gsd-validate-commit.sh"
+        },
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
         }
        ]
       },
@@ -10049,7 +10054,12 @@
        "hooks": [
         {
          "type": "command",
-         "command": "\"<TARGET>/hooks/gsd-validate-commit.sh\""
+         "command": "bash /x/hooks/gsd-validate-commit.sh"
+        },
+        {
+         "type": "command",
+         "command": "\"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
         }
        ]
       },
@@ -10270,6 +10280,11 @@
         {
          "type": "command",
          "command": "bash /x/hooks/gsd-validate-commit.sh"
+        },
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
         }
        ]
       },
@@ -14449,6 +14464,11 @@
         {
          "type": "command",
          "command": "bash /x/hooks/gsd-validate-commit.sh"
+        },
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
         }
        ]
       },
@@ -17858,6 +17878,11 @@
         {
          "type": "command",
          "command": "bash /x/hooks/gsd-validate-commit.sh"
+        },
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
         }
        ]
       },
@@ -21677,6 +21702,11 @@
         {
          "type": "command",
          "command": "bash /x/hooks/gsd-validate-commit.sh"
+        },
+        {
+         "type": "command",
+         "command": "bash \"<TARGET>/hooks/gsd-validate-commit.sh\"",
+         "timeout": 120
         }
        ]
       },

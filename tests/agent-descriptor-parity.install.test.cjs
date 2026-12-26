@@ -40,7 +40,7 @@
  *      `processAttribution`, the runtime's converter function (dispatched
  *      off `EXPECTED_CONVERTER_NAME_BY_RUNTIME` — a hand-verified,
  *      independent map, NOT read from the descriptor under test),
- *      `applyAgentFrontmatterExtensions`, `normalizeAgentBodyForRuntime`.
+ *      `applyAgentFrontmatterExtensions`, `rewriteCommandForms`.
  *      These primitives are — by construction, not accident —
  *      single-sourced: there is no live duplicate of `composeWorkflow` or
  *      `applyAgentPathRewrites` to diff against either, because #2875 Part 2
@@ -75,7 +75,7 @@
  * DIFFERENT converter for the same runtime. It says nothing about a bug
  * INSIDE a shared primitive (`composeWorkflow`, `applyAgentPathRewrites`,
  * `processAttribution`, `applyAgentFrontmatterExtensions`,
- * `normalizeAgentBodyForRuntime`, or a named converter itself): both the
+ * `rewriteCommandForms`, or a named converter itself): both the
  * oracle (point 2 above) and the real descriptor path call the identical
  * function, so a regression inside one of those functions changes BOTH
  * sides identically and every H row stays green. That is a deliberate,
@@ -262,6 +262,8 @@ function computeExpectedOutput(runtime, agentsDir, ctx, converterNameOverride) {
       ...(agentTools?.[agentName] || []),
     ];
     content = runtimeArtifactConversion.appendAgentTools(content, grants);
+    // Step 2c (#6054): command forms, before the converter.
+    content = runtimeArtifactConversion.rewriteCommandForms(content, runtime, runtimeArtifactConversion.readGsdCommandNames());
     // Step 3: converter — dispatched off the INDEPENDENT expected-name map,
     // never off the descriptor under test.
     if (converterName) {
@@ -281,12 +283,6 @@ function computeExpectedOutput(runtime, agentsDir, ctx, converterNameOverride) {
     // converter:null (claude, kimi-code) — content unchanged by this step.
     // Step 4: frontmatter extensions (effort/disallowedTools)
     content = runtimeArtifactConversion.applyAgentFrontmatterExtensions(content, { runtime, agentName, targetDir });
-    // Step 5: normalize colon->hyphen refs
-    content = runtimeArtifactConversion.normalizeAgentBodyForRuntime(
-      content,
-      runtime,
-      runtimeArtifactConversion.readGsdCommandNames(),
-    );
     out.set(entry.name, content);
   }
   return out;

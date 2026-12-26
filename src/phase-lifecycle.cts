@@ -24,7 +24,7 @@
 import { locateRoadmapProgress, parseProgressPhaseCell } from './roadmap-progress.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- phase-id.cjs is an export= CommonJS module
 import phaseIdMod = require('./phase-id.cjs');
-const { isSentinelPhaseId } = phaseIdMod;
+const { isSentinelPhaseId, phaseNumberTokenSource } = phaseIdMod;
 // #5060: `phase-status.cjs` is a load-time leaf (no top-level requires), safe
 // to import here for the ROADMAP Status-cell reader.
 import { WIRE_STATUS, parseRoadmapStatusCell } from './phase-status.cjs';
@@ -34,6 +34,76 @@ export interface RoadmapProgress {
   completedPhases: number | null;
   totalPhases: number | null;
   totalPlans: number | null;
+}
+
+type ProgressRows = ReturnType<typeof locateRoadmapProgress>['rows'];
+
+/**
+ * The phase rows of a Progress table slice, each with its parsed id. Sentinel
+ * phases 0 and 999.x are excluded through the canonical predicate (#3185). The
+ * cell grammar is the Progress owner's (#6643), so a `Phase 3: C` row counts like
+ * `3. C`, read under the project's `phase_id_convention`. `leadingInteger`
+ * false reads only rows that name a phase itself: a `1-01` plan row, which is
+ * otherwise read as phase 1, is then left out.
+ */
+function phaseRows(
+  rows: ProgressRows,
+  convention?: string | null,
+  leadingInteger = true,
+): { row: ProgressRows[number]; id: string }[] {
+  return rows.flatMap((row) => {
+    const parsed = parseProgressPhaseCell(row['Phase'] ?? '', { convention, leadingInteger });
+    return parsed !== null && !isSentinelPhaseId(parsed.id) ? [{ row, id: parsed.id }] : [];
+  });
+}
+
+/**
+ * The ids of the phase rows marked complete, read through the Phase Status
+ * Module's owner (#5060). A sentinel row never contributes.
+ */
+function completeIds(rows: ProgressRows, convention?: string | null): string[] {
+  return phaseRows(rows, convention)
+    .filter(({ row }) => isCompleteRow(row))
+    .map(({ id }) => id);
+}
+
+function isCompleteRow(row: ProgressRows[number]): boolean {
+  return parseRoadmapStatusCell(row['Status']) === WIRE_STATUS.COMPLETE;
+}
+
+/**
+ * A Progress-table cell that names a plan: a phase number, a dash, a plan number (`1-01`). The
+ * convention's longest id is read first and never given back (the lookahead with its back
+ * reference), so under milestone-prefixed ids `3-01` is a phase and `3-01-02` a plan.
+ */
+function planRowPattern(convention: string | null | undefined): RegExp {
+  return new RegExp(`^[^\\p{L}\\p{N}]*(?:Phase\\s+)?(?=(?<id>${phaseNumberTokenSource(convention)}))\\k<id>\\s*\\p{Pd}\\d`, 'iu');
+}
+
+/**
+ * #7455: the ids of the phases the Progress table marks complete. A phase with
+ * more than one row naming it (numbering restarted in a new milestone) is
+ * complete only when all of them are; `keyOf` says which ids name the same phase.
+ */
+export function completedRoadmapPhaseIds(
+  roadmapContent: string,
+  milestoneFilter: string | null | undefined,
+  convention: string | null | undefined,
+  keyOf: (id: string) => string,
+): string[] {
+  const { table, rows } = locateRoadmapProgress(roadmapContent, { milestone: milestoneFilter });
+  if (!table) return [];
+  // The rows that name a phase judge it; only a phase with none is judged by
+  // the rows read by their leading number.
+  // A plan row (`1-01`) never decides about its phase, also where it reads as a name.
+  const planRow = planRowPattern(convention);
+  const isPhaseRow = ({ row }: { row: ProgressRows[number] }): boolean => !planRow.test(row['Phase'] ?? '');
+  const named = phaseRows(rows, convention, false).filter(isPhaseRow);
+  const namedKeys = new Set(named.map(({ id }) => keyOf(id)));
+  const judged = [...named, ...phaseRows(rows, convention).filter(isPhaseRow)
+    .filter(({ id }) => !namedKeys.has(keyOf(id)))];
+  const unfinished = new Set(judged.filter(({ row }) => !isCompleteRow(row)).map(({ id }) => keyOf(id)));
+  return judged.filter(({ id }) => !unfinished.has(keyOf(id))).map(({ id }) => id);
 }
 
 /**
@@ -68,23 +138,10 @@ export function deriveProgressFromRoadmap(roadmapContent: string, milestoneFilte
   const { table, rows: scopedRows } = locateRoadmapProgress(roadmapContent, { milestone: milestoneFilter });
 
   if (table) {
-
-    // Data rows only (exclude sentinel phases 0 and 999.x).
-    // #3185: canonical sentinel predicate (SENTINEL_RANGES [0,999]) — this was a local 999-only literal that admitted Phase 0.
-    const dataRows = scopedRows.filter((r) => {
-      // #6643: the Progress owner's cell grammar, so a `Phase 3: C` row counts like `3. C`.
-      // `convention`: the project's `phase_id_convention`, the same one the state contract reads the cell under.
-      const parsed = parseProgressPhaseCell(r['Phase'] ?? '', { convention, leadingInteger: true });
-      return parsed !== null && !isSentinelPhaseId(parsed.id);
-    });
-
+    const dataRows = phaseRows(scopedRows, convention);
     totalPhases = dataRows.length > 0 ? dataRows.length : null;
 
-    // #5060: routed through the Phase Status Module's `parseRoadmapStatusCell`
-    // owner (rather than a local `/^complete$/i` regex) and counted over
-    // `dataRows` (not `allRows`) — a sentinel row's Status cell must never
-    // contribute to `completedPhases`.
-    const completed = dataRows.filter((r) => parseRoadmapStatusCell(r['Status']) === WIRE_STATUS.COMPLETE).length;
+    const completed = completeIds(scopedRows, convention).length;
     completedPhases = completed > 0 ? completed : null;
 
     let totalPlansSum = 0;

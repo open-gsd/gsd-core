@@ -84,7 +84,8 @@ Load project context for conflict detection:
    ```bash
    PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
    : "${PLANNING_ROOT:?}"
-   find "${PLANNING_ROOT}/phases/" -name "*-CONTEXT.md" -o -name "CONTEXT.md" 2>/dev/null
+   (shopt -s nullglob dotglob 2>/dev/null || setopt NULL_GLOB GLOB_DOTS
+   for f in "${PLANNING_ROOT}"/phases/*-CONTEXT.md "${PLANNING_ROOT}"/phases/*/*-CONTEXT.md "${PLANNING_ROOT}"/phases/CONTEXT.md "${PLANNING_ROOT}"/phases/*/CONTEXT.md; do case "$f" in (*/phases/.removing-*|*/phases/.removed-*) continue ;; esac; if [ -e "$f" ]; then echo "$f"; fi; done)
    ```
    Read each CONTEXT.md found — extract locked decisions (any decision in a `<decisions>` block)
 
@@ -177,14 +178,15 @@ Apply GSD naming convention for the output filename:
 - NEVER use `PLAN-01.md`, `plan-01.md`, or any other format
 - NN = phase number (zero-padded), MM = plan number within the phase (zero-padded)
 
-Determine the target directory by querying `init.phase-op` for the phase number extracted in `plan_read_input`. This ensures the `project_code` prefix from `{planning_root}/config.json` is applied:
+Determine the target directory by querying `init.phase-op` for the phase number extracted in `plan_read_input`. This ensures the configured `project_code` prefix is applied:
 
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "{NN}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 expected_phase_dir=$(echo "$INIT" | node -e "process.stdout.write(JSON.parse(require('fs').readFileSync('/dev/stdin','utf8')).expected_phase_dir)")
@@ -195,7 +197,7 @@ If the directory does not exist, create it:
 mkdir -p "${expected_phase_dir}"
 ```
 
-Set `phase_dir="${expected_phase_dir}"` and bind `PHASE` to the imported plan’s phase number. Preserve the normalized `GSD_WS` from the phase lookup for validation and commit.
+Set `phase_dir="${expected_phase_dir}"`. Set `PHASE` to the imported plan’s phase number, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Preserve the normalized `GSD_WS` from the phase lookup for validation and commit.
 
 Write the PLAN.md file to the target directory.
 
@@ -225,7 +227,7 @@ CHECKER_MODEL=$(gsd_run query resolve-model gsd-plan-checker --raw)
 Agent({
   subagent_type: "gsd-plan-checker",
   model: "{CHECKER_MODEL}",
-  prompt: "Validate: ${phase_dir}/{plan}-PLAN.md — check frontmatter completeness, task structure, and GSD conventions. Phase: {PHASE}. Workstream option: {GSD_WS} (assign `GSD_WS=\"\"` for root). Fresh <threat_id_issues>{THREAT_ID_ISSUES}</threat_id_issues>. Report any issues."
+  prompt: "Validate: ${phase_dir}/{plan}-PLAN.md — check frontmatter completeness, task structure, and GSD conventions. Phase: {PHASE}. Workstream option: `GSD_WS=\"{GSD_WS}\"`. Fresh <threat_id_issues>{THREAT_ID_ISSUES}</threat_id_issues>. Report any issues."
 })
 ```
 
@@ -263,7 +265,7 @@ if [[ -z "${PHASE:-}" ]]; then
   echo "BLOCKED: threat-ID scan needs a phase" >&2
   exit 1
 fi
-THREAT_SCAN=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") || { echo "BLOCKED: threat-ID scan failed" >&2; exit 1; }
+THREAT_SCAN=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --skip-prior-verify-commands) || { echo "BLOCKED: threat-ID scan failed" >&2; exit 1; }
 if [[ "$THREAT_SCAN" == @file:* ]]; then THREAT_SCAN=$(cat "${THREAT_SCAN#@file:}") || { echo "BLOCKED: cannot read threat-ID scan payload" >&2; exit 1; }; fi
 THREAT_ID_ISSUES=$(THREAT_SCAN="$THREAT_SCAN" node -e 'const j=JSON.parse(process.env.THREAT_SCAN);if(j.phase_found===false)throw new Error("threat-ID scan phase not found");if(j.phase_found!==true||!Array.isArray(j.threat_id_duplicates)||j.threat_id_duplicate_count!==j.threat_id_duplicates.length)throw new Error("invalid threat-ID scan");const issues=j.threat_id_duplicates.map(d=>{if(typeof d.id!=="string"||!Array.isArray(d.plans)||d.plans.length<2)throw new Error("invalid duplicate claim");return {plan:d.plans.join(", "),dimension:"threat_id_uniqueness",severity:"blocker",required_property:"A numbered threat ID is claimed by at most one live plan in the phase.",description:d.id+" claimed by "+d.plans.join(", "),fix_hint:"Assign the colliding row a new phase threat ID and update its references."}});process.stdout.write(JSON.stringify(issues))') || { echo "BLOCKED: cannot validate threat-ID scan" >&2; exit 1; }
 if [[ "${THREAT_ID_ISSUES:-}" != "[]" ]]; then

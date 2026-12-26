@@ -32,6 +32,8 @@ const {
   runNode,
   requireExited,
 } = require('./helpers/process-seam.cjs');
+// Every run of the hook on a project with STATE.md loads this, so that no detached recorder outlives its test (#7314).
+const { PRELOAD: SPAWN_RECORDER, readSpawns } = require('./helpers/context-monitor-spawn-record-preload.cjs');
 
 const MONITOR_PATH = path.join(__dirname, '..', 'hooks', 'gsd-context-monitor.js');
 const tmpDir = os.tmpdir();
@@ -324,20 +326,18 @@ describe('perf #317: warn sentinel absent/present (exercises sentinel ENOENT pat
  * Integration tests for gsd-context-monitor.js auto-record on CRITICAL (#1974).
  *
  * Verifies:
- * 1. On CRITICAL + active GSD project, the hook sets criticalRecorded in the
- *    warn sentinel AND the state record-session command writes the "Stopped At"
- *    field to STATE.md.
+ * 1. On CRITICAL + active GSD project, the hook starts one detached
+ *    `state record-session` and sets criticalRecorded in the warn sentinel; the
+ *    recorded command writes the "Stopped At" field to STATE.md.
  * 2. Subsequent CRITICAL firings within the same session do NOT re-fire
  *    the subprocess (sentinel guard prevents repeated overwrites).
  * 3. When no .planning/STATE.md exists, the subprocess is not spawned.
  * 4. Path resolution uses __dirname, not hardcoded ~/.claude/.
  * 5. A WARNING-only fire does NOT set criticalRecorded (selectivity counter-test).
  *
- * Design note (#3726, #3775): the original test used a short wall-clock poll
- * against a fire-and-forget spawn().unref() subprocess and flaked under load.
- * We keep one deterministic assertion (criticalRecorded sentinel is written
- * before hook exit), and use a bounded poll window for the detached writer's
- * STATE.md update. A separate test verifies direct record-session invocation.
+ * The hook under test runs with its `spawn` replaced by a recorder, so nothing
+ * detached is started and nothing is waited for (#3726, #7314). The way to
+ * STATE.md is covered by running the recorded command synchronously.
  */
 
 'use strict';
@@ -371,7 +371,8 @@ async function cleanupWithRetry(dir, attempts = 8) {
 /**
  * Run the hook with a given session id and context percentage.
  * Writes a bridge metrics file first, then pipes the hook input via stdin.
- * Returns after the hook exits.
+ * Returns after the hook exits. What the hook would have started is in
+ * `spawns`: every call of this session's project so far.
  */
 function runHook(sessionId, remainingPct, cwd) {
   // Write the bridge metrics file the hook reads
@@ -392,12 +393,13 @@ function runHook(sessionId, remainingPct, cwd) {
     hook_event_name: 'PostToolUse',
   });
 
-  const result = requireExited(runHookSeam(HOOK_PATH, [], {
+  const record = path.join(cwd, 'spawns.jsonl');
+  const result = requireExited(runNode(['--require', SPAWN_RECORDER, HOOK_PATH], {
     input,
-    env: { ...process.env },
+    env: { ...process.env, GSD_TEST_SPAWN_RECORD: record },
   }), 'context-monitor hook');
 
-  return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+  return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr, spawns: readSpawns(record) };
 }
 
 /**
@@ -474,19 +476,20 @@ describe('#1974 context exhaustion auto-record', () => {
     } catch { /* noop */ }
   });
 
-  test('sets criticalRecorded sentinel on CRITICAL (synchronous assertion only)', () => {
+  test('the first CRITICAL starts one detached record-session for the session and sets criticalRecorded', () => {
     // Trigger CRITICAL — remaining <= 25
-    // The detached record-session subprocess timing assertion (waitForStateMatch,
-    // 45s poll) was removed per #453 (clock-seam): flaky under load. The
-    // deterministic coverage for STATE.md persistence lives in the
-    // 'state record-session command persists Stopped At when invoked directly'
-    // test below, which uses spawnSync instead of a fire-and-forget subprocess.
     const result = runHook(sessionId, 20, tmpDir);
     assert.strictEqual(result.exitCode, 0, `hook should exit 0: ${result.stderr}`);
 
-    // Deterministic: hook writes criticalRecorded:true to warnPath SYNCHRONOUSLY
-    // before the hook process exits, before the fire-and-forget subprocess runs.
-    // Since runHook() uses spawnSync, this is guaranteed readable now.
+    assert.strictEqual(result.spawns.length, 1, JSON.stringify(result.spawns));
+    const [{ command, args, options }] = result.spawns;
+    assert.strictEqual(command, process.execPath);
+    assert.deepStrictEqual(args.slice(0, 4), [GSD_TOOLS, 'state', 'record-session', '--stopped-at']);
+    assert.match(args[4], /^context exhaustion at 80% \(\d{4}-\d{2}-\d{2}\)$/);
+    assert.deepStrictEqual(args.slice(5), ['--session', sessionId]);
+    assert.strictEqual(options.cwd, tmpDir);
+    assert.strictEqual(options.detached, true);
+
     const warnData = readWarnData(sessionId);
     assert.ok(warnData, 'warn sentinel file must exist after CRITICAL fire');
     assert.strictEqual(
@@ -496,12 +499,22 @@ describe('#1974 context exhaustion auto-record', () => {
     );
   });
 
+  test('the recorded record-session command writes its breadcrumb to STATE.md', () => {
+    const [{ args, options }] = runHook(sessionId, 20, tmpDir).spawns;
+
+    const run = requireExited(runNode(args, { cwd: options.cwd }), 'the recorded record-session');
+
+    assert.strictEqual(run.exitCode, 0, run.stderr);
+    assert.ok(fs.readFileSync(statePath, 'utf-8').includes(args[4]), 'STATE.md must hold the breadcrumb');
+  });
+
   test('does NOT spawn subprocess when .planning/STATE.md is absent', () => {
     // Delete STATE.md to simulate non-GSD project
     fs.unlinkSync(statePath);
 
     const result = runHook(sessionId, 20, tmpDir);
     assert.strictEqual(result.exitCode, 0);
+    assert.deepStrictEqual(result.spawns, [], 'nothing is started without STATE.md');
 
     // The hook checks isGsdActive via fs.existsSync(STATE.md) before setting
     // criticalRecorded.  If STATE.md is absent, criticalRecorded must NOT be set.
@@ -537,6 +550,7 @@ describe('#1974 context exhaustion auto-record', () => {
     // active and the hook did not reset or clear it.
     const warnData2 = readWarnData(sessionId);
     assert.strictEqual(warnData2 && warnData2.criticalRecorded, true, 'sentinel must remain true after second fire');
+    assert.strictEqual(result2.spawns.length, 1, 'the second CRITICAL starts no recorder');
 
     // The hook's stdout must still emit a CRITICAL warning message (so the
     // agent sees context warnings) even though record-session was NOT re-fired.
@@ -567,6 +581,7 @@ describe('#1974 context exhaustion auto-record', () => {
     const warnData = readWarnData(sessionId);
     const criticalRecorded = warnData && warnData.criticalRecorded;
     assert.ok(!criticalRecorded, 'WARNING-only fire must not set criticalRecorded');
+    assert.deepStrictEqual(result.spawns, [], 'a WARNING starts no recorder');
   });
 
   // 'hook uses __dirname-based path (runtime-agnostic)' deleted per #453 (clock-seam):
@@ -1075,7 +1090,7 @@ const path = require('node:path');
 const HOOK_PATH = path.join(__dirname, '..', 'hooks', 'gsd-context-monitor.js');
 
 // Run the monitor with a synthetic, fresh metrics bridge file.
-// Returns { stdout, warnData } and cleans up the bridge + sentinel files.
+// Returns { stdout, warnData, spawns } and cleans up the bridge + sentinel files.
 // opts: { event, remaining, used = 80, gemini = false, gsdActive = false }
 function runMonitor(opts) {
   const {
@@ -1116,10 +1131,15 @@ function runMonitor(opts) {
   if (gemini) env.GEMINI_API_KEY = 'test-key';
   else delete env.GEMINI_API_KEY;
 
+  // What the hook starts is recorded, not run: see SPAWN_RECORDER.
+  const record = projDir === null ? null : path.join(projDir, 'spawns.jsonl');
+  if (record !== null) env.GSD_TEST_SPAWN_RECORD = record;
+
   // Judged after the fixture teardown below, so a child that did not exit
   // still leaves no bridge or sentinel file behind.
-  const spawned = runHookSeam(HOOK_PATH, [], { input: JSON.stringify(payload), env });
+  const spawned = runNode([...(record === null ? [] : ['--require', SPAWN_RECORDER]), HOOK_PATH], { input: JSON.stringify(payload), env });
   const stdout = spawned.stdout;
+  const spawns = record === null ? [] : readSpawns(record);
 
   let warnData = null;
   try {
@@ -1131,18 +1151,11 @@ function runMonitor(opts) {
     try { fs.unlinkSync(p); } catch { /* ignore */ }
   }
   if (projDir) {
-    // Retry-tolerant teardown: the critical path fires a detached, unref()'d
-    // `state record-session` grandchild against projDir, and the seam spawn does
-    // not wait for it. maxRetries/retryDelay absorbs the transient
-    // EBUSY/ENOTEMPTY window while that process exits, so cleanup can neither
-    // flake nor leak the temp dir (mirrors tests/helpers.cjs cleanup(); see the
-    // #2289 review and the prior fix in perf-317-context-monitor-fs.test.cjs).
-    // eslint-disable-next-line local/no-raw-rmsync-in-tests -- test fixture teardown of a unique mkdtemp dir
-    try { fs.rmSync(projDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* ignore */ }
+    try { cleanup(projDir); } catch { /* best effort */ }
   }
 
   requireExited(spawned, 'context-monitor hook');
-  return { stdout, warnData };
+  return { stdout, warnData, spawns };
 }
 
 describe('#2289 context-monitor: non-injection events exit silently', () => {
@@ -1246,8 +1259,9 @@ describe('#2289 context-monitor: side effects still fire on silent events (no ou
   });
 
   test('Stop at 20% in a GSD project still records the critical-session sentinel', () => {
-    const { stdout, warnData } = runMonitor({ event: 'Stop', remaining: 20, used: 80, gsdActive: true });
+    const { stdout, warnData, spawns } = runMonitor({ event: 'Stop', remaining: 20, used: 80, gsdActive: true });
     assert.strictEqual(stdout, '', 'Stop emits nothing even at critical context');
+    assert.strictEqual(spawns.length, 1, 'the recorder is started on the silent Stop event');
     assert.ok(warnData, 'sentinel must be written');
     assert.strictEqual(warnData.criticalRecorded, true, 'critical-session recording side effect fires on the silent Stop event');
   });
@@ -1348,8 +1362,8 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
       // which is what pinning an ambient variable requires.
       //
       // `fields` adds keys to the hook input (the #6360 rows send `agent_id`).
-      // `spawnLog` names a file the preload appends each child_process.spawn
-      // argv to (one JSON line per spawn), so a row can assert the spawn itself.
+      // In a GSD project the child's spawn is replaced by a recorder, and
+      // `spawns()` returns what it recorded over all calls of this session.
       call(event, remaining, {
         metrics = true,
         failUnlinkMatching = null,
@@ -1360,7 +1374,6 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
         bridgeTimestamp = null,
         env: envOverrides = null,
         fields = null,
-        spawnLog = null,
       } = {}) {
         if (metrics === 'keep') {
           // leave the bridge exactly as the previous call left it
@@ -1393,9 +1406,10 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
         }
         let stdout = '';
         let exitCode = 0;
-        const usePreload = failUnlinkMatching || lstatClaimsFileMatching || shrinkAfterLstatMatching || shortWriteMarker || spawnLog;
+        const usePreload = failUnlinkMatching || lstatClaimsFileMatching || shrinkAfterLstatMatching || shortWriteMarker;
         const preloads = [];
         if (usePreload) preloads.push('--require', UNLINK_EPERM_PRELOAD);
+        if (projDir) preloads.push('--require', SPAWN_RECORDER);
         if (nowMs != null) preloads.push('--require', NOW_PRELOAD);
         const argv = [...preloads, HOOK];
         const env = {
@@ -1405,7 +1419,7 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
           ...(shrinkAfterLstatMatching ? { GSD_TEST_SHRINK_AFTER_LSTAT_MATCH: shrinkAfterLstatMatching } : {}),
           ...(shortWriteMarker ? { GSD_TEST_SHORT_WRITE_MATCH: shortWriteMarker } : {}),
           ...(nowMs != null ? { GSD_TEST_NOW_MS: String(nowMs) } : {}),
-          ...(spawnLog ? { GSD_TEST_SPAWN_LOG: spawnLog } : {}),
+          ...(projDir ? { GSD_TEST_SPAWN_RECORD: path.join(projDir, 'spawns.jsonl') } : {}),
           ...(envOverrides || {}),
         };
         for (const k of Object.keys(env)) { if (env[k] === undefined) delete env[k]; }
@@ -1448,6 +1462,7 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
         fs.writeFileSync(metricsPath, JSON.stringify({ session_id: id, ...fields }));
       },
       seed(data) { fs.writeFileSync(warnPath, JSON.stringify(data)); },
+      spawns() { return projDir ? readSpawns(path.join(projDir, 'spawns.jsonl')) : []; },
     };
   }
 
@@ -2334,20 +2349,12 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
   describe('#6360 context-monitor: subagent inputs (agent_id) are silent and touch no session file', () => {
     const SUBAGENT = { agent_id: 'a4653ce68d3a4418c', agent_type: 'general-purpose' };
     const WARNING_70 = /^CONTEXT WARNING: Usage at 70%/;
-    const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
     test('a subagent input at CRITICAL in a GSD project emits nothing and never reaches the record-session spawn', (t) => {
       const s = makeSession(t, { gsdActive: true });
-      const spawnDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fix-6360-spawns-'));
-      const spawnLog = path.join(spawnDir, 'spawns.log');
-      t.after(() => cleanup(spawnDir));
-      const recordSessionSpawns = () => {
-        let raw = '';
-        try { raw = fs.readFileSync(spawnLog, 'utf8'); } catch { /* no spawn recorded */ }
-        return raw.split('\n').filter(Boolean).map((l) => JSON.parse(l))
-          .filter((argv) => argv.includes('state') && argv.includes('record-session'));
-      };
-      const sub = s.call('PostToolUse', 20, { fields: SUBAGENT, spawnLog });
+      const recordSessionSpawns = () => s.spawns()
+        .filter(({ args }) => args.includes('state') && args.includes('record-session'));
+      const sub = s.call('PostToolUse', 20, { fields: SUBAGENT });
       assert.strictEqual(sub.exitCode, 0);
       assert.strictEqual(sub.stdout, '', 'the parent\'s usage must not be reported to a subagent');
       assert.deepStrictEqual(recordSessionSpawns(), [], 'a subagent must not spawn the parent\'s record-session write');
@@ -2356,7 +2363,7 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
       // spawns exactly one record-session writer and stamps criticalRecorded.
       // So the fixture and the recorder are live, and the subagent's empty
       // log above is the guard, not a missing precondition.
-      const top = s.call('PostToolUse', 20, { spawnLog });
+      const top = s.call('PostToolUse', 20);
       assert.strictEqual(top.exitCode, 0);
       assert.strictEqual(recordSessionSpawns().length, 1,
         'the top-level control must spawn the record-session writer once on this fixture');
@@ -2368,16 +2375,12 @@ describe('#3709 context-monitor: PreCompact resets the warn sentinel', () => {
     // session on the same .planning/ does not have its handoff or record read as the first one's.
     test('contextMonitorPassesSessionToRecordSession: the CRITICAL record-session spawn carries --session <payload session_id>', (t) => {
       const s = makeSession(t, { gsdActive: true });
-      const spawnDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fix-6797-spawns-'));
-      const spawnLog = path.join(spawnDir, 'spawns.log');
-      t.after(() => cleanup(spawnDir));
       const sessionId = path.basename(s.metricsPath).slice('claude-ctx-'.length, -'.json'.length);
-      const top = s.call('PostToolUse', 20, { spawnLog });
+      const top = s.call('PostToolUse', 20);
       assert.strictEqual(top.exitCode, 0);
-      const spawns = splitLines(fs.readFileSync(spawnLog, 'utf8')).filter(Boolean).map((l) => JSON.parse(l))
-        .filter((argv) => argv.includes('state') && argv.includes('record-session'));
+      const spawns = s.spawns().filter(({ args }) => args.includes('state') && args.includes('record-session'));
       assert.strictEqual(spawns.length, 1);
-      const argv = spawns[0];
+      const argv = spawns[0].args;
       const at = argv.indexOf('--session');
       assert.ok(at !== -1, `the spawn must pass --session: ${JSON.stringify(argv)}`);
       assert.strictEqual(argv[at + 1], sessionId);

@@ -148,8 +148,9 @@ so they restate the operative rules inline; this section is the authority they m
    rules here. Ask each question the conflict names, and record each answer under the checker's CONTEXT.md
    `<decisions>`, outside Claude's Discretion, as the next unused `D-NN` in the template's bullet
    form `- **D-NN:** <ruling>` (the form `gsd-core/templates/context.md` uses, which the step 13a
-   gate reads), and commit CONTEXT.md at once (`gsd_run query commit
-   "docs({phase}): record research rulings" --files {context_path}`): the planner's Step 6 commit
+   gate reads), and commit CONTEXT.md at once
+   (`gsd_run query commit ${GSD_WS:+--ws=${GSD_WS##* }} "docs({phase}): record research rulings" --files {context_path}`;
+   `GSD_WS` is the `--ws <name>` this workflow parsed, `""` for the root): the planner's Step 6 commit
    does not run when the loop escalates. The re-spawned planner cites it in RESEARCH.md and in the
    `<action>` of the task that implements it. With no CONTEXT.md there is nowhere to record, so the
    user leaves the loop for `/gsd:discuss-phase {phase} ${GSD_WS}`, which writes one; with one,

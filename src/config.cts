@@ -11,17 +11,27 @@ import path from 'node:path';
 import os from 'node:os';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
-const { output, error, ERROR_REASON } = io;
+const { output, error, ERROR_REASON, serializeForOutput } = io;
+type ErrorReasonValue = typeof ERROR_REASON[keyof typeof ERROR_REASON];
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cliExitMod = require('./cli-exit.cjs');
 const { ExitError } = cliExitMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configLoader = require('./config-loader.cjs');
-const { CONFIG_DEFAULTS, resolvePlannerStallDetectionEnabled } = configLoader;
-import { platformWriteSync, platformEnsureDir } from './shell-command-projection.cjs';
+const {
+  CONFIG_DEFAULTS, CONFIG_KEY_ALIASES, NESTED_TWINS, TEMPLATE_FLAT_KEYS, FLAT_WRITTEN_TWIN_KEYS, resolvePlannerStallDetectionEnabled,
+  _getGlobalTwinValue, _getConfigNested, isUnreadGlobalDefault,
+} = configLoader;
+import { platformWriteSync, platformEnsureDir, retryRenameSync, openExclusiveTempSync } from './shell-command-projection.cjs';
+import { resolveGsdHome } from './runtime-homes.cjs';
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #5681 installer-migrations.cts is an `export =` module, which only `import x = require` can name
+import installerMigrations = require('./installer-migrations.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7417: config-file-read exports through `export =`
+import configFileRead = require('./config-file-read.cjs');
+const { jsonErrorMessage, configShapeError, printablePath, readFailureReason } = configFileRead;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
-const { planningDir, resolveEnvWorkstream, withPlanningLock } = planningWorkspace;
+const { planningDir, resolveEnvWorkstream, withConfigFileLock } = planningWorkspace;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import modelProfiles = require('./model-profiles.cjs');
 const { VALID_PROFILES, getAgentToModelMapForProfile, formatAgentToModelMapAsTable } = modelProfiles;
@@ -34,13 +44,13 @@ const { resolveConfigValue } = configValueResolver;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configSchema = require('./config-schema.cjs');
 const { VALID_CONFIG_KEYS, DYNAMIC_KEY_PATTERNS, isValidConfigKey, getCapabilityConfigSchema } = configSchema;
-import { isSecretKey, maskIfSecret, maskSecret } from './secrets.cjs';
+import { isSecretKey, maskIfSecret, maskConfigSecrets, splitGlobalKeys } from './secrets.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- model-resolver exports through `export =` (#5329)
 import modelResolver = require('./model-resolver.cjs');
 const { hasNativeModelAliases } = modelResolver;
-import { resolveActiveRuntime } from './runtime-slash.cjs';
+import { resolveActiveRuntime, resolveRuntime } from './runtime-slash.cjs';
 import { normalizeConfiguredDefaultReviewers, INSTANCE_NAME_PATTERN, KNOWN_REVIEWER_SLUGS } from './review-reviewer-selection.cjs';
-import { migrateOnDisk } from './configuration.cjs';
+import { migrateOnDisk, normalizeLegacyKeys, granularityForDepth } from './configuration.cjs';
 import { COMMIT_TIMEOUT_MAX_MS, isValidCommitTimeoutMs } from './git-commit-timeout.cjs';
 // #3760: the ADR-1411 out-of-band diagnostic. It lives here rather than inside
 // `migrateOnDisk` because `configuration.cjs` must stay loadable from an install
@@ -161,16 +171,25 @@ function encodeConfigValue(kp: string, value: unknown, sourceText?: string): { j
   const resolved = kp === 'planner.stall_detection_enabled'
     ? resolvePlannerStallDetectionEnabled(value)
     : value;
-  if (isSecretKey(kp)) {
-    const masked = maskSecret(resolved as Parameters<typeof maskSecret>[0]);
-    return { json: masked, text: masked };
-  }
-  const transformed = resolved !== value;
-  const text = sourceText !== undefined && !transformed ? sourceText : String(resolved);
-  return { json: resolved, text };
+  const masked = maskIfSecret(kp, resolved);
+  const transformed = resolved !== value || masked !== resolved;
+  const text = sourceText !== undefined && !transformed && !isSecretKey(kp) ? sourceText : String(masked);
+  return { json: masked, text };
 }
 
+/**
+ * The command settings a workflow reads with `config-get <key> --raw` into a shell variable and
+ * runs. That read prints the command as stored: a masked flag or URL password would not work.
+ */
+const RUN_BY_WORKFLOWS: ReadonlySet<string> = new Set([
+  'workflow.cross_ai_command', 'workflow.code_review_command', 'workflow.test_command', 'workflow.build_command',
+]);
+
 function emitConfigValue(kp: string, value: unknown, raw: boolean, sourceText?: string): void {
+  if (raw && RUN_BY_WORKFLOWS.has(kp) && typeof value === 'string') {
+    output(maskIfSecret(kp, value), raw, value);
+    return;
+  }
   const { json, text } = encodeConfigValue(kp, value, sourceText);
   output(json, raw, text);
 }
@@ -178,9 +197,13 @@ function emitConfigValue(kp: string, value: unknown, raw: boolean, sourceText?: 
 // ─── Validation helpers ───────────────────────────────────────────────────────
 
 function validateKnownConfigKeyPath(keyPath: string): void {
-  const suggested = CONFIG_KEY_SUGGESTIONS[keyPath];
+  // Own keys only: `__proto__` and `constructor` would otherwise read
+  // Object.prototype members and suggest them (#5681).
+  const suggested = Object.prototype.hasOwnProperty.call(CONFIG_KEY_SUGGESTIONS, keyPath)
+    ? CONFIG_KEY_SUGGESTIONS[keyPath]
+    : undefined;
   if (suggested) {
-    error(`Unknown config key: ${keyPath}. Did you mean ${suggested}?`, ERROR_REASON.CONFIG_INVALID_KEY);
+    error(`Unknown config key: ${keyPath}. Did you mean ${suggested}?`, ERROR_REASON.CONFIG_INVALID_KEY, { key: keyPath, suggestion: suggested });
   }
 }
 
@@ -194,7 +217,9 @@ function assertKnownConfigKey(ctx: ProjectContext, kp: string): void {
   validateKnownConfigKeyPath(kp);
 
   if (!isValidConfigKey(kp, ctx)) {
-    error(`Unknown config key: "${kp}". Valid keys: ${[...VALID_CONFIG_KEYS].sort().join(', ')}, agent_skills.<agent-type>, features.<feature_name>, phase_commit_docs.<phase-id>`, ERROR_REASON.CONFIG_INVALID_KEY);
+    // #7525: a setting name can be written as `NAME=value`.
+    const shown = String(maskIfSecret('', kp));
+    error(`Unknown config key: "${shown}". Valid keys: ${[...VALID_CONFIG_KEYS].sort().join(', ')}, agent_skills.<agent-type>, features.<feature_name>, phase_commit_docs.<phase-id>`, ERROR_REASON.CONFIG_INVALID_KEY, { key: shown });
   }
 }
 
@@ -240,7 +265,7 @@ function validateShipPrBodySections(value: unknown): void {
     const sectionObj = section as Record<string, unknown>;
     const unknownKeys = Object.keys(sectionObj).filter((key) => !SHIP_PR_BODY_SECTION_KEYS.has(key));
     if (unknownKeys.length > 0) {
-      error(`${prefix}. Unknown field(s): ${unknownKeys.join(', ')}.`);
+      error(`${prefix}. Unknown field(s): ${unknownKeys.map((key) => String(maskIfSecret('', key))).join(', ')}.`);
     }
 
     if (typeof sectionObj['heading'] !== 'string' || sectionObj['heading'].trim() === '') {
@@ -295,7 +320,66 @@ function validateShipPrBodySections(value: unknown): void {
  */
 interface NewProjectConfigPlan {
   config: Record<string, unknown>;
-  defaultsRewrite: { path: string; contents: string } | null;
+  /** The store to migrate `depth` in, when the plan migrated it in memory. */
+  defaultsRewrite: { path: string } | null;
+  /** The API keys the global defaults file holds and the config does not: their setting names. */
+  keysLeft: string[];
+}
+
+/**
+ * Search integrations a new project detects from this machine: the flag is on
+ * when the env var is set or the key file exists under `$GSD_HOME/.gsd`.
+ * `config-save-defaults` never copies these flags to the global store, where
+ * they would override the detection in every new project (#5681).
+ */
+const DETECTED_SEARCH_INTEGRATIONS: readonly { key: string; envVar: string; keyFile: string }[] = [
+  { key: 'brave_search', envVar: 'BRAVE_API_KEY', keyFile: 'brave_api_key' },
+  { key: 'firecrawl', envVar: 'FIRECRAWL_API_KEY', keyFile: 'firecrawl_api_key' },
+  { key: 'exa_search', envVar: 'EXA_API_KEY', keyFile: 'exa_api_key' },
+  { key: 'tavily_search', envVar: 'TAVILY_API_KEY', keyFile: 'tavily_api_key' },
+  { key: 'ref_search', envVar: 'REF_API_KEY', keyFile: 'ref_api_key' },
+  { key: 'perplexity', envVar: 'PERPLEXITY_API_KEY', keyFile: 'perplexity_api_key' },
+  { key: 'jina', envVar: 'JINA_API_KEY', keyFile: 'jina_api_key' },
+  { key: 'serply_search', envVar: 'SERPLY_API_KEY', keyFile: 'serply_api_key' },
+  { key: 'keenable_search', envVar: 'KEENABLE_API_KEY', keyFile: 'keenable_api_key' },
+];
+
+/**
+ * `store` with a legacy `depth` migrated to `granularity`, or null when there is
+ * nothing to migrate (no `depth`, or a `granularity` beside it).
+ */
+function migrateDepthToGranularity(store: Record<string, unknown>): Record<string, unknown> | null {
+  if (!Object.prototype.hasOwnProperty.call(store, 'depth') || Object.prototype.hasOwnProperty.call(store, 'granularity')) return null;
+  const migrated: Record<string, unknown> = { ...store, granularity: granularityForDepth(store['depth']) };
+  delete migrated['depth'];
+  return migrated;
+}
+
+/**
+ * The flat top-level settings a new project's template starts from
+ * (config-loader's TEMPLATE_FLAT_KEYS, each at its default). Those with a
+ * nested twin are TEMPLATE_FLAT_TWINS.
+ */
+const TEMPLATE_FLAT_SETTINGS: Readonly<Record<string, unknown>> = Object.freeze(Object.fromEntries(
+  TEMPLATE_FLAT_KEYS.map((key) => [key, (CONFIG_DEFAULTS as Record<string, unknown>)[key]]),
+));
+
+/**
+ * The twins whose flat key the template writes (config-loader's
+ * FLAT_WRITTEN_TWIN_KEYS, derived from TEMPLATE_FLAT_KEYS). The loader reads
+ * a flat key before its nested twin, so new-project creation reads each layer's
+ * nested spelling into the flat key itself (#5681).
+ */
+const TEMPLATE_FLAT_TWINS = NESTED_TWINS.filter(({ key }) => FLAT_WRITTEN_TWIN_KEYS.includes(key));
+
+/**
+ * The executor isolation `runtime` negotiates, as the installer computes it.
+ * The converter module that owns it is loaded only when a stored value needs it.
+ */
+function runtimeIsolation(runtime: string): string {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy (#5681): no other config command needs this module
+  const conversion = require('./runtime-artifact-conversion.cjs') as typeof import('./runtime-artifact-conversion.cjs');
+  return conversion._negotiatedDispatchIsolation(runtime);
 }
 
 /**
@@ -313,8 +397,10 @@ interface NewProjectConfigPlan {
  * Uses the canonical `git` namespace for branching keys (consistent with VALID_CONFIG_KEYS
  * and the settings workflow). loadConfig() handles both flat and nested formats, so this
  * is backward-compatible with existing projects that have flat keys.
+ *
+ * `projectRoot` is where a config that already sets `runtime` is read from.
  */
-function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectConfigPlan {
+function planNewProjectConfig(userChoices: Record<string, unknown>, projectRoot: string): NewProjectConfigPlan {
   const choices = userChoices || {};
   let defaultsRewrite: NewProjectConfigPlan['defaultsRewrite'] = null;
   // #4976: the GSD-owned store resolves exactly as the config loader resolves
@@ -323,59 +409,38 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
   const gsdHome = process.env['GSD_HOME'] || os.homedir();
 
   // Detect API key availability
-  const braveKeyFile = path.join(gsdHome, '.gsd', 'brave_api_key');
-  const hasBraveSearch = !!(process.env['BRAVE_API_KEY'] || fs.existsSync(braveKeyFile));
-  const firecrawlKeyFile = path.join(gsdHome, '.gsd', 'firecrawl_api_key');
-  const hasFirecrawl = !!(process.env['FIRECRAWL_API_KEY'] || fs.existsSync(firecrawlKeyFile));
-  const exaKeyFile = path.join(gsdHome, '.gsd', 'exa_api_key');
-  const hasExaSearch = !!(process.env['EXA_API_KEY'] || fs.existsSync(exaKeyFile));
-  const tavilyKeyFile = path.join(gsdHome, '.gsd', 'tavily_api_key');
-  const hasTavilySearch = !!(process.env['TAVILY_API_KEY'] || fs.existsSync(tavilyKeyFile));
-  const refKeyFile = path.join(gsdHome, '.gsd', 'ref_api_key');
-  const hasRefSearch = !!(process.env['REF_API_KEY'] || fs.existsSync(refKeyFile));
-  const perplexityKeyFile = path.join(gsdHome, '.gsd', 'perplexity_api_key');
-  const hasPerplexity = !!(process.env['PERPLEXITY_API_KEY'] || fs.existsSync(perplexityKeyFile));
-  const jinaKeyFile = path.join(gsdHome, '.gsd', 'jina_api_key');
-  const hasJina = !!(process.env['JINA_API_KEY'] || fs.existsSync(jinaKeyFile));
-  const serplyKeyFile = path.join(gsdHome, '.gsd', 'serply_api_key');
-  const hasSerplySearch = !!(process.env['SERPLY_API_KEY'] || fs.existsSync(serplyKeyFile));
-  const keenableKeyFile = path.join(gsdHome, '.gsd', 'keenable_api_key');
-  const hasKeenableSearch = !!(process.env['KEENABLE_API_KEY'] || fs.existsSync(keenableKeyFile));
+  const detectedSearch: Record<string, boolean> = {};
+  for (const { key, envVar, keyFile } of DETECTED_SEARCH_INTEGRATIONS) {
+    detectedSearch[key] = !!(process.env[envVar] || fs.existsSync(path.join(gsdHome, '.gsd', keyFile)));
+  }
 
   // Load user-level defaults from $GSD_HOME/.gsd/defaults.json if available
   const globalDefaultsPath = configLoader.globalDefaultsPath(gsdHome);
   let userDefaults: Record<string, unknown> = {};
   try {
-    if (fs.existsSync(globalDefaultsPath)) {
-      userDefaults = JSON.parse(fs.readFileSync(globalDefaultsPath, 'utf-8')) as Record<string, unknown>;
-      // Migrate deprecated "depth" key to "granularity"
-      if ('depth' in userDefaults && !('granularity' in userDefaults)) {
-        const depthToGranularity: Record<string, string> = { quick: 'coarse', standard: 'standard', comprehensive: 'fine' };
-        userDefaults['granularity'] = depthToGranularity[userDefaults['depth'] as string] || userDefaults['depth'];
-        delete userDefaults['depth'];
-        // The migrated value is used for this build whether or not the
-        // rewrite is ever persisted.
-        defaultsRewrite = { path: globalDefaultsPath, contents: JSON.stringify(userDefaults, null, 2) };
+    // Read through the loader's own reader (#5759, #5681): a bounded regular
+    // file holding a JSON object. A store it cannot use (a FIFO, a file over
+    // CONFIG_MAX_BYTES, invalid JSON, a JSON value that is not an object)
+    // seeds nothing and gets the loader's warning, as it does outside a project.
+    const read = configLoader._readConfigFile(globalDefaultsPath);
+    if (read.kind === 'fault') configLoader._warnUnusableConfig(read.fault);
+    if (read.kind === 'ok') {
+      userDefaults = read.data;
+      // Migrate deprecated "depth" key to "granularity". The migrated value is
+      // used for this build whether or not the rewrite is ever persisted.
+      const migrated = migrateDepthToGranularity(userDefaults);
+      if (migrated !== null) {
+        userDefaults = migrated;
+        defaultsRewrite = { path: globalDefaultsPath };
       }
     }
   } catch {
-    // Ignore malformed global defaults
+    // Best effort: a throw here keeps what was read before it.
   }
 
   const hardcoded: Record<string, unknown> = {
-    model_profile: CONFIG_DEFAULTS.model_profile,
-    commit_docs: CONFIG_DEFAULTS.commit_docs,
-    parallelization: CONFIG_DEFAULTS.parallelization,
-    search_gitignored: CONFIG_DEFAULTS.search_gitignored,
-    brave_search: hasBraveSearch,
-    firecrawl: hasFirecrawl,
-    exa_search: hasExaSearch,
-    tavily_search: hasTavilySearch,
-    ref_search: hasRefSearch,
-    perplexity: hasPerplexity,
-    jina: hasJina,
-    serply_search: hasSerplySearch,
-    keenable_search: hasKeenableSearch,
+    ...TEMPLATE_FLAT_SETTINGS,
+    ...detectedSearch,
     // WebRouter runs without an API key, so there is no key to detect: it is
     // off for every new project until the user sets webrouter_search: true.
     webrouter_search: false,
@@ -436,7 +501,10 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
     },
   };
 
-  const ud = userDefaults as Record<string, Record<string, unknown>>;
+  // #7525: no API key is copied into a project, whose config.json is committed. The lookups fall
+  // back to the global file for them. A key the choices name is the user's to write.
+  const { rest: copyable, names: keyNames } = splitGlobalKeys(userDefaults);
+  const ud = copyable as Record<string, Record<string, unknown>>;
   const ch = choices as Record<string, Record<string, unknown>>;
   const hd = hardcoded as Record<string, Record<string, unknown>>;
 
@@ -451,11 +519,24 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
   // to avoid receiving a Claude alias it cannot resolve. Preserve boolean defaults
   // and every explicit choice.
   // Projects detect the runtime from the install path / .gsd-runtime marker.
-  const safeDefaults = { ...userDefaults };
+  const safeDefaults = { ...copyable };
   delete safeDefaults['runtime'];
   const activeRuntime = resolveActiveRuntime(choices);
   if (safeDefaults['resolve_model_ids'] === 'omit' && hasNativeModelAliases(activeRuntime)) {
     delete safeDefaults['resolve_model_ids'];
+  }
+
+  // #5681: the store is shared by every runtime on the machine, and a
+  // `use_worktrees` saved from one that can isolate executors must not reach a
+  // project created on one that cannot: there the dispatch isolation gate stops
+  // on `true`. Left out, the key resolves as one that was never set, and an explicit
+  // choice below still sets it. The runtime is the one the gate will read: a
+  // workstream's config takes the root config's `runtime` unless it is given one.
+  const defaultsWorkflow: Record<string, unknown> = { ...(ud['workflow'] || {}) };
+  const storedWorktrees = defaultsWorkflow['use_worktrees'];
+  if (storedWorktrees !== undefined && storedWorktrees !== false) {
+    const dispatchRuntime = choices['runtime'] === undefined ? resolveRuntime(projectRoot) : activeRuntime;
+    if (runtimeIsolation(dispatchRuntime) === 'none') delete defaultsWorkflow['use_worktrees'];
   }
 
   // Three-level deep merge: hardcoded <- userDefaults <- choices
@@ -470,7 +551,7 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
     },
     workflow: {
       ...hd['workflow'],
-      ...(ud['workflow'] || {}),
+      ...defaultsWorkflow,
       ...(ch['workflow'] || {}),
     },
     ship: {
@@ -495,27 +576,122 @@ function planNewProjectConfig(userChoices: Record<string, unknown>): NewProjectC
     },
   };
 
+  // The template writes `commit_docs` and `search_gitignored` flat, and the
+  // loader reads a flat key before its nested twin, so a layer that sets only
+  // the nested spelling (`planning.commit_docs`, the spelling
+  // config-save-defaults keeps) would lose to the template's default. Each such
+  // key is read as the loader's global-defaults branch reads the store
+  // (_getGlobalTwinValue) from the highest layer that holds it: the choices,
+  // then the user defaults. A flat null leaves the template's default, as the
+  // loader resolves a null to its default. The flat key stays, as the template
+  // always writes it: a workstream config needs it to override the root's. A
+  // nested twin in the new project is given the same value, so the two
+  // spellings agree (#5681).
+  for (const twin of TEMPLATE_FLAT_TWINS) {
+    const { key, section, field } = twin;
+    let resolved: unknown = hardcoded[key];
+    for (const layer of [choices, safeDefaults] as Record<string, unknown>[]) {
+      const value = _getGlobalTwinValue(layer, twin);
+      if (value === undefined) continue;
+      if (value !== null) resolved = value;
+      break;
+    }
+    config[key] = resolved;
+    const projectSection = config[section];
+    if (isPlainObject(projectSection) && Object.prototype.hasOwnProperty.call(projectSection, field)) {
+      config[section] = { ...projectSection, [field]: resolved };
+    }
+  }
+
   validateShipPrBodySections((config['ship'] as Record<string, unknown>)['pr_body_sections']);
-  return { config, defaultsRewrite };
+  // Chosen under either spelling, or decided by a chosen value that stands in place of its section.
+  const chosen = (name: string): boolean => name.split('.').some((_, i, path) => {
+    const value = readDeep(choices, path.slice(0, i + 1).join('.'));
+    return value !== undefined && (i === path.length - 1 || !isPlainObject(value));
+  });
+  const keysLeft = keyNames.filter((name) => !spellingsOf(name).some(chosen));
+  // A built-in default or a detected search flag written over a setting that stays in the global
+  // file would hide it from the lookups.
+  // The other spelling goes only when it holds a built-in value: a good one that was copied stays.
+  for (const name of keysLeft) {
+    for (const spelling of spellingsOf(name)) {
+      if (readDeep(copyable, spelling) === undefined) deleteDeep(config, spelling);
+    }
+  }
+  return { config, defaultsRewrite, keysLeft };
 }
 
-/** Persist a plan's user defaults rewrite, best-effort as it always was. */
-function persistDefaultsRewrite(plan: NewProjectConfigPlan): void {
-  if (plan.defaultsRewrite === null) return;
-  try {
-    platformWriteSync(plan.defaultsRewrite.path, plan.defaultsRewrite.contents);
-  } catch { /* intentionally empty */ }
-}
+/** How long the best-effort depth rewrite waits for the installer lock: not at all. */
+const DEPTH_REWRITE_LOCK_WAIT_MS = 0;
 
 /**
- * Build a new project's config and persist the user defaults rewrite its plan
- * carries. For callers that write the config unconditionally; one that may not
- * (a `--dry-run`) plans with `planNewProjectConfig` and persists only on write.
+ * Persist the `depth` -> `granularity` migration the plan applied in memory.
+ * The store is the one config-save-defaults writes, so this is written the same
+ * way: under the installer's lock on `.gsd/`, re-read and migrated as it is now
+ * (a save that landed after the plan read the store is kept, #5681), through an
+ * exclusive temp file renamed over it. Best effort, as before: the migration is
+ * redone on every read, so a lock that is not free at once or a store that is
+ * refused leaves the store as it is.
  */
-function buildNewProjectConfig(userChoices: Record<string, unknown>): Record<string, unknown> {
-  const plan = planNewProjectConfig(userChoices);
-  persistDefaultsRewrite(plan);
-  return plan.config;
+function persistDefaultsRewrite(plan: NewProjectConfigPlan): void {
+  if (plan.defaultsRewrite === null) return;
+  const defaultsPath = plan.defaultsRewrite.path;
+  // Taking the lock creates `.gsd/`; a store whose directory is gone has
+  // nothing to migrate.
+  if (!fs.existsSync(path.dirname(defaultsPath))) return;
+  let release: () => void;
+  try {
+    // No wait: a held lock, or one a crash left naming no owner (never
+    // reclaimed), skips the rewrite instead of holding up project creation.
+    release = installerMigrations.acquireInstallMigrationLock(path.dirname(defaultsPath), { timeoutMs: DEPTH_REWRITE_LOCK_WAIT_MS });
+  } catch {
+    return;
+  }
+  try {
+    updateDefaultsStore(defaultsPath, migrateDepthToGranularity, { createMissing: false });
+  } catch {
+    // best effort: the store is left as it was
+  } finally {
+    try { release(); } catch { /* best effort */ }
+  }
+}
+
+/** The flat and the nested spelling of a setting that has both; otherwise the name alone. */
+function spellingsOf(name: string): string[] {
+  const alias = configLoader.configKeyAliasFor(name);
+  // `parallelization` is a value of its own as well as a section, not a second spelling of `enabled`.
+  return alias && alias.key !== alias.section ? [alias.key, `${alias.section}.${alias.field}`] : [name];
+}
+
+/** Drop the value at a dot path, copying each section on the way so no source layer is changed. */
+function deleteDeep(obj: Record<string, unknown>, dotted: string): void {
+  const path = dotted.split('.');
+  const last = path.pop()!;
+  let current = obj;
+  for (const key of path) {
+    const next = Object.prototype.hasOwnProperty.call(current, key) ? current[key] : undefined;
+    if (!isPlainObject(next)) return;
+    const copy = { ...next };
+    current[key] = copy;
+    current = copy;
+  }
+  delete current[last];
+}
+
+/** The own value at a dot path of any depth, or undefined. */
+function readDeep(obj: unknown, dotted: string): unknown {
+  let current = obj;
+  for (const key of dotted.split('.')) {
+    if (current === null || typeof current !== 'object') return undefined;
+    current = Object.prototype.hasOwnProperty.call(current, key) ? (current as Record<string, unknown>)[key] : undefined;
+  }
+  return current;
+}
+
+/** The one line that says which keys a new project did not take, by setting name only. */
+function keysLeftNote(keysLeft: readonly string[]): { left_in_global_defaults?: string } {
+  if (keysLeft.length === 0) return {};
+  return { left_in_global_defaults: `These settings may hold an API key, so they stay in .gsd/defaults.json and were not copied into the project (config-set puts one there): ${keysLeft.join(', ')}` };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -549,8 +725,17 @@ function isConfigSection(ctx: ProjectContext, keyPath: string): boolean {
   return hasChildConfigKeys(ctx, keyPath);
 }
 
+/** Which command is checking its settings, and how it reads a null. */
+interface ConfigChoicesOptions {
+  /** The command named in a refusal. */
+  verb: 'config-new-project' | 'config-save-defaults';
+  /** Keep a null as the request to clear its key, instead of leaving it out. */
+  keepNull: boolean;
+}
+
 /**
- * Hold `config-new-project` choices to the rules `config-set` applies (#5268).
+ * Hold a command's settings to the rules `config-set` applies: the choices of
+ * `config-new-project` (#5268) and the settings of `config-save-defaults` (#5681).
  *
  * Choices arrive nested (`{"workflow":{"research":true}}`) while the schema
  * and `config-set` address dotted leaf paths (`workflow.research`), so the
@@ -564,9 +749,16 @@ function isConfigSection(ctx: ProjectContext, keyPath: string): boolean {
  * each value is the one `config-set` would persist (a normalizing rule's
  * result where one applies). An empty object is a section with nothing set:
  * refused as an unknown key unless its name is a real section, and left out
- * of the result either way.
+ * of the result either way. A null choice is left out too, unless
+ * `options.keepNull` keeps it as the request to clear the key.
  */
-function validateNewProjectChoices(ctx: ProjectContext, choices: Record<string, unknown>, prefix = ''): Record<string, unknown> {
+function validateConfigChoices(
+  ctx: ProjectContext,
+  choices: Record<string, unknown>,
+  options: ConfigChoicesOptions,
+  prefix = '',
+): Record<string, unknown> {
+  const { verb, keepNull } = options;
   const checked: Record<string, unknown> = {};
   for (const key of Object.keys(choices)) {
     const kp = prefix ? `${prefix}.${key}` : key;
@@ -587,8 +779,9 @@ function validateNewProjectChoices(ctx: ProjectContext, choices: Record<string, 
       const dotIsInsideAnId = prefix !== '' && DYNAMIC_KEY_PATTERNS.some((family) => family.test(head) && family.test(kp));
       if (!dotIsInsideAnId) {
         error(
-          `Invalid choice key "${key}" for config-new-project. Nest it instead of using a dotted key, e.g. {"workflow":{"research":true}}.`,
+          `Invalid choice key "${String(maskIfSecret('', key))}" for ${verb}. Nest it instead of using a dotted key, e.g. {"workflow":{"research":true}}.`,
           ERROR_REASON.CONFIG_INVALID_KEY,
+          { key: String(maskIfSecret('', kp)), verb },
         );
       }
     }
@@ -601,7 +794,7 @@ function validateNewProjectChoices(ctx: ProjectContext, choices: Record<string, 
       if (Object.keys(value).length === 0 && !isValidConfigKey(kp, ctx) && !isConfigSection(ctx, kp)) {
         assertKnownConfigKey(ctx, kp);
       }
-      const section = validateNewProjectChoices(ctx, value, kp);
+      const section = validateConfigChoices(ctx, value, options, kp);
       // Empty as given, or emptied by null choices: it sets nothing.
       if (Object.keys(section).length > 0) checked[key] = section;
       continue;
@@ -611,8 +804,9 @@ function validateNewProjectChoices(ctx: ProjectContext, choices: Record<string, 
     // the name unknown, which misdescribes a real section; say what is wrong.
     if (!isValidConfigKey(kp, ctx) && isConfigSection(ctx, kp)) {
       error(
-        `Invalid choice "${kp}" for config-new-project: it is a section, so its value must be an object of settings, e.g. {"workflow":{"research":true}}.`,
+        `Invalid choice "${kp}" for ${verb}: it is a section, so its value must be an object of settings, e.g. {"workflow":{"research":true}}.`,
         ERROR_REASON.CONFIG_INVALID_KEY,
+        { key: kp, verb, expected: ['object'] },
       );
     }
 
@@ -630,7 +824,7 @@ function validateNewProjectChoices(ctx: ProjectContext, choices: Record<string, 
     if (kp.split('.').some((segment) => segment === '__proto__' || segment === 'prototype' || segment === 'constructor')) {
       error('Invalid config key (prototype pollution guard): ' + kp, ERROR_REASON.CONFIG_PARSE_FAILED);
     }
-    if (value === null) continue;
+    if (value === null && !keepNull) continue;
     checked[key] = checkedValue;
   }
   return checked;
@@ -667,7 +861,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     try {
       parsedChoices = JSON.parse(choicesJson);
     } catch (err) {
-      error('Invalid JSON for config-new-project: ' + (err as Error).message);
+      error('Invalid JSON for config-new-project: ' + jsonErrorMessage(err, 'argument'));
     }
     // #5268: an array or a string parses as JSON and was then spread into the
     // config as index keys.
@@ -680,25 +874,21 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
   // #5268: refuse what config-set refuses, before the first write — and
   // before the existing-config check, so a refused choice is reported
   // whether or not the project already has a config.
-  const checkedChoices = validateNewProjectChoices(ctx, userChoices);
+  const checkedChoices = validateConfigChoices(ctx, userChoices, { verb: 'config-new-project', keepNull: false });
 
   // Idempotent: don't overwrite existing config
-  if (fs.existsSync(configPath)) {
+  if (configExists(configPath)) {
     output({ created: false, reason: 'already_exists' }, raw, 'exists');
     return;
   }
 
-  const plan = planNewProjectConfig(checkedChoices);
+  const plan = planNewProjectConfig(checkedChoices, ctx.projectRoot);
   const config = plan.config;
 
   if (dryRun) {
     // The preview is CLI output, so secret keys are masked exactly as
     // config-set and config-get mask them. See lib/secrets.cjs.
-    const preview: Record<string, unknown> = { ...config };
-    for (const key of Object.keys(preview)) {
-      preview[key] = maskIfSecret(key, preview[key] as Parameters<typeof maskIfSecret>[1]);
-    }
-    output({ dry_run: true, would_create: true, path: '.planning/config.json', config: preview }, raw, 'would create (dry run)');
+    output({ dry_run: true, would_create: true, path: '.planning/config.json', config: maskConfigSecrets(config), ...keysLeftNote(plan.keysLeft) }, raw, 'would create (dry run)');
     return;
   }
 
@@ -709,15 +899,399 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
     error('Failed to create .planning directory: ' + (err as Error).message);
   }
 
-  try {
-    platformWriteSync(configPath, JSON.stringify(config, null, 2));
-  } catch (err) {
-    error('Failed to write config.json: ' + (err as Error).message);
+  // #7517: checked again under the file's lock, so a config another command made meanwhile is not replaced.
+  const written = withConfigFileLock(configPath, () => {
+    if (configExists(configPath)) return false;
+    try {
+      platformWriteSync(configPath, JSON.stringify(config, null, 2));
+    } catch (err) {
+      error('Failed to write config.json: ' + (err as Error).message);
+    }
+    return true;
+  });
+  if (!written) {
+    output({ created: false, reason: 'already_exists' }, raw, 'exists');
+    return;
   }
   // The user defaults rewrite follows the config it was planned for: a
   // creation that fails before here leaves the defaults file as it was.
   persistDefaultsRewrite(plan);
-  output({ created: true, path: '.planning/config.json' }, raw, 'created');
+  output({ created: true, path: '.planning/config.json', ...keysLeftNote(plan.keysLeft) }, raw, 'created');
+}
+
+/**
+ * Settings with two spellings, as [legacy, canonical]: each flat key the loader
+ * reads ahead of its nested twin (config-loader's NESTED_TWINS). A save of
+ * either spelling removes the other.
+ */
+const SPELLING_TWINS: readonly (readonly [string, string])[] =
+  NESTED_TWINS.map(({ key, section, field }) => [key, `${section}.${field}`] as const);
+
+/**
+ * Retired keys, as [retired, replacement]: `depth`, which the loader and
+ * new-project creation read only when `granularity` is absent. A save of the
+ * replacement removes the retired key; the `config-set` rules refuse a save of
+ * the retired key itself.
+ */
+const RETIRED_SPELLINGS: readonly (readonly [string, string])[] = [['depth', 'granularity']];
+
+/** The value at a one- or two-segment config path, or undefined: the loader's nested lookup. */
+function readPath(obj: Record<string, unknown>, dotted: string): unknown {
+  const [head, field] = dotted.split('.');
+  return field === undefined ? obj[head] : _getConfigNested(obj, head, field);
+}
+
+/** `obj` without the value at a one- or two-segment config path; a section left empty is dropped. */
+function withoutPath(obj: Record<string, unknown>, dotted: string): Record<string, unknown> {
+  const [head, field] = dotted.split('.');
+  const result: Record<string, unknown> = { ...obj };
+  if (field === undefined) {
+    delete result[head];
+  } else if (isPlainObject(result[head])) {
+    const section: Record<string, unknown> = { ...result[head] };
+    delete section[field];
+    if (Object.keys(section).length === 0) delete result[head];
+    else result[head] = section;
+  }
+  return result;
+}
+
+/**
+ * Remove from `store` the other spelling of every setting `patch` sets or
+ * clears; one it gives only an empty object leaves both spellings as stored. A stale
+ * legacy value keeps winning over a saved canonical one, and a stale canonical
+ * value is copied into every new project beside a saved legacy one. `patch` has
+ * passed the `config-set` key rules, which accept the canonical spellings and a
+ * few legacy ones (`commit_docs`).
+ */
+function dropShadowedSpellings(store: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  let result: Record<string, unknown> = { ...store };
+  for (const [legacy, canonical] of SPELLING_TWINS) {
+    if (setsValue(readPath(patch, canonical))) result = withoutPath(result, legacy);
+    if (setsValue(readPath(patch, legacy))) result = withoutPath(result, canonical);
+  }
+  for (const [retired, replacement] of RETIRED_SPELLINGS) {
+    if (setsValue(readPath(patch, replacement))) result = withoutPath(result, retired);
+  }
+  return result;
+}
+
+/** An object whose leaves are all empty objects (`{}` included): a patch that sets nothing. */
+function isHollowPatch(value: unknown): boolean {
+  return isPlainObject(value) && Object.values(value).every(isHollowPatch);
+}
+
+/** Whether a patch value sets or clears its key: present (a null clears) and not hollow. */
+function setsValue(value: unknown): boolean {
+  return value !== undefined && !isHollowPatch(value);
+}
+
+/**
+ * Settings that are a scalar or a section: the CONFIG_KEY_ALIASES entries whose
+ * field lives under the flat key itself. `parallelization` is a boolean, or an
+ * object whose `enabled` field holds it.
+ */
+const SCALAR_OR_SECTION = CONFIG_KEY_ALIASES
+  .filter(({ key, section }) => section === key)
+  .map(({ key, field }) => ({ key, field }));
+
+/**
+ * `store` and `patch` with each scalar-or-section setting in one shape where
+ * they differ, so the merge keeps what a boolean meant: a stored boolean under a
+ * patch that sets a section field is read as `{ <field>: boolean }`, and a saved
+ * boolean over a stored section is saved as its `<field>`. A stored
+ * `parallelization: false` then stays `enabled: false` beside a saved
+ * `max_concurrent_agents`, `{"enabled":null}` clears it, and a saved `true`
+ * keeps a stored section's other fields (#5681). Only a boolean is carried: the
+ * loader reads a top-level non-boolean as the default, and carried into
+ * `enabled` it would be read as itself (a stored `0` would turn the setting off).
+ */
+function alignScalarSections(
+  store: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): { store: Record<string, unknown>; patch: Record<string, unknown> } {
+  let alignedStore = store;
+  let alignedPatch = patch;
+  for (const { key, field } of SCALAR_OR_SECTION) {
+    const stored = store[key];
+    const given = patch[key];
+    if (typeof stored === 'boolean' && isPlainObject(given) && setsValue(given)) {
+      alignedStore = { ...alignedStore, [key]: { [field]: stored } };
+    } else if (isPlainObject(stored) && typeof given === 'boolean') {
+      alignedPatch = { ...alignedPatch, [key]: { [field]: given } };
+    }
+  }
+  return { store: alignedStore, patch: alignedPatch };
+}
+
+/**
+ * Deep-merge `patch` into the global defaults `base`: objects merge key by key,
+ * a null removes the key (as `config-set <key> null` clears one), and anything
+ * else replaces. A patch that sets nothing under a key leaves what is stored
+ * there as it was: an empty object, at any depth, sets nothing (it merges into
+ * a copy of what is stored, or into nothing), and neither does a null for a key
+ * the stored value does not hold. A stored section the patch empties is dropped.
+ */
+function mergeIntoGlobalDefaults(base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) {
+      delete merged[key];
+    } else if (isPlainObject(value)) {
+      // A section patch. Over a stored non-object it is merged into nothing,
+      // and replaces the stored value only if it sets something. A stored
+      // scalar-or-section setting reaches here already in section form
+      // (alignScalarSections), so its scalar is kept as the section's field.
+      const stored = merged[key];
+      const section = mergeIntoGlobalDefaults(isPlainObject(stored) ? stored : {}, value);
+      if (Object.keys(section).length > 0) merged[key] = section;
+      else if (isPlainObject(stored) && Object.keys(stored).length > 0) delete merged[key];
+    } else {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Save settings as global defaults (#5681): merge them into
+ * `$GSD_HOME/.gsd/defaults.json` instead of replacing the file, so keys the
+ * settings flow does not manage (`model_overrides`, `effort`, `runtime`,
+ * `resolve_model_ids`, unlisted `workflow` keys …) survive. The settings are held
+ * to the `config-set` rules first, as `config-new-project` holds its choices,
+ * since this store seeds every new project; a null clears its key. A saved
+ * setting removes its other spelling (SPELLING_TWINS). A missing file is
+ * created; an unreadable or non-object one is refused rather than overwritten.
+ * A symlinked store is written through, so the link survives; a dangling link
+ * is refused. The read-modify-write holds the installer's lock on `.gsd/`.
+ */
+function cmdConfigSaveDefaults(ctx: ProjectContext, settingsJson: string | undefined, raw: boolean): void {
+  requireProjectContext(ctx, 'cmdConfigSaveDefaults');
+  let settings: unknown;
+  try {
+    settings = JSON.parse(settingsJson ?? '');
+  } catch (err) {
+    // #7417: the parse message quotes the argument, which can hold an API key.
+    error('Invalid JSON for config-save-defaults: ' + jsonErrorMessage(err, 'argument'), ERROR_REASON.USAGE);
+  }
+  if (!isPlainObject(settings)) {
+    error('Invalid settings for config-save-defaults: expected a JSON object of config keys.', ERROR_REASON.USAGE);
+  }
+  const unchecked: Record<string, unknown> = { ...(settings as Record<string, unknown>) };
+  // The detected search flags are never saved; the result lists the ones given
+  // so a caller can tell they were dropped (#5681).
+  const skipped = DETECTED_SEARCH_INTEGRATIONS
+    .map(({ key }) => key)
+    .filter((key) => Object.prototype.hasOwnProperty.call(unchecked, key));
+  for (const key of skipped) delete unchecked[key];
+  const patch = validateConfigChoices(ctx, unchecked, { verb: 'config-save-defaults', keepNull: true });
+  // Both spellings of one setting would both be stored, and the loader and
+  // new-project creation each read a different one first.
+  const twin = SPELLING_TWINS.find(([legacy, canonical]) => setsValue(readPath(patch, legacy)) && setsValue(readPath(patch, canonical)));
+  if (twin) {
+    error(`Invalid settings for config-save-defaults: "${twin[0]}" and "${twin[1]}" are one setting; give only one of them.`, ERROR_REASON.USAGE);
+  }
+  // Under the nested spelling the loader and new-project creation skip a twin
+  // the template writes flat when its value lacks the template's type, so a
+  // non-boolean would be stored and read by neither; the flat spelling is held
+  // to the same type.
+  for (const { key, section, field } of TEMPLATE_FLAT_TWINS) {
+    const want = typeof TEMPLATE_FLAT_SETTINGS[key];
+    for (const spelling of [key, `${section}.${field}`]) {
+      const value = readPath(patch, spelling);
+      if (setsValue(value) && value !== null && typeof value !== want) {
+        const masked = maskIfSecret(spelling, value);
+        const shown = typeof masked === 'number' ? String(masked) : JSON.stringify(masked);
+        error(`Invalid settings for config-save-defaults: "${spelling}" must be a ${want}, got ${shown}.`, ERROR_REASON.USAGE, { key: spelling, expected: [want], got: shown });
+      }
+    }
+  }
+  // The loader reads a `parallelization` that is neither a boolean nor an object
+  // as no setting, so saving one would report a save that sets nothing. A null
+  // still clears the key.
+  const parallelization = readPath(patch, 'parallelization');
+  if (parallelization !== null && isUnreadGlobalDefault('parallelization', parallelization)) {
+    const masked = maskIfSecret('parallelization', parallelization);
+    const shown = typeof masked === 'number' ? String(masked) : JSON.stringify(masked);
+    error(`Invalid settings for config-save-defaults: "parallelization" must be a boolean or an object, got ${shown}.`, ERROR_REASON.USAGE,
+      { key: 'parallelization', expected: ['boolean', 'object'], got: shown });
+  }
+
+  const defaultsPath = configLoader.globalDefaultsPath(resolveGsdHome());
+  const gsdDir = path.dirname(defaultsPath);
+  // The installer's defaults writers take this lock for their read-modify-write
+  // (bin/install.js); holding it too serializes a save with them and with
+  // another save, so none of them drops a key the other wrote.
+  let release: () => void;
+  try {
+    // Called through the module, not a destructured copy, so a test can hold the
+    // lock with a zero timeout instead of the 30 s default.
+    release = installerMigrations.acquireInstallMigrationLock(gsdDir);
+  } catch (err) {
+    // A lock that was waited on carries `lockHolder`: the owner it names, or null
+    // when its contents name none. The installer reclaims a lock whose owner has
+    // exited when it can remove the file, never one it cannot read, so the
+    // refusal says when the user should remove it (#5681).
+    const lockPath = path.join(gsdDir, installerMigrations.INSTALL_MIGRATION_LOCK_NAME);
+    const waited = Object.prototype.hasOwnProperty.call(err, 'lockHolder');
+    const holder = (err as { lockHolder?: { pid: number; acquiredAt?: unknown } | null }).lockHolder;
+    let message = `Cannot save ${defaultsPath}: ${(err as Error).message}.`;
+    const fields: Record<string, unknown> = { lock_path: lockPath };
+    if (holder) {
+      message = `Cannot save ${defaultsPath}: ${lockPath} is held by pid ${holder.pid}. Save again when that GSD install or settings save has finished; if pid ${holder.pid} is not running, remove ${lockPath} and save again.`;
+      fields['holder_pid'] = holder.pid;
+      if (typeof holder.acquiredAt === 'string') fields['holder_since'] = holder.acquiredAt;
+    } else if (waited) {
+      message = `Cannot save ${defaultsPath}: ${lockPath} names no owner, so it is never reclaimed. If no GSD install or settings save is running, remove ${lockPath} and save again.`;
+    }
+    return error(message, ERROR_REASON.CONFIG_DEFAULTS_LOCK_UNAVAILABLE, fields);
+  }
+  // The store is read and written under the lock, and the lock is released
+  // before anything is reported, so a release failure cannot replace the save's
+  // own result: it is added to that result's one error line.
+  let outcome: { created: boolean } | { message: string; reason: ErrorReasonValue };
+  try {
+    outcome = updateDefaultsStore(defaultsPath, (existing) => {
+      const aligned = alignScalarSections(existing, patch);
+      return mergeIntoGlobalDefaults(dropShadowedSpellings(aligned.store, aligned.patch), aligned.patch);
+    });
+  } catch (err) {
+    try {
+      release();
+    } catch {
+      // the unexpected error is the one to surface
+    }
+    throw err;
+  }
+  let releaseFailure = '';
+  try {
+    release();
+  } catch (err) {
+    releaseFailure = (err as Error).message;
+  }
+  if ('reason' in outcome) {
+    return error(releaseFailure ? `${outcome.message} Also: ${releaseFailure}.` : outcome.message, outcome.reason);
+  }
+  const result = { saved: true, created: outcome.created, path: defaultsPath, skipped };
+  if (releaseFailure) {
+    error(`Saved ${defaultsPath}, but: ${releaseFailure}.`, ERROR_REASON.CONFIG_DEFAULTS_LOCK_RELEASE_FAILED, result);
+  }
+  output(result, raw, 'saved');
+}
+
+/**
+ * The read-modify-write of the global defaults store, run while the caller holds
+ * the installer's lock on `.gsd/`: read and check the store, pass it to `update`,
+ * and write what it returns. A null from `update` writes nothing. A missing store
+ * is read as `{}` and created, unless `createMissing` is false, when nothing is
+ * written. Used by config-save-defaults and by new-project creation's `depth`
+ * migration, the two writers of the store outside the installer.
+ */
+function updateDefaultsStore(
+  defaultsPath: string,
+  update: (existing: Record<string, unknown>) => Record<string, unknown> | null,
+  { createMissing = true }: { createMissing?: boolean } = {},
+): { created: boolean } | { message: string; reason: ErrorReasonValue } {
+  // A dangling link is not a missing store: writing would replace the link.
+  let isLink = false;
+  try {
+    isLink = fs.lstatSync(defaultsPath).isSymbolicLink();
+  } catch {
+    // absent
+  }
+  const created = !isLink && !fs.existsSync(defaultsPath);
+  if (created && !createMissing) return { created: false };
+  let existing: Record<string, unknown> = {};
+  // A store kept as a symlink (into a dotfiles repo) is read and written at its
+  // target: the atomic write renames over its path, which would replace the link.
+  let storePath = defaultsPath;
+  let storeMode = 0o666; // openExclusiveTempSync's creation default, narrowed by the umask
+  if (!created) {
+    const invalid = ERROR_REASON.CONFIG_DEFAULTS_INVALID;
+    try {
+      storePath = fs.realpathSync(defaultsPath);
+    } catch (err) {
+      return { message: `Refusing to overwrite ${defaultsPath}: its path cannot be resolved (${(err as Error).message}).`, reason: invalid };
+    }
+    // Read as a bounded regular file, as the loader reads it (#5759): a FIFO or
+    // device cannot block the save, and a store the loader would refuse (not a
+    // regular file, or over CONFIG_MAX_BYTES) is refused rather than merged into.
+    let text: string | null;
+    try {
+      text = configLoader.readConfigFileBounded(storePath);
+    } catch (err) {
+      return { message: `Refusing to overwrite ${defaultsPath}: it cannot be read as a config file (${(err as Error).message}).`, reason: invalid };
+    }
+    if (text === null) {
+      return { message: `Refusing to overwrite ${defaultsPath}: it disappeared while being read. Save again.`, reason: invalid };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // #7417: no parse message here, it quotes the store, which can hold an API key.
+      return { message: `Refusing to overwrite ${defaultsPath}: it is not valid JSON. Fix or remove it, then save again.`, reason: invalid };
+    }
+    if (!isPlainObject(parsed)) {
+      return { message: `Refusing to overwrite ${defaultsPath}: it does not hold a JSON object. Fix or remove it, then save again.`, reason: invalid };
+    }
+    existing = parsed;
+    // The rename gives the store the replacement's mode, so a private store
+    // (0600) is replaced by a file created with its mode, never a wider one.
+    // If the mode cannot be read, the replacement is private: narrowing an
+    // existing store is safe, widening one is not.
+    try {
+      storeMode = fs.statSync(storePath).mode & 0o777;
+    } catch {
+      storeMode = 0o600;
+    }
+  }
+
+  // The merge and the serializer recurse, so a store the loader reads (JSON.parse
+  // is iterative) can still be nested too deeply for them: refuse that store with
+  // its own reason rather than letting the stack overflow reach the command.
+  let data: string;
+  try {
+    const updated = update(existing);
+    if (updated === null) return { created: false };
+    data = JSON.stringify(updated, null, 2) + '\n';
+  } catch (err) {
+    if (!(err instanceof RangeError)) throw err;
+    return { message: `Refusing to overwrite ${defaultsPath}: it is nested too deeply to merge into (${err.message}). Flatten it, then save again.`, reason: ERROR_REASON.CONFIG_DEFAULTS_INVALID };
+  }
+  // The cap holds for what is written as well as for what is read: a store over
+  // CONFIG_MAX_BYTES is one the loader and the next save both refuse, so a save
+  // that would grow the store past it writes nothing.
+  const size = Buffer.byteLength(data, 'utf8');
+  if (size > configLoader.CONFIG_MAX_BYTES) {
+    return { message: `Refusing to save ${defaultsPath}: the saved store would be ${size} bytes, over the ${configLoader.CONFIG_MAX_BYTES}-byte limit a config file is read under. Nothing was written.`, reason: ERROR_REASON.CONFIG_DEFAULTS_WRITE_FAILED };
+  }
+
+  // Written to a temp file and renamed over the store, never written in place:
+  // when platformWriteSync cannot use its temp file it falls back to rewriting
+  // the target in place, which leaves the store half-written until its restore
+  // runs, and lost if the restore fails too. Same pattern as
+  // installer-migrations' atomicWriteInstallState. The temp file is
+  // created exclusively under a random name (#5759), so an entry already at a
+  // temp-file name, a link or a FIFO, is never opened, written through or blocked on.
+  let tmpPath: string | null = null;
+  try {
+    const temp = openExclusiveTempSync(storePath, undefined, storeMode);
+    tmpPath = temp.tmpPath;
+    try {
+      fs.writeFileSync(temp.fd, data, 'utf8');
+    } finally {
+      fs.closeSync(temp.fd);
+    }
+    retryRenameSync(tmpPath, storePath);
+  } catch (err) {
+    // Only a temp file this call created exclusively is removed.
+    if (tmpPath !== null) {
+      try { fs.rmSync(tmpPath, { force: true }); } catch { /* best-effort */ }
+    }
+    return { message: 'Failed to write defaults.json: ' + (err as Error).message, reason: ERROR_REASON.CONFIG_DEFAULTS_WRITE_FAILED };
+  }
+  return { created };
 }
 
 /**
@@ -726,7 +1300,7 @@ function cmdConfigNewProject(ctx: ProjectContext, choicesJson: string | undefine
  * Does not call `output()`, so can be used as one step in a command without triggering `exit(0)` in
  * the happy path. But note that `error()` will still `exit(1)` out of the process.
  */
-function ensureConfigFile(ctx: ProjectContext): { created: boolean; reason?: string; path?: string } | undefined {
+function ensureConfigFile(ctx: ProjectContext): { created: boolean; reason?: string; path?: string; left_in_global_defaults?: string } | undefined {
   const planningBase = planningDir(ctx);
   const configPath = path.join(planningBase, 'config.json');
 
@@ -737,19 +1311,27 @@ function ensureConfigFile(ctx: ProjectContext): { created: boolean; reason?: str
     error('Failed to create .planning directory: ' + (err as Error).message);
   }
 
-  // Check if config already exists
-  if (fs.existsSync(configPath)) {
+  // #7517: looked at without the lock first, so a command with nothing to write needs none.
+  if (configExists(configPath)) {
     return { created: false, reason: 'already_exists' };
   }
+  // Checked again and written under the file's lock.
+  return withConfigFileLock(configPath, () => {
+    // Check if config already exists
+    if (configExists(configPath)) {
+      return { created: false, reason: 'already_exists' };
+    }
 
-  const config = buildNewProjectConfig({});
+    const plan = planNewProjectConfig({}, ctx.projectRoot);
+    persistDefaultsRewrite(plan);
 
-  try {
-    platformWriteSync(configPath, JSON.stringify(config, null, 2));
-    return { created: true, path: '.planning/config.json' };
-  } catch (err) {
-    error('Failed to create config.json: ' + (err as Error).message);
-  }
+    try {
+      platformWriteSync(configPath, JSON.stringify(plan.config, null, 2));
+      return { created: true, path: '.planning/config.json', ...keysLeftNote(plan.keysLeft) };
+    } catch (err) {
+      error('Failed to create config.json: ' + (err as Error).message);
+    }
+  });
 }
 
 /**
@@ -865,6 +1447,27 @@ function _unsetNestedValue(
  * the happy path. But note that `error()` will still `exit(1)` out of the process.
  */
 /**
+ * #7517: refuse a config.json that could not be read or parsed. A read error's own message repeats the path unescaped,
+ * so it is named by its path, escaped, and its code. `name` prefixes a parse error's text.
+ */
+function failConfigRead(configPath: string, err: unknown, name = ''): void {
+  const unread = readFailureReason(err);
+  const why = unread === null ? `${name}${jsonErrorMessage(err, 'file')}` : `${printablePath(configPath)}: ${unread}`;
+  error(`Failed to read config.json: ${why}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+}
+
+/** #7517: whether there is a config.json. A link to nothing is refused: a write through it would create its target. */
+function configExists(configPath: string): boolean {
+  if (fs.existsSync(configPath)) return true;
+  try {
+    configFileRead.readConfigFileForWrite(configPath);
+  } catch (err) {
+    failConfigRead(configPath, err);
+  }
+  return false;
+}
+
+/**
  * Loads `.planning/config.json` as a plain object, or `{}` if the file does
  * not exist. A parse failure calls `error()` (process-exiting) rather than
  * throwing, matching every caller's existing behavior.
@@ -876,25 +1479,31 @@ function _unsetNestedValue(
  * pattern: independently-guessed copies of the same logic can silently
  * drift apart).
  */
-function loadConfigJson(ctx: ProjectContext): Record<string, unknown> {
-  const configPath = planningWorkspace.projectConfigPath(ctx);
+function loadConfigJson(ctx: ProjectContext, namedPath?: string): Record<string, unknown> {
+  const configPath = namedPath ?? planningWorkspace.projectConfigPath(ctx);
+  // A caller that passes its own path (migrate-config, which may target a workstream's file) has it named.
+  const name = namedPath === undefined ? '' : `${printablePath(namedPath)}: `;
   let config: Record<string, unknown> = {};
   try {
-    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized file throws.
-    const raw = configLoader.readConfigFileBounded(configPath);
+    // Bounded read (#5759): null is an absent file; a FIFO/device/oversized file throws, and so does one that is
+    // not valid UTF-8 (#7517).
+    const raw = configFileRead.readConfigFileForWrite(configPath);
     if (raw !== null) {
       config = JSON.parse(raw) as Record<string, unknown>;
     }
   } catch (err) {
-    error('Failed to read config.json: ' + (err as Error).message, ERROR_REASON.CONFIG_PARSE_FAILED);
+    failConfigRead(configPath, err, name);
   }
+  // #7517: after the try, so the refusal is not caught and reported twice.
+  const shapeError = configShapeError(config);
+  if (shapeError !== null) error(`Failed to read config.json: ${name}${shapeError}`, ERROR_REASON.CONFIG_PARSE_FAILED);
   return config;
 }
 
 function unsetConfigValue(ctx: ProjectContext, keyPath: string): UnsetConfigValueResult {
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
-  return withPlanningLock(ctx, () => {
+  return withConfigFileLock(configPath, () => {
     const config = loadConfigJson(ctx);
 
     const { previousValue, existed } = _unsetNestedValue(config, keyPath);
@@ -939,7 +1548,7 @@ function setConfigValue(ctx: ProjectContext, keyPath: string, parsedValue: unkno
   requireProjectContext(ctx, 'setConfigValue');
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
-  return withPlanningLock(ctx, () => {
+  return withConfigFileLock(configPath, () => {
     const config = loadConfigJson(ctx);
 
     if (isNoopFlagClear(config, keyPath, parsedValue)) {
@@ -1008,7 +1617,7 @@ function setConfigValues(
 
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
-  return withPlanningLock(ctx, () => {
+  return withConfigFileLock(configPath, () => {
     const config = loadConfigJson(ctx);
 
     const results: SetConfigValueResult[] = [];
@@ -1091,25 +1700,13 @@ function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: s
   if (parsedValue === null) {
     if (dryRun) {
       const preview = previewUnsetConfigValue(ctx, kp);
-      if (isSecretKey(kp)) {
-        const maskedPrev = preview.previousValue === undefined
-          ? undefined
-          : maskSecret(preview.previousValue as Parameters<typeof maskSecret>[0]);
-        output({ dry_run: true, would_unset: true, key: kp, value: null, previousValue: maskedPrev, masked: true }, raw, `${kp} unset (dry run)`);
-        return;
-      }
-      output({ dry_run: true, would_unset: true, key: kp, value: null, previousValue: preview.previousValue }, raw, `${kp} unset (dry run)`);
+      const previous = maskPrevious(kp, preview.previousValue);
+      output({ dry_run: true, would_unset: true, key: kp, value: null, ...previous }, raw, `${kp} unset (dry run)`);
       return;
     }
     const unsetResult = unsetConfigValue(ctx, kp);
-    if (isSecretKey(kp)) {
-      const maskedPrev = unsetResult.previousValue === undefined
-        ? undefined
-        : maskSecret(unsetResult.previousValue as Parameters<typeof maskSecret>[0]);
-      output({ ...unsetResult, value: null, previousValue: maskedPrev, masked: true }, raw, `${kp} unset`);
-      return;
-    }
-    output(unsetResult, raw, `${kp} unset`);
+    const previous = maskPrevious(kp, unsetResult.previousValue);
+    output({ ...unsetResult, ...(previous.masked ? { value: null } : {}), ...previous }, raw, `${kp} unset`);
     return;
   }
 
@@ -1121,42 +1718,39 @@ function cmdConfigSet(ctx: ProjectContext, keyPath: string | undefined, value: s
 
   parsedValue = validateConfigValue(ctx, kp, parsedValue, val);
 
+  // Secrets are masked in both JSON and text output. The plaintext is written to config.json
+  // (that's where secrets live on disk); the CLI output must never echo it. See lib/secrets.cjs.
+  const shown = maskIfSecret(kp, parsedValue);
+  const maskedValue = shown !== parsedValue || isSecretKey(kp);
+
   if (dryRun) {
     const preview = previewConfigValue(ctx, kp, parsedValue);
-    if (isSecretKey(kp)) {
-      const masked = maskSecret(parsedValue as Parameters<typeof maskSecret>[0]);
-      const maskedPrev = preview.previousValue === undefined
-        ? undefined
-        : maskSecret(preview.previousValue as Parameters<typeof maskSecret>[0]);
-      output({ dry_run: true, would_update: true, key: kp, value: masked, previousValue: maskedPrev, masked: true }, raw, `${kp}=${masked} (dry run)`);
-      return;
-    }
-    output({ dry_run: true, would_update: preview.wouldWrite, key: kp, value: parsedValue, previousValue: preview.previousValue }, raw, `${kp}=${String(parsedValue)} (dry run)`);
+    const previous = maskPrevious(kp, preview.previousValue);
+    output({
+      dry_run: true,
+      would_update: maskedValue || preview.wouldWrite,
+      key: kp,
+      value: shown,
+      ...previous,
+      ...(maskedValue ? { masked: true } : {}),
+    }, raw, `${kp}=${String(shown)} (dry run)`);
     return;
   }
 
   const setConfigValueResult = setConfigValue(ctx, kp, parsedValue);
+  const previous = maskPrevious(kp, setConfigValueResult.previousValue);
+  output({
+    ...setConfigValueResult,
+    ...(maskedValue ? { value: shown, masked: true } : {}),
+    ...previous,
+  }, raw, `${kp}=${String(shown)}`);
+}
 
-  // Mask secrets in both JSON and text output. The plaintext is written
-  // to config.json (that's where secrets live on disk); the CLI output
-  // must never echo it. See lib/secrets.cjs.
-  if (isSecretKey(kp)) {
-    // parsedValue is unknown at this point; maskSecret accepts MaskableValue
-    const masked = maskSecret(parsedValue as Parameters<typeof maskSecret>[0]);
-    const maskedPrev = setConfigValueResult.previousValue === undefined
-      ? undefined
-      : maskSecret(setConfigValueResult.previousValue as Parameters<typeof maskSecret>[0]);
-    const maskedResult = {
-      ...setConfigValueResult,
-      value: masked,
-      previousValue: maskedPrev,
-      masked: true,
-    };
-    output(maskedResult, raw, `${kp}=${masked}`);
-    return;
-  }
-
-  output(setConfigValueResult, raw, `${kp}=${String(parsedValue)}`);
+/** A replaced value as config-set reports it: masked, and flagged, when it is a key. */
+function maskPrevious(kp: string, previousValue: unknown): { previousValue: unknown; masked?: true } {
+  if (previousValue === undefined) return isSecretKey(kp) ? { previousValue, masked: true } : { previousValue };
+  const shown = maskIfSecret(kp, previousValue);
+  return shown !== previousValue || isSecretKey(kp) ? { previousValue: shown, masked: true } : { previousValue };
 }
 
 /**
@@ -1199,6 +1793,10 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
   if (kp === 'project_code' && typeof parsedValue !== 'string') {
     error(`Invalid project_code '${val}'. Must be a string identifier, e.g. "PROJ".`);
   }
+
+  // #7525: the refusals below quote the value, which must not show a key held in it.
+  const printable = maskIfSecret(kp, parsedValue);
+  if (printable !== parsedValue) val = typeof printable === 'string' ? printable : JSON.stringify(printable);
 
   const VALID_CONTEXT_VALUES = ['dev', 'research', 'review'];
   if (kp === 'context') assertEnumValue(parsedValue, val, VALID_CONTEXT_VALUES, 'context value');
@@ -1451,7 +2049,8 @@ function validateConfigValue(ctx: ProjectContext, kp: string, parsedValue: unkno
   if (kp === 'review.default_reviewers') {
     const normalized = normalizeConfiguredDefaultReviewers(parsedValue);
     if (normalized.errors.length > 0) {
-      error(normalized.errors[0]);
+      // A refused slug is quoted, which must not show a key written there.
+      error(String(maskIfSecret(kp, normalized.errors[0])));
     }
     parsedValue = normalized.values;
   }
@@ -1491,7 +2090,7 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
   const configPath = planningWorkspace.projectConfigPath(ctx);
 
   if (!keyPath) {
-    error('Usage: config-get <key.path> [--default <value>]');
+    error('Usage: config-get <key.path> [--default <value>] | config-get --all');
   }
 
   // After the error() guard, keyPath is narrowed to string.
@@ -1501,9 +2100,38 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
    * over --default), then --default (parsed by the config-set parser, raw bytes kept), then the
    * schema default. With none of them, fail with the caller's reason.
    */
+  let config: Record<string, unknown> = {};
+  // #7525: a new project takes no setting that holds an API key from the global file, so those are
+  // looked up there, under their nested spelling.
+  const spellings = spellingsOf(kp);
+  const nested = spellings[spellings.length - 1];
+  /** A value of the project, or of the root config it inherits from. */
+  const ownValue = (path: string): unknown => {
+    const own = readDeep(config, path);
+    if (own !== undefined) return own;
+    const root = resolveInheritedValue(ctx, path);
+    return root.found ? root.value : undefined;
+  };
+  /** The value kept in the global file, unless a section above it is present here but is no object. */
+  const globalValue = (): unknown => {
+    const segments = nested.split('.');
+    const blocked = segments.slice(0, -1).some((_, i) => {
+      const section = ownValue(segments.slice(0, i + 1).join('.'));
+      return section !== undefined && !isPlainObject(section);
+    });
+    return blocked ? undefined : readDeep(configLoader.readGlobalKeys(), nested);
+  };
   const emitAbsentKey = (message: string, reason: Parameters<typeof error>[1]): void => {
     const rootVal = resolveInheritedValue(ctx, kp);
     if (rootVal.found) { emitConfigValue(kp, rootVal.value, raw); return; }
+    const globalKey = globalValue();
+    if (globalKey !== undefined) {
+      // The project's value under the other spelling of this setting outranks it.
+      const other = spellings.find((spelling) => spelling !== kp);
+      const own = other === undefined ? undefined : ownValue(other);
+      emitConfigValue(kp, own !== undefined ? own : globalKey, raw);
+      return;
+    }
     if (defaultValue !== undefined) { emitConfigValue(kp, parseConfigArgValue(defaultValue), raw, defaultValue); return; }
     const sd = resolveSchemaDefault(ctx, kp);
     if (sd.found) { emitConfigValue(kp, sd.value, raw); return; }
@@ -1549,7 +2177,6 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
     }
   }
 
-  let config: Record<string, unknown> = {};
   try {
     // Bounded read (#5759): null is an absent file; a FIFO/device/oversized file throws and
     // is reported as an unreadable config below, never waited on.
@@ -1571,7 +2198,7 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
     // CONFIG_NO_FILE) with a nonsense message, plus a duplicate stderr write.
     if (err instanceof ExitError) throw err;
     if ((err as Error).message.startsWith('No config.json')) throw err;
-    error('Failed to read config.json: ' + (err as Error).message, ERROR_REASON.CONFIG_PARSE_FAILED);
+    error('Failed to read config.json: ' + jsonErrorMessage(err, 'file'), ERROR_REASON.CONFIG_PARSE_FAILED);
   }
 
   // Traverse dot-notation path (e.g., "workflow.auto_advance")
@@ -1601,9 +2228,55 @@ function cmdConfigGet(ctx: ProjectContext, keyPath: string | undefined, raw: boo
     return;
   }
 
+  // #7525: a section read shows the settings kept in the global file too.
+  const kept = isPlainObject(current) ? globalValue() : undefined;
+  if (isPlainObject(current) && isPlainObject(kept)) {
+    const inherited = ownValue(nested);
+    const under = { ...kept };
+    for (const name of Object.keys(under)) {
+      if (isPlainObject(inherited) && Object.prototype.hasOwnProperty.call(inherited, name)) under[name] = inherited[name];
+    }
+    current = configLoader._deepMergeConfig(under, current);
+  }
+
   // #6029: the present-key arm uses the same projection as every other arm
   // (planner resolver and secret masking included).
   emitConfigValue(kp, current, raw);
+}
+
+/** The project config file `config-path` names: the workstream's when one is active. */
+function resolvedConfigPath(ctx: ProjectContext, workstreamContext: WorkstreamContext | null): string {
+  return workstreamContext && workstreamContext.configPath
+    ? workstreamContext.configPath
+    : planningWorkspace.projectConfigPath(ctx);
+}
+
+/**
+ * #7417: `config-get --all` prints the stored config with every search API key masked, so a
+ * workflow never has to print the file itself. No defaults and no root inheritance are applied.
+ */
+function cmdConfigGetAll(ctx: ProjectContext, _raw: boolean, workstreamContext: WorkstreamContext | null = null): void {
+  requireProjectContext(ctx, 'cmdConfigGetAll');
+  const configPath = resolvedConfigPath(ctx, workstreamContext);
+
+  let config: unknown;
+  try {
+    const rawConfig = configLoader.readConfigFileBounded(configPath);
+    if (rawConfig === null) {
+      error('No config.json found at ' + configPath, ERROR_REASON.CONFIG_NO_FILE);
+    }
+    config = JSON.parse(rawConfig!);
+  } catch (err) {
+    if (err instanceof ExitError) throw err;
+    failConfigRead(configPath, err);
+  }
+  // A bare string or array has no key names to mask by, so it is never printed.
+  const shapeError = configShapeError(config);
+  if (shapeError !== null) error(`Failed to read config.json: ${shapeError}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+  const masked = maskConfigSecrets(config as Record<string, unknown>);
+  // Always the JSON itself: a large payload would become an `@file:` path (io.cts), which the
+  // workflows that print this do not follow.
+  output(masked, true, serializeForOutput(masked));
 }
 
 /**
@@ -1671,11 +2344,12 @@ function cmdConfigSetModelProfile(ctx: ProjectContext, profile: string | undefin
   }
 
   // Ensure config exists (create if needed)
-  ensureConfigFile(ctx);
+  const note = ensureConfigFile(ctx)?.left_in_global_defaults;
 
   // Set the model profile in the config
   const { previousValue } = setConfigValue(ctx, 'model_profile', normalizedProfile);
-  const previousProfile = typeof previousValue === 'string' ? previousValue : 'balanced';
+  // Only shown, so a key stored under this setting is masked (#7525).
+  const previousProfile = typeof previousValue === 'string' ? String(maskIfSecret('model_profile', previousValue)) : 'balanced';
 
   // Build result value / message and return
   const agentToModelMap = getAgentToModelMapForProfile(normalizedProfile);
@@ -1684,13 +2358,14 @@ function cmdConfigSetModelProfile(ctx: ProjectContext, profile: string | undefin
     profile: normalizedProfile,
     previousProfile,
     agentToModelMap,
+    ...(note === undefined ? {} : { left_in_global_defaults: note }),
   };
   const rawValue = getCmdConfigSetModelProfileResultMessage(
     normalizedProfile,
     previousProfile,
     agentToModelMap
   );
-  output(result, raw, rawValue);
+  output(result, raw, note === undefined ? rawValue : `${rawValue}\n${note}`);
 }
 
 /**
@@ -1727,9 +2402,7 @@ function cmdConfigPath(ctx: ProjectContext, _raw: boolean, workstreamContext: Wo
   requireProjectContext(ctx, 'cmdConfigPath');
   // Always emit as plain text — a file path is used via shell substitution,
   // never consumed as JSON. Passing raw=true forces plain-text output.
-  const configPath = workstreamContext && workstreamContext.configPath
-    ? workstreamContext.configPath
-    : planningWorkspace.projectConfigPath(ctx);
+  const configPath = resolvedConfigPath(ctx, workstreamContext);
   output(configPath, true, configPath);
 }
 
@@ -1743,7 +2416,8 @@ function cmdConfigPath(ctx: ProjectContext, _raw: boolean, workstreamContext: Wo
  * implicitly via another command.
  *
  * Output: JSON object with { migrated, normalizations, wrote } or a human-readable
- * summary when --raw is set. Exits 0 in all cases (including no-op).
+ * summary when --raw is set. Exits 0 on a migration, a refusal and a no-op (a missing file included); a config.json
+ * that cannot be read, does not parse or does not hold a JSON object is a `config_parse_failed` error (#7517).
  *
  * Note: migrateOnDisk() is synchronous; the original CJS used async for
  * forward-compatibility but no await is needed. Dropped async per ADR-457 policy
@@ -1756,7 +2430,46 @@ function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
   // GSD_PROJECT scopes the write; migrateOnDisk itself cannot (see its
   // configPathOverride note).
   const scopedConfigPath = planningWorkspace.projectConfigPath(ctx, ws || undefined);
-  const report = migrateOnDisk(ctx, scopedConfigPath);
+  // #7517: migrateOnDisk would write U+FFFD over bytes that are not UTF-8, so those are refused before it. Every other
+  // unusable file is left to the read after it.
+  const readForMigration = (): string | null => {
+    try {
+      return configFileRead.readConfigFileForWrite(scopedConfigPath);
+    } catch (err) {
+      if ((err as Error).message === configFileRead.NOT_UTF8) {
+        error(`Failed to read config.json: ${printablePath(scopedConfigPath)}: ${configFileRead.NOT_UTF8}`, ERROR_REASON.CONFIG_PARSE_FAILED);
+      }
+      return null;
+    }
+  };
+  const migrate = (): ReturnType<typeof migrateOnDisk> => {
+    readForMigration();
+    const result = migrateOnDisk(ctx, scopedConfigPath);
+    // #7517: migrateOnDisk reports a file it cannot use as nothing to migrate; this read refuses it. Not before the
+    // migration: that one reads past a leading BOM and writes the file without it, which repairs it.
+    if (!result.migrated) loadConfigJson(ctx, scopedConfigPath);
+    return result;
+  };
+  // #7517: looked at without the lock first. With no legacy key to move there is nothing to write, so no lock is taken,
+  // no folder is made and nothing is written: the file is only checked, as another writer may hold it by now. Otherwise
+  // it is read again and written under its lock.
+  const look = (): ReturnType<typeof normalizeLegacyKeys> | null => {
+    const text = readForMigration();
+    if (text === null) return null;
+    try {
+      return normalizeLegacyKeys(JSON.parse(text.trim()) as Record<string, unknown>);
+    } catch {
+      return null;
+    }
+  };
+  const seen = look();
+  let report: ReturnType<typeof migrateOnDisk>;
+  if (seen !== null && seen.normalizations.length > 0) {
+    report = withConfigFileLock(scopedConfigPath, migrate);
+  } else {
+    loadConfigJson(ctx, scopedConfigPath);
+    report = { migrated: false, normalizations: [], wrote: null, skipped: seen?.skipped ?? [] };
+  }
 
   // #3760: deduplicated on (path, reason), so a repeated invocation stays quiet.
   if (report.skipped.length > 0) {
@@ -1805,10 +2518,16 @@ export = {
   cmdConfigEnsureSection,
   cmdConfigSet,
   cmdConfigGet,
+  cmdConfigGetAll,
   parseConfigArgValue,
   encodeConfigValue,
   cmdConfigSetModelProfile,
   cmdConfigNewProject,
+  cmdConfigSaveDefaults,
+  DETECTED_SEARCH_INTEGRATIONS,
+  mergeIntoGlobalDefaults,
+  SPELLING_TWINS,
+  RETIRED_SPELLINGS,
   cmdConfigPath,
   cmdMigrateConfig,
   // Exported for programmatic use by capability-writer and tests

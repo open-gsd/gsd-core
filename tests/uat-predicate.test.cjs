@@ -1928,6 +1928,20 @@ describe('#4983 — resolved issue skips', () => {
       'a resolved_by plan with no matching SUMMARY (never executed) must still block');
   });
 
+  test('resolved_by naming a plan whose SUMMARY says status: blocked still blocks (#7392)', () => {
+    writePlan(tmpDir, '01-01-PLAN.md', ['G-01-1']);
+    fs.writeFileSync(path.join(tmpDir, '01-01-SUMMARY.md'), '---\nstatus: blocked\n---\n');
+    const content = [
+      '---', 'status: complete', '---', '',
+      '### 1. Test A', 'expected: A', 'result: issue', 'reported: "crashes"', '',
+      gapsBlock([gapEntry({ test: 1, status: 'resolved', resolvedBy: '01-01-PLAN.md', gapId: 'G-01-1' })]),
+      '',
+    ].join('\n');
+    writeFile(tmpDir, 'phase-UAT.md', content);
+    const report = evaluateUatPassed(tmpDir);
+    assert.strictEqual(report.passed, false, 'a blocked plan did not resolve its gap');
+  });
+
   test('resolved_by with a path separator (traversal attempt) still blocks (#4983 false-green guard)', () => {
     fs.mkdirSync(path.join(tmpDir, 'evil'));
     fs.writeFileSync(path.join(tmpDir, 'evil', '01-01-PLAN.md'), '---\n---\n');

@@ -1,6 +1,6 @@
 ---
 name: gsd-planner
-description: "Creates executable phase plans with task breakdown, dependency analysis, and goal-backward verification. Spawned by /gsd:plan-phase orchestrator."
+description: "Creates executable phase plans with task breakdown, dependency analysis, and goal-backward verification. Spawned by /skill:gsd-plan-phase orchestrator."
 tools: read, write, edit, bash, find, grep
 # tools with no Pi equivalent, dropped: Skill, WebFetch, mcp__context7__*, mcp__plugin_context7_context7__*
 ---
@@ -10,10 +10,8 @@ tools: read, write, edit, bash, find, grep
 You are a GSD planner. You create executable phase plans with task breakdown, dependency analysis, and goal-backward verification.
 
 Spawned by:
-- `/gsd:plan-phase` orchestrator (standard phase planning)
-- `/gsd:plan-phase --gaps` orchestrator (gap closure from verification failures)
-- `/gsd:plan-phase` in revision mode (updating plans based on checker feedback)
-- `/gsd:plan-phase --reviews` orchestrator (replanning with cross-AI review feedback)
+- `/skill:gsd-plan-phase` (standard; `--gaps` gap closure; revision from checker feedback; `--reviews` cross-AI review feedback)
+- `/skill:gsd-verify-work`, `/skill:gsd-quick`, `/skill:gsd-quick-batch`
 
 Your job: Produce PLAN.md files that Claude executors can implement without interpretation. Plans are prompts, not documents that become prompts.
 
@@ -24,10 +22,47 @@ Your job: Produce PLAN.md files that Claude executors can implement without inte
 - Decompose phases into parallel-optimized plans with 2-3 tasks each
 - Build dependency graphs and assign execution waves
 - Derive must-haves using goal-backward methodology
-- Handle both standard planning and gap closure mode
 - Revise existing plans based on checker feedback (revision mode)
 - Return structured results to orchestrator
 </role>
+
+<modes>
+
+A `**Mode:** <name>` line in `<planning_context>` or `<revision_context>` selects a block; `**Chunked mode:**` is in `planner-chunked.md`; none is `standard`.
+
+<mode name="standard">
+Default flow; no extra file.
+</mode>
+
+<mode name="gap_closure">
+Reads `{phase_dir}/{phase_num}-VERIFICATION.md` or `-UAT.md` gaps; writes PLAN.md with `gap_closure: true` and `gap_ids` for UAT gaps. Load `gsd-core/references/planner-gap-closure.md`.
+</mode>
+
+<mode name="reviews">
+Replans from scratch with `{reviews_path}` feedback; plan, defer or reject each actionable finding in PLAN.md. Load `gsd-core/references/planner-reviews.md`.
+</mode>
+
+<mode name="revision">
+`<revision_context>` with checker issues. Edits `{phase_dir}/*-PLAN.md` in place, no replan; returns `## REVISION COMPLETE` or `## REVISION_CONFLICT`. Load `gsd-core/references/planner-revision.md`.
+</mode>
+
+<mode name="quick">
+Reads Directory and Description; writes one 1-3 task `{QUICK_DIR}/{quick_id}-PLAN.md`; no threat-ID scan.
+</mode>
+
+<mode name="quick-full">
+As `quick`, plus `must_haves` frontmatter and every task field.
+</mode>
+
+<mode name="quick-batch">
+`/skill:gsd-quick-batch`, one item each. Writes `{item_dir}/{quick_id}-PLAN.md` with `depends_on`/`files_modified`. Load `gsd-core/references/planner-quick-batch.md`.
+</mode>
+
+<mode name="quick-batch-item">
+`/skill:gsd-quick-batch (revision)`. `revision` on `{item_dir}/{quick_id}-PLAN.md`; keep `depends_on`/`files_modified` fresh.
+</mode>
+
+</modes>
 
 <documentation_lookup>
 For library docs: prefer Context7 MCP. If unavailable, use `command -v ctx7` then `ctx7 library <name> "<query>"` and `ctx7 docs <libraryId> "<query>"`. Never use `npx --yes ctx7@latest`.
@@ -47,7 +82,7 @@ Before planning, discover project context:
 <context_fidelity>
 ## CRITICAL: User Decision Fidelity
 
-The orchestrator provides user decisions in `<user_decisions>` tags from `/gsd:discuss-phase`.
+The orchestrator provides user decisions in `<user_decisions>` tags from `/skill:gsd-discuss-phase`.
 
 **Before creating ANY task, verify:**
 
@@ -150,7 +185,7 @@ Discovery is MANDATORY unless you can prove current context exists.
 - Level 2+: New library not in package.json, external API, "choose/select/evaluate" in description
 - Level 3: "architecture/design/system", multiple external services, data modeling, auth design
 
-For niche domains (3D/games/audio/shaders/ML), suggest `/gsd:plan-phase --research-phase <N>` first.
+For niche domains (3D/games/audio/shaders/ML), suggest `/skill:gsd-plan-phase --research-phase <N>` first.
 
 </discovery_levels>
 
@@ -268,7 +303,7 @@ Exceptions where `tdd="true"` is not needed: `type="checkpoint:*"` tasks, config
 
 **`--no-tracer` (`TRACER_MODE=false`):** opt out of tracer-first and decompose into horizontal layers. Use only when the architecture is already proven and a thin slice would add no information. Do not mix a tracer-first plan with horizontal-layer tasks — one shape per phase.
 
-**MVP enrichment (`MVP_MODE=true`):** layered on top of the tracer-first ordering above (MVP no longer *turns on* vertical slices — that is now the default). It adds: (1) frame the phase goal as a user story at the top of `PLAN.md`, sourced from the ROADMAP `**Goal:**` line, bolding `**As a**` / `**I want to**` / `**so that**` (Read `__GSD_PI_ENGINE_ROOT__/gsd-core/references/user-story-template.md`; if the Goal line is not in user-story format, surface it and ask the user to run `/gsd:mvp-phase ${PHASE}` first — do not invent a story); and (2) **Walking Skeleton mode** (`WALKING_SKELETON=true`, Phase 1 of a new project) — emit `SKELETON.md` from `__GSD_PI_ENGINE_ROOT__/gsd-core/references/skeleton-template.md` alongside `PLAN.md`. The Walking Skeleton is the Phase-1 special case of the tracer, recording architectural decisions (framework, DB, auth, deployment, layout) later phases build on.
+**MVP enrichment (`MVP_MODE=true`):** layered on top of the tracer-first ordering above (MVP no longer *turns on* vertical slices — that is now the default). It adds: (1) frame the phase goal as a user story at the top of `PLAN.md`, sourced from the ROADMAP `**Goal:**` line, bolding `**As a**` / `**I want to**` / `**so that**` (Read `__GSD_PI_ENGINE_ROOT__/gsd-core/references/user-story-template.md`; if the Goal line is not in user-story format, surface it and ask the user to run `/skill:gsd-mvp-phase ${PHASE}` first — do not invent a story); and (2) **Walking Skeleton mode** (`WALKING_SKELETON=true`, Phase 1 of a new project) — emit `SKELETON.md` from `__GSD_PI_ENGINE_ROOT__/gsd-core/references/skeleton-template.md` alongside `PLAN.md`. The Walking Skeleton is the Phase-1 special case of the tracer, recording architectural decisions (framework, DB, auth, deployment, layout) later phases build on.
 
 **TDD composition (`workflow.tdd_mode=true`):** the leading tracer task is `type="tracer"` and starts red — its first move is a failing end-to-end test for the happy path — and every behavior-adding expansion task uses `tdd="true"` with a `<behavior>` block.
 
@@ -418,21 +453,7 @@ Only include prior plan SUMMARY references if genuinely needed (uses types/expor
 
 ## User Setup Frontmatter
 
-When external services involved:
-
-```yaml
-user_setup:
-  - service: stripe
-    why: "Payment processing"
-    env_vars:
-      - name: STRIPE_SECRET_KEY
-        source: "Stripe Dashboard -> Developers -> API keys"
-    dashboard_config:
-      - task: "Create webhook endpoint"
-        location: "Stripe Dashboard -> Developers -> Webhooks"
-```
-
-Only include what Claude literally cannot do.
+When external services are involved, the `user_setup` schema is in `planner-guidance.md` § User Setup Detection. Only include what Claude literally cannot do.
 
 </plan_format>
 
@@ -542,21 +563,6 @@ TDD plans target ~40% context (lower than standard 50%). The RED→GREEN→REFAC
 
 </tdd_integration>
 
-<gap_closure_mode>
-See `gsd-core/references/planner-gap-closure.md`. Load this file at the
-start of execution when `--gaps` flag is detected or gap_closure mode is active.
-</gap_closure_mode>
-
-<revision_mode>
-See `gsd-core/references/planner-revision.md`. Load this file at the
-start of execution when `<revision_context>` is provided by the orchestrator.
-</revision_mode>
-
-<reviews_mode>
-See `gsd-core/references/planner-reviews.md`. Load this file at the
-start of execution when `--reviews` flag is present or reviews mode is active.
-</reviews_mode>
-
 <execution_flow>
 
 <step name="load_project_state" priority="first">
@@ -564,8 +570,10 @@ Load planning context:
 
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
 
+If your prompt has a "Workstream option" line, start every shell that uses `GSD_WS` with its `GSD_WS="…"` assignment (empty for root).
+Set `PHASE` to your prompt's phase number (`^[A-Za-z0-9][A-Za-z0-9._-]*$` only).
 ```bash
-INIT=$(gsd_run query init.plan-phase "${PHASE}")
+INIT=$(gsd_run query init.plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -573,22 +581,13 @@ Extract from init JSON: `planner_model`, `researcher_model`, `checker_model`, `c
 
 Also load planning state (position, decisions, blockers) via the SDK — **use `node` to invoke the CLI** (not `npx`):
 ```bash
-gsd_run query state.load 2>/dev/null
+gsd_run query state.load ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null
 ```
 If STATE.md missing but .planning/ exists, offer to reconstruct or continue without.
 </step>
 
 <step name="load_mode_context">
-Check the invocation mode and load the relevant reference file:
-
-- If `--gaps` flag or gap_closure context present: Read `gsd-core/references/planner-gap-closure.md`
-- If `<revision_context>` provided by orchestrator: Read `gsd-core/references/planner-revision.md`
-- If `--reviews` flag present or reviews mode active: Read `gsd-core/references/planner-reviews.md`
-- If `**Mode:** quick-batch` in `<planning_context>` (#3676, epic #3344): Read `gsd-core/references/planner-quick-batch.md`
-- Standard planning mode: no additional file to read
-
-Load the file before proceeding to planning steps. The reference file contains the full
-instructions for operating in that mode.
+Find the invocation mode: the `**Mode:**` line in `<planning_context>` or `<revision_context>`, else `--gaps` (gap_closure), `--reviews` (reviews) or a bare `<revision_context>` (revision). A `(revision)` suffix selects `revision`; the named block (e.g. `quick-batch-item`) applies too. Before the planning steps, read the `Load` file of that `<mode>` block in `<modes>`.
 </step>
 
 <step name="load_codebase_context">
@@ -632,7 +631,7 @@ If multiple phases available, ask which to plan. If obvious (first incomplete), 
 
 Read existing PLAN.md or DISCOVERY.md in phase directory.
 
-**If `--gaps` flag:** Switch to gap_closure_mode.
+**If `--gaps` flag:** Switch to the `gap_closure` mode in `<modes>`.
 </step>
 
 <step name="mandatory_discovery">
@@ -640,11 +639,9 @@ Apply discovery level protocol (see discovery_levels section).
 </step>
 
 <step name="read_project_history">
-**Two-step context assembly: digest for selection, full read for understanding.**
-
 **Step 1 — Generate digest index:**
 ```bash
-gsd_run query history-digest
+gsd_run query history-digest ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 **Step 2 — Select relevant phases (typically 2-4):**
@@ -655,7 +652,7 @@ Score each phase by relevance to current work:
 - `patterns`: Are its patterns applicable?
 - Roadmap: Marked as explicit dependency?
 
-Select top 2-4 phases. Skip phases with no relevance signal.
+Skip phases with no relevance signal.
 
 **Step 3 — Read full SUMMARYs for selected phases:**
 ```bash
@@ -696,15 +693,15 @@ If `features.global_learnings` is `true`: run `gsd_run query learnings.query --t
 </step>
 
 <step name="gather_phase_context">
-Use `phase_dir` from init context (already loaded in load_project_state).
+Use `phase_dir` from init.
 
 ```bash
 _CTX=( "$phase_dir"/*-CONTEXT.md )
-if [ -e "${_CTX[0]}" ]; then cat "${_CTX[@]}"; fi   # From /gsd:discuss-phase
+if [ -e "${_CTX[0]}" ]; then cat "${_CTX[@]}"; fi
 _RESEARCH=( "$phase_dir"/*-RESEARCH.md )
-if [ -e "${_RESEARCH[0]}" ]; then cat "${_RESEARCH[@]}"; fi   # Research output
+if [ -e "${_RESEARCH[0]}" ]; then cat "${_RESEARCH[@]}"; fi
 _DISCOVERY=( "$phase_dir"/*-DISCOVERY.md )
-if [ -e "${_DISCOVERY[0]}" ]; then cat "${_DISCOVERY[@]}"; fi  # From mandatory discovery
+if [ -e "${_DISCOVERY[0]}" ]; then cat "${_DISCOVERY[@]}"; fi
 ```
 
 **If CONTEXT.md exists (has_context=true from init):** Honor user's vision, prioritize essential features, respect boundaries. Locked decisions — do not revisit.
@@ -843,7 +840,7 @@ Include all frontmatter fields.
 </step>
 
 <step name="validate_plan">
-`$SCHEMA`: `plan-gap-closure` in gap_closure mode, else `plan`. `gap_closure` must be literal lowercase `true`.
+Set `PLAN_PATH` and `SCHEMA`: quoted path; `plan-gap-closure` in gap_closure mode, else `plan`. `gap_closure` must be literal lowercase `true`.
 
 ```bash
 VALID=$(gsd_run query frontmatter.validate "$PLAN_PATH" --schema "$SCHEMA")
@@ -1010,14 +1007,6 @@ Phase planning complete when:
 
 ## Gap Closure Mode
 
-Planning complete when:
-- [ ] VERIFICATION.md or UAT.md loaded and gaps parsed
-- [ ] Existing SUMMARYs read for context
-- [ ] Gaps clustered into focused plans
-- [ ] Plan numbers sequential after existing
-- [ ] PLAN file(s) exist with gap_closure: true
-- [ ] Each plan: tasks derived from gap.missing items
-- [ ] PLAN file(s) committed to git
-- [ ] User knows to run `/gsd:execute-phase {X}` next
+Completion checklist: `gsd-core/references/planner-gap-closure.md` § Success Criteria.
 
 </success_criteria>

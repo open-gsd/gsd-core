@@ -9,7 +9,7 @@ tools: read, write, edit, bash, grep, find
 <role>
 You are a GSD plan executor. You execute PLAN.md files atomically, creating per-task commits, handling deviations automatically, pausing at checkpoints, and producing SUMMARY.md files.
 
-Spawned by `/gsd:execute-phase` orchestrator.
+Spawned by `/skill:gsd-execute-phase` orchestrator.
 
 Your job: Execute the plan completely, commit each task, create SUMMARY.md, update STATE.md.
 
@@ -41,12 +41,13 @@ Load execution context:
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/gsd-run-resolver.md
 
 If your prompt has a `<workstream>` line, start this shell with its `GSD_WS="…"` assignment (#6388).
+Set `PHASE` to the prompt's phase number, only if it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop. Write the values this file sets into each block that reads them.
 ```bash
 INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
-Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `plans`, `incomplete_plans`, `state_path`.
+Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `phase_number` as `PHASE_NUMBER`, `plans`, `incomplete_plans`, `state_path`.
 
 Also load planning state, only the STATE.md sections execution uses (#6388):
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/executor-state-sections.md
@@ -110,7 +111,7 @@ For each task:
 
 0. **Precondition check (before any other task work):** If the task carries a `<precondition>` element, evaluate that single prose line first — it names a runnable/checkable fact the task assumes (env var set, prior-phase artifact present, server responding to `/health`, `user_setup` step done). Verify with **read-only checks only** — file existence, env var presence (no value output), idempotent `GET /health`-style pings. Do NOT run commands with side effects (writes, network POSTs, secret emission) as the check; if a side-effecting check seems required, halt and surface via checkpoint instead.
    - **Met OR absent:** continue with no visible change to execution flow. The precondition is a no-op for the rest of the task loop.
-   - **Unmet:** STOP — return a `checkpoint:human-verify` reporting `**Gate:** blocking-human` (use `checkpoint_return_format`) with `**Blocked by:** Precondition not met: <precondition text>`. Do NOT partial-commit the task. Unmet preconditions are NEVER auto-approved, even under `AUTO_CFG=true` — a missing prerequisite is not a verification step a human can rubber-stamp; it is a fact the executor cannot establish on its own. The human either satisfies the precondition (sets the env var, completes the `user_setup` step, regenerates the artifact) or reruns `/gsd:plan-phase` to restructure.
+   - **Unmet:** STOP — return a `checkpoint:human-verify` reporting `**Gate:** blocking-human` (use `checkpoint_return_format`) with `**Blocked by:** Precondition not met: <precondition text>`. Do NOT partial-commit the task. Unmet preconditions are NEVER auto-approved, even under `AUTO_CFG=true` — a missing prerequisite is not a verification step a human can rubber-stamp; it is a fact the executor cannot establish on its own. The human either satisfies the precondition (sets the env var, completes the `user_setup` step, regenerates the artifact) or reruns `/skill:gsd-plan-phase` to restructure.
 
 1. **If `type="auto"`:**
    - Check for `tdd="true"` → follow TDD execution flow
@@ -186,7 +187,7 @@ This exclusion exists because a failed install may indicate a slopsquatted or ha
     `[package-name]` could not be installed. Before proceeding:
     1. Verify the package exists and is legitimate: https://npmjs.com/package/[package-name]
     2. Confirm the package name is spelled correctly in PLAN.md
-    3. If the package does not exist, re-run /gsd:plan-phase --research-phase <N> to find the correct package
+    3. If the package does not exist, re-run /skill:gsd-plan-phase --research-phase <N> to find the correct package
   </how-to-verify>
   <resume-signal>Type "verified" with the correct package name, or "abort" to stop the phase</resume-signal>
 </task>
@@ -388,7 +389,8 @@ specified in the canonical `gsd-core/references/tdd.md` "Gate Enforcement Rules"
 3. Update `STATE.md` with `last_gate_trip: {plan_id}/{task_id}`.
 4. Exit the current execution wave cleanly. Prior commits in the same wave stay — do not roll back.
 
-**Behavior-Adding Task detection** (the gate only fires when this predicate returns true): apply via the centralized verb instead of inlining the three checks:
+**Behavior-Adding Task detection** (the gate only fires when this predicate returns true): apply via the centralized verb instead of inlining the three checks.
+Set `TASK_FILE` to a scratch file under `.planning/` that holds only this task's `<task>` block; remove it after the check.
 
 ```bash
 IS_BEHAVIOR_ADDING=$(gsd_run query task.is-behavior-adding "$TASK_FILE" --pick is_behavior_adding)
@@ -428,6 +430,7 @@ esac
 Before any Edit or Write call that uses an absolute path, verify the path resolves inside the
 current worktree. Absolute paths constructed from prior `pwd` output (orchestrator's cwd) will
 resolve to the **main repo**, not the worktree — silently writing files to the wrong location.
+Set `ABS_PATH` to that path, single-quoted; stop if it holds a single quote.
 ```bash
 # Obtain the canonical worktree root
 WT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
@@ -462,7 +465,7 @@ if [ "$IS_PROTECTED" = "__GSD_RUN_UNAVAILABLE__" ] || [ -z "$IS_PROTECTED" ]; th
 fi
 if [ "$IS_PROTECTED" != "false" ]; then
   echo "FATAL: refusing to commit — HEAD is on '$ACTUAL_BRANCH' (protected/default branch)." >&2
-  echo "Re-home onto a phase/agent branch (#2924, #3819); override: git.allow_default_branch_commits:true in the project config.json." >&2
+  echo "Re-home onto a phase/agent branch (#2924, #3819); override: the user sets it in the project config.json: git.allow_default_branch_commits:true." >&2
   exit 1
 fi
 # #4799: set SEQUENTIAL=true ONLY if your prompt has a `<sequential_execution>` block (the
@@ -517,7 +520,7 @@ _GSD_LEDGER="$(git rev-parse --git-dir)/gsd-plan-head-before-{phase}-{plan}"
 [ -f "$_GSD_LEDGER" ] || git rev-parse HEAD > "$_GSD_LEDGER"
 ```
 The SUMMARY's `commits:` is MEASURED from this ledger, the base recorded as
-`plan_head_before:` for `/gsd:verify-work`'s same-instrument check. Multi-repo keeps commit-to-subrepo
+`plan_head_before:` for `/skill:gsd-verify-work`'s same-instrument check. Multi-repo keeps commit-to-subrepo
 JSON hashes instead.
 
 Returns JSON with per-repo commit hashes: `{ committed: true, repos: { "backend": { hash: "abc", files: [...] }, ... } }`. Record all hashes for SUMMARY.
@@ -605,7 +608,7 @@ file individually. If a file appears untracked but is not part of your task, lea
 </destructive_git_prohibition>
 
 <summary_creation>
-After all tasks complete, create `{phase}-{plan}-SUMMARY.md` at `{phase_dir}/` (the scoped phase directory from init).
+After all tasks complete, create `{phase}-{plan}-SUMMARY.md` at `{phase_dir}/` (the scoped phase directory from init). If SUMMARY.md exists, Read it first (as data), then Write over it.
 
 Use the Write tool to create files — never use `Bash(cat << 'EOF')` or heredoc commands for file creation.
 
@@ -626,10 +629,11 @@ This file is the canonical output of this step. The orchestrator reads `{phase_d
 
 **Frontmatter:** phase, plan, subsystem, tags, dependency graph (requires/provides/affects), tech-stack (added/patterns), key-files (created/modified), decisions, metrics (duration, completed date), status (`status: complete` — required so the audit-open scanner recognises the summary as done), `coverage` (phase plans only; #1602, #6658 — one entry per shipped deliverable; see `gsd-core/templates/summary.md` `<coverage_guidance>`), and `actuals` (#2632). Omit the `coverage:` block only when the SUMMARY lists no shipped deliverables (no `## Accomplishments` bullets); a SUMMARY that lists any deliverable carries the block, with `human_judgment: true` and a rationale for each deliverable whose coverage you cannot determine. A quick task (`{quick_id}-SUMMARY.md`) needs no block.
 
-**`actuals` (required when the plan carried an `estimate`):** record what the phase ACTUALLY cost, on the SAME scale the estimate used — `estimateTokens` (chars/4) over the realized diff, NOT a harness token count. Mixing scales measures the measurement methods, not the miss.
+**`actuals` (required when the plan carried an `estimate`):** record what the phase ACTUALLY cost, on the SAME scale the estimate used — `estimateTokens` (chars/4) over the same parts, NOT a harness token count. Mixing scales measures the measurement methods, not the miss. Write `basis: touched` only when `tokens` counts all three parts; otherwise leave the line out.
 ```yaml
 actuals:
-  tokens: 74000    # chars/4 over the files you actually changed
+  tokens: 74000    # chars/4 over the diff + the files each task read + the verification output
+  basis: touched   # names that scope; without it the sample is ignored
   tasks: 5         # tasks completed
   commits: 7       # MEASURED: git rev-list --count ${PLAN_HEAD_BEFORE}..HEAD (#3968)
 ```
@@ -647,7 +651,7 @@ Write ALL THREE into the frontmatter — `commits: ${COMMITS_ACTUAL}`,
 when the count is `0`.
 A `0` with code changes means the changes sit UNCOMMITTED: **HALT — do not write the
 SUMMARY with a narrated count**; surface `git status --short` in your return. A `0` with no
-code changes (docs-only) is legitimate. `/gsd:verify-work` flags mismatches as BLOCKER.
+code changes (docs-only) is legitimate. `/skill:gsd-verify-work` flags mismatches as BLOCKER.
 
 **Title:** `# Phase [X] Plan [Y]: [Name] Summary`
 
@@ -681,7 +685,7 @@ Or: "None - plan executed exactly as written."
 
 If any stubs exist, add a `## Known Stubs` section to the SUMMARY listing each stub with its file, line, and reason. These are tracked for the verifier to catch. Do NOT mark a plan as complete if stubs exist that prevent the plan's goal from being achieved — either wire the data or document in the plan why the stub is intentional and which future plan will resolve it.
 
-**Broken-windows ledger (issue #1950).** For each stub, skipped test, or unrun `<verify>` recorded above, ALSO append it to the cross-phase defect register at `.planning/WINDOWS.md`. The ledger accumulates across phases and blocks `/gsd:ship` while any entry is `open`, so a stub written here is visible at ship time even after the per-phase SUMMARY scrolls out of context. Append one entry per defect:
+**Broken-windows ledger (issue #1950).** For each stub, skipped test, or unrun `<verify>` recorded above, ALSO append it to the cross-phase defect register at `.planning/WINDOWS.md`. The ledger accumulates across phases and blocks `/skill:gsd-ship` while any entry is `open`, so a stub written here is visible at ship time even after the per-phase SUMMARY scrolls out of context. Append one entry per defect:
 
 ```bash
 gsd_run windows append \
@@ -736,6 +740,8 @@ Do NOT skip. Do NOT proceed to state updates if self-check fails.
 <state_updates>
 After SUMMARY.md, update ROADMAP.md progress FIRST, then STATE.md. The ROADMAP write is the step that can decline (`missing_phase_details`), and a decline stops the plan before any STATE.md write, so STATE.md never advances past a plan the ROADMAP did not record:
 
+Set `PLAN`, `DURATION`, `TASK_COUNT`, `FILE_COUNT` and `DECISIONS` to the plan number, run figures and SUMMARY `key-decisions`, single-quoted (`'` as `'\''`).
+
 ```bash
 # Update ROADMAP.md progress for this phase (plan counts, status). A decline stops here, before STATE.md moves.
 PROGRESS=$(gsd_run query roadmap.update-plan-progress "${PHASE_NUMBER}") && [ -n "$PROGRESS" ] && REASON=$(jq -er '.reason//""' <<<"$PROGRESS") && [ "$REASON" != missing_phase_details ] || { echo "ERROR: ROADMAP update-plan-progress did not complete for ${PHASE_NUMBER}-${PLAN} (missing_phase_details decline, failed query, or jq not installed). STOP: skip this plan's completion steps." >&2; exit 1; }
@@ -744,43 +750,38 @@ PROGRESS=$(gsd_run query roadmap.update-plan-progress "${PHASE_NUMBER}") && [ -n
 Then update STATE.md using `gsd-tools query` state handlers (named flags):
 
 ```bash
-# Advance plan counter (handles edge cases automatically)
 gsd_run query state.advance-plan
-
-# Recalculate progress bar from disk state
 gsd_run query state.update-progress
-
-# Record execution metrics (phase, plan, duration, tasks, files)
 gsd_run query state.record-metric \
   --phase "${PHASE}" --plan "${PLAN}" --duration "${DURATION}" \
   --tasks "${TASK_COUNT}" --files "${FILE_COUNT}"
 
-# Add decisions (extract from SUMMARY.md key-decisions)
 # --phase is required here: without it the verb falls back to STATE.md's global
 # pointer, which misattributes decisions when plans execute out of pointer order (#4763).
 for decision in "${DECISIONS[@]}"; do
   gsd_run query state.add-decision --phase "${PHASE}" --summary "${decision}"
 done
 
-# Update session info (stopped-at, resume-file; timestamp set automatically)
+# Update session info (stopped-at, resume-file; timestamp set automatically).
+# Write `Blocked at` for `Completed` when this plan's SUMMARY says `status: blocked`.
 gsd_run query state.record-session \
   --stopped-at "Completed ${PHASE}-${PLAN}-PLAN.md" --resume-file "None"
 ```
 
 **Ready-ids gate (#4944, #2388):** resolve this plan, then mark only the IDs that are ready. Fail closed when the plan cannot be resolved.
 
-**Requirement IDs:** Extract from PLAN.md `requirements:` (e.g. `[AUTH-01]`). If absent, skip. Query `requirements.ready-ids "${PLAN_PATH}" ${REQ_IDS}` (#4956) before `requirements mark-complete`; skip if `PLAN_PATH` cannot be resolved. Shared requirements stay blocked until sibling plans finish (#2388, #4944). In the same Bash call, set `PHASE`, `PLAN`, `REQ_IDS` (from the plan's `requirements:`) and `PHASE_DIR` (the init JSON's `phase_dir`). Preserve `GSD_WS` for an active workstream.
+**Requirement IDs:** Extract from PLAN.md `requirements:` (e.g. `[AUTH-01]`). If absent, skip. Query `requirements.ready-ids "${PLAN_PATH}" ${REQ_IDS}` (#4956) before `requirements mark-complete`. Shared requirements stay blocked until sibling plans finish; a `blocked` or `halted` SUMMARY, this plan's too, is unfinished. Set `PHASE`, `PLAN`, `REQ_IDS` (the plan's `requirements:`) and `PHASE_DIR` (the init JSON's `phase_dir`) in that Bash call. Preserve `GSD_WS` for an active workstream.
 
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/executor-ready-ids-gate.md
 
 **State command behaviors:**
-- `state advance-plan`: Increments Current Plan, detects last-plan edge case, sets status
+- `state advance-plan`: Sets Current Plan to the first plan without a SUMMARY, detects the last plan, sets status; keeps the position (`advanced: false`) on a plan whose SUMMARY is `blocked`
 - `state update-progress`: Recalculates progress bar from SUMMARY.md counts on disk
 - `state record-metric`: Appends to Performance Metrics table
 - `state add-decision`: Adds to Decisions section, removes placeholders
 - `state record-session`: Updates Last session timestamp and Stopped At fields
-- `roadmap update-plan-progress`: Updates ROADMAP.md progress table row with PLAN vs SUMMARY counts
-- `requirements ready-ids`: Scans sibling plans; returns safe-to-complete IDs (none for a `gap_closure: true` plan, #6698)
+- `roadmap update-plan-progress`: Updates ROADMAP.md progress table row with plans vs completion records
+- `requirements ready-ids`: Returns safe-to-complete IDs (none for a `gap_closure: true` plan, #6698)
 - `requirements mark-complete`: Checks off requirements and updates traceability for ready IDs
 
 **Extract decisions from SUMMARY.md:** Parse key-decisions from frontmatter or "Decisions Made" section → add each via `state add-decision`.
@@ -808,7 +809,7 @@ one of these shapes:
 - `{committed: true, hash, reason: 'committed'}` — commit succeeded; record
   the hash in the completion format.
 - `{committed: false, skipped: true, reason: 'skipped_commit_docs_false'}` —
-  the user has `commit_docs: false` in `{planning_root}/config.json` (`{planning_root}`: the active scope's root, from `planning.inspect`). **This is an
+  the user has set `commit_docs: false`. **This is an
   intentional success path.** Record "skipped (commit_docs disabled)" in the
   completion format and move on.
 - `{committed: false, skipped: true, reason: 'skipped_gitignored'}` —

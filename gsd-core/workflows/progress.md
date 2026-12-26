@@ -20,13 +20,14 @@ GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
 _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"; GSD_TOOLS="${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}"; _gsd_at() { for _p; do if [ -f "$_p" ]; then GSD_TOOLS="$_p"; return 0; fi; done; return 1; }; _gsd_main() { _G="$(git -C "$_GSD_RUNTIME_ROOT" worktree list --porcelain 2>/dev/null | LC_ALL=C sed -n '1s/^worktree //p')"; [ -n "$_G" ] || return 1; for _h in "" /.claude /.codex; do _gsd_at "$_G$_h/gsd-core/bin/$_GSD_SHIM_NAME" && return 0; done; return 1; }; _gsd_id_ok() { case "$("$1" runtime-identity --raw 2>/dev/null || true)" in '{"packageName":"@opengsd/gsd-core"'*'}') return 0;; *) return 1;; esac; }; _gsd_homes() { set -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${ANTIGRAVITY_CONFIG_DIR:-$HOME/.gemini/antigravity}" "$HOME/.gemini/antigravity-ide" "$HOME/.gemini/antigravity-cli" "${AUGMENT_CONFIG_DIR:-$HOME/.augment}" "${CLINE_CONFIG_DIR:-$HOME/.cline}" "${CODEBUDDY_CONFIG_DIR:-$HOME/.codebuddy}" "${CODEX_HOME:-$HOME/.codex}" "${COPILOT_CONFIG_DIR:-${COPILOT_HOME:-$HOME/.copilot}}" "${CURSOR_CONFIG_DIR:-$HOME/.cursor}" "${HERMES_HOME:-$HOME/.hermes}" "${KILO_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/kilo}" "${KIMI_CONFIG_DIR:-$HOME/.config/agents}" "$HOME/.agents" "${KIMI_CODE_HOME:-$HOME/.kimi-code}" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}" "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}" "${QWEN_CONFIG_DIR:-$HOME/.qwen}" "${TRAE_CONFIG_DIR:-$HOME/.trae}" "${WINDSURF_CONFIG_DIR:-$HOME/.codeium/windsurf}" "${ZCODE_CONFIG_DIR:-$HOME/.zcode}" "${GROK_AGENTS_HOME:-$HOME/.agents}"; for _h; do _gsd_at "$_h/gsd-core/bin/${_GSD_SHIM_NAME}" && return 0; done; return 1; }; if _gsd_at "${_GSD_RUNTIME_ROOT}/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.claude/gsd-core/bin/${_GSD_SHIM_NAME}" "${_GSD_RUNTIME_ROOT}/.codex/gsd-core/bin/${_GSD_SHIM_NAME}" || _gsd_main; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif _gsd_homes; then gsd_run() { node "$GSD_TOOLS" "$@"; }; elif unset -f gsd_run; _G="$(command -v gsd_run)"; [ -n "$_G" ] && _gsd_id_ok "$_G"; then GSD_TOOLS="$_G"; gsd_run() { "$GSD_TOOLS" "$@"; }; else echo "ERROR: gsd-tools.cjs not found at $GSD_TOOLS and no identity-proving gsd_run is on PATH. Run: npx -y @opengsd/gsd-core@latest --claude --local" >&2; exit 1; fi; GSD_IDENTITY_STATUS=unverified; _gsd_id_ok gsd_run && GSD_IDENTITY_STATUS=ok; export GSD_IDENTITY_STATUS; [ "$GSD_IDENTITY_STATUS" = ok ] || echo "WARNING: \"$GSD_TOOLS\" did not prove it is @opengsd/gsd-core - it is either a different package or an @opengsd/gsd-core older than the runtime-identity verb. See docs/how-to/diagnose-a-foreign-gsd-tools.md" >&2; if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -n "${GSD_TOOLS:-}" ]; then printf "export PATH='%s':\"\$PATH\"\n" "${GSD_TOOLS%/*}" >> "$CLAUDE_ENV_FILE" 2>/dev/null || true; fi
 FORENSIC_PARAM=""; if [[ "$GSD_ARGS" =~ (^|[[:space:]])--forensic([[:space:]]|$) ]]; then FORENSIC_PARAM="--forensic"; fi
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 INIT=$(gsd_run query init.progress ${GSD_WS:+--ws=${GSD_WS##* }} $FORENSIC_PARAM)
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 MILESTONE_VERSION=$(echo "$INIT" | jq -r '.milestone_version // empty')
 ```
 
-Extract from init JSON: `project_exists`, `roadmap_exists`, `state_exists`, `requirements_exists`, `planning_exists`, `milestones_exists`, `init_incomplete`, `phases`, `current_phase`, `next_phase`, `milestone_version`, `completed_count`, `phase_count`, `paused_at`, `state_path`, `roadmap_path`, `project_path`, `config_path`, `phase_mvp_mode`.
+Extract from init JSON: `project_exists`, `roadmap_exists`, `state_exists`, `requirements_exists`, `planning_exists`, `milestones_exists`, `init_incomplete`, `phases`, `current_phase` as `CURRENT_PHASE` (write it into each block that reads it), `next_phase`, `milestone_version`, `completed_count`, `phase_count`, `paused_at`, `state_path`, `roadmap_path`, `project_path`, `config_path`, `phase_mvp_mode`.
 
 ```bash
 DISCUSS_MODE=$(gsd_run query config-get workflow.discuss_mode --raw 2>/dev/null || echo "discuss")
@@ -151,11 +152,11 @@ CONTEXT: [✓ if has_context | - if not]
 
 ## Key Decisions Made
 - [extract from $STATE.decisions[]]
-- [e.g. jq -r '.decisions[].decision' from state-snapshot]
+- [e.g. jq -r '.decisions[].summary' from state-snapshot]
 
 ## Blockers/Concerns
 - [extract from $STATE.blockers[]]
-- [e.g. jq -r '.blockers[].text' from state-snapshot]
+- [e.g. jq -r '.blockers[]' from state-snapshot]
 
 ## Pending Todos
 - [count] pending — /gsd:capture --list to review
@@ -196,7 +197,7 @@ Before any current-phase-scoped counting, scan ALL phases for incomplete executi
 
 **Skip if `--no-resume` or `--force` is present in `$ARGUMENTS`.**
 
-Scan all phases via the `$ROADMAP` JSON already loaded in `analyze_roadmap`. For each phase entry, compare `plans` length to `summaries` length using the same plans-without-summaries predicate as `determine_next_action` Route 4 (`plans.length > summaries.length`). Stop at the first (lowest-numbered) phase where the predicate is true. Record its phase number as `INCOMPLETE_PHASE`.
+Scan all phases via the `$ROADMAP` JSON already loaded in `analyze_roadmap`. For each phase entry, look for plans without a completion record: `plan_count > summary_count`, where `summary_count` counts completion records only, so a plan whose SUMMARY says `status: blocked` keeps its phase incomplete (as in `determine_next_action` Route 4). Stop at the first (lowest-numbered) phase where the predicate is true. Record its phase number as `INCOMPLETE_PHASE`.
 
 If `$ROADMAP` is empty or the query failed, surface a warning rather than silently proceeding:
 
@@ -236,7 +237,7 @@ fi
 
 `/gsd:execute-phase ${INCOMPLETE_PHASE} ${GSD_WS}`
 
-(plans without summaries detected; use --no-resume to skip this check and route by current_phase instead; --force to skip all gates)
+(plans without a completion record detected; use --no-resume to skip this check and route by current_phase instead; --force to skip all gates)
 
 ---
 ```
@@ -247,19 +248,21 @@ Then exit the route step. Do NOT run Steps 1 through Routes A-F.
 
 **Step 1: Count plans, summaries, and issues in current phase**
 
-Get plan/summary counts for the current phase from the single owner (#3218 — LIVE
-counts, i.e. `status: superseded` plans excluded, matching "outstanding work"):
+Get the current phase's plan count from the single owner (#3218 — LIVE, i.e. `status: superseded` plans
+excluded) and its completion state from `phase-plan-index`. A SUMMARY file is not enough: one with
+`status: blocked` leaves its plan open.
 
 ```bash
-PHASE_COUNTS=$(gsd_run query find-phase "${CURRENT_PHASE}")
+PHASE_COUNTS=$(gsd_run query find-phase "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }})
 X=$(echo "$PHASE_COUNTS" | jq -r '.plan_count // 0')
-Y=$(echo "$PHASE_COUNTS" | jq -r '.summary_count // 0')
+PHASE_STATE=$(gsd_run query phase-plan-index "${CURRENT_PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
+echo "$PHASE_STATE"
 PLANNING_ROOT=$(gsd_run query planning.inspect ${GSD_WS:+--ws=${GSD_WS##* }} --pick generated_from.planning_root)
 : "${PLANNING_ROOT:?}"
 (ls -1 "${PLANNING_ROOT}"/phases/[current-phase-dir]/*-UAT.md 2>/dev/null || true) | wc -l
 ```
 
-State: "This phase has {X} plans, {Y} summaries."
+State: "This phase has {X} plans; completion: {PHASE_STATE}."
 
 **Step 1.5: Check for unaddressed UAT gaps**
 
@@ -281,7 +284,20 @@ Track:
 Scan ALL phases for outstanding verification debt using the CLI. Milestone scoping note (#3782): the audit milestone-filters the ACTIVE phase tree (`getMilestonePhaseFilter`), and deliberately adds ARCHIVED milestone trees unfiltered — each archived result carries an `archived_milestone` stamp. `summary.total_items` spans BOTH populations, so never read it as current-milestone debt.
 
 ```bash
-DEBT=$(gsd_run query audit-uat --raw 2>/dev/null)
+DEBT_ERR=$(mktemp "${TMPDIR:-/tmp}/gsd-debt-err-XXXXXX")
+DEBT_RC=0
+DEBT=$(gsd_run query audit-uat --raw 2>"$DEBT_ERR") || DEBT_RC=$?
+NO_PHASES='Error: No phases directory found in planning directory'
+NO_PHASES_JSON='{"ok":false,"reason":"unknown","message":"No phases directory found in planning directory"}'
+if [ "$DEBT_RC" -ne 0 ] && grep -qxF -e "$NO_PHASES" -e "$NO_PHASES_JSON" "$DEBT_ERR"; then
+  # No phase exists yet, so there is no debt to check.
+  DEBT=""
+  grep -vxF -e "$NO_PHASES" -e "$NO_PHASES_JSON" "$DEBT_ERR" >&2 || true
+else
+  cat "$DEBT_ERR" >&2
+  [ "$DEBT_RC" -eq 0 ] || { DEBT=""; echo "Verification debt: not checked (audit-uat failed — see the error above)" >&2; }
+fi
+rm -f "$DEBT_ERR"
 # A cross-population audit is exactly the payload that can exceed the CLI's
 # ~50KB stdout budget (io.cjs swaps in an `@file:<tmp>` pointer) — unwrap it
 # before jq, the same pattern Step 1's INIT fetch uses, or every counter
@@ -301,6 +317,8 @@ Track: `outstanding_debt` — `CURRENT_DEBT`, the non-archived (current-mileston
 Archived debt stays VISIBLE — an item archived still-open is still open (the archived set can include an unrun security-boundary test). Render it as its own labeled line; never fold it into the current-milestone total and never filter it away.
 
 `summary.parse_gap_files` counts EVERY file with `parse_gap: true`, archived or not — deliberately cross-population, unlike `outstanding_debt` (which #3782 scopes to non-archived results). An outstanding item does not stop mattering because its phase belongs to an already-archived milestone: a deferred human-UAT scenario or a `skipped` live-stack test is exactly what gets archived still-open, so an archived parse gap is exactly as much unread outstanding work as an archived `result: pending` row — it surfaces through `parse_gap_files` and the unparsed row below, keeping the whole cross-population picture visible.
+
+**If the block printed `not checked`:** the report shows `Verification debt: not checked` and that error where the debt section goes, and progress goes on.
 
 **If outstanding_debt > 0 OR archived_debt > 0 OR parse_gap_files > 0:** Add a warning section to the progress report output (in the `report` step), placed between "## What's Next" and the route suggestion:
 
@@ -322,7 +340,7 @@ The unparsed row comes from `results` entries with `parse_gap: true` (`summary.p
 
 **Step 1.7: Check verification status for the current phase**
 
-A phase whose verification is anything but `passed` is NOT complete, even when every PLAN.md has a matching SUMMARY.md. The count-based status (`roadmap.analyze`) only sees plans/summaries, so without this check such a phase is reported complete and routing skips straight to the next phase. When the phase appears count-complete (`summaries = plans AND plans > 0`), consult the verification report (the same `verification.status` gate `ship` and `execute-phase` use, from #651), on the phase directory the locator resolved (a workstream project does not keep its phases under `.planning/phases/`):
+A phase whose verification is anything but `passed` is NOT complete, even when every PLAN.md has a completion record. The count-based status (`roadmap.analyze`) only sees plans and records, so without this check such a phase is reported complete and routing skips straight to the next phase. When `PHASE_STATE` is `complete`, consult the verification report (the same `verification.status` gate `ship` and `execute-phase` use, from #651), on the phase directory the locator resolved (a workstream project does not keep its phases under `.planning/phases/`):
 
 ```bash
 PHASE_DIR=$(gsd_run query find-phase "${CURRENT_PHASE}" --pick directory)
@@ -340,12 +358,13 @@ Track: `verification_status` — the `.status` field of the closed set (#5118); 
 |-----------|---------|--------|
 | uat_partial > 0 | UAT testing incomplete | Go to **Route E.2** |
 | uat_with_gaps > 0 | UAT gaps need fix plans | Go to **Route E** |
-| summaries < plans | Unexecuted plans exist | Go to **Route A** |
-| summaries = plans AND plans > 0 AND verification_status = gaps_found | Phase executed; verification found gaps | Go to **Route V.gaps** |
-| summaries = plans AND plans > 0 AND verification_status = human_needed | Phase executed; awaiting human verification | Go to **Route V.human** |
-| summaries = plans AND plans > 0 AND verification_status ≠ passed | Phase executed; verification not passed | Go to **Route V** |
-| summaries = plans AND plans > 0 AND verification_status = passed | Phase complete (verification passed) | Go to Step 3 |
-| plans = 0 | Phase not yet planned | Go to **Route B** |
+| PHASE_STATE = `incomplete` | Plans without a completion record | Go to **Route A** |
+| PHASE_STATE = `complete` AND verification_status = gaps_found | Phase executed; verification found gaps | Go to **Route V.gaps** |
+| PHASE_STATE = `complete` AND verification_status = human_needed | Phase executed; awaiting human verification | Go to **Route V.human** |
+| PHASE_STATE = `complete` AND verification_status ≠ passed | Phase executed; verification not passed | Go to **Route V** |
+| PHASE_STATE = `complete` AND verification_status = passed | Phase complete (verification passed) | Go to Step 3 |
+| PHASE_STATE = `no_plans` | Phase not yet planned | Go to **Route B** |
+| any other PHASE_STATE, or none | Completion cannot be read | Run the query again without `--pick`, show its output and stop |
 
 Rows are evaluated top to bottom; the first matching row wins. The `verification_status` rows must precede the passed row so non-`passed` verification is not reported as complete.
 
@@ -353,8 +372,8 @@ Rows are evaluated top to bottom; the first matching row wins. The `verification
 
 **Route A: Unexecuted plan exists**
 
-Find the first PLAN.md without matching SUMMARY.md.
-Read its `<objective>` section.
+Run the query again with `--pick open_plans` and take the first plan it lists (no SUMMARY.md, or one with `status: blocked`).
+Read its `<objective>` section. If its SUMMARY says `status: blocked`, show the recorded blocker with it: the way out is to clear it and run the plan again, or retire the plan with `status: superseded`.
 
 ```
 ---
@@ -501,14 +520,14 @@ UAT.md exists with `status: partial` — testing session ended before all items 
 
 **Route V: verification not passed**
 
-All plans have summaries, but canonical verification has not passed (`missing`, `stale`, `unparseable`, `phase_dir_not_found` — the owner's closed set, #5118). The phase is implementation-complete, not phase-complete. Present the owner's answer; never name a command of your own for these statuses:
+All plans have a completion record, but canonical verification has not passed (`missing`, `stale`, `unparseable`, `phase_dir_not_found` — the owner's closed set, #5118). The phase is implementation-complete, not phase-complete. Present the owner's answer; never name a command of your own for these statuses:
 
 ```
 ---
 
 ## Verification Not Passed
 
-**Phase {phase}** has all plans summarized, but verification reads `${VERIFICATION_STATUS}`. ${VERIFICATION_NEXT_ACTION}
+**Phase {phase}** has a completion record for every plan, but verification reads `${VERIFICATION_STATUS}`. ${VERIFICATION_NEXT_ACTION}
 
 `/clear` then:
 

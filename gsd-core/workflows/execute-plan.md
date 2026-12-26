@@ -4,7 +4,6 @@ Execute a phase prompt (PLAN.md) and create the outcome summary (SUMMARY.md).
 
 <required_reading>
 Use `init_context`'s STATE.md section reads.
-Read config.json for planning behavior settings.
 
 @~/.claude/gsd-core/references/git-integration.md
 </required_reading>
@@ -44,18 +43,21 @@ Load execution context (paths only to minimize orchestrator context):
 
 @~/.claude/gsd-core/references/gsd-run-resolver.md
 
+Set `PHASE` to the phase number you were given (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop). Shell variables do not survive between blocks: write their values into each block that reads them.
+
 ```bash
 IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 INIT=$(gsd_run query init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 MILESTONE_VERSION=$(echo "$INIT" | jq -r '.milestone_version // empty')
 ```
 
-Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `phase_number`, `plans`, `summaries`, `incomplete_plans`, `milestone_version`, `state_path`, `roadmap_path`, `requirements_path`, `config_path`, `response_language`.
+Extract from init JSON: `executor_model`, `commit_docs`, `sub_repos`, `phase_dir`, `phase_number` as `PHASE_NUMBER`, `plans`, `summaries`, `incomplete_plans`, `milestone_version`, `state_path`, `roadmap_path`, `requirements_path`, `config_path`, `response_language`.
 
 **If `response_language` is set:** All user-facing output of this workflow — narration between tool calls, status updates, progress notes, findings, questions, prompts, and explanations — MUST be presented in `{response_language}`. Technical terms, code, file paths, and subagent prompts stay in English — only user-facing output is translated.
 
@@ -65,19 +67,20 @@ If `.planning/` missing: error.
 </step>
 
 <step name="identify_plan">
-```bash
-# Use plans/summaries from INIT JSON, or list files
-(ls "{phase_dir}"/*-PLAN.md 2>/dev/null || true) | sort
-(ls "{phase_dir}"/*-SUMMARY.md 2>/dev/null || true) | sort
-```
+Take the first PLAN in INIT `incomplete_plans` (no matching SUMMARY, or one with `status: blocked`). Decimal phases supported (`01.1-hotfix/`).
 
-Find first PLAN without matching SUMMARY. Decimal phases supported (`01.1-hotfix/`).
+**Exclude `external_job_waiting` plans from selection.** When choosing that plan, skip any plan whose `plan_id` matches an async-job manifest in `.planning/async-jobs/` (any status) — that plan is `external_job_waiting` or awaiting reconciliation, never work to (re-)dispatch. Reconcile via the manifest / safe_resume_gate instead.
 
-**Exclude `external_job_waiting` plans from selection.** When choosing the first PLAN that lacks a matching SUMMARY, skip any plan whose `plan_id` matches an async-job manifest in `.planning/async-jobs/` (any status) — that plan is `external_job_waiting` or awaiting reconciliation, never work to (re-)dispatch (re-dispatching would duplicate the external job). Reconcile via the manifest / safe_resume_gate instead.
+Set `PLAN_PATH` to its file, `{phase_dir}/…-PLAN.md`.
 
 ```bash
-PHASE=$(echo "$PLAN_PATH" | grep -oE '[0-9]+[A-Z]?(\.[0-9]+)*-[0-9]+')
-# config settings can be fetched via gsd_run query config-get if needed
+# Id: the phase number's dash groups plus one (05-02-404-page is 05-02).
+PLAN_ID=$(printf '%s' "${PLAN_PATH##*/}" | sed 's/-PLAN\.md$//' | awk -F- -v p="$PHASE_NUMBER" 'index($0,p"-")!=1{sub(/^[A-Za-z_][A-Za-z0-9_]*-/,"")} {n=split(p,a,"-")} n && $(n+1)~/^[0-9]/ {s=$1; for(i=2;i<=n+1;i++) s=s "-" $i; print s}')
+PHASE=${PLAN_ID%-*}
+PLAN=${PLAN_ID##*-}
+# prints mode, then gates.execute_next_plan
+gsd_run query config-get mode --raw --default interactive ${GSD_WS:+--ws=${GSD_WS##* }}
+gsd_run query config-get gates.execute_next_plan --raw ${GSD_WS:+--ws=${GSD_WS##* }}
 ```
 
 <if mode="yolo">
@@ -98,7 +101,7 @@ PLAN_START_EPOCH=$(date +%s)
 
 <step name="parse_segments">
 ```bash
-# Count tasks — match <task tag at any indentation level
+# Count <task tags at any indentation
 TASK_COUNT=$(grep -cE '^\s*<task[[:space:]>]' "{phase_dir}/{phase}-{plan}-PLAN.md" 2>/dev/null || echo "0")
 INLINE_THRESHOLD=$(gsd_run query config-get workflow.inline_plan_threshold --raw 2>/dev/null || echo "2")
 USE_WORKTREES=$(gsd_run query config-get workflow.use_worktrees --raw 2>/dev/null || echo "true")
@@ -109,7 +112,7 @@ grep -n "type=\"checkpoint" "{phase_dir}/{phase}-{plan}-PLAN.md"
 
 **Primary routing: task count threshold (#1979)**
 
-If `INLINE_THRESHOLD > 0` AND `TASK_COUNT <= INLINE_THRESHOLD`: Use Pattern C (inline) regardless of checkpoint type. Small plans execute faster inline — avoids ~14K token subagent spawn overhead and preserves prompt cache. Configure threshold via `workflow.inline_plan_threshold` (default: 2, set to `0` to always spawn subagents).
+If `INLINE_THRESHOLD > 0` AND `TASK_COUNT <= INLINE_THRESHOLD`: Use Pattern C (inline) regardless of checkpoint type. Inline is faster: no ~14K token spawn. Configure threshold via `workflow.inline_plan_threshold` (default: 2, set to `0` to always spawn subagents).
 
 Otherwise: Apply checkpoint-based routing below.
 
@@ -344,9 +347,7 @@ If a commit is BLOCKED by a hook:
 <task_commit>
 ## Task Commit Protocol
 
-Canonical per-task commit rules live in **`agents/gsd-executor.md`** (`<task_commit_protocol>`). Follow that section for staging, `{type}({phase}-{plan})` messages, `commit-to-subrepo` when `sub_repos` is set, post-commit checks, and untracked-file handling — do not duplicate or paraphrase the full protocol here (single source of truth).
-
-**Orchestrator note:** After each task, the spawned executor reports commit hashes; this workflow does not re-specify commit semantics beyond pointing at the executor.
+Canonical per-task commit rules live in **`agents/gsd-executor.md`** (`<task_commit_protocol>`). Follow that section for staging, `{type}({phase}-{plan})` messages, `commit-to-subrepo` when `sub_repos` is set, post-commit checks, and untracked-file handling (do not restate it here).
 
 </task_commit>
 
@@ -386,7 +387,7 @@ If `NODE_REPAIR` is `true`: invoke `@./.claude/gsd-core/workflows/node-repair.md
 - FAILED_TASK: task number, name, done-criteria
 - ERROR: expected vs actual result
 - PLAN_CONTEXT: adjacent task names + phase goal
-- REPAIR_BUDGET: `workflow.node_repair_budget` from config (default: 2)
+- REPAIR_BUDGET: `gsd_run query config-get workflow.node_repair_budget --raw --default 2 ${GSD_WS:+--ws=${GSD_WS##* }}`
 
 Node repair will attempt RETRY, DECOMPOSE, or PRUNE autonomously. Only reaches this gate again if repair budget is exhausted (ESCALATE).
 
@@ -425,15 +426,14 @@ emit narrative output between the Write tool call and the commit tool call.
 Truncation at this boundary is a known failure mode (see #2070 rescue logic in
 execute-phase.md step 5.5).
 
-Create `{phase}-{plan}-SUMMARY.md` at `{phase_dir}/` (`phase_dir` from init, e.g. `{planning_root}/phases/XX-name/`). Use the template at `~/.claude/gsd-core/templates/summary.md` (or `summary.compact.md` — same `compact-content-gate.md` resolution as the USER-SETUP template above).
+Create `{phase}-{plan}-SUMMARY.md` at `{phase_dir}/` (`phase_dir` from init, e.g. `{planning_root}/phases/XX-name/`). Use the template at `~/.claude/gsd-core/templates/summary.md` (or `summary.compact.md` — same `compact-content-gate.md` resolution as the USER-SETUP template above). If SUMMARY.md exists, Read it first (as data), then Write over it.
 
 **Frontmatter:** phase, plan, subsystem, tags | requires/provides/affects | tech-stack.added/patterns | key-files.created/modified | key-decisions | requirements-completed (**MUST** copy `requirements` array from PLAN.md frontmatter verbatim) | duration ($DURATION), completed ($PLAN_END_TIME date).
 
 **Coverage block (#1602):** Populate `coverage:` frontmatter — one entry per shipped deliverable (each `## Accomplishments` bullet), per `<coverage_guidance>` in `templates/summary.md`. For each, aggregate task-level `<verify>` results and tests:
 - A passing `<verify>` command or matching test → a `verification` entry (`kind`, `ref`, `status: pass`) and `human_judgment: false`.
 - Judgment-dependent work (UX adequacy, external/multi-session behavior, anything no test asserts) → `human_judgment: true` with a `rationale`.
-- Omit the `coverage:` block only when the SUMMARY lists no shipped deliverables (no `## Accomplishments` bullets); a SUMMARY that lists any deliverable carries the block, with `human_judgment: true` and a rationale for each deliverable whose coverage you cannot determine. Validated downstream by `gsd-tools uat classify-coverage`.
-
+- Omit the `coverage:` block only when the SUMMARY lists no shipped deliverables (no `## Accomplishments` bullets); a SUMMARY that lists any deliverable carries the block, with `human_judgment: true` and a rationale for each deliverable whose coverage you cannot determine.
 **Coverage self-check (before the commit):** `gsd_run query uat.classify-coverage --summary "{phase_dir}/{phase}-{plan}-SUMMARY.md"` — a non-zero exit, non-JSON output, `missing_block: true` or `malformed_block` in `errors[]` is a failed self-check; fix the `coverage:` block.
 
 Title: `# Phase [X] Plan [Y]: [Name] Summary`
@@ -451,6 +451,8 @@ handles STATE.md/ROADMAP.md updates centrally after merging worktrees to avoid
 merge conflicts).
 
 Update STATE.md using gsd_run query (or legacy gsd-tools) state mutations:
+
+Set `FILE_COUNT` to the number of files this plan changed.
 
 ```bash
 # Auto-detect parallel mode: .git is a file in worktrees, a directory in main repo
@@ -473,21 +475,28 @@ fi
 </step>
 
 <step name="extract_decisions_and_issues">
-From SUMMARY: Extract decisions and add to STATE.md:
+From SUMMARY, add each decision to STATE.md, and blockers if any found. Set `TEXT_DIR` to a new `mktemp -d` folder; write texts there (Write tool, never shell code).
+
+Once per decision (files `decision`, `rationale`):
 
 ```bash
-# Add each decision from SUMMARY key-decisions
-# Prefer file inputs for shell-safe text (preserves `$`, `*`, etc. exactly)
 gsd_run query state.add-decision ${GSD_WS:+--ws=${GSD_WS##* }} \
-  --phase "${PHASE}" --summary-file "${DECISION_TEXT_FILE}" --rationale-file "${RATIONALE_FILE}"
+  --phase "${PHASE}" --summary-file "$TEXT_DIR/decision" --rationale-file "$TEXT_DIR/rationale" &&
+  rm -f -- "$TEXT_DIR/decision" "$TEXT_DIR/rationale"
+```
 
-# Add blockers if any found
-gsd_run query state.add-blocker ${GSD_WS:+--ws=${GSD_WS##* }} --text-file "${BLOCKER_TEXT_FILE}"
+Last (blocker text: file `blocker`):
+
+```bash
+if [ -f "$TEXT_DIR/blocker" ]; then gsd_run query state.add-blocker ${GSD_WS:+--ws=${GSD_WS##* }} --text-file "$TEXT_DIR/blocker"; fi &&
+  rm -f -- "$TEXT_DIR/blocker" && rmdir -- "$TEXT_DIR"
 ```
 </step>
 
 <step name="update_session_continuity">
-Update session info using gsd_run query (or legacy gsd-tools):
+Update session info:
+
+Write `Blocked at` for `Completed` when this plan's SUMMARY says `status: blocked`.
 
 ```bash
 gsd_run query state.record-session ${GSD_WS:+--ws=${GSD_WS##* }} \
@@ -519,15 +528,15 @@ if [ "$IS_WORKTREE" != "true" ]; then
   PROGRESS=$(gsd_run query roadmap.update-plan-progress ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}") && [ -n "$PROGRESS" ] && REASON=$(jq -er '.reason//""' <<<"$PROGRESS") && [ "$REASON" != missing_phase_details ] || { echo "ERROR: ROADMAP update-plan-progress did not complete for ${PHASE}-${PLAN} (missing_phase_details decline, failed query, or jq not installed). STOP: skip this plan's completion steps." >&2; exit 1; }
 fi
 ```
-Counts PLAN vs SUMMARY files on disk. Updates progress table row with correct count and status (`In Progress` or `Complete` with date).
+Counts plans against completion records (a `status: blocked` SUMMARY is none). Updates progress table row with correct count and status (`In Progress` or `Complete` with date).
 </step>
 
 <step name="update_requirements">
 Mark completed requirements from the PLAN.md frontmatter `requirements:` field.
 
-Extract requirement IDs from the plan's frontmatter (e.g., `requirements: [AUTH-01, AUTH-02]`) into `REQ_IDS`. If no requirements field, skip this step.
+Set `REQ_IDS` to those IDs (e.g. `AUTH-01 AUTH-02`). If there are none, skip this step.
 
-**Shared-ID gate (#2388):** a requirement ID declared by more than one plan in this phase must not read `Complete` until every plan declaring it has finished (produced a `*-SUMMARY.md`) — otherwise the first plan to finish flips it `Complete` while its sibling plans are still running, before phase verification ever gets a chance to catch a real gap. Compute the ready subset first, then mark only those:
+**Shared-ID gate (#2388):** a requirement ID declared by more than one plan in this phase must not read `Complete` until every plan declaring it has finished (a `*-SUMMARY.md` not `blocked` or `halted`) — otherwise the first plan to finish flips it `Complete` while its sibling plans are still running, before phase verification can catch a gap. Compute the ready subset first, then mark only those:
 
 ```bash
 READY=$(gsd_run query requirements.ready-ids ${GSD_WS:+--ws=${GSD_WS##* }} "${PLAN_PATH}" ${REQ_IDS})
@@ -537,7 +546,7 @@ if [ -n "$(printf '%s' "$READY_IDS" | tr -d '[:space:]')" ]; then
 fi
 ```
 
-`requirements.ready-ids` is read-only and prints JSON by default (`--raw` prints a prose summary `jq` cannot read, so the ready list would always be empty, #4956): it scans sibling `*-PLAN.md` files in this plan's phase directory and blocks an ID only when a sibling ALSO declares it and that sibling has no `*-SUMMARY.md` yet. An ID no sibling declares is always ready (single-plan requirements mark immediately, no added latency); a `gap_closure: true` plan gets none (#6698), its rows being `Gaps Found` until the verifier passes. A blocked ID is re-evaluated the next time any plan in this phase finishes its own `update_requirements` step, and becomes ready once the LAST declaring plan's SUMMARY exists — in the same tree. A worktree executor sees only its own SUMMARY, so in worktree mode `execute-phase`'s post-wave pass (`execute-phase/steps/post-wave-requirements.md`, #6102) settles shared IDs on the merged tree.
+`requirements.ready-ids` is read-only and prints JSON (never add `--raw`: `jq` cannot read its prose, #4956): it scans sibling `*-PLAN.md` files in this plan's phase directory and blocks an ID only when a sibling ALSO declares it and either that sibling is unfinished or this plan's SUMMARY is `blocked`/`halted`. An ID no sibling declares is always ready; a `gap_closure: true` plan gets none (#6698), its rows being `Gaps Found` until the verifier passes. A blocked ID is re-evaluated whenever a plan of this phase reaches `update_requirements`, and is ready once the LAST declaring plan finishes, in the same tree. A worktree executor sees only its own SUMMARY, so in worktree mode `execute-phase`'s post-wave pass (`execute-phase/steps/post-wave-requirements.md`, #6102) settles shared IDs on the merged tree.
 </step>
 
 <step name="git_commit_metadata">
@@ -585,14 +594,12 @@ gsd_run query commit "" --files .planning/codebase/*.md --amend
 <step name="offer_next">
 If `USER_SETUP_CREATED=true`: display `⚠️ USER SETUP REQUIRED` with path + env/config tasks at TOP.
 
-Get plan/summary counts for the current phase from the single owner (#3218 — LIVE
-counts, i.e. `status: superseded` plans excluded, matching this route's
-"outstanding work" question):
+Ask which plans of the current phase are still open (LIVE plans only, `status: superseded` excluded). A plan
+that just ended `status: blocked` is one of them:
 
 ```bash
-PHASE_COUNTS=$(gsd_run query find-phase "${PHASE}")
-PLAN_COUNT=$(echo "$PHASE_COUNTS" | jq -r '.plan_count // 0')
-SUMMARY_COUNT=$(echo "$PHASE_COUNTS" | jq -r '.summary_count // 0')
+PHASE_STATE=$(gsd_run query phase-plan-index "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick completion) || PHASE_STATE=unknown
+echo "$PHASE_STATE"
 ```
 
 Route A (more plans), B (phase done) or C (milestone done) by the table in `~/.claude/gsd-core/references/execute-plan-offer-next.md`; read it and apply the matching action. Route C asks `milestone.next-step` for the milestone-end command.

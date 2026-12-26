@@ -37,23 +37,20 @@
  * underneath.
  */
 
-const { runGit, OUTCOME } = require('./process-seam.cjs');
+const { runGit, runGitAsync, OUTCOME } = require('./process-seam.cjs');
 
 /**
- * Default timeout for `gitOrThrow` calls, in milliseconds.
- *
- * 15000ms: these are git plumbing operations (rev-parse, branch, log, ...)
- * against a small mkdtemp fixture repo — well over any observed local/CI
- * duration for that class of call, and far under the seam's own 60000ms
- * default so a hung git surfaces fast instead of riding out the seam's full
- * budget.
+ * The git plumbing class norm, in milliseconds, for call sites that pass a
+ * bound explicitly; `timeouts.cjs` re-exports it as `GIT_TIMEOUT_MS` with its
+ * evidence. `gitOrThrow` does not apply it: a call without `timeoutMs`
+ * finishes when git exits, bounded only by the seam's default.
  */
 const DEFAULT_GIT_TIMEOUT_MS = 15000;
 
 /**
  * Timeout for git calls that CONSTRUCT a fixture repository, in milliseconds.
  *
- * A distinct class from `DEFAULT_GIT_TIMEOUT_MS` above, which is sized for
+ * A distinct class from `DEFAULT_GIT_TIMEOUT_MS` above, which describes
  * plumbing READS (rev-parse, branch, log) against an existing repo.
  * Building a repository issues several sequential spawns — `createFixture`'s
  * template build (`tests/fixtures/index.cjs`, once per shape since #6336) runs
@@ -128,20 +125,32 @@ function throwIfFailed(result, displayName) {
  *
  * @param {string[]} args - argv passed to git (never shell-interpreted).
  * @param {object} [options] - forwarded to `runGit`; see process-seam.cjs.
- *   `options.timeoutMs`, if provided, overrides `DEFAULT_GIT_TIMEOUT_MS`.
+ *   `options.timeoutMs` is passed on as given; when it is omitted or
+ *   `undefined`, the seam's default is the only bound.
  * @returns {string} `stdout` on a clean (exit 0) run.
  * @throws {Error} See `throwIfFailed` for the exact shape thrown.
  */
 function gitOrThrow(args, options = {}) {
-  // Destructure (not spread-after) so an explicit `timeoutMs: undefined` in
-  // `options` still resolves to the default: a destructure default applies
-  // on `undefined`, whereas `{ timeoutMs: DEFAULT, ...options }` would let
-  // an own `undefined` key silently overwrite it and fall through to the
-  // seam's much larger default timeout.
-  const { timeoutMs = DEFAULT_GIT_TIMEOUT_MS, ...rest } = options;
-  const r = runGit(args, { ...rest, timeoutMs });
+  const r = runGit(args, options);
 
   throwIfFailed(r, `gitOrThrow: \`${['git', ...args].join(' ')}\``);
+  return r.stdout;
+}
+
+/**
+ * `gitOrThrow` over `runGitAsync`: no kill bound (#7259), for rows that assert
+ * results and must not fail on a loaded host.
+ *
+ * @param {string[]} args - argv passed to git (never shell-interpreted).
+ * @param {{cwd?:string, env?:object, input?:string}} [options] - forwarded to
+ *   `runGitAsync`, which rejects `timeoutMs`.
+ * @returns {Promise<string>} `stdout` on a clean (exit 0) run.
+ * @throws {Error} Rejects as `throwIfFailed` throws.
+ */
+async function gitOrThrowAsync(args, options = {}) {
+  const r = await runGitAsync(args, options);
+
+  throwIfFailed(r, `gitOrThrowAsync: \`${['git', ...args].join(' ')}\``);
   return r.stdout;
 }
 
@@ -175,6 +184,7 @@ function toLegacyResult(result) {
 
 module.exports = {
   gitOrThrow,
+  gitOrThrowAsync,
   throwIfFailed,
   toLegacyResult,
   DEFAULT_GIT_TIMEOUT_MS,

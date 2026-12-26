@@ -24,6 +24,20 @@ import type { BaseCheckIsolationMode } from './dispatch-isolation.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6031 CJS interop import, as in the sibling config modules
 import valueResolver = require('./config-value-resolver.cjs');
 const { resolveConfigValue } = valueResolver;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is CommonJS, named as the other routers name it
+import cliSurface = require('./cli-surface.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: io.cts is CommonJS
+import io = require('./io.cjs');
+
+/** A call of `base-check` or `set-baseref` that is refused: the CLI answers it as a usage error (exit 2). */
+export class BaseRefUsageError extends Error {}
+
+/** The flags of the verb, read as the registry declares them (#6090). */
+function baseRefFlags(args: string[], verb: string): Record<string, unknown> {
+  const read = cliSurface.readHandlerFlags(args, `worktree.${verb}`);
+  if ('refusal' in read) throw new BaseRefUsageError(read.refusal);
+  return read.flags;
+}
 
 /**
  * What the family-B ladder reports for `worktree.baseRef`: the value and the settings layer
@@ -338,14 +352,15 @@ export function cmdWorktreeBaseCheck(
   // (#3659): 'harness-worktree' (default) or 'orchestrator-worktree'. Invalid
   // or missing values after --mode fail closed — a silently defaulted typo
   // would re-open the hole the flag exists to close.
+  // A flag given bare reads as ''.
+  const flags = baseRefFlags(args, 'base-check');
   let isolationMode: BaseCheckIsolationMode = 'harness-worktree';
-  const modeIdx = args.indexOf('--mode');
-  if (modeIdx !== -1) {
-    const value = args[modeIdx + 1];
-    if (!isBaseCheckIsolationMode(value)) {
-      throw new Error(`worktree base-check: --mode must be ${BASE_CHECK_ISOLATION_MODES.join(' or ')}, got ${JSON.stringify(value ?? null)}`);
+  const mode = flags['mode'] as string | null;
+  if (mode !== null) {
+    if (!isBaseCheckIsolationMode(mode)) {
+      throw new BaseRefUsageError(`worktree base-check: --mode must be ${BASE_CHECK_ISOLATION_MODES.join(' or ')}, got ${mode ? io.formatDiagnosticToken(mode) : 'null'}`);
     }
-    isolationMode = value;
+    isolationMode = mode;
   }
   // --observed-fork-base <sha> threads a measured fork base through to the
   // evaluation (#4588): what `git rev-parse HEAD` returned inside a worktree
@@ -353,13 +368,12 @@ export function cmdWorktreeBaseCheck(
   // a malformed or missing value throws rather than silently falling back to
   // the inference the flag exists to replace.
   let observedForkBase: string | null = null;
-  const observedIdx = args.indexOf('--observed-fork-base');
-  if (observedIdx !== -1) {
-    const value = args[observedIdx + 1];
-    if (typeof value !== 'string' || !FULL_SHA_RE.test(value.trim().toLowerCase())) {
-      throw new Error(`worktree base-check: --observed-fork-base: ${MSG_OBSERVED_FORK_BASE_INVALID}, got ${JSON.stringify(value ?? null)}`);
+  const observed = flags['observed-fork-base'] as string | null;
+  if (observed !== null) {
+    if (!FULL_SHA_RE.test(observed.trim().toLowerCase())) {
+      throw new BaseRefUsageError(`worktree base-check: --observed-fork-base: ${MSG_OBSERVED_FORK_BASE_INVALID}, got ${observed ? io.formatDiagnosticToken(observed) : 'null'}`);
     }
-    observedForkBase = value.trim().toLowerCase();
+    observedForkBase = observed.trim().toLowerCase();
   }
   const result = evaluateWorktreeBaseDegradeForCwd(cwd, isolationMode, { ...(deps ?? {}), observedForkBase });
   // Default emit goes through fs.writeSync(1, …), NOT process.stdout.write:
@@ -390,7 +404,7 @@ export function cmdWorktreeBaseCheck(
  */
 export function cmdWorktreeSetBaseRef(
   ctx: ProjectContext,
-  _args: string[],
+  args: string[],
   deps?: {
     readFile?: (p: string) => string | null;
     writeFile?: (p: string, content: string) => void;
@@ -400,6 +414,7 @@ export function cmdWorktreeSetBaseRef(
   }
 ): { changed: boolean; skipped: null | 'already-head' | 'explicit-other'; previous: string | null; file: string; baseRef: string } {
   requireProjectContext(ctx, 'cmdWorktreeSetBaseRef');
+  baseRefFlags(args, 'set-baseref');
   const file = path.join(ctx.worktreeRoot, '.claude', 'settings.local.json');
   const readFile: (p: string) => string | null = deps?.readFile ??
     ((p: string) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } });

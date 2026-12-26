@@ -278,7 +278,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
   // or Dimension 7 reports the old value, and the work itself has to sit in a plan that will run.
   test('a ruling that changes finished work goes in a plan that will run, and the finished plan is edited to agree', () => {
     const step4 = span(plannerRevision(), '### Step 4: Make Targeted Updates', /^### Step 5/m).replace(/\s+/g, ' ');
-    assert.match(step4, /\*\*A phase plan that has run:\*\* `gsd_run query phase-plan-index "\$PHASE"` reports it with `has_summary: true`\. It does not run again, so an edit to it changes no code\./);
+    assert.match(step4, /\*\*A phase plan that has run:\*\* `gsd_run query phase-plan-index \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} "\$PHASE"` reports it with `has_summary: true`\. It does not run again, so an edit to it changes no code\./);
     assert.match(step4, /When its built work already follows a ruling, cite the `D-NN` in the task that built it\./);
     assert.match(step4, /When a ruling or an issue changes that work, put the change in a task of a plan that has yet to run \(add one if none is left\), with the plan that ran in its `depends_on`\./);
     assert.match(step4, /Then edit the plan that ran so the two agree: in its `must_haves` and its tasks' `<action>`, `<verify>` and `<done>`, replace the old outcome with the ruled one, and name the `D-NN` and the task that makes the change\./);
@@ -306,7 +306,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     assert.match(resolve(), /in the template's bullet form `- \*\*D-NN:\*\* <ruling>`/);
     // Step 6 does not run when the re-spawn returns another conflict and the loop escalates, so the
     // recorded answer is committed where it is written.
-    assert.match(resolve(), /commit CONTEXT\.md at once \(`gsd_run query commit "docs\(\{phase\}\): record research rulings" --files \{context_path\}`\): the planner's Step 6 commit does not run when the loop escalates/);
+    assert.match(resolve(), /commit CONTEXT\.md at once \(`gsd_run query commit \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\} "docs\(\{phase\}\): record research rulings" --files \{context_path\}`; `GSD_WS` is the `--ws <name>` this workflow parsed, `""` for the root\): the planner's Step 6 commit does not run when the loop escalates/);
     assert.match(resolve(), /The re-spawned planner cites it in RESEARCH\.md and in the `<action>` of the task that implements it/);
     assert.match(resolve(), /record each answer under the checker's CONTEXT\.md `<decisions>`, outside Claude's Discretion, as the next unused `D-NN`/);
     assert.match(resolve(), /`\/gsd:discuss-phase \{phase\} \$\{GSD_WS\}` or `\/gsd:plan-phase \{phase\} --research \$\{GSD_WS\}`/, 'leaving the loop stays open to the user, in the same workstream');
@@ -335,7 +335,7 @@ describe('a research_resolution blocker has a route to the user (#5438)', () => 
     // The close fence runs only when CONVERGENCE_ENABLED is "true", and nothing persists across fences, so the
     // export list it states must name it, or the close silently does nothing and the line stays open.
     const close = read('gsd-core/workflows/plan-phase.md').replace(/\s+/g, ' ');
-    assert.match(close, /close its record — nothing persists across fences, so export `REVIEWS_FILE`, `CONVERGENCE_ENABLED`, the `CONFLICT_DIMENSION`\/`CONFLICT_PLAN` that opened it, and `CONFLICT_RESOLUTION`/);
+    assert.match(close, /close its record — nothing persists across fences, so export `REVIEWS_FILE`, `CONVERGENCE_ENABLED` and the `CONFLICT_DIMENSION`\/`CONFLICT_PLAN` that opened it\. Set `CONFLICT_RESOLUTION`/);
   });
 
   // A re-spawn under --auto can only return the same conflict, and the cap gate has no --auto choice of its
@@ -965,7 +965,7 @@ describe('plan-phase binds the Conflict Return protocol and adds no rule of its 
     "- Record channel: `$REVIEWS_FILE`'s `## Plan-Revision Conflicts` section. plan-phase wrote the line, so plan-phase closes it; leaving the loop: close (fence below), then stop.",
     '- After re-spawning, return to this step, not the checker.',
     '- Escalates via the iteration cap on repeated `required_property`, and on the THIRD conflict return of this loop whatever property it names.',
-    '- Sanitize-then-insert is real shell; fields reach `awk` via `ENVIRON`, never `-v` (decodes literal `\\n` as a real newline). Export the row\'s `CONFLICT_DIMENSION/_PLAN/_PROPERTY/_CONSTRAINT/_ALTERNATIVES`, then run:',
+    '- Sanitize-then-insert is real shell; fields reach `awk` via `ENVIRON`, never `-v` (decodes literal `\\n` as a real newline). Set `CONFLICT_DIMENSION`, `CONFLICT_PLAN`, `CONFLICT_PROPERTY`, `CONFLICT_CONSTRAINT` and `CONFLICT_ALTERNATIVES` from the row, each single-quoted and each `\'` in it written `\'\\\'\'`, then run:',
   ];
   const HEAD = '**If the planner returns `## REVISION_CONFLICT`:** follow the shared Conflict Return protocol in `gsd-core/references/revision-loop.md`, with this workflow\'s bindings:';
   // The block ends at the next planner-return paragraph (`## PLANNING INCONCLUSIVE`, #6135) or at the revised-plans one.

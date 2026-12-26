@@ -71,6 +71,12 @@ describe('hooks/lib/dispatch-identity.js', () => {
       assert.equal(result.source, 'marker');
     });
 
+    // #6054: an older install rewrote the mark to a hyphen, and a workflow file the user keeps still has it.
+    test('marker: the hyphen spelling of an older install parses too', () => {
+      const result = parseDispatchIdentity('[gsd-dispatch phase="03" plan="03-02-hardening"]');
+      assert.deepEqual(result, { phase: '03', plan: '03-02-hardening', source: 'marker' });
+    });
+
     test('render → parse round-trips', () => {
       const marker = renderDispatchIdentityMarker({ phase: '03', plan: '03-02-hardening' });
       assert.equal(marker, '[gsd:dispatch phase="03" plan="03-02-hardening"]');

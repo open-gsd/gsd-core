@@ -38,7 +38,7 @@ These keys are Capability-owned config keys. They remain valid for `.planning/co
 
 ## Activation Rules
 
-Workflows use the active hook list from the registry:
+Workflows use the active hook list from the registry. A workflow sets `GSD_WS` from its `--ws <name>` argument; in a call by hand, pass `--ws=<name>` or leave the token out.
 
 ```bash
 EXECUTE_POST_HOOKS_JSON=$(gsd_run loop render-hooks execute:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
@@ -68,7 +68,7 @@ In that output, `configured` reflects config/default resolution, while `active` 
 VERIFY_POST_HOOKS_JSON=$(gsd_run loop render-hooks verify:post ${GSD_WS:+--ws=${GSD_WS##* }} --raw --after-fingerprint "$PHASE_DIR")
 ```
 
-A `step` hook with a non-empty `produces` list, every entry of which already exists in the phase directory (for example `01-SECURITY.md` for `SECURITY.md`), moves from `activeHooks` to `skippedHooks` with `reason: "produces-present"`. Re-running it would rewrite a file the verification report may cover and leave the report `stale` against the workflow's own write. Hooks with `produces: []`, gates, and contributions are unaffected. A phase directory that does not exist is an error. The direct commands (`/gsd-secure-phase`, `/gsd-validate-phase`, `/gsd-ui-review`) still re-audit on demand; a re-audit whose counts match the previous audit block appends nothing (`gsd_run query verification.append-audit`).
+A `step` hook with a non-empty `produces` list, every entry of which already exists in the phase directory (for example `01-SECURITY.md` for `SECURITY.md`), moves from `activeHooks` to `skippedHooks` with `reason: "produces-present"`. Re-running it would rewrite a file the verification report may cover and leave the report `stale` against the workflow's own write. Hooks with `produces: []`, gates, and contributions are unaffected. A phase directory that does not exist is an error. The direct commands (`/gsd-secure-phase`, `/gsd-validate-phase`, `/gsd-ui-review`) still re-audit on demand; a re-audit whose counts match the previous audit block appends nothing (the `verification.append-audit` command).
 
 `scripts/lint-verify-lifecycle-writes.cjs` (part of `npm run lint:ci`) fails when a workflow calls `loop render-hooks verify:post` without `--after-fingerprint`, or when post-fingerprint `/gsd-verify-work` text commits a phase artifact directly. Exceptions live in `scripts/lint-verify-lifecycle-writes.allowlist.json`, and each one cites an issue.
 

@@ -300,7 +300,7 @@ When `workflow.tdd_mode` is enabled in config, the RED/GREEN/REFACTOR gate seque
 
 ### Executor Gate Validation
 
-After completing a `type: tdd` plan, the executor validates the git log:
+After completing a `type: tdd` plan, the executor validates the git log. Set `PHASE` and `PLAN` to this plan's phase and plan numbers (digits, dots, one letter; else stop):
 ```bash
 # The commit protocol promises no zero-padding for ${PHASE}/${PLAN} — strip both and
 # match the commit-scope position anchored (#4003). #4619: PHASE may be decimal/

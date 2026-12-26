@@ -7,6 +7,8 @@ resolution and its fail-closed guard.
 
 ## Resolve ISOLATION
 
+From the caller: `RUNTIME`.
+
 The resolution rule is shared with every other dispatch site — see
 @gsd-core/references/dispatch-isolation-gate.md, the canonical statement of the
 `ISOLATION`-not-`RUNTIME` contract (#2652). This fragment keeps the wave-specific
@@ -152,16 +154,74 @@ The host has no harness-native isolation primitive, so **GSD** creates each work
 **Resume-first guard (#4624).** The launching turn may end while external workers are still live — that is expected here, not an error. So before dispatching ANY plan in this section, sweep for workers a previous session left behind:
 
 ```bash
+ORCH_ROOT=$(gsd_run query project-context --raw)
 gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees" 2>/dev/null || true
 ```
 
 (An older installed shim without these verbs reports nothing here — its waves stay owned by the #3707 orphan sweep, as before.)
 
-Every entry with `needsReconciliation: true` (recorded running, process gone) is reconciled from its persisted record — SUMMARY + plan-scoped commits + branch state per `execute-phase/steps/completion-reconciliation.md`, merge if artifact-complete, preserve with recovery information otherwise — then marked with `worker-complete`. An entry that is still `running` with `pidAlive: true` is a live worker — wait on it or leave it running; its terminal state surfaces on the next sweep. One caution: pid reuse on a long-lived host can keep a dead worker reading as alive — when a running entry's `startedAt` is older than the executor timeout budget, inspect its log and worktree before trusting liveness. **Never re-dispatch a recorded plan, and never reconcile on narration alone.**
+Every entry with `needsReconciliation: true` (recorded running, process gone) is reconciled from its persisted record. Its commits are on the branch checked out in ITS worktree (the record's `worktreePath`), not on the orchestrator's branch, and its SUMMARY is in that worktree. Set `AGENT_ID` to the record's `agentId` (only `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop for the user) and substitute this plan's `{phase_number}` and `{plan_padded}`; the block reads the record and the worktree and prints the verdict:
+
+```bash
+ORCH_ROOT=$(gsd_run query project-context --raw)
+WORKER=$(gsd_run query worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees" | jq -c --arg id "$AGENT_ID" '.workers[] | select(.agentId == $id)')
+WT_PATH=$(jq -r '.worktreePath // empty' <<<"$WORKER")
+SUMMARY_PATH=$(jq -r '.summaryPath // empty | gsub("\\\\"; "/")' <<<"$WORKER")
+DISPATCH_TS=$(jq -r '.startedAt // empty' <<<"$WORKER")
+TS_SHAPE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})$'
+[[ $DISPATCH_TS =~ $TS_SHAPE ]] || DISPATCH_TS=""
+# A folder that lost its .git entry answers for the repository around it, with that repository's branch.
+WT_REAL=$(cd -- "${WT_PATH:-/nonexistent}" 2>/dev/null && pwd -P) || WT_REAL=""
+HOLDER=$(cd -- "${ORCH_ROOT}/.claude/worktrees" 2>/dev/null && pwd -P) || HOLDER=""
+TOP=$(cd -- "${WT_REAL:-/nonexistent}" 2>/dev/null && gsd_run query project-context --raw) && TOP=$(cd -- "$TOP" && pwd -P) || TOP=""
+EXPECTED_BRANCH=""
+if [ -n "$HOLDER" ] && [ "$TOP" = "$WT_REAL" ]; then
+  case "$WT_REAL" in "$HOLDER"/*) EXPECTED_BRANCH=$(git -C "$WT_REAL" branch --show-current) ;; esac
+fi
+BRANCH_SHAPE='^[A-Za-z0-9][A-Za-z0-9._/-]*$'
+[[ $EXPECTED_BRANCH =~ $BRANCH_SHAPE ]] || EXPECTED_BRANCH=""
+SUMMARY_FILE=""; SUMMARY_STATUS="missing"; COMMIT_COUNT=0; COMMITS_SCOPE_RC=0
+if [ -n "$EXPECTED_BRANCH" ] && [ -n "$DISPATCH_TS" ] && [ -n "$SUMMARY_PATH" ]; then
+  # The record names the SUMMARY in this checkout; the worker wrote it at the same place in its own.
+  if REL=$(git -C "$(dirname -- "$SUMMARY_PATH")" rev-parse --show-prefix 2>/dev/null); then
+    SUMMARY_FILE=$(git -C "$WT_REAL" -c core.quotePath=false ls-files --cached --others -- "${REL:-.}" | while IFS= read -r ENTRY; do case "${ENTRY#"$REL"}" in (*/*) ;; ("${SUMMARY_PATH##*/}" | *-"${SUMMARY_PATH##*/}") printf '%s\n' "$WT_REAL/$ENTRY" ;; esac; done)
+  fi
+  if [ -f "$SUMMARY_FILE" ]; then
+    SUMMARY_STATUS=$(gsd_run query frontmatter.get "$SUMMARY_FILE" --field status | jq -r 'if .error == null then (.status | tostring | ascii_downcase) elif .error == "Field not found" then "none" else "unreadable" end')
+    if grep -qE '^##[[:space:]]+Self-Check:[[:space:]]*FAILED' "$SUMMARY_FILE"; then SUMMARY_STATUS="failed"; fi
+  fi
+  COMMITS_SCOPE=$(gsd_run check evaluation-scope --plan "{phase_number}-{plan_padded}" --ref "$EXPECTED_BRANCH" --commits-only --committed-since "$DISPATCH_TS" --raw 2>/dev/null) && COMMITS_SCOPE_RC=0 || COMMITS_SCOPE_RC=$?
+  if [ "$COMMITS_SCOPE_RC" -eq 0 ]; then COMMIT_COUNT=$(jq -r '.commits | length' <<<"$COMMITS_SCOPE"); fi
+fi
+VERDICT="preserve"
+case "$SUMMARY_STATUS" in missing | unreadable | blocked | failed | "") ;; *) if [ "${COMMIT_COUNT:-0}" -gt 0 ]; then VERDICT="merge"; fi ;; esac
+if [ "$COMMITS_SCOPE_RC" -ne 0 ]; then VERDICT="unknown"; fi
+printf 'VERDICT=%s\nEXPECTED_BRANCH=%s\nDISPATCH_TS=%s\nSUMMARY_STATUS=%s\nSUMMARY_FILE=%s\nCOMMIT_COUNT=%s\n' \
+  "$VERDICT" "$EXPECTED_BRANCH" "$DISPATCH_TS" "$SUMMARY_STATUS" "$SUMMARY_FILE" "$COMMIT_COUNT"
+```
+
+- `merge`: artifact-complete. Never re-dispatch; merge through the manifest-only cleanup.
+- `preserve`: keep the worktree untouched and report the printed values with the worktree path; a `blocked` or `failed` SUMMARY goes to the failure handler in step 6. An empty `EXPECTED_BRANCH` (no such record, or a worktree that is gone, foreign or detached): stop for the user.
+- `unknown`: the commit probe could not look. Stop for the user; do not call it failed.
+
+After `merge` or `preserve`, mark the entry with `worker-complete`. An entry that is still `running` with `pidAlive: true` is a live worker — wait on it or leave it running; its terminal state surfaces on the next sweep. One caution: pid reuse on a long-lived host can keep a dead worker reading as alive — when a running entry's `startedAt` is older than the executor timeout budget, inspect its log and worktree before trusting liveness. **Never re-dispatch a recorded plan, and never reconcile on narration alone.**
 
 Run the loop below once per runnable plan in the wave, **one plan at a time** (`git worktree add` races on `.git/config.lock`).
 
-**Before running each bash block below, substitute the plan's identifiers into it** exactly as you do for the `Agent()` prompt on the harness path: replace `{phase_dir}`, `{plan_file}`, `{plan_number}`, `{phase_number}`, `{plan_padded}`, `{plan_id}`, `{phase_name}`, `{project_rel}`, `{config_rel}`, `{prior_wave_summaries}`, `{worker_note}` and `{GSD_WS}` (your own `GSD_WS`: `--ws <name>`, or empty) wherever a bash block or the prompt template uses them with this plan's values. They are template placeholders, not shell variables. `$ORCH_ROOT` and `$EXPECTED_BASE` are real shell variables, already assigned earlier in this step; `$WAVE_WORKTREE_MANIFEST` was initialized above.
+Set `WAVE_WORKTREE_MANIFEST` and `EXPECTED_BASE` to the values step 3 of `execute-phase.md` captured. The create block takes the plan's declared paths from the plan index by id.
+
+**Before running each bash block below, substitute the plan's identifiers into it** exactly as you do for the `Agent()` prompt on the harness path: replace `{phase_dir}`, `{plan_file}`, `{plan_number}`, `{phase_number}`, `{plan_padded}`, `{plan_id}`, `{phase_name}`, `{project_rel}`, `{prior_wave_summaries}`, `{wave_plan_ids}`, `{worker_note}` and `{GSD_WS}` (your own `GSD_WS`: `--ws <name>`, or empty) wherever a bash block or the prompt template uses them with this plan's values. They are template placeholders, not shell variables. `$ORCH_ROOT` and `$EXPECTED_BASE` are real shell variables, already assigned earlier in this step; `$WAVE_WORKTREE_MANIFEST` was initialized above.
+
+Then, once per wave and before its first worktree, record every plan's declared deletions; an executor can edit a later plan. The create block reads each list back. `{wave_plan_ids}`: each id single-quoted and matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop.
+
+```bash
+plans=$(gsd_run query phase-plan-index "{phase_number}" {GSD_WS} --pick plans) || exit 1
+set -- {wave_plan_ids}
+for plan_id; do
+  f="${WAVE_WORKTREE_MANIFEST:?}.$plan_id.deletions"
+  [ -e "$f" ] || jq -ec --arg id "$plan_id" '.[] | select(.id == $id) | .files_deleted // []' <<<"$plans" > "$f" || { rm -f -- "$f"; echo "FATAL: plan $plan_id is not in the plan index" >&2; exit 1; }
+done
+```
 
 First build the executor prompt. It is the **same prompt text the harness path's `Agent()` call uses** — same executor identity, same execution context, same required-reading contract — with only the harness-only framing removed: drop the `<worktree_branch_check>` build-time embed note (this backend pins the base itself via `worktree create --base` and verifies it at merge) and the `<parallel_execution>` harness block (its SUMMARY-commit semantics ride inside the embedded `execute-plan.md` worktree mode). Keep `<objective>`, `<execution_context>`, `<required_reading>`, `${AGENT_SKILLS}`, and `<success_criteria>` from the harness prompt — substituting the worktree-specific `<execution_context>` framing below. The checkpoint gate rule (#3370, in `per-plan-executor-routing.md`) applies here too: add no prompt text refusing or overriding auto-approval for the default `gate="blocking"` — only `blocking-human` always surfaces.
 
@@ -183,12 +243,10 @@ Create the prompt file for THIS plan; the block prints its path as `PROMPT_FILE=
 #      never a skip — a child without these texts is not a gsd-executor.
 #   2. Substitute this plan's {plan_number}, {phase_number}, {phase_name},
 #      {phase_dir}, {plan_file}, {plan_id}, {plan_padded}, {project_rel},
-#      {config_rel} and {GSD_WS} placeholders (same values the
-#      harness path substitutes into its Agent() prompt). {config_rel} and
-#      {project_rel} are the scope-resolved (flat root, GSD_PROJECT, or workstream) repo-relative
-#      paths: `${config_path#"${project_root}"/}` from
-#      init.execute-phase, and `${project_path#"${project_root}"/}` with `init.resume --pick
-#      project_path`, so `${PROJECT_ROOT}/` never doubles an absolute path. {plan_id} is this
+#      {GSD_WS} placeholders (same values the harness path substitutes into its
+#      Agent() prompt). {project_rel} is the scope-resolved (flat root, GSD_PROJECT,
+#      or workstream) repo-relative path `${project_path#"${project_root}"/}` with
+#      `init.resume --pick project_path`, so `${PROJECT_ROOT}/` never doubles an absolute path. {plan_id} is this
 #      plan's `id` field from the phase-plan-index JSON — the guard hooks
 #      compare it verbatim against the sentinel the per-plan gate wrote, so a
 #      paraphrase or omission costs the dispatch its recorded isolation
@@ -204,13 +262,20 @@ Create the prompt file for THIS plan; the block prints its path as `PROMPT_FILE=
 #      (#3637 acceptance: resolved agent instructions as launch-level
 #      instructions + provenance of which role definition was used).
 # Resolve TDD-applicability for THIS plan (#4266/#4272) — fail closed on
-# command failure, mirroring the ISOLATION resolution above: an absent
+# command failure or an answer other than true/false, like ISOLATION above: an absent
 # verdict must never silently resolve to "not TDD" (ADR-3473 §8.4), since
 # that would silently drop a real TDD plan's RED/GREEN/REFACTOR procedure.
-_TDD_APPLICABLE_RAW=$(gsd_run query phase.tdd-applicable "{phase_dir}/{plan_file}" --pick applicable 2>/dev/null)
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+_TDD_APPLICABLE_RAW=$(gsd_run query phase.tdd-applicable "{phase_dir}/{plan_file}" --pick applicable ${GSD_WS:+--ws=${GSD_WS##* }} 2>/dev/null)
 _TDD_APPLICABLE_RC=$?
-if [ $_TDD_APPLICABLE_RC -ne 0 ]; then
-  echo "FATAL: could not resolve TDD-applicability for plan {plan_number} — 'gsd_run query phase.tdd-applicable' failed. Refusing to guess whether this dispatch needs the TDD procedure. Halting." >&2
+if [ $_TDD_APPLICABLE_RC -ne 0 ] || { [ "$_TDD_APPLICABLE_RAW" != "true" ] && [ "$_TDD_APPLICABLE_RAW" != "false" ]; }; then
+  echo "FATAL: could not resolve TDD-applicability for plan {plan_number} — 'gsd_run query phase.tdd-applicable' failed or answered neither true nor false. Refusing to guess whether this dispatch needs the TDD procedure. Halting." >&2
   exit 1
 fi
 TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"
@@ -229,8 +294,8 @@ TDD_APPLICABLE="$_TDD_APPLICABLE_RAW"
 _PROMPT_PREFIX='gsd-executor-prompt'
 _PROMPT_STEM="${_PROMPT_PREFIX}-$(basename "$WAVE_WORKTREE_MANIFEST" .json)-{phase_number}-{plan_number}"
 mkdir -p "${ORCH_ROOT}/.claude" || { echo "FATAL: could not create ${ORCH_ROOT}/.claude for the executor prompt file of plan {plan_number}. Halting." >&2; exit 69; }
-find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -name "${_PROMPT_PREFIX}-*" -mmin +1440 -exec rm -rf -- {} + 2>/dev/null || :
-find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -type f -name "${_PROMPT_STEM}-??????" -exec rm -rf -- {} + || { echo "FATAL: could not remove a leftover executor prompt file of plan {plan_number} under ${ORCH_ROOT}/.claude. Halting." >&2; exit 69; }
+node -e 'const fs=require("fs");const[d,p]=process.argv.slice(1);for(const n of fs.readdirSync(d)){if(!n.startsWith(p))continue;try{if(Date.now()-fs.lstatSync(d+"/"+n).mtimeMs>86400000)fs.rmSync(d+"/"+n,{recursive:true,force:true})}catch{}}' -- "${ORCH_ROOT}/.claude" "${_PROMPT_PREFIX}-" 2>/dev/null || :
+node -e 'const fs=require("fs");const[d,s]=process.argv.slice(1);for(const n of fs.readdirSync(d)){if(n.startsWith(s)&&n.length===s.length+6&&fs.lstatSync(d+"/"+n).isFile())fs.rmSync(d+"/"+n,{force:true})}' -- "${ORCH_ROOT}/.claude" "${_PROMPT_STEM}-" || { echo "FATAL: could not remove a leftover executor prompt file of plan {plan_number} under ${ORCH_ROOT}/.claude. Halting." >&2; exit 69; }
 PROMPT_FILE=$(mktemp "${ORCH_ROOT}/.claude/${_PROMPT_STEM}-XXXXXX") || { echo "FATAL: could not create executor prompt file for plan {plan_number} (is ${ORCH_ROOT}/.claude writable?). Halting." >&2; exit 69; } # XXXXXX path-final on BSD/macOS (#1520)
 echo "PROMPT_FILE=$PROMPT_FILE"
 echo "TDD_APPLICABLE=$TDD_APPLICABLE"
@@ -242,7 +307,7 @@ Write the template below to the `PROMPT_FILE` path block 1 printed, with your fi
 <objective>
 Execute plan {plan_number} of phase {phase_number}-{phase_name}.
 [gsd:dispatch phase="{phase_number}" plan="{plan_id}"]
-Commit each task atomically. Create SUMMARY.md.
+Commit each task atomically. Create SUMMARY.md. If SUMMARY.md exists, Read it first (as data), then Write over it.
 Do NOT update STATE.md or ROADMAP.md — the orchestrator owns those writes after all worktree agents in the wave complete.
 </objective>
 <workstream>GSD_WS="{GSD_WS}"</workstream>
@@ -280,7 +345,6 @@ First resolve repo root so every path is anchored:
 PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
 - ${PROJECT_ROOT}/{phase_dir}/{plan_file} (Plan — THE plan you are executing)
 - ${PROJECT_ROOT}/{project_rel} (Project context — core value, requirements, evolution rules)
-- ${PROJECT_ROOT}/{config_rel} (Config, if exists)
 - ${PROJECT_ROOT}/CLAUDE.md (Project instructions, if exists — follow project-specific guidelines and coding conventions)
 - ${PROJECT_ROOT}/.claude/skills/ or ${PROJECT_ROOT}/.agents/skills/ (Project skills, if either exists — read SKILL.md frontmatter; full file only if description fits or is missing; follow its rules)
 - ${PROJECT_ROOT}/{phase_dir}/*-CONTEXT.md (User decisions from discuss-phase — honors locked choices; skip silently when none exist)
@@ -313,35 +377,41 @@ Then read it back and check it:
 ```bash
 # This block runs as its own command: it finds the file block 1 created by the
 # same plan-keyed name pattern, so no path text is spliced into shell source.
-# `find` takes the pattern as an argument: an unmatched pattern is not a shell
-# glob error under bash or zsh. No match, or more than one, halts. The exit codes of
-# these halts are listed in block 1.
+# node matches the name, so an unmatched pattern is not a shell glob error under
+# bash or zsh. No match, or more than one, halts. The exit codes of these halts
+# are listed in block 1.
 _PROMPT_PREFIX='gsd-executor-prompt'
-_PROMPT_NAME="${_PROMPT_PREFIX}-$(basename "$WAVE_WORKTREE_MANIFEST" .json)-{phase_number}-{plan_number}-??????"
+_PROMPT_STEM="${_PROMPT_PREFIX}-$(basename "$WAVE_WORKTREE_MANIFEST" .json)-{phase_number}-{plan_number}"
+# The names are the stem, `-` and six characters. Modes: `count` prints one `x` per regular file, `name` prints the
+# regular file's name, `all` removes every match.
+_PROMPT_JS='const fs=require("fs");const[mode,d,s]=process.argv.slice(1);for(const n of fs.readdirSync(d)){if(!n.startsWith(s+"-")||n.length!==s.length+7)continue;if(mode==="all")fs.rmSync(d+"/"+n,{recursive:true,force:true});else if(fs.lstatSync(d+"/"+n).isFile())process.stdout.write(mode==="count"?"x":n)}'
 # Count the matches, not the lines of the output, so a newline in a path cannot read as two files.
-_PROMPT_HITS=$(find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -type f -name "$_PROMPT_NAME" -exec printf x \; 2>/dev/null || :)
+_PROMPT_HITS=$(node -e "$_PROMPT_JS" -- count "${ORCH_ROOT}/.claude" "$_PROMPT_STEM" 2>/dev/null || :)
 if [ "${#_PROMPT_HITS}" -ne 1 ]; then
-  find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -name "$_PROMPT_NAME" -exec rm -rf -- {} + 2>/dev/null || :
+  node -e "$_PROMPT_JS" -- all "${ORCH_ROOT}/.claude" "$_PROMPT_STEM" 2>/dev/null || :
   echo "FATAL: found no executor prompt file, or more than one, for plan {plan_number}. Halting." >&2
   exit 69
 fi
-PROMPT_FILE=$(find -H "${ORCH_ROOT}/.claude" -maxdepth 1 -type f -name "$_PROMPT_NAME" 2>/dev/null)
+_PROMPT_NAME=$(node -e "$_PROMPT_JS" -- name "${ORCH_ROOT}/.claude" "$_PROMPT_STEM" 2>/dev/null || :)
+# An empty name would leave PROMPT_FILE naming the directory itself.
+[ -n "$_PROMPT_NAME" ] || { echo "FATAL: executor prompt file for plan {plan_number} is gone. Halting." >&2; exit 69; }
+PROMPT_FILE="${ORCH_ROOT}/.claude/${_PROMPT_NAME}"
 # Count bytes in the C locale: BSD tr stops at the first byte that is not valid in the user's locale.
 _PROMPT_BYTES=$(LC_ALL=C wc -c 2>/dev/null < "$PROMPT_FILE" || :)
 _PROMPT_NONNUL=$(LC_ALL=C tr -d '\000' 2>/dev/null < "$PROMPT_FILE" | LC_ALL=C wc -c || :)
 if [ -z "$_PROMPT_BYTES" ] || [ -z "$_PROMPT_NONNUL" ]; then
-  rm -rf -- "$PROMPT_FILE" || :
+  rm -f -- "$PROMPT_FILE" || :
   echo "FATAL: could not count the bytes of the executor prompt file for plan {plan_number}. Halting." >&2
   exit 69
 fi
 if [ "$_PROMPT_BYTES" -ne "$_PROMPT_NONNUL" ]; then
-  rm -rf -- "$PROMPT_FILE" || :
+  rm -f -- "$PROMPT_FILE" || :
   echo "FATAL: executor prompt file for plan {plan_number} holds a NUL byte, which a shell variable cannot carry. Halting." >&2
   exit 69
 fi
 if EXECUTOR_PROMPT=$(cat -- "$PROMPT_FILE" 2>/dev/null && printf x); then _PROMPT_RC=0; else _PROMPT_RC=$?; fi
 EXECUTOR_PROMPT=${EXECUTOR_PROMPT%x}
-rm -rf -- "$PROMPT_FILE" || { echo "FATAL: could not remove the executor prompt file for plan {plan_number}. Halting." >&2; exit 69; }
+rm -f -- "$PROMPT_FILE" || { echo "FATAL: could not remove the executor prompt file for plan {plan_number}. Halting." >&2; exit 69; }
 [ "$_PROMPT_RC" -eq 0 ] || { echo "FATAL: executor prompt file for plan {plan_number} is missing or unreadable. Halting." >&2; exit 69; }
 [ -n "$EXECUTOR_PROMPT" ] || { echo "FATAL: executor prompt is empty for plan {plan_number}." >&2; exit 1; }
 # #3637 fail-closed verification. Two classes of check:
@@ -390,9 +460,22 @@ Then create the worktree and resolve the spawn:
 ```bash
 # 1. Create the worktree. Bounded, manifest-recorded, fail-closed, and
 #    root-confined by the verb itself — never hand-roll `git worktree add`.
+plan_id='{plan_id}'  # the id shape above
 AGENT_ID="agent-p{plan_number}-$(date -u +%s)"
 WT_BRANCH="worktree-${AGENT_ID}"
 WT_PATH="${ORCH_ROOT}/.claude/worktrees/${AGENT_ID}"
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
+plan_json=$(gsd_run query phase-plan-index "{phase_number}" ${GSD_WS:+--ws=${GSD_WS##* }} --pick plans | jq -c --arg id "$plan_id" '.[] | select(.id == $id)')
+[ -n "$plan_json" ] || { echo "FATAL: plan $plan_id is not in the plan index" >&2; exit 1; }
+PLAN_FILES=$(jq -r '.files_modified // [] | join(" ")' <<<"$plan_json")
+DECLARED="${WAVE_WORKTREE_MANIFEST:?}.$plan_id.deletions"
+jq -e --argjson now "$(jq -c '.files_deleted // []' <<<"$plan_json")" '($now - .) == []' "$DECLARED" >/dev/null || { echo "FATAL: plan $plan_id: deletion list missing, or files_deleted grew; stop" >&2; exit 1; }
+PLAN_DELETIONS=$(jq -r 'join(" ")' "$DECLARED")
 CREATE_JSON=$(gsd_run query worktree.create \
   --manifest "$WAVE_WORKTREE_MANIFEST" \
   --agent-id "$AGENT_ID" \
@@ -417,7 +500,7 @@ CREATE_JSON=$(gsd_run query worktree.create \
 WORKER_PROMPT="${WT_PATH}.worker.prompt"
 (umask 077; printf '%s' "$EXECUTOR_PROMPT" > "$WORKER_PROMPT") || { rm -f -- "$WORKER_PROMPT"; echo "FATAL: could not write the worker prompt file $WORKER_PROMPT for plan {plan_number}. Halting." >&2; exit 69; }
 EXEC_JSON=$(gsd_run query dispatch-isolation --json \
-  --phase "${PHASE_NUMBER:-}" --plan "{plan_id}" \
+  --phase "${PHASE_NUMBER:-}" --plan "$plan_id" \
   --cwd-target "$WT_PATH" \
   --prompt-file "$WORKER_PROMPT") || EXEC_JSON=''
 # A non-null executorRuntime with a null fallback means the plan declared executor_runtime and the
@@ -449,7 +532,7 @@ case "$EXEC_JSON" in *'"stdinFile"'*) ;; *) rm -f -- "$WORKER_PROMPT" ;; esac
 
 `worktree create` records the entry in `$WAVE_WORKTREE_MANIFEST` itself, so **do not** call `worktree.record-agent` for these plans — that verb is the harness-path counterpart, used because the harness creates the worktree behind GSD's back. Double-recording is deduped by path+branch, but the create verb is the single writer here.
 
-Spawn `EXEC_JSON.exec`'s `command` + `args` as a background process with its working directory set to `EXEC_JSON.exec.cwd`, capturing the PID (`WORKER_PID=$!`) and redirecting stdout+stderr into a per-worker log placed BESIDE the worktree — `${WT_PATH}.worker.log`, not inside it: cleanup removes the worktree, and the log plus the lifecycle record must survive it. The `cwd` is returned for **every** host, including those whose descriptor has no cwd flag (`cwdFlag: null`) and therefore bind through the process's own working directory — always set it, never assume the flag did the job. Launch from a shell that has `cd`'d into it (`cd "$cwd" && command args &`), not from a process API that only sets the child's working directory: OpenCode 2.x resolves its directory from `$PWD` and ignores a bare cwd change, so a stale inherited `$PWD` would bind the worker to the main checkout. When `EXEC_JSON.exec.stdinFile` is set, the host reads the prompt from stdin: add `< "<that path>"` to the launch (`cd "$cwd" && command args < "<stdinFile>" &`). Without the redirect the worker has no prompt. Keep that file until the worker is terminal: its shell opens it asynchronously.
+Spawn `EXEC_JSON.exec`'s `command` + `args` as a background process with its working directory set to `EXEC_JSON.exec.cwd`, capturing the PID (Set `WORKER_PID` to `$!`) and redirecting stdout+stderr into a per-worker log placed BESIDE the worktree — `${WT_PATH}.worker.log`, not inside it: cleanup removes the worktree, and the log plus the lifecycle record must survive it. The `cwd` is returned for **every** host, including those whose descriptor has no cwd flag (`cwdFlag: null`) and therefore bind through the process's own working directory — always set it, never assume the flag did the job. Launch from a shell that has `cd`'d into it (`cd "$cwd" && command args &`), not from a process API that only sets the child's working directory: OpenCode 2.x resolves its directory from `$PWD` and ignores a bare cwd change, so a stale inherited `$PWD` would bind the worker to the main checkout. When `EXEC_JSON.exec.stdinFile` is set, the host reads the prompt from stdin: add `< "<that path>"` to the launch (`cd "$cwd" && command args < "<stdinFile>" &`). Without the redirect the worker has no prompt. Keep that file until the worker is terminal: its shell opens it asynchronously.
 
 **Record the launch before any wait (#4624).** A bare background `wait` left the wave with no durable lifecycle: when the orchestrator's turn ended first, a finished worker sat undiscovered and a blocked one sat unreported, and a resumed session had nothing to recover from. Immediately after the spawn — before waiting on anything — persist the launch identity and result location:
 
@@ -466,7 +549,7 @@ gsd_run query worktree.worker-record \
   }
 ```
 
-**Wait until terminal, reconcile BEFORE recording the outcome (#4217/#4624).** Wait for the wave's executors to reach a terminal process state (`wait` on the captured PIDs, or poll `worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees"` and read `pidAlive`). While a worker's record is `running`, it is a reconciliation candidate the moment its process dies — a crash between classification and recording can never strand it. So the ordering is: run the **existing** artifact reconciliation (`execute-phase/steps/completion-reconciliation.md`) FIRST — SUMMARY + plan-scoped commits + branch state decide the outcome: a worker that exits 0 with no artifacts is not done, and one that exits non-zero with artifacts complete may still merge. Merge artifact-complete workers through the manifest-only gauntlet below; preserve a blocked/failed worktree untouched. Only then record the terminal outcome, carrying the recovery information:
+**Wait until terminal, reconcile BEFORE recording the outcome (#4217/#4624).** Wait for the wave's executors to reach a terminal process state (`wait` on the captured PIDs, or poll `worktree.worker-status --root "${ORCH_ROOT}/.claude/worktrees"` and read `pidAlive`). While a worker's record is `running`, it is a reconciliation candidate the moment its process dies — a crash between classification and recording can never strand it. So the ordering is: run the artifact reconciliation (`execute-phase/steps/completion-reconciliation.md`, recorded workers) FIRST — SUMMARY + plan-scoped commits + branch state decide the outcome: a worker that exits 0 with no artifacts is not done, and one that exits non-zero with artifacts complete may still merge. Merge artifact-complete workers through the manifest-only gauntlet below; preserve a blocked/failed worktree untouched. Only then record the terminal outcome, carrying the recovery information. Set `WORKER_EXIT` to the worker's exit code.
 
 ```bash
 rm -f -- "${WT_PATH}.worker.prompt" # the worker is terminal

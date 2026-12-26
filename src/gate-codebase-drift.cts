@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gateVerdict, gateUnreadable } from './gate-verdict.cjs';
 import type { GateResult } from './gate-verdict.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { readWorkflowConfigValue } from './gate-config.cjs';
 import { execGit } from './shell-command-projection.cjs';
 import { resolveRuntime } from './runtime-slash.cjs';
@@ -294,6 +295,8 @@ export function evaluateCodebaseDriftGate(input: {
   // A non-context argument is a caller bug, not a "could not look" condition: it throws before the
   // non-blocking wrapper so it cannot be reported as an `unreadable` verdict.
   requireProjectContext(input.ctx, 'check verify-codebase-drift');
+  const read = readGateArgs('verify-codebase-drift', input.args);
+  if ('failure' in read) return read;
   // Non-blocking contract: a throw anywhere yields the non-blocking payload; the exit status says
   // "could not look" (#5170) rather than a clean exit 0.
   try {

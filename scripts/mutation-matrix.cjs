@@ -666,9 +666,11 @@ const COVERED = {
   // state-document: #7010 (PR #7034, CI run 47688007074, job 146261770457) measured 55.02%;
   // floor(55.02) - 1 = 54 (up from #4998's 50.47% / floor 50 in a 94-minute job).
   // 140 is about 1.5x the measured job time.
+  // #7457 (PR #7466): direct reader tests. 66 rests on a prediction of 68.71% (the CI report's
+  // 750 detected plus 418 reader mutants the new tests detect, of 1700); re-derive from CI.
   'state-document': {
     cjs: 'gsd-core/bin/lib/state-document.cjs',
-    minScore: 54,
+    minScore: 66,
     timeoutMinutes: 140,
   },
   // planning-document.test.cjs requires the module through a MODULE_PATH constant, which

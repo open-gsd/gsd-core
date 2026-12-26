@@ -25,21 +25,20 @@ IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
 $ARGUMENTS
 GSD_ARGS_END
 GSD_ARGS=${GSD_ARGS%$'\n'}
-# #4748: canonical phase grammar (digits, optional [A-Z], dotted segments) —
-# `12A` / `23.1.2` extract whole instead of truncating to `12` / `23.1`.
-PHASE=$(echo "$GSD_ARGS" | grep -oE '[0-9]+[A-Z]?(\.[0-9]+)*' | head -1)
+# #4748: the whole phase token.
+_GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:space:]])--batch[[:space:]]+[0-9]+([[:space:]]|$)/\1--batch\2/g' -e 's/(^|[[:space:]])["'\'']?--((ws["'\'']?|wave|force-mvp-gate|prd|ingest|ingest-format|granularity|max-cycles|on-escalation)(=|[[:space:]]+)|[A-Za-z-]+=)("([^"\\]|\\.)*"|'\''[^'\'']*'\''|[^[:space:]]+)/ /g')
+PHASE=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$' | head -n 1)
+case "$PHASE" in \"*\"|\'*\') PHASE=${PHASE#?}; PHASE=${PHASE%?} ;; esac
+[[ -z "$PHASE" || "$PHASE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$PHASE" >&2; exit 1; }
 
-# #2315: do NOT default REVIEWER_FLAGS to --codex here. The default is resolved
-# against review.default_reviewers in step 1.5 (after the config gate) so a bare
-# invocation respects the configured reviewer lineup per ADR-0011 / ADR-0015.
+# #2315: do NOT default REVIEWER_FLAGS to --codex here; step 1.5 resolves it
+# from review.default_reviewers (ADR-0011 / ADR-0015).
 
 MAX_CYCLES=$(echo "$GSD_ARGS" | grep -oE '\-\-max-cycles\s+[0-9]+' | awk '{print $2}')
 if [ -z "$MAX_CYCLES" ]; then MAX_CYCLES=3; fi
 
-# #4617: unattended escalation outcome. `ask` (the default) keeps the interactive question at
-# step 5c; `exit` ends a non-converged run with a CONVERGENCE_STATUS line instead. Any other
-# value is refused here, before cycle 1 — falling back to `ask` would hang the exact caller
-# (a board worker, a CI job) that passed the flag because it cannot answer a question.
+# #4617: `ask` (default) asks at step 5c; `exit` ends with CONVERGENCE_STATUS. Any other
+# value is refused before cycle 1: falling back to `ask` would hang an unattended caller.
 ON_ESCALATION=ask
 if echo "$GSD_ARGS" | grep -qE '(^|[[:space:]])--on-escalation([=[:space:]]|$)'; then
   # A repeated flag is refused, not resolved by position: `exit ... --on-escalation=ask` would
@@ -54,7 +53,8 @@ if echo "$GSD_ARGS" | grep -qE '(^|[[:space:]])--on-escalation([=[:space:]]|$)';
   esac
 fi
 
-GSD_WS=$(echo " $GSD_ARGS" | sed -nE 's/.* --ws +["'\'']?([A-Za-z0-9][A-Za-z0-9._-]*).*/--ws \1/p' | head -1)
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 ```
 
 ## 1.5. Config Gate (feature disabled by default)
@@ -92,7 +92,7 @@ Enable it with:
 
   gsd config-set workflow.plan_review_convergence true
 
-Then re-run: /gsd:plan-review-convergence {PHASE}
+Then re-run: /gsd:plan-review-convergence {PHASE} ${GSD_WS}
 ```
 
 ```bash
@@ -130,11 +130,7 @@ done
 if [ -z "$REVIEWER_FLAGS" ]; then
   DEFAULT_REVIEWERS_JSON=$(gsd_run query config-get review.default_reviewers 2>/dev/null || echo "")
   if ! command -v jq >/dev/null 2>&1; then
-    # jq is a documented production dependency (review.md, detect_clis — the
-    # "jq-dependent reviewer lanes" note). If it is absent we cannot inspect
-    # the configured default (it is a JSON array, not a --raw/--pick scalar), so
-    # fail safe with --codex and surface the reason rather than silently
-    # reproducing the #2315 override under degraded conditions.
+    # Without jq the configured default cannot be read: fail safe with --codex and say why (#2315).
     echo "WARNING: jq not on PATH — cannot read review.default_reviewers; falling back to --codex (#2315)" >&2
     REVIEWER_FLAGS="--codex"
     REVIEWER_DISPLAY="--codex (jq missing; cannot read review.default_reviewers)"
@@ -149,8 +145,7 @@ if [ -z "$REVIEWER_FLAGS" ]; then
     fi
   fi
 else
-  # Strip the leading space accumulated by the parse block so the banner renders
-  # "Reviewers: --codex" not "Reviewers:  --codex" (#2315 review nit).
+  # Strip the leading space for the banner (#2315).
   REVIEWER_DISPLAY="${REVIEWER_FLAGS# }"
 fi
 ```
@@ -158,7 +153,12 @@ fi
 ## 2. Initialize
 
 ```bash
-INIT=$(gsd_run init plan-phase "$PHASE")
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+INIT=$(gsd_run init plan-phase ${GSD_WS:+--ws=${GSD_WS##* }} "$PHASE" --skip-prior-verify-commands)
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
 ```
 
@@ -171,7 +171,12 @@ Set `TEXT_MODE=true` if `--text` is present in $ARGUMENTS OR `text_mode` from in
 ## 3. Validate Phase + Pre-flight Gate
 
 ```bash
-PHASE_INFO=$(gsd_run roadmap get-phase "${PHASE}")
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+PHASE_INFO=$(gsd_run roadmap get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}")
 ```
 
 **If `found` is false:** Error with available phases. Exit.
@@ -197,16 +202,23 @@ Display: `◆ No plans found — running initial planning inline... (plan-phase 
 Skill(skill="gsd-plan-phase", args="{PHASE} {GSD_WS}")
 ```
 
-Run plan-phase **inline** (do NOT wrap it in Agent()). The convergence orchestrator runs at depth 0 with Agent available, so inline plan-phase can spawn gsd-planner and gsd-plan-checker at depth 1 — the one level of nesting that works on Claude Code. Wrapping plan-phase in Agent() would push it to depth 1 where the Agent tool is absent, preventing it from spawning any sub-agents. Wait until plan-phase completes and PLAN.md files are committed before continuing.
+Run plan-phase **inline** (do NOT wrap it in Agent()). The convergence orchestrator runs at depth 0 with Agent available, so inline plan-phase can spawn gsd-planner and gsd-plan-checker at depth 1 — the one level of nesting that works on Claude Code. Wrapped in Agent(), it would run at depth 1, without the Agent tool. Continue only once its PLAN.md files are committed.
 
 **If plan-phase printed `PLANNING STOPPED`:** a research question needs a user ruling (`gsd-core/references/revision-loop.md`, Resolve), which no review cycle can supply. Display that line and exit this workflow without converging; do not count plans or start step 5. This stop, and 5d's, leaves the plans on disk, and a later run of this workflow skips step 4 while they exist, so a run whose review finds nothing to replan converges with no plan checker raising the question again. With that line, also display: `Rule the open question, then run /gsd:plan-phase {PHASE} {GSD_WS} and choose Replan from scratch before you run this workflow again.`
+
+**If plan-phase reports `Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors** (its chain ran execute-phase): display that report and exit this workflow; no review or replan.
 
 After plan-phase completes, verify plans were created. This asks "did initial
 planning write files to disk" — a planner-produced-nothing check, not
 outstanding-work counting — so it takes the PHYSICAL set (`plan_count_all`,
 `status: superseded` INCLUDED, #3218):
 ```bash
-PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" | jq -r '.plan_count_all // 0')
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+PLAN_COUNT=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" | jq -r '.plan_count_all // 0')
 ```
 
 If PLAN_COUNT == 0: Error — initial planning failed. Exit.
@@ -277,14 +289,19 @@ Run this pass unless `plan_review.source_grounding` is `false`. It verifies ever
 
 ### Cross-artifact fact-drift pass (same gate: `plan_review.source_grounding`)
 
-Run this pass whenever the source-grounding pass ran — it is the second axis of the same drift guard, gated by the same `plan_review.source_grounding` key and adding no config surface of its own. Where source-grounding asks *"does this symbol exist in the source?"*, this asks *"does the project state the same fact in two planning artifacts, and do the two disagree?"* Because each phase runs in a fresh context, an agent typically reads only one artifact and trusts it, so a stale duplicate silently steers it wrong.
+Run this pass whenever the source-grounding pass ran — it is the second axis of the same drift guard, gated by the same `plan_review.source_grounding` key and adding no config surface of its own. Where source-grounding asks *"does this symbol exist in the source?"*, this asks *"does the project state the same fact in two planning artifacts, and do the two disagree?"* An agent often reads only one of them, so a stale duplicate steers it wrong.
 
-**Key on knowledge, not on similar text.** DRY is about a single authoritative representation of a piece of *knowledge*. Two passages that merely read alike, or that restate one fact at different levels of detail, are NOT drift. Only a contradiction is.
+**Key on knowledge, not on similar text.** DRY is about a single authoritative representation of a piece of *knowledge*. Alike wording, or one fact at two levels of detail, is NOT drift; a contradiction is.
 
 1. **Phase status — decided by the seam, not by judgment.** Do not eyeball this axis:
 
    ```bash
-   DRIFT=$(gsd_run drift-guard phase-status --phase "${PHASE}")
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+   GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+   DRIFT=$(gsd_run drift-guard phase-status ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}")
    # $DRIFT is JSON: {"verdict":"consistent|lag|drifted|uncheckable","stateStatus":…,"roadmapStatus":…}
    ```
 
@@ -316,7 +333,7 @@ Run this pass whenever the source-grounding pass ran — it is the second axis o
 
 **Report once, not twice — these belong to `gsd-plan-checker`:** a PLAN that omits a roadmap Success Criterion is scope reduction (Dimension 7b); a requirement ID the ROADMAP never defines is requirement coverage (Dimension 1); two PLAN.md files in one phase disagreeing is cross-plan data contracts (Dimension 9).
 
-**Severity: advisory, never a blocker.** This pass never sets `hardBlock`, and its findings contribute to neither `HIGH_COUNT` nor `ACTIONABLE_COUNT` — a project carrying pre-existing drift must still be able to converge, or an advisory check becomes an endless replan loop.
+**Severity: advisory, never a blocker.** This pass never sets `hardBlock`, and its findings contribute to neither `HIGH_COUNT` nor `ACTIONABLE_COUNT` — a project carrying pre-existing drift must still be able to converge, or it loops forever.
 
 **Coverage, never silence.** If STATE.md or CONTEXT.md is absent, that axis is skipped and the skip is recorded in the same "Verification coverage" block. A clean pass must never mean "nothing was compared."
 
@@ -338,10 +355,10 @@ fi
 
 **Do NOT grep REVIEWS.md for HIGH or actionable counts.** REVIEWS.md accumulates history across cycles — resolved findings from prior cycles remain in the file as audit trail, inflating a raw grep count and causing false stall detection.
 
-Parse HIGH_COUNT and ACTIONABLE_COUNT from the review agent's return message via the CYCLE_SUMMARY contract:
+Write the reply to a `mktemp` file (Write tool). Set `REPLY_FILE` to it and parse the CYCLE_SUMMARY counts:
 
 ```bash
-# Extract integers from "CYCLE_SUMMARY: current_high=N current_actionable=M" in the agent's return message
+REVIEW_AGENT_RETURN=$(cat -- "$REPLY_FILE"); rm -f -- "$REPLY_FILE"
 SUMMARY_LINE=$(echo "$REVIEW_AGENT_RETURN" | grep -oE 'CYCLE_SUMMARY:.*' | head -1)
 HIGH_COUNT=$(echo "$SUMMARY_LINE" | grep -oE 'current_high=[0-9]+' | head -1 | grep -oE '[0-9]+$')
 ACTIONABLE_COUNT=$(echo "$SUMMARY_LINE" | grep -oE 'current_actionable=[0-9]+' | head -1 | grep -oE '[0-9]+$')
@@ -443,8 +460,15 @@ The total recorded is the LIVE plan set at this moment (`plan_count`, `status: s
 `PLAN_COUNT` above is the physical count taken before the loop revised the plans (#6122).
 
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 LIVE_PLAN_COUNT=$(gsd_run query find-phase "${PHASE}" ${GSD_WS:+--ws=${GSD_WS##* }} | jq -r '.plan_count // 0')
-gsd_run state planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}" --name "${phase_name}" --plans "${LIVE_PLAN_COUNT}"
+PHASE_NAME=$(gsd_run query roadmap.get-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick phase_name) || PHASE_NAME=$(gsd_run query find-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}" --pick phase_name)
+gsd_run state planned-phase ${GSD_WS:+--ws=${GSD_WS##* }} --phase "${PHASE}" --name "${PHASE_NAME}" --plans "${LIVE_PLAN_COUNT}"
 ```
 
 Display:
@@ -456,13 +480,14 @@ Display:
  No actionable MEDIUM/LOW review findings remain outside PLAN.md.
 
  REVIEWS.md: {REVIEWS_FILE}
- Next: /gsd:execute-phase {PHASE}
+ Next: /gsd:execute-phase {PHASE} ${GSD_WS}
 ```
 
 If `ON_ESCALATION` is `exit` (#4617), also end the response with the final line below, so an
 unattended caller reads one status line for every outcome that reaches the end of the loop (a
 disabled gate, a missing or malformed CYCLE_SUMMARY, an unreadable REVIEWS.md, or a
-`PLANNING STOPPED` stop at step 4 or 5d ends earlier and emits none):
+`PLANNING STOPPED` stop at step 4 or 5d ends earlier and emits none; a stopped
+execute-phase run there does too):
 
 ```text
 CONVERGENCE_STATUS: converged cycles={cycle} current_high=0 current_actionable=0 open_conflicts=0
@@ -534,8 +559,8 @@ Plan convergence did not complete after {MAX_CYCLES} cycles.
 
 Review the concerns in: {REVIEWS_FILE}
 
-To replan manually:  /gsd:plan-phase {PHASE} --reviews
-To restart loop:     /gsd:plan-review-convergence {PHASE} {REVIEWER_FLAGS}
+To replan manually:  /gsd:plan-phase {PHASE} --reviews ${GSD_WS}
+To restart loop:     /gsd:plan-review-convergence {PHASE} {REVIEWER_FLAGS} ${GSD_WS}
 ```
 Exit workflow.
 
@@ -578,8 +603,8 @@ If "Manual review":
 ```text
 Review the concerns in: {REVIEWS_FILE}
 
-To replan manually:  /gsd:plan-phase {PHASE} --reviews
-To restart loop:     /gsd:plan-review-convergence {PHASE} {REVIEWER_FLAGS}
+To replan manually:  /gsd:plan-phase {PHASE} --reviews ${GSD_WS}
+To restart loop:     /gsd:plan-review-convergence {PHASE} {REVIEWER_FLAGS} ${GSD_WS}
 ```
 Exit workflow.
 
@@ -595,9 +620,11 @@ Display: `◆ Replanning inline with review feedback... (plan-phase runs here in
 Skill(skill="gsd-plan-phase", args="{PHASE} --reviews --skip-research {GSD_WS}")
 ```
 
-Run plan-phase **inline** (do NOT wrap it in Agent()). Same rationale as step 4: the convergence orchestrator runs at depth 0 with Agent available, so inline plan-phase can spawn gsd-planner and gsd-plan-checker at depth 1. Wrapping in Agent() pushes plan-phase to depth 1 where the Agent tool is absent — the replan loop can never produce a revised plan when HIGHs are found. This is the root cause of bug #936. Actionable MEDIUM/LOW findings must be incorporated into executable PLAN.md content or explicitly deferred/rejected in the relevant PLAN.md before convergence can complete. The same holds for any open `## Plan-Revision Conflicts` entry (#3771): the replan must resolve it by adopting one of its recorded alternatives, overriding the named constraint, or amending the constraint — and mark the entry resolved. Re-running the planner against an unchanged conflict cannot resolve it and only burns a cycle. Wait until plan-phase completes (outputs '## PLANNING COMPLETE') and updated PLAN.md files are committed before continuing.
+Run plan-phase **inline** (do NOT wrap it in Agent()). As in step 4: the orchestrator runs at depth 0 with Agent available; wrapped, HIGHs never get a revised plan (#936). Actionable MEDIUM/LOW findings must be incorporated into executable PLAN.md content or explicitly deferred/rejected in the relevant PLAN.md before convergence can complete. The same holds for any open `## Plan-Revision Conflicts` entry (#3771): the replan must resolve it by adopting one of its recorded alternatives, overriding the named constraint, or amending the constraint — and mark the entry resolved. Re-running the planner against an unchanged conflict cannot resolve it. Wait for '## PLANNING COMPLETE' and committed PLAN.md files before continuing.
 
 **If plan-phase printed `PLANNING STOPPED` instead:** stop as step 4 does: display that line and step 4's replan line, and exit this workflow without converging; never go back to step 5a.
+
+**If it reports `Execution Stopped`, or says the phase is stuck on a halted plan or waiting on incomplete predecessors** (its chain ran execute-phase): display that report and exit this workflow; never go back to step 5a.
 
 After plan-phase completes → go back to **step 5a** (review again).
 
@@ -609,6 +636,7 @@ After plan-phase completes → go back to **step 5a** (review again).
 - [ ] Review via Agent → Skill("gsd-review") — isolated Agent is correct; gsd-review is a Bash leaf with no sub-agent spawns; {GSD_WS} forwarded
 - [ ] Replan via inline Skill("gsd-plan-phase --reviews") — NOT wrapped in Agent(); inline lets plan-phase spawn gsd-planner/gsd-plan-checker at depth 1
 - [ ] A plan-phase run that prints `PLANNING STOPPED` (step 4 or 5d) ends this run without converging and displays the replan line; a later run skips step 4 while the plans it left exist
+- [ ] A plan-phase chain that reports a stopped execute-phase run (step 4 or 5d) ends this run: no review, no replan
 - [ ] Orchestrator only does: init, config gate, loop control, parse CYCLE_SUMMARY for HIGH and actionable non-HIGH counts, stall detection, escalation
 - [ ] HIGH and actionable non-HIGH counts extracted from review agent's CYCLE_SUMMARY return message (not by grepping REVIEWS.md)
 - [ ] Review agent prompt passes `--cycle-summary` to gsd-review and states the `CYCLE_SUMMARY: current_high=<N> current_actionable=<M>` return shape; the counting rules (the resolved/unresolved definitions, the actionable classification and the consensus gate) are owned by gsd-review's `cycle_summary` step and are not restated here (#4617)

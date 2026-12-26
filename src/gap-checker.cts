@@ -24,7 +24,7 @@ import { escapeRegex } from './pattern.cjs';
 import { readTextEvidence, readPlanSetEvidence, evidenceFound, evidenceNone, evidenceFromError } from './gate-evidence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- config-file-read.cjs is an export= CommonJS module
 import configFileReadMod = require('./config-file-read.cjs');
-const { readConfigFileBounded } = configFileReadMod;
+const { readConfigFileBounded, jsonErrorMessage } = configFileReadMod;
 import type { Evidence } from './gate-evidence.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
@@ -36,6 +36,8 @@ import phaseIdMod = require('./phase-id.cjs');
 const { scopeToPhase } = phaseIdMod;
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningScopeMod = require('./planning-scope.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cjs is an export= CommonJS module
+import cliSurface = require('./cli-surface.cjs');
 import { requireProjectContext, type ProjectContext } from './project-context.cjs';
 const { SCOPE } = planningScopeMod;
 type Scope = planningScopeMod.Scope;
@@ -224,7 +226,8 @@ function parseJsonEvidence(text: string, span: string): Evidence<unknown> {
   try {
     return evidenceFound(JSON.parse(text) as unknown);
   } catch (err) {
-    return evidenceFromError<unknown>(err, span);
+    // #7417: the text is a config file, and the parser's message quotes it.
+    return evidenceFromError<unknown>(new Error(jsonErrorMessage(err, 'file')), span);
   }
 }
 
@@ -598,16 +601,15 @@ function runGapAnalysis(ctx: ProjectContext, phaseDir: string, options: RunGapAn
 
 function cmdGapAnalysis(ctx: ProjectContext, args: string[], raw: boolean): void {
   requireProjectContext(ctx, 'cmdGapAnalysis');
-  const idx = args.indexOf('--phase-dir');
-  if (idx === -1 || !args[idx + 1]) {
+  const { flags } = cliSurface.readVerbArgs(['gap-analysis', ...args], 'gap-analysis', error, 1);
+  const phaseDir = flags['phase-dir'] as string;
+  if (!phaseDir) {
     error('Usage: gap-analysis --phase-dir <path-to-phase-directory>');
   }
-  const phaseDir = args[idx + 1];
 
   // Optional --phase-req-ids scopes the requirements comparison (#447).
   // Absent → compare the whole REQUIREMENTS.md (back-compat).
-  const reqIdx = args.indexOf('--phase-req-ids');
-  const phaseReqIds = reqIdx === -1 ? undefined : (args[reqIdx + 1] ?? '');
+  const phaseReqIds = (flags['phase-req-ids'] as string | null) ?? undefined;
 
   const result = runGapAnalysis(ctx, phaseDir, { phaseReqIds });
   output(result, raw, result.table || result.summary);

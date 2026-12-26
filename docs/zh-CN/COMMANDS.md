@@ -19,12 +19,12 @@ v1.40 中，六个命名空间路由器作为第一阶段入口点随附发布�
 
 | 命令 | 路由至 |
 |---------|-----------|
-| `/gsd-workflow` | 阶段流水线 — discuss / plan / execute / verify / phase / progress |
-| `/gsd-project` | 项目生命周期 — 里程碑、审计、摘要 |
-| `/gsd-quality` | 质量关卡 — 代码审查、调试、审计、安全、评估、界面 |
-| `/gsd-context` | 代码库智能 — 映射、图谱、文档、学习记录 |
-| `/gsd-manage` | 管理 — 配置、工作区、工作流、线程、更新、发布、收件箱 |
-| `/gsd-ideate` | 探索与捕捉 — 探索、草图、实验、规格、捕捉 |
+| `/gsd-ns-workflow` | 阶段流水线 — discuss / plan / execute / verify / phase / progress |
+| `/gsd-ns-project` | 项目生命周期 — 里程碑、审计、摘要 |
+| `/gsd-ns-review` | 质量关卡 — 代码审查、调试、审计、安全、评估、界面 |
+| `/gsd-ns-context` | 代码库智能 — 映射、图谱、文档、学习记录 |
+| `/gsd-ns-manage` | 管理 — 配置、工作区、工作流、线程、更新、发布、收件箱 |
+| `/gsd-ns-ideate` | 探索与捕捉 — 探索、草图、实验、规格、捕捉 |
 
 命名空间技能是**叠加式**的 — 每个现有的具体命令（例如 `/gsd-plan-phase`、`/gsd-code-review --fix`）仍可直接调用。
 

@@ -4,8 +4,8 @@
  * #6785 review r3 — the declared-phase total behind progress.total_phases is read by the
  * SAME owners as `roadmap analyze` (the checklist entry grammar, the sentinel predicate, the
  * occurrence key), so the two agree on every row of ROWS. PINNED_DIFFERENCES lists the shapes
- * where they differ on purpose; three of them (A02, A07, A19) are analyze-side miscounts
- * tracked by open-gsd/gsd-core#7265. The oracle is `roadmap analyze` phase_count run through
+ * where they differ on purpose. A02, A07 and A19 (fenced examples, repeated table rows) agree
+ * since open-gsd/gsd-core#7265 and are rows of ROWS. The oracle is `roadmap analyze` phase_count run through
  * the CLI; state reports max(on-disk dirs in the window, declared), and the ROWS fixtures
  * default to the one on-disk dir 03-alpha, and the property writes one on-disk dir for its
  * first declared id, so that dir belongs to the milestone and the expected total is

@@ -108,6 +108,14 @@ mkdir -p .planning/seeds
 # quick-task id scheme accepts.
 SEED_DATE=$(date +%y%m%d)
 SEED_ID=""
+# Same-day regen guard: true when a seed with this id exists. A glob loop with
+# nullglob set inside the subshell (never `ls <glob>`: under a stray nullglob
+# that shape silently degenerates — #3409 drift guard).
+seed_taken() (
+  shopt -s nullglob 2>/dev/null || setopt NULL_GLOB
+  for _f in .planning/seeds/"${SEED_ID}"-*.md; do [ -e "$_f" ] && exit 0; done
+  exit 1
+)
 for _SEED_ATTEMPT in 1 2; do
   # `|| true`: `tr` reads an infinite stream, so `head -c` closing the pipe
   # takes SIGPIPE — harmless (head already has its 3 bytes) but fatal under
@@ -118,11 +126,9 @@ for _SEED_ATTEMPT in 1 2; do
     exit 1
   fi
   SEED_ID="SEED-${SEED_DATE}-${SEED_SUFFIX}"
-  # Same-day regen guard, written as a find existence test (never `ls <glob>`:
-  # under a stray nullglob that shape silently degenerates — #3409 drift guard).
-  [ -z "$(find .planning/seeds -maxdepth 1 -name "${SEED_ID}-*.md" -print 2>/dev/null)" ] && break
+  seed_taken || break
 done
-if [ -n "$(find .planning/seeds -maxdepth 1 -name "${SEED_ID}-*.md" -print 2>/dev/null)" ]; then
+if seed_taken; then
   echo "ERROR: could not draw an unused seed id after 2 attempts" >&2
   exit 1
 fi

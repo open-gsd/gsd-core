@@ -202,7 +202,7 @@ const RULE_W002: Rule = {
         severity: SEVERITY.WARNING,
         message: `STATE.md references phase ${ref}, but only phases ${sortedValid.join(', ')} are declared${scopeClause}`,
         remedy: adviseRemedy(
-          'Review STATE.md manually before changing it; /gsd-health --repair will not overwrite an existing STATE.md for phase mismatches',
+          'Review STATE.md manually before changing it; {cmd:health} --repair will not overwrite an existing STATE.md for phase mismatches',
         ),
       });
     }
@@ -260,7 +260,7 @@ const RULE_W011: Rule = {
         code: 'W011',
         severity: SEVERITY.WARNING,
         message: `STATE.md says current phase is ${phaseId} (status: ${statusVal.toLowerCase() || 'unknown'}) but ROADMAP.md shows it as [x] complete — state files may be out of sync`,
-        remedy: adviseRemedy('Run /gsd-progress to re-derive current position, or manually update STATE.md'),
+        remedy: adviseRemedy('Run {cmd:progress} to re-derive current position, or manually update STATE.md'),
       },
     ];
   },
@@ -443,7 +443,7 @@ const RULE_W031: Rule = {
           'For the Quick Tasks table, `gsd-tools milestone archive-quick <version>` moves every directory under .planning/quick/ into ' +
           'milestones/<version>-quick/ and then resets the table. ' +
           'The reset runs whenever at least one directory exists under .planning/quick/, whether or not a row links to it, ' +
-          'and it deletes every row, including rows without a task directory (logged by /gsd-fast), ' +
+          'and it deletes every row, including rows without a task directory (logged by {cmd:fast}), ' +
           'so copy them out (or trim them) before running archive-quick. ' +
           'When .planning/quick/ holds no directory, archive-quick leaves the table alone, so trim it by hand',
         ),

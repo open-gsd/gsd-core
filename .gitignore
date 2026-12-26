@@ -133,6 +133,7 @@ build/
 /gsd-core/bin/lib/session-advisor.cjs
 /gsd-core/bin/lib/external-job.cjs
 /gsd-core/bin/lib/runtime-artifact-install-plan.cjs
+/gsd-core/bin/lib/install-file-plan.cjs
 /gsd-core/bin/lib/state-transition.cjs
 # #3873: schema leaf module (ADR-3473 §8.8) — emitted artifact, never edited.
 /gsd-core/bin/lib/state-md-schema.cjs
@@ -239,6 +240,7 @@ build/
 /gsd-core/bin/lib/gsd-tool-dir.cjs
 /gsd-core/bin/lib/dispatch-isolation.cjs
 /gsd-core/bin/lib/worktree-safety.cjs
+/gsd-core/bin/lib/watched-git.cjs
 /gsd-core/bin/lib/planning-workspace.cjs
 /gsd-core/bin/lib/planning-scope.cjs
 /gsd-core/bin/lib/planning-snapshot.cjs
@@ -325,6 +327,7 @@ build/
 /gsd-core/bin/lib/gate-config.cjs
 /gsd-core/bin/lib/gate-decision-coverage-plan.cjs
 /gsd-core/bin/lib/gate-decision-coverage-verify.cjs
+/gsd-core/bin/lib/gate-decision-format.cjs
 /gsd-core/bin/lib/gate-evaluation-scope.cjs
 /gsd-core/bin/lib/gate-api-coverage-verify-pre.cjs
 /gsd-core/bin/lib/gate-gap-analysis-plan-post.cjs

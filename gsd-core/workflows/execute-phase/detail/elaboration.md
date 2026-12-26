@@ -47,7 +47,11 @@ checkpoints between tasks. The user can review, modify, or redirect work at any 
 
    e. **After plan complete:** Show results, commit, create SUMMARY.md, then present next plan.
 
-3. After all plans: proceed to verification (same as normal mode).
+3. After the last plan, read `execute-phase/steps/inline-run-end.md`: it names the plans left incomplete,
+   or goes on to verification (same as normal mode) when none is.
+
+**If the user picks "Stop", or stops in the middle of a plan:** read `execute-phase/steps/inline-run-end.md`
+at once.
 
 (The spine's own condensed text already states the handle_branching hand-off; not repeated here.)
 
@@ -85,6 +89,7 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --raw 2>/d
    - Extract `<objective>` and `<tasks>` sections from the PLAN.md
    - Append PROJECT.md context (project name, description, tech stack)
    - Format as a self-contained execution prompt
+   - Write it with the Write tool to a temp file (never into shell code). Set `TASK_PROMPT_FILE` to its path
 
 2. **Check for dirty working tree before execution:**
    ```bash
@@ -96,9 +101,14 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --raw 2>/d
 3. **Run the external command** from the project root, writing the prompt to stdin.
    Never shell-interpolate the prompt — always pipe via stdin to prevent injection:
    ```bash
+   CANDIDATE_SUMMARY=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-summary.XXXXXX")
+   ERROR_LOG=$(mktemp "${TMPDIR:-/tmp}/gsd-cross-ai-errors.XXXXXX")
+   echo "CANDIDATE_SUMMARY=$CANDIDATE_SUMMARY ERROR_LOG=$ERROR_LOG"
+   TASK_PROMPT=$(cat "$TASK_PROMPT_FILE")
    echo "$TASK_PROMPT" | gsd_run run-with-timeout "${CROSS_AI_TIMEOUT}" -- ${CROSS_AI_CMD} > "$CANDIDATE_SUMMARY" 2>"$ERROR_LOG"
    EXIT_CODE=$?
    ```
+   The printed paths name the two files the next step reads.
 
 4. **Evaluate the result:**
 
@@ -113,11 +123,22 @@ CROSS_AI_TIMEOUT=$(gsd_run query config-get workflow.cross_ai_timeout --raw 2>/d
    **Failure (non-zero exit or invalid summary):**
    - Display the error output and exit code
    - Warn: "The external command may have left uncommitted changes or partial edits
-     in the working tree. Review `git status` and `git diff` before proceeding."
+     in the working tree. Review `git status` and `git diff -- ':/' ':(top,exclude,glob)**/.planning/**/config.json*'` before proceeding."
    - Offer three choices:
      - **retry** — run the same plan through cross-AI again
      - **skip** — fall back to normal executor for this plan (re-add to execute_waves list)
-     - **abort** — stop execution entirely, preserve state for resume
+     - **abort** — stop execution entirely, preserve state for resume. In an inline run, read `execute-phase/steps/inline-run-end.md` at once.
+
+   Then, once the summary and the errors have been read, remove this try's two files. On **retry** keep
+   `TASK_PROMPT_FILE` (step 3 reads it again):
+   ```bash
+   rm -f -- "$CANDIDATE_SUMMARY" "$ERROR_LOG"
+   ```
+
+   After the last try (success, **skip** or **abort**), remove the prompt file:
+   ```bash
+   rm -f -- "$TASK_PROMPT_FILE"
+   ```
 
 5. **After all cross-AI plans processed:** Remove successfully handled plans from the
    incomplete plan list so execute_waves skips them. Any skipped-to-fallback plans remain

@@ -15,8 +15,8 @@
  * Arg indexing (preserved exactly from the original case):
  *   args[0] = 'graphify'  (family — matched by dispatchCapabilityCommand)
  *   args[1] = subcommand  (query | status | diff | build)
- *   args[2] = term (query) | 'snapshot' (build snapshot)
- *   args.indexOf('--budget') + 1 = budget value
+ *   the one word = term (query) | 'snapshot' (build)
+ *   flags and words are read through the specs in cli-surface.cts (#6089)
  *
  * Test seam: pass `_graphify` in the options object to inject a recording mock
  * instead of the real graphify module. The `_`-prefix follows the repo's
@@ -27,6 +27,8 @@
 import graphify = require('./graphify.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import io = require('./io.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6089: cli-surface.cts is an export= CommonJS module
+import cliSurface = require('./cli-surface.cjs');
 // Phase 2 (#1646): route through the Hub per ADR-959 §III(B) line 75.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import commandRoutingHub = require('./command-routing-hub.cjs');
@@ -36,6 +38,7 @@ import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { output, ERROR_REASON } = io;
 const { makeInvalidArgs } = commandRoutingHub;
 const { routeHubCommandFamily } = cjsCommandRouterAdapter;
+const { readVerbArgs } = cliSurface;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -64,6 +67,9 @@ interface RouteGraphifyCommandOptions {
 function routeGraphifyCommand({ args, raw, error, ctx, _graphify }: RouteGraphifyCommandOptions): void {
   const g: GraphifyModule = _graphify ?? graphify;
 
+  /** A verb's flags and words through its declared spec; a rejected call goes to `error`. */
+  const read = (verb: string) => readVerbArgs(args, `graphify.${verb}`, error);
+
   // Phase 2 (#1646): routes through the Command Routing Hub per ADR-959 §III(B)
   // line 75. Validation handlers return `makeInvalidArgs(...)` Results (Q2=C,
   // Q4=ii); the Hub → adapter translation preserves ERROR_REASON granularity
@@ -79,15 +85,16 @@ function routeGraphifyCommand({ args, raw, error, ctx, _graphify }: RouteGraphif
     subcommands: ['build', 'diff', 'query', 'status'],
     handlers: {
       query: () => {
-        const term = args[2];
+        const { flags, words } = read('query');
+        const term = words[0];
         if (!term) {
           return makeInvalidArgs('term', 'Usage: gsd-tools graphify query <term>', ERROR_REASON.USAGE);
         }
-        const budgetIdx = args.indexOf('--budget');
+        // '' is a --budget given without a number (bare, or before a flag).
+        const rawBudget = flags['budget'];
         let budget: number | null = null;
-        if (budgetIdx !== -1) {
-          const rawBudget = args[budgetIdx + 1];
-          if (rawBudget === undefined || Number.isNaN(parseInt(rawBudget, 10))) {
+        if (typeof rawBudget === 'string') {
+          if (Number.isNaN(parseInt(rawBudget, 10))) {
             return makeInvalidArgs(
               '--budget',
               'Usage: gsd-tools graphify query <term> [--budget <N>]',
@@ -98,10 +105,21 @@ function routeGraphifyCommand({ args, raw, error, ctx, _graphify }: RouteGraphif
         }
         output(g.graphifyQuery(ctx, term, { budget }), raw);
       },
-      status: () => output(g.graphifyStatus(ctx), raw),
-      diff: () => output(g.graphifyDiff(ctx), raw),
+      status: () => {
+        read('status');
+        output(g.graphifyStatus(ctx), raw);
+      },
+      diff: () => {
+        read('diff');
+        output(g.graphifyDiff(ctx), raw);
+      },
       build: () => {
-        if (args[2] === 'snapshot') {
+        const word = read('build').words[0];
+        // '' is an unset shell variable and still builds.
+        if (word && word !== 'snapshot') {
+          return makeInvalidArgs(word, 'graphify build takes no word but "snapshot"', ERROR_REASON.USAGE);
+        }
+        if (word === 'snapshot') {
           output(g.writeSnapshot(ctx), raw);
         } else {
           output(g.graphifyBuild(ctx), raw);

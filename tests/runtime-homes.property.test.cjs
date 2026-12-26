@@ -140,7 +140,7 @@ describe('runtime-homes: dot-home-nested probe resolution properties', () => {
  *
  * Module: gsd-core/bin/lib/runtime-artifact-conversion.cjs
  * Exports under test:
- *   - _computePathPrefix (private; the path-prefix derivation owner)
+ *   - computePathPrefix (the path-prefix derivation owner)
  *   - _applyRuntimeRewrites (the per-runtime content-rewrite engine)
  *
  * Issue #1676 (epic #1507 / ADR-1508): delivers the fast-check property
@@ -186,7 +186,7 @@ const SEG = fc.stringMatching(/^[a-z][a-z0-9]{0,8}$/);
 // Build a posix `home/<segs>` target with no leading/trailing/double slashes.
 const target = (home, segs) => `${home}/${segs.join('/')}`;
 
-describe('_computePathPrefix: $HOME-collapse invariant (#1676 / ADR-1508)', () => {
+describe('computePathPrefix: $HOME-collapse invariant (#1676 / ADR-1508)', () => {
   test('property: global-under-home collapses to $HOME/<suffix>/ unless opencode', () => {
     fc.assert(
       fc.property(
@@ -198,7 +198,7 @@ describe('_computePathPrefix: $HOME-collapse invariant (#1676 / ADR-1508)', () =
         ({ home, segs, isOpencode }) => {
           const resolvedTarget = target(home, segs);
           const suffix = segs.join('/');
-          const prefix = conversion._computePathPrefix({
+          const prefix = conversion.computePathPrefix({
             isGlobal: true,
             isOpencode,
             isWindowsHost: false,
@@ -228,7 +228,7 @@ describe('_computePathPrefix: $HOME-collapse invariant (#1676 / ADR-1508)', () =
         }),
         ({ home, segs }) => {
           const resolvedTarget = target(home, segs);
-          const prefix = conversion._computePathPrefix({
+          const prefix = conversion.computePathPrefix({
             isGlobal: false,
             isOpencode: false,
             isWindowsHost: false,
@@ -253,14 +253,14 @@ describe('_computePathPrefix: $HOME-collapse invariant (#1676 / ADR-1508)', () =
           const posixTarget = target(home, segs);
           const backslashTarget = posixTarget.replace(/\//g, '\\');
           const backslashHome = home.replace(/\//g, '\\');
-          const fromBackslash = conversion._computePathPrefix({
+          const fromBackslash = conversion.computePathPrefix({
             isGlobal: true,
             isOpencode: false,
             isWindowsHost: false,
             resolvedTarget: backslashTarget,
             homeDir: backslashHome,
           });
-          const fromPosix = conversion._computePathPrefix({
+          const fromPosix = conversion.computePathPrefix({
             isGlobal: true,
             isOpencode: false,
             isWindowsHost: false,
@@ -291,7 +291,7 @@ describe('_applyRuntimeRewrites: path-rewrite idempotency (#1676 / ADR-1508)', (
           // second rewrite pass is a no-op.
           const dirName = getDirName(runtime).replace(/^\./, '');
           const configDir = target(home, [`.${dirName}`]);
-          const pathPrefix = conversion._computePathPrefix({
+          const pathPrefix = conversion.computePathPrefix({
             isGlobal,
             isOpencode: false,
             isWindowsHost: false,

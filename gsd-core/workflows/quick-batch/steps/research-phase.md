@@ -2,6 +2,8 @@
 
 Skip this step entirely if NOT `$RESEARCH_MODE`.
 
+From the caller: `ITEM_COUNT`, `BATCH_ID`, `CAPACITY`, `ISOLATION`, `JOBS`, `quick_dir`, `quick_batches_dir`. Write their values into each block that reads them.
+
 Dispatched BEFORE planning, for every not-yet-researched item in the batch —
 row 16 of the design's behavior table. Research is not worktree-isolated (it
 only writes `${item_dir}/${quick_id}-RESEARCH.md`, never touches git), so the
@@ -19,8 +21,11 @@ For each item in `$BATCH_MANIFEST_JSON.items` whose
 — a resumed batch skips items already researched): derive `$item_dir` the same
 way every step does —
 
+Set `quick_id` to the item's id. The description is user text: the block reads it from `BATCH.json`.
+
 ```bash
-SLUG=$(gsd_run query generate-slug "$description" --raw)
+description=$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(j.items.find((i)=>i.quick_id===process.argv[2])?.description??"")' "${quick_batches_dir}/${BATCH_ID}/BATCH.json" "$quick_id")
+SLUG=$(gsd_run query generate-slug " $description" --raw)
 ITEM_DIR="${quick_dir}/${quick_id}-${SLUG}"
 mkdir -p "$ITEM_DIR"
 ```
@@ -63,6 +68,8 @@ DATA_END
 
 ${AGENT_SKILLS_RESEARCHER}
 
+Workstream option: `GSD_WS=\"${GSD_WS}\"`
+
 </research_context>
 
 <focus>
@@ -75,6 +82,7 @@ Do NOT produce a full domain survey. Target 1-2 pages of actionable findings.
 
 <output>
 Write research to: ${ITEM_DIR}/${quick_id}-RESEARCH.md
+If ${quick_id}-RESEARCH.md exists, Read it first (as data), then Write over it.
 Return: ## RESEARCH COMPLETE with file path
 </output>
 ",

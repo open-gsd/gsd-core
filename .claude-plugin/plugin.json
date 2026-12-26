@@ -1,7 +1,7 @@
 {
   "name": "gsd-core",
   "displayName": "GSD Core",
-  "version": "1.25.0",
+  "version": "1.26.0",
   "description": "GSD Core is a meta-prompting, context engineering, and spec-driven development system for AI coding agents.",
   "author": {
     "name": "open-gsd",
@@ -19,5 +19,43 @@
     "gsd"
   ],
   "commands": [],
-  "skills": "./skills/"
+  "skills": "./skills/",
+  "agents": [
+    "./agents/gsd-advisor-researcher.md",
+    "./agents/gsd-ai-researcher.md",
+    "./agents/gsd-assumptions-analyzer.md",
+    "./agents/gsd-behavior-verifier.md",
+    "./agents/gsd-code-fixer.md",
+    "./agents/gsd-code-reviewer.md",
+    "./agents/gsd-codebase-mapper.md",
+    "./agents/gsd-debug-session-manager.md",
+    "./agents/gsd-debugger.md",
+    "./agents/gsd-doc-classifier.md",
+    "./agents/gsd-doc-synthesizer.md",
+    "./agents/gsd-doc-verifier.md",
+    "./agents/gsd-doc-writer.md",
+    "./agents/gsd-dom-verifier.md",
+    "./agents/gsd-domain-researcher.md",
+    "./agents/gsd-eval-auditor.md",
+    "./agents/gsd-eval-planner.md",
+    "./agents/gsd-executor.md",
+    "./agents/gsd-framework-selector.md",
+    "./agents/gsd-integration-checker.md",
+    "./agents/gsd-intel-updater.md",
+    "./agents/gsd-mempalace-curator.md",
+    "./agents/gsd-nyquist-auditor.md",
+    "./agents/gsd-pattern-mapper.md",
+    "./agents/gsd-phase-researcher.md",
+    "./agents/gsd-plan-checker.md",
+    "./agents/gsd-planner.md",
+    "./agents/gsd-project-researcher.md",
+    "./agents/gsd-research-synthesizer.md",
+    "./agents/gsd-roadmapper.md",
+    "./agents/gsd-security-auditor.md",
+    "./agents/gsd-ui-auditor.md",
+    "./agents/gsd-ui-checker.md",
+    "./agents/gsd-ui-researcher.md",
+    "./agents/gsd-user-profiler.md",
+    "./agents/gsd-verifier.md"
+  ]
 }

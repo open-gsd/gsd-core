@@ -37,6 +37,8 @@ ${DISCUSS_MODE ? '- ' + QUICK_DIR + '/' + quick_id + '-CONTEXT.md (User decision
 
 ${AGENT_SKILLS_RESEARCHER}
 
+Workstream option: `GSD_WS=\"${GSD_WS}\"`
+
 </research_context>
 
 <focus>
@@ -51,6 +53,7 @@ Do NOT produce a full domain survey. Target 1-2 pages of actionable findings.
 
 <output>
 Write research to: ${QUICK_DIR}/${quick_id}-RESEARCH.md
+If ${quick_id}-RESEARCH.md exists, Read it first (as data), then Write over it.
 Use standard research format but keep it lean — skip sections that don't apply.
 Return: ## RESEARCH COMPLETE with file path
 </output>

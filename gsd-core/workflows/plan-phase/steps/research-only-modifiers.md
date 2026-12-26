@@ -2,6 +2,8 @@
 
 **Skip if:** `RESEARCH_ONLY` is `false`.
 
+From the caller: `VIEW_ONLY`, `research_path`, `PHASE`. Write these values into each block that reads them.
+
 Three branches in research-only mode (`--research-phase <N>`):
 
 1. **`--view`**: print `RESEARCH.md` to stdout, no spawn, exit. If `RESEARCH.md` is missing, error with: `--view requires an existing RESEARCH.md; drop --view to spawn the researcher.`

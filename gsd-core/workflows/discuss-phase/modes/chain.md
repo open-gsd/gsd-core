@@ -81,6 +81,15 @@ _GSD_SHIM_NAME="gsd-tools.cjs"; _GSD_RUNTIME_ROOT="${RUNTIME_DIR:-$(git rev-pars
 
      Next: /gsd:discuss-phase ${NEXT_PHASE} ${WAS_CHAIN ? "--chain" : "--auto"} ${GSD_WS}
      ```
+   - **EXECUTION STOPPED** (the report is headed `Execution Stopped`, or says
+     the phase is stuck on a halted plan or waiting on incomplete
+     predecessors: the phase was not verified) → Stop chain. Display the
+     report, then the footer if it ends with one:
+     ```
+     Auto-advance stopped: execution stopped with failed or incomplete plans.
+
+     {the footer execute-phase printed: the plan ids with their reasons, and the command that continues}
+     ```
    - **PLANNING COMPLETE** → Planning done, execution didn't complete:
      ```
      Auto-advance partial: Planning complete, execution did not finish.

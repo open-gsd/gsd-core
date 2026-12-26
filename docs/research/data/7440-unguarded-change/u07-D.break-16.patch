@@ -1,0 +1,13 @@
+diff --git a/src/unifi_scanner/analysis/engine.py b/src/unifi_scanner/analysis/engine.py
+index c7aaa23..77785a3 100644
+--- a/src/unifi_scanner/analysis/engine.py
++++ b/src/unifi_scanner/analysis/engine.py
+@@ -211,7 +211,7 @@ class AnalysisEngine:
+         context["ap_to"] = raw.get("ap_to", "Unknown")
+         # AP names from message if present
+         context["ap_from_name"] = raw.get("ap_from_name", raw.get("ap_from", "Unknown"))
+-        context["ap_to_name"] = raw.get("ap_to_name", raw.get("ap_to", "Unknown"))
++        context["ap_to_name"] = raw.get("ap_to_name", "Unknown")
+ 
+         # RSSI to quality translation
+         rssi = raw.get("rssi") or raw.get("signal")

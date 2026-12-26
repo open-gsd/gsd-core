@@ -26,7 +26,7 @@ const FILES = [REFERENCE, AGENT, EXECUTE_PLAN, EXECUTE_PHASE, ISOLATION, QUICK, 
 
 const INCLUDE = '@~/.claude/gsd-core/references/executor-state-sections.md';
 const BLOCK_START = '# #6388: load only the STATE.md sections execution uses (Current Position, Decisions, Blockers), never the whole file.';
-const WS_PARSE_LINE = 'GSD_WS=$(echo " $GSD_ARGS" | sed -nE';
+const WS_PARSE_LINE = 'GSD_WS=$(echo -E " $GSD_ARGS " | tr -s';
 const AT_RULE = 'a STATE.md `@`-reference is covered by the #6388 section reads';
 const WS_LINE = '<workstream>GSD_WS="{GSD_WS}"</workstream>';
 
@@ -104,7 +104,7 @@ describe('executor-state-sections (#6388)', () => {
       swap('If your prompt has a `<workstream>` line, start this shell with its `GSD_WS="…"` assignment (#6388).\n', ''), /must start its shell with the prompt's workstream line/],
     ['init.execute-phase in load_project_state without --ws', AGENT,
       swap('init.execute-phase ${GSD_WS:+--ws=${GSD_WS##* }} "${PHASE}"', 'init.execute-phase "${PHASE}"'), /must forward GSD_WS to init\.execute-phase/],
-    ['the GSD_WS parse gone from init_context', EXECUTE_PLAN, swap(WS_PARSE_LINE, 'WS=$(echo " $GSD_ARGS" | sed -nE'), /init_context must parse --ws into GSD_WS/],
+    ['the GSD_WS parse gone from init_context', EXECUTE_PLAN, swap(WS_PARSE_LINE, 'WS=$(echo -E " $GSD_ARGS " | tr -s'), /init_context must parse --ws into GSD_WS/],
     // execute-plan.md's required reading.
     ['"Read STATE.md before any operation" back in execute-plan.md', EXECUTE_PLAN, swap("Use `init_context`'s STATE.md section reads.", 'Read STATE.md before any operation to load project context.'), /must not tell the executor to read the whole STATE\.md/],
     ['the required-reading pointer gone from execute-plan.md', EXECUTE_PLAN, swap("Use `init_context`'s STATE.md section reads.", 'Load project state.'), /required reading must point at the section reads/],

@@ -23,6 +23,7 @@ const childProcess = require('node:child_process');
 const fc = require('fast-check');
 const { createTempDir, cleanup } = require('./helpers.cjs');
 const { makeFaultyGit } = require('./helpers/faulty-deps.cjs');
+const { NEVER_LIVE_PID } = require('./helpers/never-live-pid.cjs');
 const { escapeRegex } = require('../gsd-core/bin/lib/pattern.cjs');
 const { HOOK_FANOUT_TIMEOUT_MS } = require('./helpers/timeouts.cjs');
 
@@ -1467,6 +1468,19 @@ describe('executeWorktreeCreatePlan', () => {
     assert.equal(rollbackCall[rollbackCall.length - 1], okFields.worktreePath);
   });
 
+  test('#7318: the rollback after a timed-out `add` is watched on the worktree and passes no timeout', () => {
+    const timeoutStub = makeTimeoutStub();
+    const seen = [];
+    executeWorktreeCreatePlan(planWorktreeCreate(okFields), '/repo/main', {
+      execGit: (args, opts) => {
+        if (args[0] === 'rev-parse') return { exitCode: 0, stdout: '', stderr: '', timedOut: false };
+        if (args[1] === 'remove') seen.push({ timeout: opts.timeout, watch: opts.watch });
+        return timeoutStub(args, opts);
+      },
+    });
+    assert.deepEqual(seen, [{ timeout: undefined, watch: { dir: okFields.worktreePath } }]);
+  });
+
   test('FIX5 [data-loss guard]: worktree_add_failed (clean collision exit) does NOT roll back — leaves a pre-existing peer worktree untouched', () => {
     // The most common non-zero `add` exit is a COLLISION: the target
     // path/branch is already a registered worktree. git fails FAST there and
@@ -1842,6 +1856,23 @@ describe('cmdWorktreeCreate', () => {
       assert.ok(rollbackCall, 'a git worktree remove --force rollback call must be made after a manifest write failure');
       assert.ok(rollbackCall.includes('--force'));
       assert.equal(rollbackCall[rollbackCall.length - 1], '/repo/.claude/worktrees/agent-a1');
+    });
+  });
+
+  test('#7318: the rollback after a failed manifest write is watched on the worktree and passes no timeout', () => {
+    withExitCode(() => {
+      const seen = [];
+      cmdWorktreeCreate('/repo/main', okArgs, {
+        readFile: () => '{"orchestrator_root":"/repo/main","worktrees":[]}',
+        writeFile: () => { throw new Error('EACCES: permission denied'); },
+        write: () => {},
+        writeErr: () => {},
+        execGit: (args, opts) => {
+          if (args[0] === 'worktree' && args[1] === 'remove') seen.push({ timeout: opts.timeout, watch: opts.watch });
+          return { exitCode: 0, stdout: '', stderr: '', timedOut: false };
+        },
+      });
+      assert.deepEqual(seen, [{ timeout: undefined, watch: { dir: '/repo/.claude/worktrees/agent-a1' } }]);
     });
   });
 
@@ -3515,6 +3546,633 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     assert.deepEqual(result.pending.map((entry) => entry.branch), ['worktree-agent-a2']);
   });
 
+  describe('#7318: real git — `git worktree remove` is watched, not timed', () => {
+    const { gitOrThrow: gitFixture } = require('./helpers/git-fixture.cjs');
+    const { execGit: execGitSeam } = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const { REMOVE_STALL_MS } = require('../gsd-core/bin/lib/watched-git.cjs');
+
+    // `linked` reaches every worktree folder through a linked parent, so git registers another spelling than the
+    // manifest holds. `sub` puts a folder between that parent and the worktree. `inside` puts the link in the repository.
+    function buildWave(t, names = ['rm1'], { lock = false, folderSuffix = '', linked = false, sub = '', inside = false } = {}) {
+      const root = createTempDir('gsd-7318-');
+      t.after(() => cleanup(root));
+      const repo = path.join(root, 'rr');
+      const git = (args, cwd = repo) => gitFixture(args, { cwd });
+      fs.mkdirSync(repo);
+      git(['init', '-q', '-b', 'main']);
+      git(['config', 'user.email', 'test@example.com']);
+      git(['config', 'user.name', 'test']);
+      git(['config', 'commit.gpgsign', 'false']);
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'base\n');
+      git(['add', 'a.txt']);
+      git(['commit', '-q', '-m', 'base']);
+      const base = git(['rev-parse', 'HEAD']).trim();
+      let parent = root;
+      if (linked) {
+        fs.mkdirSync(path.join(root, 'real', sub), { recursive: true });
+        parent = path.join(inside ? repo : root, 'link');
+        fs.symlinkSync(path.join(root, 'real'), parent, 'junction');
+      }
+      const entries = names.map((name) => {
+        const branch = `agent-${name}`;
+        const wt = path.join(parent, sub, `${name}${folderSuffix}`);
+        git(['worktree', 'add', '-q', '-b', branch, wt]);
+        fs.writeFileSync(path.join(wt, `${name}.txt`), 'change\n');
+        git(['add', '-A'], wt);
+        git(['commit', '-q', '-m', `executor: ${name}`], wt);
+        if (lock) git(['worktree', 'lock', wt]);
+        return { agent_id: name, worktree_path: wt, branch, expected_base: base };
+      });
+      const plan = { ok: true, repoRoot: repo, action: 'cleanup_wave', discovery: 'manifest', entries };
+      const branches = () => git(['branch', '--format=%(refname:short)']).trim().split('\n');
+      return { plan, entries, branches, root };
+    }
+
+    // Records every call with its options. `answer(n)` may replace the n-th (1-based) removal.
+    function recordingGit(answer = () => undefined) {
+      const calls = [];
+      let removals = 0;
+      const isRemove = (args) => args[0] === 'worktree' && args[1] === 'remove';
+      const execGit = (args, opts = {}) => {
+        calls.push({ args, opts });
+        if (isRemove(args)) {
+          removals += 1;
+          const replaced = answer(removals);
+          if (replaced) return replaced;
+        }
+        return execGitSeam(args, opts);
+      };
+      const removeCalls = () => calls.filter((c) => isRemove(c.args));
+      const verbs = () => calls.map((c) => c.args.slice(0, 2).join(' '));
+      return { execGit, removeCalls, verbs };
+    }
+
+    const stalled = (stillRunning = false, extra = {}) => () => ({
+      exitCode: 1, stdout: '', stderr: '', timedOut: false, signal: 'SIGKILL', error: null, stalled: true, stillRunning, counted: true, ...extra,
+    });
+    const lostWatcher = () => stalled(true, { stalled: false, counted: false, signal: null, error: new Error('monitor gone'), stderr: 'watched git: monitor gone' })();
+
+    for (const call of [1, 2]) {
+      test(`a removal whose watcher is lost at call ${call} blocks with no further removal, prune or branch delete`, (t) => {
+        const fx = buildWave(t, ['rm1'], { lock: call === 2 });
+        const rec = recordingGit((n) => (n === call ? lostWatcher() : undefined));
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+        const entry = result.entries[0];
+        assert.equal(entry.reason, 'worktree_remove_stalled');
+        assert.ok(entry.stderr.includes(`GSD lost the process that watches git (monitor gone); git may still be running in ${fx.entries[0].worktree_path}.`), entry.stderr);
+        assert.doesNotMatch(entry.stderr, /seconds|before the kill/);
+        assert.equal(rec.removeCalls().length, call);
+        assert.equal(rec.verbs().filter((v) => v === 'worktree unlock').length, call - 1);
+        assert.equal(rec.verbs().includes('worktree prune'), false);
+        assert.equal(rec.verbs().includes('branch -D'), false);
+        assert.ok(fx.branches().includes(fx.entries[0].branch));
+      });
+    }
+
+    test('a stall without any finished count says that the folder could not be counted', (t) => {
+      const fx = buildWave(t);
+      const rec = recordingGit(stalled(false, { counted: false }));
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.match(result.entries[0].stderr, /could not be counted within 60 seconds/);
+    });
+
+    test('the message writes bidirectional and zero-width characters of the folder and branch as \\uXXXX text', (t) => {
+      const fx = buildWave(t, ['rm\u202E\u200Bx']);
+      const rec = recordingGit(stalled(false, { stderr: 'deleting \u202E\nsecond line' }));
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      const message = result.entries[0].stderr;
+      assert.doesNotMatch(message, /[\u200B\u202E]/);
+      assert.ok(message.includes('on the branch agent-rm\\u202e\\u200bx'), message);
+      assert.ok(message.includes('deleting \\u202e\nsecond line'), message);
+    });
+
+    test('a folder path with a space, or a branch with shell characters, is never part of a command to paste', (t) => {
+      const fx = buildWave(t, ['rm$(x)'], { folderSuffix: ' with a space' });
+      const rec = recordingGit(stalled());
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      const message = result.entries[0].stderr;
+      assert.ok(message.includes(fx.entries[0].worktree_path), message);
+      assert.ok(message.includes('run git worktree unlock on that folder ('), message);
+      assert.doesNotMatch(message, /git worktree unlock [^o]|git branch -d [^o]/);
+    });
+
+    const GSD_LOCK = 'GSD abandoned the removal of this worktree (#7318)';
+
+    // The reaper takes the leading digits of a lock reason as the owner's process id.
+    const ownLock = `${process.pid} ${GSD_LOCK}`;
+
+    // What a wave leaves behind when it is killed between its lock and its unlock: entry 1 abandoned and locked.
+    function leftLocked(t, damage) {
+      const fx = buildWave(t, ['rm1', 'rm2']);
+      const [first, second] = fx.entries;
+      cleanup(second.worktree_path);
+      const rec = recordingGit(() => {
+        damage(first.worktree_path);
+        return stalled()();
+      });
+      executeWorktreeWaveCleanupPlan(fx.plan, {
+        execGit: (args, opts) => (args[1] === 'unlock' ? failedGit({ exitCode: 128 }) : rec.execGit(args, opts)),
+      });
+      const registration = () => gitFixture(['worktree', 'list', '--porcelain'], { cwd: fx.plan.repoRoot })
+        .split(/\n\n/).find((block) => block.includes(`branch refs/heads/${first.branch}\n`)) ?? '';
+      const reap = (isPidAlive) => require(WORKTREE_SAFETY_PATH)
+        .reapOrphanWorktrees(fx.plan.repoRoot, { isPidAlive, nowMs: Date.now() + 60 * 60 * 1000 })
+        .map((row) => `${row.status}:${row.reason}`);
+      return { fx, wt: first.worktree_path, registration, reap };
+    }
+
+    for (const [label, damage, row, folderStays] of [
+      ['a folder that is there', () => {}, 'reaped:pid_dead_and_merged', false],
+      ['a folder that is gone', (wt) => cleanup(wt), 'reaped:pid_dead_and_merged', false],
+      ['a half-removed folder', (wt) => fs.unlinkSync(path.join(wt, '.git')), 'skipped:remove_failed', true],
+    ]) {
+      test(`reap-orphans recovers the lock of a dead wave on ${label}`, (t) => {
+        const { fx, wt, registration, reap } = leftLocked(t, damage);
+        assert.ok(registration().split('\n').includes(`locked ${ownLock}`), registration());
+        assert.deepEqual(reap(() => false), [row]);
+        assert.equal(registration(), '');
+        assert.equal(fs.existsSync(wt), folderStays);
+        assert.ok(fx.branches().includes(fx.entries[0].branch), 'the reaper keeps the branch');
+      });
+
+      test(`reap-orphans does not touch the lock of a living wave on ${label}`, (t) => {
+        const { wt, registration, reap } = leftLocked(t, damage);
+        const before = fs.existsSync(wt);
+        assert.deepEqual(reap((pid) => pid === process.pid), ['skipped:pid_alive']);
+        assert.ok(registration().split('\n').includes(`locked ${ownLock}`), registration());
+        assert.equal(fs.existsSync(wt), before);
+      });
+    }
+
+    test('a lock call that timed out while another wave holds its lock leaves that lock alone', (t) => {
+      const { fx, rec, registration } = abandonedThenAbsent(t);
+      const theirs = `${process.pid + 1} ${GSD_LOCK}`;
+      gitFixture(['worktree', 'lock', '--reason', theirs, fx.entries[0].worktree_path], { cwd: fx.plan.repoRoot });
+      const execGit = (args, opts) => {
+        const real = rec.execGit(args, opts);
+        return args[1] === 'lock' ? failedGit({ timedOut: true, signal: 'SIGTERM' }) : real;
+      };
+      executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+      assert.equal(rec.verbs().includes('worktree unlock'), false);
+      assert.ok(registration(fx.entries[0]).split('\n').includes(`locked ${theirs}`));
+    });
+
+    function assertStalled(fx, result, rec) {
+      const entry = result.entries[0];
+      assert.equal(result.ok, false);
+      assert.equal(entry.status, 'blocked');
+      assert.equal(entry.reason, 'worktree_remove_stalled');
+      assert.ok(entry.stderr.includes(`${REMOVE_STALL_MS / 1000} seconds`), entry.stderr);
+      assert.ok(entry.stderr.includes(fx.entries[0].worktree_path), entry.stderr);
+      // The steps by hand, in the order to run them.
+      assert.ok(entry.stderr.includes(`run git worktree unlock on that folder (it may say that the worktree is not locked), delete the folder, run git worktree prune, then git branch -d on the branch ${fx.entries[0].branch}`), entry.stderr);
+      assert.ok(fx.branches().includes(fx.entries[0].branch), 'the branch is kept');
+      assert.ok(fs.existsSync(fx.entries[0].worktree_path), 'no teardown deletes the folder');
+      assert.equal(rec.verbs().includes('worktree prune'), false);
+      assert.equal(rec.verbs().includes('branch -D'), false);
+    }
+
+    test('the default execGit removes the worktree through the monitor and the entry ends as merged_removed', (t) => {
+      const fx = buildWave(t);
+      const result = executeWorktreeWaveCleanupPlan(fx.plan);
+      assert.equal(result.entries[0].status, 'merged_removed');
+      assert.equal(fs.existsSync(fx.entries[0].worktree_path), false);
+      assert.equal(fx.branches().includes(fx.entries[0].branch), false);
+    });
+
+    test('the removal carries a watch on the worktree and no timeout', (t) => {
+      const fx = buildWave(t);
+      const rec = recordingGit();
+      executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.deepEqual(rec.removeCalls().map((c) => [c.opts.timeout, c.opts.watch]), [[undefined, { dir: fx.entries[0].worktree_path }]]);
+    });
+
+    test('a stalled first removal blocks as worktree_remove_stalled: no unlock, retry, prune or branch delete', (t) => {
+      const fx = buildWave(t);
+      const rec = recordingGit(stalled());
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assertStalled(fx, result, rec);
+      assert.equal(result.entries[0].stderr.includes('may still be running'), false);
+      assert.equal(rec.removeCalls().length, 1);
+      assert.equal(rec.verbs().includes('worktree unlock'), false);
+    });
+
+    test('a git that could not be stopped is named as possibly still running', (t) => {
+      const fx = buildWave(t);
+      const rec = recordingGit(stalled(true));
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.ok(result.entries[0].stderr.includes('may still be running'), result.entries[0].stderr);
+    });
+
+    test('a stalled removal that had deleted .git does not run the half-removed teardown', (t) => {
+      const fx = buildWave(t);
+      const wt = fx.entries[0].worktree_path;
+      const rec = recordingGit(() => {
+        fs.unlinkSync(path.join(wt, '.git'));
+        return stalled()();
+      });
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assertStalled(fx, result, rec);
+      assert.deepEqual(result.entries[0].warnings, []);
+      assert.ok(fs.existsSync(path.join(wt, 'rm1.txt')));
+    });
+
+    test('a stall on entry 1 leaves entry 2 to be merged_removed, and the wave reports ok false', (t) => {
+      const fx = buildWave(t, ['rm1', 'rm2']);
+      const rec = recordingGit((n) => (n === 1 ? stalled()() : undefined));
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.equal(result.ok, false);
+      assert.equal(result.entries[0].reason, 'worktree_remove_stalled');
+      assert.equal(result.entries[1].status, 'merged_removed');
+      assert.deepEqual(result.pending, []);
+      assert.ok(fx.branches().includes(fx.entries[0].branch));
+      assert.equal(fx.branches().includes(fx.entries[1].branch), false);
+    });
+
+    // Entry 1 is abandoned after it lost `.git`; entry 2's folder is already gone, so entry 2 prunes.
+    function abandonedThenAbsent(t) {
+      const fx = buildWave(t, ['rm1', 'rm2']);
+      const [first, second] = fx.entries;
+      cleanup(second.worktree_path);
+      const rec = recordingGit(() => {
+        fs.unlinkSync(path.join(first.worktree_path, '.git'));
+        return stalled(true)();
+      });
+      // The block of `git worktree list --porcelain` for one entry, '' when it is not registered.
+      const registration = (entry) => gitFixture(['worktree', 'list', '--porcelain'], { cwd: fx.plan.repoRoot })
+        .split(/\n\n/).find((block) => block.includes(`branch refs/heads/${entry.branch}\n`)) ?? '';
+      return { fx, rec, registration };
+    }
+
+    test('the prune of a later absent entry leaves an abandoned worktree without .git registered and unlocked', (t) => {
+      const { fx, rec, registration } = abandonedThenAbsent(t);
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.equal(result.entries[0].reason, 'worktree_remove_stalled');
+      assert.equal(result.entries[1].status, 'merged_removed');
+      assert.equal(fx.branches().includes(fx.entries[1].branch), false);
+      assert.ok(rec.verbs().includes('worktree prune'));
+      assert.notEqual(registration(fx.entries[0]), '', 'the abandoned worktree is still registered');
+      assert.doesNotMatch(registration(fx.entries[0]), /^locked/m);
+    });
+
+    test('the lock is taken off again when the prune fails', (t) => {
+      const { fx, rec, registration } = abandonedThenAbsent(t);
+      const execGit = (args, opts) => (args[1] === 'prune'
+        ? { exitCode: 128, stdout: '', stderr: 'fatal: prune refused', timedOut: false, signal: null, error: null }
+        : rec.execGit(args, opts));
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+      assert.equal(result.entries[1].reason, 'worktree_remove_failed');
+      assert.ok(rec.verbs().includes('worktree lock'));
+      assert.doesNotMatch(registration(fx.entries[0]), /^locked/m);
+      assert.notEqual(registration(fx.entries[0]), '');
+    });
+
+    const failedGit = (extra) => ({ exitCode: 1, stdout: '', stderr: '', timedOut: false, signal: null, error: null, ...extra });
+
+    for (const [label, end] of [['timed out', { timedOut: true, signal: 'SIGTERM' }], ['was killed by a signal', { signal: 'SIGKILL' }]]) {
+      test(`a lock call that ${label} after it wrote the lock is unlocked all the same`, (t) => {
+        const { fx, rec, registration } = abandonedThenAbsent(t);
+        const execGit = (args, opts) => {
+          const real = rec.execGit(args, opts);
+          return args[1] === 'lock' ? failedGit(end) : real;
+        };
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+        assert.ok(rec.verbs().includes('worktree unlock'));
+        assert.doesNotMatch(registration(fx.entries[0]), /^locked/m);
+        assert.doesNotMatch(result.entries[0].stderr, /be locked|still locked/);
+      });
+    }
+
+    test('a lock refused with an exit code is somebody else\'s lock: it is not taken off', (t) => {
+      const { fx, rec, registration } = abandonedThenAbsent(t);
+      gitFixture(['worktree', 'lock', '--reason', 'the user', fx.entries[0].worktree_path], { cwd: fx.plan.repoRoot });
+      executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assert.ok(rec.verbs().includes('worktree lock'));
+      assert.equal(rec.verbs().includes('worktree unlock'), false);
+      assert.match(registration(fx.entries[0]), /^locked the user$/m);
+    });
+
+    const lockTimedOut = { timedOut: true, signal: 'SIGTERM' };
+
+    test('a lock call that timed out while the user\'s lock exists leaves that lock alone', (t) => {
+      const { fx, rec, registration } = abandonedThenAbsent(t);
+      gitFixture(['worktree', 'lock', '--reason', 'the user', fx.entries[0].worktree_path], { cwd: fx.plan.repoRoot });
+      const execGit = (args, opts) => {
+        const real = rec.execGit(args, opts);
+        return args[1] === 'lock' ? failedGit(lockTimedOut) : real;
+      };
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+      assert.equal(rec.verbs().includes('worktree unlock'), false);
+      assert.match(registration(fx.entries[0]), /^locked the user$/m);
+      assert.doesNotMatch(result.entries[0].stderr, /be locked|still locked/);
+    });
+
+    test('when the list cannot be read after a lock call that timed out, the lock is left and the message says so', (t) => {
+      const { fx, rec, registration } = abandonedThenAbsent(t);
+      let lockCalled = false;
+      const execGit = (args, opts) => {
+        if (lockCalled && args[1] === 'list') return failedGit({ exitCode: 128 });
+        const real = rec.execGit(args, opts);
+        if (args[1] !== 'lock') return real;
+        lockCalled = true;
+        return failedGit(lockTimedOut);
+      };
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+      assert.equal(rec.verbs().includes('worktree unlock'), false);
+      assert.match(registration(fx.entries[0]), new RegExp(`^locked ${process.pid} GSD abandoned`, 'm'));
+      assert.match(result.entries[0].stderr, /This worktree may be locked/);
+    });
+
+    for (const [label, lockEnd, says] of [
+      ['a lock that was taken', null, /This worktree is still locked/],
+      ['a lock call that timed out after it wrote the lock', lockTimedOut, /This worktree is still locked/],
+    ]) {
+      test(`an unlock that fails after ${label} is said in the abandoned entry's message`, (t) => {
+        const { fx, rec } = abandonedThenAbsent(t);
+        const execGit = (args, opts) => {
+          if (args[1] === 'unlock') return failedGit({ exitCode: 128, stderr: 'fatal: no' });
+          const real = rec.execGit(args, opts);
+          return args[1] === 'lock' && lockEnd ? failedGit(lockEnd) : real;
+        };
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+        assert.match(result.entries[0].stderr, says);
+      });
+    }
+
+    test('a locked worktree is unlocked and removed at the second call, and a stall there is reported', (t) => {
+      const fx = buildWave(t, ['rm1'], { lock: true });
+      const rec = recordingGit((n) => (n === 2 ? stalled()() : undefined));
+      const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+      assertStalled(fx, result, rec);
+      assert.equal(rec.removeCalls().length, 2);
+      assert.ok(rec.verbs().includes('worktree unlock'));
+    });
+
+    for (const [label, failure] of [
+      ['refused', { exitCode: 128, stdout: '', stderr: 'fatal: refused', timedOut: false, signal: null, error: null }],
+      ['killed by an outside signal', { exitCode: 1, stdout: '', stderr: '', timedOut: false, signal: 'SIGTERM', error: null }],
+      ['reported as timed out by an injected execGit', { exitCode: 1, stdout: '', stderr: '', timedOut: true, signal: 'SIGTERM', error: null }],
+    ]) {
+      test(`a removal ${label} is worktree_remove_failed, after an unlock and a retry`, (t) => {
+        const fx = buildWave(t);
+        const rec = recordingGit(() => failure);
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit: rec.execGit });
+        assert.equal(result.entries[0].reason, 'worktree_remove_failed');
+        assert.equal(rec.removeCalls().length, 2);
+        assert.ok(rec.verbs().includes('worktree unlock'));
+        assert.ok(fx.branches().includes(fx.entries[0].branch));
+      });
+    }
+
+    describe('a folder path with control characters in the messages of a blocked entry', () => {
+      // Windows takes no control character in a file name.
+      const folderSuffix = isWindows ? '\u202E' : '\u202E\u001b';
+      const written = (p) => p.replaceAll('\u202E', '\\u202e').replaceAll('\u001b', '\\u001b');
+
+      function assertWritten(fx, result, rest) {
+        const entry = result.entries[0];
+        const wt = fx.entries[0].worktree_path;
+        assert.ok(entry.stderr.startsWith(`worktree ${written(wt)} ${rest}`), JSON.stringify(entry.stderr));
+        for (const raw of ['\u202E', '\u001b']) assert.equal(entry.stderr.includes(raw), false, JSON.stringify(entry.stderr));
+        assert.equal(entry.worktree_path, wt, 'the JSON field stays as it is');
+      }
+
+      test('a kept half-removed folder', (t) => {
+        const fx = buildWave(t, ['rm1'], { folderSuffix });
+        const wt = fx.entries[0].worktree_path;
+        fs.unlinkSync(path.join(wt, '.git'));
+        fs.writeFileSync(path.join(wt, 'extra.txt'), 'only copy\n');
+        assertWritten(fx, executeWorktreeWaveCleanupPlan(fx.plan), 'kept:');
+      });
+
+      test('a folder that reappeared after being accepted as absent', (t) => {
+        const fx = buildWave(t, ['rm1'], { folderSuffix });
+        const wt = fx.entries[0].worktree_path;
+        cleanup(wt);
+        let looks = 0;
+        // Gone at identification, there again at the look before the prune.
+        const statSync = (p) => {
+          if (p === wt) looks += 1;
+          return fs.statSync(looks > 1 ? fx.root : p);
+        };
+        assertWritten(fx, executeWorktreeWaveCleanupPlan(fx.plan, { statSync }), 'reappeared after being accepted as absent');
+      });
+
+      test('a folder that still exists after its half-removed teardown', (t) => {
+        const fx = buildWave(t, ['rm1'], { folderSuffix });
+        const wt = fx.entries[0].worktree_path;
+        fs.unlinkSync(path.join(wt, '.git'));
+        // The teardown removes the folder; the look after it still finds something there.
+        const statSync = (p) => fs.statSync(p === wt ? fx.root : p);
+        assertWritten(fx, executeWorktreeWaveCleanupPlan(fx.plan, { statSync }), 'still exists after its removal');
+      });
+
+      test('a folder that lost .git under the wave and is no longer registered', (t) => {
+        const fx = buildWave(t, ['rm1'], { folderSuffix });
+        const wt = fx.entries[0].worktree_path;
+        const execGit = (args, opts) => {
+          if (args.includes('--diff-filter=D')) fs.unlinkSync(path.join(wt, '.git'));
+          const real = execGitSeam(args, opts);
+          return args[1] === 'list' ? { ...real, stdout: '' } : real;
+        };
+        assertWritten(fx, executeWorktreeWaveCleanupPlan(fx.plan, { execGit }), 'lost its .git entry');
+      });
+
+      // A file name in a message: written as text, never raw.
+      function assertNamed(result, reason, text) {
+        const entry = result.entries[0];
+        assert.equal(entry.reason, reason, JSON.stringify(entry));
+        assert.ok(entry.stderr.includes(text), JSON.stringify(entry.stderr));
+        for (const raw of ['\u202E', '\u001b']) assert.equal(entry.stderr.includes(raw), false, JSON.stringify(entry.stderr));
+      }
+
+      test('a SUMMARY that cannot be rescued', (t) => {
+        const fx = buildWave(t);
+        const name = `q${folderSuffix}-SUMMARY.md`;
+        const planning = path.join(fx.entries[0].worktree_path, '.planning');
+        fs.mkdirSync(planning);
+        fs.writeFileSync(path.join(planning, name), 'only copy\n');
+        const copyFileSync = (src) => { throw new Error(`EACCES: permission denied, copyfile '${src}'`); };
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { copyFileSync });
+        assertNamed(result, 'summary_rescue_failed', `.planning/${written(name)}: EACCES`);
+      });
+
+      test('an untracked primary file at a path the branch adds', (t) => {
+        const fx = buildWave(t);
+        const wt = fx.entries[0].worktree_path;
+        const name = `new${folderSuffix}.txt`;
+        fs.writeFileSync(path.join(wt, name), 'change\n');
+        gitFixture(['add', '-A'], { cwd: wt });
+        gitFixture(['commit', '-q', '-m', 'executor: add'], { cwd: wt });
+        fs.writeFileSync(path.join(fx.plan.repoRoot, name), 'mine\n');
+        const result = executeWorktreeWaveCleanupPlan(fx.plan);
+        assertNamed(result, 'merge_failed', `untracked files at paths the branch adds: ${written(name)}`);
+      });
+
+      // With core.quotepath off git prints a non-ASCII name as it is.
+      test('a dirty file in the worktree', (t) => {
+        const fx = buildWave(t);
+        gitFixture(['config', 'core.quotepath', 'false'], { cwd: fx.plan.repoRoot });
+        const name = 'left\u202E.txt';
+        fs.writeFileSync(path.join(fx.entries[0].worktree_path, name), 'uncommitted\n');
+        assertNamed(executeWorktreeWaveCleanupPlan(fx.plan), 'worktree_dirty', `?? ${written(name)}`);
+      });
+
+      test('an undeclared deletion on the branch', (t) => {
+        const fx = buildWave(t);
+        const { repoRoot } = fx.plan;
+        const wt = fx.entries[0].worktree_path;
+        const name = 'old\u202E.txt';
+        gitFixture(['config', 'core.quotepath', 'false'], { cwd: repoRoot });
+        fs.writeFileSync(path.join(repoRoot, name), 'base\n');
+        gitFixture(['add', '-A'], { cwd: repoRoot });
+        gitFixture(['commit', '-q', '-m', 'a file to delete'], { cwd: repoRoot });
+        const base = gitFixture(['rev-parse', 'HEAD'], { cwd: repoRoot }).trim();
+        gitFixture(['merge', '-q', '--no-edit', 'main'], { cwd: wt });
+        gitFixture(['rm', '-q', name], { cwd: wt });
+        gitFixture(['commit', '-q', '-m', 'executor: delete'], { cwd: wt });
+        const plan = { ...fx.plan, entries: [{ ...fx.entries[0], expected_base: base }] };
+        assertNamed(executeWorktreeWaveCleanupPlan(plan), 'branch_contains_deletions', written(name));
+      });
+    });
+
+    describe('a manifest path that reaches the worktree through a linked parent', () => {
+      const halfRemove = (wt) => fs.unlinkSync(path.join(wt, '.git'));
+
+      function assertMergedRemoved(fx) {
+        const result = executeWorktreeWaveCleanupPlan(fx.plan);
+        assert.equal(result.entries[0].status, 'merged_removed', JSON.stringify(result.entries[0]));
+        assert.equal(fs.existsSync(fx.entries[0].worktree_path), false);
+        assert.equal(fx.branches().includes(fx.entries[0].branch), false);
+      }
+
+      function assertMismatch(fx, plan = fx.plan) {
+        const result = executeWorktreeWaveCleanupPlan(plan);
+        assert.equal(result.entries[0].reason, 'branch_mismatch', JSON.stringify(result.entries[0]));
+        for (const entry of fx.entries) assert.ok(fx.branches().includes(entry.branch), entry.branch);
+      }
+
+      const withPath = (fx, worktreePath) => ({ ...fx.plan, entries: [{ ...fx.entries[0], worktree_path: worktreePath }] });
+
+      for (const [label, damage] of [['a removed folder', cleanup], ['a half-removed folder', halfRemove]]) {
+        test(`${label} ends as merged_removed`, (t) => {
+          const fx = buildWave(t, ['rm1'], { linked: true });
+          damage(fx.entries[0].worktree_path);
+          assertMergedRemoved(fx);
+        });
+
+        test(`${label} that resolves to another branch's registration stays blocked`, (t) => {
+          const fx = buildWave(t, ['rm1', 'rm2'], { linked: true });
+          const other = fx.entries[1].worktree_path;
+          damage(other);
+          assertMismatch(fx, withPath(fx, other));
+        });
+
+        test(`${label} that git does not list stays blocked`, (t) => {
+          const fx = buildWave(t, ['rm1'], { linked: true });
+          const unlisted = path.join(path.dirname(fx.entries[0].worktree_path), 'unlisted');
+          // A half-removed folder is a real folder without .git; a removed one is not there at all.
+          if (damage === halfRemove) fs.mkdirSync(unlisted);
+          assertMismatch(fx, withPath(fx, unlisted));
+        });
+      }
+
+      test('a removed folder whose parent is gone too ends as merged_removed', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, sub: 'pool' });
+        cleanup(path.dirname(fx.entries[0].worktree_path));
+        assertMergedRemoved(fx);
+      });
+
+      test('a parent that is a link leading nowhere matches no registration', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, sub: 'pool' });
+        const pool = path.join(fx.root, 'real', 'pool');
+        cleanup(pool);
+        fs.symlinkSync(path.join(fx.root, 'nowhere'), pool, 'junction');
+        assertMismatch(fx);
+      });
+
+      // The folders whose real path was asked for, from now to the end of the test.
+      function recordRealpath(t) {
+        const native = fs.realpathSync.native;
+        const asked = [];
+        t.mock.method(fs.realpathSync, 'native', (p, ...rest) => {
+          asked.push(path.resolve(String(p)));
+          return native(p, ...rest);
+        });
+        return asked;
+      }
+      const askedIn = (asked, ...tail) => asked.filter((p) => p.endsWith(path.sep + path.join(...tail)));
+
+      test('the only listed parent resolved is the one of the entry\'s own registration', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, sub: 'pool' });
+        const add = (branch, ...at) => gitFixture(['worktree', 'add', '-q', '-b', branch, path.join(fx.root, ...at)], { cwd: fx.plan.repoRoot });
+        add('stray', 'far', 'stray');
+        add('namesake', 'near', 'rm1');
+        // git checks a branch out once, so a second folder on the entry's own branch is added to the list it prints.
+        const renamed = path.join(fs.realpathSync.native(fx.root), 'other-place', 'renamed');
+        fs.mkdirSync(renamed, { recursive: true });
+        const block = `worktree ${renamed}\nHEAD ${fx.entries[0].expected_base}\nbranch refs/heads/${fx.entries[0].branch}`;
+        const execGit = (args, opts) => {
+          const real = execGitSeam(args, opts);
+          return args[1] === 'list' ? { ...real, stdout: `${block}\n\n${real.stdout}` } : real;
+        };
+        cleanup(fx.entries[0].worktree_path);
+        const asked = recordRealpath(t);
+        const result = executeWorktreeWaveCleanupPlan(fx.plan, { execGit });
+        assert.equal(result.entries[0].status, 'merged_removed', JSON.stringify(result.entries[0]));
+        assert.notEqual(askedIn(asked, 'real', 'pool').length, 0, asked.join('\n'));
+        assert.deepEqual([...askedIn(asked, 'far'), ...askedIn(asked, 'near'), ...askedIn(asked, 'other-place')], []);
+      });
+
+      test('a later entry does not ask the disk of an abandoned removal', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, sub: 'pool' });
+        const [first] = fx.entries;
+        const again = { ...first, worktree_path: path.join(fx.root, 'elsewhere', 'rm1') };
+        let asked = [];
+        const rec = recordingGit(() => {
+          asked = recordRealpath(t);
+          return stalled()();
+        });
+        const result = executeWorktreeWaveCleanupPlan({ ...fx.plan, entries: [first, again] }, { execGit: rec.execGit });
+        assert.equal(result.entries[1].reason, 'branch_mismatch', JSON.stringify(result.entries[1]));
+        assert.deepEqual(askedIn(asked, 'real', 'pool'), []);
+      });
+
+      test('a parent is looked at through the injected lstat', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, sub: 'pool' });
+        const pool = path.dirname(fx.entries[0].worktree_path);
+        cleanup(pool);
+        const looked = [];
+        const lstatSafe = (p) => {
+          looked.push(p);
+          try { return fs.lstatSync(p); } catch { return null; }
+        };
+        executeWorktreeWaveCleanupPlan(fx.plan, { lstatSafe });
+        assert.ok(looked.includes(pool), looked.join('\n'));
+      });
+
+      test('a half-removed folder under a linked parent inside the repository is merged, then kept with its branch', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, inside: true });
+        const wt = fx.entries[0].worktree_path;
+        halfRemove(wt);
+        const result = executeWorktreeWaveCleanupPlan(fx.plan);
+        assert.equal(result.entries[0].reason, 'worktree_remove_failed', JSON.stringify(result.entries[0]));
+        assert.match(result.entries[0].stderr, /is not a real directory/);
+        // git may check the file out with CRLF on Windows.
+        assert.equal(fs.readFileSync(path.join(fx.plan.repoRoot, 'rm1.txt'), 'utf8').trimEnd(), 'change', 'the branch is merged');
+        assert.ok(fs.existsSync(path.join(wt, 'rm1.txt')));
+        assert.ok(fx.branches().includes(fx.entries[0].branch));
+      });
+
+      // Nothing is removed from disk for a folder that is gone, so the linked parent is no reason to keep its branch.
+      test('a removed folder under a linked parent inside the repository ends as merged_removed', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, inside: true });
+        cleanup(fx.entries[0].worktree_path);
+        assertMergedRemoved(fx);
+      });
+    });
+  });
+
   describe('#4721: real git — a pre-merge-commit hook slower than the merge budget', { skip: isWindows ? 'POSIX sh hook' : false }, () => {
     const { gitOrThrow: gitFixture } = require('./helpers/git-fixture.cjs');
     const HOOK_SLEEP_S = 4;
@@ -4915,7 +5573,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { spawnSync } = require('node:child_process');
 const { cleanup } = require('./helpers.cjs');
 const { gitOrThrow } = require('./helpers/git-fixture.cjs');
 
@@ -4951,29 +5608,6 @@ const STALE_MTIME = new Date(0); // 1970-01-01T00:00:00.000Z
 
 /** Always newer than the current time, so always treated as "fresh". */
 const FRESH_MTIME = new Date(8640000000000000); // max safe JS Date (year ~275760)
-
-// ─── PID helpers ──────────────────────────────────────────────────────────────
-
-/**
- * Return a PID that is guaranteed to be dead.
- * Spawns a short-lived child, captures its PID, waits for it to exit, then
- * returns that PID.  This is cross-platform and not subject to pid_max races
- * (unlike a hardcoded high number such as 999999).
- */
-function deadPid() {
-  // Use the shortest possible no-op: `node -e ""` on all platforms.
-  // Bounded directly (not routed through the process-seam) because the
-  // point of this call is `result.pid` — the seam's discriminated-union
-  // result does not expose the child's pid, only outcome/exitCode/etc.
-  const nodeExe = process.execPath;
-  const result = spawnSync(nodeExe, ['-e', ''], { stdio: 'ignore', timeout: SUBPROCESS_TIMEOUT_MS });
-  if (result.pid == null || result.status === null) {
-    // Fallback: use a PID above the system max — 2^31-1 always exceeds any
-    // real OS limit (Linux max: 4194304, macOS max: 99998, Windows: variable).
-    return 2147483647;
-  }
-  return result.pid;
-}
 
 // ─── Git repo helpers ─────────────────────────────────────────────────────────
 
@@ -5252,12 +5886,10 @@ describe('bug-3707: reapOrphanWorktrees', () => {
     commitInWorktree(wtDir);
     mergeIntoMain(repoDir, branchName);
 
-    // Write a lock file with a definitely-dead PID.  Use the deadPid() helper
-    // which spawns and reaps a real child process — avoids pid_max flakiness
-    // on Linux systems where 999999 could be a live PID.
+    // Write a lock file with a PID no OS hands out.
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject a fixed stale mtime (STALE_MTIME = Unix epoch) so the staleness
     // check is deterministic and does not depend on the real clock or utimesSync.
@@ -5326,7 +5958,7 @@ describe('bug-3707: reapOrphanWorktrees', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject STALE_MTIME so the staleness guard passes deterministically,
     // ensuring the unmerged-branch check is the only reason the entry is skipped.
@@ -5354,7 +5986,7 @@ describe('bug-3707: reapOrphanWorktrees', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject FRESH_MTIME (far future) so the staleness boundary is crossed
     // deterministically: Date.now() - FRESH_MTIME.getTime() is always negative,
@@ -5385,7 +6017,7 @@ describe('bug-3707: reapOrphanWorktrees', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject STALE_MTIME so the staleness guard is deterministically satisfied.
     const staleDeps = { mtimeSafe: () => STALE_MTIME };
@@ -5499,7 +6131,7 @@ describe('bug-3707: reapOrphanWorktrees — nowMs clock-injection BOUNDARY tests
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject both nowMs and mtimeSafe — no real clock is read
     const result = reapOrphanWorktrees(repoDir, {
@@ -5532,8 +6164,8 @@ describe('bug-3707: reapOrphanWorktrees — nowMs clock-injection BOUNDARY tests
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    // Use deadPid() — a truly dead process — so PID check passes and reap proceeds
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    // A PID no OS hands out, so the PID check passes and the reap proceeds
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     const wtDirCanonical = canonicalPath(wtDir);
 
@@ -5611,7 +6243,7 @@ describe('bug-3707: reapOrphanWorktrees — adversarial edge cases', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject an isPidAlive that always throws EPERM — simulates Windows cross-user scenario.
     // Also inject STALE_MTIME so the staleness guard is deterministically satisfied.
@@ -5667,7 +6299,7 @@ describe('bug-3707: reapOrphanWorktrees — adversarial edge cases', () => {
 
     const metaDir = worktreeMeta(repoDir, wtDir);
     const lockedFile = path.join(metaDir, 'locked');
-    fs.writeFileSync(lockedFile, String(deadPid()));
+    fs.writeFileSync(lockedFile, String(NEVER_LIVE_PID));
 
     // Inject STALE_MTIME so the staleness guard is deterministically satisfied.
     // Pre-compute canonical before reaping (symlink resolution may fail post-removal).
@@ -6476,7 +7108,9 @@ describe('bug #3384: adjacent worktree data-loss guards', () => {
 
   test('remove-workspace fails closed when git worktree remove fails', () => {
     const source = read('gsd-core/workflows/remove-workspace.md');
-    const init = source.indexOf('REMOVE_FAILED=false');
+    // #7474: the delete step reads the fact from disk; a flag from an earlier block never reached it.
+    const check = source.indexOf('for g in "$WORKSPACE_PATH"/*/.git');
+    const del = source.indexOf('rm -rf "$WORKSPACE_PATH"');
     const loop = source.indexOf('For each repo in the workspace');
     const remove = source.indexOf('git worktree remove "$WORKSPACE_PATH/$REPO_NAME"');
 
@@ -6485,7 +7119,7 @@ describe('bug #3384: adjacent worktree data-loss guards', () => {
       /git worktree remove "\$WORKSPACE_PATH\/\$REPO_NAME" 2>&1 \|\| true/,
       'worktree removal failures must not be swallowed',
     );
-    assert.ok(init > 0 && init < loop, 'REMOVE_FAILED must initialize once before the per-repo loop');
+    assert.ok(check > 0 && check < del, 'a linked worktree left in the folder must be looked for before the delete');
     assert.ok(remove > loop, 'worktree removal should remain inside the per-repo loop');
     assert.match(source, /Refusing to delete "\$WORKSPACE_PATH"/);
   });

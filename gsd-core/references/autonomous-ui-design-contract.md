@@ -4,9 +4,18 @@ Step 3a.5 of `/gsd:autonomous`: resolve whether the current phase needs a UI-SPE
 
 **Inputs:** `PHASE_NUM`, `PHASE_DIR` from execute_phase.
 
+From the caller: `PHASE_NUM`, `PHASE_DIR`. `PHASE_NUM` must match `^[A-Za-z0-9][A-Za-z0-9._-]*$`, else stop; write `PHASE_DIR` single-quoted, and stop if it holds a single quote.
+
 Resolve active `plan:pre` hooks:
 
 ```bash
+IFS= read -rd '' GSD_ARGS <<'GSD_ARGS_END' || true
+$ARGUMENTS
+GSD_ARGS_END
+GSD_ARGS=${GSD_ARGS%$'\n'}
+# #4772: this file is Read, not textually substituted - write the parent command's original argument string in place of $ARGUMENTS so --ws reaches the query.
+GSD_WS=$(echo -E " $GSD_ARGS " | tr -s '[:space:]' ' ' | sed -nE 's/["'\'']([^"'\'' ]*)["'\'']/\1/g;s/.* --ws[= ]([[:alnum:]][[:alnum:]._-]*)["'\'']? .*/--ws \1/p')
+[ "$GSD_WS" ] || case " $GSD_ARGS " in *[[:space:]\"\']--ws[=[:space:]\"\']*) echo "ERROR: --ws needs a workstream name" >&2; exit 1;; esac
 UI_SPEC_FILE=$(ls "${PHASE_DIR}"/*-UI-SPEC.md 2>/dev/null | head -1)
 HOOKS_JSON=$(gsd_run loop render-hooks plan:pre ${GSD_WS:+--ws=${GSD_WS##* }} --raw)
 ```

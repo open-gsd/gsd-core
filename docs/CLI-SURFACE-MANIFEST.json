@@ -41,6 +41,16 @@
       "freePositionals": true
     },
     {
+      "verb": "agent.classify-failure",
+      "aliases": [
+        "agent classify-failure"
+      ],
+      "positionals": "rest",
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
       "verb": "assumption-delta.scan",
       "aliases": [],
       "positionals": 2,
@@ -53,12 +63,577 @@
       "freePositionals": true
     },
     {
+      "verb": "audit-open",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "json": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "audit-open.acknowledge",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "archived-milestone": "value",
+        "at": "value",
+        "category": "value",
+        "dir": "value",
+        "file": "value",
+        "filename": "value",
+        "json": "boolean",
+        "milestone": "value",
+        "phase": "value",
+        "seed-id": "value",
+        "slug": "value",
+        "text": "value"
+      },
+      "required": [
+        "category",
+        "milestone"
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "audit-uat",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "capability.disable",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "config-dir": "value",
+        "runtime": "value",
+        "scope": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "config-dir",
+        "runtime",
+        "scope"
+      ]
+    },
+    {
+      "verb": "capability.enable",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "config-dir": "value",
+        "runtime": "value",
+        "scope": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "config-dir",
+        "runtime",
+        "scope"
+      ]
+    },
+    {
+      "verb": "capability.install",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "integrity": "value",
+        "scope": "value",
+        "shared-file": "repeatable",
+        "yes": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "shared-file"
+      ],
+      "nonEmpty": [
+        "integrity",
+        "scope",
+        "shared-file"
+      ]
+    },
+    {
+      "verb": "capability.list",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "json": "boolean",
+        "scope": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "scope"
+      ]
+    },
+    {
+      "verb": "capability.outdated",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "json": "boolean",
+        "scope": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "scope"
+      ]
+    },
+    {
+      "verb": "capability.remove",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "purge-data": "boolean",
+        "scope": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "scope"
+      ]
+    },
+    {
+      "verb": "capability.set",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "config-dir": "value",
+        "disable": "boolean",
+        "enable": "boolean",
+        "gate": "repeatable",
+        "off": "boolean",
+        "on": "boolean",
+        "runtime": "value",
+        "scope": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "config-dir",
+        "runtime",
+        "scope"
+      ],
+      "emptyValue": [
+        "gate"
+      ],
+      "bareEmpty": [
+        "gate"
+      ]
+    },
+    {
+      "verb": "capability.state",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "config-dir": "value",
+        "runtime": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "eq": [
+        "runtime"
+      ],
+      "nonEmpty": [
+        "config-dir",
+        "runtime"
+      ]
+    },
+    {
+      "verb": "capability.trust",
+      "aliases": [],
+      "positionals": "rest",
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "capability.trust.list",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "json": "boolean",
+        "scope": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "scope"
+      ]
+    },
+    {
+      "verb": "capability.trust.revoke",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {
+        "project": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "project"
+      ]
+    },
+    {
+      "verb": "capability.update",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "all": "boolean",
+        "scope": "value",
+        "shared-file": "repeatable",
+        "yes": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "shared-file"
+      ],
+      "nonEmpty": [
+        "scope",
+        "shared-file"
+      ]
+    },
+    {
       "verb": "check-commit",
       "aliases": [],
       "positionals": 1,
       "flags": {},
       "required": [],
       "workstreamScoped": false
+    },
+    {
+      "verb": "check.api-coverage-verify-pre",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.auto-mode",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.decision-coverage-plan",
+      "aliases": [
+        "check decision-coverage-plan"
+      ],
+      "positionals": 4,
+      "flags": {
+        "context": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "emptyValue": [
+        "context"
+      ],
+      "lastWins": [
+        "context"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.decision-coverage-verify",
+      "aliases": [
+        "check decision-coverage-verify"
+      ],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.decision-format",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {
+        "context": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "emptyValue": [
+        "context"
+      ],
+      "lastWins": [
+        "context"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.evaluation-scope",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "all-branches": "boolean",
+        "commits-only": "boolean",
+        "committed-since": "value",
+        "include-body": "boolean",
+        "include-files": "boolean",
+        "max-commits": "value",
+        "milestone-bound": "boolean",
+        "pathspec": "repeatable",
+        "phase": "value",
+        "phase-dir": "value",
+        "plan": "value",
+        "quick": "value",
+        "ref": "value",
+        "since": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "committed-since",
+        "max-commits",
+        "pathspec",
+        "phase",
+        "phase-dir",
+        "plan",
+        "quick",
+        "ref",
+        "since"
+      ],
+      "nonEmpty": [
+        "committed-since",
+        "max-commits",
+        "pathspec",
+        "phase",
+        "phase-dir",
+        "plan",
+        "quick",
+        "ref",
+        "since"
+      ],
+      "emptyValue": [
+        "committed-since",
+        "max-commits",
+        "pathspec",
+        "phase",
+        "phase-dir",
+        "plan",
+        "quick",
+        "ref",
+        "since"
+      ]
+    },
+    {
+      "verb": "check.gap-analysis-plan-post",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.predicate",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase-dir": "repeatable",
+        "phase-number": "repeatable",
+        "phase-req-ids": "repeatable",
+        "predicate": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "emptyValue": [
+        "phase-dir",
+        "phase-number",
+        "phase-req-ids",
+        "predicate"
+      ],
+      "lastWins": [
+        "phase-dir",
+        "phase-number",
+        "phase-req-ids",
+        "predicate"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.prohibition-enforcement",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {
+        "json": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "json"
+      ],
+      "emptyValue": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.tdd-red-evidence",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.tdd-review-checkpoint",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.ui-plan-gate",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.ui-safety-gate",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.verify-codebase-drift",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.verify-command-paths",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {
+        "dir": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "emptyValue": [
+        "dir"
+      ],
+      "lastWins": [
+        "dir"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.verify-context-drift",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.verify-failure-directions",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "check.verify-schema-drift",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "classify-confidence",
@@ -74,6 +649,93 @@
         "provider"
       ],
       "workstreamScoped": false
+    },
+    {
+      "verb": "claude-orchestration.detect-backend",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "agent-sdk-version": "value",
+        "no-nested-dispatch": "boolean",
+        "runtime": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "agent-sdk-version",
+        "runtime"
+      ],
+      "emptyValue": [
+        "agent-sdk-version",
+        "runtime"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "claude-orchestration.emit-workflow",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "budget": "value",
+        "executor-model": "value",
+        "phase-dir": "value",
+        "run-id": "value",
+        "waves": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "budget",
+        "executor-model",
+        "phase-dir"
+      ],
+      "emptyValue": [
+        "budget",
+        "executor-model",
+        "phase-dir"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "claude-orchestration.resolve-wave-dispatch",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "agent-sdk-version": "value",
+        "budget": "value",
+        "executor-model": "value",
+        "no-nested-dispatch": "boolean",
+        "phase-dir": "value",
+        "run-id": "value",
+        "runtime": "value",
+        "waves": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "agent-sdk-version",
+        "budget",
+        "executor-model",
+        "phase-dir",
+        "runtime"
+      ],
+      "emptyValue": [
+        "agent-sdk-version",
+        "budget",
+        "executor-model",
+        "phase-dir",
+        "runtime"
+      ],
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "commit",
@@ -133,6 +795,16 @@
       "rejectShortFlags": true
     },
     {
+      "verb": "config-get",
+      "aliases": [],
+      "positionals": "rest",
+      "flags": {
+        "all": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
       "verb": "config-new-project",
       "aliases": [],
       "positionals": 1,
@@ -148,6 +820,14 @@
       "verb": "config-path",
       "aliases": [],
       "positionals": 1,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "config-save-defaults",
+      "aliases": [],
+      "positionals": 2,
       "flags": {},
       "required": [],
       "workstreamScoped": false
@@ -242,7 +922,11 @@
         "renew-held": "value"
       },
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "bareEmpty": [
+        "plan",
+        "prompt-file"
+      ]
     },
     {
       "verb": "dispatch-should-flatten",
@@ -253,6 +937,15 @@
       },
       "required": [],
       "workstreamScoped": false
+    },
+    {
+      "verb": "docs-init",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
     },
     {
       "verb": "drift-guard.authority",
@@ -311,6 +1004,87 @@
       ]
     },
     {
+      "verb": "estimate-calibrate",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "estimate-calibration",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "estimate-check",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "calibrated": "boolean",
+        "tokens": "value-or-bare"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "bareEmpty": [
+        "tokens"
+      ]
+    },
+    {
+      "verb": "eval.score",
+      "aliases": [
+        "eval score"
+      ],
+      "positionals": 2,
+      "flags": {
+        "covered": "value-or-bare",
+        "infra": "value-or-bare",
+        "total": "value-or-bare"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "bareEmpty": [
+        "covered",
+        "infra",
+        "total"
+      ],
+      "requiredByHandler": [
+        "covered",
+        "infra",
+        "total"
+      ]
+    },
+    {
+      "verb": "extract-messages",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "limit": "value",
+        "path": "value",
+        "session": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "limit",
+        "path",
+        "session"
+      ],
+      "emptyValue": [
+        "limit",
+        "path",
+        "session"
+      ]
+    },
+    {
       "verb": "find-phase",
       "aliases": [],
       "positionals": "rest",
@@ -327,6 +1101,22 @@
       ],
       "single": [
         "milestone"
+      ]
+    },
+    {
+      "verb": "from-gsd2",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "dry-run": "boolean",
+        "force": "boolean",
+        "path": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "path"
       ]
     },
     {
@@ -374,6 +1164,177 @@
       "workstreamScoped": false
     },
     {
+      "verb": "gap-analysis",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "phase-dir": "value-or-bare",
+        "phase-req-ids": "value-or-bare"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "bareEmpty": [
+        "phase-dir",
+        "phase-req-ids"
+      ],
+      "requiredByHandler": [
+        "phase-dir"
+      ]
+    },
+    {
+      "verb": "generate-claude-md",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "auto": "boolean",
+        "force": "boolean",
+        "output": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "output"
+      ],
+      "emptyValue": [
+        "output"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "generate-claude-profile",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "analysis": "value",
+        "global": "boolean",
+        "output": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "output"
+      ],
+      "emptyValue": [
+        "output"
+      ],
+      "ignored": [
+        "json"
+      ],
+      "requiredByHandler": [
+        "analysis"
+      ]
+    },
+    {
+      "verb": "generate-dev-preferences",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "analysis": "value",
+        "output": "value",
+        "stack": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "output",
+        "stack"
+      ],
+      "emptyValue": [
+        "output",
+        "stack"
+      ],
+      "ignored": [
+        "json"
+      ],
+      "requiredByHandler": [
+        "analysis"
+      ]
+    },
+    {
+      "verb": "generate-slug",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "git.base-branch",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "is-protected": "value-or-bare"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "freePositionals": true,
+      "verbatim": [
+        "is-protected"
+      ],
+      "bareEmpty": [
+        "is-protected"
+      ]
+    },
+    {
+      "verb": "graphify.build",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "graphify.diff",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "graphify.query",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "budget": "value-or-bare"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "bareEmpty": [
+        "budget"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "graphify.status",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
       "verb": "history-digest",
       "aliases": [],
       "positionals": 1,
@@ -394,6 +1355,510 @@
       "workstreamScoped": false
     },
     {
+      "verb": "init.autonomous",
+      "aliases": [
+        "init autonomous"
+      ],
+      "positionals": 2,
+      "flags": {
+        "converge": "boolean",
+        "cross-ai": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "init.code-review",
+      "aliases": [
+        "init code-review"
+      ],
+      "positionals": 3,
+      "flags": {
+        "fix": "boolean",
+        "phase": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "phase"
+      ],
+      "eq": [
+        "phase"
+      ],
+      "nonEmpty": [
+        "phase"
+      ],
+      "emptyValue": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ]
+    },
+    {
+      "verb": "init.complete-milestone",
+      "aliases": [
+        "init complete-milestone"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "init.debug",
+      "aliases": [
+        "init debug"
+      ],
+      "positionals": 2,
+      "flags": {
+        "diagnose": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "init.discuss-phase-assumptions",
+      "aliases": [
+        "init discuss-phase-assumptions"
+      ],
+      "positionals": 3,
+      "flags": {
+        "auto": "boolean",
+        "phase": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "phase"
+      ],
+      "eq": [
+        "phase"
+      ],
+      "nonEmpty": [
+        "phase"
+      ],
+      "emptyValue": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ]
+    },
+    {
+      "verb": "init.docs-update",
+      "aliases": [
+        "init docs-update"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "init.execute-phase",
+      "aliases": [
+        "init execute-phase"
+      ],
+      "positionals": 3,
+      "flags": {
+        "phase": "repeatable",
+        "tdd": "boolean",
+        "validate": "boolean",
+        "wave": "optional-value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "phase"
+      ],
+      "eq": [
+        "phase"
+      ],
+      "nonEmpty": [
+        "phase"
+      ],
+      "emptyValue": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ]
+    },
+    {
+      "verb": "init.ingest-docs",
+      "aliases": [
+        "init ingest-docs"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "init.list-workspaces",
+      "aliases": [
+        "init list-workspaces"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "init.manager",
+      "aliases": [
+        "init manager"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "init.map-codebase",
+      "aliases": [
+        "init map-codebase"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "init.milestone-op",
+      "aliases": [
+        "init milestone-op"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "init.new-milestone",
+      "aliases": [
+        "init new-milestone"
+      ],
+      "positionals": 2,
+      "flags": {
+        "reset-phase-numbers": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "init.new-project",
+      "aliases": [
+        "init new-project"
+      ],
+      "positionals": 2,
+      "flags": {
+        "auto": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "init.new-workspace",
+      "aliases": [
+        "init new-workspace"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "init.onboard",
+      "aliases": [
+        "init onboard"
+      ],
+      "positionals": 2,
+      "flags": {
+        "fast": "boolean",
+        "text": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "init.phase-op",
+      "aliases": [
+        "init phase-op"
+      ],
+      "positionals": 3,
+      "flags": {
+        "phase": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "phase"
+      ],
+      "eq": [
+        "phase"
+      ],
+      "nonEmpty": [
+        "phase"
+      ],
+      "emptyValue": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ]
+    },
+    {
+      "verb": "init.plan-phase",
+      "aliases": [
+        "init plan-phase"
+      ],
+      "positionals": 3,
+      "flags": {
+        "chunked": "boolean",
+        "granularity": "value",
+        "ingest": "value",
+        "phase": "repeatable",
+        "prd": "value",
+        "research-phase": "value",
+        "reviews": "boolean",
+        "skip-prior-verify-commands": "boolean",
+        "tdd": "boolean",
+        "validate": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "phase"
+      ],
+      "eq": [
+        "phase"
+      ],
+      "nonEmpty": [
+        "phase"
+      ],
+      "emptyValue": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ]
+    },
+    {
+      "verb": "init.progress",
+      "aliases": [
+        "init progress"
+      ],
+      "positionals": 2,
+      "flags": {
+        "forensic": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "init.quick",
+      "aliases": [
+        "init quick"
+      ],
+      "positionals": "rest",
+      "flags": {
+        "discuss": "boolean",
+        "full": "boolean",
+        "research": "boolean",
+        "resume": "value",
+        "validate": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "eq": [
+        "resume"
+      ],
+      "nonEmpty": [
+        "resume"
+      ]
+    },
+    {
+      "verb": "init.quick-batch",
+      "aliases": [
+        "init quick-batch"
+      ],
+      "positionals": 2,
+      "flags": {
+        "research": "boolean",
+        "validate": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "init.remove-workspace",
+      "aliases": [
+        "init remove-workspace"
+      ],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "init.resume",
+      "aliases": [
+        "init resume"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "init.review",
+      "aliases": [
+        "init review"
+      ],
+      "positionals": 3,
+      "flags": {
+        "phase": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "phase"
+      ],
+      "eq": [
+        "phase"
+      ],
+      "nonEmpty": [
+        "phase"
+      ],
+      "emptyValue": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ]
+    },
+    {
+      "verb": "init.todos",
+      "aliases": [
+        "init todos"
+      ],
+      "positionals": 3,
+      "flags": {
+        "phase": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "phase"
+      ],
+      "eq": [
+        "phase"
+      ],
+      "nonEmpty": [
+        "phase"
+      ],
+      "emptyValue": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "init.transition",
+      "aliases": [
+        "init transition"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "init.update",
+      "aliases": [
+        "init update"
+      ],
+      "positionals": 2,
+      "flags": {
+        "next": "boolean",
+        "rc": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "init.verify-work",
+      "aliases": [
+        "init verify-work"
+      ],
+      "positionals": 3,
+      "flags": {
+        "phase": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "phase"
+      ],
+      "eq": [
+        "phase"
+      ],
+      "nonEmpty": [
+        "phase"
+      ],
+      "emptyValue": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ]
+    },
+    {
       "verb": "inspect-dispatch-isolation",
       "aliases": [],
       "positionals": 1,
@@ -407,7 +1872,91 @@
         "prompt-file": "value-or-bare"
       },
       "required": [],
+      "workstreamScoped": false,
+      "bareEmpty": [
+        "force-isolation",
+        "phase",
+        "plan",
+        "prompt-file"
+      ]
+    },
+    {
+      "verb": "intel.api-surface",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "intel.diff",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "intel.extract-exports",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
       "workstreamScoped": false
+    },
+    {
+      "verb": "intel.patch-meta",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "intel.query",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "intel.snapshot",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "intel.status",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "intel.update",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "intel.validate",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
     },
     {
       "verb": "lane-evidence-clear",
@@ -551,7 +2100,8 @@
         "dry-run": "boolean"
       },
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "interleavedPositionals": true
     },
     {
       "verb": "milestone.complete",
@@ -570,7 +2120,11 @@
         "release-map": "value-or-bare"
       },
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "bareEmpty": [
+        "release-map"
+      ]
     },
     {
       "verb": "milestone.next-step",
@@ -578,7 +2132,21 @@
       "positionals": 3,
       "flags": {},
       "required": [],
-      "workstreamScoped": true
+      "workstreamScoped": true,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "milestone.release-tags",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "dry-run": "boolean",
+        "map": "value"
+      },
+      "required": [
+        "map"
+      ],
+      "workstreamScoped": false
     },
     {
       "verb": "normalize-test-command",
@@ -612,6 +2180,252 @@
       "workstreamScoped": false
     },
     {
+      "verb": "phase.add",
+      "aliases": [
+        "phase add"
+      ],
+      "positionals": 0,
+      "flags": {
+        "id": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "freePositionals": true,
+      "everyValue": [
+        "id"
+      ],
+      "nonEmpty": [
+        "id"
+      ],
+      "lastWins": [
+        "id"
+      ]
+    },
+    {
+      "verb": "phase.add-batch",
+      "aliases": [
+        "phase add-batch"
+      ],
+      "positionals": 0,
+      "flags": {
+        "descriptions": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "freePositionals": true,
+      "nonEmpty": [
+        "descriptions"
+      ],
+      "single": [
+        "descriptions"
+      ]
+    },
+    {
+      "verb": "phase.complete",
+      "aliases": [
+        "phase complete"
+      ],
+      "positionals": 4,
+      "flags": {
+        "phase": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "phase"
+      ],
+      "eq": [
+        "phase"
+      ],
+      "nonEmpty": [
+        "phase"
+      ],
+      "emptyEq": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ]
+    },
+    {
+      "verb": "phase.insert",
+      "aliases": [
+        "phase insert"
+      ],
+      "positionals": 0,
+      "flags": {
+        "sibling": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "freePositionals": true
+    },
+    {
+      "verb": "phase.list-plans",
+      "aliases": [
+        "phase list-plans"
+      ],
+      "positionals": 4,
+      "flags": {
+        "phase": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "phase"
+      ],
+      "eq": [
+        "phase"
+      ],
+      "nonEmpty": [
+        "phase"
+      ],
+      "emptyEq": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ]
+    },
+    {
+      "verb": "phase.mvp-mode",
+      "aliases": [
+        "phase mvp-mode"
+      ],
+      "positionals": 3,
+      "flags": {
+        "cli-flag": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "phase.next-decimal",
+      "aliases": [
+        "phase next-decimal"
+      ],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "phase.remove",
+      "aliases": [
+        "phase remove"
+      ],
+      "positionals": 0,
+      "flags": {
+        "force": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "freePositionals": true
+    },
+    {
+      "verb": "phase.tdd-applicable",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "cli-flag": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "phase.uat-passed",
+      "aliases": [
+        "phase uat-passed"
+      ],
+      "positionals": 3,
+      "flags": {
+        "require-verification": "boolean",
+        "uat-only": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "phases.clear",
+      "aliases": [
+        "phases clear"
+      ],
+      "positionals": 2,
+      "flags": {
+        "archive-version": "value",
+        "confirm": "boolean",
+        "force": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "archive-version"
+      ],
+      "single": [
+        "archive-version"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "phases.list",
+      "aliases": [
+        "phases list"
+      ],
+      "positionals": 2,
+      "flags": {
+        "include-archived": "boolean",
+        "phase": "value",
+        "type": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "eq": [
+        "phase",
+        "type"
+      ],
+      "nonEmpty": [
+        "phase",
+        "type"
+      ],
+      "emptyValue": [
+        "phase",
+        "type"
+      ],
+      "emptyEq": [
+        "phase",
+        "type"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "planning.inspect",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
       "verb": "pr-subrepo",
       "aliases": [],
       "positionals": 1,
@@ -622,6 +2436,55 @@
       "required": [],
       "workstreamScoped": false,
       "freePositionals": true
+    },
+    {
+      "verb": "profile-questionnaire",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "answers": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "answers"
+      ],
+      "emptyValue": [
+        "answers"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "profile-sample",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "limit": "value",
+        "max-chars": "value",
+        "max-per-project": "value",
+        "path": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "limit",
+        "max-chars",
+        "max-per-project",
+        "path"
+      ],
+      "emptyValue": [
+        "limit",
+        "max-chars",
+        "max-per-project",
+        "path"
+      ],
+      "ignored": [
+        "json"
+      ]
     },
     {
       "verb": "progress.bar",
@@ -684,6 +2547,274 @@
       "workstreamScoped": false
     },
     {
+      "verb": "quick-batch.cleanup-entry",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "agent-id": "value",
+        "allowed-bases": "value",
+        "branch": "value",
+        "expected-base": "value",
+        "plan-content": "value",
+        "worktree-path": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "agent-id",
+        "allowed-bases"
+      ],
+      "emptyValue": [
+        "agent-id",
+        "allowed-bases"
+      ],
+      "verbatim": [
+        "plan-content"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "quick-batch.complete",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "batch": "value",
+        "commit": "value",
+        "date": "value",
+        "description": "value",
+        "directory": "value",
+        "quick-id": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "directory"
+      ],
+      "emptyValue": [
+        "directory"
+      ],
+      "verbatim": [
+        "description"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "quick-batch.create",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "base-revision": "value",
+        "file": "value",
+        "options": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "base-revision",
+        "options"
+      ],
+      "emptyValue": [
+        "base-revision",
+        "options"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "quick-batch.effective-concurrency",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "capacity": "value",
+        "isolation": "value",
+        "jobs": "value",
+        "mutating": "boolean",
+        "task-count": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "isolation"
+      ],
+      "emptyValue": [
+        "isolation"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "quick-batch.filter-executed",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "eligible": "value",
+        "executed": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "quick-batch.merge-eligible",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "ready": "value",
+        "wave-order": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "quick-batch.merge-routing",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "detail": "value",
+        "kind": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "detail"
+      ],
+      "emptyValue": [
+        "detail"
+      ],
+      "verbatim": [
+        "detail"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "quick-batch.parse-args",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "stdin": "boolean",
+        "text": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "text"
+      ],
+      "emptyValue": [
+        "text"
+      ],
+      "verbatim": [
+        "text"
+      ],
+      "ignored": [
+        "json"
+      ],
+      "passthroughAfter": "--"
+    },
+    {
+      "verb": "quick-batch.resume",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "batch": "value",
+        "current-base-revision": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "current-base-revision"
+      ],
+      "emptyValue": [
+        "current-base-revision"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "quick-batch.spawn-plan",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "capacity": "value",
+        "eligible": "value",
+        "in-flight": "value",
+        "refused": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "refused"
+      ],
+      "emptyValue": [
+        "refused"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "quick-batch.update",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "batch": "value",
+        "head-revision": "value-or-bare",
+        "updates": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "updates"
+      ],
+      "emptyValue": [
+        "updates"
+      ],
+      "bareEmpty": [
+        "head-revision"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "quick-batch.verification-routing",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "status": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
       "verb": "quick-tasks-append",
       "aliases": [],
       "positionals": 1,
@@ -724,6 +2855,176 @@
       "eq": [
         "harness-flag"
       ]
+    },
+    {
+      "verb": "refactor.accept",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "eq": [
+        "phase"
+      ],
+      "emptyValue": [
+        "phase"
+      ],
+      "emptyEq": [
+        "phase"
+      ],
+      "bareEmpty": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "refactor.decline",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "repeatable",
+        "reason": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "eq": [
+        "phase",
+        "reason"
+      ],
+      "emptyValue": [
+        "phase",
+        "reason"
+      ],
+      "emptyEq": [
+        "phase",
+        "reason"
+      ],
+      "bareEmpty": [
+        "phase",
+        "reason"
+      ],
+      "lastWins": [
+        "reason"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "refactor.evaluate",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "repeatable",
+        "since": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "since"
+      ],
+      "eq": [
+        "phase",
+        "since"
+      ],
+      "nonEmpty": [
+        "since"
+      ],
+      "emptyValue": [
+        "phase",
+        "since"
+      ],
+      "emptyEq": [
+        "phase",
+        "since"
+      ],
+      "bareEmpty": [
+        "phase"
+      ],
+      "lastWins": [
+        "since"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "refactor.status",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "phase": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "eq": [
+        "phase"
+      ],
+      "emptyValue": [
+        "phase"
+      ],
+      "emptyEq": [
+        "phase"
+      ],
+      "bareEmpty": [
+        "phase"
+      ],
+      "refusedIfRepeated": [
+        "phase"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "requirements.mark-complete",
+      "aliases": [
+        "requirements mark-complete"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "freePositionals": true
+    },
+    {
+      "verb": "requirements.ready-ids",
+      "aliases": [
+        "requirements ready-ids"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "freePositionals": true
+    },
+    {
+      "verb": "requirements.revert-phase",
+      "aliases": [
+        "requirements revert-phase"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "freePositionals": true
     },
     {
       "verb": "research-plan",
@@ -879,6 +3180,9 @@
       ],
       "workstreamScoped": false,
       "nonEmpty": [
+        "config-dir"
+      ],
+      "lastWins": [
         "config-dir"
       ]
     },
@@ -1085,6 +3389,117 @@
       "workstreamScoped": false
     },
     {
+      "verb": "roadmap.analyze",
+      "aliases": [
+        "roadmap analyze"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "roadmap.annotate-dependencies",
+      "aliases": [
+        "roadmap annotate-dependencies"
+      ],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "roadmap.get-phase",
+      "aliases": [
+        "roadmap get-phase"
+      ],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "roadmap.milestone-scope",
+      "aliases": [
+        "roadmap milestone-scope"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "roadmap.update-plan-progress",
+      "aliases": [
+        "roadmap update-plan-progress"
+      ],
+      "positionals": 5,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "roadmap.upgrade",
+      "aliases": [
+        "roadmap upgrade"
+      ],
+      "positionals": 2,
+      "flags": {
+        "apply": "boolean",
+        "convention": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "eq": [
+        "convention"
+      ],
+      "nonEmpty": [
+        "convention"
+      ],
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "roadmap.validate",
+      "aliases": [
+        "roadmap validate"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "run-with-timeout",
+      "aliases": [],
+      "positionals": "rest",
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
       "verb": "runtime-identity",
       "aliases": [],
       "positionals": 1,
@@ -1104,6 +3519,25 @@
       "workstreamScoped": false
     },
     {
+      "verb": "scan-sessions",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "json": "boolean",
+        "path": "value",
+        "verbose": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "path"
+      ],
+      "emptyValue": [
+        "path"
+      ]
+    },
+    {
       "verb": "select-revert-commits",
       "aliases": [],
       "positionals": 1,
@@ -1118,12 +3552,41 @@
       "workstreamScoped": false
     },
     {
+      "verb": "skill-manifest",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "skills-dir": "value",
+        "write": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "skills-dir"
+      ],
+      "emptyValue": [
+        "skills-dir"
+      ]
+    },
+    {
       "verb": "skills-root",
       "aliases": [],
       "positionals": 2,
       "flags": {},
       "required": [],
       "workstreamScoped": false
+    },
+    {
+      "verb": "smart-entry",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "json": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
     },
     {
       "verb": "stamp-codebase-map",
@@ -1133,13 +3596,270 @@
         "files": "value-or-bare"
       },
       "required": [],
-      "workstreamScoped": false
+      "workstreamScoped": false,
+      "bareEmpty": [
+        "files"
+      ]
     },
     {
       "verb": "state-snapshot",
       "aliases": [],
       "positionals": 1,
       "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "state.add-blocker",
+      "aliases": [
+        "state add-blocker"
+      ],
+      "positionals": 2,
+      "flags": {
+        "text": "value",
+        "text-file": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "state.add-decision",
+      "aliases": [
+        "state add-decision"
+      ],
+      "positionals": 2,
+      "flags": {
+        "phase": "value",
+        "rationale": "value",
+        "rationale-file": "value",
+        "summary": "value",
+        "summary-file": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "state.add-roadmap-evolution",
+      "aliases": [
+        "state add-roadmap-evolution"
+      ],
+      "positionals": 2,
+      "flags": {
+        "action": "value",
+        "after": "value",
+        "note": "value",
+        "note-file": "value",
+        "phase": "value",
+        "urgent": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "state.advance-plan",
+      "aliases": [
+        "state advance-plan"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "state.begin-phase",
+      "aliases": [
+        "state begin-phase"
+      ],
+      "positionals": 2,
+      "flags": {
+        "name": "value",
+        "phase": "value",
+        "plans": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "plans"
+      ],
+      "single": [
+        "plans"
+      ]
+    },
+    {
+      "verb": "state.complete-phase",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {
+        "phase": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "eq": [
+        "phase"
+      ],
+      "nonEmpty": [
+        "phase"
+      ]
+    },
+    {
+      "verb": "state.get",
+      "aliases": [
+        "state get"
+      ],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "state.json",
+      "aliases": [
+        "state json"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "state.load",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "state.milestone-switch",
+      "aliases": [
+        "state milestone-switch"
+      ],
+      "positionals": 2,
+      "flags": {
+        "milestone": "value",
+        "name": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "state.patch",
+      "aliases": [
+        "state patch"
+      ],
+      "positionals": "rest",
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "openFields": true
+    },
+    {
+      "verb": "state.planned-phase",
+      "aliases": [
+        "state planned-phase"
+      ],
+      "positionals": 2,
+      "flags": {
+        "name": "value",
+        "phase": "value",
+        "plans": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "nonEmpty": [
+        "plans"
+      ],
+      "single": [
+        "plans"
+      ]
+    },
+    {
+      "verb": "state.prune",
+      "aliases": [
+        "state prune"
+      ],
+      "positionals": 2,
+      "flags": {
+        "dry-run": "boolean",
+        "keep-recent": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "everyValue": [
+        "keep-recent"
+      ],
+      "nonEmpty": [
+        "keep-recent"
+      ],
+      "refusedIfRepeated": [
+        "keep-recent"
+      ]
+    },
+    {
+      "verb": "state.rebuild",
+      "aliases": [
+        "state rebuild"
+      ],
+      "positionals": 2,
+      "flags": {
+        "dry-run": "boolean",
+        "verbose": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "state.record-metric",
+      "aliases": [
+        "state record-metric"
+      ],
+      "positionals": 2,
+      "flags": {
+        "duration": "value",
+        "files": "value",
+        "phase": "value",
+        "plan": "value",
+        "tasks": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "state.record-session",
+      "aliases": [
+        "state record-session"
+      ],
+      "positionals": 2,
+      "flags": {
+        "resume-file": "value",
+        "role": "value",
+        "role-id": "value",
+        "session": "value",
+        "stopped-at": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "state.resolve-blocker",
+      "aliases": [
+        "state resolve-blocker"
+      ],
+      "positionals": 2,
+      "flags": {
+        "text": "value"
+      },
       "required": [],
       "workstreamScoped": false
     },
@@ -1175,6 +3895,81 @@
       "workstreamScoped": false
     },
     {
+      "verb": "state.signal-resume",
+      "aliases": [
+        "state signal-resume"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "state.signal-waiting",
+      "aliases": [
+        "state signal-waiting"
+      ],
+      "positionals": 2,
+      "flags": {
+        "options": "value",
+        "phase": "value",
+        "question": "value",
+        "type": "value"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "state.sync",
+      "aliases": [
+        "state sync"
+      ],
+      "positionals": 2,
+      "flags": {
+        "verify": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "state.update",
+      "aliases": [
+        "state update"
+      ],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "state.update-progress",
+      "aliases": [
+        "state update-progress"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "state.validate",
+      "aliases": [
+        "state validate"
+      ],
+      "positionals": 2,
+      "flags": {
+        "strict": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false
+    },
+    {
       "verb": "stats.json",
       "aliases": [
         "stats json"
@@ -1193,6 +3988,49 @@
       },
       "required": [],
       "workstreamScoped": false
+    },
+    {
+      "verb": "task.is-behavior-adding",
+      "aliases": [
+        "task is-behavior-adding"
+      ],
+      "positionals": 3,
+      "flags": {
+        "task-content": "value-or-bare"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "verbatim": [
+        "task-content"
+      ],
+      "bareEmpty": [
+        "task-content"
+      ]
+    },
+    {
+      "verb": "task.resolve-content",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "plan": "repeatable",
+        "task-id": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "emptyValue": [
+        "plan",
+        "task-id"
+      ],
+      "lastWins": [
+        "plan",
+        "task-id"
+      ],
+      "requiredByHandler": [
+        "plan",
+        "task-id"
+      ]
     },
     {
       "verb": "teams-status",
@@ -1327,6 +4165,160 @@
       "workstreamScoped": false
     },
     {
+      "verb": "validate.agents",
+      "aliases": [
+        "validate agents"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "validate.consistency",
+      "aliases": [
+        "validate consistency"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "validate.context",
+      "aliases": [
+        "validate context"
+      ],
+      "positionals": 2,
+      "flags": {
+        "context-window": "value",
+        "json": "boolean",
+        "tokens-used": "value"
+      },
+      "required": [
+        "context-window",
+        "tokens-used"
+      ],
+      "workstreamScoped": false
+    },
+    {
+      "verb": "validate.health",
+      "aliases": [
+        "validate health"
+      ],
+      "positionals": 2,
+      "flags": {
+        "backfill": "boolean",
+        "repair": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "verification.all-summarized",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "filter-active": "boolean",
+        "phase-marked": "repeatable",
+        "plan-index": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "everyValue": [
+        "phase-marked",
+        "plan-index"
+      ],
+      "nonEmpty": [
+        "phase-marked",
+        "plan-index"
+      ],
+      "emptyValue": [
+        "phase-marked",
+        "plan-index"
+      ],
+      "lastWins": [
+        "phase-marked",
+        "plan-index"
+      ]
+    },
+    {
+      "verb": "verification.append-audit",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {
+        "date": "value",
+        "heading": "value",
+        "rows": "value"
+      },
+      "required": [
+        "heading",
+        "rows"
+      ],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "verification.fingerprint",
+      "aliases": [],
+      "positionals": 0,
+      "flags": {
+        "files": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "freePositionals": true,
+      "everyValue": [
+        "files"
+      ],
+      "eq": [
+        "files"
+      ],
+      "nonEmpty": [
+        "files"
+      ],
+      "emptyValue": [
+        "files"
+      ],
+      "emptyEq": [
+        "files"
+      ]
+    },
+    {
+      "verb": "verification.resolve-file",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "verification.status",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
       "verb": "verify-path-exists",
       "aliases": [],
       "positionals": 2,
@@ -1348,6 +4340,132 @@
       "workstreamScoped": false
     },
     {
+      "verb": "verify.artifacts",
+      "aliases": [
+        "verify artifacts"
+      ],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "verify.codebase-drift",
+      "aliases": [
+        "verify codebase-drift"
+      ],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "verify.commits",
+      "aliases": [
+        "verify commits"
+      ],
+      "positionals": 0,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "freePositionals": true
+    },
+    {
+      "verb": "verify.context-drift",
+      "aliases": [
+        "verify context-drift"
+      ],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "verify.key-links",
+      "aliases": [
+        "verify key-links"
+      ],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "verify.phase-completeness",
+      "aliases": [
+        "verify phase-completeness"
+      ],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "verify.plan-structure",
+      "aliases": [
+        "verify plan-structure"
+      ],
+      "positionals": 3,
+      "flags": {
+        "replay": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "verify.references",
+      "aliases": [
+        "verify references"
+      ],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
+      "verb": "verify.schema-drift",
+      "aliases": [
+        "verify schema-drift"
+      ],
+      "positionals": 3,
+      "flags": {
+        "skip": "boolean"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "ignored": [
+        "json"
+      ]
+    },
+    {
       "verb": "websearch",
       "aliases": [],
       "positionals": 2,
@@ -1357,6 +4475,85 @@
       },
       "required": [],
       "workstreamScoped": false
+    },
+    {
+      "verb": "windows.append",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "description": "repeatable",
+        "file": "repeatable",
+        "kind": "repeatable",
+        "line": "repeatable",
+        "phase": "repeatable"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "eq": [
+        "description",
+        "file",
+        "kind",
+        "line",
+        "phase"
+      ],
+      "nonEmpty": [
+        "file",
+        "line"
+      ],
+      "emptyValue": [
+        "description",
+        "file",
+        "kind",
+        "line",
+        "phase"
+      ],
+      "emptyEq": [
+        "description",
+        "file",
+        "kind",
+        "line",
+        "phase"
+      ],
+      "lastWins": [
+        "description",
+        "file",
+        "kind",
+        "line",
+        "phase"
+      ],
+      "requiredByHandler": [
+        "description",
+        "kind",
+        "phase"
+      ]
+    },
+    {
+      "verb": "windows.fixed",
+      "aliases": [],
+      "positionals": 3,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "windows.status",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "windows.waive",
+      "aliases": [],
+      "positionals": 4,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
     },
     {
       "verb": "workstream.complete",
@@ -1415,7 +4612,9 @@
         "workstream set"
       ],
       "positionals": 3,
-      "flags": {},
+      "flags": {
+        "clear": "boolean"
+      },
       "required": [],
       "workstreamScoped": false
     },
@@ -1426,143 +4625,222 @@
       "flags": {},
       "required": [],
       "workstreamScoped": false
+    },
+    {
+      "verb": "worktree.base-check",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "mode": "value-or-bare",
+        "observed-fork-base": "value-or-bare"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "bareEmpty": [
+        "mode",
+        "observed-fork-base"
+      ]
+    },
+    {
+      "verb": "worktree.cleanup-wave",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "manifest": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "requiredByHandler": [
+        "manifest"
+      ]
+    },
+    {
+      "verb": "worktree.create",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "agent-id": "value",
+        "base": "value",
+        "branch": "value",
+        "deletions": "value-or-bare",
+        "files": "value-or-bare",
+        "manifest": "value",
+        "path": "value",
+        "root": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "verbatim": [
+        "deletions",
+        "files"
+      ],
+      "bareEmpty": [
+        "deletions",
+        "files"
+      ],
+      "requiredByHandler": [
+        "agent-id",
+        "base",
+        "branch",
+        "manifest",
+        "path",
+        "root"
+      ]
+    },
+    {
+      "verb": "worktree.reap-orphans",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "worktree.record-agent",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "agent-id": "value",
+        "base": "value",
+        "branch": "value",
+        "deletions": "value-or-bare",
+        "files": "value-or-bare",
+        "manifest": "value",
+        "path": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "verbatim": [
+        "deletions",
+        "files"
+      ],
+      "bareEmpty": [
+        "deletions",
+        "files"
+      ],
+      "requiredByHandler": [
+        "agent-id",
+        "base",
+        "branch",
+        "manifest",
+        "path"
+      ]
+    },
+    {
+      "verb": "worktree.set-baseref",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {},
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true
+    },
+    {
+      "verb": "worktree.worker-complete",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "exit-code": "value",
+        "note": "value-or-bare",
+        "path": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "verbatim": [
+        "note"
+      ],
+      "bareEmpty": [
+        "note"
+      ],
+      "requiredByHandler": [
+        "exit-code",
+        "path"
+      ]
+    },
+    {
+      "verb": "worktree.worker-record",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "executor-runtime": "value-or-bare",
+        "log-file": "value-or-bare",
+        "path": "value",
+        "pid": "value",
+        "plan": "value",
+        "summary-path": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "verbatim": [
+        "executor-runtime",
+        "log-file"
+      ],
+      "bareEmpty": [
+        "executor-runtime",
+        "log-file"
+      ],
+      "requiredByHandler": [
+        "path",
+        "pid",
+        "plan",
+        "summary-path"
+      ]
+    },
+    {
+      "verb": "worktree.worker-status",
+      "aliases": [],
+      "positionals": 2,
+      "flags": {
+        "path": "value",
+        "root": "value"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "path",
+        "root"
+      ],
+      "emptyValue": [
+        "path",
+        "root"
+      ]
+    },
+    {
+      "verb": "write-profile",
+      "aliases": [],
+      "positionals": 1,
+      "flags": {
+        "input": "value-or-bare",
+        "output": "value",
+        "profile-path": "value-or-bare"
+      },
+      "required": [],
+      "workstreamScoped": false,
+      "interleavedPositionals": true,
+      "nonEmpty": [
+        "output"
+      ],
+      "emptyValue": [
+        "output"
+      ],
+      "bareEmpty": [
+        "input",
+        "profile-path"
+      ],
+      "ignored": [
+        "json"
+      ],
+      "requiredByHandler": [
+        "input"
+      ]
     }
-  ],
-  "undeclared": [
-    "agent",
-    "agent.classify-failure",
-    "audit-open",
-    "audit-uat",
-    "capability",
-    "check",
-    "check.decision-coverage-plan",
-    "check.decision-coverage-verify",
-    "claude-orchestration",
-    "config-get",
-    "docs-init",
-    "estimate-calibrate",
-    "estimate-calibration",
-    "estimate-check",
-    "eval",
-    "eval.score",
-    "extract-messages",
-    "from-gsd2",
-    "gap-analysis",
-    "generate-claude-md",
-    "generate-claude-profile",
-    "generate-dev-preferences",
-    "generate-slug",
-    "git",
-    "graphify",
-    "init",
-    "init.autonomous",
-    "init.code-review",
-    "init.complete-milestone",
-    "init.debug",
-    "init.discuss-phase-assumptions",
-    "init.docs-update",
-    "init.execute-phase",
-    "init.ingest-docs",
-    "init.list-workspaces",
-    "init.manager",
-    "init.map-codebase",
-    "init.milestone-op",
-    "init.new-milestone",
-    "init.new-project",
-    "init.new-workspace",
-    "init.onboard",
-    "init.phase-op",
-    "init.plan-phase",
-    "init.progress",
-    "init.quick",
-    "init.quick-batch",
-    "init.remove-workspace",
-    "init.resume",
-    "init.review",
-    "init.todos",
-    "init.transition",
-    "init.update",
-    "init.verify-work",
-    "intel",
-    "milestone.release-tags",
-    "phase",
-    "phase.add",
-    "phase.add-batch",
-    "phase.complete",
-    "phase.insert",
-    "phase.list-plans",
-    "phase.mvp-mode",
-    "phase.next-decimal",
-    "phase.remove",
-    "phase.scaffold",
-    "phase.uat-passed",
-    "phases",
-    "phases.archive",
-    "phases.clear",
-    "phases.list",
-    "planning",
-    "profile-questionnaire",
-    "profile-sample",
-    "quick-batch",
-    "refactor",
-    "requirements",
-    "requirements.mark-complete",
-    "requirements.ready-ids",
-    "requirements.revert-phase",
-    "roadmap",
-    "roadmap.analyze",
-    "roadmap.annotate-dependencies",
-    "roadmap.get-phase",
-    "roadmap.milestone-scope",
-    "roadmap.update-plan-progress",
-    "roadmap.upgrade",
-    "roadmap.validate",
-    "scan-sessions",
-    "skill-manifest",
-    "smart-entry",
-    "state",
-    "state.add-blocker",
-    "state.add-decision",
-    "state.add-roadmap-evolution",
-    "state.advance-plan",
-    "state.begin-phase",
-    "state.get",
-    "state.json",
-    "state.load",
-    "state.milestone-switch",
-    "state.patch",
-    "state.planned-phase",
-    "state.prune",
-    "state.rebuild",
-    "state.record-metric",
-    "state.record-session",
-    "state.resolve-blocker",
-    "state.signal-resume",
-    "state.signal-waiting",
-    "state.sync",
-    "state.update",
-    "state.update-progress",
-    "state.validate",
-    "task",
-    "task.is-behavior-adding",
-    "validate",
-    "validate.agents",
-    "validate.consistency",
-    "validate.context",
-    "validate.health",
-    "verification",
-    "verify",
-    "verify.artifacts",
-    "verify.codebase-drift",
-    "verify.commits",
-    "verify.context-drift",
-    "verify.key-links",
-    "verify.phase-completeness",
-    "verify.plan-structure",
-    "verify.references",
-    "verify.schema-drift",
-    "windows",
-    "worktree",
-    "write-profile"
   ]
 }

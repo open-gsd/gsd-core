@@ -7,7 +7,7 @@
  * Requirements: TEST-13
  */
 
-const { test, describe, before, after, beforeEach, afterEach } = require('node:test');
+const { test, describe, before, after, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -15,6 +15,7 @@ const { ERROR_REASON, formatDiagnosticToken } = require('../gsd-core/bin/lib/io.
 const { VALID_PROFILES } = require('../gsd-core/bin/lib/model-profiles.cjs');
 const { runGsdTools, runGsdToolsCaptured, runGsdToolsAsync, createTempDir, createTempProject, cleanup, delay, withIsolatedProcessState, homeSandboxEnv, mockPartialWriteThenThrow, suppressFdAsync } = require('./helpers.cjs');
 const fc = require('./helpers/fast-check-setup.cjs');
+const { defaultsStoreHome, unusableStoreWarned } = require('./helpers/defaults-store.cjs');
 const configLib = require('../gsd-core/bin/lib/config.cjs');
 const { ExitError } = require('../gsd-core/bin/lib/cli-exit.cjs');
 const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
@@ -70,7 +71,7 @@ describe('#3638: phase_id_convention config enum', () => {
     assert.ok(configResult.success, `sequential config failed: ${configResult.error}`);
 
     const migrationResult = runGsdTools(
-      ['roadmap', 'upgrade', '--convention', 'sequential', '--dry-run'],
+      ['roadmap', 'upgrade', '--convention', 'sequential'],
       tmpDir,
     );
     assert.equal(migrationResult.success, false, 'sequential must not become a migration target');
@@ -1087,14 +1088,14 @@ describe('config-new-project — refuses what config-set refuses (#5268)', () =>
       assert.strictEqual(out.config.mode, 'yolo');
       assert.strictEqual(out.config.workflow.research, false);
 
-      // The preview is the config a real run then writes. Secret keys are
-      // masked in CLI output, so they are compared as masked.
+      // The preview is the config a real run then writes. A key field with no
+      // key in it is a boolean switch and prints as it is (#7417): a mask would
+      // make it look set. The secret-choice test below covers a field holding a key.
       const created = newProject([choices], dir);
       assert.ok(created.success, `Command failed: ${created.error}`);
       const written = readProjectConfig(dir);
       for (const secretKey of ['brave_search', 'firecrawl', 'exa_search']) {
-        assert.strictEqual(out.config[secretKey], '****');
-        written[secretKey] = '****';
+        assert.strictEqual(typeof written[secretKey], 'boolean');
       }
       assert.deepStrictEqual(out.config, written);
     });
@@ -1123,6 +1124,22 @@ describe('config-new-project — refuses what config-set refuses (#5268)', () =>
     assert.strictEqual(JSON.parse(preview.output).config.brave_search, maskedBySet);
     assertNothingWritten(dir);
   });
+
+  // A key field accepts any JSON value here, so a non-string is masked too (#7417).
+  for (const [kind, value, secret, masked] of [
+    ['number', 1234567890123, '1234567890123', '****0123'],
+    ['object', { apiKey: 'OBJSECRET123456' }, 'OBJSECRET123456', '****'],
+  ]) {
+    test(`--dry-run masks a ${kind} in a key field and prints no part of it in full`, () => {
+      const dir = bareDir();
+      const preview = newProject([JSON.stringify({ brave_search: value }), '--dry-run'], dir);
+
+      assert.ok(preview.success, `Command failed: ${preview.error}`);
+      assert.strictEqual(preview.output.includes(secret), false, 'the plaintext secret reached the preview');
+      assert.strictEqual(JSON.parse(preview.output).config.brave_search, masked);
+      assertNothingWritten(dir);
+    });
+  }
 
   // Choices are JSON-typed: config-set parses the text "true" to a boolean and
   // "5" to a number, while a JSON string stays a string and is held to the
@@ -3238,7 +3255,8 @@ describe('ship.pr_body_sections config (#3167)', () => {
     assert.match(workflow, /User Stories & Acceptance Criteria/);
     assert.match(workflow, /Definition of Done/);
     assert.match(workflow, /--body-file/);
-    assert.match(workflow, /trap 'rm -f "\$\{PR_BODY_FILE:-\}"' EXIT/);
+    // The body file goes once the pull request exists; plan-phase-workstream.test.cjs runs the block.
+    assert.match(workflow, /&& rm -f -- "\$\{PR_BODY_FILE\}" "\$\{PHASE_NAME_FILE\}"/);
   });
 
   test('default config and documentation describe ship.pr_body_sections', () => {
@@ -4281,6 +4299,42 @@ async function runQuietly(fn) {
   return { ok: thrown === null, out, err };
 }
 
+/**
+ * runQuietly with --json-errors on, so a refusal's typed reason can be read:
+ * `error` is the parsed stderr line, or null when the verb succeeded.
+ */
+async function runQuietlyJson(fn) {
+  const { setJsonErrorMode, getJsonErrorMode } = require('../gsd-core/bin/lib/cli-exit.cjs');
+  const previous = getJsonErrorMode();
+  setJsonErrorMode(true);
+  try {
+    const result = await runQuietly(fn);
+    return { ...result, error: result.ok ? null : JSON.parse(result.err) };
+  } finally {
+    setJsonErrorMode(previous);
+  }
+}
+
+/**
+ * A refused `--json-errors` CLI call: exit 1 and the typed reason. The whole of
+ * stderr is parsed as one JSON value, so a stack trace or a second line beside
+ * the refusal fails the parse. Returns the refusal's own fields (`key`, `expected`),
+ * so a row can assert which setting was refused without reading the message.
+ */
+function assertRefused(result, reason) {
+  assert.strictEqual(result.success, false);
+  assert.strictEqual(result.exitCode, 1);
+  const { reason: got, message: _message, ok: _ok, ...fields } = JSON.parse(result.error);
+  assert.strictEqual(got, reason);
+  return fields;
+}
+
+/** Every leaf of a JSON object as [keyPath, value]; arrays and null are leaves. */
+function keyPathLeaves(obj, prefix = []) {
+  return Object.entries(obj).flatMap(([k, v]) =>
+    v !== null && typeof v === 'object' && !Array.isArray(v) ? keyPathLeaves(v, [...prefix, k]) : [[[...prefix, k], v]]);
+}
+
 /** The text that config-set parses back to `value`. */
 function cliText(value) {
   if (typeof value === 'string') return value;
@@ -4430,6 +4484,1675 @@ describe('config-new-project: choices are held to config-set leaf by leaf (#5268
   });
 });
 
+// ─── #5681 fixtures ─────────────────────────────────────────────────────────
+
+/**
+ * Point process.env.GSD_HOME at `gsdHome` for the rest of the test, for rows that
+ * call config.cjs in-process. Restored in t.after rather than through
+ * withIsolatedProcessState, which restores when its callback returns, before an
+ * awaited in-process save has finished.
+ */
+function useGsdHome(t, gsdHome) {
+  const saved = process.env.GSD_HOME;
+  process.env.GSD_HOME = gsdHome;
+  t.after(() => {
+    if (saved === undefined) delete process.env.GSD_HOME;
+    else process.env.GSD_HOME = saved;
+  });
+}
+
+/**
+ * A temp GSD_HOME holding the global defaults store, removed after the test.
+ * `defaults` seeds `.gsd/defaults.json`: an object is written as JSON, a string as
+ * given, and undefined writes nothing, not even `.gsd/`. `inProcess` points
+ * process.env.GSD_HOME at it.
+ */
+function defaultsHome(t, defaults, { inProcess = false } = {}) {
+  const { gsdHome, defaultsPath } = defaultsStoreHome(t, defaults);
+  if (inProcess) useGsdHome(t, gsdHome);
+  const env = { GSD_HOME: gsdHome };
+  const { INSTALL_MIGRATION_LOCK_NAME } = require('../gsd-core/bin/lib/installer-migrations.cjs');
+  return {
+    gsdHome,
+    env,
+    defaultsPath,
+    lockPath: path.join(gsdHome, '.gsd', INSTALL_MIGRATION_LOCK_NAME),
+    readText: () => fs.readFileSync(defaultsPath, 'utf-8'),
+    read: () => JSON.parse(fs.readFileSync(defaultsPath, 'utf-8')),
+    /** config-save-defaults through the CLI with --json-errors; `args` are its positionals. */
+    run: (args, cwd = gsdHome) => runGsdTools(['--json-errors', 'config-save-defaults', ...args], cwd, env),
+    save: (settings, cwd = gsdHome) => runGsdTools(['--json-errors', 'config-save-defaults', JSON.stringify(settings)], cwd, env),
+    /** config-save-defaults in-process, through runQuietlyJson (needs `inProcess`). */
+    saveInProcess: (settings) => runQuietlyJson(() => configLib.cmdConfigSaveDefaults(stubProjectContext(gsdHome), JSON.stringify(settings), false)),
+  };
+}
+
+/** A temp project directory, removed after the test. */
+function tempProject(t) {
+  const dir = createTempDir('gsd-5681-proj-');
+  t.after(() => cleanup(dir));
+  return dir;
+}
+
+/**
+ * Make the installer lock give up at once instead of after its 30 s default, so a
+ * held lock is refused on the first look. Not a subprocess timeout: the lock's own
+ * wait budget, zero.
+ */
+function lockWaitNone(t) {
+  const installerMigrations = require('../gsd-core/bin/lib/installer-migrations.cjs');
+  const realAcquire = installerMigrations.acquireInstallMigrationLock;
+  const LOCK_WAIT_NONE_MS = 0;
+  t.mock.method(installerMigrations, 'acquireInstallMigrationLock', (dir) => realAcquire(dir, { timeoutMs: LOCK_WAIT_NONE_MS }));
+}
+
+describe('#5681 regression: config-save-defaults merges into the global defaults store', () => {
+  // The settings workflow's "save as global defaults" step wrote a fixed object,
+  // so every key only the defaults file carried was deleted, and the next install
+  // re-baked the agents without those overrides.
+  const store = defaultsHome;
+
+  test('keys the settings flow does not manage survive a save; the chosen settings are updated', (t) => {
+    const { save, read } = store(t, JSON.stringify({
+      model_profile: 'quality',
+      model_overrides: { 'gsd-codebase-mapper': 'opus' },
+      effort: { agent_overrides: { 'gsd-codebase-mapper': 'high' } },
+      runtime: 'codex',
+      resolve_model_ids: 'omit',
+      workflow: { research: true, unlisted_toggle: true },
+    }));
+    const result = save({ model_profile: 'balanced', workflow: { research: false, plan_check: true } });
+    assert.ok(result.success, result.error);
+    assert.deepStrictEqual(read(), {
+      model_profile: 'balanced',
+      model_overrides: { 'gsd-codebase-mapper': 'opus' },
+      effort: { agent_overrides: { 'gsd-codebase-mapper': 'high' } },
+      runtime: 'codex',
+      resolve_model_ids: 'omit',
+      workflow: { research: false, unlisted_toggle: true, plan_check: true },
+    });
+  });
+
+  // The settings workflow runs the verb as `gsd_run query config-save-defaults`.
+  test('query config-save-defaults saves into the store and keeps a key the save does not give', (t) => {
+    const { gsdHome, env, read } = store(t, { model_profile: 'quality', effort: { default: 'high' } });
+    const result = runGsdTools(['query', 'config-save-defaults', JSON.stringify({ model_profile: 'balanced' })], gsdHome, env);
+    assert.ok(result.success, result.error);
+    assert.strictEqual(JSON.parse(result.output).saved, true);
+    assert.deepStrictEqual(read(), { model_profile: 'balanced', effort: { default: 'high' } });
+  });
+
+  test('a missing store is created with the saved settings', (t) => {
+    const { save, read } = store(t);
+    const result = save({ mode: 'yolo', workflow: { verifier: true } });
+    assert.ok(result.success, result.error);
+    assert.strictEqual(JSON.parse(result.output).created, true);
+    assert.deepStrictEqual(read(), { mode: 'yolo', workflow: { verifier: true } });
+  });
+
+  // The keys come from the one list new-project detection reads, so an
+  // integration added to it is covered here without a new row.
+  const DETECTED_KEYS = configLib.DETECTED_SEARCH_INTEGRATIONS.map(({ key }) => key);
+
+  test('machine-detected search flags are not copied to the global store, and are reported as skipped', (t) => {
+    assert.ok(DETECTED_KEYS.includes('brave_search'), 'precondition: the list is the search integrations');
+    const { save, read } = store(t, JSON.stringify({ mode: 'yolo' }));
+    const result = save({ model_profile: 'quality', ...Object.fromEntries(DETECTED_KEYS.map((key) => [key, true])) });
+    assert.ok(result.success, result.error);
+    assert.deepStrictEqual(read(), { mode: 'yolo', model_profile: 'quality' });
+    assert.deepStrictEqual(JSON.parse(result.output).skipped, DETECTED_KEYS);
+  });
+
+  // docs/CLI-TOOLS.md lists the keys a save never stores; it must name exactly
+  // the keys the verb skips, in the same order.
+  test('the CLI-TOOLS.md list of never-saved keys is the list the verb skips', () => {
+    const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'CLI-TOOLS.md'), 'utf-8').split(/\s+/).join(' ');
+    const lead = 'These keys are never saved: the search flags that new projects detect from this machine (';
+    const start = doc.indexOf(lead);
+    assert.ok(start !== -1, 'CLI-TOOLS.md must keep the never-saved sentence');
+    const listed = doc.slice(start + lead.length, doc.indexOf(')', start + lead.length));
+    assert.deepStrictEqual([...listed.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]), DETECTED_KEYS);
+  });
+
+  test('a save that gives only search flags writes an empty store and lists every flag as skipped', (t) => {
+    const { save, read } = store(t);
+    const result = save({ brave_search: true, firecrawl: true });
+    assert.ok(result.success, result.error);
+    assert.deepStrictEqual(JSON.parse(result.output), { saved: true, created: true, path: JSON.parse(result.output).path, skipped: ['brave_search', 'firecrawl'] });
+    assert.deepStrictEqual(read(), {});
+  });
+
+  // config-set accepts `{}` as parallelization's value, and the loader reads an
+  // object without `enabled` as the default, which is on. So `{}` sets nothing:
+  // a stored value of any shape stays, and none is created.
+  for (const [label, stored] of [['false', false], ['true', true], ['an object', { enabled: false }], ['absent', undefined]]) {
+    test(`an empty object given as a setting value leaves a stored ${label} as it was`, (t) => {
+      const before = stored === undefined ? { model_profile: 'quality' } : { parallelization: stored, model_profile: 'quality' };
+      const { save, read } = store(t, JSON.stringify(before));
+      const result = save({ parallelization: {} });
+      assert.ok(result.success, result.error);
+      assert.deepStrictEqual(read(), before);
+    });
+  }
+
+  // The same at any depth: a section patch whose leaves are all `{}` sets
+  // nothing, and neither does a null for a key the stored value does not hold.
+  for (const [label, before, settings] of [
+    ['{"enabled":{}} over a stored parallelization: false', { parallelization: false }, { parallelization: { enabled: {} } }],
+    ['{"enabled":{}} over a stored parallelization: true', { parallelization: true }, { parallelization: { enabled: {} } }],
+    ['{"branching_strategy":{}} over a stored scalar git', { git: 'x' }, { git: { branching_strategy: {} } }],
+    ['{"gsd-planner":{}} over a stored empty model_overrides', { model_overrides: {} }, { model_overrides: { 'gsd-planner': {} } }],
+  ]) {
+    test(`a save of ${label} leaves the store as it was`, (t) => {
+      const { save, read } = store(t, before);
+      const result = save(settings);
+      assert.ok(result.success, result.error);
+      assert.deepStrictEqual(read(), before);
+    });
+  }
+
+  test('a section patch that sets a value replaces a stored non-object', (t) => {
+    const { save, read } = store(t, { parallelization: true });
+    assert.ok(save({ parallelization: { enabled: false } }).success);
+    assert.deepStrictEqual(read(), { parallelization: { enabled: false } });
+  });
+
+  // parallelization is a boolean, or an object whose `enabled` holds it. Where
+  // the stored value and the saved one differ in shape, the boolean is merged
+  // as `enabled`, so neither a section field nor a boolean turns the stored
+  // setting over, and a null `enabled` clears a stored boolean.
+  for (const [label, before, settings, after] of [
+    ['a section field over a stored false', { parallelization: false }, { parallelization: { max_concurrent_agents: 3 } }, { parallelization: { enabled: false, max_concurrent_agents: 3 } }],
+    ['a section field over a stored true', { parallelization: true }, { parallelization: { max_concurrent_agents: 3 } }, { parallelization: { enabled: true, max_concurrent_agents: 3 } }],
+    ['{"enabled":null} over a stored false', { parallelization: false }, { parallelization: { enabled: null } }, {}],
+    ['{"enabled":null} over a stored true', { parallelization: true }, { parallelization: { enabled: null } }, {}],
+    ['true over a stored section', { parallelization: { enabled: false, max_concurrent_agents: 3 } }, { parallelization: true }, { parallelization: { enabled: true, max_concurrent_agents: 3 } }],
+    ['false over a stored section without enabled', { parallelization: { max_concurrent_agents: 3 } }, { parallelization: false }, { parallelization: { max_concurrent_agents: 3, enabled: false } }],
+    ['null over a stored section', { parallelization: { enabled: false, max_concurrent_agents: 3 } }, { parallelization: null }, {}],
+  ]) {
+    test(`parallelization: a save of ${label} keeps what the stored value meant`, (t) => {
+      const { save, read } = store(t, { model_profile: 'quality', ...before });
+      const result = save(settings);
+      assert.ok(result.success, result.error);
+      assert.deepStrictEqual(read(), { model_profile: 'quality', ...after });
+    });
+  }
+
+  test('parallelization: a section field saved over a stored false still resolves to false', (t) => {
+    const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
+    const { gsdHome, save } = store(t, { parallelization: false });
+    assert.ok(save({ parallelization: { max_concurrent_agents: 3 } }).success);
+    const outside = tempProject(t);
+    const loaded = withIsolatedProcessState(() => {
+      process.env.GSD_HOME = gsdHome;
+      return loadConfig(stubProjectContext(outside));
+    });
+    assert.strictEqual(loaded.parallelization, false);
+  });
+
+  // Only a boolean is carried into `enabled`. The loader reads a top-level
+  // non-boolean as the default (on); carried into `enabled` it would be read as
+  // itself, so a stored 0 would turn the setting off when only a sibling was saved.
+  for (const [label, stored] of [['0', 0], ['"false"', 'false'], ['[]', []]]) {
+    test(`parallelization: a section field saved over a stored ${label} keeps reading as the default`, (t) => {
+      const { loadConfig, CONFIG_DEFAULTS } = require('../gsd-core/bin/lib/config-loader.cjs');
+      const { gsdHome, env, save, read } = store(t, { parallelization: stored });
+      assert.ok(save({ parallelization: { max_concurrent_agents: 3 } }).success);
+      assert.deepStrictEqual(read(), { parallelization: { max_concurrent_agents: 3 } });
+      const outside = tempProject(t);
+      const loaded = withIsolatedProcessState(() => {
+        process.env.GSD_HOME = gsdHome;
+        return loadConfig(stubProjectContext(outside));
+      });
+      assert.strictEqual(loaded.parallelization, CONFIG_DEFAULTS.parallelization);
+      const projectDir = tempProject(t);
+      assert.ok(runGsdTools(['config-new-project', '{}'], projectDir, env).success);
+      assert.strictEqual(loadConfig(stubProjectContext(projectDir)).parallelization, CONFIG_DEFAULTS.parallelization);
+    });
+  }
+
+  test('a saved {} leaves a stored parallelization: false resolving to false', (t) => {
+    const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
+    const { gsdHome, save } = store(t, { parallelization: false });
+    assert.ok(save({ parallelization: {} }).success);
+    const outside = tempProject(t);
+    const loaded = withIsolatedProcessState(() => {
+      process.env.GSD_HOME = gsdHome;
+      return loadConfig(stubProjectContext(outside));
+    });
+    assert.strictEqual(loaded.parallelization, false);
+  });
+
+  test('a save with no search flags reports an empty skipped list', (t) => {
+    const { save } = store(t);
+    const result = save({ mode: 'yolo' });
+    assert.ok(result.success, result.error);
+    assert.deepStrictEqual(JSON.parse(result.output).skipped, []);
+  });
+
+  for (const [label, contents] of [['not valid JSON', '{"model_profile": "quality",'], ['not a JSON object', '["quality"]']]) {
+    test(`a store that is ${label} is refused and left byte-identical`, (t) => {
+      const { defaultsPath, save } = store(t, contents);
+      assertRefused(save({ model_profile: 'balanced' }), 'config_defaults_invalid');
+      assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), contents);
+    });
+  }
+
+  test('settings that are not a JSON object are refused before the store is touched', (t) => {
+    const { defaultsPath, save } = store(t);
+    assertRefused(save(['model_profile']), 'usage');
+    assert.ok(!fs.existsSync(defaultsPath));
+  });
+});
+
+describe('#5681 regression: a saved setting replaces its legacy flat or nested twin', () => {
+  // Merging kept both spellings of a setting, and the stale one won: the loader
+  // reads a flat key first, and new-project creation keeps a nested value over a
+  // flat one. Each row follows the save through config-new-project and loadConfig.
+  const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
+  function newProjectAfterSave(t, defaults, settings) {
+    const home = defaultsHome(t, defaults);
+    const projectDir = tempProject(t);
+    const saved = home.save(settings, projectDir);
+    assert.ok(saved.success, saved.error);
+    const created = runGsdTools(['config-new-project', '{}'], projectDir, home.env);
+    assert.ok(created.success, created.error);
+    return { config: loadConfig(stubProjectContext(projectDir)), store: home.read() };
+  }
+
+  test('turning research off wins over a stale flat research: true', (t) => {
+    const { config } = newProjectAfterSave(t, { research: true }, { workflow: { research: false } });
+    assert.strictEqual(config.research, false);
+  });
+
+  // The save must use the nested spelling: new-project creation always writes
+  // git.branching_strategy (default "none"), and the loader keeps a set nested
+  // key over a flat one, so a saved flat "phase" came back as "none".
+  test('a saved non-default branching strategy reaches a new project', (t) => {
+    const { config } = newProjectAfterSave(t, {}, { git: { branching_strategy: 'phase' } });
+    assert.strictEqual(config.branching_strategy, 'phase');
+  });
+
+  // New-project creation writes the flat commit_docs and search_gitignored, and
+  // the loader reads the flat key first, so a saved nested spelling must reach
+  // that flat key: the save has dropped the flat value.
+  test('a saved nested planning.commit_docs reaches a new project over a stale flat value', (t) => {
+    const { config, store } = newProjectAfterSave(t, { commit_docs: true }, { planning: { commit_docs: false } });
+    assert.deepStrictEqual(store, { planning: { commit_docs: false } });
+    assert.strictEqual(config.commit_docs, false);
+  });
+
+  test('a saved nested planning.search_gitignored reaches a new project over a stale flat value', (t) => {
+    const { config, store } = newProjectAfterSave(t, { search_gitignored: false }, { planning: { search_gitignored: true } });
+    assert.deepStrictEqual(store, { planning: { search_gitignored: true } });
+    assert.strictEqual(config.search_gitignored, true);
+  });
+
+  // config-ensure-section and config-set-model-profile create a missing project
+  // config from the same store, so its nested commit_docs reaches theirs too.
+  for (const argv of [['config-ensure-section'], ['config-set-model-profile', 'quality']]) {
+    test(`a nested planning.commit_docs in the store reaches the config ${argv[0]} creates`, (t) => {
+      const { env } = defaultsHome(t, { planning: { commit_docs: false } });
+      const projectDir = tempProject(t);
+      const created = runGsdTools(argv, projectDir, env);
+      assert.ok(created.success, created.error);
+      const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+      assert.strictEqual(written.commit_docs, false);
+      assert.strictEqual(loadConfig(stubProjectContext(projectDir)).commit_docs, false);
+    });
+  }
+
+  // A workstream config is merged over the root's before the loader's
+  // flat-first read, so the new project must carry the flat key with the chosen
+  // value: a nested-only workstream config would lose to the root's flat
+  // `commit_docs: true`, and planning files would be committed.
+  test('a nested choice in a workstream overrides the flat value in the root config', (t) => {
+    const { gsdHome } = defaultsHome(t, JSON.stringify({ commit_docs: true, search_gitignored: false }));
+    const projectDir = tempProject(t);
+    const env = { GSD_HOME: gsdHome };
+    fs.mkdirSync(path.join(projectDir, '.planning'), { recursive: true });
+    fs.writeFileSync(path.join(projectDir, '.planning', 'config.json'), JSON.stringify({ commit_docs: true, search_gitignored: false }));
+    const created = runGsdTools(['config-new-project', JSON.stringify({ planning: { commit_docs: false, search_gitignored: true } }), '--ws', 'lane'], projectDir, env);
+    assert.ok(created.success, created.error);
+    const read = (key) => JSON.parse(runGsdTools(['config-get', key, '--ws', 'lane'], projectDir, env).output);
+    assert.strictEqual(read('commit_docs'), false);
+    assert.strictEqual(read('search_gitignored'), true);
+  });
+
+  // The flat key the template writes takes the chosen value, and a nested twin
+  // in the new project is given the same value, so the two spellings agree.
+  // A nested value of another type than the template's default counts as no
+  // setting. Copied into the flat key, a string "false" would read as false to
+  // config-get but as true to check-commit, and a stored 1e400 (Infinity) would
+  // be written as null.
+  test('a nested commit_docs that is not a boolean is no setting', (t) => {
+    for (const bad of ['"false"', '0', '1e400']) {
+      for (const [label, store, choices, want] of [
+        ['in the store', `{"planning":{"commit_docs":${bad}}}`, '{}', true],
+        ['as a choice', '{}', `{"planning":{"commit_docs":${bad}}}`, true],
+        ['as a choice over a flat store value', '{"commit_docs":false}', `{"planning":{"commit_docs":${bad}}}`, false],
+      ]) {
+        const { gsdHome } = defaultsHome(t, store);
+        const projectDir = tempProject(t);
+        const created = runGsdTools(['config-new-project', choices], projectDir, { GSD_HOME: gsdHome });
+        assert.ok(created.success, created.error);
+        const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+        assert.strictEqual(written.commit_docs, want, `${bad} ${label}: flat`);
+        // Each case's store or choices give planning.commit_docs, so the project has it.
+        assert.ok(written.planning !== null && typeof written.planning === 'object' && Object.hasOwn(written.planning, 'commit_docs'), `${bad} ${label}: nested written`);
+        assert.strictEqual(written.planning.commit_docs, want, `${bad} ${label}: nested`);
+      }
+    }
+  });
+
+  // Outside a project the loader reads the store as a new project made from it
+  // does. commit_docs and search_gitignored, which the template writes flat, take
+  // a nested value only of the default's type (copied flat, a string "false"
+  // would read as true to check-commit); every other twin is read as stored,
+  // because new-project creation copies it as stored.
+  test('outside a project and in a new project, a stored nested twin reads the same', (t) => {
+    const { CONFIG_DEFAULTS } = require('../gsd-core/bin/lib/config-loader.cjs');
+    for (const [stored, key, want] of [
+      [{ planning: { commit_docs: 'false' } }, 'commit_docs', CONFIG_DEFAULTS.commit_docs],
+      [{ planning: { commit_docs: false } }, 'commit_docs', false],
+      [{ workflow: { research: 'false' } }, 'research', 'false'],
+      [{ workflow: { post_planning_gaps: 0 } }, 'post_planning_gaps', 0],
+      [{ workflow: { subagent_timeout: '5' } }, 'subagent_timeout', '5'],
+      [{ workflow: { subagent_timeout: 5000 } }, 'subagent_timeout', 5000],
+    ]) {
+      const { gsdHome } = defaultsHome(t, stored);
+      const outside = tempProject(t);
+      const loaded = withIsolatedProcessState(() => {
+        process.env.GSD_HOME = gsdHome;
+        return loadConfig(stubProjectContext(outside));
+      });
+      assert.strictEqual(loaded[key], want, `${JSON.stringify(stored)}: ${key} outside a project`);
+      const projectDir = tempProject(t);
+      assert.ok(runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome }).success);
+      assert.strictEqual(loadConfig(stubProjectContext(projectDir))[key], want, `${JSON.stringify(stored)}: ${key} in a new project`);
+    }
+  });
+
+  // In a project and outside one, config-get and the loader read a stored
+  // parallelization alike: a value that is neither a boolean nor an object is
+  // no setting to either, as with no store at all.
+  test('config-get and loadConfig read a stored parallelization that is neither a boolean nor an object alike, in a project and outside one', (t) => {
+    const read = (stored, inProject) => {
+      const { gsdHome } = defaultsHome(t, stored);
+      const projectDir = tempProject(t);
+      if (inProject) {
+        fs.mkdirSync(path.join(projectDir, '.planning'), { recursive: true });
+        fs.writeFileSync(path.join(projectDir, '.planning', 'config.json'), JSON.stringify({ model_profile: 'balanced' }));
+      }
+      const got = runGsdTools(['--json-errors', 'config-get', 'parallelization'], projectDir, { GSD_HOME: gsdHome });
+      const loaded = withIsolatedProcessState(() => {
+        process.env.GSD_HOME = gsdHome;
+        return loadConfig(stubProjectContext(projectDir)).parallelization;
+      });
+      // The exit status, and the value read or the typed reason of the refusal.
+      const result = got.exitCode === 0 ? { value: JSON.parse(got.output) } : { reason: JSON.parse(got.error).reason };
+      return { exitCode: got.exitCode, ...result, loaded };
+    };
+    for (const inProject of [true, false]) {
+      const where = inProject ? 'in a project' : 'outside a project';
+      const unset = read(undefined, inProject);
+      assert.strictEqual(unset.loaded, true, where);
+      for (const stored of ['"yes"', '0', '"false"', 'null', '[]']) {
+        assert.deepStrictEqual(read(`{"parallelization":${stored}}`, inProject), unset, `${stored} ${where}`);
+      }
+      assert.deepStrictEqual(read('{"parallelization":false}', inProject), { exitCode: 0, value: false, loaded: false }, where);
+    }
+  });
+
+  // The twins the template writes flat are the loader's FLAT_WRITTEN_TWIN_KEYS, in
+  // both directions: a new project made with no store and no choices writes each
+  // of them flat, and each flat key it writes that has a nested twin is one of them.
+  test('the flat-written twins are exactly the twins a new project writes flat', (t) => {
+    const { FLAT_WRITTEN_TWIN_KEYS, NESTED_TWINS } = require('../gsd-core/bin/lib/config-loader.cjs');
+    const projectDir = tempProject(t);
+    const { gsdHome } = defaultsHome(t);
+    assert.ok(runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome }).success);
+    const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+    assert.deepStrictEqual([...FLAT_WRITTEN_TWIN_KEYS].sort(), ['commit_docs', 'search_gitignored']);
+    for (const key of FLAT_WRITTEN_TWIN_KEYS) assert.ok(Object.hasOwn(written, key), key);
+    const writtenFlatTwins = NESTED_TWINS.map(({ key }) => key).filter((key) => Object.hasOwn(written, key));
+    assert.deepStrictEqual(writtenFlatTwins.sort(), [...FLAT_WRITTEN_TWIN_KEYS].sort());
+  });
+
+  test('check-commit refuses planning files when a string "false" was chosen over a stored false', async (t) => {
+    const { gitOrThrow } = require('./helpers/git-fixture.cjs');
+    const commands = require('../gsd-core/bin/lib/commands.cjs');
+    const { gsdHome } = defaultsHome(t, JSON.stringify({ commit_docs: false }), { inProcess: true });
+    const projectDir = tempProject(t);
+    gitOrThrow(['init', '-q'], { cwd: projectDir });
+    const created = runGsdTools(['config-new-project', JSON.stringify({ planning: { commit_docs: 'false' } })], projectDir, { GSD_HOME: gsdHome });
+    assert.ok(created.success, created.error);
+    // In-process, the verb's refusal is its error() call (ok: false); any other
+    // throw, a crash included, fails the row instead of reading as a refusal.
+    const check = () => runQuietly(() => commands.cmdCheckCommit(stubProjectContext(projectDir), true));
+    const unstaged = await check();
+    assert.strictEqual(unstaged.ok, true, unstaged.err);
+    fs.writeFileSync(path.join(projectDir, '.planning', 'REVIEW.md'), '# Review\n');
+    gitOrThrow(['add', '.planning/REVIEW.md'], { cwd: projectDir });
+    const staged = await check();
+    assert.strictEqual(staged.ok, false, 'a staged .planning/ file must be refused');
+  });
+
+  test('the flat and nested commit_docs of a new project agree', (t) => {
+    for (const [label, store, choices, want] of [
+      ['a saved nested default', { planning: { commit_docs: false } }, {}, false],
+      ['a flat choice over a saved nested default', { planning: { commit_docs: false } }, { commit_docs: true }, true],
+      ['a nested choice over a flat store value', { commit_docs: false }, { planning: { commit_docs: true } }, true],
+    ]) {
+      const { gsdHome } = defaultsHome(t, JSON.stringify(store));
+      const projectDir = tempProject(t);
+      const created = runGsdTools(['config-new-project', JSON.stringify(choices)], projectDir, { GSD_HOME: gsdHome });
+      assert.ok(created.success, created.error);
+      const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+      assert.strictEqual(written.commit_docs, want, `${label}: flat`);
+      assert.strictEqual(written.planning.commit_docs, want, `${label}: nested`);
+      assert.strictEqual(loadConfig(stubProjectContext(projectDir)).commit_docs, want, `${label}: resolved`);
+    }
+  });
+
+  test('a null nested commit_docs in the store is no setting, so the template default stands', (t) => {
+    const { gsdHome } = defaultsHome(t, JSON.stringify({ planning: { commit_docs: null, search_gitignored: null } }));
+    const projectDir = tempProject(t);
+    const created = runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome });
+    assert.ok(created.success, created.error);
+    const config = loadConfig(stubProjectContext(projectDir));
+    assert.strictEqual(config.commit_docs, true);
+    assert.strictEqual(config.search_gitignored, false);
+  });
+
+  test('a null flat commit_docs in the store is no setting, so the template default stands', (t) => {
+    const { gsdHome } = defaultsHome(t, JSON.stringify({ commit_docs: null }));
+    const projectDir = tempProject(t);
+    const created = runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome });
+    assert.ok(created.success, created.error);
+    assert.strictEqual(loadConfig(stubProjectContext(projectDir)).commit_docs, true);
+  });
+
+  // A hand-written flat null beside a nested value: the loader's flat-first read
+  // stops at the null and resolves the default, so new-project creation must
+  // resolve the default too, not the nested value behind the null.
+  for (const [key, nestedValue, fallback] of [['commit_docs', false, true], ['search_gitignored', true, false]]) {
+    test(`a null flat ${key} beside a nested value resolves the default in the loader and in a new project alike`, (t) => {
+      const { gsdHome } = defaultsHome(t, JSON.stringify({ [key]: null, planning: { [key]: nestedValue } }));
+      const projectDir = tempProject(t);
+      const outside = tempProject(t);
+      const created = runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome });
+      assert.ok(created.success, created.error);
+      const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+      assert.strictEqual(written[key], fallback, 'new project');
+      if (key === 'commit_docs') {
+        // The global-defaults branch projects commit_docs (not search_gitignored).
+        const loaded = withIsolatedProcessState(() => {
+          process.env.GSD_HOME = gsdHome;
+          return loadConfig(stubProjectContext(outside));
+        });
+        assert.strictEqual(loaded[key], fallback, 'loader outside a project');
+      }
+    });
+  }
+
+  // Every twin the loader reads (CONFIG_KEY_ALIASES, less parallelization, whose
+  // nested field sits under the flat key): its nested spelling saved with a
+  // value that is not the default, over a store holding the flat default, is
+  // the value the loader resolves in a new project.
+  test('every saved nested twin reaches a new project as the value the loader resolves', (t) => {
+    const { CONFIG_KEY_ALIASES, CONFIG_DEFAULTS, readResolvedAlias } = require('../gsd-core/bin/lib/config-loader.cjs');
+    const chosen = {
+      sub_repos: ['svc'], branching_strategy: 'phase', base_branch: 'trunk', max_prompt_tokens: 50000,
+      phase_branch_template: 'p/{phase}-{slug}', milestone_branch_template: 'm/{milestone}-{slug}', quick_branch_template: 'q/{num}-{slug}',
+    };
+    const twins = CONFIG_KEY_ALIASES.filter((alias) => alias.section !== alias.key);
+    assert.ok(twins.some((alias) => alias.key === 'commit_docs'), 'precondition: commit_docs is a twin');
+    for (const alias of twins) {
+      const fallback = CONFIG_DEFAULTS[alias.key];
+      const want = Object.hasOwn(chosen, alias.key) ? chosen[alias.key]
+        : typeof fallback === 'number' ? fallback + 1 : typeof fallback === 'boolean' ? !fallback : true;
+      const { config } = newProjectAfterSave(t, { [alias.key]: fallback ?? false }, { [alias.section]: { [alias.field]: want } });
+      assert.deepStrictEqual(readResolvedAlias(config, alias), want, `${alias.section}.${alias.field}`);
+    }
+  });
+
+  // The same order holds for config-new-project's own choices: a nested
+  // choice is not shadowed by the template's flat default, and it outranks a
+  // saved default under either spelling.
+  test('a nested planning choice reaches the new project over the template and the store', (t) => {
+    const { gsdHome } = defaultsHome(t, JSON.stringify({ commit_docs: true }));
+    const projectDir = tempProject(t);
+    const created = runGsdTools(['config-new-project', JSON.stringify({ planning: { commit_docs: false } })], projectDir, { GSD_HOME: gsdHome });
+    assert.ok(created.success, created.error);
+    assert.strictEqual(loadConfig(stubProjectContext(projectDir)).commit_docs, false);
+  });
+
+  test('a saved branching strategy wins over a stale flat branching_strategy', (t) => {
+    const { config } = newProjectAfterSave(t, { branching_strategy: 'milestone' }, { git: { branching_strategy: 'phase' } });
+    assert.strictEqual(config.branching_strategy, 'phase');
+  });
+
+  // A stale depth beside granularity is never migrated, so it was copied into
+  // every new project's config.json.
+  test('a saved granularity removes a stale depth from the store', (t) => {
+    const { config, store } = newProjectAfterSave(t, { depth: 'quick' }, { granularity: 'fine' });
+    assert.strictEqual(config.granularity, 'fine');
+    assert.deepStrictEqual(store, { granularity: 'fine' });
+  });
+
+  // Outside a project the loader reads these keys flat, then nested, so a save
+  // that stores the nested spelling and drops the flat one keeps a saved
+  // `workflow.research: false`.
+  test('turning research off outside a project survives the save that drops the flat spelling', (t) => {
+    const { gsdHome } = defaultsHome(t, JSON.stringify({ research: false }));
+    const outside = tempProject(t);
+    assert.ok(runGsdTools(['config-save-defaults', JSON.stringify({ workflow: { research: false } })], outside, { GSD_HOME: gsdHome }).success);
+    const loaded = withIsolatedProcessState(() => {
+      process.env.GSD_HOME = gsdHome;
+      return loadConfig(stubProjectContext(outside));
+    });
+    assert.strictEqual(loaded.research, false);
+  });
+
+  // The global-defaults branch reads every twin it projects through the one
+  // list, NESTED_TWINS, so the rows come from that list, not a hand-typed one.
+  test('outside a project, each twin key the loader reads is honored under its nested spelling', (t) => {
+    const { NESTED_TWINS, GLOBAL_DEFAULTS_RESOLUTION_KEYS, CONFIG_DEFAULTS } = require('../gsd-core/bin/lib/config-loader.cjs');
+    const keys = NESTED_TWINS.map((twin) => twin.key).filter((key) => GLOBAL_DEFAULTS_RESOLUTION_KEYS.includes(key));
+    assert.ok(keys.includes('post_planning_gaps') && keys.includes('research_before_questions'), `precondition: the hand-read keys are in the list (${keys.join(', ')})`);
+    const { gsdHome } = defaultsHome(t);
+    fs.mkdirSync(path.join(gsdHome, '.gsd'), { recursive: true });
+    const outside = tempProject(t);
+    const store = {};
+    const want = {};
+    for (const key of keys) {
+      const { section, field } = NESTED_TWINS.find((twin) => twin.key === key);
+      const fallback = CONFIG_DEFAULTS[key];
+      want[key] = typeof fallback === 'number' ? fallback + 1 : !fallback;
+      store[section] = { ...store[section], [field]: want[key] };
+    }
+    fs.writeFileSync(path.join(gsdHome, '.gsd', 'defaults.json'), JSON.stringify(store));
+    const loaded = withIsolatedProcessState(() => {
+      process.env.GSD_HOME = gsdHome;
+      return loadConfig(stubProjectContext(outside));
+    });
+    assert.deepStrictEqual(Object.fromEntries(keys.map((key) => [key, loaded[key]])), want);
+  });
+
+  // A null flat value is the flat key set to null: the read stops there and the
+  // default applies, for every twin outside a project as inside one, whatever
+  // the nested spelling holds.
+  test('outside a project, a null flat twin stops the nested read and resolves the default', (t) => {
+    const { NESTED_TWINS, GLOBAL_DEFAULTS_RESOLUTION_KEYS, CONFIG_DEFAULTS } = require('../gsd-core/bin/lib/config-loader.cjs');
+    const keys = NESTED_TWINS.map((twin) => twin.key).filter((key) => GLOBAL_DEFAULTS_RESOLUTION_KEYS.includes(key));
+    const store = {};
+    for (const key of keys) {
+      const { section, field } = NESTED_TWINS.find((twin) => twin.key === key);
+      const fallback = CONFIG_DEFAULTS[key];
+      store[key] = null;
+      store[section] = { ...store[section], [field]: typeof fallback === 'number' ? fallback + 1 : !fallback };
+    }
+    const { gsdHome } = defaultsHome(t, store);
+    const outside = tempProject(t);
+    const loaded = withIsolatedProcessState(() => {
+      process.env.GSD_HOME = gsdHome;
+      return loadConfig(stubProjectContext(outside));
+    });
+    assert.deepStrictEqual(Object.fromEntries(keys.map((key) => [key, loaded[key]])),
+      Object.fromEntries(keys.map((key) => [key, CONFIG_DEFAULTS[key]])));
+  });
+
+  // The loader reads a flat research_before_questions ahead of
+  // workflow.research_before_questions, so saving the nested one must drop a
+  // stale flat value.
+  test('a saved workflow.research_before_questions replaces a stale flat value', (t) => {
+    const { gsdHome, defaultsPath } = defaultsHome(t, JSON.stringify({ research_before_questions: true }));
+    const outside = tempProject(t);
+    const saved = runGsdTools(['config-save-defaults', JSON.stringify({ workflow: { research_before_questions: false } })], outside, { GSD_HOME: gsdHome });
+    assert.ok(saved.success, saved.error);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(defaultsPath, 'utf-8')), { workflow: { research_before_questions: false } });
+    const loaded = withIsolatedProcessState(() => {
+      process.env.GSD_HOME = gsdHome;
+      return loadConfig(stubProjectContext(outside));
+    });
+    assert.strictEqual(loaded.research_before_questions, false);
+  });
+
+  // A hand-written `depth` naming an Object.prototype member is an unknown depth,
+  // kept as given: read from the depth-to-granularity table it would yield that
+  // member, and the new project would get no granularity.
+  test('a stored depth named like an Object.prototype member is kept as the granularity', (t) => {
+    const { gsdHome } = defaultsHome(t, JSON.stringify({ depth: 'constructor' }));
+    const projectDir = tempProject(t);
+    const created = runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome });
+    assert.ok(created.success, created.error);
+    const config = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+    assert.strictEqual(config.granularity, 'constructor');
+  });
+
+  test('clearing a setting with null removes it and its legacy spelling, so the default applies', (t) => {
+    const { config, store } = newProjectAfterSave(
+      t,
+      { quick_branch_template: 'old/{slug}', git: { quick_branch_template: 'older/{slug}' } },
+      { git: { quick_branch_template: null } },
+    );
+    assert.strictEqual(config.quick_branch_template, null);
+    assert.deepStrictEqual(store, {});
+  });
+
+  /** The save step's JSON in settings.md, parsed, with every `<current>` as null. */
+  function settingsSaveTemplate() {
+    const settingsMd = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'settings.md'), 'utf-8');
+    const open = "DEFAULTS_JSON=$(cat <<'JSON'\n";
+    const start = settingsMd.indexOf(open);
+    assert.ok(start !== -1, 'settings.md must assign DEFAULTS_JSON with a quoted heredoc');
+    const body = settingsMd.slice(start + open.length, settingsMd.indexOf('\nJSON\n', start));
+    return JSON.parse(body.replaceAll('<current>', 'null'));
+  }
+  const dotted = (obj) => keyPathLeaves(obj).map(([keyPath]) => keyPath.join('.')).sort();
+
+  /** The key paths of the JSON sketch in settings.md's update_config step. */
+  function settingsProjectKeys() {
+    const settingsMd = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'settings.md'), 'utf-8');
+    const step = settingsMd.slice(settingsMd.indexOf('<step name="update_config">'));
+    const start = step.indexOf('```json');
+    const sketch = step.slice(start, step.indexOf('```', start + 3));
+    const keys = [];
+    const sections = [];
+    for (const line of sketch.split(/\r?\n/).map((text) => text.trim())) {
+      if (line.startsWith('}')) sections.pop();
+      if (!line.startsWith('"')) continue;
+      const key = line.slice(1, line.indexOf('"', 1));
+      if (line.endsWith('{')) sections.push(key);
+      else keys.push([...sections, key].join('.'));
+    }
+    return keys;
+  }
+
+  // Settings in update_config that the save step leaves out: the flow asks no
+  // question about the first three and only reads the model_policy ones.
+  const NOT_SAVED = [
+    'workflow.text_mode', 'workflow.discuss_mode', 'hooks.workflow_guard',
+    'model_policy.provider', 'model_policy.budget', 'model_policy.high', 'model_policy.medium', 'model_policy.low',
+  ];
+
+  // A setting added to update_config must reach the save step too: an answer the
+  // save leaves out keeps the store's old value, so "Saved as Defaults: Yes" would
+  // be wrong for it.
+  test('every setting in update_config is in the save step or listed as not saved', () => {
+    const projectKeys = settingsProjectKeys();
+    assert.ok(projectKeys.includes('model_profile') && projectKeys.includes('git.create_tag'), `precondition: the update_config keys are read (${projectKeys.join(', ')})`);
+    for (const key of NOT_SAVED) assert.ok(projectKeys.includes(key), `${key} is no longer in update_config; drop it from NOT_SAVED`);
+    const saved = dotted(settingsSaveTemplate());
+    assert.deepStrictEqual(projectKeys.filter((key) => !saved.includes(key)).sort(), [...NOT_SAVED].sort());
+  });
+
+  // Each answer replaces an opposite default an earlier save stored, both ways.
+  // The settings sent are cut from the workflow's own template, so a key missing
+  // from it is not saved and the row fails.
+  for (const key of ['git.create_tag', 'hooks.context_warnings', 'workflow.research_before_questions', 'workflow.use_worktrees']) {
+    for (const answer of [true, false]) {
+      test(`a saved ${key}: ${answer} replaces a stored ${!answer} and reaches a new project`, (t) => {
+        const [section, field] = key.split('.');
+        const template = settingsSaveTemplate();
+        const settings = Object.hasOwn(template[section] ?? {}, field) ? { [section]: { [field]: answer } } : {};
+        const home = defaultsHome(t, { [section]: { [field]: !answer } });
+        const projectDir = tempProject(t);
+        const saved = home.save(settings, projectDir);
+        assert.ok(saved.success, saved.error);
+        assert.strictEqual(valueAt(home.read(), key), answer);
+        const created = runGsdTools(['config-new-project', '{}'], projectDir, home.env);
+        assert.ok(created.success, created.error);
+        const config = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+        assert.strictEqual(valueAt(config, key), answer);
+      });
+    }
+  }
+
+  // "Leave unchanged" drops the use_worktrees line, so the store keeps its value.
+  test('a save without use_worktrees leaves the stored value', (t) => {
+    const { store } = newProjectAfterSave(t, { workflow: { use_worktrees: false } }, { workflow: { research: false } });
+    assert.deepStrictEqual(store, { workflow: { use_worktrees: false, research: false } });
+  });
+
+  // A runtime with no executor isolation takes only `false` for this key, and the
+  // store it saves to is read by every runtime on the machine, so its answer is
+  // never saved, whichever it is.
+  test('the save step drops the use_worktrees answer on a runtime without isolation', () => {
+    const settingsMd = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'workflows', 'settings.md'), 'utf-8');
+    const rule = settingsMd.split(/\r?\n/).find((line) => line.startsWith('If "Yes": `config-save-defaults`'));
+    assert.ok(rule, 'settings.md must describe how the save step fills its settings');
+    const sentence = rule.slice(rule.indexOf('`use_worktrees` comes only from its answer'));
+    assert.strictEqual(
+      sentence,
+      '`use_worktrees` comes only from its answer: drop it if unanswered, "Leave unchanged", or `INSPECTED_ISOLATION` is `none`.',
+    );
+  });
+
+  // The same store seeds projects of every runtime. Where executors cannot be
+  // isolated, the dispatch gate stops on `true`, so only `false` is copied there.
+  // Each command that creates config.json is a row.
+  const CREATORS = [
+    ['config-new-project', ['config-new-project', '{}']],
+    ['config-ensure-section', ['config-ensure-section']],
+    ['config-set-model-profile', ['config-set-model-profile', 'quality']],
+  ];
+  const STORED_WORKTREES = [
+    { runtime: 'claude', stored: true, copied: true },
+    { runtime: 'codex', stored: true, copied: true },
+    { runtime: 'cline', stored: true, copied: false },
+    { runtime: 'cline', stored: 'true', copied: false },
+    { runtime: 'cline', stored: null, copied: false },
+    { runtime: 'cline', stored: false, copied: true },
+  ];
+  for (const [command, args] of CREATORS) {
+    for (const { runtime, stored, copied } of STORED_WORKTREES) {
+      test(`${command} on ${runtime} ${copied ? 'copies' : 'leaves out'} a stored use_worktrees: ${JSON.stringify(stored)}`, (t) => {
+        const contents = { workflow: { use_worktrees: stored, research: false } };
+        const home = defaultsHome(t, contents);
+        const projectDir = tempProject(t);
+        const created = runGsdTools(args, projectDir, { ...home.env, GSD_RUNTIME: runtime });
+        assert.ok(created.success, created.error);
+        const { workflow } = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+        assert.strictEqual(workflow.research, false, 'the rest of the stored workflow is copied');
+        assert.strictEqual(Object.hasOwn(workflow, 'use_worktrees'), copied);
+        if (copied) assert.strictEqual(workflow.use_worktrees, stored);
+        assert.deepStrictEqual(home.read(), contents, 'the shared store is unchanged');
+      });
+    }
+  }
+
+  // The dispatch gate reads a workstream's runtime from the root config when the
+  // workstream sets none, so its new config follows that runtime, not the
+  // install's (claude here, the default), and a `runtime` choice outranks both.
+  for (const { root, choice, copied } of [
+    { root: 'cline', copied: false },
+    { root: 'codex', copied: true },
+    { root: 'codex', choice: 'cline', copied: false },
+    { root: 'cline', choice: 'codex', copied: true },
+  ]) {
+    for (const [command, args] of choice ? [[CREATORS[0][0], ['config-new-project', JSON.stringify({ runtime: choice })]]] : CREATORS) {
+      const title = `${command} for a workstream under a ${root} root config${choice ? ` with runtime ${choice} chosen` : ''}`;
+      test(`${title} ${copied ? 'copies' : 'leaves out'} a stored use_worktrees: true`, (t) => {
+        const home = defaultsHome(t, { workflow: { use_worktrees: true } });
+        const projectDir = tempProject(t);
+        fs.mkdirSync(path.join(projectDir, '.planning', 'workstreams', 'lane'), { recursive: true });
+        fs.writeFileSync(path.join(projectDir, '.planning', 'config.json'), JSON.stringify({ runtime: root }));
+        const env = { ...home.env, GSD_RUNTIME: '' };
+        const created = runGsdTools([...args, '--ws', 'lane'], projectDir, env);
+        assert.ok(created.success, created.error);
+        const config = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'workstreams', 'lane', 'config.json'), 'utf-8'));
+        assert.strictEqual(valueAt(config, 'workflow.use_worktrees'), copied ? true : undefined);
+        const isolation = runGsdTools(['query', 'inspect-dispatch-isolation', '--raw', '--ws', 'lane'], projectDir, env);
+        assert.ok(isolation.success, isolation.error);
+        assert.strictEqual(isolation.output !== 'none', copied, 'the gate reads the same runtime');
+      });
+    }
+  }
+
+  test('an explicit use_worktrees choice is kept on a runtime without isolation', (t) => {
+    const home = defaultsHome(t, { workflow: { use_worktrees: true } });
+    const projectDir = tempProject(t);
+    const created = runGsdTools(
+      ['config-new-project', JSON.stringify({ workflow: { use_worktrees: true } })],
+      projectDir,
+      { ...home.env, GSD_RUNTIME: 'cline' },
+    );
+    assert.ok(created.success, created.error);
+    const config = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+    assert.strictEqual(valueAt(config, 'workflow.use_worktrees'), true);
+  });
+
+  // Every key the /gsd-settings template saves, each set to a value that is not
+  // its default, over a store holding the stale legacy spellings. The saved
+  // values are what the new project's config.json holds. The keys are checked
+  // against the template in settings.md, so a key the workflow saves under a
+  // spelling new projects drop (a flat branching_strategy) fails here.
+  test('every setting the settings template saves reaches a new project', (t) => {
+    const template = {
+      mode: 'yolo', granularity: 'fine', model_profile: 'quality', commit_docs: false, parallelization: false,
+      git: { branching_strategy: 'phase', quick_branch_template: 'q/{slug}', create_tag: false },
+      hooks: { context_warnings: false },
+      workflow: {
+        research: false, plan_check: false, verifier: false, auto_advance: true, nyquist_validation: false,
+        pattern_mapper: false, ui_phase: false, ui_safety_gate: false, ai_integration_phase: false, tdd_mode: true,
+        code_review: false, code_review_depth: 'deep', ui_review: false, skip_discuss: true, compact_content: true,
+        agent_hint_routing: false, research_before_questions: true, use_worktrees: false,
+      },
+      plan_review: { source_grounding: false },
+      intel: { enabled: true },
+      graphify: { enabled: true, auto_update: true },
+    };
+    assert.deepStrictEqual(dotted(template), dotted(settingsSaveTemplate()));
+
+    const { gsdHome } = defaultsHome(t);
+    fs.mkdirSync(path.join(gsdHome, '.gsd'), { recursive: true });
+    const projectDir = tempProject(t);
+    fs.writeFileSync(path.join(gsdHome, '.gsd', 'defaults.json'), JSON.stringify({
+      research: true, plan_checker: true, branching_strategy: 'none', quick_branch_template: 'old/{slug}', depth: 'quick',
+    }));
+    const env = { GSD_HOME: gsdHome };
+    assert.ok(runGsdTools(['config-save-defaults', JSON.stringify(template)], projectDir, env).success);
+    assert.ok(runGsdTools(['config-new-project', '{}'], projectDir, env).success);
+    const created = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+    for (const [keyPath, want] of keyPathLeaves(template)) {
+      assert.strictEqual(valueAt(created, keyPath.join('.')), want, keyPath.join('.'));
+    }
+    const config = loadConfig(stubProjectContext(projectDir));
+    assert.strictEqual(config.research, false);
+    assert.strictEqual(config.plan_checker, false);
+    assert.strictEqual(config.branching_strategy, 'phase');
+    assert.strictEqual(config.quick_branch_template, 'q/{slug}');
+    assert.strictEqual(config.granularity, 'fine');
+  });
+});
+
+describe('#5681: a save removes the other spelling of every spelling twin', () => {
+  // Table-driven over SPELLING_TWINS, the one list of [legacy, canonical] pairs,
+  // so a new CONFIG_KEY_ALIASES entry is covered without a new row.
+  const { SPELLING_TWINS } = configLib;
+  const at = valueAt;
+  const nested = (dotted, value) => {
+    const [head, field] = dotted.split('.');
+    return field === undefined ? { [head]: value } : { [head]: { [field]: value } };
+  };
+  const store = defaultsHome;
+
+  test('the twin pairs are the loader\'s NESTED_TWINS, and depth is retired for granularity', () => {
+    const { NESTED_TWINS } = require('../gsd-core/bin/lib/config-loader.cjs');
+    assert.deepStrictEqual(SPELLING_TWINS.map(([legacy, canonical]) => `${legacy}=${canonical}`),
+      NESTED_TWINS.map(({ key, section, field }) => `${key}=${section}.${field}`));
+    assert.deepStrictEqual(configLib.RETIRED_SPELLINGS, [['depth', 'granularity']]);
+  });
+
+  // A save of granularity removes a stored depth, which the loader would read
+  // only while granularity is absent; depth itself is refused by the
+  // config-set rules, so it never removes a stored granularity.
+  test('saving granularity drops a stored depth, and depth is refused untouched', (t) => {
+    const { defaultsPath, save, read } = store(t, { mode: 'yolo', depth: 'quick' });
+    assert.ok(save({ granularity: {} }).success);
+    assert.deepStrictEqual(read(), { mode: 'yolo', depth: 'quick' }, 'an empty granularity sets nothing and keeps depth');
+    assert.ok(save({ granularity: 'fine' }).success);
+    assert.deepStrictEqual(read(), { mode: 'yolo', granularity: 'fine' });
+    const before = fs.readFileSync(defaultsPath, 'utf-8');
+    assertRefused(save({ depth: 'quick' }), 'config_invalid_key');
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
+  });
+
+  test('saving each canonical spelling drops its stale legacy spelling', (t) => {
+    assert.ok(SPELLING_TWINS.length > 0, 'precondition: the twin table is not empty');
+    const seeded = {};
+    const patch = {};
+    for (const [legacy, canonical] of SPELLING_TWINS) {
+      seeded[legacy] = 'stale-legacy';
+      const [head, field] = canonical.split('.');
+      if (field === undefined) patch[head] = true;
+      else patch[head] = { ...patch[head], [field]: true };
+    }
+    // config-set's value rules accept `true` for every canonical key; the row is
+    // about which spelling survives, not the value.
+    const { save, read } = store(t, seeded);
+    const result = save(patch);
+    assert.ok(result.success, result.error);
+    const saved = read();
+    for (const [legacy, canonical] of SPELLING_TWINS) {
+      assert.strictEqual(at(saved, legacy), undefined, `${legacy} must be dropped when ${canonical} is saved`);
+      assert.strictEqual(at(saved, canonical), true, `${canonical} must hold the saved value`);
+    }
+  });
+
+  test('saving a legacy spelling drops its stale canonical spelling, or is refused untouched', (t) => {
+    const accepted = [];
+    for (const [legacy, canonical] of SPELLING_TWINS) {
+      const seeded = nested(canonical, 'stale-canonical');
+      const { defaultsPath, save, read } = store(t, seeded);
+      const before = fs.readFileSync(defaultsPath, 'utf-8');
+      const result = save({ [legacy]: true });
+      if (result.success) {
+        accepted.push(legacy);
+        assert.strictEqual(at(read(), canonical), undefined, `${canonical} must be dropped when ${legacy} is saved`);
+        assert.strictEqual(at(read(), legacy), true);
+      } else {
+        assertRefused(result, 'config_invalid_key');
+        assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before, `a refused ${legacy} save must leave the store as it was`);
+      }
+    }
+    // The settings template saves the flat `commit_docs`, so this direction is live.
+    assert.ok(accepted.includes('commit_docs'), `commit_docs must be an accepted legacy spelling (accepted: ${accepted.join(', ')})`);
+  });
+
+  // An empty object sets nothing, so it must not count as saving its spelling
+  // either: a stored other spelling keeps its value and the loader its reading.
+  test('an empty object under either spelling leaves both spellings as stored', (t) => {
+    const accepted = [];
+    for (const [legacy, canonical] of SPELLING_TWINS) {
+      for (const [given, other] of [[canonical, legacy], [legacy, canonical]]) {
+        for (const hollow of [{}, { x: {} }]) {
+          const seeded = { mode: 'yolo', ...nested(other, 'stored') };
+          const { save, read } = store(t, seeded);
+          const result = save(nested(given, hollow));
+          if (!result.success) continue; // a refused save writes nothing (rows above)
+          accepted.push(given);
+          assert.deepStrictEqual(read(), seeded, `${JSON.stringify(nested(given, hollow))} must leave ${other} as stored`);
+        }
+      }
+    }
+    for (const spelling of ['workflow.verifier', 'workflow.text_mode', 'commit_docs']) {
+      assert.ok(accepted.includes(spelling), `precondition: an empty ${spelling} is accepted (accepted: ${accepted.join(', ')})`);
+    }
+  });
+
+  test('a null for either spelling clears the other spelling too', (t) => {
+    const { save, read } = store(t, { mode: 'yolo', verifier: false, depth: 'deep' });
+    const result = save({ workflow: { verifier: null }, granularity: null });
+    assert.ok(result.success, result.error);
+    assert.deepStrictEqual(read(), { mode: 'yolo' });
+  });
+
+  // The installer's defaults writers hold this lock for their read-modify-write
+  // (bin/install.js), so a save that holds it cannot interleave with them.
+  test('a save holds the installer lock on .gsd/ while it writes, and releases it on every path', async (t) => {
+    const { gsdHome, lockPath } = defaultsHome(t, undefined, { inProcess: true });
+    const heldAtWrite = [];
+    const realRename = fs.renameSync;
+    t.mock.method(fs, 'renameSync', function (from, to) {
+      if (path.basename(String(to)) === 'defaults.json') heldAtWrite.push(fs.existsSync(lockPath));
+      return realRename.apply(this, arguments);
+    });
+
+    const saved = await runQuietly(() => configLib.cmdConfigSaveDefaults(stubProjectContext(gsdHome), JSON.stringify({ mode: 'yolo' }), true));
+    assert.ok(saved.ok, saved.err);
+    assert.deepStrictEqual(heldAtWrite, [true], 'the store must be written while the lock is held');
+    assert.ok(!fs.existsSync(lockPath), 'the lock must be released after a save');
+
+    fs.writeFileSync(path.join(gsdHome, '.gsd', 'defaults.json'), '{"mode":');
+    const refused = await runQuietly(() => configLib.cmdConfigSaveDefaults(stubProjectContext(gsdHome), JSON.stringify({ mode: 'yolo' }), true));
+    assert.strictEqual(refused.ok, false);
+    assert.ok(!fs.existsSync(lockPath), 'the lock must be released when the save is refused');
+  });
+});
+
+describe('#5681: config-save-defaults holds the settings to the config-set rules', () => {
+  // The store seeds every new project, so it takes only what config-set would
+  // store, as config-new-project's choices do (#5268).
+  const storeWith = defaultsHome;
+  const BEFORE = JSON.stringify({ model_profile: 'quality' });
+
+  // config-set's value rules (validateConfigValue) raise no typed reason, in
+  // config-set as here, so an invalid value is reported as `unknown`.
+  for (const [label, settings, reason, fields] of [
+    ['an unknown key', { workflow: { reserch: true } }, 'config_invalid_key', { key: 'workflow.reserch' }],
+    ['a legacy flat spelling', { branching_strategy: 'phase' }, 'config_invalid_key', { key: 'branching_strategy' }],
+    ['an invalid value', { mode: 'bogus' }, 'unknown', {}],
+    ['a prototype key', JSON.parse('{"workflow":{"__proto__":{"x":1}}}'), 'config_invalid_key', { key: 'workflow.__proto__.x' }],
+  ]) {
+    test(`${label} is refused and the store is left byte-identical`, (t) => {
+      const { defaultsPath, run } = storeWith(t, BEFORE);
+      assert.deepStrictEqual(assertRefused(run([JSON.stringify(settings)]), reason), fields);
+      assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+    });
+  }
+
+  // The key checks are config-new-project's, and the dotted-key and section
+  // refusals name the verb that was run, so they point the user at
+  // config-save-defaults, not at project creation.
+  for (const [label, settings, fields] of [
+    ['a dotted key', { 'workflow.research': true }, { key: 'workflow.research', verb: 'config-save-defaults' }],
+    ['a value given to a section', { workflow: true }, { key: 'workflow', verb: 'config-save-defaults', expected: ['object'] }],
+  ]) {
+    test(`${label} is refused with the key and config-save-defaults named`, (t) => {
+      const { defaultsPath, run } = storeWith(t, BEFORE);
+      assert.deepStrictEqual(assertRefused(run([JSON.stringify(settings)]), 'config_invalid_key'), fields);
+      assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+    });
+  }
+
+  // The control for the prototype-member rows below: a known misspelling does
+  // carry a suggestion.
+  test('a known misspelling is refused with the key it suggests', (t) => {
+    const { defaultsPath, run } = storeWith(t, BEFORE);
+    assert.deepStrictEqual(assertRefused(run([JSON.stringify({ workflow: { nyquist_validation_enabled: true } })]), 'config_invalid_key'),
+      { key: 'workflow.nyquist_validation_enabled', suggestion: 'workflow.nyquist_validation' });
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+  });
+
+  // A numeric setting in a section other than workflow is saved as a number and
+  // reaches a new project made from the store.
+  test('a saved git.commit_timeout_ms is stored and reaches a new project', (t) => {
+    const { gsdHome, save, read } = storeWith(t, BEFORE);
+    assert.ok(save({ git: { commit_timeout_ms: 45000 } }).success);
+    assert.deepStrictEqual(read(), { model_profile: 'quality', git: { commit_timeout_ms: 45000 } });
+    const projectDir = tempProject(t);
+    assert.ok(runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome }).success);
+    const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+    assert.strictEqual(written.git.commit_timeout_ms, 45000);
+  });
+
+  // Which reason each prototype-member name gets. As a setting or section key it
+  // is an unknown key, and the refusal suggests nothing (an inherited lookup
+  // would suggest `[object Object]` for `__proto__` and
+  // `function Object() { [native code] }` for `constructor`). As an entry
+  // under a setting that takes named entries it reaches the prototype-pollution
+  // guard. The JSON is written as text: an object literal's `__proto__` sets
+  // the prototype instead of a key.
+  for (const name of ['__proto__', 'prototype', 'constructor']) {
+    for (const [where, json, reason] of [
+      ['a top-level key', `{"${name}":1}`, 'config_invalid_key'],
+      ['a workflow key', `{"workflow":{"${name}":1}}`, 'config_invalid_key'],
+      ['a model_overrides entry', `{"model_overrides":{"${name}":"opus"}}`, 'config_parse_failed'],
+      ['an agent_skills entry', `{"agent_skills":{"${name}":["x"]}}`, 'config_parse_failed'],
+      ['a models entry', `{"models":{"${name}":"opus"}}`, 'config_invalid_key'],
+      ['a phase_commit_docs entry', `{"phase_commit_docs":{"${name}":true}}`, 'config_invalid_key'],
+    ]) {
+      test(`${name} as ${where} is refused as ${reason}, suggesting nothing, and the store is left byte-identical`, (t) => {
+        const { defaultsPath, run } = storeWith(t, BEFORE);
+        assert.strictEqual(Object.hasOwn(assertRefused(run([json]), reason), 'suggestion'), false);
+        assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+      });
+    }
+  }
+
+  // CONTRIBUTING.md "CLI and command routing": empty, whitespace-only and
+  // flag-like values. A flag-like positional is taken as the settings JSON.
+  for (const [label, arg] of [['not valid JSON', '{"model_profile":'], ['empty', ''], ['whitespace only', '   '], ['flag-like', '--weird']]) {
+    test(`a settings argument that is ${label} is a usage error`, (t) => {
+      const { defaultsPath, run } = storeWith(t, BEFORE);
+      assertRefused(run([arg]), 'usage');
+      assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+    });
+  }
+
+  // JSON.parse can quote part of its input in its message. That input can hold an
+  // API key (#7417) or an escape character, so the refusal must not quote it.
+  describe('a JSON parse message is not quoted', () => {
+    const HOSTILE = '{"mode":\n\u001b[31mx';
+    for (const [label, seed, args] of [
+      ['config-save-defaults, the settings argument', BEFORE, ['config-save-defaults', HOSTILE]],
+      ['config-save-defaults, the store', HOSTILE, ['config-save-defaults', '{"mode":"yolo"}']],
+      ['config-new-project, the choices argument', BEFORE, ['config-new-project', HOSTILE]],
+    ]) {
+      test(label, (t) => {
+        assert.throws(() => JSON.parse(HOSTILE), (err) => err.message.includes('\n') && err.message.includes('\u001b'), 'precondition: the parse message quotes the input');
+        const { gsdHome, env, readText } = storeWith(t, seed);
+        for (const flags of [['--json-errors'], []]) {
+          const result = runGsdTools([...flags, ...args], gsdHome, env);
+          assert.strictEqual(result.success, false);
+          const message = flags.length > 0 ? JSON.parse(result.error).message : result.error;
+          assert.ok(!message.includes('\n') && !message.includes('\u001b') && !message.includes('[31mx'), JSON.stringify(message));
+          assert.strictEqual(readText(), seed);
+        }
+      });
+    }
+  });
+
+  // Both spellings in one save would both be stored, and the loader and
+  // new-project creation each read a different one first.
+  test('both spellings of one setting in one save is a usage error', (t) => {
+    const { defaultsPath, run } = storeWith(t, BEFORE);
+    assertRefused(run([JSON.stringify({ commit_docs: false, planning: { commit_docs: true } })]), 'usage');
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+  });
+
+  // An empty object sets nothing, so it is neither a second spelling nor a
+  // value of the wrong type.
+  test('an empty object beside the other spelling, or alone, is not refused', (t) => {
+    const { save, read } = storeWith(t, BEFORE);
+    let result = save({ commit_docs: {}, planning: { commit_docs: true } });
+    assert.ok(result.success, result.error);
+    assert.deepStrictEqual(read(), { model_profile: 'quality', planning: { commit_docs: true } });
+    result = save({ search_gitignored: {}, planning: { search_gitignored: { x: {} } } });
+    assert.ok(result.success, result.error);
+    assert.deepStrictEqual(read(), { model_profile: 'quality', planning: { commit_docs: true } });
+  });
+
+  // New-project creation ignores a commit_docs or search_gitignored of another
+  // type than the template's boolean while the loader reads it, so the save
+  // refuses one under either spelling. A JSON 1e400 is Infinity, a number.
+  for (const key of ['commit_docs', 'search_gitignored']) {
+    for (const spelling of [key, `planning.${key}`]) {
+      for (const bad of ['"false"', '0', '1e400', '[]']) {
+        test(`${spelling} given ${bad} is a usage error and the store is left byte-identical`, (t) => {
+          const { defaultsPath, run } = storeWith(t, BEFORE);
+          const json = spelling === key ? `{"${key}":${bad}}` : `{"planning":{"${key}":${bad}}}`;
+          assert.deepStrictEqual(assertRefused(run([json]), 'usage'),
+            { key: spelling, expected: ['boolean'], got: bad === '1e400' ? 'Infinity' : bad });
+          assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+        });
+      }
+    }
+  }
+
+  test('a boolean commit_docs or search_gitignored under either spelling is saved', (t) => {
+    const { defaultsPath, run } = storeWith(t, BEFORE);
+    assert.ok(run([JSON.stringify({ planning: { commit_docs: false, search_gitignored: true } })]).success);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(defaultsPath, 'utf-8')),
+      { model_profile: 'quality', planning: { commit_docs: false, search_gitignored: true } });
+  });
+
+  // The loader reads a parallelization that is neither a boolean nor an object
+  // as no setting, so the save refuses one rather than report it saved.
+  for (const bad of ['"false"', '"yes"', '0']) {
+    test(`parallelization given ${bad} is a usage error and the store is left byte-identical`, (t) => {
+      const { defaultsPath, run } = storeWith(t, BEFORE);
+      assert.deepStrictEqual(assertRefused(run([`{"parallelization":${bad}}`]), 'usage'),
+        { key: 'parallelization', expected: ['boolean', 'object'], got: bad });
+      assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+    });
+  }
+
+  test('a boolean or object parallelization is saved, and a null clears it', (t) => {
+    const { defaultsPath, run } = storeWith(t, BEFORE);
+    const stored = () => JSON.parse(fs.readFileSync(defaultsPath, 'utf-8')).parallelization;
+    for (const value of [false, true, { enabled: false }]) {
+      const result = run([JSON.stringify({ parallelization: value })]);
+      assert.ok(result.success, result.error);
+      assert.deepStrictEqual(stored(), value);
+    }
+    assert.ok(run(['{"parallelization":null}']).success);
+    assert.strictEqual(stored(), undefined);
+  });
+
+  for (const args of [[], ['{}', '{}']]) {
+    test(`${args.length} positionals is a usage error`, (t) => {
+      const { defaultsPath, run } = storeWith(t, BEFORE);
+      assertRefused(run(args), 'usage');
+      assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+    });
+  }
+
+  // The loader's globalDefaultsPath is the one place that names the store
+  // (ADR-1411 Decision 5), so a save writes the file it names.
+  test('the save writes the store globalDefaultsPath names', async (t) => {
+    const { gsdHome, defaultsPath, saveInProcess } = defaultsHome(t, BEFORE, { inProcess: true });
+    const named = path.join(gsdHome, 'elsewhere', 'defaults.json');
+    fs.mkdirSync(path.dirname(named));
+    t.mock.method(require('../gsd-core/bin/lib/config-loader.cjs'), 'globalDefaultsPath', () => named);
+    const result = await saveInProcess({ mode: 'yolo' });
+    assert.ok(result.ok, result.err);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(named, 'utf-8')), { mode: 'yolo' });
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), BEFORE);
+  });
+
+  // In-process, so the fault lands on the store write and nothing before it.
+  // A partial write that fails (ENOSPC) must not reach the store: the old seam
+  // fell back to writing the store in place and truncated it.
+  test('a failed write is reported and leaves the existing store and no temp file', async (t) => {
+    const before = JSON.stringify({ mode: 'interactive', runtime: 'codex' });
+    const { defaultsPath, saveInProcess } = defaultsHome(t, before, { inProcess: true });
+    // Matched by name: the store is written at its resolved path, which spells a
+    // temp dir differently when it sits behind a link (/var is /private/var on macOS).
+    // The temp file is written through an exclusively-created descriptor (#5759),
+    // so the write is matched by the path that descriptor was opened under.
+    t.after(mockPartialWriteThenThrow(fs, (target) => path.basename(String(target)).startsWith('defaults.json'), 5, { resolveDescriptors: true }));
+
+    const result = await saveInProcess({ mode: 'yolo' });
+
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.error.reason, 'config_defaults_write_failed');
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(defaultsPath)), ['defaults.json']);
+  });
+
+  // The temp file is written but cannot replace the store (EACCES on every
+  // attempt, including the rename's retries): the store keeps its bytes, the
+  // temp file is removed, and the lock is released.
+  test('a rename that fails is reported and leaves the existing store, no temp file and no lock', async (t) => {
+    const before = JSON.stringify({ mode: 'interactive', runtime: 'codex' });
+    const { defaultsPath, lockPath, saveInProcess } = defaultsHome(t, before, { inProcess: true });
+    const realRename = fs.renameSync;
+    t.mock.method(fs, 'renameSync', function (from, to) {
+      if (path.basename(String(to)) === 'defaults.json') {
+        throw Object.assign(new Error('EACCES: permission denied, rename (injected)'), { code: 'EACCES' });
+      }
+      return realRename.apply(this, arguments);
+    });
+
+    const result = await saveInProcess({ mode: 'yolo' });
+
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.error.reason, 'config_defaults_write_failed');
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(defaultsPath)), ['defaults.json']);
+    assert.ok(!fs.existsSync(lockPath), 'the lock must be released');
+  });
+});
+
+describe('#5681: config-save-defaults reports lock failures through error()', () => {
+  // A lock that cannot be taken is a typed refusal, not a plain Error (a stack
+  // trace from runMain), and a release that fails never replaces the save's own
+  // result.
+  function inProcessHome(t, contents) {
+    const home = defaultsHome(t, contents, { inProcess: true });
+    fs.mkdirSync(path.dirname(home.defaultsPath), { recursive: true });
+    return { ...home, save: () => home.saveInProcess({ mode: 'yolo' }) };
+  }
+  function failLockUnlink(t, lockPath) {
+    const realUnlink = fs.unlinkSync;
+    t.mock.method(fs, 'unlinkSync', function (target) {
+      if (path.resolve(String(target)) === path.resolve(lockPath)) {
+        throw Object.assign(new Error('EPERM: operation not permitted, unlink (injected)'), { code: 'EPERM' });
+      }
+      return realUnlink.apply(this, arguments);
+    });
+  }
+
+  test('a lock that cannot be released after a save is reported, and the save is kept', async (t) => {
+    const { defaultsPath, lockPath, save } = inProcessHome(t);
+    failLockUnlink(t, lockPath);
+    const result = await save();
+    assert.strictEqual(result.ok, false);
+    const { reason, saved, created, path: savedPath } = result.error;
+    assert.deepStrictEqual({ reason, saved, created, path: savedPath },
+      { reason: 'config_defaults_lock_release_failed', saved: true, created: true, path: defaultsPath });
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(defaultsPath, 'utf-8')), { mode: 'yolo' });
+  });
+
+  test('a lock that cannot be released after a refusal keeps the refusal as the one error', async (t) => {
+    const { defaultsPath, lockPath, save } = inProcessHome(t, '{"mode":');
+    failLockUnlink(t, lockPath);
+    const result = await save();
+    assert.strictEqual(result.ok, false);
+    // runQuietlyJson parses the whole of stderr as one JSON value, so a second
+    // error beside the refusal fails the row.
+    assert.strictEqual(result.error.reason, 'config_defaults_invalid');
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), '{"mode":');
+  });
+
+  // A lock held by another live process is refused with its holder's pid: those
+  // rows hold the lock with a process they spawn, so they live in
+  // config.process.test.cjs.
+
+  // A lock file whose contents name no owner (a crash between creating it and
+  // writing its payload) is never reclaimed, so the refusal names the file.
+  test('a lock file that names no owner is refused with its path and no holder, and left in place', async (t) => {
+    const before = '{"mode":"interactive"}';
+    const { defaultsPath, lockPath, save } = inProcessHome(t, before);
+    fs.writeFileSync(lockPath, '');
+    lockWaitNone(t);
+    const result = await save();
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.error.reason, 'config_defaults_lock_unavailable');
+    assert.strictEqual(result.error.lock_path, lockPath);
+    assert.strictEqual(result.error.holder_pid, undefined);
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
+    assert.ok(fs.existsSync(lockPath), 'the lock file is left for the user');
+  });
+});
+
+describe('#5681: new-project creation migrates a stored depth the way a save writes the store', () => {
+  // The plan reads defaults.json and migrates `depth` to `granularity` in memory;
+  // the rewrite that persists it ran later, unlocked, from that snapshot, so a
+  // config-save-defaults landing in between was overwritten. It now takes the
+  // installer lock, re-reads the store and migrates what it holds then.
+  const installerMigrations = require('../gsd-core/bin/lib/installer-migrations.cjs');
+  function project(t, store) {
+    const home = defaultsHome(t, store, { inProcess: true });
+    const projectDir = tempProject(t);
+    const create = () => runQuietlyJson(() => configLib.cmdConfigNewProject(stubProjectContext(projectDir), '{}', true));
+    return { ...home, projectDir, create };
+  }
+
+  test('a save that lands between the plan and the rewrite is kept', async (t) => {
+    const { defaultsPath, create, read } = project(t, { depth: 'quick', mode: 'yolo' });
+    const realAcquire = installerMigrations.acquireInstallMigrationLock;
+    t.mock.method(installerMigrations, 'acquireInstallMigrationLock', (dir) => {
+      // The interleaved save: it lands after the plan read the store.
+      fs.writeFileSync(defaultsPath, JSON.stringify({ depth: 'quick', mode: 'yolo', model_overrides: { 'gsd-planner': 'opus' } }));
+      return realAcquire(dir);
+    });
+    const result = await create();
+    assert.strictEqual(result.ok, true, result.err);
+    assert.deepStrictEqual(read(), { mode: 'yolo', model_overrides: { 'gsd-planner': 'opus' }, granularity: 'coarse' });
+  });
+
+  test('a save that sets granularity first leaves nothing to migrate', async (t) => {
+    const { defaultsPath, create, read } = project(t, { depth: 'quick' });
+    const realAcquire = installerMigrations.acquireInstallMigrationLock;
+    t.mock.method(installerMigrations, 'acquireInstallMigrationLock', (dir) => {
+      fs.writeFileSync(defaultsPath, JSON.stringify({ granularity: 'fine' }));
+      return realAcquire(dir);
+    });
+    assert.strictEqual((await create()).ok, true);
+    assert.deepStrictEqual(read(), { granularity: 'fine' });
+  });
+
+  test('the rewrite is written while the lock is held, through a temp file renamed over the store, and the lock is released', async (t) => {
+    const { lockPath, create, read } = project(t, { depth: 'comprehensive' });
+    const renames = [];
+    const realRename = fs.renameSync;
+    t.mock.method(fs, 'renameSync', function (from, to) {
+      if (path.basename(String(to)) === 'defaults.json') renames.push({ from: path.basename(String(from)), locked: fs.existsSync(lockPath) });
+      return realRename.apply(this, arguments);
+    });
+    assert.strictEqual((await create()).ok, true);
+    assert.strictEqual(renames.length, 1, 'one rename over the store');
+    assert.notStrictEqual(renames[0].from, 'defaults.json', 'renamed from a temp file');
+    assert.strictEqual(renames[0].locked, true, 'written under the lock');
+    assert.ok(!fs.existsSync(lockPath), 'the lock is released');
+    assert.deepStrictEqual(read(), { granularity: 'fine' });
+  });
+
+  test('a lock that cannot be taken skips the rewrite; the project is still created', async (t) => {
+    const before = JSON.stringify({ depth: 'quick' });
+    const { defaultsPath, projectDir, create } = project(t, JSON.parse(before));
+    t.mock.method(installerMigrations, 'acquireInstallMigrationLock', () => {
+      throw new Error('installer migration lock is held (injected)');
+    });
+    const result = await create();
+    assert.strictEqual(result.ok, true, result.err);
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8')).granularity, 'coarse');
+  });
+
+  // Best effort, so it never waits: a held lock, or an ownerless one a crash left
+  // (never reclaimed), would otherwise hold up every project creation for the
+  // lock's 30 s default.
+  test('the rewrite takes the lock without waiting', async (t) => {
+    const { create } = project(t, { depth: 'quick' });
+    const realAcquire = installerMigrations.acquireInstallMigrationLock;
+    const waits = [];
+    t.mock.method(installerMigrations, 'acquireInstallMigrationLock', (dir, options) => {
+      waits.push(options && options.timeoutMs);
+      return realAcquire(dir, options);
+    });
+    assert.strictEqual((await create()).ok, true);
+    assert.deepStrictEqual(waits, [0]);
+  });
+
+  test('a lock file that names no owner skips the rewrite; the project is still created', async (t) => {
+    const before = JSON.stringify({ depth: 'quick' });
+    const { defaultsPath, lockPath, projectDir, create } = project(t, JSON.parse(before));
+    fs.writeFileSync(lockPath, '');
+    const result = await create();
+    assert.strictEqual(result.ok, true, result.err);
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
+    assert.ok(fs.existsSync(lockPath), 'the lock file is left as it was');
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8')).granularity, 'coarse');
+  });
+
+  test('a .gsd directory removed before the rewrite is not recreated', async (t) => {
+    const { defaultsPath, create } = project(t, { depth: 'quick' });
+    const realAcquire = installerMigrations.acquireInstallMigrationLock;
+    const gsdDir = path.dirname(defaultsPath);
+    let removed = false;
+    const realExists = fs.existsSync;
+    t.mock.method(fs, 'existsSync', function (target) {
+      // Remove .gsd/ once the plan has read the store, as a concurrent cleanup would.
+      if (!removed && String(target) === gsdDir) { cleanup(gsdDir); removed = true; }
+      return realExists.apply(this, arguments);
+    });
+    t.mock.method(installerMigrations, 'acquireInstallMigrationLock', (dir, options) => realAcquire(dir, options));
+    assert.strictEqual((await create()).ok, true);
+    assert.ok(removed, 'precondition: the directory was removed before the rewrite');
+    assert.ok(!fs.existsSync(gsdDir));
+  });
+
+  test('a store removed before the rewrite is not recreated', async (t) => {
+    const { defaultsPath, create } = project(t, { depth: 'quick' });
+    const realAcquire = installerMigrations.acquireInstallMigrationLock;
+    t.mock.method(installerMigrations, 'acquireInstallMigrationLock', (dir) => {
+      fs.unlinkSync(defaultsPath);
+      return realAcquire(dir);
+    });
+    assert.strictEqual((await create()).ok, true);
+    assert.ok(!fs.existsSync(defaultsPath));
+  });
+});
+
+describe('#5681: mergeIntoGlobalDefaults properties', () => {
+  const { mergeIntoGlobalDefaults } = configLib;
+  // Few key names, so base and patch collide often and sections nest.
+  const key = fc.constantFrom('mode', 'git', 'workflow', 'research', 'effort');
+  const leaf = fc.oneof(fc.boolean(), fc.integer(), fc.string(), fc.array(fc.integer(), { maxLength: 3 }));
+  const tree = (withNull) => fc.letrec((tie) => ({
+    node: fc.dictionary(key, fc.oneof({ depthSize: 'small' }, withNull ? fc.oneof(leaf, fc.constant(null)) : leaf, tie('node')), { maxKeys: 4 }),
+  })).node;
+
+  test('a base key the patch does not name survives unchanged', () => {
+    fc.assert(fc.property(tree(false), tree(true), (base, patch) => {
+      const merged = mergeIntoGlobalDefaults(base, patch);
+      for (const k of Object.keys(base)) {
+        if (!(k in patch)) assert.deepStrictEqual(merged[k], base[k]);
+      }
+    }));
+  });
+
+  test('every patch leaf is in the result, and a null leaf is absent', () => {
+    fc.assert(fc.property(tree(false), tree(true), (base, patch) => {
+      const merged = mergeIntoGlobalDefaults(base, patch);
+      for (const [keyPath, value] of keyPathLeaves(patch)) {
+        if (value === null) assert.strictEqual(valueAt(merged, keyPath.join('.')), undefined);
+        else assert.deepStrictEqual(valueAt(merged, keyPath.join('.')), value);
+      }
+    }));
+  });
+
+  // A patch whose leaves are all `{}` sets nothing, over any base: scalars
+  // under section keys included (`git: 5` patched with `{"git":{"mode":{}}}`).
+  test('a patch whose leaves are all empty objects leaves the base unchanged', () => {
+    const hollow = fc.letrec((tie) => ({
+      node: fc.dictionary(key, fc.oneof({ depthSize: 'small' }, fc.constant({}), tie('node')), { maxKeys: 4 }),
+    })).node;
+    // Compared as JSON, the form the store is written in: fast-check builds
+    // null-prototype objects, and the merge returns plain ones.
+    const asJson = (value) => JSON.parse(JSON.stringify(value));
+    fc.assert(fc.property(tree(false), hollow, (base, patch) => {
+      assert.deepStrictEqual(asJson(mergeIntoGlobalDefaults(base, patch)), asJson(base));
+    }));
+  });
+
+  test('saving twice equals saving once', () => {
+    fc.assert(fc.property(tree(false), tree(true), (base, patch) => {
+      const once = mergeIntoGlobalDefaults(base, patch);
+      assert.deepStrictEqual(mergeIntoGlobalDefaults(once, patch), once);
+    }));
+  });
+});
+
+// The store is a config file like any other: since #5759 every config.json read is
+// bounded at CONFIG_MAX_BYTES, and the loader already reads defaults.json that way.
+// A save reads it under the same cap, so a store the loader refuses is never merged
+// into. The cap is inclusive: a store of exactly CONFIG_MAX_BYTES is read.
+/**
+ * A store of exactly `bytes` bytes holding `mode` plus a padding string, in the
+ * form a save writes it (2-space JSON and a trailing newline), so the store's
+ * size after a save differs from `bytes` only by the change in `mode`'s length.
+ */
+function storeOfSize(bytes, mode = 'interactive', unit = 'x') {
+  const render = (pad) => JSON.stringify({ mode, pad }, null, 2) + '\n';
+  const room = bytes - render('').length;
+  const unitBytes = Buffer.byteLength(unit);
+  const text = render(unit.repeat(Math.floor(room / unitBytes)) + 'x'.repeat(room % unitBytes));
+  assert.strictEqual(Buffer.byteLength(text), bytes);
+  return text;
+}
+
+describe('#5681: config-save-defaults reads the store under the #5759 config cap', () => {
+  const { CONFIG_MAX_BYTES } = require('../gsd-core/bin/lib/config-file-read.cjs');
+
+  function seed(t, text, patch = { mode: 'yolo' }) {
+    const home = defaultsHome(t, text, { inProcess: true });
+    return { defaultsPath: home.defaultsPath, save: () => home.saveInProcess(patch) };
+  }
+
+  for (const [label, bytes] of [['one byte under the cap', CONFIG_MAX_BYTES - 1], ['exactly the cap', CONFIG_MAX_BYTES]]) {
+    test(`a store of ${label} is merged into`, async (t) => {
+      const before = storeOfSize(bytes);
+      const { defaultsPath, save } = seed(t, before);
+
+      const result = await save();
+
+      assert.strictEqual(result.ok, true, result.err);
+      const after = JSON.parse(fs.readFileSync(defaultsPath, 'utf-8'));
+      assert.strictEqual(after.mode, 'yolo');
+      assert.strictEqual(after.pad, JSON.parse(before).pad, 'the key the save does not name survives');
+    });
+  }
+
+  test('a store one byte over the cap is refused and left as it was', async (t) => {
+    const before = storeOfSize(CONFIG_MAX_BYTES + 1);
+    const { defaultsPath, save } = seed(t, before);
+
+    const result = await save();
+
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.error.reason, 'config_defaults_invalid');
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(defaultsPath)), ['defaults.json']);
+  });
+
+  // The cap holds for what a save writes, not only for what it reads: a save that
+  // would grow the store past CONFIG_MAX_BYTES would leave a store that the loader
+  // and the next save both refuse, so nothing is written.
+  test('a save that would grow the store past the cap is refused and writes nothing', async (t) => {
+    const before = storeOfSize(CONFIG_MAX_BYTES, 'yolo');
+    const { defaultsPath, save } = seed(t, before, { mode: 'interactive' });
+
+    const result = await save();
+
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.error.reason, 'config_defaults_write_failed');
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(defaultsPath)), ['defaults.json']);
+  });
+
+  // The cap is in bytes of the UTF-8 file, not in characters: padded with a
+  // two-byte character, this store is about half the cap in characters.
+  test('a save is measured in UTF-8 bytes, not characters', async (t) => {
+    const before = storeOfSize(CONFIG_MAX_BYTES, 'yolo', 'é');
+    assert.ok(before.length < CONFIG_MAX_BYTES / 2 + 64, 'precondition: the store is far under the cap in characters');
+    const { defaultsPath, save } = seed(t, before, { mode: 'interactive' });
+
+    const result = await save();
+
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.error.reason, 'config_defaults_write_failed');
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
+  });
+
+  // A store the loader reads (JSON.parse is iterative) can still be too deep for the
+  // recursive merge and serializer. That is a refusal of the store, with its own
+  // reason, not a crash of the command. The depth is the deepest the read cap
+  // admits (6 bytes a level), so it does not rest on one engine's stack size.
+  test('a store nested too deeply to merge is refused and left as it was', async (t) => {
+    const depth = Math.floor((CONFIG_MAX_BYTES - 1) / '{"a":}'.length);
+    const before = '{"a":'.repeat(depth) + '1' + '}'.repeat(depth);
+    assert.ok(Buffer.byteLength(before) <= CONFIG_MAX_BYTES, 'precondition: within the cap');
+    const { defaultsPath, save } = seed(t, before);
+
+    const result = await save();
+
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.error.reason, 'config_defaults_invalid');
+    assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(defaultsPath)), ['defaults.json']);
+  });
+
+  // The write-side boundary: a save whose result is one byte under, exactly at,
+  // and one byte over the cap. The save grows `mode` from "yolo" to
+  // "interactive", so the store before it is sized to land the result there.
+  for (const [label, resultBytes, written] of [
+    ['one byte under the cap', CONFIG_MAX_BYTES - 1, true],
+    ['exactly at the cap', CONFIG_MAX_BYTES, true],
+    ['one byte over the cap', CONFIG_MAX_BYTES + 1, false],
+  ]) {
+    test(`a save whose result is ${label} is ${written ? 'written' : 'refused and writes nothing'}`, async (t) => {
+      const before = storeOfSize(resultBytes - 'interactive'.length + 'yolo'.length, 'yolo');
+      const { defaultsPath, save } = seed(t, before, { mode: 'interactive' });
+
+      const result = await save();
+
+      if (written) {
+        assert.strictEqual(result.ok, true, result.err);
+        assert.strictEqual(fs.statSync(defaultsPath).size, resultBytes);
+        assert.strictEqual(JSON.parse(fs.readFileSync(defaultsPath, 'utf-8')).mode, 'interactive');
+      } else {
+        assert.strictEqual(result.ok, false);
+        assert.strictEqual(result.error.reason, 'config_defaults_write_failed');
+        assert.strictEqual(fs.readFileSync(defaultsPath, 'utf-8'), before);
+        assert.deepStrictEqual(fs.readdirSync(path.dirname(defaultsPath)), ['defaults.json']);
+      }
+    });
+  }
+});
+
+// New-project creation reads the store as the loader and config-save-defaults read
+// it (#5759): a store over CONFIG_MAX_BYTES seeds nothing, as the loader reads
+// nothing from it and a save refuses it. The cap is inclusive.
+describe('#5681: config-new-project reads the store under the #5759 config cap', () => {
+  const { CONFIG_MAX_BYTES } = require('../gsd-core/bin/lib/config-file-read.cjs');
+
+  for (const [label, bytes, seeded] of [
+    ['one byte under the cap', CONFIG_MAX_BYTES - 1, true],
+    ['exactly the cap', CONFIG_MAX_BYTES, true],
+    ['one byte over the cap', CONFIG_MAX_BYTES + 1, false],
+  ]) {
+    test(`a store of ${label} ${seeded ? 'seeds' : 'does not seed'} a new project`, (t) => {
+      // The padding stands in a setting a new project copies (#7525): `pad` is no setting.
+      const longer = '"response_language"'.length - '"pad"'.length;
+      const before = storeOfSize(bytes - longer, 'yolo').replace('"pad"', '"response_language"');
+      assert.strictEqual(Buffer.byteLength(before), bytes, 'precondition: the store has the size named');
+      const { gsdHome, readText } = defaultsHome(t, before);
+      const projectDir = tempProject(t);
+
+      const created = runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome });
+
+      assert.ok(created.success, created.error);
+      const written = JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+      // With no choices, the template gives no `mode`: only a store that is read gives one.
+      assert.strictEqual(written.mode, seeded ? 'yolo' : undefined);
+      assert.strictEqual(Object.hasOwn(written, 'response_language'), seeded, 'a key only the store holds');
+      assert.strictEqual(readText(), before, 'the store is left as it was');
+    });
+  }
+
+  // A store holding a JSON value that is not an object seeds nothing: the
+  // project is the one made with no store.
+  for (const stored of ['"ab"', '[1,2]', '7', 'null']) {
+    test(`a store holding ${stored} seeds nothing`, (t) => {
+      const newProjectConfig = (store) => {
+        const { gsdHome } = defaultsHome(t, store);
+        const projectDir = tempProject(t);
+        const created = runGsdTools(['config-new-project', '{}'], projectDir, { GSD_HOME: gsdHome });
+        assert.ok(created.success, created.error);
+        return JSON.parse(fs.readFileSync(path.join(projectDir, '.planning', 'config.json'), 'utf-8'));
+      };
+      assert.deepStrictEqual(newProjectConfig(stored), newProjectConfig(undefined));
+    });
+  }
+});
+
+// New-project creation reads the store through the loader's reader, so a store it
+// cannot use gets the loader's warning, and a store it reads gets none. The rows
+// read the loader's record of the stores it warned about, not the warning's text.
+describe('#5681: config-new-project warns about a store it cannot use, as the loader does', () => {
+  const { CONFIG_MAX_BYTES } = require('../gsd-core/bin/lib/config-file-read.cjs');
+  const configLoader = require('../gsd-core/bin/lib/config-loader.cjs');
+
+  beforeEach(() => configLoader._resetRuntimeWarningCacheForTests());
+  afterEach(() => configLoader._resetRuntimeWarningCacheForTests());
+
+  for (const [label, store, warned] of [
+    ['over the cap', () => storeOfSize(CONFIG_MAX_BYTES + 1, 'yolo'), true],
+    ['that is not valid JSON', () => '{"mode":', true],
+    ['holding an array', () => '[1,2]', true],
+    ['holding an object', () => '{"mode":"yolo"}', false],
+  ]) {
+    test(`a store ${label} ${warned ? 'is' : 'is not'} reported as unusable`, async (t) => {
+      const { defaultsPath } = defaultsHome(t, store(), { inProcess: true });
+      const projectDir = tempProject(t);
+      // The loader writes its warning with process.stderr.write, which runQuietly does not capture.
+      t.mock.method(process.stderr, 'write', () => true);
+
+      const result = await runQuietly(() => configLib.cmdConfigNewProject(stubProjectContext(projectDir), '{}', false));
+
+      assert.strictEqual(result.ok, true, result.err);
+      assert.strictEqual(unusableStoreWarned(defaultsPath), warned);
+    });
+  }
+});
+
 // ─── config-set hooks.secret_read_exempt (#4432) ────────────────────────────
 //
 // Matrix rows covered (50-test-matrix.md, suite C): 26 39 40.
@@ -4508,3 +6231,723 @@ describe('config-set hooks.secret_read_exempt (#4432)', () => {
     }
   });
 });
+
+// #7517: a config.json holding valid JSON that is not an object was answered with success and the key was lost, or
+// crashed with a TypeError.
+describe('config writers on a config.json that is not an object (#7517)', () => {
+  const NOT_OBJECTS = [['an array', '["a"]\n'], ['a string', '"str"\n'], ['a number', '7\n'], ['null', 'null\n']];
+  const WRITERS = [
+    ['config-set', ['config-set', 'workflow.research', 'false']],
+    ['config-set --dry-run', ['config-set', 'workflow.research', 'false', '--dry-run']],
+    ['config-set <key> null', ['config-set', 'model_profile', 'null']],
+    ['config-set <key> null --dry-run', ['config-set', 'model_profile', 'null', '--dry-run']],
+    ['config-set-model-profile', ['config-set-model-profile', 'budget']],
+  ];
+
+  function project(t, text) {
+    const dir = createTempProject('gsd-7517-config-');
+    t.after(() => cleanup(dir));
+    const configPath = path.join(dir, '.planning', 'config.json');
+    if (text !== null) fs.writeFileSync(configPath, text);
+    return { dir, configPath };
+  }
+
+  for (const [label, text] of NOT_OBJECTS) {
+    for (const [name, args] of WRITERS) {
+      test(`${name} refuses a config.json that holds ${label}`, (t) => {
+        const { dir, configPath } = project(t, text);
+
+        const result = runGsdTools(['--json-errors', ...args], dir, homeSandboxEnv(dir));
+
+        assert.equal(result.success, false, result.output);
+        const failure = JSON.parse(result.error);
+        assert.equal(failure.reason, ERROR_REASON.CONFIG_PARSE_FAILED);
+        assert.equal(failure.message, 'Failed to read config.json: the file does not hold a JSON object');
+        assert.equal(fs.readFileSync(configPath, 'utf8'), text);
+      });
+    }
+
+    test(`capability set --gate refuses a config.json that holds ${label}`, async (t) => {
+      const { dir, configPath } = project(t, text);
+      const runtimeDir = createTempDir('gsd-7517-runtime-');
+      t.after(() => cleanup(runtimeDir));
+
+      const result = await runGsdToolsAsync(
+        ['capability', 'set', 'code-review', '--gate', 'workflow.code_review=false', '--config-dir', runtimeDir],
+        dir,
+        homeSandboxEnv(dir),
+      );
+
+      assert.equal(result.success, false, result.output);
+      assert.match(result.error, /config\.json is malformed: the file does not hold a JSON object/);
+      assert.equal(fs.readFileSync(configPath, 'utf8'), text);
+    });
+  }
+
+  test('config-set still creates a missing config.json', (t) => {
+    const { dir } = project(t, null);
+
+    const result = runGsdTools(['config-set', 'workflow.research', 'false'], dir, homeSandboxEnv(dir));
+
+    assert.equal(result.success, true, result.error);
+    assert.deepEqual(readConfig(dir), { workflow: { research: false } });
+  });
+
+  test('config-get --all names a config.json that cannot be read by its path and error code', (t) => {
+    const { dir, configPath } = project(t, null);
+    fs.mkdirSync(configPath);
+
+    const result = runGsdTools(['--json-errors', 'config-get', '--all'], dir, homeSandboxEnv(dir));
+
+    assert.equal(result.success, false, result.output);
+    const failure = JSON.parse(result.error);
+    assert.equal(failure.reason, ERROR_REASON.CONFIG_PARSE_FAILED);
+    assert.match(failure.message, /^Failed to read config\.json: .*config\.json: the file could not be read \(EISDIR\)$/);
+  });
+
+  test('config-set still writes into a config.json that holds an object', (t) => {
+    const { dir } = project(t, '{"my_own_key":1}\n');
+
+    const result = runGsdTools(['config-set', 'workflow.research', 'false'], dir, homeSandboxEnv(dir));
+
+    assert.equal(result.success, true, result.error);
+    assert.deepEqual(readConfig(dir), { my_own_key: 1, workflow: { research: false } });
+  });
+
+  // latin1 keeps \xff as one byte, which is not valid UTF-8: a write would put U+FFFD in its place.
+  const NOT_UTF8 = Buffer.from('{"model_profile":"quality","note":"\xff"}\n', 'latin1');
+
+  for (const [name, args] of WRITERS) {
+    test(`${name} refuses a config.json that is not valid UTF-8`, (t) => {
+      const { dir, configPath } = project(t, NOT_UTF8);
+
+      const result = runGsdTools(['--json-errors', ...args], dir, homeSandboxEnv(dir));
+
+      assert.equal(result.success, false, result.output);
+      const failure = JSON.parse(result.error);
+      assert.equal(failure.reason, ERROR_REASON.CONFIG_PARSE_FAILED);
+      assert.equal(failure.message, 'Failed to read config.json: the file is not valid UTF-8');
+      assert.deepEqual(fs.readFileSync(configPath), NOT_UTF8);
+    });
+  }
+
+  test('capability set --gate refuses a config.json that is not valid UTF-8', async (t) => {
+    const { dir, configPath } = project(t, NOT_UTF8);
+    const runtimeDir = createTempDir('gsd-7517-runtime-');
+    t.after(() => cleanup(runtimeDir));
+
+    const result = await runGsdToolsAsync(
+      ['capability', 'set', 'code-review', '--gate', 'workflow.code_review=false', '--config-dir', runtimeDir],
+      dir,
+      homeSandboxEnv(dir),
+    );
+
+    assert.equal(result.success, false, result.output);
+    assert.match(result.error, /config\.json is malformed: the file is not valid UTF-8/);
+    assert.deepEqual(fs.readFileSync(configPath), NOT_UTF8);
+  });
+
+  test('a config.json that cannot be read is named by its path and error code', (t) => {
+    const { dir } = project(t, '{}\n');
+    const realOpen = fs.openSync;
+    const openMock = mock.method(fs, 'openSync', function (file, ...rest) {
+      if (String(file).endsWith(path.join('.planning', 'config.json'))) {
+        throw Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' });
+      }
+      return realOpen.call(this, file, ...rest);
+    });
+    t.after(() => openMock.mock.restore());
+
+    const result = runGsdTools(['--json-errors', 'config-set', 'workflow.research', 'false'], dir, homeSandboxEnv(dir));
+    openMock.mock.restore();
+
+    assert.equal(result.success, false, result.output);
+    assert.match(JSON.parse(result.error).message, /^Failed to read config\.json: .*config\.json: the file could not be read \(EACCES\)$/);
+  });
+});
+
+// #7517: every writer of a config.json takes the lock of the folder that file is in, so one writer does not drop what
+// another saves. The loader's legacy-key write-back runs on a plain read, so it tries once and never waits.
+{
+  const { stubProjectContext } = require('./helpers/project-context-stub.cjs');
+  const { isolatedEnv } = require('./helpers/isolated-env.cjs');
+  const planningWorkspace = require('../gsd-core/bin/lib/planning-workspace.cjs');
+  const { withPlanningLock, withConfigFileLock, tryWithConfigFileLock } = planningWorkspace;
+  const { loadConfig } = require('../gsd-core/bin/lib/config-loader.cjs');
+  const { resolveProjectContext } = require('../gsd-core/bin/lib/project-context.cjs');
+
+  /** A project whose config.json holds `text`, or has no config.json when it is null. */
+  function lockProject(t, text) {
+    const dir = createTempDir('gsd-7517-lock-');
+    t.after(() => cleanup(dir));
+    const planning = path.join(dir, '.planning');
+    fs.mkdirSync(planning);
+    const configPath = path.join(planning, 'config.json');
+    if (text !== null) fs.writeFileSync(configPath, text);
+    return { dir, planning, configPath, lockPath: path.join(planning, '.lock') };
+  }
+
+  /** A clock that records sleeps, so a wait shows without taking real time. */
+  function recordingClock() {
+    let now = 0;
+    const sleeps = [];
+    return { sleeps, now: () => now, sleep(ms) { sleeps.push(ms); now += ms + 11000; } };
+  }
+
+  describe('config.json file lock (#7517)', () => {
+    test('withConfigFileLock holds the lock of the file\'s folder and releases it', (t) => {
+      const { configPath, lockPath } = lockProject(t, '{}\n');
+
+      const held = withConfigFileLock(configPath, () => fs.existsSync(lockPath));
+
+      assert.equal(held, true);
+      assert.equal(fs.existsSync(lockPath), false);
+    });
+
+    test('withConfigFileLock runs without waiting when this process already holds that lock', (t) => {
+      const { dir, configPath, lockPath } = lockProject(t, '{}\n');
+      const clock = recordingClock();
+
+      const stillHeld = withPlanningLock(stubProjectContext(dir), () => {
+        withConfigFileLock(configPath, () => {}, clock);
+        return fs.existsSync(lockPath);
+      });
+
+      assert.deepEqual(clock.sleeps, []);
+      assert.equal(stillHeld, true, 'the inner call does not release the outer lock');
+    });
+
+    test('tryWithConfigFileLock runs under a free lock and releases it', (t) => {
+      const { configPath, lockPath } = lockProject(t, '{}\n');
+      let held = false;
+
+      assert.equal(tryWithConfigFileLock(configPath, () => { held = fs.existsSync(lockPath); }), true);
+
+      assert.equal(held, true);
+      assert.equal(fs.existsSync(lockPath), false);
+    });
+
+    test('tryWithConfigFileLock skips a lock that is there, and leaves it', (t) => {
+      const { configPath, lockPath } = lockProject(t, '{}\n');
+      fs.writeFileSync(lockPath, 'another holder');
+
+      assert.equal(tryWithConfigFileLock(configPath, () => assert.fail('ran')), false);
+
+      assert.equal(fs.readFileSync(lockPath, 'utf8'), 'another holder');
+    });
+
+    test('tryWithConfigFileLock skips a lock this process holds', (t) => {
+      const { dir, configPath } = lockProject(t, '{}\n');
+
+      const ran = withPlanningLock(stubProjectContext(dir), () => tryWithConfigFileLock(configPath, () => assert.fail('ran')));
+
+      assert.equal(ran, false);
+    });
+
+    test('tryWithConfigFileLock makes no folder', (t) => {
+      const dir = createTempDir('gsd-7517-lock-nodir-');
+      t.after(() => cleanup(dir));
+
+      assert.equal(tryWithConfigFileLock(path.join(dir, '.planning', 'config.json'), () => assert.fail('ran')), false);
+
+      assert.deepEqual(fs.readdirSync(dir), []);
+    });
+  });
+
+  describe('the loader\'s legacy-key write-back (#7517)', () => {
+    const LEGACY = '{"branching_strategy":"phase"}\n';
+
+    test('writes the migrated keys when the lock is free', (t) => {
+      const { dir, configPath, lockPath } = lockProject(t, LEGACY);
+
+      loadConfig(resolveProjectContext(dir));
+
+      assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), { git: { branching_strategy: 'phase' } });
+      assert.equal(fs.existsSync(lockPath), false);
+    });
+
+    test('changes nothing while another holds the lock, and the read is the same', (t) => {
+      const { dir, configPath, lockPath } = lockProject(t, LEGACY);
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid }));
+
+      const config = loadConfig(resolveProjectContext(dir));
+
+      assert.equal(config.branching_strategy, 'phase');
+      assert.equal(fs.readFileSync(configPath, 'utf8'), LEGACY);
+    });
+
+    test('leaves a file another writer changed after it was read', (t) => {
+      const { dir, configPath } = lockProject(t, LEGACY);
+      const saved = '{"branching_strategy":"phase","saved_by_other_process":true}\n';
+      const realLink = fs.linkSync;
+      // The other writer's save lands as the loader makes its lock file.
+      const linkMock = mock.method(fs, 'linkSync', function (from, to) {
+        fs.writeFileSync(configPath, saved);
+        return realLink.call(this, from, to);
+      });
+      t.after(() => linkMock.mock.restore());
+
+      loadConfig(resolveProjectContext(dir));
+      linkMock.mock.restore();
+
+      assert.equal(fs.readFileSync(configPath, 'utf8'), saved);
+    });
+  });
+
+  // #7517: the write-back keeps the same rules as the writers for a file it cannot keep, and for its lock.
+  describe('the loader\'s write-back and bytes, leftover locks (#7517)', () => {
+    const BAD_BYTE = Buffer.from('{"branching_strategy":"phase","note":"\xff"}\n', 'latin1');
+
+    test('a plain read leaves a config.json that is not valid UTF-8 as it is', (t) => {
+      const { dir, configPath } = lockProject(t, BAD_BYTE);
+
+      loadConfig(resolveProjectContext(dir));
+
+      assert.deepEqual(fs.readFileSync(configPath), BAD_BYTE);
+    });
+
+    test('a lock whose holder is dead is taken over once', (t) => {
+      const { dir, configPath, lockPath } = lockProject(t, '{"branching_strategy":"phase"}\n');
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: 9191 }));
+      planningWorkspace._setLockProbes({ isPidAlive: () => false });
+      t.after(() => planningWorkspace._resetLockProbes());
+
+      loadConfig(resolveProjectContext(dir));
+
+      assert.deepEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), { git: { branching_strategy: 'phase' } });
+      assert.equal(fs.existsSync(lockPath), false);
+    });
+
+    test('a lock that was made but could not be written is removed', (t) => {
+      const { configPath, lockPath } = lockProject(t, '{}\n');
+      // Without hard links the lock is opened, then written through its descriptor.
+      const linkMock = mock.method(fs, 'linkSync', () => { throw Object.assign(new Error('ENOTSUP'), { code: 'ENOTSUP' }); });
+      const realWrite = fs.writeFileSync;
+      const writeMock = mock.method(fs, 'writeFileSync', function (file, data, ...rest) {
+        if (typeof file !== 'number') return realWrite.call(this, file, data, ...rest);
+        throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+      });
+      t.after(() => { writeMock.mock.restore(); linkMock.mock.restore(); });
+
+      assert.equal(tryWithConfigFileLock(configPath, () => assert.fail('ran')), false);
+      writeMock.mock.restore();
+
+      assert.equal(fs.existsSync(lockPath), false);
+    });
+  });
+
+  // A `.lock` that is no regular file cannot be read; a folder stands for a pipe, which every system can make.
+  describe('a lock that cannot be read (#7517)', () => {
+    test('withConfigFileLock fails at once, without waiting, and names no function', (t) => {
+      const { configPath, lockPath } = lockProject(t, '{}\n');
+      fs.mkdirSync(lockPath);
+      const clock = recordingClock();
+
+      assert.throws(
+        () => withConfigFileLock(configPath, () => assert.fail('ran'), clock),
+        // Another user's running command can own a lock this one may not read, so removing it is conditional.
+        (err) => /cannot be read/.test(err.message) && /If no GSD command is running/.test(err.message) && !/withPlanningLock/.test(err.message),
+      );
+      assert.deepEqual(clock.sleeps, []);
+    });
+
+    test('config-set reports it as a typed error', (t) => {
+      const { dir, lockPath } = lockProject(t, '{}\n');
+      fs.mkdirSync(lockPath);
+
+      const result = runGsdTools(['--json-errors', 'config-set', 'workflow.research', 'false'], dir, isolatedEnv({ home: dir }));
+
+      assert.equal(result.success, false, result.output);
+      assert.equal(JSON.parse(result.error).reason, 'lock_unavailable');
+    });
+
+    test('config-ensure-section and migrate-config with nothing to write take no lock', async (t) => {
+      const { dir, lockPath } = lockProject(t, '{"git":{}}\n');
+      fs.mkdirSync(lockPath);
+
+      for (const args of [['config-ensure-section'], ['migrate-config']]) {
+        const result = await runGsdToolsAsync(args, dir, isolatedEnv({ home: dir }));
+        assert.equal(result.success, true, `${args[0]}: ${result.error}`);
+      }
+    });
+  });
+
+  // #7517: the lock is published whole, released only by its owner, and never stolen from a writer that has it.
+  describe('the lock between processes (#7517)', () => {
+    /** Another process's lock body; `alive` decides whether the liveness probe finds it. */
+    const bodyOf = (pid) => JSON.stringify({ pid, cwd: 'elsewhere', token: `token-${pid}` });
+    const probe = (t, alive) => {
+      planningWorkspace._setLockProbes({ isPidAlive: (pid) => alive.includes(pid) });
+      t.after(() => {
+        planningWorkspace._resetLockProbes();
+        planningWorkspace._resetPlanningLockTestHooks();
+      });
+    };
+    /** Replace `fs[name]` for the test; `replacement` gets the real function first. */
+    const intercept = (t, name, replacement) => {
+      const real = fs[name];
+      const replaced = mock.method(fs, name, function (...args) { return replacement.call(this, real.bind(this), ...args); });
+      t.after(() => replaced.mock.restore());
+      return replaced;
+    };
+    const noLinks = (t) => intercept(t, 'linkSync', () => { throw Object.assign(new Error('ENOTSUP'), { code: 'ENOTSUP' }); });
+    const isLockName = (file) => typeof file === 'string' && path.basename(file).startsWith('.lock');
+    const EPOCH = 1_700_000_000_000;
+    /** A clock that starts `age` ms after the lock file at `lockPath` was last written. */
+    const clockAfter = (lockPath, age) => {
+      fs.utimesSync(lockPath, EPOCH / 1000, EPOCH / 1000);
+      let now = EPOCH + age;
+      const sleeps = [];
+      return { sleeps, now: () => now, sleep(ms) { sleeps.push(ms); now += ms; } };
+    };
+
+    test('appears with its whole body, and leaves no other file', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      const published = [];
+      intercept(t, 'linkSync', (real, from, to) => {
+        published.push({ there: fs.existsSync(to), body: JSON.parse(fs.readFileSync(from, 'utf8')) });
+        return real(from, to);
+      });
+
+      const inside = withConfigFileLock(configPath, () => fs.readdirSync(planning).sort());
+
+      assert.deepEqual(published.map(({ there, body }) => [there, body.pid]), [[false, process.pid]]);
+      assert.deepEqual(inside, ['.lock', 'config.json']);
+      assert.equal(fs.existsSync(lockPath), false);
+    });
+
+    test('is taken and released where hard links do not work', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      noLinks(t);
+
+      const body = withConfigFileLock(configPath, () => JSON.parse(fs.readFileSync(lockPath, 'utf8')));
+
+      assert.equal(body.pid, process.pid);
+      assert.deepEqual(fs.readdirSync(planning), ['config.json']);
+    });
+
+    for (const [age, waits] of [[4999, 1], [5000, 1], [5001, 0]]) {
+      test(`an empty lock ${age} ms old is waited on ${waits} times before it is taken over`, (t) => {
+        const { configPath, lockPath } = lockProject(t, '{}\n');
+        fs.writeFileSync(lockPath, '');
+        const clock = clockAfter(lockPath, age);
+
+        assert.equal(withConfigFileLock(configPath, () => 'ran', clock), 'ran');
+
+        assert.equal(clock.sleeps.length, waits);
+      });
+    }
+
+    test('a lock seen before its holder filled it is left to that holder', (t) => {
+      const { configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, [9191]);
+      fs.writeFileSync(lockPath, '');
+      const clock = clockAfter(lockPath, 1);
+      const sleep = clock.sleep.bind(clock);
+      clock.sleep = (ms) => {
+        if (fs.readFileSync(lockPath, 'utf8') === '') fs.writeFileSync(lockPath, bodyOf(9191));
+        sleep(ms);
+      };
+
+      assert.throws(() => withConfigFileLock(configPath, () => assert.fail('ran'), clock), /holds the lock/);
+
+      assert.equal(fs.readFileSync(lockPath, 'utf8'), bodyOf(9191));
+    });
+
+    test('a lock replaced between the judgment and the rename is put back', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, [9191]);
+      fs.writeFileSync(lockPath, bodyOf(4242));
+      let replaced = false;
+      planningWorkspace._setPlanningLockTestHooks({
+        beforeRename: () => {
+          if (replaced) return;
+          replaced = true;
+          fs.unlinkSync(lockPath);
+          fs.writeFileSync(lockPath, bodyOf(9191));
+        },
+      });
+      const clock = clockAfter(lockPath, 1);
+
+      assert.throws(() => withConfigFileLock(configPath, () => assert.fail('ran'), clock), /holds the lock/);
+
+      assert.equal(replaced, true);
+      assert.equal(fs.readFileSync(lockPath, 'utf8'), bodyOf(9191));
+      assert.deepEqual(fs.readdirSync(planning).sort(), ['.lock', 'config.json']);
+    });
+
+    for (const [name, run] of [['withConfigFileLock', withConfigFileLock], ['tryWithConfigFileLock', tryWithConfigFileLock]]) {
+      test(`${name} leaves a lock that replaced its own`, (t) => {
+        const { configPath, lockPath } = lockProject(t, '{}\n');
+
+        run(configPath, () => {
+          fs.unlinkSync(lockPath);
+          fs.writeFileSync(lockPath, bodyOf(9191));
+        });
+
+        assert.equal(fs.readFileSync(lockPath, 'utf8'), bodyOf(9191));
+      });
+    }
+
+    for (const [code, links] of [['EIO', true], ['ENOSPC', true], ['EIO', false], ['ENOSPC', false]]) {
+      test(`a create that fails with ${code} ${links ? 'before the link' : 'at the open'} leaves a live holder's lock`, (t) => {
+        const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+        probe(t, [9191]);
+        fs.writeFileSync(lockPath, bodyOf(9191));
+        const fail = () => { throw Object.assign(new Error(code), { code }); };
+        if (links) {
+          intercept(t, 'writeFileSync', (real, file, ...rest) => (isLockName(file) ? fail() : real(file, ...rest)));
+        } else {
+          noLinks(t);
+          intercept(t, 'openSync', (real, file, flags, ...rest) => (file === lockPath && flags === 'wx' ? fail() : real(file, flags, ...rest)));
+        }
+
+        assert.throws(() => withConfigFileLock(configPath, () => assert.fail('ran'), recordingClock()), /Could not create/);
+        assert.equal(tryWithConfigFileLock(configPath, () => assert.fail('ran')), false);
+
+        assert.equal(fs.readFileSync(lockPath, 'utf8'), bodyOf(9191));
+        assert.deepEqual(fs.readdirSync(planning).sort(), ['.lock', 'config.json']);
+      });
+    }
+
+    for (const [name, args] of [['phase add', ['phase', 'add', 'Beta']], ['roadmap update-plan-progress', ['roadmap', 'update-plan-progress', '1']]]) {
+      test(`${name} reports a lock it cannot take as lock_unavailable`, (t) => {
+        const { dir, planning, lockPath } = lockProject(t, '{}\n');
+        fs.writeFileSync(path.join(planning, 'ROADMAP.md'),
+          '# Roadmap\n\n## v1.0: First\n\n- [ ] **Phase 1: Alpha**\n\n### Phase 1: Alpha\n**Goal:** a\n');
+        fs.mkdirSync(path.join(planning, 'phases', '01-alpha'), { recursive: true });
+        fs.writeFileSync(path.join(planning, 'phases', '01-alpha', '01-01-PLAN.md'), '# Plan\n');
+        fs.mkdirSync(lockPath);
+
+        const result = runGsdTools(['--json-errors', ...args], dir, isolatedEnv({ home: dir }));
+
+        assert.equal(result.success, false, result.output);
+        assert.equal(JSON.parse(result.error).reason, 'lock_unavailable');
+      });
+    }
+
+    // With nothing to migrate at the first look, another writer may hold the file by now: nothing may be written.
+    test('migrate-config with no legacy key does not run the migration that writes', async (t) => {
+      const { dir } = lockProject(t, '{"git":{}}\n');
+      const configuration = require('../gsd-core/bin/lib/configuration.cjs');
+      const migrated = mock.method(configuration, 'migrateOnDisk');
+      t.after(() => migrated.mock.restore());
+
+      await suppressFdAsync(1, () => configLib.cmdMigrateConfig(resolveProjectContext(dir), false));
+
+      assert.equal(migrated.mock.callCount(), 0);
+    });
+
+    // ── Taking over a dead lock: one process at a time, decided by a guard file named after that lock. ──
+
+    const DEAD = 4242;
+    const HEX = 'a'.repeat(16);
+    const deadLock = (pid = DEAD, token = HEX) => JSON.stringify({ pid, cwd: 'elsewhere', token });
+    const lockNames = (planning) => fs.readdirSync(planning).filter((name) => name.startsWith('.lock')).sort();
+
+    test('a second process does not take over a lock another is taking over', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, [process.pid]);
+      fs.writeFileSync(lockPath, deadLock());
+      const second = [];
+      let entered = false;
+      planningWorkspace._setPlanningLockTestHooks({
+        beforeRename: () => {
+          if (entered) return;
+          entered = true;
+          second.push(tryWithConfigFileLock(configPath, () => {}), fs.readFileSync(lockPath, 'utf8'));
+        },
+      });
+
+      assert.equal(withConfigFileLock(configPath, () => 'ran', clockAfter(lockPath, 1)), 'ran');
+
+      assert.deepEqual(second, [false, deadLock()]);
+      assert.deepEqual(lockNames(planning), []);
+    });
+
+    for (const [name, links] of [['with links', true], ['without links', false]]) {
+      test(`a stealer that died holding the first guard is passed over, ${name}`, (t) => {
+        const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+        probe(t, [process.pid]);
+        if (!links) noLinks(t);
+        fs.writeFileSync(lockPath, deadLock());
+        fs.writeFileSync(`${lockPath}.steal-${HEX}-1`, deadLock(1111, 'b'.repeat(16)));
+        const during = [];
+        planningWorkspace._setPlanningLockTestHooks({ beforeRename: () => during.push(lockNames(planning)) });
+
+        assert.equal(withConfigFileLock(configPath, () => 'ran', clockAfter(lockPath, 1)), 'ran');
+
+        assert.deepEqual(during, [['.lock', `.lock.steal-${HEX}-1`, `.lock.steal-${HEX}-2`]]);
+        assert.deepEqual(lockNames(planning), []);
+      });
+    }
+
+    test('a lock that cannot be looked at once is not taken for gone: the first guard stays', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, [process.pid]);
+      fs.writeFileSync(lockPath, deadLock());
+      fs.writeFileSync(`${lockPath}.steal-${HEX}-1`, deadLock(1111, 'b'.repeat(16)));
+      let steals = 0;
+      let armed = false;
+      planningWorkspace._setPlanningLockTestHooks({ beforeSteal: () => { if (steals++ === 0) armed = true; } });
+      intercept(t, 'statSync', (real, file, ...rest) => {
+        if (armed && file === lockPath) {
+          armed = false;
+          throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        }
+        return real(file, ...rest);
+      });
+      const waiting = [];
+      let now = Date.now();
+      const clock = { now: () => now, sleep(ms) { now += ms; waiting.push(lockNames(planning)); } };
+
+      assert.equal(withConfigFileLock(configPath, () => 'ran', clock), 'ran');
+
+      assert.deepEqual(waiting, [['.lock', `.lock.steal-${HEX}-1`]]);
+      assert.deepEqual(lockNames(planning), []);
+    });
+
+    for (const [age, taken] of [[59999, false], [60000, false], [60001, true]]) {
+      test(`a live stealer's guard ${age} ms old ${taken ? 'is passed over' : 'is respected'}`, (t) => {
+        const { configPath, lockPath } = lockProject(t, '{}\n');
+        probe(t, [9191]);
+        const guard = `${lockPath}.steal-${HEX}-1`;
+        fs.writeFileSync(lockPath, deadLock());
+        fs.writeFileSync(guard, deadLock(9191, 'b'.repeat(16)));
+        fs.utimesSync(guard, EPOCH / 1000, EPOCH / 1000);
+        let now = EPOCH + age;
+        const clock = { now: () => now, sleep: () => { now += 11000; } };
+        const run = () => withConfigFileLock(configPath, () => 'ran', clock);
+
+        if (taken) assert.equal(run(), 'ran');
+        else assert.throws(run, /holds the lock/);
+
+        assert.equal(fs.existsSync(lockPath), !taken);
+      });
+    }
+
+    test('a stealer that comes after the lock was replaced leaves the new one and no guard', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, [9191]);
+      fs.writeFileSync(lockPath, deadLock());
+      planningWorkspace._setPlanningLockTestHooks({
+        beforeSteal: () => fs.writeFileSync(lockPath, bodyOf(9191)),
+      });
+
+      assert.throws(() => withConfigFileLock(configPath, () => assert.fail('ran'), clockAfter(lockPath, 1)), /holds the lock/);
+
+      assert.equal(fs.readFileSync(lockPath, 'utf8'), bodyOf(9191));
+      assert.deepEqual(lockNames(planning), ['.lock']);
+    });
+
+    test('a token that is no hex string does not reach the guard\'s file name', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, []);
+      fs.writeFileSync(lockPath, deadLock(DEAD, '../escape'));
+      const guards = [];
+      planningWorkspace._setPlanningLockTestHooks({
+        beforeRename: () => guards.push(...lockNames(planning).filter((name) => name !== '.lock')),
+      });
+
+      assert.equal(withConfigFileLock(configPath, () => 'ran', clockAfter(lockPath, 1)), 'ran');
+
+      assert.equal(guards.length, 1);
+      assert.match(guards[0], /^\.lock\.steal-\d+\.\d+\.\d+-1$/);
+    });
+
+    test('a guard that cannot be made is reported as the lock that cannot be taken', (t) => {
+      const { configPath, lockPath } = lockProject(t, '{}\n');
+      probe(t, []);
+      fs.writeFileSync(lockPath, deadLock());
+      intercept(t, 'writeFileSync', (real, file, ...rest) => {
+        if (String(file).includes('.lock.steal-')) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+        return real(file, ...rest);
+      });
+
+      assert.throws(
+        () => withConfigFileLock(configPath, () => assert.fail('ran'), recordingClock()),
+        /Could not create the lock .*ENOSPC/,
+      );
+      assert.equal(fs.readFileSync(lockPath, 'utf8'), deadLock());
+    });
+
+    // ── What killed processes leave beside the lock is removed by the next holder. ──
+
+    for (const [name, run] of [['withConfigFileLock', withConfigFileLock], ['tryWithConfigFileLock', tryWithConfigFileLock]]) {
+      test(`${name} removes the files of dead processes and keeps everything else`, (t) => {
+        const { planning, configPath } = lockProject(t, '{}\n');
+        probe(t, [9191]);
+        const token = 'c'.repeat(16);
+        const left = [
+          `.lock.new-${DEAD}-${token}`,
+          `.lock.stale-${DEAD}-1700000000000-0`,
+          `.lock.steal-${token}-1`,
+          '.lock.steal-12.34.56-2',
+          `.lock.steal-${token}-1.new-${DEAD}-${token}`,
+        ];
+        const kept = [
+          `.lock.new-9191-${token}`,
+          '.lock.stale-9191-1700000000000-0',
+          `.lock.new-${DEAD}-notes`,
+          `.lock.stale-${DEAD}`,
+          `.lock.steal-mine-1`,
+          '.lock.bak',
+        ];
+        for (const file of [...left, ...kept]) fs.writeFileSync(path.join(planning, file), '');
+        const folder = `.lock.new-${DEAD}-${'d'.repeat(16)}`;
+        fs.mkdirSync(path.join(planning, folder));
+
+        let inside;
+        run(configPath, () => { inside = lockNames(planning); });
+
+        assert.deepEqual(inside, ['.lock', folder, ...kept].sort());
+      });
+    }
+
+    test('the guard of the lock now held is kept', (t) => {
+      const { planning, configPath, lockPath } = lockProject(t, '{}\n');
+      let guard;
+      intercept(t, 'linkSync', (real, from, to) => {
+        if (to === lockPath) {
+          guard = `.lock.steal-${JSON.parse(fs.readFileSync(from, 'utf8')).token}-1`;
+          fs.writeFileSync(path.join(planning, guard), '');
+        }
+        return real(from, to);
+      });
+
+      withConfigFileLock(configPath, () => {});
+
+      assert.deepEqual(lockNames(planning), [guard]);
+    });
+
+    test('a folder that cannot be listed does not fail the lock', (t) => {
+      const { configPath } = lockProject(t, '{}\n');
+      intercept(t, 'readdirSync', () => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); });
+
+      assert.equal(withConfigFileLock(configPath, () => 'ran'), 'ran');
+    });
+  });
+
+  // A leftover lock with no live holder is taken over and then released, so it is gone only if the writer took it.
+  describe('every config.json writer takes the lock (#7517)', () => {
+    for (const [name, args, text] of [
+      ['config-set', ['config-set', 'workflow.research', 'false'], '{}\n'],
+      ['migrate-config', ['migrate-config'], '{"branching_strategy":"phase"}\n'],
+      ['config-new-project', ['config-new-project'], null],
+      ['config-ensure-section', ['config-ensure-section'], null],
+      ['from-gsd2 --force', ['from-gsd2', '--force'], '{}\n'],
+    ]) {
+      test(name, async (t) => {
+        const { dir, lockPath } = lockProject(t, text);
+        fs.mkdirSync(path.join(dir, '.gsd'));
+        fs.writeFileSync(lockPath, 'leftover');
+
+        // migrate-config finishes asynchronously.
+        const result = await runGsdToolsAsync(args, dir, isolatedEnv({ home: dir }));
+
+        assert.equal(result.success, true, result.error);
+        assert.equal(fs.existsSync(lockPath), false);
+      });
+    }
+  });
+}

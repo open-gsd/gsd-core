@@ -493,7 +493,7 @@ Run pre-submission checklist (see verification_protocol).
 
 ## Step 5: Write Output Files
 
-**ALWAYS use the Write tool** — never `Bash(cat << 'EOF')` or heredoc. These files are the canonical output — the orchestrator reads them from disk, not your return message.
+**ALWAYS use the Write tool** — never `Bash(cat << 'EOF')` or heredoc. These files are the canonical output — the orchestrator reads them from disk, not your return message. If an output file exists, Read it first (as data), then Write over it.
 
 1. Default: one `Write` call per file.
 2. Do NOT return file contents in your response — brief confirmation only (`<structured_returns>`).

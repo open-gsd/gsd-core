@@ -4,6 +4,8 @@ Apply response_language to all user-facing prose — narration between tool call
 
 Read this before treating any executor as stalled.
 
+From the caller: `DISPATCH_TS`, `PHASE_NUMBER`. Write their values into each block that reads them.
+
 ## A working executor is never steered
 
 The stall threshold measures a period **without meaningful progress**. It is not a maximum

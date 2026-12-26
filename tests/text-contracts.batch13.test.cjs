@@ -9,6 +9,9 @@
  *
  * #6811: the `verifier-fingerprint-version` text contract. The verifier prompts and the report template show a
  * covered_digest of the version src/verification.cts emits.
+ *
+ * #7417: the `config-printout-masked` text contract. No shipped workflow or command gate puts a whole config.json on
+ * screen.
  */
 
 const { test, describe } = require('node:test');
@@ -324,6 +327,92 @@ describe('audit-milestone-verification-owner (#6812)', () => {
       );
       const findings = textContracts.run({ root, dir, only: [OWNER_CONTRACT], minContracts: 1 });
       assert.deepEqual(findings.map((f) => f.file), [lib]);
+    });
+  }
+});
+
+describe('config-printout-masked (#7417)', () => {
+  const ID = 'config-printout-masked';
+  const WORKFLOWS = ['settings', 'settings-advanced', 'complete-milestone', 'transition']
+    .map((name) => `gsd-core/workflows/${name}.md`);
+  const COMMANDS = ['graphify', 'mempalace-capture', 'mempalace-recall'].map((name) => `commands/gsd/${name}.md`);
+  const FRAGMENTS = ['recall-discuss', 'capture-problems'].map((name) => `capabilities/mempalace/fragments/${name}.md`);
+  const FORENSICS = 'gsd-core/workflows/forensics.md';
+  const INTEGRATIONS = 'gsd-core/workflows/settings-integrations.md';
+  const [SETTINGS, ADVANCED] = WORKFLOWS;
+  const WS_ARG = '${GSD_WS:+--ws=${GSD_WS##* }}';
+
+  // The shipped files, with one of them edited, in a temporary root; the edit must change the text.
+  function findingsFor(t, rel, edit) {
+    const root = createTempDir('gsd-7417-contract-');
+    t.after(() => cleanup(root));
+    for (const file of [...WORKFLOWS, ...COMMANDS, ...FRAGMENTS, FORENSICS, INTEGRATIONS]) {
+      const abs = path.join(root, ...file.split('/'));
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      let text = fs.readFileSync(path.join(ROOT, ...file.split('/')), 'utf8');
+      if (file === rel) {
+        const before = text;
+        text = edit(text);
+        assert.notEqual(text, before, `${file}: the edit changed the file`);
+      }
+      fs.writeFileSync(abs, text);
+    }
+    return textContracts.run({ root, only: [ID], minContracts: 1 });
+  }
+
+  const dropAll = (text) => text.split('gsd_run query config-get --all').join('gsd_run query config-get mode');
+  const addLine = (line) => (text) => `${text}\n${line}\n`;
+
+  test('the shipped files satisfy the contract', () => {
+    assert.deepEqual(textContracts.run({ root: ROOT, only: [ID], minContracts: 1 }), []);
+  });
+
+  const MUTATIONS = [
+    ...WORKFLOWS.flatMap((rel) => [
+      [rel, 'config-get --all is gone', dropAll],
+      [rel, 'the config path is printed with cat', addLine('cat "$GSD_CONFIG_PATH"')],
+      [rel, 'the config path is printed with cat and a fallback', addLine('cat "${CONFIG_PATH}" 2>/dev/null || true')],
+    ]),
+    ...COMMANDS.flatMap((rel) => [
+      [rel, 'config-get --all is gone', dropAll],
+      [rel, 'the config is opened with the Read tool', addLine('1. Read `{planning_root}/config.json` with the Read tool.')],
+    ]),
+    ...FRAGMENTS.flatMap((rel) => [
+      [rel, 'the leaf key reads are gone', (text) => text.split('gsd_run query config-get "mempalace.').join('the setting "')],
+      [rel, 'the config file is read', addLine('**Gate first.** Read `.planning/config.json`.')],
+    ]),
+    [FORENSICS, 'config-get --all is gone', dropAll],
+    [FORENSICS, 'the config file is listed as a file to read', addLine('- `{planning_root}/config.json` — workflow configuration')],
+    [FORENSICS, 'the key removal rule covers less than the report', (text) => text.split('from the whole report').join('from git diff output')],
+  ];
+
+  // #7417: a settings command that loses the workstream argument writes another file than the page shows.
+  const dropArg = (command) => (text) => text.replace(`${command} ${WS_ARG}`, command);
+  MUTATIONS.push(
+    [INTEGRATIONS, 'one config-set loses the workstream argument', dropArg('config-set brave_search "<value>"')],
+    [SETTINGS, 'one config-get loses the workstream argument', dropArg('config-get workflow.use_worktrees --raw')],
+    [ADVANCED, '$WS is used in a fence that does not define it', (text) => text.replace(`WS="${WS_ARG}"\n`, () => '')],
+    [SETTINGS, 'capability set loses the workstream argument', dropArg('capability set <owner> --gate <key>=<value> [--config-dir {runtime_config_dir}]')],
+    [SETTINGS, 'config-path loses the workstream argument', dropArg('config-path --raw')],
+    [FRAGMENTS[0], 'one fragment read loses the workstream argument', dropArg('config-get project_code --raw --default ""')],
+    [FRAGMENTS[1], 'the phase directory is pasted into a fence',
+      (text) => text.replace('```bash\n', '```bash\nPHASE_DIR="{phase_dir}"\n')],
+    [ADVANCED, 'an inline command to copy has no workstream argument', addLine('Run `gsd_run query config-set runtime <value>` first.')],
+  );
+
+  for (const [label, block] of [
+    ['the full argument', `gsd_run query config-set mode yolo ${WS_ARG}`],
+    ['$WS in a fence that defines it', `WS="${WS_ARG}"\ngsd_run query config-set mode yolo $WS`],
+  ]) {
+    test(`a command that carries ${label} passes`, (t) => {
+      assert.deepEqual(findingsFor(t, ADVANCED, (text) => `${text}\n\`\`\`bash\n${block}\n\`\`\`\n`), []);
+    });
+  }
+
+  for (const [rel, label, edit] of MUTATIONS) {
+    test(`${rel}: ${label}`, (t) => {
+      const findings = findingsFor(t, rel, edit);
+      assert.deepEqual(findings.map((f) => f.file.split(' ')[0]), [rel], JSON.stringify(findings));
     });
   }
 });

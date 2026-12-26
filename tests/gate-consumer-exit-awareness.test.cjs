@@ -16,6 +16,10 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createTempDir, cleanup } = require('./helpers.cjs');
+const { isolatedEnv } = require('./helpers/isolated-env.cjs');
 const { skipUnless } = require('./helpers/bash-probe.cjs');
 const { span, runBash } = require('./helpers/doc-bash-span.cjs');
 const { runNode, requireExited } = require('./helpers/process-seam.cjs');
@@ -307,6 +311,20 @@ describe('jq-subset-stub: jq semantics for the filters the extracted blocks use'
     });
   }
 
+  // #7233: the verify-phase-goal status-read fence reads four fields under -r (measured from real jq 1.7.1).
+  for (const [filter, doc, printed] of [
+    ['.status', '{"status":"gaps_found"}', 'gaps_found'],
+    ['.route', '{"route":""}', ''],
+    ['.next_action', '{"next_action":null}', 'null'],
+    ['.next_command', '{}', 'null'],
+  ]) {
+    test(`${doc}: -r ${filter} prints ${JSON.stringify(printed)}`, () => {
+      const r = jq(['-r', filter], doc);
+      assert.equal(r.exitCode, 0);
+      assert.equal(r.stdout, `${printed}\n`);
+    });
+  }
+
   // KNOWN DIVERGENCES from real jq, pinned so they stay deliberate (see the stub's header): none of them is
   // reachable from the gate handler's JSON, and a block that starts to depend on one needs the real jq.
   test('known divergences: empty stdin, a non-object .data and a top-level array', () => {
@@ -347,16 +365,17 @@ describe('capture-and-continue consumers: a verdict is read under set -e, the st
     // The status variable is `GATE_RC`: the §3a.5 step is pinned to carry no exit/halt vocabulary (autonomous-ui-steps).
     ['autonomous UI gate (ui-plan-gate)', 'gsd-core/references/autonomous-ui-design-contract.md', 'GATE=$(gsd_run check ui-plan-gate', 'GATE', 'GATE_RC'],
     ['plan-phase UI gate (ui-plan-gate)', 'gsd-core/workflows/plan-phase.md', 'GATE=$(gsd_run check ui-plan-gate', 'GATE', 'GATE_EXIT'],
-    ['plan-phase verify-command-paths', 'gsd-core/workflows/plan-phase.md', 'VERIFY_PATHS=$(gsd_run check verify-command-paths', 'VERIFY_PATHS', 'VERIFY_PATHS_EXIT'],
-    ['plan-phase verify-failure-directions', 'gsd-core/workflows/plan-phase.md', 'FAILING_DIRECTIONS=$(gsd_run check verify-failure-directions', 'FAILING_DIRECTIONS', 'FAILING_DIRECTIONS_EXIT'],
+    ['plan-phase verify-command-paths', 'gsd-core/workflows/plan-phase/steps/verify-command-probes.md', 'VERIFY_PATHS=$(gsd_run check verify-command-paths', 'VERIFY_PATHS', 'VERIFY_PATHS_EXIT'],
+    ['plan-phase verify-failure-directions', 'gsd-core/workflows/plan-phase/steps/verify-command-probes.md','FAILING_DIRECTIONS=$(gsd_run check verify-failure-directions', 'FAILING_DIRECTIONS', 'FAILING_DIRECTIONS_EXIT'],
     ['quick plan-checker-loop verify-command-paths', 'gsd-core/workflows/quick/steps/plan-checker-loop.md', 'VERIFY_PATHS=$(gsd_run check verify-command-paths', 'VERIFY_PATHS', 'VERIFY_PATHS_EXIT'],
     ['verify-work gate dispatch', 'gsd-core/workflows/verify-work.md', 'GATE_RESULT=$(gsd_run check "${hook_check_query}"', 'GATE_RESULT', 'CHECK_EXIT'],
     ['execute-phase wave-post gate dispatch', 'gsd-core/workflows/execute-phase/steps/wave-post-gate-hooks.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
     ['execute-phase verify-phase-goal gate dispatch', 'gsd-core/workflows/execute-phase/steps/verify-phase-goal.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
     ['ship gate dispatch (named query)', 'gsd-core/workflows/ship.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
     ['ship gate dispatch (predicate)', 'gsd-core/workflows/ship.md', 'GATE_RESULT=$(gsd_run check predicate', 'GATE_RESULT', 'CHECK_EXIT'],
-    ['plan-phase gate dispatch (named query)', 'gsd-core/workflows/plan-phase.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
-    ['plan-phase gate dispatch (predicate)', 'gsd-core/workflows/plan-phase.md', 'GATE_RESULT=$(gsd_run check predicate', 'GATE_RESULT', 'CHECK_EXIT'],
+    ['plan-phase gate dispatch (named query)', 'gsd-core/workflows/plan-phase/steps/plan-post-gates.md', 'GATE_RESULT=$(gsd_run check ${hook.check.query}', 'GATE_RESULT', 'CHECK_EXIT'],
+    ['plan-phase gate dispatch (predicate)', 'gsd-core/workflows/plan-phase/steps/plan-post-gates.md', 'GATE_RESULT=$(gsd_run check predicate', 'GATE_RESULT', 'CHECK_EXIT'],
+    ['discuss-phase decision format check', 'gsd-core/references/decision-format-check.md', 'CHECK_RESULT=$(gsd_run query check.decision-format', 'CHECK_RESULT', 'CHECK_EXIT'],
   );
 
   for (const [name, file, marker, resultVar, exitVar] of CAPTURES) {
@@ -382,10 +401,114 @@ describe('capture-and-continue consumers: a verdict is read under set -e, the st
   }
 });
 
-describe('roadmap.update-plan-progress: only a missing_phase_details decline stops the plan\'s completion step (#5221)', { skip: SKIP }, () => {
+describe('decision format check: a large payload is read and the workstream is passed on (decision-format-check.md)', { skip: SKIP }, () => {
+  const lines = () => span('gsd-core/references/decision-format-check.md', 'CHECK_RESULT=$(gsd_run query check.decision-format', 'if [[ "$CHECK_RESULT" == @file:* ]]');
+  const probe = 'printf "%s|%s" "$CHECK_RESULT" "$CHECK_EXIT"';
+  const preamble = ['CONTEXT_FILE=c; GSD_WS='];
+
+  test('an @file: output is unwrapped to the payload it points at', (t) => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'gsd-decision-format-'));
+    t.after(() => require('./helpers.cjs').cleanup(dir));
+    const file = path.join(dir, 'result.json');
+    fs.writeFileSync(file, '{"passed":false}');
+    const r = runBash(lines(), { stdout: `@file:${file}`, rc: 0 }, { preamble, probe });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, '{"passed":false}|0');
+  });
+
+  test('GSD_WS reaches the call as --ws=<name>', () => {
+    const r = runBash(lines(), { stdout: '', rc: 0 }, {
+      preamble: ["CONTEXT_FILE=c; GSD_WS='--ws foo'", 'gsd_run() { printf "%s\\n" "$*"; }'],
+      probe,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, 'query check.decision-format --ws=foo c|0');
+  });
+
+  /** The body of the first bash fence in `relFile` that holds `needle`. */
+  function bashFence(relFile, needle) {
+    const text = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', relFile), 'utf8').replace(/\r\n/g, '\n');
+    const body = text.split('```bash\n').slice(1).map((part) => part.split('\n```')[0]).find((b) => b.includes(needle));
+    assert.ok(body, `${relFile} must carry a bash fence with ${needle}`);
+    return require('../gsd-core/bin/lib/text-lines.cjs').splitLines(body);
+  }
+
+  function draftProject(t) {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { createTempProject, cleanup } = require('./helpers.cjs');
+    const dir = createTempProject('gsd-decision-draft-');
+    t.after(() => cleanup(dir));
+    const phaseDir = path.join(dir, '.planning', 'phases', '01-x');
+    fs.mkdirSync(phaseDir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '.planning', 'ROADMAP.md'), '# Roadmap\n\n### Phase 1: X\n');
+    const context = path.join(phaseDir, '01-CONTEXT.md');
+    const draft = path.join(phaseDir, '01-CONTEXT-DRAFT.md');
+    fs.writeFileSync(context, '<decisions>\n- use a queue\n</decisions>\n');
+    return { dir, phaseDir, context, draft };
+  }
+
+  /** The reference's whole stop fence, run with the phase variables set. */
+  function stopFence(phaseDir) {
+    const lines = bashFence('gsd-core/references/decision-format-check.md', 'mv -f');
+    assert.ok(lines.some((l) => l.startsWith('DRAFT_FILE=')), 'the stop fence names the draft in DRAFT_FILE');
+    return runBash(lines, { stdout: '', rc: 0 }, { preamble: [`phase_dir='${phaseDir}'; padded_phase=01`] });
+  }
+
+  test('R42: the stop command leaves a draft that init does not count as context', (t) => {
+    const fs = require('node:fs');
+    const { runGsdTools } = require('./helpers.cjs');
+    const { dir, phaseDir, context, draft } = draftProject(t);
+    const hasContext = () => {
+      const run = runGsdTools(['init', 'phase-op', '1'], dir);
+      assert.equal(run.exitCode, 0, run.error);
+      return JSON.parse(run.output).has_context;
+    };
+    assert.equal(hasContext(), true);
+
+    const r = stopFence(phaseDir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(fs.existsSync(context), false);
+    assert.equal(fs.existsSync(draft), true);
+    assert.equal(hasContext(), false);
+  });
+
+  test('R43: a stop that cannot rename fails and leaves CONTEXT.md where it is', (t) => {
+    const fs = require('node:fs');
+    const { phaseDir, context, draft } = draftProject(t);
+    fs.mkdirSync(draft);
+    const r = stopFence(phaseDir);
+    assert.notEqual(r.status, 0);
+    assert.equal(fs.existsSync(context), true);
+    assert.deepStrictEqual(fs.readdirSync(draft), []);
+  });
+
+  test('R44: the autonomous draft check lists a draft and nothing without one', (t) => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { dir, context, draft } = draftProject(t);
+    const tools = path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs');
+    const run = () => {
+      const r = runBash(bashFence('gsd-core/workflows/autonomous.md', '-CONTEXT-DRAFT.md'), { stdout: '', rc: 0 }, {
+        preamble: [`cd '${dir}'`, 'PHASE_NUM=1', `gsd_run() { '${process.execPath}' '${tools}' "$@"; }`],
+      });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    fs.unlinkSync(context);
+    assert.equal(run(), '');
+    fs.writeFileSync(draft, 'draft\n');
+    assert.match(run(), /01-CONTEXT-DRAFT\.md$/);
+  });
+});
+
+describe('roadmap.update-plan-progress: a missing_phase_details decline or a failed query stops the plan\'s completion step (#5221)', { skip: SKIP }, () => {
   const marker = 'PROGRESS=$(gsd_run query roadmap.update-plan-progress';
   for (const [name, file] of [
     ['gsd-executor', 'agents/gsd-executor.md'],
+    ['gsd-executor (pi copy)', 'pi/package-agents/gsd-executor.md'],
     ['execute-plan', EXECUTE_PLAN],
     ['execute-phase wave tracking', EXECUTE_PHASE],
   ]) {
@@ -420,6 +543,13 @@ describe('roadmap.update-plan-progress: only a missing_phase_details decline sto
       assert.ok(!/CONTINUED/.test(r.stdout));
     });
 
+    test(`${name}: exit 69 with a plan_scan_incomplete decline on stdout stops (#7392)`, () => {
+      const r = run('{"updated":false,"plan_count":null,"summary_count":null,"reason":"plan_scan_incomplete"}', 69);
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /ERROR/);
+      assert.ok(!/CONTINUED/.test(r.stdout));
+    });
+
     test(`${name}: output jq cannot parse (garbage or empty, exit 0) stops`, () => {
       for (const out of ['not json', '']) {
         const r = run(out, 0);
@@ -447,5 +577,89 @@ describe('roadmap.update-plan-progress: only a missing_phase_details decline sto
       const [line] = span(file, marker, marker);
       assert.match(line, /missing_phase_details decline, failed query, or jq not installed/);
     }
+  });
+});
+
+describe('#7419: a failed audit-uat is not read as "no findings"', { skip: SKIP }, () => {
+  const AUDITED = '{"results":[]}';
+  const debtLines = () => span('gsd-core/workflows/progress.md', 'DEBT_ERR=$(mktemp', 'rm -f "$DEBT_ERR"');
+
+  test('audit-fix.md stops and says the query failed', () => {
+    const lines = span('gsd-core/workflows/audit-fix.md', 'INIT=$(gsd_run query audit-uat', 'if [[ "$INIT" == @file:*');
+    const probe = 'printf "INIT=[%s]\\n" "$INIT"';
+
+    const failed = runBash(lines, { stdout: '', rc: 1 }, { probe });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /audit-uat failed/);
+    assert.ok(!/^INIT=/m.test(failed.stdout), 'nothing is classified after the halt');
+
+    const ok = runBash(lines, { stdout: AUDITED, rc: 0 }, { probe });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /^INIT=\[\{"results":\[\]\}\]$/m);
+  });
+
+  test('progress.md goes on and says the debt was not checked', () => {
+    const probe = 'echo CONTINUED';
+
+    const failed = runBash(debtLines(), { stdout: '', rc: 1 }, { probe });
+    assert.equal(failed.status, 0, failed.stderr);
+    assert.match(failed.stderr, /Verification debt: not checked/);
+    assert.match(failed.stdout, /^CONTINUED$/m);
+
+    const ok = runBash(debtLines(), { stdout: AUDITED, rc: 0 }, { probe });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.doesNotMatch(ok.stderr, /not checked/);
+  });
+
+  test('progress.md says nothing about debt on a project with no phases folder yet', (t) => {
+    // The real CLI, so the block and the message it looks for cannot drift apart.
+    const bare = createTempDir('gsd-7419-nophases-');
+    t.after(() => cleanup(bare));
+    fs.mkdirSync(path.join(bare, '.planning'));
+
+    for (const jsonErrors of ['0', '1']) {
+      const r = runBash(debtLines(), { stdout: '', rc: 0 }, {
+        preamble: ['cd "$BARE_DIR"', 'gsd_run() { "$STUB_NODE" "$GSD_BIN" "$@"; }'],
+        probe: 'echo CONTINUED',
+        env: isolatedEnv({ home: bare, override: { BARE_DIR: bare, GSD_JSON_ERRORS: jsonErrors, GSD_BIN: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs') } }),
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /^CONTINUED$/m);
+      assert.doesNotMatch(r.stderr, /not checked|No phases directory/, `GSD_JSON_ERRORS=${jsonErrors}`);
+    }
+  });
+
+  test('progress.md still says a failure whose text holds the no-phases message', (t) => {
+    const project = createTempDir('gsd-7419-forged-');
+    t.after(() => cleanup(project));
+    const phase = path.join(project, '.planning', 'phases', '01-a');
+    fs.mkdirSync(phase, { recursive: true });
+    fs.writeFileSync(path.join(phase, '01-VERIFICATION.md'),
+      '---\nstatus: |\n  x\n  Error: No phases directory found in planning directory\n---\n');
+
+    for (const jsonErrors of ['0', '1']) {
+      const r = runBash(debtLines(), { stdout: '', rc: 0 }, {
+        preamble: ['cd "$BARE_DIR"', 'gsd_run() { "$STUB_NODE" "$GSD_BIN" "$@"; }'],
+        probe: 'echo CONTINUED',
+        env: isolatedEnv({ home: project, override: { BARE_DIR: project, GSD_JSON_ERRORS: jsonErrors, GSD_BIN: path.join(__dirname, '..', 'gsd-core', 'bin', 'gsd-tools.cjs') } }),
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stderr, /Verification debt: not checked/, `GSD_JSON_ERRORS=${jsonErrors}: ${r.stderr}`);
+      assert.match(r.stdout, /^CONTINUED$/m);
+    }
+  });
+
+  test('the milestone close stops when audit-open fails', () => {
+    const lines = span('gsd-core/workflows/complete-milestone/detail/elaboration.md',
+      'AUDIT_JSON=$(gsd_run query audit-open --json)', 'if [[ "$AUDIT_JSON" == @file:*');
+
+    const failed = runBash(lines, { stdout: '', rc: 1 }, { probe: 'echo CONTINUED' });
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /audit-open failed/);
+    assert.doesNotMatch(failed.stdout, /CONTINUED/);
+
+    const ok = runBash(lines, { stdout: '{}', rc: 0 }, { probe: 'echo CONTINUED' });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /^CONTINUED$/m);
   });
 });
