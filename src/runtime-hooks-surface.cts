@@ -950,7 +950,8 @@ function isPlainHookPath(rel: string): boolean {
  * #7539: a `.sh` call older installers wrote for a script of this install, written as today: the script in the builders'
  * spelling, behind the runner of this host. The path alone is how Claude on Windows calls it; off win32 it goes through
  * bash. Unlike the node chain a command does not skip a dead bash path, so on win32 today's Git Bash is written. A call
- * through another shell, and one for which no Git Bash is found, stay as they are.
+ * through another shell, and one for which no Git Bash is found, stay as they are here; where the runner is omitted,
+ * reconcileManagedShellHookCommands still takes a `sh` call (LEGACY_BASH_RUNNER).
  */
 function todaysShellCall(command: string, opts: RewriteOpts): string {
   const platform = opts.platform || process.platform;
@@ -1164,20 +1165,6 @@ function rewriteLegacyManagedNodeHookCommands(settings: Settings, runnerToken: s
             assign(h, toPowerShell(h, resolverScript));
             continue;
           }
-        }
-        // #7539: the resolver is written for a global portable install only, with the `$HOME` path where the config
-        // folder is under the home folder. Any other resolver of this install's script is not the builders'.
-        const resolved = !usePowerShell && opts.installDir && RESOLVER_RUNNER_COMMAND.test(trimmed)
-          ? trimmed.match(/[ \t]"([^"]+)"$/) : null;
-        const base = resolved ? projectPortableHookBaseDir({ configDir: opts.installDir as string, homeDir: os.homedir() }) : '';
-        const named = resolved && (opts.isGlobal === false || (base.startsWith('$HOME') && !resolved[1].startsWith('$HOME/')))
-          ? todaysSpelling(resolved[1], opts) : null;
-        if (resolved && named) {
-          assign(h, opts.isGlobal
-            ? buildHookCommand(opts.installDir as string, path.basename(named.scriptPath),
-              { platform, runtime: opts.runtime, execPath: opts.execPath, portableHooks: true })
-            : toPosix(resolved[1], undefined));
-          continue;
         }
         if (CHAIN_RUNNER_COMMAND.test(trimmed) || RESOLVER_RUNNER_COMMAND.test(trimmed) || POWERSHELL_RUNNER_COMMAND.test(trimmed)) continue;
 
@@ -4552,12 +4539,12 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     // A repair row takes up every entry of its script, since its reconcile rewrites them or adds its own beside them.
     const repairs = row.onPresent?.kind === 'repair-matcher';
     // A call of another path counts for no other row: it may be dead, and nothing repairs its path.
-    const registrable = fs.existsSync(path.join(targetDir, 'hooks', row.file)) ? command : null;
+    const present = fs.existsSync(path.join(targetDir, 'hooks', row.file));
+    const registrable = present ? command : null;
     const existing = hooksOfGroups(entries).some((h) => (repairs
       ? registersHook(h, stem, targetDir, opts.isGlobal)
       : countsAsRegistered(h, stem, targetDir, { isGlobal: opts.isGlobal, standsIn, command: registrable, ownScript: true })));
     if (existing) {
-      const present = fs.existsSync(path.join(targetDir, 'hooks', row.file));
       reconcilePresentHook(row, entries, present ? command : null, projectDir,
         { event: key, installDir: targetDir, isGlobal: opts.isGlobal, standsIn, sharedHooks: opts.sharedHooks });
       if (!repairs) noteReliedOnEntry(entries, key, row.file, targetDir, opts.isGlobal, standsIn, registrable);
@@ -4570,7 +4557,7 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
       }
       continue;
     }
-    if (!fs.existsSync(path.join(targetDir, 'hooks', row.file))) {
+    if (!present) {
       console.warn(`  ${yellow}⚠${reset}  Skipped ${row.skipLabel} — ${row.file} not found at target`);
     } else if (command) {
       pushHookGroup(entries, row.matcher, command, resolveRowTimeout(row.timeout));
@@ -4609,13 +4596,14 @@ function applySettingsJsonHookTables(settings: any, opts: ApplySettingsJsonHooks
     }
     const entries: any[] = settings.hooks[row.event];
     const command = opts[row.command.opts];
-    const registrable = fs.existsSync(path.join(targetDir, 'hooks', row.file)) ? command ?? null : null;
+    const present = fs.existsSync(path.join(targetDir, 'hooks', row.file));
+    const registrable = present ? command ?? null : null;
     if (hooksOfGroups(entries).some((h) => countsAsRegistered(h, hookStem(row.file), targetDir,
       { isGlobal: opts.isGlobal, standsIn, command: registrable, ownScript: true }))) {
       noteReliedOnEntry(entries, row.event, row.file, targetDir, opts.isGlobal, standsIn, registrable);
       continue;
     }
-    if (!fs.existsSync(path.join(targetDir, 'hooks', row.file))) {
+    if (!present) {
       console.warn(`  ${yellow}⚠${reset}  Skipped ${row.event} hook — ${row.file} not found at target`);
     } else if (command) {
       pushHookGroup(entries, row.matcher, command, row.timeout);
