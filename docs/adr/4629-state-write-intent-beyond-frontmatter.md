@@ -506,15 +506,16 @@ from disk, name the old and the new position, and refuse when no plan files are 
   SUMMARY was passed over (kept by #7392); now the position stays on it, in whatever order the plans finish.
 - **Which lines.** With a Current Position section, the position is read above the first level-2 heading and in that
   section, elsewhere only when neither has a line for the current plan. A total found only elsewhere makes the position
-  readable and claims nothing. `Current Plan`, its total, `Status` and `Last Activity` are written above the section and
-  in it (#397), below it only when the label stands nowhere above or in it; `Plan` only where it is read. Without that
-  section it is the whole body, as before.
+  readable and claims nothing. Those two places are written. For `Current Plan`, its total, `Status` and
+  `Last Activity`, so is the line the field reader takes, when it stands above the section (#397) or neither place
+  answers for the field; `Plan` never elsewhere. Without that section it is the whole body, as before.
   Where the field reader and the field writer take different lines of one place, both are corrected.
 - **`Status`** follows the files: complete when every plan is done, `In progress` once one is. A `Status` that means
   executing or paused stays when no finished plan moved the position. Text of the user's own always stays.
 - **A frontmatter that says something else.** The field reader (#2177, ADR-3180 §7.7) can take a line of another
-  section, or miss a spelling, and the frontmatter follows it. The write stands. Each call compares the frontmatter it
-  ends with to its own lines and lists the key in `skipped` (§8.4) as `frontmatter_differs`, with a warning.
+  section, or miss a spelling, and the frontmatter follows it. The write stands. Each call that found a
+  position compares the frontmatter it ends with to its position and lines, and lists a key that differs in `skipped`
+  (§8.4) as `frontmatter_differs`, with a warning. It names no cause.
 
 ## Citation notes (symbol anchors, for the child issues)
 
