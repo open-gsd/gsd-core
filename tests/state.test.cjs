@@ -32242,7 +32242,7 @@ describe('#7460: Current Position and the text above the first heading are read 
         `**Last activity:** ${TODAY7460} — did x`), 'doo', []],
     ['a later complete `Status` with plans open',
       lines7459(...fm('status: executing'), ...cp('Plan: 1 of 3', 'Status: Paused'), '', '## History', '',
-        '**Status:** Phase complete — ready for verification', ''), 'doo', ['status']],
+        '**Status:** Phase complete — ready for verification', ''), 'doo', []],
     ['`Paused At` and no other `Status`',
       titled(...cp('Plan: 1 of 3', 'Status: In progress'), '', '## Session', '', 'Paused At: 2026-01-01'), 'doo', ['status']],
     ['a kept `verifying` beside `Executing`',
