@@ -9063,10 +9063,11 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
     // genuinely changed on disk. Same generalized "Current Position
     // undercount" fix as E2/row 27: previously silently dropped by
     // `valueOf`'s inability to resolve a whole-section field name.
+    // #7461 row 7: a line that names the phase, else the command writes nothing.
     test('E3: cmdStateBeginPhase — `updated` names only the fields whose persisted value actually changed (happy path)', () => {
       const content = [
         '---', 'gsd_state_version: 1.0', '---', '',
-        '# Project State', '', '## Current Position', '', 'Plan: 0 of 0', 'Status: Not started', '', '## Session', '',
+        '# Project State', '', '## Current Position', '', 'Phase: 2 (Build) — EXECUTING', 'Plan: 0 of 0', 'Status: Not started', '', '## Session', '',
       ].join('\n');
       fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), content);
 
@@ -9082,10 +9083,11 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
     // correctly EXCLUDED under the literal "persisted differs from snapshot"
     // rule (the same class as E1/E6). `Current Position` is added for the
     // same reason as E3 above.
+    // #7461 row 7: a line that names the phase, else the command writes nothing.
     test('E3 (preservation): cmdStateBeginPhase — a curated field round-tripped to its ORIGINAL value is not reported', () => {
       const content = [
         '---', 'gsd_state_version: 1.0', 'stopped_at: "curated stop must survive"', '---', '',
-        '# Project State', '', '## Current Position', '', 'Plan: 0 of 0', 'Status: Not started', '', '## Session', '',
+        '# Project State', '', '## Current Position', '', 'Phase: 2 (Build) — EXECUTING', 'Plan: 0 of 0', 'Status: Not started', '', '## Session', '',
       ].join('\n');
       fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), content);
 
@@ -9144,10 +9146,11 @@ describe('ADR-3408 §8.5 Matrix (#3471): stale-but-present, and the report resid
     // ORIGINAL curated value the same way as E3(preservation)/E4(preservation)
     // above, so `updated` is correctly empty — nothing on disk actually
     // differs from the pre-write snapshot.
+    // #7461 row 7: a line that names the phase, else the command writes nothing.
     test('E8a: cmdStatePlannedPhase reconciles the same way as cmdStateBeginPhase (traced, not assumed)', () => {
       const content = [
-        '---', 'gsd_state_version: 1.0', 'stopped_at: "curated stop must survive"', '---', '',
-        '# Project State', '', '## Current Position', '', 'Status: Not started', '',
+        '---', 'gsd_state_version: 1.0', 'stopped_at: "curated stop must survive"', 'current_phase_name: Build', '---', '',
+        '# Project State', '', '## Current Position', '', 'Phase: 2 (Build) — READY TO EXECUTE', 'Status: Not started', '',
       ].join('\n');
       fs.writeFileSync(path.join(tmpDir, '.planning', 'STATE.md'), content);
 
@@ -10813,6 +10816,8 @@ describe('regressions: table-format STATE.md (#1162)', () => {
       '',
       '| Field | Value |',
       '| --- | --- |',
+      // #7461 row 7: a line that names the phase, else the command writes nothing.
+      '| Phase | 1 |',
       '| Status | Ready to plan |',
       '| Last Activity | 2026-01-01 |',
       '',
@@ -10953,6 +10958,8 @@ describe('regressions: table-format STATE.md (#1162) — updateCurrentPositionFi
       '',
       '| Field | Value |',
       '| --- | --- |',
+      // #7461 row 7: a line that names the phase, else the command writes nothing.
+      '| Phase | 2 |',
       `| Status | ${status} |`,
       `| Last Activity | ${lastActivity} |`,
       '',
@@ -22186,7 +22193,8 @@ describe('#4138: state begin-phase guards its required --phase argument', () => 
     assert.ok(result.success, `begin-phase --phase 3 must succeed without --name: ${result.error}`);
     const out = JSON.parse(result.output);
     assert.strictEqual(out.phase, '3');
-    assert.strictEqual(out.phase_name, null, 'no --name means a null name, which is legitimate');
+    // #7461 row 25: the position moves to another phase, so ROADMAP.md's name for it goes with the number.
+    assert.strictEqual(out.phase_name, 'Gamma', "no --name takes ROADMAP.md's name for the phase");
     const fm = frontmatterLib.extractFrontmatter(
       fs.readFileSync(path.join(tmpDir, '.planning', 'STATE.md'), 'utf8'),
     );
@@ -25268,8 +25276,9 @@ Last activity: 2026-10-01 -- done
     assert.match(out, /^Plan: 1 of 4/m);
   });
 
+  // #7461 row 7: a line that names the phase, else the command writes nothing.
   test('CONTROL: a phase directory that cannot be found starts at plan 1, as before', () => {
-    fs.writeFileSync(path.join(tmp, '.planning', 'STATE.md'), '# Project State\n\n**Status:** Ready\n**Current Plan:** 0\n**Total Plans in Phase:** 0\n');
+    fs.writeFileSync(path.join(tmp, '.planning', 'STATE.md'), '# Project State\n\n**Current Phase:** 77\n**Status:** Ready\n**Current Plan:** 0\n**Total Plans in Phase:** 0\n');
     const r = runGsdTools(['state', 'begin-phase', '--phase', '77', '--name', 'ghost', '--plans', '3'], tmp);
     assert.ok(r.success, r.error);
     assert.match(read(), /^\*\*Current Plan:\*\* 1$/m);
@@ -27054,9 +27063,12 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
     ['planned-phase with the stored plan count', ['state', 'planned-phase', '--phase', '12', '--name', 'Topic', '--plans', '150']],
   ];
 
+  // #7461 row 7: planned-phase writes nothing without a line that names the phase.
+  const PHASE_LINE = { body: ['Progress: 61%', '**Current Phase:** 12'] };
+
   for (const [name, args] of WRITERS) {
     test(`${name} keeps the counters and the stored percent`, (t) => {
-      const cwd = seed(t);
+      const cwd = seed(t, args.includes('planned-phase') ? PHASE_LINE : {});
       run(cwd, args);
       assert.deepStrictEqual(progressOf(cwd), STORED);
     });
@@ -27071,7 +27083,7 @@ describe('#7266: stored progress.percent on an incomplete scope', () => {
   // #4314 / #7455: `--plans` is one phase's count and no longer goes to progress.total_plans,
   // so no counter changes and #7266 keeps the percent.
   test('planned-phase with another plan count leaves the progress block', (t) => {
-    const cwd = seed(t);
+    const cwd = seed(t, PHASE_LINE);
     run(cwd, ['state', 'planned-phase', '--phase', '12', '--name', 'Topic', '--plans', '1']);
     assert.deepStrictEqual(progressOf(cwd), STORED);
   });
