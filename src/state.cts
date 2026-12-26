@@ -1803,7 +1803,7 @@ const ADVANCE_PLAN_FIELDS = Object.freeze(['Current Plan', 'Total Plans in Phase
 function frontmatterDiffering(statePath: string, answered: Array<{ key: string; values: string[] }>): string[] {
   if (answered.length === 0) return [];
   const fm = extractFrontmatter(platformReadSync(statePath) || '', statePath) as Record<string, string | number | undefined>;
-  const said =(key: string, value: string): string | null => {
+  const said = (key: string, value: string): string | null => {
     if (key === 'current_plan') return String(Number.parseInt(value, 10));
     if (key === 'last_activity') return leadingCalendarDate(value);
     const status = value.trim() === '' ? 'unknown' : normalizeStateStatus(value, null);

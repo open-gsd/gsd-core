@@ -2531,7 +2531,7 @@ function advancePlanCore(
   if (counted) {
     const position = (raw: string): string | null => renumberedPlan(raw, current, total);
     write(written('Current Plan', ownsNumber), 'Current Plan', position);
-    write(written('Total Plans in Phase', ownsNumber),'Total Plans in Phase', (raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
+    write(written('Total Plans in Phase', ownsNumber), 'Total Plans in Phase', (raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
     write(home, 'Plan', (raw) => (raw === '' ? `${current} of ${total}` : position(raw)), { fillsEmpty: true, sectionNamesIt: true });
   }
   const corrected = places.length > 0;
@@ -2568,14 +2568,14 @@ function advancePlanCore(
     ? 'Phase complete — ready for verification'
     : summarized > 0 ? 'In progress' : null;
   if (status !== null) {
-    write(written('Status'),'Status', (raw) => (
+    write(written('Status'), 'Status', (raw) => (
       (disk.state === 'position' && !movedForward && ['executing', 'paused'].includes(normalizeStateStatus(raw, null)))
         || !isStateTemplateDefault('Status', raw)
         ? null : status
     ), { fillsEmpty: true });
   }
   // The date moves with another line, and an empty one is filled. The reader and writer take either case of the label.
-  write(written('Last Activity'),'Last Activity', (raw) => (
+  write(written('Last Activity'), 'Last Activity', (raw) => (
     (places.length > 0 || raw === '') && isStateTemplateDefault('Last Activity', raw) ? today : null
   ), { fillsEmpty: true });
 
