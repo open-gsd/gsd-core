@@ -30205,6 +30205,15 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     ['j: an emptied name beside a `Phase` line without one', [],
       (s) => current('Phase: 1', 'Current Phase Name: One')(s, 'Current Phase Name'),
       'Current Phase Name', '', { current_phase: '1', current_phase_name: 'One' }],
+    ['l: an emptied `Current Phase` beside a `Phase` line and an archived number', [],
+      (s) => later(current('Current Phase: 1', 'Phase: 1 of 2 (One)')(s, 'Current Phase'), 'Current Phase: 5'),
+      'Current Phase', '', { current_phase: '1' }],
+    ['m: a `Phase` line made silent beside an archived number', [],
+      (s) => later(current('Current Phase: 1', 'Phase: 1 of 2 (One)')(s, 'Phase'), 'Current Phase: 5'),
+      'Phase', 'Waiting', { current_phase: '1' }],
+    ['n: an emptied name beside an archived one', [],
+      (s) => later(current('Current Phase Name: One', 'Phase: 1')(s, 'Current Phase Name'), 'Current Phase Name: Zed'),
+      'Current Phase Name', '', { current_phase_name: 'One' }],
     ['k: a `Phase` under an archive, Current Position blank, a new value', [],
       (s) => ['# Project State', '', '## Current Position', '', '', '## Archive', '', `${LABELS[s]('Phase')} 1 of 2 (One)`],
       'Phase', '2 of 2 (Two)', { current_phase: '2', current_phase_name: 'Two' }],
@@ -30249,6 +30258,28 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     }
   }
 
+  // #7459: two lines that make the key the same value are no conflict, whatever
+  // their texts; each owner says what a text makes of its key.
+  for (const [name, field, lines, value, key, want] of [
+    ['one status in two words', 'Status', ['**Status**: Ready', 'Status: Executing'], 'Executing Phase 1', 'status', 'executing'],
+    ['the text the line already has', 'Status', ['**Status**: In progress', 'Status: Executing'], 'In progress', 'status', 'executing'],
+  ]) {
+    for (const command of ['update', 'patch']) {
+      test(`#7459: ${command} of \`${field}\` over ${name} -> exit 0, twice`, (t) => {
+        const args = command === 'update' ? ['update', field, value] : ['patch', `--${field}`, value];
+        const state = settled7459(['# Project State', '', '## Current Position', '', ...lines]);
+        const project = project7459(t, { state });
+        const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+        assert.strictEqual(exitCode, 0, stderr);
+        const once = project.read();
+        const fm = fmOf7459(once);
+        assert.strictEqual(String(fm[key]), want);
+        assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+        assert.strictEqual(project.read(), once);
+      });
+    }
+  }
+
   // #7459 table property: begin
   // Structured lines and one decision table over them; nothing here asks the
   // program's readers. What the shipped readers do, as far as it matters:
@@ -30272,6 +30303,7 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
       '1 of 2 (One)': { current_phase: '1', current_phase_name: 'One' },
       '2 of 2 (Two)': { current_phase: '2', current_phase_name: 'Two' },
       '02 of 2 (Two)': { current_phase: '02', current_phase_name: 'Two' },
+      '01 of 2 (One)': { current_phase: '01', current_phase_name: 'One' },
     },
     'Last Activity': {
       '': {},
@@ -30281,7 +30313,11 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     },
     'Last Activity Description': { '': {}, x: { last_activity_desc: 'x' }, y: { last_activity_desc: 'y' } },
     'Current Plan': { '': {}, 1: { current_plan: '1' }, 2: { current_plan: '2' } },
-    Status: { '': {}, Paused: { status: 'paused' }, Executing: { status: 'executing' } },
+    // Several texts make one key.
+    Status: {
+      '': {}, Paused: { status: 'paused' }, Executing: { status: 'executing' },
+      'Executing Phase 1': { status: 'executing' }, 'In progress': { status: 'executing' },
+    },
   };
   const FAMILIES = [['Current Phase', 'Current Phase Name', 'Phase'], ['Last Activity', 'Last Activity Description'], ['Current Plan'], ['Status']];
   const FEEDS = {
@@ -30298,9 +30334,11 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     last_activity: '2025-01-01', last_activity_desc: 'old',
   };
   const KEPT = new Set(['status', 'last_activity']);
-  // Only a line beside the written one, or in Current Position, takes over these.
+  // The labels of each key's lines: only one beside the written line, or in
+  // Current Position, takes over from a silent one.
   const NEARBY = {
-    status: ['Status'], last_activity: ['Last Activity'],
+    current_phase: ['Current Phase', 'Phase'], current_phase_name: ['Current Phase Name', 'Phase'],
+    current_plan: ['Current Plan'], status: ['Status'], last_activity: ['Last Activity'],
     last_activity_desc: ['Last Activity Description', 'Last Activity'],
   };
   const meaning = (label, value) => {
@@ -30452,6 +30490,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
       // `status: unknown` is the sync's word for a file that gives none.
       const got = Object.fromEntries(Object.keys(want).map((key) => [key,
         fm[key] === undefined || (key === 'status' && fm[key] === 'unknown') ? undefined : String(fm[key])]));
+      // Two spellings of one phase are one value.
+      if (samePhase(got.current_phase, want.current_phase)) got.current_phase = want.current_phase;
       assert.deepStrictEqual(got, want, note);
     }
     cli7459(project, args);
