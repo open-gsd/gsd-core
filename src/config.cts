@@ -2359,18 +2359,26 @@ function cmdMigrateConfig(ctx: ProjectContext, raw: boolean): void {
     if (!result.migrated) loadConfigJson(ctx, scopedConfigPath);
     return result;
   };
-  // #7517: looked at without the lock first: with no legacy key there is nothing to write, so no lock is needed and no
-  // folder is made. Otherwise read again and written under the file's lock.
-  const hasLegacyKeys = (): boolean => {
+  // #7517: looked at without the lock first. With no legacy key to move there is nothing to write, so no lock is taken,
+  // no folder is made and nothing is written: the file is only checked, as another writer may hold it by now. Otherwise
+  // it is read again and written under its lock.
+  const look = (): ReturnType<typeof normalizeLegacyKeys> | null => {
     const text = readForMigration();
-    if (text === null) return false;
+    if (text === null) return null;
     try {
-      return normalizeLegacyKeys(JSON.parse(text.trim()) as Record<string, unknown>).normalizations.length > 0;
+      return normalizeLegacyKeys(JSON.parse(text.trim()) as Record<string, unknown>);
     } catch {
-      return false;
+      return null;
     }
   };
-  const report = hasLegacyKeys() ? withConfigFileLock(scopedConfigPath, migrate) : migrate();
+  const seen = look();
+  let report: ReturnType<typeof migrateOnDisk>;
+  if (seen !== null && seen.normalizations.length > 0) {
+    report = withConfigFileLock(scopedConfigPath, migrate);
+  } else {
+    loadConfigJson(ctx, scopedConfigPath);
+    report = { migrated: false, normalizations: [], wrote: null, skipped: seen?.skipped ?? [] };
+  }
 
   // #3760: deduplicated on (path, reason), so a repeated invocation stays quiet.
   if (report.skipped.length > 0) {

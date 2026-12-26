@@ -74,6 +74,16 @@ function asVerificationStatusError(err: unknown): (Error & { reason: string; fil
   return err as Error & { reason: string; file: string };
 }
 
+/**
+ * #7517: a handler that could not take a `.planning` lock (planning-workspace's LockUnavailableError). Required lazily,
+ * like the owner above.
+ */
+function asLockUnavailableError(err: unknown): Error | null {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { LockUnavailableError } = require('./planning-workspace.cjs') as typeof import('./planning-workspace.cjs');
+  return err instanceof LockUnavailableError ? err : null;
+}
+
 // ─── Error kind constants ─────────────────────────────────────────────────────
 
 /**
@@ -101,6 +111,11 @@ const ERROR_KINDS = Object.freeze({
    * fails with `error(message, reason)` and restates nothing.
    */
   VerificationStatusInvalid: 'VerificationStatusInvalid',
+  /**
+   * #7517: a handler could not take a `.planning` lock. `reason` is the error's own ERROR_REASON, which the CLI
+   * adapter fails with.
+   */
+  LockUnavailable: 'LockUnavailable',
 } as const);
 
 // ─── Result types ─────────────────────────────────────────────────────────────
@@ -155,7 +170,17 @@ interface VerificationStatusInvalidResult {
   file: string;
 }
 
+interface LockUnavailableResult {
+  ok: false;
+  kind: typeof ERROR_KINDS.LockUnavailable;
+  /** The lock's own message: which file, and what to do about it. */
+  message: string;
+  /** ERROR_REASON.LOCK_UNAVAILABLE — what the CLI fails with. */
+  reason: string;
+}
+
 type ErrResult =
+  | LockUnavailableResult
   | UnknownCommandResult
   | InvalidArgsResult
   | HandlerRefusalResult
@@ -230,6 +255,12 @@ function makeVerificationStatusInvalid(message: string, reason: string, file: st
   return Object.freeze({ ok: false as const, kind: ERROR_KINDS.VerificationStatusInvalid, message, reason, file });
 }
 
+function makeLockUnavailable(message: string): Readonly<LockUnavailableResult> {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { ERROR_REASON } = require('./io.cjs') as typeof import('./io.cjs');
+  return Object.freeze({ ok: false as const, kind: ERROR_KINDS.LockUnavailable, message, reason: ERROR_REASON.LOCK_UNAVAILABLE });
+}
+
 // ─── Handler-return shape validator (Finding 1) ───────────────────────────────
 
 /**
@@ -258,6 +289,10 @@ const _VARIANT_SCHEMA: Record<string, { required: string[]; allowed: Set<string>
   [ERROR_KINDS.VerificationStatusInvalid]: {
     required: ['message', 'reason', 'file'],
     allowed: new Set(['ok', 'kind', 'message', 'reason', 'file']),
+  },
+  [ERROR_KINDS.LockUnavailable]: {
+    required: ['message', 'reason'],
+    allowed: new Set(['ok', 'kind', 'message', 'reason']),
   },
 };
 
@@ -416,8 +451,12 @@ function createHub({ cjsRegistry, manifest, logger }: HubOptions = {}): { dispat
       // carrying the error's own reason — never a reason-less HandlerFailure,
       // never a rethrow.
       const statusError = asVerificationStatusError(err);
+      const lockError = asLockUnavailableError(err);
       if (statusError) {
         result = makeVerificationStatusInvalid(statusError.message, statusError.reason, statusError.file);
+      } else if (lockError) {
+        // #7517: likewise, so `--json-errors` names the lock rather than `unknown`.
+        result = makeLockUnavailable(lockError.message);
       } else if (err instanceof Error) {
         result = makeHandlerFailure(err.message, err);
       } else {

@@ -15,6 +15,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { platformEnsureDir, retryRenameSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configFileReadMod = require('./config-file-read.cjs');
@@ -41,13 +42,18 @@ const {
   diagnoseUnresolvedActiveWorkstream: diagnoseUnresolvedStoredActiveWorkstream,
 } = activeWorkstreamStore;
 
-// Track .planning/.lock files held by this process so they can be removed on exit.
-const _heldPlanningLocks = new Set<string>();
+// Track .planning/.lock files held by this process, each with the body it wrote, so they can be removed on exit.
+const _heldPlanningLocks = new Map<string, string>();
 process.on('exit', () => {
-  for (const lockPath of _heldPlanningLocks) {
-    try { fs.unlinkSync(lockPath); } catch { /* already gone */ }
-  }
+  for (const [lockPath, body] of _heldPlanningLocks) _releaseLockFile(lockPath, body);
 });
+
+/** Remove the lock at `lockPath` only while it holds `body`: a lock that replaced this one is another process's. */
+function _releaseLockFile(lockPath: string, body: string): void {
+  try {
+    if (readConfigFileBounded(lockPath) === body) fs.unlinkSync(lockPath);
+  } catch { /* already released */ }
+}
 
 // ---------------------------------------------------------------------------
 // Lock liveness probe (test seam) — audit M1
@@ -81,8 +87,10 @@ function _planningLockIsPidAlive(pid: number): boolean {
 // the identity re-confirm + atomic rename-steal, so a test can recreate a fresh lock
 // in the decision→steal gap and prove the identity re-confirm aborts a double-steal.
 // Defaults to a no-op; real callers are byte-for-behaviour unchanged.
+// `beforeRename` (#7517) fires after that re-confirm, in the gap the rename itself cannot close.
 interface PlanningLockTestHooks {
   beforeSteal?: (ctx: { lockPath: string }) => void;
+  beforeRename?: (ctx: { lockPath: string }) => void;
 }
 const _planningLockTestHooks: PlanningLockTestHooks = {};
 
@@ -90,25 +98,9 @@ const _planningLockTestHooks: PlanningLockTestHooks = {};
 let _planningStealSeq = 0;
 
 /**
- * Is the holder recorded in the .lock body VERIFIED-LIVE? The body is JSON
- * { pid, cwd, acquired }. Returns true ONLY when the body parses AND the recorded
- * pid signals alive. A garbage / pid-less / unreadable body (or a dead pid) is NOT
- * verified-live, so the lock stays stealable — corrupt locks never block forever,
- * and a live holder is never force-stolen.
+ * The pid a `.lock` body records, or null when it records none. The body is JSON { pid, cwd, acquired, token }; a
+ * garbage or pid-less one names no live holder, so it never blocks forever.
  */
-function _planningHolderVerifiedLive(lockPath: string): boolean {
-  let body: string | null;
-  try {
-    // #7517: a bounded, non-blocking read, so a FIFO at the lock path cannot hang the command.
-    body = readConfigFileBounded(lockPath);
-  } catch {
-    return false; // unreadable body → cannot verify → not verified-live
-  }
-  const pid = body === null ? null : _lockHolderPid(body);
-  return pid !== null && _planningLockIsPidAlive(pid);
-}
-
-/** The pid a `.lock` body records, or null when it records none. */
 function _lockHolderPid(body: string): number | null {
   let parsed: unknown;
   try {
@@ -131,23 +123,45 @@ class LockUnavailableError extends Error {
   }
 }
 
-// A lock file is made by one O_EXCL create, so on these the file that was made is left empty, and it is ours.
-const LOCK_BODY_WRITE_ERRNOS = new Set(['ENOSPC', 'EDQUOT', 'EFBIG', 'EIO']);
+/**
+ * How long an empty lock counts as being written. Only a lock made without a hard link is ever empty; it is filled by
+ * the next call, so this is far above a write and still within a waiter's budget.
+ */
+const LOCK_EMPTY_GRACE_MS = 5000;
 
-/** Make the lock file, or throw. A file this call made and could not fill is removed. */
-function _createLockFile(lockPath: string, cwd: string): void {
+/**
+ * Take the lock: returns the body written, or throws (EEXIST when it is taken). The body goes to a file of this call's
+ * own, which is then linked to `lockPath`, so the lock is never seen without it. Where links do not work the lock is
+ * created and then written. Either way only a file this call made is ever removed.
+ */
+function _createLockFile(lockPath: string, cwd: string): string {
+  const token = randomBytes(8).toString('hex');
+  const body = JSON.stringify({ pid: process.pid, cwd, acquired: new Date().toISOString(), token });
+  const own = `${lockPath}.new-${process.pid}-${token}`;
   try {
-    fs.writeFileSync(lockPath, JSON.stringify({
-      pid: process.pid,
-      cwd,
-      acquired: new Date().toISOString(),
-    }), { flag: 'wx' });
-  } catch (err) {
-    if (LOCK_BODY_WRITE_ERRNOS.has((err as NodeJS.ErrnoException).code ?? '')) {
-      try { fs.unlinkSync(lockPath); } catch { /* none was made */ }
+    fs.writeFileSync(own, body, { flag: 'wx' });
+    try {
+      fs.linkSync(own, lockPath);
+      return body;
+    } catch (err) {
+      // Any other failure may be a file system without links; the create below says whether it is something else.
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw err;
     }
-    throw err;
+  } finally {
+    try { fs.unlinkSync(own); } catch { /* never made */ }
   }
+  const fd = fs.openSync(lockPath, 'wx');
+  let written = false;
+  try {
+    fs.writeFileSync(fd, body);
+    written = true;
+  } finally {
+    fs.closeSync(fd);
+    if (!written) {
+      try { fs.unlinkSync(lockPath); } catch { /* already gone */ }
+    }
+  }
+  return body;
 }
 
 // Transient errno codes that indicate a temporary filesystem condition under
@@ -588,10 +602,25 @@ function _removeJudgedLock(lockPath: string, judged: fs.BigIntStats, body: strin
     confirmStat.dev === judged.dev && confirmStat.ino === judged.ino &&
     body !== null && confirmBody === body;
   if (!sameInstance) return 'taken';
+  if (_planningLockTestHooks.beforeRename) _planningLockTestHooks.beforeRename({ lockPath });
   const stolen = lockPath + '.stale-' + process.pid + '-' + stamp + '-' + (_planningStealSeq++);
   try { retryRenameSync(lockPath, stolen); } catch { return 'taken'; }
+  // #7517: the rename takes whatever is there by now. A lock that replaced the judged one goes back.
+  let moved: string | null;
+  try { moved = readConfigFileBounded(stolen); } catch { moved = null; }
+  if (moved !== null && moved !== body) _putBackLockFile(stolen, lockPath, moved);
   try { fs.rmSync(stolen, { force: true }); } catch { /* best-effort */ }
-  return 'removed';
+  return moved === body ? 'removed' : 'taken';
+}
+
+/** Restore the lock moved to `from`, unless `lockPath` has been taken meanwhile: a lock is never overwritten. */
+function _putBackLockFile(from: string, lockPath: string, body: string): void {
+  try {
+    fs.linkSync(from, lockPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return;
+    try { fs.writeFileSync(lockPath, body, { flag: 'wx' }); } catch { /* taken, or not creatable */ }
+  }
 }
 
 /**
@@ -603,32 +632,33 @@ function _removeJudgedLock(lockPath: string, judged: fs.BigIntStats, body: strin
 function tryWithConfigFileLock(configPath: string, fn: () => void): boolean {
   const dir = path.dirname(configPath);
   const lockPath = path.join(dir, '.lock');
-  const create = (): NodeJS.ErrnoException | null => {
+  let own: string | null = null;
+  const create = (): string | undefined => {
     try {
-      _createLockFile(lockPath, dir);
-      return null;
+      own = _createLockFile(lockPath, dir);
+      return undefined;
     } catch (err) {
-      return err as NodeJS.ErrnoException;
+      return (err as NodeJS.ErrnoException).code;
     }
   };
-  let failed = create();
-  if (failed?.code === 'EEXIST') {
+  if (create() === 'EEXIST') {
     try {
       const judged = fs.statSync(lockPath, { bigint: true });
       const body = readConfigFileBounded(lockPath);
       const pid = body === null ? null : _lockHolderPid(body);
       if (pid !== null && !_planningLockIsPidAlive(pid) && _removeJudgedLock(lockPath, judged, body, Date.now()) === 'removed') {
-        failed = create();
+        create();
       }
     } catch { /* gone or unreadable: not free */ }
   }
-  if (failed !== null) return false;
-  _heldPlanningLocks.add(lockPath);
+  const held = own as string | null;
+  if (held === null) return false;
+  _heldPlanningLocks.set(lockPath, held);
   try {
     fn();
   } finally {
     _heldPlanningLocks.delete(lockPath);
-    try { fs.unlinkSync(lockPath); } catch { /* already released */ }
+    _releaseLockFile(lockPath, held);
   }
   return true;
 }
@@ -666,27 +696,22 @@ function withDirLock<T>(dir: string, cwd: string, fn: () => T, clock?: Clock): T
   let lastFailure: unknown;
   let sawHolder = false;
 
-  function acquireLock(): void {
-    // Atomic create — fails if file exists
-    _createLockFile(lockPath, cwd);
-    _heldPlanningLocks.add(lockPath);
-  }
-
-  function runWithHeldLock(): T {
+  function runWithHeldLock(body: string): T {
+    _heldPlanningLocks.set(lockPath, body);
     try {
       return fn();
     } finally {
       _heldPlanningLocks.delete(lockPath);
-      try { fs.unlinkSync(lockPath); } catch { /* already released */ }
+      _releaseLockFile(lockPath, body);
     }
   }
 
   while (clock.now() - start < lockTimeout) {
     let lockWasAcquired = false;
     try {
-      acquireLock();
+      const body = _createLockFile(lockPath, cwd);
       lockWasAcquired = true;
-      return runWithHeldLock();
+      return runWithHeldLock(body);
     } catch (err) {
       // Transient filesystem errors (Docker overlay-fs, NFS, OS signals, AV scanners)
       // are recoverable — wait and retry rather than propagating.
@@ -701,7 +726,7 @@ function withDirLock<T>(dir: string, cwd: string, fn: () => T, clock?: Clock): T
       if (nodeErr.code === 'EEXIST') {
         // #7517: a lock that is no regular file, or may not be read, does not clear by waiting.
         const unreadable = (why: string, code: string): LockUnavailableError =>
-          new LockUnavailableError(`The lock ${printablePath(lockPath)} cannot be read (${why}). Remove it and try again.`, code);
+          new LockUnavailableError(`The lock ${printablePath(lockPath)} cannot be read (${why}). If no GSD command is running, remove it and try again.`, code);
         let readsAsNone = false;
         try {
           readsAsNone = readConfigFileBounded(lockPath) === null;
@@ -719,9 +744,9 @@ function withDirLock<T>(dir: string, cwd: string, fn: () => T, clock?: Clock): T
         // a slow-but-live writer's lock corrupts the .planning/ critical section.
         // The steal is an ATOMIC rename-then-recreate guarded by an identity re-confirm
         // so a racer that recreates a fresh lock in the decision→steal gap never has
-        // its replacement deleted (audit M2 / PR #1532 review, window b). The body is
-        // written atomically (writeFileSync …{flag:'wx'}) so there is no empty-body
-        // create window here — only the double-steal needs hardening.
+        // its replacement deleted (audit M2 / PR #1532 review, window b). The lock is
+        // linked into place with its body (_createLockFile); only where links do not work
+        // is it seen empty, and then it counts as held while it is fresh (#7517).
         try {
           // Exact 64-bit (dev, ino): an NTFS file id does not fit a JS number (never serialized).
           const decisionId = fs.statSync(lockPath, { bigint: true });
@@ -731,14 +756,15 @@ function withDirLock<T>(dir: string, cwd: string, fn: () => T, clock?: Clock): T
           // ino, ts) re-confirm.
           let decisionBody: string | null;
           try { decisionBody = readConfigFileBounded(lockPath); } catch { decisionBody = null; }
-          let stealable = !_planningHolderVerifiedLive(lockPath);
-          if (!stealable) {
-            // Verified-live, but recover anyway once the lock crosses the absolute
-            // deadman ceiling — defeats a pid-reuse false-alive that would otherwise
-            // block forever (R4-FIX; mtime age is from lock creation, not this call).
-            const age = clock.now() - Number(decisionId.mtimeMs);
-            stealable = age > deadmanCeilingMs;
-          }
+          // Verified-live only when the body records a pid that is alive. A live one is still
+          // recovered once the lock crosses the absolute deadman ceiling — defeats a pid-reuse
+          // false-alive that would otherwise block forever (R4-FIX; mtime age is from lock
+          // creation, not this call).
+          const age = clock.now() - Number(decisionId.mtimeMs);
+          const pid = decisionBody === null ? null : _lockHolderPid(decisionBody);
+          const stealable = decisionBody === ''
+            ? age > LOCK_EMPTY_GRACE_MS
+            : pid === null || !_planningLockIsPidAlive(pid) || age > deadmanCeilingMs;
           if (stealable) {
             if (_planningLockTestHooks.beforeSteal) _planningLockTestHooks.beforeSteal({ lockPath });
             // Identity re-confirm immediately before the atomic steal (_removeJudgedLock): a
@@ -989,8 +1015,10 @@ export = {
   // Test seam (PR #1532 review): script the steal decision→steal gap (window b).
   _setPlanningLockTestHooks(hooks: PlanningLockTestHooks): void {
     if ('beforeSteal' in hooks) _planningLockTestHooks.beforeSteal = hooks.beforeSteal;
+    if ('beforeRename' in hooks) _planningLockTestHooks.beforeRename = hooks.beforeRename;
   },
   _resetPlanningLockTestHooks(): void {
     delete _planningLockTestHooks.beforeSteal;
+    delete _planningLockTestHooks.beforeRename;
   },
 };

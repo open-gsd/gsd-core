@@ -10289,9 +10289,37 @@ function uninstall(isGlobal, runtime = DEFAULT_RUNTIME) {
 
     // Remove GSD hooks from settings — per-hook granularity to preserve
     // user hooks that share an entry with a GSD hook (#1755 followup).
-    // #7517: every event is looked at, whichever runtime registered it; an event that is no list holds no GSD entry
-    // and stays as it is.
-    if (pruneManagedSettingsHooks(settings)) settingsModified = true;
+    // Includes the 3 Qwen-only events added in #788 (SubagentStop, Stop,
+    // PreCompact, also registered for Claude in #770), SubagentStart (Qwen,
+    // CodeBuddy), the 3 Antigravity-only events added in #776 (BeforeAgent,
+    // AfterAgent, BeforeModel), and the Claude-only FileChanged event added in
+    // #770 — safe to iterate for all runtimes; installs that don't register
+    // these events simply find no entries and skip.
+    for (const eventName of ['SessionStart', 'PostToolUse', 'AfterTool', 'PreToolUse', 'BeforeTool', 'SubagentStart', 'SubagentStop', 'Stop', 'PreCompact', 'BeforeAgent', 'AfterAgent', 'BeforeModel', 'FileChanged']) {
+      // #7517: an event that is no list holds no GSD entry and stays as it is.
+      if (settings.hooks && Array.isArray(settings.hooks[eventName])) {
+        const before = JSON.stringify(settings.hooks[eventName]);
+        settings.hooks[eventName] = settings.hooks[eventName]
+          .map(entry => {
+            if (!entry || typeof entry !== 'object' || !Array.isArray(entry.hooks)) return entry;
+            // Filter out individual GSD hooks, keep user hooks
+            entry.hooks = entry.hooks.filter((h) => {
+              if (!h || typeof h.command !== 'string') return true;
+              return !isManagedHookCommand(h.command, {
+                surface: 'settings-json',
+              });
+            });
+            return entry.hooks.length > 0 ? entry : null;
+          })
+          .filter(Boolean);
+        if (JSON.stringify(settings.hooks[eventName]) !== before) {
+          settingsModified = true;
+        }
+        if (settings.hooks[eventName].length === 0) {
+          delete settings.hooks[eventName];
+        }
+      }
+    }
     if (settingsModified) {
       console.log(`  ${green}✓${reset} Removed GSD hooks from settings`);
     }
@@ -14900,14 +14928,15 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   let shapeError = rawSettings === null ? null : settingsShapeError(rawSettings);
   // #7517: nor can one whose `hooks` cannot take an entry.
   const badHooks = rawSettings === null || shapeError !== null ? null : hooksShapeError(rawSettings);
-  if (badHooks !== null) {
-    shapeError = `it has a ${badHooks}. GSD's hooks, the write and secret-read guards included, are not registered: ` +
-      'make `hooks` an object, or remove it, and install again';
-  }
+  if (badHooks !== null) shapeError = `it has a ${badHooks}`;
   if (rawSettings === null || shapeError !== null) {
-    console.log('  ' + yellow + 'i' + reset + (shapeError === null
-      ? '  Skipping settings.local.json configuration — file could not be parsed (comments or malformed JSON). Your existing settings are preserved.'
-      : `  Skipping ${settingsFileName} configuration — ${shapeError}. Your existing settings are preserved.`));
+    let repair = 'make it a JSON object, or remove it';
+    if (rawSettings === null) repair = 'repair the file';
+    else if (badHooks !== null) repair = 'make `hooks` an object, or remove it';
+    console.log(`  ${yellow}i${reset}  Skipping ${settingsFileName} configuration — ` +
+      `${shapeError ?? 'file could not be parsed (comments or malformed JSON)'}. ` +
+      `GSD's hooks, the write and secret-read guards included, are not registered: ${repair}, and install again. ` +
+      'Your existing settings are preserved.');
     persistActiveProfileMarker();
     // Callers index this result by `runtime` (installAllRuntimes' statusline
     // lookup), so every early exit must return the full shape — a bare return
