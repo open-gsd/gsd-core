@@ -820,4 +820,3 @@ describe('#7318 createEntryCounter', () => {
     }), { numRuns: 100 });
   });
 });
-

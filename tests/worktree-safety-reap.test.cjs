@@ -1290,6 +1290,66 @@ describe('#7318 reapOrphanWorktrees: a folder with uncommitted work is kept', ()
     assert.strictEqual(onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps())).status, 'reaped');
   });
 
+  // A main checkout whose planning folder is a link into the dead folder: what looks like a copy there goes with it.
+  for (const [label, target, rel] of [
+    ['is the folder\'s own', '.planning', SUMMARY],
+    ['leads to another place inside the folder, where it has no SUMMARY yet', 'planning-store', '.planning/quick/q1-SUMMARY.md'],
+  ]) {
+    test(`a main .planning that ${label} keeps the folder as summary_rescue_failed`, () => {
+      const f = ignoring('linkedplanning');
+      write(f.wtDir, rel, 'only copy\n');
+      fs.mkdirSync(path.join(f.wtDir, target), { recursive: true });
+      fs.symlinkSync(path.join(f.wtDir, target), path.join(f.repoDir, '.planning'), 'junction');
+
+      const { rec, row } = reapIn(f);
+
+      assertKept(f, rec, row, 'summary_rescue_failed');
+      assert.strictEqual(read(f.wtDir, rel).toString(), 'only copy\n');
+    });
+  }
+
+  // `.git` of a linked worktree is a file naming its git directory. Git runs what that repository configures.
+  for (const [label, gitdir] of [
+    ['another repository', (f) => {
+      const other = path.join(tmpBase, 'other');
+      fs.mkdirSync(other);
+      git(['init', '-q'], other);
+      return path.join(other, '.git');
+    }],
+    ['the main git directory', (f) => path.join(f.repoDir, '.git')],
+  ]) {
+    test(`a folder whose .git leads to ${label} is kept and git is not asked in it`, () => {
+      const f = makeFixture(tmpBase, 'elsewhere');
+      fs.writeFileSync(path.join(f.wtDir, '.git'), `gitdir: ${gitdir(f)}\n`);
+      const rec = recording();
+
+      const row = onlyRow(reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit })));
+
+      assertKept(f, rec, row, 'cannot_check_status');
+      assert.deepStrictEqual(rec.calls.filter((a) => a[0] === '-C'), []);
+    });
+  }
+
+  test('status in the folder runs with core.fsmonitor off', () => {
+    const f = makeFixture(tmpBase, 'fsmonitor');
+    const rec = recording();
+
+    reapOrphanWorktrees(f.repoDir, deadOwnerDeps({ execGit: rec.execGit }));
+
+    const [status] = rec.calls.filter((a) => a.includes('status'));
+    assert.strictEqual(status[status.indexOf('core.fsmonitor=false') - 1], '-c', status.join(' '));
+  });
+
+  test('a kept registered folder is reported as a skipped orphan, not as a residue directory', () => {
+    const f = ignoring('counted');
+    write(f.wtDir, '.env', 'only here\n');
+    const err = [];
+
+    cmdWorktreeReapOrphans(f.repoDir, deadOwnerDeps({ write: () => {}, writeErr: (s) => err.push(s) }));
+
+    assert.deepStrictEqual(err, ['[gsd] worktree.reap-orphans: 1 orphan(s) skipped (run with DEBUG=1 for details)\n']);
+  });
+
   test('a SUMMARY that cannot be copied keeps the folder as summary_rescue_failed', () => {
     const f = makeFixture(tmpBase, 'summaryfail');
     write(f.wtDir, '.planning/q1-SUMMARY.md', 'done\n');
