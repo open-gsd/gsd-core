@@ -6401,7 +6401,10 @@ function readAssertedTarget(
   a: stateTransitionMod.StateFieldAssertion,
   sessionScope = false,
 ): string | null {
-  if (a.section !== undefined) return readStateSectionText(body, a.section);
+  if (a.section !== undefined) {
+    const section = readStateSectionText(body, a.section);
+    return a.within && section !== null ? stateExtractField(section, a.field) : section;
+  }
   if (a.target === 'frontmatter') {
     const value = resolveFrontmatterPath(fm, a.field);
     return value === STATE_FIELD_ABSENT ? null : stateScalarString(value);
@@ -6654,7 +6657,7 @@ function declaredChangeTargets(changes: ReadonlyArray<StateDeclaredChange>): str
     if (change.op === 'begin-phase' || change.op === 'planned-phase' || change.op === 'complete-phase') {
       return ['Current Position'];
     }
-    if (change.op === 'append-entry'|| change.op === 'remove-entries' || change.op === 'insert-table-row') {
+    if (change.op === 'append-entry' || change.op === 'remove-entries' || change.op === 'insert-table-row') {
       return [stateSectionName(change.target)];
     }
     if (change.op !== 'transition') return [change.section];
@@ -8858,15 +8861,17 @@ function completePhaseUnderLock(
   if (header !== null && !sameStatePhase(header, subject, read)) write('Current Phase', phase);
 
   const sections: string[] = [];
+  let phaseLine = false;
   const span = stateTransitionMod.locateCurrentPosition(body);
   if (span !== null) {
     let position = body.slice(span.start, span.end);
     // Each line by its plain form, else by its pipe-table row (#1255).
-    const line = (plain: RegExp, text: string, field: string, value: string): void => {
-      if (plain.test(position)) position = position.replace(plain, () => text);
-      else position = stateReplaceField(position, field, value) ?? position;
+    const line = (plain: RegExp, text: string, field: string, value: string): boolean => {
+      const next = plain.test(position) ? position.replace(plain, () => text) : stateReplaceField(position, field, value);
+      if (next !== null) position = next;
+      return next !== null;
     };
-    line(/^Phase:.*$/m, `Phase: ${phase} — COMPLETE`, 'Phase', `${phase} — COMPLETE`);
+    phaseLine = line(/^Phase:.*$/m, `Phase: ${phase} — COMPLETE`, 'Phase', `${phase} — COMPLETE`);
     line(/^Status:.*$/m, `Status: Phase ${phase} complete`, 'Status', `Phase ${phase} complete`);
     const activity = `${today} — ${display} marked complete`;
     line(/^Last activity:.*$/im, `Last activity: ${activity}`, 'Last Activity', activity);
@@ -8876,14 +8881,27 @@ function completePhaseUnderLock(
 
   // #3835: this write replaces the line the name is read from, so the curated name is carried.
   const curated = existingFm['current_phase_name'];
+  // The completion is stated in what the file has. With neither line, `Status` is what does not land.
   const hasStatus = stateExtractField(body, 'Status') !== null;
+  const required: stateTransitionMod.StateFieldAssertion[] = [];
+  if (hasStatus || !phaseLine) required.push({ field: 'Status', value: `Phase ${phase} complete`, requirement: 'required' });
+  if (phaseLine) {
+    required.push({
+      field: 'Phase', section: { heading: 'Current Position' }, within: true,
+      value: `${phase} — COMPLETE`, requirement: 'required',
+    });
+  }
   return {
     content: reassemble(body),
     updated: fields,
     ...(typeof curated === 'string' && curated.trim().length > 0 ? { authoritativeFm: { current_phase_name: curated } } : {}),
-    required: [{ field: 'Status', value: `Phase ${phase} complete`, requirement: 'required' }],
+    required,
     ...(statePointerPhases(existingFm, initialBody, read).length === 0 ? { pointerMove: null } : {}),
-    data: { sections, fields, ...(hasStatus ? {} : { hint: 'add a `Status:` line to STATE.md' }) },
+    data: {
+      sections,
+      fields,
+      ...(hasStatus || phaseLine ? {} : { hint: 'add a `Status:` line to STATE.md, or a `Phase:` line under `## Current Position`' }),
+    },
   };
 }
 

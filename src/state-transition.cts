@@ -628,6 +628,8 @@ export type StateFieldAssertion = {
    * `field` stays the name used in reports. Absent = the heading named `field`.
    */
   readonly section?: StateSectionTarget;
+  /** With `section`: the target is the `field` line inside that section, not the whole section. */
+  readonly within?: true;
   /** `'none'`: the change is worked out under the lock and the caller claims no earlier value. */
   readonly prior?: 'none';
 };
