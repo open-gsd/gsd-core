@@ -290,6 +290,8 @@ The commands of the `init`, `state`, `phase`, `phases`, `roadmap`, `verify`, `va
 
 The `quick-batch`, `claude-orchestration`, `refactor`, `graphify` and `check` families are declared since #6089 and refuse an undeclared flag or a stray word with `usage`. A handler's own message keeps its reason, such as `refactor_usage` or `emit-workflow requires --waves <path>` (`unknown`).
 
+Every remaining command is declared since #6090 and refuses an undeclared flag, a stray word, or a flag without the value it needs. The reason is `usage`, except for `windows`, which reports `windows_usage`. A `worktree` refusal exits 2; `worktree base-check` given a bad `--mode` or `--observed-fork-base` now answers that way too, with no stack trace.
+
 ### `--pick <field>` errors (ADR-3473 §8.4, #3884)
 
 | Code | When emitted |

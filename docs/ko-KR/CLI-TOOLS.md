@@ -358,11 +358,14 @@ node gsd-tools.cjs agent-skills <agent-type> --json
 더 빠른 명령 로딩을 위한 스킬 검색 사전 계산 및 캐싱.
 
 ```bash
-# 스킬 매니페스트 생성 (.claude/skill-manifest.json에 기록)
+# 스킬 매니페스트 출력
 node gsd-tools.cjs skill-manifest
 
-# 사용자 정의 출력 경로로 생성
-node gsd-tools.cjs skill-manifest --output <path>
+# 계획 디렉터리의 skill-manifest.json에도 기록
+node gsd-tools.cjs skill-manifest --write
+
+# 디렉터리 하나만 나열
+node gsd-tools.cjs skill-manifest --skills-dir <path>
 ```
 
 사용 가능한 모든 GSD 스킬과 해당 메타데이터(이름, 설명, 파일 경로, 인수 힌트)의 JSON 매핑을 반환합니다. 반복적인 파일시스템 스캔을 방지하기 위해 설치 프로그램과 세션 시작 훅에서 사용됩니다.

@@ -603,6 +603,16 @@ function formatDiagnosticToken(value: string): string {
 }
 
 /**
+ * A value from argv for a message that prints it bare or inside quotes of its own: unchanged, unless it
+ * holds a control or invisible character, which is then shown escaped. A quote or a backslash (a
+ * Windows path) does not change it.
+ */
+function printableArg(value: string): string {
+  const escaped = formatDiagnosticToken(value).slice(1, -1);
+  return escaped.replace(/\\(["\\])/g, '$1') === value ? value : escaped;
+}
+
+/**
  * Map an ERROR_REASON wire value onto a declared outcome name (#3912,
  * ADR-3889 §4). Closed over the ERROR_REASON enum: every reason gets an
  * explicit entry below, so a member added without a mapping falls
@@ -764,6 +774,7 @@ export = {
   error,
   writeUsageRefusal,
   formatDiagnosticToken,
+  printableArg,
   INVISIBLE_OR_BIDI_RE,
   escapeInvisible,
   captureStdoutSyncWrites,

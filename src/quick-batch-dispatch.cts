@@ -58,14 +58,17 @@ function parseQuickBatchArgs(args: string[]): Result<QuickBatchArgs> {
   if (!Array.isArray(args)) {
     return { ok: false, reason: 'quick-batch args must be an array' };
   }
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
   if (args.includes('--discuss')) {
     return { ok: false, reason: `quick-batch does not support --discuss in v1 — use ${runtimeCommand(null, 'quick --discuss')} per item instead` };
   }
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
   if (args.includes('--full')) {
     return { ok: false, reason: 'quick-batch does not support --full in v1' };
   }
 
   let jobs: 'auto' | number = 'auto';
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
   const jobsIdx = args.indexOf('--jobs');
   if (jobsIdx !== -1) {
     const raw = args[jobsIdx + 1];
@@ -83,10 +86,13 @@ function parseQuickBatchArgs(args: string[]): Result<QuickBatchArgs> {
     }
   }
 
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
   const validate = args.includes('--validate');
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
   const research = args.includes('--research');
 
   let resume: string | null = null;
+  // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: the argument text of the quick-batch command, not a gsd-tools verb's flags
   const resumeIdx = args.indexOf('--resume');
   if (resumeIdx !== -1) {
     const raw = args[resumeIdx + 1];

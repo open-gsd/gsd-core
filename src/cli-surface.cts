@@ -34,6 +34,10 @@ export interface VerbSpec extends NamedArgSpec {
   lastWinsFlags?: readonly string[];
   /** Repeatable flags whose handler refuses a second occurrence. For the manifest; the parser ignores it. */
   refusedIfRepeatedFlags?: readonly string[];
+  /** Flags the handler refuses to run without, in words of its own. For the manifest; the parser ignores it. */
+  handlerRequiredFlags?: readonly string[];
+  /** Any `--name` is a field of the caller's own. For the manifest; the parser ignores it. */
+  openFields?: boolean;
 }
 
 export interface GlobalFlags {
@@ -120,6 +124,16 @@ function noWord(more: Partial<VerbSpec>): VerbSpec {
   return { positionals: 2, interleavedPositionals: true, ...more };
 }
 
+/** A verb of one token that takes no word of its own (#6090). */
+function oneWord(more: Partial<VerbSpec>): VerbSpec {
+  return { positionals: 1, interleavedPositionals: true, ...more };
+}
+
+/** A `capability` verb of three tokens: its id or spec, or (`trust list`) its second verb word (#6090). */
+function capabilityIdVerb(more: Partial<VerbSpec>): VerbSpec {
+  return { positionals: 3, interleavedPositionals: true, ...more };
+}
+
 /** A `check` gate: up to two words, for the generic gate dispatch (#6089). */
 function gateVerb(more: Partial<VerbSpec> = {}): VerbSpec {
   return { positionals: 4, interleavedPositionals: true, ...more };
@@ -133,6 +147,11 @@ function lastWins(flags: string[]): Partial<VerbSpec> {
 /** Optional value flags: one given without a value is refused, an empty one (`"$UNSET"`) is a value (#6089). */
 function valueIfGiven(flags: string[]): Partial<VerbSpec> {
   return { nonEmptyFlags: flags, emptyValueFlags: flags };
+}
+
+/** Optional flags that take the next token whatever it looks like; bare at the end reads as not given (#2596). */
+function takesNextToken(flags: string[]): Partial<VerbSpec> {
+  return { verbatimFlags: flags, bareEmptyFlags: flags };
 }
 
 /** A `refactor` sub-verb: every occurrence of each flag surfaces, in both forms. */
@@ -374,7 +393,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'workstream.get': { positionals: 2 },
   'workstream.list': { positionals: 2 },
   'workstream.progress': { positionals: 2 },
-  'workstream.set': { positionals: 3 },
+  'workstream.set': { positionals: 3, booleanFlags: ['clear'] },
   'workstream.status': { positionals: 3 },
   'learnings.copy': { positionals: 2 },
   'learnings.delete': { positionals: 3 },
@@ -583,7 +602,7 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   // Not interleaved: the value slot may look like a flag.
   'state.update': { positionals: 4 },
   // Any field name is a flag here.
-  'state.patch': { positionals: 'rest' },
+  'state.patch': { positionals: 'rest', openFields: true },
   'state.advance-plan': { positionals: 2 },
   'state.record-metric': { positionals: 2, valueFlags: ['phase', 'plan', 'duration', 'tasks', 'files'] },
   'state.update-progress': { positionals: 2 },
@@ -902,6 +921,207 @@ const DECLARED_VERBS: Record<string, VerbSpec> = {
   'check.verify-context-drift': gateVerb(),
   'check.verify-failure-directions': gateVerb(),
   'check.verify-schema-drift': gateVerb(),
+
+  // ─── #6090: one-word commands ───────────────────────────────────────────────
+  'docs-init': oneWord({}),
+  'estimate-calibrate': oneWord({}),
+  'estimate-calibration': oneWord({}),
+  // A bare --tokens reads as '' so the handler words it as it always has.
+  'estimate-check': oneWord({ valueFlags: ['tokens'], booleanFlags: ['calibrated'], bareEmptyFlags: ['tokens'] }),
+  // An empty --path (`--path "$UNSET" --force`) would import into the current project.
+  'from-gsd2': oneWord({ booleanFlags: ['force', 'dry-run'], valueFlags: ['path'], nonEmptyFlags: ['path'] }),
+  'gap-analysis': oneWord({
+    valueFlags: ['phase-dir', 'phase-req-ids'],
+    bareEmptyFlags: ['phase-dir', 'phase-req-ids'],
+    handlerRequiredFlags: ['phase-dir'],
+  }),
+  // Not interleaved: the text slot takes a word that starts with `--`.
+  'generate-slug': { positionals: 2 },
+  // Every token belongs to the command it runs. `passthroughAfter` is not declared on purpose: it
+  // would move main()'s argv split, and --json-errors and --exit-contract after `--` would reach the child.
+  'run-with-timeout': { positionals: 'rest' },
+  'skill-manifest': oneWord({ valueFlags: ['skills-dir'], booleanFlags: ['write'], ...valueIfGiven(['skills-dir']) }),
+  'smart-entry': oneWord({ booleanFlags: ['json'] }),
+
+  // ─── #6090: the profile pipeline ────────────────────────────────────────────
+  // The profile workflow passes `--json` to verbs that answer in JSON either way, so six of them
+  // accept and ignore it. A required flag given bare reads as '', which the router words itself.
+  'scan-sessions': oneWord({ valueFlags: ['path'], booleanFlags: ['verbose', 'json'], ...valueIfGiven(['path']) }),
+  // Two words: the project, which the router requires and checks.
+  'extract-messages': {
+    positionals: 2,
+    interleavedPositionals: true,
+    valueFlags: ['limit', 'session', 'path'],
+    ...valueIfGiven(['limit', 'session', 'path']),
+  },
+  'profile-sample': oneWord({
+    valueFlags: ['limit', 'path', 'max-per-project', 'max-chars'],
+    ...valueIfGiven(['limit', 'path', 'max-per-project', 'max-chars']),
+    ignoredFlags: JSON_FLAG,
+  }),
+  'write-profile': oneWord({
+    valueFlags: ['input', 'output', 'profile-path'],
+    bareEmptyFlags: ['input', 'profile-path'],
+    ...valueIfGiven(['output']),
+    handlerRequiredFlags: ['input'],
+    ignoredFlags: JSON_FLAG,
+  }),
+  'profile-questionnaire': oneWord({ valueFlags: ['answers'], ...valueIfGiven(['answers']), ignoredFlags: JSON_FLAG }),
+  'generate-dev-preferences': oneWord({
+    valueFlags: ['analysis', 'output', 'stack'],
+    ...valueIfGiven(['output', 'stack']),
+    handlerRequiredFlags: ['analysis'],
+    ignoredFlags: JSON_FLAG,
+  }),
+  'generate-claude-profile': oneWord({
+    valueFlags: ['analysis', 'output'],
+    booleanFlags: ['global'],
+    ...valueIfGiven(['output']),
+    handlerRequiredFlags: ['analysis'],
+    ignoredFlags: JSON_FLAG,
+  }),
+  'generate-claude-md': oneWord({
+    valueFlags: ['output'],
+    booleanFlags: ['auto', 'force'],
+    ...valueIfGiven(['output']),
+    ignoredFlags: JSON_FLAG,
+  }),
+
+  // ─── #6090: capability ──────────────────────────────────────────────────────
+  'capability.state': noWord({
+    valueFlags: ['config-dir', 'runtime'],
+    eqFlags: ['runtime'],
+    trimEqFlags: ['runtime'],
+    nonEmptyFlags: ['config-dir', 'runtime'],
+  }),
+  // Every --gate occurrence surfaces, a bare one as '', so the router words its refusal itself.
+  'capability.set': capabilityIdVerb({
+    valueFlags: ['config-dir', 'gate', 'runtime', 'scope'],
+    booleanFlags: ['on', 'off', 'enable', 'disable'],
+    repeatableFlags: ['gate'],
+    bareEmptyFlags: ['gate'],
+    emptyValueFlags: ['gate'],
+    nonEmptyFlags: ['config-dir', 'runtime', 'scope'],
+  }),
+  'capability.install': capabilityIdVerb({
+    valueFlags: ['scope', 'shared-file', 'integrity'],
+    booleanFlags: ['yes'],
+    repeatableFlags: ['shared-file'],
+    nonEmptyFlags: ['scope', 'shared-file', 'integrity'],
+    everyValueFlags: ['shared-file'],
+  }),
+  'capability.update': capabilityIdVerb({
+    valueFlags: ['scope', 'shared-file'],
+    booleanFlags: ['all', 'yes'],
+    repeatableFlags: ['shared-file'],
+    nonEmptyFlags: ['scope', 'shared-file'],
+    everyValueFlags: ['shared-file'],
+  }),
+  'capability.remove': capabilityIdVerb({ valueFlags: ['scope'], booleanFlags: ['purge-data'], nonEmptyFlags: ['scope'] }),
+  'capability.list': noWord({ valueFlags: ['scope'], booleanFlags: ['json'], nonEmptyFlags: ['scope'] }),
+  'capability.disable': capabilityIdVerb({ valueFlags: ['config-dir', 'runtime', 'scope'], nonEmptyFlags: ['config-dir', 'runtime', 'scope'] }),
+  'capability.enable': capabilityIdVerb({ valueFlags: ['config-dir', 'runtime', 'scope'], nonEmptyFlags: ['config-dir', 'runtime', 'scope'] }),
+  'capability.outdated': noWord({ valueFlags: ['scope'], booleanFlags: ['json'], nonEmptyFlags: ['scope'] }),
+  // The head of the two `trust` verbs below; the router refuses any other second word itself.
+  'capability.trust': { positionals: 'rest' },
+  'capability.trust.list': capabilityIdVerb({ valueFlags: ['scope'], booleanFlags: ['json'], nonEmptyFlags: ['scope'] }),
+  'capability.trust.revoke': { positionals: 4, interleavedPositionals: true, valueFlags: ['project'], nonEmptyFlags: ['project'] },
+
+  // ─── #6090: worktree ────────────────────────────────────────────────────────
+  // The handlers parse these (they exit 2 on a refusal); a required flag they check in words of their own.
+  'worktree.base-check': noWord({
+    valueFlags: ['mode', 'observed-fork-base'],
+    bareEmptyFlags: ['mode', 'observed-fork-base'],
+  }),
+  'worktree.cleanup-wave': noWord({ valueFlags: ['manifest'], handlerRequiredFlags: ['manifest'] }),
+  'worktree.create': noWord({
+    valueFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'root', 'deletions', 'files'],
+    ...takesNextToken(['deletions', 'files']),
+    handlerRequiredFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'root'],
+  }),
+  'worktree.reap-orphans': noWord({}),
+  'worktree.record-agent': noWord({
+    valueFlags: ['manifest', 'agent-id', 'path', 'branch', 'base', 'files', 'deletions'],
+    ...takesNextToken(['files', 'deletions']),
+    handlerRequiredFlags: ['manifest', 'agent-id', 'path', 'branch', 'base'],
+  }),
+  'worktree.set-baseref': noWord({}),
+  'worktree.worker-complete': noWord({
+    valueFlags: ['path', 'exit-code', 'note'],
+    ...takesNextToken(['note']),
+    handlerRequiredFlags: ['path', 'exit-code'],
+  }),
+  'worktree.worker-record': noWord({
+    valueFlags: ['path', 'pid', 'plan', 'summary-path', 'log-file', 'executor-runtime'],
+    ...takesNextToken(['log-file', 'executor-runtime']),
+    handlerRequiredFlags: ['path', 'pid', 'plan', 'summary-path'],
+  }),
+  // One of the two: the handler checks.
+  'worktree.worker-status': noWord({ valueFlags: ['path', 'root'], ...valueIfGiven(['path', 'root']) }),
+
+  // ─── #6090: windows ─────────────────────────────────────────────────────────
+  // Each flag takes `--f v` or `--f=v`; the last occurrence wins.
+  'windows.append': noWord({
+    ...lastWins(['kind', 'phase', 'file', 'line', 'description']),
+    eqFlags: ['kind', 'phase', 'file', 'line', 'description'],
+    emptyEqFlags: ['kind', 'phase', 'file', 'line', 'description'],
+    nonEmptyFlags: ['file', 'line'],
+    handlerRequiredFlags: ['kind', 'phase', 'description'],
+    unknownFlagMessage: 'Unknown flag: {flag}',
+  }),
+  'windows.fixed': { positionals: 3, interleavedPositionals: true, unknownFlagMessage: 'Unknown flag: {flag}' },
+  'windows.status': noWord({ unknownFlagMessage: 'Unknown flag: {flag}' }),
+  'windows.waive': { positionals: 4, interleavedPositionals: true, unknownFlagMessage: 'Unknown flag: {flag}' },
+
+  // ─── #6090: intel ───────────────────────────────────────────────────────────
+  // The term or file of `query`, `patch-meta` and `extract-exports` is text whatever it starts with.
+  'intel.api-surface': noWord({}),
+  'intel.diff': noWord({}),
+  'intel.extract-exports': { positionals: 3 },
+  'intel.patch-meta': { positionals: 3 },
+  'intel.query': { positionals: 3 },
+  'intel.snapshot': noWord({}),
+  'intel.status': noWord({}),
+  'intel.update': noWord({}),
+  'intel.validate': noWord({}),
+
+  // ─── #6090: eval, agent, task, requirements, git, planning ──────────────────
+  'eval.score': noWord({
+    valueFlags: ['covered', 'total', 'infra'],
+    bareEmptyFlags: ['covered', 'total', 'infra'],
+    handlerRequiredFlags: ['covered', 'total', 'infra'],
+  }),
+  // Every word is text to classify, `--` ones included, so there is no `passthroughAfter`.
+  'agent.classify-failure': { positionals: 'rest' },
+  'task.is-behavior-adding': {
+    positionals: 3,
+    interleavedPositionals: true,
+    valueFlags: ['task-content'],
+    // The task's XML is the user's own text.
+    verbatimFlags: ['task-content'],
+    // Bare, it reads as '' and the handler answers with its usage.
+    bareEmptyFlags: ['task-content'],
+  },
+  'task.resolve-content': noWord({
+    ...lastWins(['plan', 'task-id']),
+    handlerRequiredFlags: ['plan', 'task-id'],
+  }),
+  // Any number of requirement ids.
+  'requirements.mark-complete': { positionals: 2, freePositionals: true },
+  'requirements.ready-ids': { positionals: 2, freePositionals: true },
+  'requirements.revert-phase': { positionals: 2, freePositionals: true },
+  // The handler words the refusal of a stray word itself.
+  'git.base-branch': {
+    positionals: 2,
+    freePositionals: true,
+    valueFlags: ['is-protected'],
+    verbatimFlags: ['is-protected'],
+    // Bare, it reads as ''; the handler tells that from an empty value and says so.
+    bareEmptyFlags: ['is-protected'],
+    unknownFlagMessage: 'Unknown flag for git.base-branch: {flag}',
+  },
+  // Declared only: the router already refuses anything after the subcommand, in words of its own.
+  'planning.inspect': noWord({}),
 };
 
 // The verbs that ignored a trailing `--json` before they declared their flags, their output being
@@ -971,49 +1191,7 @@ export function withoutIgnoredFlags(args: string[]): string[] {
   return kept;
 }
 
-/**
- * Every dispatchable verb whose flags are still parsed outside this registry
- * (forwarders to `src/` routers, `_dispatchNonFamily` verbs, capability
- * families, alias canonicals). Sorted. Shrinks to `[]` across #6088-#6090; the
- * parity test (T-C3) fails if it grows.
- */
-export const UNDECLARED_VERBS: readonly string[] = deepFreeze([
-  'agent',
-  'agent.classify-failure',
-  'capability',
-  'docs-init',
-  'estimate-calibrate',
-  'estimate-calibration',
-  'estimate-check',
-  'eval',
-  'eval.score',
-  'extract-messages',
-  'from-gsd2',
-  'gap-analysis',
-  'generate-claude-md',
-  'generate-claude-profile',
-  'generate-dev-preferences',
-  'generate-slug',
-  'git',
-  'intel',
-  'planning',
-  'profile-questionnaire',
-  'profile-sample',
-  'requirements',
-  'requirements.mark-complete',
-  'requirements.ready-ids',
-  'requirements.revert-phase',
-  'scan-sessions',
-  'skill-manifest',
-  'smart-entry',
-  'task',
-  'task.is-behavior-adding',
-  'windows',
-  'worktree',
-  'write-profile',
-] as string[]);
-
-/** Canonicals a router refuses on purpose: not dispatchable, so in neither `verbUniverse()` nor the lists above. */
+/** Canonicals a router refuses on purpose: not dispatchable, so in neither `verbUniverse()` nor `CLI_SURFACE`. */
 export const REFUSED_VERBS: readonly string[] = deepFreeze(['phase.scaffold', 'phases.archive'] as string[]);
 
 export function specFor(verb: string): VerbSpec {
@@ -1027,10 +1205,10 @@ export function specFor(verb: string): VerbSpec {
   return spec;
 }
 
-/** True when `verb` is declared or undeclared, or a declared/undeclared key is one of its sub-verbs (`verb.<sub>`). */
+/** True when `verb` is declared, or a declared key is one of its sub-verbs (`verb.<sub>`). */
 export function isCovered(verb: string): boolean {
   const prefix = `${verb}.`;
-  const keys = [...Object.keys(CLI_SURFACE), ...UNDECLARED_VERBS];
+  const keys = Object.keys(CLI_SURFACE);
   return keys.some((k) => k === verb || k.startsWith(prefix));
 }
 
@@ -1047,7 +1225,8 @@ export function verbUniverse(): string[] {
   const capabilityRegistry = require('./capability-registry.cjs') as { commandFamilies: Record<string, unknown> };
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const aliases = require('./command-aliases.cjs') as Record<string, unknown>;
-  const universe = new Set<string>(gsdTools.hostCommandNames());
+  // main() runs run-with-timeout itself, before the host table (#6090).
+  const universe = new Set<string>([...gsdTools.hostCommandNames(), 'run-with-timeout']);
   for (const family of Object.keys(capabilityRegistry.commandFamilies)) universe.add(family);
   for (const [name, list] of Object.entries(aliases)) {
     if (!name.endsWith('_COMMAND_ALIASES') || !Array.isArray(list)) continue;
@@ -1071,4 +1250,20 @@ export function readVerbArgs(
   const spec = specFor(verb);
   const flags = projection.parseNamedArgsOrExit(args, spec, fail);
   return { flags, words: projection.positionalWords(args, spec, from) };
+}
+
+/** A refusal of `readVerbArgs`, held for a handler that words it in its own family's way. */
+class VerbRefusal extends Error {}
+
+/**
+ * The flags of a library handler, which receives the argv after the verb tokens and answers a refusal
+ * itself (the `worktree` family exits 2 and writes through its injected stream).
+ */
+export function readHandlerFlags(args: string[], verb: string): { flags: projection.ParsedNamedArgs } | { refusal: string } {
+  try {
+    return readVerbArgs([...verb.split('.'), ...args], verb, (message) => { throw new VerbRefusal(message); });
+  } catch (err) {
+    if (err instanceof VerbRefusal) return { refusal: err.message };
+    throw err;
+  }
 }

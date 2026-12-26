@@ -45,6 +45,8 @@ import { hasOwnHandoff, resolveIdentity } from './session-store.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import ioMod = require('./io.cjs');
 const { output } = ioMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cjs is an export= CommonJS module
+import cliSurface = require('./cli-surface.cjs');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import planningWorkspace = require('./planning-workspace.cjs');
 const { planningPaths, resolvePhaseIdConvention } = planningWorkspace;
@@ -911,7 +913,7 @@ export function classifyProject(ctx: ProjectContext, now: () => number = Date.no
 export function runSmartEntry(ctx: ProjectContext, args: string[], raw: boolean): void {
   requireProjectContext(ctx, 'runSmartEntry');
   const cwd = ctx.projectRoot;
-  const json = args.includes('--json');
+  const json = cliSurface.readVerbArgs(args, 'smart-entry', ioMod.error, 1).flags.json as boolean;
   const result = classifyProject(ctx);
   if (json) {
     output(result, raw, undefined);
