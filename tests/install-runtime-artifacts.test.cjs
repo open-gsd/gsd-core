@@ -5228,12 +5228,12 @@ before(() => {
 });
 
 // ---------------------------------------------------------------------------
-// _computePathPrefix unit tests
+// computePathPrefix unit tests
 // ---------------------------------------------------------------------------
 
-describe('_computePathPrefix', () => {
+describe('computePathPrefix', () => {
   test('global under home → $HOME/... form', () => {
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: false,
@@ -5244,7 +5244,7 @@ describe('_computePathPrefix', () => {
   });
 
   test('non-global → resolvedTarget/ form', () => {
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: false,
       isOpencode: false,
       isWindowsHost: false,
@@ -5256,7 +5256,7 @@ describe('_computePathPrefix', () => {
 
   test('global opencode skips $HOME shorthand', () => {
     // OpenCode uses ~/.config/opencode which breaks $HOME shorthand in content
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: true,
       isWindowsHost: false,
@@ -5267,7 +5267,7 @@ describe('_computePathPrefix', () => {
   });
 
   test('a sibling directory that merely starts with the home path is NOT under home (#5123)', () => {
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: false,
@@ -5278,7 +5278,7 @@ describe('_computePathPrefix', () => {
   });
 
   test('global target equal to home → $HOME/ (#5123)', () => {
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: false,
@@ -5289,7 +5289,7 @@ describe('_computePathPrefix', () => {
   });
 
   test('global target outside home → resolvedTarget/ form', () => {
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: false,
@@ -5304,14 +5304,14 @@ describe('_computePathPrefix', () => {
     // Both win32=true and win32=false return '$HOME/.cursor/' for a home-relative target.
     // If a future Windows-specific branch is added, this tripwire fails and forces
     // an explicit decision about what to return on Windows.
-    const withWindows = conversion._computePathPrefix({
+    const withWindows = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: true,
       resolvedTarget: 'C:/Users/matte/.cursor',
       homeDir: 'C:/Users/matte',
     });
-    const withoutWindows = conversion._computePathPrefix({
+    const withoutWindows = conversion.computePathPrefix({
       isGlobal: true,
       isOpencode: false,
       isWindowsHost: false,
@@ -5327,7 +5327,7 @@ describe('_computePathPrefix', () => {
     // substituted into markdown @-references which must use POSIX paths.
     // Without normalization the backslashes leak into workflow file content
     // and break substring checks on Windows CI.
-    const prefix = conversion._computePathPrefix({
+    const prefix = conversion.computePathPrefix({
       isGlobal: false,
       isOpencode: false,
       isWindowsHost: true,
@@ -5579,7 +5579,7 @@ describe('rewriteStagedCommandBodies', () => {
 // #4377: project-relative includes for local installs
 // ---------------------------------------------------------------------------
 
-describe('#4377 _computePathPrefix — project-relative local includes', () => {
+describe('#4377 computePathPrefix — project-relative local includes', () => {
   // This block sits inside the enh-1511 fold, whose scope has its own
   // `conversion` binding and does NOT see the outer file's
   // `runtimeNamePolicy` (that one belongs to the fold that closed above).
@@ -5594,7 +5594,7 @@ describe('#4377 _computePathPrefix — project-relative local includes', () => {
   // Every arm below passes `projectRelative` explicitly rather than leaning on
   // the environment default, so these assertions cannot flip on an ambient
   // GSD_RELATIVE_INCLUDES leaking in from the runner.
-  const prefix = (over) => conversion._computePathPrefix({
+  const prefix = (over) => conversion.computePathPrefix({
     isGlobal: false,
     isOpencode: false,
     isWindowsHost: false,
@@ -5617,7 +5617,7 @@ describe('#4377 _computePathPrefix — project-relative local includes', () => {
     // touch it — a relative include in a global install would resolve against
     // whatever project the user happens to be sitting in.
     assert.equal(
-      conversion._computePathPrefix({
+      conversion.computePathPrefix({
         isGlobal: true, isOpencode: false, isWindowsHost: false,
         resolvedTarget: '/home/u/.cursor', homeDir: '/home/u',
         projectRelative: true, localDirName: '.cursor',
@@ -5979,7 +5979,7 @@ describe('single-owner duplicate-body guard (ADR-1508 / #1511 Phase 2, AST-based
   // actual re-implemented body instead of staying a pointer to the single
   // conversion-module owner.
   const REFERENCE_ONLY_NAMES = [
-    ['computePathPrefix', '_computePathPrefix'],
+    ['computePathPrefix', 'computePathPrefix'],
     ['_applyRuntimeRewrites', '_applyRuntimeRewrites'],
     ['convertClaudeToWindsurfMarkdown', 'convertClaudeToWindsurfMarkdown'],
     ['applyClaudeCodeBrandSwap', 'applyClaudeCodeBrandSwap'],
@@ -7567,7 +7567,7 @@ describe('Gap 1 (end-to-end CLI): installed capability install uses the real hos
       delete env.GSD_TEST_MODE;
       const res = spawnSync(
         process.execPath,
-        [installedTools, 'capability', 'install', src, '--scope', 'global', '--yes', '--json'],
+        [installedTools, 'capability', 'install', src, '--scope', 'global', '--yes'],
         { cwd, env, encoding: 'utf8', timeout: CAPABILITY_INSTALL_TIMEOUT_MS },
       );
       const combined = `${res.stdout || ''}\n${res.stderr || ''}`;

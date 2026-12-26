@@ -1650,16 +1650,13 @@ describe('#3829 review round — frontmatter scoping, section anchoring, ledger 
     );
   });
 
-  test('docs-parity: the ledger is rewritten only on a real change, timestamp excluded', () => {
-    const src = fs.readFileSync(DISPOSITION_STEP_PATH, 'utf8');
-    assert.ok(
-      src.includes("const stripTs = (t) => t.replace(/^recorded:.*\\$/m, 'recorded:');"),
-      'the gate must compare ignoring the timestamp so an unchanged run writes nothing'
-    );
-    assert.ok(
-      src.includes('Code review disposition unchanged: '),
-      'an unchanged run must say so rather than producing an empty docs commit'
-    );
+  test('the ledger is rewritten only on a real change, timestamp excluded', () => {
+    const reviewText = ['---', 'status: issues_found', '---', '', '### WR-01: b'].join('\n');
+    const first = runShippedDisposition({ reviewText }).ledger;
+    const earlier = first.replace(/^recorded: .*$/m, 'recorded: 2026-01-01T00:00:00.000Z');
+    const second = runShippedDisposition({ reviewText, priorText: earlier });
+    assert.ok(second.wroteNothing, 'an unchanged run says so rather than producing an empty docs commit');
+    assert.strictEqual(second.ledger, earlier, 'and leaves the older timestamp in place');
   });
 
   test('docs-parity: section headings are anchored whole and the prior source cell is captured', () => {
@@ -2770,6 +2767,20 @@ describe('#3861 round 2 — the ledger write refuses a non-regular file', () => 
       assert.match(res.stdout, /not a regular file/);
       assert.doesNotMatch(res.stdout, /unchanged/, 'the fast path must not run ahead of the check');
       assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'ORIGINAL');
+    } finally { cleanup(dir); }
+  });
+
+  test('a dangling symlink at the ledger path is refused, and its target is not created',
+    { skip: process.platform === 'win32' }, () => {
+    const dir = mkPhase();
+    try {
+      const outside = path.join(dir, 'gone.txt');
+      fs.symlinkSync(outside, path.join(dir, '03-REVIEW-DISPOSITION.md'));
+      const res = runAt(dir);
+      assert.strictEqual(res.exitCode, 0);
+      assert.match(res.stdout, /not a regular file/);
+      assert.ok(!fs.existsSync(outside), 'the write does not go through the link');
+      assert.ok(fs.lstatSync(path.join(dir, '03-REVIEW-DISPOSITION.md')).isSymbolicLink());
     } finally { cleanup(dir); }
   });
 
@@ -4041,6 +4052,20 @@ describe('#3861 round 1 — the tests must run what BASH would run', () => {
       'and the mismatch must be stated, not swallowed');
   });
 
+  // #7304: the current review was written after a backup's report, so it overrules the backup.
+  for (const [label, fixText] of [
+    ['and no fix report', undefined],
+    ['and a fix report that does not name it', ['## Fixed Issues', '', '### WR-09: fixed last'].join('\n')],
+  ]) {
+    test(`#7304: a backup does not decide a finding the current review lists, ${label}`, () => {
+      const review = ['---', 'status: issues_found', '---', '', '### CR-01: listed again'].join('\n');
+      const iter = { 2: ['## Fixed Issues', '', '### CR-01: listed again', '', '### WR-02: no longer listed'].join('\n') };
+      const rows = ledgerRows(runShippedDisposition({ reviewText: review, fixText, iterFixText: iter }).ledger);
+      assert.strictEqual(rows.find((r) => r.id === 'CR-01').disposition, 'open');
+      assert.strictEqual(rows.find((r) => r.id === 'WR-02').disposition, 'fixed', 'a finding no longer listed keeps it');
+    });
+  }
+
   // ── #3861 round 5 rework — a REUSED finding id must not inherit the old finding's decision ──
   //
   // Found by the round's own adversarial review, which drove it: ids are reused across re-reviews
@@ -5058,5 +5083,518 @@ describe('#7064 — the fixer copies each finding title, and the ledger reconcil
     const next = reviewOf('WR-04: A different finding that took the same id');
     const second = runShippedDisposition({ reviewText: next, priorText: first.ledger, fixText });
     assert.deepStrictEqual(byId(second.ledger), { 'WR-04': 'open' });
+  });
+});
+
+// #7394: the generated part of the ledger is the frontmatter, the title, the table and the legend.
+// Every other text a person added stays where it is, and nothing after the legend is read.
+describe('#7394 — the ledger refresh keeps the text a person added', () => {
+  const review = (...ids) => ['---', 'phase: 01', 'status: issues_found', '---', '']
+    .concat(ids.map((id) => '### ' + id + ': finding ' + id + '\n')).join('\n');
+  const ONE = review('CR-01');
+  const TWO = review('CR-01', 'WR-01');
+  const HEADER = '| Finding | Severity | Disposition | Source |';
+  const fresh = (reviewText = ONE) => runShippedDisposition({ reviewText }).ledger;
+  const run = (priorText, reviewText = ONE) => runShippedDisposition({ reviewText, priorText });
+  const count = (text, part) => text.split(part).length - 1;
+  const unstamped = (text) => text.replace(/^recorded: .*$/m, 'recorded:');
+  const rowOf = (ledger, id) => ledgerRows(ledger).find((r) => r.id === id);
+  const QUOTED = '| CR-01 | critical | deferred | quoted in a note |';
+  const NOTE = '\n## Operator notes\n\nWe agreed to defer this.\n';
+
+  test('a section after the legend survives a new finding byte for byte', () => {
+    const out = run(fresh() + NOTE, TWO);
+    assert.ok(out.ledger.endsWith(NOTE), out.ledger);
+    assert.ok(rowOf(out.ledger, 'WR-01'), 'the new finding has its row');
+  });
+
+  test('a section after the legend leaves a run with the same findings without a write', () => {
+    const prior = fresh() + NOTE;
+    const out = run(prior);
+    assert.ok(out.wroteNothing, out.stdout);
+    assert.strictEqual(out.ledger, prior);
+  });
+
+  test('two runs with changes keep one title, one table and one legend', () => {
+    const second = run(fresh() + NOTE, TWO).ledger;
+    const third = run(second, review('CR-01', 'WR-01', 'IN-01')).ledger;
+    for (const part of ['# Phase 01: Code Review Disposition', HEADER, 'Dispositions: `open`', 'Re-running the gate keeps', '## Operator notes']) {
+      assert.strictEqual(count(third, part), 1, part);
+    }
+  });
+
+  test('a hand-set disposition and Source cell beside a note are kept', () => {
+    const prior = fresh().replace('| open | - |', '| deferred | see ADR-9 |') + NOTE;
+    const out = run(prior, TWO);
+    assert.strictEqual(rowOf(out.ledger, 'CR-01').disposition, 'deferred');
+    assert.strictEqual(rowOf(out.ledger, 'CR-01').source, 'see ADR-9');
+  });
+
+  test('a row or frontmatter lines quoted in a note are not ledger data', () => {
+    const quoted = [QUOTED, 'findings:', '  - id: CR-01', '    severity: info', '    title: "another finding"', ''].join('\n');
+    for (const note of ['\n' + quoted, '\n```\n' + quoted + '```\n']) {
+      const out = run(fresh() + note, TWO);
+      assert.match(out.ledger, /^\| CR-01 \| critical \| open \| - \|$/m, note);
+      assert.match(out.ledger, /^open: 2$/m);
+      assert.ok(out.ledger.endsWith(note), 'the note is unchanged');
+    }
+  });
+
+  test('text before the title, between title and table and between table and legend stays in place', () => {
+    const prior = fresh()
+      .replace('\n# Phase', '\nbefore the title\n\n# Phase')
+      .replace('\n' + HEADER, '\nbetween title and table\n\n' + HEADER)
+      .replace('\nDispositions:', '\nbetween table and legend\n\nDispositions:');
+    const same = run(prior);
+    assert.ok(same.wroteNothing, same.stdout);
+    const out = run(prior, TWO);
+    assert.ok(out.ledger.includes('---\n\nbefore the title\n\n# Phase 01'), out.ledger);
+    assert.ok(out.ledger.includes('Disposition\n\nbetween title and table\n\n' + HEADER), out.ledger);
+    assert.ok(out.ledger.includes('| open | - |\n\nbetween table and legend\n\nDispositions:'), out.ledger);
+    assert.ok(run(out.ledger, TWO).wroteNothing, 'the second run rewrites nothing');
+  });
+
+  test('text above the frontmatter stays there and the frontmatter is not repeated', () => {
+    const out = run('kept on top\n\n' + fresh(), TWO);
+    assert.ok(out.ledger.startsWith('kept on top\n\n---\nphase: 01\n'), out.ledger);
+    assert.strictEqual(count(out.ledger, '\nfindings:\n'), 1);
+    assert.ok(run(out.ledger, TWO).wroteNothing);
+  });
+
+  test('a separate table and a fenced example between table and legend are not read as rows', () => {
+    const extra = '| Name | Note |\n|---|---|\n| CR-01 | quoted in a note |\n\n```\n' + QUOTED + '\n```';
+    const out = run(fresh().replace('\nDispositions:', '\n' + extra + '\n\nDispositions:'), TWO);
+    assert.ok(out.ledger.includes('\n\n' + extra + '\n\nDispositions:'), out.ledger);
+    assert.match(out.ledger, /^\| CR-01 \| critical \| open \| - \|$/m);
+    assert.match(out.ledger, /^open: 2$/m);
+  });
+
+  test('a row after a blank line is read, and a malformed row is kept in the table', () => {
+    const prior = fresh().replace('\nDispositions:', '\n| WR-09 | warning | deferred | later |\n| not a finding |\n\nDispositions:');
+    const out = run(prior);
+    assert.strictEqual(rowOf(out.ledger, 'WR-09').disposition, 'deferred');
+    assert.ok(out.ledger.includes('later (not in the current review) |\n| not a finding |\n\nDispositions:'), out.ledger);
+  });
+
+  test('a ledger without a legend loses no text', () => {
+    const base = fresh();
+    const prior = base.slice(0, base.indexOf('Dispositions:')) + 'hand text\n';
+    const out = run(prior, TWO);
+    assert.ok(out.ledger.includes('\nhand text\n\nDispositions:'), out.ledger);
+    assert.strictEqual(count(out.ledger, 'Dispositions: `open`'), 1);
+    assert.ok(run(out.ledger, TWO).wroteNothing);
+  });
+
+  test('a ledger without its last legend line gets it back and keeps the text after it', () => {
+    const base = fresh();
+    const out = run(base.slice(0, base.indexOf('Re-running the gate')) + NOTE);
+    assert.strictEqual(count(out.ledger, 'Re-running the gate keeps'), 1);
+    assert.ok(out.ledger.endsWith(NOTE), out.ledger);
+  });
+
+  test('a CRLF ledger stays CRLF, and a note keeps its bytes', () => {
+    const note = '\r\nnote without a final newline, with trailing spaces   ';
+    const prior = fresh().replace(/\n/g, '\r\n') + note;
+    const same = run(prior);
+    assert.ok(same.wroteNothing, same.stdout);
+    assert.strictEqual(same.ledger, prior);
+    const out = run(prior, TWO);
+    assert.ok(out.ledger.endsWith(note), JSON.stringify(out.ledger.slice(-80)));
+    assert.doesNotMatch(out.ledger, /(^|[^\r])\n/, 'no line ends in a bare LF');
+  });
+
+  test('the legend quoted inside a note is not taken for the generated one', () => {
+    const base = fresh();
+    const note = '\n' + base.slice(base.indexOf('Dispositions:')) + QUOTED + '\n';
+    const out = run(base + note, TWO);
+    assert.ok(out.ledger.endsWith(note), out.ledger);
+    assert.match(out.ledger, /^\| CR-01 \| critical \| open \| - \|$/m);
+  });
+
+  test('a ledger without notes is rendered as a first run renders it', () => {
+    const out = run(fresh(), TWO);
+    assert.strictEqual(unstamped(out.ledger), unstamped(fresh(TWO)));
+  });
+});
+
+// #7394 round 2: every ledger the two reviews drove. The generated part is found by the frontmatter
+// that carries `phase:`, the ledger's own four-column header and the first legend below it; no other
+// finding may leave the count without a word, and no line a person wrote is lost or doubled.
+describe('#7394 round 2 — the ledgers the reviews drove', () => {
+  const review = (...ids) => ['---', 'phase: 01', 'status: issues_found', '---', '']
+    .concat(ids.map((id) => '### ' + id + ': finding ' + id + '\n')).join('\n');
+  const SAME = review('CR-01', 'WR-02');
+  const MORE = review('CR-01', 'WR-02', 'IN-03');
+  const run = (priorText, reviewText) => runShippedDisposition({ reviewText, priorText });
+  const count = (text, part) => text.replace(/\r/g, '').split(part).length - 1;
+  const TITLE = '# Phase 01: Code Review Disposition';
+  const HEADER = '| Finding | Severity | Disposition | Source |';
+  const F = '```';
+  const DEFERRED = /- id: CR-01\r?\n {4}severity: critical\r?\n {4}disposition: deferred/;
+
+  let memo;
+  // A real ledger with one hand-set decision, rendered by the shipped script.
+  const base = () => {
+    if (memo === undefined) {
+      const first = runShippedDisposition({ reviewText: SAME }).ledger;
+      memo = run(first.replace('| CR-01 | critical | open | - |', '| CR-01 | critical | deferred | why |'), SAME).ledger;
+    }
+    return memo;
+  };
+  const legend = () => base().slice(base().indexOf('Dispositions:'));
+  const insert = (place, note) => ({
+    top: () => note + '\n\n' + base(),
+    title: () => base().replace('\n' + TITLE, () => '\n' + note + '\n\n' + TITLE),
+    table: () => base().replace('\n' + HEADER, () => '\n' + note + '\n\n' + HEADER),
+    legend: () => base().replace('\nDispositions:', () => '\n' + note + '\n\nDispositions:'),
+    after: () => base() + '\n' + note + '\n',
+  }[place]());
+
+  // `moved` marks a note whose loose pipe line is a malformed ledger row where it stands, so it joins the table.
+  const assertKept = ({ prior, note, moved = false, rewrites = moved, decision = true, generated }) => {
+    const same = run(prior, SAME);
+    if (!rewrites) assert.ok(same.wroteNothing && same.ledger === prior, 'the same findings write nothing: ' + same.stdout);
+    const first = run(prior, MORE).ledger;
+    const second = run(first, MORE);
+    assert.ok(second.wroteNothing && second.ledger === first, 'the second run writes nothing: ' + second.stdout);
+    if (!moved) assert.ok(first.includes(note), 'the note keeps its bytes: ' + JSON.stringify(first));
+    for (const marker of ['NOTE1', 'NOTE2', 'NOTE3', 'NOTE4']) assert.strictEqual(count(first, marker), count(prior, marker), marker);
+    for (const part of generated) assert.strictEqual(count(first, part), Math.max(1, count(prior, part)), part);
+    if (decision) assert.match(first, DEFERRED, 'the hand-set decision survives');
+  };
+  const GENERATED = ['Dispositions: `open`', 'Re-running the gate', TITLE, HEADER, '\nfindings:\n'];
+
+  const NOTES = {
+    plain: () => 'NOTE1 text\n\n\nNOTE2 trailing  ',
+    fence: () => F + '\nNOTE1\n| WR-02 | warning | fixed | q |\n' + F,
+    unclosed: () => 'NOTE1\n' + F + '\nNOTE2',
+    title: () => 'NOTE1\n' + TITLE + '\nNOTE2',
+    header: () => 'NOTE1\n' + HEADER + '\n|---|---|---|---|\nNOTE2',
+    legend: () => 'NOTE1\n' + legend() + 'NOTE2',
+    inline: () => 'NOTE1 below\n' + F + 'inline code' + F + '\nNOTE2',
+    rule: () => '---\nNOTE1\n\n---\nNOTE2',
+    table: () => '| NOTE1 | b |\n|---|---|\n| c | NOTE2 |',
+    pipe: () => 'NOTE1\n| NOTE2 loose pipe |\nNOTE3',
+  };
+  for (const place of ['top', 'title', 'table', 'legend', 'after']) {
+    for (const [name, note] of Object.entries(NOTES)) {
+      test(`a note (${name}) at ${place} is neither lost nor doubled`, () => {
+        const moved = name === 'pipe' && (place === 'table' || place === 'legend');
+        assertKept({ prior: insert(place, note()), note: note(), moved, generated: GENERATED });
+      });
+    }
+  }
+  for (const name of ['unclosed', 'inline']) {
+    for (const place of ['top', 'title', 'table', 'legend']) {
+      test(`a note (${name}) at ${place} with a fence below the legend doubles nothing`, () => {
+        assertKept({ prior: insert(place, NOTES[name]()) + '\n' + F + '\nNOTE4\n' + F + '\n', note: NOTES[name](), generated: GENERATED });
+      });
+    }
+  }
+
+  const N = 'NOTE1 text\n\n\nNOTE2 trailing  ';
+  const noFm = (text) => text.replace(/^---[\s\S]*?\r?\n---\r?\n\r?\n/, '');
+  const noLegend = () => base().slice(0, base().indexOf('Dispositions:'));
+  const SHAPES = {
+    'no frontmatter': { prior: () => noFm(base()) + N, rewrites: true },
+    'no title': { prior: () => insert('table', N).replace(TITLE + '\n', ''), rewrites: true },
+    'neither frontmatter nor title': { prior: () => noFm(insert('table', N)).replace(TITLE + '\n', ''), rewrites: true },
+    'a note on top and no title': { prior: () => insert('top', N).replace(TITLE + '\n', ''), rewrites: true },
+    'no legend': { prior: () => noLegend() + N, rewrites: true },
+    'no table': { prior: () => insert('table', N).replace(/^\|.*\n/gm, ''), rewrites: true, decision: false },
+    'text only': { prior: () => N, rewrites: true, decision: false },
+    'a frontmatter closer with a trailing space': { prior: () => base().replace('\n---\n\n#', '\n--- \n\n#') + N, rewrites: true },
+    'a blank line inside the legend': { prior: () => base().replace('\nSet `', '\n\nSet `') + N, rewrites: true },
+    'a re-wrapped legend': {
+      prior: () => noLegend() + legend().trim().replace(/\n/g, ' ').replace(/(.{60,80}) /g, '$1\n') + '\n\n' + N,
+      rewrites: true, generated: ['Dispositions: `open`', TITLE, HEADER],
+    },
+    'a changed title and the title quoted below': {
+      prior: () => base().replace(TITLE, '# My ledger') + TITLE + '\n' + N, rewrites: true, generated: ['Dispositions: `open`', HEADER],
+    },
+    'mixed line endings and no legend': { prior: () => noLegend() + 'NOTE1\r\n', note: 'NOTE1\r', rewrites: true },
+    'one CRLF line below the legend': { prior: () => base() + 'NOTE1\r\nx\n', note: 'NOTE1\r\nx' },
+    'a BOM': { prior: () => '\uFEFF' + base() + N },
+  };
+  for (const [name, shape] of Object.entries(SHAPES)) {
+    test(`a ledger with ${name} keeps its notes`, () => {
+      assertKept({ note: N, generated: GENERATED, ...shape, prior: shape.prior() });
+    });
+  }
+  for (const [place, note] of [['title', N], ['table', N], ['legend', N], ['legend', 'NOTE1\n' + F + '\nNOTE2'], ['top', N]]) {
+    test(`a CRLF ledger keeps a note at ${place}: ${JSON.stringify(note.slice(0, 9))}`, () => {
+      const crlf = (text) => text.replace(/\n/g, '\r\n');
+      assertKept({ prior: crlf(insert(place, note)), note: crlf(note), generated: GENERATED });
+    });
+  }
+  test('a CRLF ledger without a legend keeps its note', () => {
+    assertKept({ prior: (noLegend() + N).replace(/\n/g, '\r\n'), note: N.replace(/\n/g, '\r\n'), rewrites: true, generated: GENERATED });
+  });
+
+  test('a table with a header of its own and no ledger row stays whole, whatever its header starts with', () => {
+    for (const table of [
+      '| Finding | Severity | Owner |\n|---|---|---|\n| CR-01 | critical | alice |',
+      '| Finding | Severity | Owner | Due |\n|---|---|---|---|\n| CR-01 | critical | alice | May |',
+    ]) {
+      const prior = insert('legend', table);
+      const out = run(prior, SAME);
+      assert.ok(out.wroteNothing, out.stdout);
+      assert.doesNotMatch(out.stdout, /reset to open/);
+    }
+  });
+
+  test('a line of the ledger shape in a table with its own header is a ledger row, and the duplicate is named', () => {
+    const out = run(insert('legend', '| Finding | Severity | Was | Why |\n|---|---|---|---|\n| CR-01 | critical | open | history |'), MORE);
+    // The last row wins. It says `open`, which records no decision, so its Source is written anew.
+    assert.match(out.ledger, /^\| CR-01 \| critical \| open \| - \|$/m);
+    assert.match(out.stdout, /more than one ledger row.*CR-01/);
+  });
+
+  test('an unclosed fence above the legend does not pair with a fence below it', () => {
+    const prior = insert('legend', 'NOTE\n' + F + '\ncode') + '\n' + F + '\nx\n' + F + '\n\n| CR-01 | critical | fixed | quoted |\n';
+    const out = run(prior, MORE);
+    assert.match(out.ledger, DEFERRED);
+    assert.doesNotMatch(out.stdout, /more than one ledger row/);
+  });
+
+  test('frontmatter lines in a fence are not read when the ledger has no frontmatter', () => {
+    const prior = noFm(base()).replace('\n' + HEADER, () => '\n' + F + '\ntitles: json\nfindings:\n  - id: CR-01\n    title: "other"\n' + F + '\n\n' + HEADER);
+    assert.match(run(prior, MORE).ledger, DEFERRED);
+  });
+
+  test('a backtick fence with a backtick in its info string is no fence', () => {
+    assertKept({ prior: insert('table', F + 'js `x`\nNOTE1\n' + F), note: F + 'js `x`\nNOTE1\n' + F, generated: GENERATED });
+  });
+
+  // The current review reports none of the earlier findings, so only reading the ledger keeps them.
+  const EARLIER = review('CR-01', 'WR-01');
+  const LOADS = {
+    'the legend moved above the table': (t, leg) => t.replace('\n' + leg, '').replace(HEADER, () => leg + '\n' + HEADER),
+    'a note that starts like the legend': (t) => t.replace(HEADER, () => 'Dispositions: `open` means nobody looked yet.\n\n' + HEADER),
+    'an unclosed fence above the table and a fence below': (t) => t.replace(HEADER, () => F + '\nlog\n\n' + HEADER) + `\n${F}\nx\n${F}\n`,
+    'inline code with three backticks above the table': (t) => t.replace(HEADER, () => F + 'a`b ' + F + ' note\n\n' + HEADER) + `\n${F}\nx\n${F}\n`,
+    'a renamed header and a quoted header above the legend': (t) => t.replace(HEADER, '| ID | Severity | State | Source |')
+      .replace('\nDispositions:', () => `\n${HEADER}\n|---|---|---|---|\n| example | x | y | z |\n\nDispositions:`),
+    'a frontmatter closer with a trailing space': (t) => t.replace(/\n---\n\n#/, '\n--- \n\n#'),
+    'a thematic break on top': (t) => '---\nmy note\n\n' + t,
+    'a note above the frontmatter': (t) => 'note\n\n' + t,
+    'a quoted row in a fence below the legend': (t) => t.replace('\nDispositions:', () => `\n${F}\nDispositions:`) + `\n${F}\n| CR-01 | critical | deferred | quoted |\n`,
+  };
+  for (const [name, edit] of Object.entries(LOADS)) {
+    test(`both earlier findings stay counted with ${name}`, () => {
+      const made = runShippedDisposition({ reviewText: EARLIER }).ledger;
+      const out = run(edit(made, made.slice(made.indexOf('Dispositions:'))), review('IN-01'));
+      assert.match(out.stdout, /: 3 of 3 finding\(s\) open/);
+      const again = run(out.ledger, review('IN-01'));
+      assert.ok(again.wroteNothing && again.ledger === out.ledger, again.stdout);
+    });
+  }
+
+  test('a row below the legend is named on the recorded and on the unchanged line', () => {
+    const prior = base() + '\n| BL-07 | critical | open | - |\n';
+    const note = /1 finding row\(s\) below the legend are notes and are not counted: BL-07\)/;
+    const unchanged = run(prior, SAME);
+    assert.ok(unchanged.wroteNothing, unchanged.stdout);
+    assert.match(unchanged.stdout, note);
+    assert.match(run(prior, MORE).stdout, note);
+  });
+
+  test('the note names three ids and marks the rest', () => {
+    const rows = [1, 2, 3, 4, 5].map((n) => `| BL-0${n} | critical | open | - |`).join('\n');
+    assert.match(run(base() + rows + '\n', SAME).stdout, /5 finding row\(s\) below the legend are notes and are not counted: BL-01, BL-02, BL-03, \.\.\.\)/);
+  });
+
+  test('a row in a closed fence above the legend with no row in the table is named too', () => {
+    const out = run(insert('legend', F + '\n| BL-07 | critical | open | - |\n' + F), SAME);
+    assert.match(out.stdout, /1 finding row\(s\) outside the ledger table are notes and are not counted: BL-07\)/);
+    assert.match(out.stdout, /1 of 2 finding\(s\) open/);
+  });
+
+  test('a note above the frontmatter survives a finding that was re-titled', () => {
+    const out = run('---\nmy note\n\n' + base(), review('CR-01').replace('finding CR-01', 'RETITLED'));
+    assert.ok(out.ledger.startsWith('---\nmy note\n\n---\nphase: 01\n'), out.ledger);
+    assert.match(out.stdout, /DROPPED.*CR-01=deferred/);
+  });
+
+  test('a ledger that is not UTF-8 is left as it is, and the console says so', () => {
+    const prior = Buffer.concat([Buffer.from(base() + '\ncaf'), Buffer.from([0xe9, 0x0a])]);
+    const out = run(prior, MORE);
+    assert.match(out.stdout, /skipped: .*01-REVIEW-DISPOSITION\.md is not UTF-8/);
+    assert.strictEqual(out.ledger, prior.toString('utf-8'));
+  });
+
+  test('control characters in a note do not reach the console', () => {
+    const note = '\n\u001b[31mX\n| \u001b[2J | a |\n';
+    const out = run(base() + note, SAME);
+    assert.ok(out.wroteNothing, out.stdout);
+    assert.ok(!out.stdout.includes('\u001b'));
+  });
+
+  test('many fences above the legend and a very long dash line are read', () => {
+    for (const bulk of [(F + '\nx\n' + F + '\n').repeat(20000), '| a |\n|' + '-'.repeat(200000) + 'x']) {
+      const first = run(insert('legend', bulk), SAME).ledger;
+      assert.ok(run(first, SAME).wroteNothing);
+      assert.match(first, DEFERRED);
+    }
+  });
+
+  // Round 3: text a person quoted may be taken for the ledger, but never without a word.
+  const HD = HEADER + '\n|---|---|---|---|';
+  const OLDROW = '| CR-01 | critical | fixed | QOLD |';
+  const fenceIt = (text) => F + '\n' + text + '\n' + F;
+  const quoted = () => HD + '\n' + OLDROW + '\n\n' + legend().trimEnd();
+  const stated = (text) => (/- id: CR-01\r?\n {4}severity: \w+\r?\n {4}disposition: (\w+)/.exec(text.slice(text.indexOf('titles: json'))) || [])[1];
+  const NAMED = /are not counted: [^)]*CR-01[^)]*\) \(compare/;
+  const older = () => base().slice(base().indexOf(TITLE)).replace('| CR-01 | critical | deferred | why |', OLDROW);
+  const QUOTES = {
+    'an older copy of the ledger above the real title': [() => insert('title', older()), 'fixed'],
+    'a quoted table and legend above the frontmatter': [() => insert('top', quoted()), 'deferred'],
+    'a fenced table and legend above the frontmatter': [() => insert('top', fenceIt(quoted())), 'deferred'],
+    'a quoted table and legend above the title': [() => insert('title', quoted()), 'deferred'],
+    'a fenced table and legend above the title': [() => insert('title', fenceIt(quoted())), 'deferred'],
+    'a quoted table and legend above the table': [() => insert('table', quoted()), 'fixed'],
+    'a fenced table and legend above the table': [() => insert('table', fenceIt(quoted())), 'deferred'],
+    'a closed fence with header and rows above the table': [() => insert('table', fenceIt(HD + '\n' + OLDROW)), 'deferred'],
+    'an empty table and a quoted table below the legend': [() => base().replace(/^\| (CR|WR)-.*\r?\n/gm, '') + '\n' + HD + '\n' + OLDROW + '\n', 'open'],
+    'a fenced row of the table above the legend': [() => insert('legend', fenceIt(OLDROW)), 'deferred'],
+    'a row below the legend that reopens a finding': [() => base() + '\n| CR-01 | critical | open | reopened |\n', 'deferred'],
+  };
+  for (const [name, [prior, winner]] of Object.entries(QUOTES)) {
+    test(`${name} is named when it differs from what was read`, () => {
+      const out = run(prior(), SAME);
+      assert.strictEqual(stated(out.ledger), winner);
+      assert.match(out.stdout, NAMED);
+      const again = run(out.ledger, SAME);
+      assert.ok(again.wroteNothing && again.ledger === out.ledger, again.stdout);
+    });
+  }
+
+  test('a quoted table header without rows stays, above the frontmatter and below the legend', () => {
+    for (const prior of [insert('top', HD), base() + '\n' + HD + '\n']) {
+      const out = run(prior, MORE);
+      assert.strictEqual(count(out.ledger, HD), 1, out.ledger);
+      assert.match(out.ledger, DEFERRED);
+    }
+  });
+
+  test('a quoted row that says what the table says is not named', () => {
+    const out = run(base() + '\n| CR-01 | critical | deferred | why |\n', SAME);
+    assert.doesNotMatch(out.stdout, /are not counted/);
+  });
+
+  test('a phase block without a recorded line is not the frontmatter', () => {
+    const note = fenceIt('---\nphase: 01\nNOTE1\n---');
+    const out = run(insert('top', note), MORE);
+    assert.ok(out.ledger.includes(note), out.ledger);
+    assert.strictEqual(count(out.ledger, '\nfindings:\n'), 1);
+    assert.match(out.ledger, DEFERRED);
+  });
+
+  test('a frontmatter quoted below a ledger without one stays text', () => {
+    const note = '\n---\nphase: 01\nfindings:\n  - id: CR-01\n    title: "zz"\nrecorded: x\n---\n';
+    const out = run(noFm(base()) + note, MORE);
+    assert.ok(out.ledger.endsWith(note), out.ledger);
+    assert.match(out.ledger, DEFERRED);
+  });
+
+  test('a line that starts like the legend between table and legend is not the legend', () => {
+    const line = 'Dispositions: `open` means NOTE1';
+    const prior = insert('legend', line);
+    const out = run(prior, MORE);
+    assert.ok(out.ledger.includes('\n' + line + '\n'), out.ledger);
+    assert.strictEqual(count(out.ledger, 'Dispositions: `open` ('), 1);
+    assert.match(out.ledger, DEFERRED);
+  });
+
+  // Round 4: which legend, title and frontmatter are chosen.
+  const stable = (ledger, reviewText) => {
+    for (let i = 0; i < 2; i++) {
+      const again = run(ledger, reviewText);
+      assert.ok(again.wroteNothing && again.ledger === ledger, again.stdout);
+    }
+  };
+  const QUOTED_FM = '---\nphase: 01\ntitles: json\nfindings:\n  - id: CR-01\n    title: "RETITLED"\nrecorded: z\nNOTE1\n---';
+  const PICKED = /used the (frontmatter|legend) at line \d+/;
+
+  test('an unfenced legend wins over a fenced one above it', () => {
+    const prior = insert('legend', fenceIt(legend().trimEnd()));
+    const out = run(prior, SAME);
+    assert.ok(out.wroteNothing, out.stdout);
+    assert.doesNotMatch(out.stdout, PICKED);
+  });
+
+  test('a stray fence above the frontmatter and a fenced title below the table add no title', () => {
+    const prior = F + '\n\n' + insert('legend', fenceIt(TITLE));
+    const first = run(prior, MORE).ledger;
+    assert.strictEqual(count(first, TITLE), 2);
+    assert.match(first, DEFERRED);
+    stable(first, MORE);
+  });
+
+  test('of two frontmatter blocks above the title the one next to it is read, and that is said', () => {
+    const out = run(insert('top', QUOTED_FM), review('CR-01', 'WR-02').replace('finding CR-01', 'RETITLED'));
+    assert.match(out.stdout, /2 of 2 finding\(s\) open/);
+    assert.match(out.stdout, /DROPPED.*CR-01=deferred/);
+    assert.match(out.stdout, /used the frontmatter at line \d+/);
+    assert.ok(out.ledger.startsWith(QUOTED_FM + '\n\n---\nphase: 01\n'), out.ledger);
+  });
+
+  test('a frontmatter whose recorded line was removed is still read', () => {
+    const out = run(base().replace(/^recorded: .*\r?\n/m, ''), MORE);
+    assert.strictEqual(count(out.ledger, '\nfindings:\n'), 1);
+    assert.match(out.ledger, DEFERRED);
+  });
+
+  test('a second unfenced legend below the table is said, with the line that was used', () => {
+    const out = run(insert('legend', legend().trimEnd()), SAME);
+    assert.match(out.stdout, /used the legend at line \d+/);
+  });
+
+  test('ids the table states differently are named first, and three of them', () => {
+    const rows = ['BL-07', 'BL-08', 'BL-09', 'CR-01'].map((id) => `| ${id} | critical | fixed | x |`).join('\n');
+    assert.match(run(base() + '\n' + rows + '\n', SAME).stdout, /are not counted: CR-01, BL-07, BL-08, \.\.\.\)/);
+  });
+
+  test('a fenced frontmatter that is used is said, also when a quoted one beside it reads as unfenced', () => {
+    const quoted = fenceIt(QUOTED_FM);
+    const inverted = run(F + '\n\n' + insert('title', quoted), SAME);
+    assert.match(inverted.stdout, /used the frontmatter at line \d+/);
+    const alone = run(quoted + '\n\n' + noFm(base()), SAME);
+    assert.match(alone.stdout, /used the frontmatter at line 2\b/);
+  });
+
+  test('a quoted frontmatter and title above the real frontmatter are read, and that is said', () => {
+    const out = run(QUOTED_FM + '\n\n' + TITLE + '\n\n' + base(), SAME);
+    assert.match(out.stdout, /used the frontmatter at line 1\b/);
+  });
+
+  test('a title quoted above the frontmatter of a ledger with a changed title leaves it unread, and that is said', () => {
+    const out = run(TITLE + '\n\n' + base().replace(TITLE, '# My ledger'), SAME);
+    assert.match(out.stdout, /used no frontmatter, none stands above the title/);
+    assert.doesNotMatch(run(TITLE + '\n\n' + base(), SAME).stdout, /used no frontmatter/);
+  });
+
+  test('line separators, direction controls and zero-width characters in a row do not reach the console', () => {
+    const out = run(insert('legend', '| \u202Eabc\u2028\u2066x\u200F\u061C\u200B\u200C\u200D\u2060\uFEFFz | y |'), SAME);
+    assert.match(out.stdout, /\?abc\?\?x\?{7}z/);
+    assert.doesNotMatch(out.stdout, /[\u061C\u200B-\u200F\u2028-\u202E\u2060\u2066-\u2069\uFEFF]/);
+  });
+
+  test('a dangling link at the ledger path is not written through', { skip: process.platform === 'win32' }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7394-'));
+    try {
+      const target = path.join(dir, 'target.md');
+      const ledger = path.join(dir, '01-REVIEW-DISPOSITION.md');
+      fs.writeFileSync(path.join(dir, '01-REVIEW.md'), SAME);
+      fs.symlinkSync(target, ledger);
+      const res = runNode(['-e', shippedDispositionScript()], {
+        env: { ...process.env, REVIEW_FILE: path.join(dir, '01-REVIEW.md'), DISPOSITION_FILE: ledger, FIX_REPORT_FILE: path.join(dir, '01-REVIEW-FIX.md'), PADDED: '01', REVIEW_TOTAL: '' },
+      });
+      assert.strictEqual(res.exitCode, 0, res.stderr);
+      assert.match(res.stdout, /is not a regular file/);
+      assert.strictEqual(fs.existsSync(target), false);
+    } finally {
+      cleanup(dir);
+    }
   });
 });

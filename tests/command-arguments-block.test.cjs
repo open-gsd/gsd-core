@@ -100,6 +100,16 @@ describe('#4780 argument-taking templates carry the standing <arguments> block',
     assert.ok(!/--text\s+"[^"]*\$ARGUMENTS/.test(qb.text), 'no double-quoted shell splice of the typed text');
   });
 
+  // #6089: the same rule for the graphify term, which the model writes into the fence.
+  test('graphify feeds the query term through a quoted heredoc, never inside a quoted argument', () => {
+    const graphify = commands.find((c) => c.file === 'graphify.md');
+    const fence = graphify.text.split('### Step 2a')[1].split('```')[1].split(/\r?\n/);
+    const uses = fence.flatMap((line, i) => (line.includes('<term>') ? [i] : []));
+    assert.equal(uses.length, 1, 'the term is written into the fence once');
+    assert.equal(fence[uses[0]], '<term>', 'the term stands alone on its line');
+    assert.match(fence[uses[0] - 1], /<<'GSD_TERM_END'(?: \|\| true)?$/, 'the term follows the quoted heredoc opener, so the shell does not expand it');
+  });
+
   test('the "Parse the first token" bodies reference the labeled block', () => {
     let seen = 0;
     for (const c of argTaking) {

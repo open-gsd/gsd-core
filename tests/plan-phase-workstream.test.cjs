@@ -30,9 +30,8 @@ const REFUSAL_RE = /\[\[ -z "\$\{GSD_WS\+x\}" \]\]/;
 
 // Every `gsd_run` call carries the workstream, except these. An entry that matches no call fails the scan.
 const EXEMPT = [
-  [/^loop render-hooks(?![\w.-])/, '#7292: hook rendering'],
   [/^query config-get(?![\w.-])/, 'setting; open question whether a workstream has its own'],
-  [/^query config-set(?![\w.-])/, 'setting; open question whether a workstream has its own'],
+  [/^query config-set workflow\._auto_chain_active(?![\w.-])/, 'setting; open question whether a workstream has its own'],
   [/^query check auto-mode(?![\w.-])/, 'setting; open question whether a workstream has its own'],
   [/^query teams-status(?![\w.-])/, 'runtime: whether an agent team is active'],
   [/^query dispatch-capacity(?![\w.-])/, 'runtime: how many agents can run'],
@@ -48,8 +47,9 @@ const REFERENCE_LISTED = [
   ['compact-content-gate.md', 'query agent-skills', 'names the CLI seam, not a call to run'],
   ['loop-hook-dispatch.md', 'check', 'names the command in prose'],
   ['loop-hook-dispatch.md', 'check ...', 'names the command in prose'],
+  ['loop-hook-dispatch.md', 'loop render-hooks <point>', 'names the command in prose'],
   ['loop-hook-dispatch.md', 'task resolve-content --plan <path> --task-id <tracker-id> --raw', 'reads the plan at the path it is given'],
-  ['planner-verify-command-validation.md', 'query init.plan-phase <phase_number> --pick prior_verify_commands', '#7291 rewrites this line in its own PR'],
+  ['planner-verify-command-validation.md', 'query init.plan-phase <phase_number> --pick <field>', 'a template; the same sentence adds the workstream option'],
   ['tdd.md', 'check tdd-red-evidence', 'names the command in prose'],
   ['tdd.md', 'check tdd-red-evidence <record.json> --raw', 'reads the evidence record it is given'],
 ];
@@ -330,6 +330,33 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
     assert.deepEqual(values, ['true']);
   });
 
+  test('#7292: --tdd turns TDD mode on in the config of the workstream --ws names', () => {
+    const blocks = fences(read(SPINE))
+      .filter((f) => f.lines.some((l) => l.includes('config-set workflow.tdd_mode true')));
+    assert.equal(blocks.length, 1);
+    const tddModes = (args) => {
+      const dir = createTempDir('gsd-7292-');
+      try {
+        const planning = path.join(dir, '.planning');
+        const scopes = [planning, path.join(planning, 'workstreams', 'B')];
+        for (const scope of scopes) {
+          seed(scope);
+          fs.writeFileSync(path.join(scope, 'config.json'), JSON.stringify({ workflow: { tdd_mode: false } }));
+        }
+        const res = sh(['gsd_run() { node "$TOOLS" "$@"; }', filled(blocks[0].lines.join('\n'), args)].join('\n'),
+          dir, { TOOLS });
+        assert.equal(res.exitCode, 0, `${res.stdout}\n${res.stderr}`);
+        const [root, B] = scopes
+          .map((scope) => JSON.parse(fs.readFileSync(path.join(scope, 'config.json'), 'utf-8')).workflow.tdd_mode);
+        return { root, B };
+      } finally {
+        cleanup(dir);
+      }
+    };
+    assert.deepEqual(tddModes('3 --ws B --tdd'), { root: false, B: true });
+    assert.deepEqual(tddModes('3 --tdd'), { root: true, B: false });
+  });
+
   test('context drift reads foo', () => {
     const { values, answers } = runReal(
       { foo: { files: { '01-CONTEXT.md': '# Context\n' } }, needle: 'verify context-drift', vars: ['DRIFT'] },
@@ -542,10 +569,11 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
     assert.deepEqual(values, ['true']);
   });
 
+  // `--tdd` is typed so that the fence whose only call writes workflow.tdd_mode makes that call.
   test('every call owed the workstream carries it', () => {
     let seen = 0;
     for (const fence of unbound()) {
-      const calls = record(fence.source, '1 --ws foo');
+      const calls = record(fence.source, '1 --tdd --ws foo');
       assert.ok(calls.length >= fence.sites, `${fence.rel}: ${calls.length} of ${fence.sites} calls ran\n${fence.source}`);
       for (const argv of calls) assert.ok(argv.includes('--ws=foo'), `${fence.rel}: ${argv.join(' ')}`);
       seen += calls.length;
@@ -604,11 +632,16 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
       'find-phase 1',
       'find-phase 1 --pick plan_count',
       'init.plan-phase 1',
-      'init.plan-phase 1 --pick expected_phase_dir',
-      'init.plan-phase 1 --pick phase_dir',
-      'init.plan-phase 1 --pick phase_number',
-      'init.plan-phase 1 --pick phase_req_ids',
-      'init.plan-phase 1 --pick phase_req_ids',
+      'init.plan-phase 1 --skip-prior-verify-commands --pick expected_phase_dir',
+      'init.plan-phase 1 --skip-prior-verify-commands --pick phase_dir',
+      'init.plan-phase 1 --skip-prior-verify-commands --pick phase_number',
+      'init.plan-phase 1 --skip-prior-verify-commands --pick phase_req_ids',
+      'init.plan-phase 1 --skip-prior-verify-commands --pick phase_req_ids',
+      'loop render-hooks plan:post --raw',
+      'loop render-hooks plan:pre --raw',
+      'loop render-hooks plan:pre --raw',
+      'loop render-hooks plan:pre --raw',
+      'loop render-hooks plan:pre --raw',
       'phase.list-plans 1',
       'phase.mvp-mode 1 --pick active',
       'phases.list --type summaries --pick count',
@@ -631,7 +664,11 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
   test('every documented spelling of --ws selects foo', () => {
     const source = fenceWith('--pick section');
     for (const args of ['1 --ws foo', '--ws foo 1', '1 --ws "foo"', "1 --ws 'foo'"]) {
-      assert.deepEqual(record(source, args), [['roadmap.get-phase', '--ws=foo', '1', '--pick', 'section']], args);
+      // The same fence renders the plan:pre hooks.
+      assert.deepEqual(record(source, args), [
+        ['roadmap.get-phase', '--ws=foo', '1', '--pick', 'section'],
+        ['loop', 'render-hooks', 'plan:pre', '--ws=foo', '--raw'],
+      ], args);
     }
   });
 
@@ -649,7 +686,7 @@ describe('#7290: plan-phase reads and writes the named workstream', { skip: posi
 
   test('every call owed the workstream carries it (zsh)', { skip: ZSH_SKIP }, () => {
     for (const fence of unbound()) {
-      const calls = record(fence.source, '1 --ws foo', { interpreter: 'zsh' });
+      const calls = record(fence.source, '1 --tdd --ws foo', { interpreter: 'zsh' });
       assert.ok(calls.length >= fence.sites, `${fence.rel}: ${calls.length} of ${fence.sites} calls ran\n${fence.source}`);
       for (const argv of calls) assert.ok(argv.includes('--ws=foo'), `${fence.rel}: ${argv.join(' ')}`);
     }
@@ -702,6 +739,15 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
     assert.deepEqual(REFERENCE_LISTED.filter((entry) => !used.has(entry)), []);
   });
 
+  // That entry's reason holds only while the sentence with the template says so.
+  test('the listed init.plan-phase template is said to take the workstream option', () => {
+    const [file, command] = REFERENCE_LISTED.find((entry) => entry[0] === 'planner-verify-command-validation.md');
+    const said = splitLines(fs.readFileSync(path.join(WORKFLOWS, '..', 'references', file), 'utf-8'))
+      .filter((line) => line.includes(`\`gsd_run ${command}\``));
+    assert.equal(said.length, 1);
+    assert.ok(said[0].includes(`\`gsd_run ${command}\`, plus its workstream option`), said[0]);
+  });
+
   // A prompt fence that holds inner fences needs a longer marker, or its inner closer ends it and every later
   // bash fence turns into prose.
   test('every bash fence of the loaded files parses as one', () => {
@@ -736,7 +782,10 @@ describe('#7290: the scan of plan-phase and the files it loads', () => {
     assert.equal(report(fence(`gsd_run query find-phase ${FLAG}`, set)), 1, 'used before set');
     assert.equal(report('Run `gsd_run query roadmap.analyze` now.'), 1, 'prose');
     assert.equal(report(fence(set, `gsd_run query find-phase ${FLAG} "$P"`, '# gsd_run query find-phase')), 0);
-    assert.equal(report(fence('gsd_run loop render-hooks plan:pre --raw', 'gsd_run query config-get a')), 0);
+    assert.equal(report(fence(set, 'gsd_run loop render-hooks plan:pre --raw')), 1, 'a hook render without the flag');
+    assert.equal(report(fence('gsd_run query config-get a')), 0);
+    assert.equal(report(fence(set, 'gsd_run query config-set workflow.tdd_mode true')), 1, 'the --tdd write without the flag');
+    assert.equal(report(fence('gsd_run query config-set workflow._auto_chain_active true')), 0);
     const guarded = fence('if [[ -z "${GSD_WS+x}" ]]; then', '  exit 1', 'fi', `gsd_run query find-phase ${FLAG}`);
     assert.equal(report(guarded, CALLER_BOUND), 0, 'a caller-bound fence that refuses');
     assert.equal(report(guarded), 1, 'the refusal excuses only the caller-bound file');

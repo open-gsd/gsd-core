@@ -39,6 +39,22 @@ function seamProbes(): Pick<typeof import('./project-context.cjs'), 'probeGitTop
 import ioMod = require('./io.cjs');
 
 const { formatDiagnosticToken } = ioMod;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is an `export =`-consuming CommonJS module, named as the other routers name it
+import cliSurface = require('./cli-surface.cjs');
+
+/**
+ * The text flags of a `worktree` verb, read as the registry declares them (#6090); a flag not given
+ * reads as ''. A refused call is answered here as a usage error (exit 2) and yields null.
+ */
+function worktreeFlags(args: string[], verb: string, writeErr: (s: string) => void): ((name: string) => string) | null {
+  const read = cliSurface.readHandlerFlags(args, `worktree.${verb}`);
+  if ('refusal' in read) {
+    ioMod.writeUsageRefusal(writeErr, `${read.refusal}\n`);
+    process.exitCode = 2;
+    return null;
+  }
+  return (name) => (read.flags[name] as string | null) ?? '';
+}
 
 // Default timeout for worktree-related git subprocess calls.
 // 10 s is generous enough for normal git operations on large repos while still
@@ -1312,7 +1328,9 @@ function readMergeOptions(read: (args: string[]) => GitResult): { autostash: boo
   if (/["'\\]/.test(value)) return null;
   let autostash: boolean | null = null;
   for (const option of value.split(/\s+/)) {
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: git's mergeoptions config value, not argv
     if (option === '--autostash') autostash = true;
+    // eslint-disable-next-line local/named-args-spec-from-registry -- #6090: git's mergeoptions config value, not argv
     else if (option === '--no-autostash') autostash = false;
     // git accepts any unambiguous prefix, from `--au` / `--no-au` on.
     else if (/^-[sX]|^--strategy/.test(option)) return null;
@@ -2058,8 +2076,9 @@ function executeWorktreeWaveCleanupPlan(plan: WaveCleanupPlan | null, deps: Work
 
 function cmdWorktreeCleanupWave(ctx: ProjectContext, args: string[] = []): void {
   requireProjectContext(ctx, 'cmdWorktreeCleanupWave');
-  const manifestFlagIndex = args.indexOf('--manifest');
-  const manifestPath = manifestFlagIndex >= 0 ? args[manifestFlagIndex + 1] : '';
+  const flag = worktreeFlags(args, 'cleanup-wave', (s) => process.stderr.write(s));
+  if (!flag) return;
+  const manifestPath = flag('manifest');
   if (!manifestPath) {
     ioMod.writeUsageRefusal((s) => process.stderr.write(s), 'Usage: worktree cleanup-wave --manifest <path>\n');
     process.exitCode = 2;
@@ -2352,15 +2371,12 @@ interface RecordAgentCmdResult {
  */
 function cmdWorktreeRecordAgent(ctx: ProjectContext, args: string[] = [], deps: RecordAgentCmdDeps = {}): RecordAgentCmdResult {
   requireProjectContext(ctx, 'cmdWorktreeRecordAgent');
-  const flag = (name: string): string => {
-    const i = args.indexOf(name);
-    if (i < 0 || i + 1 >= args.length) return '';
-    return args[i + 1];
-  };
   const write = deps.write || ((s: string) => process.stdout.write(s));
   const writeErr = deps.writeErr || ((s: string) => process.stderr.write(s));
+  const flag = worktreeFlags(args, 'record-agent', writeErr);
+  if (!flag) return { ok: false, reason: 'usage', entry: null };
 
-  const manifestPath = flag('--manifest');
+  const manifestPath = flag('manifest');
   if (!manifestPath) {
     ioMod.writeUsageRefusal(writeErr, 'Usage: worktree record-agent --manifest <path> --agent-id <id> --path <worktree> --branch <branch> --base <sha> [--files "<space-separated paths>"] [--deletions "<space-separated paths>"]\n');
     process.exitCode = 2;
@@ -2381,12 +2397,12 @@ function cmdWorktreeRecordAgent(ctx: ProjectContext, args: string[] = [], deps: 
   }
 
   const plan = planWorktreeRecordAgent(manifestRaw, {
-    agentId: flag('--agent-id'),
-    worktreePath: flag('--path'),
-    branch: flag('--branch'),
-    base: flag('--base'),
-    files: flag('--files'),
-    deletions: flag('--deletions'),
+    agentId: flag('agent-id'),
+    worktreePath: flag('path'),
+    branch: flag('branch'),
+    base: flag('base'),
+    files: flag('files'),
+    deletions: flag('deletions'),
   });
 
   if (!plan.ok || plan.manifest === null) {
@@ -2649,15 +2665,12 @@ function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: Recor
   requireProjectContext(ctx, 'cmdWorktreeCreate');
   // git runs in the checkout the orchestrator is in; a relative worktree path is git's, so it resolves there.
   const cwd = ctx.worktreeRoot;
-  const flag = (name: string): string => {
-    const i = args.indexOf(name);
-    if (i < 0 || i + 1 >= args.length) return '';
-    return args[i + 1];
-  };
   const write = deps.write || ((s: string) => process.stdout.write(s));
   const writeErr = deps.writeErr || ((s: string) => process.stderr.write(s));
+  const flag = worktreeFlags(args, 'create', writeErr);
+  if (!flag) return { ok: false, reason: 'usage' };
 
-  const manifestPath = flag('--manifest');
+  const manifestPath = flag('manifest');
   if (!manifestPath) {
     ioMod.writeUsageRefusal(writeErr, 'Usage: worktree create --manifest <path> --agent-id <id> --path <worktree> --branch <branch> --base <sha> --root <dir> [--files "<space-separated paths>"] [--deletions "<space-separated paths>"]\n');
     process.exitCode = 2;
@@ -2719,12 +2732,12 @@ function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: Recor
 
   // 3. Plan (pure, no I/O) — still before any git command.
   const plan = planWorktreeCreate({
-    agentId: flag('--agent-id'),
-    worktreePath: flag('--path'),
-    branch: flag('--branch'),
-    base: flag('--base'),
-    files: flag('--files'),
-    deletions: flag('--deletions'),
+    agentId: flag('agent-id'),
+    worktreePath: flag('path'),
+    branch: flag('branch'),
+    base: flag('base'),
+    files: flag('files'),
+    deletions: flag('deletions'),
   });
 
   if (!plan.ok || !plan.entry) {
@@ -2757,7 +2770,7 @@ function cmdWorktreeCreate(ctx: ProjectContext, args: string[] = [], deps: Recor
   //     absent `--root`, this verb refuses to create anything. The one current
   //     caller (execute-phase's orchestrator-worktree dispatch) always passes
   //     `--root`, so this closes the gap without breaking it.
-  const rootFlag = flag('--root');
+  const rootFlag = flag('root');
   if (!rootFlag) {
     const hint = '--root is required (fail-closed root confinement, #3050). Pass --root <orchestrator-root-dir> so worktree.create can verify --path resolves inside it before creating anything.';
     writeErr(`[gsd] worktree.create: root_required — ${hint}\n`);
@@ -3952,20 +3965,17 @@ function writeWorkerRecord(
 function cmdWorktreeWorkerRecord(ctx: ProjectContext, args: string[] = [], deps: Record<string, unknown> = {}): void {
   requireProjectContext(ctx, 'cmdWorktreeWorkerRecord');
   const cwd = ctx.projectRoot; // paths only; this verb runs no git
-  const flag = (name: string): string => {
-    const i = args.indexOf(name);
-    if (i < 0 || i + 1 >= args.length) return '';
-    return args[i + 1];
-  };
   const write = (deps.write as ((s: string) => void)) || ((s: string) => process.stdout.write(s));
   const writeErr = (deps.writeErr as ((s: string) => void)) || ((s: string) => process.stderr.write(s));
+  const flag = worktreeFlags(args, 'worker-record', writeErr);
+  if (!flag) return;
 
-  const worktreePath = flag('--path');
-  const pidText = flag('--pid');
-  const plan = flag('--plan');
-  const summaryPath = flag('--summary-path');
-  const logFile = flag('--log-file');
-  const executorRuntime = flag('--executor-runtime');
+  const worktreePath = flag('path');
+  const pidText = flag('pid');
+  const plan = flag('plan');
+  const summaryPath = flag('summary-path');
+  const logFile = flag('log-file');
+  const executorRuntime = flag('executor-runtime');
   if (!worktreePath || !pidText || !plan || !summaryPath) {
     ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-record --path <worktree> --pid <pid> --plan <plan_number> --summary-path <path> [--log-file <path>] [--executor-runtime <runtime>]\n');
     process.exitCode = 2;
@@ -4073,16 +4083,13 @@ function readWorkerRecordsFromRoot(
 function cmdWorktreeWorkerStatus(ctx: ProjectContext, args: string[] = [], deps: Record<string, unknown> = {}): void {
   requireProjectContext(ctx, 'cmdWorktreeWorkerStatus');
   const cwd = ctx.projectRoot; // paths only; this verb runs no git
-  const flag = (name: string): string => {
-    const i = args.indexOf(name);
-    if (i < 0 || i + 1 >= args.length) return '';
-    return args[i + 1];
-  };
   const write = (deps.write as ((s: string) => void)) || ((s: string) => process.stdout.write(s));
   const writeErr = (deps.writeErr as ((s: string) => void)) || ((s: string) => process.stderr.write(s));
+  const flag = worktreeFlags(args, 'worker-status', writeErr);
+  if (!flag) return;
 
-  const worktreePath = flag('--path');
-  const root = flag('--root');
+  const worktreePath = flag('path');
+  const root = flag('root');
   if (!worktreePath === !root) { // exactly one of the two
     ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-status (--path <worktree> | --root <worktrees-dir>)\n');
     process.exitCode = 2;
@@ -4128,17 +4135,14 @@ function cmdWorktreeWorkerStatus(ctx: ProjectContext, args: string[] = [], deps:
 function cmdWorktreeWorkerComplete(ctx: ProjectContext, args: string[] = [], deps: Record<string, unknown> = {}): void {
   requireProjectContext(ctx, 'cmdWorktreeWorkerComplete');
   const cwd = ctx.projectRoot; // paths only; this verb runs no git
-  const flag = (name: string): string => {
-    const i = args.indexOf(name);
-    if (i < 0 || i + 1 >= args.length) return '';
-    return args[i + 1];
-  };
   const write = (deps.write as ((s: string) => void)) || ((s: string) => process.stdout.write(s));
   const writeErr = (deps.writeErr as ((s: string) => void)) || ((s: string) => process.stderr.write(s));
+  const flag = worktreeFlags(args, 'worker-complete', writeErr);
+  if (!flag) return;
 
-  const worktreePath = flag('--path');
-  const exitText = flag('--exit-code');
-  const note = flag('--note');
+  const worktreePath = flag('path');
+  const exitText = flag('exit-code');
+  const note = flag('note');
   if (!worktreePath || !exitText) {
     ioMod.writeUsageRefusal(writeErr, 'Usage: worktree worker-complete --path <worktree> --exit-code <n> [--note <recovery info>]\n');
     process.exitCode = 2;

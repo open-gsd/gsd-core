@@ -224,10 +224,10 @@ node gsd-tools.cjs validate consistency
 node gsd-tools.cjs validate health [--repair]
 
 # 상태 표시줄 / 훅 호출자를 위한 컨텍스트 창 사용률 조회 (v1.40.0)
-node gsd-tools.cjs validate context
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n>
 
 # 타입이 지정된 JSON 인터페이스로서의 컨텍스트 사용률 (#455)
-node gsd-tools.cjs validate context --json
+node gsd-tools.cjs validate context --tokens-used <n> --context-window <n> --json
 ```
 
 `validate context`는 `utilization`, `status`(60% / 70% 임계값에서 `ok` / `warn` / `critical`), `suggestion` 문자열을 포함한 구조화된 봉투를 출력합니다. 동일한 데이터가 `/gsd-health --context`를 지원합니다.
@@ -358,11 +358,14 @@ node gsd-tools.cjs agent-skills <agent-type> --json
 더 빠른 명령 로딩을 위한 스킬 검색 사전 계산 및 캐싱.
 
 ```bash
-# 스킬 매니페스트 생성 (.claude/skill-manifest.json에 기록)
+# 스킬 매니페스트 출력
 node gsd-tools.cjs skill-manifest
 
-# 사용자 정의 출력 경로로 생성
-node gsd-tools.cjs skill-manifest --output <path>
+# 계획 디렉터리의 skill-manifest.json에도 기록
+node gsd-tools.cjs skill-manifest --write
+
+# 디렉터리 하나만 나열
+node gsd-tools.cjs skill-manifest --skills-dir <path>
 ```
 
 사용 가능한 모든 GSD 스킬과 해당 메타데이터(이름, 설명, 파일 경로, 인수 힌트)의 JSON 매핑을 반환합니다. 반복적인 파일시스템 스캔을 방지하기 위해 설치 프로그램과 세션 시작 훅에서 사용됩니다.
@@ -434,7 +437,7 @@ node gsd-tools.cjs websearch <query> [--limit N] [--freshness day|week|month]
 node gsd-tools.cjs graphify build
 
 # 그래프에서 용어 검색
-node gsd-tools.cjs graphify query <term>
+node gsd-tools.cjs graphify query "<term>"
 
 # 그래프 신선도 및 통계 표시
 node gsd-tools.cjs graphify status
@@ -442,8 +445,8 @@ node gsd-tools.cjs graphify status
 # 마지막 빌드 이후 변경 사항 표시
 node gsd-tools.cjs graphify diff
 
-# 현재 그래프의 명명된 스냅샷 기록
-node gsd-tools.cjs graphify snapshot [name]
+# 현재 그래프의 스냅샷 기록
+node gsd-tools.cjs graphify build snapshot
 ```
 
 사용자 대면 진입점: `/gsd-graphify` ([명령 참조](COMMANDS.md#gsd-graphify) 참조).
@@ -493,7 +496,7 @@ node gsd-tools.cjs config-set review.models.claude   ""   # clear — fall back 
 
 ## 시크릿 처리
 
-`/gsd-settings`(`brave_search`, `firecrawl`, `exa_search`)를 통해 설정된 API 키는 `.planning/config.json`에 일반 텍스트로 기록되지만 모든 `config-set` / `config-get` 출력, 확인 테이블, 대화형 프롬프트에서 마스킹(`****<last-4>`)됩니다. 마스킹 구현은 `gsd-core/bin/lib/secrets.cjs`를 참조하세요. `config.json` 파일 자체가 보안 경계입니다 — 파일시스템 권한으로 보호하고 git에서 제외하세요(`.planning/`는 기본적으로 gitignore됩니다).
+검색 API 키(`brave_search`, `firecrawl`, `exa_search`, `tavily_search`, `ref_search`, `perplexity`, `jina`, `serply_search`, `keenable_search`)는 `config-set`으로 설정합니다. `/gsd-config --integrations`는 `brave_search`, `firecrawl`, `exa_search`를 묻습니다. 이 키들은 `.planning/config.json`에 일반 텍스트로 기록되지만 모든 `config-set` / `config-get` 출력, 확인 테이블, 대화형 프롬프트에서 마스킹(`****<last-4>`)됩니다. 마스킹 구현은 `gsd-core/bin/lib/secrets.cjs`를 참조하세요. `config.json` 파일 자체가 보안 경계입니다 — 파일시스템 권한으로 보호하고 git에서 제외하세요(`.planning/`는 기본적으로 gitignore됩니다).
 
 ---
 

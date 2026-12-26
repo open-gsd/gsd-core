@@ -558,6 +558,18 @@ describe('shell fences name no root .planning/ artifact literal (#5861)', () => 
       assert.ok(flat.includes(`${path.join('.planning', 'config.json')}]`) && !flat.includes('beta'), `expected the root config.json, got: ${flat}`);
     });
 
+    for (const name of ['settings.md', 'settings-advanced.md', 'settings-integrations.md']) {
+      test(`${name} config fence: --ws wins over the active-workstream pointer`, () => {
+        const content = fs.readFileSync(path.join(REPO_ROOT, 'gsd-core', 'workflows', name), 'utf8');
+        const fence = extractFenceContaining(content, '<step name="ensure_and_load_config">', '<step name="read_current">', 'GSD_CONFIG_PATH');
+        const tail = fence.slice(fence.indexOf('if [[ -z "${GSD_CONFIG_PATH:-}" ]]; then'));
+        setUpRepo('.planning/workstreams/ws1', 'WS1');
+        fs.writeFileSync(path.join(repo, '.planning', 'active-workstream'), 'ws2\n');
+        const out = runFence(`GSD_WS="--ws ws1"\n${tail}\nprintf 'CFG=[%s]\\n' "$GSD_CONFIG_PATH"`, {});
+        assert.ok(out.includes(`${path.join('.planning', 'workstreams', 'ws1', 'config.json')}]`), `expected the ws1 config.json, got: ${out}`);
+      });
+    }
+
     test('regression-gate: a phase number that appears in the repo path does not exclude every prior VERIFICATION.md', () => {
       const gateContent = fs.readFileSync(path.join(REPO_ROOT, 'gsd-core', 'workflows', 'execute-phase', 'steps', 'regression-gate.md'), 'utf8');
       const gateFence = extractBashBlocks(gateContent).find((b) => b.includes('PRIOR_VERIFICATIONS='));
@@ -640,6 +652,21 @@ describe('shell fences name no root .planning/ artifact literal (#5861)', () => 
     const hits = proseRootLiteralLines();
     const stale = PROSE_ALLOWLIST.filter((a) => !hits.some((h) => h.file === a.file && a.match.test(h.text)));
     assert.deepEqual(stale.map((a) => `${a.file} ${a.match}`), [], 'remove prose allowlist entries that no longer match');
+  });
+
+  // The analyzer has no gsd_run and takes no --ws, so the spawner resolves the scope root and hands it over.
+  test('discuss-phase-assumptions passes the planning root to the analyzer, and the analyzer names it', () => {
+    const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
+    const workflow = read('gsd-core/workflows/discuss-phase-assumptions.md');
+    const start = workflow.indexOf('Agent(subagent_type="gsd-assumptions-analyzer"');
+    assert.notEqual(start, -1, 'the workflow spawns the analyzer');
+    const prompt = workflow.slice(start, workflow.indexOf('""")', start));
+    assert.match(prompt, /^Planning root: \{PLANNING_ROOT\}\r?$/m);
+    assert.match(workflow, /^echo "PLANNING_ROOT=\$\{PLANNING_ROOT\}"/m, 'the fence prints the value the prompt takes');
+    for (const agent of ['agents/gsd-assumptions-analyzer.md', 'agents/gsd-assumptions-analyzer.compact.md']) {
+      assert.ok(read(agent).includes('<planning_root>/phases/**/*-CONTEXT.md'), agent);
+      assert.ok(read(agent).includes('`Planning root:`'), agent);
+    }
   });
 
   test('every PLANNING_ROOT assignment in a shipped fence is followed by the unresolved-root guard', () => {

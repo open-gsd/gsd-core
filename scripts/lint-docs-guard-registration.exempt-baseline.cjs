@@ -56,6 +56,7 @@ const DOCS_GUARD_EXEMPT_BASELINE = [
   'emitted-attribution.test.cjs',
   'eslint-rules.test.cjs',
   'estimate-calibrate.test.cjs',
+  'export-docs-site.process.test.cjs',
   'gen-context-index.test.cjs',
   'gen-registry.test.cjs',
   'gsd-agent-isolation-guard.test.cjs',
@@ -87,6 +88,7 @@ const DOCS_GUARD_EXEMPT_BASELINE = [
   'run-tests-harness.test.cjs',
   'runtime-name-policy.test.cjs',
   'security-prompt-injection.security.test.cjs',
+  'shipped-find-replacements.test.cjs',
   'shipped-reference-cites.test.cjs',
   'state-write-path-drift-guard.test.cjs',
   'state.test.cjs',
@@ -170,6 +172,11 @@ const DOCS_GUARD_EXEMPT_DOCS_PATHS = {
     'docs/adr', 'docs/adr/2629-phase-effort-estimation-calibration.md', 'docs/reference',
     'docs/reference/planning-artifacts.md',
   ],
+  // #7486: the export command run on temp sample folders; every path is a page written there or
+  // named in an expected result. The shipped docs are read by export-docs-site.test.cjs.
+  'export-docs-site.process.test.cjs': [
+    'docs/COMMANDS.md', 'docs/README.md', 'docs/how-to/s.md', 'docs/how-to/zz.md', 'docs/tutorials',
+  ],
   'gen-context-index.test.cjs': ['docs/CONTEXT-INDEX.json', 'docs/INVENTORY-MANIFEST.json'],
   'gen-registry.test.cjs': ['docs/registries', 'docs/registries/reviewers.json'],
   'gsd-agent-isolation-guard.test.cjs': ['docs/adr/1239-...md', 'docs/adr/1239-gsd-embeddable-orchestration-engine.md'],
@@ -241,6 +248,11 @@ const DOCS_GUARD_EXEMPT_DOCS_PATHS = {
   'run-tests-harness.test.cjs': ['docs/TESTING-SUITES.md'],
   'runtime-name-policy.test.cjs': ['docs/customize/skills'],
   'security-prompt-injection.security.test.cjs': ['docs/notes.md'],
+  // #7473: fixture file names in a scratch tree; no shipped docs file is read.
+  'shipped-find-replacements.test.cjs': [
+    'docs/PRD-a.md', 'docs/adr/0001-x.md', 'docs/adr/a.md', 'docs/guide.md', 'docs/prd/p.md', 'docs/private',
+    'docs/private/ADR-2.md', 'docs/rfc/r', 'docs/spec/s.md',
+  ],
   'shipped-reference-cites.test.cjs': [],
   // #5279: both are ADR citations in the module docstring; every file this test
   // reads is the guard itself or a throwaway fixture tree.

@@ -42,6 +42,8 @@ You should see `"autopause":"on"`, the threshold, `clear` set, and the Claude Co
 
 Start your phase or milestone as usual. While context is below the threshold nothing changes. At the threshold the context monitor tells the session the pause is coming, and at its next stop the session is asked to run `/gsd-pause-work` without questions. When the handoff is written, your clear command runs, the session is cleared, and the new session starts with the handoff already injected. No `/gsd-resume-work` is needed.
 
+The cycle also works when the session has `cd`ed out of the project it was started in: the pause request then gives the `cd` command to the project, and the handoff is written there. `/gsd-autopause` and the `--request-now` and `--keep-session` flags report the project they are run in (`/gsd-autopause` takes the git top level); a request armed in the directory the session stands in still counts for the session, except that one armed at the top level of another repository is not seen while the session stands in a subdirectory of it.
+
 ## Pause one session now
 
 ```text

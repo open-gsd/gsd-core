@@ -128,8 +128,11 @@ If you're using Claude Code with OpenRouter, a local model, or any non-Anthropic
 # Via settings command
 /gsd:settings
 # → Select "Inherit" for model profile
+```
 
-# Or manually in the project config.json (path: gsd_run query config-path --raw)
+Or set it by hand in the project config.json (path: `gsd_run query config-path --raw`):
+
+```json
 {
   "model_profile": "inherit"
 }

@@ -30,7 +30,7 @@ import path from 'node:path';
 import { execGit, platformWriteSync } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import configFileReadMod = require('./config-file-read.cjs');
-const { CONFIG_MAX_BYTES, readConfigFileBounded, printablePath } = configFileReadMod;
+const { CONFIG_MAX_BYTES, readConfigFileBounded, printablePath, jsonErrorMessage } = configFileReadMod;
 // #4717: runtime-identity fill — env rung + per-install marker rung.
 import { readInstallRuntimeMarker } from './runtime-slash.cjs';
 import { resolveGsdHome } from './runtime-homes.cjs';
@@ -259,7 +259,7 @@ const CONFIG_KEY_ALIASES = Object.freeze([
 type ConfigKeyAlias = typeof CONFIG_KEY_ALIASES[number];
 type AliasedConfigKey = ConfigKeyAlias['key'];
 
-/** The flat spellings the loader reads; the blocked-section barrier keeps only these. */
+/** The flat spellings the loader reads: the blocked-section barrier keeps only these, and the unknown-key warning accepts them. */
 const _ALIAS_KEYS: ReadonlySet<string> = new Set(CONFIG_KEY_ALIASES.map((alias) => alias.key));
 
 /**
@@ -753,7 +753,7 @@ function readConfigFilesQuiet(
       configError = { path: file, message: 'configuration must be a JSON object' };
       return null;
     } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') configError = { path: file, message: (cause as Error).message };
+      if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') configError = { path: file, message: jsonErrorMessage(cause, 'file') };
       return null;
     }
   };
@@ -1270,7 +1270,8 @@ function loadConfigResolvedInternal(ctx: ProjectContext, options: Record<string,
       ...[...VALID_CONFIG_KEYS].map((k: string) => k.split('.')[0]),
       ...(DYNAMIC_KEY_PATTERNS as unknown as Array<{ topLevel: string }>).map(p => p.topLevel),
       'model_overrides', 'context_window', 'resolve_model_ids', 'claude_md_path', 'effort', 'fast_mode',
-      'depth', 'multiRepo', 'branching_strategy', 'research',
+      'depth', 'multiRepo',
+      ..._ALIAS_KEYS,
     ]);
 
     let _preWarningFedValidKeys: string[] = [];

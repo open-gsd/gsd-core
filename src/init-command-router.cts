@@ -19,7 +19,8 @@ import { INIT_SUBCOMMANDS } from './command-aliases.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import cjsCommandRouterAdapter = require('./cjs-command-router-adapter.cjs');
 const { routeCjsCommandFamily } = cjsCommandRouterAdapter;
-import { parseNamedArgsOrExit, isFlagToken } from './command-arg-projection.cjs';
+import { phaseArg, type ArgComparison } from './command-arg-projection.cjs';
+import { readVerbArgs, specFor } from './cli-surface.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6530 CJS interop import, as in the sibling modules
 import quickResume = require('./quick-resume.cjs');
 const { splitQuickResumeArgs, assertQuickResumeArgs } = quickResume;
@@ -62,61 +63,34 @@ interface RouteInitCommandOptions {
   args: string[];
   cwd: string;
   raw: boolean;
-  error: (message: string) => void;
+  error: (message: string, reason?: string) => void;
   /** The resolved ProjectContext (ADR-4908); typed `unknown` here because lint forbids importing project-context in a router, and the verbs check it. */
   ctx?: unknown;
 }
 
 // ─── Implementation ───────────────────────────────────────────────────────────
 
-/**
- * #3865: `--phase <N>` / `--phase=<N>` alias for the positional phase token
- * the phase-taking init.* queries read at args[2]. Normalizes the pair into
- * that caller-owned slot so (a) the handler's own args[2] read sees the
- * value, and (b) the strict flag validation it runs sees exactly the argv
- * the positional form produces (a bare `--phase 60` at index 2-3 would
- * otherwise leave `60` as a rejected stray positional — or, pre-ADR-3473
- * §8.4, silently answer `phase_found:false, plan_count:0` for a phase with
- * plans on disk). A valueless `--phase` is a usage error naming the flag.
- * Any other flag-shaped args[2] resolves to `undefined` — the commands'
- * no-position-given input (execute-phase/plan-phase/verify-work usage-error
- * "phase required"; the find-based queries answer phase_found:false; todos
- * drops its area filter) — instead of passing the flag text down as a phase
- * name.
- */
-function normalizePhaseAlias(
-  args: string[],
-  error: (message: string) => void,
-): { args: string[]; phase: string | undefined } {
-  const tok = args[2];
-  if (tok === undefined) return { args, phase: undefined };
-  if (tok === '--phase=') {
-    error('--phase requires a value: use --phase <N> (or the positional form <N>)');
-    // Fail-closed backstop, mirroring parseNamedArgsOrExit: the wired error()
-    // exits, but a returning fail() must not fall through to the splices below.
-    throw new Error('normalizePhaseAlias: error() returned instead of exiting');
-  }
-  if (tok.startsWith('--phase=')) {
-    const value = tok.slice('--phase='.length);
-    const out = args.slice();
-    out.splice(2, 1, value);
-    return { args: out, phase: value };
-  }
-  if (tok === '--phase') {
-    const next = args[3];
-    if (next === undefined || isFlagToken(next)) {
-      error('--phase requires a value: use --phase <N> (or the positional form <N>)');
-      throw new Error('normalizePhaseAlias: error() returned instead of exiting');
-    }
-    const out = args.slice();
-    out.splice(2, 2, next);
-    return { args: out, phase: next };
-  }
-  if (isFlagToken(tok)) return { args, phase: undefined };
-  return { args, phase: tok };
-}
+/** A verb of this router takes no repeatable flag but `--phase`, which `phaseArg` reads. */
+type Flags = Record<string, string | boolean | null>;
 
 function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptions): void {
+  const read = (verb: string): { flags: Flags; words: string[] } => {
+    const { flags, words } = readVerbArgs(args, verb, error);
+    return { flags: flags as Flags, words };
+  };
+  // #3865: the phase-taking init.* queries accept the phase as a word or as `--phase <N>` / `--phase=<N>`, so
+  // a valueless --phase is a usage error naming the flag and never a silent `phase_found:false`. No phase at
+  // all stays `undefined`, the commands' no-position-given input.
+  const readPhase = (verb: string, compare?: ArgComparison): { flags: Flags; phase: string | undefined } => {
+    const { flags } = read(verb);
+    const named = phaseArg(args, specFor(verb), 2, compare);
+    if (!named.ok) {
+      error(named.reason, named.exitReason);
+      throw new Error(`${verb}: error() returned instead of exiting`);
+    }
+    return { flags, phase: named.phase ?? undefined };
+  };
+
   routeCjsCommandFamily({
     args,
     subcommands: INIT_SUBCOMMANDS,
@@ -128,65 +102,47 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
       // flag (value-flags default to `null`, booleanFlags default to `false`);
       // `buildSectionManifestField`'s flags-Set builder (src/init.cts) is the
       // single source of truth for flag ABSENCE and gates on value truthiness,
-      // so `namedArgs` is passed through here uncoerced.
-      //
-      // #3865: the phase-taking init.* queries accept `--phase <N>` /
-      // `--phase=<N>` as an alias for the positional form (matching
-      // `phase list-plans`, which accepts both). Pre-normalizing here moves
-      // the value into the caller-owned args[2] slot every handler below
-      // already reads, so the strict flag validation those handlers run sees
-      // exactly the argv the positional form produces. A valueless --phase is
-      // a usage error naming the flag — never a silent `phase_found:false`
-      // for a phase that has plans (the reported incident: 7 plans read as 0).
+      // so the values are passed through here uncoerced.
       'execute-phase': () => {
-        const norm = normalizePhaseAlias(args, error);
         // `wave` is an optionalValueFlags entry, not a booleanFlags entry:
         // `--wave N` is a documented, shipped form (commands/gsd/execute-phase.md:4,48)
         // whose value is consumed by the workflow layer
         // (gsd-core/workflows/execute-phase.md:84), not by this CLI seam — see
         // NamedArgSpec.optionalValueFlags in command-arg-projection.cts.
-        const namedArgs = parseNamedArgsOrExit(norm.args, { booleanFlags: ['validate', 'tdd'], optionalValueFlags: ['wave'], positionals: 3 }, error);
-        init.cmdInitExecutePhase(ctx, norm.phase, raw, {
-          validate: namedArgs['validate'],
-          tdd: namedArgs['tdd'],
-          wave: namedArgs['wave'],
+        const { flags, phase } = readPhase('init.execute-phase');
+        init.cmdInitExecutePhase(ctx, phase, raw, {
+          validate: flags['validate'],
+          tdd: flags['tdd'],
+          wave: flags['wave'],
         });
       },
       'plan-phase': () => {
-        const norm = normalizePhaseAlias(args, error);
-        const namedArgs = parseNamedArgsOrExit(
-          norm.args,
-          {
-            valueFlags: ['granularity', 'prd', 'ingest', 'research-phase'],
-            booleanFlags: ['validate', 'tdd', 'reviews', 'chunked'],
-            positionals: 3,
-          },
-          error,
-        );
-        init.cmdInitPlanPhase(ctx, norm.phase, raw, {
-          validate: namedArgs['validate'],
-          tdd: namedArgs['tdd'],
-          granularity: namedArgs['granularity'],
-          prd: namedArgs['prd'],
-          ingest: namedArgs['ingest'],
-          'research-phase': namedArgs['research-phase'],
-          reviews: namedArgs['reviews'],
-          chunked: namedArgs['chunked'],
+        const { flags, phase } = readPhase('init.plan-phase');
+        init.cmdInitPlanPhase(ctx, phase, raw, {
+          validate: flags['validate'],
+          tdd: flags['tdd'],
+          granularity: flags['granularity'],
+          prd: flags['prd'],
+          ingest: flags['ingest'],
+          'research-phase': flags['research-phase'],
+          reviews: flags['reviews'],
+          chunked: flags['chunked'],
+          'skip-prior-verify-commands': flags['skip-prior-verify-commands'],
         });
       },
       'new-project': () => {
-        const namedArgs = parseNamedArgsOrExit(args, { booleanFlags: ['auto'], positionals: 2 }, error);
-        init.cmdInitNewProject(ctx, raw, { auto: namedArgs['auto'] });
+        const { flags } = read('init.new-project');
+        init.cmdInitNewProject(ctx, raw, { auto: flags['auto'] });
       },
       'new-milestone': () => {
-        const namedArgs = parseNamedArgsOrExit(args, { booleanFlags: ['reset-phase-numbers'], positionals: 2 }, error);
+        const { flags } = read('init.new-milestone');
         init.cmdInitNewMilestone(ctx, raw, {
-          'reset-phase-numbers': namedArgs['reset-phase-numbers'],
+          'reset-phase-numbers': flags['reset-phase-numbers'],
         });
       },
       onboard: () => {
-        const namedArgs = parseNamedArgsOrExit(args, { booleanFlags: ['fast', 'text'], positionals: 2 }, error);
-        init.cmdInitOnboard(ctx, raw, { fast: namedArgs['fast'], text: namedArgs['text'] });
+        const { flags } = read('init.onboard');
+        init.cmdInitOnboard(ctx, raw, { fast: flags['fast'], text: flags['text'] });
       },
       quick: () => {
         // #3180 Decision 4a / L2 (ADR-3473 §8.4): `positionals: 'rest'` because
@@ -194,18 +150,7 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
         // undeclared-flag rejection would break
         // `/gsd-quick add a --dry-run option`, which works today.
         // #6530: `--resume <slug>` / `--resume=<slug>` names an existing task (src/quick-resume.cts).
-        const namedArgs = parseNamedArgsOrExit(
-          args,
-          {
-            valueFlags: ['resume'],
-            eqFlags: ['resume'],
-            nonEmptyFlags: ['resume'],
-            blankIsMissingFlags: ['resume'],
-            booleanFlags: ['discuss', 'research', 'validate', 'full'],
-            positionals: 'rest',
-          },
-          error,
-        );
+        const { flags } = read('init.quick');
         const split = splitQuickResumeArgs(args.slice(2));
         // #2994: `args.slice(2)` is the free-text description, but section-manifest
         // gating (buildSectionManifestField, src/init.cts) now requires forwarding
@@ -213,17 +158,17 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
         // would otherwise fold those recognized flag tokens straight into the
         // description text. Strip them before joining so the description stays
         // exactly what it was before this workflow started forwarding flags.
-        const quickFlagTokens = new Set(['--discuss', '--research', '--validate', '--full']);
+        const quickFlagTokens = new Set((specFor('init.quick').booleanFlags ?? []).map((flag) => `--${flag}`));
         const description = split.descriptionTokens
           .filter((token) => !quickFlagTokens.has(token))
           .join(' ');
         assertQuickResumeArgs(split.resumeCount, description);
         init.cmdInitQuick(ctx, description, raw, {
-          resume: namedArgs['resume'],
-          discuss: namedArgs['discuss'],
-          research: namedArgs['research'],
-          validate: namedArgs['validate'],
-          full: namedArgs['full'],
+          resume: flags['resume'],
+          discuss: flags['discuss'],
+          research: flags['research'],
+          validate: flags['validate'],
+          full: flags['full'],
         });
       },
       // #3676 (Phase 4, epic #3344): `init.quick-batch` supplies model
@@ -234,84 +179,88 @@ function routeInitCommand({ init, args, raw, error, ctx }: RouteInitCommandOptio
       // (`--discuss`/`--full` are rejected upstream by `parseQuickBatchArgs`
       // before this init bundle is ever reached).
       'quick-batch': () => {
-        const namedArgs = parseNamedArgsOrExit(args, { booleanFlags: ['research', 'validate'], positionals: 2 }, error);
+        const { flags } = read('init.quick-batch');
         init.cmdInitQuickBatch(ctx, raw, {
-          research: namedArgs['research'],
-          validate: namedArgs['validate'],
+          research: flags['research'],
+          validate: flags['validate'],
         });
       },
-      'ingest-docs': () => init.cmdInitIngestDocs(ctx, raw),
-      resume: () => init.cmdInitResume(ctx, raw),
-      // ADR-3473 §8.4 / #3358 gap: these handlers read args[2] positionally
-      // without ever calling parseNamedArgsOrExit, so an unrecognized flag or
-      // stray positional was silently dropped instead of rejected. No flags
-      // are declared because none are documented for these subcommands
-      // (docs/CLI-TOOLS.md); `--ws` seen in shipped workflows targets the
-      // separate `query init.verify-work` seam and is stripped before
-      // reaching `init verify-work` (gsd-core/workflows/verify-work.md:42-45).
-      'verify-work': () => {
-        const norm = normalizePhaseAlias(args, error);
-        parseNamedArgsOrExit(norm.args, { positionals: 3 }, error);
-        init.cmdInitVerifyWork(ctx, norm.phase, raw);
+      // A verb that takes no flag is still read, so a flag or stray word is refused (ADR-3473 §8.4).
+      'ingest-docs': () => {
+        read('init.ingest-docs');
+        init.cmdInitIngestDocs(ctx, raw);
       },
-      'phase-op': () => {
-        const norm = normalizePhaseAlias(args, error);
-        parseNamedArgsOrExit(norm.args, { positionals: 3 }, error);
-        init.cmdInitPhaseOp(ctx, norm.phase, raw);
+      resume: () => {
+        read('init.resume');
+        init.cmdInitResume(ctx, raw);
       },
+      'verify-work': () => init.cmdInitVerifyWork(ctx, readPhase('init.verify-work').phase, raw),
+      'phase-op': () => init.cmdInitPhaseOp(ctx, readPhase('init.phase-op').phase, raw),
       'code-review': () => {
-        const norm = normalizePhaseAlias(args, error);
-        const namedArgs = parseNamedArgsOrExit(norm.args, { booleanFlags: ['fix'], positionals: 3 }, error);
-        init.cmdInitCodeReview(ctx, norm.phase, raw, { fix: namedArgs['fix'] });
+        const { flags, phase } = readPhase('init.code-review');
+        init.cmdInitCodeReview(ctx, phase, raw, { fix: flags['fix'] });
       },
-      review: () => {
-        const norm = normalizePhaseAlias(args, error);
-        parseNamedArgsOrExit(norm.args, { positionals: 3 }, error);
-        init.cmdInitReview(ctx, norm.phase, raw, {});
-      },
+      review: () => init.cmdInitReview(ctx, readPhase('init.review').phase, raw, {}),
       'discuss-phase-assumptions': () => {
-        const norm = normalizePhaseAlias(args, error);
-        const namedArgs = parseNamedArgsOrExit(norm.args, { booleanFlags: ['auto'], positionals: 3 }, error);
-        init.cmdInitDiscussPhaseAssumptions(ctx, norm.phase, raw, { auto: namedArgs['auto'] });
+        const { flags, phase } = readPhase('init.discuss-phase-assumptions');
+        init.cmdInitDiscussPhaseAssumptions(ctx, phase, raw, { auto: flags['auto'] });
       },
-      todos: () => {
-        const norm = normalizePhaseAlias(args, error);
-        parseNamedArgsOrExit(norm.args, { positionals: 3 }, error);
-        init.cmdInitTodos(ctx, norm.phase, raw);
+      // `init todos` takes an area, not a phase: its two values are compared as text.
+      todos: () => init.cmdInitTodos(ctx, readPhase('init.todos', { noun: 'areas', same: (a, b) => a === b }).phase, raw),
+      'milestone-op': () => {
+        read('init.milestone-op');
+        init.cmdInitMilestoneOp(ctx, raw);
       },
-      'milestone-op': () => init.cmdInitMilestoneOp(ctx, raw),
-      'map-codebase': () => init.cmdInitMapCodebase(ctx, raw),
+      'map-codebase': () => {
+        read('init.map-codebase');
+        init.cmdInitMapCodebase(ctx, raw);
+      },
       progress: () => {
-        const namedArgs = parseNamedArgsOrExit(args, { booleanFlags: ['forensic'], positionals: 2 }, error);
-        init.cmdInitProgress(ctx, raw, { forensic: namedArgs['forensic'] });
+        const { flags } = read('init.progress');
+        init.cmdInitProgress(ctx, raw, { forensic: flags['forensic'] });
       },
       // Keep manager on CJS for now so runtime-specific command rendering
       // (e.g. $gsd-* for codex) stays consistent with runtime-slash helpers.
-      manager: () => init.cmdInitManager(ctx, raw),
-      'complete-milestone': () => init.cmdInitCompleteMilestone(ctx, raw),
+      manager: () => {
+        read('init.manager');
+        init.cmdInitManager(ctx, raw);
+      },
+      'complete-milestone': () => {
+        read('init.complete-milestone');
+        init.cmdInitCompleteMilestone(ctx, raw);
+      },
       autonomous: () => {
-        const namedArgs = parseNamedArgsOrExit(args, { booleanFlags: ['converge', 'cross-ai'], positionals: 2 }, error);
+        const { flags } = read('init.autonomous');
         init.cmdInitAutonomous(ctx, raw, {
-          converge: namedArgs['converge'],
-          'cross-ai': namedArgs['cross-ai'],
+          converge: flags['converge'],
+          'cross-ai': flags['cross-ai'],
         });
       },
-      'docs-update': () => init.cmdInitDocsUpdate(ctx, raw, {}),
+      'docs-update': () => {
+        read('init.docs-update');
+        init.cmdInitDocsUpdate(ctx, raw, {});
+      },
       update: () => {
-        const namedArgs = parseNamedArgsOrExit(args, { booleanFlags: ['next', 'rc'], positionals: 2 }, error);
-        init.cmdInitUpdate(ctx, raw, { next: namedArgs['next'], rc: namedArgs['rc'] });
+        const { flags } = read('init.update');
+        init.cmdInitUpdate(ctx, raw, { next: flags['next'], rc: flags['rc'] });
       },
-      transition: () => init.cmdInitTransition(ctx, raw, {}),
+      transition: () => {
+        read('init.transition');
+        init.cmdInitTransition(ctx, raw, {});
+      },
       debug: () => {
-        const namedArgs = parseNamedArgsOrExit(args, { booleanFlags: ['diagnose'], positionals: 2 }, error);
-        init.cmdInitDebug(ctx, raw, { diagnose: namedArgs['diagnose'] });
+        const { flags } = read('init.debug');
+        init.cmdInitDebug(ctx, raw, { diagnose: flags['diagnose'] });
       },
-      'new-workspace': () => init.cmdInitNewWorkspace(ctx, raw),
-      'list-workspaces': () => init.cmdInitListWorkspaces(ctx, raw),
-      'remove-workspace': () => {
-        parseNamedArgsOrExit(args, { positionals: 3 }, error);
-        init.cmdInitRemoveWorkspace(ctx, args[2], raw);
+      'new-workspace': () => {
+        read('init.new-workspace');
+        init.cmdInitNewWorkspace(ctx, raw);
       },
+      'list-workspaces': () => {
+        read('init.list-workspaces');
+        init.cmdInitListWorkspaces(ctx, raw);
+      },
+      'remove-workspace': () => init.cmdInitRemoveWorkspace(ctx, read('init.remove-workspace').words[0], raw),
     },
   });
 }

@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { gateVerdict, gateUnreadable, gateUsageFailure, GATE_FAILURE_CODE } from './gate-verdict.cjs';
 import type { GateResult, GateVerdict } from './gate-verdict.cjs';
+import { readGateArgs } from './gate-args.cjs';
 import { readDirEvidence, statEvidence } from './gate-evidence.cjs';
 import { readWorkflowConfigValue } from './gate-config.cjs';
 import { runtimeCommand } from './runtime-slash.cjs';
@@ -163,7 +164,9 @@ export function evaluateContextDriftGate(input: {
 }): GateResult {
   requireProjectContext(input.ctx, 'evaluateContextDriftGate');
   const ctx = input.ctx;
-  const phaseArg = input.args[0] || '';
+  const read = readGateArgs('verify-context-drift', input.args);
+  if ('failure' in read) return read;
+  const phaseArg = read.words[0] ?? '';
   if (!phaseArg) {
     // UNKNOWN: the pre-move `error('Usage…')` named no reason, and the reason is observable (#5219).
     return gateUsageFailure(GATE_FAILURE_CODE.UNKNOWN, 'Usage: verify context-drift <phase>');
