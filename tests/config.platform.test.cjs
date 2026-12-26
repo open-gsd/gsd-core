@@ -724,4 +724,19 @@ describe('#5681: a symlinked defaults store', () => {
     assert.strictEqual(fs.readlinkSync(defaultsPath), missing);
     assert.ok(!fs.existsSync(missing), 'nothing is written at the missing target');
   });
+
+  // #7517: a config.json that is a link to nothing reads as no file, and a write would create whatever it names.
+  test('a dangling symlinked config.json is refused by the writers, and its target is not made', { skip: process.platform === 'win32' }, (t) => {
+    const dir = createTempDir('gsd-7517-dangling-');
+    t.after(() => cleanup(dir));
+    const target = path.join(dir, 'elsewhere.json');
+    fs.mkdirSync(path.join(dir, '.planning'));
+    fs.symlinkSync(target, path.join(dir, '.planning', 'config.json'));
+
+    for (const args of [['config-set', 'workflow.research', 'false'], ['config-new-project']]) {
+      const result = runGsdTools(args, dir, isolatedEnv({ home: dir }));
+      assert.strictEqual(result.success, false, `${args[0]}: ${result.output}`);
+    }
+    assert.ok(!fs.existsSync(target), 'nothing is written at the missing target');
+  });
 });

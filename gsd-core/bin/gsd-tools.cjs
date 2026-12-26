@@ -618,7 +618,7 @@ function dispatchCapabilityCommand({ command, args, cwd, raw, error, registry, r
     _result = fn({ args, cwd, raw, error, ctx });
   } catch (e) {
     if (e instanceof ExitError) throw e; // intentional structured error from the router (honors --json-errors) — propagate untouched
-    if (isVerificationStatusError(e)) throw e; // #5118: translated once, centrally, by main()
+    if (isVerificationStatusError(e) || isLockUnavailableError(e)) throw e; // #5118, #7517: translated by main()
     error(
       'capability command "' + command + '" router "' + entry.router + '" in module "' + entry.module + '" threw: ' + (e && e.message ? e.message : String(e)),
       ERROR_REASON.SDK_FAIL_FAST,
@@ -737,7 +737,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
     _result = fn({ args, cwd, raw, error });
   } catch (e) {
     if (e instanceof ExitError) throw e;
-    if (isVerificationStatusError(e)) throw e; // #5118: translated once, centrally, by main()
+    if (isVerificationStatusError(e) || isLockUnavailableError(e)) throw e; // #5118, #7517: translated by main()
     error(
       'capability command "' + command + '" router "' + entry.router + '" in module "' + entry.module + '" threw: ' + (e && e.message ? e.message : String(e)),
       ERROR_REASON.SDK_FAIL_FAST,
@@ -6173,9 +6173,16 @@ function isVerificationStatusError(err) {
   return err instanceof verification.VerificationStatusError;
 }
 
+// #7517: a `.planning` lock that could not be taken is a refusal, not a crash: its own message, no stack. Every
+// writer takes the lock inside a command, so it is translated here, once.
+function isLockUnavailableError(err) {
+  return err instanceof require('./lib/planning-workspace.cjs').LockUnavailableError;
+}
+
 // Returns the captured text, or a promise of it when `run` returned a promise.
 function captureTranslatingVerificationStatus(run) {
   const translate = (err) => {
+    if (isLockUnavailableError(err)) error(err.message, ERROR_REASON.LOCK_UNAVAILABLE);
     if (isVerificationStatusError(err)) verification.failOnVerificationStatusError(err);
     throw err;
   };

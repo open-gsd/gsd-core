@@ -39,6 +39,8 @@ const EXPECTED_ERROR_KINDS = Object.freeze(new Set([
   'HandlerRefusal',
   'HandlerFailure',
   'VerificationStatusInvalid',
+  // #7517: a handler could not take a .planning lock; the Result carries the typed reason.
+  'LockUnavailable',
 ]));
 
 describe('CommandRoutingHub — ERROR_KINDS taxonomy', () => {
@@ -46,7 +48,7 @@ describe('CommandRoutingHub — ERROR_KINDS taxonomy', () => {
     assert.ok(Object.isFrozen(ERROR_KINDS), 'ERROR_KINDS must be frozen');
   });
 
-  test('ERROR_KINDS contains exactly the 5 documented values (SdkDispatchFailed and SdkLoadFailed removed; VerificationStatusInvalid added by #5118)', () => {
+  test('ERROR_KINDS contains exactly the 6 documented values (SdkDispatchFailed and SdkLoadFailed removed; VerificationStatusInvalid added by #5118, LockUnavailable by #7517)', () => {
     const actual = new Set(Object.values(ERROR_KINDS));
     assert.deepStrictEqual(actual, EXPECTED_ERROR_KINDS);
   });
