@@ -28,7 +28,7 @@ type Diagnostic = healthDiagnosticMod.Diagnostic;
 type Rule = healthDiagnosticMod.Rule;
 
 import { isCanonicalPlanningFile } from '../artifacts.cjs';
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7521: core-utils.cjs is an export= CommonJS module
 import coreUtilsMod = require('../core-utils.cjs');
 const { UNFINISHED_REMOVAL_PREFIX } = coreUtilsMod;
 

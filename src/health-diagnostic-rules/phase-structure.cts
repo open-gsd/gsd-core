@@ -73,7 +73,7 @@ import { phaseStatusFromFacts, toDisplayLabel } from '../phase-status.cjs';
 import { legacyStatusRepairTarget } from '../verification.cjs';
 
 // #7521: W034 words its list and advice as the `phase remove` refusal does; both are pure.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #7521: phase-locator.cjs is an export= CommonJS module
 import phaseLocatorMod = require('../phase-locator.cjs');
 const { unfinishedRemovalList, unfinishedRemovalAdvice } = phaseLocatorMod;
 
