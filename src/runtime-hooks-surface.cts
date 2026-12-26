@@ -858,7 +858,7 @@ function isPowerShellRunnerCommand(command: unknown): boolean {
  * #7539: deliberately not limited to this install's hooks (isThisInstallsHook): the key only names the shell the
  * command is already written in, whichever script it calls.
  */
-function projectPowerShellHookShell(settings: Settings): boolean {
+function projectPowerShellHookShell(settings: Settings, installDir?: string): boolean {
   if (!settings || !settings.hooks) return false;
   let changed = false;
   for (const entries of Object.values(settings.hooks)) {
@@ -867,7 +867,8 @@ function projectPowerShellHookShell(settings: Settings): boolean {
       if (!entry || !Array.isArray(entry.hooks)) continue;
       for (const h of entry.hooks) {
         if (!h || !isPowerShellRunnerCommand(h.command)
-          || !isManagedHookCommand(h.command, { surface: 'settings-json', args: h.args })) continue;
+          // `installDir` lets the reader take this install's own folder name, which may hold a backtick or `$(`.
+          || !isManagedHookCommand(h.command, { surface: 'settings-json', args: h.args, installDir })) continue;
         if (h.shell === 'powershell') continue;
         h.shell = 'powershell';
         changed = true;
@@ -4178,6 +4179,21 @@ function dropRepeatedGsdHooks(hooks: Record<string, unknown>, installDir: string
   for (const entries of Object.values(hooks)) {
     if (!Array.isArray(entries)) continue;
     const seen = new Map<unknown, Set<unknown>>();
+    // Compared as written: the installer adds the `shell` key afterwards, so a copy without it is the same hook.
+    const asWritten = (h: HookEntry): HookEntry => {
+      const written = { ...h };
+      projectPowerShellHookShell({ hooks: { PreToolUse: [{ hooks: [written] }] } }, installDir);
+      return written;
+    };
+    // A rewritten second spelling carries no timeout of its own: beside the same call that has one, it is a repeat.
+    const untimed = (matcher: unknown, h: HookEntry): unknown => keyOf([matcher, { ...asWritten(h), timeout: undefined }], h);
+    const timed = new Set<unknown>();
+    for (const entry of entries) {
+      if (!entry || !Array.isArray(entry.hooks)) continue;
+      for (const h of entry.hooks as HookEntry[]) {
+        if (h && h.timeout !== undefined && isThisInstallsHook(h, installDir, isGlobal)) timed.add(untimed(keyOf(entry.matcher), h));
+      }
+    }
     for (const entry of [...entries]) {
       if (!entry || !Array.isArray(entry.hooks)) continue;
       // No matcher gives no JSON text at all (undefined), so it is not the same as `null` or `""`.
@@ -4186,10 +4202,8 @@ function dropRepeatedGsdHooks(hooks: Record<string, unknown>, installDir: string
       seen.set(matcher, under);
       const kept = (entry.hooks as HookEntry[]).filter((h) => {
         if (!h || !isThisInstallsHook(h, installDir, isGlobal)) return true;
-        // Compared as written: the installer adds the `shell` key afterwards, so a copy without it is the same hook.
-        const written = { ...h };
-        projectPowerShellHookShell({ hooks: { PreToolUse: [{ hooks: [written] }] } });
-        const key = keyOf(written, h);
+        if (h.timeout === undefined && timed.has(untimed(matcher, h))) return false;
+        const key = keyOf(asWritten(h), h);
         if (under.has(key)) return false;
         under.add(key);
         return true;

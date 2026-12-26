@@ -1397,7 +1397,7 @@ const resolveNodeRunner = hooksSurface.resolveNodeRunner;
 const buildNodeRunnerChainToken = hooksSurface.buildNodeRunnerChainToken;
 const resolveBashRunner = hooksSurface.resolveBashRunner;
 const gsdHookCallFile = hooksSurface.gsdHookCallFile;
-const { gsdHookCallPath, forwardSlashes, installHookFile, isThisInstallsHook, isThisInstallsSharedHook, REMOVED_HOOK_FILES } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
+const { gsdHookCallPath, gsdHookWorks, forwardSlashes, hookScriptFile, installHookFile, isThisInstallsHook, isThisInstallsSharedHook, REMOVED_HOOK_FILES } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const indexHooks = hooksSurface.indexHooks;
 // applySettingsJsonHooks: mutates settings.hooks.* in place with all GSD-managed
 // hook registrations for settings.json-surface runtimes (ADR-857 phase 5f-1b).
@@ -1742,7 +1742,7 @@ function pruneManagedSettingsHooks(settings, isOurs = (h) => isManagedSettingsHo
  * hook `isMoved` selects, which the move then prunes from the shared file with the same predicate, is in the local one
  * under a matcher that covers its own. #7329: a group can also hold user commands; those stay in the shared file.
  */
-function mergeSharedGsdHooks(sharedHooks, localHooks, isMoved = (h) => isManagedSettingsHook(h)) {
+function mergeSharedGsdHooks(sharedHooks, localHooks, isMoved = (h) => isManagedSettingsHook(h), comparedAs = (h) => h) {
   for (const [eventName, entries] of Object.entries(sharedHooks)) {
     if (!Array.isArray(entries)) continue;
     let held; // the local hooks of this event, with those moved so far
@@ -1755,11 +1755,12 @@ function mergeSharedGsdHooks(sharedHooks, localHooks, isMoved = (h) => isManaged
         Object.defineProperty(localHooks, eventName, { value: [], writable: true, enumerable: true, configurable: true });
       }
       // A hook goes unless the local file, or a group moved before it, holds that very hook under a covering matcher.
-      held ??= indexHooks(localHooks[eventName]);
+      held ??= indexHooks(localHooks[eventName].map((g) => (g && Array.isArray(g.hooks) ? { ...g, hooks: g.hooks.map(comparedAs) } : g)));
       const moved = { ...entry, hooks: [] };
       for (const h of gsdHooks) {
-        if (held.covers(entry.matcher, h)) continue;
-        held.add(entry.matcher, h);
+        const compared = comparedAs(h);
+        if (held.covers(entry.matcher, compared)) continue;
+        held.add(entry.matcher, compared);
         moved.hooks.push(h);
       }
       if (moved.hooks.length > 0) localHooks[eventName].push(moved);
@@ -14963,7 +14964,7 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
             const opts = { platform: process.platform, runtime, installDir: targetDir, isGlobal };
             const rewritten = Boolean(runner) && rewriteLegacyManagedNodeHookCommands({ hooks }, runner, opts);
             hooksSurface.reconcileManagedShellHookCommands({ hooks }, shellCommands, opts);
-            hooksSurface.projectPowerShellHookShell({ hooks });
+            hooksSurface.projectPowerShellHookShell({ hooks }, targetDir);
             return rewritten;
           };
           // A JSON copy: structuredClone overflows the stack on a shallower value than JSON can read and write.
@@ -14973,7 +14974,14 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
           if (rewriteAsInstalled(localRaw.hooks)) {
             console.log(`  ${green}✓${reset} Rewrote legacy managed-hook commands to the runtime-resolving node runner (#2979/#3662)`);
           }
-          mergeSharedGsdHooks(sharedAsInstalled, localRaw.hooks, isMoved);
+          // #7539: a call that runs its script is compared by the file it names, so that another spelling of a call the
+          // local file holds is not added beside it.
+          const byScript = (h) => {
+            const call = h && typeof h.command === 'string' && !h.args ? { command: h.command } : null;
+            const script = call && gsdHookWorks(call, { installDir: targetDir }) ? hookScriptFile(call, targetDir, isGlobal) : null;
+            return script === null ? h : { ...h, command: script };
+          };
+          mergeSharedGsdHooks(sharedAsInstalled, localRaw.hooks, isMoved, byScript);
           reportReplacedHookEvents(localNonLists, localRaw.hooks, settingsFileName);
         }
         // #5037: read-only preflight of both destinations, so a refused symlink fires before either file is written.
@@ -15518,7 +15526,7 @@ function finishInstall(settingsPath, settings, statuslineCommand, shouldInstallS
   if (settingsPath && settings && plan.writesSharedSettings) {
     // #5850: pin `shell: "powershell"` on PowerShell-form hooks so Claude Code
     // does not depend on its own Git Bash detection to choose the shell.
-    hooksSurface.projectPowerShellHookShell(settings);
+    hooksSurface.projectPowerShellHookShell(settings, configDir || undefined);
     writeSettings(settingsPath, validateHookFields(settings));
   }
 
