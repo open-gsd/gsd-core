@@ -2634,7 +2634,8 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
     const { configDir } = shared(t, 'plain', { isGlobal: false });
     const ps = buildPowerShellLocalHookCommand({ ...hostOf('win32'), localPrefix: '"$CLAUDE_PROJECT_DIR"/.claude',
       hookFile: 'gsd-check-update.js' });
-    const odd = '/;echo>MARK;/../.claude';
+    const odd = '/;echo;MARK;/../.claude';
+    fs.mkdirSync(path.join(path.dirname(configDir), ';echo;MARK;'));
     for (const command of [
       `"node" "\\"$CLAUDE_PROJECT_DIR\\"${odd}/hooks/gsd-check-update.js"`,
       `bash "\\"$CLAUDE_PROJECT_DIR\\"${odd}/hooks/gsd-session-state.sh"`,
