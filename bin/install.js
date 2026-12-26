@@ -1394,7 +1394,7 @@ const resolveNodeRunner = hooksSurface.resolveNodeRunner;
 const buildNodeRunnerChainToken = hooksSurface.buildNodeRunnerChainToken;
 const resolveBashRunner = hooksSurface.resolveBashRunner;
 const gsdHookCallFile = hooksSurface.gsdHookCallFile;
-const { gsdHookCallPath, forwardSlashes, installHookFile, isThisInstallsHook, isThisInstallsSharedHook, gsdScriptPlace } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
+const { gsdHookCallPath, forwardSlashes, installHookFile, isThisInstallsHook, isThisInstallsSharedHook } = require('../gsd-core/bin/lib/gsd-hook-call.cjs');
 const indexHooks = hooksSurface.indexHooks;
 // applySettingsJsonHooks: mutates settings.hooks.* in place with all GSD-managed
 // hook registrations for settings.json-surface runtimes (ADR-857 phase 5f-1b).
@@ -14965,8 +14965,11 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // check inside projectLocalHookPrefix.
   const localPrefix = projectLocalHookPrefix({ runtime, dirName, hookPathStyle: hostBehaviorsFor(runtime).hookPathStyle });
   const settingsEntrypoints = [];
+  // #7539: one decision per install, from the entries that are there: a --portable-hooks install stays portable when it
+  // is reinstalled without the flag, its missing rows included (#3662).
+  const portableHooks = hasPortableHooks || (isGlobal && hooksSurface.keepsPortableHooks(settings, targetDir));
   const hookOpts = {
-    portableHooks: hasPortableHooks,
+    portableHooks,
     runtime,
     configPath: settingsPath,
     // #4249: track unconditionally. Gating on `plan.hooksSurface ===
@@ -15065,20 +15068,10 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
   // Register all GSD-managed hook entries into settings.hooks.* for runtimes
   // that use the settings.json hook surface (ADR-857 phase 5f-1b).
   // settings is mutated in place by applySettingsJsonHooks.
-  // #7539: a statusLine that calls GSD's statusline at a path with no file (the config folder was renamed) is GSD's to
-  // point at this install again.
-  if (statuslineCommand && settings.statusLine && !settings.statusLine.args
-    && gsdHookCallFile(settings.statusLine, { installDir: targetDir }) === 'gsd-statusline.js'
-    && gsdScriptPlace(settings.statusLine, targetDir, isGlobal) === 'gone'
-    && fs.existsSync(path.join(targetDir, 'hooks', 'gsd-statusline.js'))) {
-    settings.statusLine.command = statuslineCommand;
-    console.log(`  ${green}✓${reset} Updated the statusLine, which called gsd-statusline.js at a path where there is no file`);
-  }
-
   // #7539: the team's hooks stay in the shared settings.json and run beside this file's, so install says so.
-  const sharedHooks = isLocalClaude ? readSettings(path.join(targetDir, 'settings.json'))?.hooks : undefined;
+  const shared = isLocalClaude ? readSettings(path.join(targetDir, 'settings.json')) : undefined;
   applySettingsJsonHooks(settings, {
-    sharedHooks,
+    sharedHooks: shared?.hooks,
     runtime,
     isGlobal,
     targetDir,
@@ -15099,6 +15092,13 @@ function install(isGlobal, runtime = DEFAULT_RUNTIME, options = {}) {
     localCmd,
     localShellCmd,
   });
+  // #7539: calls of GSD scripts that have no file here stay; say so on every install.
+  if (plan.hooksSurface === 'settings-json') {
+    // --force-statusline replaces the statusLine below, so it is not one that stays.
+    const written = forceStatusline ? { hooks: settings.hooks } : settings;
+    hooksSurface.noteMissingScriptCalls(written, settingsFileName, { installDir: targetDir, isGlobal });
+    if (shared) hooksSurface.noteMissingScriptCalls(shared, 'settings.json', { installDir: targetDir, isGlobal });
+  }
   if (!contextWarnings) {
     console.log(`  ${dim}↳${reset} ${getRuntimeLabel(runtime)}: agent-facing context warnings are unsupported (no statusline writes the context metrics the monitor reads), so the context monitor hook is not registered`);
   }
