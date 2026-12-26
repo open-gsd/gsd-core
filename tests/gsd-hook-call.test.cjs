@@ -1172,28 +1172,31 @@ describe('the shared settings.json on a local uninstall (#7539)', () => {
 });
 
 describe('a renamed config folder (#7539)', () => {
-  for (const runtime of ['claude', 'qwen']) {
+  // Two homes: the folder installed under `a` is moved to the other one, so every old path in it is gone.
+  for (const [runtime, folder] of [['claude', '.claude'], ['qwen', '.qwen']]) {
     test(`${runtime}: both sets of entries stand, one line says so, and uninstall leaves none`, (t) => {
       const root = sandbox(t);
       const at = (name) => path.join(root, name);
-      const global = (name, extra = []) => runMinimalInstall({
-        runtime, scope: 'global', root, extraArgs: ['--no-sdk', '--config-dir', at(name), ...extra],
-      });
-      const read = () => readJson(path.join(at('cfg-b'), 'settings.json'));
-      const calling = (name) => commandsOf(read()).filter((c) => c.includes(`/${name}/`)).length;
-      global('cfg-a');
-      const rows = commandsOf(readJson(path.join(at('cfg-a'), 'settings.json'))).length;
-      fs.renameSync(at('cfg-a'), at('cfg-b'));
+      const run = (name, extra = []) => {
+        fs.mkdirSync(at(name), { recursive: true });
+        return runMinimalInstall({ runtime, scope: 'global', root: at(name), extraArgs: ['--no-sdk', ...extra] });
+      };
+      const settingsIn = (name) => readJson(path.join(at(name), folder, 'settings.json'));
+      const calling = (name) => commandsOf(settingsIn('b')).filter((c) => c.includes(`/${name}/${folder}/`)).length;
+      run('a');
+      const rows = commandsOf(settingsIn('a')).length;
+      fs.mkdirSync(at('b'));
+      fs.renameSync(path.join(at('a'), folder), path.join(at('b'), folder));
 
       for (const round of [1, 2]) {
-        const { stdout } = global('cfg-b');
-        assert.deepStrictEqual([calling('cfg-a'), calling('cfg-b')], [rows, rows], `install ${round}`);
+        const { stdout } = run('b');
+        assert.deepStrictEqual([calling('a'), calling('b')], [rows, rows], `install ${round}`);
         assert.strictEqual(printed(stdout, `${rows} hooks call GSD scripts`, 'there is no file').length, 1, stdout);
         assert.strictEqual(printed(stdout, 'the statusLine calls gsd-statusline.js', 'there is no file').length,
-          read().statusLine?.command.includes('/cfg-a/') ? 1 : 0, stdout);
+          settingsIn('b').statusLine?.command.includes(`/a/${folder}/`) ? 1 : 0, stdout);
       }
-      global('cfg-b', ['--uninstall']);
-      assert.strictEqual(commandsOf(read()).length, 0);
+      run('b', ['--uninstall']);
+      assert.strictEqual(commandsOf(settingsIn('b')).length, 0);
     });
   }
 });
@@ -1262,12 +1265,93 @@ describe('a --portable-hooks install reinstalled without the flag stays portable
     assert.strictEqual(group(readJson(claudeSettings(root))).matcher, full);
   });
 
-  test('an absolute install reinstalled with the flag gets portable guards, and a plain reinstall keeps them', { skip: process.platform === 'win32' }, (t) => {
+  const KEPT = ['portable hook commands', 'uninstall, then install without the flag'];
+  const absolute = (t) => {
     const root = sandbox(t);
     run(root);
-    for (const args of [['--portable-hooks'], []]) {
-      run(root, args);
-      assert.ok(guardOf(readJson(claudeSettings(root))).command.includes('"$HOME/.claude/hooks/gsd-write-guard.js"'));
+    return { root, rows: jsAndSh(readJson(claudeSettings(root))).length };
+  };
+
+  test('an absolute install reinstalled with the flag becomes portable, every row of it', { skip: process.platform === 'win32' }, (t) => {
+    const { root, rows } = absolute(t);
+    run(root, ['--portable-hooks']);
+    assertPortable(root, rows);
+  });
+
+  test('a file that mixes both forms becomes portable, and the next reinstall changes nothing', { skip: process.platform === 'win32' }, (t) => {
+    const { root, rows } = portable(t);
+    edit(root, (settings) => {
+      for (const { hook } of hooksOf(settings).filter((_, i) => i % 2 === 0)) {
+        const script = /gsd-[\w-]+\.(?:js|sh)/.exec(hook.command)?.[0];
+        if (script) hook.command = `${script.endsWith('.sh') ? 'bash' : 'node'} "${slashed(root)}/.claude/hooks/${script}"`;
+      }
+    });
+    const { stdout } = run(root);
+    assertPortable(root, rows);
+    assert.strictEqual(printed(stdout, ...KEPT).length, 1, stdout);
+    const bytes = fs.readFileSync(claudeSettings(root), 'utf8');
+    run(root);
+    assert.strictEqual(fs.readFileSync(claudeSettings(root), 'utf8'), bytes);
+  });
+
+  test('one hand-written $HOME call among absolute ones changes nothing and prints nothing', (t) => {
+    const { root } = absolute(t);
+    edit(root, (settings) => {
+      hooksOf(settings).find(({ hook }) => hook.command.includes('gsd-check-update.js')).hook.command =
+        'node "$HOME/.claude/hooks/gsd-check-update.js"';
+    });
+    const { stdout } = run(root);
+    assert.strictEqual(printed(stdout, ...KEPT).length, 0, stdout);
+    assert.deepStrictEqual(commandsOf(readJson(claudeSettings(root))).filter((c) => c.includes('gsd-node-runner')), []);
+  });
+
+  test('an install an older version wrote, every call a $HOME path, stays portable', { skip: process.platform === 'win32' }, (t) => {
+    const { root, rows } = portable(t);
+    edit(root, (settings) => {
+      for (const hook of [...hooksOf(settings).map((found) => found.hook), settings.statusLine]) {
+        const script = /gsd-[\w-]+\.(?:js|sh)/g.exec(hook.command.split('/hooks/').pop())?.[0];
+        if (script) hook.command = `${script.endsWith('.sh') ? 'bash' : 'node'} "$HOME/.claude/hooks/${script}"`;
+      }
+    });
+    run(root);
+    assertPortable(root, rows);
+  });
+
+  test('the way back: uninstall, then install without the flag', { skip: process.platform === 'win32' }, (t) => {
+    const { root } = portable(t);
+    run(root, ['--uninstall']);
+    const { stdout } = run(root);
+    assert.strictEqual(printed(stdout, ...KEPT).length, 0, stdout);
+    assert.deepStrictEqual(commandsOf(readJson(claudeSettings(root))).filter((c) => c.includes('$HOME/')), []);
+  });
+});
+
+describe('Kimi and Antigravity keep a portable install portable (#7539)', () => {
+  for (const [runtime, file] of [['kimi', ['.kimi', 'config.toml']], ['antigravity', ['.gemini', 'config', 'hooks.json']]]) {
+    test(`${runtime}: a plain reinstall keeps every $HOME path`, { skip: process.platform === 'win32' }, (t) => {
+      const root = sandbox(t);
+      const run = (extra = []) => runMinimalInstall({ runtime, scope: 'global', root, extraArgs: ['--no-sdk', ...extra] });
+      const homePaths = () => fs.readFileSync(path.join(root, ...file), 'utf8').split('$HOME/').length - 1;
+      run(['--portable-hooks']);
+      const before = homePaths();
+      assert.ok(before > 0);
+      const { stdout } = run();
+      assert.strictEqual(homePaths(), before);
+      assert.strictEqual(printed(stdout, 'portable hook commands').length, 1, stdout);
+    });
+  }
+});
+
+describe('a call with no file on this machine is left as written (#7539)', () => {
+  test('another runner and a 5 second budget stay, byte for byte', (t) => {
+    const root = sandbox(t);
+    const gone = { type: 'command', command: '/usr/local/bin/node "/nowhere/hooks/gsd-write-guard.js"', timeout: LEGACY_GUARD_BUDGET_S };
+    fs.mkdirSync(path.dirname(claudeSettings(root)), { recursive: true });
+    writeJson(claudeSettings(root), { hooks: { PreToolUse: [{ matcher: 'Write', hooks: [gone] }] } });
+    for (const extra of [[], ['--portable-hooks']]) {
+      install(root, 'claude', extra);
+      const group = readJson(claudeSettings(root)).hooks.PreToolUse.find((g) => g.hooks.some((h) => h.command === gone.command));
+      assert.deepStrictEqual([group?.matcher, group?.hooks.find((h) => h.command === gone.command)], ['Write', gone]);
     }
   });
 });
