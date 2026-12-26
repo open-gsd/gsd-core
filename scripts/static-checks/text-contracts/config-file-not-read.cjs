@@ -244,12 +244,15 @@ const PROSE_RULES = [
 // Rules for a line of a code fence. A comment is judged as prose, and so is a name in words.
 // In a repeated group, a `$` takes only what no other part of the group can (`$\w`, not `$\w+`): with
 // two ways to match a character, a line that fails at its end is tried 2^n times.
-const ASSIGNS_PATH = /^\s*(?:export |local |readonly )?[A-Za-z_]\w*=(?:"(?:[^"`$]|\$\{[^{}()`]*\}|\$\w|\$\(gsd_run query config-path(?: --raw)?(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})?\))*"|[^\s"'`$();|&<>]+)\s*$/;
+// A path in quotes: the one command it may run is GSD's own for the path.
+const QUOTED_PATH = /"(?:[^"`$]|\$\{[^{}()`]*\}|\$\w|\$\(gsd_run query config-path(?: --raw)?(?: \$\{GSD_WS:\+--ws=\$\{GSD_WS##\* \}\})?\))*"/.source;
+const ASSIGNS_PATH = new RegExp(`^\\s*(?:export |local |readonly )?[A-Za-z_]\\w*=(?:${QUOTED_PATH}|[^\\s"'\`$();|&<>]+)\\s*$`);
+const TESTS_PATH = new RegExp(`^\\s*(?:if )?\\[\\[? -[znf] ${QUOTED_PATH}\\s*\\]\\]?(?:; then)?\\s*$`);
 // A variable that a command of the block prints the content of, or reads as its input.
 const READ_VARIABLE = /(?<=\b(?:cat|head|tail|jq|grep|sed|awk|less|more)\b[^\n|;&]{0,120}|<\s*"?)\$\{?(\w+)/g;
 // `once(key, make)` keeps what is read out of a whole block, so it is made once however many lines ask.
 const CODE_RULES = [
-  { id: 'code-tests-the-path', test: ({ line }) => /^\s*(?:if )?\[\[? -[znf] "[^"]*"\s*\]\]?(?:; then)?\s*$/.test(line) },
+  { id: 'code-tests-the-path', test: ({ line }) => TESTS_PATH.test(line) },
   // Only where the block does not then hand the variable to a command that prints the file.
   {
     id: 'code-assigns-the-path',
