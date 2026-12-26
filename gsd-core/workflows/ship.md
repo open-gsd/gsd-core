@@ -73,7 +73,7 @@ Verify the work is ready to ship:
    # #5118: stderr is kept; a failed read stops shipping — it is never "no status".
    STATUS=$(gsd_run query verification.status "${PHASE_DIR}" --pick status) || { echo "verification.status refused this phase's report — see the error above. Fix it before shipping." >&2; exit 1; }
    ```
-   Only `passed` or `skipped` may ship. If `$STATUS` is `passed`, verification is complete — continue to the next preflight check; do not read any further verification field. If `$STATUS` is `skipped` (#6943: `workflow.verifier` is `false` and the phase has no report, ADR-3180 Amendment 12), the user turned verification off: continue, set `VERIFICATION_SKIPPED=1`, and say so in the PR body (Summary step below). A non-zero exit above is a hard error (a report `status` outside `passed | gaps_found | human_needed`): present the error and stop.
+   Only `passed` or `skipped` may ship: continue to the next preflight check and read no further verification field. On `skipped` (#6943: verifier off), use the `skipped` wording that the PR body and the report give. A non-zero exit above is a hard error (a report `status` outside `passed | gaps_found | human_needed`): present the error and stop.
 
    Any other value (including `gaps_found`, `human_needed`, `stale`, `missing`, and `phase_dir_not_found`) blocks with `PHASE_VERIFICATION_INCOMPLETE`. Only then, read the two message fields:
    ```bash
@@ -246,14 +246,14 @@ Phase {phase_number}: {phase_name}
 Or for milestone: `Milestone {version}: {name}`
 
 **2. Summary section:**
-Read ROADMAP.md for phase goal. Read VERIFICATION.md for verification status. If `VERIFICATION_SKIPPED` is set (no VERIFICATION.md, #6943), write `**Status:** Verification skipped (workflow.verifier: false)` instead of `Verified ✓`.
+Read ROADMAP.md for phase goal. Read VERIFICATION.md for verification status.
 
 ```markdown
 ## Summary
 
 **Phase {N}: {Name}**
 **Goal:** {goal from ROADMAP.md}
-**Status:** Verified ✓
+**Status:** {Verified ✓ | Verification skipped (workflow.verifier: false)}
 
 {One paragraph synthesized from SUMMARY.md files — what was built}
 ```
@@ -285,7 +285,7 @@ For each SUMMARY.md in the phase directory:
 - {human verification items from VERIFICATION.md, if any}
 ```
 
-If `VERIFICATION_SKIPPED` is set, write one unticked line instead of those two: `- [ ] Automated verification: skipped (workflow.verifier: false)`.
+On `skipped`, only: `- [ ] Automated verification: skipped (workflow.verifier: false)`.
 
 **6. Decisions section:**
 ```markdown
@@ -607,7 +607,7 @@ Each dispatch is best-effort: if it errors, record a warning and continue — ne
 PR: #{number} ({url})
 Branch: {branch} → ${BASE_BRANCH}
 Commits: {count}
-Verification: ✓ Passed
+Verification: {✓ Passed | skipped (workflow.verifier: false)}
 Requirements: {N} REQ-IDs addressed
 
 Next steps:
@@ -618,8 +618,6 @@ Next steps:
 
 ---
 ```
-
-If `VERIFICATION_SKIPPED` is set, the line reads `Verification: skipped (workflow.verifier: false)`, never `✓ Passed`.
 </step>
 
 </process>

@@ -1699,10 +1699,11 @@ describe('#6943: the consumer workflows carry the owner\'s answer', () => {
       between('**5. Testing section:**', '**6. Decisions section:**'),
       between('<step name="report">', '</step>'),
     ]) {
-      assert.ok(section.includes('`VERIFICATION_SKIPPED`'), section);
       assert.ok(section.includes('skipped (workflow.verifier: false)'), section);
     }
     assert.ok(between('**5. Testing section:**', '**6. Decisions section:**').includes('- [ ] Automated verification: skipped'), 'unticked');
+    const rule = between('1. **Verification passed?**', '1a. **').split('\n').find((line) => line.includes('Only `passed` or `skipped` may ship'));
+    assert.match(rule, /On `skipped` [^.]*use the `skipped` wording/, 'the preflight says which wording a skipped phase gets');
   });
 
   test('forensics exempts a phase that reads skipped from the missing-report anomaly', () => {
