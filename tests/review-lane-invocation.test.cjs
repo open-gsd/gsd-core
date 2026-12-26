@@ -1013,3 +1013,54 @@ describe('#5049: --prompt-file reaches every prompt channel', () => {
     );
   }
 });
+
+// #7646 — `review-lane invoke` built the plan of every lane in the roster before it picked the
+// one named by --slug. Planning the OpenCode lane prints the 2.x effort notice on stderr, so a
+// run of another reviewer printed it too (and an unknown slug planned the whole roster for a
+// result it then threw away). invoke now plans only the lane it is about to run.
+describe('#7646: review-lane invoke plans only the lane named by --slug', () => {
+  function invoke(t, slug) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsd-7646-'));
+    t.after(() => cleanup(dir));
+    const binDir = path.join(dir, 'bin');
+    const runDir = path.join(dir, 'run');
+    const repoDir = path.join(dir, 'repo');
+    fs.mkdirSync(binDir);
+    fs.mkdirSync(runDir);
+    fs.mkdirSync(repoDir);
+    fs.writeFileSync(path.join(runDir, 'gsd-review-prompt.md'), 'review this\n');
+    const res = cp.spawnSync(
+      process.execPath,
+      [TOOLS, 'review-lane', 'invoke', '--slug', slug, '--run-dir', runDir, '--repo-root', repoDir, '--explicit', '--json'],
+      {
+        encoding: 'utf8',
+        timeout: INVOKE_TIMEOUT_MS,
+        killSignal: 'SIGKILL',
+        // Empty bin dir: no reviewer binary is on PATH, so no lane can spawn a real CLI.
+        env: isolatedEnv({ home: dir, path: binDir, override: { GSD_OPENCODE_GENERATION: '2' } }),
+      },
+    );
+    return { res, out: JSON.parse(res.stdout), stderr: res.stderr || '' };
+  }
+
+  test('another lane run prints no OpenCode notice', (t) => {
+    const { res, out, stderr } = invoke(t, 'coderabbit');
+    assert.equal(res.status, 0, stderr);
+    assert.equal(out.slug, 'coderabbit');
+    assert.ok(!stderr.includes('OpenCode reviewer'), `OpenCode notice leaked into a coderabbit run:\n${stderr}`);
+  });
+
+  test('the OpenCode lane itself still prints the notice once', (t) => {
+    const { res, out, stderr } = invoke(t, 'opencode');
+    assert.equal(res.status, 0, stderr);
+    assert.equal(out.slug, 'opencode');
+    assert.equal(stderr.split('not applied to the OpenCode reviewer').length - 1, 1, stderr);
+  });
+
+  test('an unknown slug gives the same error and exit code as before', (t) => {
+    const { res, out, stderr } = invoke(t, 'nosuchlane');
+    assert.equal(res.status, 0, stderr);
+    assert.deepEqual(out, { slug: 'nosuchlane', ok: false, reason: 'malformed_lane', detail: 'unknown lane' });
+    assert.equal(stderr, '');
+  });
+});

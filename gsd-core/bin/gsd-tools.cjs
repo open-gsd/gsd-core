@@ -2054,7 +2054,14 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       mergedLanes = REVIEWER_LANES;
     }
     const laneBySlug = new Map(mergedLanes.map((l) => [l.slug, l]));
-    const chosen = selected.length ? selected : mergedLanes.map((l) => l.slug);
+    const slug = parsedFlags.slug;
+    // #7646: invoke runs exactly the lane named by --slug, so plan only that lane. Planning the
+    // whole roster ran every lane's resolver for a run that starts one lane, and the OpenCode
+    // resolver printed its 2.x effort notice on runs that never selected OpenCode. An unknown
+    // slug has no plan to build; it still reports 'unknown lane' below.
+    const chosen = sub === 'invoke'
+      ? (laneBySlug.has(slug) ? [slug] : [])
+      : (selected.length ? selected : mergedLanes.map((l) => l.slug));
 
     // #4209 RQ-02: match a workflow's raw CLI argv (e.g. `--codex`, `--agy`) against the SAME
     // merged first-party+installed-overlay roster this whole function already built above,
@@ -2300,7 +2307,6 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       return;
     }
 
-    const slug = parsedFlags.slug;
     const entry = plans.find((p) => p.slug === slug);
     if (!entry || !entry.ok) {
       output({ slug, ok: false, reason: entry ? entry.reason : 'malformed_lane', detail: entry ? entry.detail : 'unknown lane' }, raw);
