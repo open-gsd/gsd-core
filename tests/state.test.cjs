@@ -33806,6 +33806,13 @@ describe('#7461: a phase id in stored text, and the statuses the phase commands 
       assert.doesNotMatch(after, /Phase 29\b/);
     });
   }
+  test('#7461: complete-phase --phase 29 writes a `Current Phase: AB-29` line\'s spelling everywhere', (t) => {
+    const state = doc(...header('AB-29'), '', ...cp7461('plain', { phase: 'AB-29 (A)' }));
+    const { after, stderr } = call(t, NONE, state, 'complete-phase', ['--phase', '29']);
+    assert.match(after, /^Phase: AB-29 — COMPLETE$/m, stderr);
+    assert.match(after, /^current_phase: AB-29$/m);
+    assert.doesNotMatch(after, /Phase:? 29\b/);
+  });
   test('#7461: AUTH after planned-phase in the header layout stays an id', (t) => {
     const project = project7461(t, doc(...header('PAY')), CUSTOM);
     state7461(project, 'planned-phase', ['--phase', 'AUTH']);
