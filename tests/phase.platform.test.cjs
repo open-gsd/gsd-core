@@ -752,8 +752,25 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     });
   }
 
-  /** Fails the STATE.md write, which comes after ROADMAP.md was rewritten. */
-  const failStateWrite = () => writeMethodFailurePreload(tmpDir, 'renameSync', path.join('.planning', 'STATE.md'), 'EIO');
+  /**
+   * Fails the STATE.md write, which comes after ROADMAP.md was rewritten. The write is a temporary file
+   * renamed onto STATE.md, so the rename's destination is matched, not its source.
+   */
+  const failStateWrite = () => {
+    const preload = path.join(tmpDir, 'fail-state-write-preload.cjs');
+    fs.writeFileSync(preload, [
+      "const fs = require('node:fs');",
+      'const real = fs.renameSync;',
+      'fs.renameSync = function (a, b) {',
+      `  if (String(b).endsWith(${JSON.stringify(path.join('.planning', 'STATE.md'))})) {`,
+      "    throw Object.assign(new Error('EIO: simulated failure'), { code: 'EIO' });",
+      '  }',
+      '  return real.call(fs, a, b);',
+      '};',
+      '',
+    ].join('\n'));
+    return preload;
+  };
 
   test('an undone removal keeps a linked ROADMAP.md a link', {
     skip: process.platform === 'win32' && 'a file symlink needs privilege on Windows',

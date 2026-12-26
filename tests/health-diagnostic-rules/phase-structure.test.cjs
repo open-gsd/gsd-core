@@ -359,8 +359,32 @@ describe('W034 — unfinished phase removal', () => {
     assert.ok(message.includes('an earlier removal did not finish'), message);
     assert.ok(message.includes('Later phases may already carry new numbers'), message);
     const remedy = JSON.stringify(diagnostics[0].remedy);
-    assert.match(remedy, /Compare the folders in [^ ]*phases[^ ]* with [^ ]*ROADMAP\.md/);
+    assert.match(remedy, /If ROADMAP\.md still lists the phase that was being removed/);
+    assert.match(remedy, /their old numbers/);
+    assert.match(remedy, /If it no longer does, the removal is done/);
+    assert.match(remedy, /do not run the removal again/);
     assert.doesNotMatch(remedy, /\/gsd-|\$gsd-|gsd:/);
+  });
+
+  test('while ROADMAP.md equals the copy the warning gives only the old-numbers advice', (t) => {
+    const cwd = fixture(t);
+    fs.copyFileSync(path.join(cwd, '.planning', 'ROADMAP.md'), path.join(cwd, '.planning', '.removing-ROADMAP.md'));
+
+    const remedy = JSON.stringify(run(cwd)[0].remedy);
+    assert.match(remedy, /ROADMAP\.md is as it was before that removal/);
+    assert.match(remedy, /their old numbers/);
+    assert.doesNotMatch(remedy, /the removal is done/);
+  });
+
+  test('the warning names at most five leftovers and prints no invisible character', (t) => {
+    const cwd = fixture(t);
+    for (let i = 1; i <= 6; i += 1) writeFile(cwd, `.planning/.removing-0${i}-x\u202ey/note.md`, 'x\n');
+
+    const { message } = run(cwd)[0];
+    assert.ok(!message.includes('\u202e'), message);
+    assert.ok(message.includes('u202e'), message);
+    assert.ok(message.includes(' and 1 more'), message);
+    assert.ok(!message.includes('.removing-06-'), message);
   });
 
   test('a finished removal and an ordinary tree produce no W034', (t) => {
@@ -379,6 +403,11 @@ describe('W034 — unfinished phase removal', () => {
     const found = JSON.parse(health.output).warnings.filter((w) => w.code === 'W034');
     assert.equal(found.length, 1, health.output);
     assert.ok(found[0].message.includes('".planning/.removing-02-bar"'), found[0].message);
+
+    // W034 alone: the ROADMAP.md copy may be the only old one, so W019 must not advise deleting it.
+    writeFile(cwd, '.planning/.removing-ROADMAP.md', '# Roadmap\n');
+    const withCopy = JSON.parse(runGsdTools(['validate', 'health'], cwd).output).warnings;
+    assert.deepEqual(withCopy.filter((w) => w.message.includes('.removing-')).map((w) => w.code), ['W034']);
 
     const removal = runGsdTools(['phase', 'remove', '1'], cwd);
     assert.ok(!removal.success, removal.output);

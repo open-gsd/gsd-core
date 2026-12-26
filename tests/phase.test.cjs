@@ -21727,4 +21727,136 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     });
   }
 
+  const COPY = '.planning/.removing-ROADMAP.md';
+  const DONE = 'the removal is done';
+
+  test('a refusal over an unfinished removal gives only the old-numbers advice while ROADMAP.md equals the copy', () => {
+    fs.mkdirSync(path.join(tmpDir, ...ASIDE.split('/')));
+    fs.copyFileSync(path.join(tmpDir, '.planning', 'ROADMAP.md'), path.join(tmpDir, ...COPY.split('/')));
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(error.includes('ROADMAP.md is as it was before that removal'), error);
+    assert.ok(error.includes('give the later folders in phases/ and their files their old numbers'), error);
+    assert.ok(!error.includes(DONE), error);
+  });
+
+  for (const [label, copy] of [['differs from the copy', '# Roadmap\n'], ['has no copy to compare', null]]) {
+    test(`a refusal over an unfinished removal names both cases when ROADMAP.md ${label}`, () => {
+      fs.mkdirSync(path.join(tmpDir, ...ASIDE.split('/')));
+      if (copy !== null) fs.writeFileSync(path.join(tmpDir, ...COPY.split('/')), copy);
+      const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+      assert.ok(error.includes('If ROADMAP.md still lists the phase that was being removed'), error);
+      assert.ok(error.includes('their old numbers'), error);
+      assert.ok(error.includes(`If it no longer does, ${DONE}`), error);
+      assert.ok(error.includes('do not run the removal again'), error);
+    });
+  }
+
+  test('a refusal names at most five leftovers and prints no invisible character', () => {
+    for (let i = 1; i <= 6; i += 1) fs.mkdirSync(path.join(tmpDir, '.planning', `.removing-0${i}-x\u202ey`));
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(!error.includes('\u202e'), error);
+    assert.ok(error.includes('u202e'), error);
+    assert.ok(error.includes(' and 1 more'), error);
+    assert.ok(!error.includes('.removing-06-'), error);
+  });
+
+  /** The ROADMAP.md copy cannot be deleted. */
+  const keepCopy = `method === 'rmSync' && a.endsWith(${JSON.stringify(native(COPY))})`;
+
+  for (const [label, git] of [['outside a git repository', false], ['inside one', true]]) {
+    test(`a ROADMAP.md copy that cannot be deleted after a removal is reported and ${git ? 'hidden from git' : 'named'} (${label})`, () => {
+      if (git) gitOrThrow(['init'], { cwd: tmpDir });
+      write('02-01-PLAN.md', '# Plan\n');
+      const result = runTools(['phase', 'remove', '2'], tmpDir, { preload: failWhen(['rmSync'], keepCopy) });
+      assert.strictEqual(result.exitCode, 0, result.stderr);
+      assert.deepStrictEqual(JSON.parse(result.stdout).roadmap_copy_left_behind, { path: COPY, code: 'EACCES', git_ignored: git });
+      assert.ok(result.stderr.includes(`"${COPY}" could not be deleted (EACCES)`), result.stderr);
+      if (!git) return;
+      gitOrThrow(['add', '.planning'], { cwd: tmpDir });
+      assert.ok(!splitLines(gitOrThrow(['ls-files', '--cached'], { cwd: tmpDir })).includes(COPY));
+    });
+  }
+
+  test('an undo that restores everything but cannot delete the copy says nothing was changed', () => {
+    write('02-01-PLAN.md', '# Plan\n');
+    addLaterPhases('03-gamma');
+    const before = snapshot();
+    const preload = failWhen(['renameSync', 'rmSync'],
+      `(${keepCopy}) || (method === 'renameSync' && a.endsWith(${JSON.stringify(native(`${PHASES}/03-gamma`))}))`);
+    const result = runTools(['phase', 'remove', '2'], tmpDir, { preload });
+    assert.notStrictEqual(result.exitCode, 0, result.stdout);
+    assert.ok(result.stderr.includes('Nothing was changed.'), result.stderr);
+    assert.ok(result.stderr.includes(`"${COPY}" could not be deleted`), result.stderr);
+    assert.ok(!result.stderr.includes('could not be undone'), result.stderr);
+    assert.deepStrictEqual(snapshot().filter(([name]) => name !== '.removing-ROADMAP.md'), before);
+  });
+
+});
+
+// #7521: what `phase remove` sets aside or keeps under `phases/` is not a phase to anything that reads it.
+describe('a removal leftover under phases/ is not a phase (#7521)', () => {
+  const LEFTOVER_NOTE = 'LEFTOVERMARK';
+  const conventions = [
+    {
+      name: 'legacy',
+      config: {},
+      roadmap: '# Roadmap\n\n## v1.0 Current\n\n### Phase 1: Alpha\n**Goal:** a\n\n### Phase 2: Gamma\n**Goal:** c\n',
+      dirs: ['01-alpha', '02-gamma'],
+      leftovers: ['.removed-02-beta-0a1b2c3d', '.removing-03-delta'],
+    },
+    {
+      name: 'bracket',
+      config: { project_code: 'CK', phase_id_convention: 'bracket' },
+      roadmap: '# Roadmap\n\n## [CK.02] v2.0 — Current\n\n### [CK.02] 01: Alpha\n**Goal:** a\n\n### [CK.02] 02: Gamma\n**Goal:** c\n',
+      dirs: ['CK.02-01-alpha', 'CK.02-02-gamma'],
+      leftovers: ['.removed-CK.02-02-beta-0a1b2c3d', '.removing-CK.02-03-delta'],
+    },
+  ];
+  const READERS = [
+    ['phases', 'list'], ['roadmap', 'analyze'], ['init', 'progress'], ['init', 'new-milestone'], ['init', 'milestone-op'],
+    ['history-digest'], ['phases', 'clear'], ['phases', 'clear', '--confirm'], ['validate', 'health'],
+    ['planning', 'inspect'], ['progress'], ['phase', 'next-decimal', '2'], ['find-phase', '2'], ['audit-uat'],
+    ['phase', 'complete', '2'], ['milestone', 'complete', 'v2.0'],
+  ];
+
+  /** One command on a fresh project, with or without the leftovers; the project root and dates are masked. */
+  function answer(t, convention, args, withLeftovers) {
+    const tmpDir = createTempProject();
+    t.after(() => cleanup(tmpDir));
+    const phases = path.join(tmpDir, '.planning', 'phases');
+    const write = (rel, content) => {
+      const full = path.join(tmpDir, '.planning', rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content);
+    };
+    write('config.json', JSON.stringify(convention.config));
+    write('ROADMAP.md', convention.roadmap);
+    write('STATE.md', '---\nmilestone: v2.0\n---\n\n# State\n');
+    for (const dir of convention.dirs) write(`phases/${dir}/01-01-PLAN.md`, '# Plan\n');
+    const leftovers = withLeftovers ? convention.leftovers : [];
+    for (const dir of leftovers) {
+      write(`phases/${dir}/02-01-PLAN.md`, '# Plan\n');
+      write(`phases/${dir}/02-01-SUMMARY.md`, `---\nphase: "${LEFTOVER_NOTE}"\nkey-decisions:\n  - ${LEFTOVER_NOTE}\n---\n`);
+      write(`phases/${dir}/02-UAT.md`, `---\nstatus: testing\n---\n\n### 1. ${LEFTOVER_NOTE}\nexpected: x\nresult: pending\n`);
+    }
+    const result = runGsdTools(args, tmpDir);
+    for (const dir of leftovers) assert.ok(fs.existsSync(path.join(phases, dir)), `${args.join(' ')} moved ${dir}`);
+    const text = String(result.output || result.error)
+      .split(fs.realpathSync(tmpDir)).join('ROOT')
+      .split(tmpDir).join('ROOT')
+      .replace(/\d{4}-\d{2}-\d{2}([T ][\d:.]+Z?)?/g, 'DATE');
+    return [result.success, text];
+  }
+
+  for (const convention of conventions) {
+    for (const args of READERS) {
+      test(`\`${args.join(' ')}\` does not take a leftover for a phase (${convention.name})`, (t) => {
+        const plain = answer(t, convention, args, false);
+        const withLeftovers = answer(t, convention, args, true);
+        // `validate health` says that a removal did not finish (W034); it is the one answer that may change.
+        if (args[0] === 'validate') assert.doesNotMatch(withLeftovers[1], /W005|W007|W019|removed-/);
+        else assert.deepStrictEqual(withLeftovers, plain);
+      });
+    }
+  }
 });
