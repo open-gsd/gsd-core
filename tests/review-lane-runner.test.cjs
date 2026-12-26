@@ -1157,6 +1157,42 @@ describe('runner — orchestration', () => {
     assert.equal(d.spawns[0].o.input, undefined);
   });
 
+  test('coderabbit findings printed with exit code 1 are kept and exit code is visible (#7644)', async () => {
+    const p = plan('coderabbit');
+    const findings = 'File: src/app.ts:10\nIssue: Missing null check\n';
+    const d = deps({
+      files: { [`${RUN}/gsd-review-prompt.md`]: 'THE PLAN' },
+      spawn: (b, a, o) => {
+        d.spawns.push({ b, a, o });
+        return { status: 1, stdout: findings, stderr: 'partial review warning' };
+      },
+    });
+    const r = await runLane(p, d, { repoRoot: ROOT });
+    assert.equal(r.ok, true);
+    assert.equal(r.stubbed, false);
+    assert.equal(r.exitCode, 1);
+    assert.deepStrictEqual(d.spawns[0].a, ['review', '--agent']);
+    const written = d.files[p.reviewPath] || '';
+    assert.ok(written.includes('Missing null check'), `findings must be kept; got: ${written}`);
+    assert.ok(written.includes('status 1'), `exit code must be visible in review file; got: ${written}`);
+  });
+
+  test('coderabbit empty output with exit code 1 still writes the diagnostic stub with stderr (#7644)', async () => {
+    const p = plan('coderabbit');
+    const d = deps({
+      files: { [`${RUN}/gsd-review-prompt.md`]: 'THE PLAN' },
+      spawn: () => ({ status: 1, stdout: '', stderr: 'authentication failed' }),
+    });
+    const r = await runLane(p, d, { repoRoot: ROOT });
+    assert.equal(r.ok, true);
+    assert.equal(r.stubbed, true);
+    assert.equal(r.exitCode, 1);
+    const written = d.files[p.reviewPath] || '';
+    assert.ok(written.includes('coderabbit review failed or returned empty output'), written);
+    assert.ok(written.includes('authentication failed'), written);
+    assert.ok(written.includes('exited with status 1'), written);
+  });
+
   test('every spawn carries a positive timeout', async () => {
     // DEFECT.UNBOUNDED-SUBPROCESS: a frozen sync spawn cannot be interrupted and hangs a whole CI
     // chunk to its 10-minute kill with `# fail 0` and no `not ok`.

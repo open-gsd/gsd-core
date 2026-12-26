@@ -328,7 +328,7 @@ An unknown field inside a `reviewer` body is a **non-fatal warning on stderr, ne
     "probe": { "kind": "command-exists", "binary": "coderabbit" },
     "invoke": {
       "binary": "coderabbit",
-      "args": ["review", "--prompt-only"],
+      "args": ["review", "--agent"],
       "promptChannel": "none",
       "outputChannel": "stdout",
       "modelArg": null,
