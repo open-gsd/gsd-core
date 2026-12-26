@@ -32726,6 +32726,41 @@ describe('#7461: phase number and name move together', () => {
     });
   }
 
+  const BLOCK7461 = L7461('---', '<<<<<<< HEAD', 'status: foo', '=======', 'status: bar', '>>>>>>> feature', '---');
+  const ONLY29 = L7461('# Roadmap', '', '## v1.0 Current', '', '### Phase 29: Cur name', '', '**Goal**: a');
+  const blocked = BLOCK7461 + L7461('# Project State', '', ...cp7461());
+  for (const [roadmapName, roadmap, known] of [['names phase 30', ROADMAP7461, 'Next name'], ['has no phase 30', ONLY29, null]]) {
+    for (const command of Object.keys(VERBS7461)) {
+      for (const [how, flags] of [['with `--name`', ['--name', 'Next name']], ['without `--name`', []]]) {
+        test(`#7461 row 19: unparseable frontmatter, ${command} ${how}, ROADMAP ${roadmapName} -> the block stays, the lines move`, (t) => {
+          const { after } = moved7461(t, blocked, command, ['--phase', '30', ...flags, '--plans', '2'], { roadmap });
+          const name = flags.length > 0 ? 'Next name' : known;
+          const verb = VERBS7461[command];
+          assert.strictEqual(after, BLOCK7461 + L7461('# Project State', '', ...cp7461('plain', {
+            phase: `30${name ? ` (${name})` : ''} — ${verb.label}`, status: verb.status, activity: `2026-12-26 — ${verb.activity}`,
+          })));
+        });
+      }
+    }
+    test(`#7461 row 19: unparseable frontmatter, complete-phase, ROADMAP ${roadmapName} -> the block stays, the section says complete`, (t) => {
+      const { after } = moved7461(t, blocked, 'complete-phase', ['--phase', '29'], { roadmap });
+      assert.strictEqual(after, BLOCK7461 + L7461('# Project State', '', ...cp7461('plain', {
+        phase: '29 — COMPLETE', status: 'Phase 29 complete', activity: '2026-12-26 — Phase 29 marked complete',
+      })));
+    });
+  }
+
+  for (const command of Object.keys(VERBS7461)) {
+    test(`#7461 row 1: ${command} \`--plans 2\` over a stored \`progress\` block -> the counts the sync composes`, (t) => {
+      const state = L7461(...FM7461.slice(0, -2), 'progress:', '  total_phases: 2', '  completed_phases: 0',
+        '  total_plans: 12', '  completed_plans: 0', '---', '', '# Project State', '', '**Total Plans in Phase:** 1', '', ...cp7461());
+      const { after } = moved7461(t, state, command, [...NEXT7461, '--plans', '2']);
+      const verb = VERBS7461[command];
+      assert.strictEqual(after, L7461(...synced7461({ status: verb.key, desc: verb.activity }), '# Project State', '',
+        '**Total Plans in Phase:** 2', '', ...movedRows7461(command)));
+    });
+  }
+
   test('#7461 row 19: complete-phase with no resolvable phase -> the `error` payload, exit 0', (t) => {
     const { json, after } = moved7461(t, STATONLY7461, 'complete-phase', []);
     assert.deepStrictEqual(json, { error: 'Unable to resolve current phase. Pass an explicit phase: state complete-phase --phase <N>' });
