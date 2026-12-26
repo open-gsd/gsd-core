@@ -375,7 +375,7 @@ describe('W034 — unfinished phase removal', () => {
     writeFile(cwd, '.planning/.removing-02-bar/02-01-PLAN.md', '# Plan\n');
 
     const remedy = JSON.stringify(run(cwd)[0].remedy);
-    assert.match(remedy, /ROADMAP\.md is as it was before the removal of phase 2/);
+    assert.match(remedy, /ROADMAP\.md is as it was before the removal of phase \\"2\\"/);
     assert.match(remedy, /then retry/);
     assert.doesNotMatch(remedy, /is done/);
   });
