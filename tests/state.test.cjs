@@ -30214,6 +30214,20 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     ['n: an emptied name beside an archived one', [],
       (s) => later(current('Current Phase Name: One', 'Phase: 1')(s, 'Current Phase Name'), 'Current Phase Name: Zed'),
       'Current Phase Name', '', { current_phase_name: 'One' }],
+    ...['', '## Status'].flatMap((heading) => ['Not started', ''].map((value) => [
+      `o: the number and name above Current Position${heading && ` under \`${heading}\``}, \`Phase\` \`${value}\``, [],
+      (s) => ['# Project State', '', heading, '', '**Current Phase:** 1', '**Current Phase Name:** One', '',
+        '## Current Position', '', `${LABELS[s]('Phase')} 1 of 2 (One)`],
+      'Phase', value, { current_phase: '1', current_phase_name: 'One' }])),
+    ['p: no Current Position, the number under another heading', [],
+      (s) => ['# Project State', '', '## Position', '', `${LABELS[s]('Phase')} 1 of 2 (One)`, '', '## Now', '', 'Current Phase: 1'],
+      'Phase', '', { current_phase: '1', current_phase_name: 'One' }],
+    ['q: a `Phase` line made silent, the sync already on an archived number', [],
+      (s) => later(current('Phase: 1 of 2 (One)')(s, 'Phase'), 'Current Phase: 5'),
+      'Phase', 'Waiting', { current_phase: '1', current_phase_name: 'One' }],
+    ['r: an emptied number, another phase only under another heading', [],
+      (s) => later(current('Current Phase: 1')(s, 'Current Phase'), 'Phase: 2 of 2 (Two)'),
+      'Current Phase', '', { current_phase: 'undefined' }],
     ['k: a `Phase` under an archive, Current Position blank, a new value', [],
       (s) => ['# Project State', '', '## Current Position', '', '', '## Archive', '', `${LABELS[s]('Phase')} 1 of 2 (One)`],
       'Phase', '2 of 2 (Two)', { current_phase: '2', current_phase_name: 'Two' }],
@@ -30288,7 +30302,7 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
   //   `F:`         read; the first in the document
   //   `**F**:`     read by none, until the command writes it
   //   empty value  gives nothing
-  //   `Phase:`     read from `## Current Position` only (`place` pos, not twin)
+  //   `Phase:`     read from `## Current Position` only (`place` pos), else anywhere
   //   number       `Current Phase:`, else the `Phase:` line's
   //   name         `Current Phase Name:`, else the `Phase:` line's
   //   description  `Last Activity Description:`, else the activity line's prose
@@ -30371,7 +30385,7 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     return bold >= 0 ? bold : lines.findIndex((l) => l.label === label);
   };
   /** The keys of the written lines, and those two lines give two values. */
-  const decide = (lines, writes, stored) => {
+  const decide = (lines, writes, stored, section) => {
     const at = writes.map((w) => target(lines, w.label));
     const after = lines.map((line, i) => {
       const write = writes[at.indexOf(i)];
@@ -30385,20 +30399,22 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const rest = after.filter((line, i) => !written(line, i));
     const said = gives(mine, false);
     const before = gives(lines.filter(written).map(readable), false);
-    const other = gives(rest, true);
-    const position = gives(rest.filter((l) => l.place === 'pos'), true);
-    const actual = gives(after, true);
+    const other = gives(rest, section);
+    const position = section ? gives(rest.filter((l) => l.place === 'pos'), true) : {};
+    const actual = gives(after, section);
+    // What the sync read before the write.
+    const was = gives(lines, section);
     // Lines under another heading that may not take over from a silent line.
     const barred = new Set();
     for (const [key, labels] of Object.entries(NEARBY)) {
       const beside = writes.flatMap((w, j) => (FEEDS[w.label].includes(key) ? [lines[at[j]].place] : []));
       if (beside.length === 0 || said[key] !== undefined) continue;
       after.forEach((l, i) => {
-        if (!written(l, i) && labels.includes(l.label) && l.place !== 'pos' && !beside.includes(l.place)) barred.add(i);
+        if (!written(l, i) && labels.includes(l.label) && !(section && l.place === 'pos') && !beside.includes(l.place)) barred.add(i);
       });
     }
     const sync = gives(after.map((line, i) => (written(line, i) ? readable(line) : line))
-      .filter((_line, i) => !barred.has(i)), true);
+      .filter((_line, i) => !barred.has(i)), section);
     const want = {};
     const conflicts = [];
     // The number first: a name no line gives goes with it.
@@ -30408,7 +30424,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
       const second = !writes.some((w) => FEEDS[w.label][0] === key && w.value !== '')
         && writes.some((w) => FEEDS[w.label].indexOf(key) > 0);
       if (said[key] !== undefined) {
-        const alone = mine.some((l) => l.place === 'pos' && gives([l], false)[key] !== undefined) && position[key] === undefined;
+        const alone = section && mine.some((l) => l.place === 'pos' && gives([l], false)[key] !== undefined)
+          && position[key] === undefined;
         if (other[key] === undefined) want[key] = said[key];
         else if (same(key, other[key], said[key])) want[key] = sync[key];
         else if (actual[key] === said[key] || alone) want[key] = said[key];
@@ -30421,6 +30438,9 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
         // Another line gives it, as the readers take the changed file: a line of
         // a label whose earlier line holds text is not read.
         want[key] = sync[key];
+      } else if (other[key] !== undefined && same(key, was[key], other[key])) {
+        // The sync took the key from another line already: the write has no say.
+        want[key] = stored[key];
       } else if (key === 'current_phase_name') {
         // A number no written line feeds keeps its stored key.
         const phase = 'current_phase' in want ? want.current_phase : stored.current_phase;
@@ -30437,7 +30457,7 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
   const lineOf = (labels) => fc.constantFrom(...labels).chain((label) => fc.record({
     label: fc.constant(label),
     spelling: fc.constantFrom('plain', 'inner', 'outer'),
-    place: fc.constantFrom('pos', 'pos', 'later'),
+    place: fc.constantFrom('pos', 'pos', 'later', 'head'),
     value: fc.constantFrom(...Object.keys(VOCAB[label])),
     // An empty line may end in the blank that follows its label.
     blank: fc.boolean(),
@@ -30445,34 +30465,38 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
   const writeOf = (label) => fc.record({ label: fc.constant(label), value: fc.constantFrom(...Object.keys(VOCAB[label])) });
   // `bare`: Current Position holds no line. `twin`: its text stands above it too.
   const inDocument = (all, { bare, twin }) => {
-    const moved = bare ? all.map((l) => ({ ...l, place: 'later' })) : all;
-    const pos = moved.filter((l) => l.place === 'pos');
-    return [...(twin ? pos.map((l) => ({ ...l, place: 'twin' })) : []), ...pos, ...moved.filter((l) => l.place !== 'pos')];
+    const moved = bare ? all.map((l) => (l.place === 'pos' ? { ...l, place: 'later' } : l)) : all;
+    const [head, pos, later] = ['head', 'pos', 'later'].map((place) => moved.filter((l) => l.place === place));
+    return [...head, ...(twin ? pos.map((l) => ({ ...l, place: 'twin' })) : []), ...pos, ...later];
   };
-  const layout = fc.record({ bare: fc.constantFrom(false, false, false, true), twin: fc.constantFrom(false, false, true) });
+  // `section`: the file has a Current Position. `status`: the header lines stand under `## Status`.
+  const layout = fc.record({
+    bare: fc.constantFrom(false, false, false, true), twin: fc.constantFrom(false, false, true),
+    section: fc.constantFrom(true, true, true, false), status: fc.boolean(),
+  });
   const tables = fc.tuple(layout, ...FAMILIES.map((labels) => fc.array(lineOf(labels), { minLength: 1, maxLength: 3 })))
     .chain(([shape, ...families]) => {
       const lines = inDocument(families.flat(), shape);
       const labels = [...new Set(lines.map((l) => l.label))];
       return fc.record({
-        twin: fc.constant(shape.twin),
+        shape: fc.constant(shape),
         lines: fc.constant(lines),
         writes: fc.shuffledSubarray(labels, { minLength: 1, maxLength: 2 }).chain((picked) => fc.tuple(...picked.map(writeOf))),
         right: fc.record(Object.fromEntries(Object.keys(STALE).map((key) => [key, fc.boolean()]))),
         command: fc.constantFrom('update', 'patch'),
       });
     });
-  const followsTable = (t, { twin, lines, writes, right, command }) => {
-    const read = gives(lines, true);
+  const followsTable = (t, { shape: { twin, section, status }, lines, writes, right, command }) => {
+    const read = gives(lines, section);
     const stored = Object.fromEntries(Object.keys(STALE)
       .map((key) => [key, right[key] ? read[key] : STALE[key]]).filter(([, value]) => value !== undefined));
     const text = (l) => `${LABELS[l.spelling](l.label)}${l.value === '' && !l.blank ? '' : ' '}${l.value}`;
     const state = lines7459(
       '---', 'gsd_state_version: "1.0"', 'milestone: v3.0.0', `milestone_name: ${NAME7459}`,
       ...Object.entries(stored).map(([key, value]) => `${key}: "${value}"`), '---', '',
-      '# Project State', '',
+      '# Project State', '', ...(status ? ['## Status', ''] : []), ...lines.filter((l) => l.place === 'head').map(text), '',
       ...(twin ? ['## Snapshot', '', ...lines.filter((l) => l.place === 'twin').map(text), ''] : []),
-      '## Current Position', '', ...lines.filter((l) => l.place === 'pos').map(text), '',
+      section ? '## Current Position' : '## Position', '', ...lines.filter((l) => l.place === 'pos').map(text), '',
       '## Archive', '', ...lines.filter((l) => l.place === 'later').map(text),
     );
     const args = command === 'update' && writes.length === 1
@@ -30481,7 +30505,7 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     const project = project7459(t, { state });
     const { exitCode, stderr } = cli7459(project, args);
     const once = project.read();
-    const { want, conflicts } = decide(lines, writes, stored);
+    const { want, conflicts } = decide(lines, writes, stored, section);
     const note = `${JSON.stringify(args)} over\n${state}-> ${exitCode} ${stderr}\n${once}`;
     if (conflicts.length > 0) assert.deepStrictEqual([exitCode, once === state], [1, true], note);
     else assert.strictEqual(exitCode, 0, note);
