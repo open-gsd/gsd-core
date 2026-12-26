@@ -44,19 +44,22 @@
  *     would silently drop the #969 kill-discrimination retry for the exact
  *     case it exists to catch. KILLED is reported as its own outcome so the
  *     `runGsdTools` adapter can retry it exactly like TIMED_OUT.
- *   - `status !== null` with a populated `result.error` -> EXITED, evidence
- *     over classification, checked before any error-code branch below. At
- *     the exact timeout boundary, spawnSync can report `error.code ===
+ *   - `status !== null` with a populated `result.error` -> EXITED, checked
+ *     before any error-code branch below, with one exception: a non-zero
+ *     `status` together with `error.code === 'ETIMEDOUT'` -> TIMED_OUT
+ *     (#7772). The timer fired, so the child only reached that exit code by
+ *     handling the stop signal; reporting EXITED with exit code 1 reads as a
+ *     wrong result of the code under test and hides the time-out. At the
+ *     exact timeout boundary, spawnSync can report `error.code ===
  *     'ETIMEDOUT'` (the timer fired) on a result that ALSO carries
  *     `status: 0` (the child finished on its own first) — verified
  *     empirically via `tests/process-seam.process.test.cjs`'s at-the-bound case.
- *     `status` is only ever populated by a real exit, so it outranks an
- *     attached error: a process that returned a real exit code did not time
- *     out in any sense the caller cares about, and reporting TIMED_OUT while
- *     passing that exit code through as `exitCode` would be an incoherent
- *     shape. This also means every branch below may assume `status ===
- *     null`, which is exactly the assumption the BUFFER_OVERFLOW vs
- *     TIMED_OUT ordering (next) already relies on.
+ *     `status: 0` is a real clean exit and still outranks the attached
+ *     error: a process that finished on its own did not time out in any
+ *     sense the caller cares about. The branches below therefore see either
+ *     `status === null` or a non-zero `status` paired with ETIMEDOUT, which
+ *     is exactly the assumption the BUFFER_OVERFLOW vs TIMED_OUT ordering
+ *     (next) still relies on.
  *   - `result.error.code` is a buffer-overflow code (`ENOBUFS` on this
  *     runtime, or the `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` code documented
  *     for the async exec()/execFile() family, accepted defensively in case
@@ -66,8 +69,11 @@
  *     runtime spawnSync's own timeout kill reports `ETIMEDOUT`, and on a
  *     platform whose timeout errno differs, the child is still killed by a
  *     signal on the way out, so `signal !== null` still catches it. This
- *     replaces an earlier `status === null` catch-all that was too greedy —
- *     it also matched a spawn that never started at all (e.g. Windows
+ *     also covers a child that handled the stop signal and exited non-zero
+ *     (#7772): that result carries both the ETIMEDOUT error and the child's
+ *     `status`, which stays visible as `exitCode`. It replaces an earlier
+ *     `status === null` catch-all that was too greedy — it also matched a
+ *     spawn that never started at all (e.g. Windows
  *     `ENAMETOOLONG` from an oversized argv: `status: null, signal: null`),
  *     misclassifying a non-retryable spawn failure as a retryable timeout
  *     and driving the adapter into a retry loop that could never succeed.
@@ -404,10 +410,11 @@ function toSeamResult(result, timing) {
     // about 1 in 900 spawns of a child writing maxBuffer + 1 bytes). Reading that as EXITED hands a
     // caller truncated output under a clean exit.
     outcome = OUTCOME.BUFFER_OVERFLOW;
-  } else if (status !== null) {
-    // Evidence over classification: `status` is only ever populated by a
-    // real exit, so it outranks an attached `error` — see the header
-    // comment's at-the-timeout-boundary case.
+  } else if (status !== null && (status === 0 || errorCode !== 'ETIMEDOUT')) {
+    // Evidence over classification: a real exit outranks an attached `error`
+    // — see the header comment's at-the-timeout-boundary case. The one
+    // exception is a non-zero exit paired with ETIMEDOUT: the timer fired and
+    // the child only exited because it handled the stop signal (#7772).
     outcome = OUTCOME.EXITED;
   } else if (errorCode === 'ETIMEDOUT' || signal !== null) {
     outcome = OUTCOME.TIMED_OUT;
@@ -519,8 +526,10 @@ function spawnAsync(command, args, options, recordArgs, mode) {
       if (error === null && overflowed) {
         // The shape spawnSync produces past maxBuffer, so toSeamResult classifies BUFFER_OVERFLOW.
         error = Object.assign(new Error(`${command} ENOBUFS`), { code: 'ENOBUFS' });
-      } else if (error === null && timedOut && code === null) {
+      } else if (error === null && timedOut && code !== 0) {
         // The shape spawnSync produces at its own bound, so toSeamResult classifies TIMED_OUT, not KILLED.
+        // A child that handled the stop signal and exited non-zero after the bound is timed out too (#7772);
+        // only a status-0 self-exit at the limit stays EXITED, as on the sync path.
         error = Object.assign(new Error(`${command} ETIMEDOUT`), { code: 'ETIMEDOUT' });
       }
       const timing = {

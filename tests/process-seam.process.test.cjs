@@ -88,6 +88,28 @@ const FIXTURE_SLEEPER = [
   'setTimeout(() => {}, sleepMs);',
 ].join('\n');
 
+// Writes argv[2] once a SIGTERM handler that exits 1 is installed, then stays
+// alive until the bound fires (#7772).
+const FIXTURE_HANDLE_TERM = [
+  "const fs = require('fs');",
+  'process.on(\'SIGTERM\', () => process.exit(1));',
+  "fs.writeFileSync(process.argv[2], 'ready');",
+  'setInterval(() => {}, 1000);',
+].join('\n');
+
+// Writes argv[2], starts a detached grandchild that inherits stdout/stderr and exits only
+// when argv[2] + '.release' exists (or after 20 s), then exits 1 itself. The detached
+// grandchild keeps the pipes open, so the spawn cannot settle on its own before the bound (#7772).
+const FIXTURE_EXIT_1_HOLD_OPEN = [
+  "const fs = require('fs');",
+  "const { spawn } = require('child_process');",
+  'const releaseFile = JSON.stringify(process.argv[2] + \'.release\');',
+  "const holder = `const fs = require('fs'); const end = Date.now() + 20000; setInterval(() => { if (Date.now() > end || fs.existsSync(${releaseFile})) process.exit(0); }, 5);`;",
+  "spawn(process.execPath, ['-e', holder], { stdio: ['ignore', 1, 2], detached: true }).unref();",
+  "fs.writeFileSync(process.argv[2], 'ready');",
+  'process.exit(1);',
+].join('\n');
+
 // Echoes received argv back as JSON — proves argv arrives literal/unmodified.
 const FIXTURE_ECHO_ARGV = [
   'console.log(JSON.stringify({ argv: process.argv.slice(2) }));',
@@ -146,6 +168,24 @@ function withMockedRunNode(impl, block) {
   } finally {
     processSeam.runNode = original;
   }
+}
+
+/** Resolves on the next check phase; unlike setTimeout it is not affected by mock timers. */
+const nextCheck = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Wait (real time) until `file` exists; throw after `maxMs` so a stuck fixture fails loudly. */
+async function waitForPath(file, maxMs) {
+  const deadline = Date.now() + maxMs;
+  while (!fs.existsSync(file)) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${path.basename(file)}`);
+    await nextCheck();
+  }
+}
+
+/** Wait `ms` of real time without setTimeout, for tests that mock it. */
+async function waitRealMs(ms) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) await nextCheck();
 }
 
 describe('process-seam', () => {
@@ -335,6 +375,86 @@ describe('process-seam', () => {
     assert.equal(result.outcome, OUTCOME.EXITED);
     assert.equal(result.timedOut, false);
     assert.equal(result.exitCode, 0);
+  });
+
+  test('toSeamResult classifies a non-zero exit with ETIMEDOUT as TIMED_OUT (#7772)', () => {
+    // A child that handles the stop signal at the bound and exits non-zero
+    // reaches toSeamResult carrying both its status and the timer's
+    // ETIMEDOUT. The limit expired, so the exit code is not a result of the
+    // code under test: report the time-out and keep the exit code visible.
+    const result = toSeamResult({
+      status: 1,
+      error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }),
+      signal: null,
+      stdout: '',
+      stderr: '',
+    });
+    assert.equal(result.outcome, OUTCOME.TIMED_OUT, result.summary);
+    assert.equal(result.timedOut, true);
+    assert.equal(result.killed, true);
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.code, 'ETIMEDOUT');
+    assert.match(result.summary, /outcome=timed_out exitCode=1/);
+  });
+
+  test('holdStdin: a non-zero exit with an expired bound is TIMED_OUT (#7772)', async (t) => {
+    // The spawnAsync (hold) counterpart of the sync classification: the child
+    // exits 1 before the bound, but a detached grandchild holding stdout/stderr
+    // open keeps 'close' pending until after the timer fires. The bound expired,
+    // so the outcome is TIMED_OUT and the exit code stays visible.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const readyFile = path.join(tmpDir, 'exit-1-hold-open.ready');
+    const releaseFile = `${readyFile}.release`;
+    t.after(() => { try { fs.writeFileSync(releaseFile, '1'); } catch { /* tmpDir already cleaned */ } });
+    const fixture = writeFixture(tmpDir, 'exit-1-hold-open.cjs', FIXTURE_EXIT_1_HOLD_OPEN);
+    const pending = runNode([fixture, readyFile], { timeoutMs: SEAM_DEFAULT_TIMEOUT_MS, holdStdin: true });
+    await waitForPath(readyFile, SEAM_GENEROUS_TIMEOUT_MS);
+    // Give the child time to finish exiting; only the grandchild holds 'close' open.
+    await waitRealMs(SEAM_SHORT_TIMEOUT_MS);
+    t.mock.timers.tick(SEAM_DEFAULT_TIMEOUT_MS);
+    fs.writeFileSync(releaseFile, '1');
+    const result = await pending;
+    assert.equal(result.outcome, OUTCOME.TIMED_OUT, result.summary);
+    assert.equal(result.timedOut, true);
+    assert.equal(result.killed, true);
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.code, 'ETIMEDOUT');
+  });
+
+  test('holdStdin: a child that handles the stop signal and exits non-zero is TIMED_OUT (#7772)', async (t) => {
+    if (process.platform === 'win32') {
+      t.skip('win32 cannot deliver the stop signal to a JS handler: child.kill terminates the child');
+      return;
+    }
+    // The bound is the seam backstop, fired through mock timers so the test does
+    // not wait 60 s for the stop signal to reach the child's SIGTERM handler.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const readyFile = path.join(tmpDir, 'handle-term.ready');
+    const fixture = writeFixture(tmpDir, 'handle-term.cjs', FIXTURE_HANDLE_TERM);
+    const pending = runNode([fixture, readyFile], { timeoutMs: SEAM_DEFAULT_TIMEOUT_MS, holdStdin: true });
+    await waitForPath(readyFile, SEAM_GENEROUS_TIMEOUT_MS);
+    t.mock.timers.tick(SEAM_DEFAULT_TIMEOUT_MS);
+    const result = await pending;
+    assert.equal(result.outcome, OUTCOME.TIMED_OUT, result.summary);
+    assert.equal(result.timedOut, true);
+    assert.equal(result.killed, true);
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.signal, null);
+    assert.equal(result.code, 'ETIMEDOUT');
+  });
+
+  test('a child that exits non-zero before the limit is EXITED on the sync, hold and async runners (#7772)', async () => {
+    const fixture = writeFixture(tmpDir, 'exit.cjs', FIXTURE_EXIT);
+    const sync = runNode([fixture, '1']);
+    const held = await runNode([fixture, '1'], { holdStdin: true });
+    const asyncResult = await processSeam.runSeamAsync(process.execPath, [fixture, '1']);
+    for (const result of [sync, held, asyncResult]) {
+      assert.equal(result.outcome, OUTCOME.EXITED, result.summary);
+      assert.equal(result.timedOut, false);
+      assert.equal(result.killed, false);
+      assert.equal(result.exitCode, 1);
+      assert.equal(result.code, null);
+    }
   });
 
   test('toSeamResult classifies a raced status+overflow code as BUFFER_OVERFLOW, not EXITED (#4696)', () => {
