@@ -35,13 +35,15 @@ const { asyncRouters } = require('../gsd-core/bin/lib/profile-pipeline-command-r
 const { commandFamilies } = require('../gsd-core/bin/lib/capability-registry.cjs');
 const { verbUniverse } = require('../gsd-core/bin/lib/cli-surface.cjs');
 
-// Every top-level command: the host dispatch table and the capability
-// registry. A command added to either gets its rows below without an edit.
+// Every top-level command: the host dispatch table, the capability registry,
+// and `run-with-timeout`, which main() runs itself (#6090). A command added to
+// either table gets its rows below without an edit.
 const CAPABILITY_COMMANDS = Object.keys(commandFamilies);
-const ALL_COMMANDS = [...new Set([...hostCommandNames(), ...CAPABILITY_COMMANDS])].sort();
-// The ones that cannot be served synchronously: host routers that are (or
-// may be) asynchronous, and capability routers their module declares so.
+const ALL_COMMANDS = [...new Set([...hostCommandNames(), ...CAPABILITY_COMMANDS, 'run-with-timeout'])].sort();
+// The ones that cannot be served synchronously: `run-with-timeout`, host routers
+// that are (or may be) asynchronous, and capability routers their module declares so.
 const ASYNC_COMMANDS = new Set([
+  'run-with-timeout',
   ...asyncHostCommandNames(),
   ...CAPABILITY_COMMANDS.filter((name) => commandFamilies[name].module === 'profile-pipeline-command-router.cjs'
     && asyncRouters.includes(commandFamilies[name].router)),

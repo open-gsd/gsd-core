@@ -820,7 +820,10 @@ describe('#6089 amendment 4: the graphify command reads the term as data', () =>
 // ─── #6089 amendment 8: what a repeated flag does ──────────────────────────
 
 /** The repeatable flags that are collected as a list: every value is used, so they carry neither key. */
-const COLLECTED_LISTS = ['check.evaluation-scope pathspec', 'prompt-budget plan-file', 'verification.fingerprint files'];
+const COLLECTED_LISTS = [
+  'capability.install shared-file', 'capability.set gate', 'capability.update shared-file',
+  'check.evaluation-scope pathspec', 'prompt-budget plan-file', 'verification.fingerprint files',
+];
 
 const envIs = (test) => JSON.stringify({ kind: 'command-exit-zero', command: test });
 const EMPTY_INDEX = '{"phase":"3","plans":[]}';
@@ -830,7 +833,21 @@ const contextRow = (verb, argv) => row(`check.${verb}`, 'context', ['check', ver
 const predicateRow = (flag, command, a, b) => row('check.predicate', flag, ['check', 'predicate', '--predicate', envIs(command)], a, b, { posix: true });
 const reasonLine = (root) => /^\s*reason: .*$/m.exec(read(root, REFACTOR_DOC))?.[0];
 
+const TASK_PLAN = `${GAMMA}/03-09-PLAN.md`;
+const TASK_FILES = { [TASK_PLAN]: '# P\n\n<task id="t1">\n<name>one</name>\n</task>\n' };
+// #6090: `windows append` with every flag but the one the row repeats.
+const APPEND = { kind: 'stub', phase: '3', description: 'd' };
+const appendRow = (flag, a, b) => row('windows.append', flag, ['windows', 'append',
+  ...Object.entries(APPEND).filter(([name]) => name !== flag).flatMap(([name, v]) => [`--${name}`, v])], a, b);
+
 const LAST_WINS = [
+  row('task.resolve-content', 'plan', ['task', 'resolve-content', '--task-id', 't1'], 'nope.md', TASK_PLAN, { files: TASK_FILES }),
+  row('task.resolve-content', 'task-id', ['task', 'resolve-content', '--plan', TASK_PLAN], 'zz', 't1', { files: TASK_FILES }),
+  appendRow('kind', 'stub', 'todo'),
+  appendRow('phase', '3', '4'),
+  appendRow('description', 'first-zz', 'last-yy'),
+  appendRow('file', 'a.js', 'b.js'),
+  appendRow('line', '1', '2'),
   row('restore-custom-files', 'config-dir', ['restore-custom-files'], 'nope', 'cfg', { files: { 'cfg/keep.txt': 'x\n' } }),
   row('phase.add', 'id', ['phase', 'add', 'new', 'thing'], 'AA-01', 'BB-02', { files: CUSTOM_IDS }),
   row('verification.all-summarized', 'plan-index', ['verification', 'all-summarized', GAMMA], 'bad', EMPTY_INDEX),

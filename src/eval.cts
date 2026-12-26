@@ -6,6 +6,8 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #5178: io.cjs is an export= CommonJS module
 import io = require('./io.cjs');
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- #6090: cli-surface.cts is CommonJS, named as the other routers name it
+import cliSurface = require('./cli-surface.cjs');
 
 /** #5178: a usage refusal (typed envelope under `--json-errors`, else the human text); exit code stays 1. */
 function refuse(message: string): void {
@@ -18,11 +20,6 @@ interface EvalScoreResult {
   infra_score: number;
   overall_score: number;
   verdict: string;
-}
-
-function parseFlag(args: string[], flag: string): string | undefined {
-  const i = args.indexOf(flag);
-  return i >= 0 && i + 1 < args.length ? args[i + 1] : undefined;
 }
 
 const INFRA_VALUE: Record<string, number> = { ok: 1, partial: 0.5, missing: 0 };
@@ -44,9 +41,16 @@ function computeEvalScore(covered: number, total: number, infra: string[]): Eval
 }
 
 function cmdEvalScore(_cwd: string, args: string[], raw: boolean): void {
-  const coveredRaw = parseFlag(args, '--covered');
-  const totalRaw = parseFlag(args, '--total');
-  const infraRaw = parseFlag(args, '--infra') || '';
+  // `args` is the whole argv, the verb tokens first; a flag given bare reads as ''.
+  const read = cliSurface.readHandlerFlags(args.slice(2), 'eval.score');
+  if ('refusal' in read) {
+    refuse(`${read.refusal}\n`);
+    return;
+  }
+  const flags = read.flags as Record<string, string | null>;
+  const coveredRaw = flags['covered'] ?? undefined;
+  const totalRaw = flags['total'] ?? undefined;
+  const infraRaw = flags['infra'] || '';
   const infra = infraRaw ? infraRaw.split(',').map((s) => s.trim().toLowerCase()) : [];
   const covered = Number(coveredRaw);
   const total = Number(totalRaw);
