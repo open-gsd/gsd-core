@@ -105,7 +105,7 @@ const KIMI_ROOT_AGENT_SRC = 'src/runtime-artifact-layout.cts';
  * `runtime-artifact-conversion.cts` rewrites frontmatter (quoting, dropping `tools:`/
  * `color:`), reformats the tools list, and rewrites the hardcoded `.claude/` self-
  * reference to each runtime's own home (`applyAgentPathRewrites`,
- * `normalizeAgentBodyForRuntime`, the `convertClaudeAgentTo*Agent` family).
+ * `rewriteCommandForms`, the `convertClaudeAgentTo*Agent` family).
  * `install-effort-resolver.cts` (+ the `model-catalog.cts` primitives it calls)
  * resolves the `reasoning_effort` value that both Claude's `.md` (`effort:` frontmatter,
  * injected by `injectEffortFrontmatter` in bin/install.js) and Codex's `.toml`

@@ -51,6 +51,7 @@ import directiveNamesIssue from './eslint-rules/directive-names-issue.cjs';
 import maxCommentBlockLines from './eslint-rules/max-comment-block-lines.cjs';
 import noAdhocEnvIsolation from './eslint-rules/no-adhoc-env-isolation.cjs';
 import noRawRootResolution from './eslint-rules/no-raw-root-resolution.cjs';
+import noLiteralCommandForm from './eslint-rules/no-literal-command-form.cjs';
 
 const unconfinedPathJoinAllowlist = require('./eslint-rules/no-unconfined-path-join.allowlist.json');
 const adhocConfigMergeAllowlist = require('./eslint-rules/no-adhoc-config-merge.allowlist.json');
@@ -112,6 +113,7 @@ const localPlugin = {
     'max-comment-block-lines': maxCommentBlockLines,
     'no-adhoc-env-isolation': noAdhocEnvIsolation,
     'no-raw-root-resolution': noRawRootResolution,
+    'no-literal-command-form': noLiteralCommandForm,
   },
 };
 
@@ -137,6 +139,9 @@ export default tseslint.config(
       // undefined, which reads as the plugin being broken rather than as scratch space.
       '.stryker-tmp/**',
       '**/*.generated.cjs',
+      // #6054: written by scripts/gen-command-names.cjs, with no src/*.cts. Linted, as the other
+      // script-generated bin/lib files are (#551).
+      '!gsd-core/bin/lib/command-names.generated.cjs',
       // ADR-457: tsc-generated runtime artifact — lint the src/*.cts source, not the emitted .cjs.
       'gsd-core/bin/lib/config-value-resolver.cjs',
       'gsd-core/bin/lib/config-schema-defaults.cjs',
@@ -654,6 +659,8 @@ export default tseslint.config(
       // command that never opens the index suppresses with
       // `// allow-index-refresh: <reason>`.
       'local/require-read-only-git-env': 'error',
+      // #6054: a command is named in the runtime's form, built by formatGsdSlash.
+      'local/no-literal-command-form': 'error',
     },
   },
 
@@ -675,6 +682,17 @@ export default tseslint.config(
       // #5048: see the src/**/*.cts block above. The rule scopes itself to
       // hooks/**/*.js by path, so bin/install.js is untouched.
       'local/require-read-only-git-env': 'error',
+    },
+  },
+
+  // #6054: a hook holds the authoring form only; the install rewrites it.
+  {
+    files: ['hooks/**/*.js'],
+    plugins: {
+      local: localPlugin,
+    },
+    rules: {
+      'local/no-literal-command-form': 'error',
     },
   },
 
@@ -932,6 +950,22 @@ export default tseslint.config(
     },
     rules: {
       'local/no-adhoc-env-isolation': 'error',
+    },
+  },
+
+  // ── hand-written CLI files — no-literal-command-form (#6054, ADR-4909 D5) ──
+  // The compiled siblings are ignored globally (their src/*.cts is linted). The two tables are
+  // generated from capability and workflow sources and hold authored text: fragment text is
+  // formatted when read. Capability and config-key descriptions keep the authored form, since no
+  // shipped code prints them (`capability list` prints titles, which name no command).
+  {
+    files: ['gsd-core/bin/**/*.cjs', 'bin/**/*.js'],
+    ignores: ['gsd-core/bin/lib/capability-registry.cjs', 'gsd-core/bin/lib/loop-host-contract.cjs'],
+    plugins: {
+      local: localPlugin,
+    },
+    rules: {
+      'local/no-literal-command-form': 'error',
     },
   },
 

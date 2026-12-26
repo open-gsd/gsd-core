@@ -2591,9 +2591,12 @@ function repairFixText(slash: (name: string) => string, action: string): string 
  * caller to skip a fix that would have worked.
  */
 function diagnosticToIssueEntry(diagnostic: HealthDiagnostic, slash: (name: string) => string): IssueEntry {
-  const { code, message, remedy } = diagnostic;
+  const { code, remedy } = diagnostic;
+  // Rule text names a command as `{cmd:<name>}`; the runtime's form is filled in here (#6054).
+  const named = (text: string): string => text.replace(/\{cmd:([a-z0-9-]{1,64})\}/g, (_token, name: string) => slash(name));
+  const message = named(diagnostic.message);
   if (remedy.action === REMEDY_ACTION.ADVISE) {
-    return { code, message, fix: remedy.args['command'] as string, repairable: false };
+    return { code, message, fix: named(remedy.args['command'] as string), repairable: false };
   }
   return {
     code,

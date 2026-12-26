@@ -17443,8 +17443,8 @@ describe('#4972: phase complete warns when an active verify:post audit is missin
     return tmpDir;
   }
   const phase2 = (tmpDir) => path.join(tmpDir, '.planning', 'phases', '02-clean');
-  const complete = (tmpDir) => {
-    const result = runVerifiedPhaseComplete(['phase', 'complete', '2'], tmpDir);
+  const complete = (tmpDir, env) => {
+    const result = runVerifiedPhaseComplete(['phase', 'complete', '2'], tmpDir, env);
     assert.ok(result.success, `phase complete failed: ${result.error}`);
     return JSON.parse(result.output);
   };
@@ -17497,6 +17497,22 @@ describe('#4972: phase complete warns when an active verify:post audit is missin
       cleanup(tmpDir);
     }
   });
+
+  // #6054: the audit command in the message is the one the runtime registers.
+  for (const [runtime, command] of [['claude', '/gsd-secure-phase'], ['codex', '$gsd-secure-phase'], ['pi', '/skill:gsd-secure-phase']]) {
+    test(`#6054: ${runtime} names ${command}`, () => {
+      const tmpDir = build({ workflow: { security_enforcement: true } });
+      try {
+        // In the env argument: the test helper does not hand the caller's GSD_RUNTIME on.
+        const found = auditWarnings(complete(tmpDir, { GSD_RUNTIME: runtime }))
+          .find((x) => x.startsWith('SECURITY.md: missing'));
+        assert.ok(found, 'the security audit is named');
+        assert.ok(found.includes(`(${command})`), found);
+      } finally {
+        cleanup(tmpDir);
+      }
+    });
+  }
 });
 
 // #5186: custom IDs written by phase.add must resolve through every reader.

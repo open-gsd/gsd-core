@@ -48,7 +48,7 @@ const WORKFLOW_CONTRACT_TESTS = [
   'tests/merge-commit-pr.test.cjs',
   'tests/mutation-tap-runner-wiring.test.cjs',
   'tests/mutation-workflow-base-ref.test.cjs',
-  // #6481, #6536, #6551: policy-release-no-npm-self-upgrade, release-coverage-scope and ci-durations-upload-nonfatal are now text contracts; their release.yml and test.yml mutation cases live here.
+  // #6481, #6536, #6551: policy-release-no-npm-self-upgrade and ci-durations-upload-nonfatal are now text contracts; their release.yml and test.yml mutation cases live here.
   'tests/text-contracts.test.cjs',
   'tests/policy-shell-pinning.test.cjs',
   'tests/registry-docs-approved-issue-parity.test.cjs',
@@ -58,15 +58,16 @@ const WORKFLOW_CONTRACT_TESTS = [
   'tests/require-issue-link-policy.test.cjs',
   'tests/security-scan.security.test.cjs',
   'tests/self-test-report-workflow.test.cjs',
-  // #6573: release-shard-lane-sharding's boundary cases moved to shard-spec; ci-merge-group-wiring and
-  // release-tarball-smoke-workflow are text contracts whose workflow mutation cases are in the batch 9 test.
-  'tests/shard-spec.test.cjs',
+  // #6573: ci-merge-group-wiring and release-tarball-smoke-workflow are text contracts whose workflow mutation cases are
+  // in the batch 9 test.
   'tests/text-contracts.batch9.test.cjs',
   // #6577: release-backmerge-invariants' YAML structure is a text contract; its mutation cases are in the batch 10 test.
   'tests/text-contracts.batch10.test.cjs',
   // #6566: release-finalize-notes-5922, release-finalize-syncs-next-version, reviewed-or-maintainer-workflow,
   // workflow-token-permissions and policy-lint-shallow-checkout are text contracts; their workflow mutation cases live here.
   'tests/text-contracts.batch8.test.cjs',
+  // #7650: the release.yml mutation cases of release-promotes-tested-commit.
+  'tests/text-contracts.release-promotes-tested-commit.test.cjs',
 ];
 
 // Workflows that gate merges, ship the product, or run security/cross-platform

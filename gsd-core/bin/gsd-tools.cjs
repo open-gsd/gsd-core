@@ -1825,7 +1825,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
       error('review-scope carry: ' + read.detail, ERROR_REASON.REVIEW_SCOPE_UNREADABLE);
       return;
     }
-    const block = lib.buildPriorReviewBlock(read.text);
+    const block = lib.buildPriorReviewBlock(read.text, { projectDir: cwd });
     output({ carried: block !== '', block }, raw, block);
   }
 
@@ -4842,7 +4842,7 @@ function dispatchOverlayCapabilityCommand({ command, args, cwd, raw, error, load
 
     const missingCommands = new Set();
     for (const match of content.match(RESTORE_SLASH_COMMAND_RE) || []) {
-      const verb = match.slice('/gsd:'.length);
+      const verb = match.slice(match.indexOf(':') + 1);
       if (!fs.existsSync(path.join(configDir, 'commands', 'gsd', `${verb}.md`))) {
         missingCommands.add(match);
       }

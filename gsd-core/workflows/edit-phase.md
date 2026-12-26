@@ -18,17 +18,17 @@ Parse the command arguments:
 The first block below takes the first word of the arguments that is not a flag into `target` (so `--force` can come first), prints it, and stops unless it matches `^[A-Za-z0-9][A-Za-z0-9._-]*$`. Write the printed value into each later block that reads it: shell variables do not survive between blocks.
 
 Examples:
-  `/gsd-edit-phase 5`       → phase = 5, force = false
-  `/gsd-edit-phase 5 --force` → phase = 5, force = true
-  `/gsd-edit-phase 12.1`    → phase = 12.1, force = false
+  `/gsd:phase --edit 5`       → phase = 5, force = false
+  `/gsd:phase --edit 5 --force` → phase = 5, force = true
+  `/gsd:phase --edit 12.1`    → phase = 12.1, force = false
 
 If no argument provided:
 
 ```
 ERROR: Phase number required
-Usage: /gsd-edit-phase <phase-number> [--force]
-Example: /gsd-edit-phase 5
-Example: /gsd-edit-phase 5 --force
+Usage: /gsd:phase --edit <phase-number> [--force]
+Example: /gsd:phase --edit 5
+Example: /gsd:phase --edit 5 --force
 ```
 
 Exit.
@@ -49,7 +49,7 @@ _GSD_TXT=$(printf '%s' "$GSD_ARGS" | tr '\r\n\t' '   ' | sed -E -e 's/(^|[[:spac
 target=$(printf '%s\n' "$_GSD_TXT" | tr -s ' ' '\n' | grep -viE '^(-.*|phase)?$' | head -n 1)
 case "$target" in \"*\"|\'*\') target=${target#?}; target=${target%?} ;; esac
 [[ -z "$target" || "$target" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { printf 'ERROR: not a phase number: %s\n' "$target" >&2; exit 1; }
-[ -n "$target" ] || { echo "ERROR: Phase number required. Usage: /gsd-edit-phase <phase-number> [--force]" >&2; exit 1; }
+[ -n "$target" ] || { echo 'ERROR: Phase number required. Usage: /gsd:phase --edit <phase-number> [--force]' >&2; exit 1; }
 echo "target=$target"
 INIT=$(gsd_run query init.phase-op ${GSD_WS:+--ws=${GSD_WS##* }} "${target}")
 if [[ "$INIT" == @file:* ]]; then INIT=$(cat "${INIT#@file:}"); fi
@@ -113,7 +113,7 @@ ERROR: Cannot edit Phase {target} — status is {status}
 Editing an in-progress or completed phase may invalidate executed plans.
 
 To edit anyway, run:
-  /gsd-edit-phase {target} --force
+  /gsd:phase --edit {target} --force
 ```
 
 Exit.

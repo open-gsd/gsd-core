@@ -1017,7 +1017,6 @@
     "runtime-artifact-layout-trigger-surface.test.cjs": 31,
     "runtime-artifact-layout.test.cjs": 3873,
     "runtime-brand-swap-parity.test.cjs": 9,
-    "runtime-command-form.test.cjs": 341,
     "runtime-config-adapter-registry.test.cjs": 686,
     "runtime-converters.test.cjs": 2257,
     "runtime-descriptor-owner.test.cjs": 95,
