@@ -215,9 +215,9 @@ function firstMissing(own, need) {
 // of --ws, --wave and --force-mvp-gate, a --batch size when a later token can be the phase, the word
 // "phase" and quotes, as the hosts' shared PHASE_ARG lines do. A file
 // that can run with no phase argument falls back to CALLER_PHASE_LINE. The variables a binding reads from an earlier fence
-// are pinned in SRC_CROSS_FENCE. `sed`, `tr`, `grep` and a scalar `read` behave the same in bash and zsh.
+// are pinned in SRC_CROSS_FENCE. `sed`, `grep` and a scalar `read` behave the same in bash and zsh.
 const ARGS_BIND = [
-  String.raw`read -r _p _x <<<"$(sed -E 's/--(ws|wave|force-mvp-gate)(=| +)("[^"]*"|'\''[^'\'']*'\''|[^ ]+)//g;s/--batch +[0-9]+(.* [0-9A-Za-z])/\1/' <<<"$GSD_ARGS" | tr " \t\"'" '\n\n\n\n' | grep -viE '^(-.*|phase)?$')"; set -- "$_p"`,
+  String.raw`read -r _p _x <<<"$(sed -E 's/--(ws|wave|force-mvp-gate)(=| +)("[^"]*"|'\''[^'\'']*'\''|[^ ]+)//g;s/--batch +[0-9]+(.* [^- ])/\1/' <<<"$GSD_ARGS" | grep -oE "[^[:blank:]\"']+" | grep -viE '^(-.*|phase)?$')"; set -- "$_p"`,
 ];
 
 // Sites that pass the autonomous driver's own loop variable. It is never

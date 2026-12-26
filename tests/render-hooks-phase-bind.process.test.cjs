@@ -136,7 +136,13 @@ describe('[4030] positional-token extractor under a real bash, because the bind 
 
   // The shared PHASE_ARG lines of the hosts skip the word "phase" and strip quotes; the bind must agree.
   test('the word "phase" and quotes around the phase are not the phase', () => {
-    for (const gsdArgs of ['phase 4', 'Phase 4 --auto', '"4"', "--auto '4'", 'phase "4"']) assert.strictEqual(run(gsdArgs), '4', gsdArgs);
+    for (const gsdArgs of ['phase 4', 'Phase 4 --auto', '"4"', "--auto '4'", 'phase "4"', '--batch 2 "4"', "--batch 3 '4'"]) assert.strictEqual(run(gsdArgs), '4', gsdArgs);
+  });
+
+  // BusyBox tr has no [c*] pad form and ShellCheck rejects a repeated set (SC2020), so the bind splits with grep.
+  test('the bind needs no tr', () => {
+    const script = `tr() { return 127; }\n${sites().ARGS_BIND.join('\n')}\nprintf %s "\${1}"`;
+    assert.strictEqual(bash(script, isolatedEnv({ home: isoHome, override: { GSD_ARGS: '4 --auto' } })), '4');
   });
 
   test('a lowercase phase id wins over the --batch size', () => {
