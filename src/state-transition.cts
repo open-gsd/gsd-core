@@ -16,7 +16,7 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import frontmatter = require('./frontmatter.cjs');
-import { stateReplaceField, stateExtractField, stateFieldRead, stateFieldWriteTarget,stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, stateCurrentPositionSection, isStateTemplateDefault, leadingCalendarDate } from './state-document.cjs';
+import { stateReplaceField, stateExtractField, stateFieldRead, stateFieldWriteTarget, stateFieldValue, stateReplaceFieldIfTemplate, stateReplaceFieldWithFallback, stateReplaceFieldInSession, stateCurrentPositionSlice, stateCurrentPositionSection, isStateTemplateDefault, leadingCalendarDate } from './state-document.cjs';
 import { KNOWN_TEMPLATE_DEFAULTS, toFiniteNumber, computeProgressPercent, fieldContinuationEnd, normalizeStateStatus, raiseToRecord, countsToWrite, findProgressPercent } from './state-document.cjs';
 import type { OpenPhases, PhasesOnRecord } from './state-document.cjs';
 import { isStateSectionTarget, type StateSectionTarget } from './state-document.cjs';
@@ -2379,9 +2379,6 @@ function mutateCurrentPositionForAdvance(
 // advancePlan — intent implementation (Phase 2)
 // ----------------------------------------------------------------------------
 
-/** A `Status` value that says the phase is complete. */
-const PHASE_COMPLETE_STATUS = /^(?:phase\b.*\bcomplete\b|(?:completed?|done)\s*[✓✔✅☑]?\s*$)/i;
-
 /** Which lines of a document, by index, make up one place in it. */
 type LineSet = (line: number) => boolean;
 
@@ -2461,9 +2458,10 @@ function advancePlanCore(
     home.some((set) => fields.some((field) => fieldLines(lines, set, field).length > 0)) ? home : [rest]
   );
   const textOf = (set: LineSet): string => lines.filter((_, i) => set(i)).join('\n');
-  // A position in any spelling keeps `Current Plan` and its total in HOME.
-  const pair = placesFor('Current Plan', 'Total Plans in Phase', 'Plan');
   const homeText = home.map(textOf).join('\n');
+  // `Current Plan` and its total stay in HOME while HOME holds a position that can be read.
+  const inHome = parsePlanFields(homeText);
+  const pair = section === null || (inHome.current !== null && inHome.total !== null) ? home : [rest];
 
   const recorded = section === null
     ? parsePlanFields(body)
@@ -2520,8 +2518,10 @@ function advancePlanCore(
 
   if (counted) {
     const position = (raw: string): string | null => renumberedPlan(raw, current, total);
-    write(pair, 'Current Plan', position);
-    write(pair, 'Total Plans in Phase', (raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
+    // A pair read from the rest of the body leaves no line of HOME behind for the next call to find.
+    const pairLines = pair === home ? home : [...home, ...pair];
+    write(pairLines, 'Current Plan', position);
+    write(pairLines, 'Total Plans in Phase', (raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
     write(home, 'Plan', (raw) => (raw === '' ? `${current} of ${total}` : position(raw)), { fillsEmpty: true, sectionNamesIt: true });
   }
   const corrected = places.length > 0;
@@ -2535,15 +2535,16 @@ function advancePlanCore(
     };
   }
 
-  // #7130: a finished plan means the phase is executing. #6168: where plans are open and the text
-  // claimed the last one, only a `Status` that says complete is rewritten.
+  // #7130: a finished plan means the phase is executing. #6168: unless a finished plan moved the
+  // position forward, a `Status` that already means executing is left as written.
+  const movedByFinish = corrected && !claimsLast;
   const summarized = disk.total - disk.openPlans.length;
   const status = disk.state === 'all_done'
     ? 'Phase complete — ready for verification'
     : summarized > 0 ? 'In progress' : null;
   if (status !== null) {
     write(placesFor('Status'), 'Status', (raw) => (
-      (disk.state === 'position' && claimsLast && !PHASE_COMPLETE_STATUS.test(raw))
+      (disk.state === 'position' && !movedByFinish && normalizeStateStatus(raw, null) === 'executing')
         || !isStateTemplateDefault('Status', raw)
         ? null : status
     ));

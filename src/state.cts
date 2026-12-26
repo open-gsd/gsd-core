@@ -1798,12 +1798,13 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   const statePath = planningPaths(ctx).state;
   if (!fs.existsSync(statePath)) { output({ error: 'STATE.md not found' }, raw, undefined); return; }
 
+  const preWriteState: StatePreWriteSnapshot = {};
   const result = writeStateDeclared('advance-plan', ctx, statePath, {
     assertions: ADVANCE_PLAN_FIELDS.map((field) => ({ field, requirement: 'required', prior: 'none' })),
     subject: stateSectionSubject(statePath),
     changes: [{ op: 'advance-plan' }],
     expected: 'transition',
-  });
+  }, { preWriteState });
   const report: Record<string, unknown> = { ...result.data };
   const found = report['disk'] as (PhasePlanPosition & { dir: string }) | undefined;
   const milestoneConflict = report['milestone_conflict'] ?? null;
@@ -1843,8 +1844,10 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
     return;
   }
 
-  // The body lines written, as the change reports them; no line written, no field named.
-  const updated = result.written ? bodyUpdated : [];
+  // The body lines written, as the change reports them, and the frontmatter keys the write changed.
+  const updated = result.written
+    ? [...new Set([...bodyUpdated, ...reconcileReportedFields(statePath, preWriteState, [], [])])]
+    : [];
   const reason = report['reason'];
   const skipped = 'state advance-plan skipped —';
   const phaseDir = report['phase_dir'] as string | undefined;
