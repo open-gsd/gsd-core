@@ -1,0 +1,5 @@
+---
+type: Changed
+pr: 0
+---
+**`state begin-phase` and `state planned-phase` move the phase number and name together, or write nothing** — when Current Position held only prose, or the file had only a `Current Phase` header, `planned-phase` moved the name, left the old number and exited 0. Now every place that states the phase is written. When that is not possible, nothing is written, the exit code is 1 and the message names what did not land. **Breaking:** a call that finds no line for the phase now fails, where it reported success with an empty `updated` list; to repair such a file, add a `Phase:` line under `## Current Position`. The same holds for `state complete-phase` on a file with neither a `Status:` nor a `Phase:` line. Without `--name`, the name of another phase comes from ROADMAP.md; before, the old name stayed beside the new number. A `### Current Position` heading is now written as well as read, `state complete-phase --phase 029` completes phase 29, and a refused `begin-phase` leaves the milestone claim as it was. The `warning` key of `state planned-phase` is gone, because the case it described is now refused. (#7461, #4315)
