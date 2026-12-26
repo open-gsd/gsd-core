@@ -540,6 +540,7 @@ for the phase number, `planned-phase` moved the name, left the number and exited
   that entry it is refused.
 - **`complete-phase` moves nothing.** The pointer stays on its phase, and the command also runs on a file that names no
   phase. The completion must land in the lines the file has, `Status` or the `Phase` line; with neither it is refused.
+  A custom word that neither the project lists nor the file names stays unresolved, as before, and nothing is written.
 - **No name given.** Owner, 2026-12-26: for another phase the name comes from the ROADMAP; without one the old name goes,
   and a `Current Phase Name` line that would keep it refuses the write. This reverses #3834 and #5369 for a changed
   number, where the old name stayed beside the new number. For the same number the name stays.
