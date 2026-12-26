@@ -38,7 +38,6 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-code-review` | [COMMANDS.md#gsd-code-review](../COMMANDS.md#gsd-code-review) | Reference | 5/5 | — |
 | `/gsd-complete-milestone` | [COMMANDS.md#gsd-complete-milestone](../COMMANDS.md#gsd-complete-milestone) | Reference | n/a | — |
 | `/gsd-config` | [COMMANDS.md#gsd-config](../COMMANDS.md#gsd-config) | Reference | 3/3 | — |
-| `/gsd-context` | [COMMANDS.md#namespace-meta-skills](../COMMANDS.md#namespace-meta-skills) | Reference | n/a | — |
 | `/gsd-debug` | [COMMANDS.md#gsd-debug](../COMMANDS.md#gsd-debug) | Reference | 1/1 | — |
 | `/gsd-discuss-phase` | [COMMANDS.md#gsd-discuss-phase](../COMMANDS.md#gsd-discuss-phase) | Reference | 8/8 | — |
 | `/gsd-docs-update` | [COMMANDS.md#gsd-docs-update](../COMMANDS.md#gsd-docs-update) | Reference | 2/2 | — |
@@ -51,11 +50,9 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-graphify` | [COMMANDS.md#gsd-graphify](../COMMANDS.md#gsd-graphify) | Reference | n/a | — |
 | `/gsd-health` | [COMMANDS.md#gsd-health](../COMMANDS.md#gsd-health) | Reference | 2/2 | — |
 | `/gsd-help` | [COMMANDS.md#gsd-help](../COMMANDS.md#gsd-help) | Reference | 2/2 | — |
-| `/gsd-ideate` | [COMMANDS.md#namespace-meta-skills](../COMMANDS.md#namespace-meta-skills) | Reference | n/a | — |
 | `/gsd-import` | [COMMANDS.md#gsd-import](../COMMANDS.md#gsd-import) | Reference | 2/2 | — |
 | `/gsd-inbox` | [COMMANDS.md#gsd-inbox](../COMMANDS.md#gsd-inbox) | Reference | 5/5 | — |
 | `/gsd-ingest-docs` | [COMMANDS.md#gsd-ingest-docs](../COMMANDS.md#gsd-ingest-docs) | Reference | 3/3 | — |
-| `/gsd-manage` | [COMMANDS.md#namespace-meta-skills](../COMMANDS.md#namespace-meta-skills) | Reference | n/a | — |
 | `/gsd-manager` | [COMMANDS.md#gsd-manager](../COMMANDS.md#gsd-manager) | Reference | 1/1 | — |
 | `/gsd-map-codebase` | [COMMANDS.md#gsd-map-codebase](../COMMANDS.md#gsd-map-codebase) | Reference | 3/3 | — |
 | `/gsd-mempalace-capture` | [COMMANDS.md#gsd-mempalace-capture](../COMMANDS.md#gsd-mempalace-capture) | Reference | n/a | — |
@@ -65,6 +62,12 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-new-milestone` | [COMMANDS.md#gsd-new-milestone](../COMMANDS.md#gsd-new-milestone) | Reference | 2/2 | — |
 | `/gsd-new-project` | [COMMANDS.md#gsd-new-project](../COMMANDS.md#gsd-new-project) | Reference | 1/1 | — |
 | `/gsd-next` | [COMMANDS.md#gsd-next](../COMMANDS.md#gsd-next) | Reference | n/a | — |
+| `/gsd-ns-context` | [COMMANDS.md#namespace-meta-skills](../COMMANDS.md#namespace-meta-skills) | Reference | n/a | — |
+| `/gsd-ns-ideate` | [COMMANDS.md#namespace-meta-skills](../COMMANDS.md#namespace-meta-skills) | Reference | n/a | — |
+| `/gsd-ns-manage` | [COMMANDS.md#namespace-meta-skills](../COMMANDS.md#namespace-meta-skills) | Reference | n/a | — |
+| `/gsd-ns-project` | [COMMANDS.md#namespace-meta-skills](../COMMANDS.md#namespace-meta-skills) | Reference | n/a | — |
+| `/gsd-ns-review` | [COMMANDS.md#namespace-meta-skills](../COMMANDS.md#namespace-meta-skills) | Reference | n/a | — |
+| `/gsd-ns-workflow` | [COMMANDS.md#namespace-meta-skills](../COMMANDS.md#namespace-meta-skills) | Reference | n/a | — |
 | `/gsd-onboard` | [COMMANDS.md#gsd-onboard](../COMMANDS.md#gsd-onboard) | Reference | 2/2 | — |
 | `/gsd-pause-work` | [COMMANDS.md#gsd-pause-work](../COMMANDS.md#gsd-pause-work) | Reference | 4/4 | — |
 | `/gsd-phase` | [COMMANDS.md#gsd-phase](../COMMANDS.md#gsd-phase) | Reference | 4/4 | — |
@@ -73,8 +76,6 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-pr-branch` | [COMMANDS.md#gsd-pr-branch](../COMMANDS.md#gsd-pr-branch) | Reference | n/a | — |
 | `/gsd-profile-user` | [COMMANDS.md#gsd-profile-user](../COMMANDS.md#gsd-profile-user) | Reference | 2/2 | — |
 | `/gsd-progress` | [COMMANDS.md#gsd-progress](../COMMANDS.md#gsd-progress) | Reference | 5/5 | — |
-| `/gsd-project` | [COMMANDS.md#namespace-meta-skills](../COMMANDS.md#namespace-meta-skills) | Reference | n/a | — |
-| `/gsd-quality` | [COMMANDS.md#namespace-meta-skills](../COMMANDS.md#namespace-meta-skills) | Reference | n/a | — |
 | `/gsd-quick` | [COMMANDS.md#gsd-quick](../COMMANDS.md#gsd-quick) | Reference | 4/4 | — |
 | `/gsd-quick-batch` | [COMMANDS.md#gsd-quick-batch](../COMMANDS.md#gsd-quick-batch) | Reference | 5/5 | — |
 | `/gsd-resume-work` | [COMMANDS.md#gsd-resume-work](../COMMANDS.md#gsd-resume-work) | Reference | n/a | — |
@@ -96,7 +97,6 @@ In the tables, **Documented in** is the first documenting section, **Type** is t
 | `/gsd-update` | [COMMANDS.md#gsd-update](../COMMANDS.md#gsd-update) | Reference | 5/5 | — |
 | `/gsd-validate-phase` | [COMMANDS.md#gsd-validate-phase](../COMMANDS.md#gsd-validate-phase) | Reference | n/a | — |
 | `/gsd-verify-work` | [COMMANDS.md#gsd-verify-work](../COMMANDS.md#gsd-verify-work) | Reference | 1/1 | — |
-| `/gsd-workflow` | [COMMANDS.md#namespace-meta-skills](../COMMANDS.md#namespace-meta-skills) | Reference | n/a | — |
 | `/gsd-workspace` | [COMMANDS.md#gsd-workspace](../COMMANDS.md#gsd-workspace) | Reference | 3/3 | — |
 | `/gsd-workstreams` | [COMMANDS.md#gsd-workstreams](../COMMANDS.md#gsd-workstreams) | Reference | n/a | — |
 

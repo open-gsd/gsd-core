@@ -220,7 +220,6 @@ export const FALLBACK_HOST_BEHAVIORS: Readonly<Record<string, Readonly<Record<st
     settingsFileByScope: Object.freeze({ local: 'settings.local.json', global: 'settings.json' }),
     permissionsSchema: 'claude',
     sourceMarkerFile: '.gsd-source',
-    hyphenNameAgentBody: true,
     legacyCommandsGsdInstallMigration: true,
     legacyCommandsGsdUninstall: 'global',
     embedsAgentReferences: true,
