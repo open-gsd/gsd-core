@@ -31159,3 +31159,715 @@ describe('#7459 rows 17, 18 and 27: what a field command takes and reports', () 
     });
   }
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #7460 (part H1 of epic #4629): `state advance-plan` takes its position from
+// the plan files. Row numbers are those of the phase's test matrix. KEEP
+// expectations are the output of the CLI built from 215c72acd5.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const env7460 = Object.freeze({ GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.parse('2026-12-26T12:00:00.000Z')) });
+const TODAY7460 = '2026-12-26';
+const PLAN7460 = '# p\n';
+const DONE7460 = '# s\n';
+const BLOCKED7460 = '---\nstatus: blocked\n---\n';
+const HALTED7460 = '---\nstatus: halted\n---\n';
+const RETIRED7460 = '---\nstatus: superseded\n---\n';
+const ROADMAP7460 = lines7459('# Roadmap', '', '## v1.0 Current', '', '### Phase 1: One', '', '**Goal**: a', '', '### Phase 2: Two', '', '**Goal**: b');
+
+/**
+ * The files of a phase folder, one plan per mark: `d` summarized, `o` open,
+ * `b` blocked summary, `h` halted summary, `s` superseded plan.
+ */
+function plans7460(marks, prefix = '01') {
+  const files = {};
+  [...marks].forEach((mark, i) => {
+    const id = `${prefix}-0${i + 1}`;
+    files[`${id}-PLAN.md`] = mark === 's' ? RETIRED7460 : PLAN7460;
+    const summary = { d: DONE7460, b: BLOCKED7460, h: HALTED7460 }[mark];
+    if (summary) files[`${id}-SUMMARY.md`] = summary;
+  });
+  return files;
+}
+
+/** STATE.md: one Current Position section. A null `phase` leaves its line out. */
+function doc7460({ fm = [], head = [], phase = '1 (One)', plan = '1 of 3', status = 'In progress' } = {}) {
+  return lines7459(
+    ...fm, '# Project State', '', ...head, '## Current Position', '',
+    ...(phase === null ? [] : [`Phase: ${phase}`]), `Plan: ${plan}`, `Status: ${status}`, 'Last activity: 2026-01-01', '',
+  );
+}
+
+/** The lines of Current Position: a note elsewhere cannot stand in for them. */
+const section7460 = (content) => content.slice(content.indexOf('## Current Position'));
+const line7460 = (content, label) => {
+  const found = new RegExp(`^${label}: (.*?)\\r?$`, 'm').exec(section7460(content));
+  return found === null ? null : found[1];
+};
+const planLine7460 = (content) => line7460(content, 'Plan');
+const statusLine7460 = (content) => line7460(content, 'Status');
+const pick7460 = (json, ...keys) => Object.fromEntries(keys.filter((k) => json !== null && k in json).map((k) => [k, json[k]]));
+
+/** Write `files` ({relative path: text}) below `dir`. */
+function files7460(dir, files) {
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.join(dir, ...name.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  }
+}
+
+/**
+ * A project under `.planning` (or `root` below it). `phases` maps a folder name
+ * to its files; an empty object is an empty folder.
+ */
+function build7460(dir, { root = '', state = doc7460(), roadmap = ROADMAP7460, phases = { '01-one': plans7460('doo') }, files = {} } = {}) {
+  const base = path.join(dir, '.planning', ...root.split('/').filter(Boolean));
+  fs.mkdirSync(base, { recursive: true });
+  const statePath = path.join(base, 'STATE.md');
+  fs.writeFileSync(statePath, state);
+  fs.writeFileSync(path.join(base, 'ROADMAP.md'), roadmap);
+  for (const [folder, held] of Object.entries(phases)) {
+    fs.mkdirSync(path.join(base, 'phases', folder), { recursive: true });
+    files7460(path.join(base, 'phases', folder), held);
+  }
+  files7460(base, files);
+  return { dir, base, statePath, read: () => fs.readFileSync(statePath, 'utf-8') };
+}
+
+function project7460(t, options) {
+  const dir = createTempProject('gsd-7460-');
+  t.after(() => cleanup(dir));
+  return build7460(dir, options);
+}
+
+/** One command at the pinned clock: exit code, parsed stdout (or null), stderr and the file afterwards. */
+function cli7460(project, args = ['state', 'advance-plan'], env = {}) {
+  const result = runGsdToolsCaptured(args, project.dir, { ...env7460, ...env });
+  const out = result.stdout.trim();
+  return { exitCode: result.exitCode, stderr: result.stderr, json: out.startsWith('{') ? JSON.parse(out) : null, after: project.read() };
+}
+
+/** A new project and one `state advance-plan`, which must exit 0. */
+function advance7460(t, options) {
+  const project = project7460(t, options);
+  const result = cli7460(project);
+  assert.strictEqual(result.exitCode, 0, result.stderr);
+  return { ...result, project };
+}
+
+/** A decline: exit 0, the reason, a warning, and not one byte changed. */
+function declines7460(t, options, reason) {
+  const { json, stderr, after } = advance7460(t, options);
+  assert.deepStrictEqual(pick7460(json, 'advanced', 'reason'), { advanced: false, reason }, JSON.stringify(json));
+  assert.match(stderr, /WARNING/);
+  assert.strictEqual(after, options.state ?? doc7460());
+  return json;
+}
+
+const index7460 = (project, phase = '1') => {
+  const result = runGsdToolsCaptured(['phase-plan-index', phase, '--json'], project.dir, env7460);
+  assert.strictEqual(result.exitCode, 0, result.stderr);
+  return JSON.parse(result.stdout);
+};
+
+/** The report keys of a position answer. */
+const report7460 = (json) => pick7460(json, 'advanced', 'reason', 'previous_plan', 'current_plan', 'total_plans', 'previous_total');
+
+describe('#7460 rows 1 to 3: the position is the first plan without a summary', () => {
+  test('#7460 row 1: 12 of 12 plans summarized behind `2 of 8` -> `12 of 12`, `last_plan`, no open plan', (t) => {
+    const names = {};
+    for (let i = 1; i <= 12; i += 1) {
+      const id = `01-${String(i).padStart(2, '0')}`;
+      names[`${id}-PLAN.md`] = PLAN7460;
+      names[`${id}-SUMMARY.md`] = DONE7460;
+    }
+    const { json, after, project } = advance7460(t, { state: doc7460({ plan: '2 of 8', status: 'Executing' }), phases: { '01-one': names } });
+    assert.deepStrictEqual(report7460(json),
+      { advanced: false, reason: 'last_plan', previous_plan: 2, current_plan: 12, total_plans: 12, previous_total: 8 });
+    assert.strictEqual(json.status, 'ready_for_verification');
+    assert.strictEqual(planLine7460(after), '12 of 12');
+    assert.strictEqual(statusLine7460(after), 'Phase complete — ready for verification');
+    assert.deepStrictEqual(index7460(project).open_plans, []);
+  });
+
+  for (const [name, marks, plan, report, written] of [
+    ['text behind', 'ddo', '1 of 3', { advanced: true, previous_plan: 1, current_plan: 3, total_plans: 3 }, '3 of 3'],
+    ['text ahead', 'doooo', '4 of 5', { advanced: false, reason: 'position_corrected', previous_plan: 4, current_plan: 2, total_plans: 5 }, '2 of 5'],
+    ['wrong total, forward', 'doo', '1 of 5', { advanced: true, previous_plan: 1, current_plan: 2, total_plans: 3, previous_total: 5 }, '2 of 3'],
+    ['wrong total, same plan', 'doo', '2 of 5', { advanced: false, reason: 'position_corrected', previous_plan: 2, current_plan: 2, total_plans: 3, previous_total: 5 }, '2 of 3'],
+    ['claims the last plan', 'doo', '3 of 3', { advanced: false, reason: 'plans_outstanding', previous_plan: 3, current_plan: 2, total_plans: 3 }, '2 of 3'],
+  ]) {
+    test(`#7460 row 2: ${name}, \`${plan}\` -> \`${written}\`, old and new position named`, (t) => {
+      const { json, after } = advance7460(t, { state: doc7460({ plan }), phases: { '01-one': plans7460(marks) } });
+      assert.deepStrictEqual(report7460(json), report);
+      assert.strictEqual(planLine7460(after), written);
+    });
+  }
+
+  test('#7460 row 2: `1 of 0` over three plans, one done -> `2 of 3`', (t) => {
+    const { json, after } = advance7460(t, { state: doc7460({ plan: '1 of 0' }) });
+    assert.deepStrictEqual(pick7460(json, 'previous_plan', 'current_plan', 'total_plans', 'previous_total'),
+      { previous_plan: 1, current_plan: 2, total_plans: 3, previous_total: 0 });
+    assert.strictEqual(planLine7460(after), '2 of 3');
+  });
+
+  test('#7460 row 3: plan 2 done first -> stays at 1; then plan 1 done -> 3', (t) => {
+    const project = project7460(t, { phases: { '01-one': plans7460('odo') } });
+    const first = cli7460(project);
+    assert.strictEqual(first.exitCode, 0, first.stderr);
+    assert.deepStrictEqual(report7460(first.json),
+      { advanced: false, reason: 'position_unchanged', previous_plan: 1, current_plan: 1, total_plans: 3 });
+    assert.strictEqual(first.after, doc7460());
+    files7460(path.join(project.base, 'phases', '01-one'), { '01-01-SUMMARY.md': DONE7460 });
+    const second = cli7460(project);
+    assert.deepStrictEqual(report7460(second.json), { advanced: true, previous_plan: 1, current_plan: 3, total_plans: 3 });
+    assert.strictEqual(planLine7460(second.after), '3 of 3');
+  });
+});
+
+describe('#7460 row 4: a second call with nothing new writes nothing', () => {
+  test('#7460 row 4: byte-identical, `updated` empty, no state contract published', (t) => {
+    const project = project7460(t, { state: doc7460({ status: 'Executing' }) });
+    const contract = path.join(project.base, 'state.json');
+    const first = cli7460(project);
+    assert.strictEqual(planLine7460(first.after), '2 of 3', first.stderr);
+    assert.ok(fs.existsSync(contract), 'the first call publishes');
+    fs.unlinkSync(contract);
+    const second = cli7460(project);
+    assert.strictEqual(second.exitCode, 0, second.stderr);
+    assert.deepStrictEqual(pick7460(second.json, 'advanced', 'reason', 'updated'),
+      { advanced: false, reason: 'position_unchanged', updated: [] });
+    assert.strictEqual(second.after, first.after);
+    assert.strictEqual(fs.existsSync(contract), false);
+  });
+});
+
+describe('#7460 row 5: no readable plan files -> a decline that writes nothing', () => {
+  const archived = Object.fromEntries(Object.entries(plans7460('ddd')).map(([name, text]) => [`milestones/v0.9-phases/01-one/${name}`, text]));
+  for (const [name, plan, options] of [
+    ['no phase folder', '1 of 2', { phases: {} }],
+    ['no phase folder', '2 of 2', { phases: {} }],
+    ['an empty folder', '1 of 2', { phases: { '01-one': {} } }],
+    ['an empty folder', '2 of 2', { phases: { '01-one': {} } }],
+    ['a folder only in an archive', '3 of 3', { phases: {}, files: archived }],
+  ]) {
+    test(`#7460 row 5: ${name}, \`${plan}\` -> \`no_plans\``, (t) => {
+      const json = declines7460(t, { ...options, state: doc7460({ plan }) }, 'no_plans');
+      assert.strictEqual(json.status, undefined);
+    });
+  }
+
+  test('#7460 row 5: nothing names the phase -> `no_phase`', (t) => {
+    declines7460(t, { state: doc7460({ phase: null, plan: '1 of 3' }) }, 'no_phase');
+  });
+});
+
+describe('#7460 row 6: a plan folder that cannot be listed', () => {
+  const { withFsFailure } = require('./helpers/fs-failure.cjs');
+  // GSD_TEST_CLI_MODE=process runs the CLI in a child, which the patched `readdirSync` cannot reach.
+  const spawns = process.env.GSD_TEST_CLI_MODE === 'process'
+    && 'GSD_TEST_CLI_MODE=process runs the CLI in a child, which withFsFailure cannot reach';
+  for (const [name, folder] of [['the phase folder', ['01-one']], ['the nested `plans/`', ['01-one', 'plans']]]) {
+    for (const plan of ['1 of 2', '2 of 2']) {
+      test(`#7460 row 6: ${name} unreadable, \`${plan}\` -> \`plan_scan_incomplete\`, nothing written`, { skip: spawns }, (t) => {
+        const project = project7460(t, { state: doc7460({ plan }), phases: { '01-one': plans7460('dd') } });
+        fs.mkdirSync(path.join(project.base, 'phases', '01-one', 'plans'));
+        const target = path.sep + path.join('phases', ...folder);
+        const result = withFsFailure('readdirSync', (p) => p.endsWith(target), 'EACCES', () => cli7460(project));
+        assert.strictEqual(result.exitCode, 0, result.stderr);
+        assert.deepStrictEqual(pick7460(result.json, 'advanced', 'reason', 'phase_dir'),
+          { advanced: false, reason: 'plan_scan_incomplete', phase_dir: '01-one' });
+        assert.match(result.stderr, /WARNING/);
+        assert.strictEqual(result.after, doc7460({ plan }));
+      });
+    }
+  }
+});
+
+describe('#7460 row 7: which plans are counted', () => {
+  for (const [name, marks, plan, reason] of [
+    ['the position stays on a blocked plan 2', 'dbo', '2 of 3', 'plan_blocked'],
+    ['the position stays on a blocked plan 1', 'boo', '1 of 3', 'plan_blocked'],
+  ]) {
+    test(`#7460 row 7: ${name} -> \`${reason}\`, nothing written`, (t) => {
+      const json = declines7460(t, { state: doc7460({ plan }), phases: { '01-one': plans7460(marks) } }, reason);
+      assert.strictEqual(json.outstanding_plans.length, 1);
+    });
+  }
+
+  test('#7460 row 7: plan 1 done, plan 2 blocked, `1 of 3` -> `2 of 3`', (t) => {
+    const { json, after } = advance7460(t, { phases: { '01-one': plans7460('dbo') } });
+    assert.deepStrictEqual(pick7460(json, 'advanced', 'current_plan'), { advanced: true, current_plan: 2 });
+    assert.strictEqual(planLine7460(after), '2 of 3');
+  });
+
+  test('#7460 row 7: a halted plan is finished, `1 of 2` -> `2 of 2`', (t) => {
+    const { json, after } = advance7460(t, { state: doc7460({ plan: '1 of 2' }), phases: { '01-one': plans7460('ho') } });
+    assert.deepStrictEqual(pick7460(json, 'advanced', 'current_plan'), { advanced: true, current_plan: 2 });
+    assert.strictEqual(planLine7460(after), '2 of 2');
+  });
+
+  test('#7460 row 7: plan 1 blocked, 2 open, 3 done, `2 of 3` -> back to `1 of 3`', (t) => {
+    const { json, after } = advance7460(t, { state: doc7460({ plan: '2 of 3' }), phases: { '01-one': plans7460('bod') } });
+    assert.deepStrictEqual(report7460(json),
+      { advanced: false, reason: 'position_corrected', previous_plan: 2, current_plan: 1, total_plans: 3 });
+    assert.strictEqual(planLine7460(after), '1 of 3');
+  });
+
+  test('#7460 row 7: claims the last plan, plan 2 blocked -> `2 of 3`, `plans_outstanding`', (t) => {
+    const { json, after } = advance7460(t, { state: doc7460({ plan: '3 of 3' }), phases: { '01-one': plans7460('dbd') } });
+    assert.deepStrictEqual(pick7460(json, 'advanced', 'reason', 'current_plan'),
+      { advanced: false, reason: 'plans_outstanding', current_plan: 2 });
+    assert.strictEqual(planLine7460(after), '2 of 3');
+  });
+
+  test('#7460 row 7: all plans superseded at `2 of 2` -> `last_plan`, position line unchanged', (t) => {
+    const { json, after } = advance7460(t, { state: doc7460({ plan: '2 of 2' }), phases: { '01-one': plans7460('ss') } });
+    assert.deepStrictEqual(pick7460(json, 'advanced', 'reason'), { advanced: false, reason: 'last_plan' });
+    assert.strictEqual(planLine7460(after), '2 of 2');
+    assert.strictEqual(statusLine7460(after), 'Phase complete — ready for verification');
+  });
+
+  test('#7460 row 7: all plans superseded at `1 of 2` -> `last_plan`, position line unchanged', (t) => {
+    const { json, after } = advance7460(t, { state: doc7460({ plan: '1 of 2' }), phases: { '01-one': plans7460('ss') } });
+    assert.deepStrictEqual(pick7460(json, 'advanced', 'reason'), { advanced: false, reason: 'last_plan' });
+    assert.strictEqual(planLine7460(after), '1 of 2');
+    assert.strictEqual(statusLine7460(after), 'Phase complete — ready for verification');
+  });
+
+  test('#7460 row 7: a superseded plan is not counted, `1 of 3` -> `2 of 2`', (t) => {
+    const { json, after } = advance7460(t, { phases: { '01-one': plans7460('sdo') } });
+    assert.deepStrictEqual(report7460(json),
+      { advanced: true, previous_plan: 1, current_plan: 2, total_plans: 2, previous_total: 3 });
+    assert.strictEqual(planLine7460(after), '2 of 2');
+  });
+
+  const both = (ids, plan, summary) => Object.fromEntries(ids.flatMap((id) => [[plan(id), PLAN7460], [summary(id), DONE7460]]));
+  for (const [name, files, open, written] of [
+    ['a name the index does not schedule', {
+      ...both(['01-01', '01-03'], (id) => `${id}-PLAN.md`, (id) => `${id}-SUMMARY.md`), '01-PLAN-02.md': PLAN7460,
+    }, ['01-PLAN-02.md'], '3 of 3'],
+    ['plans 1, 2 and 10 in the order 1, 10, 2', {
+      ...both(['01-1', '01-10'], (id) => `${id}-PLAN.md`, (id) => `${id}-SUMMARY.md`), '01-2-PLAN.md': PLAN7460,
+    }, ['01-2-PLAN.md'], '3 of 3'],
+    ['nested `plans/` with the summaries in it', {
+      ...both(['01', '02'], (id) => `plans/PLAN-${id}-a.md`, (id) => `plans/SUMMARY-${id}-a.md`), 'plans/PLAN-03-a.md': PLAN7460,
+    }, ['plans/PLAN-03-a.md'], '3 of 3'],
+  ]) {
+    test(`#7460 row 7: ${name}, \`1 of 3\` -> \`${written}\`, as \`phase-plan-index\``, (t) => {
+      const { json, after, project } = advance7460(t, { phases: { '01-one': files } });
+      assert.deepStrictEqual(pick7460(json, 'advanced', 'current_plan'), { advanced: true, current_plan: 3 });
+      assert.strictEqual(planLine7460(after), written);
+      assert.deepStrictEqual(index7460(project).open_plans, open);
+    });
+  }
+
+  for (const [id, folder, prefix] of [['02.1', '02.1-one', '02.1'], ['AUTH-01', 'AUTH-01-login', 'AUTH-01']]) {
+    test(`#7460 row 7: phase ${id}, two plans done, \`1 of 3\` -> \`3 of 3\``, (t) => {
+      const { after } = advance7460(t, {
+        state: doc7460({ phase: id }),
+        roadmap: lines7459('# Roadmap', '', '## v1.0 Current', '', `### Phase ${id}: One`, '', '**Goal**: a'),
+        phases: { [folder]: plans7460('ddo', prefix) },
+      });
+      assert.strictEqual(planLine7460(after), '3 of 3');
+    });
+  }
+
+  test('#7460 row 7: nested `plans/` with summaries at the phase root -> stays 1 (the limit of the index)', (t) => {
+    const state = doc7460({ plan: '1 of 2' });
+    const { json, after, project } = advance7460(t, {
+      state,
+      phases: { '01-one': { 'plans/PLAN-01-a.md': PLAN7460, 'plans/PLAN-02-a.md': PLAN7460, '01-01-SUMMARY.md': DONE7460 } },
+    });
+    assert.deepStrictEqual(pick7460(json, 'advanced', 'reason'), { advanced: false, reason: 'position_unchanged' });
+    assert.strictEqual(after, state);
+    assert.strictEqual(index7460(project).open_plans.length, 2);
+  });
+});
+
+describe('#7460 row 8: the folder of the phase', () => {
+  const bracket = {
+    state: doc7460({
+      fm: ['---', 'current_phase: 05', 'milestone: v2.0', 'status: executing', '---', ''], phase: '05 of 8 (x)', plan: '1 of 2',
+    }),
+    roadmap: lines7459('# Roadmap', '', '## [CK.02] v2.0 — Current', '', '### [CK.02] 05: Five', '**Goal:** x'),
+    files: { 'config.json': JSON.stringify({ phase_id_convention: 'bracket' }) },
+  };
+
+  test('#7460 row 8: two milestones hold phase 05 -> the plans of the current milestone\'s folder', (t) => {
+    const { json, after } = advance7460(t, {
+      ...bracket, phases: { 'CK.01-05-old': plans7460('oo', '05'), 'CK.02-05-new': plans7460('do', '05') },
+    });
+    assert.deepStrictEqual(pick7460(json, 'advanced', 'current_plan'), { advanced: true, current_plan: 2 });
+    assert.strictEqual(planLine7460(after), '2 of 2');
+  });
+
+  test('#7460 row 8: two folders for the phase in one milestone -> refused, nothing written', (t) => {
+    declines7460(t, {
+      state: doc7460({ plan: '1 of 2' }),
+      phases: { '01-one': plans7460('do'), '01-other': plans7460('do') },
+    }, 'ambiguous_phase_directory');
+  });
+});
+
+describe('#7460 row 9: a header and a section', () => {
+  const both = (header, total, plan) => doc7460({
+    head: [`**Current Plan:** ${header}`, `**Total Plans in Phase:** ${total}`, '**Status:** Executing', ''], plan, status: 'Executing',
+  });
+  for (const [name, marks, state, report, current, total] of [
+    ['the same position twice', 'ddo', both(1, 3, '1 of 3'),
+      { advanced: true, previous_plan: 1, current_plan: 3, total_plans: 3 }, '3', '3'],
+    ['totals that differ', 'doo', both(1, 5, '1 of 9'),
+      { advanced: true, previous_plan: 1, current_plan: 2, total_plans: 3, previous_total: 9 }, '2', '3'],
+    ['`Current Plan: 3` beside `Plan: 1 of 3`', 'doo', both(3, 3, '1 of 3'),
+      { advanced: true, previous_plan: 1, current_plan: 2, total_plans: 3 }, '2', '3'],
+  ]) {
+    test(`#7460 row 9: ${name} -> both say the files' position, exit 0`, (t) => {
+      const { json, after } = advance7460(t, { state, phases: { '01-one': plans7460(marks) } });
+      assert.deepStrictEqual(report7460(json), report);
+      assert.match(after, new RegExp(`^\\*\\*Current Plan:\\*\\* ${current}$`, 'm'));
+      assert.match(after, new RegExp(`^\\*\\*Total Plans in Phase:\\*\\* ${total}$`, 'm'));
+      assert.strictEqual(planLine7460(after), `${current} of ${total}`);
+    });
+  }
+});
+
+describe('#7460 row 10: the shape a position line is written in', () => {
+  const written = `Last activity: ${TODAY7460}`;
+  // The write drops the trailing blank line, and writes a CRLF document with LF line ends.
+  const touched = (text) => `${text.replace('Last activity: 2026-01-01', written).trimEnd()}\n`;
+  const plain = doc7460();
+  const table = plain.replace('Plan: 1 of 3', '| Field | Value |\n|---|---|\n| Plan | 1 of 3 |');
+  const annotated = doc7460({ plan: '1 of 3 in current phase' });
+  const suffixed = doc7460({ plan: '01 of 03 (schema migration)' });
+  for (const [name, state, expected] of [
+    ['an annotation stays', annotated, annotated.replace('1 of 3', '2 of 3')],
+    ['padding and a suffix stay', suffixed, suffixed.replace('01 of 03', '02 of 03')],
+    ['a table row stays', table, table.replace('| Plan | 1 of 3 |', '| Plan | 2 of 3 |')],
+    ['a CRLF document is written with LF, as before', plain.replace(/\n/g, '\r\n'), plain.replace('1 of 3', '2 of 3')],
+  ]) {
+    test(`#7460 row 10: ${name}`, (t) => {
+      const { json, after } = advance7460(t, { state });
+      assert.strictEqual(json.advanced, true, JSON.stringify(json));
+      assert.strictEqual(after.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n(\r?\n)?/, ''), touched(expected));
+    });
+  }
+
+  for (const [name, head, expected] of [
+    ['the hybrid `Current Plan: N of M`', ['**Current Plan:** 1 of 3'], ['**Current Plan:** 2 of 3']],
+    ['the padded legacy pair', ['**Current Plan:** 01', '**Total Plans in Phase:** 03'], ['**Current Plan:** 02', '**Total Plans in Phase:** 03']],
+  ]) {
+    test(`#7460 row 10: ${name} stays`, (t) => {
+      const state = lines7459('# Project State', '', ...head, '', '## Current Position', '', 'Phase: 1 (One)', 'Status: In progress', '');
+      const { json, after } = advance7460(t, { state });
+      assert.strictEqual(json.advanced, true, JSON.stringify(json));
+      for (const line of expected) assert.ok(after.includes(`\n${line}\n`), after);
+    });
+  }
+});
+
+describe('#7460 row 11: a `Plan:` line outside the position', () => {
+  for (const [name, note] of [
+    ['under `## Notes`', ['## Notes', '', 'Plan: 7 of 9', '']],
+    ['in a decision', ['## Decisions', '', '- [Phase 1]: keep the order', 'Plan: 7 of 9', '']],
+    ['in a fence', ['## Notes', '', '```', 'Plan: 7 of 9', '```', '']],
+  ]) {
+    test(`#7460 row 11: ${name} is neither read nor written`, (t) => {
+      const { json, after } = advance7460(t, { state: doc7460({ head: note }) });
+      assert.deepStrictEqual(report7460(json), { advanced: true, previous_plan: 1, current_plan: 2, total_plans: 3 });
+      assert.ok(after.includes(`\n${note.join('\n')}\n## Current Position\n`), after);
+      assert.strictEqual(planLine7460(after), '2 of 3');
+    });
+  }
+});
+
+describe('#7460 row 12: Status', () => {
+  for (const status of [
+    'Ready to execute', 'Ready to plan', 'Executing', 'Executing Phase 1', 'Paused', 'Verifying', 'Completed',
+  ]) {
+    test(`#7460 row 12: \`${status}\` with a plan done -> \`In progress\``, (t) => {
+      const { after } = advance7460(t, { state: doc7460({ status }) });
+      assert.strictEqual(statusLine7460(after), 'In progress');
+    });
+  }
+
+  test('#7460 row 12: a custom Status stays', (t) => {
+    const { after } = advance7460(t, { state: doc7460({ status: 'Waiting for QA' }) });
+    assert.strictEqual(statusLine7460(after), 'Waiting for QA');
+  });
+
+  test('#7460 row 12: nothing done, `Ready to execute` -> nothing written', (t) => {
+    const state = doc7460({ status: 'Ready to execute' });
+    const { json, after } = advance7460(t, { state, phases: { '01-one': plans7460('ooo') } });
+    assert.deepStrictEqual(pick7460(json, 'advanced', 'reason', 'updated'),
+      { advanced: false, reason: 'position_unchanged', updated: [] });
+    assert.strictEqual(after, state);
+  });
+
+  for (const [marks, status, position, expected] of [
+    ['doo', 'Executing', '2 of 3', 'Executing'],
+    ['ddo', 'Phase complete — ready for verification', '3 of 3', 'In progress'],
+  ]) {
+    test(`#7460 row 12: claims the last plan with \`${status}\` -> \`${position}\`, Status \`${expected}\``, (t) => {
+      const { json, after } = advance7460(t, { state: doc7460({ plan: '3 of 3', status }), phases: { '01-one': plans7460(marks) } });
+      assert.strictEqual(json.reason, 'plans_outstanding', JSON.stringify(json));
+      assert.strictEqual(planLine7460(after), position);
+      assert.strictEqual(statusLine7460(after), expected);
+    });
+  }
+});
+
+describe('#7460 row 13: a position that cannot be read (#4093)', () => {
+  for (const [name, state] of [
+    ['prose', doc7460({ plan: 'the second one' })],
+    ['`Phase: Not started`, `Plan: —`', doc7460({ phase: 'Not started', plan: '—' })],
+  ]) {
+    test(`#7460 row 13: ${name} -> \`plan_position_unreadable\`, nothing written`, (t) => {
+      const { json, after } = advance7460(t, { state });
+      assert.strictEqual(json.reason, 'plan_position_unreadable');
+      assert.strictEqual(after, state);
+    });
+  }
+
+  test('#7460 row 13: only plan 2 done -> `suggested` names plan 1, the first open one', (t) => {
+    const { json } = advance7460(t, { state: doc7460({ plan: 'the second one' }), phases: { '01-one': plans7460('odo') } });
+    assert.deepStrictEqual(json.suggested,
+      { current_plan: 1, total_plans: 3, lines: ['Current Plan: 1', 'Total Plans in Phase: 3'] });
+  });
+});
+
+describe('#7460 row 14: two `Phase:` entries, and another session\'s claim', () => {
+  test('#7460 row 14: two `Phase:` entries refuse (#3807)', (t) => {
+    const state = doc7460().replace('Phase: 1 (One)', 'Phase: 1 (One)\nPhase: 2 (Two)');
+    const { json, after } = advance7460(t, { state });
+    assert.strictEqual(json.reason, 'ambiguous_position_phase');
+    assert.strictEqual(after, state);
+  });
+
+  for (const [name, marks, plan, reason] of [
+    ['an advance', 'doo', '1 of 3', undefined],
+    ['`plans_outstanding`', 'doo', '3 of 3', 'plans_outstanding'],
+    ['`plan_blocked`', 'dbo', '2 of 3', 'plan_blocked'],
+    ['`position_unchanged`', 'ooo', '1 of 3', 'position_unchanged'],
+    ['`no_plans`', '', '1 of 3', 'no_plans'],
+  ]) {
+    test(`#7460 row 14: the claim conflict is reported on ${name} (#3311)`, (t) => {
+      const project = project7460(t, { state: doc7460({ plan }), phases: { '01-one': plans7460(marks) } });
+      fs.writeFileSync(path.join(project.base, 'milestone.lock'), JSON.stringify(
+        { phase: '2', session: 'session-a', pid: process.pid, updated_at: Number(env7460.GSD_NOW_MS) },
+      ));
+      const { json, stderr, exitCode } = cli7460(project, undefined, { GSD_SESSION_KEY: 'session-b' });
+      assert.strictEqual(exitCode, 0, stderr);
+      assert.strictEqual(json.reason, reason, JSON.stringify(json));
+      assert.strictEqual(json.milestone_conflict.locked_phase, '2', JSON.stringify(json));
+      assert.match(stderr, /milestone/i);
+    });
+  }
+});
+
+describe('#7460 row 15: a phase named without a `Phase:` line', () => {
+  for (const [name, options] of [
+    ['`Current Phase`', { head: ['**Current Phase:** 1', ''] }],
+    ['the frontmatter `current_phase`', { fm: ['---', 'current_phase: 1', '---', ''] }],
+  ]) {
+    for (const [marks, written] of [['doo', '2 of 3'], ['ddo', '3 of 3']]) {
+      test(`#7460 row 15: ${name} alone, ${marks === 'doo' ? 'one plan' : 'two plans'} done -> \`${written}\``, (t) => {
+        const { json, after } = advance7460(t, {
+          state: doc7460({ ...options, phase: null }), phases: { '01-one': plans7460(marks) },
+        });
+        assert.strictEqual(json.advanced, true, JSON.stringify(json));
+        assert.strictEqual(planLine7460(after), written);
+      });
+    }
+  }
+});
+
+describe('#7460 row 16: the files are read under the lock', () => {
+  // GSD_TEST_CLI_MODE=process runs the CLI in a child, which the mocked `openSync` cannot reach.
+  const spawns = process.env.GSD_TEST_CLI_MODE === 'process'
+    && 'GSD_TEST_CLI_MODE=process runs the CLI in a child, which a mock cannot reach';
+  const late = (project) => () => files7460(path.join(project.base, 'phases', '01-one'), { '01-02-SUMMARY.md': DONE7460 });
+
+  test('#7460 row 16: a summary written between start and lock is counted', { skip: spawns }, (t) => {
+    const project = project7460(t);
+    atLock7459(t, 1, late(project));
+    const { json, after } = cli7460(project);
+    assert.strictEqual(json.current_plan, 3, JSON.stringify(json));
+    assert.strictEqual(planLine7460(after), '3 of 3');
+  });
+
+  test('#7460 row 16: a summary written after an earlier scan in the same process is counted', { skip: spawns }, (t) => {
+    const project = project7460(t);
+    assert.strictEqual(index7460(project).open_plans.length, 2);
+    late(project)();
+    const { after } = cli7460(project);
+    assert.strictEqual(planLine7460(after), '3 of 3');
+  });
+});
+
+describe('#7460 row 17: a plan finished outside the pointer\'s phase', () => {
+  test('#7460 row 17: pointer on phase 2, a plan of phase 1 finished -> phase 2 unchanged', (t) => {
+    const state = doc7460({ phase: '2 (Two)', plan: '1 of 2' });
+    const { json, after } = advance7460(t, {
+      state, phases: { '01-one': plans7460('dd'), '02-two': plans7460('oo', '02') },
+    });
+    assert.deepStrictEqual(pick7460(json, 'advanced', 'reason'), { advanced: false, reason: 'position_unchanged' });
+    assert.strictEqual(after, state);
+  });
+});
+
+describe('#7460 row 18: no position flag', () => {
+  for (const [args, message] of [
+    [['--plan', '10'], /unknown flag "--plan"/],
+    [['--total', '3'], /unknown flag "--total"/],
+    [['7'], /unexpected positional argument "7"/],
+  ]) {
+    test(`#7460 row 18: \`advance-plan ${args.join(' ')}\` -> exit 1, nothing written`, (t) => {
+      const project = project7460(t);
+      const { exitCode, stderr, after } = cli7460(project, ['state', 'advance-plan', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, message);
+      assert.strictEqual(after, doc7460());
+    });
+  }
+});
+
+describe('#7460 row 19: the write is checked', () => {
+  const state = doc7460({ fm: ['---', 'gsd_state_version: "1.0"', 'milestone: v1.0', 'risk_level: low', 'status: executing', '---', ''] });
+  /** The write's own sync also makes `change`, in the first two normalized texts that differ from the file. */
+  const stray = (t, change) => {
+    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const real = projection.normalizeContent;
+    let seen = 0;
+    t.mock.method(projection, 'normalizeContent', (file, content, options) => {
+      const hit = String(file).endsWith('STATE.md') && content !== options?.prior && (seen += 1) <= 2;
+      return real(file, hit ? change(content) : content, options);
+    });
+  };
+  for (const [name, change, named] of [
+    ['an undeclared frontmatter key', (c) => c.replace('risk_level: low', 'risk_level: high'), 'risk_level'],
+    ['an undeclared line', (c) => c.replace('## Current Position', 'Stray: line\n\n## Current Position'), 'Project State'],
+  ]) {
+    test(`#7460 row 19: a sync that changes ${name} -> exit 1, nothing written`, (t) => {
+      const project = project7460(t, { state });
+      stray(t, change);
+      const { exitCode, stderr, after } = cli7460(project);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /state advance-plan refused: .*outside the declared scope/);
+      assert.ok(stderr.includes(named), stderr);
+      assert.strictEqual(after, state);
+    });
+  }
+});
+
+describe('#7460 row 21: `--ws`', () => {
+  test('#7460 row 21: the workstream\'s file is written from its own plans, the root one stays', (t) => {
+    const project = project7460(t, { phases: { '01-one': plans7460('ooo') } });
+    const workstream = build7460(project.dir, { root: 'workstreams/alpha' });
+    const { exitCode, stderr, after } = cli7460(workstream, ['state', 'advance-plan', '--ws', 'alpha']);
+    assert.strictEqual(exitCode, 0, stderr);
+    assert.strictEqual(planLine7460(after), '2 of 3');
+    assert.strictEqual(project.read(), doc7460());
+  });
+});
+
+describe('#7460 rows P1 to P4: properties over generated plan files', () => {
+  const fcShared = require('./helpers/fast-check-setup.cjs');
+  const RUNS = { seed: 7460, numRuns: 30 };
+  const marks = fcShared.array(fcShared.constantFrom('d', 'o', 'b', 'h', 's'), { minLength: 1, maxLength: 5 }).map((m) => m.join(''));
+  const plan = fcShared.tuple(fcShared.integer({ min: 0, max: 7 }), fcShared.integer({ min: 0, max: 7 })).map(([n, m]) => `${n} of ${m}`);
+  const status = fcShared.constantFrom('Executing', 'In progress', 'Ready to execute', 'Waiting for QA');
+
+  /** A project for one run, removed when `body` returns. */
+  const inProject = (options, body) => {
+    const dir = createTempProject('gsd-7460-prop-');
+    try {
+      return body(build7460(dir, options));
+    } finally {
+      cleanup(dir);
+    }
+  };
+  /** The position the marks stand for, as `[ordinal, total]`; null with no live plan. */
+  const expected = (held) => {
+    const live = [...held].filter((mark) => mark !== 's');
+    if (live.length === 0) return null;
+    const first = live.findIndex((mark) => mark === 'o' || mark === 'b');
+    return [first === -1 ? live.length : first + 1, live.length];
+  };
+  const call = (project) => {
+    const result = cli7460(project);
+    assert.strictEqual(result.exitCode, 0, result.stderr);
+    return result;
+  };
+
+  test('#7460 row P1: the position is that of the first of `phase-plan-index`\'s open plans', () => {
+    fcShared.assert(fcShared.property(marks, plan, status, (held, text, value) => {
+      inProject({ state: doc7460({ plan: text, status: value }), phases: { '01-one': plans7460(held) } }, (project) => {
+        const live = [...held].flatMap((mark, i) => (mark === 's' ? [] : [`01-0${i + 1}-PLAN.md`]));
+        const open = index7460(project).open_plans;
+        const position = expected(held);
+        assert.strictEqual(open.length === 0 ? live.length : live.indexOf(open[0]) + 1, position?.[0] ?? 0);
+        const { after } = call(project);
+        assert.strictEqual(planLine7460(after), position === null ? text : position.join(' of '));
+      });
+    }), RUNS);
+  });
+
+  test('#7460 row P2: a second call writes nothing', () => {
+    fcShared.assert(fcShared.property(marks, plan, status, (held, text, value) => {
+      inProject({ state: doc7460({ plan: text, status: value }), phases: { '01-one': plans7460(held) } }, (project) => {
+        const first = call(project);
+        const second = call(project);
+        assert.strictEqual(second.after, first.after);
+        assert.deepStrictEqual(second.json.updated ?? [], []);
+      });
+    }), RUNS);
+  });
+
+  test('#7460 row P3: plans finished one by one in any order -> never backward, ends at `last_plan`', () => {
+    const order = fcShared.integer({ min: 1, max: 5 }).chain((n) => fcShared.shuffledSubarray(
+      Array.from({ length: n }, (_, i) => i + 1), { minLength: n, maxLength: n },
+    ));
+    fcShared.assert(fcShared.property(order, (finish) => {
+      const n = finish.length;
+      const held = 'o'.repeat(n).split('');
+      inProject({ state: doc7460({ plan: `1 of ${n}` }), phases: { '01-one': plans7460(held.join('')) } }, (project) => {
+        let last = 1;
+        let answer;
+        for (const k of finish) {
+          held[k - 1] = 'd';
+          files7460(path.join(project.base, 'phases', '01-one'), { [`01-0${k}-SUMMARY.md`]: DONE7460 });
+          answer = call(project);
+          const [ordinal, total] = expected(held.join(''));
+          assert.strictEqual(planLine7460(answer.after), `${ordinal} of ${total}`);
+          assert.ok(ordinal >= last, `moved back from ${last} to ${ordinal}`);
+          last = ordinal;
+        }
+        assert.strictEqual(answer.json.reason, 'last_plan', JSON.stringify(answer.json));
+      });
+    }), RUNS);
+  });
+
+  test('#7460 row P4: every line but the position, Status and Last activity lines stays', () => {
+    const noise = fcShared.array(fcShared.constantFrom(
+      'Plan: 7 of 9', 'Progress: [██░░░░░░░░] 17%', '- [Phase 1]: keep `Plan:` as it is', 'Stopped at: here', '',
+    ), { maxLength: 5 });
+    fcShared.assert(fcShared.property(marks, plan, noise, noise, (held, text, before, behind) => {
+      const state = doc7460({ plan: text, head: ['## Notes', '', 'Plan: 7 of 9', ...before, ''] })
+        + lines7459('', '## Session', '', ...behind);
+      inProject({ state, phases: { '01-one': plans7460(held) } }, (project) => {
+        const { after } = call(project);
+        const rest = (content) => {
+          const body = content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n(\r?\n)?/, '');
+          const head = body.indexOf('## Current Position');
+          const tail = body.indexOf('## Session');
+          const own = body.slice(head, tail).split('\n').filter((line) => !/^(Plan|Status|Last activity): /.test(line));
+          // The write drops trailing blank lines.
+          return [body.slice(0, head), own.filter((line) => line !== ''), body.slice(tail).trimEnd()];
+        };
+        assert.deepStrictEqual(rest(after), rest(state));
+      });
+    }), RUNS);
+  });
+});
