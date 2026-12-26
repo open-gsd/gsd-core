@@ -20894,6 +20894,20 @@ describe('#3834/#3835/#3836: current_phase_name / last_activity_desc preservatio
     const statePath = path.join(cwd, '.planning', 'STATE.md');
     const written = fs.readFileSync(statePath, 'utf-8');
     const fm = frontmatterLib.extractFrontmatter(written);
+    // #7461 row 25: the number changes, so the name is the ROADMAP's name of the new phase.
+    assert.strictEqual(fm.current_phase_name, 'Second Phase Real Name');
+  });
+
+  test('plannedPhaseWithoutNameSameNumberKeepsCuratedPhaseName', (t) => {
+    const cwd = createTempDir('gsd-3834-planned-phase-same-');
+    t.after(() => cleanup(cwd));
+    buildCuratedNameFixture(cwd);
+
+    const result = runGsdTools(['state', 'planned-phase', '--phase', '1', '--plans', '3'], cwd);
+    assert.ok(result.success, `Command failed: ${result.error}`);
+
+    const written = fs.readFileSync(path.join(cwd, '.planning', 'STATE.md'), 'utf-8');
+    const fm = frontmatterLib.extractFrontmatter(written);
     assert.strictEqual(
       fm.current_phase_name,
       'Real Curated Name',
@@ -25307,9 +25321,16 @@ describe('planned-phase without --name keeps the status out of the phase name (#
   });
 
   test('a curated name is kept in the frontmatter and the body Phase line carries it too', () => {
-    const { after, name } = plan(`---\ncurrent_phase_name: Real\n---\n${POSITION}`);
+    const { after, name } = plan(`---\ncurrent_phase_name: Real\n---\n${POSITION}`, '--phase 18 --plans 3');
     assert.strictEqual(name, 'Real');
-    assert.match(after, /^Phase: 19 \(Real\) — READY TO EXECUTE$/m);
+    assert.match(after, /^Phase: 18 \(Real\) — READY TO EXECUTE$/m);
+  });
+
+  // #7461 row 25: the number changes and there is no ROADMAP.md to name the new phase.
+  test('a curated name is not carried to another phase number', () => {
+    const { after, name } = plan(`---\ncurrent_phase_name: Real\n---\n${POSITION}`);
+    assert.strictEqual(name, null);
+    assert.match(after, /^Phase: 19 — READY TO EXECUTE$/m);
   });
 
   test('an already-polluted frontmatter name is not reasserted or copied into the body label', () => {
@@ -32459,8 +32480,8 @@ const sidecar7461 = (project, name) => {
 };
 
 /** A refusal: exit not 0, STATE.md byte-identical, no claim or state contract, the message names what is missing. */
-function refused7461(t, state, command, flags, missing) {
-  const project = project7461(t, state);
+function refused7461(t, state, command, flags, missing, options) {
+  const project = project7461(t, state, options);
   const { exitCode, stderr, after } = state7461(project, command, flags);
   assert.notStrictEqual(exitCode, 0, `${command} exit`);
   assert.strictEqual(after, state);
@@ -32543,15 +32564,26 @@ describe('#7461: phase number and name move together', () => {
       assert.match(after, /^current_phase_name: Next name$/m);
     });
 
-    test(`#7461 row 8: an H2 Current Position below an H3 one wins, ${command}`, (t) => {
-      const state = doc7461(...H3, '', ...cp7461('plain', { status: 'In progress' }));
+    test(`#7461 row 8: the first Current Position heading is written, H3 above H2, ${command}`, (t) => {
+      const later = cp7461('plain', { status: 'In progress' });
+      const state = doc7461(...H3, '', ...later);
       const { after } = moved7461(t, state, command, [...NEXT7461, '--plans', '2']);
       const h2 = after.indexOf('\n## Current Position');
-      assert.ok(after.slice(h2).includes(`Phase: 30 (Next name) — ${VERBS7461[command].label}\n`), after);
-      assert.match(after.slice(0, h2), /^Phase: 29 \(Cur name\)$/m);
+      const rows = movedRows7461(command).slice(2);
+      assert.ok(after.slice(0, h2).includes(L7461('### Current Position', '', ...rows)), after);
+      assert.strictEqual(after.slice(h2 + 1), L7461(...later));
       assert.match(after, /^current_phase: 30$/m);
+      assert.match(after, /^current_phase_name: Next name$/m);
     });
   }
+
+  test('#7461 row 8: the first Current Position heading is written, H3 above H2, complete-phase', (t) => {
+    const later = cp7461('plain', { status: 'In progress' });
+    const { after } = moved7461(t, doc7461(...H3, '', ...later), 'complete-phase', ['--phase', '29']);
+    const h2 = after.indexOf('\n## Current Position');
+    assert.match(after.slice(0, h2), /^Phase: 29 — COMPLETE$/m);
+    assert.strictEqual(after.slice(h2 + 1), L7461(...later));
+  });
 
   test('#7461 row 8: `### Current Position`, complete-phase -> the section says complete', (t) => {
     const { after } = moved7461(t, doc7461(...H3), 'complete-phase', ['--phase', '29']);
@@ -32693,6 +32725,111 @@ describe('#7461: phase number and name move together', () => {
   });
 });
 
+describe('#7461 rows 25 and 26: begin-phase and planned-phase without `--name`', () => {
+  const UNNAMED = L7461('# Roadmap', '', '## v1.0 Current', '', '### Phase 29: Cur name', '', '**Goal**: a');
+  const nameless = [['no `--name`', []], ['an empty `--name`', ['--name', '']]];
+  const position = (content) => content.slice(content.indexOf('## Current Position'));
+  const expected = (command, layout, name, phase = '30') => L7461(...cp7461(layout, {
+    phase: `${phase}${name ? ` (${name})` : ''} — ${VERBS7461[command].label}`,
+    status: command === 'begin-phase' ? `Executing Phase ${phase}` : 'Ready to execute',
+    activity: `2026-12-26 — Phase ${phase} ${command === 'begin-phase' ? 'execution started' : 'planning complete'}`,
+  }));
+
+  for (const command of Object.keys(VERBS7461)) {
+    for (const [how, flags] of nameless) {
+      for (const layout of Object.keys(LAYOUTS7461)) {
+        test(`#7461 row 25: ${command}, ${how}, ${layout} -> the ROADMAP's name is written with the number`, (t) => {
+          const { after } = moved7461(t, doc7461(...cp7461(layout)), command, ['--phase', '30', ...flags, '--plans', '2']);
+          assert.strictEqual(position(after), expected(command, layout, 'Next name'));
+          assert.match(after, /^current_phase: 30$/m);
+          assert.match(after, /^current_phase_name: Next name$/m);
+        });
+      }
+
+      test(`#7461 row 25: ${command}, ${how}, header layout -> the ROADMAP's name in both header lines`, (t) => {
+        const { after } = moved7461(t, doc7461(...HEADER7461), command, ['--phase', '30', ...flags]);
+        assert.match(after, /^\*\*Current Phase:\*\* 30$/m);
+        assert.match(after, /^\*\*Current Phase Name:\*\* Next name$/m);
+        assert.match(after, /^current_phase_name: Next name$/m);
+      });
+    }
+
+    for (const [name, roadmap] of [['no entry for the phase', UNNAMED], ['no ROADMAP.md', null]]) {
+      const unnamed = (t, state) => {
+        const project = project7461(t, state, roadmap === null ? {} : { roadmap });
+        if (roadmap === null) fs.unlinkSync(path.join(project.base, 'ROADMAP.md'));
+        return { project, ...state7461(project, command, ['--phase', '30', '--plans', '2']) };
+      };
+
+      for (const layout of Object.keys(LAYOUTS7461)) {
+        test(`#7461 row 25: ${command}, ${name}, ${layout} -> the old name is dropped everywhere`, (t) => {
+          const state = doc7461(...cp7461(layout));
+          const { exitCode, stderr, after } = unnamed(t, state);
+          assert.strictEqual(exitCode, 0, stderr);
+          assert.strictEqual(position(after), expected(command, layout, null));
+          assert.match(after, /^current_phase: 30$/m);
+          assert.doesNotMatch(after, /^current_phase_name:|Cur name/m);
+        });
+      }
+
+      test(`#7461 row 25: ${command}, ${name}, a \`Current Phase Name\` line -> refused, asks for \`--name\``, (t) => {
+        const state = doc7461(...HEADER7461);
+        const { project, exitCode, stderr, after } = unnamed(t, state);
+        assert.strictEqual(exitCode, 1, stderr);
+        assert.strictEqual(after, state);
+        assert.strictEqual(sidecar7461(project, 'milestone.lock'), null);
+        assert.strictEqual(sidecar7461(project, 'state.json'), null);
+        assert.match(stderr, new RegExp(`state ${command} refused`));
+        assert.match(stderr, /Nothing was written/);
+        assert.match(stderr, /--name/);
+      });
+    }
+
+    test(`#7461 row 26: ${command}, the same number -> the name stays`, (t) => {
+      const state = doc7461(...cp7461('plain', { phase: '29 (Hand name)' }))
+        .replace('current_phase_name: Cur name', 'current_phase_name: Hand name');
+      const { after } = moved7461(t, state, command, ['--phase', '29', '--plans', '2']);
+      assert.strictEqual(position(after), expected(command, 'plain', 'Hand name', '29'));
+      assert.match(after, /^current_phase_name: Hand name$/m);
+    });
+  }
+
+  test('#7461 row 26: a resume without `--name` keeps the name', (t) => {
+    const state = doc7461(...cp7461('plain', { plan: '2 of 2', status: 'Executing Phase 29' }));
+    const { after } = moved7461(t, state, 'begin-phase', ['--phase', '29', '--plans', '2']);
+    assert.match(after, /^Phase: 29 \(Cur name\)$/m);
+    assert.match(after, /^current_phase_name: Cur name$/m);
+  });
+
+  test('#7461 row 25: another phase executing -> `Also planned:` carries the ROADMAP\'s name', (t) => {
+    const state = doc7461(...cp7461('plain', { phase: '29 (Cur name) — EXECUTING', status: 'Executing Phase 29' }));
+    const { after } = moved7461(t, state, 'planned-phase', ['--phase', '30', '--plans', '2']);
+    assert.match(after, /^Also planned: Phase 30 \(Next name\) — 2 plans$/m);
+    assert.match(after, /^current_phase_name: Cur name$/m);
+  });
+
+  for (const command of Object.keys(VERBS7461)) {
+    test(`#7461 row 25: bracket convention, ${command} without \`--name\``, (t) => {
+      const config = { files: { 'config.json': JSON.stringify({ project_code: 'CK', phase_id_convention: 'bracket' }) } };
+      const { after } = moved7461(t, doc7461(...cp7461()), command, ['--phase', '30', '--plans', '2'], config);
+      assert.match(after, new RegExp(`^Phase: 30 \\(Next name\\) — ${VERBS7461[command].label}$`, 'm'));
+      assert.match(after, /^current_phase_name: Next name$/m);
+    });
+
+    test(`#7461 row 25: custom ids, ${command} without \`--name\``, (t) => {
+      const state = L7461('# Project State', '', '## Current Position', '', 'Phase: AUTH-01 (Auth)', 'Plan: 1 of 2',
+        'Status: Ready to plan');
+      const { after } = moved7461(t, state, command, ['--phase', 'PAY-01', '--plans', '2'], {
+        files: { 'config.json': JSON.stringify({ phase_naming: 'custom' }) },
+        roadmap: L7461('# Roadmap', '', '## v1.0 Current', '', '### Phase AUTH-01: Auth', '', '**Goal**: a', '',
+          '### Phase PAY-01: Pay', '', '**Goal**: b'),
+      });
+      assert.match(after, new RegExp(`^Phase: PAY-01 \\(Pay\\) — ${VERBS7461[command].label}$`, 'm'));
+      assert.match(after, /^current_phase_name: Pay$/m);
+    });
+  }
+});
+
 describe('#7461 row 21: a begin-phase that does not write leaves the claim file as it was', () => {
   const { withFsFailure } = require('./helpers/fs-failure.cjs');
   const spawns = process.env.GSD_TEST_CLI_MODE === 'process'
@@ -32774,20 +32911,21 @@ describe('#7461 rows 22 and 23: documents whose lines move as before', () => {
     'Status: Ready to plan');
   const customRoadmap = L7461('# Roadmap', '', '## v1.0 Current', '', '### Phase AUTH-01: Auth', '', '**Goal**: a', '',
     '### Phase PAY-01: Pay', '', '**Goal**: b');
+  const customNaming = { files: { 'config.json': JSON.stringify({ phase_naming: 'custom' }) }, roadmap: customRoadmap };
   for (const command of Object.keys(VERBS7461)) {
     test(`#7461 row 23: custom ids, ${command}`, (t) => {
-      const { after } = moved7461(t, custom, command, ['--phase', 'PAY-01', '--name', 'Pay', '--plans', '2'],
-        { roadmap: customRoadmap });
+      const { after } = moved7461(t, custom, command, ['--phase', 'PAY-01', '--name', 'Pay', '--plans', '2'], customNaming);
       assert.match(after, new RegExp(`^Phase: PAY-01 \\(Pay\\) — ${VERBS7461[command].label}$`, 'm'));
+      assert.match(after, /^current_phase: PAY-01$/m);
       assert.match(after, /^current_phase_name: Pay$/m);
     });
   }
 
   test('#7461 row 23: custom ids, complete-phase', (t) => {
     const { after } = moved7461(t, custom.replace('Ready to plan', 'Executing Phase AUTH-01'), 'complete-phase',
-      ['--phase', 'AUTH-01'], { roadmap: customRoadmap });
-    // The base build shortens `AUTH-01` to `01` here; either spelling is accepted.
-    assert.match(after, /^Status: Phase (AUTH-)?01 complete$/m);
+      ['--phase', 'AUTH-01'], customNaming);
+    assert.match(after, /^Status: Phase AUTH-01 complete$/m);
+    assert.match(after, /^current_phase: AUTH-01$/m);
   });
 
   const bracket = { files: { 'config.json': JSON.stringify({ project_code: 'CK', phase_id_convention: 'bracket' }) } };
