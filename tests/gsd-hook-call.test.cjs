@@ -2465,7 +2465,10 @@ describe('a call counts only in the shell this install writes for (#7539)', () =
     test(`linux under ${JSON.stringify(name)}: every row gets a call of GSD's beside the PowerShell one`, (t) => {
       const { install } = shared(t, name);
       const settings = install({}, 'win32');
-      const windows = commandsOf(settings).filter((command) => command.startsWith('& '));
+      // The rows nothing repairs: a guard row's call of the very file is rewritten to the command written today.
+      const windows = commandsOf(settings).filter((command) => command.startsWith('& ')
+        && /gsd-(check-update|context-monitor)\.js/.test(command));
+      assert.strictEqual(windows.length, 2);
       install(settings, 'linux');
       for (const [file, , inShell] of rowCalls(settings, 'linux')) assert.strictEqual(inShell, 1, file);
       for (const command of windows) assert.ok(commandsOf(settings).includes(command), command);
