@@ -3552,8 +3552,8 @@ describe('executeWorktreeWaveCleanupPlan', () => {
     const { REMOVE_STALL_MS } = require('../gsd-core/bin/lib/watched-git.cjs');
 
     // `linked` reaches every worktree folder through a linked parent, so git registers another spelling than the
-    // manifest holds. `sub` puts a folder between that parent and the worktree.
-    function buildWave(t, names = ['rm1'], { lock = false, folderSuffix = '', linked = false, sub = '' } = {}) {
+    // manifest holds. `sub` puts a folder between that parent and the worktree. `inside` puts the link in the repository.
+    function buildWave(t, names = ['rm1'], { lock = false, folderSuffix = '', linked = false, sub = '', inside = false } = {}) {
       const root = createTempDir('gsd-7318-');
       t.after(() => cleanup(root));
       const repo = path.join(root, 'rr');
@@ -3570,7 +3570,7 @@ describe('executeWorktreeWaveCleanupPlan', () => {
       let parent = root;
       if (linked) {
         fs.mkdirSync(path.join(root, 'real', sub), { recursive: true });
-        parent = path.join(root, 'link');
+        parent = path.join(inside ? repo : root, 'link');
         fs.symlinkSync(path.join(root, 'real'), parent, 'junction');
       }
       const entries = names.map((name) => {
@@ -3977,6 +3977,76 @@ describe('executeWorktreeWaveCleanupPlan', () => {
         cleanup(pool);
         fs.symlinkSync(path.join(fx.root, 'nowhere'), pool, 'junction');
         assertMismatch(fx);
+      });
+
+      // The folders whose real path was asked for, from now to the end of the test.
+      function recordRealpath(t) {
+        const native = fs.realpathSync.native;
+        const asked = [];
+        t.mock.method(fs.realpathSync, 'native', (p, ...rest) => {
+          asked.push(path.resolve(String(p)));
+          return native(p, ...rest);
+        });
+        return asked;
+      }
+      const askedIn = (asked, ...tail) => asked.filter((p) => p.endsWith(path.sep + path.join(...tail)));
+
+      test('the only listed parent resolved is the one of the entry\'s own registration', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, sub: 'pool' });
+        const add = (branch, ...at) => gitFixture(['worktree', 'add', '-q', '-b', branch, path.join(fx.root, ...at)], { cwd: fx.plan.repoRoot });
+        add('stray', 'far', 'stray');
+        add('namesake', 'near', 'rm1');
+        cleanup(fx.entries[0].worktree_path);
+        const asked = recordRealpath(t);
+        assertMergedRemoved(fx);
+        assert.notEqual(askedIn(asked, 'real', 'pool').length, 0, asked.join('\n'));
+        assert.deepEqual([...askedIn(asked, 'far'), ...askedIn(asked, 'near')], []);
+      });
+
+      test('a later entry does not ask the disk of an abandoned removal', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, sub: 'pool' });
+        const [first] = fx.entries;
+        const again = { ...first, worktree_path: path.join(fx.root, 'elsewhere', 'rm1') };
+        let asked = [];
+        const rec = recordingGit(() => {
+          asked = recordRealpath(t);
+          return stalled()();
+        });
+        const result = executeWorktreeWaveCleanupPlan({ ...fx.plan, entries: [first, again] }, { execGit: rec.execGit });
+        assert.equal(result.entries[1].reason, 'branch_mismatch', JSON.stringify(result.entries[1]));
+        assert.deepEqual(askedIn(asked, 'real', 'pool'), []);
+      });
+
+      test('a parent is looked at through the injected lstat', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, sub: 'pool' });
+        const pool = path.dirname(fx.entries[0].worktree_path);
+        cleanup(pool);
+        const looked = [];
+        const lstatSafe = (p) => {
+          looked.push(p);
+          try { return fs.lstatSync(p); } catch { return null; }
+        };
+        executeWorktreeWaveCleanupPlan(fx.plan, { lstatSafe });
+        assert.ok(looked.includes(pool), looked.join('\n'));
+      });
+
+      test('a half-removed folder under a linked parent inside the repository is blocked before the merge', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, inside: true });
+        const wt = fx.entries[0].worktree_path;
+        halfRemove(wt);
+        const result = executeWorktreeWaveCleanupPlan(fx.plan);
+        assert.equal(result.entries[0].reason, 'worktree_remove_failed', JSON.stringify(result.entries[0]));
+        assert.match(result.entries[0].stderr, /is not a real directory/);
+        assert.equal(gitFixture(['rev-parse', 'HEAD'], { cwd: fx.plan.repoRoot }).trim(), fx.entries[0].expected_base, 'nothing merged');
+        assert.ok(fs.existsSync(path.join(wt, 'rm1.txt')));
+        assert.ok(fx.branches().includes(fx.entries[0].branch));
+      });
+
+      // Nothing is removed from disk for a folder that is gone, so the linked parent is no reason to keep its branch.
+      test('a removed folder under a linked parent inside the repository ends as merged_removed', (t) => {
+        const fx = buildWave(t, ['rm1'], { linked: true, inside: true });
+        cleanup(fx.entries[0].worktree_path);
+        assertMergedRemoved(fx);
       });
     });
   });
