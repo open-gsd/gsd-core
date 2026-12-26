@@ -1797,18 +1797,22 @@ const ADVANCE_PLAN_FIELDS = Object.freeze(['Current Plan', 'Total Plans in Phase
 
 /**
  * ADR-4629 §8.4: the keys of `answered` whose value in the frontmatter the file ends with is none
- * of the values the command's own lines hold. A key the frontmatter does not hold differs from nothing.
+ * of the values the command says. A key the frontmatter does not hold, or one the command says
+ * nothing comparable about (an empty or unknown status, a date line without a date), is not named.
  */
 function frontmatterDiffering(statePath: string, answered: Array<{ key: string; values: string[] }>): string[] {
   if (answered.length === 0) return [];
-  const fm = extractFrontmatter(platformReadSync(statePath) || '', statePath) as Record<string, unknown>;
-  const said = (key: string, value: string): string => {
-    if (key === 'status') return normalizeStateStatus(value, null);
+  const fm = extractFrontmatter(platformReadSync(statePath) || '', statePath) as Record<string, string | number | undefined>;
+  const said =(key: string, value: string): string | null => {
     if (key === 'current_plan') return String(Number.parseInt(value, 10));
-    return leadingCalendarDate(value) ?? value.trim();
+    if (key === 'last_activity') return leadingCalendarDate(value);
+    const status = value.trim() === '' ? 'unknown' : normalizeStateStatus(value, null);
+    return status === 'unknown' ? null : status;
   };
-  return answered.filter(({ key, values }) => fm[key] !== undefined && values.length > 0
-    && !values.some((value) => said(key, value) === said(key, String(fm[key])))).map(({ key }) => key);
+  return answered.filter(({ key, values }) => {
+    const own: Array<string | null> = values.map((value) => said(key, value)).filter((value) => value !== null);
+    return fm[key] !== undefined && own.length > 0 && !own.includes(said(key, String(fm[key])));
+  }).map(({ key }) => key);
 }
 
 function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
@@ -1870,7 +1874,7 @@ function cmdStateAdvancePlan(ctx: ProjectContext, raw: boolean): void {
   const differing = frontmatterDiffering(statePath, answered);
   if (differing.length > 0) {
     report['skipped'] = differing.map((field) => ({ field, reason: 'frontmatter_differs' }));
-    process.stderr.write(`[gsd-tools] WARNING: state advance-plan: the frontmatter key(s) ${differing.join(', ')} differ from the line this command answers for: another line of STATE.md with the same label is read first, or the label is written in a form that is not read.\n`);
+    process.stderr.write(`[gsd-tools] WARNING: state advance-plan: the frontmatter key(s) ${differing.join(', ')} do not match STATE.md's own lines.\n`);
   }
   const reason = report['reason'];
   const skipped = 'state advance-plan skipped —';

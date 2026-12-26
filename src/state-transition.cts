@@ -2401,10 +2401,12 @@ function fieldLines(lines: string[], set: LineSet, field: string): number[] {
  * a count in STATE.md. The document supplies the spelling of each position line
  * and the position it claimed, which the result names beside the new one.
  * Fields are read and written above the first level-2 heading and inside
- * `## Current Position`; `Current Plan` with its total, `Status` and `Last
- * Activity` are looked for elsewhere only when neither has them, `Plan` never.
- * With no section, the whole body. `Status` is written only over a template
- * value. `data.places` lists every line written, for the write's verification.
+ * `## Current Position`. For `Current Plan` with its total, `Status` and `Last
+ * Activity`, the line the shared field reader takes is written too when it
+ * stands above the section or neither of those answers for the field; `Plan`
+ * never elsewhere. With no section, the whole body. `Status` is written only
+ * over a template value. `data.places` lists every line written, for the write's
+ * verification; `data.answered` what the command says per frontmatter key.
  */
 function advancePlanCore(
   content: string,
@@ -2444,9 +2446,7 @@ function advancePlanCore(
   }
 
   // With a Current Position section, the text above the first level-2 heading and the section are
-  // HOME, which is read first. Written are all the text above the section and the section; what
-  // lies below it answers only for a field those do not have. With no section the whole body is one
-  // place.
+  // HOME, which is read first. With no section the whole body is one place.
   const section = stateCurrentPositionSection(body);
   const lines = body.split('\n');
   const offsets: number[] = [];
@@ -2458,16 +2458,23 @@ function advancePlanCore(
     tokenizeHeadings(body).find((h) => h.level === 2)?.offset ?? body.length,
   ));
   const home = section === null ? [above] : [above, inSection];
-  const beforeSection: LineSet = section === null ? above : between(0, section.bodyStart);
-  // The header is a place of its own, so the line read there is written whichever label comes first above.
-  const writable = section === null ? home : [above, beforeSection, inSection];
-  const below: LineSet = (i) => !writable.some((set) => set(i));
-  const has = (sets: LineSet[], field: string): boolean => sets.some((set) => fieldLines(lines, set, field).length > 0);
-  const placesFor = (field: string): LineSet[] => (has(writable, field) ? writable : [below]);
+  const homeLines = (field: string): number[] => home.flatMap((set) => fieldLines(lines, set, field));
+  // The line the shared field reader takes from the whole body.
+  const readerLine = (field: string): number | null => {
+    const at = stateFieldRead(body, field)?.at;
+    return at === undefined ? null : body.slice(0, at).split('\n').length - 1;
+  };
+  // Written: HOME's lines, and the reader's line when it stands above the section or HOME does not
+  // answer for the field.
+  const written = (field: string, answers = homeLines(field).length > 0): LineSet[] => {
+    const read = readerLine(field);
+    return section !== null && read !== null && (offsets[read] < section.bodyStart || !answers)
+      ? [...home, (i) => i === read] : home;
+  };
   const textOf = (set: LineSet): string => lines.filter((_, i) => set(i)).join('\n');
   const homeText = home.map(textOf).join('\n');
   // A HOME with a line for the current number answers for it, readable or not.
-  const ownsNumber = ['Plan', 'Current Plan'].some((field) => home.some((set) => fieldLines(lines, set, field).length > 0));
+  const ownsNumber = ['Plan', 'Current Plan'].some((field) => homeLines(field).length > 0);
   const recorded = parsePlanFields(ownsNumber ? homeText : body, homeText, body);
   if (recorded.current === null || recorded.total === null) {
     // #6168: a refusal returns the INPUT document, not `reassemble(body)`.
@@ -2521,22 +2528,35 @@ function advancePlanCore(
     }
   };
 
-  // A pair line below the section is written only where the current number was read there.
-  const pairPlaces = (field: string): LineSet[] => (ownsNumber || has(writable, 'Current Plan') ? writable : placesFor(field));
   if (counted) {
     const position = (raw: string): string | null => renumberedPlan(raw, current, total);
-    write(pairPlaces('Current Plan'), 'Current Plan', position);
-    write(pairPlaces('Total Plans in Phase'), 'Total Plans in Phase', (raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
+    write(written('Current Plan', ownsNumber), 'Current Plan', position);
+    write(written('Total Plans in Phase', ownsNumber),'Total Plans in Phase', (raw) => (PLAN_SHAPE_N.test(raw) ? raw.replace(/^\d+/, (own) => paddedAs(own, total)) : null));
     write(home, 'Plan', (raw) => (raw === '' ? `${current} of ${total}` : position(raw)), { fillsEmpty: true, sectionNamesIt: true });
   }
   const corrected = places.length > 0;
+
+  // What the command says, per frontmatter key: the position, and each field's HOME lines, else the
+  // reader's line.
+  const answered = (): Array<{ key: string; values: string[] }> => {
+    const said = (field: string): string[] => {
+      const own = homeLines(field);
+      const read = readerLine(field);
+      return (own.length > 0 || read === null ? own : [read]).map((i) => stateReplacedFieldValue(lines[i], field) ?? '');
+    };
+    return [
+      { key: 'current_plan', values: [String(current)] },
+      { key: 'status', values: said('Status') },
+      { key: 'last_activity', values: said('Last Activity') },
+    ];
+  };
 
   // #7392: the position stays on a plan that ran and ended blocked, and the text already says so.
   if (!claimsLast && !corrected && disk.state === 'position' && disk.planName !== null && disk.blocked.includes(disk.planName)) {
     return {
       content,
       updated: [],
-      data: { advanced: false, reason: 'plan_blocked', phase_dir: disk.dir, outstanding_plans: [disk.planName] },
+      data: { advanced: false, reason: 'plan_blocked', phase_dir: disk.dir, outstanding_plans: [disk.planName], answered: answered() },
     };
   }
 
@@ -2548,14 +2568,14 @@ function advancePlanCore(
     ? 'Phase complete — ready for verification'
     : summarized > 0 ? 'In progress' : null;
   if (status !== null) {
-    write(placesFor('Status'), 'Status', (raw) => (
+    write(written('Status'),'Status', (raw) => (
       (disk.state === 'position' && !movedForward && ['executing', 'paused'].includes(normalizeStateStatus(raw, null)))
         || !isStateTemplateDefault('Status', raw)
         ? null : status
     ), { fillsEmpty: true });
   }
   // The date moves with another line, and an empty one is filled. The reader and writer take either case of the label.
-  write(placesFor('Last Activity'), 'Last Activity', (raw) => (
+  write(written('Last Activity'),'Last Activity', (raw) => (
     (places.length > 0 || raw === '') && isStateTemplateDefault('Last Activity', raw) ? today : null
   ), { fillsEmpty: true });
 
@@ -2567,26 +2587,8 @@ function advancePlanCore(
 
   const sectionName = sectionWritten ? ['Current Position'] : [];
 
-  // The frontmatter keys the shared reader takes from no line this command answers for, with what
-  // its own lines say: HOME's, else those of the place it writes instead. A HOME that holds the
-  // current number answers for it whichever label it uses.
-  const written = lines.join('\n');
-  const answered = ([
-    ['current_plan', 'Current Plan'],
-    ['status', 'Status'],
-    ['last_activity', 'Last Activity'],
-  ] as const).flatMap(([key, field]) => {
-    const sets = has(home, field) || (key === 'current_plan' && ownsNumber) ? home : placesFor(field);
-    const at = stateFieldRead(written, field)?.at;
-    const read = at === undefined ? null : written.slice(0, at).split('\n').length - 1;
-    const own = sets.flatMap((set) => fieldLines(lines, set, field));
-    if (read === null ? own.length === 0 : sets.some((set) => set(read))) return [];
-    const values = key === 'current_plan' ? [String(current)] : own.map((i) => stateReplacedFieldValue(lines[i], field) ?? '');
-    return [{ key, values }];
-  });
-
   return {
-    content: places.length > 0 ? reassemble(written) : content,
+    content: places.length > 0 ? reassemble(lines.join('\n')) : content,
     updated: [...new Set(places.map((place) => place.field)), ...sectionName],
     data: {
       advanced,
@@ -2598,7 +2600,7 @@ function advancePlanCore(
       ...(disk.state === 'all_done' ? { status: 'ready_for_verification' } : {}),
       ...(reason === 'plans_outstanding' ? { phase_dir: disk.dir, outstanding_plans: disk.openPlans } : {}),
       places,
-      answered,
+      answered: answered(),
       body_updated: [...named, ...sectionName],
     },
   };
