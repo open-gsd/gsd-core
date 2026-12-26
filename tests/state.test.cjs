@@ -32702,9 +32702,27 @@ describe('#7461: phase number and name move together', () => {
     ));
   });
 
+  for (const layout of ['plain', 'bold', 'table']) {
+    test(`#7461 row 18b: complete-phase, ${layout} \`Phase\` line and no \`Status\` line -> \`29 — COMPLETE\``, (t) => {
+      const rows = {
+        plain: (phase) => [`Phase: ${phase}`, 'Plan: 1 of 2'],
+        bold: (phase) => [`**Phase:** ${phase}`, '**Plan:** 1 of 2'],
+        table: (phase) => ['| Field | Value |', '|---|---|', `| Phase | ${phase} |`, '| Plan | 1 of 2 |'],
+      }[layout];
+      const state = L7461('# S', '', '## Current Position', '', ...rows('29 (Cur name) — EXECUTING'));
+      const { after } = moved7461(t, state, 'complete-phase', ['--phase', '29']);
+      assert.strictEqual(after, L7461(
+        '---', 'gsd_state_version: "1.0"', 'milestone: v1.0', 'milestone_name: Current', 'current_phase: 29',
+        'status: unknown', 'last_updated: "2026-12-26T12:00:00.000Z"', 'progress:', '  total_phases: 2',
+        '  completed_phases: 0', '  total_plans: 4', '  completed_plans: 0', '---', '', '# S', '',
+        '## Current Position', '', ...rows('29 — COMPLETE'),
+      ));
+    });
+  }
+
   for (const [name, state] of [['no recognized line', BARE7461], ['prose Current Position', doc7461(...PROSE7461)]]) {
-    test(`#7461 row 18: complete-phase, ${name} -> refused, nothing written`, (t) => {
-      refused7461(t, state, 'complete-phase', ['--phase', '29'], /Status/);
+    test(`#7461 row 18: complete-phase, ${name} -> refused, nothing written, both lines named`, (t) => {
+      refused7461(t, state, 'complete-phase', ['--phase', '29'], /`Status:`[\s\S]*`Phase:`/);
     });
   }
 
