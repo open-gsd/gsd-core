@@ -195,6 +195,45 @@ describe('classifyContent — happy-path signals', () => {
   // detector.
 });
 
+describe('#7612 native path.relative comparisons', () => {
+  test('flags the workflow table lookup from agent-mode-parity', () => {
+    const fixture = `
+      const rows = [{ workflow: 'gsd-core/workflows/plan-phase.md' }];
+      const rel = path.relative(ROOT, file);
+      const binds = (row) => row.workflow === rel && row.agent === d.agent;
+      rows.some(binds);
+    `;
+    assert.deepEqual(classifyContent(fixture).signals, ['relative-path-comparison']);
+    assert.equal(classifyUnstrippedContent(fixture).needsRealOs, false);
+    assert.equal(classifyMacosContent(fixture).needsRealOs, false);
+  });
+
+  test('flags direct and named comparisons and lookups against fixed paths', () => {
+    for (const fixture of [
+      "assert.equal(path.relative(root, file), 'dir/a.md');",
+      "const name = path.relative(root, file); if (name !== 'dir/a.md') fail();",
+      "const files = new Set(['dir/a.md']); files.has(path.relative(root, file));",
+      "const files = { 'dir/a.md': true }; const key = path.relative(root, file); files[key];",
+    ]) {
+      assert.deepEqual(classifyContent(fixture).signals, ['relative-path-comparison'], fixture);
+    }
+  });
+
+  test('ignores diagnostics, unrelated literals, single filenames and normalized paths', () => {
+    for (const fixture of [
+      'throw new Error(`${path.relative(ROOT, file)}: unexpected`);',
+      "const rel = path.relative(root, file); assert.equal(other, 'dir/a.md', rel);",
+      "const rel = path.relative(root, file); if (rel === 'CHANGELOG.md') return;",
+      "const files = new Set(['dir/a.md']); seen.has(path.relative(root, file));",
+      "const rel = path.relative(root, file).split(path.sep).join('/'); assert.equal(rel, 'dir/a.md');",
+      String.raw`assert.equal(path.relative(root, file).replace(/\\/g, '/'), 'dir/a.md');`,
+      "const rel = toPosixPath(path.relative(root, file)); assert.equal(rel, 'dir/a.md');",
+    ]) {
+      assert.equal(classifyContent(fixture).needsRealOs, false, fixture);
+    }
+  });
+});
+
 describe('classifyContent — negative / hostile inputs', () => {
   test('does not flag a clean in-process unit test', () => {
     const fixture = "const assert = require('node:assert/strict');\ntest('adds numbers', () => { assert.equal(1 + 1, 2); });";

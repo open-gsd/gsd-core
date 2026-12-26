@@ -49,6 +49,10 @@ const AGENTS_DIR = path.join(ROOT, 'agents');
 const REFERENCES_DIR = path.join(ROOT, 'gsd-core', 'references');
 const INGEST_MODE = 'new-project-from-ingest';
 
+function repoPath(file, pathApi = path) {
+  return pathApi.relative(ROOT, file);
+}
+
 // allow-test-rule: runtime-contract-is-the-product (#6696)
 // Workflow, command and agent Markdown are the installed AI instructions: the
 // delegation prompt a workflow sends and the mode block an agent defines are
@@ -518,6 +522,13 @@ function placeholderTokens(text) {
 }
 
 describe('#6696 agent mode parity: workflow Mode lines vs agent <mode> blocks', () => {
+  test('#7612 repository paths match the slash-separated workflow rows on both platforms', () => {
+    for (const pathApi of [path.win32, path.posix]) {
+      const file = pathApi.join(ROOT, 'gsd-core', 'workflows', 'plan-phase.md');
+      assert.equal(repoPath(file, pathApi), 'gsd-core/workflows/plan-phase.md');
+    }
+  });
+
   test('every Mode: passed to a gsd-* agent is defined by that agent (full and compact)', () => {
     const missing = [];
     for (const use of allModeUses()) {
