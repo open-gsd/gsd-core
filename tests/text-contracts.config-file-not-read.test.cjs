@@ -392,4 +392,14 @@ describe('a crafted file is judged in one pass', () => {
     assert.deepEqual(rulesOf(bash(backtick)), [null]);
     assert.deepEqual(rulesOf(bash(backtick, 'echo "$P"')), [null]);
   });
+
+  // A shell test prints nothing itself, but a command inside it can write past it.
+  for (const [line, rule] of [
+    ['if [ -f "${R:-.}/.planning/config.json" ]; then', 'code-tests-the-path'],
+    ['[[ -f "$(gsd_run query config-path --raw)" ]]', 'code-tests-the-path'],
+    ['[ -n "$(cat .planning/config.json >&2)" ]', null],
+    ['[ -n "`cat .planning/config.json >/dev/tty`" ]', null],
+  ]) {
+    test(`a shell test: ${line}`, () => assert.deepEqual(rulesOf(bash(line)), [rule]));
+  }
 });
