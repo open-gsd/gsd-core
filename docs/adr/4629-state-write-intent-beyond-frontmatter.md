@@ -530,10 +530,11 @@ for the phase number, `planned-phase` moved the name, left the number and exited
   declaration: the name, the `Also planned` entry, and that no pointer moves because another phase executes.
 - **One id.** A command has one phase id: the one given, trimmed and written whole. After the write the lines and
   `current_phase` hold the same text, never a shorter form (`11` beside `11-01`) or another padding. `complete-phase` keeps
-  the spelling the file records for that phase. One comparison, with the project's convention, says whether two ids are one
+  the spelling the file records for that phase when it can read that id whole, else it writes the given one. One comparison, with the project's convention, says whether two ids are one
   phase; `3-01` and `3-02` are two. The lines say which phase the file is on; the key does only where no line names one. In
   stored text a plain word, or a letter prefix that is not the project's code, belongs to an id only when the project lists
-  it, the command asks for it, these commands wrote it (their marker or status), or the key and a line both hold it.
+  it, the command asks for it, or these commands wrote it: their marker on the `Phase` line, or their text in `Status` or
+  `Last Activity`. The key proves nothing, because the sync copies the `Current Phase` line into it.
 - **The position line says what executes.** While the `Phase` line, or without one a `Current Phase` header with
   `Executing Phase N`, names another executing phase, `planned-phase` writes only `Also planned`; with no section to hold
   that entry it is refused.
