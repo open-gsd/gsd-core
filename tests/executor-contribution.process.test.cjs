@@ -76,7 +76,7 @@ describe('delivery to the executor prompt (#7143): runs the shipped line and the
       description: 'Executor contribution probe.', tier: 'standard', requires: [],
       engines: { gsd: '>=1.13.0' }, runtimeCompat: { supported: ['*'], unsupported: [] },
       skills: [], agents: [], hooks: [], config: {}, steps: [], gates: [],
-      contributions: [{ point: 'execute:wave:pre', into: 'executor', fragment: { inline: MARKER }, produces: [], consumes: [] }],
+      contributions: [{ point: 'execute:wave:pre', into: 'executor', fragment: { inline: `${MARKER} /gsd:execute-phase` }, produces: [], consumes: [] }],
     }));
     const vars = { GSD_HOME: home, GSD_WORKSTREAM: '', GSD_PROJECT: '' };
     const installed = await runGsdToolsAsync(['capability', 'install', src, '--scope', 'project', '--yes', '--raw'], cwd, vars);
@@ -85,7 +85,7 @@ describe('delivery to the executor prompt (#7143): runs the shipped line and the
     const gsdRun = `gsd_run() { "${process.execPath.replaceAll('\\', '/')}" "${TOOLS_PATH.replaceAll('\\', '/')}" "$@"; }`;
     const r = runShippedLine(gsdRun, cwd, isolatedEnv({ home, override: { ...vars, GSD_WS: '' } }));
     assert.equal(r.exitCode, 0, r.stderr);
-    assert.equal(r.stdout, `EXECUTOR_CONTRIBUTIONS=${OPEN}\n<contribution from="executor-probe">\n${MARKER}\n</contribution>\n${CLOSE}\n`);
+    assert.equal(r.stdout, `EXECUTOR_CONTRIBUTIONS=${OPEN}\n<contribution from="executor-probe">\n${MARKER} $gsd-execute-phase\n</contribution>\n${CLOSE}\n`);
   });
 
   test('an unknown --runtime override is named on stderr, not dropped', (t) => {
@@ -140,6 +140,7 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
 
   test('submits and writes the manifest', (t) => {
     const cwd = project(t);
+    fs.writeFileSync(path.join(cwd, '.planning', 'config.json'), JSON.stringify({ runtime: 'codex' }));
     const command = fence().replaceAll('<plan_id>', '3.1').replaceAll('<phase>', '3')
       .replaceAll('<artifact_path>', 'out.h5').replaceAll('<verification_command>', 'test -s out.h5');
     const r = run(cwd, command);
@@ -147,6 +148,7 @@ describe('the external-job guidance command (#7282): runs the fragment line unde
     const manifest = JSON.parse(fs.readFileSync(path.join(cwd, '.planning', 'async-jobs', '4242.json'), 'utf8'));
     assert.deepEqual(manifest.expected_artifacts, ['out.h5']);
     assert.equal(manifest.verification_command, 'test -s out.h5');
+    assert.equal(manifest.resume_command, '$gsd-execute-phase 3');
     assert.ok(manifest.submit_command.endsWith('--output=Artifacts/jobs/%j/out.log ./run.sh'), manifest.submit_command);
   });
 

@@ -27,6 +27,7 @@ const path = require('node:path');
 
 const { ExitError, runMain } = require('./lib/cli-exit.cjs');
 const m = require('../gsd-core/bin/lib/external-job.cjs');
+const { runtimeCommand } = require('../gsd-core/bin/lib/runtime-slash.cjs');
 
 // #1164 refinements B + C: the adapter now resolves external_job.* settings
 // through the canonical capability-config seam (resolveConfigKey in
@@ -135,10 +136,9 @@ function cmdSubmit(flags, cwd) {
   const sbatchCmd = flags['--'];
   const expected = flags.expected.split(',').map((s) => s.trim()).filter(Boolean);
   const verify = flags.verify;
-  const resume = flags.resume || ('/gsd-execute-phase ' + phase);
-
   // Resolve settings from config/env before any subprocess (env > config > default).
   const planningDir = findPlanningDir(cwd);
+  const resume = flags.resume || runtimeCommand(path.dirname(planningDir), 'execute-phase ' + phase);
   const settings = resolveExternalJobSettings({
     cwd: path.dirname(planningDir),
     env: process.env,
