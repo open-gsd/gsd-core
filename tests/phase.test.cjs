@@ -21894,6 +21894,13 @@ describe('phase remove: summary files stop the delete (#7521)', () => {
     });
   }
 
+  test('a removal cut while it wrote its record renamed nothing, and the advice says so', () => {
+    const temp = `${RECORD}.restore.1.0a1b2c3d`;
+    fs.writeFileSync(path.join(tmpDir, ...temp.split('/')), '{');
+    const error = assertRefusedEvenForced(['phase', 'remove', '2']);
+    assert.ok(error.includes('That removal was cut before it renamed anything: delete what is named, then retry.'), error);
+  });
+
   for (const count of [4, 5, 6]) {
     test(`the advice names at most 5 renames to take back (${count})`, () => {
       const renames = Array.from({ length: count }, (_, i) => [`${i + 3}-x${i}`, `${i + 2}-x${i}`]);
