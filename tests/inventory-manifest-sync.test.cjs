@@ -188,7 +188,8 @@ test('row 6 — a command row is matched on its Source link, not its display nam
   const text = emptySections({
     Commands:
       '| Command | Role | Source |\n|---|---|---|\n' +
-      '| `/gsd-workflow` | Phase pipeline router. | [commands/gsd/ns-workflow.md](../commands/gsd/ns-workflow.md) |',
+      // A display name that differs from the file name, so only the link can match.
+      '| `/gsd-shown-otherwise` | Phase pipeline router. | [commands/gsd/ns-workflow.md](../commands/gsd/ns-workflow.md) |',
   });
 
   assert.deepStrictEqual(

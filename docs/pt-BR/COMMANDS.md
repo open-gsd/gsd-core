@@ -19,12 +19,12 @@ Seis roteadores de namespace são incluídos como pontos de entrada de primeiro 
 
 | Comando | Roteia para |
 |---------|-------------|
-| `/gsd-workflow` | Pipeline de fases — discuss / plan / execute / verify / phase / progress |
-| `/gsd-project` | Ciclo de vida do projeto — milestones, auditorias, resumo |
-| `/gsd-quality` | Portões de qualidade — revisão de código, debug, auditoria, segurança, eval, ui |
-| `/gsd-context` | Inteligência da base de código — map, graphify, docs, learnings |
-| `/gsd-manage` | Gerenciamento — config, workspace, workstreams, thread, update, ship, inbox |
-| `/gsd-ideate` | Exploração e captura — explore, sketch, spike, spec, capture |
+| `/gsd-ns-workflow` | Pipeline de fases — discuss / plan / execute / verify / phase / progress |
+| `/gsd-ns-project` | Ciclo de vida do projeto — milestones, auditorias, resumo |
+| `/gsd-ns-review` | Portões de qualidade — revisão de código, debug, auditoria, segurança, eval, ui |
+| `/gsd-ns-context` | Inteligência da base de código — map, graphify, docs, learnings |
+| `/gsd-ns-manage` | Gerenciamento — config, workspace, workstreams, thread, update, ship, inbox |
+| `/gsd-ns-ideate` | Exploração e captura — explore, sketch, spike, spec, capture |
 
 Os skills de namespace são **aditivos** — todo comando concreto existente (por exemplo, `/gsd-plan-phase`, `/gsd-code-review --fix`) ainda pode ser invocado diretamente.
 

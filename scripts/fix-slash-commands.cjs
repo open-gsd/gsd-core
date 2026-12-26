@@ -91,6 +91,8 @@ function transformContentToHyphen(src, cmdNames) {
   return src.replace(pattern, (_, cmd) => `gsd-${cmd}`);
 }
 
+// Its own list, not command-names.generated.cjs: main() checks nothing before a name, so the
+// generated `dev-preferences` would rewrite `skills/gsd-dev-preferences` (#6054).
 function readCmdNames() {
   try {
     return fs.readdirSync(COMMANDS_DIR)
