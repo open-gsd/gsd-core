@@ -118,8 +118,10 @@ describe('#7318 runWatchedGit in real processes: the monitor, the looker and the
     const result = runWatchedGit([script, watched, pidFile], { cwd: root, program: process.execPath, watch: { dir: watched, lookMs: 500, stallMs: 20_000 } });
 
     // The program that holds the pipes is not git's to kill; end it here, before the folder is removed.
-    try { process.kill(Number(fs.readFileSync(pidFile, 'utf8'))); } catch { /* never started, or gone */ }
+    let holderWasThere = false;
+    try { holderWasThere = process.kill(Number(fs.readFileSync(pidFile, 'utf8'))); } catch { /* never started, or gone */ }
 
+    assert.equal(holderWasThere, true, 'the process that holds the pipes outlived the run');
     assert.equal(result.stalled, true, result.stderr);
     assert.equal(result.counted, true, 'the monitor heard a total from the looker it started');
     assert.notEqual(result.exitCode, 0);
