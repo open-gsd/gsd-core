@@ -1580,14 +1580,19 @@ describe('roadmap upgrade with a config.json it cannot use (#7517)', () => {
     const before = tree(planning);
     const lockPath = path.join(planning, '.lock');
     const realWrite = fs.writeFileSync;
+    // #7517: the lock is taken once before the first change, then again for the stamp; its body is written beside it
+    // first. The first take succeeds here, the stamp's fails.
+    let takes = 0;
     mock.method(fs, 'writeFileSync', function (file, ...rest) {
-      if (String(file) === lockPath) throw Object.assign(new Error('ENOSPC: no space left on device, open'), { code: 'ENOSPC' });
+      if (String(file).startsWith(lockPath) && ++takes > 1) {
+        throw Object.assign(new Error('ENOSPC: no space left on device, open'), { code: 'ENOSPC' });
+      }
       return realWrite.call(this, file, ...rest);
     });
 
     assert.throws(
       () => applyMigration(stubProjectContext(dir), plan, { dryRun: false }),
-      /^Error: Migration failed and rolled back: ENOSPC/,
+      /^Error: Migration failed and rolled back: Could not create the lock .*\(ENOSPC\)/,
     );
     mock.restoreAll();
     assert.deepEqual(tree(planning), before);
