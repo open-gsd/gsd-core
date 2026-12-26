@@ -29726,8 +29726,8 @@ describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
     cli7459(plain, args);
     const fed = (content) => keys.map((key) => [key, fmOf7459(content)[key]]);
     // #7459: an emptied line leaves the key to another line of its label that
-    // is read; a `Phase:` line is read from Current Position only.
-    const remaining = value === '' && (where === 'same' || field !== 'Phase')
+    // is read and stands beside it; an archived one does not take over.
+    const remaining = value === '' && where === 'same'
       ? others.find(([s]) => s !== 'outer')?.[1] : undefined;
     const left = remaining === undefined || keys.length === 0 ? undefined : REMAINING[remaining];
     return { refused: false, got: fed(project.read()), want: left === undefined ? fed(plain.read()) : keys.map((key, i) => [key, left[i]]) };

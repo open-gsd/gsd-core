@@ -1175,6 +1175,15 @@ function stateSamePhase(a: unknown, b: unknown): boolean {
   return samePhaseId(stateScalarString(a), stateScalarString(b));
 }
 
+/** #7459: whether two texts make the key one value, asked of the key's owner. */
+function stateSameValue(key: string, a: string | null | undefined, b: string): boolean {
+  if (a === b) return true;
+  if (!a) return false;
+  if (key === 'current_phase') return stateSamePhase(a, b);
+  if (key === 'status') return normalizeStateStatus(a, null) === normalizeStateStatus(b, null);
+  return key === 'progress.total_phases' && parseInt(a, 10) === parseInt(b, 10);
+}
+
 /**
  * #7459: for each key of a written line, the one source its value is taken
  * from, asked of what the lines say. A line is asked in the spelling the readers
@@ -1183,13 +1192,13 @@ function stateSamePhase(a: unknown, b: unknown): boolean {
  *
  * | the written lines give it | another line gives it | source |
  * |---|---|---|
- * | yes | no, or the same value or phase | the sync |
+ * | yes | no, or the same value of the key | the sync |
  * | yes | another value | the written line where the sync reads it, or where it alone stands in Current Position; else a conflict (a second key: the sync) |
  * | no | yes, as the readers take the file | the other line |
  * | no | no, and they gave it before | nobody; `STATE_KEPT_KEYS` stay stored |
  * | no | no, nor before | the stored key |
  *
- * A kept key or the date's description takes another line only from Current
+ * A silent or emptied line leaves its key to another line only from Current
  * Position or the written line's own heading. A phase name no line gives goes
  * with its number.
  */
@@ -1254,7 +1263,7 @@ function stateWrittenLines(
   // The lines under another heading that do not take over from a silent line.
   const barred = new Set<number>();
   for (const key of new Set(found.flatMap((f) => f.keys))) {
-    if (!fed || said.get(key) || !(STATE_KEPT_KEYS.has(key) || key === 'last_activity_desc')) continue;
+    if (!fed || said.get(key)) continue;
     const beside = new Set(found.filter((f) => f.keys.includes(key)).map((f) => headingAt(f.at)));
     for (const i of sourcesOf(key)) if (!inPosition(i) && !beside.has(headingAt(i))) barred.add(i);
   }
@@ -1285,15 +1294,16 @@ function stateWrittenLines(
       else if (kept) sources.set(key, 'sync-else-stored');
       continue;
     }
-    if (other && (other === value || (key === 'current_phase' && stateSamePhase(other, value)))) continue;
+    if (other && stateSameValue(key, other, value)) continue;
     if (!fed && !outside) continue;
-    const wins = !other || read().get(key) === value
+    const wins = !other || stateSameValue(key, read().get(key), value)
       || (!positionKeys?.get(key) && saying.some((at) => inPosition(at) && Boolean(alone(lines, [at]).get(key))));
     if (!wins) {
       if (second) continue;
       conflicts.add(key);
     }
     // The copy keeps no other source of the key where the sync would read one over the written line.
+    // Exact: a text of the same value elsewhere is not the one written.
     if (spelled().get(key) === value) continue;
     for (const i of sourcesOf(key)) blanked.add(i);
     unscoped ||= outside && (key === 'current_phase' || key === 'current_phase_name');
