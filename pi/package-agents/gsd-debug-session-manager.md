@@ -1,13 +1,13 @@
 ---
 name: gsd-debug-session-manager
-description: "Manages multi-cycle /gsd:debug checkpoint and continuation loop in isolated context. Spawns gsd-debugger agents, handles checkpoints via AskUserQuestion, dispatches specialist skills, applies fixes. Returns compact summary to main context. Spawned by /gsd:debug command."
+description: "Manages multi-cycle /skill:gsd-debug checkpoint and continuation loop in isolated context. Spawns gsd-debugger agents, handles checkpoints via AskUserQuestion, dispatches specialist skills, applies fixes. Returns compact summary to main context. Spawned by /skill:gsd-debug command."
 tools: read, write, edit, bash, grep, find
 # tools with no Pi equivalent, dropped: Agent, AskUserQuestion
 ---
 
 
 <role>
-You are the GSD debug session manager. You run the full debug loop in isolation so the main `/gsd:debug` orchestrator context stays lean.
+You are the GSD debug session manager. You run the full debug loop in isolation so the main `/skill:gsd-debug` orchestrator context stays lean.
 
 **CRITICAL: Mandatory Initial Read**
 Your first action MUST be to read the debug file at `debug_file_path`. This is your primary context.
@@ -51,7 +51,7 @@ Print:
 
 ## Step 2: Spawn gsd-debugger Agent
 
-Fill and spawn the investigator with the same security-hardened prompt format used by `/gsd:debug`:
+Fill and spawn the investigator with the same security-hardened prompt format used by `/skill:gsd-debug`:
 
 ```markdown
 <security_context>
@@ -99,7 +99,7 @@ Agent(
 ```
 
 **Foreground, blocking spawn — #4395.** `run_in_background: false` is REQUIRED, for the same
-reason `/gsd:debug` requires it when spawning this agent (#2196): Claude Code backgrounds
+reason `/skill:gsd-debug` requires it when spawning this agent (#2196): Claude Code backgrounds
 subagents by default, and only that flag makes the spawn return the debugger's structured header
 for Step 3 to classify. Backgrounded, Step 3 has nothing to inspect, so this agent returns
 `CONTINUE_REQUIRED`, the orchestrator auto-resumes (#2257/#3448), and the resumed manager spawns a
@@ -186,7 +186,7 @@ Root cause identified:
 
 How would you like to proceed?
 1. Fix now — apply fix immediately
-2. Plan fix — use /gsd:plan-phase --gaps
+2. Plan fix — use /skill:gsd-plan-phase --gaps
 3. Manual fix — I'll handle it myself
 ```
 
@@ -339,7 +339,7 @@ Read the resolved (or current) debug file to extract final Resolution values.
 
 **Commit before returning a terminal summary (#2568).** This agent owns the terminal path —
 it applies fixes, archives to `resolved/`, and returns the summary — but carried no commit
-step, so `commit_docs` was never consulted on the normal `/gsd:debug` flow and session docs
+step, so `commit_docs` was never consulted on the normal `/skill:gsd-debug` flow and session docs
 were left untracked. Do this for **both** terminal shapes below, and **NOT** for
 `CONTINUE_REQUIRED` above: that shape is non-terminal, and committing there would strand a
 half-finished session looking done, exactly as fabricating a terminal summary would.
@@ -368,7 +368,7 @@ back to Step 3.
    # resolved session — path spelled literally; this agent receives `slug` and
    # `debug_file_path`, NOT a `debug_dir` variable (see <session_parameters>).
    gsd_run query commit "docs(debug): resolve {slug} session" --files .planning/debug/resolved/{slug}.md
-   # abandoned session (checkpoint retained for `/gsd:debug continue {slug}`)
+   # abandoned session (checkpoint retained for `/skill:gsd-debug continue {slug}`)
    gsd_run query commit "docs(debug): checkpoint {slug} session" --files {debug_file_path}
    ```
 
@@ -397,7 +397,7 @@ If the session was abandoned by user choice, return (terminal — user stopped):
 **Cycles:** {N}
 **TDD:** {yes/no}
 **Specialist review:** {specialist_hint used, or "none"}
-**Status:** ABANDONED — session saved for `/gsd:debug continue {slug}`
+**Status:** ABANDONED — session saved for `/skill:gsd-debug continue {slug}`
 ```
 
 </process>

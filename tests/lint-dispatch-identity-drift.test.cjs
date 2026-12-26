@@ -234,6 +234,15 @@ test('parsers: comments naming the marker are not drift, and the owner source wi
   assert.equal(same[0].variant, 'verbatim-copy');
 });
 
+test('parsers: the owner marker source, which reads either separator, and each spelling of it are drift', () => {
+  const s = owner.DISPATCH_PARSE_SOURCES;
+  const found = findParserDrift(`const r = new RegExp(${JSON.stringify(s.marker)}, ${JSON.stringify(s.markerFlags)});\n`, s);
+  assert.equal(found[0]?.variant, 'verbatim-copy');
+  for (const source of ['gsd:dispatch', 'gsd-dispatch', 'gsd[:-]dispatch']) {
+    assert.equal(findParserDrift(`const r = /\\[${source} phase/;\n`, s).length, 1, source);
+  }
+});
+
 test('templates: a marker whose word is assembled by a format placeholder is drift', () => {
   assert.equal(findTemplateDrift('printf "[gsd:%s phase=%s plan=%s]" dispatch 1 2\n').length, 1);
   assert.equal(findTemplateDrift('echo "[gsd:${WORD} phase=1]"\n').length, 1);

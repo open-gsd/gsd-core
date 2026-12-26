@@ -508,6 +508,18 @@ function planCorpusTree(source: string, destination: string): { files: PlannedFi
   return { files: walkStaged('config', source, destination), trees: [{ source, dest: destination }] };
 }
 
+/**
+ * The corpus copies a skills runtime keeps below `gsd-core/`. They are the authoring source the
+ * Runtime Surface re-stages from, so the D5 check skips them by this list (#6054).
+ */
+function corpusTrees(packageRoot: string, configDir: string): Array<Tree & { kind: 'commands' | 'agents' }> {
+  const corpusRoot = path.join(configDir, 'gsd-core');
+  return [
+    { kind: 'commands', source: path.join(packageRoot, 'commands', 'gsd'), dest: path.join(corpusRoot, 'commands', 'gsd') },
+    { kind: 'agents', source: path.join(packageRoot, 'agents'), dest: path.join(corpusRoot, 'agents') },
+  ];
+}
+
 /** One flattened OpenCode-family command; the install rewrites and converts its content. */
 function familyCommandEntry(source: string, dest: string): PlannedFile {
   return { section: 'artifact-kinds', root: 'config', mode: 'copy', source, dest, transform: 'command' };
@@ -811,12 +823,8 @@ function stageArtifactKinds(ctx: PlanContext, cleanupDirs: string[]): PlannedFil
     // The durable Runtime Surface corpus; its installed text is rewritten in place afterwards
     // for runtimes that declare `rewritesClaudeOnlyForms` (#4779).
     const required = requiredRuntimeSurfaceSources(layout, ctx.scope);
-    const corpusRoot = path.join(ctx.configDir, 'gsd-core');
-    if (required.has('commands')) {
-      files.push(...planCorpusTree(commandsDir, path.join(corpusRoot, 'commands', 'gsd')).files);
-    }
-    if (required.has('agents')) {
-      files.push(...planCorpusTree(path.join(ctx.packageRoot, 'agents'), path.join(corpusRoot, 'agents')).files);
+    for (const tree of corpusTrees(ctx.packageRoot, ctx.configDir)) {
+      if (required.has(tree.kind)) files.push(...planCorpusTree(tree.source, tree.dest).files);
     }
   }
 
@@ -1284,6 +1292,7 @@ export = {
   planScripts,
   planStagedKind,
   planCorpusTree,
+  corpusTrees,
   planFamilyCommands,
   familyCommandEntry,
   planFamilySkills,

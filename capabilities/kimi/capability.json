@@ -49,7 +49,7 @@
       "skills",
       "commands"
     ],
-    "commandStyle": "slash-hyphen",
+    "commandStyle": "skill-slash",
     "hooksSurface": "kimi-hooks-toml",
     "hookEvents": "claude",
     "sandboxTier": "none",

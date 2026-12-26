@@ -272,7 +272,7 @@ On the Claude runtime, fully-qualified Claude model IDs are honored as explicit 
 
 ## Switching Profiles
 
-Runtime: `/gsd-set-profile <profile>`
+Runtime: `/gsd:config --profile <profile>`
 
 Per-project default, which is stored in `.planning/config.json`:
 ```json

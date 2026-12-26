@@ -37,6 +37,7 @@ const { output: coreOutput, error: coreError } = ioMod;
 import verificationMod = require('./verification.cjs');
 const { resolvePhaseArtifactFile } = verificationMod;
 import { PathAcceptance } from './security.cjs';
+import { formatCommandsInText, resolveRuntime } from './runtime-slash.cjs';
 import { requirePlanningArtifactPath, resolveProjectContext, requireProjectContext, type ProjectContext } from './project-context.cjs';
 import { platformWriteSync, toPosixPath } from './shell-command-projection.cjs';
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- #6533: CJS module without typed exports
@@ -1024,7 +1025,13 @@ function cmdLoopRenderHooks(
     }
   }
 
-  const rendered = renderLoopHooks({ point: result.point, activeHooks: result.activeHooks });
+  // Capability fragments are authored once; the runtime's command form is filled in here (#6054).
+  const runtime = typeof options['runtime'] === 'string' ? options['runtime'] : resolveRuntime(cwd);
+  const activeHooks = result.activeHooks.map((hook) => (hook.fragment?.inline
+    ? { ...hook, fragment: { ...hook.fragment, inline: formatCommandsInText(hook.fragment.inline, runtime) } }
+    : hook));
+
+  const rendered = renderLoopHooks({ point: result.point, activeHooks });
   const envelope: {
     point: string;
     activeHooks: ActiveHook[];
@@ -1034,7 +1041,7 @@ function cmdLoopRenderHooks(
     skippedHooks?: SkippedHook[];
   } = {
     point: result.point,
-    activeHooks: result.activeHooks,
+    activeHooks,
     rendered,
   };
   if (renderContext === 'quick') envelope.quickContext = quickContext;
