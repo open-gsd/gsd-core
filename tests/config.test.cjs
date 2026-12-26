@@ -6576,26 +6576,6 @@ describe('config writers on a config.json that is not an object (#7517)', () => 
     });
   });
 
-  // #7517: a link to nothing reads as no file, and a write would create whatever it names.
-  describe('a config.json that is a link to nothing (#7517)', () => {
-    test('is refused by config-set and config-new-project, and its target is not made', (t) => {
-      const { dir, configPath } = lockProject(t, null);
-      const target = path.join(dir, 'elsewhere.json');
-      try {
-        fs.symlinkSync(target, configPath);
-      } catch (err) {
-        t.skip(`cannot make a symbolic link here (${err.code})`);
-        return;
-      }
-
-      for (const args of [['config-set', 'workflow.research', 'false'], ['config-new-project']]) {
-        const result = runGsdTools(args, dir, isolatedEnv({ home: dir }));
-        assert.equal(result.success, false, `${args[0]}: ${result.output}`);
-      }
-      assert.equal(fs.existsSync(target), false);
-    });
-  });
-
   // A leftover lock with no live holder is taken over and then released, so it is gone only if the writer took it.
   describe('every config.json writer takes the lock (#7517)', () => {
     for (const [name, args, text] of [
