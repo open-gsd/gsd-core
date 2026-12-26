@@ -212,8 +212,8 @@ and measured-`updated[]` already catch them.
   overwritten with success).
 - **Acceptance targets (C3+ migration).** #4763 (both halves), #4901, #4824.
 - **Enforced by.** `tests/state.test.cjs`, the block `#7456 (ADR-4629 §8.6): write intents name their subject
-  and expected prior`. The six section commands build an intent (#7458); the rule binds
-  every other caller as it is migrated.
+  and expected prior`. The six section commands (#7458) and the four field commands (#7459)
+  build an intent; the rule binds every other caller as it is migrated.
 
 ## Scan surface (declared — ADR-3180 Decision 4(d))
 
@@ -425,6 +425,69 @@ from the earlier value for a milestone with an open phase.
   a part of the file that the operation left alone, is the sync's change.
 - **Empty pointers.** A pointer line without a value names nothing, whether or not a space follows it, so trimming
   that space is not a pointer move.
+
+**Amendment 6 (2026-12-25) — the field commands on the verifying executor, and the placeholder name (#7459, #4316).**
+`state patch`, `state update`, `state update-progress` and the paused-status repair of `state session-resume` run
+through `applyStateWriteIntent`. The rules below are enforced by the `#7459` blocks in `tests/state.test.cjs`,
+`tests/session-verbs.test.cjs` and `tests/roadmap-parser.test.cjs`.
+
+- **Expected values from the change itself.** `patch` and `update` write what the caller named, by rules of their
+  own (which line, which bold form). An intent with `expected: 'transition'` takes each field's expected value from
+  the result of that one change, under the lock, and compares it with the file. A field that the change did not
+  find is not asserted; the command reports it as `failed` or `updated: false`, exit 0, as before. A field that it
+  wrote and that the file does not hold afterwards is `required_assertion_missed`, exit 1. An intent without
+  the marker still has to state its values.
+- **Its scope.** The frontmatter keys such a write may change are those of its named fields, `progress.*` where a
+  named field asks for a recount, and what the sync makes of the unchanged file (Amendment 5). The body is compared
+  line by line, first with the change's own result, where only the lines of its fields may differ, then with
+  the text to be saved, where only the sync's own changes may be added. Anything else is out of scope (§8.3).
+- **`Progress` is best-effort.** Where phases are measured, the sync draws the measured percent over a given one. The
+  command then says so and names the measured percent. On a line that the readers do not read, such as
+  `**Progress**: 50%`, nothing would be recounted, so there it is required.
+- **Read-then-write commands work under the lock.** `refresh-progress-line` and `clear-paused-status` test their
+  conditions and count the disk on the locked text, with the scan cache cleared. They need no prior.
+- **`target: 'frontmatter'`.** The paused repair changes the `status` key while the body `Status` line stays, so an
+  assertion can name the key alone. A refused or failed repair never ends the resume; it is the `reason` in its output.
+- **The subject** (§8.6) of these four writes is the stored milestone. The list of pointer targets is unchanged. A field
+  write that names `Plan` declares the pointer by that, because the `Plan` line is one of the pointer's values.
+- **The keys follow the written line.** The writer takes `**Field**: value`, with the colon outside the bold, and the
+  readers do not, so a write reported success while the frontmatter kept the old value. The readers stay as they are:
+  ADR-3180 §7.7 rejects widening `stateExtractField`, and a wider reader took the lines of archive sections. The line
+  keeps its spelling (#6922). Instead `state update` and `state patch` decide, for any spelling and for each key of a
+  written line, where its value comes from:
+
+  | The written line gives the key | Another line gives it | The key becomes |
+  |---|---|---|
+  | yes | no, or the same value | what the lines say |
+  | yes | another value | what the written line says, if the sync reads that line first or only it stands in Current Position; otherwise the write is refused |
+  | no | | what the sync makes of the same command on a line spelled `Field: value`, as before |
+
+  "Another line" means a line the sync reads: not one spelled `**Field**: value` that this command did not write. A
+  conflict on `progress.total_phases`, which the sync recounts, is refused only when the key would change. A line
+  without a value gives nothing: an emptied one, or `Phase: Not started`, which has no number. Values are compared by
+  what the key becomes: `Executing Phase 1` and `In progress` are one status, `01` and `1` one phase.
+
+  The command runs the sync on the changed file and on a copy without the stored keys and without the lines that the
+  written one goes before, and sets the keys that differ. So a key that an earlier write left outdated is corrected,
+  also when the line already had the given text. When only the written line stands in Current Position, the next
+  `state sync` that writes takes the other line again, as before. `**Progress**:` is always refused, because the sync
+  counts and draws that field itself.
+
+  Own rules for lines without a value were tried and dropped: which other line should then count, and whether the
+  stored key should stay, had a wrong answer for some file each time. The issue asks for written values only.
+- **Second keys.** `Phase` also feeds the phase's name, `Last Activity` its description. They never cause a refusal: where
+  another line gives a different one, the sync's reading stands. A name that no line gives goes when the phase changes and
+  stays when it does not, also when its own line was emptied; this is the one difference from the sync's result. While
+  the sync still finds a name line elsewhere, such as in an archive, its result stands. `Current Phase` feeds only the
+  number, `Paused At` only `paused_at`.
+- **Closed fences hide fields.** The frontmatter readers take no field from a line in a closed code fence, as the field
+  writers already did.
+- **A placeholder is not a name.** `getMilestoneInfo` gives `name: null` for a ROADMAP heading that only holds the
+  name's place: the word `milestone`, or a template slot such as `[Name]`, with nothing but brackets, punctuation and
+  status words around it. The scope is not lowered: `phases clear` chooses an archive folder by it. A test on
+  "starts with milestone" was rejected, because it discards names such as `milestone-tracking`. A stored name
+  is dropped only when it is the bare word `milestone`: `Milestone (Payments rewrite)` may be a name someone chose. So
+  a placeholder that an earlier write stored stays until the ROADMAP heading has a real name.
 
 ## Citation notes (symbol anchors, for the child issues)
 

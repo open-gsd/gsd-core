@@ -180,6 +180,17 @@ describe('phase-command-router — CLI arg translation (CJS path)', () => {
     assert.deepEqual(calls[0].opts, { force: true });
   });
 
+  test('routes phase remove: the start of the command is handed on (#7521)', () => {
+    const calls = [];
+    const phase = makePhase({
+      cmdPhaseRemove: (ctx, phaseNum, opts, _raw) => calls.push({ opts }),
+    });
+
+    routePhaseCommand({ phase, args: ['phase', 'remove', '03'], cwd: '/p', raw: false, commandStartedAt: 5, error: (m) => { throw new Error(m); } });
+
+    assert.deepEqual(calls[0].opts, { force: false, startedAt: 5 });
+  });
+
   test('routes phase complete: passes ctx, args[2], raw', () => {
     const calls = [];
     const phase = makePhase({

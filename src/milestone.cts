@@ -874,7 +874,7 @@ function cmdMilestoneComplete(ctx: ProjectContext, version: string, options: Mil
         try {
           return fs
             .readdirSync(phasesDir, { withFileTypes: true })
-            .filter((e) => e.isDirectory())
+            .filter((e) => e.isDirectory() && !coreUtilsMod.isRemovalLeftover(e.name))
             .map((e) => e.name);
         } catch {
           return [];
@@ -1471,7 +1471,7 @@ function cmdPhasesClear(ctx: ProjectContext, raw: boolean, flags: ScalarNamedArg
     // never saw bracket sentinel dirs (GSD.999-07-icebox), so they were
     // counted for archiving here while the disk guards (post-#3639) preserve
     // them; this path must not be the one blind reader left.
-    const dirs = entries.filter((e) => e.isDirectory() && !isSentinelPhaseDir(e.name));
+    const dirs = entries.filter((e) => e.isDirectory() && !coreUtilsMod.isRemovalLeftover(e.name) && !isSentinelPhaseDir(e.name));
 
     if (dirs.length > 0 && !confirm) {
       error(

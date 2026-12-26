@@ -551,7 +551,7 @@ function detectHasPriorPhases(ctx: ProjectContext, phaseInfo: Record<string, unk
     if (!fs.existsSync(phasesDir)) return false;
     const entries = fs.readdirSync(phasesDir, { withFileTypes: true });
     for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name === currentDirName) continue;
+      if (!entry.isDirectory() || entry.name === currentDirName || coreUtils.isRemovalLeftover(entry.name)) continue;
       let files: string[];
       try {
         files = fs.readdirSync(path.join(phasesDir, entry.name));

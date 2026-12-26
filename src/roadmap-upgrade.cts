@@ -2125,6 +2125,7 @@ function computeMigrationPlan(ctx: ProjectContext, options: Record<string, unkno
   let existingDirs: string[] = [];
   try {
     existingDirs = fs.readdirSync(phasesDir).filter(d => {
+      if (coreUtilsMod.isRemovalLeftover(d)) return false;
       try {
         return fs.statSync(path.join(phasesDir, d)).isDirectory();
       } catch { return false; }

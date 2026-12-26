@@ -23954,6 +23954,27 @@ describe('#7456 (ADR-4629 §8.6): write intents name their subject and expected 
         'current_phase', 'current_phase_name', 'current_plan',
       ]);
     });
+
+    // #7459: only a field command that names `Plan` declares that pointer line.
+    const milestone = { kind: 'milestone', ref: 'v1.0' };
+    const patchPlan = { op: 'transition', transition: { kind: 'patch', patches: { Plan: '2 of 2' } } };
+    const planRefusals = [
+      ['with `expected` that does not name `Plan`', () => {
+        const assertions = [best('Status')];
+        const tx = openStateTransaction({ ...captureStateWritePrior(read(), statePath, assertions), resync: true });
+        return createStateWriteIntent(tx, { assertions, subject: milestone, expected: 'transition' });
+      }, [patchPlan], ['SUBJECT_MISMATCH', 'OUT_OF_SCOPE']],
+      ['without `expected` that names only `Plan`',
+        () => intentFor({ assertions: [best('Plan')], subject: milestone }),
+        [{ op: 'set-field', field: 'Plan', value: '2 of 2' }], ['SUBJECT_MISMATCH']],
+    ];
+    for (const [name, intent, changes, reasons] of planRefusals) {
+      test(`#7459: a milestone intent ${name} and moves its line is refused`, () => {
+        const result = apply(intent(), changes);
+        assertRefused(result, reasons.map((reason) => STATE_WRITE_INTENT_FAILURE[reason]), DOC);
+        assert.deepStrictEqual(result.subjectMismatch, { subject: 'v1.0', pointer: '5' });
+      });
+    }
   });
 
   describe('phase refs compare as phase keys', () => {
@@ -29084,4 +29105,2057 @@ describe('#7455 state-snapshot reads progress_percent from the Progress line', (
     const template = fs.readFileSync(path.join(__dirname, '..', 'gsd-core', 'templates', 'state.md'), 'utf-8');
     assert.ok(!template.includes('total plans across all phases'));
   });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// #7459 (part G of epic #4629): `state patch`, `update`, `update-progress` and
+// the placeholder milestone name. Row numbers are those of the phase's behavior
+// table. KEEP expectations are the output of the CLI built from 95642d403, with
+// the clock pinned.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const env7459 = Object.freeze({ GSD_TEST_MODE: '1', GSD_NOW_MS: String(Date.parse('2026-12-24T12:00:00.000Z')) });
+const lines7459 = (...lines) => `${lines.join('\n')}\n`;
+const NAME7459 = 'Unattended Run Survivability';
+const BODY7459 = Object.freeze([
+  '# Project State', '', '## Current Position', '', 'Phase: 1 of 2 (One)', 'Plan: 1 of 3 in current phase',
+  'Status: Ready to execute', 'Last activity: 2026-01-01 — did a thing', '', 'Progress: [██░░░░░░░░] 17%', '',
+  '## Session', '', 'Last session: 2026-01-01T00:00:00.000Z', 'Stopped at: before', 'Resume file: None',
+]);
+const FM7459 = lines7459(
+  '---', 'gsd_state_version: "1.0"', 'milestone: v3.0.0', `milestone_name: ${NAME7459}`, 'current_phase: 1',
+  'current_phase_name: One', 'status: executing', 'stopped_at: before', 'last_updated: "2026-12-24T12:00:00.000Z"',
+  'last_activity: 2026-01-01', 'last_activity_desc: did a thing', 'progress:', '  total_phases: 2',
+  '  completed_phases: 0', '  total_plans: 3', '  completed_plans: 1', '  percent: 17', '---', '',
+);
+/** A file the sync has nothing left to add to: one phase of two, one of three plans summarized. */
+const settled7459 = (body = BODY7459) => FM7459 + lines7459(...body);
+const roadmap7459 = (...headings) => lines7459(
+  '# Roadmap', '', ...headings, '', '### Phase 1: One', '', '**Goal**: a', '', '### Phase 2: Two', '', '**Goal**: b',
+);
+const ROADMAP7459 = roadmap7459(`## v3.0.0 ${NAME7459}`);
+const UNSCOPED7459 = lines7459('# Roadmap', '', '## v4.0.0 Other', '', '### Phase 5: x');
+
+/** A project with three plans in phase 1, the first summarized. `plans: 0` leaves no phases folder. */
+function project7459(t, { state = settled7459(), roadmap = ROADMAP7459, plans = 3 } = {}) {
+  const dir = createTempProject('gsd-7459-');
+  t.after(() => cleanup(dir));
+  const planning = path.join(dir, '.planning');
+  const statePath = path.join(planning, 'STATE.md');
+  if (state !== null) fs.writeFileSync(statePath, state);
+  if (roadmap !== null) fs.writeFileSync(path.join(planning, 'ROADMAP.md'), roadmap);
+  const phase = path.join(planning, 'phases', '01-one');
+  if (plans > 0) fs.mkdirSync(phase, { recursive: true });
+  for (let i = 1; i <= plans; i += 1) fs.writeFileSync(path.join(phase, `01-0${i}-PLAN.md`), '# p\n');
+  if (plans > 0) fs.writeFileSync(path.join(phase, '01-01-SUMMARY.md'), '# s\n');
+  return {
+    dir,
+    statePath,
+    summarize: (n) => fs.writeFileSync(path.join(phase, `01-0${n}-SUMMARY.md`), '# s\n'),
+    read: () => fs.readFileSync(statePath, 'utf-8'),
+  };
+}
+
+/** One command at the pinned clock: exit code, parsed stdout (or null) and stderr. */
+function cli7459(project, args) {
+  const result = runGsdToolsCaptured(args, project.dir, env7459);
+  const out = result.stdout.trim();
+  return { exitCode: result.exitCode, stderr: result.stderr, json: out.startsWith('{') ? JSON.parse(out) : null };
+}
+
+/** `state <args>` over a fresh project, which must exit 0. */
+function run7459(t, args, options) {
+  const project = project7459(t, options);
+  const result = cli7459(project, ['state', ...args]);
+  assert.strictEqual(result.exitCode, 0, result.stderr);
+  return { ...result, project, after: project.read() };
+}
+
+/** `text` with each `[oldLine, newLine]` applied; a null new line removes the old one. */
+const edit7459 = (text, edits) => edits.reduce((out, [from, to]) => {
+  assert.ok(out.includes(`\n${from}\n`), `the fixture holds ${JSON.stringify(from)}`);
+  return out.replace(`\n${from}\n`, () => (to === null ? '\n' : `\n${to}\n`));
+}, text);
+
+const fmOf7459 = (content) => frontmatterLib.extractFrontmatter(content);
+
+/** Run `mutate` just before the `nth` time STATE.md's lock file is created. */
+function atLock7459(t, nth, mutate) {
+  const real = fs.openSync;
+  let seen = 0;
+  t.mock.method(fs, 'openSync', (file, ...rest) => {
+    if (String(file).endsWith('STATE.md.lock') && (seen += 1) === nth) mutate();
+    return real.call(fs, file, ...rest);
+  });
+}
+
+describe('#7459 row 1: a decorated placeholder heading leaves the stored milestone name', () => {
+  const heading = `v3.0.0 milestone (ACTIVE — ${NAME7459})`;
+  const state = () => readShippedStateTemplateBody([
+    ['gsd_state_version:', `milestone: v3.0.0\nmilestone_name: ${NAME7459}\ngsd_state_version:`],
+  ]);
+  const commands = [
+    ['patch', '--Status', 'Executing'],
+    ['update', 'Status', 'Executing'],
+    ['update-progress'],
+    ['record-session', '--stopped-at', 'x'],
+    ['session-resume', '--session', 's1'],
+    ['planned-phase', '--phase', '1', '--name', 'One', '--plans', '3'],
+    ['begin-phase', '--phase', '1', '--name', 'One', '--plans', '3'],
+    ['add-decision', '--phase', '1', '--summary', 'x'],
+    ['record-metric', '--phase', '1', '--plan', '1', '--duration', '5min'],
+    ['sync'],
+  ];
+  for (const [mark, prefix] of [['with 🚧', '## 🚧 '], ['without 🚧', '## ']]) {
+    for (const args of commands) {
+      test(`#7459 row 1: ${args[0]} on the shipped template, heading ${mark} -> name and version stay`, (t) => {
+        const { after, json } = run7459(t, args, { state: state(), roadmap: roadmap7459(prefix + heading) });
+        const fm = fmOf7459(after);
+        assert.deepStrictEqual([fm.milestone, fm.milestone_name], ['v3.0.0', NAME7459]);
+        const reported = JSON.stringify([json.updated, json.also_updated]);
+        assert.ok(!reported.includes('milestone_name'), reported);
+      });
+    }
+  }
+});
+
+// Rows 2 and 3, through the command. The name rule itself is tabled in roadmap-parser.test.cjs.
+describe('#7459 rows 2 and 3: `state update` over a heading in each form', () => {
+  const statusWords = ['ACTIVE', 'CURRENT', 'NEXT', 'PLANNED', 'IN PROGRESS', 'CLOSED', 'COMPLETE', 'SHIPPED'];
+  const slots = ['[Name]', '{Name}', '[Milestone Name]', '{Milestone Name}', '{{MILESTONE_NAME}}'];
+  const placeholders = [
+    'milestone', 'Milestone', 'MILESTONE', 'milestone.', '**milestone** (ACTIVE)', '_milestone_',
+    'milestone (a) [b] 🚧', 'milestone — ACTIVE', 'milestone (a (b) c)', 'milestone (Phases 20-22) — ACTIVE',
+    ...statusWords.map((word) => `milestone ${word}`),
+    ...slots, ...slots.map((slot) => `${slot} (In Progress)`), '**[Name]** (In Progress)',
+  ];
+  const real = [
+    'milestone-tracking', 'Milestones API', 'Milestone Tracking', 'milestone 3.0', 'Milestone: Payments',
+    'milestone — Payments', 'milestone (beta) rollout', '[Beta]', '[Payments](x.md)', '(Payments)',
+  ];
+  const nameAfter = (t, form) => {
+    const { after, json } = run7459(t, ['update', 'Status', 'Paused'], { roadmap: roadmap7459(`## v3.0.0 ${form}`) });
+    return { name: fmOf7459(after).milestone_name, reported: JSON.stringify(json.also_updated ?? []) };
+  };
+  for (const form of placeholders) {
+    test(`#7459 row 2: heading "${form}" -> the stored name stays`, (t) => {
+      const { name, reported } = nameAfter(t, form);
+      assert.strictEqual(name, NAME7459);
+      assert.ok(!reported.includes('milestone_name'), reported);
+    });
+  }
+  for (const form of real) {
+    test(`#7459 row 3: heading "${form}" -> the name is written`, (t) => {
+      assert.strictEqual(nameAfter(t, form).name, form);
+    });
+  }
+});
+
+describe('#7459 rows 4 to 6: no stored name, a stored placeholder, a switched name', () => {
+  const decorated = roadmap7459(`## v3.0.0 milestone (ACTIVE — ${NAME7459})`);
+  const noName = () => settled7459().replace(`milestone_name: ${NAME7459}\n`, '');
+
+  test('#7459 row 4: no stored name, placeholder heading -> no `milestone_name` key is written', (t) => {
+    const { after } = run7459(t, ['update', 'Status', 'Paused'], { state: noName(), roadmap: decorated });
+    assert.strictEqual(fmOf7459(after).milestone, 'v3.0.0');
+    assert.ok(!('milestone_name' in fmOf7459(after)), after);
+  });
+
+  for (const command of [['init', 'progress'], ['progress', 'json']]) {
+    test(`#7459 row 4: ${command.join(' ')} -> the milestone name is null`, (t) => {
+      const { exitCode, json } = cli7459(project7459(t, { state: noName(), roadmap: decorated }), command);
+      assert.strictEqual(exitCode, 0);
+      assert.deepStrictEqual([json.milestone_version, json.milestone_name], ['v3.0.0', null]);
+    });
+  }
+
+  for (const stored of ['milestone', 'milestone (ACTIVE — old)']) {
+    test(`#7459 row 5: stored "${stored}", good heading -> healed`, (t) => {
+      const { after } = run7459(t, ['update', 'Status', 'Paused'], { state: settled7459().replace(NAME7459, stored) });
+      assert.strictEqual(fmOf7459(after).milestone_name, NAME7459);
+    });
+  }
+
+  test('#7459 row 6: `milestone-switch --name`, then a write over a placeholder heading -> the name stays', (t) => {
+    const project = project7459(t, { roadmap: roadmap7459('## v4.0.0 milestone (NEXT)') });
+    assert.strictEqual(cli7459(project, ['state', 'milestone-switch', '--milestone', 'v4.0.0', '--name', 'Payments']).exitCode, 0);
+    assert.strictEqual(cli7459(project, ['state', 'update', 'Status', 'Planning']).exitCode, 0);
+    const fm = fmOf7459(project.read());
+    assert.deepStrictEqual([fm.milestone, fm.milestone_name], ['v4.0.0', 'Payments']);
+  });
+
+  test('#7459 row 4: `phases clear` over a placeholder heading -> the same archive folder name', (t) => {
+    const project = project7459(t, { roadmap: decorated });
+    assert.strictEqual(cli7459(project, ['phases', 'clear', '--confirm', '--force']).exitCode, 0);
+    assert.deepStrictEqual(fs.readdirSync(path.join(project.dir, '.planning', 'milestones')), ['v3.0.0-phases']);
+  });
+});
+
+describe('#7459 rows 7 to 17: the bytes and the report of an ordinary write', () => {
+  const ST = 'Status: Ready to execute';
+  const STOPPED = [['stopped_at: before'], ['Stopped at: before']];
+  const status = (fm, text) => [['status: executing', `status: ${fm}`], [ST, `Status: ${text}`]];
+  const PROGRESS = 'Progress: [██░░░░░░░░] 17%';
+  const patched = (...updated) => ({ updated, failed: [] });
+  const sessionUpdate = { updated: true, preserved: ['Status'], also_updated: ['Stopped At'] };
+  const positionUpdate = { updated: true, preserved: ['Status'], also_updated: ['Current Phase', 'Current Phase Name'] };
+  const plain = { updated: true, preserved: [] };
+  const notFound = (field) => `Field "${field}" not found in STATE.md`;
+  const derived = {
+    'progress.percent': 'Field "progress.percent" is a frontmatter key that is derived from a scan of .planning/phases/ and is not directly writable.',
+    milestone: 'Field "milestone" is a frontmatter key that is derived from ROADMAP.md and is not directly writable.',
+    last_updated: 'Field "last_updated" is a frontmatter key that is recomputed on every write and is not directly writable.',
+  };
+  const totals = () => settled7459([...BODY7459, '', 'Total Plans in Phase: 7', 'Total Phases: 9']);
+  const legacy = () => settled7459([...BODY7459, '', 'Current Plan: 1', 'Current Phase: 1', 'Current Phase Name: One']);
+  const custom = () => settled7459().replace('status: executing', 'status: executing\nrisk_level: low');
+  const noStatus = () => settled7459(BODY7459.filter((line) => line !== ST));
+  const measured = (percent, bar) => [
+    ['  total_plans: 3', '  total_plans: 0'], ['  percent: 17', `  percent: ${percent}`], [PROGRESS, `Progress: [${bar}] ${percent}%`],
+  ];
+  const scopeGone = [['  percent: 17', null], [PROGRESS, 'Progress: 50%']];
+  // With no heading to read the name from, the write keeps it and re-emits it after `progress`.
+  const nameLast = [
+    [`milestone_name: ${NAME7459}`, null], ['  completed_plans: 1', `  completed_plans: 1\nmilestone_name: ${NAME7459}`],
+  ];
+
+  const cases = [
+    ['7b', 'outer spaces', ['update', 'Stopped at', '  x  '],
+      [[STOPPED[0][0], 'stopped_at: x'], [STOPPED[1][0], 'Stopped at:   x  ']], sessionUpdate],
+    ['7b', 'an empty Status', ['patch', '--Status', ''], [[ST, 'Status: ']], patched('Status')],
+    ['7b', 'an empty session field', ['update', 'Stopped at', ''],
+      [['stopped_at: before', null], ['Stopped at: before', 'Stopped at: ']], sessionUpdate],
+    ['7b', 'an empty Plan', ['patch', '--Plan', ''], [['Plan: 1 of 3 in current phase', 'Plan: ']], patched('Plan')],
+    ['7b', '`$&`, `|`, `#` and `---` in a value', ['patch', '--Status', '$& a|b # c ---'],
+      status('"$& a|b # c ---"', '$& a|b # c ---'), patched('Status')],
+    ['7b', 'the value `---`', ['update', 'Status', '---'], status('---', '---'), plain],
+    ['7b', 'a value that looks like a heading', ['update', 'Status', '# H'], status('"# H"', '# H'), plain],
+    ['10', 'the value already there', ['patch', '--Status', 'Ready to execute', '--Plan', '1 of 3 in current phase'],
+      // #7459 row 10: the fixture's `status: executing` is not what the line says, so the key heals.
+      [['status: executing', 'status: planned']], patched('Status', 'Plan')],
+    ['10', 'the value already there, alone in `update`', ['update', 'Status', 'Ready to execute'],
+      [['status: executing', 'status: planned']], plain],
+    ['10', 'an unchanged value beside a change', ['patch', '--Status', 'Ready to execute', '--Plan', '2 of 3'],
+      [['status: executing', 'status: planned'], ['Plan: 1 of 3 in current phase', 'Plan: 2 of 3']], patched('Status', 'Plan')],
+    ['10', 'the value already there and its key already right -> no byte written', ['patch', '--Status', 'Ready to execute'],
+      [], patched('Status'), { state: settled7459().replace('status: executing', 'status: planned') }],
+    ['14', '`Last Activity` as a bare date', ['update', 'Last Activity', '2026-02-02'],
+      [['last_activity: 2026-01-01', 'last_activity: 2026-02-02'],
+        ['Last activity: 2026-01-01 — did a thing', 'Last activity: 2026-02-02 — did a thing']],
+      { updated: true, preserved: ['Status'], also_updated: ['last_activity'] }],
+    ['15', '`Phase`', ['update', 'Phase', '2 of 2 (Two)'],
+      [['current_phase: 1', 'current_phase: 2'], ['current_phase_name: One', 'current_phase_name: Two'],
+        ['Phase: 1 of 2 (One)', 'Phase: 2 of 2 (Two)']], positionUpdate],
+    ['15', 'an empty `Phase`', ['update', 'Phase', ''],
+      [['current_phase: 1', null], ['current_phase_name: One', null], ['Phase: 1 of 2 (One)', 'Phase: ']], positionUpdate],
+    ['15', '`Plan`', ['patch', '--Plan', '2 of 3'], [['Plan: 1 of 3 in current phase', 'Plan: 2 of 3']], patched('Plan')],
+    ['15', '`Current Plan`, `Current Phase`, `Current Phase Name`',
+      ['patch', '--Current Plan', '2', '--Current Phase', '2', '--Current Phase Name', 'Two'],
+      // #7459 row 15: the named `Current Phase Name` heals its key.
+      [['current_phase: 1', 'current_phase: 2'], ['current_phase_name: One', 'current_phase_name: Two\ncurrent_plan: 2'],
+        ['Current Plan: 1', 'Current Plan: 2'], ['Current Phase: 1', 'Current Phase: 2'],
+        ['Current Phase Name: One', 'Current Phase Name: Two']],
+      patched('Current Plan', 'Current Phase', 'Current Phase Name'), { state: legacy() }],
+    // The write re-emits a kept key that has no body source after `progress`.
+    ['16', 'a custom frontmatter key', ['patch', '--risk_level', 'high'],
+      [['risk_level: low', null], ['  percent: 17', '  percent: 17\nrisk_level: high']],
+      patched('risk_level'), { state: custom() }],
+    ['16', 'a frontmatter key without a body line', ['update', 'status', 'paused'], [['status: executing', 'status: paused']],
+      { updated: true, wrote: 'frontmatter', preserved: [] }, { state: noStatus() }],
+    ['8', 'an absent field alone, patch', ['patch', '--Current focus', 'x'], [],
+      { updated: [], failed: ['Current focus'], reasons: { 'Current focus': notFound('Current focus') } }],
+    ['8', 'an absent field alone, update', ['update', 'Current focus', 'x'], [],
+      { updated: false, reason: notFound('Current focus'), preserved: [] }],
+    ['8', 'an absent field beside a present one', ['patch', '--Current focus', 'x', '--Status', 'Executing'],
+      [[ST, 'Status: Executing']],
+      { updated: ['Status'], failed: ['Current focus'], reasons: { 'Current focus': notFound('Current focus') } }],
+    ['17', 'derived keys, patch', ['patch', '--progress.percent', '5', '--milestone', 'v9', '--last_updated', 'x'], [],
+      { updated: [], failed: Object.keys(derived), reasons: derived }],
+    ['17', 'a derived key, update', ['update', 'milestone', 'v9'], [],
+      { updated: false, reason: derived.milestone, preserved: [] }],
+    ['13', '`Total Plans in Phase`', ['update', 'Total Plans in Phase', '8'],
+      [['Total Plans in Phase: 7', 'Total Plans in Phase: 8']], { updated: true, preserved: ['Status'] }, { state: totals() }],
+    ['13', '`Total Phases`', ['patch', '--Total Phases', '8'], [['Total Phases: 9', 'Total Phases: 8']],
+      patched('Total Phases'), { state: totals() }],
+    ['12b', '`Progress` on an incomplete scope, update', ['update', 'Progress', '50%'], [...scopeGone, ...nameLast],
+      { updated: true, preserved: ['Status'] }, { roadmap: UNSCOPED7459 }],
+    ['12b', '`Progress` on an incomplete scope, patch', ['patch', '--Progress', '50%'], [...scopeGone, ...nameLast],
+      patched('Progress', 'progress.percent'), { roadmap: UNSCOPED7459 }],
+    ['26', 'unreadable frontmatter', ['patch', '--Status', 'Paused'], [[ST, 'Status: Paused']], patched('Status'),
+      { state: `---\nfoo: [unclosed\n---\n${lines7459(...BODY7459)}` }],
+    ['28', 'a body field and its derived key', ['patch', '--Stopped at', 'z', '--stopped_at', 'y'],
+      [['stopped_at: before', 'stopped_at: z'], ['Stopped at: before', 'Stopped at: z']],
+      {
+        updated: ['Stopped at', 'Stopped At'],
+        failed: ['stopped_at'],
+        reasons: {
+          stopped_at: 'Field "stopped_at" is a body-derived frontmatter key and is not directly writable. ' +
+            'Update its body source instead: state update "Stopped At" <value>.',
+        },
+      }],
+  ];
+  for (const [value, percent, bar] of [
+    ['50%', 50, '█████░░░░░'], ['999%', 100, '██████████'], ['-5%', 0, '░░░░░░░░░░'],
+    ['70-80%', 80, '████████░░'],
+  ]) {
+    cases.push(
+      ['12', `\`Progress\` "${value}" with nothing measured, update`, ['update', 'Progress', value], measured(percent, bar),
+        {
+          updated: true,
+          preserved: ['Status', 'progress.completed_plans'],
+          also_updated: ['progress.total_plans', 'progress.percent'],
+        }, { plans: 0 }],
+      ['12', `\`Progress\` "${value}" with nothing measured, patch`, ['patch', '--Progress', value], measured(percent, bar),
+        patched('Progress', 'progress.total_plans', 'progress.percent'), { plans: 0 }],
+    );
+  }
+
+  // #7459 row 12: words the file does not keep are not reported as written.
+  for (const args of [['update', 'Progress', 'words here'], ['patch', '--Progress', 'words here']]) {
+    test(`#7459 row 12: \`${args[0]}\` of \`Progress\` words with nothing measured -> the bytes of today, not \`updated\``, (t) => {
+      const { after, json } = run7459(t, args, { plans: 0 });
+      assert.strictEqual(after, edit7459(settled7459(), measured(0, '░░░░░░░░░░')));
+      const reason = args[0] === 'update' ? json.reason : json.reasons.Progress;
+      assert.match(reason, /is recounted from the phases and shows 0%, not the value given/);
+      assert.ok(args[0] === 'update' ? json.updated === false : !json.updated.includes('Progress'), JSON.stringify(json));
+    });
+  }
+
+  for (const [row, name, args, edits, output, options = {}] of cases) {
+    test(`#7459 row ${row}: ${name} -> the bytes and output of today`, (t) => {
+      const before = options.state ?? settled7459();
+      const { after, json } = run7459(t, args, { ...options, state: before });
+      assert.strictEqual(after, edit7459(before, edits));
+      assert.deepStrictEqual(json, output);
+    });
+  }
+
+  test('#7459 row 7b: an empty `Last Activity` -> written, exit 0', (t) => {
+    const { after, json } = run7459(t, ['patch', '--Last Activity', '']);
+    assert.strictEqual(after, edit7459(settled7459(), [
+      ['last_activity: 2026-01-01', null], ['  percent: 17', '  percent: 17\nlast_activity: 2026-01-01'],
+      ['last_activity_desc: did a thing', null], ['Last activity: 2026-01-01 — did a thing', 'Last activity: '],
+    ]));
+    assert.deepStrictEqual(json, patched('Last Activity', 'last_activity', 'Last Activity Description'));
+  });
+
+  test('#7459 row 7b: an empty `Progress` with nothing measured -> written, exit 0', (t) => {
+    const { after } = run7459(t, ['patch', '--Progress', ''], { plans: 0 });
+    assert.strictEqual(after, edit7459(settled7459(), measured(0, '░░░░░░░░░░')));
+  });
+
+  test('#7459 row 7b: an empty `Progress` with plans measured -> the file stays, exit 0', (t) => {
+    const { after, json } = run7459(t, ['patch', '--Progress', '']);
+    assert.strictEqual(after, settled7459());
+    assert.deepStrictEqual(json, {
+      updated: [],
+      failed: ['Progress'],
+      reasons: { Progress: 'Field "Progress" is recounted from the phases and shows 17%, not the value given.' },
+    });
+  });
+});
+
+describe('#7459 row 19: no .planning folder and no STATE.md decline without the lock', () => {
+  const reason = 'Field "Status" not found in STATE.md. It is the body source for frontmatter key "status" — ' +
+    'add the "Status:" line to the body, or update "status" directly to repair a document whose body source is missing.';
+  const commands = [
+    [['patch', '--Status', 'x'], { updated: [], failed: ['Status'], reasons: { Status: reason } }],
+    [['update', 'Status', 'x'], { updated: false, reason, preserved: [] }],
+  ];
+  for (const [args, output] of commands) {
+    test(`#7459 row 19: ${args[0]} with no STATE.md -> the decline, nothing created`, (t) => {
+      const project = project7459(t, { state: null });
+      assert.deepStrictEqual(cli7459(project, ['state', ...args]).json, output);
+      assert.strictEqual(fs.existsSync(project.statePath), false);
+    });
+
+    test(`#7459 row 19: ${args[0]} with no .planning folder -> the same decline, no lock file tried`, (t) => {
+      const project = project7459(t, { state: null, roadmap: null, plans: 0 });
+      cleanup(path.join(project.dir, '.planning'));
+      const real = fs.openSync;
+      const tried = [];
+      t.mock.method(fs, 'openSync', (file, ...rest) => {
+        if (!String(file).endsWith('.lock')) return real.call(fs, file, ...rest);
+        tried.push(file);
+        // A fatal errno ends the command at once instead of letting it retry for the lock budget.
+        throw Object.assign(new Error('EACCES: a lock file was tried'), { code: 'EACCES' });
+      });
+      const { exitCode, json, stderr } = cli7459(project, ['state', ...args]);
+      assert.deepStrictEqual(tried, []);
+      assert.strictEqual(exitCode, 0, stderr);
+      assert.deepStrictEqual(json, output);
+    });
+  }
+});
+
+describe('#7459 row 9: the line a field is written to', () => {
+  const at = BODY7459.indexOf('## Session');
+  const head = BODY7459.slice(0, at);
+  const session = BODY7459.slice(at);
+  const archive = ['## Archive', '', 'Stopped at: ancient'];
+  const twins = [
+    ['a bold twin in an entry', [...BODY7459, '', '## Decisions', '', '**Status:** old entry'],
+      [['status: executing', 'status: paused'], ['**Status:** old entry', '**Status:** Paused']]],
+    ['a twin in a comment above', BODY7459.flatMap((l) => (l === '## Current Position' ? ['<!--', 'Status: commented', '-->', '', l] : [l])),
+      [['status: executing', 'status: paused'], ['Status: commented', 'Status: Paused']]],
+  ];
+  for (const [name, body, edits] of twins) {
+    for (const args of [['update', 'Status', 'Paused'], ['patch', '--Status', 'Paused']]) {
+      test(`#7459 row 9a: ${args[0]} with ${name} -> today's line, verified, exit 0`, (t) => {
+        assert.strictEqual(run7459(t, args, { state: settled7459(body) }).after, edit7459(settled7459(body), edits));
+      });
+    }
+  }
+  const sessions = [
+    ['an archive section above', [...head, ...archive, '', ...session]],
+    ['an archive section below', [...head, ...session, '', ...archive]],
+    ['two session sections', [...head, ...session, '', '## Session Continuity', '', 'Stopped at: second']],
+    ['a bold line in a decision', [...head, '## Decisions', '', '**Stopped at:** a decision', '', ...session]],
+    ['a lookalike outside the session section', [...head, '## Notes', '', 'Stopped at: note', '', ...session]],
+  ];
+  for (const [name, body] of sessions) {
+    for (const args of [['update', 'Stopped at', 'after'], ['patch', '--Stopped at', 'after']]) {
+      test(`#7459 row 9b: ${args[0]} with ${name} -> the session line, exit 0`, (t) => {
+        assert.strictEqual(run7459(t, args, { state: settled7459(body) }).after,
+          edit7459(settled7459(body), [['stopped_at: before', 'stopped_at: after'], ['Stopped at: before', 'Stopped at: after']]));
+      });
+    }
+  }
+
+  const ST = 'Status: Ready to execute';
+  const both = [['update', 'Status', 'Paused'], ['patch', '--Status', 'Paused']];
+  for (const args of both) {
+    test(`#7459 row 9c: ${args[0]} with a fenced lookalike above -> the real line and the frontmatter agree`, (t) => {
+      const before = settled7459(BODY7459.flatMap((l) => (l === ST ? ['```', 'Status: fenced', '```', l] : [l])));
+      const { after } = run7459(t, args, { state: before });
+      assert.strictEqual(after, edit7459(before, [['status: executing', 'status: paused'], [ST, 'Status: Paused']]));
+    });
+
+    test(`#7459 row 9c: ${args[0]} below a fence that is never closed -> exit 1, nothing written, line named`, (t) => {
+      const before = settled7459(BODY7459.flatMap((l) => (l === '## Current Position' ? [l, '', '```', 'Status: fenced'] : [l])));
+      const project = project7459(t, { state: before });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.strictEqual(project.read(), before);
+      assert.match(stderr, /Status/);
+      assert.match(stderr, new RegExp(`line ${before.split('\n').indexOf('```') + 1}\\b`));
+    });
+
+    test(`#7459 row 9d: ${args[0]} on \`**Status**:\` -> body and key follow`, (t) => {
+      const before = settled7459(BODY7459.map((l) => (l === ST ? '**Status**: Ready to execute' : l)));
+      const { after } = run7459(t, args, { state: before });
+      assert.strictEqual(after, edit7459(before, [['status: executing', 'status: paused'], ['**Status**: Ready to execute', '**Status**: Paused']]));
+    });
+
+    test(`#7459 row 9d: ${args[0]} on \`**Status**:\` beside a \`Status:\` line -> exit 1, nothing written`, (t) => {
+      const before = settled7459(BODY7459.flatMap((l) => (l === ST ? ['**Status**: Ready to execute', l] : [l])));
+      const project = project7459(t, { state: before });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Status"/);
+      assert.strictEqual(project.read(), before);
+    });
+
+    test(`#7459 row 9d: ${args[0]} on a \`**Status**:\` decision entry, the position line plain -> exit 1, nothing written`, (t) => {
+      const before = settled7459([...BODY7459, '', '## Decisions', '', '**Status**: a decision']);
+      const project = project7459(t, { state: before });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Status"/);
+      assert.strictEqual(project.read(), before);
+    });
+  }
+});
+
+// `**Field**:` is a line the writer takes and the sync does not read: the field
+// command sets the fed keys itself where no other line answers for them.
+describe('#7459 row 9d: the frontmatter keys of a `**Field**:` line', () => {
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const bodyOf = (content) => content.slice(content.indexOf('\n---\n', 4) + 5);
+  const withoutPhaseLine = (line) => !line.startsWith('Phase:');
+  // [field, value before, value given, lines the fixture drops, another line for the key, keys set]
+  const FIELDS = [
+    ['Status', 'Ready to execute', 'Paused', (l) => !l.startsWith('Status:'), 'Status: Old', { status: 'paused' }],
+    ['Current Phase', '1', '2', withoutPhaseLine, 'Phase: 1 of 2 (One)', { current_phase: '2' }],
+    ['Current Plan', '1', '2', () => true, 'Current Plan: 9', { current_plan: '2' }],
+    // #7459 row 9d: a named name heals its key; the stored total stays over the ROADMAP's.
+    ['Current Phase Name', 'One', 'Uno', withoutPhaseLine, 'Current Phase Name: Old', { current_phase_name: 'Uno' }],
+    ['Last Activity', '2026-01-01 — did a thing', '2026-02-02 — new', (l) => !l.startsWith('Last activity:'),
+      'Last activity: 2025-01-01 — old', { last_activity: '2026-02-02', last_activity_desc: 'new' }],
+    ['Total Phases', '2', '3', () => true, 'Total Phases: 9', {}],
+  ];
+  const place = (body, ...lines) => {
+    const at = body.indexOf('## Current Position') + 2;
+    return [...body.slice(0, at), ...lines, ...body.slice(at)];
+  };
+
+  for (const [field, before, value, keep, other, keys] of FIELDS) {
+    const line = `**${field}**: ${before}`;
+    const base = BODY7459.filter(keep);
+    const written = [
+      ['a: a line the sync reads', place(base, `**${field}:** ${before}`), `**${field}:**`],
+      ['b: no other line', place(base, line), `**${field}**:`],
+      ['c: another line under another heading', [...place(base, line), '', '## Archive', '', other], `**${field}**:`],
+    ];
+    const conflicting = [
+      ['d: another line in Current Position', place(base, line, other)],
+      ['d: the written line outside Current Position', [...place(base, other), '', '## Decisions', '', line]],
+    ];
+    // A key the sync makes the same of either line is no conflict.
+    const same = Object.keys(keys).length === 0;
+    if (same) written.push(...conflicting.map(([name, body]) => [`${name}, the key unmoved`, body, `**${field}**:`]));
+    const refused = same ? [] : conflicting;
+    for (const args of [['update', field, value], ['patch', `--${field}`, value]]) {
+      for (const [name, body, label] of written) {
+        test(`#7459 row 9d, ${name}: ${args[0]} of \`${field}\` -> the line and its keys, exit 0`, (t) => {
+          const state = settled7459(body);
+          const { after } = run7459(t, args, { state });
+          assert.strictEqual(bodyOf(after), bodyOf(state).replace(`${label} ${before}\n`, () => `${label} ${value}\n`));
+          assert.deepStrictEqual({ ...fmOf7459(after) }, { ...fmOf7459(state), ...keys });
+        });
+      }
+      for (const [name, body] of refused) {
+        test(`#7459 row 9d, ${name}: ${args[0]} of \`${field}\` -> exit 1, nothing written`, (t) => {
+          const state = settled7459(body);
+          const project = project7459(t, { state });
+          const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+          assert.strictEqual(exitCode, 1, stderr);
+          assert.ok(stderr.includes(`did not land: "${field}"`), stderr);
+          assert.strictEqual(project.read(), state);
+        });
+      }
+    }
+  }
+
+  // Only the field's own key refuses: a line for its second key leaves the write
+  // to go on, and that key is what the sync makes of the file.
+  const described = () => {
+    const base = BODY7459.filter((l) => !l.startsWith('Last activity:'));
+    return place(base, '**Last Activity**: 2026-01-01 — did a thing', 'Last Activity Description: kept');
+  };
+  for (const [value, line] of [['2026-02-02 — new', '2026-02-02 — new'], ['2026-02-02', '2026-02-02 — did a thing']]) {
+    for (const args of [['update', 'Last Activity', value], ['patch', '--Last Activity', value]]) {
+      test(`#7459 row 9d: ${args[0]} of \`${value}\` beside a \`Last Activity Description:\` line -> written, exit 0`, (t) => {
+        const state = settled7459(described());
+        const { after } = run7459(t, args, { state });
+        assert.strictEqual(bodyOf(after), bodyOf(state).replace('2026-01-01 — did a thing\n', () => `${line}\n`));
+        // #7459 row 9d: the description's key heals from its own line.
+        assert.deepStrictEqual({ ...fmOf7459(after) }, { ...fmOf7459(state), last_activity: '2026-02-02', last_activity_desc: 'kept' });
+      });
+    }
+  }
+  for (const [name, field, body] of [
+    ['a `Last activity:` line beside the description', 'Last Activity',
+      () => place(described(), 'Last activity: 2025-01-01 — old')],
+    ['a second spelling of the description itself', 'Last Activity Description',
+      () => place(described(), '**Last Activity Description**: x')],
+  ]) {
+    for (const args of [['update', field, '2026-02-02'], ['patch', `--${field}`, '2026-02-02']]) {
+      test(`#7459 row 9d: ${args[0]} with ${name} in Current Position -> exit 1, nothing written`, (t) => {
+        const state = settled7459(body());
+        const project = project7459(t, { state });
+        const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+        assert.strictEqual(exitCode, 1, stderr);
+        assert.ok(stderr.includes(`did not land: "${field}"`), stderr);
+        assert.strictEqual(project.read(), state);
+      });
+    }
+  }
+
+  const ARCHIVE = ['## Archive', '', '**Current Phase**: 9', '**Current Plan**: 7', '**Total Plans in Phase**: 8', ''];
+  const body = [...BODY7459, '', '## Decisions', '', 'None yet.', ''];
+  for (const command of [['state', 'sync'], ['state', 'json'], ['state', 'validate'], ['state', 'advance-plan'],
+    ['state', 'add-decision', '--phase', '1', '--summary', 'x']]) {
+    test(`#7459 row 9d: \`**Field**:\` lines in an archive change nothing for \`${command[1]}\``, (t) => {
+      const run = (extra) => {
+        const project = project7459(t, { state: settled7459([...body, ...extra]) });
+        const result = cli7459(project, command);
+        // A write trims the blank lines at the end, so the archive is cut with the one above it.
+        const after = project.read().replace(/\n\n## Archive\n[\s\S]*$/, '\n').replace(/\n+$/, '\n');
+        return { exitCode: result.exitCode, json: result.json, after };
+      };
+      assert.deepStrictEqual(run(ARCHIVE), run([]));
+    });
+  }
+
+  // #7459: a key the value gives is what the command leaves over the file whose
+  // only line for the field is the plain one and whose frontmatter has no old
+  // key. A key the value says nothing about is what the plain spelling of the
+  // same command leaves over the same file, stored keys and all.
+  const givesKey = (field, value, before, key) => {
+    if (value === '') return false;
+    if (field === 'Phase') return key === 'current_phase' ? /^\d/.test(value) : value.includes('(');
+    // A bare date keeps the prose the line has.
+    return key !== 'last_activity_desc' || value.includes('—') || (/^\d{4}-\d{2}-\d{2}$/.test(value) && before.includes('—'));
+  };
+  // Lines without a name or a description, beside the frontmatter's own.
+  const BARE = { Phase: ['1', '1 — COMPLETE'], 'Last Activity': ['2026-01-01'] };
+  const befores = (field) => [FED[field][0], ...(BARE[field] ?? [])];
+  const FED = {
+    Status: ['Executing', ['Paused', 'Executing', 'a — b', '__proto__', 'constructor', 'toString'], ['status']],
+    Phase: ['1 of 2 (One)', ['2 of 2 (Two)', '2', '1 of 2 (One)', 'later', '', '1', '1 — COMPLETE'], ['current_phase', 'current_phase_name']],
+    'Current Phase': ['1', ['2', '1', ''], ['current_phase']],
+    // The empty values that keep a key have their own tests (row 7b).
+    'Current Phase Name': ['One', ['Two', 'One'], ['current_phase_name']],
+    'Current Plan': ['1', ['2', '1', ''], ['current_plan']],
+    'Total Phases': ['2', ['3', '2', 'abc', ''], []],
+    'Last Activity': ['2026-01-01 — did a thing',
+      ['2026-02-02 — new', '2026-02-02', 'shipped it', '2026-01-01 — did a thing', '2026-01-01'],
+      ['last_activity', 'last_activity_desc']],
+  };
+  const LABELS = { outer: (f) => `**${f}**:`, inner: (f) => `**${f}:**`, plain: (f) => `${f}:` };
+  // The line of a field that the fixture already holds under another spelling.
+  const HELD = { Status: /^Status:/, Phase: /^Phase:/, 'Current Phase': /^Phase:/, 'Current Phase Name': /^Phase:/, 'Last Activity': /^Last activity:/ };
+
+  const against = (t, { field, value, spelling, others, where, command, before = FED[field][0] }) => {
+    const [, , keys] = FED[field];
+    const base = BODY7459.filter((l) => !HELD[field]?.test(l));
+    const file = (s, extra) => {
+      const body = place(base, `${LABELS[s](field)} ${before}`, ...(where === 'same' ? extra : []));
+      return settled7459(where === 'archive' ? [...body, '', '## Archive', '', ...extra] : body);
+    };
+    const args = ['state', ...(command === 'update' ? ['update', field, value] : ['patch', `--${field}`, value])];
+    const state = file(spelling, others.map(([s, v]) => `${LABELS[s](field)} ${v}`));
+    const project = project7459(t, { state });
+    const result = cli7459(project, args);
+    if (result.exitCode !== 0) return { refused: true, got: project.read(), want: state };
+    const given = keys.filter((key) => givesKey(field, value, before, key));
+    const unkeyed = given.reduce((text, key) => text.replace(new RegExp(`^${key}: .*\n`, 'm'), ''), file('plain', []));
+    const plain = project7459(t, { state: unkeyed });
+    cli7459(plain, args);
+    // The plain twin: the written line readable, plain where no bold line would be written instead.
+    const twin = project7459(t, { state: file(others.every(([s]) => s === 'plain') ? 'plain' : 'inner', others.map(([s, v]) => `${LABELS[s](field)} ${v}`)) });
+    if (given.length < keys.length) assert.strictEqual(cli7459(twin, args).exitCode, 0);
+    const fed = (content) => keys.map((key) => [key, fmOf7459(content)[key]]);
+    return {
+      refused: false, got: fed(project.read()),
+      want: keys.map((key) => [key, fmOf7459((given.includes(key) ? plain : twin).read())[key]]),
+    };
+  };
+
+  const commands = fc.constantFrom(...Object.keys(FED)).chain((field) => fc.record({
+    field: fc.constant(field),
+    before: fc.constantFrom(...befores(field)),
+    value: fc.constantFrom(...FED[field][1]),
+    spelling: fc.constantFrom('outer', 'inner', 'plain'),
+    others: fc.array(fc.tuple(fc.constantFrom('outer', 'inner', 'plain'), fc.constantFrom(FED[field][0], FED[field][1][0])), { maxLength: 1 }),
+    where: fc.constantFrom('same', 'archive'),
+    command: fc.constantFrom('update', 'patch'),
+  // A bold line is written before a plain one, so the first line is the one written.
+  })).filter((input) => input.spelling !== 'plain' || input.others.every(([s]) => s === 'plain'));
+
+  test('#7459 row 9d: a field command is refused, or leaves the keys of the plain line alone', (t) => {
+    fc.assert(fc.property(commands, (input) => {
+      const { got, want } = against(t, input);
+      assert.deepStrictEqual(got, want);
+    }), { numRuns: 120 });
+  });
+
+  // Values that begin and end in the characters markdown reads.
+  const marked = fc.tuple(fc.constantFrom('', '*', '**', '_', '`', '#', '|'), fc.constantFrom('', ':', ':**', ': ', '**', '`', ' |'));
+  test('#7459: a repeated field command changes no byte', (t) => {
+    fc.assert(fc.property(commands, marked, ({ field, before, value: given, spelling, others, where, command }, [head, tail]) => {
+      const value = `${head}${given}${tail}`;
+      const base = BODY7459.filter((l) => !HELD[field]?.test(l));
+      const extra = others.map(([s, v]) => `${LABELS[s](field)} ${v}`);
+      const body = place(base, `${LABELS[spelling](field)} ${before}`, ...(where === 'same' ? extra : []));
+      const state = settled7459(where === 'archive' ? [...body, '', '## Archive', '', ...extra] : body);
+      const args = ['state', ...(command === 'update' ? ['update', field, value] : ['patch', `--${field}`, value])];
+      const project = project7459(t, { state });
+      cli7459(project, args);
+      const once = project.read();
+      cli7459(project, args);
+      assert.strictEqual(project.read(), once);
+    }), { numRuns: 120 });
+  });
+
+  // #7459 row 9d: a second key the written line says nothing about is what the
+  // plain spelling leaves; one it does say heals.
+  const LINE_OF = { Phase: /^Phase: .*$/m, 'Last activity': /^Last activity: .*$/m };
+  const second = (field, stored, edit = (s) => s) => (spelling) => edit(settled7459()
+    .replace(LINE_OF[field], () => `${LABELS[spelling](field)} ${stored}`));
+  const stored = (key, value) => (s) => s.replace(new RegExp(`^${key}: .*$`, 'm'), () => `${key}: ${value}`);
+  for (const [name, field, make, value, key, want] of [
+    ['a completed `Phase` written again', 'Phase', second('Phase', '1 — COMPLETE'), '1 — COMPLETE', 'current_phase_name', 'One'],
+    ['a bare `Phase` written again', 'Phase', second('Phase', '1'), '1', 'current_phase_name', 'One'],
+    ['a bare date written again', 'Last activity', second('Last activity', '2026-01-01'), '2026-01-01', 'last_activity_desc', 'did a thing'],
+    ['a bare date moved', 'Last activity', second('Last activity', '2026-01-01'), '2026-02-02', 'last_activity_desc', 'did a thing'],
+    ['a phase moved without a name', 'Phase', second('Phase', '1 of 2 (One)'), '2', 'current_phase_name', undefined],
+    ['a stale name the line contradicts', 'Phase', second('Phase', '1 of 2 (One)', stored('current_phase_name', 'Old')),
+      '1 of 2 (One)', 'current_phase_name', 'One'],
+    ['a stale description the line contradicts', 'Last activity',
+      second('Last activity', '2026-01-01 — did a thing', stored('last_activity_desc', 'old')),
+      '2026-01-01 — did a thing', 'last_activity_desc', 'did a thing'],
+  ]) {
+    for (const spelling of Object.keys(LABELS)) {
+      for (const command of ['update', 'patch']) {
+        test(`#7459 row 9d: ${command}, ${name} on \`${LABELS[spelling](field)}\` -> \`${key}\` ${want}, the repeat changes nothing`, (t) => {
+          const args = command === 'update' ? ['update', field, value] : ['patch', `--${field}`, value];
+          const state = make(spelling);
+          const { after, json, project } = run7459(t, args, { state });
+          assert.strictEqual(fmOf7459(after)[key], want);
+          const label = key === 'current_phase_name' ? 'Current Phase Name' : 'Last Activity Description';
+          if (fmOf7459(state)[key] === want) assert.ok(![json.also_updated].flat().includes(label), JSON.stringify(json));
+          assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  // #7459: a healed own key takes the second key an ordinary change of it
+  // leaves: a phase name goes, a description stays beside a date.
+  const healed = (field, line, key, value) => (spelling) => stored(key, value)(second(field, line)(spelling));
+  for (const [name, field, make, line, want] of [
+    ['a wrong phase number', 'Phase', healed('Phase', '1', 'current_phase', '7'), '1',
+      { current_phase: '1', current_phase_name: undefined }],
+    ['a wrong date before a bare date', 'Last activity', healed('Last activity', '2026-01-01', 'last_activity', '2025-05-05'),
+      '2026-01-01', { last_activity: '2026-01-01', last_activity_desc: 'did a thing' }],
+    ['a wrong date before prose', 'Last activity', healed('Last activity', 'shipped it', 'last_activity', '2025-05-05'),
+      'shipped it', { last_activity: 'shipped it', last_activity_desc: 'did a thing' }],
+  ]) {
+    for (const spelling of Object.keys(LABELS)) {
+      for (const command of ['update', 'patch']) {
+        test(`#7459 row 9d: ${command} heals ${name} on \`${LABELS[spelling](field)}\`, and the repeat changes nothing`, (t) => {
+          const args = command === 'update' ? ['update', field, line] : ['patch', `--${field}`, line];
+          const { after, project } = run7459(t, args, { state: make(spelling) });
+          const fm = fmOf7459(after);
+          assert.deepStrictEqual(Object.fromEntries(Object.keys(want).map((k) => [k, fm[k] === undefined ? undefined : String(fm[k])])), want);
+          assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  // #7459: an empty date keeps the date and drops the description, as the plain
+  // spelling on origin/next does.
+  for (const spelling of Object.keys(LABELS)) {
+    for (const command of ['update', 'patch']) {
+      test(`#7459 row 7b: ${command} of an empty \`Last Activity\` on \`${LABELS[spelling]('Last activity')}\` -> date kept, description removed`, (t) => {
+        const args = command === 'update' ? ['update', 'Last Activity', ''] : ['patch', '--Last Activity', ''];
+        const state = second('Last activity', '2026-01-01 — did a thing')(spelling);
+        const fm = fmOf7459(run7459(t, args, { state }).after);
+        assert.deepStrictEqual([String(fm.last_activity), fm.last_activity_desc], ['2026-01-01', undefined]);
+      });
+    }
+  }
+
+  // #7459: two lines of one patch decide each key together.
+  const paired = (spelling) => settled7459(BODY7459.flatMap((l) => (l.startsWith('Phase:')
+    ? [`${LABELS[spelling]('Phase')} 1 of 2 (One)`, `${LABELS[spelling]('Current Phase Name')} One`] : [l])));
+  for (const [value, want] of [['2', undefined], ['2 of 2 (Two)', 'Two'], ['1', 'One'], ['1 of 2 (One)', 'One']]) {
+    for (const spelling of Object.keys(LABELS)) {
+      for (const flags of [['--Phase', value, '--Current Phase Name', ''], ['--Current Phase Name', '', '--Phase', value]]) {
+        test(`#7459 row 9d: patch ${flags[0]} first, \`Phase\` \`${value}\` and an empty name on \`${LABELS[spelling]('Phase')}\` -> name ${want}, twice`, (t) => {
+          const { after, project } = run7459(t, ['patch', ...flags], { state: paired(spelling) });
+          assert.strictEqual(fmOf7459(after).current_phase_name, want);
+          assert.strictEqual(cli7459(project, ['state', 'patch', ...flags]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  // #7459: a line is emptied when the command gave an empty value, whatever a
+  // value given ends in.
+  // Only the lines of `spelled` take the spelling; all of them without it.
+  const filled = (spelling, without = [], spelled = null) => settled7459(place(BODY7459.filter((l) => !l.startsWith('Status:')),
+    'Status: Ready to execute', 'Current Phase: 1', 'Current Plan: 1', 'Last Activity Description: did a thing')
+    .flatMap((l) => (l.startsWith('Stopped at:') ? [l, 'Paused At: x'] : [l]))
+    .filter((l) => !without.some((field) => l.startsWith(`${field}:`)))
+    .map((l) => l.replace(/^(Phase|Status|Current Phase|Current Plan|Last activity|Last Activity Description|Stopped at|Paused At):/,
+      (line, field) => (spelled === null || spelled.some((s) => s.toLowerCase() === field.toLowerCase()) ? LABELS[spelling](field) : line))));
+  for (const [field, value, key, want] of [
+    ['Stopped at', 'step 3:', 'stopped_at', 'step 3:'],
+    ['Stopped at', 'x:**', 'stopped_at', 'x:**'],
+    ['Stopped at', 'y: ', 'stopped_at', 'y:'],
+    ['Stopped at', ':', 'stopped_at', ':'],
+    ['Status', 'Blocked on:', 'status', 'Blocked on:'],
+    ['Current Plan', '2:', 'current_plan', '2:'],
+    ['Current Phase', '2:', 'current_phase', '2:'],
+    ['Phase', '2 of 2 (Two):', 'current_phase_name', 'Two'],
+    ['Paused At', 'Task 3:', 'paused_at', 'Task 3:'],
+    ['Last Activity', '2026-05-05 -- waiting for:', 'last_activity', '2026-05-05'],
+    ['Last Activity Description', 'waiting for:', 'last_activity_desc', 'waiting for:'],
+  ]) {
+    // A line that answers over the written one is left out of the fixture.
+    const OUTRANKS = { 'Paused At': [], Phase: ['Current Phase', 'Paused At'] };
+    for (const spelling of Object.keys(LABELS)) {
+      for (const args of [['update', field, value], ['patch', `--${field}`, value, '--Resume File', '']]) {
+        test(`#7459: ${args[0]} of \`${field}\` to \`${value}\` on \`${LABELS[spelling](field)}\` -> \`${key}\` ${want}, twice`, (t) => {
+          const { after, project } = run7459(t, args, { state: filled(spelling, OUTRANKS[field] ?? ['Paused At']) });
+          assert.strictEqual(String(fmOf7459(after)[key]), want);
+          assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  for (const spelling of Object.keys(LABELS)) {
+    // #7459 row 9d: `01` and `1` are one phase; `2A` and `2.1` are not `2`.
+    for (const [was, line, want] of [['"01"', '1 — COMPLETE', 'One'], ['2', '2A — COMPLETE', undefined], ['2', '2.1 — COMPLETE', undefined], ['1', '01 — COMPLETE', 'One'],
+      // Only whole ids are one phase.
+      ['"70-80%"', '70 — COMPLETE', undefined], ['2', '2.0 — COMPLETE', undefined]]) {
+      test(`#7459 row 9d: \`Phase\` \`${line}\` again on \`${LABELS[spelling]('Phase')}\` over \`current_phase: ${was}\` -> name ${want}`, (t) => {
+        const state = stored('current_phase', was)(second('Phase', line)(spelling));
+        const { after, project } = run7459(t, ['update', 'Phase', line], { state });
+        assert.strictEqual(fmOf7459(after).current_phase_name, want);
+        assert.strictEqual(cli7459(project, ['state', 'update', 'Phase', line]).exitCode, 0);
+        assert.strictEqual(project.read(), after);
+      });
+    }
+
+    // #7459 row 9d: two written lines of one phase keep its name.
+    for (const value of ['1', '01']) {
+      test(`#7459 row 9d: patch of \`Phase\` and \`Current Phase\` \`${value}\` on \`${LABELS[spelling]('Phase')}\` -> name One, twice`, (t) => {
+        const args = ['patch', '--Phase', 'some text', '--Current Phase', value];
+        const { after, project } = run7459(t, args, { state: filled(spelling, ['Paused At']) });
+        assert.deepStrictEqual([String(fmOf7459(after).current_phase), fmOf7459(after).current_phase_name], [value, 'One']);
+        assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+        assert.strictEqual(project.read(), after);
+      });
+    }
+
+    // #7459: one patch that empties a line and writes another of the same key
+    // answers on the first run.
+    for (const [first, emptied, value, key, want] of [
+      ['Phase', 'Current Phase', '2', 'current_phase', '2'],
+      ['Last Activity', 'Last Activity Description', '2026-05-05 -- n', 'last_activity_desc', 'n'],
+    ]) {
+      for (const flags of [[`--${first}`, value, `--${emptied}`, ''], [`--${emptied}`, '', `--${first}`, value]]) {
+        test(`#7459: patch ${flags[0]} first, over \`${LABELS[spelling](first)}\` -> \`${key}\` ${want}, twice`, (t) => {
+          const { after, project } = run7459(t, ['patch', ...flags], { state: filled(spelling) });
+          assert.strictEqual(String(fmOf7459(after)[key]), want);
+          assert.strictEqual(cli7459(project, ['state', 'patch', ...flags]).exitCode, 0);
+          assert.strictEqual(project.read(), after);
+        });
+      }
+    }
+  }
+
+  // #7459: every ordered pair of the fields that share keys, and every single
+  // write: exit 0 unless the written line and the line that answers over it give
+  // the number two values; a repeat changes nothing.
+  const SHARING = ['Phase', 'Current Phase', 'Current Phase Name', 'Last Activity', 'Last Activity Description', 'Status', 'Paused At'];
+  const VALUES = ['', 'some text', 'ends in:', '01', '*x:**', '2', '01 of 02 (One)', '2 of 2 (Two)', 'Not started'];
+  const every = (spelling, spelled) => filled(spelling, [], spelled)
+    .replace(/^.*Current Phase.* 1$/m, (line) => `${line}\n${spelled.includes('Current Phase Name') ? LABELS[spelling]('Current Phase Name') : 'Current Phase Name:'} One`);
+  // What each value says of the number as a `Phase` or a `Current Phase` line;
+  // the fixture's lines all say 1.
+  const AS_PHASE = { '01 of 02 (One)': '01', 2: '2', '2 of 2 (Two)': '2' };
+  const AS_CURRENT = { 'some text': 'some text', 'ends in:': 'ends in:', '*x:**': '*x:**', 2: '2', '01 of 02 (One)': '01 of 02 (One)', '2 of 2 (Two)': '2 of 2 (Two)', 'Not started': 'Not started' };
+  const conflicts = (spelling, writes) => {
+    const value = (field) => writes.find(([name]) => name === field)?.[1];
+    // `Current Phase` answers over `Phase`.
+    if (value('Current Phase') === undefined && AS_PHASE[value('Phase')] === '2') return true;
+    // `**Field**:` is read by none, so a line of another label answers over it.
+    if (spelling !== 'outer') return false;
+    if (value('Phase') === undefined && AS_CURRENT[value('Current Phase')] !== undefined) return true;
+    const differs = (given, line) => given !== undefined && given !== '' && given !== line;
+    return (value('Phase') === undefined && differs(value('Current Phase Name'), 'One'))
+      || (value('Last Activity') === undefined && differs(value('Last Activity Description'), 'did a thing'));
+  };
+  const settles = (t, writes) => {
+    const args = ['state', 'patch', ...writes.flatMap(([field, value]) => [`--${field}`, value])];
+    const fields = writes.map(([field]) => field);
+    const outcomes = Object.keys(LABELS).map((spelling) => {
+      const project = project7459(t, { state: every(spelling, fields) });
+      const before = project.read();
+      const { exitCode } = cli7459(project, args);
+      const once = project.read();
+      cli7459(project, args);
+      assert.strictEqual(project.read(), once);
+      const { last_updated: _when, ...keys } = fmOf7459(once);
+      return { spelling, exitCode, keys, untouched: once === before };
+    });
+    assert.deepStrictEqual(outcomes.map((o) => [o.spelling, o.exitCode]),
+      outcomes.map((o) => [o.spelling, conflicts(o.spelling, writes) ? 1 : 0]));
+    const [plain] = outcomes.filter((o) => o.spelling === 'plain');
+    for (const o of outcomes) {
+      assert.deepStrictEqual(o.exitCode === 0 ? o.keys : o.untouched, o.exitCode === 0 ? plain.keys : true);
+    }
+  };
+  const written = fc.constantFrom(...VALUES);
+  test('#7459: a patch of two sharing fields is refused only where the file would lie, alike in every spelling', (t) => {
+    fc.assert(fc.property(fc.shuffledSubarray(SHARING, { minLength: 2, maxLength: 2 }), fc.tuple(written, written),
+      (fields, values) => settles(t, fields.map((field, i) => [field, values[i]]))), { numRuns: 60 });
+  });
+  test('#7459: a single write is refused only where the file would lie, alike in every spelling', (t) => {
+    fc.assert(fc.property(fc.constantFrom(...SHARING, 'Current Plan', 'Stopped at'), written,
+      (field, value) => settles(t, [[field, value]])), { numRuns: 80 });
+  });
+
+  // #7459: a written line that gives no value, or the same phase, contradicts
+  // nothing beside the line that answers.
+  for (const spelling of Object.keys(LABELS)) {
+    for (const [field, value] of [['Phase', '01 of 02 (One)'], ['Phase', ''], ['Phase', 'Not started'], ['Current Phase', '01'], ['Current Phase', '']]) {
+      // An emptied `Current Phase` removes the key, as the plain spelling on
+      // origin/next does; its name stays with a number that did not change.
+      const phase = field === 'Current Phase' && value === '' ? undefined : 1;
+      test(`#7459: update \`${field}\` to \`${value}\` on \`${LABELS[spelling](field)}\` beside the other phase line -> exit 0, phase ${phase}, twice`, (t) => {
+        const args = ['update', field, value];
+        const { after, project } = run7459(t, args, { state: every(spelling, [field]) });
+        const fm = fmOf7459(after);
+        assert.deepStrictEqual([fm.current_phase === undefined ? undefined : Number(fm.current_phase), fm.current_phase_name], [phase, 'One']);
+        assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+        assert.strictEqual(project.read(), after);
+      });
+    }
+
+    // #7459: a line silent before and after changes no key.
+    test(`#7459: \`Phase\` \`Blocked\` to \`Waiting\` on \`${LABELS[spelling]('Phase')}\` -> phase 1 and its name stay, twice`, (t) => {
+      const args = ['update', 'Phase', 'Waiting'];
+      const { after, project } = run7459(t, args, { state: second('Phase', 'Blocked')(spelling) });
+      assert.deepStrictEqual([String(fmOf7459(after).current_phase), fmOf7459(after).current_phase_name], ['1', 'One']);
+      assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+      assert.strictEqual(project.read(), after);
+    });
+  }
+
+  for (const [name, first, field, line, key, want] of [
+    ['complete-phase',['complete-phase', '--phase', '1'], 'Phase', /^Phase: (.*)$/m, 'current_phase_name', 'One'],
+    ['sync', ['sync'], 'Last activity', /^Last activity: (.*)$/m, 'last_activity_desc', 'did a thing'],
+  ]) {
+    test(`#7459 row 9d: \`state ${name}\`, then its \`${field}\` line written again -> \`${key}\` stays, nothing changes`, (t) => {
+      const { project, after } = run7459(t, first);
+      assert.strictEqual(fmOf7459(after)[key], want);
+      const value = after.match(line)[1];
+      assert.strictEqual(cli7459(project, ['state', 'update', field, value]).exitCode, 0);
+      assert.strictEqual(project.read(), after);
+    });
+  }
+
+  // #7459: `Paused At` feeds only its own key; the status is what the sync makes
+  // of the file.
+  const pausing = (spelling, ...status) => settled7459(place(BODY7459.filter((l) => !l.startsWith('Status:')), ...status)
+    .flatMap((l) => (l.startsWith('Stopped at:') ? [l, `${LABELS[spelling]('Paused At')} None`] : [l])));
+  for (const spelling of Object.keys(LABELS)) {
+    test(`#7459: \`Status\` and \`Paused At\` in turn over \`${LABELS[spelling]('Paused At')}\` -> the status stays`, (t) => {
+      const project = project7459(t, { state: pausing(spelling, 'Status: Executing') });
+      for (const [field, value] of [['Status', 'Executing'], ['Paused At', 'None']]) {
+        for (let run = 0; run < 2; run += 1) assert.strictEqual(cli7459(project, ['state', 'update', field, value]).exitCode, 0);
+      }
+      const settledOnce = project.read();
+      for (const [field, value] of [['Status', 'Executing'], ['Paused At', 'None']]) {
+        cli7459(project, ['state', 'update', field, value]);
+      }
+      assert.strictEqual(fmOf7459(settledOnce).status, 'executing');
+      assert.strictEqual(project.read(), settledOnce);
+    });
+
+    test(`#7459: \`Paused At\` given twice over \`${LABELS[spelling]('Paused At')}\` with no \`Status\` line -> one status, no change on the repeat`, (t) => {
+      const project = project7459(t, { state: pausing(spelling) });
+      cli7459(project, ['state', 'update', 'Paused At', 'Phase 1']);
+      const once = project.read();
+      cli7459(project, ['state', 'update', 'Paused At', 'Phase 1']);
+      assert.strictEqual(project.read(), once);
+    });
+  }
+
+  for (const [field, value] of [['Phase', '2'], ['Last Activity', 'shipped it'], ['Current Phase', ''], ['Status', '__proto__']]) {
+    for (const command of ['update', 'patch']) {
+      test(`#7459 row 9d: ${command} of \`${field}\` to \`${value}\` on a \`**Field**:\` line -> as the plain line`, (t) => {
+        const { refused, got, want } = against(t, { field, value, command, spelling: 'outer', others: [], where: 'same' });
+        assert.strictEqual(refused, false);
+        assert.deepStrictEqual(got, want);
+      });
+    }
+  }
+
+  const spelled = (...lines) => place(BODY7459.filter((l) => !l.startsWith('Status:')), ...lines);
+  test('#7459 row 9d: two lines that say the value are no conflict -> exit 0, the key agrees', (t) => {
+    const state = settled7459(spelled('**Status**: Executing', 'Status: Executing'));
+    const { after } = run7459(t, ['update', 'Status', 'Executing'], { state });
+    assert.strictEqual(fmOf7459(after).status, 'executing');
+  });
+
+  test('#7459 row 9d: two lines that end up equal are no conflict -> exit 0, the key follows', (t) => {
+    const state = settled7459(spelled('**Status**: Executing', 'Status: Paused'));
+    const { after } = run7459(t, ['update', 'Status', 'Paused'], { state });
+    assert.strictEqual(fmOf7459(after).status, 'paused');
+  });
+
+  // A file whose `status` key an earlier version left behind its line.
+  const stale = (...lines) => settled7459(spelled(...lines));
+  for (const line of ['**Status**: Paused', '**Status:** Paused', 'Status: Paused']) {
+    for (const args of [['update', 'Status', 'Paused'], ['patch', '--Status', 'Paused'],
+      ['patch', '--Status', 'Paused', '--Current Plan', '2']]) {
+      test(`#7459 row 9d: \`${args.join(' ')}\` over \`${line}\` with a stale key -> the key follows, in its place`, (t) => {
+        const state = stale(line, 'Current Plan: 1');
+        const { after, project, json } = run7459(t, args, { state });
+        assert.strictEqual(fmOf7459(after).status, 'paused');
+        assert.deepStrictEqual(Object.keys(fmOf7459(after)).filter((k) => k in fmOf7459(state)), Object.keys(fmOf7459(state)));
+        assert.ok([json.updated, json.also_updated].flat().some((v) => v === true || v === 'Status'), JSON.stringify(json));
+        assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+        assert.strictEqual(fmOf7459(project.read()).status, 'paused');
+      });
+    }
+  }
+
+  test('#7459 row 9d: an empty value on a `**Status**:` line -> the key stays, as on a plain line', (t) => {
+    const { after } = run7459(t, ['update', 'Status', ''], { state: settled7459(spelled('**Status**: Executing')) });
+    assert.strictEqual(fmOf7459(after).status, 'executing');
+  });
+
+  const phased = (...lines) => BODY7459.flatMap((l) => (l.startsWith('Phase:') ? lines : [l]));
+
+  // An empty value the sync derives nothing from: the key stays where the plain
+  // spelling keeps it (`Status`, `Current Phase Name`, the activity date), and
+  // goes where it removes it (the others).
+  for (const [field, line, key, kept] of [
+    ['Current Phase Name', 'Current Phase Name: One', 'current_phase_name', 'One'],
+    ['Last Activity', null, 'last_activity', '2026-01-01'],
+    ['Current Plan', 'Current Plan: 1', 'current_plan', undefined],
+    ['Stopped at', null, 'stopped_at', undefined],
+  ]) {
+    for (const args of [['update', field, ''], ['patch', `--${field}`, '']]) {
+      test(`#7459 row 7b: ${args[0]} of \`${field}\` with an empty value -> \`${key}\` ${kept === undefined ? 'removed' : 'kept'}`, (t) => {
+        const body = line === null ? BODY7459 : place(BODY7459, line);
+        const state = settled7459(body).replace('status: executing', 'status: executing\ncurrent_plan: 1');
+        const { after } = run7459(t, args, { state });
+        assert.strictEqual(fmOf7459(after)[key] === undefined ? undefined : String(fmOf7459(after)[key]), kept);
+      });
+    }
+  }
+
+  // #2567 guards against an older line elsewhere; a named write is the newer word.
+  for (const spelling of ['Last activity:', '**Last Activity**:']) {
+    test(`#7459: an older date written to \`${spelling}\` wins, and the next write and sync keep it`, (t) => {
+      const lines = BODY7459.map((l) => l.replace(/^Last activity:/, spelling));
+      const { project } = run7459(t, ['update', 'Last Activity', '2020-05-05 — back'], { state: settled7459(lines) });
+      cli7459(project, ['state', 'update', 'Current Plan', '2']);
+      assert.strictEqual(String(fmOf7459(project.read()).last_activity), '2020-05-05');
+      // `state sync` stamps its own day on the line; it brings no older answer back.
+      cli7459(project, ['state', 'sync']);
+      assert.notStrictEqual(String(fmOf7459(project.read()).last_activity), '2026-01-01');
+    });
+  }
+  for (const [name, lines] of [
+    ['a `Phase:` line beside it', ['Phase: 1 of 2 (One)', 'Current Phase Name: One']],
+    ['a `**Field**:` spelling and no `Phase:` line', ['**Current Phase Name**: One']],
+    ['no `Phase:` line', ['Current Phase Name: One']],
+  ]) {
+    for (const args of [['update', 'Current Phase Name', 'Two'], ['patch', '--Current Phase Name', 'Two']]) {
+      test(`#7459 row 9d: ${args[0]} of \`Current Phase Name\` with ${name} -> the key follows`, (t) => {
+        const { after } = run7459(t, args, { state: settled7459(phased(...lines)) });
+        assert.strictEqual(fmOf7459(after).current_phase_name, 'Two');
+      });
+    }
+  }
+
+  test('#7459 row 9d: a `Current Phase Name:` line in an archive answers nothing for a `**Phase**:` write', (t) => {
+    const state = settled7459([...phased('**Phase**: 1 of 2 (One)'), '', '## Archive', '', 'Current Phase Name: Zed']);
+    const { after } = run7459(t, ['update', 'Phase', '2 of 2 (Two)'], { state });
+    assert.strictEqual(fmOf7459(after).current_phase_name, 'Two');
+  });
+
+  test('#7459 row 9d: a key the command leaves at its value is not reported', (t) => {
+    const state = settled7459(phased('Current Phase: 2', '**Phase**: 1 of 2 (One)')).replace('current_phase: 1', 'current_phase: 2');
+    const { json, after } = run7459(t, ['update', 'Phase', '2 of 2 (Two)'], { state });
+    assert.deepStrictEqual(json.also_updated, ['Current Phase Name']);
+    assert.strictEqual(fmOf7459(after).current_phase_name, 'Two');
+  });
+
+  for (const [name, field, body] of [
+    ['a `**Phase:**` line in an archive, which the writer takes', 'Phase',
+      [...BODY7459, '', '## Archive', '', '**Phase:** 9 of 9 (Old)']],
+    ['a `Current Phase:` line above the `Phase:` line', 'Phase',
+      BODY7459.flatMap((l) => (l.startsWith('Phase:') ? ['Current Phase: 1', l] : [l]))],
+  ]) {
+    test(`#7459 row 9d: ${name} -> exit 1, nothing written`, (t) => {
+      const state = settled7459(body);
+      const project = project7459(t, { state });
+      const { exitCode, stderr } = cli7459(project, ['state', 'update', field, '2 of 2 (Two)']);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.ok(stderr.includes(`did not land: "${field}"`), stderr);
+      assert.strictEqual(project.read(), state);
+    });
+  }
+
+  // #7459: each key of a written line is what a line of the file says.
+  const current = (...lines) => (spelling, label) => {
+    const spell = (l) => (l.startsWith(`${label}:`) ? `${LABELS[spelling](label)}${l.slice(label.length + 1)}` : l);
+    return place(BODY7459.filter((l) => !/^(Phase|Last activity):/.test(l)), ...lines.map(spell));
+  };
+  const later = (body, ...lines) => [...body, '', '## Archive', '', ...lines];
+  for (const [name, stored, body, field, value, want] of [
+    ['a: an emptied `Current Phase` beside a `Phase` line', [], (s) => current('Current Phase: 1', 'Phase: 2 of 2 (Two)')(s, 'Current Phase'),
+      'Current Phase', '', { current_phase: 'undefined' }],
+    ['b: an emptied description beside prose', [['last_activity_desc', 'other']],
+      (s) => current('Last Activity: 2026-01-01 — did a thing', 'Last Activity Description: other')(s, 'Last Activity Description'),
+      'Last Activity Description', '', { last_activity_desc: 'undefined' }],
+    ['c: a silent `Phase` line beside a name', [], (s) => current('Phase: Blocked', 'Current Phase: 1', 'Current Phase Name: Two')(s, 'Phase'),
+      'Phase', 'Waiting', { current_phase: '1', current_phase_name: 'Two' }],
+    ['d: an empty `Current Phase` line above the written one', [], (s) => current('Current Phase: ', 'Phase: 1 of 2 (One)')(s, 'Phase'),
+      'Phase', '2 of 2 (Two)', { current_phase: '2', current_phase_name: 'Two' }],
+    ['e: one phase spelled two ways', [], (s) => current('Current Phase: 3', 'Phase: 3 of 4 (Tri)')(s, 'Phase'),
+      'Phase', '03 of 4 (Tri)', { current_phase: '3', current_phase_name: 'Tri' }],
+    ['f: an empty name line under another heading', [], (s) => later(current('Phase: 1 of 2 (One)')(s, 'Phase'), 'Current Phase Name: '),
+      'Phase', '1 of 2 (One)', { current_phase: '1', current_phase_name: 'One' }],
+    ['f: an empty description line under another heading', [],
+      (s) => later(current('Last activity: 2026-01-01 — did a thing')(s, 'Last activity'), 'Last Activity Description: '),
+      'Last activity', '2026-02-02', { last_activity: '2026-02-02', last_activity_desc: 'did a thing' }],
+    ['g: a silent `Phase` line beside a quoted one', [],
+      (s) => later(current('Current Phase: 2', 'Phase: 1 of 2 (One)')(s, 'Phase'), 'Phase: "q"'),
+      'Phase', 'Paused', { current_phase: '1' }],
+    ['h: an emptied `Status` beside an archived one', [],
+      (s) => later(BODY7459.map((l) => (l.startsWith('Status:') ? `${LABELS[s]('Status')} Executing` : l)), 'Status: Completed'),
+      'Status', '', { status: 'executing' }],
+    ['i: an emptied activity line beside an older archived one', [],
+      (s) => later(current('Last activity: 2026-01-01 — did a thing')(s, 'Last activity'), 'Last activity: 2025-01-01 — old'),
+      'Last activity', '', { last_activity: '2026-01-01', last_activity_desc: 'undefined' }],
+    ['j: an emptied name beside a `Phase` line without one', [],
+      (s) => current('Phase: 1', 'Current Phase Name: One')(s, 'Current Phase Name'),
+      'Current Phase Name', '', { current_phase: '1', current_phase_name: 'One' }],
+    ['l: an emptied `Current Phase` beside a `Phase` line and an archived number', [],
+      (s) => later(current('Current Phase: 1', 'Phase: 1 of 2 (One)')(s, 'Current Phase'), 'Current Phase: 5'),
+      'Current Phase', '', { current_phase: 'undefined' }],
+    ...[['beside an archived name', ['', '## Archive', '', 'Current Phase Name: Zed'], 'Zed'], ['with no name elsewhere', [], 'undefined']]
+      .map(([beside, extra, name]) => [`I: a \`Phase\` moved to a bare number ${beside}`, [],
+        (s) => [...BODY7459.map((l) => (l.startsWith('Phase:') ? `${LABELS[s]('Phase')} 1 of 2 (One)` : l)), ...extra],
+        'Phase', '2', { current_phase: '2', current_phase_name: name }]),
+    ['m: a `Phase` line made silent beside an archived number', [],
+      (s) => later(current('Current Phase: 1', 'Phase: 1 of 2 (One)')(s, 'Phase'), 'Current Phase: 5'),
+      'Phase', 'Waiting', { current_phase: '1' }],
+    ['n: an emptied name beside an archived one', [],
+      (s) => later(current('Current Phase Name: One', 'Phase: 1')(s, 'Current Phase Name'), 'Current Phase Name: Zed'),
+      'Current Phase Name', '', { current_phase_name: 'One' }],
+    ...['', '## Status'].flatMap((heading) => ['Not started', ''].map((value) => [
+      `o: the number and name above Current Position${heading && ` under \`${heading}\``}, \`Phase\` \`${value}\``, [],
+      (s) => ['# Project State', '', heading, '', '**Current Phase:** 1', '**Current Phase Name:** One', '',
+        '## Current Position', '', `${LABELS[s]('Phase')} 1 of 2 (One)`],
+      'Phase', value, { current_phase: '1', current_phase_name: 'One' }])),
+    ['p: no Current Position, the number under another heading', [],
+      (s) => ['# Project State', '', '## Position', '', `${LABELS[s]('Phase')} 1 of 2 (One)`, '', '## Now', '', 'Current Phase: 1'],
+      'Phase', '', { current_phase: '1', current_phase_name: 'One' }],
+    ['q: a `Phase` line made silent, the sync already on an archived number', [],
+      (s) => later(current('Phase: 1 of 2 (One)')(s, 'Phase'), 'Current Phase: 5'),
+      'Phase', 'Waiting', { current_phase: '1', current_phase_name: 'One' }],
+    ['r: an emptied number, another phase only under another heading', [],
+      (s) => later(current('Current Phase: 1')(s, 'Current Phase'), 'Phase: 2 of 2 (Two)'),
+      'Current Phase', '', { current_phase: 'undefined' }],
+    ['k: a `Phase` under an archive, Current Position blank, a new value', [],
+      (s) => ['# Project State', '', '## Current Position', '', '', '## Archive', '', `${LABELS[s]('Phase')} 1 of 2 (One)`],
+      'Phase', '2 of 2 (Two)', { current_phase: '2', current_phase_name: 'Two' }],
+    ['k: a `Phase` under an archive, Current Position blank, the value again', [],
+      (s) => ['# Project State', '', '## Current Position', '', '', '## Archive', '', `${LABELS[s]('Phase')} 1 of 2 (One)`],
+      'Phase', '1 of 2 (One)', { current_phase: '1', current_phase_name: 'One' }],
+  ]) {
+    for (const spelling of Object.keys(LABELS)) {
+      test(`#7459 case ${name}, on \`${LABELS[spelling]('F')}\` -> the keys the file says, twice`, (t) => {
+        const state = stored.reduce((text, [key, was]) => text.replace(new RegExp(`^${key}: .*$`, 'm'), () => `${key}: ${was}`),
+          settled7459(body(spelling)));
+        const { after, project } = run7459(t, ['update', field, value], { state });
+        const fm = fmOf7459(after);
+        assert.deepStrictEqual(Object.fromEntries(Object.keys(want).map((k) => [k, String(fm[k])])), want);
+        assert.strictEqual(cli7459(project, ['state', 'update', field, value]).exitCode, 0);
+        assert.strictEqual(project.read(), after);
+      });
+    }
+  }
+
+  // #7459: a write two lines contradict is refused, wherever the sections are
+  // and whatever the stored key already says.
+  for (const [name, stored, lines, value] of [
+    ['a section of the same text above Current Position', '5', (label) => [
+      '## Snapshot', '', `${label} 1 of 2 (One)`, '', '## Current Position', '', `${label} 1 of 2 (One)`, '',
+      '## Archive', '', 'Current Phase: 5'], '1 of 2 (One)'],
+    ['a stored key that is already the written value', '2',
+      (label) => ['## Current Position', '', 'Current Phase: 1', `${label} 1 of 2 (One)`], '2 of 2 (Two)'],
+  ]) {
+    for (const spelling of Object.keys(LABELS)) {
+      for (const command of ['update', 'patch']) {
+        test(`#7459: ${command} of \`${LABELS[spelling]('Phase')}\` with ${name} -> exit 1, nothing written`, (t) => {
+          const args = command === 'update' ? ['update', 'Phase', value] : ['patch', '--Phase', value];
+          const state = settled7459(['# Project State', '', ...lines(LABELS[spelling]('Phase'))])
+            .replace(/^current_phase: .*$/m, `current_phase: ${stored}`);
+          const project = project7459(t, { state });
+          const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+          assert.strictEqual(exitCode, 1, stderr);
+          assert.strictEqual(project.read(), state);
+        });
+      }
+    }
+  }
+
+  // #7459: two lines that make the key the same value are no conflict, whatever
+  // their texts; each owner says what a text makes of its key.
+  for (const [name, field, lines, value, key, want] of [
+    ['one status in two words', 'Status', ['**Status**: Ready', 'Status: Executing'], 'Executing Phase 1', 'status', 'executing'],
+    ['the text the line already has', 'Status', ['**Status**: In progress', 'Status: Executing'], 'In progress', 'status', 'executing'],
+  ]) {
+    for (const command of ['update', 'patch']) {
+      test(`#7459: ${command} of \`${field}\` over ${name} -> exit 0, twice`, (t) => {
+        const args = command === 'update' ? ['update', field, value] : ['patch', `--${field}`, value];
+        const state = settled7459(['# Project State', '', '## Current Position', '', ...lines]);
+        const project = project7459(t, { state });
+        const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+        assert.strictEqual(exitCode, 0, stderr);
+        const once = project.read();
+        const fm = fmOf7459(once);
+        assert.strictEqual(String(fm[key]), want);
+        assert.strictEqual(cli7459(project, ['state', ...args]).exitCode, 0);
+        assert.strictEqual(project.read(), once);
+      });
+    }
+  }
+
+  // #7459 table property: begin
+  // Structured lines and one decision table over them; nothing here asks the
+  // program's readers. What the shipped readers do, as far as it matters:
+  //
+  //   `**F:**`     read; the first in the document goes before any `F:` line
+  //   `F:`         read; the first in the document
+  //   `**F**:`     read by none, until the command writes it
+  //   empty value  gives nothing
+  //   `Phase:`     read from `## Current Position` only (`place` pos), else anywhere
+  //   number       `Current Phase:`, else the `Phase:` line's
+  //   name         `Current Phase Name:`, else the `Phase:` line's
+  //   description  `Last Activity Description:`, else the activity line's prose
+  //
+  // The writer takes the first `**F:**` or `**F**:` line, else the first `F:`,
+  // and keeps the prose of an activity line that is given a bare date.
+  const VOCAB = {
+    'Current Phase': { '': {}, 1: { current_phase: '1' }, 2: { current_phase: '2' }, '02': { current_phase: '02' } },
+    'Current Phase Name': { '': {}, One: { current_phase_name: 'One' }, Two: { current_phase_name: 'Two' } },
+    Phase: {
+      '': {}, Blocked: {}, 2: { current_phase: '2' },
+      '1 of 2 (One)': { current_phase: '1', current_phase_name: 'One' },
+      '2 of 2 (Two)': { current_phase: '2', current_phase_name: 'Two' },
+      '02 of 2 (Two)': { current_phase: '02', current_phase_name: 'Two' },
+      '01 of 2 (One)': { current_phase: '01', current_phase_name: 'One' },
+    },
+    'Last Activity': {
+      '': {},
+      '2026-01-01 — did a thing': { last_activity: '2026-01-01', last_activity_desc: 'did a thing' },
+      '2026-02-02': { last_activity: '2026-02-02' },
+      '2026-02-02 — new': { last_activity: '2026-02-02', last_activity_desc: 'new' },
+    },
+    'Last Activity Description': { '': {}, x: { last_activity_desc: 'x' }, y: { last_activity_desc: 'y' } },
+    'Current Plan': { '': {}, 1: { current_plan: '1' }, 2: { current_plan: '2' } },
+    // Several texts make one key.
+    Status: {
+      '': {}, Paused: { status: 'paused' }, Executing: { status: 'executing' },
+      'Executing Phase 1': { status: 'executing' }, 'In progress': { status: 'executing' },
+    },
+  };
+  const FAMILIES = [['Current Phase', 'Current Phase Name', 'Phase'], ['Last Activity', 'Last Activity Description'], ['Current Plan'], ['Status']];
+  const FEEDS = {
+    'Current Phase': ['current_phase'],
+    'Current Phase Name': ['current_phase_name'],
+    Phase: ['current_phase', 'current_phase_name'],
+    'Last Activity': ['last_activity', 'last_activity_desc'],
+    'Last Activity Description': ['last_activity_desc'],
+    'Current Plan': ['current_plan'],
+    Status: ['status'],
+  };
+  const STALE = {
+    current_phase: '7', current_phase_name: 'Old', current_plan: '7', status: 'verifying',
+    last_activity: '2025-01-01', last_activity_desc: 'old',
+  };
+  // What the table says of a key the written lines give nothing: the plain
+  // spelling's value, or, for a name no line gives, the name rule.
+  const TWIN = 'the plain spelling';
+  const NAME_RULE = 'gone with its number';
+  const meaning = (label, value) => {
+    if (value === undefined) return {};
+    if (label !== 'Last Activity') return VOCAB[label][value];
+    const [date, prose] = value.split(' — ');
+    return value === '' ? {} : { last_activity: date, ...(prose ? { last_activity_desc: prose } : {}) };
+  };
+  const gives = (lines, scoped) => {
+    const of = (label) => {
+      const read = lines.filter((l) => l.label === label && l.spelling !== 'outer' && l.value !== ''
+        && !(scoped && label === 'Phase' && l.place !== 'pos'));
+      return meaning(label, (read.find((l) => l.spelling === 'inner') ?? read[0])?.value);
+    };
+    const phase = of('Phase');
+    const activity = of('Last Activity');
+    return {
+      current_phase: of('Current Phase').current_phase ?? phase.current_phase,
+      current_phase_name: of('Current Phase Name').current_phase_name ?? phase.current_phase_name,
+      current_plan: of('Current Plan').current_plan,
+      status: of('Status').status,
+      last_activity: activity.last_activity,
+      last_activity_desc: of('Last Activity Description').last_activity_desc ?? activity.last_activity_desc,
+    };
+  };
+  const samePhase = (a, b) => a !== undefined && b !== undefined && Number(a) === Number(b);
+  const same = (key, a, b) => a === b || (key === 'current_phase' && samePhase(a, b));
+  const target = (lines, label) => {
+    const bold = lines.findIndex((l) => l.label === label && l.spelling !== 'plain');
+    return bold >= 0 ? bold : lines.findIndex((l) => l.label === label);
+  };
+  /** The keys of the written lines, and those two lines give two values. */
+  const decide = (lines, writes, section) => {
+    const at = writes.map((w) => target(lines, w.label));
+    const after = lines.map((line, i) => {
+      const write = writes[at.indexOf(i)];
+      if (write === undefined) return line;
+      const prose = line.label === 'Last Activity' && /^\d{4}-\d{2}-\d{2}$/.test(write.value) ? line.value.split(' — ')[1] : undefined;
+      return { ...line, value: prose ? `${write.value} — ${prose}` : write.value };
+    });
+    const written = (_line, i) => at.includes(i);
+    const readable = (line) => (line.spelling === 'outer' ? { ...line, spelling: 'inner' } : line);
+    const mine = after.filter(written).map(readable);
+    const rest = after.filter((line, i) => !written(line, i));
+    const said = gives(mine, false);
+    const other = gives(rest, section);
+    const position = section ? gives(rest.filter((l) => l.place === 'pos'), true) : {};
+    const actual = gives(after, section);
+    const sync = gives(after.map((line, i) => (written(line, i) ? readable(line) : line)), section);
+    const want = {};
+    const conflicts = [];
+    for (const key of new Set(writes.flatMap((w) => FEEDS[w.label]))) {
+      const second = !writes.some((w) => FEEDS[w.label][0] === key && w.value !== '')
+        && writes.some((w) => FEEDS[w.label].indexOf(key) > 0);
+      if (said[key] !== undefined) {
+        const alone = section && mine.some((l) => l.place === 'pos' && gives([l], false)[key] !== undefined)
+          && position[key] === undefined;
+        if (other[key] === undefined) want[key] = said[key];
+        else if (same(key, other[key], said[key])) want[key] = sync[key];
+        else if (actual[key] === said[key] || alone) want[key] = said[key];
+        else if (second) want[key] = sync[key];
+        else {
+          want[key] = said[key];
+          conflicts.push(key);
+        }
+      } else {
+        want[key] = key === 'current_phase_name' && sync[key] === undefined ? NAME_RULE : TWIN;
+      }
+    }
+    return { want, conflicts };
+  };
+  const lineOf = (labels) => fc.constantFrom(...labels).chain((label) => fc.record({
+    label: fc.constant(label),
+    spelling: fc.constantFrom('plain', 'inner', 'outer'),
+    place: fc.constantFrom('pos', 'pos', 'later', 'head'),
+    value: fc.constantFrom(...Object.keys(VOCAB[label])),
+    // An empty line may end in the blank that follows its label.
+    blank: fc.boolean(),
+  }));
+  const writeOf = (label) => fc.record({ label: fc.constant(label), value: fc.constantFrom(...Object.keys(VOCAB[label])) });
+  // `bare`: Current Position holds no line. `twin`: its text stands above it too.
+  const inDocument = (all, { bare, twin }) => {
+    const moved = bare ? all.map((l) => (l.place === 'pos' ? { ...l, place: 'later' } : l)) : all;
+    const [head, pos, later] = ['head', 'pos', 'later'].map((place) => moved.filter((l) => l.place === place));
+    return [...head, ...(twin ? pos.map((l) => ({ ...l, place: 'twin' })) : []), ...pos, ...later];
+  };
+  // `section`: the file has a Current Position. `status`: the header lines stand under `## Status`.
+  const layout = fc.record({
+    bare: fc.constantFrom(false, false, false, true), twin: fc.constantFrom(false, false, true),
+    section: fc.constantFrom(true, true, true, false), status: fc.boolean(),
+  });
+  const tables = fc.tuple(layout, ...FAMILIES.map((labels) => fc.array(lineOf(labels), { minLength: 1, maxLength: 3 })))
+    .chain(([shape, ...families]) => {
+      const lines = inDocument(families.flat(), shape);
+      const labels = [...new Set(lines.map((l) => l.label))];
+      return fc.record({
+        shape: fc.constant(shape),
+        lines: fc.constant(lines),
+        writes: fc.shuffledSubarray(labels, { minLength: 1, maxLength: 2 }).chain((picked) => fc.tuple(...picked.map(writeOf))),
+        right: fc.record(Object.fromEntries(Object.keys(STALE).map((key) => [key, fc.boolean()]))),
+        command: fc.constantFrom('update', 'patch'),
+      });
+    });
+  const followsTable = (t, { shape: { twin, section, status }, lines, writes, right, command }) => {
+    const read = gives(lines, section);
+    const stored = Object.fromEntries(Object.keys(STALE)
+      .map((key) => [key, right[key] ? read[key] : STALE[key]]).filter(([, value]) => value !== undefined));
+    const text = (l) => `${LABELS[l.spelling](l.label)}${l.value === '' && !l.blank ? '' : ' '}${l.value}`;
+    const file = (all) => {
+      const of = (place) => all.filter((l) => l.place === place).map(text);
+      return lines7459(
+        '---', 'gsd_state_version: "1.0"', 'milestone: v3.0.0', `milestone_name: ${NAME7459}`,
+        ...Object.entries(stored).map(([key, value]) => `${key}: "${value}"`), '---', '',
+        '# Project State', '', ...(status ? ['## Status', ''] : []), ...of('head'), '',
+        ...(twin ? ['## Snapshot', '', ...of('twin'), ''] : []),
+        section ? '## Current Position' : '## Position', '', ...of('pos'), '',
+        '## Archive', '', ...of('later'),
+      );
+    };
+    const state = file(lines);
+    const args = command === 'update' && writes.length === 1
+      ? ['state', 'update', writes[0].label, writes[0].value]
+      : ['state', 'patch', ...writes.flatMap((w) => [`--${w.label}`, w.value])];
+    const project = project7459(t, { state });
+    const { exitCode, stderr } = cli7459(project, args);
+    const once = project.read();
+    const { want, conflicts } = decide(lines, writes, section);
+    const note = `${JSON.stringify(args)} over\n${state}-> ${exitCode} ${stderr}\n${once}`;
+    if (conflicts.length > 0) assert.deepStrictEqual([exitCode, once === state], [1, true], note);
+    else assert.strictEqual(exitCode, 0, note);
+    // `status: unknown` is the sync's word for a file that gives none.
+    const read7459 = (content) => {
+      const fm = fmOf7459(content);
+      return Object.fromEntries(Object.keys(want).map((key) => [key,
+        fm[key] === undefined || (key === 'status' && fm[key] === 'unknown') ? undefined : String(fm[key])]));
+    };
+    if (exitCode === 0) {
+      const got = read7459(once);
+      // Two spellings of one phase are one value.
+      if (samePhase(got.current_phase, want.current_phase)) got.current_phase = want.current_phase;
+      const plain = Object.keys(want).filter((key) => want[key] === TWIN);
+      // The same project with its written lines in each spelling that leaves them the lines written.
+      const at = writes.map((w) => target(lines, w.label));
+      for (const spelling of plain.length === 0 ? [] : Object.keys(LABELS)) {
+        const respelled = lines.map((l, i) => (at.includes(i) ? { ...l, spelling } : l));
+        if (writes.some((w, j) => target(respelled, w.label) !== at[j])) continue;
+        const other = project7459(t, { state: file(respelled) });
+        const result = cli7459(other, args);
+        // A `**F**:` line is read by none, so a given value may still be refused there.
+        if (spelling === 'outer' && result.exitCode !== 0) continue;
+        assert.strictEqual(result.exitCode, 0, `${spelling}: ${result.stderr}\n${note}`);
+        const same7459 = read7459(other.read());
+        assert.deepStrictEqual(plain.map((key) => got[key]), plain.map((key) => same7459[key]), `${spelling}\n${note}`);
+      }
+      for (const key of plain) want[key] = got[key];
+      if (want.current_phase_name === NAME_RULE) {
+        const fm = fmOf7459(once);
+        const phase = fm.current_phase === undefined ? undefined : String(fm.current_phase);
+        const stays = phase === stored.current_phase || samePhase(phase, stored.current_phase);
+        want.current_phase_name = stays ? stored.current_phase_name : undefined;
+      }
+      assert.deepStrictEqual(got, want, note);
+    }
+    cli7459(project, args);
+    assert.strictEqual(project.read(), once, note);
+  };
+  // #7459 table property: end
+
+  test('#7459: every key of a written line is what the decision table makes of the lines, and a repeat changes nothing', (t) => {
+    fc.assert(fc.property(tables, (input) => followsTable(t, input)), { numRuns: 120 });
+  });
+});
+
+describe('#7459 row 11: `Progress` with phases measured', () => {
+  const stale = () => settled7459(BODY7459.map((l) => (l.startsWith('Progress:') ? 'Progress: [░░░░░░░░░░] 0%' : l)));
+  const assertNames17 = (reason) => {
+    assert.ok(reason.includes('17'), reason);
+    assert.ok(!/not found/i.test(reason), reason);
+  };
+  for (const [name, state] of [['a right bar', settled7459], ['a stale bar', stale]]) {
+    test(`#7459 row 11: update Progress 50% over ${name} -> updated:false, the reason names the measured percent`, (t) => {
+      const { after, json } = run7459(t, ['update', 'Progress', '50%'], { state: state() });
+      assert.strictEqual(json.updated, false);
+      assertNames17(json.reason);
+      assert.match(after, /^Progress: \[██░░░░░░░░\] 17%$/m);
+    });
+
+    test(`#7459 row 11: patch Progress 50% over ${name} -> failed, the reason names the measured percent`, (t) => {
+      const { json } = run7459(t, ['patch', '--Progress', '50%'], { state: state() });
+      assert.deepStrictEqual([json.updated.includes('Progress'), json.failed], [false, ['Progress']]);
+      assertNames17(json.reasons.Progress);
+    });
+  }
+
+  test('#7459 row 11b: update Progress with the measured percent -> updated', (t) => {
+    assert.strictEqual(run7459(t, ['update', 'Progress', '17%']).json.updated, true);
+  });
+
+  test('#7459 row 11b: patch Progress with the measured percent -> updated', (t) => {
+    const { json } = run7459(t, ['patch', '--Progress', '17%']);
+    assert.deepStrictEqual([json.updated.includes('Progress'), json.failed], [true, []]);
+  });
+});
+
+describe('#7459 row 18: `preserved` names what the file holds', () => {
+  test('#7459 row 18: every preserved name is a body line or a frontmatter key, with its earlier value', (t) => {
+    const before = settled7459(BODY7459.slice(0, BODY7459.indexOf('## Session')))
+      .replace('current_phase_name: One', 'current_phase_name: Handset').replace('status: executing', 'status: paused');
+    const { after, json } = run7459(t, ['update', 'Plan', '2 of 3'], { state: before });
+    // A frontmatter key and a body line.
+    assert.deepStrictEqual(json.preserved, ['current_phase_name', 'Status']);
+    assert.strictEqual(fmOf7459(after).current_phase_name, 'Handset');
+    assert.strictEqual(stateDocument.stateExtractField(frontmatterLib.stripFrontmatter(after), 'Status'), 'Ready to execute');
+  });
+});
+
+describe('#7459 row 21: update-progress measures at the locked moment', () => {
+  const assert33 = (content) => assert.match(content, /^Progress: \[[█░]{10}\] 33%$/m);
+
+  test('#7459 row 21: a summary added just before the lock -> the percent counts it', (t) => {
+    const project = project7459(t);
+    atLock7459(t, 1, () => project.summarize(2));
+    const { exitCode, json } = cli7459(project, ['state', 'update-progress']);
+    assert.strictEqual(exitCode, 0);
+    assert.deepStrictEqual([json.percent, json.completed, json.total], [33, 2, 3]);
+    assert33(project.read());
+  });
+
+  test('#7459 row 21: after an earlier scan in the same process -> the percent counts the new summary', (t) => {
+    const project = project7459(t);
+    const ctx = require('../gsd-core/bin/lib/project-context.cjs').resolveProjectContext(project.dir);
+    const call = () => captureFdSync(1, () => stateLib.cmdStateUpdateProgress(ctx, false));
+    call();
+    project.summarize(2);
+    call();
+    assert33(project.read());
+  });
+});
+
+describe('#7459 row 22: update-progress declines and draws', () => {
+  const bar = 'Progress: [██░░░░░░░░] 17%';
+  const done = { updated: true, percent: 17, completed: 1, total: 3, bar: '[██░░░░░░░░] 17%' };
+  const declines = [
+    ['an unscoped milestone', { roadmap: UNSCOPED7459 }, {
+      updated: false,
+      hint: 'Cause: STATE.md names milestone "v3.0.0", but ROADMAP.md has no milestone heading for it. ' +
+        'Fix: add a heading for "v3.0.0" above its phases in ROADMAP.md, or correct the milestone field in STATE.md.',
+      reason: 'phase scope is unscoped, not complete',
+    }],
+    ['no ROADMAP.md', { roadmap: null }, { updated: false, reason: 'phase scope is unreadable, not complete' }],
+    ['zero plans', { plans: 0 }, {
+      updated: false, reason: 'no plans found in current-milestone phases — STATE.md left unchanged (milestone archived?)',
+    }],
+    ['no bar', { state: settled7459(BODY7459.filter((l) => l !== bar)) }, {
+      updated: false,
+      percent: 17,
+      completed: 1,
+      total: 3,
+      reason: 'no Progress: line found in STATE.md body to update (frontmatter progress data is unaffected)',
+    }],
+  ];
+  for (const [name, options, output] of declines) {
+    test(`#7459 row 22: ${name} -> the same text, exit 0, file untouched`, (t) => {
+      const { after, json } = run7459(t, ['update-progress'], options);
+      assert.deepStrictEqual(json, output);
+      assert.strictEqual(after, options.state ?? settled7459());
+    });
+  }
+
+  test('#7459 row 22b: a fenced `Progress:` above the real line -> the real line gets the bar', (t) => {
+    const empty = 'Progress: [░░░░░░░░░░] 0%';
+    const before = settled7459(BODY7459.flatMap((l) => (l === bar ? ['```', empty, '```', '', empty] : [l])));
+    const { after, json } = run7459(t, ['update-progress'], { state: before });
+    assert.strictEqual(after, before.replace(`\`\`\`\n\n${empty}\n`, () => `\`\`\`\n\n${bar}\n`));
+    assert.deepStrictEqual(json, done);
+  });
+
+  test('#7459 row 22c: text after the bar -> kept', (t) => {
+    const before = settled7459(BODY7459.map((l) => (l === bar ? 'Progress: [░░░░░░░░░░] 0% (1 of 3 plans)' : l)));
+    const { after, json } = run7459(t, ['update-progress'], { state: before });
+    assert.strictEqual(after, settled7459(BODY7459.map((l) => (l === bar ? `${bar} (1 of 3 plans)` : l))));
+    assert.deepStrictEqual(json, done);
+  });
+
+  test('#7459 row 22c: a bar that is already right -> updated:true', (t) => {
+    const { after, json } = run7459(t, ['update-progress']);
+    assert.strictEqual(after, settled7459());
+    assert.deepStrictEqual(json, done);
+  });
+});
+
+describe('#7459 rows 25 to 27: other sessions, line endings, workstreams, spellings', () => {
+  const ST = 'Status: Ready to execute';
+  const paused = [['status: executing', 'status: paused'], [ST, 'Status: Paused']];
+  const others = [
+    ['another field', 'Last activity: 2026-01-01 — did a thing', 'Last activity: 2026-03-03 — theirs'],
+    ['the same field', ST, 'Status: theirs'],
+  ];
+  for (const [name, from, to] of others) {
+    test(`#7459 row 25: another session changes ${name} before the lock -> the write works on that text`, (t) => {
+      const project = project7459(t);
+      atLock7459(t, 1, () => fs.writeFileSync(project.statePath, edit7459(project.read(), [[from, to]])));
+      assert.strictEqual(cli7459(project, ['state', 'update', 'Status', 'Paused']).exitCode, 0);
+      const after = project.read();
+      assert.match(after, /^Status: Paused$/m);
+      assert.strictEqual(fmOf7459(after).status, 'paused');
+      if (name === 'another field') assert.ok(after.includes(`\n${to}\n`), after);
+    });
+  }
+
+  test('#7459 row 26: a CRLF file -> today\'s bytes', (t) => {
+    const before = settled7459().replace(/\n/g, '\r\n');
+    const { after } = run7459(t, ['update', 'Status', 'Paused'], { state: before });
+    assert.strictEqual(after, edit7459(settled7459(), paused));
+  });
+
+  test('#7459 row 26: no frontmatter -> the body written, the new keys reported', (t) => {
+    const { after, json } = run7459(t, ['update', 'Status', 'Paused'], { state: lines7459(...BODY7459) });
+    assert.strictEqual(frontmatterLib.stripFrontmatter(after).replace(/^\n+/, ''),
+      lines7459(...BODY7459.map((l) => (l === ST ? 'Status: Paused' : l))));
+    assert.deepStrictEqual(json, { updated: true, preserved: [], also_updated: ['gsd_state_version', 'milestone', 'milestone_name'] });
+  });
+
+  test('#7459 row 26: --ws -> the workstream file is written, the root file is not', (t) => {
+    const project = project7459(t);
+    const ws = path.join(project.dir, '.planning', 'workstreams', 'w1');
+    fs.mkdirSync(ws, { recursive: true });
+    fs.writeFileSync(path.join(ws, 'STATE.md'), settled7459());
+    fs.writeFileSync(path.join(ws, 'ROADMAP.md'), ROADMAP7459);
+    assert.strictEqual(cli7459(project, ['state', 'update', 'Status', 'Paused', '--ws', 'w1']).exitCode, 0);
+    const written = fs.readFileSync(path.join(ws, 'STATE.md'), 'utf-8');
+    assert.match(written, /^Status: Paused$/m);
+    assert.strictEqual(fmOf7459(written).status, 'paused');
+    assert.strictEqual(project.read(), settled7459());
+  });
+
+  const pairs = [
+    ['Status', 'STATUS', []], ['Plan', 'plan', []], ['Stopped at', 'Stopped At', []],
+    ['Phase', 'phase', ['Current Phase', 'Current Phase Name']],
+    ['Last Activity', 'last activity', ['last_activity', 'Last Activity Description']],
+  ];
+  for (const [a, b, extra] of pairs) {
+    for (const [first, second] of [[a, b], [b, a]]) {
+      test(`#7459 row 27: patch --${first} then --${second} -> the last value, both updated`, (t) => {
+        const { after, json } = run7459(t, ['patch', `--${first}`, 'X1', `--${second}`, 'X2']);
+        assert.deepStrictEqual(json, { updated: [first, second, ...extra], failed: [] });
+        assert.ok(after.includes(': X2\n'), after);
+        assert.ok(!after.includes('X1'), after);
+      });
+    }
+  }
+
+  test('#7459 row 27: patch Progress in two spellings, plans measured -> both failed, the file stays', (t) => {
+    const { after, json } = run7459(t, ['patch', '--Progress', 'X1', '--progress', 'X2']);
+    assert.deepStrictEqual([json.updated, json.failed], [[], ['Progress', 'progress']]);
+    assert.strictEqual(after, settled7459());
+  });
+});
+
+describe('#7459 row promise-1: a write whose field does not reach the file is refused', () => {
+  // The stub stands where the sync's result leaves the process: nothing earlier can be replaced from outside.
+  // The write has happened by then; row 9c's never-closed fence is the control for "nothing written".
+  test('#7459 row promise-1 (T17): a field dropped on the way to the file -> exit 1, never `updated`', (t) => {
+    const project = project7459(t);
+    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const real = projection.platformWriteSync;
+    t.mock.method(projection, 'platformWriteSync', (file, content, options) => real(
+      file, String(file).endsWith('STATE.md') ? content.replace('Status: Paused', 'Status: Ready to execute') : content, options,
+    ));
+    const { exitCode, stderr } = cli7459(project, ['state', 'patch', '--Status', 'Paused', '--Plan', '2 of 3']);
+    assert.strictEqual(exitCode, 1, stderr);
+    assert.match(stderr, /state patch refused/);
+  });
+
+  /**
+   * The write's own sync also makes `change`. The first two texts normalized
+   * that differ from the file are the write's: what the command changed, then
+   * what the sync made of it. What the sync alone makes of the file comes later
+   * and is left as it is.
+   */
+  const strayKey = (t, change) => {
+    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const real = projection.normalizeContent;
+    let seen = 0;
+    t.mock.method(projection, 'normalizeContent', (file, content, options) => {
+      const stray = String(file).endsWith('STATE.md') && content !== options?.prior && (seen += 1) <= 2;
+      return real(file, stray ? change(content) : content, options);
+    });
+  };
+  const otherMilestone = (content) => content.replace('milestone: v3.0.0', 'milestone: v9.0.0');
+  const otherRisk = (content) => content.replace('risk_level: low', 'risk_level: high');
+  const custom = () => settled7459().replace('status: executing', 'status: executing\nrisk_level: low');
+  const staleBar = () => settled7459(BODY7459.map((l) => (l.startsWith('Progress:') ? 'Progress: [░░░░░░░░░░] 0%' : l)));
+  const strays = [
+    ['patch', ['patch', '--Status', 'Paused'], otherMilestone, 'milestone', settled7459],
+    ['update', ['update', 'Status', 'Paused'], otherRisk, 'risk_level', custom],
+    ['update-progress', ['update-progress'], otherMilestone, 'milestone', staleBar],
+  ];
+  for (const [name, args, change, key, fixture] of strays) {
+    test(`#7459 row promise-1: ${name} with a sync that changes \`${key}\` -> exit 1 names it, file untouched`, (t) => {
+      const project = project7459(t, { state: fixture() });
+      strayKey(t, change);
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /outside the declared scope: frontmatter /);
+      assert.ok(stderr.includes(key), stderr);
+      assert.strictEqual(project.read(), fixture());
+    });
+  }
+
+  /**
+   * Of the texts normalized that differ from the file, the second is the one the
+   * check reads as the text to be saved. `sync` is applied to it and to what the
+   * sync makes of the file alone, `stray` to it only.
+   */
+  const strayBody = (t, stray, sync = (c) => c) => {
+    const projection = require('../gsd-core/bin/lib/shell-command-projection.cjs');
+    const real = projection.normalizeContent;
+    let seen = 0;
+    t.mock.method(projection, 'normalizeContent', (file, content, options) => {
+      if (!String(file).endsWith('STATE.md')) return real(file, content, options);
+      // Where the sync leaves the file as it is, its text alone is the file's own.
+      if (content === options?.prior) return real(file, seen >= 2 ? sync(content) : content, options);
+      seen += 1;
+      return real(file, seen === 2 ? stray(sync(content)) : content, options);
+    });
+  };
+  const LAST = 'Last session: 2026-01-01T00:00:00.000Z';
+  const adds = (c) => (c.includes('Synced: yes') ? c : c.replace('Resume file: None', 'Resume file: None\nSynced: yes'));
+  const bodyStrays = [
+    ['another line changed', (c) => c.replace('Plan: 1 of 3', 'Plan: 9 of 9'), 'Current Position', 'Session'],
+    ['a line added', (c) => c.replace('Stopped at: before\nResume', 'Stopped at: before\nExtra: line\nResume'), 'Session', 'Current Position'],
+    ['a line dropped', (c) => c.replace(`${LAST}\n`, ''), 'Session', 'Current Position'],
+    ['two lines swapped', (c) => c.replace(`${LAST}\nStopped at: before`, `Stopped at: before\n${LAST}`), 'Session', 'Current Position'],
+    ['a line overwritten by a copy of another', (c) => c.replace('Resume file: None', 'Stopped at: before'), 'Session', 'Current Position'],
+    ['a line duplicated', (c) => c.replace('Plan: 1 of 3 in current phase', '$&\n$&'), 'Current Position', 'Session'],
+    ['the Progress line replaced by a text that marks it', (c) => c.replace(/^Progress: .*$/m, '\u0000Progress'), 'Current Position', 'Session'],
+  ];
+  for (const [what, stray, named, untouched] of bodyStrays) {
+    for (const [how, sync] of [['', undefined], [' beside a line the sync adds', adds]]) {
+      test(`#7459 row promise-1: ${what}${how} -> exit 1 names \`${named}\`, file untouched`, (t) => {
+        const project = project7459(t);
+        strayBody(t, stray, sync);
+        const { exitCode, stderr } = cli7459(project, ['state', 'patch', '--Status', 'Paused']);
+        assert.strictEqual(exitCode, 1, stderr);
+        assert.ok(stderr.includes(`section "${named}"`), stderr);
+        assert.ok(!stderr.includes(`section "${untouched}"`), stderr);
+        assert.strictEqual(project.read(), settled7459());
+      });
+    }
+  }
+
+  test('#7459 row promise-1: a line the sync adds by itself -> written', (t) => {
+    const project = project7459(t);
+    strayBody(t, (c) => c, adds);
+    const { exitCode, stderr } = cli7459(project, ['state', 'patch', '--Status', 'Paused']);
+    assert.strictEqual(exitCode, 0, stderr);
+  });
+
+  test('#7459 row promise-1: a stored placeholder the sync heals by itself -> written', (t) => {
+    const { after } = run7459(t, ['patch', '--Status', 'Paused'], { state: settled7459().replace(NAME7459, 'milestone') });
+    assert.deepStrictEqual([fmOf7459(after).milestone_name, fmOf7459(after).status], [NAME7459, 'paused']);
+  });
+
+  test('#7459 row promise-1: `Status` and `Phase` carry the keys they feed -> written', (t) => {
+    const { after } = run7459(t, ['patch', '--Status', 'Paused', '--Phase', '2 of 2 (Two)']);
+    const fm = fmOf7459(after);
+    assert.deepStrictEqual([fm.status, String(fm.current_phase), fm.current_phase_name], ['paused', '2', 'Two']);
+  });
+
+  test('#7459 row promise-1: `Total Phases` recounts stale progress counters -> written', (t) => {
+    const state = settled7459([...BODY7459, '', 'Total Phases: 9']).replace('  total_plans: 3', '  total_plans: 9');
+    const { after, json } = run7459(t, ['patch', '--Total Phases', '8'], { state });
+    assert.strictEqual(Number(fmOf7459(after).progress.total_plans), 3);
+    assert.ok(json.updated.includes('Total Phases'), JSON.stringify(json));
+  });
+});
+
+describe('#7459 row P: properties', () => {
+  const fc = require('./helpers/fast-check-setup.cjs');
+  const word = fc.constantFrom('alpha', 'bravo', 'kilo7', 'q|r', '$&', '#x', 'zulu');
+  const value = fc.array(word, { minLength: 1, maxLength: 3 }).map((words) => words.join(' '));
+  const ST = 'Status: Ready to execute';
+  const at = BODY7459.indexOf('## Session');
+  const position = BODY7459.slice(0, at);
+  const session = BODY7459.slice(at);
+  const body = fc.record({
+    sessionFirst: fc.boolean(),
+    bold: fc.boolean(),
+    archive: fc.boolean(),
+    fence: fc.boolean(),
+  }).map(({ sessionFirst, bold, archive, fence }) => {
+    const current = position.flatMap((l) => (fence && l === ST ? ['```', 'Status: fenced', '```', l] : [l]));
+    const [title, blank, ...rest] = current;
+    const sections = sessionFirst ? [...session, '', ...rest] : [...rest, ...session, ''];
+    const out = [
+      title, blank, ...sections,
+      ...(bold ? ['## Decisions', '', '**Status:** entry', ''] : []),
+      ...(archive ? ['## Archive', '', 'Stopped at: ancient'] : []),
+    ];
+    // A write ends the file with one newline, so the fixture does too.
+    while (out.at(-1) === '') out.pop();
+    return out;
+  });
+  const field = fc.constantFrom(['Status', 'status'], ['Stopped at', 'stopped_at'], ['Plan', null]);
+
+  test('#7459 row P1: one field written -> one body line changes, and its key follows', (t) => {
+    const project = project7459(t);
+    fc.assert(fc.property(body, field, value, (lines, [name, key], text) => {
+      const before = settled7459(lines);
+      fs.writeFileSync(project.statePath, before);
+      const { exitCode, stderr } = cli7459(project, ['state', 'update', name, text]);
+      assert.strictEqual(exitCode, 0, stderr);
+      const after = project.read();
+      const old = frontmatterLib.stripFrontmatter(before).split('\n');
+      const now = frontmatterLib.stripFrontmatter(after).split('\n');
+      assert.strictEqual(now.length, old.length, after);
+      const changed = now.filter((line, i) => line !== old[i]);
+      assert.strictEqual(changed.length, 1, after);
+      assert.ok(changed[0].endsWith(` ${text}`) && changed[0].includes(`${name}:`), changed[0]);
+      if (key !== null) assert.strictEqual(fmOf7459(after)[key], text, after);
+    }), { seed: 7459, numRuns: 60 });
+  });
+
+  const named = fc.uniqueArray(
+    fc.constantFrom('Status', 'Plan', 'Phase', 'Stopped at', 'Current focus', 'Progress', 'milestone', 'risk_level'),
+    { minLength: 1, maxLength: 4 },
+  );
+
+  test('#7459 row P2: `updated`, `failed` and `skipped` are disjoint and hold every named field', (t) => {
+    const project = project7459(t);
+    fc.assert(fc.property(named, value, (names, text) => {
+      fs.writeFileSync(project.statePath, settled7459());
+      const { exitCode, json } = cli7459(project, ['state', 'patch', ...names.flatMap((n) => [`--${n}`, text])]);
+      assert.strictEqual(exitCode, 0);
+      const lists = [json.updated, json.failed, (json.skipped ?? []).map((row) => row.field)];
+      for (const name of names) assert.strictEqual(lists.filter((list) => list.includes(name)).length, 1, `${name}: ${JSON.stringify(json)}`);
+    }), { seed: 7459, numRuns: 40 });
+  });
+
+  test('#7459 row P4: the same write twice -> the second changes nothing', (t) => {
+    const project = project7459(t);
+    fc.assert(fc.property(body, field, value, (lines, [name], text) => {
+      fs.writeFileSync(project.statePath, settled7459(lines));
+      assert.strictEqual(cli7459(project, ['state', 'update', name, text]).exitCode, 0);
+      const first = project.read();
+      assert.strictEqual(cli7459(project, ['state', 'update', name, text]).exitCode, 0);
+      assert.strictEqual(project.read(), first);
+    }), { seed: 7459, numRuns: 40 });
+  });
+});
+
+describe('#7459 rows 9d and 27: the body check accepts what the writer wrote, wherever it stands', () => {
+  const totals = () => settled7459([...BODY7459, '', 'Total Phases: 3'])
+    .replace('  completed_phases: 0', '  completed_phases: 1');
+  for (const [name, args] of [
+    ['update', ['update', 'Total Phases', '4']],
+    ['patch', ['patch', '--Total Phases', '4', '--Status', 'Planning']],
+  ]) {
+    test(`#7459 row 9d: \`${name}\` of a total with completed phases and no phases folder -> written`, (t) => {
+      const { after } = run7459(t, args, { state: totals(), plans: 0 });
+      assert.match(after, /^Total Phases: 4$/m);
+    });
+  }
+
+  test('#7459 row 9d: an indented twin above the session line -> the session line is written', (t) => {
+    const state = settled7459(BODY7459.map((l) => (l === 'Resume file: None' ? '  Resume file: a.md\nResume file: None' : l)));
+    const { after, json } = run7459(t, ['update', 'Resume file', 'x'], { state });
+    assert.strictEqual(json.updated, true, JSON.stringify(json));
+    assert.match(after, /^ {2}Resume file: a\.md\nResume file: x$/m);
+  });
+
+  for (const args of [['update', 'Current Position', 'x'], ['patch', '--Current Position', 'x']]) {
+    test(`#7459 row 9d: \`${args[0]}\` of a body line named like a section -> the line is written`, (t) => {
+      const state = settled7459(BODY7459.map((l) => (l === 'Plan: 1 of 3 in current phase' ? `${l}\nCurrent Position: old` : l)));
+      const { after } = run7459(t, args, { state });
+      assert.match(after, /^Current Position: x$/m);
+    });
+  }
+
+  test('#7459 row P1: an ordinary write whose value readers find is never refused', (t) => {
+    const fc = require('./helpers/fast-check-setup.cjs');
+    const projects = { true: project7459(t), false: project7459(t, { plans: 0 }) };
+    const document = fc.record({
+      phases: fc.boolean(),
+      completed: fc.constantFrom(0, 1),
+      header: fc.boolean(),
+      heading: fc.constantFrom('## Session', '## Session Continuity'),
+      twin: fc.constantFrom(null, '  ', ''),
+      twinLabel: fc.constantFrom('Resume file', 'Last session'),
+      totals: fc.boolean(),
+      named: fc.boolean(),
+    });
+    const target = fc.constantFrom(
+      ['Total Phases', '4'], ['Total Plans in Phase', '5'], ['Resume file', 'x.md'], ['Status', 'Paused'],
+      ['Current Position', 'there'], ['Plan', '2 of 3'], ['total phases', '6'], ['Total Phases', 'many'],
+    );
+    fc.assert(fc.property(document, target, fc.constantFrom('update', 'patch'), (d, [field, text], verb) => {
+      const lines = [
+        ...(d.header ? ['# Project State', ''] : []),
+        '## Current Position', '', 'Phase: 1 of 2 (One)', 'Plan: 1 of 3 in current phase', 'Status: Ready to execute',
+        ...(d.named ? ['Current Position: old'] : []),
+        ...(d.totals ? ['Total Phases: 3', 'Total Plans in Phase: 2'] : []),
+        '', 'Progress: [███░░░░░░░] 33%', '',
+        d.heading, '',
+        ...(d.twin === null ? [] : [`${d.twin}${d.twinLabel}: a`]),
+        'Last session: 2026-01-01T00:00:00.000Z', 'Stopped at: before', 'Resume file: None',
+      ];
+      const label = field.toLowerCase();
+      const present = lines.some((l) => l.toLowerCase().startsWith(`${label}:`));
+      fc.pre(present);
+      const project = projects[d.phases];
+      fs.writeFileSync(project.statePath, settled7459(lines).replace('  completed_phases: 0', `  completed_phases: ${d.completed}`));
+      const args = verb === 'update' ? ['update', field, text] : ['patch', `--${field}`, text];
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 0, `${args.join(' ')}: ${stderr}`);
+      assert.ok(project.read().split('\n').some((l) => l.toLowerCase() === `${label}: ${text}`.toLowerCase()), project.read());
+      assert.doesNotMatch(project.read(), /NaN/);
+    }), { seed: 7459, numRuns: 120 });
+  });
+});
+
+describe('#7459 row 22: `Progress` is judged by the measured percent', () => {
+  const bar = (label, percent) => settled7459(BODY7459.map((l) => (l.startsWith('Progress:') ? `${label} [██░░░░░░░░] 17%` : l)))
+    .replace('  percent: 17', `  percent: ${percent}`);
+
+  for (const args of [['update', 'Progress', '50%'], ['patch', '--Progress', '50%']]) {
+    test(`#7459 row 9d: \`${args[0]}\` of a line with the colon outside the bold -> exit 1, nothing written`, (t) => {
+      const project = project7459(t, { state: bar('**Progress**:', 17) });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Progress"/);
+      assert.strictEqual(project.read(), bar('**Progress**:', 17));
+    });
+  }
+
+  test('#7459 row 9d: `**Progress**:` beside a `Progress:` line -> exit 1, nothing written', (t) => {
+    const state = bar('Progress:', 17).replace('Progress: [', '**Progress**: 17%\nProgress: [');
+    const project = project7459(t, { state });
+    const { exitCode, stderr } = cli7459(project, ['state', 'update', 'Progress', '50%']);
+    assert.strictEqual(exitCode, 1, stderr);
+    assert.match(stderr, /did not land: "Progress"/);
+    assert.strictEqual(project.read(), state);
+  });
+
+  test('#7459 row 22: words over a counted bar with nothing measured -> not `updated`, the percent named', (t) => {
+    const state = bar('Progress:', 33).replace('  completed_phases: 0', '  completed_phases: 1').replace('  total_plans: 3', '  total_plans: 0');
+    const roadmap = `${ROADMAP7459}\n\n### Phase 3: Three\n\n**Goal**: c\n`;
+    const project = project7459(t, { state, roadmap, plans: 0 });
+    fs.mkdirSync(path.join(project.dir, '.planning', 'phases'), { recursive: true });
+    const { exitCode, stderr, json } = cli7459(project, ['state', 'update', 'Progress', 'words']);
+    assert.strictEqual(exitCode, 0, stderr);
+    assert.match(project.read(), /^Progress: \[███░░░░░░░\] 33%$/m);
+    assert.strictEqual(json.updated, false, JSON.stringify(json));
+    assert.match(json.reason, /is recounted from the phases and shows 33%, not the value given/);
+  });
+
+  for (const args of [['update', 'Progress', ''], ['patch', '--Progress', '']]) {
+    test(`#7459 row 9d: \`${args[0]}\` of an empty value onto a line with the colon outside the bold -> exit 1, nothing written`, (t) => {
+      const project = project7459(t, { state: bar('**Progress**:', 17) });
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /did not land: "Progress"/);
+      assert.strictEqual(project.read(), bar('**Progress**:', 17));
+    });
+  }
+
+  // Each state, and the value each value name stands for.
+  const states = {
+    'plans on disk': {},
+    'an empty phases folder': { plans: 0 },
+    'no phases folder, stored counts': { plans: 0, noFolder: true },
+    'an incomplete scope': { roadmap: UNSCOPED7459 },
+    'no frontmatter': { state: lines7459(...BODY7459), plans: 0, noFolder: true },
+  };
+  const values = { 'the stored percent': '17%', 'another percent': '50%', 'a clamped percent': '999%', words: 'words', empty: '' };
+  const NAMED = { '17%': 17, '50%': 50, '999%': 100, words: undefined, '': undefined };
+  const judged = (t, { noFolder, ...options }, args) => {
+    const project = project7459(t, options);
+    if (noFolder) cleanup(path.join(project.dir, '.planning', 'phases'));
+    const { exitCode, stderr, json } = cli7459(project, ['state', ...args]);
+    assert.strictEqual(exitCode, 0, stderr);
+    const content = project.read();
+    const line = /^Progress: ?(.*)$/m.exec(content)[1].trim();
+    const stored = fmOf7459(content).progress?.percent;
+    return { json, content, line, percent: stored === undefined ? undefined : Number(stored) };
+  };
+
+  for (const [stateName, options] of Object.entries(states)) {
+    for (const [valueName, value] of Object.entries(values)) {
+      for (const args of [['update', 'Progress', value], ['patch', '--Progress', value]]) {
+        test(`#7459 row 11: \`${args[0]}\`, ${valueName}, ${stateName} -> \`updated\` says what the file holds`, (t) => {
+          const { json, content, line, percent } = judged(t, options, args);
+          const named = NAMED[value];
+          const differs = named !== undefined && percent !== undefined && named !== percent;
+          const landed = (named !== undefined && named === percent) || (line === value && !differs);
+          const updated = args[0] === 'update' ? json.updated : json.updated.includes('Progress');
+          assert.strictEqual(updated, landed, `${JSON.stringify(json)}\n${content}`);
+          const reason = args[0] === 'update' ? json.reason : json.reasons?.Progress;
+          assert.strictEqual(
+            reason?.includes(`is recounted from the phases and shows ${percent}%, not the value given`) ?? false,
+            !landed && percent !== undefined,
+            reason,
+          );
+        });
+      }
+    }
+  }
+
+  test('#7459 row 11: words with no phases folder stand in the file -> `updated`', (t) => {
+    const { json, line, percent } = judged(t, states['no phases folder, stored counts'], ['update', 'Progress', 'words']);
+    assert.deepStrictEqual([json.updated, line, percent], [true, 'words', 17]);
+  });
+
+  for (const [name, args] of [['update', ['update', 'progress', '40%']], ['patch', ['patch', '--progress', '40%']]]) {
+    test(`#7459 row 22: \`${name} progress\` in lower case recounts, and names the percent just measured`, (t) => {
+      const project = project7459(t, { state: bar('Progress:', 12) });
+      project.summarize(2);
+      const { json, exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 0, stderr);
+      // Two of three plans and no phase of two complete: the sync measures 33, not the stored 12.
+      assert.match(json.reason ?? json.reasons.progress, /is recounted from the phases and shows 33%, not the value given/);
+      assert.strictEqual(Number(fmOf7459(project.read()).progress.percent), 33);
+    });
+  }
+});
+
+describe('#7459 rows 17, 18 and 27: what a field command takes and reports', () => {
+  const noStatusLine = () => settled7459(BODY7459.filter((l) => !l.startsWith('Status:') && !l.startsWith('Stopped at:')));
+  for (const field of ['status', 'stopped_at']) {
+    test(`#7459 row 17: an empty value for \`${field}\` without a body line -> declined, the key kept`, (t) => {
+      const { json, after } = run7459(t, ['update', field, ''], { state: noStatusLine() });
+      assert.strictEqual(json.updated, false, JSON.stringify(json));
+      assert.match(json.reason, /body-derived/);
+      assert.strictEqual(fmOf7459(after)[field], fmOf7459(noStatusLine())[field]);
+    });
+  }
+
+  const placeholder = roadmap7459('## v3.0.0 milestone (ACTIVE — X)');
+  for (const stored of ['milestone (ACTIVE — X)', 'Milestone (Payments rewrite)', NAME7459]) {
+    test(`#7459 row 5: stored \`${stored}\` under a placeholder heading -> kept`, (t) => {
+      const { after } = run7459(t, ['update', 'Status', 'Paused'], { state: settled7459().replace(NAME7459, stored), roadmap: placeholder });
+      assert.strictEqual(fmOf7459(after).milestone_name, stored);
+    });
+  }
+
+  test('#7459 row 5: a stored placeholder under a heading with a real name -> healed', (t) => {
+    const { after } = run7459(t, ['update', 'Status', 'Paused'], { state: settled7459().replace(NAME7459, 'milestone (ACTIVE — X)') });
+    assert.strictEqual(fmOf7459(after).milestone_name, NAME7459);
+  });
+
+  test('#7459 row 6: a name given to milestone-switch that looks like a placeholder survives the next write', (t) => {
+    const project = project7459(t, { roadmap: roadmap7459('## v3.0.0') });
+    const name = 'Milestone (Payments rewrite)';
+    assert.strictEqual(cli7459(project, ['state', 'milestone-switch', '--milestone', 'v3.0.0', '--name', name]).exitCode, 0);
+    assert.strictEqual(cli7459(project, ['state', 'update', 'Status', 'Paused']).exitCode, 0);
+    assert.strictEqual(fmOf7459(project.read()).milestone_name, name);
+  });
+
+  for (const [field, line] of [['Resume file', 'Resume file'], ['Plan', 'Plan']]) {
+    test(`#7459 row 27: an empty value for the line \`${field}\` through \`patch\` -> \`updated\``, (t) => {
+      const { json, after } = run7459(t, ['patch', `--${field}`, '']);
+      assert.deepStrictEqual([json.updated.includes(field), json.failed], [true, []], JSON.stringify(json));
+      assert.match(after, new RegExp(`^${line}: *$`, 'm'));
+    });
+  }
+
+  test('#7459 row 13: a total that is no number gives no count', (t) => {
+    const state = settled7459([...BODY7459, '', 'Total Phases: 3']);
+    for (const name of ['Total Phases', 'total phases']) {
+      // No phases folder: nothing is scanned, so only the stored total is left.
+      const project = project7459(t, { state, plans: 0 });
+      cleanup(path.join(project.dir, '.planning', 'phases'));
+      assert.strictEqual(cli7459(project, ['state', 'update', name, 'many']).exitCode, 0);
+      assert.doesNotMatch(project.read(), /NaN/);
+      assert.strictEqual(Number(fmOf7459(project.read()).progress.total_phases), 2);
+    }
+  });
+
+  test('#7459 row 27: two spellings, the first value padded -> the line is written, both `updated`', (t) => {
+    const { after, json } = run7459(t, ['patch', '--plan', '  x  ', '--Plan', '100%']);
+    assert.match(after, /^Plan: +100%$/m);
+    assert.deepStrictEqual(json.failed, [], JSON.stringify(json));
+  });
+
+  test('#7459 row 27: a field nothing holds the value of is not `updated`', (t) => {
+    const { json } = run7459(t, ['patch', '--Phase', '2 of 2 (Two)', '--Current Phase', '1']);
+    assert.ok(json.updated.includes('Phase') && !json.updated.includes('Current Phase'), JSON.stringify(json));
+    assert.ok(json.failed.includes('Current Phase'), JSON.stringify(json));
+    assert.ok(json.reasons['Current Phase']);
+  });
+
+  for (const args of [['patch', '--__proto__', 'x'], ['patch', '{"__proto__":"x"}'], ['update', '__proto__', 'x']]) {
+    test(`#7459 row 18: \`${args.join(' ')}\` -> refused by the name validation, file untouched`, (t) => {
+      const project = project7459(t);
+      const { exitCode, stderr } = cli7459(project, ['state', ...args]);
+      assert.strictEqual(exitCode, 1, stderr);
+      assert.match(stderr, /Invalid field name/);
+      assert.strictEqual(project.read(), settled7459());
+    });
+  }
 });

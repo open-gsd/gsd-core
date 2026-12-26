@@ -216,6 +216,18 @@ node gsd-tools.cjs state planned-phase --phase <N> --name <name> --plans <count>
 
 `state patch` lists the fields it wrote under `updated` and those it did not under `failed`; when `failed` is not empty, `reasons` maps each failed field to why (for example a body-derived frontmatter key such as `stopped_at` names the body field to patch instead, #6506).
 
+**Field commands: what they check and report (#7459).** `state update`, `state patch` and `state update-progress` read the file again before they save it, and report from what it holds.
+
+- A field STATE.md does not have is not written: `updated: false` or `failed` with a reason, exit code 0. A field that is there but whose new value would not be found by the readers afterwards is refused: the reason is on stderr, the exit code is 1 and STATE.md is unchanged. Examples are a field below a code fence that is never closed, a line whose value another line overrides (`**Status**: x` beside `Status: y` in the same section, or `Phase: 2` below `Current Phase: 1`), and a `**Progress**: x` line. Values are compared by meaning: `01` and `1` are one phase, `Executing Phase 1` and `In progress` one status. A line without a value, or a `Phase` line without a phase number (`Phase: Not started`), conflicts with nothing. Its frontmatter key then becomes what every state write makes of such a file, in any spelling of the line. Mostly an emptied line removes its key, also when another line has a value: `Current Phase` emptied beside `Phase: 2 of 2 (Two)` removes `current_phase`. What stays is described below.
+- A label with the colon outside the bold (`**Status**: x`) is not read by the other commands. `state update` and `state patch` write such a line and set the frontmatter key themselves. When a line of the same field also stands under another heading, such as an archive, the next `state sync` that writes takes that one again.
+- Naming a field also corrects its frontmatter key when an earlier version left it outdated, even if the line already has the given text; the corrected keys are in `also_updated` or `updated`. Where no such line has a value, an empty `Status`, `Last Activity` or `Total Phases` keeps the stored key, and so does an empty `Current Phase Name` while the phase stays. For `Last Activity` that is the date; a description that stood on the line is removed. When a `Phase` line changes the phase, the name is what the lines now say, or it is removed. `Current Phase` changes only the number; its name has the field `Current Phase Name`. A name that only the frontmatter holds stays while the phase does; a description that only the frontmatter holds stays. While the file has a `Paused At:` line, any changed line can make the status `paused`.
+- `Progress` is counted from the phases on disk. When a given percent differs from the measured one, the field is reported as not updated, and the reason names the measured percent. A percent equal to it is reported as updated.
+- A line in a closed code fence is an example: the frontmatter and `state update-progress` never take a field from it.
+- `preserved` names a body field when STATE.md has that line, otherwise the frontmatter key (`current_phase_name`).
+- `state update-progress` counts plans and summaries while it holds the lock, so a summary added by another command just before is counted.
+
+A milestone heading in ROADMAP.md that has only a placeholder for a name (`v3.0.0 milestone (ACTIVE)`, `v3.0.0 [Name]`) no longer replaces the stored `milestone_name`. Without a stored name the key is not written. `init progress`, `progress json` and `stats json` read the name from ROADMAP.md, so they give `null` for such a heading, also when STATE.md holds a name. A placeholder that an earlier version already stored is replaced as soon as the heading has a real name.
+
 **Section commands: what they change and report (#7458).** `state add-decision`, `state add-blocker`, `state resolve-blocker`, `state add-roadmap-evolution`, `state record-metric` and `state record-session` each declare the one section they are about, and the write is checked before it is saved.
 
 - `updated` lists what changed on disk. A section is named by its heading as the file has it (`Concerns`, `Decisions Made`); `record-session` lists field names. As for the other state commands, frontmatter values that the same write refreshed (`status`, `progress.percent`) are listed too, except `last_updated` and a key that the frontmatter did not have before (a new `gsd_state_version` is listed).
@@ -324,6 +336,13 @@ node gsd-tools.cjs phase insert <after> <description> [--sibling]
 # Otherwise every row after the removed phase is renumbered with the headings, keeping its spelling, except the rows of
 # another milestone that has its own row for the removed number. Word-prefixed (`Phase 4: D`), letter-suffixed (`4A`),
 # multi-segment (`4.1.2`), `4) Name` and `4-name` cells are not renumbered.
+# (#7521) Without `--force` it also refuses when the phase folder or any folder below it holds a `.md` file with "summary" in its
+# name, in any case, or `plans` is a file or a link that leads nowhere. With or without `--force` it refuses
+# when .planning/phases, the phase folder or any folder below it cannot be listed, .planning/phases is a dead link, the phase
+# folder or a phase it would renumber is a link, ROADMAP.md or STATE.md is not a regular file, the planning or STATE.md lock
+# stays busy, a folder or file it would have to change or read denies access, or an earlier removal did not finish
+# (.planning/.removing-*). A step that fails is undone. The phase folder is renamed aside first and deleted last; when it
+# stays, the command still exits 0, with `directory_left_behind`.
 node gsd-tools.cjs phase remove <phase> [--force]
 
 # Mark phase complete, update state + roadmap
@@ -418,6 +437,33 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
 
 `phase remove` refuses, with nothing changed, when:
 
+- `.planning/phases`, the phase folder or any folder below it cannot be listed
+  (also with `--force`): restore access, then retry;
+- the phase folder is a link (also with `--force`): remove the link by hand,
+  then retry;
+- something it would change cannot be changed, or `ROADMAP.md` or `STATE.md`
+  cannot be read (also with `--force`): a non-empty folder under the phase
+  folder, a phase folder it would renumber that holds a file it would rename,
+  `.planning/phases` or `.planning`; restore access, then retry;
+- `ROADMAP.md` or `STATE.md` is not a regular file (a link to one is), or the
+  phase folder cannot be renamed (also with `--force`);
+- `.planning/phases` is a link that leads nowhere, or the planning lock or the
+  `STATE.md` lock cannot be taken (also with `--force`): another process holds
+  it, or the planning lock cannot be read or created, which its message says;
+- a `.removing-*` entry is in `.planning/` or `.planning/phases` (also with
+  `--force`): an earlier removal did not finish, so later phases may already
+  carry new numbers. The message tells the case from the files; see below;
+- a later phase folder that the removal would renumber is a link (also with
+  `--force`): move the folder it points to into its place, or remove the link by
+  hand, then retry;
+- `ROADMAP.md` or `.planning/phases` was modified after the command started, or
+  carries a time in the future (also with `--force`); see below;
+- without `--force`, the phase folder or any folder below it holds a summary, or
+  `plans` is a file or a link that leads nowhere. For this check a summary is
+  any `.md` name with "summary" in it, in any case, so a plan whose slug says
+  "summary" needs `--force` too. What counts as a finished plan is not changed,
+  and the message calls only those executed plans: the other files it names as
+  ones that may record finished work;
 - a qualified argument carries a slug that does not exactly match the
   directory for its phase number;
 - the target has neither a directory nor a live heading or checklist row in the
@@ -440,6 +486,121 @@ these commands work on the active milestone's `[CODE.MM] NN` identities:
   the current phase at a phase before the target, or, when there is none,
   clear the current-phase fields, then retry. A current phase qualified with
   another milestone (`[CK.01] 02`) does not count.
+
+What the refusal over an unfinished removal, and `W034`, say. Before the first
+rename, `phase remove` writes `.planning/.removing-record.json`: the phase's
+number and title, the planned folder renames, and a hash of `ROADMAP.md` as it
+was. Just before `ROADMAP.md` is written it
+adds the hash of the new text, and after `STATE.md` it marks the removal as
+written. A record is read only when it is a regular file of at most 1 MiB and
+every folder name in it is one plain path segment with no control character.
+
+The text is facts, then fixed closing sentences. It gives no
+steps to undo or repeat the removal. Each fact is given only when it is known:
+
+- which phase was being removed (quoted and cut short);
+- whether `ROADMAP.md` is the text from before, the text the removal wrote,
+  neither, or whether that cannot be told (no readable record, an unreadable
+  `ROADMAP.md`, or a record marked written while the old text is there). A
+  removal that does not change `ROADMAP.md`, because it has no entry there, says
+  that once it is marked written;
+- the folders that carry new numbers now, as now (was old), at most five and a
+  count of the rest;
+- that `.removing-ROADMAP.md` holds the `ROADMAP.md` from before, or is a changed
+  copy when its text is not the recorded one (with no readable record, only that
+  it is the copy). `ROADMAP.md` and the copy are read only as regular files of at
+  most 16 MiB, `ROADMAP.md` also through a link; anything else cannot be read;
+- where each set-aside folder is, that it may hold the only copy of the phase's
+  files, and, when it is a link, that it is a link. The folder is not read.
+
+The closing sentences are: "Do not run `phase remove` again yet: a number may
+name another phase now. Compare the folders in phases/ and the count in STATE.md
+with ROADMAP.md and make them agree. Look into any set-aside folder and move out
+what you need before you delete it. Then delete the `.removing-` entries in
+".planning/" and ".planning/phases/", and nothing else." The two folders named
+are those of the planning folder the removal worked in, so in a workstream they
+are `.planning/workstreams/<name>/` and its `phases/`.
+
+Order of a `phase remove` (every convention):
+
+1. The planning lock (`.planning/.lock`), then the `STATE.md` lock, are taken and
+   held through steps 2 to 4, so the checks above and the changes see the same
+   files. A lock that another process keeps is a refusal with nothing changed.
+2. The record and then a copy of `ROADMAP.md`
+   (`.planning/.removing-ROADMAP.md`) are written, and the phase folder is renamed
+   to `.planning/.removing-<folder>`, or to the same name inside
+   `.planning/phases` when `.planning` cannot take it. A phase with no folder gets
+   an empty `.planning/.removing-phase-<N>`. A `.removing-` name says the removal
+   is not finished.
+3. Later phases are renumbered, then `ROADMAP.md` and `STATE.md` are written. A
+   step that fails is undone: `ROADMAP.md` gets its old content and mode back
+   (a linked `ROADMAP.md` gets its link back), renamed folders and files get
+   their old names, and the phase folder gets its name back. A `ROADMAP.md` that
+   another writer changed is left alone. Only when the undo fails does the
+   command stop part way. Its message names what is still renamed and where the
+   phase folder is.
+4. The record is marked written, the folder is renamed to
+   `.removed-<folder>-<8 hex digits>`, a finished name that blocks nothing, and
+   then the copy and the record are deleted, the record as the last file. After
+   that only the time of `.planning/phases` is set (see below). The record stays
+   while the copy does, and both stay while the
+   folder keeps its `.removing-` name; the warning then names them, and so does
+   `directory_left_behind`, as `kept`.
+5. The locks are released and that folder is deleted. The phase is removed
+   either way: when the folder stays, the command exits 0, warns on stderr, and
+   adds `directory_left_behind` to the JSON, with `path`, `git_ignored` and one
+   of two more fields. `code` says the delete failed; the folder is then added to
+   the repository's local `info/exclude`, so it is not committed with
+   `.planning/`. `reason: "summary_written_after_check"` says a summary appeared
+   in the folder, or was rewritten there, after the check, so it was not deleted and not excluded.
+   `git_ignored` is what `git check-ignore` answers for the folder. Move what you
+   need out of it, then delete it by hand. A `.removing-ROADMAP.md`, or a record,
+   that cannot be deleted is reported the same way, as `roadmap_copy_left_behind`
+   with `path`, `code` and `git_ignored` (and `record` when the copy keeps the
+   record too), and `phase remove` refuses while it is there.
+
+Under the lock, `phase remove` refuses, changing nothing, when `ROADMAP.md` or
+the `.planning/phases` folder was modified after the command started: another
+command changed the phases after this one was started, so a number may name
+another phase than it did. Check `ROADMAP.md`, then run it again if the phase is
+still to be removed. The start is that of the `gsd-tools` process, or, for a
+caller in a running process, the moment of the call; a change up to 16 ms after
+the start counts as before it, because Node's clock can lag a file's time by that
+much. As its last change under the locks, a removal gives `.planning/phases`
+(without that folder, or when its time cannot be set, `ROADMAP.md`) the time of
+then, so a command started before that is refused. A command started later is a
+new request: it is run against the numbers as they are then, so
+`phase remove 5 && phase remove 4` removes both.
+
+Where this can miss, or refuse more:
+
+- The limit is the release of the locks, not the end of the command: the delete of
+  the set-aside folder comes after the release and can take seconds. A process
+  also counts as started a short while after it was spawned. So from shortly
+  before the first command releases its locks (about 50 ms and the 16 ms above,
+  more on a busy machine) a second command counts as a new request.
+- A file system that keeps coarse file times (1 to 2 s) can miss a change.
+- A file time on a whole second is compared with the start cut to that second,
+  so on such a file system two commands in a row can be refused; run the second
+  one again.
+- A removal that can set neither time (another user owns both) succeeds all the
+  same, and a command started in its last moments is not refused.
+- A time more than 16 ms in the future, from another machine's clock for example, is refused
+  with the file and its time: check that no other command is running, then save
+  the file again (for the folder, create a file in it and delete it).
+
+One more limit is accepted: once the folder has its `.removed-` name the removal is
+complete, even if the command is killed before it reports, so running the same
+command again removes the phase that now has that number.
+
+A command that was killed leaves its `.removing-` entries, and `phase remove`
+refuses until they are gone. git does not ignore them (the record, the copy, the
+set-aside folder), so do not commit them: a `gsd-tools commit` without `--files`
+stages all of `.planning/`. When the folder could not be renamed to its finished
+name and could not be deleted, it keeps the `.removing-` name and blocks in the
+same way. `validate health` reports what is left as `W034`; nothing repairs it
+automatically. `ROADMAP.md` and `STATE.md` that were links are regular files after a
+removal that succeeds, and the files they pointed to are not changed.
 
 Known limits of bracket `phase remove`, which it neither rewrites nor refuses:
 

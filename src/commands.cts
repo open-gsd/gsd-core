@@ -489,7 +489,7 @@ function cmdHistoryDigest(ctx: ProjectContext, raw: boolean): void {
   if (fs.existsSync(phasesDir)) {
     try {
       const currentDirs = fs.readdirSync(phasesDir, { withFileTypes: true })
-        .filter(e => e.isDirectory())
+        .filter(e => e.isDirectory() && !coreUtilsMod.isRemovalLeftover(e.name))
         .map(e => e.name)
         .sort();
       for (const dir of currentDirs) {

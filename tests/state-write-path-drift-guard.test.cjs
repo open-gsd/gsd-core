@@ -58,6 +58,7 @@ const path = require('node:path');
 
 const { runNode } = require('./helpers/process-seam.cjs');
 const { createTempDir, cleanup } = require('./helpers.cjs');
+const { splitLines } = require('../gsd-core/bin/lib/text-lines.cjs');
 
 const guard = require('../scripts/lint-state-write-path-drift.cjs');
 const {
@@ -685,6 +686,20 @@ describe('C1 (ADR-4629 §8.1): findOpaqueStateTransforms — opaque readModifyWr
       false,
       'C1 must not wire opaque-transform into collect() (that is C2, §8.2/§8.3 Required — Phase 2)',
     );
+  });
+
+  // #7459 promise 1: the field writers (patch, update, update-progress, the paused repair) declare
+  // their writes; the functions left here belong to #7460 to #7462.
+  test('#7459 row promise-1 (T16): the census of opaque transforms in src/state.cts is down by the four field writers', () => {
+    // allow-test-rule: the census under test is the guard's scan of this source text (#7459)
+    const text = fs.readFileSync(path.join(__dirname, '..', 'src', 'state.cts'), 'utf8');
+    const rows = splitLines(text);
+    const owners = guard.findOpaqueStateTransforms('src/state.cts', text).map((finding) => rows
+      .slice(0, finding.line).reverse().find((row) => row.startsWith('function ')).slice('function '.length).split('(')[0]);
+    assert.deepStrictEqual(owners.sort(), [
+      'cmdStateAdvancePlan', 'cmdStateBeginPhase', 'cmdStateCompletePhase', 'cmdStatePlannedPhase',
+      'cmdStatePrune', 'cmdStateRebuild',
+    ]);
   });
 });
 
