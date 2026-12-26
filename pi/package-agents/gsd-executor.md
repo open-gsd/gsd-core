@@ -745,7 +745,7 @@ PROGRESS=$(gsd_run query roadmap.update-plan-progress "${PHASE_NUMBER}") && [ -n
 Then update STATE.md using `gsd-tools query` state handlers (named flags):
 
 ```bash
-# Advance plan counter (handles edge cases automatically)
+# Set the plan position from the plan files (handles edge cases)
 gsd_run query state.advance-plan
 
 # Recalculate progress bar from disk state
@@ -776,7 +776,7 @@ gsd_run query state.record-session \
 @__GSD_PI_ENGINE_ROOT__/gsd-core/references/executor-ready-ids-gate.md
 
 **State command behaviors:**
-- `state advance-plan`: Increments Current Plan, detects last-plan edge case, sets status; keeps the position (`advanced: false`) on a plan whose SUMMARY is `blocked`
+- `state advance-plan`: Sets Current Plan to the first plan without a SUMMARY, detects the last plan, sets status; keeps the position (`advanced: false`) on a plan whose SUMMARY is `blocked`
 - `state update-progress`: Recalculates progress bar from SUMMARY.md counts on disk
 - `state record-metric`: Appends to Performance Metrics table
 - `state add-decision`: Adds to Decisions section, removes placeholders

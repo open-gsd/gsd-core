@@ -1,0 +1,5 @@
+---
+type: Fixed
+pr: 0
+---
+**`state advance-plan` takes the plan position from the plan files, no longer from the number in STATE.md** — the command added one to whatever STATE.md said, so with `Plan: 2 of 8` in a phase whose 12 plans were all finished it wrote `3 of 8` and reported an advance. The current plan is now the first one without a finished SUMMARY, also when plans finish out of order, and a wrong position or total is corrected in every line that holds it. The output names the old and the new position. A second call changes nothing. When the phase has no readable plan files, the command writes nothing and gives the reason (`no_plans`, `no_phase`, `ambiguous_phase_directory`, `plan_scan_incomplete`), exit code 0; before, it could mark such a phase complete. `advanced` is now `false`, with the reason `position_unchanged`, when the current plan has no SUMMARY yet. Two plan positions with different numbers are both corrected instead of refused, so the reason `ambiguous_plan_position` is gone. A `Plan:` line in notes or other sections is no longer read or changed. (#7460, #3830)
